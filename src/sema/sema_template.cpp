@@ -4944,7 +4944,9 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 const Type row = type_of(s, pattern);
                 const u32 of = row.kind == TypeKind::Record && row.d != 0 ? s->insts.data[row.d].tmpl : 0;
                 const u32 name = of != 0 ? p->decls.data[of].name : 0;
-                const bool takes_lists = row.kind == TypeKind::Array || row.kind == TypeKind::DependentArray ||
+                bool from_others = false;  // (another parameter may say what the pack is, "f(void (*)(Ts...), Ts...)")
+                for (u32 i = 0; i < declared && !from_others; ++i) from_others = param_expands_pack(s, s->type_lists.data[ft.b + i]);
+                const bool takes_lists = from_others || row.kind == TypeKind::Array || row.kind == TypeKind::DependentArray ||
                                          (name != 0 && name < kNameSpecial && str_eq(ident_text(s, name), str_lit("initializer_list")));
                 return takes_lists ? -1 : 0;
             }

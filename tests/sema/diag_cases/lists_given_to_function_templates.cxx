@@ -99,10 +99,14 @@ template<class T> void none2(T*);
 template<class T> void none3(T, int = 0);
 template<class T> void none4(int*&, const T&);
 template<class T, int N> void none5(box<T>, int (&&)[N]);
+template<class... T> void of_pack(void (*)(T...), T...);
+template<class... T> void in_pack(T...);
 void refused() {
     none1({1, 2});      // error
     none2({1});         // error
     none3({1});         // error
     none4({1}, 2);      // error
+    of_pack((void (*)(int, int))0, {}, 0);
+    in_pack({1}, 2);    // error
     none5({1, 2}, {1}); // error
 }

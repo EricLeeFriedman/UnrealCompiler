@@ -1,4 +1,4 @@
-// The conversions of a lambda through its pointer to a function are compared; a list makes an array or a number, neither better.
+// The conversions of a lambda through its pointer to a function are compared; a list makes an array or a number, neither better; an int* variable is not bound to const int*&&.
 namespace n0 {
 int h(const double(&&)[4]) { return 2; } int h(const double&) { return 3; }
 static int t2() { return h({1.5}); }
@@ -21,6 +21,18 @@ static int t15(){ return fr(fh); }
 template<class T0> int m2(const T0(&)[4]) { return 2; } int m2(const double&) { return 3; }
 static int t16() { return m2({1.5}); }
 }
+namespace n1 {
+struct B{}; struct TBR{operator B&();}; B gb; TBR::operator B&(){return gb;} TBR gT; void* gpv; int* gi;
+template<class T0> int a(const T0*) { return 1; } int a(const void*&&) { return 2; }
+int b(const void*) { return 1; } int b(const void*&&) { return 2; }
+template<class T0> int c(const T0*) { return 1; } int c(const int*&&) { return 2; }
+int d(B&&) { return 1; } int d(B&) { return 2; }
+static int t1(){return a(gpv);}
+static int t3(){return c(gi);}
+static int t4(){return d(gT);}
+int e(B&&) { return 1; } int e(B&) { return 2; }int e(const void*&&) { return 3; }
+static int t5(){return e(gT);}
+}
 static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
 int run() {
     unsigned h = 7;
@@ -34,5 +46,9 @@ int run() {
     h = add(h, n0::t14());
     h = add(h, n0::t15());
     h = add(h, n0::t16());
+    h = add(h, n1::t1());
+    h = add(h, n1::t3());
+    h = add(h, n1::t4());
+    h = add(h, n1::t5());
     return static_cast<int>(h & 0x7fffffffu);
 }

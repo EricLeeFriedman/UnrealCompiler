@@ -1231,6 +1231,8 @@ Str named_suffix(Sema* s, u32 tok);
 // would be matched against it to deduce the parameter: "T", "const T*", "TFoo<T>". Not in
 // "TIdentity<T>::Type", where the parameter is only used.
 bool names_deducible(Sema* s, QualType t, u32 depth);
+bool similar_types(Sema* s, QualType a, QualType b);
+bool param_expands_pack(Sema* s, QualType t);  // type_expands_pack
 // Whether `value` converts implicitly to type `to`: 1, 0, or -1 if that is not judged.
 int expr_converts(Sema* s, const Expr& value, QualType to);
 bool expr_copy_deleted(Sema* s, const Expr& value, QualType to);

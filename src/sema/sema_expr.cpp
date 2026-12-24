@@ -12029,28 +12029,6 @@ static bool static_cast_certainly_invalid(Sema* s, QualType to, QualType from) {
 
 // ---- named casts that no conversion answers, [expr.const.cast], [expr.reinterpret.cast], [expr.static.cast], [expr.dynamic.cast] ----
 
-// Whether the types are the same apart from the qualifiers at each level of pointers, arrays and pointers to members
-// ("similar", [conv.qual]); an array of unknown bound is similar to one of any.
-static bool similar_types(Sema* s, QualType a, QualType b) {
-    for (u32 depth = 0; depth < 32; ++depth) {
-        a = canonical(s, a) & ~kQualMask;
-        b = canonical(s, b) & ~kQualMask;
-        const Type at = canonical_type(s, a);
-        const Type bt = canonical_type(s, b);
-        if (at.kind != bt.kind) return a == b;
-        if (at.kind == TypeKind::Array) {
-            if (at.b != bt.b && !((at.flags | bt.flags) & kTypeIncomplete)) return false;
-        } else if (at.kind == TypeKind::MemberPointer) {
-            if ((canonical(s, at.b) & ~kQualMask) != (canonical(s, bt.b) & ~kQualMask)) return false;
-        } else if (at.kind != TypeKind::Pointer) {
-            return a == b;
-        }
-        a = at.a;
-        b = bt.a;
-    }
-    return true;
-}
-
 // The qualifiers of a type, an array's being those of its elements.
 static u32 object_qualifiers(Sema* s, QualType type) {
     u32 quals = 0;

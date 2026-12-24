@@ -1537,6 +1537,9 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, nullptr, nullptr, nullptr, object_category(arg), fq);
         if (!any && !unknown) return conv_of(Rank::None);
     }
+    // (An lvalue pointer that differs in the qualifiers below alone, "const T*&&" given an "int*" variable: a related type,
+    // so no temporary is made of it, [dcl.init.ref]/5.4.4 as clang has it.)
+    if (lvalue && ft.kind == tt.kind && (tt.kind == TypeKind::Pointer || tt.kind == TypeKind::MemberPointer) && similar_types(s, from, target)) return conv_of(Rank::None);
     Conv c = convert_value(s, arg, target, user_ok, contextual, depth);
     c.is_ref = true;
     c.rref = true;
@@ -2568,6 +2571,37 @@ bool type_names_deducible(Sema* s, QualType t, u32 depth) {
     }
 }
 
+// Whether a pack is expanded somewhere in a parameter's type, "void (*)(Ts...)" or "tuple<Ts...>": deduction from its
+// argument says what the pack is.
+bool type_expands_pack(Sema* s, QualType t, u32 depth) {
+    if (t == 0 || depth > 16 || !is_unresolved(s, t)) return false;
+    const Type c = type_of(s, type_of(s, t).canonical);
+    switch (c.kind) {
+        case TypeKind::PackExpansion: return true;
+        case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array: case TypeKind::DependentArray:
+            return type_expands_pack(s, c.a, depth + 1);
+        case TypeKind::MemberPointer: return type_expands_pack(s, c.a, depth + 1) || type_expands_pack(s, c.b, depth + 1);
+        case TypeKind::Record: {
+            if (c.d == 0) return false;
+            const Inst& in = s->insts.data[c.d];
+            for (u32 i = 0; i < in.arg_count; ++i) {
+                const TArg arg = s->targs.data[in.first_arg + i];
+                if (arg.kind == ArgKind::Value || arg.kind == ArgKind::Template || arg.kind == ArgKind::Dependent) continue;
+                if (arg.kind != ArgKind::Type || type_expands_pack(s, arg.type, depth + 1)) return true;
+            }
+            return false;
+        }
+        case TypeKind::Function: {
+            if (type_expands_pack(s, c.a, depth + 1)) return true;
+            for (u32 i = 0; i < c.c; ++i) {
+                if (type_expands_pack(s, s->type_lists.data[c.b + i], depth + 1)) return true;
+            }
+            return false;
+        }
+        default: return false;
+    }
+}
+
 // A function template's parameter against an argument, without deducing: whether the argument
 // could not possibly be taken. A parameter that does not depend on the template's parameters
 // is judged as any other; one that is a specialization of a class template, "const TFoo<T>&",
@@ -2837,6 +2871,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
                     u32 own_params[32];  // plain-data-ok: template_params fills `n`
                     u32 n = template_params(s, decl, own_params, 32);
                     for (u32 k = 0; k < n; ++k) own = own || own_params[k] == pattern.a;
+                    for (u32 k = 0; k + 1 < wt.c && own; ++k) own = !type_expands_pack(s, s->type_lists.data[wt.b + k], 0);
                 }
                 if (own) {
                     for (u32 i = wt.c - 1; i < argc; ++i) {
@@ -4558,7 +4593,30 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
     return out;
 }
 
+// Whether the types are the same apart from the qualifiers at each level of pointers, arrays and pointers to members
+// ("similar", [conv.qual]); an array of unknown bound is similar to one of any.
+bool similar_types(Sema* s, QualType a, QualType b) {
+    for (u32 depth = 0; depth < 32; ++depth) {
+        a = canonical(s, a) & ~kQualMask;
+        b = canonical(s, b) & ~kQualMask;
+        const Type at = canonical_type(s, a);
+        const Type bt = canonical_type(s, b);
+        if (at.kind != bt.kind) return a == b;
+        if (at.kind == TypeKind::Array) {
+            if (at.b != bt.b && !((at.flags | bt.flags) & kTypeIncomplete)) return false;
+        } else if (at.kind == TypeKind::MemberPointer) {
+            if ((canonical(s, at.b) & ~kQualMask) != (canonical(s, bt.b) & ~kQualMask)) return false;
+        } else if (at.kind != TypeKind::Pointer) {
+            return a == b;
+        }
+        a = at.a;
+        b = bt.a;
+    }
+    return true;
+}
+
 bool names_deducible(Sema* s, QualType t, u32 depth) { return type_names_deducible(s, t, depth); }
+bool param_expands_pack(Sema* s, QualType t) { return type_expands_pack(s, t, 0); }
 
 int converts_by_function(Sema* s, QualType cls, QualType to) {
     const Type c = cls != 0 && !is_unresolved(s, cls) ? canonical_type(s, cls) : Type{};

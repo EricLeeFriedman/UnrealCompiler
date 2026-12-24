@@ -1147,6 +1147,9 @@ Operand fold_select(Folder* f) {
         *inst = make_inst(OP_XOR, T_I1, inst->a, op_imm(1));
         return fold_int(f);
     }
+    if (const u32 bits = int_bits(m, inst->type); m->types.data[inst->type].kind == TY_INT && bits >= 8 && bits <= 64 && int_value(m, x[0], inst->type, &yes) && yes == 1 && int_value(m, x[1], inst->type, &no) && no == 0) {
+        *inst = make_inst(OP_ZEXT, inst->type, inst->a, T_I1);
+    }
     return 0;
 }
 

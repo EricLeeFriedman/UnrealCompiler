@@ -1,7 +1,7 @@
 ; Numbers next to each other in memory are stored as one: eight bytes by way of a register, sixteen from memory.
 ; count 1: store i64 38654705667
-; count 1: store <2 x i64> <i64 0, i64 549755813888>
-; count 1: store <2 x i64> <i64 18446744065119617031, i64 42>
+; count 1: freeze <2 x i64> <i64 0, i64 549755813888>
+; count 1: freeze <2 x i64> <i64 18446744065119617031, i64 42>
 target triple = "x86_64-pc-windows-msvc"
 define void @fill(ptr %p) noinline {
   store i32 3, ptr %p

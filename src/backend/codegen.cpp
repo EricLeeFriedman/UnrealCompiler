@@ -599,8 +599,10 @@ Reg def_reg(FnCg* c, u32 i, Reg prefer) {
     if (home != NO_REG) return home;
     Reg r = prefer;
     bool ours = r != NO_REG && r != SCRATCH && r != XSCRATCH && (class_mask(c, v->cls) & reg_bit(r)) && !c->owner[r];
-    if (const Reg wanted = c->passed_in && c->passed_in[i] ? static_cast<Reg>(c->passed_in[i] - 1) : NO_REG;
-        wanted != NO_REG && (class_mask(c, v->cls) & ~c->locked & ~c->taken & reg_bit(wanted)) && !c->owner[wanted]) {
+    Reg wanted = c->passed_in && c->passed_in[i] ? static_cast<Reg>(c->passed_in[i] - 1) : NO_REG;
+    // (Wanted where nothing is passed: r10 is as good.)
+    if (wanted == RAX && ((c->locked | c->taken) & reg_bit(RAX) || c->owner[RAX])) wanted = R10;
+    if (wanted != NO_REG && (class_mask(c, v->cls) & ~c->locked & ~c->taken & reg_bit(wanted)) && !c->owner[wanted]) {
         r = wanted;
     } else if (!ours) {
         r = take_reg(c, v->cls);

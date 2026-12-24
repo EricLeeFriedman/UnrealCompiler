@@ -22,7 +22,9 @@ struct Join {
     View v;
     Array<Piece> pieces;
     u32* uses;     // by instruction, once somebody asked
-    Operand zero;  // sixteen bytes of zeroes made in this block, with no call since
+    // Sixteen bytes made in this block, with no call since: zeroes, and the numbers that were wanted last.
+    Operand zero, number;
+    i64 low, high;
 };
 
 Place place_of(const Join* j, Operand address, TypeId t) {
@@ -167,13 +169,21 @@ bool join(Join* j, const Piece& q, Piece* p) {
         p->source = low.source;
         p->source.size = size;
     } else {
-        store.a = size < 16 ? int_operand(m, type, value) : low.value || high.value ? pair_of(m, type, low.value, high.value) : j->zero;
+        store.a = size < 16 ? int_operand(m, type, value) : low.value || high.value ? (j->number && j->low == low.value && j->high == high.value ? j->number : 0) : j->zero;
     }
     drop(j, q.store);
     if (!store.a) {
-        // (A register is cleared once for all of them.)
-        j->insts[q.store] = make_inst(OP_FREEZE, type, op_const(C_ZERO), 0);
-        store.a = j->zero = op_value(q.store + 1);
+        // (A register is cleared once for all of them, and loaded once for the same numbers one after the other.)
+        const bool zero = !low.value && !high.value;
+        j->insts[q.store] = make_inst(OP_FREEZE, type, zero ? op_const(C_ZERO) : pair_of(m, type, low.value, high.value), 0);
+        store.a = op_value(q.store + 1);
+        if (zero) {
+            j->zero = store.a;
+        } else {
+            j->number = store.a;
+            j->low = low.value;
+            j->high = high.value;
+        }
     }
     j->insts[p->store] = store;
     p->to.from = low.to.from;
@@ -209,11 +219,11 @@ void opt_join(Opt* o, const Function& f, const View& v) {
     for (u32 b = 0; b < v.block_count; b++) {
         const Block& block = v.blocks[b];
         j->pieces.clear();
-        j->zero = 0;
+        j->zero = j->number = 0;
         for (u32 i = max_of(block.first_inst, v.arg_count); i < block.first_inst + block.inst_count; i++) {
             const Inst& inst = j->insts[i];
             if (inst.op != OP_LOAD && inst.op != OP_STORE) {
-                if (is_call(inst)) j->zero = 0;
+                if (is_call(inst)) j->zero = j->number = 0;
                 if (j->pieces.count && (is_call(inst) ? !(callee_flags(o, call_words(v.extra, inst)) & SYM_NOMEM) : !is_removable(o, v, inst))) j->pieces.clear();
                 continue;
             }

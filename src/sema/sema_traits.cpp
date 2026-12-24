@@ -151,7 +151,7 @@ enum class Trait : u32 {
     IsSame, IsBaseOf, IsEmpty, IsPolymorphic, IsFinal, IsAbstract, IsTriviallyDestructible, HasTrivialDestructor, IsTriviallyCopyable,
     IsTrivial, IsPod, IsStandardLayout, HasTrivialConstructor, HasTrivialCopy, HasTrivialAssign, IsTriviallyConstructible,
     IsConstructible, IsNothrowConstructible, IsConvertibleTo, IsDestructible, IsNothrowDestructible, HasVirtualDestructor,
-    IsTriviallyAssignable, IsAssignable, IsNothrowAssignable, IsCompleteType, IsLiteral, IsAggregate, HasUniqueObjectRepresentations,
+    IsTriviallyAssignable, IsAssignable, IsNothrowAssignable, IsCompleteType, IsBitwiseCloneable, IsLiteral, IsAggregate, HasUniqueObjectRepresentations,
     IsTriviallyEqualityComparable, ReferenceConstructsFromTemporary, ReferenceConvertsFromTemporary, IsLayoutCompatible,
     IsPointerInterconvertibleBaseOf, IsVirtualBaseOf, IsImplicitLifetime, IsReferenceable, IsInterfaceClass, HasTrivialMoveConstructor,
     HasTrivialMoveAssign, HasNothrowConstructor, HasNothrowCopy, HasNothrowAssign,
@@ -224,6 +224,7 @@ const TraitName kTraits[] = {
     {"__is_assignable", Trait::IsAssignable},
     {"__is_nothrow_assignable", Trait::IsNothrowAssignable},
     {"__is_complete_type", Trait::IsCompleteType},
+    {"__is_bitwise_cloneable", Trait::IsBitwiseCloneable},
     {"__is_referenceable", Trait::IsReferenceable},
     {"__is_interface_class", Trait::IsInterfaceClass},
     {"__has_trivial_move_constructor", Trait::HasTrivialMoveConstructor},
@@ -317,7 +318,7 @@ const u32 kAssignsKept = 8;
 
 // The access of each field of `def` in order: 0 public, 1 protected, 2 private. Returns whether
 // they all have the same.
-bool fields_same_access(Sema* s, u32 def) {
+static bool same_access_in_text(const Sema* s, u32 def) {
     const Parser* p = s->p;
     const DeclSyntax* sx = syntax_or_null(s, def);
     if (sx == nullptr || sx->spec_end == 0) return true;
@@ -348,6 +349,13 @@ bool fields_same_access(Sema* s, u32 def) {
         if (static_cast<int>(access) != first) return false;
     }
     return true;
+}
+
+// (Asked for each instance of a class template, and it goes over the whole class.)
+bool fields_same_access(Sema* s, u32 def) {
+    u32* known = s->class_words.find_or_add(def, 0);
+    if ((*known & kClassWordsAccessAsked) == 0) *known |= kClassWordsAccessAsked | (same_access_in_text(s, def) ? kClassWordsOneAccess : 0);
+    return (*known & kClassWordsOneAccess) != 0;
 }
 
 // The class of a member's type, arrays taken off, if it is one.
@@ -417,6 +425,30 @@ static bool befriends(Sema* s, u32 base, u32 key, u32 derived) {
     return false;
 }
 
+// Whether a class is a base class subobject twice under `bases`, at any depth: `seen` holds the `*count` looked at so far.
+// (Where there are more than fit, or bases that are not known, no.)
+static bool repeated_base(Sema* s, const BaseSpec* bases, u32 base_count, Entity* seen, u32* count, u32 depth) {
+    for (u32 i = 0; i < base_count && depth <= 16; ++i) {
+        const Entity base = {bases[i].decl, bases[i].inst};
+        if (base.decl == 0) continue;  // (a lambda's closure)
+        for (u32 k = 0; k < *count; ++k) {
+            if (seen[k].decl == base.decl && seen[k].inst == base.inst) return true;
+        }
+        if (*count == 64) return false;
+        seen[(*count)++] = base;
+        u32 def = 0;
+        u32 env = 0;
+        const BaseSpec* theirs = nullptr;
+        u32 their_count = 0;
+        Why why = Why::None;
+        if (class_pattern(s, base.decl, base.inst, &def, &env, &why) && class_bases(s, def, env, &theirs, &their_count, &why) &&
+            repeated_base(s, theirs, their_count, seen, count, depth + 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[def];
@@ -475,6 +507,12 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
         }
     }
     if (bases_with_fields > 1) facts |= kClassNotStandardLayout;
+    // (Nor has it standard layout where two of its base class subobjects are of one class, [class.prop]/3.)
+    if (base_count > 1) {
+        Entity seen[64] = {};
+        u32 seen_count = 0;
+        if (repeated_base(s, bases, base_count, seen, &seen_count, 0)) facts |= kClassNotStandardLayout;
+    }
     bool own_fields = false;
     bool own_default = false;
     bool declares_move = false;
@@ -513,11 +551,12 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 if (ct.kind == TypeKind::RValueRef) facts |= kClassDeletedCopy;
             } else if ((qt_quals(canonical(s, type)) & kQualConst) && member.init == 0) {
                 facts |= kClassReferenceOrConst;
-            } else if (ct.kind == TypeKind::Closure) {
-                // (A lambda that captures has a deleted copy assignment, [expr.prim.lambda.closure]/13,
-                // so the class's defaulted one is deleted too. Nor has it a default constructor.)
-                facts |= closure_facts(s, type, depth + 1) & ~(member.init == 0 ? 0u : kClassDeletedDefault);
             }
+            // (A lambda that captures, or an array of them, has a deleted copy assignment, [expr.prim.lambda.closure]/13, so
+            // the class's defaulted one is deleted too. Nor has it a default constructor.)
+            QualType element = type;
+            while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
+            if (canonical_type(s, element).kind == TypeKind::Closure) facts |= closure_facts(s, element, depth + 1) & ~(member.init == 0 ? 0u : kClassDeletedDefault);
             Entity cls = {};
             if (member_class(s, type, &cls)) {
                 u32 inner = 0;
@@ -4158,9 +4197,15 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
             }
             break;
         }
-        case Trait::IsCompleteType: {
+        // (__is_bitwise_cloneable, as clang has it: any object memcpy can copy, one with a vptr too,
+        // so whether its type is complete. A reference is, and an array of unknown bound of what is.)
+        case Trait::IsCompleteType:
+        case Trait::IsBitwiseCloneable: {
             const Type element = element_type(s, t0, &q0);
-            if (is_void || (c0.kind == TypeKind::Array && (c0.flags & kTypeIncomplete))) {
+            const bool cloned = trait == Trait::IsBitwiseCloneable;
+            if (cloned && is_ref) {
+                result = Answer::Yes;
+            } else if (is_void || (!cloned && c0.kind == TypeKind::Array && (c0.flags & kTypeIncomplete))) {
                 result = Answer::No;
             } else if (element.kind != TypeKind::Record) {
                 result = Answer::Yes;

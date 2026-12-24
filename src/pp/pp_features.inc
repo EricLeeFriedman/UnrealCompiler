@@ -372,6 +372,7 @@ const Feature kHasBuiltin[] = {
     {"__is_array", 1},
     {"__is_assignable", 1},
     {"__is_base_of", 1},
+    {"__is_bitwise_cloneable", 1},
     {"__is_bounded_array", 1},
     {"__is_class", 1},
     {"__is_complete_type", 1},

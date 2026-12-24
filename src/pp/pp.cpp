@@ -2094,6 +2094,27 @@ bool pp_presumed(Pp* pp, u32 loc, Str* file, u32* line) {
     return true;
 }
 
+bool pp_in_macro_definition(Pp* pp, u32 loc) {
+    if (loc >= kPpScratchBase) return true;
+    u32 index = tu_file_at(pp, loc);
+    const PpTuFile& f = pp->tu_files.data[index];
+    PpFile* tables = f.file != 0 ? &pp->session->files.data[f.file] : &pp->predefines;
+    u32 line = pp_file_line(pp->session, tables, loc - f.loc_base);
+    const char* text = tables->text.data;
+    // To the first line of the directive: each line before it ends in a backslash.
+    while (line > 1) {
+        u32 end = tables->line_starts[line - 1];
+        while (end > 0 && (text[end - 1] == '\n' || text[end - 1] == '\r' || text[end - 1] == ' ' || text[end - 1] == '\t')) --end;
+        if (end == 0 || text[end - 1] != '\\') break;
+        --line;
+    }
+    u32 at = tables->line_starts[line - 1];
+    while (text[at] == ' ' || text[at] == '\t') ++at;
+    if (text[at] != '#') return false;
+    for (++at; text[at] == ' ' || text[at] == '\t';) ++at;
+    return at + 6 <= tables->text.len && __builtin_memcmp(text + at, "define", 6) == 0;
+}
+
 bool pp_in_system_header(Pp* pp, u32 loc) {
     if (loc >= kPpScratchBase) return false;
     return pp->tu_files.data[tu_file_at(pp, loc)].system != 0;

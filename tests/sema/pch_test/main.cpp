@@ -1,5 +1,10 @@
 // The main file of the precompiled-header test (pch_test.py): it completes a class the
 // prefix declares, and uses what the prefix defines.
+union MainWords {
+    int* __uptr;
+    int* __sptr;
+};
+unsigned long long both_words() { return sizeof(PrefixWords) + sizeof(MainWords); }
 struct Forward {
     char c;
     long long a;

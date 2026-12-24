@@ -815,6 +815,42 @@ TEST(sema_warns_of_a_deprecated_member_and_not_of_its_neighbours) {
     CHECK_EQ(told(text, kWarnDeprecatedDeclarations, DiagCode::DeprecatedDeclaration), 4u);
 }
 
+TEST(sema_warns_of_a_variable_that_is_only_written) {
+    const char* text =
+        "struct S { int v; };\n"
+        "void f(int p, int q, int& r) {\n"
+        "    int a; a = 1; int b = 0; b += 2; int c = 0; c++; q = 3;\n"  // a, b, c and q
+        "    int d = 0; d = 1; int e = d; int g; g = (e = 2); volatile int h = 0; h++; r = 1;\n"  // g
+        "    S s; s = S(); __attribute__((unused)) int i; i = 0; int j = 0; (void)j; p = p + 1;\n"
+        "}\n";
+    CHECK_EQ(told(text, kWarnUnusedButSetVariable, DiagCode::UnusedButSetVariable), 4u);
+    CHECK_EQ(told(text, kWarnUnusedButSetParameter, DiagCode::UnusedButSetParameter), 1u);
+}
+
+TEST(sema_says_nothing_of_a_variable_that_may_be_read) {
+    const char* text =
+        "int g(); void f([[maybe_unused]] int p, [[maybe_unused, gnu::unused]] int q) {\n"
+        "    p = 1; q = 1; [[maybe_unused]] int a, b; a = 1; b = 1; [[gnu::unused]] int c; c = 1; [[maybe_unused]] int u;\n"
+        "    int d; d = 1; auto l = [d] {}; if (int e = g()) e = 1; while (int w = g()) w = 0;\n"
+        "    int h; g(), h = 1; int i; ((i = 2)); int j = 0; for (;; j++, g()) {} int arr[2] = {}; for (int x : arr) x = 1;\n"
+        "}\n";
+    CHECK_EQ(told(text, kWarnUnusedButSetVariable, DiagCode::UnusedButSetVariable), 0u);
+    CHECK_EQ(told(text, kWarnUnusedButSetParameter, DiagCode::UnusedButSetParameter), 0u);
+    CHECK_EQ(told(text, kWarnUnusedVariable, DiagCode::UnusedVariable), 0u);
+    CHECK_EQ(told("void f(int a, int b) { a == b, a; }\n", kWarnUnusedComparison, DiagCode::UnusedComparison), 0u);
+}
+
+TEST(sema_warns_of_a_comparison_whose_result_is_thrown_away) {
+    const char* text =
+        "struct A { bool operator==(const A&); void operator!=(int); };\n"
+        "#define EQ(x, y) (x) == (y)\n"
+        "void f(int x, A a) {\n"
+        "    x == 1; x < 2; a == a;\n"  // three
+        "    (void)(x == 1); bool b = x != 1; a != 1; EQ(x, 5); x = x >= 1;\n"
+        "}\n";
+    CHECK_EQ(told(text, kWarnUnusedComparison, DiagCode::UnusedComparison), 3u);
+}
+
 TEST(warning_flags_turn_warnings_on_and_off_in_order) {
     u32 w = 0;
     CHECK_EQ(sema_apply_warning_flag(w, str_lit("/W4")), 0u);
@@ -828,6 +864,8 @@ TEST(warning_flags_turn_warnings_on_and_off_in_order) {
     w = sema_apply_warning_flag(w, str_lit("-Wno-tautological-compare"));
     w = sema_apply_warning_flag(w, str_lit("-Wno-inaccessible-base"));
     w = sema_apply_warning_flag(w, str_lit("-Wno-unused-result"));
+    w = sema_apply_warning_flag(w, str_lit("-Wno-unused-comparison"));
+    w = sema_apply_warning_flag(w, str_lit("-Wno-unused-but-set-variable"));
     CHECK_EQ(w, 0u);
     w = sema_apply_warning_flag(w, str_lit("-Wunused"));
     CHECK((w & kWarnUnusedVariable) != 0);

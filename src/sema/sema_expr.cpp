@@ -13686,11 +13686,10 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
     if (to_ref) {
         const Type target = canonical_type(s, tc.a);
         if (target.kind == TypeKind::Function || !glvalue) return -1;
-        if (!is_static) return 1;
-        const bool taken = tc.kind == TypeKind::RValueRef || from.category == kLvalue;
+        if (!is_static) return word == Kw::const_cast_ && tc.kind == TypeKind::LValueRef && from.category != kLvalue ? 0 : 1;
+        const bool taken = tc.kind == TypeKind::RValueRef || from.category == kLvalue || (qt_quals(canonical(s, tc.a)) & kQualMask) == kQualConst;
         const bool drops = drops_qualifiers(s, from.type, tc.a);
         if (target.kind != TypeKind::Record || fc.kind != TypeKind::Record) return similar_types(s, tc.a, from.type) ? (taken && !drops ? 1 : 0) : -1;
-        if (!taken) return -1;
         // (To the class itself or a base of it, or from a class down to one derived from it.)
         const Entity given = {fc.a, fc.d};
         const Entity wanted = {target.a, target.d};
@@ -13699,7 +13698,8 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
         bool is_virtual = false;
         if (!base_subobjects(s, wanted, given, &up, &is_virtual) || !base_subobjects(s, given, wanted, &down, &is_virtual)) return -1;
         if (up == 0 && down == 0) return -1;
-        if (drops) return 0;
+        if (drops || !taken) return 0;
+        if (up == 0 && tc.kind == TypeKind::LValueRef && from.category != kLvalue) return 0;
         if (up != 0) return base_conversion_barred(s, given, wanted) ? -1 : 1;
         if (down > 1 || is_virtual) return 0;
         return base_conversion_barred(s, wanted, given) ? -1 : 1;

@@ -2361,6 +2361,19 @@ static int binding_order(Sema* s, Type a, Type b, u32 argc) {
     return a_better ? 1 : -1;
 }
 
+// Whether each of the arguments is of the very type of its parameter of function type `ft`, or
+// of what that refers to: no conversion binds them better.
+static bool takes_exactly(Sema* s, const Type& ft, const Expr* args, u32 argc) {
+    if (ft.c < argc) return false;
+    for (u32 i = 0; i < argc; ++i) {
+        QualType param = canonical(s, s->type_lists.data[ft.b + i]);
+        const Type pt = type_of(s, param);
+        if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) param = canonical(s, pt.a);
+        if (args[i].type == 0 || (param & ~kQualMask) != (canonical(s, args[i].type) & ~kQualMask)) return false;
+    }
+    return true;
+}
+
 // The template parameter that type `type` is, with any pointers, a reference and qualifiers around it; 0 if it is
 // anything else.
 static u32 plain_parameter_of(Sema* s, QualType type) {
@@ -2444,10 +2457,16 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 }
                 if (!converts) continue;
                 QualType made = canonical(s, ft.a) & ~kQualMask;
-                if (guided != 0 && made != guided) return 0;
+                if (guided != 0 && made != guided) {
+                    // (The one that binds the arguments better; of two alike, the one that is no
+                    // template, [over.match.best]/2.4.)
+                    int order = guided_deduced.kind == TypeKind::Function ? binding_order(s, ft, guided_deduced, argc) : 0;
+                    if (order < 0) continue;
+                    if (order == 0 && guided_guide == 0) return 0;
+                }
                 guided = made;
                 guided_written = Type{};
-                guided_deduced = Type{};
+                guided_deduced = ft;
                 guided_guide = 0;
                 continue;
             }
@@ -2476,6 +2495,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             const Type wt = written != 0 ? canonical_type(s, written) : Type{};
             if (guided != 0 && made != guided) {
                 int order = guided_deduced.kind == TypeKind::Function ? binding_order(s, ft, guided_deduced, argc) : 0;
+                if (order == 0 && guided_guide == 0 && guided_written.kind != TypeKind::Function) continue;  // (the one that is no template)
                 if (order == 0 && wt.kind == TypeKind::Function && guided_written.kind == TypeKind::Function) order = guide_order(s, wt, guided_written, argc);
                 // (Or by deducing each from the other, as function templates are ordered:
                 // "priority_queue(_Iter, _Iter)" over "priority_queue(_Pr, _Container)".)
@@ -2500,6 +2520,18 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             if (implicit != 0 && (canonical(s, implicit) & ~kQualMask) != guided && ctor_written.kind == TypeKind::Function &&
                 guide_order(s, ctor_written, guided_written, argc) > 0 && resolve_constructor(s, implicit, args, argc, false, false).kind == Overload::Chosen) {
                 return implicit;
+            }
+        }
+        if (guided != 0 && guided_guide == 0 && guided_written.kind != TypeKind::Function && guided_deduced.kind == TypeKind::Function) {
+            // (A guide that is no template loses to a constructor's that binds the arguments
+            // better, "G(char, int) -> G<int>" to "G(T, int)" given a double.)
+            Type ctor_written = {};
+            QualType implicit = deduce_class_with(s, tmpl, parent, args, argc, tok, preset, preset_count, guides_before, true, &ctor_written);
+            if (implicit != 0 && (canonical(s, implicit) & ~kQualMask) != guided) {
+                OverloadResult r = resolve_constructor(s, implicit, args, argc, false, false);
+                QualType type = r.kind == Overload::Chosen && r.decl != 0 ? decl_type(s, r.decl, r.inst) : 0;
+                const Type ct = type != 0 && !is_unresolved(s, type) ? type_of(s, type_of(s, type).canonical) : Type{};
+                if (ct.kind == TypeKind::Function && takes_exactly(s, ct, args, argc) && !takes_exactly(s, guided_deduced, args, argc)) return implicit;
             }
         }
         if (guided != 0) return guided;

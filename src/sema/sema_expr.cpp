@@ -19518,6 +19518,22 @@ bool body_coroutine(Typer* t, Coroutine* out) {
         return false;
     }
     if (!co_member_call(s, function, self, str_lit("unhandled_exception"), 0, nullptr, 0, &out->unhandled_exception, &ignored)) return false;
+    if (co_has_member(s, out->promise, str_lit("get_return_object_on_allocation_failure")) &&
+        !co_member_call(s, function, self, str_lit("get_return_object_on_allocation_failure"), 0, nullptr, 0, &out->allocation_failure, &ignored)) {
+        return false;
+    }
+    return true;
+}
+
+bool coroutine_promise_constructor(Typer* t, const Coroutine& co, const Expr* args, u32 count, CoCall* out) {
+    Sema* s = t->s;
+    *out = {};
+    if (count == 0 || canonical_type(s, co.promise).kind != TypeKind::Record) return false;
+    OverloadResult r = resolve_constructor(s, co.promise, args, count, false, false);
+    if (r.kind != Overload::Chosen || r.decl == 0) return false;
+    out->fn = r.decl;
+    out->inst = r.inst;
+    want_body(s, r.decl, r.inst);
     return true;
 }
 
@@ -19690,9 +19706,9 @@ static int class_ordering(Sema* s, u32 fn, QualType type) {
 }
 
 // What "auto operator<=>(...) const = default;" returns, for a class (of no class template, or
-// in `inst`, the instance of one it is written in) with no bases whose members are numbers,
-// enums, pointers, classes compared by an operator<=> that gives a comparison category, and
-// arrays of those: the common comparison category of the members' ([class.spaceship]/2),
+// in `inst`, the instance of one it is written in) with no virtual bases, whose bases and members
+// are numbers, enums, pointers, classes compared by an operator<=> that gives a comparison
+// category, and arrays of those: the common comparison category of theirs ([class.spaceship]/2),
 // std::strong_ordering where all are, std::partial_ordering if any is (a floating number is),
 // else std::weak_ordering. 0 for any other.
 static QualType defaulted_ordering(Sema* s, u32 fn, u32 inst) {
@@ -19706,8 +19722,15 @@ static QualType defaulted_ordering(Sema* s, u32 fn, u32 inst) {
     if (inst == 0 && ((p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, cls))) return 0;
     Why why = Why::None;
     const RecordLayout* layout = layout_of(s, cls, inst, &why);
-    if (layout == nullptr || layout->base_count != 0 || (layout->flags & kLayoutUnion)) return 0;
+    if (layout == nullptr || layout->vbase_count != 0 || (layout->flags & kLayoutUnion)) return 0;
     int category = 0;  // 0 strong, 1 weak, 2 partial
+    for (u32 i = 0; i < layout->base_count; ++i) {
+        const BasePlace base = s->bases.data[layout->first_base + i];
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        int own = bl != nullptr ? class_ordering(s, fn, type_record(s, tag_key(s, bl->name_decl != 0 ? bl->name_decl : bl->decl), bl->inst)) : -1;
+        if (own < 0) return 0;
+        category = max_of(category, own);
+    }
     for (u32 i = 0; i < layout->field_count; ++i) {
         u32 field = s->field_decls.data[layout->first_field + i];
         QualType type = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, inst) : 0;

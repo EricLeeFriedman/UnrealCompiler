@@ -25811,7 +25811,7 @@ bool names_this(Emit* e, u32 node, u32 depth) {
     if (n.kind == NodeKind::Name && named != 0) {
         const Decl& d = p->decls.data[named];
         bool member = p->scopes.data[d.scope].kind == ScopeKind::Class && !(d.flags & kDeclFriend);
-        if (member && d.kind == DeclKind::Field) return true;
+        if (member && (d.kind == DeclKind::Field || d.kind == DeclKind::Property)) return true;
         if (member_function_name(p, named) && overloads_need_this(e, named, tok_is(s, n.tok - 1, Tok::ColonColon))) return true;
     }
     if (n.kind == NodeKind::DeclStmt) {
@@ -25836,7 +25836,7 @@ bool names_this(Emit* e, u32 node, u32 depth) {
             if (ref == 0) continue;
             const Decl& d = p->decls.data[ref];
             bool member = p->scopes.data[d.scope].kind == ScopeKind::Class && !(d.flags & kDeclFriend);
-            if (member && d.kind == DeclKind::Field) return true;
+            if (member && (d.kind == DeclKind::Field || d.kind == DeclKind::Property)) return true;
             if (member && (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate)) {
                 u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : ref;
                 if (fn != 0 && !has_specifier(s, member_declaration(s, fn, 0), Kw::static_)) return true;

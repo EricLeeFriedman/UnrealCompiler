@@ -48,6 +48,12 @@ int review_points() {
     decltype(d.p) e = 1; out += (int)sizeof(e);
     return out;
 }
+struct Ptr { int d[3]; int a; int* G() { return d; } __declspec(property(get=G)) int* p; int H() const { return a; } __declspec(property(get=H)) int h;
+    int captured() { auto l = [&](int k) { return h * k; }; auto m = [=] { return h + 1; }; return l(10) + m(); } };
+int pointer_points() {
+    Ptr v = {{1, 2, 3}, 4}; v.p[0] = 5; v.p[0]++; v.p[1] += 10; *v.p = *v.p + 1;
+    return v.d[0] * 100 + v.d[1] + v.p[2] + v.captured() * 1000;
+}
 P& pick(P& p) { note(7); return p; }
 int idx(int v) { note(v); return v; }
 int val() { note(8); return 5; }
@@ -79,5 +85,6 @@ int run() {
     out += (int)sizeof(P) + (int)sizeof(p.x) + (int)__builtin_offsetof(P, v_);
     int chain; chain = p.at[1][1] = 4; out += chain;
     out += review_points();
+    out += pointer_points();
     return out;
 }

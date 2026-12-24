@@ -620,9 +620,10 @@ class Program:
             return f"{to} = ({type})({unsigned(promoted(type))}({to}) {r.choice('+-*')} {a.text});"
         if kind < .6:
             return f"{to} {r.choice('&|^')}= {a.text};"
+        field = "." in to  # (perhaps a bit-field, which is an int in a sum or a shift, if it fits in one)
         if kind < .8:
-            return f"{to} {r.choice(('<<', '>>'))}= {r.randrange(INTS[type][0])};"
-        if INTS[type][0] < 32 or type[0] == "u":  # (the sum is of ints, which it can't overflow)
+            return f"{to} {r.choice(('<<', '>>'))}= {r.randrange(min(INTS[type][0], 32 if field else 64))};"
+        if INTS[type][0] < 32 or (type[0] == "u" and not field):  # (the sum is of ints, which it can't overflow)
             small = Value(f"({type if type[0] == 'u' else 'i16'})(i16){a.text}", "i16")
             return f"{to} {r.choice('+-')}= {small.text};" if r.random() < .5 else f"({to}){r.choice(('++', '--'))};"
         return f"{to} = {a.text};"
@@ -1141,7 +1142,8 @@ def compare(args, folder, text, backends, frontends):
                 continue
             build(args, "llvm-O2", module, os.path.join(folder, "llvm-O2.obj"))
             if result(args, [os.path.join(folder, "llvm-O2.obj")])[:2] != expected[:2]:
-                return "disputed", "LLVM -O2 differs from -O0 too", frontend, backend
+                same = result(args, [os.path.join(folder, "llvm-O2.obj")])[:2] == got[:2]
+                return "disputed", "LLVM -O2 differs from -O0 too" + (" and agrees with us" if same else ""), frontend, backend
             lines = [(a, b) for a, b in zip(expected[1].splitlines(), got[1].splitlines()) if a != b]
             return "different", f"exit status {got[0]}; first line that differs: {lines[0] if lines else 'none'}. {got[2][:300]}", frontend, backend
     return "same", "", "", ""

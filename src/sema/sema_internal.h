@@ -855,6 +855,7 @@ int trailing_clause_holds(Sema* s, u32 fn, u32 inst);
 int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn);
 // Whether class `type` has a pure virtual function that is not overridden.
 bool class_is_abstract(Sema* s, QualType type);
+bool class_deletes_without_virtual_destructor(Sema* s, u32 decl, u32 inst);
 
 // A range-based for, "for (T x : r) body", as the statements it stands for:
 //   auto&& range = r; auto it = begin; auto end = end;

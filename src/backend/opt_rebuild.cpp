@@ -1955,6 +1955,37 @@ bool is_never_read(const Rebuild* r, Operand address) {
     return !s.read && !s.escaped && !s.split && opt_may(r->o, OPT_PROMOTE);
 }
 
+// A copy of what is known is as many stores of it: read whole where it was just written in parts, the processor would wait until the parts
+// are in the cache. And what is stored that way can be known, and written over, by itself.
+bool write_known(Rebuild* r, const CallArg* args, u64 size) {
+    constexpr u32 MOST_KNOWN = 6;
+    constexpr u64 MOST_BYTES = 64;
+    if (args[1].type != T_PTR || size > MOST_BYTES) return false;
+    const Where from = where_is(r, get(r, args[1].value), size);
+    Known parts[MOST_KNOWN] = {};
+    u32 count = 0;
+    for (u64 at = 0; at < size;) {
+        const i64 offset = from.offset + static_cast<i64>(at);
+        const Known* part = nullptr;
+        for (u32 k = 0; k < r->known_count && !part; k++) {
+            const Known& known = r->known[k];
+            if (known.base == from.base && known.offset == offset && known.type != T_VOID && known.size && known.size <= size - at) part = &known;
+        }
+        if (!part || count == (size > 16 ? MOST_KNOWN : 2)) return false;
+        parts[count++] = *part;
+        at += part->size;
+    }
+    if (!opt_may(r->o, OPT_FORWARD)) return false;
+    const Operand to = get(r, args[0].value);
+    u64 at = 0;
+    for (u32 k = 0; k < count; k++) {
+        const Operand address = at ? make(r, OP_PTRADD, T_I64, to, int_operand(r->m, T_I64, static_cast<i64>(at))) : to;
+        store(r, parts[k].type, parts[k].value, address, align_flags(r->m, args[0].attrs, at));
+        at += parts[k].size;
+    }
+    return true;
+}
+
 // memcpy, memmove, memset. False when it stays a call.
 bool write_copy(Rebuild* r, u32 i) {
     Module* m = r->m;
@@ -2003,6 +2034,7 @@ bool write_copy(Rebuild* r, u32 i) {
     if (!opt_on(r->o, OPT_FORWARD) || call->arg_count != 4 || args[0].type != T_PTR || !int_value(m, get(r, args[2].value), args[2].type, &size) ||
         !int_value(m, args[3].value, T_I1, &is_volatile) || is_volatile) return false;
     if (size == 0) return true;
+    if (!is_set && size > 0 && write_known(r, args, static_cast<u64>(size))) return true;
     if (size > 16 || !is_pow2(static_cast<u64>(size))) return false;
     TypeId type = size == 1 ? T_I8 : size == 2 ? T_I16 : size == 4 ? T_I32 : size == 8 ? T_I64 : type_vector(m, T_I64, 2);
     Operand moved = 0;
@@ -2199,8 +2231,22 @@ void write_call(Rebuild* r, u32 i) {
         i64 size = 0;
         bool known = int_value(m, out_args[2].value, out_args[2].type, &size) && size >= 0;
         const Where to = where_is(r, out_args[0].value, known ? static_cast<u64>(size) : ~u64{0});
+        // (What was known where it is read is so where it is written.)
+        Known copied[8] = {};
+        u32 count = 0;
+        const Where from = where_is(r, intrinsic == I_MEMSET ? out_args[0].value : out_args[1].value, to.size);
+        for (u32 k = 0; k < r->known_count && count < 8 && known && intrinsic != I_MEMSET; k++) {
+            const Known& x = r->known[k];
+            if (x.base == from.base && x.type != T_VOID && x.offset >= from.offset && x.offset + static_cast<i64>(x.size) <= from.offset + size) copied[count++] = x;
+        }
         forget(r, to);
         if (zeroes) remember(r, to, T_VOID, 0);
+        for (u32 k = 0; k < count; k++) {
+            Where w = to;
+            w.offset += copied[k].offset - from.offset;
+            w.size = copied[k].size;
+            remember(r, w, copied[k].type, copied[k].value);
+        }
         return;
     }
     if (!(flags & SYM_READS)) forget_shared(r);

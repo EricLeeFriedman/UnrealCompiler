@@ -294,6 +294,10 @@ void widen_loads(FnCg* c) {
         if (inst.op != OP_ZEXT) continue;
         if (const u32 at = loaded(inst)) const_cast<Inst&>(c->insts[at]).flags &= static_cast<u16>(~LOAD_SIGNED);
     }
+    // (Of what a function looks like that is generated again, too, where they are replaced already.)
+    for (u32 i = c->f->arg_count; i < n; i++) {
+        if (c->insts[i].op == OP_LOAD && (c->insts[i].flags & LOAD_SIGNED)) c->values[i].size = 8;
+    }
     Temp temp = temp_begin(c->scratch);
     Array<Operand*> slots = {};
     slots.init(c->scratch);
@@ -308,7 +312,6 @@ void widen_loads(FnCg* c) {
             const u32 at = loaded(inst);
             if (!at || !(c->insts[at].flags & LOAD_SIGNED) || !in_one_part(c, at, made)) continue;
             *slot = inst.a;
-            c->values[at].size = 8;
         }
     }
     temp_end(temp);

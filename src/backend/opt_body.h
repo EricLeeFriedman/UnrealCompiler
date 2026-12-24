@@ -202,6 +202,7 @@ bool fixed_alloca(Opt* o, const Inst& inst, u64* size);
 // Each reads `in` and writes `out`, but for one. False: there was nothing to do, and `out` was not touched.
 bool opt_inline(Opt* o, const View& in, Body* out, Operand* personality);
 bool opt_unroll(Opt* o, const View& in, Body* out);
+bool opt_unroll_turned(Opt* o, const View& in, Body* out);  // (of what opt_clean or opt_thread wrote)
 bool opt_turn(Opt* o, const View& in, Body* out);
 // The last one: a branch on two tests joined by "and" or "or" becomes two, and what a way out of a loop gives the phis it
 // goes to is given in a block of its own.

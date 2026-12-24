@@ -210,6 +210,9 @@ object's, rather than from a place in the frame where it was stored as the membe
 clean-ups too: an object whose address no call is given can be in registers. The body of one that is `noexcept` loses its pads there, as what a
 clean-up throws ends the program anyway (the C++ runtime sees to it).
 
+**Copies of what is known** (`write_known`). A copy of up to 64 bytes from where at most six known values are, and nothing else, is as many stores
+of those. The processor would wait for the parts of what it is to read whole right after they were stored one by one. What is known in part is known after the copy as well.
+
 **Zeroes.** What `memset` filled with zeroes is remembered (a `Known` of type `T_VOID`, any number of bytes; what is written into it leaves the
 parts before and after). A load there is a zero, and a zero is not stored there again (`zero_there`): `T x{}` fills an object, and its
 constructor and those of its members often do the same.
@@ -232,7 +235,9 @@ around at most 16 times, is written out: one copy of its body for each round, wh
 instructions that will still be there, counted without what folds in each copy). The test may be the first half of
 `a && b`, and the loop may be left early. Loops inside go first, three deep, so a product of 4x4 matrices has no
 loop left. The counter is a constant in each copy, so what was computed from it folds. It took `cull.simd` from 1.31 to
-1.03 times `-O2`'s time. A loop that calls a function that was not inlined stays one.
+1.03 times `-O2`'s time. A loop that calls a function that was not inlined stays one. A loop whose
+number of rounds is only known after the rebuild, as when it is an argument of a function that was copied in, is written out then (`opt_unroll_turned`): its variables
+are phis, so each copy gets those, given what the copy before leaves.
 
 **Counters that index** (`opt_widen.cpp`). `a[i]` with an `i` of 32 bits widens it with its sign in every round, because an
 address has 64 bits. A counter that may not overflow (`nsw`) is counted in 64 bits instead, with what is a constant or unchanging

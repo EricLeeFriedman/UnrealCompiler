@@ -868,10 +868,11 @@ void optimize_function(Driver* d, u32 index) {
         opt_jumps(o, &bodies[1]);
         bool chose = opt_clean(o, body_view(&bodies[1], o), &bodies[2]);
         for (u32 round = 0; round < MOST_THREADED; round++) {
-            Body threaded = {}, cleaned = {}, rebuilt = {};
-            const bool found = opt_thread(o, body_view(&bodies[2], o), &threaded);
-            if (!found && !chose) break;
-            if (opt_rebuild(o, body_view(found ? &threaded : &bodies[2], o), &rebuilt)) {
+            Body threaded = {}, written_out = {}, cleaned = {}, rebuilt = {};
+            Body* last = opt_thread(o, body_view(&bodies[2], o), &threaded) ? &threaded : &bodies[2];
+            if (opt_unroll_turned(o, body_view(last, o), &written_out)) last = &written_out;
+            if (last == &bodies[2] && !chose) break;
+            if (opt_rebuild(o, body_view(last, o), &rebuilt)) {
                 opt_clean(o, body_view(&rebuilt, o), &cleaned);
                 rebuilt = {};
                 opt_rebuild(o, body_view(&cleaned, o), &rebuilt);

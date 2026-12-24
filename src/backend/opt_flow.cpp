@@ -423,6 +423,75 @@ void compute_before(Jumps* j, u32 i, const u32* user) {
     }
 }
 
+// Whether the loop that is block `k` alone is over some time, by the counter its end compares: one that goes by one comes to
+// any number. `around`: whether the compare is true for another round.
+bool comes_to_an_end(const Jumps* j, u32 k, const Inst& test, bool around) {
+    const Body* b = j->b;
+    const u32 first = b->blocks.data[k].first_inst, last = first + b->blocks.data[k].inst_count;
+    const auto is_inside = [&](Operand v) { return is_value(v) && op_payload(v) - 1 >= first && op_payload(v) - 1 < last; };
+    const Operand sides[] = {resolved(j->o, test.a), resolved(j->o, test.b)};
+    if (test.op != OP_ICMP || is_inside(sides[0]) == is_inside(sides[1])) return false;
+    const u8 predicate = around ? test.sub : opposite(test.sub);
+    const Operand counter = is_inside(sides[0]) ? sides[0] : sides[1];
+    // The counter as a round starts, and as it ends.
+    const Inst* start = &b->insts.data[op_payload(counter) - 1];
+    if (start->op == OP_ADD) {
+        const Operand of = resolved(j->o, start->a);
+        if (!is_inside(of)) return false;
+        start = &b->insts.data[op_payload(of) - 1];
+    }
+    if (start->op != OP_PHI) return false;
+    const u32 e = entry_from(b, *start, k);
+    const Operand next = e == OPT_NONE ? 0 : resolved(j->o, b->extra.data[start->a + 2 * e]);
+    if (!is_inside(next)) return false;
+    const Inst& step = b->insts.data[op_payload(next) - 1];
+    i64 by = 0;
+    const Operand from = step.op == OP_ADD ? resolved(j->o, step.a) : 0;
+    if (!is_value(from) || &b->insts.data[op_payload(from) - 1] != start || !int_value(j->o->m, step.b, step.type, &by) || (by != 1 && by != -1)) return false;
+    // (Another number may be added to it for the compare, but then it is not the one that is compared when it cannot go around.)
+    if (predicate == P_ULE || predicate == P_UGE) return false;
+    return (predicate != P_SLE && predicate != P_SGE) || ((step.flags & F_NSW) && (counter == from || counter == next));
+}
+
+// A loop of one block that only makes numbers, of which nothing else uses any, is not gone through, as where the destructors
+// of an array's elements do nothing. The block is empty then.
+void drop_loops(Jumps* j) {
+    Opt* o = j->o;
+    Body* b = j->b;
+    const u32 n = b->blocks.count;
+    const View view = body_view(b, o);
+    for (u32 k = 1; k < n; k++) {
+        Block* block = &b->blocks.data[k];
+        const Inst end = *end_of(b, k);
+        if (end.op != OP_CONDBR || (end.b == k) == (end.type == k) || block->inst_count > 16) continue;
+        const Operand condition = resolved(o, end.a);
+        const u32 first = block->first_inst, last = first + block->inst_count;
+        if (!is_value(condition) || op_payload(condition) - 1 < first || op_payload(condition) - 1 >= last) continue;
+        bool only_numbers = true;
+        for (u32 i = first; i + 1 < last && only_numbers; i++) only_numbers = is_removable(o, view, b->insts.data[i]);
+        if (!only_numbers || !comes_to_an_end(j, k, b->insts.data[op_payload(condition) - 1], end.b == k)) continue;
+        const auto is_inside = [&](Operand v) { return is_value(v) && op_payload(v) - 1 >= first && op_payload(v) - 1 < last; };
+        bool used = false;
+        for (u32 other = 0; other < n && !used; other++) {
+            const Block& at = b->blocks.data[other];
+            for (u32 i = at.first_inst; other != k && i < at.first_inst + at.inst_count && !used; i++) {
+                if (o->replaced[i]) continue;
+                o->slots.clear();
+                inst_operand_slots(o->m, b->extra.data, &b->insts.data[i], &o->slots);
+                for (const Operand* slot : o->slots) used |= is_inside(resolved(o, *slot));
+            }
+        }
+        for (Operand v : o->followed) used |= is_inside(v);
+        if (used || !opt_may(o, OPT_JUMP)) continue;
+        b->insts.data[first] = make_inst(OP_BR, T_VOID, end.b == k ? end.type : end.b, 0);
+        o->replaced[first] = 0;
+        block->inst_count = 1;
+        for (DebugNote& note : b->notes) {
+            if (is_inside(note.value)) note.value = 0;
+        }
+    }
+}
+
 // A block that only goes on to one with phis goes, where a branch in one other block leads to it and that block does not
 // lead to those phis already.
 void skip_empty(Jumps* j) {
@@ -467,6 +536,7 @@ void opt_jumps(Opt* o, Body* b) {
     j->o = o;
     j->b = b;
     const u32 n = b->blocks.count;
+    drop_loops(j);
     // Blocks that only go on to one without phis.
     u32* forward = push_array<u32>(o->scratch, n);
     bool any = false, decides = false, constants = false;

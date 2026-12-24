@@ -61,6 +61,7 @@ UnrealCompiler/
   README.md
   LICENSE.md                      UnrealCompiler's license (MIT)
   Win64/ucc-build.exe             the build scheduler
+  Win64/ucc-ninja.exe             runs CMake's Ninja builds with that scheduler (ninja.md)
   Win64/ucc-server.exe            the compile server (optional)
   Win64/toolchain/
     bin/ucc.exe                   our frontend (ucc-shim; its version resource says 20.1.8, as UBT checks)

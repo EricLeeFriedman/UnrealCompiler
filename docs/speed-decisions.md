@@ -147,8 +147,8 @@ same bytes with and without them; run that check before suspecting them.
 ### Build order, job count and the memory brake (`ucc-build`)
 - **What it does:** runs every action of the build from one scheduler: costliest chain first,
   from the last build's times or from the size of each module, with a brake on memory.
-- **When it is on:** builds run through `ucc-build`.
-- **Turn it off:** `UCC_BUILD_DISABLE=1` gives UBT's own executor.
+- **When it is on:** builds run through `ucc-build`, and CMake's through `ucc-ninja` ([ninja.md](ninja.md)).
+- **Turn it off:** `UCC_BUILD_DISABLE=1` gives UBT's own executor; for CMake, `CMAKE_MAKE_PROGRAM` set to Ninja.
 - **Effect on the output:** output-neutral: the same commands run, in another order
   (`compare_with_ubt.py`).
 - **Risks:** correctness: a missing dependency between two actions shows up as a race here where
@@ -173,8 +173,8 @@ same bytes with and without them; run that check before suspecting them.
   than 100% busy and memory is 10 points or more short of the memory brake, up to two per logical
   core, and closes slots again when memory gets close
   ([build-scheduler.md](build-scheduler.md#adaptive-job-count)).
-- **When it is on:** builds through `ucc-build` without `--jobs`.
-- **Turn it off:** `--jobs <n>` (fixed count), or `--max-jobs` no higher than `--jobs`; through
+- **When it is on:** builds through `ucc-build` without `--jobs`, and through `ucc-ninja` without `-j`.
+- **Turn it off:** `--jobs <n>` (`-j <n>`; fixed count), or `--max-jobs` no higher than `--jobs`; through
   UBT, `UCC_BUILD_ARGS=--jobs <n>`.
 - **Effect on the output:** output-neutral: the same commands, only started at other times.
 - **Risks:** correctness: the same as more jobs (a missing dependency shows up as a race sooner).
@@ -238,8 +238,8 @@ several threads.
 ### One compiler process for many compiles (workers, `ucc-build`)
 - **What it does:** `ucc-build` keeps one process of our compiler per job and gives it one compile after another, in place of two
   processes for each file.
-- **When it is on:** builds with our own backend (`backend` in `ucc.cfg`, or `UCC_BACKEND`) through `ucc-build`, with at least 100 compiles of ours and no agents.
-- **Turn it off:** `ucc-build --no-workers`.
+- **When it is on:** builds with our own backend (`backend` in `ucc.cfg`, or `UCC_BACKEND`) through `ucc-build` or `ucc-ninja`, with at least 100 compiles of ours and no agents.
+- **Turn it off:** `ucc-build --no-workers`; for `ucc-ninja`, Ninja in its place.
 - **Effect on the output:** output-neutral: `exec.workers` compares objects, dependency files and log with and without.
 - **Risks:** correctness: something one compile leaves in the process could change the next one's object; every arena of a compile is
   given back, and a process whose compile did not succeed ends. Behaviour: a file with an error is tried once more. Binary size: none.

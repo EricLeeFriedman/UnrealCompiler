@@ -31,7 +31,7 @@ class MakePackage(unittest.TestCase):
         self.root = Path(self._temp.name)
         self.build = self.root / "build"
         suffix = ".exe" if os.name == "nt" else ""
-        for sub, name in (("src/exec", "ucc-build"), ("src/server", "ucc-shim"), ("src/server", "ucc-server")):
+        for sub, name in (("src/exec", "ucc-build"), ("src/exec", "ucc-ninja"), ("src/server", "ucc-shim"), ("src/server", "ucc-server")):
             (self.build / sub).mkdir(parents=True, exist_ok=True)
             (self.build / sub / (name + suffix)).write_bytes(name.encode())
         # A stand-in LLVM 20 install (not runnable here): clang-cl, lld-link, headers, runtime
@@ -113,6 +113,7 @@ class MakePackage(unittest.TestCase):
             names = set(z.namelist())
         self.assertIn("UnrealCompiler/ucc-package.txt", names)
         self.assertIn("UnrealCompiler/Win64/ucc-build.exe", names)
+        self.assertIn("UnrealCompiler/Win64/ucc-ninja.exe", names)
 
     def test_llvm_needs_its_license(self):
         (self.root / "llvm" / "LICENSE.TXT").unlink()

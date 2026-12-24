@@ -83,6 +83,7 @@ constexpr Enc
     X_MOVQ = E_F3 | E_0F | 0x7E, X_MOVQ_ST = E_66 | E_0F | 0xD6,
     X_MOVD_TO_XMM = E_66 | E_0F | 0x6E, X_MOVD_FROM_XMM = E_66 | E_0F | 0x7E,  // (reg: the xmm; rm: the general one; E_W: movq)
     X_MOVHLPS = E_0F | 0x12, X_MOVLHPS = E_0F | 0x16,
+    X_MOVHPS = X_MOVLHPS,  // from 8 bytes of memory, to the upper half
     X_MOVMSKPS = E_0F | 0x50, X_MOVMSKPD = E_66 | E_0F | 0x50, X_PMOVMSKB = E_66 | E_0F | 0xD7,  // to a general register
     X_ADDPS = E_0F | 0x58, X_MULPS = E_0F | 0x59, X_SUBPS = E_0F | 0x5C, X_MINPS = E_0F | 0x5D, X_DIVPS = E_0F | 0x5E, X_MAXPS = E_0F | 0x5F,
     X_SQRTPS = E_0F | 0x51, X_RSQRTPS = E_0F | 0x52, X_RCPPS = E_0F | 0x53,
@@ -119,7 +120,13 @@ constexpr Enc
     X_PSHUFB = E_66 | E_0F38 | 0x00, X_PABSB = E_66 | E_0F38 | 0x1C, X_PABSW = E_66 | E_0F38 | 0x1D, X_PABSD = E_66 | E_0F38 | 0x1E,
     X_PCMPEQQ = E_66 | E_0F38 | 0x29, X_PCMPGTQ = E_66 | E_0F38 | 0x37,  // (the second: SSE4.2)
     X_PMINSB = E_66 | E_0F38 | 0x38, X_PMINSD = E_66 | E_0F38 | 0x39, X_PMINUW = E_66 | E_0F38 | 0x3A, X_PMINUD = E_66 | E_0F38 | 0x3B,
-    X_PMAXSB = E_66 | E_0F38 | 0x3C, X_PMAXSD = E_66 | E_0F38 | 0x3D, X_PMAXUW = E_66 | E_0F38 | 0x3E, X_PMAXUD = E_66 | E_0F38 | 0x3F;
+    X_PMAXSB = E_66 | E_0F38 | 0x3C, X_PMAXSD = E_66 | E_0F38 | 0x3D, X_PMAXUW = E_66 | E_0F38 | 0x3E, X_PMAXUD = E_66 | E_0F38 | 0x3F,
+    X_PMOVZXBW = E_66 | E_0F38 | 0x30, X_PMOVZXBD = E_66 | E_0F38 | 0x31, X_PMOVZXBQ = E_66 | E_0F38 | 0x32, X_PMOVZXWD = E_66 | E_0F38 | 0x33,
+    X_PMOVZXWQ = E_66 | E_0F38 | 0x34, X_PMOVZXDQ = E_66 | E_0F38 | 0x35,
+    X_PMOVSXBW = E_66 | E_0F38 | 0x20, X_PMOVSXBD = E_66 | E_0F38 | 0x21, X_PMOVSXBQ = E_66 | E_0F38 | 0x22, X_PMOVSXWD = E_66 | E_0F38 | 0x23,
+    X_PMOVSXWQ = E_66 | E_0F38 | 0x24, X_PMOVSXDQ = E_66 | E_0F38 | 0x25,
+    X_PBLENDVB = E_66 | E_0F38 | 0x10,  // (which bytes: by the top bits of those in xmm0)
+    X_BLENDVPS = E_66 | E_0F38 | 0x14, X_BLENDVPD = E_66 | E_0F38 | 0x15;  // (which lanes: the same)
 // SSE instructions with a byte after them (x_rri, x_rmi).
 constexpr Enc
     X_CMPPS = E_0F | 0xC2,  // (CMPSS, CMPSD, CMPPD: with E_F3, E_F2, E_66)
@@ -130,6 +137,7 @@ constexpr Enc
 constexpr Enc
     X_PALIGNR = E_66 | E_0F3A | 0x0F,
     X_ROUNDPS = E_66 | E_0F3A | 0x08, X_ROUNDPD = E_66 | E_0F3A | 0x09, X_ROUNDSS = E_66 | E_0F3A | 0x0A, X_ROUNDSD = E_66 | E_0F3A | 0x0B,
+    X_BLENDPS = E_66 | E_0F3A | 0x0C, X_BLENDPD = E_66 | E_0F3A | 0x0D, X_PBLENDW = E_66 | E_0F3A | 0x0E,
     X_INSERTPS = E_66 | E_0F3A | 0x21, X_PINSRB = E_66 | E_0F3A | 0x20, X_PINSRD = E_66 | E_0F3A | 0x22;  // (rm: general for the last two; E_W: pinsrq)
 // Shifts of a vector by a constant: x_vshift(which, xmm, by).
 enum VShift : u16 {

@@ -287,7 +287,7 @@ u32 outgoing_size(FnCg* c) {
                     break;
                 }
                 if (u32 which = called_intrinsic(c, call)) {
-                    calls |= intrinsic_calls(which) && !copies_here(c, which, args);
+                    calls |= intrinsic_calls(c, call, which);
                     break;
                 }
                 calls = true;
@@ -744,7 +744,8 @@ void gen_arguments(FnCg* c) {
         c->owner[from] = p.arg + 1;
         v->reg = from;
         def_done(c, p.arg);
-        if (v->reg != NO_REG && !(c->temps & reg_bit(from))) {  // (some variable has this register here; the argument is in the frame)
+        // (Some variable has this register here: the argument is in the frame, or is not needed any more when the variable is made.)
+        if (v->reg != NO_REG && !((c->temps | c->leaving) & reg_bit(from))) {
             c->owner[from] = 0;
             v->reg = NO_REG;
         }

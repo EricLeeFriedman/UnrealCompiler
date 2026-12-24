@@ -20,6 +20,7 @@ constexpr u32 MAX_PARTS = 64;             // of one slot; with more it stays in 
 constexpr u64 MAX_COPY = 128;             // bytes a memcpy to or from a slot may have to be done piece by piece
 constexpr u32 MAX_KNOWN = 32;             // places in memory whose content is remembered
 constexpr i64 ANYWHERE = INT64_MIN;       // an offset that is not known
+constexpr u32 MAX_MEMBERS = 8;            // of a struct that is loaded or stored as one value and gets into parts
 
 // The parts of a slot do not overlap. A load or a store may be of one part, of some bytes of one, or of several.
 struct Part {
@@ -54,7 +55,9 @@ struct Copy {
     u64 value;
 };
 
-struct Side { u32 home, slot; u8 truth; };  // home: the place it is in; slot: of an alloca, plus one; truth: 1 false, 2 true, here
+// home: the place it is in; slot: of an alloca, plus one; truth: 1 false, 2 true, here; half: the last instruction that takes
+// the lower 32 of its 64 bits, plus one.
+struct Side { u32 home, slot; u8 truth; u32 half; };
 struct Known { Operand base, object, value; TypeId type; i64 offset; u64 size; };  // what is in memory. Of type T_VOID: zeroes, any number of them
 struct Snapshot { const Known* known; u32 count; };
 struct Undo { u32 what; u32 old; };
@@ -139,6 +142,29 @@ bool fills_its_bytes(Module* m, TypeId t) {
 bool is_odd(const Module* m, TypeId t) {
     const Type& type = m->types.data[t];
     return type.kind == TY_INT && type.count > 16 && type.count < 64 && type.count % 8 == 0 && type.count != 32;
+}
+
+// A struct or an array of a few members, each of which could be a part of a slot: "{ ptr, i64 }", as functions return it.
+bool has_members(Module* m, TypeId t) {
+    const Type type = m->types.data[t];
+    if ((type.kind != TY_STRUCT && type.kind != TY_ARRAY) || type.count == 0 || type.count > MAX_MEMBERS) return false;
+    for (u64 k = 0; k < type.count; k++) {
+        if (!fills_its_bytes(m, type_member(m, t, k))) return false;
+    }
+    return true;
+}
+// Calls visit(offset, size, type, index) for each member of such a type, or once for what is loaded or stored as it is.
+template <class Visit>
+void visit_members(Module* m, TypeId t, Visit visit) {
+    const Type type = m->types.data[t];
+    if (type.kind != TY_STRUCT && type.kind != TY_ARRAY) {
+        visit(u64{0}, type_store_size(m, t), t, 0u);
+        return;
+    }
+    for (u32 k = 0; k < type.count; k++) {
+        const TypeId member = type_member(m, t, k);
+        visit(type_member_offset(m, t, k), type_store_size(m, member), member, k);
+    }
 }
 
 u32 end_of(const Part& p) { return p.offset + p.size; }
@@ -331,7 +357,10 @@ void find_access(Rebuild* r, u32 i, u32 place, Operand address, u8 kind) {
     if (kind == AC_LOAD || (inst.flags & (MEM_VOLATILE | MEM_ORDER))) s->read = 1;
     if (at == ANYWHERE) s->somewhere = 1;
     const bool odd = is_odd(r->m, inst.type);
-    if (at == ANYWHERE || (inst.flags & (MEM_VOLATILE | MEM_ORDER | MEM_GS | MEM_FS)) || (!odd && !fills_its_bytes(r->m, inst.type))) {
+    bool members = has_members(r->m, inst.type);
+    // (Constants of such types are not taken apart, but for those that are zero or nothing.)
+    if (members && kind == AC_STORE && op_kind(inst.a) == OPK_CONST && op_payload(inst.a) != C_ZERO && !is_undef(r->m, inst.a)) members = false;
+    if (at == ANYWHERE || (inst.flags & (MEM_VOLATILE | MEM_ORDER | MEM_GS | MEM_FS)) || (!odd && !members && !fills_its_bytes(r->m, inst.type))) {
         s->split = 0;
         return;
     }
@@ -341,7 +370,9 @@ void find_access(Rebuild* r, u32 i, u32 place, Operand address, u8 kind) {
         return;
     }
     if (s->split && odd) add_odd(r, s, static_cast<u64>(at), size);
-    else if (s->split) add_part(r, s, static_cast<u64>(at), size, inst.type, false);
+    else visit_members(r->m, inst.type, [&](u64 offset, u64 bytes, TypeId type, u32) {
+        if (s->split) add_part(r, s, static_cast<u64>(at) + offset, bytes, type, false);
+    });
     r->accesses.push(Access{i, place, root, kind});
 }
 
@@ -543,7 +574,9 @@ void settle_parts(Rebuild* r) {
             Slot* s = slot(a.slot);
             const Inst& inst = r->in.insts[a.inst];
             const u64 at = static_cast<u64>(r->at[op_payload(a.kind == AC_LOAD ? inst.a : inst.b) - 1]);
-            if (s && !can_touch(r, s, at, type_store_size(r->m, inst.type), inst.type)) changed |= give_up(s);
+            visit_members(r->m, inst.type, [&](u64 offset, u64 bytes, TypeId type, u32) {
+                if (s && s->split && !can_touch(r, s, at + offset, bytes, type)) changed |= give_up(s);
+            });
         }
     }
     if (changed) {
@@ -601,9 +634,11 @@ void place_phis(Rebuild* r) {
             continue;
         }
         const Inst& inst = r->in.insts[a.inst];
-        const u64 at = static_cast<u64>(r->at[op_payload(a.kind == AC_LOAD ? inst.a : inst.b) - 1]), size = type_store_size(r->m, inst.type);
-        if (a.kind == AC_LOAD) visit_parts(r, a.slot, at, size, use);
-        else visit_parts(r, a.slot, at, size, define);
+        const u64 at = static_cast<u64>(r->at[op_payload(a.kind == AC_LOAD ? inst.a : inst.b) - 1]);
+        visit_members(r->m, inst.type, [&](u64 offset, u64 bytes, TypeId, u32) {
+            if (a.kind == AC_LOAD) visit_parts(r, a.slot, at + offset, bytes, use);
+            else visit_parts(r, a.slot, at + offset, bytes, define);
+        });
     }
     if (!uses.count) return;
     auto by_part = [&](Array<Event>* events, u32** first) {
@@ -674,7 +709,7 @@ void place_phis(Rebuild* r) {
 // ---- writing instructions -------------------------------------------------------------------------
 
 u32 put(Rebuild* r, const Inst& inst) {
-    r->sides.push(Side{r->here, 0, 0});
+    r->sides.push(Side{r->here, 0, 0, 0});
     return body_put(r->out, inst, r->loc);
 }
 
@@ -743,6 +778,7 @@ Operand reuse(Rebuild* r, u32 at) {
 }
 
 Operand load_whole(Rebuild* r, const Inst& inst);
+Operand choose_lanes(Rebuild* r, const Inst& inst);
 
 Operand make(Rebuild* r, u8 op, TypeId type, Operand a, Operand b);
 
@@ -1096,8 +1132,23 @@ Operand settle(Rebuild* r, u32 at, u32 extra_before) {
         value = answer(r, out->insts.data[at]);
         if (value && !opt_may(r->o, OPT_BRANCH)) value = 0;
     }
-    if (!value && opt_on(r->o, OPT_REUSE) && can_reuse(r, out->insts.data[at])) value = reuse(r, at);
-    if (!value) return op_value(at + 1);
+    if (!value && opt_on(r->o, OPT_FOLD) && (out->insts.data[at].op == OP_OR || out->insts.data[at].op == OP_XOR)) {
+        if (Operand chosen = choose_lanes(r, out->insts.data[at])) return chosen;
+    }
+    if (!value && opt_on(r->o, OPT_REUSE) && can_reuse(r, out->insts.data[at])) {
+        Inst* inst = &out->insts.data[at];
+        const bool is_low = inst->op == OP_AND && inst->type == T_I64 && is_value(inst->a);
+        if (i64 kept = 0; is_low && int_value(r->m, inst->b, T_I64, &kept) && kept == 0xFFFFFFFF) {
+            const u32 half = r->sides.data[op_payload(inst->a) - 1].half;
+            if (half && dominates(r, r->sides.data[half - 1].home, r->here)) *inst = make_inst(OP_ZEXT, T_I64, op_value(half), T_I32);
+        }
+        value = reuse(r, at);
+    }
+    if (!value) {
+        const Inst& inst = out->insts.data[at];
+        if (inst.op == OP_TRUNC && inst.type == T_I32 && inst.b == T_I64 && is_value(inst.a)) r->sides.data[op_payload(inst.a) - 1].half = at + 1;
+        return op_value(at + 1);
+    }
     body_truncate(out, at);
     out->extra.truncate(extra_before);
     r->sides.truncate(at);
@@ -1113,7 +1164,7 @@ Operand make(Rebuild* r, u8 op, TypeId type, Operand a, Operand b) {
 u32 copy(Rebuild* r, u32 i) {
     Opt* o = r->o;
     u32 at = body_copy(o, r->out, r->in, i, r->loc);
-    r->sides.push(Side{r->here, 0, 0});
+    r->sides.push(Side{r->here, 0, 0, 0});
     o->slots.clear();
     inst_operand_slots(r->m, r->out->extra.data, &r->out->insts.data[at], &o->slots);
     for (Operand* slot : o->slots) *slot = get(r, *slot);
@@ -1129,6 +1180,28 @@ Operand convert(Rebuild* r, Operand v, TypeId from, TypeId to) {
     if (from == T_PTR) return convert(r, make(r, OP_PTRTOINT, T_I64, v, T_PTR), T_I64, to);
     if (to == T_PTR) return make(r, OP_INTTOPTR, T_PTR, convert(r, v, from, T_I64), T_I64);
     return make(r, OP_BITCAST, to, v, from);
+}
+
+// Lanes chosen with masks: the select that is, or 0.
+Operand choose_lanes(Rebuild* r, const Inst& inst) {
+    LaneChoice of = {};
+    const TypeId type = inst.type;
+    if (!find_lane_choice(r->m, r->out, inst, &of)) return 0;
+    r->o->stats->changes++;
+    alignas(8) u64 yes[2] = {}, no[2] = {};
+    if (!is_value(of.yes) && !is_value(of.no) && number_bytes(r->m, of.yes, of.yes_type, reinterpret_cast<u8*>(yes)) &&
+        number_bytes(r->m, of.no, of.no_type, reinterpret_cast<u8*>(no))) {
+        // (Of two constants: where they differ, and the one.)
+        for (u32 k = 0; k < 2; k++) yes[k] ^= no[k];
+        const Operand apart = make(r, OP_AND, of.type, of.mask, number_of_bytes(r->m, of.type, reinterpret_cast<const u8*>(yes)));
+        return convert(r, make(r, OP_XOR, of.type, apart, number_of_bytes(r->m, of.type, reinterpret_cast<const u8*>(no))), of.type, type);
+    }
+    const Operand a = convert(r, of.yes, of.yes_type, of.type), b = convert(r, of.no, of.no_type, of.type);
+    const u32 words = r->out->extra.count;
+    r->out->extra.push(a);
+    r->out->extra.push(b);
+    r->out->extra.push(of.condition_type);
+    return convert(r, settle(r, put(r, make_inst(OP_SELECT, of.type, of.condition, words)), words), of.type, type);
 }
 
 Operand zero_of(Module* m, TypeId t) {
@@ -1971,7 +2044,7 @@ void write_call(Rebuild* r, u32 i) {
     const Inst& inst = r->in.insts[i];
     const CallWords* call = call_words(r->in.extra, inst);
     const CallArg* args = call_args(r->in.extra, inst);
-    u8 flags = callee_flags(r->o, call);
+    u16 flags = callee_flags(r->o, call);
     if ((flags & SYM_COPIES) && write_library(r, i)) return;
     if ((flags & SYM_MATH) && call->arg_count == 1 && opt_may(r->o, OPT_FOLD)) {
         write_math(r, i, inst.type, get(r, args[0].value), symbol_name(m, op_payload(call->callee)).data[0] == 's');
@@ -2034,7 +2107,7 @@ void write_call(Rebuild* r, u32 i) {
         if (zeroes) remember(r, to, T_VOID, 0);
         return;
     }
-    forget_shared(r);
+    if (!(flags & SYM_READS)) forget_shared(r);
 }
 
 void write_br(Rebuild* r, u32 block) { put(r, make_inst(OP_BR, T_VOID, block, 0)); }
@@ -2187,14 +2260,36 @@ void write_inst(Rebuild* r, u32 i) {
         }
         case OP_LOAD:
             if (const Slot* s = split(inst.a)) {
-                r->map[i] = read_slot(r, s, static_cast<u64>(r->at[op_payload(inst.a) - 1]), type_store_size(r->m, inst.type), inst.type);
+                const u64 at = static_cast<u64>(r->at[op_payload(inst.a) - 1]);
+                if (!has_members(r->m, inst.type)) {
+                    r->map[i] = read_slot(r, s, at, type_store_size(r->m, inst.type), inst.type);
+                    return;
+                }
+                r->map[i] = op_const(C_UNDEF);
+                visit_members(r->m, inst.type, [&](u64 offset, u64 bytes, TypeId type, u32 k) {
+                    const u32 x[5] = {r->map[i], read_slot(r, s, at + offset, bytes, type), type, 1, k};
+                    if (is_undef(r->m, x[1])) return;
+                    const u32 first = r->out->extra.count;
+                    r->out->extra.append(x, 5);
+                    r->map[i] = op_value(put(r, make_inst(OP_INSERTVALUE, inst.type, first, 0)) + 1);
+                });
                 return;
             }
             r->map[i] = load(r, inst.type, get(r, inst.a), inst.flags);
             return;
         case OP_STORE:
             if (const Slot* s = split(inst.b)) {
-                write_slot(r, s, static_cast<u64>(r->at[op_payload(inst.b) - 1]), type_store_size(r->m, inst.type), inst.type, get(r, inst.a));
+                const u64 at = static_cast<u64>(r->at[op_payload(inst.b) - 1]);
+                const Operand value = get(r, inst.a);
+                visit_members(r->m, inst.type, [&](u64 offset, u64 bytes, TypeId type, u32 k) {
+                    Operand member = value;
+                    if (type != inst.type) {
+                        const u32 x[3] = {inst.type, 1, k}, first = r->out->extra.count;
+                        r->out->extra.append(x, 3);
+                        member = settle(r, put(r, make_inst(OP_EXTRACTVALUE, type, value, first)), first);
+                    }
+                    write_slot(r, s, at + offset, bytes, type, member);
+                });
                 return;
             }
             if (is_never_read(r, inst.b)) {

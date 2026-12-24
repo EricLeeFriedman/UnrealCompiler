@@ -4837,6 +4837,24 @@ int constructor_usable(Sema* s, const OverloadResult& r) {
     return a == Answer::Yes ? 1 : a == Answer::No ? 0 : -1;
 }
 
+// Whether the implicit default constructor of the class `type` is certainly deleted: it has a reference or a const member that
+// nothing gives a value, or a base or member that cannot itself be made from no arguments.
+bool implicit_default_deleted(Sema* s, QualType type) {
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record) return false;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why) || (s->p->decls.data[def].flags & kDeclUnion)) return false;
+    for (u32 m = s->p->decls.data[def].first_child; m != 0; m = s->p->decls.data[m].next) {
+        const Decl& member = s->p->decls.data[m];
+        if (member.kind != DeclKind::Field || member.init != 0 || member.name == 0) continue;
+        const QualType mt = decl_type(s, m, env);
+        if (mt != 0 && !is_unresolved(s, mt) && (canonical(s, mt) & kQualConst) && const_default_inits(s, mt, 0) == 0) return true;
+    }
+    return implicit_default_by_members(s, c.a, c.d, &why) == Answer::No;
+}
+
 // Whether an object of `type` that is const may be default-initialized, "new const T", [dcl.init]/7:
 // each member has a default member initializer or is itself so, unless the class provides the default
 // constructor. 1, 0, or -1 if not told.
@@ -4870,7 +4888,7 @@ int const_default_inits(Sema* s, QualType type, u32 depth) {
             if (is_union) return 1;
             continue;
         }
-        if (is_union) continue;
+        if (is_union || has_specifier(s, field, Kw::mutable_)) continue;  // (a mutable member may be given its value later)
         int one = const_default_inits(s, decl_type(s, field, layout->inst), depth + 1);
         if (one == 0) return 0;
         if (one < 0) all = -1;

@@ -175,7 +175,7 @@ bool gen_divide_constant(FnCg* c, u32 i, const Inst& inst, i64 value, bool sign,
     if (!sign && ti.bits < 64) by &= (u64{1} << ti.bits) - 1;
     if (sign && value < 0) by = 0 - by;
     if (by == 1 || (!sign && is_pow2(by)) || by >> 63) return false;
-    if (is_pow2(by) && (ti.bits == 32 || ti.bits == 64) && by <= u64{1} << 31) {
+    if (divides_in_place(inst.op, ti.bits, value)) {
         gen_divide_power(c, i, inst, by, value < 0, rest);
         return true;
     }
@@ -289,6 +289,11 @@ bool in_frame(FnCg* c, Operand o) {
 
 }  // namespace
 
+bool divides_in_place(u8 op, u32 bits, i64 by) {
+    const u64 size = by < 0 ? 0 - static_cast<u64>(by) : static_cast<u64>(by);
+    return (op == OP_SDIV || op == OP_SREM) && (bits == 32 || bits == 64) && size > 1 && size <= u64{1} << 31 && is_pow2(size);
+}
+
 // Whether an operand has zeroes above its width, in the register it is in or will be put in.
 bool has_zeroes_above(FnCg* c, Operand o, TypeId t) {
     i32 imm = 0;
@@ -363,6 +368,30 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
         consume(c, p);
         mov_rr(a, 4, def_reg(c, i, x), x);
         def_done(c, i, VF_ZX);
+        return;
+    }
+    if (inst.op != OP_SUB && !is_value(p)) std::swap(p, q);
+    if (i64 wide = 0; inst.op != OP_SUB && ti.bits == 64 && is_value(p) && const_int(c, q, inst.type, &wide)) {
+        // (Made where the result goes: a register of its own is one that something else may need.)
+        const bool loads = is_memory(c, p);
+        const Mem m = loads ? use_loaded(c, p) : Mem{};
+        const Reg x = loads ? NO_REG : use_reg(c, p, inst.type);
+        consume(c, p);
+        const Reg to = def_reg(c, i, x);
+        const Reg from = to == x || (loads && (to == m.base || to == m.index)) ? SCRATCH : to;
+        mov_ri(a, from, static_cast<u64>(wide));
+        const Alu op = inst.op == OP_ADD ? ALU_ADD : inst.op == OP_AND ? ALU_AND : inst.op == OP_OR ? ALU_OR : ALU_XOR;
+        if (loads) {
+            if (inst.op == OP_MUL) x_rm(a, x_size(X_IMUL, 8), from, m);
+            else alu_rm(a, op, 8, from, m);
+            if (from != to) mov_rr(a, 8, to, from);
+        } else {
+            const Reg other = from == to ? x : from;
+            if (inst.op == OP_MUL) x_rr(a, x_size(X_IMUL, 8), to, other);
+            else alu_rr(a, op, 8, to, other);
+        }
+        if (inst.op != OP_MUL) sets_zero_flag(c, 8, from);
+        def_done(c, i, clean);
         return;
     }
     if (inst.op != OP_SUB && (is_memory(c, p) || (in_frame(c, p) && !is_memory(c, q)))) std::swap(p, q);
@@ -713,7 +742,8 @@ Flags gen_condition(FnCg* c, Operand o) {
         Value* v = value_of(c, o);
         if (v->flags & VF_DEFERRED) {
             v->uses = 0;
-            return gen_compare(c, c->insts[op_payload(o) - 1]);
+            const Inst& made = c->insts[op_payload(o) - 1];
+            return made.op == OP_EXTRACTVALUE ? one(CC_E) : gen_compare(c, made);  // (what the cmpxchg before it left in the flags)
         }
     }
     Reg r = use_reg(c, o, T_I1);

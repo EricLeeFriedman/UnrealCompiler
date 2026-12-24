@@ -41,7 +41,8 @@ constexpr u8
     VF_LAZY = 8,     // an address that is a constant distance from the frame or a symbol: computed where used
     VF_FOLDED = 16,  // an address only used as one, in its own block: part of the using instruction
     VF_DEFERRED = 32,  // made by what uses it: a compare whose one use is the branch or select that consumes the flags,
-                       // a load whose one use can read memory itself, or an `and` that is only compared with zero
+                       // a load whose one use can read memory itself, an `and` that is only compared with zero,
+                       // or what is stored where one of its operands was loaded from
     VF_ALIAS = 64,   // read from a promoted variable's register, which still holds it
     VF_DEAD = 128;   // not used by anything, and nothing is lost without it
 
@@ -83,7 +84,7 @@ struct Var {
     bool gaps;         // a value: but not in all of them
     bool only_wanted;  // a value of one block that a phi is given: it is a variable only in that phi's register
     bool past_a_call;  // (with only_wanted) or a value of one block that a call comes before the last use of: in any that calls keep
-    u32 weight;        // accesses, eight times as many for each loop they are in
+    u32 weight;        // accesses, each as many as `block_runs` has for its block
     TypeId type;
     u32 part;          // the only part of the function it is used in, or SEVERAL_PARTS
     bool doubled;      // in its register for the function itself, and in its slot for the funclets
@@ -109,14 +110,17 @@ UC_ASSERT_PLAIN_DATA(VarPiece);
 // A constant of the pool that is in a register while an innermost loop runs. The block that goes to
 // the loop loads it.
 struct LoopConst {
-    u32 pool;
+    u32 pool;          // or POOL_ZERO
     Reg reg;           // callee-saved
     u32 before;        // positions: of the block that loads it,
     u32 first, last;   // and of the loop's blocks
     u32 uses;
 };
 UC_ASSERT_PLAIN_DATA(LoopConst);
+constexpr u32 POOL_ZERO = 0xFFFFFFFF;
 constexpr u32 MOST_LOOP_CONSTS = 256;  // in a function
+
+constexpr u32 ONE_RUN = 16;
 
 // Positions of blocks: from where a back edge goes to where it leaves.
 struct Loop { u32 first, last; };
@@ -181,7 +185,7 @@ struct EhTables;        // what cg_eh.cpp knows of the function's pads
 enum EhKind : u8 { EH_NONE = 0, EH_CXX /* __CxxFrameHandler3 */, EH_SEH /* __C_specific_handler */ };
 
 // Which registers of temporaries variables may have, and the blocks where they may not (by position).
-constexpr u32 MOST_FULL = 6;
+constexpr u32 MOST_FULL = 8;
 struct Lending {
     u32 registers;
     u32 full_count;
@@ -219,6 +223,7 @@ struct FnCg {
 
     Value* values;       // by instruction
     u32* block_of;       // by instruction: its block
+    Reg* passed_in;      // by instruction: the register + 1 a call wants a temporary in, or 0; null when there is none
     Array<Fold> folds;
     Array<Var> vars;     // entry 0: none
     Array<Overaligned> overaligned;
@@ -231,6 +236,7 @@ struct FnCg {
     u32* position;       // by block: its place in `order` (~0: not reachable)
     u32* pred_count;     // by block: edges from reachable blocks
     u32* loop_depth;     // by position
+    u32* block_runs;     // by position: how often it is thought to run, in parts of what the function does (ONE_RUN)
     u32* block_start;    // by block: where its code starts
     u8* block_flags;     // by block: BF_*
     u32 at;              // position of the block being generated
@@ -241,8 +247,11 @@ struct FnCg {
     u32 temps;           // registers temporaries may take: the caller-saved ones, and what was taken of spare_xmms
     u32 spare_xmms;      // callee-saved ones no variable was given: for temporaries, where there are too many
     u32 crowded;         // how often outside of loops there were, since the last of them was taken
+    u32* arriving;       // by position: registers that variables have where the block starts; or null, when that is not known
     u32* lent;           // by position: those they may not, which variables have there; or null
     Lending lend;
+    const u32* last_use; // by instruction: where the code is that needs a value without a variable last, in its block; or null
+    u32 leaving;         // registers of variables in the first block, in which an argument is that is not needed there any more when they are made
     u32* temporaries;    // by position: how many general registers they want at once there, and in the upper half xmm registers; or null
     bool out_of_registers;
     u32 locked;          // registers this instruction is using
@@ -293,12 +302,15 @@ struct FnCg {
     u32 ret_loc;             // the return's furthest down the source: the epilogue is on its line
     bool block_has_line;     // something in this block was
     u32 body_end;            // where the code that returns starts
+    u32 epilogue_end;        // where it ends: only what turn_loops puts there comes after it
+    bool is_turned;          // turn_loops changed something: blocks are not where their positions say
     NotedValues* places;     // the values variables of the program are (Function::debug_note_count), or null
     bool has_asm;
     bool keeps_places;  // inline assembly with more in it than a `nop`, which may count on where its bytes are
 
     bool aligned;            // offsets in the body are aligned as they are in memory
     Array<LoopPad> pads;
+    Array<Loop> inner_loops;  // of more than one block, with no loop in them
 
     u32 flags_at, flags_size;  // where in the code the flags say if register flags_of, of that size, is zero
     Reg flags_of;
@@ -315,6 +327,7 @@ enum : u8 {
     BF_LOOP = 4,       // where a loop starts that has no other in it: its code is aligned
     BF_LOOP_CONSTS = 8,  // loads the constants of the loop that comes after it
     BF_SHIFTS = 16,    // shifts by a number that is not constant, which has to be in rcx
+    BF_PASSED = 32,    // has no code: the block before it goes to the one after it
 };
 
 // ---- failure --------------------------------------------------------------------------------------
@@ -347,6 +360,11 @@ inline bool is_vector(FnCg* c, TypeId t) { return c->m->types.data[t].kind == TY
 // ---- analysis (cg_analyze.cpp) --------------------------------------------------------------------
 
 void analyze(FnCg* c);
+// The operand whose register an instruction would like for its result.
+Operand first_operand(FnCg* c, const Inst& inst);
+// Whether the result is made in the register of the first operand: any other costs a move.
+bool made_in_place(FnCg* c, const Inst& inst);
+void find_passed(FnCg* c);  // fills FnCg::passed_in
 // Flags of an OP_MUL of 64 bits that only `analyze` sets: the upper half of the whole product is wanted.
 constexpr u16 MUL_HIGH = 1u << 14, MUL_HIGH_SIGNED = 1u << 15;
 // (cg_registers.cpp) Gives registers to the variables that matter most. `exact`: a value has its own
@@ -409,6 +427,8 @@ constexpr u32 END_OF_BLOCK = 0xFFFFFFFF;
 void follow_values(FnCg* c, u32 i);
 // The ranges as they are in the function's code: `shift` is the size of the prologue.
 void write_var_ranges(FnCg* c, u32 shift, u32 first_var);
+// The variables that have no place because each value they are given is the same integer.
+void write_var_constants(FnCg* c, u32 first_var);
 
 // ---- frame ----------------------------------------------------------------------------------------
 
@@ -548,6 +568,8 @@ Flags gen_condition(FnCg* c, Operand o);         // an i1: the deferred compare 
 void flags_to_reg(FnCg* c, Flags fl, Reg to);    // 0 or 1 in 32 bits; `to` is not SCRATCH
 void jump_if(FnCg* c, Flags fl, bool when, u32 target);
 void gen_binary(FnCg* c, u32 i, const Inst& inst);
+// True for a signed division by plus or minus a power of 2 (more than 1) that needs no register of its own: `gen_divide_power`.
+bool divides_in_place(u8 op, u32 bits, i64 by);
 void gen_fp_binary(FnCg* c, u32 i, const Inst& inst);
 void gen_fneg(FnCg* c, u32 i, const Inst& inst);
 void gen_freeze(FnCg* c, u32 i, const Inst& inst);
@@ -620,12 +642,15 @@ void x_ro(FnCg* c, Enc op, Reg to, const XmmOrMem& y);
 // Result `i` = x op y, of numbers or of vectors in registers. `imm`: the instruction's constant byte, if it has one.
 void gen_two(FnCg* c, u32 i, Enc op, Operand x, Operand y, TypeId t, bool commutes, i32 imm = -1);
 XmmOrMem pool_value(FnCg* c, u32 entry);  // a constant of the pool, in the register the loop keeps it in when it does
+bool same_constant(FnCg* c, Operand o, TypeId elem, u32 count, i64* out);  // the one number every element of a constant is
+Reg kept_zero(const FnCg* c);              // the register the loop keeps zero in, or NO_REG
 XmmOrMem splat(FnCg* c, u64 bits);        // 16 bytes of the pool: these eight, twice
 void move_x(FnCg* c, Reg to, Reg from);
 void ones(FnCg* c, Reg r);
 // `to` = x op y (with a byte after it when imm is not -1), where `to` may be y. May change XSCRATCH.
 void sse_three(FnCg* c, Enc op, Reg to, Reg x, Reg y, i32 imm = -1);
 // The 16 bytes from `at` of a vector's cell or register, in `to`: a register of ours.
+bool is_half(FnCg* c, TypeId t);  // vectors of 8 bytes, in memory
 void load_chunk(FnCg* c, Reg to, Operand o, TypeId t, u32 at);
 // 16 bytes each, `count` of them, in memory or (one) in a register.
 inline u32 chunks_of(FnCg* c, TypeId t) { return type_info(c, t).cell / 16; }
@@ -651,6 +676,31 @@ void bits_to_mask(FnCg* c, Reg to, Reg bits, u32 count);
 // (cg_shuffle.cpp) The bytes of `to`, each from x (0 to 15) or y (16 to 31), or any (0xFF). `to` may be x, not y.
 // False, and nothing done, when it would be no better than through memory. Changes XSCRATCH and SCRATCH.
 bool shuffle_bytes(FnCg* c, Reg to, Reg x, Reg y, const u8* bytes, bool y_is_zero);
+// What a shuffle of up to 8 bytes takes from one vector in a register: what makes the lanes wider can read them there.
+struct VectorPart {
+    Operand vector;
+    TypeId type;    // the vector's
+    bool low;       // they are its lowest, as they are there
+    u8 bytes[16];   // or these, as shuffle_bytes has them
+};
+UC_ASSERT_PLAIN_DATA(VectorPart);
+bool part_of_vector(FnCg* c, const Inst& shuffle, VectorPart* out);
+// Whether a shuffle's result is the 8 bytes of a vector in memory, as they are there, with anything above: what is made
+// is a load of 8 bytes, which leaves zeroes above.
+bool widens_half(FnCg* c, const Inst& shuffle);
+// (cg_vector_cast.cpp) Whether a cast of the part does that.
+bool casts_part(FnCg* c, const Inst& cast);
+// Whether one is made with vector instructions, not an element at a time.
+bool cast_asks_first(FnCg* c, const Inst& cast);
+// (cg_vector.cpp) Whether an instruction on vectors, which is not a call, takes only registers it asks for. Then the
+// others can be lent to variables; when it finds too few, the function is generated again without.
+bool vector_asks_first(FnCg* c, const Inst& inst);
+// (cg_x86.cpp) Which registers one of the intrinsics names; ~0: do not ask.
+u32 x86_registers(u32 entry);
+// (cg_intrinsic.cpp) The same of a value of Codegen::intrinsics; ~0 for all others.
+u32 intrinsic_x86_registers(u32 which);
+// Whether an insertelement can take its number from memory itself.
+bool inserts_from_memory(FnCg* c, const Inst& inst);
 
 void gen_vector_binary(FnCg* c, u32 i, const Inst& inst);
 void gen_vector_fneg(FnCg* c, u32 i, const Inst& inst);
@@ -665,9 +715,10 @@ bool is_aligned_16(FnCg* c, const Inst& load);
 // The vector of which `inst` can read the lanes it wants from memory, if that is what a load is of; or 0.
 Operand lanes_read(FnCg* c, const Inst& inst);
 void gen_shuffle(FnCg* c, u32 i, const Inst& inst);
-void check_whole_bytes(FnCg* c, TypeId t);                   // (LLVM packs a vector of i2; ours has bytes, and is refused)
-void gen_bool_vector_load(FnCg* c, u32 i, const Inst& inst);   // (of those that are not masks)
-void gen_bool_vector_store(FnCg* c, const Inst& inst);
+bool is_packed_vector(FnCg* c, TypeId t);  // of i1, i2 or the like: in memory bits without gaps, in the frame whole bytes for each
+void check_whole_bytes(FnCg* c, TypeId t);  // (one of more than 64 bits, but for those of i1, is refused)
+void gen_packed_vector_load(FnCg* c, u32 i, const Inst& inst);   // (of those that are not masks)
+void gen_packed_vector_store(FnCg* c, const Inst& inst);
 void load_mask(FnCg* c, Reg to, const Mem& m, u32 count);        // between a mask and its bits in memory
 void store_mask(FnCg* c, const Mem& m, Reg from, u32 count);
 
@@ -693,6 +744,7 @@ bool is_simple_return(const FnCg* c, const Inst& inst);  // of a constant, or of
 
 // ---- constants kept in registers (cg_loop_const.cpp) ----------------------------------------------
 
+void turn_loops(FnCg* c);  // the last block of a loop before its first, where that takes fewer jumps
 void choose_loop_consts(FnCg* c, Slice<const Loop> loops, Stretches* taken);  // after the variables have their registers
 void enter_loop_consts(FnCg* c);  // at the start of a block: which are in registers there
 void load_loop_consts(FnCg* c);   // those of a loop the current block goes to
@@ -709,10 +761,17 @@ inline u32 called_intrinsic(const FnCg* c, const CallWords* call) {
 void gen_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, u32 which);
 bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, u32 entry);
 u32 find_x86_intrinsic(Str name);  // `name` is what comes after "llvm.x86."; ~0: not one we generate
-// True for an intrinsic that turns into a call of a library function, or may.
-bool intrinsic_calls(u32 which);
-// Of one of these: it copies or sets memory of a size so small that it is done here, without a call.
-bool copies_here(FnCg* c, u32 which, const CallArg* args);
+// True for a call of an intrinsic that turns into a call of a library function, or may.
+bool intrinsic_calls(FnCg* c, const CallWords* call, u32 which);
+// True for a copy or fill of a few bytes, whose number is known: it is done in place, with the scratch registers.
+bool copied_in_place(FnCg* c, const CallWords* call, u32 which);
+// True for one that gives a number of 32 bits in a register with zeroes above it.
+bool intrinsic_leaves_zeroes(FnCg* c, const CallWords* call, u32 which);
+bool x86_gives_number(u32 entry);  // (one of the x86 ones that does)
+bool intrinsic_in_place(u32 which);  // one that writes over its first argument
+bool x86_in_place(u32 entry);
+bool intrinsic_takes_signs(u32 which);  // one that gives the highest bits of a vector's lanes as a number
+bool x86_takes_signs(u32 entry);
 // True for one that does nothing with its arguments, which are then not uses.
 bool intrinsic_ignores_arguments(u32 which);
 

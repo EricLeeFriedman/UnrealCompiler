@@ -4791,6 +4791,8 @@ bool names_undeduced(Deduction* d, QualType t, u32 depth) {
         }
         case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array:
             return names_undeduced(d, c.a, depth + 1);
+        case TypeKind::MemberPointer:
+            return names_undeduced(d, c.a, depth + 1) || names_undeduced(d, c.b, depth + 1);
         case TypeKind::Function: {
             // ("TFunction<void(T&)>": its result and each parameter.)
             if (names_undeduced(d, c.a, depth + 1)) return true;
@@ -4847,6 +4849,8 @@ bool names_beyond_written(Deduction* d, QualType t, u32 written, u32 depth) {
             int slot = c.b != 0 ? slot_of(d, c.b) : -1;
             return slot < 0 || static_cast<u32>(slot) >= written || names_beyond_written(d, c.a, written, depth + 1);
         }
+        case TypeKind::MemberPointer:
+            return names_beyond_written(d, c.a, written, depth + 1) || names_beyond_written(d, c.b, written, depth + 1);
         case TypeKind::Function: {
             // ("f<T>(lambda)" for "TFunction<void(T&)>&&": its result and each parameter.)
             if (names_beyond_written(d, c.a, written, depth + 1)) return true;
@@ -5252,6 +5256,12 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         if (needed != 0 && needed != declared) return -1;
         declared = ft.c - expansions;
         needed = declared;
+        // (Unless the template's own pack is before the class's, "g(U&&... u, T&&... t)": a pack that is not last.)
+        for (u32 k = 0; k + 1 < ft.c; ++k) {
+            if (type_of(s, canonical(s, s->type_lists.data[ft.b + k])).kind != TypeKind::PackExpansion) continue;
+            mid_pack = true;
+            pack_at = k;
+        }
     }
     u32 skipped = 0;  // (the elements of a written pack that is not last: parameter i after it takes argument i + skipped)
     if (mid_pack) {
@@ -5316,6 +5326,10 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // they are what is written, and each argument is converted to its parameter.)
         const Type named = type_of(s, pattern);
         int pack_slot = named.kind == TypeKind::Param ? slot_of(&d, named.a) : -1;
+        // (Or a type made of them, "f<int, char>(nullptr, nullptr)" of "f(Ts*...)", where it names nothing that is not written.)
+        for (u32 w = 0; w < written_count && w < d.count && pack_slot < 0; ++w) {
+            if (d.slots[w].kind == ArgKind::Pack && !names_beyond_written(&d, pattern, written_count, 0)) pack_slot = static_cast<int>(w);
+        }
         bool pack_written = written_count != 0 && pack_slot >= 0 && static_cast<u32>(pack_slot) < written_count && d.slots[pack_slot].kind == ArgKind::Pack;
         // (The address taken with no target type, "nc<int, int>" of "template <class R, class... Ts> R nc(void*, Ts&&...)": the elements written are all the pack has.)
         bool as_written = pack_written && (address || pack_count(d.slots[pack_slot]) == rest);
@@ -5345,8 +5359,9 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 const Type row = type_of(s, pattern);
                 const u32 of = row.kind == TypeKind::Record && row.d != 0 ? s->insts.data[row.d].tmpl : 0;
                 const u32 name = of != 0 ? p->decls.data[of].name : 0;
-                bool from_others = false;  // (another parameter may say what the pack is, "f(void (*)(Ts...), Ts...)")
+                bool from_others = false;  // (another parameter, or an argument written, may say what the pack is, "f(void (*)(Ts...), Ts...)")
                 for (u32 i = 0; i < declared && !from_others; ++i) from_others = param_expands_pack(s, s->type_lists.data[ft.b + i]);
+                for (u32 w = 0; w < written_count && w < d.count; ++w) from_others = from_others || (p->decls.data[d.params[w]].flags & kDeclPack) != 0;
                 const bool takes_lists = from_others || row.kind == TypeKind::Array || row.kind == TypeKind::DependentArray ||
                                          (name != 0 && name < kNameSpecial && str_eq(ident_text(s, name), str_lit("initializer_list")));
                 return takes_lists ? -1 : 0;
@@ -7637,7 +7652,7 @@ bool variable_template_value(Sema* s, u32 tmpl, u32 parent, const TArg* args, u3
     u32 pattern = 0;
     u32 inst = 0;
     if (!variable_template_instance(s, tmpl, parent, args, count, &pattern, &inst, why)) return false;
-    return decl_value(s, pattern, inst, out, why);
+    return decl_value_any(s, pattern, inst, out, why);
 }
 
 bool variable_template_instance(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u32* pattern, u32* inst_out, Why* why) {

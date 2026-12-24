@@ -14,6 +14,8 @@ struct StatementWalk {
     Sema* s;
     Typer* t;
     bool gives_nothing;  // the function returns void, or is a constructor or destructor
+    bool builds;         // it is a constructor or destructor
+    bool gives_value;    // it returns something else, so "return;" gives too little
 };
 
 // The case and default labels of one switch, not those of a switch in it.
@@ -58,7 +60,8 @@ void case_label(StatementWalk* w, SwitchLabels* labels, u32 node) {
         const Decl& d = p->decls.data[value.ref];
         if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param) || (d.flags & (kDeclTemplated | kDeclSpecialization)) || has_specifier(s, value.ref, Kw::constexpr_)) return;
         const QualType type = decl_type(s, value.ref, 0);
-        if (type == 0 || is_unresolved(s, type) || (canonical(s, type) & kQualConst)) return;
+        // (A parameter is no constant even when it is const.)
+        if (type == 0 || is_unresolved(s, type) || (d.kind == DeclKind::Var && (canonical(s, type) & kQualConst))) return;
         const TypeKind kind = canonical_type(s, type).kind;
         if (kind == TypeKind::Builtin || kind == TypeKind::Enum) sema_report(s, value.tok, DiagSeverity::Error, DiagCode::CaseNotConstant);
         return;
@@ -117,9 +120,21 @@ void statements(StatementWalk* w, u32 node, SwitchLabels* labels, bool past, u32
         switch (a.kind) {
             case NodeKind::DeclStmt: past = past || (labels != nullptr && !p->lang_c && declares_what_is_made(s, a)); break;
             case NodeKind::Return:
-                if (w->gives_nothing && !p->lang_c && !w->t->in_template && a.first != 0 && p->nodes.data[a.first].kind != NodeKind::InitList) {
-                    const Expr value = body_expr(w->t, a.first);
-                    if (value.type != 0 && !is_unresolved(s, value.type) && is_scalar_value(s, value.type)) sema_report(s, a.tok, DiagSeverity::Error, DiagCode::ValueReturnedFromVoid);
+                if (p->lang_c || w->t->in_template) break;
+                if (a.first == 0) {
+                    // (clang says nothing of this in a system header.)
+                    if (w->gives_value && !pp_in_system_header(p->pp, p->toks.data[a.tok].loc)) sema_report(s, a.tok, DiagSeverity::Error, DiagCode::NoValueReturned);
+                } else if (w->gives_nothing) {
+                    // ("return {};" is a value too. A constructor or destructor may not even return a call that gives nothing.)
+                    bool wrong = p->nodes.data[a.first].kind == NodeKind::InitList;
+                    if (!wrong) {
+                        const Expr value = body_expr(w->t, a.first);
+                        if (value.type != 0 && !is_unresolved(s, value.type)) {
+                            const Type v = canonical_type(s, value.type);
+                            wrong = is_scalar_value(s, value.type) || (w->builds && v.kind == TypeKind::Builtin && v.builtin == Builtin::Void);
+                        }
+                    }
+                    if (wrong) sema_report(s, a.tok, DiagSeverity::Error, DiagCode::ValueReturnedFromVoid);
                 }
                 break;
             case NodeKind::Switch: {
@@ -135,10 +150,14 @@ void statements(StatementWalk* w, u32 node, SwitchLabels* labels, bool past, u32
                         sema_report(s, handler.tok, DiagSeverity::Error, DiagCode::HandlerAfterAll);
                     }
                 }
-                statements(w, a.first, labels, past, depth + 1);
+                // (A switch may not jump into a try block, a handler or a range-for.)
+                statements(w, a.first, labels, past || (labels != nullptr && !p->lang_c), depth + 1);
+                break;
+            case NodeKind::RangeFor:
+                statements(w, a.first, labels, past || (labels != nullptr && !p->lang_c), depth + 1);
                 break;
             case NodeKind::Body: case NodeKind::Compound: case NodeKind::If: case NodeKind::While: case NodeKind::Do: case NodeKind::For:
-            case NodeKind::RangeFor: case NodeKind::Handler: case NodeKind::SehTry: case NodeKind::SehExcept: case NodeKind::SehFinally:
+            case NodeKind::Handler: case NodeKind::SehTry: case NodeKind::SehExcept: case NodeKind::SehFinally:
                 // ("if constexpr": one branch is not taken.)
                 if (a.kind != NodeKind::If || a.op == 0) statements(w, a.first, labels, past, depth + 1);
                 break;
@@ -161,11 +180,14 @@ void check_statement_mistakes(Sema* s, u32 decl) {
     w.t = &t;
     if (d.name == kNameConstructor || d.name == kNameDestructor) {
         w.gives_nothing = true;
+        w.builds = true;
     } else if (!t.in_template && d.name != kNameConversion) {
         const QualType type = decl_type(s, decl, 0);
         const Type f = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
         const Type r = f.kind == TypeKind::Function && f.a != 0 && !is_unresolved(s, f.a) ? canonical_type(s, f.a) : Type{};
         w.gives_nothing = r.kind == TypeKind::Builtin && r.builtin == Builtin::Void;
+        // ("auto f()" takes its type from what it returns.)
+        w.gives_value = !w.gives_nothing && r.kind != TypeKind::None && !has_specifier(s, decl, Kw::auto_) && !has_specifier(s, decl, Kw::decltype_);
     }
     statements(&w, d.init, nullptr, false, 0);
 }

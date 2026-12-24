@@ -75,7 +75,8 @@ constexpr u32 kEvalCells = 1 << 14;
 struct Cells {
     Value* data;
     u32 count;
-    u32 cap;    // kEvalCells, less what the boxes at the end take (boxed)
+    u32 end;    // how many there is room for
+    u32 cap;    // that, less what the boxes at the end take (boxed)
     u32 steps;  // statements run in loops, to stop one that does not end
     bool pointers;     // a pointer to a local variable or to an object made here was asked for
     bool destructors;  // an object whose destructor does something was made
@@ -85,7 +86,14 @@ struct Cells {
 enum : u8 { kHeadUnfinished = 5 };
 
 // Whether cell `at` is in use: one of a call's blocks, or a box.
-static bool cell_in_use(const Cells* cells, u32 at) { return at < cells->count || (at >= cells->cap && at < kEvalCells); }
+static bool cell_in_use(const Cells* cells, u32 at) { return at < cells->count || (at >= cells->cap && at < cells->end); }
+
+// Room for `room` cells in the zero-filled `cells`.
+static void cells_make(Cells* cells, Arena* arena, u32 room) {
+    cells->data = push_array<Value>(arena, room);
+    cells->end = room;
+    cells->cap = room;
+}
 
 struct Eval {
     Sema* s;
@@ -106,6 +114,7 @@ struct Eval {
     // is not constant read, a function that is not constexpr called, a division by zero, a
     // signed overflow. A failure without it is only one this has no answer to.
     u8 never;
+    u8 followed;  // how many constants' initializers never_constant_node has followed to here
     const Value* arg_places;  // for a call: a frame's entry for the place each argument has, or nothing (Value{})
     const Value* made_from_places;  // the same for the constructor `construct` is about to run
     QualType closure;           // inside a lambda's call: the lambda's type
@@ -143,7 +152,7 @@ static void frame_enter(Frame* frame, Frame* caller) {
 // `place` (place_of's) as a frame's entry says it. False for one that is not held by this
 // evaluation (a constant's), or that is gone.
 static bool place_entry(Eval* e, const Value* place, Value* out) {
-    if (e->cells != nullptr && place >= e->cells->data && place < e->cells->data + kEvalCells && cell_in_use(e->cells, static_cast<u32>(place - e->cells->data))) {
+    if (e->cells != nullptr && place >= e->cells->data && place < e->cells->data + e->cells->end && cell_in_use(e->cells, static_cast<u32>(place - e->cells->data))) {
         *out = {};
         out->width = kWidthPlace;
         out->object = static_cast<u32>(place - e->cells->data);
@@ -198,7 +207,7 @@ static u32 boxed(Eval* e, const Value* place) {
     if (frame == nullptr || frame->depth > 0xFFFFu) return 0;
     const u32 index = static_cast<u32>(place - frame->values);
     if (index > 0xFF || frame->own[index] != frame->decls[index]) return 0;
-    while (cells->cap < kEvalCells && box_frame(e, cells->cap) == nullptr) cells->cap += 2;
+    while (cells->cap < cells->end && box_frame(e, cells->cap) == nullptr) cells->cap += 2;
     if (cells->count + 2 > cells->cap) return 0;
     cells->cap -= 2;
     Value head = {};
@@ -250,7 +259,8 @@ static bool not_constant(Eval* e, u8 kind = kNeverConstant) {
 // Whether `decl` is a variable that is neither const nor constexpr nor a reference: no constant
 // expression reads it. A variable of a namespace or a static member; and, where nothing is being
 // called (`outside`), a local or a parameter of the function the expression is written in.
-static bool never_readable(Sema* s, u32 decl, u32 inst, bool outside) {
+// (`depth`: how many constants' initializers have been followed to here, "const int n = g(); const int m = n;".)
+static bool never_readable(Sema* s, u32 decl, u32 inst, bool outside, u32 depth) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Param) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclPack))) return false;
@@ -259,12 +269,32 @@ static bool never_readable(Sema* s, u32 decl, u32 inst, bool outside) {
     if (local && !outside) return false;
     const DeclSyntax* sx = syntax_or_null(s, decl);
     if (sx == nullptr) return false;
-    for (u32 t = sx->spec_first; t < sx->spec_end; ++t) {
-        if (kw_at(s, t) == Kw::constexpr_ || kw_at(s, t) == Kw::constinit_) return false;
+    // ("constexpr float pi = 3.14; extern const float pi;": constexpr from the declaration before.)
+    for (u32 one = decl, steps = 0; one != 0 && steps < 64; one = p->decls.data[one].prev_named, ++steps) {
+        const DeclSyntax* ox = p->decls.data[one].scope == d.scope ? syntax_or_null(s, one) : nullptr;
+        for (u32 t = ox != nullptr ? ox->spec_first : 0; ox != nullptr && t < ox->spec_end; ++t) {
+            if (kw_at(s, t) == Kw::constexpr_ || kw_at(s, t) == Kw::constinit_) return false;
+        }
     }
     QualType type = decl_type(s, decl, inst);
-    if (type == 0 || is_unresolved(s, type) || (qt_quals(canonical(s, type)) & kQualConst)) return false;
+    if (type == 0 || is_unresolved(s, type)) return false;
     const Type c = canonical_type(s, type);
+    const u32 quals = qt_quals(canonical(s, type));
+    // A constant is read where its initializer is one: not a volatile, nor a floating or a pointer one that is not constexpr.
+    if ((quals & kQualConst) && !(quals & kQualVolatile) && !(c.kind == TypeKind::Builtin && !builtin_is_integer(c.builtin))) {
+        if (c.kind != TypeKind::Enum && c.kind != TypeKind::Builtin) return false;
+        if (d.kind != DeclKind::Var) return false;
+        if (d.init != 0) return depth < 4 && never_constant_node(s, d.init, Env{inst, decl}, depth + 1) == kNeverConstant;
+        // ("extern const int m;" given no value anywhere.)
+        bool is_extern = false;
+        for (u32 t = sx->spec_first; t < sx->spec_end; ++t) is_extern = is_extern || kw_at(s, t) == Kw::extern_;
+        if (!is_extern || home != ScopeKind::Namespace) return false;
+        for (u32 other = 1; other < p->decls.count; ++other) {
+            const Decl& o = p->decls.data[other];
+            if (o.kind == DeclKind::Var && o.name == d.name && o.scope == d.scope && o.init != 0) return false;
+        }
+        return true;
+    }
     return c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void);
 }
 
@@ -391,7 +421,7 @@ double number_in(const Sema* s, const Value& v, QualType type) {
 bool floating_binary(Sema* s, Tok op, Value a, Value b, Value* out) {
     QualType type = 0;
     if (is_floating(s, a)) type = a.type;
-    if (is_floating(s, b) && (type == 0 || canonical_type(s, b.type).builtin != Builtin::Float)) type = b.type;
+    if (is_floating(s, b) && (type == 0 || (canonical_type(s, b.type).builtin != Builtin::Float && canonical_type(s, type).builtin != Builtin::LongDouble))) type = b.type;
     if (a.object != 0 || b.object != 0 || type == 0) return false;
     double x = number_in(s, a, type);
     double y = number_in(s, b, type);
@@ -416,7 +446,7 @@ bool floating_binary(Sema* s, Tok op, Value a, Value b, Value* out) {
 }
 
 // A floating literal: "1.5", "1.f", "2e3", "0x1p-2", with its type (float for an f suffix,
-// else double; long double is a double here).
+// long double, which holds what a double does, for an l; else double).
 static bool floating_of_text(Sema* s, Str text, Value* out);
 bool eval_floating(Sema* s, u32 tok, Value* out) {
     const PpToken& token = tok_at(s, tok);
@@ -449,7 +479,10 @@ static bool floating_of_text(Sema* s, Str text, Value* out) {
                 continue;
             }
         }
-        if ((c == 'l' || c == 'L') && i + 1 == text.len) continue;
+        if ((c == 'l' || c == 'L') && i + 1 == text.len) {
+            b = Builtin::LongDouble;
+            continue;
+        }
         if (count + 1 >= sizeof(digits)) {
             ok = false;
             break;
@@ -530,9 +563,10 @@ bool eval_number(Sema* s, u32 tok, Value* out) {
         } else if (c == 'l' || c == 'L') {
             ++longs;
         } else if ((c == 'i' || c == 'I') && i + 2 < text.len && text.data[i + 1] == '6' && text.data[i + 2] == '4') {
-            longs = 2;
+            microsoft = 64;
             i += 2;
         } else if ((c == 'i' || c == 'I') && i + 2 < text.len && text.data[i + 1] == '3' && text.data[i + 2] == '2') {
+            microsoft = 32;
             i += 2;
         } else if ((c == 'i' || c == 'I') && i + 2 < text.len && text.data[i + 1] == '1' && text.data[i + 2] == '6') {
             microsoft = 16;
@@ -548,6 +582,12 @@ bool eval_number(Sema* s, u32 tok, Value* out) {
     }
     temp_end(temp);
     if (!ok) return false;
+    if (microsoft == 32 || microsoft == 64) {
+        // Exactly that type, signed however large.
+        if (microsoft == 32 && value > 0xFFFFFFFFull) return false;
+        *out = make_value(microsoft == 32 && !is_unsigned ? static_cast<u64>(static_cast<i64>(static_cast<i32>(static_cast<u32>(value)))) : value, static_cast<u8>(microsoft), is_unsigned);
+        return true;
+    }
     if (microsoft != 0) {
         // A char or a short, or the unsigned type of that width: one too large for it is left.
         if (value > (microsoft == 8 ? (is_unsigned ? 0xFFull : 0x7Full) : (is_unsigned ? 0xFFFFull : 0x7FFFull))) return false;
@@ -568,7 +608,8 @@ bool eval_number(Sema* s, u32 tok, Value* out) {
             }
         }
     }
-    if (wide && !is_unsigned && value > 0x7FFFFFFFFFFFFFFFull) is_unsigned = true;
+    // ("LL" and "i64" are signed however large, as MSVC has them.)
+    if (wide && !is_unsigned && value > 0x7FFFFFFFFFFFFFFFull && (longs < 2 || s->options.strict)) is_unsigned = true;
     *out = make_value(value, wide ? 64 : 32, is_unsigned);
     if (longs == 1 && !wide) out->type = type_builtin(s, is_unsigned ? Builtin::ULong : Builtin::Long);  // (32 bits, but no int)
     return true;
@@ -1910,7 +1951,7 @@ Value* block_slots(Eval* e, u32 object, u64* length) {
         *length = s->const_cells.data[base].bits;
         return s->const_cells.data + base + 1;
     }
-    if (e->cells == nullptr || (object > e->cells->count && !(object > e->cells->cap && object < kEvalCells))) return nullptr;
+    if (e->cells == nullptr || (object > e->cells->count && !(object > e->cells->cap && object < e->cells->end))) return nullptr;
     *length = e->cells->data[object - 1].bits;
     return e->cells->data + object;
 }
@@ -3857,7 +3898,7 @@ static bool scalar_address(Eval* e, u32 node, Value* out, u32 depth) {
     e->never = never;
     if (place == nullptr) return false;
     const Cells* cells = e->cells;
-    const bool in_cells = place >= cells->data && place < cells->data + kEvalCells && cell_in_use(cells, static_cast<u32>(place - cells->data));
+    const bool in_cells = place >= cells->data && place < cells->data + cells->end && cell_in_use(cells, static_cast<u32>(place - cells->data));
     const u32 at = in_cells ? static_cast<u32>(place - cells->data) : is_persistent_slot(s, place) ? 0 : boxed(e, place);
     const u32 block = at != 0 ? block_of(cells, at) : 0;
     if (block == 0 || !note_pointer(e)) return false;
@@ -5881,7 +5922,9 @@ static bool eval_argument(Eval* e, u32 node, Value* out, Value* place, QualType*
             e->returned_place = outer;
             if (!ran) return false;
             if (at == kPlaceIfKnown) at = nullptr;
-            if (at != nullptr && out->width > kWidthPlace && (place_entry(e, at, place) || is_persistent_slot(s, at))) return true;
+            // (Or it was in the frame of that call, a number given to a reference parameter, "min(a.size(), 3)": which nothing after can change.)
+            if (at != nullptr && out->width > kWidthPlace && !place_entry(e, at, place)) *place = {};
+            if (at != nullptr && out->width > kWidthPlace) return true;
             if (written_after(p, node)) place->width = kWidthUnknownPlace;
             return true;
         }
@@ -6683,8 +6726,7 @@ bool eval_member_of(Eval* e, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
-    own.cap = kEvalCells;
-    own.data = push_array<Value>(&s->scratch, own.cap);
+    cells_make(&own, &s->scratch, kEvalCells);
     e->cells = &own;
     bool ok = eval_member(e, node, out, depth);
     if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
@@ -6700,8 +6742,7 @@ bool eval_call(Eval* e, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
-    own.cap = kEvalCells;
-    own.data = push_array<Value>(&s->scratch, own.cap);
+    cells_make(&own, &s->scratch, kEvalCells);
     e->cells = &own;
     bool ok = eval_call_in(e, n, out, depth);
     // (An object it returns outlives these cells.)
@@ -7058,8 +7099,7 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
     Cells own = {};
     Cells* cells = e->cells;
     if (cells == nullptr) {
-        own.cap = kEvalCells;
-        own.data = push_array<Value>(&s->scratch, own.cap);
+        cells_make(&own, &s->scratch, kEvalCells);
         cells = &own;
     }
     u32 cells_before = cells->count;
@@ -7571,16 +7611,100 @@ bool quiet_nan_bits(Str quoted, bool f32, u64* bits) {
 
 namespace {
 
+// "__builtin_isnan(x)", "__builtin_signbit(x)", "__builtin_fpclassify(...)", "__builtin_isless(a, b)"
+// and "__builtin_abs(n)", which clang folds. 1, -1 and 0 as floating_builtin_call says.
+static int number_test_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    enum Test : u32 { None, IsNan, IsInf, IsFinite, IsNormal, SignBit, Classify, Greater, GreaterEqual, Less, LessEqual, LessGreater, Unordered, Abs };
+    struct Named {
+        const char* name;
+        Test test;
+        u32 count;
+    };
+    static const Named kNamed[] = {
+        {"__builtin_isnan", IsNan, 1},          {"__builtin_isinf", IsInf, 1},                 {"__builtin_isfinite", IsFinite, 1},
+        {"__builtin_isnormal", IsNormal, 1},    {"__builtin_signbit", SignBit, 1},             {"__builtin_signbitf", SignBit, 1},
+        {"__builtin_signbitl", SignBit, 1},     {"__builtin_fpclassify", Classify, 6},         {"__builtin_isgreater", Greater, 2},
+        {"__builtin_isgreaterequal", GreaterEqual, 2}, {"__builtin_isless", Less, 2},          {"__builtin_islessequal", LessEqual, 2},
+        {"__builtin_islessgreater", LessGreater, 2},   {"__builtin_isunordered", Unordered, 2}, {"__builtin_abs", Abs, 1},
+        {"__builtin_labs", Abs, 1},             {"__builtin_llabs", Abs, 1},
+    };
+    Named named = {};
+    for (u32 i = 0; i < sizeof(kNamed) / sizeof(kNamed[0]) && named.test == None; ++i) {
+        if (str_eq(text, str_from_cstr(kNamed[i].name))) named = kNamed[i];
+    }
+    if (named.test == None) return 0;
+    Value given[6] = {};
+    u32 count = 0;
+    for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
+        if (count == named.count || !eval(e, arg, &given[count], depth + 1) || given[count].object != 0) return -1;
+        ++count;
+    }
+    if (count != named.count) return -1;
+    if (named.test == Abs) {
+        const u32 width = str_eq(text, str_lit("__builtin_llabs")) ? 64 : 32;
+        if (is_floating(s, given[0])) return -1;
+        i64 n = given[0].width == 64 ? static_cast<i64>(given[0].bits) : static_cast<i64>(value_signed(given[0]));
+        if (width == 32) n = static_cast<i32>(n);
+        // (The least of its type has no positive one: not a constant.)
+        if (static_cast<u64>(n) == (width == 32 ? 0xffffffff80000000ull : 0x8000000000000000ull)) return -1;
+        *out = make_value(static_cast<u64>(n < 0 ? -n : n), static_cast<u8>(width), false);
+        return 1;
+    }
+    const Value& v = given[named.test == Classify ? 5 : 0];
+    if (named.count != 2 && !is_floating(s, v)) return -1;
+    const double x = number_double(s, v);
+    const double y = named.count == 2 ? number_double(s, given[1]) : 0;
+    u64 bits = 0;
+    std::memcpy(&bits, &x, sizeof(bits));
+    const u64 size = bits & ~(u64{1} << 63);
+    constexpr u64 kInfinity = 0x7ff0000000000000ull;
+    // (The least normal number of its own type: 2^-126 of a float, 2^-1022 of a double.)
+    const bool small_type = named.count != 2 && canonical_type(s, v.type).builtin == Builtin::Float;
+    const bool normal = size < kInfinity && size >= (small_type ? 0x3810000000000000ull : 0x0010000000000000ull);
+    u64 result = 0;
+    switch (named.test) {
+        case IsNan: result = x != x; break;
+        case IsInf: result = size == kInfinity; break;
+        case IsFinite: result = size < kInfinity; break;
+        case IsNormal: result = normal; break;
+        case SignBit: result = bits >> 63; break;
+        // (The five it is given: of no number, infinity, a normal, a subnormal and zero.)
+        case Classify: {
+            const Value& chosen = given[x != x ? 0 : size == kInfinity ? 1 : size == 0 ? 4 : normal ? 2 : 3];
+            if (is_floating(s, chosen)) return -1;
+            result = chosen.bits;
+            break;
+        }
+        case Greater: result = x > y; break;
+        case GreaterEqual: result = x >= y; break;
+        case Less: result = x < y; break;
+        case LessEqual: result = x <= y; break;
+        case LessGreater: result = x < y || x > y; break;
+        case Unordered: result = x != x || y != y; break;
+        default: return -1;
+    }
+    *out = make_value(result & 0xffffffffu, 32, false);
+    return 1;
+}
+
 // "__builtin_huge_val()", "__builtin_inf()", "__builtin_nan("")" and their float forms
 // (std::numeric_limits<double>::infinity() and quiet_NaN() in MSVC's library): infinity and the
 // quiet NaN, as clang folds them. 1 if it is worked out, -1 if not, 0 for a call that is none of
 // them. (A NaN with a payload, "__builtin_nan("0x1")", has it in its low bits, as GCC has it.)
-static int floating_builtin_call(Eval* e, const Node& callee, u32 first_arg, Value* out) {
+// Also "__builtin_fabs(x)", "__builtin_copysign(x, y)", "__builtin_fmin(x, y)" and "__builtin_fmax(x, y)".
+static int floating_builtin_call(Eval* e, const Node& callee, u32 first_arg, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
-    if (callee.kind != NodeKind::Name || callee.ref != 0 || (callee.extra != 0 && callee.extra != callee.tok)) return 0;
+    // (Some are declared as the C library's functions are, "fabs" for "__builtin_fabs": what is
+    // written says which it is.)
+    if (callee.kind != NodeKind::Name || (callee.extra != 0 && callee.extra != callee.tok)) return 0;
     const PpToken& word = tok_at(s, callee.tok);
     Str text = word.kind == Tok::Identifier ? ident_text(s, word.ident) : Str{};
+    if (text.len <= 10 || std::memcmp(text.data, "__builtin_", 10) != 0) return 0;
+    const int tested = number_test_builtin_call(e, text, first_arg, out, depth);
+    if (tested != 0) return tested;
     // ("__builtin_inf" itself ends in 'f': a double's.)
     bool is_float = text.len != 0 && text.data[text.len - 1] == 'f' && !str_eq(text, str_lit("__builtin_inf"));
     // (A long double is a double here: "__builtin_infl()", "__builtin_huge_vall()". Not
@@ -7589,8 +7713,45 @@ static int floating_builtin_call(Eval* e, const Node& callee, u32 first_arg, Val
     Str stem = is_float || is_long ? Str{text.data, text.len - 1} : text;
     bool infinite = str_eq(stem, str_lit("__builtin_huge_val")) || str_eq(stem, str_lit("__builtin_inf"));
     bool nan = str_eq(stem, str_lit("__builtin_nan"));
-    if (!infinite && !nan) return 0;
+    // (The ones of <cmath> that clang folds. It does not fold "__builtin_floor", "__builtin_sqrt" and the like.)
+    const bool absolute = str_eq(stem, str_lit("__builtin_fabs"));
+    const bool sign_of = str_eq(stem, str_lit("__builtin_copysign"));
+    const bool lesser = str_eq(stem, str_lit("__builtin_fmin")) || str_eq(stem, str_lit("__builtin_fminimum_num"));
+    const bool greater = str_eq(stem, str_lit("__builtin_fmax")) || str_eq(stem, str_lit("__builtin_fmaximum_num"));
+    if (!infinite && !nan && !absolute && !sign_of && !lesser && !greater) return 0;
     QualType type = type_builtin(s, is_float ? Builtin::Float : is_long ? Builtin::LongDouble : Builtin::Double);
+    if (absolute || sign_of || lesser || greater) {
+        const u32 wanted = absolute ? 1 : 2;
+        double given[2] = {};
+        u32 count = 0;
+        for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
+            Value v = {};
+            if (count == wanted || !eval(e, arg, &v, depth + 1) || v.object != 0) return -1;
+            given[count++] = number_in(s, v, type);
+        }
+        if (count != wanted) return -1;
+        constexpr u64 kSign = u64{1} << 63;
+        u64 a = 0;
+        u64 b = 0;
+        std::memcpy(&a, &given[0], sizeof(a));
+        std::memcpy(&b, &given[1], sizeof(b));
+        u64 bits = a & ~kSign;
+        if (sign_of) bits |= b & kSign;
+        if (lesser || greater) {
+            // The other where one is no number; of two zeros, -0.0 is the lesser.
+            const double x = given[0];
+            const double y = given[1];
+            const bool zeros = x == 0 && y == 0;
+            const bool second = x != x || (lesser ? y < x || (zeros && (b & kSign) != 0) : y > x || (zeros && (a & kSign) != 0));
+            bits = second ? b : a;
+            // ("fminimum_num" of two that are no numbers gives a quiet one.)
+            if (x != x && y != y && stem.len > str_lit("__builtin_fmin").len) bits |= u64{1} << 51;
+        }
+        double made = 0;
+        std::memcpy(&made, &bits, sizeof(made));
+        *out = floating_value(s, made, type);
+        return 1;
+    }
     if (infinite) {
         if (first_arg != 0) return -1;
         u64 bits = 0x7FF0000000000000ull;
@@ -7995,7 +8156,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         if (placed != 0) return placed > 0;
     }
     if (!object_call) {
-        int folded = floating_builtin_call(e, callee, first_arg, out);
+        int folded = floating_builtin_call(e, callee, first_arg, out, depth);
         if (folded != 0) return folded > 0 || fail(e, Why::Constant);
         int counted = string_length_call(e, callee, first_arg, out, depth);
         if (counted != 0) return counted > 0 || fail(e, Why::Constant);
@@ -8771,8 +8932,7 @@ bool string_of_text(Eval* e, Str text, Value* out) {
     if (cells == nullptr) {
         Temp temp = temp_begin(&s->scratch);
         Cells own = {};
-        own.cap = kEvalCells;
-        own.data = push_array<Value>(&s->scratch, own.cap);
+        cells_make(&own, &s->scratch, kEvalCells);
         e->cells = &own;
         bool ok = string_of_text(e, text, out);
         if (ok && is_record_value(s, *out) && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
@@ -8801,8 +8961,7 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
         // cells of their own first. They are kept as a string's always are.)
         Temp temp = temp_begin(&s->scratch);
         Cells own = {};
-        own.cap = kEvalCells;
-        own.data = push_array<Value>(&s->scratch, own.cap);
+        cells_make(&own, &s->scratch, kEvalCells);
         e->cells = &own;
         bool ok = eval_string(e, n, out, depth);
         if (ok && is_record_value(s, *out) && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
@@ -9070,8 +9229,7 @@ static bool subscript_call(Eval* e, const Node& n, Value* out, u32 depth) {
         // point into a string it was given), gone with them after.
         Temp temp = temp_begin(&s->scratch);
         Cells own = {};
-        own.cap = kEvalCells;
-        own.data = push_array<Value>(&s->scratch, own.cap);
+        cells_make(&own, &s->scratch, kEvalCells);
         e->cells = &own;
         bool ok = subscript_call(e, n, out, depth);
         if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
@@ -9168,8 +9326,7 @@ static bool convert_operand(Eval* e, u32 node, const Value* have, Tok op, Value*
         // (Cells for an object made on the way, as subscript_call has.)
         Temp temp = temp_begin(&s->scratch);
         Cells own = {};
-        own.cap = kEvalCells;
-        own.data = push_array<Value>(&s->scratch, own.cap);
+        cells_make(&own, &s->scratch, kEvalCells);
         e->cells = &own;
         bool ok = convert_operand(e, node, have, op, out, depth);
         if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
@@ -9539,8 +9696,7 @@ static bool run_operator(Eval* e, u32 fn, u32 fn_inst, QualType fn_type, Value* 
     }
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
-    own.cap = kEvalCells;
-    own.data = push_array<Value>(&s->scratch, own.cap);
+    cells_make(&own, &s->scratch, kEvalCells);
     e->cells = &own;
     bool ok = run_function(e, fn, fn_inst, fn_type, args, argc, this_value, out, depth);
     if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
@@ -9618,7 +9774,7 @@ static void note_read(Eval* e, u32 node) {
     probe.why = Why::None;
     u32 decl = 0;
     u32 inst = 0;
-    if (resolve_name(&probe, p->nodes.data[node], &decl, &inst) && never_readable(s, value_decl(s, decl), inst, e->frame == nullptr && e->calls == 0)) e->never = kNeverConstant;
+    if (resolve_name(&probe, p->nodes.data[node], &decl, &inst) && never_readable(s, value_decl(s, decl), inst, e->frame == nullptr && e->calls == 0, e->followed)) e->never = kNeverConstant;
 }
 
 static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 depth) {
@@ -9764,8 +9920,7 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
         Temp temp = {};
         if (outer == nullptr) {
             temp = temp_begin(&s->scratch);
-            own.cap = kEvalCells;
-            own.data = push_array<Value>(&s->scratch, own.cap);
+            cells_make(&own, &s->scratch, kEvalCells);
             e->cells = &own;
         }
         bool ok = true;
@@ -10439,8 +10594,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 if (e->cells != nullptr) return class_unary(e, node, v, out, depth);
                 Temp temp = temp_begin(&s->scratch);
                 Cells own = {};
-                own.cap = kEvalCells;
-                own.data = push_array<Value>(&s->scratch, own.cap);
+                cells_make(&own, &s->scratch, kEvalCells);
                 e->cells = &own;
                 bool ok = class_unary(e, node, v, out, depth);
                 if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
@@ -10513,8 +10667,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                     if (probe.why == Why::Substitution) return fail(e, Why::Substitution);
                     Temp temp = temp_begin(&s->scratch);
                     Cells own = {};
-                    own.cap = kEvalCells;
-                    own.data = push_array<Value>(&s->scratch, own.cap);
+                    cells_make(&own, &s->scratch, kEvalCells);
                     e->cells = &own;
                     bool ok = eval_binary_plain(e, node, n, out, depth);
                     if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
@@ -10726,8 +10879,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             if (e->cells != nullptr) return local_object(e, type, node, out, depth);
             Temp temp = temp_begin(&s->scratch);
             Cells own = {};
-            own.cap = kEvalCells;
-            own.data = push_array<Value>(&s->scratch, own.cap);
+            cells_make(&own, &s->scratch, kEvalCells);
             e->cells = &own;
             bool ok = local_object(e, type, node, out, depth);
             if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
@@ -10772,8 +10924,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 // its own, and kept, as a call's result is.)
                 Temp temp = temp_begin(&s->scratch);
                 Cells own = {};
-                own.cap = kEvalCells;
-                own.data = push_array<Value>(&s->scratch, own.cap);
+                cells_make(&own, &s->scratch, kEvalCells);
                 e->cells = &own;
                 bool ok = local_object(e, type, node, out, depth);
                 if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
@@ -10847,8 +10998,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 if (e->cells != nullptr) return construct(e, target, &v, &typed, 1, out, depth + 1);
                 Temp temp = temp_begin(&s->scratch);
                 Cells own = {};
-                own.cap = kEvalCells;
-                own.data = push_array<Value>(&s->scratch, own.cap);
+                cells_make(&own, &s->scratch, kEvalCells);
                 e->cells = &own;
                 bool ok = construct(e, target, &v, &typed, 1, out, depth + 1);
                 if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
@@ -11216,8 +11366,8 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 // read of it ("Types.Values[1][2]") has a value.
                 Temp temp = temp_begin(&s->scratch);
                 Cells own = {};
-                own.cap = kEvalCells + 2 * slot_count(s, record, 0);  // (a table as big as PCG's, "bool Values[N][N]")
-                own.data = push_array<Value>(&s->scratch, own.cap);
+                // (a table as big as PCG's, "bool Values[N][N]")
+                cells_make(&own, &s->scratch, kEvalCells + 2 * slot_count(s, record, 0));
                 Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
                 ok = local_object(&e, record, d.init, &v, 1) && is_record_value(s, v) && keep_result(&e, &v, ~0u) && v.bits == 0;
                 reason = ok ? Why::None : e.why;
@@ -11228,8 +11378,7 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 // elements as written, or as its bound if that is more, the rest zero.)
                 Temp temp = temp_begin(&s->scratch);
                 Cells own = {};
-                own.cap = 4096;
-                own.data = push_array<Value>(&s->scratch, own.cap);
+                cells_make(&own, &s->scratch, 4096);
                 Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
                 u64 length = 0;
                 ok = array_rows(&e, in, array.a, &length);
@@ -11264,8 +11413,7 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 // into is its address ("MakeArrayView(RigVMFunctionParameters_Execute)").
                 Temp temp = temp_begin(&s->scratch);
                 Cells own = {};
-                own.cap = kEvalCells + 2 * slot_count(s, record, 0);
-                own.data = push_array<Value>(&s->scratch, own.cap);
+                cells_make(&own, &s->scratch, kEvalCells + 2 * slot_count(s, record, 0));
                 Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
                 Value made = {};
                 ok = aggregate_object(&e, record, in.first, &made, 1);
@@ -11450,8 +11598,9 @@ bool floating_arg(Sema* s, QualType type, const TArg& in, TArg* out) {
     return true;
 }
 
-u8 never_constant_node(Sema* s, u32 node, Env env) {
+u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed) {
     Eval e = {s, env, Why::None, nullptr, 0};
+    e.followed = static_cast<u8>(followed);
     Value out = {};
     if (!eval(&e, node, &out, 0)) note_read(&e, node);
     return e.never;
@@ -11504,8 +11653,7 @@ bool object_condition(Sema* s, QualType type, QualType to, Env env, bool* value)
     Eval e = {s, env, Why::None, nullptr, 0};
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
-    own.cap = kEvalCells;
-    own.data = push_array<Value>(&s->scratch, own.cap);
+    cells_make(&own, &s->scratch, kEvalCells);
     e.cells = &own;
     Value object = {};
     Value result = {};
@@ -11997,6 +12145,14 @@ bool eval_floating_node(Sema* s, u32 node, Env env, double* out) {
     return true;
 }
 
+bool decl_floating(Sema* s, u32 decl, u32 inst, double* out) {
+    Value v = {};
+    Why why = Why::None;
+    if (!decl_value_any(s, decl, inst, &v, &why) || v.object != 0 || v.width == 0) return false;
+    *out = number_double(s, v);
+    return true;
+}
+
 bool decl_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
     if (!decl_value_any(s, decl, inst, out, why)) return false;
     if (!own_kind(s, *out)) return true;
@@ -12030,8 +12186,7 @@ bool string_arg(Sema* s, const Node& n, bool suffixed, TArg* out) {
     if (n.kind != NodeKind::String) return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
-    own.cap = 4096;
-    own.data = push_array<Value>(&s->scratch, own.cap);
+    cells_make(&own, &s->scratch, 4096);
     Eval e = {s, Env{}, Why::None, nullptr, 0, &own};
     e.without_suffix = suffixed;
     Value v = {};
@@ -12065,8 +12220,7 @@ bool string_arg(Sema* s, const Node& n, bool suffixed, TArg* out) {
 bool object_value_arg(Sema* s, u32 node, Env env, TArg* out) {
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
-    own.cap = 4096;
-    own.data = push_array<Value>(&s->scratch, own.cap);
+    cells_make(&own, &s->scratch, 4096);
     Eval e = {s, env, Why::None, nullptr, 0, &own};
     Value v = {};
     bool ok = eval(&e, node, &v, 0) && v.object != 0 && v.type != 0 && is_record_value(s, v) && keep_result(&e, &v, ~0u) && v.bits == 0;
@@ -12203,8 +12357,7 @@ bool empty_object_arg(Sema* s, QualType record, TArg* out) {
     if (layout == nullptr || !(layout->flags & kLayoutEmpty)) return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
-    own.cap = 4096;
-    own.data = push_array<Value>(&s->scratch, own.cap);
+    cells_make(&own, &s->scratch, 4096);
     Eval e = {s, Env{}, Why::None, nullptr, 0, &own};
     Value object = {};
     bool ok = construct(&e, record, nullptr, nullptr, 0, &object, 0) && keep_result(&e, &object, ~0u);
@@ -12230,8 +12383,7 @@ bool braced_object_arg(Sema* s, QualType record, const TArg& in, TArg* out) {
     u32 argc = 0;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
-    own.cap = 4096;
-    own.data = push_array<Value>(&s->scratch, own.cap);
+    cells_make(&own, &s->scratch, 4096);
     Eval e = {s, Env{inst, 0}, Why::None, nullptr, 0, &own};
     bool ok = true;
     Value object = {};
@@ -12268,8 +12420,7 @@ bool object_arg(Sema* s, QualType record, const TArg& in, TArg* out) {
     if ((in.reserved != kArgObject && in.reserved != 0 && in.reserved != kArgFloating) || in.kind != ArgKind::Value || record == 0 || is_unresolved(s, record) || canonical_type(s, record).kind != TypeKind::Record) return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
-    own.cap = 4096;
-    own.data = push_array<Value>(&s->scratch, own.cap);
+    cells_make(&own, &s->scratch, 4096);
     Eval e = {s, Env{}, Why::None, nullptr, 0, &own};
     Value arg = value_of_arg(s, in);
     Expr typed = {};
@@ -12590,8 +12741,7 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
     // make it in turn, TMap over TSortableMapBase over TMapBase, has a copy of its members for
     // each: a TMap with TInlineSetAllocator<32> takes some three times its slots, and one with
     // TInlineSetAllocator<64> and a key of FGuid, FStaticCustomVersionRegistry's, still more.)
-    own.cap = static_cast<u32>(1024 + (size < (1u << 16) ? 32 * size : (2u << 20)));
-    own.data = push_array<Value>(&s->scratch, own.cap);
+    cells_make(&own, &s->scratch, static_cast<u32>(1024 + (size < (1u << 16) ? 32 * size : (2u << 20))));
     Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
     Value v = {};
     bool ok = array ? aggregate_object(&e, record, s->p->nodes.data[d.init].first, &v, 1)
@@ -12618,8 +12768,7 @@ bool constant_node_image(Sema* s, u32 node, Env env, QualType type, u8* out, u64
     if (node == 0 || (canonical_type(s, record).kind != TypeKind::Record && !pointer)) return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
-    own.cap = kEvalCells;
-    own.data = push_array<Value>(&s->scratch, own.cap);
+    cells_make(&own, &s->scratch, kEvalCells);
     Eval e = {s, env, Why::None, nullptr, 0, &own};
     Value v = {};
     if (pointer) {

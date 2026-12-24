@@ -379,7 +379,7 @@ constexpr u8 kNeverConstant = 1;
 constexpr u8 kNeverArithmetic = 2;
 // Whether the expression at `node` is certainly not a constant one; false where it is one and
 // where this has no answer.
-u8 never_constant_node(Sema* s, u32 node, Env env);
+u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed = 0);
 // Whether the expression at `node` is written with numbers alone.
 bool number_expression(Sema* s, u32 node);
 // The same where a number is wanted, an array's bound or a bit-field's width: of an object of a class, what its conversion
@@ -454,6 +454,8 @@ Value value_convert(const Sema* s, Value v, QualType to);
 bool decl_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
 // The same, where the value may also be floating (see sema_const.cpp).
 bool decl_value_any(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
+// The value of a constant of a floating type.
+bool decl_floating(Sema* s, u32 decl, u32 inst, double* out);
 // The member `name` of the class `cls`: its declaration and the instance it is in.
 bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst);
 // For class type `self`: *declares if it declares an operator= of its own, and *can_move if it
@@ -615,6 +617,11 @@ struct Typer {
 UC_ASSERT_PLAIN_DATA(Typer);
 // For a check of a function's statements (sema_statements.cpp): the typer of its body.
 void body_typer_begin(Sema* s, Typer* t, u32 function);
+
+// The name an unnamed class or enum gets from what is declared with it, "<unnamed-type-Table>", on Sema::arena; empty if
+// nothing is. (An unnamed class's members in a class are numbered, "<unnamed-type-$S1>".)
+Str unnamed_type_name(Sema* s, u32 cls);
+Str unnamed_enum_variable_name(Sema* s, u32 cls);
 
 enum class LiteralForm : u8;
 // Starts on the body of `function`, typed in `inst` or, with 0, as it is written.
@@ -1330,6 +1337,8 @@ int converts_by_function(Sema* s, QualType cls, QualType to);
 bool plain_aggregate(Sema* s, QualType record);
 int constructor_is_explicit(Sema* s, u32 fn, u32 inst);
 int const_default_inits(Sema* s, QualType type, u32 depth);
+// Whether the implicit default constructor of the class `type` is certainly deleted.
+bool implicit_default_deleted(Sema* s, QualType type);
 // The type "decltype(operand)" names, for the "decltype" at token `tok` read in `env`: from the
 // expression typer, where it is written inside a function and its operand has a type there.
 // 0 if not. *invalid if it is a function template's trailing return type and the operand is

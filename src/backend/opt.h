@@ -28,7 +28,8 @@ enum : u32 {
     OPT_ADDRESS = 8192, // a: the address of a variable that is indexed is worked out once
     OPT_TAIL = 16384,   // c: a call at the end of a function is a jump
     OPT_JOIN = 32768,   // m: stores next to each other are one
-    OPT_ALL = 65535,
+    OPT_COMPARE = 65536, // k: a branch in another block compares again
+    OPT_ALL = 131071,
 };
 struct OptOptions {
     u32 off;     // OPT_* not to do

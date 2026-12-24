@@ -40,7 +40,7 @@ struct Body {
 UC_ASSERT_PLAIN_DATA(Body);
 
 // What is known of a symbol that is called.
-enum : u8 {
+enum : u16 {
     SYM_NOUNWIND = 1,   // never unwinds
     SYM_NOMEM = 2,      // it neither reads nor writes memory the program sees, and comes back
     SYM_PURE = 4,       // and whose result depends on its arguments alone
@@ -49,6 +49,7 @@ enum : u8 {
     SYM_COPIES = 32,    // the C library's memcpy, memmove or memset
     SYM_MATH = 64,      // its sqrt or fabs, or that of a float
     SYM_LENGTH = 128,   // its strlen or wcslen
+    SYM_READS = 256,    // writes nothing its caller can see, and comes back
 };
 // What callers need to know of a function, by its entry in Module::functions.
 struct FnInfo {
@@ -72,7 +73,7 @@ struct Opt {
     Arena* scratch;      // of the function being rewritten
     OptOptions options;
     OptStats* stats;
-    u8* sym;             // by symbol: SYM_*
+    u16* sym;            // by symbol: SYM_*
     u32 sym_count;       // there is room for MOST_MADE_SYMBOLS more
     FnInfo* info;        // by function
     u32 function;        // the one being rewritten
@@ -178,8 +179,8 @@ UC_ASSERT_PLAIN_DATA(Graph);
 void read_graph(Opt* o, const View& v, Graph* g);
 inline bool dominates(const Graph* g, u32 a, u32 b) { return g->pre[b] - g->pre[a] < g->below[a]; }
 // The function a call calls, as SYM_* say it is known, or 0 for one through a pointer.
-inline u8 callee_flags(const Opt* o, const CallWords* call) {
-    return op_kind(call->callee) == OPK_GLOBAL && op_payload(call->callee) < o->sym_count ? o->sym[op_payload(call->callee)] : u8{0};
+inline u16 callee_flags(const Opt* o, const CallWords* call) {
+    return op_kind(call->callee) == OPK_GLOBAL && op_payload(call->callee) < o->sym_count ? o->sym[op_payload(call->callee)] : u16{0};
 }
 bool call_unwinds(const Opt* o, const CallWords* call);
 // Whether an instruction may go when nothing uses its value.
@@ -213,7 +214,8 @@ bool opt_clean(Opt* o, const View& in, Body* out);
 bool opt_thread(Opt* o, const View& in, Body* out);  // of what opt_clean wrote; opt_rebuild has to follow
 bool opt_widen(Opt* o, Body* b, Body* out);  // of what opt_clean wrote, which it changes when it returns true
 bool opt_hoist(Opt* o, const View& in, Body* out);  // of what opt_clean wrote
-bool opt_address(Opt* o, Body* b, Body* out);  // of what the others wrote, as the last
+bool opt_address(Opt* o, Body* b, Body* out);  // of what the others wrote, as the last but two
+bool opt_compare(Opt* o, Body* b, Body* out);  // of that, as the last
 // (These two in place, on the module, when all functions are done.)
 void opt_join(Opt* o, const Function& f, const View& v);
 void opt_tail(Opt* o, const Function& f, const View& v);
@@ -245,6 +247,22 @@ inline bool is_undef(const Module* m, Operand o) {
 // What `inst` (the last of `b`, its operands in place) is known to be, or 0. It may be changed to a simpler one
 // that does the same; and it may only look at values, not use new instructions.
 Operand fold_inst(Opt* o, Body* b, Inst* inst);
+// The bytes a constant number or vector has in memory (false: it is not one, or not known), and the constant that has these
+// bytes (0: none can).
+bool number_bytes(Module* m, Operand o, TypeId t, u8* bytes);
+Operand number_of_bytes(Module* m, TypeId t, const u8* bytes);
+// (opt_vector.cpp) The same as fold_inst for an operation on the bits of a vector.
+Operand fold_vector_int(Module* m, Body* b, Inst* inst);
+// Lanes from one of two vectors, by a comparison: what an `or` or `xor` of masks is.
+struct LaneChoice {
+    Operand mask;  // of `type`
+    Operand condition;
+    TypeId condition_type;
+    TypeId type;  // the vector of integers with lanes as wide as the mask's
+    Operand yes, no;
+    TypeId yes_type, no_type;
+};
+bool find_lane_choice(Module* m, const Body* b, const Inst& inst, LaneChoice* out);
 // An address as a base and a constant distance from it.
 void address_of(const Module* m, const Inst* insts, Operand address, Operand* base, i64* offset);
 

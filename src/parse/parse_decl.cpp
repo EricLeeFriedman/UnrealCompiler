@@ -2081,6 +2081,7 @@ bool parse_template_declaration(Parser* p, DeclCtx ctx) {
     ++p->template_depth;
     bool ok = true;
     bool had_requires = at_kw(p, Kw::requires_);
+    if (at_kw(p, Kw::static_assert_) && p->tentative == 0) ok = fail(p, "a static_assert declaration cannot be a template");
     if (at_kw(p, Kw::requires_)) {
         // What the clause declares (a requires-expression's parameters) follows the template's
         // parameters, inside the template.
@@ -2987,6 +2988,10 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                         break;
                     }
                 }
+                if (ok && p->tentative == 0 && !p->lang_c && d.is_function && at(p, Tok::Equal) && peek(p).kind == Tok::Number &&
+                    !str_eq(pp_spelling(p->pp, &p->arena, peek(p)), str_lit("0"))) {
+                    fail(p, "only '= 0', '= default' or '= delete' can follow a function's declarator");  // (and read on)
+                }
                 if (ok && at(p, Tok::Equal) && (peek(p).kind == Tok::Number || kw_of(peek(p)) == Kw::default_ || kw_of(peek(p)) == Kw::delete_)) {
                     if (decl != 0) {
                         Kw what = kw_of(peek(p));
@@ -3045,6 +3050,17 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
     if (t.kind == Tok::Semi) {
         bump(p);
         return true;
+    }
+    // Microsoft's attributes, "[uuid("...")] class C;" and "[returnvalue:SA_Post(attr=1)]", which clang-cl
+    // takes and says nothing of: stepped over. (No declaration begins with one "[".)
+    if (t.kind == Tok::LSquare && peek(p).kind != Tok::LSquare && !p->lang_c && (ctx == DeclCtx::Namespace || ctx == DeclCtx::Class)) {
+        const u32 open = p->pos;
+        if (!skip_balanced(p)) return fail(p, "expected ']'");
+        // (Its words are no names of the program's: marked as looked up, for the check of names nothing declares.)
+        for (u32 i = open; i < p->pos; ++i) {
+            if (p->toks.data[i].kind == Tok::Identifier) p->tok_ref.data[i] = p->global_decl;
+        }
+        return at(p, Tok::Eof) || at(p, Tok::RBrace) || parse_declaration(p, ctx);
     }
     // "__attribute__((weak)) extern \"C\" void f();": the linkage specification is the declaration's, the
     // attributes are of what it declares. The two tokens "extern" and "C" are moved before the attributes.

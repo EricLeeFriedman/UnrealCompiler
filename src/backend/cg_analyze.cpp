@@ -141,6 +141,8 @@ void drop_widening(FnCg* c) {
     u32* phi_list = push_array<u32>(c->scratch, n);
     for (u32 i = c->f->arg_count; i < n; i++) {
         const Inst& inst = c->insts[i];
+        // (When the function is generated again, a phi may have a loaded byte already, for what widened it: widen_loads.)
+        if (inst.op == OP_LOAD && !(inst.flags & LOAD_SIGNED) && type_info(c, inst.type).cls == C_GPR && type_info(c, inst.type).bits < 32) clean[i] = CLEAN;
         if (inst.type != T_I32) continue;
         if (inst.op == OP_PHI) phi_list[phis++] = i;
         if (inst.op == OP_PHI || leaves_zeroes(c, inst)) clean[i] = CLEAN;

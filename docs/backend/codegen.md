@@ -34,7 +34,9 @@ parts are, what is not generated yet, and how it is tested.
   start of the prologue, so none are run on the way in. A function with inline assembly keeps the long ones.
 - **Loads and bit tests.** A load with one use is part of the instruction that uses it (`add`, `cmp`, `mulsd` and the like
   can read memory, and so can a widening with the sign), when nothing between the two writes memory (`used_from_memory` in `cg_analyze.cpp`). An `and` that is only
-  compared with zero is a `test` (`only_tested`).
+  compared with zero is a `test` (`only_tested`). A vector is read by the instruction too when its load says that the
+  address is a multiple of 16. If all that use a loaded vector want single lanes or shuffles of it, each reads what it wants from
+  memory (`lanes_from_memory`): a lane twice is one `movddup`.
 - **Division of 64 bits** by a number that is not a constant looks first whether both fit in 32, which takes many
   processors a fraction of the time.
 - **Compare-and-swap.** When all that is used of a `cmpxchg` is taken from it by the `extractvalue`s right after it, they
@@ -170,6 +172,11 @@ everything else in the object are the same with and without them.
   register between the first and the last block that use it (`write_var_places`). A funclet finds
   those in the frame through `rbp`. A coroutine's are at an offset from its own frame, whose
   address is in a callee-saved register.
+- **Blocks.** A variable declared in a block inside the function (a loop, an `if`, a handler) is in a record of
+  that block (`S_BLOCK32`), so a debugger shows it only there and two loops can each have an `i`. The frontend describes the blocks
+  that declare something, and each instruction's line says which block it is in. A block's code is from its first instruction to its
+  last (`read_scopes`); one that has code in funclets too, as of a destructor or a handler in it, has a record for each part of
+  the function. A block that has no code is not there.
 - **Types** (`codeview_types.cpp`) are the records LLVM writes, in its order, so that a class
   described by an object of either backend is the same class to the linker.
 - **Hashes** (`.debug$H`), when the module has the `CodeViewGHash` flag: of each type, by which
@@ -182,13 +189,12 @@ everything else in the object are the same with and without them.
 - In a coroutine, a handler does not find the variables that outlive a suspension, nor does a part so short that it
   keeps the address of the frame in no register (`.destroy`): only a record that LLVM's linker drops could say where they are.
 - Constants that have no storage, which our frontend does not describe either.
-- The blocks inside a function: all its variables are the function's. Our frontend describes no
-  blocks.
 - Columns, the command line in the build record, which calls were inlined into a function by the
   module's maker (the line is that of the outermost call), annotations, heap allocation sites and
   jump table records.
 
-**What differs from LLVM's on purpose.** A variable read from its register has no code, so a line
+**What differs from LLVM's on purpose.** LLVM gives the variables of a block whose code is in several places to the block
+around it; ours stay in their block, which then spans what is between the places. A variable read from its register has no code, so a line
 that does only that has no entry: a breakpoint there stops at the next line that has one. The table
 of a class's virtual functions says what kind of pointers it has, where LLVM writes 0. And a
 reference to a variable of 64 bytes or more has the size of a pointer, where LLVM's has the

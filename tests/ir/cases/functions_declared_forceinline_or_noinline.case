@@ -10,5 +10,7 @@ int S::Cold(int x) { return x * 3; }
 __declspec(noinline) int A(int x) { return x - 1; }
 __attribute__((noinline)) int B(int x) { return x - 2; }
 __forceinline int C(int x) { return x - 3; }
+int E(int x) __attribute__((__noinline__));
+int E(int x) { return x - 4; }
 __attribute__((target("sse4.1"))) __declspec(noinline) int D(int x) { return x * 5; }
-int run() { S s; return s.Cold(1) + s.Hot(2) * 10 + A(3) * 100 + B(4) * 1000 + C(5) * 10000 + D(1); }
+int run() { S s; return s.Cold(1) + s.Hot(2) * 10 + A(3) * 100 + B(4) * 1000 + C(5) * 10000 + D(1) + E(5); }

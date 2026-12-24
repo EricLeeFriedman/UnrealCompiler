@@ -82,7 +82,7 @@ void x_rm(Asm* a, Enc e, Reg reg, const Mem& m, u32 tail) {
         put32(a, static_cast<u32>(m.disp));
         return;
     }
-    u32 mod = m.kind == MEM_INCOMING ? 2 : m.disp == 0 && low != RBP ? 0 : m.disp >= -128 && m.disp < 128 ? 1 : 2;
+    u32 mod = m.kind == MEM_INCOMING || m.ref ? 2 : m.disp == 0 && low != RBP ? 0 : m.disp >= -128 && m.disp < 128 ? 1 : 2;
     if (has_index || low == RSP) {
         put8(a, mod << 6 | r | 4);
         put8(a, u32{m.scale} << 6 | (has_index ? (m.index & 7u) << 3 : 4u << 3) | low);
@@ -90,6 +90,11 @@ void x_rm(Asm* a, Enc e, Reg reg, const Mem& m, u32 tail) {
         put8(a, mod << 6 | r | low);
     }
     if (m.kind == MEM_INCOMING) a->incoming.push(asm_at(a));
+    if (m.kind == MEM_BASE && m.ref) {
+        a->relocs.push(CodeReloc{asm_at(a), m.ref, m.disp, CR_SECREL, {}});
+        put32(a, 0);
+        return;
+    }
     if (mod == 1) put8(a, static_cast<u32>(m.disp));
     if (mod == 2) put32(a, static_cast<u32>(m.disp));
 }

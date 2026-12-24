@@ -22,8 +22,9 @@ in functions.
 
 What is not compared, as it follows from the code: sizes, offsets, frame registers, and a line that has no code
 in ours (counted: the variable it reads is in a register, or its branch goes to what comes next), where a variable is,
-and calls behind a branch on a
-constant that is never taken, which LLVM keeps at -O0 (counted too). What ours does not have: constants without storage, the blocks inside a function (its variables are all the function's), the variables of coroutines, the command line. LLVM's
+which block it is in (ours has a block once in the function and once in each funclet that has code of it; LLVM gives the
+variables of a block whose code is in several places to the block around it), and calls behind a branch on a
+constant that is never taken, which LLVM keeps at -O0 (counted too). What ours does not have: constants without storage, the variables of coroutines, the command line. LLVM's
 records for inlined calls and jump tables are passed over.
 
 Exit status 0 when nothing differs, 1 when something does, 2 when a file is not read.
@@ -57,7 +58,7 @@ HAS_FRAME_POINTER = 1
 
 
 class Function:
-    __slots__ = ("symbol", "kind", "name", "size", "flags", "frame", "lines", "section", "start", "code", "type", "locals", "named", "statics")
+    __slots__ = ("symbol", "kind", "name", "size", "flags", "frame", "lines", "section", "start", "code", "type", "locals", "named", "statics", "blocks")
 
 
 class DebugInfo:
@@ -188,7 +189,7 @@ class DebugInfo:
             raise BadObject("a relocation in .debug$S that is not a function's address")
 
     def read_symbols(self, s, data, at, end, place):
-        inside, placed = None, True
+        inside, placed, around = None, True, []   # (around: the blocks at hand, innermost last, each its start, its end, and what is in it)
         while at < end:
             length, kind = struct.unpack_from("<HH", data, at)
             p, following = at + 4, at + 2 + length
@@ -204,6 +205,7 @@ class DebugInfo:
             if kind in (S_GPROC32_ID, S_LPROC32_ID, S_THUNK32):
                 f = inside = Function()
                 f.kind, f.lines, f.frame, f.flags, f.type, f.locals, f.named, f.statics = kind, [], None, 0, 0, [], set(), []
+                f.blocks = []   # what is in each block: names of variables, and lists for the blocks in it
                 if kind == S_THUNK32:
                     symbol, offset = place(p + 12)
                     f.size, _ = struct.unpack_from("<HB", data, p + 18)
@@ -229,8 +231,23 @@ class DebugInfo:
             elif kind == S_FRAMEPROC:
                 values = struct.unpack_from("<IIIIIHI", data, p)
                 inside.frame = values[6]
+            elif kind == S_BLOCK32:
+                symbol, start = place(p + 12)
+                block = (start, start + struct.unpack_from("<I", data, p + 8)[0], [])
+                outer = around[-1] if around else (0, inside.size, inside.blocks)
+                if self.strict and (symbol.name != inside.symbol or not outer[0] <= block[0] < block[1] <= outer[1]):
+                    raise BadObject("%s: a block is outside what it is in" % inside.symbol)
+                text(p + 18)
+                outer[2].append(block[2])
+                around.append(block)
+            elif kind == S_END:
+                if not around:
+                    raise BadObject("the end of no block")
+                around.pop()
             elif kind == S_LOCAL:
                 number, flags = struct.unpack_from("<IH", data, p)
+                if around:
+                    around[-1][2].append(text(p + 6))
                 inside.locals.append((text(p + 6), self.type_number(number), flags & IS_PARAMETER))
                 placed = bool(flags & IS_OPTIMIZED_OUT)
                 self.placeless += placed
@@ -238,8 +255,9 @@ class DebugInfo:
                 start = p + PLACES[kind]
                 symbol, offset = place(start)
                 size, = struct.unpack_from("<H", data, start + 6)
-                if self.strict and (symbol.name != inside.symbol or offset + size > inside.size):
-                    raise BadObject("%s: a variable is outside the function" % inside.symbol)
+                low, high = around[-1][:2] if around else (0, inside.size)
+                if self.strict and (symbol.name != inside.symbol or offset < low or offset + size > high):
+                    raise BadObject("%s: a variable is outside its function or block" % inside.symbol)
                 placed = True
             elif kind in S_GLOBALS:
                 symbol, offset = place(p + 4)
@@ -251,13 +269,15 @@ class DebugInfo:
                     raise BadObject("%s is described outside its section" % symbol.name)
                 variable = (text(p + 10), self.type_number(struct.unpack_from("<I", data, p)[0]), S_GLOBALS[kind], symbol.name, offset, alone)
                 (inside.statics if inside else self.globals).append(variable)
+                if around:
+                    around[-1][2].append(variable[0])
             elif kind == S_UDT:
                 (inside.named if inside else self.named).add((text(p + 4), self.type_number(struct.unpack_from("<I", data, p)[0])))
             elif kind == S_BUILDINFO:
                 self.build = self.type_number(struct.unpack_from("<I", data, p)[0])
             elif kind == S_PROC_ID_END:
-                if inside is None:
-                    raise BadObject("the end of no function")
+                if inside is None or around:
+                    raise BadObject("the end of no function, or of one with a block that has no end")
                 inside = None
             elif kind == S_COMPILE3:
                 flags, machine, f0, f1, f2, f3, *_ = struct.unpack_from("<IH8H", data, p)
@@ -390,8 +410,8 @@ def compare(ours, theirs, text=""):
         for info, f in ((ours, a), (theirs, b)):
             variables = [(name, info.type_key(number), parameter) for name, number, parameter in f.locals]
             described.append((("type", info.type_key(f.type)), ("types", {(name, info.type_key(number)) for name, number in f.named}),
-                              ("parameters", [v for v in variables if v[2]]), ("variables", sorted(variables, key=str)),
-                              ("static variables", [(v[0], info.type_key(v[1])) + v[2:5] for v in f.statics])))
+                              ("parameters", [v for v in variables if v[2]]), ("variables", {v for v in variables if not v[2]}),
+                              ("static variables", {(v[0], info.type_key(v[1])) + v[2:5] for v in f.statics})))
         for (what, x), (_, y) in zip(*described):
             if x != y:
                 out.append("%s: its %s: %s, not %s" % (symbol, what, x, y))

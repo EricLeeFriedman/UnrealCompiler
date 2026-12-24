@@ -725,11 +725,59 @@ Operand reuse(Rebuild* r, u32 at) {
 
 Operand load_whole(Rebuild* r, const Inst& inst);
 
+Operand make(Rebuild* r, u8 op, TypeId type, Operand a, Operand b);
+
+// Some bits of a number that are moved down only to be compared with a constant ("flags.waiting == 0", of a bit-field):
+// they are compared where they are. The comparison is the last instruction, and is written again.
+bool compare_in_place(Rebuild* r, u32 at) {
+    Body* out = r->out;
+    Module* m = r->m;
+    const Inst cmp = out->insts.data[at];
+    if (cmp.op != OP_ICMP || (cmp.sub != P_EQ && cmp.sub != P_NE) || !is_value(cmp.a) || m->types.data[cmp.type].kind != TY_INT) return false;
+    const Inst masked = out->insts.data[op_payload(cmp.a) - 1];
+    if (masked.op != OP_AND || !is_value(masked.a)) return false;
+    const Inst shifted = out->insts.data[op_payload(masked.a) - 1];
+    i64 wanted = 0, mask = 0, by = 0;
+    if (shifted.op != OP_LSHR || !int_value(m, cmp.b, cmp.type, &wanted) || !int_value(m, masked.b, cmp.type, &mask) || !int_value(m, shifted.b, cmp.type, &by)) return false;
+    // (Both have to fit the instruction.)
+    if (mask <= 0 || by <= 0 || by > 31 || mask > (i64{INT32_MAX} >> by) || (wanted & ~mask)) return false;
+    if (!opt_may(r->o, OPT_FOLD)) return false;
+    out->insts.truncate(at);
+    if (out->locs.arena) out->locs.truncate(at);
+    r->sides.truncate(at);
+    const Operand in_place = make(r, OP_AND, cmp.type, shifted.a, int_operand(m, cmp.type, mask << by));
+    Inst again = cmp;
+    again.a = in_place;
+    again.b = int_operand(m, cmp.type, wanted << by);
+    put(r, again);
+    return true;
+}
+
+// "(x | some) & others", the last instruction, as "(x & others) | (some & others)": constants that follow each other,
+// as where one bit-field after another is written, then come together.
+bool mask_first(Rebuild* r, u32 at) {
+    Body* out = r->out;
+    Module* m = r->m;
+    const Inst masked = out->insts.data[at];
+    i64 others = 0, some = 0;
+    if (masked.op != OP_AND || !is_value(masked.a) || m->types.data[masked.type].kind != TY_INT || !int_value(m, masked.b, masked.type, &others)) return false;
+    const Inst joined = out->insts.data[op_payload(masked.a) - 1];
+    if (joined.op != OP_OR || !int_value(m, joined.b, masked.type, &some) || !opt_may(r->o, OPT_FOLD)) return false;
+    out->insts.truncate(at);
+    if (out->locs.arena) out->locs.truncate(at);
+    r->sides.truncate(at);
+    const Operand kept = make(r, OP_AND, masked.type, joined.a, masked.b);
+    put(r, make_inst(OP_OR, masked.type, kept, int_operand(m, masked.type, some & others)));
+    return true;
+}
+
 // The value of the instruction just written: folded, or one there is, or itself.
 Operand settle(Rebuild* r, u32 at, u32 extra_before) {
     Body* out = r->out;
     Operand value = 0;
+    const u8 op = out->insts.data[at].op;
     if (opt_on(r->o, OPT_FOLD)) {
+        if ((op == OP_ICMP && compare_in_place(r, at)) || (op == OP_AND && mask_first(r, at))) at = out->insts.count - 1;
         for (u32 tries = 0; tries < 4 && !value; tries++) {
             Inst before = out->insts.data[at];
             value = fold_inst(r->o, out, &out->insts.data[at]);

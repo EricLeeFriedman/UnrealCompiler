@@ -498,13 +498,15 @@ Reg use_reg(FnCg* c, Operand o, TypeId t) {
     if (v->flags & VF_DEFERRED) {
         // (Used by something that wants the value, not the flags.)
         const bool loads = is_memory(c, o), masks = is_deferred(c, o, OP_AND);
+        // What it reads itself, as the parts of an address, is done with once it is made.
+        const u32 locked = c->locked, taken = c->taken;
         v->flags = static_cast<u8>(v->flags & ~VF_DEFERRED);
-        if (loads) {
-            gen_load(c, op_payload(o) - 1, c->insts[op_payload(o) - 1]);
-            return use_reg(c, o, t);
-        }
-        if (masks) {
-            gen_binary(c, op_payload(o) - 1, c->insts[op_payload(o) - 1]);
+        if (loads || masks) {
+            const Inst& made = c->insts[op_payload(o) - 1];
+            if (loads) gen_load(c, op_payload(o) - 1, made);
+            else gen_binary(c, op_payload(o) - 1, made);
+            c->locked = locked;
+            c->taken = taken;
             return use_reg(c, o, t);
         }
         Flags fl = gen_compare(c, c->insts[op_payload(o) - 1]);

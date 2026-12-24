@@ -117,9 +117,16 @@ inline void* arena_push(Arena* arena, u64 size, u64 align) {
     return p;
 }
 
+// The largest position the arena has reached since init.
+inline u64 arena_peak(const Arena* arena) { return max_of(arena->peak, arena->pos); }
+
+// Only what was in use before is written: memory above the arena's peak is still zero from the OS, and
+// a large table that is mostly not read then costs no page of memory where it is not.
 inline void* arena_push_zero(Arena* arena, u64 size, u64 align) {
-    void* p = arena_push(arena, size, align);
-    std::memset(p, 0, size);
+    const u64 used = UC_DEBUG ? ~u64{0} : arena_peak(arena);  // (debug builds have just filled it)
+    u8* p = static_cast<u8*>(arena_push(arena, size, align));
+    const u64 start = static_cast<u64>(p - arena->base);
+    if (start < used) std::memset(p, 0, min_of(size, used - start));
     return p;
 }
 
@@ -133,9 +140,10 @@ inline T* push_array(Arena* arena, u64 count) {
 
 template <class T>
 inline T* push_array_zero(Arena* arena, u64 count) {
-    T* p = push_array<T>(arena, count);
-    std::memset(static_cast<void*>(p), 0, count * sizeof(T));
-    return p;
+    static_assert(std::is_trivially_destructible_v<T>);
+    // (A size past 64 bits is past any reservation too.)
+    const u64 size = count > ~u64{0} / sizeof(T) ? ~u64{0} : count * sizeof(T);
+    return static_cast<T*>(arena_push_zero(arena, size, alignof(T)));
 }
 
 template <class T> inline T* push_struct(Arena* arena) { return push_array<T>(arena, 1); }
@@ -152,9 +160,6 @@ inline u64 arena_pos(const Arena* arena) { return arena->pos; }
 void arena_reset_to(Arena* arena, u64 pos);
 
 inline void arena_reset(Arena* arena) { arena_reset_to(arena, 0); }
-
-// The largest position the arena has reached since init.
-inline u64 arena_peak(const Arena* arena) { return max_of(arena->peak, arena->pos); }
 
 // Decommits pages above max(pos, keep_committed), rounded up to commit_chunk. Use after an
 // unusually large job so one outlier does not pin memory for the life of the server.

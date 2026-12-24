@@ -124,11 +124,13 @@ bool pch_read(const char* path, const PpOptions& options, u32 pack, u64 stamp, b
     // each one has committed is noted first: an arena the image has nothing of keeps its memory.
     u64 committed[kMaxArenas] = {};
     u64 reserved[kMaxArenas] = {};
+    u64 peak[kMaxArenas] = {};
     Arena* placed[kMaxArenas] = {};
     for (u32 i = 0; i < arenas; ++i) {
         placed[i] = arena_placed(i);
         committed[i] = placed[i]->committed;
         reserved[i] = placed[i]->reserved;
+        peak[i] = arena_peak(placed[i]);
     }
     for (u32 i = 0; i < arenas; ++i) {
         u64 size = align_up(records[i][1], kPchAlign);
@@ -141,6 +143,7 @@ bool pch_read(const char* path, const PpOptions& options, u32 pack, u64 stamp, b
         u64 size = align_up(records[i][1], kPchAlign);
         placed[i]->pos = records[i][1];
         placed[i]->committed = size != 0 ? size : committed[i];
+        placed[i]->peak = max_of(placed[i]->peak, peak[i]);
         g_mapped[i] = size;
     }
     return true;

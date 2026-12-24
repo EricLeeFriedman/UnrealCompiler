@@ -286,6 +286,15 @@ TEST(arena_zero_forms_return_zeroed_memory_after_reuse) {
     CHECK_EQ(one->a | one->b | one->c, 0);
     Pod* raw = push_struct<Pod>(&arena);
     CHECK(reinterpret_cast<u8*>(raw) == reinterpret_cast<u8*>(one) + sizeof(Pod));
+
+    // Across the end of what was in use before: what is past it was never written.
+    arena_reset(&arena);
+    dirty = static_cast<u8*>(arena_push(&arena, 200000, 1));
+    std::memset(dirty, 0xEE, 200000);
+    arena_reset_to(&arena, 1000);
+    u32* wide = push_array_zero<u32>(&arena, 100000);
+    for (u32 i = 0; i < 100000; ++i) nonzero += wide[i] != 0;
+    CHECK_EQ(nonzero, 0);
     arena_destroy(&arena);
 }
 

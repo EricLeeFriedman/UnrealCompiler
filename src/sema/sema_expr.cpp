@@ -16634,12 +16634,9 @@ static void put_class_instance(Sema* s, u32 fn, u32 inst, Arena* out) {
 static void expression_tables_begin(Sema* s) {
     if (s->expr_types.count != 0) return;
     u32 count = s->p->nodes.count;
-    s->expr_types.init(&s->arena, count);
-    std::memset(static_cast<void*>(s->expr_types.push_n(count)), 0, u64{count} * sizeof(u32));
-    s->expr_info.init(&s->arena, count);
-    std::memset(static_cast<void*>(s->expr_info.push_n(count)), 0, count);
-    s->expr_bits.init(&s->arena, count);
-    std::memset(static_cast<void*>(s->expr_bits.push_n(count)), 0, count);
+    s->expr_types.init_zero(&s->arena, count);
+    s->expr_info.init_zero(&s->arena, count);
+    s->expr_bits.init_zero(&s->arena, count);
 }
 
 void body_begin(Sema* s, Typer* t, u32 function, u32 inst) {

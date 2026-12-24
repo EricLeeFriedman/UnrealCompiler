@@ -104,6 +104,22 @@ TEST(array_push_handles_aliasing_argument) {
     arena_destroy(&arena);
 }
 
+TEST(array_init_zero) {
+    Arena arena = {};
+    REQUIRE(arena_init(&arena, {.reserve_size = megabytes(16)}));
+    std::memset(arena_push(&arena, 6000, 1), 0xEE, 6000);
+    arena_reset(&arena);
+    Array<u32> a = {};
+    a.init_zero(&arena, 5000);
+    CHECK_EQ(a.count, 5000);
+    u32 nonzero = 0;
+    for (u32 x : a) nonzero += x != 0;
+    CHECK_EQ(nonzero, 0);
+    CHECK_EQ(a.push(7), 5000);
+    CHECK_EQ(a[5000], 7);
+    arena_destroy(&arena);
+}
+
 TEST(array_push_n_append_reserve) {
     Arena arena = {};
     REQUIRE(arena_init(&arena, {.reserve_size = megabytes(16)}));

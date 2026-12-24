@@ -5314,12 +5314,9 @@ u32 template_params(const Sema* s, u32 decl, u32* out, u32 cap) {
 void templates_begin(Sema* s) {
     const Parser* p = s->p;
     u32 count = p->decls.count;
-    s->key_of.init(&s->arena, count);
-    std::memset(static_cast<void*>(s->key_of.push_n(count)), 0, u64{count} * sizeof(u32));
-    s->link.init(&s->arena, count);
-    std::memset(static_cast<void*>(s->link.push_n(count)), 0, u64{count} * sizeof(u32));
-    s->param_pos.init(&s->arena, count);
-    std::memset(static_cast<void*>(s->param_pos.push_n(count)), 0, u64{count} * sizeof(u32));
+    s->key_of.init_zero(&s->arena, count);
+    s->link.init_zero(&s->arena, count);
+    s->param_pos.init_zero(&s->arena, count);
     s->templates.init(&s->arena, 1 << 10);
     TemplateInfo none = {};
     s->templates.push(none);

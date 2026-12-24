@@ -631,6 +631,7 @@ static bool eh_throw_info(Emit* e, QualType thrown, QualType* made_out, u64* siz
 void eh_mark(Emit* e);  // (with the try statements, below)
 void eh_part(Emit* e, Str at, QualType type);
 static void eh_begin(Emit* e);
+static u32 eh_label_of(Emit* e, u32 code);
 static void eh_end(Emit* e);
 static bool put_personality(Emit* e, bool seh);
 static void eh_funclet(Emit* e, u64 from, u32 pad);
@@ -32467,8 +32468,9 @@ static Str eh_take(Emit* e, u64 from) {
     return Str{copy, len};
 }
 
-// The calls of the try block (written from `from`) as invokes that unwind to `dispatch`. A block
-// a call ends goes on in a new one, so a phi that names it as where it came from names the last.
+// The calls of the __try block (written from `from`) as invokes that unwind to `dispatch`, by way of the pads
+// of what there is to undo at each (";eh"). A block a call ends goes on in a new one, so a phi that names it as
+// where it came from names the last.
 static void eh_invokes(Emit* e, u64 from, u32 start_block, u32 dispatch) {
     Str text = eh_take(e, from);
     u32 first_new = e->labels;
@@ -32493,15 +32495,20 @@ static void eh_invokes(Emit* e, u64 from, u32 start_block, u32 dispatch) {
         }
     }
     u32 label = first_new;
+    u32 to = dispatch;
     for (u64 at = 0; at < text.len;) {
         const char* line = text.data + at;
         const char* nl = static_cast<const char*>(std::memchr(line, '\n', text.len - at));
         u64 len = nl != nullptr ? static_cast<u64>(nl - line) : text.len - at;
         at += len + 1;
         u64 call_at = 0;
+        if (eh_starts(line, len, "  ;eh ")) {
+            const u32 code = static_cast<u32>(std::strtoul(line + 6, nullptr, 10));
+            to = code != 0 ? eh_label_of(e, code) : dispatch;
+        }
         if (eh_call(line, len, &call_at, false)) {
             put(e->out, Str{line, call_at});
-            putf(e->out, "invoke %.*s\n          to label %%L%u unwind label %%L%u\nL%u:\n", static_cast<int>(len - call_at - 5), line + call_at + 5, label, dispatch, label);
+            putf(e->out, "invoke %.*s\n          to label %%L%u unwind label %%L%u\nL%u:\n", static_cast<int>(len - call_at - 5), line + call_at + 5, label, to, label);
             ++label;
             continue;
         }
@@ -32823,13 +32830,8 @@ static bool eh_may_throw(const Emit* e, const char* line, u64 len, u64 call_at) 
 // temporaries' slots go in, which the pads may add to.)
 static void eh_end(Emit* e) {
     if (!e->eh_lines || e->why != nullptr) return;
-    if (e->seh_personality) {
-        // (A function declared not to throw that has a __try: what leaves it is not stopped, as
-        // there is no other object to destroy; its ";eh" lines stay, as comments.)
-        if (e->eh_count == 1 && e->eh_terminate == 1) return;
-        fail(e, "objects to destroy as an exception passes, in a function with a __try");
-        return;
-    }
+    // (A function declared not to throw that has a __try: what leaves it is not stopped.)
+    const u32 not_stopped = e->seh_personality ? e->eh_terminate : 0;
     u32 used = 0;
     Str text = eh_take(e, e->slots_at - e->fn_start);
     u32 first_new = e->labels;
@@ -32850,6 +32852,7 @@ static void eh_end(Emit* e) {
             if (label < first_new) current = label;
         } else if (eh_starts(line, len, "  ;eh ")) {
             code = static_cast<u32>(std::strtoul(line + 6, nullptr, 10));
+            if (code == not_stopped) code = 0;
         } else if (code != 0 && eh_call(line, len, &call_at, false) && eh_may_throw(e, line, len, call_at)) {
             if (current < first_new) last[current] = next;
             ++next;
@@ -32877,6 +32880,7 @@ static void eh_end(Emit* e) {
         u64 call_at = 0;
         if (eh_starts(line, len, "  ;eh ")) {
             code = static_cast<u32>(std::strtoul(line + 6, nullptr, 10));
+            if (code == not_stopped) code = 0;
             continue;
         }
         if (code != 0 && eh_call(line, len, &call_at, false) && eh_may_throw(e, line, len, call_at)) {
@@ -32910,11 +32914,12 @@ static void eh_end(Emit* e) {
         put(e->out, Str{line, nl != nullptr ? len + 1 : len});
     }
     e->labels = label;
-    if (e->eh_count != 0 && !put_personality(e, false)) return;
+    if (e->eh_count != 0 && !e->seh_personality && !put_personality(e, false)) return;
     // The pads: each destroys its object, as the end of its block or expression would, and
     // goes on. (Those something goes to. Where a pad goes on to was made before it.)
     for (u32 i = e->eh_count; i-- > 0;) {
-        const EhNode n = e->m->eh_pool.data[e->eh_first + i];
+        EhNode& n = e->m->eh_pool.data[e->eh_first + i];
+        if (n.next == not_stopped) n.next = 0;
         if (n.needed && n.next != 0) eh_label_of(e, n.next);
     }
     for (u32 i = 0; i < e->eh_count && e->why == nullptr; ++i) {
@@ -33133,8 +33138,9 @@ void try_block(Emit* e, u32 block, u32 ctor, bool rethrow) {
 // __C_specific_handler, every call in the __try block is an invoke that unwinds to a catchswitch
 // with one catchpad, which names the filter's function (or null for a filter that is 1, which
 // takes every exception). The pad leaves by catchret to the __except block, which is written as
-// any other block is: it is no funclet. A function with a __try has no objects whose destructors
-// would have to run as an exception passes (clang-cl and MSVC refuse one), so nothing else unwinds.
+// any other block is: it is no funclet. What there is to undo as an exception passes has its cleanup
+// pads as in any function (MSVC takes no objects with destructors beside a __try, clang-cl does; and a static
+// variable being made is left unmade), which the handler runs as it does a __finally block.
 
 // The filter's function, "?filt$<n>@0@<the function's name>", written before the function it is
 // in, as emit_lambda writes a lambda's. The personality calls it with the exception's
@@ -33247,11 +33253,17 @@ void seh_try_statement(Emit* e, u32 node) {
     u32 dispatch = e->labels++;
     u32 after = e->labels++;
     u32 start_block = e->block;
+    // (Where an exception that the filter does not take goes on to.)
+    const bool undoes = e->m->unwind && e->eh_region_count != 0;
+    u32 outer = undoes ? eh_target_now(e) : 0;
+    if (outer == e->eh_terminate) outer = 0;
     u64 body_from = arena_pos(e->out) - e->fn_start;
     u32 outer_leave = e->seh_leave;
     e->seh_leave = after;
     ++e->try_depth;
+    if (undoes && !eh_push(e, 0, kEhDispatch | dispatch)) return;
     statement(e, body);
+    if (undoes) eh_pop(e);
     --e->try_depth;
     e->seh_leave = outer_leave;
     if (e->why != nullptr) return;
@@ -33272,8 +33284,10 @@ void seh_try_statement(Emit* e, u32 node) {
     }
     u32 pad = e->labels++;
     u32 handler_block = e->labels++;
-    putf(e->out, "L%u:\n  %%cs%u = catchswitch within none [label %%L%u] unwind to caller\nL%u:\n  %%cp%u = catchpad within %%cs%u [ptr ", dispatch, dispatch, pad, pad, pad,
-         dispatch);
+    putf(e->out, "L%u:\n  %%cs%u = catchswitch within none [label %%L%u] unwind ", dispatch, dispatch, pad);
+    if (outer != 0) putf(e->out, "label %%L%u", eh_label_of(e, outer));
+    else put(e->out, str_lit("to caller"));
+    putf(e->out, "\nL%u:\n  %%cp%u = catchpad within %%cs%u [ptr ", pad, pad, dispatch);
     if (catch_all) {
         put(e->out, str_lit("null"));
     } else {

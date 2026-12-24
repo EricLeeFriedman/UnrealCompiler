@@ -16468,6 +16468,7 @@ Val call_expr(Emit* e, u32 node) {
                         args[argc++] = arg;
                     }
                     e->closure = &call;
+                    e->into = into;  // (a class it returns is made there)
                     return emit_call(e, node, 0, 0, 0, false, args, argc, false);
                 }
             }
@@ -16519,6 +16520,7 @@ Val call_expr(Emit* e, u32 node) {
                 // ("__builtin_memset(p, 0, n)" where nothing declares memset: the function the call itself declares.)
                 const Node& named = p->nodes.data[through];
                 e->args_in_order = argc > 1 && named.kind == NodeKind::Name && named.ref != 0 && expanded_library_call(s, named.ref);
+                e->into = into;  // (a class it returns is made there)
                 return emit_call(e, node, 0, 0, 0, false, args, argc, false);
             }
         }

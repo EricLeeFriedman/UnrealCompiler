@@ -46,13 +46,23 @@ u32 home_until(const FnCg* c, const NotedValues* n, u32 var_index, u32 position,
 struct Place { u32 until; i32 offset; u8 reg, is_float, base; };
 bool same(const Place& x, const ActiveValue& y) { return x.reg == y.reg && x.offset == y.offset && x.is_float == y.is_float && x.base == y.base; }
 
+// Whether a value fills the byte a debugger reads: an i1, which a bool may be, can have anything above it.
+bool fills_byte(const FnCg* c, u32 at) {
+    const Inst& inst = c->insts[at];
+    if (inst.type != T_I1 || (c->values[at].flags & VF_ZX)) return true;
+    u32 attrs = 0;
+    if (at < c->f->arg_count) attrs = inst.a;
+    else if (inst.op == OP_CALL || inst.op == OP_INVOKE) attrs = reinterpret_cast<const CallWords*>(c->extra + inst.a)->ret_attrs;
+    return attrs && (c->m->param_attrs[attrs].flags & PA_ZEROEXT);
+}
+
 Place find_place(const FnCg* c, Operand value, u32 i) {
     Place place = {};
     place.reg = VAR_NOWHERE;
     if (!is_value(value)) return place;
     const u32 at = op_payload(value) - 1;
     const Value& v = c->values[at];
-    if (v.flags & (VF_LAZY | VF_FOLDED | VF_DEFERRED | VF_DEAD)) return place;
+    if ((v.flags & (VF_LAZY | VF_FOLDED | VF_DEFERRED | VF_DEAD)) || !fills_byte(c, at)) return place;
     const Reg home = home_reg(c, &v);
     if (home != NO_REG) place.until = home_until(c, c->places, v.var, c->at, i);
     if (place.until) place.reg = home;
@@ -386,6 +396,7 @@ void begin_value(FnCg* c, NotedValues* n, u32 fragment, Operand value, u32 i, u3
 void begin_argument(FnCg* c, NotedValues* n, const NotedValue& note, u32 at) {
     if (!is_value(note.value) || op_payload(note.value) > min_of(c->f->arg_count, 4u) || !arguments_are_simple(c)) return;
     const u32 k = op_payload(note.value) - 1;
+    if (!fills_byte(c, k)) return;
     const bool is_float = c->values[k].cls == C_XMM;
     const Reg reg = is_float ? ARG_XMM[k] : ARG_GPR[k];
     const Place place = find_place(c, note.value, note.at);

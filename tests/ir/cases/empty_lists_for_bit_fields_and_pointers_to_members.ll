@@ -168,17 +168,17 @@ L0:
 define internal void @"lambda.0"(ptr %closure, ptr sret([8 x i8]) align 8 %ret) {
 L0:
   %m0 = alloca [12 x i8], align 4
-  %v45 = getelementptr inbounds i8, ptr %ret, i64 0
-  %v46 = alloca i32, align 4
+  %v46 = getelementptr inbounds i8, ptr %ret, i64 0
+  %v47 = alloca i32, align 4
   %t0 = sext i32 4 to i64
   %t1 = mul i64 %t0, 12
   %t2 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t1)
   call void @llvm.memset.p0.i64(ptr align 1 %t2, i8 0, i64 %t1, i1 false)
-  %t3 = call ptr @"??0?$Owner@$$BY0A@UInfo@@@@QEAA@PEAUInfo@@@Z"(ptr %v45, ptr %t2)
-  store i32 0, ptr %v46, align 4
+  %t3 = call ptr @"??0?$Owner@$$BY0A@UInfo@@@@QEAA@PEAUInfo@@@Z"(ptr %v46, ptr %t2)
+  store i32 0, ptr %v47, align 4
   br label %L1
 L1:
-  %t4 = load i32, ptr %v46, align 4
+  %t4 = load i32, ptr %v47, align 4
   %t5 = icmp slt i32 %t4, 4
   br i1 %t5, label %L2, label %L4
 L2:
@@ -199,7 +199,7 @@ L2:
   %t18 = or i8 %t15, %t17
   store i8 %t18, ptr %t12, align 1
   %t19 = getelementptr inbounds i8, ptr %m0, i64 8
-  %t20 = load i32, ptr %v46, align 4
+  %t20 = load i32, ptr %v47, align 4
   %t21 = trunc i32 %t20 to i8
   %t22 = load i8, ptr %t19, align 1
   %t23 = and i8 %t22, -16
@@ -215,14 +215,14 @@ L2:
   %t32 = shl i8 %t31, 4
   %t33 = or i8 %t30, %t32
   store i8 %t33, ptr %t27, align 1
-  %t34 = load i32, ptr %v46, align 4
-  %t35 = call ptr @"??A?$Owner@$$BY0A@UInfo@@@@QEBAAEAUInfo@@H@Z"(ptr %v45, i32 %t34)
+  %t34 = load i32, ptr %v47, align 4
+  %t35 = call ptr @"??A?$Owner@$$BY0A@UInfo@@@@QEBAAEAUInfo@@H@Z"(ptr %v46, i32 %t34)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t35, ptr align 4 %m0, i64 12, i1 false)
   br label %L3
 L3:
-  %t36 = load i32, ptr %v46, align 4
+  %t36 = load i32, ptr %v47, align 4
   %t37 = add nsw i32 %t36, 1
-  store i32 %t37, ptr %v46, align 4
+  store i32 %t37, ptr %v47, align 4
   br label %L1
 L4:
   ret void

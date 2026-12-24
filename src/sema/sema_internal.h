@@ -520,6 +520,13 @@ constexpr u32 kUnsettledSet = 0xFFFFFFFFu;
 // address_set of an argument that names overloaded functions: Sema::type_lists holds at `address_inst` how many, then the pointer to each.
 constexpr u32 kFunctionSet = 0xFFFFFFFEu;
 
+// Where the stack is: the frame's own address (a local's may be elsewhere, where AddressSanitizer keeps it).
+#if defined(_MSC_VER) && !defined(__clang__)
+#define UC_STACK_HERE() static_cast<u64>(reinterpret_cast<uintptr_t>(_AddressOfReturnAddress()))
+#else
+#define UC_STACK_HERE() static_cast<u64>(reinterpret_cast<uintptr_t>(__builtin_frame_address(0)))
+#endif
+
 // The most types Expr::list_row_elems holds.
 constexpr u32 kMaxListRowElems = 64;
 

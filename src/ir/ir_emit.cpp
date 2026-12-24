@@ -277,6 +277,7 @@ struct Module {
     Sema* s;
     Arena* out;
     Arena* scratch;
+    u64 stack_from;                // where the stack was when the module was begun
     bool debug;                    // with debug information (IrOptions)
     u32 fail_tok;                  // where the function being generated failed: the token of the
                                    //   expression or statement last come to, for the comment
@@ -466,6 +467,14 @@ UC_ASSERT_PLAIN_DATA(InheritedCall);
 // How deep the walks over a function's tree go: a chain of calls a table is written with ("StringSwitch<int>(Name).Case("a", 1).Case("b", 2)")
 // is two deeper for each, and each "else if" one.
 constexpr u32 kTreeDepth = 4000;
+
+// How much of the stack generating a function takes before it is given up: less than the program has (build.py's BIG_STACK on Windows,
+// 8 MB on Linux). A call in a chain takes about 10 KB, more in a build that is not optimised.
+#if defined(_WIN32)
+constexpr u64 kEmitStackBytes = u64{28} << 20;
+#else
+constexpr u64 kEmitStackBytes = u64{6} << 20;
+#endif
 
 struct Emit {
     Module* m;
@@ -20455,6 +20464,7 @@ static void co_end(Emit* e, u32 node, Str returned, const Passing& result) {
 
 // The value of the expression at `node`.
 Val expr(Emit* e, u32 node) {
+    if (e->m->stack_from - UC_STACK_HERE() > kEmitStackBytes) return fail(e, "an expression nested this deep");
     if (node == e->held_node && node != 0) {
         e->held_node = 0;
         return e->held_val;
@@ -24007,6 +24017,10 @@ void statement(Emit* e, u32 node) {
 
 void statement_in_typer(Emit* e, u32 node) {
     if (e->why != nullptr || node == 0) return;
+    if (e->m->stack_from - UC_STACK_HERE() > kEmitStackBytes) {
+        fail(e, "statements nested this deep");
+        return;
+    }
     if (e->s->p->nodes.data[node].tok != 0) e->at_tok = e->s->p->nodes.data[node].tok;
     NodeKind kind = e->s->p->nodes.data[node].kind;
     u32 alive = e->clean_count;
@@ -36668,6 +36682,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     Temp temp = temp_begin(scratch);
     Module module = {};
     Module* m = &module;
+    m->stack_from = UC_STACK_HERE();
     m->s = s;
     m->rtti = rtti_on(s);
     m->unwind = macro_defined(s, str_lit("_CPPUNWIND"));

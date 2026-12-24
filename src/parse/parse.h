@@ -332,14 +332,15 @@ enum : u32 {
     kDeferredBody = 0,      // a member function's body
     kDeferredNoexcept = 1,  // a member function's "noexcept(condition)": tok is the condition's first
     kDeferredInit = 2,      // a data member's initializer, already parsed once: again where it names what the class declares after it
+    kDeferredLambda = 3,    // a data member's initializer with a lambda in it, passed over: parsed once, then
 };
 
 struct DeferredParse {
     u32 tok;     // where it starts
     u32 scope;   // the scope to parse it in
     u32 parent;  // the declaration its declarations are written inside
-    u32 kind;    // kDeferredBody, kDeferredNoexcept or kDeferredInit
-    u32 end;     // of a kDeferredInit: the token past it
+    u32 kind;    // one of the above
+    u32 end;     // of a kDeferredInit or kDeferredLambda: the token past it
 };
 UC_ASSERT_PLAIN_DATA(DeferredParse);
 

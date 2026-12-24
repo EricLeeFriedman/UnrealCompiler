@@ -7002,12 +7002,7 @@ bool run_function(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* a
 
 static bool run_function_impl(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* args, u32 argc, Value this_value, Value* out, u32 depth) {
     Sema* s = e->s;
-    // (The frame's own address: a local's may be elsewhere, where AddressSanitizer keeps it.)
-#if defined(_MSC_VER) && !defined(__clang__)
-    u64 here = static_cast<u64>(reinterpret_cast<uintptr_t>(_AddressOfReturnAddress()));
-#else
-    u64 here = static_cast<u64>(reinterpret_cast<uintptr_t>(__builtin_frame_address(0)));
-#endif
+    const u64 here = UC_STACK_HERE();
     if (s->eval_stack == 0) {
         s->eval_stack = here;
         bool ok = run_function_body(e, chosen, body_inst, fn_type, args, argc, this_value, out, depth);

@@ -1891,7 +1891,40 @@ static bool follows_array_bound(const Parser* p, u32 at) {
     return false;
 }
 
+// The token past the initializer that starts here, "= [this] { return last; }", where a lambda is written in it and it goes to the ";".
+// 0 if there is none, or a comma outside brackets leaves it open where it ends.
+static u32 lambda_initializer_end(const Parser* p) {
+    u32 depth = 0;
+    bool has_lambda = false;
+    for (u32 t = p->pos; t < p->toks.count; ++t) {
+        const Tok kind = p->toks.data[t].kind;
+        if (depth == 0 && kind == Tok::Semi) return has_lambda ? t : 0;
+        if (depth == 0 && (kind == Tok::Comma || kind == Tok::RBrace)) return 0;
+        if (kind == Tok::LSquare && t > p->pos) {
+            // (After a value it is a subscript.)
+            const Tok before = p->toks.data[t - 1].kind;
+            has_lambda = has_lambda || (before != Tok::Identifier && before != Tok::RSquare && before != Tok::RParen && before != Tok::LSquare && p->toks.data[t + 1].kind != Tok::LSquare);
+        }
+        if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) ++depth;
+        if (kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare) {
+            if (depth == 0) return 0;
+            --depth;
+        }
+    }
+    return 0;
+}
+
 bool parse_initializer(Parser* p, u32 decl) {
+    if (decl != 0 && p->class_depth != 0 && p->decls.data[decl].kind == DeclKind::Field) {
+        // (A lambda's class is made once: with the bodies, when the members declared after it are known.)
+        if (const u32 end = lambda_initializer_end(p); end != 0) {
+            const DeferredParse later = {p->pos, p->scope, decl, kDeferredLambda, end};
+            p->deferred.push(later);
+            p->pos = end;
+            p->node = 0;
+            return true;
+        }
+    }
     ParentSave saved = parent_begin(p, decl);
     const u32 first_tok = p->pos;
     const u32 first_node = p->nodes.count;
@@ -2960,6 +2993,10 @@ bool run_deferred(Parser* p, u32 from) {
         }
         if (later.kind == kDeferredInit) {
             if (names_later_member(p, later)) ok = parse_initializer(p, later.parent);
+            continue;
+        }
+        if (later.kind == kDeferredLambda) {
+            ok = parse_initializer(p, later.parent) && (p->pos == later.end || fail(p, "expected ';' after the data member's initializer"));
             continue;
         }
         ok = parse_function_body(p);

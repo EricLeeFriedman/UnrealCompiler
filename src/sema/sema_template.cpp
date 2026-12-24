@@ -1612,13 +1612,12 @@ bool deduce_arg(Deduction* d, const TArg& pattern, const TArg& arg) {
                     return deduce_type(d, declared, canonical(s, arg.type) & ~kQualMask, 0);
                 }
             }
-            if (arg.kind == ArgKind::Value && arg.reserved == kArgFunction && arg.type != 0 && !is_unresolved(s, arg.type)) {
-                // (A function's address given to "R (*F)(A...)": R and A are those of the function's type,
-                // [temp.deduct.type]/9.)
+            if (arg.kind == ArgKind::Value && arg.reserved != kArgObject && arg.type != 0 && !is_unresolved(s, arg.type)) {
+                // (An address given to "R (*F)(A...)" or "T C::*V": R and A, or T and C, are those of its
+                // type, [temp.deduct.type]/9. A value of another kind of type, "S<0>", matches neither.)
                 QualType declared = decl_type_written(s, static_cast<u32>(pattern.value));
-                if (declared != 0 && is_unresolved(s, declared) && canonical_type(s, declared).kind == TypeKind::Pointer) {
-                    return deduce_type(d, declared, canonical(s, arg.type) & ~kQualMask, 0);
-                }
+                const TypeKind kind = declared != 0 && is_unresolved(s, declared) ? canonical_type(s, declared).kind : TypeKind::Builtin;
+                if (kind == TypeKind::Pointer || kind == TypeKind::MemberPointer) return deduce_type(d, declared, canonical(s, arg.type) & ~kQualMask, 0);
             }
             return true;
         }
@@ -2837,6 +2836,15 @@ static bool has_untold_parameter(Sema* s, u32 tmpl, const Type& ft) {
     return false;
 }
 
+// Whether deduction guide `guide` says "explicit". (Not "explicit(condition)", which is not followed here.)
+static bool says_explicit(Sema* s, u32 guide) {
+    const DeclSyntax* sx = syntax_or_null(s, guide);
+    for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok < sx->spec_end; ++tok) {
+        if (kw_at(s, tok) == Kw::explicit_) return !tok_is(s, tok + 1, Tok::LParen);
+    }
+    return false;
+}
+
 static QualType deduce_alias_arguments(Sema* s, u32 alias, u32 parent, const Expr* args, u32 argc, u32 tok, u32 guides_before);
 
 // (`preset`: arguments already given for some of the template's parameters, by position, the
@@ -2863,6 +2871,8 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
         Type guided_deduced = {};  // and with its parameters deduced
         u32 guided_guide = 0;      // that guide, where it is a template
         Type guided_tied = {};     // another that is no template, of which it is not better: only a guide better than both is chosen
+        const bool converting_only = s->deducing_copy;
+        s->deducing_copy = false;
         const u32* latest = p->names.find((u64{td.scope} << 32) | kNameDeductionGuide);
         // (The guides of every class template in the namespace are in one list: only this one's
         // count, std::forward_list's beyond the queue's and the rest a later header declares.)
@@ -2877,6 +2887,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 const Type ft = type != 0 && !is_unresolved(s, type) ? type_of(s, type_of(s, type).canonical) : Type{};
                 if (ft.kind != TypeKind::Function || canonical_type(s, ft.a).kind != TypeKind::Record) return 0;
                 if (ft.c != argc || (ft.flags & kTypeVariadic)) continue;
+                if (converting_only && says_explicit(s, g)) continue;
                 bool converts = true;
                 for (u32 i = 0; i < argc && converts; ++i) {
                     if (args[i].type == 0) return 0;
@@ -2912,6 +2923,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             for (u32 c = gd.first_child; c != 0 && fn == 0; c = p->decls.data[c].next) {
                 if (p->decls.data[c].kind == DeclKind::Function) fn = c;
             }
+            if (converting_only && fn != 0 && says_explicit(s, fn)) continue;
             QualType type = fn != 0 ? decl_type(s, fn, inst) : 0;
             const Type ft = type != 0 && !is_unresolved(s, type) ? type_of(s, type_of(s, type).canonical) : Type{};
             if (ft.kind != TypeKind::Function || canonical_type(s, ft.a).kind != TypeKind::Record) return 0;
@@ -3269,9 +3281,22 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             if (fd.kind != DeclKind::Field) continue;
             // (A designated list names its fields, in their order; one not named deduces nothing.)
             if (names != nullptr && fd.name != names[i]) continue;
-            if ((fd.flags & kDeclPack) || args[i].type == 0 || args[i].is_list) return 0;
+            if (fd.flags & kDeclPack) return 0;
             QualType param = decl_type_written(s, c);
             if (param == 0) return 0;
+            if (args[i].is_list) {
+                // (A list in braces for a member that is no array initializes it whole and deduces
+                // nothing from it, "Out{{1, 2}, 3}" of "struct Out { In<T> in; T c; }".)
+                const TypeKind kind = type_of(s, canonical(s, param)).kind;
+                if (kind == TypeKind::Array || kind == TypeKind::DependentArray) {
+                    // (For an array member, its element and bound are deduced from the list as a
+                    // parameter "T (&&)[N]" would, "O{{1, 2, 3}, 9}".)
+                    if (is_unresolved(s, param)) fits = deduce_array_from_list(&deduction, type_reference(s, canonical(s, param), true), args[i]) != -1;
+                }
+                ++i;
+                continue;
+            }
+            if (args[i].type == 0) return 0;
             if (is_unresolved(s, param)) fits = deduce_from_argument(&deduction, param, args[i]);
             ++i;
         }

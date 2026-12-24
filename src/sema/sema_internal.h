@@ -562,6 +562,7 @@ struct Expr {
                         // looked into (more than 16 of them, or an inner list that is not flat)
     QualType list_deep; // lists three or more deep, "{{{1, 2}, {3}}, {{4}}}": the one type of every innermost
     u8 list_depth;      // initializer, and how many braces are around each; 0 if not so
+    u8 list_deep_widest;  // and how many the longest of the innermost lists has
     u32 list_elems;     // of a list of a few initializers none of which is a list but "{}", a pack
                         // or a null pointer constant: where their types start in Sema::type_lists,
                         // + 1, each a reference for one that is not a prvalue (an lvalue's "T&", an

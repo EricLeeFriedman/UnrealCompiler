@@ -884,6 +884,30 @@ void write_block(Packer* p, u32 b, const Slice<Edge>& ends) {
     body_close(p->out);
 }
 
+// What put numbers into vectors before has lanes of the new ones now, which may be all of one in their order: that one then.
+void fold_vectors(Packer* p) {
+    Opt* o = p->o;
+    Body* out = p->out;
+    Operand* instead = push_array_zero<Operand>(o->scratch, out->insts.count);
+    auto resolve = [&](Inst* inst) {
+        o->slots.clear();
+        inst_operand_slots(p->m, out->extra.data, inst, &o->slots);
+        for (Operand* slot : o->slots) {
+            while (is_value(*slot) && instead[op_payload(*slot) - 1]) *slot = instead[op_payload(*slot) - 1];
+        }
+    };
+    bool any = false;
+    for (u32 i = p->in.arg_count; i < out->insts.count; i++) {
+        Inst inst = out->insts.data[i];
+        if (inst.op != OP_INSERTELEMENT && inst.op != OP_EXTRACTELEMENT && inst.op != OP_SHUFFLEVECTOR) continue;
+        if (any) resolve(&inst);
+        instead[i] = fold_inst(o, out, &inst);
+        any |= instead[i] != 0;
+        out->insts.data[i] = inst;
+    }
+    for (u32 i = p->in.arg_count; any && i < out->insts.count; i++) resolve(&out->insts.data[i]);
+}
+
 }  // namespace
 
 bool opt_pack(Opt* o, const View& in, Body* out) {
@@ -1023,6 +1047,7 @@ bool opt_pack(Opt* o, const View& in, Body* out) {
         }
     }
     for (const Fix& fix : p->fixes) *word_at(out, fix.word) = fix.pack ? op_value(p->packs.data[fix.pack - 1].written) : fix.made ? op_value(fix.made) : fix.constant;
+    fold_vectors(p);
     // (A debugger is not told of what is a lane now: its number comes later than it did.)
     for (u32 i = in.arg_count; i < in.inst_count; i++) {
         if (p->member[i] && in.insts[i].op != OP_LOAD) p->map[i] = 0;

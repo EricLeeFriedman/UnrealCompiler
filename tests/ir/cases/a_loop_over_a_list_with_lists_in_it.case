@@ -1,0 +1,7 @@
+// for over a list in braces, some of whose elements are lists themselves: the others say the type.
+namespace std { template <class E> class initializer_list { const E* b; unsigned long long n; public: const E* begin() const { return b; } const E* end() const { return b + n; } unsigned long long size() const { return n; } }; }
+template <class A, class B> struct pr { A first; B second; pr(const A& a, const B& b) : first(a), second(b) {} }; template <class A, class B> pr(A, B) -> pr<A, B>;
+struct V { int n; V(int k) : n(k) {} ~V() { n = 0; } };
+int run() { int s = 0; for (auto& [a, b] : {pr{"x", 16}, {"yyy", 5}, pr{"zz", 1}}) s = s * 7 + b * a[0];
+  for (const V& v : {{3}, V(4), {5}}) s = s * 3 + v.n;
+  for (auto l : {{1}, 2.5, {3.25}}) s += int(l * 4); return s; }

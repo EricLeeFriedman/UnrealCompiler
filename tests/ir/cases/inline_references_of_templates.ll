@@ -22,23 +22,9 @@ L0:
 
 @"?z@@3PEAHEA" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.2"() {
-L0:
-  %t0 = load ptr, ptr @"?c@?$A@H@@2AEBHEB", align 8
-  store ptr %t0, ptr @"?y@@3PEBHEB", align 8
-  ret void
-}
+@"?y@@3PEBHEB" = dso_local global <{ ptr }> <{ ptr @"?v@?$A@H@@2HA" }>, align 8
 
-@"?y@@3PEBHEB" = dso_local global [8 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.3"() {
-L0:
-  %t0 = load ptr, ptr @"??$vr@H@@3AEAHEA", align 8
-  store ptr %t0, ptr @"?vp@@3PEAHEA", align 8
-  ret void
-}
-
-@"?vp@@3PEAHEA" = dso_local global [8 x i8] zeroinitializer, align 8
+@"?vp@@3PEAHEA" = dso_local global <{ ptr }> <{ ptr getelementptr (i8, ptr @"??$vt@H@@3PAHA", i64 4) }>, align 8
 
 @"?ve@@3PEAHEA" = dso_local global <{ ptr }> <{ ptr getelementptr (i8, ptr @"??$vt@H@@3PAHA", i64 8) }>, align 8
 
@@ -94,29 +80,18 @@ L10:
 define internal void @"global.init.ordered"() {
 L0:
   call void @"global.init.0"()
-  call void @"global.init.2"()
-  call void @"global.init.3"()
   ret void
 }
 
-@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?p@?$A@H@@2PEAHEA@@YAXXZ", ptr @"?p@?$A@H@@2PEAHEA" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 $"?r@?$A@H@@2AEAHEA" = comdat any
 
 @"?r@?$A@H@@2AEAHEA" = linkonce_odr dso_local constant ptr @"?v@?$A@H@@2HA", comdat, align 8
 
-define linkonce_odr dso_local void @"??__E?p@?$A@H@@2PEAHEA@@YAXXZ"() comdat {
-L0:
-  %t0 = load ptr, ptr @"?r@?$A@H@@2AEAHEA", align 8
-  store ptr %t0, ptr @"?p@?$A@H@@2PEAHEA", align 8
-  ret void
-}
-
-$"??__E?p@?$A@H@@2PEAHEA@@YAXXZ" = comdat any
-
 $"?p@?$A@H@@2PEAHEA" = comdat any
 
-@"?p@?$A@H@@2PEAHEA" = linkonce_odr dso_local global [8 x i8] zeroinitializer, comdat, align 8
+@"?p@?$A@H@@2PEAHEA" = linkonce_odr dso_local global <{ ptr }> <{ ptr @"?v@?$A@H@@2HA" }>, comdat, align 8
 
 $"?c@?$A@H@@2AEBHEB" = comdat any
 

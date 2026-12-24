@@ -1,0 +1,16 @@
+// "T a = (s(), T(1));" makes one T, in a program that declares an operator, for another class too.
+struct Other { int n; Other operator,(const Other& o) const { return {n * 10 + o.n}; } };
+static int log;
+struct T { int v; T(int v) : v(v) { log = log * 4 + 1; } T(const T& o) : v(o.v) { log = log * 4 + 2; } T(T&& o) : v(o.v) { log = log * 4 + 3; } ~T() {} };
+static int s() { log = log * 2; return 0; }
+static T make(int k) { return (s(), T(k)); }
+struct Part { T a; int b; };
+static const int& kept = (s(), Part{T(5), 6}).b;
+int run() {
+    int r = 0;
+    { log = 0; T a = (s(), T(1)); r = r * 10 + log + a.v; }
+    { log = 0; T a((s(), T(2))); T b = make(3); r = r * 100 + log + a.v + b.v; }
+    { Other o = (Other{1}, Other{2}); r = r * 100 + o.n; }
+    { const T& l = (s(), Part{T(4), 5}).a; r = r * 10 + l.v; }
+    return r * 10 + kept;
+}

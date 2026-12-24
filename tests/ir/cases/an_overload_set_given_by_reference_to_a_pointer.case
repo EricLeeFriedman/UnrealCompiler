@@ -1,0 +1,10 @@
+// Several functions of a name given to a constructor's "const F&", F a pointer to a function or to a member
+struct D { const char* n; int k; D(int m, const char* a, int c = 0) : n(a), k(m + c) {} };
+template <class A, class B> struct pr { A first; B second; pr(const A& a, const B& b) : first(a), second(b) {} };
+struct C { int v; int h(int a) { return a + v; } int h(int a, int b) { return a * b + v; } int g(int a) { return a - v; } };
+typedef int (C::*F)(int);
+int f(int a) { return a; } int f(short) { return 9; } typedef int (*G)(int);
+int a1() { C c{100}; pr<D, F> p{{1, "x", 2}, &C::h}; return (c.*p.second)(3) + p.first.k; }
+int a3() { pr<D, G> p{{1, "x", 2}, f}; return p.second(3) + p.first.k; }
+int a5() { C c{100}; pr<int, F> p{1, &C::h}; return (c.*p.second)(3) + p.first; }
+int run() { return a1() + a3() * 100 + a5() * 10000; }

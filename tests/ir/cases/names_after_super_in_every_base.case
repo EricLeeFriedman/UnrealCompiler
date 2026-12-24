@@ -1,0 +1,85 @@
+// "__super::name": looked up in every direct base, functions of several chosen among by the arguments, no virtual dispatch.
+namespace n0 {
+struct A { int v = 1; int f() { return 10; } virtual int g() { return 20; } int o(int) { return 1; } static int s() { return 5; } typedef int T; };
+struct B { int w = 2; int h() { return 30; } int o(double) { return 2; } };
+struct C : A { int v = 7; int f() { return __super::f() + 1; } int g() override { return __super::g() + 1; } int k() { return __super::v; } };
+struct D : A, B { int o(char) { return 9; } int p() { return __super::o(1) * 10 + __super::o(1.5); } int q() { return __super::w + __super::h() + __super::s(); } };
+template<class T> struct E : T { int f() { return __super::f() * 2; } int g() override { return __super::g() * 2; } };
+static int t0() { C c; return c.f() * 100 + c.g(); }
+static int t1() { C c; return c.k(); }
+static int t2() { D d; return d.p(); }
+static int t3() { D d; return d.q(); }
+static int t4() { E<A> e; return e.f() * 100 + e.g(); }
+}
+namespace n1 {
+struct A { typedef int T; enum K { k1 = 4 }; struct In { int z = 6; static int s() { return 8; } }; int x = 3; A& operator=(const A& o) { x = o.x + 1; return *this; } A() {} A(const A& o) : x(o.x) {}
+  int operator()(int a) { return a + x; } int operator[](int a) const { return a * x; } template<class U> int m(U u) { return static_cast<int>(sizeof(U)) + x; } int c() { return 1; } int c() const { return 2; } virtual int v(int) { return 40; } virtual int v(double) { return 41; } };
+struct B { long long y = 5; int m2 = 0; int c(int) { return 3; } int z(long) { return 50; } virtual int v(char) { return 42; } virtual ~B() {} };
+struct C : A, B {
+    __super::T i = 9;
+    int t1() { __super::T a = 2; __super::In n; return a + __super::k1 + n.z; }
+    int t2() { return __super::operator()(4) * 10 + __super::operator[](5) + __super::m<char>('a') * 1000 + __super::m(1.5) * 100; }
+    int t3() const { return __super::c() * 10; }
+    int t4() { return __super::c() * 10 + __super::c(2); }
+    int v(char) override { return __super::v('c') * 10000 + __super::v(1) * 100 + __super::v(1.5); }
+    int t5();
+    int t6() { __super::x = 12; __super::y += 3; int* p = &(__super::x); return *p + static_cast<int>(__super::y); }
+    int t7() { auto f = &A::x; return this->*f + this->__super::x; }
+    static int t8() { return sizeof(__super::x) + sizeof(decltype(__super::y)); }
+};
+int C::t5() { return __super::z(3) + __super::m2; }
+struct V1 : virtual A { int c() { return 7; } int v(int) override { return 60; } };
+struct V2 : virtual A { int w() { return 8; } int v(double) override { return 61; } };
+struct D : V1, V2 { int t() { return __super::w() * 10 + __super::x; } int v(int) override { return __super::v(3); } int v(double) override { return __super::v(3.5); } };
+template<class T> struct E : T { using R = typename T::T; __super::T q = 3; int v(int a) override { return __super::v(a) + 1; } template<class U> int m(U u) { return __super::m(u) * 2; } int z(int) { return this->x + __super::x + q; } };
+template<class... Bs> struct F : Bs... { int go() { return __super::c(2) * 10 + __super::c(); } };
+struct G { static int c(double) { return 11; } }; struct H : G, B { static int st() { return __super::c(1.5); } int d() { return __super::c(1) + __super::c(1.5f); } };
+struct Outer : G { struct Inner : A { int c() { return __super::c() + 20; } }; };
+static int t0() { C o; return o.t1(); }
+static int t1() { C o; return o.t2(); }
+static int t2() { const C o; return o.t3(); }
+static int t3() { C o; return o.t4(); }
+static int t4() { C o; B* b = &o; return b->v('x'); }
+static int t5() { C o; return o.t5() * 100 + o.t6() + o.t7() + o.t8(); }
+static int t6() { C o; C p; p.x = 20; o = p; return o.x + o.i; }
+static int t7() { D d; d.V1::x = 4; return d.t() * 100; }
+static int t8() { E<A> e; A* a = &e; return a->v(1) * 1000 + e.m(2) + e.z(1); }
+static int t9() { F<A, B> f; return f.go(); }
+static int t10() { H h; return H::st() * 100 + h.d(); }
+static int t11() { Outer::Inner i; return i.c(); }
+static int t12() { D d; A* a = &d; return a->v(1) * 100 + a->v(1.0); }
+static int t13() { C o; auto l = [&] { return o.t4(); }; return l(); }
+struct I : A { int i = 5; I& operator=(const I& o) { __super::operator=(o); i = o.i; return *this; } }; struct J : B { int i = 5; J& operator=(const J& o) { __super::operator=(o); i = o.i + 1; return *this; } };
+static int t14() { I a; I b; b.x = 30; b.i = 7; a = b; J c; J d; d.y = 9; c = d; return a.x * 100 + a.i * 10 + c.i + static_cast<int>(c.y); }
+struct L : A { int f() { return __super::x; } };
+static int t15() { L l; return l.f(); }
+struct M : B { ~M() {} void g() { this->__super::y = 4; __super::m2++; } int h() { int B::*p = &__super::m2; return this->*p; } };
+static int t16() { M m; m.g(); return static_cast<int>(m.y) * 10 + m.m2 + m.h(); }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t0());
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n1::t0());
+    h = add(h, n1::t1());
+    h = add(h, n1::t2());
+    h = add(h, n1::t3());
+    h = add(h, n1::t4());
+    h = add(h, n1::t5());
+    h = add(h, n1::t6());
+    h = add(h, n1::t7());
+    h = add(h, n1::t8());
+    h = add(h, n1::t9());
+    h = add(h, n1::t10());
+    h = add(h, n1::t11());
+    h = add(h, n1::t12());
+    h = add(h, n1::t13());
+    h = add(h, n1::t14());
+    h = add(h, n1::t15());
+    h = add(h, n1::t16());
+    return static_cast<int>(h & 0x7fffffffu);
+}

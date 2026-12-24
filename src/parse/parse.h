@@ -594,6 +594,7 @@ struct Parser {
     u32 c_linkage;      // > 0: inside extern "C" (in C, everywhere)
     bool lang_c;        // the translation unit is C (PpOptions::lang_c)
     bool c23;           // C, and __STDC_VERSION__ is C23's or later: its keywords are on
+    bool before_cxx20;  // C++17 or earlier: no operator is rewritten to another, [over.match.oper]/3
     u32 class_depth;    // classes being defined around the current token
     u32 template_depth; // template parameter lists around the current token
     u8 module_unit;     // after "module M;": 1 for an implementation unit, 2 for "export module M;", 0 before any

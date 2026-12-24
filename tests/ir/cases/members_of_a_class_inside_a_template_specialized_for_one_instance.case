@@ -1,0 +1,31 @@
+// Members, functions and static data, of a class inside a class template that is specialized for one instance, and of one named through an alias.
+template <class A, class B> struct Proxy { class Result { public: int k = 1; int inv(int b); static int count; }; };
+template <class A, class B> int Proxy<A, B>::Result::inv(int b) { return b * 100; }
+template <class A, class B> int Proxy<A, B>::Result::count = 9;
+typedef Proxy<int, long> IL;
+using CS = Proxy<char, short>;
+template <> class IL::Result { public: int k = 2; int inv(int b); static int count; };
+template <> class Proxy<char, short>::Result { public: int k = 3; int inv(int b); Result(int n); ~Result(); };
+int __declspec(noinline) use(IL::Result &r, int l) { return r.inv(l); }
+int IL::Result::inv(int b) { return b + k; }
+int IL::Result::count = 4;
+int CS::Result::inv(int b) { return b - k; }
+CS::Result::Result(int n) : k(n) {}
+Proxy<char, short>::Result::~Result() { k = 0; }
+template <class T> struct PM { int run(T) { return 0; } };
+template <> struct PM<int> { template <class A, class B> int one(A &a, B &b); int go() { int x = 2; long y = 3; return one(x, y); } };
+using IPM = PM<int>;
+template <class A, class B> int IPM::one(A &a, B &b) { return static_cast<int>(a * b); }
+template <class T> struct Q { T a; explicit Q(T a) : a(a) {} };
+template <class T, class E = void> struct Info;
+template <class T> struct Info<Q<T> *> { static Q<T> Empty; static int other; static Q<T> *get() { return &Empty; } };
+template <class T> int Info<Q<T> *>::other = sizeof(T);
+template <> Q<int> Info<Q<int> *>::Empty = Q<int>(5);
+template <> Q<char> Info<Q<char> *>::Empty = Q<char>(6);
+int run() {
+    IL::Result r;
+    CS::Result c(7);
+    Proxy<int, int>::Result p;
+    int sum = use(r, 2) + c.inv(20) * 100 + p.inv(1) * 10 + p.count + r.count * 1000;
+    return sum + PM<int>().go() * 10000 + Info<Q<int> *>::get()->a * 3 + Info<Q<char> *>::get()->a + Info<Q<short> *>::other;
+}

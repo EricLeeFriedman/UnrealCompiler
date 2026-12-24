@@ -1,0 +1,4 @@
+extern "C" int printf(const char*, ...);
+int f(int (*p)(int)) { return p(1); } int f(int (__vectorcall *p)(int)) { return 100 + p(1); } int g(int (__vectorcall *p)(int, double)) { return p(1, 2.0); } template <class R, class A> int h(R (*)(A)) { return 1; } int h(...) { return 2; }
+struct S { S(int (__vectorcall *p)(int)) : v(p(3)) {} int v; };
+int run() { auto l = [](int x) { return x + 1; }; S s = S(l); S t([](int x) { return x * 2; }); return f(l) + f([](int x) { return x; }) * 10 + g([](int, double d) { return (int)d; }) * 1000 + h(+l) + s.v * 10000 + t.v * 100000 + (__is_convertible_to(decltype(l), int (__vectorcall *)(int)) ? 1000000 : 0) + (__is_convertible_to(decltype(l), int (__vectorcall *)(long)) ? 5000000 : 0); }

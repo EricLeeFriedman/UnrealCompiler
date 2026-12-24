@@ -1,20 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-define internal void @"global.init.0"() {
-L0:
-  store i32 4, ptr @"?$RT1@g@@3U?$initializer_list@H@std@@B", align 4
-  %t0 = getelementptr inbounds i8, ptr @"?$RT1@g@@3U?$initializer_list@H@std@@B", i64 4
-  store i32 5, ptr %t0, align 4
-  %t1 = getelementptr inbounds i8, ptr @"?$RT1@g@@3U?$initializer_list@H@std@@B", i64 8
-  store i32 6, ptr %t1, align 4
-  store ptr @"?$RT1@g@@3U?$initializer_list@H@std@@B", ptr @"?g@@3U?$initializer_list@H@std@@B", align 8
-  %t2 = getelementptr inbounds i8, ptr @"?g@@3U?$initializer_list@H@std@@B", i64 8
-  store i64 3, ptr %t2, align 8
-  ret void
-}
-
-@"?g@@3U?$initializer_list@H@std@@B" = internal global [16 x i8] zeroinitializer, align 8
+@"?g@@3U?$initializer_list@H@std@@B" = internal constant <{ ptr, [8 x i8] }> <{ ptr @"?$RT1@g@@3U?$initializer_list@H@std@@B", [8 x i8] c"\03\00\00\00\00\00\00\00" }>, align 8
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
@@ -43,36 +30,13 @@ L0:
 
 $"?size@?$initializer_list@H@std@@QEBA_KXZ" = comdat any
 
-define internal void @"global.init.ordered"() {
-L0:
-  call void @"global.init.0"()
-  ret void
-}
-
-@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?num@?$Foo@$04@@2U?$initializer_list@H@std@@B@@YAXXZ", ptr @"?num@?$Foo@$04@@2U?$initializer_list@H@std@@B" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
-
-$"?$RT1@g@@3U?$initializer_list@H@std@@B" = comdat any
-
-@"?$RT1@g@@3U?$initializer_list@H@std@@B" = linkonce_odr dso_local global [12 x i8] zeroinitializer, comdat, align 4
+@"?$RT1@g@@3U?$initializer_list@H@std@@B" = internal global [12 x i8] c"\04\00\00\00\05\00\00\00\06\00\00\00", align 4
 
 $"?$RT1@num@?$Foo@$04@@2U?$initializer_list@H@std@@B" = comdat any
 
-@"?$RT1@num@?$Foo@$04@@2U?$initializer_list@H@std@@B" = linkonce_odr dso_local global [8 x i8] zeroinitializer, comdat, align 4
-
-define linkonce_odr dso_local void @"??__E?num@?$Foo@$04@@2U?$initializer_list@H@std@@B@@YAXXZ"() comdat {
-L0:
-  store i32 1, ptr @"?$RT1@num@?$Foo@$04@@2U?$initializer_list@H@std@@B", align 4
-  %t0 = getelementptr inbounds i8, ptr @"?$RT1@num@?$Foo@$04@@2U?$initializer_list@H@std@@B", i64 4
-  store i32 2, ptr %t0, align 4
-  store ptr @"?$RT1@num@?$Foo@$04@@2U?$initializer_list@H@std@@B", ptr @"?num@?$Foo@$04@@2U?$initializer_list@H@std@@B", align 8
-  %t1 = getelementptr inbounds i8, ptr @"?num@?$Foo@$04@@2U?$initializer_list@H@std@@B", i64 8
-  store i64 2, ptr %t1, align 8
-  ret void
-}
-
-$"??__E?num@?$Foo@$04@@2U?$initializer_list@H@std@@B@@YAXXZ" = comdat any
+@"?$RT1@num@?$Foo@$04@@2U?$initializer_list@H@std@@B" = linkonce_odr dso_local global [8 x i8] c"\01\00\00\00\02\00\00\00", comdat, align 4
 
 $"?num@?$Foo@$04@@2U?$initializer_list@H@std@@B" = comdat any
 
-@"?num@?$Foo@$04@@2U?$initializer_list@H@std@@B" = linkonce_odr dso_local global [16 x i8] zeroinitializer, comdat, align 8
+@"?num@?$Foo@$04@@2U?$initializer_list@H@std@@B" = linkonce_odr dso_local constant <{ ptr, [8 x i8] }> <{ ptr @"?$RT1@num@?$Foo@$04@@2U?$initializer_list@H@std@@B", [8 x i8] c"\02\00\00\00\00\00\00\00" }>, comdat, align 8
 

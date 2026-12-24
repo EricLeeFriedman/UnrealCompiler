@@ -336,6 +336,19 @@ bool inheritance_model_by_bases(Sema* s, u32 decl, u32 inst, u32* model, u32 dep
         *model = 0;
         return true;
     }
+    // (Its first virtual function, over a base that has none: see inheritance_model.)
+    const RecordLayout* base = layout_of(s, bases[0].decl, bases[0].inst, &why);
+    if (base != nullptr && !(base->flags & kLayoutPolymorphic)) {
+        const Parser* p = s->p;
+        for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+            const Decl& d = p->decls.data[child];
+            const DeclSyntax* sx = d.kind == DeclKind::Function && !(d.flags & kDeclFriend) ? syntax_or_null(s, child) : nullptr;
+            if (sx != nullptr && (sx->extra & kSyntaxVirtual) != 0) {
+                *model = 1;
+                return true;
+            }
+        }
+    }
     return inheritance_model(s, type_record(s, tag_key(s, bases[0].decl), bases[0].inst), model);
 }
 
@@ -387,7 +400,8 @@ bool inheritance_model(Sema* s, QualType cls, u32* model) {
         *model = 2;
         return true;
     }
-    // Multiple if any class on the way up has more than one base.
+    // Multiple if any class on the way up has more than one base, or a table of virtual functions where its base has none: the table comes
+    // first, so the base is not at the object's start.
     *model = 0;
     for (u32 steps = 0; layout != nullptr && steps < 256; ++steps) {
         u32 count = layout->base_count - layout->vbase_count;
@@ -396,8 +410,13 @@ bool inheritance_model(Sema* s, QualType cls, u32* model) {
             return true;
         }
         if (count == 0) return true;
+        const bool polymorphic = (layout->flags & kLayoutPolymorphic) != 0;
         BasePlace first = s->bases.data[layout->first_base];
         layout = layout_of(s, first.decl, first.inst, &why);
+        if (polymorphic && layout != nullptr && !(layout->flags & kLayoutPolymorphic)) {
+            *model = 1;
+            return true;
+        }
     }
     return true;
 }
@@ -827,6 +846,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::OperatorAsParameterName: return "an operator used as the name of a parameter";
         case DiagCode::UsingNamespaceDeclaration: return "a using-declaration that names a namespace";
         case DiagCode::BaseNotAccessible: return "a conversion to or from a private or protected base where it is not accessible";
+        case DiagCode::AutoWithoutInitializer: return "a variable declared 'auto' has no initializer to deduce its type from";
+        case DiagCode::NotCaptured: return "a local variable is used in a lambda that does not capture it";
         case DiagCode::ObjectNotAllowed: return "the member function's const, volatile, '&' or '&&' qualifiers do not allow this object";
         case DiagCode::ValueReturnedFromVoid: return "a value is returned from a function that returns none";
         case DiagCode::FieldWithoutObject: return "a member that is not static is named where there is no object";
@@ -1010,6 +1031,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->pack_subs.init(&s->arena);
     s->closure_binds.init(&s->arena, 1 << 4);
     s->closure_bind_list.init(&s->arena);
+    s->outer_packs.init(&s->arena);
     s->call_params.init(&s->arena);
     s->const_cells.init(&s->arena);
     s->const_blocks.init(&s->arena, 1 << 8);

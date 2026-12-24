@@ -1,0 +1,10 @@
+// T* const& deduces nothing from an array that is not const either.
+struct M { template <class T> int f(const T& v) { return 1; } template <class T> int f(T* const& p) { return 2; } };
+struct N { template <class T> int f(const T& v) { return 1; } template <class T> int f(T* const& p) { return 2; } int f(bool b) { return 3; } int f(const wchar_t* w) { return 4; } };
+template <class T> int g(const T& v) { return 1; } template <class T> int g(T* const& p) { return 2; }
+int a() { M m; char b[8]; return m.f(b); }
+int a2() { M m; return m.f("abc"); }
+int a3() { N m; char b[8]; return m.f(b); }
+int a4() { N m; return m.f("abc"); }
+int a5() { char b[8]; return g(b); }
+int run() { return a() + a2() * 5 + a3() * 25 + a4() * 125 + a5() * 625; }

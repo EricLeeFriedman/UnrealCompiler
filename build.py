@@ -78,7 +78,7 @@ COMPONENTS = {
     # Our own backend (docs/backend.md): the IR, its reader, printer and verifier.
     "backend": (["src/backend/" + f for f in ("ir.cpp", "ir_print.cpp", "ir_read.cpp", "ir_verify.cpp", "interp.cpp", "coff.cpp", "codeview.cpp", "codeview_types.cpp", "blake3.cpp", "metadata.cpp", "coro.cpp",
                                               "compile.cpp", "x64.cpp", "codegen.cpp", "cg_analyze.cpp", "cg_registers.cpp", "cg_asm.cpp", "cg_call.cpp", "cg_debug.cpp", "cg_eh.cpp", "cg_intrinsic.cpp",
-                                              "asm_text.cpp", "cg_lane.cpp", "cg_memory.cpp", "cg_scalar.cpp", "cg_vector.cpp", "cg_vector_cast.cpp", "cg_layout.cpp", "cg_slots.cpp", "cg_loop_const.cpp", "cg_shuffle.cpp", "cg_wide.cpp", "cg_x86.cpp",
+                                              "asm_text.cpp", "cg_lane.cpp", "cg_memory.cpp", "cg_scalar.cpp", "cg_vector.cpp", "cg_vector_cast.cpp", "cg_layout.cpp", "cg_early.cpp", "cg_slots.cpp", "cg_loop_const.cpp", "cg_shuffle.cpp", "cg_wide.cpp", "cg_x86.cpp",
                                               "opt.cpp", "opt_address.cpp", "opt_clean.cpp", "opt_compare.cpp", "opt_flow.cpp", "opt_fold.cpp", "opt_hoist.cpp", "opt_inline.cpp", "opt_join.cpp", "opt_lanes.cpp", "opt_loops.cpp", "opt_pack.cpp", "opt_rebuild.cpp", "opt_sink.cpp", "opt_tail.cpp", "opt_thread.cpp", "opt_unroll.cpp", "opt_vector.cpp", "opt_widen.cpp")], ["base"]),
     "exec_core": (["src/exec/" + f for f in ("cmdline.cpp", "graph.cpp", "history.cpp", "json.cpp", "pch_images.cpp",
                                              "report.cpp", "run.cpp", "sys_posix.cpp", "sys_win32.cpp", "uba.cpp")],
@@ -512,6 +512,7 @@ def tests(bin_dir, info, out):
     t["sema.pch"] = ([py, str(REPO / "tests/sema/pch_test/pch_test.py"), b("ucc-frontend"), str(out / "tests" / "pch")],
                      {"skip": "SKIPPED:"})
     t["ir.debug_info"] = ([py, str(REPO / "tests/ir/debug_info_test.py"), b("ucc-frontend"), str(out / "tests" / "ir_debug_info")], {})
+    t["ir.many_cases"] = ([py, str(REPO / "tests/ir/many_cases_test.py"), b("ucc-frontend"), str(out / "tests" / "ir_many_cases")], {})
     t["sema.diag"] = ([py, str(REPO / "tests/sema/diag_test.py"), b("ucc-frontend")], {})
     t["exec.unit"] = ([b("uc_exec_test")], {})
     t["exec.end_to_end"] = ([py, str(REPO / "tests/exec/end_to_end_test.py"), "--ucc-build", b("ucc-build"),
@@ -558,7 +559,7 @@ def tests(bin_dir, info, out):
     t["backend.codegen"] = ([py, str(REPO / "tests/backend/codegen_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_codegen")],
                             {"skip": "SKIPPED:"})
     t["backend.optimizer"] = ([py, str(REPO / "tests/backend/opt_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_opt")],
-                              {"skip": "SKIPPED:"})
+                              {"skip": "SKIPPED:", "timeout": 300})  # (with a sanitizer)
     t["backend.objects"] = ([py, str(REPO / "tests/backend/objects_test.py"), b("ucc-backend"), str(out / "tests" / "backend_objects")],
                             {"skip": "SKIPPED:", "timeout": 300})
     t["lint.no_heap"] = ([py, str(REPO / "tools/lint/check_no_heap.py"), str(REPO / "src")], {})

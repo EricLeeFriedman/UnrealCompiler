@@ -1,0 +1,4 @@
+// A template of operator= is called for an object of the class that is not const: the copy the class is given takes the others.
+struct A { int v; A(int x):v(x){} A(const A&)=default; template<class U> A& operator=(U&&u){ v=u.v+100; return *this; } };
+struct Q { int v; template<class U> Q& operator=(const U&u){ v=u.v+100; return *this; } };
+int run(){ A a(1),b(2); a=b; const A c(3); A d(4); d=c; A e(5); e=A(6); Q q{1},r{2}; q=r; return a.v+d.v*1000+e.v*100000+q.v*10000000; }

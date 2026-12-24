@@ -1,0 +1,19 @@
+// References to instances told apart by a number alone, and by its type where the parameter is "auto": converted by their constructors.
+enum E1 { one = 1 }; enum E2 { uno = 1 };
+template <auto V> struct Au { int k; Au(int a) : k(a) {} template <auto W> Au(const Au<W>& o) : k(o.k + 100) {} Au(const Au&) = default; };
+template <long long N> struct Lo { int k; Lo(int a) : k(a) {} template <long long M> Lo(const Lo<M>& o) : k(o.k + 100) {} };
+int ints(const Au<1>& a) { return a.k; }
+int unsigneds(const Au<1u>& a) { return a.k; }
+int enums(const Au<one>& a) { return a.k; }
+int longs(const Au<4294967297ll>& a) { return a.k; }
+int lo(const Lo<1>& a) { return a.k; }
+int hi(const Lo<4294967297ll>& a) { return a.k; }
+int run() {
+    Au<1> a(1); Au<1u> b(2); Au<true> c(3); Au<one> d(4); Au<uno> e(5); Au<4294967297ll> f(6); Au<1ll> g(7); Lo<1> h(8); Lo<4294967297ll> i(9); Lo<-1> j(10);
+    int r = ints(a) + ints(b) + ints(c) + ints(d) + ints(e) + ints(f) + ints(g);
+    r = r * 3 + unsigneds(a) + unsigneds(b) + unsigneds(c);
+    r = r * 3 + enums(a) + enums(d) + enums(e);
+    r = r * 3 + longs(a) + longs(f) + longs(g);
+    r = r * 3 + lo(h) + lo(i) + lo(j);
+    return r * 3 + hi(h) + hi(i) + hi(j);
+}

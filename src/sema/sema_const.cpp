@@ -506,6 +506,7 @@ static bool floating_of_text(Sema* s, Str text, Value* out) {
 }
 
 // (A floating value is false at zero, -0.0 too.)
+bool is_closure_value(const Sema* s, const Value& v);
 bool is_record_value(const Sema* s, const Value& v);
 
 // A pointer to a data member: its `bits` are the member's offset, and all ones where it is null, whatever its class makes of
@@ -530,6 +531,8 @@ static bool null_constant(const Sema* s, const Value& v) {
 bool is_true(const Sema* s, Value v) {
     if (data_member_value(s, v)) return v.bits != kNullDataMember;
     if (v.object != 0 && !is_record_value(s, v)) return true;
+    // (A lambda's closure: true, as the pointer to its function it converts to is.)
+    if (is_closure_value(s, v)) return true;
     return is_floating(s, v) ? as_double(v) != 0 : v.bits != 0;
 }
 
@@ -755,6 +758,7 @@ bool function_address_value(const Sema* s, const Value& v) {
     return c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Function;
 }
 
+
 // The value an integer of type `t` would hold: the type's width and sign, then promoted.
 Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
     const Type& c = canonical_type(s, t);
@@ -781,8 +785,12 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         return v;
     }
     if (c.kind == TypeKind::MemberPointer && v.object == 0 && v.type != 0 && !is_unresolved(s, v.type) &&
-        (canonical(s, v.type) & ~kQualMask) == (canonical(s, t) & ~kQualMask)) {
-        // A pointer to a member, of its own type: itself (a data member's offset, or a null one).
+        ((canonical(s, v.type) & ~kQualMask) == (canonical(s, t) & ~kQualMask) ||
+         (canonical_type(s, c.a).kind != TypeKind::Function && canonical_type(s, v.type).kind == TypeKind::MemberPointer &&
+          (type_of(s, canonical_type(s, v.type).b).canonical & ~kQualMask) == (type_of(s, c.b).canonical & ~kQualMask) &&
+          same_but_qualifiers(s, canonical_type(s, v.type).a, c.a)))) {
+        // A pointer to a member, of its own type, or a data member's that only says more of the member ("const int (M::*)[2]"
+        // for "int (M::*)[2]"): itself (a data member's offset, or a null one).
         *ok = true;
         return v;
     }
@@ -797,6 +805,14 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         *ok = c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool;
         if (!*ok) return v;
         Value r = int_value(is_true(s, v) ? 1 : 0);
+        r.type = type_of(s, t).canonical;
+        return r;
+    }
+    if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool && is_closure_value(s, v)) {
+        // A lambda's closure to bool, "bool b = [] {};": true, as the pointer to its function it
+        // converts to is.
+        *ok = true;
+        Value r = int_value(1);
         r.type = type_of(s, t).canonical;
         return r;
     }
@@ -8198,7 +8214,27 @@ static bool call_closure_value(Eval* e, const Value& closure, u32 first_arg, Val
 static int object_operator_call(Eval* e, u32 callee_node, u32 first_arg, u32 name, u32* found, u32* inst, Value* this_value, Value** wanted, Value* out, u32 depth) {
     Sema* s = e->s;
     Value object = {};
-    if (!eval(e, callee_node, &object, depth + 1)) return 0;
+    Eval probe = *e;
+    if (!eval(&probe, callee_node, &object, depth + 1)) {
+        // (A variable whose contents are not known, "if constexpr (IsLoad())" of a parameter: an operator() that reads none of it, as a
+        // member function called on it by name.)
+        const QualType held = s->p->nodes.data[callee_node].kind == NodeKind::Name ? expression_type(e, callee_node, depth + 1) : 0;
+        Type hc = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held) : Type{};
+        const QualType whole = hc.kind == TypeKind::LValueRef || hc.kind == TypeKind::RValueRef ? canonical(s, hc.a) : held;
+        if (whole != held) hc = canonical_type(s, whole);
+        Why why = Why::None;
+        if (hc.kind != TypeKind::Record || lookup_in_class(s, hc.a, hc.d, name, found, inst, &why, 0) != Found::Yes) {
+            *e = probe;
+            return 0;
+        }
+        Eval quiet = *e;
+        if (variable_address(&quiet, callee_node, &object)) {
+            *this_value = object;
+            this_value->type = canonical(s, type_record(s, hc.a, hc.d));
+        }
+        return -1;
+    }
+    *e = probe;
     if (is_closure_value(s, object) && name == kNameOperatorCall) {
         e->returned_place = wanted;
         return call_closure_value(e, object, first_arg, out, depth) ? 1 : 0;
@@ -8271,6 +8307,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         // (A variable of a class called, "ranges::size(a)" of the object std::ranges::size:
         // its operator().)
         QualType held = decl_type(s, callee_var, callee_var == callee.ref ? e->env.inst : 0);
+        // (A lambda's "auto" parameter: what this call of the lambda has it be.)
+        if (p->decls.data[callee_var].kind == DeclKind::Param && held != 0 && is_unresolved(s, held)) held = expression_type(e, callee_node, depth + 1);
         const Type hc = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held) : Type{};
         const Type object_type = hc.kind == TypeKind::LValueRef || hc.kind == TypeKind::RValueRef ? canonical_type(s, hc.a) : hc;
         object_call = object_type.kind == TypeKind::Record;
@@ -10247,6 +10285,8 @@ static bool cast_number(Eval* e, const Value& v, QualType type, Value* out) {
         *out = v;
         return true;
     }
+    // (A lambda converted to a pointer to its function: that function's address has no value here.)
+    if (canonical_type(s, to).kind == TypeKind::Pointer && is_closure_value(s, v)) return fail(e, Why::Constant);
     if (canonical_type(s, to).kind == TypeKind::Pointer && (v.object != 0 || v.bits == 0)) {
         // (A pointer into an array, or the null pointer, "T*(nullptr)": itself.)
         *out = v.object != 0 ? v : make_value(0, 64, true);
@@ -11008,12 +11048,12 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             u32 name_tok = n.tok + 3;
             u32 decl = name_tok < s->p->toks.count && tok_is(s, n.tok + 1, Tok::Ellipsis) ? s->p->tok_ref.data[name_tok] : 0;
             // (Of a lambda's capture pack: as long as the pack it is made from.)
-            decl = init_capture_source(s->p, decl);
+            if (decl != 0) decl = made_pack_source(s, decl);
             if (decl != 0 && s->p->decls.data[decl].kind == DeclKind::Param && (s->p->decls.data[decl].flags & kDeclPack)) {
                 // (A lambda's "auto&&... Values", bound for one call: how many it is given.)
                 for (u32 i = s->pack_subs.count; i-- > 0;) {
                     if (s->pack_subs.data[i].param != decl) continue;
-                    if (s->pack_subs.data[i].arg.kind != ArgKind::Pack) break;
+                    if (s->pack_subs.data[i].arg.kind != ArgKind::Pack) continue;  // (an element, inside its expansion)
                     *out = make_value(pack_count(s->pack_subs.data[i].arg), 64, true);
                     return true;
                 }
@@ -11817,6 +11857,19 @@ bool floating_arg(Sema* s, QualType type, const TArg& in, TArg* out) {
     out->type = type_of(s, type).canonical & ~kQualMask;
     out->value = floating_value(s, as_double(value_of_arg(s, in)), out->type).bits;
     return true;
+}
+
+// Whether two types differ only in qualifiers, an array's element's too.
+bool same_but_qualifiers(const Sema* s, QualType from, QualType to) {
+    for (u32 depth = 0; depth < 16; ++depth) {
+        const Type x = canonical_type(s, from);
+        const Type y = canonical_type(s, to);
+        if (x.kind != TypeKind::Array || y.kind != TypeKind::Array) return (type_of(s, from).canonical & ~kQualMask) == (type_of(s, to).canonical & ~kQualMask);
+        if (x.b != y.b) return false;
+        from = x.a;
+        to = y.a;
+    }
+    return false;
 }
 
 u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed) {

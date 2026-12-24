@@ -552,7 +552,7 @@ bool is_packed_vector(FnCg* c, TypeId t) {
 void check_whole_bytes(FnCg* c, TypeId t) {
     if (!is_vector(c, t)) return;
     const VecInfo v = vec_info(c, t);
-    const bool fits = v.bits == 1 || (v.count * v.bits <= 64 && std::has_single_bit(v.stride) && v.stride <= 8);
+    const bool fits = v.bits == 1 || ((v.count * v.bits <= 64 || 64 % v.bits == 0) && std::has_single_bit(v.stride) && v.stride <= 8);
     if (v.kind == TY_INT && v.bits % 8 && !fits) cg_fail(c, "a vector of i%u read as its bits, or in memory", v.bits);
 }
 
@@ -1138,10 +1138,17 @@ void gen_cmpxchg(FnCg* c, u32 i, const Inst& inst) {
         return;
     }
     if (c->lent && (c->lent[c->at] & reg_bit(RAX))) {
-        // (A variable has it that is what is expected, or comes to be only after this.)
-        if (!is_value(x[1]) || home_reg(c, value_of(c, x[1])) != RAX) load_to(c, RAX, x[1], inst.type);
-        c->taken |= reg_bit(RAX);
-        c->locked |= reg_bit(RAX);
+        // (A variable has it that is what is expected, or comes to be only after this, or was in it before. In that last case what
+        // is stored or the address may be in it now, having been made there by a call.)
+        const Value* v = is_value(x[1]) ? value_of(c, x[1]) : nullptr;
+        if (v && (home_reg(c, v) == RAX || (v->reg == RAX && v->uses == 1))) {
+            c->taken |= reg_bit(RAX);
+            c->locked |= reg_bit(RAX);
+        } else {
+            const bool there = v && v->reg == RAX;
+            vacate(c, RAX);
+            if (!there) load_to(c, RAX, x[1], inst.type);
+        }
     } else {
         load_fixed(c, RAX, x[1], inst.type);
     }

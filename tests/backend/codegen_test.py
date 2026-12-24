@@ -6,7 +6,8 @@
 Every tests/backend/codegen/*.ll is a program that returns 0 when all is well. It is run by the
 interpreter first, which must agree that it is right, then compiled and run. (A module whose first
 line is "; not interpreted: <why>" has something the interpreter does not do. "; bytes 2: 0faef0" says that
-these are twice in the object, which is for instructions that make no difference to what is computed.)
+these are twice in the object, which is for instructions that make no difference to what is computed.
+"; optimized bytes 2: 0faef0" says so of the object that is made with --opt, which has to work too.)
 
 What the generator does not do must be an error, so that LLVM compiles the file, and never wrong code:
 REFUSED has some of it.
@@ -34,7 +35,7 @@ REFUSED = (
     ("<2 x i128>", "<2 x i32>", "trunc <2 x i128> %a to <2 x i32>"),
     ("<2 x i64>", "<2 x i128>", "zext <2 x i64> %a to <2 x i128>"),
     ("<2 x i128>", "<2 x i1>", "icmp ult <2 x i128> %a, zeroinitializer"),
-    ("i128", "<64 x i2>", "bitcast i128 %a to <64 x i2>"),
+    ("i126", "<18 x i7>", "bitcast i126 %a to <18 x i7>"),
 )
 
 
@@ -73,6 +74,23 @@ def main():
             for n, b, found in wrong:
                 print(f"{name}: {b} is {found} times in the object, not {n}")
             failed += bool(wrong)
+            with open(module, encoding="utf-8") as f:
+                wanted = re.findall(r"^; optimized bytes (\d+): ([0-9a-f]+)$", f.read(), re.M)
+            if not wanted:
+                continue
+            for command in ([backend, "compile", "--opt", module, "-o", obj], [objrun, obj]):
+                r = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", timeout=60)
+                if r.returncode != 0:
+                    print(f"{name}: with --opt: exit status {r.returncode}\n{r.stdout}{r.stderr}")
+                    failed += 1
+                    break
+            else:
+                with open(obj, "rb") as made:
+                    code = made.read()
+                wrong = [(n, b, code.count(bytes.fromhex(b))) for n, b in wanted if code.count(bytes.fromhex(b)) != int(n)]
+                for n, b, found in wrong:
+                    print(f"{name}: {b} is {found} times in the object made with --opt, not {n}")
+                failed += bool(wrong)
     print(f"{len(modules) - failed} of {len(modules)} programs work")
     refused = os.path.join(work, "refused.ll")
     for given, made, operation in REFUSED:

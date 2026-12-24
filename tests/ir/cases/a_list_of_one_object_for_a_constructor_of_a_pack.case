@@ -1,0 +1,12 @@
+// P({x}) where P's constructor takes the class's own pack, of one element here.
+template <class T> T&& dv();
+struct Str { const char* s; int n; Str(const Str& o) : s(o.s), n(o.n + 1) {} Str(const char* p) : s(p), n(0) {} ~Str() {} };
+namespace std { template <class T> class initializer_list { const T* a; const T* b; public: constexpr initializer_list(const T* f, const T* l) : a(f), b(l) {} constexpr const T* begin() const { return a; } constexpr unsigned long long size() const { return b - a; } }; }
+struct Vec { int k; Vec(std::initializer_list<Str> l) : k(10 + (int)l.size()) {} Vec(int n) : k(n) {} };
+template <class A> struct One { One(const A& a) : v(a) {} A v; };
+template <class... A> struct Pack { Pack(const A&... a) : n(sizeof...(a)) { ((n = n * 100 + a.k), ...); } int n; };
+Pack<Vec> made(const char* p) { return Pack<Vec>({Str(p)}); }
+struct Any { int got; Any(...) : got(7) {} };
+template <int... I> struct Skip { template <class R> static R at(Any, R (*)(), ...); };
+short second();
+int run() { return made("x").n + (int)sizeof(Skip<>::at(&second, &second)) * 1000; }

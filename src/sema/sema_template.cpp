@@ -1824,6 +1824,15 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         if (member != 0 && deduce_type(d, pattern, type_member_pointer(s, member, fpt.b) | qt_quals(from), 0)) return true;
         std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
     }
+    // "void (T::*)()" from "&C::f" of a noexcept function: the function pointer conversion, to members too, [temp.deduct.call]/4.
+    if (ppt.kind == TypeKind::MemberPointer && fpt.kind == TypeKind::MemberPointer) {
+        const Type wanted = canonical_type(s, ppt.a);
+        const Type given = canonical_type(s, fpt.a);
+        if (wanted.kind == TypeKind::Function && given.kind == TypeKind::Function && !(wanted.flags & (kTypeNoexcept | kTypeNoexceptParam)) && (given.flags & kTypeNoexcept)) {
+            if (deduce_type(d, pattern, type_member_pointer(s, type_without_noexcept(s, canonical(s, fpt.a)), fpt.b) | qt_quals(from), 0)) return true;
+            std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
+        }
+    }
     // (Through a pointer too: "const TArray<T, A>*" from a pointer to a class derived from a TArray.)
     bool pointers = ppt.kind == TypeKind::Pointer && fpt.kind == TypeKind::Pointer;
     const Type pct = pointers ? type_of(s, canonical(s, ppt.a)) : ppt;

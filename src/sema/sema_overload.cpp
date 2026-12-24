@@ -1344,7 +1344,8 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                 c = conv_of(Rank::Conversion);
                 c.depth = static_cast<u8>(min_of(d, 255));
             }
-            c.qualifies = qt_quals(fm) != qt_quals(tm) || deep_gained;
+            // (Dropping noexcept is a conversion too: the pointer that needs none is the better one.)
+            c.qualifies = qt_quals(fm) != qt_quals(tm) || deep_gained || noexcept_dropped(s, fm, tm);
             return c;
         }
         case TypeKind::Array:
@@ -2877,9 +2878,9 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
             // class's parameters too, which are not deduced but given, "const TSharedPtr<U, M>&"
             // in a constructor template of TInst<U, M>, given a TSharedRef<U> to convert.)
             QualType written_param = s->type_lists.data[wt.b + i];
-            if (!(inst != 0 && is_unresolved(s, written_param)) && template_param_rejects(s, written_param, args[i])) return;
+            if (args[i].address_set == 0 && !(inst != 0 && is_unresolved(s, written_param)) && template_param_rejects(s, written_param, args[i])) return;
             if (args[i].is_list && list_not_deduced(s, decl, in_inst, i)) return;
-            if (!args[i].is_list && null_not_deduced(s, s->type_lists.data[wt.b + i], args[i])) return;
+            if (!args[i].is_list && args[i].address_set == 0 && null_not_deduced(s, s->type_lists.data[wt.b + i], args[i])) return;
         }
         if (wt.kind == TypeKind::Function && wt.c != 0 && set->written_count == 0) {
             // A braced list given to a function parameter pack "TArgs&&... Args": nothing is

@@ -60,6 +60,22 @@ L13:
   ret i32 %t23
 }
 
+define linkonce_odr dso_local ptr @"??0Counted@@QEAA@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  store i32 4, ptr %t1, align 4
+  %t2 = load i32, ptr @"?Made@@3HA", align 4
+  %t3 = add nsw i32 %t2, 1
+  store i32 %t3, ptr @"?Made@@3HA", align 4
+  %t4 = load ptr, ptr %this.addr, align 8
+  ret ptr %t4
+}
+
+$"??0Counted@@QEAA@XZ" = comdat any
+
 define linkonce_odr dso_local i64 @"?Lock@Table@@SA_KXZ"() comdat {
 L0:
   %t0 = load i64, ptr @"?CreateMutex@Table@@2UMutex@@A", align 8
@@ -82,22 +98,6 @@ L0:
 
 $"?Get@Table@@SAPEAU1@XZ" = comdat any
 
-define linkonce_odr dso_local ptr @"??0Counted@@QEAA@XZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  store i32 4, ptr %t1, align 4
-  %t2 = load i32, ptr @"?Made@@3HA", align 4
-  %t3 = add nsw i32 %t2, 1
-  store i32 %t3, ptr @"?Made@@3HA", align 4
-  %t4 = load ptr, ptr %this.addr, align 8
-  ret ptr %t4
-}
-
-$"??0Counted@@QEAA@XZ" = comdat any
-
 define linkonce_odr dso_local void @"?Lock@?$Allocator@H@@SAXXZ"() comdat {
 L0:
   store i64 4, ptr @"?FreeListMutex@?$Allocator@H@@2UMutex@@A", align 8
@@ -116,13 +116,9 @@ $"?Lock@?$Allocator@N@@SAXXZ" = comdat any
 
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?Count@Table@@2UCounted@@A@@YAXXZ", ptr @"?Count@Table@@2UCounted@@A" }]
 
-$"?FreeListMutex@?$Allocator@H@@2UMutex@@A" = comdat any
+$"?CreateMutex@Table@@2UMutex@@A" = comdat any
 
-@"?FreeListMutex@?$Allocator@H@@2UMutex@@A" = linkonce_odr dso_local global [8 x i8] c"\00\00\00\00\00\00\00\00", comdat, align 8
-
-$"?FreeListMutex@?$Allocator@N@@2UMutex@@A" = comdat any
-
-@"?FreeListMutex@?$Allocator@N@@2UMutex@@A" = linkonce_odr dso_local global [8 x i8] c"\00\00\00\00\00\00\00\00", comdat, align 8
+@"?CreateMutex@Table@@2UMutex@@A" = linkonce_odr dso_local global [8 x i8] c"\00\00\00\00\00\00\00\00", comdat, align 8
 
 define linkonce_odr dso_local void @"??__E?Count@Table@@2UCounted@@A@@YAXXZ"() comdat {
 L0:
@@ -136,9 +132,13 @@ $"?Count@Table@@2UCounted@@A" = comdat any
 
 @"?Count@Table@@2UCounted@@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
 
-$"?CreateMutex@Table@@2UMutex@@A" = comdat any
+$"?FreeListMutex@?$Allocator@H@@2UMutex@@A" = comdat any
 
-@"?CreateMutex@Table@@2UMutex@@A" = linkonce_odr dso_local global [8 x i8] c"\00\00\00\00\00\00\00\00", comdat, align 8
+@"?FreeListMutex@?$Allocator@H@@2UMutex@@A" = linkonce_odr dso_local global [8 x i8] c"\00\00\00\00\00\00\00\00", comdat, align 8
+
+$"?FreeListMutex@?$Allocator@N@@2UMutex@@A" = comdat any
+
+@"?FreeListMutex@?$Allocator@N@@2UMutex@@A" = linkonce_odr dso_local global [8 x i8] c"\00\00\00\00\00\00\00\00", comdat, align 8
 
 $"?Global@Table@@2PEAU1@EA" = comdat any
 

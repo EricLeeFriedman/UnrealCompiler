@@ -1,7 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?G@@3VLN@@B" = internal constant <{ ptr, [8 x i8] }> <{ ptr @.str.0, [8 x i8] c"\00\00\00\00\00\00\00\00" }>, align 8
+@"?G@@3VLN@@B" = internal constant <{ ptr, [8 x i8] }> <{ ptr @.str.2, [8 x i8] c"\00\00\00\00\00\00\00\00" }>, align 8
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
@@ -42,17 +42,17 @@ L7:
   ret i32 %t19
 }
 
-@.str.0 = private unnamed_addr constant [2 x i8] c"G\00", align 1
+@.str.0 = private unnamed_addr constant [5 x i16] [i16 69, i16 120, i16 101, i16 99, i16 0], align 2
 
-@.str.1 = private unnamed_addr constant [5 x i16] [i16 69, i16 120, i16 101, i16 99, i16 0], align 2
+@.str.1 = private unnamed_addr constant [4 x i8] c"Two\00", align 1
 
-@.str.2 = private unnamed_addr constant [4 x i8] c"Two\00", align 1
+@.str.2 = private unnamed_addr constant [2 x i8] c"G\00", align 1
 
 $"?Name@S@@2VLN@@B" = comdat any
 
-@"?Name@S@@2VLN@@B" = linkonce_odr dso_local constant <{ ptr, [8 x i8] }> <{ ptr @.str.1, [8 x i8] c"\00\00\00\00\01\00\00\00" }>, comdat, align 8
+@"?Name@S@@2VLN@@B" = linkonce_odr dso_local constant <{ ptr, [8 x i8] }> <{ ptr @.str.0, [8 x i8] c"\00\00\00\00\01\00\00\00" }>, comdat, align 8
 
 $"?Two@S@@2VLN@@B" = comdat any
 
-@"?Two@S@@2VLN@@B" = linkonce_odr dso_local constant <{ ptr, [8 x i8] }> <{ ptr @.str.2, [8 x i8] c"\00\00\00\00\00\00\00\00" }>, comdat, align 8
+@"?Two@S@@2VLN@@B" = linkonce_odr dso_local constant <{ ptr, [8 x i8] }> <{ ptr @.str.1, [8 x i8] c"\00\00\00\00\00\00\00\00" }>, comdat, align 8
 

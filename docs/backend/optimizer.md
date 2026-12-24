@@ -180,7 +180,8 @@ times. It took `cull` from 1.37 to 1.05 times `-O2`'s time and `hash` from 1.23 
 **Tests and small ifs** (`opt_clean.cpp`). Two tests of one number that lead to one place are one test when the numbers
 that lead there are one row, going around: `c >= '0' && c <= '9'` is `c - '0' < 10`. An `if` whose sides only make
 numbers (two instructions together, no load, division or call) for at most two phis becomes selects. One that chooses the smaller or the larger of two floats does too, which is one
-instruction (`minss`). What is made on
+instruction (`minss`), also when one of them is a constant. A side may compare two floats, so `x < low ? low : x < high ? x : high` of three variables,
+which chooses one of their addresses, chooses one of their numbers and leaves none in memory. What is made on
 a side that was not taken promises nothing, so it loses its `nsw` and `nuw`. Two tests for some
 bits of a number, the sign being one, are one too: `(f & 1) || (f & 4)`. A choice that is all that is left of a side is sought
 again, so `x < low ? low : x > high ? high : x` has no branch. Two ranges in one condition (`is letter`, either case) are
@@ -190,7 +191,7 @@ each one test (`join_tests`), and `a != 0 || b != 0` is one test of `a | b`. A l
 **Bit-fields.** What a bit-field is compared with is moved to where the field is, rather than the field down (`compare_in_place`,
 `opt_rebuild.cpp`), and `(x | some) & others` masks first, so that the constants of fields written one after another come
 together. A store that another one in its block writes over goes, when nothing between them can read what it wrote (`find_overwritten`,
-`opt_clean.cpp`; switched off with `l`).
+`opt_clean.cpp`; switched off with `l`). So does a `memset` or a copy of known size: a struct is often filled with zeroes and then set member by member.
 
 **Copies by the C library.** `memcpy`, `memmove` and `memset` with a size that is known, up to 128 bytes (32 for `memmove`), are LLVM's
 own from then on (`write_library`, `opt_rebuild.cpp`): those of 1, 2, 4, 8 and 16 bytes become a load and a store, a slot that is copied through
@@ -267,6 +268,11 @@ and hash buckets, the main bodies of the functions of 173 of Unreal's modules ha
 
 In a loop, the step of a counter or a pointer goes behind the last use of what it steps from. `*Text++` has the step first, so both were wanted
 at once, which took two registers, and a move and a jump at the end of each round.
+A test of the counter before its step (`n != 1`, then `n - 1`) asks about the step (`n - 1 != 0`), so that the counter before it is not kept. What a round
+makes narrower or wider only for the code after the loop, as the index of the word that `TConstSetBitIterator` stops at, is made there, on each way out.
+
+**One of each constant** (`one_constant`). A module has a constant as often as it was written. `opt_rebuild` uses the first of those that are the same,
+so that what is computed from them twice is found: a quaternion was normalized with two divisions of the same numbers.
 
 **Compared again** (`opt_compare.cpp`). A branch whose condition was computed in another block has a comparison of its own again: the
 processor's flags do not last that long, and a number kept for it takes a register and a test.
@@ -308,7 +314,13 @@ values are made of, as long as that is the same operation, loads of neighbouring
 together from single numbers. A number that something else wants as well is taken out again. The instructions are counted with and without this, copies of
 registers and loads that are part of an operation included, and it is done when there are fewer. The sum in `x - n * (x | n)` costs more by itself, but it
 is made of the loads that the product needs too, so what costs little waits for another start in the same block that pays for it.
-Nothing between the first and the last of the loads or stores that become one may write or read the same memory. This is done when every function is
+Nothing between the first and the last of the loads or stores that become one may write or read the same memory.
+
+Packs go from block to block. Blocks are looked at from the last to the first: what one puts together from numbers of another, to store them or to
+work on them, is a start in that one, and so are the values it gives to neighbouring phis. Phis are packed when what uses them is, in the hope that each way there makes a pack of
+what it gives them, a loop's way back included, and are single again when one does not. Numbers that are taken from a pack to be put
+together in another order take one shuffle. Y and Z of three doubles are not loaded together where X is wanted too, as in a cross product: X and Y may just
+have been stored together, and the processor makes a load that needs two stores wait until both are in the cache. This is done when every function is
 finished, as in a function that is copied into another single members are easier to follow. A debugger is not told of a number that is in the middle of a vector.
 
 **Several elements at once** (`opt_loops.cpp`). A loop of one block that does the same to one element of an array after the other does it to 16
@@ -332,6 +344,8 @@ sixteen are loaded from a constant. What is only loaded to be stored next to eac
 as when such a thing is moved, is loaded and stored at once too. Nothing between the first and the last of them may read or write memory that
 could be the same. Like the calls at the end this is done when every function is finished: what a part of a wide store wrote would be harder
 to follow in a function that this one is copied into.
+In the same way `((A ^ X.A) | (B ^ X.B) | (C ^ X.C) | (D ^ X.D)) == 0`, as an `FGuid` is compared, is done with two numbers of 64 bits, also when one side was
+loaded before the loop.
 
 **Calls at the end** (`opt_tail.cpp`). A call whose result the function returns, or after which it only returns, is a jump: the
 callee returns to the function's caller. Functions that pass a call on, with another argument or to a virtual function, are

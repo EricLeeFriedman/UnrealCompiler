@@ -1,0 +1,8 @@
+struct V { int a; constexpr explicit operator bool() const { return a != 0; } };
+constexpr V k{1};
+template<bool b> int f() { return b; }
+template<V v> requires (bool{v}) int g() { return 1; }
+template<V v> requires (!bool(v)) int g() { return 2; }
+template<V v> constexpr bool q = bool(v);
+template<V v> requires q<v> int h() { return 3; }
+int run() { return f<bool(k)>() * 1000 + g<V{1}>() * 100 + g<V{0}>() * 10 + h<V{1}>(); }

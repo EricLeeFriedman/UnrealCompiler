@@ -671,7 +671,10 @@ void gen_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, cons
             break;
         }
         case IN_TRAP: ud2(a); break;
-        case IN_DEBUGTRAP: int3(a); break;
+        case IN_DEBUGTRAP:
+            c->traps.push(asm_at(a));
+            int3(a);
+            break;
         case IN_IS_FPCLASS: gen_is_fpclass(c, i, args); break;
         case IN_PTRMASK: {
             Inst both = {};

@@ -55,7 +55,7 @@ try {
     foreach ($folder in $Folders.Split(",")) {
         $name = Split-Path $folder -Leaf
         [void]$dte.Solution.AddFromFile("$folder\prog.exe")
-        foreach ($line in 9, 14, 15, 3, 15) {
+        foreach ($line in 3, 20, 3, 21) {
             [void]$debugger.Breakpoints.Add("", "$folder\prog.cpp", $line)
             $debugger.Go($true)
             $mode = Wait-For "its state" { $debugger.CurrentMode }
@@ -70,6 +70,7 @@ try {
                 Say @($name, "$line", "frame $n", $frame.FunctionName, "line $at", ($values -join " "))
                 $n++
             }
+            if ($line -eq 3) { foreach ($k in 1, 2, 3) { try { $debugger.StepOut($true); $f = $debugger.CurrentStackFrame; $v = foreach ($e in "@rip", "a", "made", "holder.kept", "twice", "result", "i") { try { $x = $debugger.GetExpression($e, $false, 10000); "$e=$(if ($x.IsValidValue) { $x.Value } else { '-' })" } catch { "$e=?" } }; Say @($name, "$line", "out $k", $f.FunctionName, (@($debugger.CurrentThread.StackFrames | Select-Object -First 4 | ForEach-Object { $_.FunctionName }) -join " < "), ($v -join " ")) } catch { Say @($name, "$line", "out $k", "$_") } } }
             while ($debugger.Breakpoints.Count) { $debugger.Breakpoints.Item(1).Delete() }
         }
         if ($debugger.CurrentMode -ne 1) { $debugger.TerminateAll() }

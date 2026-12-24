@@ -957,6 +957,11 @@ bool moves_before_jump(FnCg* c, u32 to, u32 other, u32* written) {
         if (v.flags & VF_DEAD) continue;
         if (!v.var || c->vars[v.var].is_alloca) return false;
         const Reg home = home_reg(c, &v);
+        // (What is there already is not written: a counter that was stepped in its register.)
+        if (const Operand o = phi_source(c, c->insts[i]); home != NO_REG && is_value(o)) {
+            const Value& from = *value_of(c, o);
+            if (!(from.flags & (VF_LAZY | VF_FOLDED | VF_DEFERRED)) && home_reg(c, &from) == home) continue;
+        }
         if (home != NO_REG) *written |= reg_bit(home);
         // (In a register of its own it may be found not to be wanted there. Of what is in memory only from where to where it is used is known.)
         if (home != NO_REG && c->arriving && !c->vars[v.var].doubled) {
@@ -1956,6 +1961,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     c.lines.init(c.scratch);
     c.pads.init(c.scratch);
     c.inner_loops.init(c.scratch);
+    c.traps.init(c.scratch);
     if (c.f->subprogram && m->inst_locs.count) c.locs = m->inst_locs.data + c.f->first_inst;
     c.passed.init(c.scratch);
     c.last_call = ~0u;

@@ -2,6 +2,7 @@
 #pragma once
 
 #include "backend/opt.h"
+#include "base/hash_index.h"
 #include "base/hash.h"
 
 namespace uc::be {
@@ -84,6 +85,9 @@ struct Opt {
     Operand* replaced;        // by instruction opt_rebuild wrote: the value to use instead, or 0
     Array<Operand*> slots;    // of the instruction at hand
     Array<u32*> block_slots;
+    // By constant: the first one looked at that is the same, plus one; 0 when it was not looked at yet (one_constant).
+    Array<u32> same_const;
+    HashIndex const_index;    // the first ones
 };
 UC_ASSERT_PLAIN_DATA(Opt);
 
@@ -251,6 +255,9 @@ constexpr u32 PHI_MOST_SHIFT = 8, PHI_MOST_MASK = 63;
 u64 most_of(Opt* o, Body* b, Operand value, TypeId t);
 bool is_not_negative(Opt* o, Body* b, Operand value, TypeId t);
 Operand int_operand(Module* m, TypeId t, i64 value);
+// The first constant that is the same as `c`: each is in the module as often as it was written, and what is computed twice is found by
+// comparing operands.
+Operand one_constant(Opt* o, Operand c);
 // The answer of an integer compare (P_*) of constants as int_value gives them.
 bool compare_ints(u8 predicate, i64 a, i64 b);
 u8 opposite(u8 predicate);  // of an integer or a float compare

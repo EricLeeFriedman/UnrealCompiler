@@ -235,7 +235,8 @@ struct Analysis {
     Array<Loop> loops;
     u32* address_uses;  // by instruction: how many of its uses are as the address of a load or store
     u32* lane_uses;     // by instruction, a vector load: how many read some of its lanes from memory if they can
-    u32* only_user;     // by instruction: the last instruction seen to use it (its only one when uses is 1)
+    u32* only_user;     // by instruction: the last instruction seen to use it (its only one when uses is 1), or ~0 when that one
+                        // was dropped: another is left, and which is not known
     u8* index_depth;    // by instruction: how many registers the addresses it is folded into take for their indexes
     Array<VarUse> var_uses;
     bool exact;         // where values are live is found to the instruction
@@ -488,7 +489,7 @@ void fold_addresses(Analysis* an) {
             if (const Operand vector = v->uses ? lanes_read(c, inst) : 0; is_value(vector)) an->lane_uses[op_payload(vector) - 1]++;
             if (inst.op == OP_LOAD && an->lane_uses[i] && !(v->flags & VF_CROSS) && lanes_from_memory(an, i, written)) {
                 v->flags |= VF_DEFERRED;
-            } else if (inst.op == OP_LOAD && v->uses == 1 && !(v->flags & VF_CROSS) && used_from_memory(an, i, written)) {
+            } else if (inst.op == OP_LOAD && v->uses == 1 && an->only_user[i] != ~0u && !(v->flags & VF_CROSS) && used_from_memory(an, i, written)) {
                 v->flags |= VF_DEFERRED;
                 if (is_value(inst.a)) an->index_depth[op_payload(inst.a) - 1] = 1;  // (the instruction has another operand to keep in a register)
             }
@@ -497,16 +498,18 @@ void fold_addresses(Analysis* an) {
                 if (inst.op == OP_PHI) continue;  // (what it would have been given stays, as used in vain)
                 visit_uses(c, inst, [&](Operand o, UseKind kind) {
                     if (!is_value(o)) return;
-                    c->values[op_payload(o) - 1].uses--;
-                    if (kind == USE_ADDRESS) an->address_uses[op_payload(o) - 1]--;
+                    const u32 used = op_payload(o) - 1;
+                    c->values[used].uses--;
+                    if (an->only_user[used] == i) an->only_user[used] = ~0u;
+                    if (kind == USE_ADDRESS) an->address_uses[used]--;
                 });
                 continue;
             }
-            if (only_tested(an, i)) {
+            if (an->only_user[i] != ~0u && only_tested(an, i)) {
                 v->flags |= VF_DEFERRED;
                 continue;
             }
-            if ((inst.op == OP_ICMP || inst.op == OP_FCMP) && v->uses == 1 && !(v->flags & VF_CROSS) && !is_vector(c, inst.type)) {
+            if ((inst.op == OP_ICMP || inst.op == OP_FCMP) && v->uses == 1 && an->only_user[i] != ~0u && !(v->flags & VF_CROSS) && !is_vector(c, inst.type)) {
                 const Inst& user = inst_at(c, an->only_user[i]);
                 if (user.op == OP_CONDBR || (user.op == OP_SELECT && user.a == op_value(i + 1))) v->flags |= VF_DEFERRED;
                 continue;

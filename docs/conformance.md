@@ -21,8 +21,8 @@ that text in it. `check` fails if a test in `tests/conformance/baseline/<suite>.
 passes, and lists the tests that pass now and did not; `check --update` records them. A test
 that was not counted this time because the reference program failed (clang's own build timing out
 on a busy machine, say) is listed as `not checked this time` and does not fail `check`: ours was
-not run, so nothing is known to be lost. CI runs both
-suites on every pull request and on `main` (the "Conformance suites" job).
+not run, so nothing is known to be lost. CI runs
+the suites on `main` and on every pull request that is ready for review; a draft runs nothing.
 
 The suites are not copied into this repository. `fetch` clones them, sparsely, at the commits
 pinned in `conformance.py`: clang's tests at `llvmorg-20.1.8` (the LLVM our package ships) and
@@ -113,7 +113,8 @@ counted: a test with a target selector, an option other than `-std`, `-O`, `-g` 
 source file, or a check of the assembly, and the folders for sanitizers, OpenMP, plugins and modules.
 
 **Valid code** (`clang-accept`). clang's tests that say `expected-no-diagnostics`, each RUN line
-as a job with `--ir`: no error, and every function generated.
+as a job with `--ir`: no error, and every function generated. A run whose own `#if` blocks expect
+errors is left out.
 
 **More valid code** (`clang-valid`). clang's tests with RUN lines that are not `-verify` and do not
 expect clang to fail (`not %clang_cc1`), for an x86 target: `CodeGen`, `CodeGenCXX`, `CodeGenCoroutines`,
@@ -131,51 +132,40 @@ line does not compile is not looked for, as clang does not read it either. Notes
 messages are not compared yet (the stages below).
 
 Not counted: RUN lines in a language or mode we do not compile (Objective-C, OpenCL, CUDA, HIP,
-HLSL, OpenMP, SYCL, clang modules, `-ast-dump`, `-emit-llvm`), RUN lines for a target other than
-x86, and tests with no `%clang_cc1 -verify` line.
+HLSL, OpenMP, SYCL, clang modules, Blocks, `-ast-dump`, `-emit-llvm`), RUN lines for a target
+other than x86, tests clang itself rejects for the Windows target, and tests with no `%clang_cc1 -verify` line.
 
 ## Where they stand
 
-On 2026-12-15, with C's implicit declarations (#637), the C library's `__builtin_` names (#642), and C89's implicit int and functions that end without a value (#645), old-style function definitions (#647), C23's `#embed` (#682), C11's `_Generic` (#684), GNU case ranges (#686), the C extensions llvm-test-suite's programs use (#688), some of clang's valid C++ (#690), and the C++ programs on Windows (#694, #696):
+In CI on `main`, on 2026-12-24:
 
 | Suite | Tests | Counted | Pass | |
 |---|---|---|---|---|
 | GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,441 | 1,441 | 100% |
 | llvm-test-suite `SingleSource`, C | 391 | 238 | 238 | 100% |
 | llvm-test-suite `SingleSource`, C++ (Windows) | 123 | 102 | 102 | 100% |
-| MSVC STL `tests/std` (Windows) | 822 | 763 | 730 | 95.7% |
-| clang `-verify`, C and C++ | 3,963 | 3,540 | 611 | 17.3% |
-| clang, valid code compiled (`clang-accept`) | 3,963 | 610 | 525 | 86.1% |
-| clang, more valid code checked (`clang-valid`) | | 2,105 | 2,059 | 97.8% |
-| lldb, compiler-rt and libc++abi test programs (`programs`) | | 1,712 | 1,679 | 98.1% |
-| libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,650 | 7,629 | 99.7% |
-| GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,325 | 417 | 340 | 81.5% |
-| GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,968 | 5,442 | 5,057 | 92.9% |
-
-The two C program rows, `clang-valid` and `programs` were measured on 2026-12-18. The MSVC STL row was measured on 2026-12-17. The two clang rows are from 2026-12-17, after the
-frontend's first errors (below) and C++20 module declarations and imports, which the parser now
-passes over.
-
-Before those changes 523 passed (36.4%): 691 tests called a function that was never declared,
-which C89 allows (most call `abort()` and `exit()` with no header), and 248 called a library
-function by its built-in name (`__builtin_abort`, `__builtin_memset`). The last three failures
-now pass too: an x87 assembly constraint (`"t"` and `"u"`, the top two registers of the x87 stack), a C
-static local made of label differences (`&&a - &&b`), which is now made on the first call with a plain flag as
-its guard instead of the C++ runtime's guard functions, and the `SingleSource` program that passes `_Float16`
-values, whose arithmetic is done as a `float`'s and rounded back, as clang does without half-precision hardware.
+| MSVC STL `tests/std` (Windows) | 822 | 801 | 794 | 99.1% |
+| clang `-verify`, C and C++ | 4,963 | 3,504 | 794 | 22.7% |
+| clang, valid code compiled (`clang-accept`) | 4,963 | 591 | 564 | 95.4% |
+| clang, more valid code checked (`clang-valid`) | | 2,100 | 2,094 | 99.7% |
+| lldb, compiler-rt and libc++abi test programs (`programs`) | | 1,959 | 1,959 | 100% |
+| libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,641 | 7,641 | 100% |
+| GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,325 | 417 | 415 | 99.5% |
+| GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,968 | 5,442 | 5,388 | 99.0% |
 
 Two STL tests compile but are left out of the baseline because their results vary from run to run.
 GH_002431 passes only some of the time. GH_005315_destructor_tombstones runs 2 of its 23 death tests, picked
 at random, and the `weak_ptr::expired()` one discards a plain load, which optimization removes. That
 death test then exits cleanly, so it fails.
 
-On 2026-12-15, of clang's tests that failed, 2,266 expected an error we did not give and 644 a
+Of clang's `-verify` tests that fail, 1,994 expect an error we do not give and 689 a
 warning. The frontend's errors are being added most common first (#595; warnings are #167 and
 #174). It now reports parse errors on the line clang does and keeps parsing after one, and sema
 reports an undeclared identifier, an unknown type name, a name a namespace or class does not have,
 no matching function or constructor, an ambiguous call, a call of a deleted function, invalid
 operands, an invalid conversion, a redefinition, an assignment to a const variable, `this` outside
-a member function, and a few more. Where it cannot be sure the code is wrong it still says
+a member function, a cast that is not allowed, a member declared twice, a special member or an
+overriding function of the wrong form, and a few more. Where it cannot be sure the code is wrong it still says
 nothing. Warnings are off unless a `-W` flag turns them on (see
 [frontend.md](frontend.md#diagnostics)); the clang-verify harness passes each test's own `-W` flags.
 

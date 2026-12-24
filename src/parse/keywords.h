@@ -63,7 +63,7 @@ namespace uc {
 // The built-in traits: name(type or expression, ...) is an expression. All become Kw::type_trait.
 #define UC_TYPE_TRAITS(X) \
     X("__is_abstract") X("__is_aggregate") X("__is_arithmetic") X("__is_array") X("__is_assignable") \
-    X("__is_base_of") X("__is_bounded_array") X("__is_class") X("__is_complete_type") X("__is_compound") \
+    X("__is_base_of") X("__is_bitwise_cloneable") X("__is_bounded_array") X("__is_class") X("__is_complete_type") X("__is_compound") \
     X("__is_const") X("__is_constructible") X("__is_convertible") X("__is_convertible_to") \
     X("__is_destructible") X("__is_empty") X("__is_enum") X("__is_final") X("__is_floating_point") \
     X("__is_function") X("__is_fundamental") X("__is_integral") X("__is_interface_class") \

@@ -71,11 +71,13 @@ void visit_uses(FnCg* c, const Inst& inst, Visit visit) {
             visit(x[inst.a + 1], USE_PLAIN);
             break;
         case OP_ATOMICRMW:
-            visit(inst.a, USE_PLAIN);
+            // (Those done in a loop want most of the registers there are.)
+            visit(inst.a, inst.sub <= RMW_SUB && type_info(c, inst.type).cls == C_GPR ? USE_ADDRESS : USE_PLAIN);
             visit(inst.b, USE_PLAIN);
             break;
         case OP_CMPXCHG:
-            for (u32 k = 0; k < 3; k++) visit(x[inst.a + k], USE_PLAIN);
+            visit(x[inst.a], type_info(c, inst.type).cls == C_GPR ? USE_ADDRESS : USE_PLAIN);
+            for (u32 k = 1; k < 3; k++) visit(x[inst.a + k], USE_PLAIN);
             break;
         case OP_RET:
             if (inst.type != T_VOID) visit(inst.a, USE_PLAIN);
@@ -183,7 +185,93 @@ void drop_widening(FnCg* c) {
     temp_end(temp);
 }
 
-// Reverse postorder: every block after what leads to it, but for the edges that close loops.
+// Half of the product of two numbers of 64 bits, written as LLVM has it: both widened to 128 bits, multiplied, and cut, for
+// the upper half after a shift. The processor does it in one step, so the cut becomes that multiplication, and nothing uses
+// the rest any more.
+void find_half_products(FnCg* c) {
+    auto made_by = [&](Operand o, u8 op) {
+        const Inst* x = is_value(o) ? &c->insts[op_payload(o) - 1] : nullptr;
+        return x && x->op == op ? x : nullptr;
+    };
+    for (u32 i = c->f->arg_count; i < c->f->inst_count; i++) {
+        const Inst& cut = c->insts[i];
+        if (cut.op != OP_TRUNC || cut.b != T_I128 || cut.type != T_I64) continue;
+        const Inst* shift = made_by(cut.a, OP_LSHR);
+        if (!shift) shift = made_by(cut.a, OP_ASHR);
+        i64 value = 0;
+        if (shift && (!small_i128(c->m, shift->b, &value) || value != 64)) continue;
+        const Inst* product = made_by(shift ? shift->a : cut.a, OP_MUL);
+        if (!product) continue;
+        for (u8 widen = OP_ZEXT; widen <= OP_SEXT; widen++) {
+            auto narrow = [&](Operand o) -> Operand {
+                if (small_i128(c->m, o, &value)) return widen == OP_SEXT || value >= 0 ? op_imm(value) : 0;
+                const Inst* x = made_by(o, widen);
+                return x && x->b == T_I64 ? x->a : 0;
+            };
+            const Operand x = narrow(product->a), y = narrow(product->b);
+            if (!x || !y) continue;
+            Inst& half = const_cast<Inst&>(cut);
+            half.op = OP_MUL;
+            half.flags = !shift ? u16{0} : widen == OP_ZEXT ? MUL_HIGH : MUL_HIGH_SIGNED;
+            half.a = x;
+            half.b = y;
+            break;
+        }
+    }
+}
+
+// By block: the head of the innermost loop it is in, and by head that of the loop around it; NO_BLOCK where there is none.
+struct LoopHeads { u32 *head, *outer; };
+
+// Once the blocks are in an order. False when there is no loop.
+bool find_heads(FnCg* c, LoopHeads* loops) {
+    const u32 n = c->f->block_count;
+    bool any = false;
+    for (u32 k = 0; k < c->order_count && !any; k++) {
+        visit_successors(c, terminator(c, c->order[k]), [&](u32 to) { any |= c->position[to] <= k; });
+    }
+    if (!any) return false;
+    *loops = {push_array<u32>(c->scratch, n), push_array<u32>(c->scratch, n)};
+    memset(loops->head, 0xFF, u64{n} * 4);
+    memset(loops->outer, 0xFF, u64{n} * 4);
+    u32* first_pred = push_array_zero<u32>(c->scratch, u64{n} + 2);
+    for (u32 b = 0; b < n; b++) first_pred[b + 2] = first_pred[b + 1] + c->pred_count[b];
+    u32* preds = push_array<u32>(c->scratch, u64{first_pred[n + 1]} + 1);
+    for (u32 k = 0; k < c->order_count; k++) {
+        visit_successors(c, terminator(c, c->order[k]), [&](u32 to) { preds[first_pred[to + 1]++] = c->order[k]; });
+    }
+    Array<u32> work = {};
+    work.init(c->scratch);
+    // (Inner loops first: a block that is in one stands for all of it.)
+    for (u32 k = c->order_count; k-- > 0;) {
+        const u32 head = c->order[k];
+        auto add_preds = [&](u32 of) {
+            for (u32 e = first_pred[of]; e < first_pred[of + 1]; e++) {
+                if (c->position[preds[e]] >= k) work.push(preds[e]);
+            }
+        };
+        add_preds(head);
+        if (!work.count) continue;
+        while (work.count) {
+            u32 b = work.pop();
+            if (loops->head[b] != NO_BLOCK) {
+                b = loops->head[b];
+                while (loops->outer[b] != NO_BLOCK) b = loops->outer[b];
+                if (b == head) continue;
+                loops->outer[b] = head;
+            } else {
+                loops->head[b] = head;
+                if (b == head) continue;
+            }
+            add_preds(b);
+        }
+        loops->head[head] = head;
+    }
+    return true;
+}
+
+// Reverse postorder: every block after what leads to it, but for the edges that close loops. Of two ways to go on, the one
+// that stays in a loop comes next, so that a loop is one piece of code, and one that ends the program comes last.
 void order_blocks(FnCg* c) {
     u32 n = c->f->block_count;
     c->order = push_array<u32>(c->scratch, n);
@@ -198,35 +286,56 @@ void order_blocks(FnCg* c) {
     Array<u32> successors = {};
     successors.init(c->scratch);
     u8* seen = push_array_zero<u8>(c->scratch, n);
+    LoopHeads loops = {};
+    // Whether `to` is better not written right after `block`.
+    auto leaves = [&](u32 block, u32 to) {
+        if (terminator(c, to).op == OP_UNREACHABLE) return true;
+        if (!loops.head || loops.head[block] == NO_BLOCK) return false;
+        u32 around = loops.head[to];
+        while (around != NO_BLOCK && around != loops.head[block]) around = loops.outer[around];
+        return around == NO_BLOCK;
+    };
     u32 depth = 0, done = n;
+    bool again = false;
     auto enter = [&](u32 block) {
         seen[block] = 1;
         u32 first = successors.count;
         const Inst& t = terminator(c, block);
         // (Visited last to first, so the first successor comes straight after its block when it can.)
         visit_successors(c, t, [&](u32 to) {
-            c->pred_count[to]++;
             successors.push(to);
+            if (again) return;
+            c->pred_count[to]++;
             // (A pad's phis are given their values before the call that may end there is made.)
             if (t.op == OP_INDIRECTBR || t.op == OP_CATCHSWITCH || t.op == OP_CLEANUPRET || (t.op == OP_INVOKE && successors.count > first + 1)) c->block_flags[to] |= BF_SHADOW;
         });
+        if (t.op == OP_CONDBR && leaves(block, successors[first]) && !leaves(block, successors[first + 1])) std::swap(successors[first], successors[first + 1]);
         stack[depth++] = Visit{block, successors.count - first, first, successors.count - first};
     };
-    enter(0);
-    while (depth) {
-        Visit* v = &stack[depth - 1];
-        if (v->next == 0) {
-            c->order[--done] = v->block;
-            successors.truncate(v->first);
-            depth--;
-            continue;
+    auto walk = [&]() {
+        done = n;
+        enter(0);
+        while (depth) {
+            Visit* v = &stack[depth - 1];
+            if (v->next == 0) {
+                c->order[--done] = v->block;
+                successors.truncate(v->first);
+                depth--;
+                continue;
+            }
+            u32 to = successors[v->first + --v->next];
+            if (!seen[to]) enter(to);
         }
-        u32 to = successors[v->first + --v->next];
-        if (!seen[to]) enter(to);
+        c->order_count = n - done;
+        memmove(c->order, c->order + done, u64{c->order_count} * 4);
+        for (u32 k = 0; k < c->order_count; k++) c->position[c->order[k]] = k;
+    };
+    walk();
+    if (find_heads(c, &loops)) {
+        again = true;
+        memset(seen, 0, n);
+        walk();
     }
-    c->order_count = n - done;
-    memmove(c->order, c->order + done, u64{c->order_count} * 4);
-    for (u32 k = 0; k < c->order_count; k++) c->position[c->order[k]] = k;
     temp_end(temp);
 }
 
@@ -382,7 +491,7 @@ void count_uses(Analysis* an) {
                 if (c->block_of[v] != block) c->values[v].flags |= VF_CROSS;
                 if (inst_at(c, v).op != OP_ALLOCA) return;
                 // A variable that is only read and written whole, always as one kind of scalar.
-                if (kind != USE_ADDRESS || (inst.flags & (MEM_VOLATILE | MEM_ORDER | MEM_GS | MEM_FS))) {
+                if (kind != USE_ADDRESS || (inst.op != OP_LOAD && inst.op != OP_STORE) || (inst.flags & (MEM_VOLATILE | MEM_ORDER | MEM_GS | MEM_FS))) {
                     an->access_type[v] = ~0u;
                 } else if (an->access_type[v] == 0) {
                     an->access_type[v] = inst.type;
@@ -461,6 +570,8 @@ bool used_from_memory(const Analysis* an, u32 i, u32 written) {
     if ((ti.cls != C_GPR && ti.cls != C_XMM) || is_mask(ti)) return false;
     if (c->values[i].size != ti.size) return false;  // (wanted wider than it is in memory)
     if (ti.kind == TY_VECTOR) return is_aligned_16(c, load) && reads_vector(c, user, op_value(i + 1));
+    // (What a store adds to in memory, or what it adds.)
+    if ((c->values[by].flags & VF_DEFERRED) && inst_at(c, an->only_user[by]).op == OP_STORE) return c->values[i].flags & VF_DEFERRED;
     const Operand other = user.op != OP_SEXT && user.a == op_value(i + 1) ? user.b : user.a;
     i32 imm = 0;
     // (`test` takes a byte of memory and a constant.)
@@ -471,8 +582,54 @@ bool used_from_memory(const Analysis* an, u32 i, u32 written) {
             return (ti.bits == 32 || ti.bits == 64) && !const_i32(c, other, load.type, &imm) && (user.op != OP_SUB || user.b == op_value(i + 1));
         case OP_SEXT: return (ti.bits == 8 || ti.bits == 16 || ti.bits == 32) && type_info(c, user.type).cls == C_GPR;
         case OP_FCMP: case OP_FADD: case OP_FSUB: case OP_FMUL: case OP_FDIV: return ti.kind != TY_HALF;
+        // (Of a virtual function, say. One that is left for good has nothing to keep an address in by then.)
+        case OP_CALL: case OP_INVOKE:
+            return reinterpret_cast<const CallWords*>(c->extra + user.a)->callee == op_value(i + 1) && (user.op == OP_INVOKE || user.sub != TAIL_MUSTTAIL);
         default: return false;
     }
+}
+
+// Whether store `at` writes back what was there with something added, or the like, which one instruction does; and marks it
+// and the load. (Nothing between the load and the store writes memory.)
+void find_update(Analysis* an, u32 at) {
+    FnCg* c = an->c;
+    const Inst& store = inst_at(c, at);
+    if ((store.flags & (MEM_VOLATILE | MEM_ORDER)) || !is_value(store.a) || !is_value(store.b) || inst_at(c, op_payload(store.b) - 1).op == OP_ALLOCA) return;
+    const u32 by = op_payload(store.a) - 1;
+    const Inst& made = inst_at(c, by);
+    if (made.op != OP_ADD && made.op != OP_SUB && made.op != OP_AND && made.op != OP_OR && made.op != OP_XOR) return;
+    const u32 bits = type_info(c, made.type).bits;
+    if (is_vector(c, made.type) || (bits != 8 && bits != 16 && bits != 32 && bits != 64) || c->values[by].uses != 1 || (c->values[by].flags & VF_CROSS)) return;
+    for (const Operand o : {made.a, made.op == OP_SUB ? made.a : made.b}) {
+        if (!is_value(o)) continue;
+        const u32 from = op_payload(o) - 1;
+        const Inst& load = inst_at(c, from);
+        if (load.op != OP_LOAD || load.a != store.b || load.type != store.type || c->values[from].uses != 1 || (c->values[from].flags & VF_CROSS) || at - from > FAR ||
+            ((load.flags ^ store.flags) & (MEM_GS | MEM_FS)) || (load.flags & (MEM_VOLATILE | MEM_ORDER))) continue;
+        bool written = false;
+        for (u32 i = from + 1; i < at; i++) written |= may_write(inst_at(c, i));
+        if (written) continue;
+        c->values[by].flags |= VF_DEFERRED;
+        c->values[from].flags |= VF_DEFERRED;
+        return;
+    }
+}
+
+// Whether all that is asked about what atomic `i` finds is whether it leaves a zero, right after it.
+bool only_zero_asked(const Analysis* an, u32 i, u32 touched) {
+    FnCg* c = an->c;
+    const Inst& inst = inst_at(c, i);
+    const Value& v = c->values[i];
+    if (inst.op != OP_ATOMICRMW || (inst.sub != RMW_ADD && inst.sub != RMW_SUB) || v.uses != 1 || (v.flags & VF_CROSS) || v.cls != C_GPR) return false;
+    const u32 bits = type_info(c, inst.type).bits;
+    const u32 by = an->only_user[i];
+    const Inst& compare = inst_at(c, by);
+    i64 step = 0, was = 0;
+    if (compare.op != OP_ICMP || (compare.sub != P_EQ && compare.sub != P_NE) || compare.a != op_value(i + 1) || (bits != 8 && bits != 16 && bits != 32 && bits != 64)) return false;
+    if (!const_int(c, inst.b, inst.type, &step) || !const_int(c, compare.b, inst.type, &was)) return false;
+    const u64 left = inst.sub == RMW_ADD ? static_cast<u64>(was) + static_cast<u64>(step) : static_cast<u64>(was) - static_cast<u64>(step);
+    const u32 at = generated_at(an, by);
+    return (left << (64 - bits)) == 0 && at < touched && at - i <= FAR;
 }
 
 // Backwards over the function, so that an instruction is seen after everything that uses it (but
@@ -482,10 +639,14 @@ void fold_addresses(Analysis* an) {
     for (u32 k = c->order_count; k-- > 0;) {
         const Block& b = c->blocks[c->order[k]];
         u32 written = ~0u;  // the next instruction that may write memory
+        u32 touched = ~0u;  // and that may read it
         for (u32 i = b.first_inst + b.inst_count; i-- > b.first_inst;) {
             const Inst& inst = inst_at(c, i);
             Value* v = &c->values[i];
+            if (only_zero_asked(an, i, touched)) v->flags |= VF_DEFERRED;
             if (may_write(inst)) written = i;
+            if (written == i || inst.op == OP_LOAD) touched = i;
+            if (inst.op == OP_STORE) find_update(an, i);
             if (const Operand vector = v->uses ? lanes_read(c, inst) : 0; is_value(vector)) an->lane_uses[op_payload(vector) - 1]++;
             if (inst.op == OP_LOAD && an->lane_uses[i] && !(v->flags & VF_CROSS) && lanes_from_memory(an, i, written)) {
                 v->flags |= VF_DEFERRED;
@@ -674,9 +835,10 @@ void count_temporaries(FnCg* c, const u32* last_use) {
 void find_live_ranges(Analysis* an) {
     FnCg* c = an->c;
     bool passed = false;  // a use where unwinding passes a catchswitch: in any funclet that ends there
-    // (Not where control goes from one part of the function to another, or to a block whose phis are written early.)
-    an->exact = !c->part_of;
-    for (u32 k = 0; k < c->order_count; k++) an->exact &= !(c->block_flags[c->order[k]] & BF_SHADOW);
+    // (Not where the phis of a block of the same part are written early. A pad's belong to several parts.)
+    an->exact = true;
+    for (u32 k = 0; k < c->order_count; k++) an->exact &= terminator(c, c->order[k]).op != OP_INDIRECTBR;
+    u32 after = 0;  // 1 for a use after an invoke, by what the block it goes on to is given
     an->var_uses.init(c->scratch);
     auto weigh = [&](u32 var, u32 position) {
         Var* v = &c->vars[var];
@@ -689,7 +851,7 @@ void find_live_ranges(Analysis* an) {
     };
     auto touch = [&](u32 var, u32 position, u32 at, u32 other) {
         weigh(var, position);
-        if (an->exact && !c->vars[var].is_alloca) an->var_uses.push(VarUse{var, position, at, other});
+        if (an->exact && !c->vars[var].is_alloca) an->var_uses.push(VarUse{var, position, at + after, other});
     };
     auto add = [&](u32 i, u32 position, bool only_wanted) {
         Value* v = &c->values[i];
@@ -706,10 +868,55 @@ void find_live_ranges(Analysis* an) {
         var.only_wanted = only_wanted;
         v->var = c->vars.push(var);
     };
+    // The last use of a value, as below: a folded address is a use of its parts, and another name for a register one of that.
+    u32* last_seen = an->exact ? push_array_zero<u32>(c->scratch, c->f->inst_count) : nullptr;
+    auto see = [&](auto& self, Operand o, u32 at) -> void {
+        if (!is_value(o)) return;
+        const Value& v = *value_of(c, o);
+        if (v.flags & (VF_FOLDED | VF_LAZY)) {
+            if (!v.var) return;
+            const Fold fold = c->folds[v.var];
+            self(self, fold.base, at);
+            self(self, fold.index, at);
+            return;
+        }
+        last_seen[op_payload(o) - 1] = max_of(last_seen[op_payload(o) - 1], at);
+        const Inst& made = inst_at(c, op_payload(o) - 1);
+        if ((made.op == OP_TRUNC || made.op == OP_ZEXT) && !(v.flags & VF_CROSS)) self(self, made.a, at);
+    };
+    // A value of one block that is needed after a call would be stored before it and loaded again.
+    auto add_past_calls = [&](u32 position) {
+        const Block& b = c->blocks[c->order[position]];
+        const u32 end = b.first_inst + b.inst_count;
+        u32 last_call = 0;
+        for (u32 i = b.first_inst; i < end; i++) {
+            if (is_plain_call(c, inst_at(c, i))) last_call = i;
+        }
+        if (!last_call) return;
+        for (u32 i = b.first_inst; i < end; i++) {
+            const Inst& inst = inst_at(c, i);
+            if (inst.op == OP_PHI || (c->values[i].flags & (VF_DEAD | VF_FOLDED | VF_LAZY))) continue;
+            const u32 at = generated_at(an, i);
+            visit_uses(c, inst, [&](Operand o, UseKind) { see(see, o, at); });
+        }
+        u32 next_call = 0;
+        auto look = [&](u32 i) {
+            if (!next_call || last_seen[i] <= next_call || (c->values[i].flags & (VF_CROSS | VF_DEFERRED))) return;
+            const u32 before = c->vars.count;
+            add(i, position, true);
+            if (c->vars.count != before) c->vars.last().past_a_call = true;
+        };
+        for (u32 i = last_call + 1; i-- > b.first_inst;) {
+            look(i);
+            if (is_plain_call(c, inst_at(c, i))) next_call = i;
+        }
+        for (u32 i = 0; position == 0 && i < c->f->arg_count; i++) look(i);
+    };
     for (u32 i = 0; i < c->f->arg_count; i++) add(i, 0, false);
     for (u32 k = 0; k < c->order_count; k++) {
         const Block& b = c->blocks[c->order[k]];
         for (u32 i = b.first_inst; i < b.first_inst + b.inst_count; i++) add(i, k, false);
+        if (an->exact) add_past_calls(k);
     }
     // What a phi is given may be made where the phi is.
     for (u32 k = 0; k < c->order_count && an->exact; k++) {
@@ -770,8 +977,10 @@ void find_live_ranges(Analysis* an) {
                     const u32 at = source.first_inst + source.inst_count - 1;
                     if (v.var) weigh(v.var, from);  // (written at the end of each block it comes from)
                     passed = c->part_of && inst_at(c, at).op == OP_CATCHSWITCH;
+                    after = inst_at(c, at).op == OP_INVOKE && reinterpret_cast<const CallWords*>(c->extra + inst_at(c, at).a)->normal == c->order[k];
                     use(use, x[2 * e], from, at, v.var);
                     passed = false;
+                    after = 0;
                     // (What it comes from may choose its register first.)
                     if (an->exact && v.var && is_value(x[2 * e]) && !(value_of(c, x[2 * e])->flags & (VF_FOLDED | VF_LAZY))) {
                         an->var_uses.push(VarUse{v.var, k, b.first_inst, value_of(c, x[2 * e])->var});
@@ -895,6 +1104,7 @@ void analyze(FnCg* c) {
     }
     find_clean_flags(c);
     drop_widening(c);
+    find_half_products(c);
     order_blocks(c);
     find_loops(&an);
     if (c->f->personality) find_parts(c);

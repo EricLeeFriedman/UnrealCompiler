@@ -260,9 +260,7 @@ void write_widened(Widen* w, Body* out) {
             if (is_value(*slot)) *slot = map[op_payload(*slot) - 1];
         }
     }
-    for (Operand& followed : o->followed) {
-        if (is_value(followed)) followed = map[op_payload(followed) - 1];
-    }
+    carry_over(o, in, out, map, nullptr);
 }
 
 }  // namespace

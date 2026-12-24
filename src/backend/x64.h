@@ -198,6 +198,9 @@ inline void alu_mr(Asm* a, Alu op, u32 size, const Mem& m, Reg from) { x_rm(a, x
 void alu_ri(Asm* a, Alu op, u32 size, Reg to, i32 imm);
 void alu_mi(Asm* a, Alu op, u32 size, const Mem& m, i32 imm);
 inline void test_rr(Asm* a, u32 size, Reg x, Reg y) { x_rr(a, x_wide(0x84, size), y, x); }
+// The same, in as few bytes as it takes: for where nobody asks for the carry flag.
+void alu_short_ri(Asm* a, Alu op, u32 size, Reg to, i32 imm);
+void alu_short_mi(Asm* a, Alu op, u32 size, const Mem& m, i32 imm);
 void test_ri(Asm* a, u32 size, Reg x, i32 imm);
 void test_mi8(Asm* a, const Mem& m, u8 imm);
 void imul_rri(Asm* a, u32 size, Reg to, Reg from, i32 imm);  // size 4 or 8
@@ -214,6 +217,7 @@ void bswap_r(Asm* a, u32 size, Reg r);  // size 4 or 8
 inline void setcc(Asm* a, Cond cc, Reg r) { x_rr(a, E_0F | (0x90u + u32{cc}) | E_BRM, 0, r); }
 inline void cmov_rr(Asm* a, Cond cc, u32 size, Reg to, Reg from) { x_rr(a, x_size(X_CMOV + u32{cc}, size), to, from); }  // size 4 or 8
 inline void cdq(Asm* a) { asm_room(a); put8(a, 0x99); }
+inline void cdqe(Asm* a) { asm_room(a); put8(a, 0x48); put8(a, 0x98); }
 inline void cqo(Asm* a) { asm_room(a); put8(a, 0x48); put8(a, 0x99); }
 
 inline void xchg_mr(Asm* a, u32 size, const Mem& m, Reg r) { x_rm(a, x_wide(0x86, size), r, m); }  // (atomic by itself)
@@ -221,6 +225,7 @@ void lock_xadd(Asm* a, u32 size, const Mem& m, Reg r);
 void lock_cmpxchg(Asm* a, u32 size, const Mem& m, Reg r);  // compares with al/ax/eax/rax
 void lock_cmpxchg16b(Asm* a, const Mem& m);
 void lock_alu_mr(Asm* a, Alu op, u32 size, const Mem& m, Reg from);
+void lock_alu_mi(Asm* a, Alu op, u32 size, const Mem& m, i32 imm);  // (as alu_short_mi)
 void rep_movsb(Asm* a);
 void rep_stosb(Asm* a);
 

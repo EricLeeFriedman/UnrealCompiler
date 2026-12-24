@@ -100,8 +100,8 @@ Shim switches, as environment variables:
 | `UCC_DISABLE=1` | Skip the server; the shim runs the real compiler itself. |
 | `UCC_REQUIRE_SERVER=1` | Fail instead of falling back. The benchmark sets it so a fallback cannot pass as a server measurement. |
 | `UCC_ENDPOINT=<pipe>` | Use another pipe name. |
-| `UCC_BACKEND_OPT=1` | With `UCC_BACKEND=ours`: our optimizer runs on compiles without `/Od` ([self-host.md](self-host.md#the-switch)). |
-| `UCC_BACKEND=ours` | Our own backend makes the objects of the compiles our frontend takes ([self-host.md](self-host.md#the-switch)). Read by the compile's own process, never by the server. |
+| `UCC_BACKEND_OPT=1` | With `UCC_BACKEND=ours` (`auto` needs no telling; 0 turns it off there): our optimizer runs on compiles without `/Od` ([self-host.md](self-host.md#the-switch)). |
+| `UCC_BACKEND=ours` | In place of `backend` in `ucc.cfg`: `auto`, `llvm`, `ours` or `ours-only`. Our own backend makes the objects of the compiles our frontend takes ([self-host.md](self-host.md#the-switch)). Read by the compile's own process, never by the server. |
 | `UCC_VERBOSE=1` | One line per compile on stderr, with timings. |
 
 ## PCH debug info

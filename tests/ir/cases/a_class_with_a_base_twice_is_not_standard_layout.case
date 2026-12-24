@@ -1,0 +1,4 @@
+// A class with two base class subobjects of one class has no standard layout.
+struct A {}; struct B : A {}; class C : public A {}; class NS : public B, public C {};
+struct One : B {}; struct X {}; struct Y {}; struct Two : X, Y {};
+int run() { return __is_standard_layout(NS) + 2 * __is_standard_layout(One) + 4 * __is_standard_layout(Two) + 8 * __is_standard_layout(B); }

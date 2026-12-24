@@ -1712,6 +1712,8 @@ done:
     return add_quals(s, result, quals);
 }
 
+bool member_pointer_at(Reader* r, u32* cls_end, u32* after);
+
 // Skips a declarator-id: a possibly qualified name, an operator name, a destructor name.
 void skip_declarator_id(Reader* r) {
     Sema* s = r->s;
@@ -1755,8 +1757,11 @@ void skip_declarator_id(Reader* r) {
                 while (sub.pos < sub.end) {
                     const PpToken& x = tok_at(s, sub.pos);
                     Kw xk = kw_of(x);
+                    u32 cls_end = 0;
                     if (x.kind == Tok::Star || x.kind == Tok::Amp || x.kind == Tok::AmpAmp || xk == Kw::const_ || xk == Kw::volatile_) {
                         ++sub.pos;
+                    } else if ((x.kind == Tok::Identifier || x.kind == Tok::ColonColon) && member_pointer_at(&sub, &cls_end, &sub.pos)) {
+                        continue;  // ("operator int A::*()")
                     } else {
                         break;
                     }

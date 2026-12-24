@@ -107,6 +107,35 @@ bool compare_ints(u8 predicate, i64 a, i64 b) {
     }
 }
 
+void numbers_of(u8 predicate, u64 k, u32 bits, bool wanted, u64* first, u64* count) {
+    const u64 mask = mask_of(bits), lowest = u64{1} << (bits - 1);  // (the lowest signed one)
+    const u64 below = (k - lowest) & mask;                          // how many signed ones are less than k
+    switch (predicate) {
+        case P_EQ: case P_NE: *first = k, *count = 1; break;
+        case P_ULT: case P_UGE: *first = 0, *count = k; break;
+        case P_ULE: case P_UGT: *first = 0, *count = k + 1; break;
+        case P_SLT: case P_SGE: *first = lowest, *count = below; break;
+        default: *first = lowest, *count = below + 1; break;  // P_SLE and P_SGT
+    }
+    const bool other = predicate == P_NE || predicate == P_UGE || predicate == P_UGT || predicate == P_SGE || predicate == P_SGT;
+    if (other != wanted) return;
+    *first = (*first + *count) & mask;
+    *count = mask - *count + 1;
+}
+
+bool one_row(const u64* first, const u64* count, u64 mask, u64* start, u64* together) {
+    if (!count[0] || !count[1] || count[0] > mask || count[1] > mask) return false;  // (none, or all)
+    for (u32 n = 0; n < 2; n++) {
+        // (Where the second starts in the first, or right after it.)
+        const u64 after = (first[1 - n] - first[n]) & mask;
+        if (after > count[n]) continue;
+        *start = first[n];
+        *together = max_of(count[n], after + count[1 - n]);
+        return count[1 - n] <= mask - after;  // (not all of them)
+    }
+    return false;
+}
+
 // ---- folding --------------------------------------------------------------------------------------
 
 namespace {
@@ -530,7 +559,16 @@ Operand fold_icmp(Folder* f) {
         u8 p = inst->sub;
         return op_imm(p == P_EQ || p == P_UGE || p == P_ULE || p == P_SGE || p == P_SLE);
     }
-    if (!has_b) return 0;
+    if (!has_b) {
+        // Two numbers that were widened alike compare as they did before.
+        const Inst *x = made_by(f, inst->a), *y = made_by(f, inst->b);
+        if (!x || !y || x->op != y->op || x->b != y->b || (x->op != OP_ZEXT && x->op != OP_SEXT) || int_bits(m, x->b) < 8) return 0;
+        if (x->op == OP_ZEXT && inst->sub >= P_SGT) inst->sub = static_cast<u8>(inst->sub - P_SGT + P_UGT);
+        inst->a = x->a;
+        inst->b = y->a;
+        inst->type = x->b;
+        return fold_icmp(f);
+    }
     bool equality = inst->sub == P_EQ || inst->sub == P_NE;
     if (b == 0) {
         if (inst->sub == P_ULT) return op_imm(0);
@@ -665,6 +703,33 @@ Operand cast_elements(Folder* f) {
     return constant_vector(m, inst.type, elems);
 }
 
+// What is cut to 64 bits from `x`, of 128. The lower half of a product of two widened numbers is their product. The upper
+// half stays as it is written, which the code generator knows, but for one of constants.
+Operand fold_half_product(Folder* f, const Inst* x) {
+    Module* m = f->m;
+    i64 by = 0;
+    const bool high = (x->op == OP_LSHR || x->op == OP_ASHR) && small_i128(m, x->b, &by) && by == 64;
+    if (high) x = made_by(f, x->a);
+    if (!x || x->op != OP_MUL) return 0;
+    auto narrow = [&](Operand o) -> Operand {
+        i64 value = 0;
+        if (small_i128(m, o, &value)) return !high || value >= 0 ? op_imm(value) : 0;
+        const Inst* wide = made_by(f, o);
+        return wide && (wide->op == OP_ZEXT || (wide->op == OP_SEXT && !high)) && wide->b == T_I64 ? wide->a : 0;
+    };
+    const Operand p = narrow(x->a), q = narrow(x->b);
+    if (!p || !q) return 0;
+    if (!high) {
+        *f->inst = make_inst(OP_MUL, T_I64, p, q);
+        return fold_int(f);
+    }
+    i64 a = 0, b = 0;
+    if (!int_value(m, p, T_I64, &a) || !int_value(m, q, T_I64, &b)) return 0;
+    const u64 a0 = static_cast<u32>(a), a1 = static_cast<u64>(a) >> 32, b0 = static_cast<u32>(b), b1 = static_cast<u64>(b) >> 32;
+    const u64 low = a0 * b0, one = a1 * b0 + (low >> 32), other = a0 * b1 + (one & 0xFFFFFFFF);
+    return int_operand(m, T_I64, static_cast<i64>(a1 * b1 + (one >> 32) + (other >> 32)));
+}
+
 Operand fold_cast(Folder* f) {
     Module* m = f->m;
     Inst* inst = f->inst;
@@ -735,10 +800,12 @@ Operand fold_cast(Folder* f) {
                 const Operand less = only_for(f, inst->a, from, mask_of(to_bits));
                 if (less != inst->a) inst->flags = 0;
                 inst->a = less;
+            } else if (from == T_I128 && to == T_I64) {
+                return fold_half_product(f, x);
             }
             return 0;
         case OP_ZEXT:
-            if (x->op == OP_ZEXT) {
+            if (x->op == OP_ZEXT && to != T_I128) {  // (which the generator wants from 64 bits)
                 inst->a = x->a;
                 inst->b = x->b;
             } else if (x->op == OP_TRUNC && x->b == to && to_bits && to_bits <= 64) {
@@ -747,7 +814,7 @@ Operand fold_cast(Folder* f) {
             }
             return 0;
         case OP_SEXT:
-            if (x->op == OP_SEXT || (x->op == OP_ZEXT && x->b != from)) {
+            if ((x->op == OP_SEXT || (x->op == OP_ZEXT && x->b != from)) && to != T_I128) {
                 inst->op = x->op;
                 inst->a = x->a;
                 inst->b = x->b;

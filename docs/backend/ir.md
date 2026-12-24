@@ -35,8 +35,10 @@ instruction, nothing points at anything: every reference is a 32-bit index.
 | `types` | `Type` | 24 | a type, with its size and alignment once laid out |
 | `consts` | `Const` | 16 | a constant too large for an operand: a wide integer, a float, an aggregate, an address |
 | `inst_locs` | `u32` | 4 | beside `insts`, only with debug information: the instruction's entry of `debug_locs`, 0 for none |
-| `debug_locs` | `DebugLoc` | 8 | a line, and the metadata node of the function or block it is in |
-| `debug_vars` | `DebugVar` | 8 | a variable of the program: its stack slot, and the metadata node that describes it |
+| `debug_locs` | `DebugLoc` | 12 | a line, the metadata node of the function or block it is in, and where that was inlined |
+| `debug_sites` | `DebugSite` | 8 | a call that was replaced by the body of what it calls: that function's metadata node, and the call's entry of `debug_locs` |
+| `debug_vars` | `DebugVar` | 12 | a variable of the program: its stack slot, the metadata node that describes it, and where its function was inlined |
+| `debug_notes` | `DebugNote` | 24 | only of optimized code: from an instruction on, a variable, or some bytes of it, is this value, or not known |
 | `debug_globals` | `DebugGlobal` | 8 | only with debug information: a variable the module defines, and the metadata node that describes it |
 | `metadata` | `Str` | 16 | only with debug information: the text of each numbered metadata node (`metadata.h` reads its fields) |
 

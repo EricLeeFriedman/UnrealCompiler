@@ -80,6 +80,7 @@ struct Var {
     u32 first, last;   // the blocks (by position) between which it is live
     bool gaps;         // a value: but not in all of them
     bool only_wanted;  // a value of one block that a phi is given: it is a variable only in that phi's register
+    bool past_a_call;  // (with only_wanted) or a value of one block that a call comes before the last use of: in any that calls keep
     u32 weight;        // accesses, eight times as many for each loop they are in
     TypeId type;
     u32 part;          // the only part of the function it is used in, or SEVERAL_PARTS
@@ -95,6 +96,13 @@ struct VarUse {
 };
 UC_ASSERT_PLAIN_DATA(VarUse);
 constexpr u32 NO_PART = 0xFFFFFFFF, SEVERAL_PARTS = 0xFFFFFFFE;
+
+// Instructions of one block, both ends included, that a register is taken for.
+struct VarPiece {
+    u32 first, last, var, next;
+    u32 way;  // for a phi that is only written there, on the way to its block: that block's position + 1
+};
+UC_ASSERT_PLAIN_DATA(VarPiece);
 
 // A constant of the pool that is in a register while an innermost loop runs. The block that goes to
 // the loop loads it.
@@ -178,6 +186,20 @@ struct Lending {
     u32 full[MOST_FULL];
 };
 
+// Where a value was that some bytes of a variable of the program are.
+struct ValueRange {
+    u32 fragment;     // in NotedValues::fragments
+    u32 start, end;   // in the body
+    u32 last;         // or it ends one byte after this place, if that is before `end`; ~0: it does not
+    i32 offset;       // VAR_IN_FRAME: in the frame
+    u8 reg;           // or VAR_IN_FRAME
+    u8 is_float;
+    u8 base;          // VAR_IN_FRAME: the register that has the frame's address
+    u8 arrives;       // it is in its register from the function's first instruction on
+};
+UC_ASSERT_PLAIN_DATA(ValueRange);
+struct NotedValues;     // what cg_debug.cpp knows of the values variables of the program are
+
 struct FnCg {
     Codegen* cg;
     Module* m;
@@ -198,6 +220,8 @@ struct FnCg {
     Array<Fold> folds;
     Array<Var> vars;     // entry 0: none
     Array<Overaligned> overaligned;
+    const VarPiece* pieces;          // where the variables that are values have their registers, when they have them only there; or null
+    const u32* piece_heads;       // by position: the last of the block's in `pieces`, each naming the one before it; 0: none
     Array<LoopConst> loop_consts;    // those of a loop one after the other, by where it starts
     u32 loop_const, loop_const_end;  // those of the loop of the block being generated
     u32* order;          // the blocks in the order they are generated; order_count of them
@@ -267,7 +291,9 @@ struct FnCg {
     u32 ret_loc;             // the return's furthest down the source: the epilogue is on its line
     bool block_has_line;     // something in this block was
     u32 body_end;            // where the code that returns starts
+    NotedValues* places;     // the values variables of the program are (Function::debug_note_count), or null
     bool has_asm;
+    bool keeps_places;  // inline assembly with more in it than a `nop`, which may count on where its bytes are
 
     bool aligned;            // offsets in the body are aligned as they are in memory
     Array<LoopPad> pads;
@@ -319,12 +345,68 @@ inline bool is_vector(FnCg* c, TypeId t) { return c->m->types.data[t].kind == TY
 // ---- analysis (cg_analyze.cpp) --------------------------------------------------------------------
 
 void analyze(FnCg* c);
+// Flags of an OP_MUL of 64 bits that only `analyze` sets: the upper half of the whole product is wanted.
+constexpr u16 MUL_HIGH = 1u << 14, MUL_HIGH_SIGNED = 1u << 15;
 // (cg_registers.cpp) Gives registers to the variables that matter most. `exact`: a value has its own
 // only where `uses` say that it is live, and else in every block from its first to its last.
 void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const Loop> loops);
 
 // Calls visit(operand, type) for every value `inst` uses (not a phi's), and use_kind as below.
 enum UseKind : u8 { USE_PLAIN = 0, USE_ADDRESS /* of a load or store */, USE_STORED, USE_CONDITION, USE_PTR_BASE };
+
+// Whether an instruction is a call of a function. It takes what it passes from wherever that is, all at once, and what
+// it returns goes from rax or xmm0 to where it is wanted: such a value may be in any register up to it, or from it on.
+bool is_plain_call(FnCg* c, const Inst& inst);
+// Whether the function's arguments are in rcx, rdx, r8, r9 or the xmm registers of the same places, in their order.
+bool arguments_are_simple(FnCg* c);
+constexpr Reg ARG_GPR[4] = {RCX, RDX, R8, R9}, ARG_XMM[4] = {XMM0, XMM1, XMM2, XMM3};
+
+// ---- what variables are (cg_debug.cpp) ------------------------------------------------------------
+
+// Some bytes of a variable that the optimizer made into values.
+struct Fragment {
+    u32 var;    // of the function's variables
+    u32 offset, size;
+    u32 next;   // of the same variable, plus one
+    bool part;  // the variable has more bytes than these
+};
+UC_ASSERT_PLAIN_DATA(Fragment);
+// A value a fragment has from an instruction on, or from the start of a block.
+struct NotedValue { u32 at, fragment; Operand value; };
+UC_ASSERT_PLAIN_DATA(NotedValue);
+struct ActiveValue {
+    u32 fragment;
+    Operand value;
+    u32 start;
+    u32 until;  // it stays there until just before this instruction, less one; 0: that is not known
+    i32 offset;
+    u8 reg;     // as ValueRange's, or VAR_NOWHERE
+    u8 is_float, base;
+};
+UC_ASSERT_PLAIN_DATA(ActiveValue);
+struct NotedValues {
+    Array<Fragment> fragments;
+    Array<NotedValue> notes;    // by instruction
+    Array<NotedValue> entries;  // `at`: the position of a block
+    u32* first_entry;           // by position, one more at the end
+    Array<ActiveValue> active;  // at the instruction at hand
+    u32* active_at;             // by fragment: its entry of `active` plus one, or 0
+    u32* last_range;            // by fragment: its last entry of `ranges` plus one, or 0
+    Array<ValueRange> ranges;
+    u32* first_piece;           // by variable of FnCg::vars, one more at the end: in `pieces`
+    u64* pieces;                // the block's position << 32 | entry of FnCg::pieces, in order
+    u32 next_note;
+    u32 before;                 // where the code of the instruction before this one starts
+    u32 before_inst;            // plus one; 0 at the start of a block
+};
+UC_ASSERT_PLAIN_DATA(NotedValues);
+// What the function's variables are at the start of each block. After the registers are chosen.
+NotedValues* find_noted_values(FnCg* c);
+// Instruction `i` is about to be generated, or the block's last one has been: where those values are now.
+constexpr u32 END_OF_BLOCK = 0xFFFFFFFF;
+void follow_values(FnCg* c, u32 i);
+// The ranges as they are in the function's code: `shift` is the size of the prologue.
+void write_var_ranges(FnCg* c, u32 shift, u32 first_var);
 
 // ---- frame ----------------------------------------------------------------------------------------
 
@@ -436,6 +518,7 @@ void gen_alloca(FnCg* c, u32 i, const Inst& inst);
 void gen_ptradd(FnCg* c, u32 i, const Inst& inst);
 void gen_gep(FnCg* c, u32 i, const Inst& inst);
 void gen_atomicrmw(FnCg* c, u32 i, const Inst& inst);
+void gen_atomic_update(FnCg* c, const Inst& inst);  // of which nobody asks what was there, but perhaps whether it leaves a zero
 void gen_cmpxchg(FnCg* c, u32 i, const Inst& inst);
 void gen_va_arg(FnCg* c, u32 i, const Inst& inst);
 void gen_extractvalue(FnCg* c, u32 i, const Inst& inst);
@@ -643,6 +726,7 @@ void gen_edge(FnCg* c, u32 to, bool flags_wanted = false);  // flags_wanted: a j
 bool edge_has_moves(FnCg* c, u32 to);
 void jump_to_block(FnCg* c, u32 to);  // nothing when it is generated next
 void emit_epilogue(FnCg* c);  // up to the return, without it
+void finish_frame(FnCg* c);  // how large it is: when nothing can be added to it any more
 
 // Unwind codes are written as the prologue goes, and stored last first.
 struct Unwind {

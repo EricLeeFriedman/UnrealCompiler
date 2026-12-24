@@ -209,7 +209,7 @@ bool opt_address(Opt* o, Body* b, Body* out) {
     if (!made && !any_gone) return false;
 
     // The code again, with a new number for everything after the first address.
-    Operand* map = push_array<Operand>(o->scratch, in.inst_count);
+    Operand* map = push_array_zero<Operand>(o->scratch, in.inst_count);
     Operand* address = push_array_zero<Operand>(o->scratch, count);  // by use: what it uses instead, a number of `out`
     u32* order = push_array<u32>(o->scratch, count);                 // uses, by where their address is made
     u32 waiting = 0;
@@ -267,9 +267,7 @@ bool opt_address(Opt* o, Body* b, Body* out) {
         if (from[i]) *base_of(out, i) = address[from[i] - 1];
         else if (i && from[i - 1] && from[i - 1] != OPT_NONE && uses[from[i - 1] - 1].addend) *base_of(out, i) = op_value(i);  // (the distance added just before)
     }
-    for (Operand& followed : o->followed) {
-        if (is_value(followed)) followed = map[op_payload(followed) - 1];
-    }
+    carry_over(o, in, out, map, nullptr);
     return true;
 }
 

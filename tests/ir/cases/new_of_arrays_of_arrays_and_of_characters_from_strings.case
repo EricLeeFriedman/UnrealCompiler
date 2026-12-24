@@ -1,0 +1,15 @@
+inline void* operator new(unsigned long long, void* p) noexcept { return p; }
+inline void* operator new[](unsigned long long, void* p) noexcept { return p; }
+int run() {
+    int n = 3;
+    char (*a)[4] = new char[n][4]{{'a','b'},"d"};
+    int (*t)[2] = new int[n][2]{1, 2, 3};
+    int (*u)[2] = new int[n + 1][2]{{5}, {6, 7}};
+    long (*w)[2][2] = new long[2][2][2]{1, 2, 3, 4, 5};
+    alignas(8) char buf[32]; for (int i = 0; i < 32; ++i) buf[i] = 9;
+    char* p = new (buf) char[8]{"hi"};
+    int* q = new (buf + 16) int[3]{4, 5};
+    int s = a[0][0] + a[0][1] * 2 + a[1][0] * 3 + a[2][0] + p[0] + p[1] + p[5] + buf[8] + q[0] + q[1] * 10 + q[2];
+    s += t[0][0] + t[0][1] * 10 + t[1][0] * 100 + t[1][1] + t[2][0] + u[0][0] + u[0][1] + u[1][0] * 10 + u[1][1] * 100 + u[3][1] + w[0][0][1] * 7 + w[1][0][0] * 11 + w[1][1][1];
+    delete[] a; delete[] t; delete[] u; delete[] w; return s;
+}

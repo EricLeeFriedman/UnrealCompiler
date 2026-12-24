@@ -361,6 +361,7 @@ bool gen_empty(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const Ca
 void scan_inline_asm(FnCg* c, const Inst& inst, const CallWords* call, const CallArg* args, Str text) {
     Str flags = {}, body = {}, constraints = {};
     if (!split_text(text, &flags, &body, &constraints) || body.len == 0) return;
+    c->keeps_places |= !name_is(body, "nop");
     Plan plan = {};
     if (!make_plan(c, inst, call, args, text, &plan)) return;
     c->saved |= plan.changed & CALLEE_SAVED;

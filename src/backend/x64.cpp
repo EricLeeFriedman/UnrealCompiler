@@ -157,6 +157,27 @@ void alu_mi(Asm* a, Alu op, u32 size, const Mem& m, i32 imm) {
     put_imm(a, size, imm);
 }
 
+namespace {
+// 1 for `inc`, -1 for `dec`, else 0. (And 128 is a byte less as -128, the other way around.)
+i32 one_step(Alu* op, u32 size, i32* imm) {
+    if (*op != ALU_ADD && *op != ALU_SUB) return 0;
+    if (size > 1 && *imm == 128) {
+        *op = *op == ALU_ADD ? ALU_SUB : ALU_ADD;
+        *imm = -128;
+    }
+    return *imm != 1 && *imm != -1 ? 0 : *op == ALU_ADD ? *imm : -*imm;
+}
+}  // namespace
+
+void alu_short_ri(Asm* a, Alu op, u32 size, Reg to, i32 imm) {
+    if (const i32 step = one_step(&op, size, &imm)) x_rr(a, group(0xFE, size), step < 0, to);
+    else alu_ri(a, op, size, to, imm);
+}
+void alu_short_mi(Asm* a, Alu op, u32 size, const Mem& m, i32 imm) {
+    if (const i32 step = one_step(&op, size, &imm)) x_rm(a, group(0xFE, size), step < 0, m);
+    else alu_mi(a, op, size, m, imm);
+}
+
 void test_ri(Asm* a, u32 size, Reg x, i32 imm) {
     x_rr(a, group(0xF6, size), 0, x);
     put_imm(a, size, imm);
@@ -203,6 +224,7 @@ void lock_xadd(Asm* a, u32 size, const Mem& m, Reg r) { put_lock(a); x_rm(a, x_w
 void lock_cmpxchg(Asm* a, u32 size, const Mem& m, Reg r) { put_lock(a); x_rm(a, x_wide(0xB0, size) | E_0F, r, m); }
 void lock_cmpxchg16b(Asm* a, const Mem& m) { put_lock(a); x_rm(a, E_0F | 0xC7 | E_W, 1, m); }
 void lock_alu_mr(Asm* a, Alu op, u32 size, const Mem& m, Reg from) { put_lock(a); alu_mr(a, op, size, m, from); }
+void lock_alu_mi(Asm* a, Alu op, u32 size, const Mem& m, i32 imm) { put_lock(a); alu_short_mi(a, op, size, m, imm); }
 void rep_movsb(Asm* a) { asm_room(a); put8(a, 0xF3); put8(a, 0xA4); }
 void rep_stosb(Asm* a) { asm_room(a); put8(a, 0xF3); put8(a, 0xAA); }
 

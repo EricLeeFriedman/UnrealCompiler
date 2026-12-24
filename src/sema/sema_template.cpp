@@ -2378,19 +2378,37 @@ static u32 auto_constraint_end(const Sema* s, u32 tok) {
     return name || before.kind == Tok::Greater || before.kind == Tok::GreaterGreater ? tok - 1 : 0;
 }
 
+// Whether constraint `node` holds in `env`, as clause_holds says. The operands of "&&" and "||" are
+// constraints of their own, [temp.constr.normal]: "(sizeof(T) > 2) || T::value" holds for a double,
+// which has no member to look into.
+static int constraint_holds(Sema* s, u32 node, Env env, u32 depth) {
+    const Node& n = s->p->nodes.data[node];
+    if (depth < 64 && n.kind == NodeKind::Paren && n.first != 0) return constraint_holds(s, n.first, env, depth + 1);
+    const Tok op = n.kind == NodeKind::Binary ? static_cast<Tok>(n.op) : Tok::None;
+    const u32 right = n.first != 0 ? s->p->nodes.data[n.first].next : 0;
+    if (depth < 64 && (op == Tok::AmpAmp || op == Tok::PipePipe) && right != 0) {
+        const int decides = op == Tok::PipePipe ? 1 : 0;
+        const int a = constraint_holds(s, n.first, env, depth + 1);
+        if (a == decides) return a;
+        const int b = constraint_holds(s, right, env, depth + 1);
+        return b == decides || a >= 0 ? b : a;
+    }
+    Value v = {};
+    Why why = Why::None;
+    if (!eval_truth_node(s, node, env, &v, &why)) {
+        // (An expression that cannot be formed with these arguments, "T{} + T{}" of a class with no "operator+", is not satisfied.)
+        return why == Why::Substitution || unevaluated_invalid(s, node, env) ? 0 : -1;
+    }
+    return v.bits != 0 ? 1 : 0;
+}
+
 // Whether the requires-clause at `tok` holds in `env`: 1, 0, or -1 if it is not evaluated (a
 // requires-expression, a concept this does not follow). 1 if there is no clause.
 int clause_holds(Sema* s, u32 tok, Env env) {
     if (tok == 0) return 1;
     const u32* node = s->p->requires_clauses.find(tok);
     if (node == nullptr || *node == 0) return -1;
-    Value v = {};
-    Why why = Why::None;
-    if (!eval_truth_node(s, *node, env, &v, &why)) {
-        // (An expression that cannot be formed with these arguments, "T{} + T{}" of a class with no "operator+", is not satisfied.)
-        return why == Why::Substitution || unevaluated_invalid(s, *node, env) ? 0 : -1;
-    }
-    return v.bits != 0 ? 1 : 0;
+    return constraint_holds(s, *node, env, 0);
 }
 
 // A type parameter written with a concept, "template <std::integral T>": the constraint is not

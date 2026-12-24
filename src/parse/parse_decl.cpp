@@ -369,8 +369,18 @@ static u32 declared_in_written_specialization(Parser* p, const NameInfo& n, u32*
     return first;
 }
 
-// The scopes of the specializations written before class template `tmpl` was defined, where it was only declared, linked from
-// `scope`, the definition's: "D<int>::f" names a member of one of them after it too.
+// Whether specialization `spec` has parameters of its own, "template <class T> struct D<T*>".
+static bool is_partial_specialization(const Parser* p, u32 spec) {
+    for (u32 c = p->decls.data[spec].first_child; c != 0; c = p->decls.data[c].next) {
+        const DeclKind kind = p->decls.data[c].kind;
+        if (kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam) return true;
+    }
+    return false;
+}
+
+// The scopes of the explicit specializations written before class template `tmpl` was defined, where it was only declared,
+// linked from `scope`, the definition's: "D<int>::f" names a member of one of them after it too. (Not those of partial ones,
+// "template <C T> struct D<T>": "template <class T> int D<T>::f()" after the definition defines its own member.)
 static void link_earlier_specializations(Parser* p, u32 tmpl, u32 scope) {
     const u32 home = p->decls.data[tmpl].scope;
     for (u32 x = p->decls.data[tmpl].prev_named; x != 0; x = p->decls.data[x].prev_named) {
@@ -380,11 +390,12 @@ static void link_earlier_specializations(Parser* p, u32 tmpl, u32 scope) {
         const u32 first = p->decls.data[d.target].own_scope;
         const u32 owner = first != 0 ? p->scopes.data[first].owner : 0;
         if (owner == 0 || !(p->decls.data[owner].flags & kDeclSpecialization)) continue;
-        scope_link(p, scope, first);
+        if (!is_partial_specialization(p, owner)) scope_link(p, scope, first);
         for (u32 l = p->scopes.data[first].first_link; l != 0; l = p->links.data[l].next) {
             const u32 other = p->links.data[l].scope;
             const u32 of = p->scopes.data[other].kind == ScopeKind::Class ? p->scopes.data[other].owner : 0;
-            if (of != 0 && (p->decls.data[of].flags & kDeclSpecialization) && p->decls.data[of].target == p->decls.data[owner].target) scope_link(p, scope, other);
+            if (of == 0 || !(p->decls.data[of].flags & kDeclSpecialization) || is_partial_specialization(p, of)) continue;
+            if (p->decls.data[of].target == p->decls.data[owner].target) scope_link(p, scope, other);
         }
     }
 }

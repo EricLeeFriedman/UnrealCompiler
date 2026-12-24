@@ -199,7 +199,7 @@ void find_writes(Hoist* h, u32 loop) {
                     break;
                 case OP_CALL: case OP_INVOKE: {
                     const CallWords* call = call_words(h->in.extra, inst);
-                    const u8 flags = callee_flags(h->o, call);
+                    const u16 flags = callee_flags(h->o, call);
                     if (flags & (SYM_NOMEM | SYM_READS)) break;
                     const u8 intrinsic = flags & SYM_INTRINSIC ? m->symbols.data[op_payload(call->callee)].intrinsic : u8{I_NOT};
                     if (intrinsic != I_MEMCPY && intrinsic != I_MEMMOVE && intrinsic != I_MEMSET) {
@@ -308,6 +308,7 @@ bool is_worth_it(const Hoist* h, const Loop& l, u32 i) {
     if (m->types.data[inst.type].kind == TY_VECTOR) return true;
     switch (inst.op) {
         case OP_ICMP: case OP_FCMP: return false;
+        case OP_CALL: return (callee_flags(h->o, call_words(h->in.extra, inst)) & SYM_INTRINSIC) || dominates(&h->g, h->at[i], l.ends);  // (one of the C library's takes long)
         case OP_ADD: case OP_SUB: case OP_SHL: case OP_LSHR: case OP_ASHR: case OP_AND: case OP_OR: case OP_XOR: case OP_ZEXT: case OP_SEXT:
         case OP_SELECT: return dominates(&h->g, h->at[i], l.ends);
         default: return true;

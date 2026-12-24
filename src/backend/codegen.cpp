@@ -150,7 +150,7 @@ i32 slot_alloc(FnCg* c, u32 size) {
 // Free after this instruction. (Not in a function that calls setjmp: what was there when it was
 // called must still be there when it returns again.)
 void slot_free(FnCg* c, i32 slot, u32 size) {
-    if (!c->returns_twice) c->dead_slots[size > 8].push(slot);
+    if (!c->returns_twice && !is_incoming(slot)) c->dead_slots[size > 8].push(slot);
 }
 
 }  // namespace
@@ -1226,7 +1226,7 @@ void gen_inst(FnCg* c, u32 i, const Inst& inst) {
         case OP_ATOMICRMW: gen_atomicrmw(c, i, inst); break;
         case OP_CMPXCHG: gen_cmpxchg(c, i, inst); break;
         case OP_FENCE:
-            if ((inst.flags & MEM_ORDER) >> MEM_ORDER_SHIFT == AO_SEQ_CST) {
+            if ((inst.flags & MEM_ORDER) >> MEM_ORDER_SHIFT == AO_SEQ_CST && !(inst.flags & MEM_THREAD)) {
                 static constexpr u8 mfence[] = {0x0F, 0xAE, 0xF0};
                 x_bytes(&c->a, mfence, 3);
             }

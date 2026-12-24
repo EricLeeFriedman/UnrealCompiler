@@ -920,6 +920,7 @@ void put_inst(Writer* w, const Inst& inst, u32 value) {
         }
         case OP_FENCE:
             put(w, "fence ");
+            if (inst.flags & MEM_THREAD) put(w, "syncscope(\"singlethread\") ");
             put_word(w, ORDER_WORDS[(inst.flags & MEM_ORDER) >> MEM_ORDER_SHIFT]);
             break;
         case OP_VA_ARG:

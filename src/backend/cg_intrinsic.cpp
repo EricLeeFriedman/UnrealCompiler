@@ -124,6 +124,39 @@ void gen_memcpy(FnCg* c, const CallArg* args) {
     call_library(c, "memcpy", args, 3);
 }
 
+constexpr i64 INLINE_MOVE = 32;
+
+// Both halves are read before any is written, as what is copied may be partly where it is copied to.
+void gen_memmove(FnCg* c, const CallArg* args) {
+    i64 size = 0;
+    if (!const_int(c, args[2].value, args[2].type, &size) || size < 0 || size > INLINE_MOVE) {
+        call_library(c, "memmove", args, 3);
+        return;
+    }
+    if (moves_at_once(size)) {
+        gen_memcpy(c, args);
+        return;
+    }
+    Asm* a = &c->a;
+    const Mem to = use_address(c, args[0].value), from = use_address(c, args[1].value);
+    const u32 part = size > 16 ? 16 : size > 8 ? 8 : size > 4 ? 4 : 2;
+    const i32 second = static_cast<i32>(size) - static_cast<i32>(part);  // (the two overlap when it is not twice the part)
+    if (part == 16) {
+        const Reg x = take_x(c);
+        x_rm(a, X_MOVUPS, XSCRATCH, from);
+        x_rm(a, X_MOVUPS, x, mem_plus(from, second));
+        x_rm(a, X_MOVUPS_ST, XSCRATCH, to);
+        x_rm(a, X_MOVUPS_ST, x, mem_plus(to, second));
+    } else {
+        const Reg r = take_reg(c, C_GPR);
+        mov_rm(a, part, SCRATCH, from);
+        mov_rm(a, part, r, mem_plus(from, second));
+        mov_mr(a, part, to, SCRATCH);
+        mov_mr(a, part, mem_plus(to, second), r);
+    }
+    for (u32 k = 0; k < 3; k++) consume(c, args[k].value);
+}
+
 void gen_memset(FnCg* c, const CallArg* args) {
     Asm* a = &c->a;
     i64 size = 0, value = 0;
@@ -507,9 +540,8 @@ bool copied_in_place(FnCg* c, const CallWords* call, u32 which) {
     if (special != IN_MEMCPY && special != IN_MEMMOVE && special != IN_MEMSET) return false;
     const CallArg* args = reinterpret_cast<const CallArg*>(reinterpret_cast<const u32*>(call) + CALL_WORDS);
     i64 size = 0, value = 0;
-    if (!const_int(c, args[2].value, args[2].type, &size) || size < 0 || size > INLINE_COPY) return false;
-    if (special == IN_MEMMOVE) return moves_at_once(size);
-    return special == IN_MEMCPY || const_int(c, args[1].value, T_I8, &value);
+    if (!const_int(c, args[2].value, args[2].type, &size) || size < 0 || size > (special == IN_MEMMOVE ? INLINE_MOVE : INLINE_COPY)) return false;
+    return special != IN_MEMSET || const_int(c, args[1].value, T_I8, &value);
 }
 
 bool intrinsic_leaves_zeroes(FnCg* c, const CallWords* call, u32 which) {
@@ -572,9 +604,7 @@ void gen_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, cons
         }
         case IN_MEMCPY: gen_memcpy(c, args); break;
         case IN_MEMMOVE: {
-            i64 size = 0;
-            if (const_int(c, args[2].value, args[2].type, &size) && moves_at_once(size)) gen_memcpy(c, args);
-            else call_library(c, "memmove", args, 3);
+            gen_memmove(c, args);
             break;
         }
         case IN_MEMSET: gen_memset(c, args); break;

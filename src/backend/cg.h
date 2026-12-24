@@ -58,6 +58,8 @@ struct Value {
 };
 UC_ASSERT_PLAIN_DATA(Value);
 constexpr i32 NO_SLOT = -1;
+constexpr i32 INCOMING_SLOT = INT32_MIN;  // plus an offset: not in the function's frame, but among the arguments its caller put on the stack
+constexpr bool is_incoming(i32 slot) { return slot < INCOMING_SLOT / 2; }
 
 // base + index << scale + disp
 struct Fold {
@@ -438,7 +440,11 @@ inline Reg home_reg(const FnCg* c, const Value* v) {
     return var.doubled && c->part ? NO_REG : var.reg;
 }
 inline Reg frame_base(const FnCg* c) { return c->dynamic_stack || c->part ? RBP : RSP; }
-inline Mem frame_mem(const FnCg* c, i32 offset) { return mem_base(frame_base(c), offset); }
+inline Mem frame_mem(const FnCg* c, i32 offset) {
+    Mem m = mem_base(frame_base(c), is_incoming(offset) ? offset - INCOMING_SLOT : offset);
+    if (is_incoming(offset)) m.kind = MEM_INCOMING;
+    return m;
+}
 // A place of 8 or 16 bytes (or `size`, rounded up) until the end of this instruction.
 i32 temp_slot(FnCg* c, u32 size);
 
@@ -560,6 +566,8 @@ Flags gen_condition(FnCg* c, Operand o);         // an i1: the deferred compare 
 void flags_to_reg(FnCg* c, Flags fl, Reg to);    // 0 or 1 in 32 bits; `to` is not SCRATCH
 void jump_if(FnCg* c, Flags fl, bool when, u32 target);
 void gen_binary(FnCg* c, u32 i, const Inst& inst);
+// True for a signed division by plus or minus a power of 2 (more than 1) that needs no register of its own: `gen_divide_power`.
+bool divides_in_place(u8 op, u32 bits, i64 by);
 void gen_fp_binary(FnCg* c, u32 i, const Inst& inst);
 void gen_fneg(FnCg* c, u32 i, const Inst& inst);
 void gen_freeze(FnCg* c, u32 i, const Inst& inst);

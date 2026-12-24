@@ -402,6 +402,7 @@ u32 registers_named(FnCg* c, const Inst& inst) {
     const TyInfo ti = type_info(c, inst.type);
     if (ti.cls == C_MEM || ti.kind == TY_HALF || inst.op == OP_FREM) return LENT;
     if (ti.kind == TY_VECTOR) return vector_asks_first(c, inst) ? 0 : LENT;
+    if (i64 by = 0; inst.op >= OP_UDIV && inst.op <= OP_SREM && const_int(c, inst.b, inst.type, &by) && divides_in_place(inst.op, ti.bits, by)) return 0;
     if ((inst.op >= OP_UDIV && inst.op <= OP_SREM) || (inst.op == OP_MUL && (inst.flags & (MUL_HIGH | MUL_HIGH_SIGNED)))) return reg_bit(RAX) | reg_bit(RDX);
     if (inst.op == OP_SHL || inst.op == OP_LSHR || inst.op == OP_ASHR) {
         i64 by = 0;

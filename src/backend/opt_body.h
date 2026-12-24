@@ -40,13 +40,16 @@ struct Body {
 UC_ASSERT_PLAIN_DATA(Body);
 
 // What is known of a symbol that is called.
-enum : u8 {
+enum : u16 {
     SYM_NOUNWIND = 1,   // never unwinds
     SYM_NOMEM = 2,      // it neither reads nor writes memory the program sees, and comes back
     SYM_PURE = 4,       // and whose result depends on its arguments alone
     SYM_INTRINSIC = 8,
     SYM_COUNTS = 16,    // an intrinsic that counts bits: its result is no more than there are
-    SYM_READS = 32,     // writes nothing its caller can see, and comes back
+    SYM_COPIES = 32,    // the C library's memcpy, memmove or memset
+    SYM_MATH = 64,      // its sqrt or fabs, or that of a float
+    SYM_LENGTH = 128,   // its strlen or wcslen
+    SYM_READS = 256,    // writes nothing its caller can see, and comes back
 };
 // What callers need to know of a function, by its entry in Module::functions.
 struct FnInfo {
@@ -70,7 +73,7 @@ struct Opt {
     Arena* scratch;      // of the function being rewritten
     OptOptions options;
     OptStats* stats;
-    u8* sym;             // by symbol: SYM_*
+    u16* sym;            // by symbol: SYM_*
     u32 sym_count;       // there is room for MOST_MADE_SYMBOLS more
     FnInfo* info;        // by function
     u32 function;        // the one being rewritten
@@ -176,17 +179,20 @@ UC_ASSERT_PLAIN_DATA(Graph);
 void read_graph(Opt* o, const View& v, Graph* g);
 inline bool dominates(const Graph* g, u32 a, u32 b) { return g->pre[b] - g->pre[a] < g->below[a]; }
 // The function a call calls, as SYM_* say it is known, or 0 for one through a pointer.
-inline u8 callee_flags(const Opt* o, const CallWords* call) {
-    return op_kind(call->callee) == OPK_GLOBAL && op_payload(call->callee) < o->sym_count ? o->sym[op_payload(call->callee)] : u8{0};
+inline u16 callee_flags(const Opt* o, const CallWords* call) {
+    return op_kind(call->callee) == OPK_GLOBAL && op_payload(call->callee) < o->sym_count ? o->sym[op_payload(call->callee)] : u16{0};
 }
 bool call_unwinds(const Opt* o, const CallWords* call);
 // Whether an instruction may go when nothing uses its value.
 bool is_removable(const Opt* o, const View& v, const Inst& inst);
 // About how many instructions of the processor's one makes. 0: none, or none of its own.
 u32 inst_size(const Opt* o, const u32* extra, const Inst& inst);
-constexpr u32 MOST_MADE_SYMBOLS = 8;
+constexpr u32 MOST_MADE_SYMBOLS = 16;
 // The symbol of one of LLVM's own functions on a number of type `type`, which takes `count` of them: llvm.bswap.i32, say.
 u32 intrinsic_symbol(Opt* o, const char* name, TypeId type, u32 count);
+// LLVM's own memcpy, memmove or memset, for that of the C library.
+u32 copying_symbol(Opt* o, u32 library);
+u32 math_symbol(Opt* o, TypeId type, bool root);  // LLVM's own for the square root, or for the number without its sign
 // The size of what is allocated, or false when it is not known here or not in the entry block.
 bool fixed_alloca(Opt* o, const Inst& inst, u64* size);
 
@@ -218,10 +224,15 @@ void opt_tail(Opt* o, const Function& f, const View& v);
 
 // The value of an integer or pointer constant, sign-extended from its width (i1: 0 or 1).
 bool int_value(const Module* m, Operand o, TypeId t, i64* out);
+// Among the flags of a phi of integers: none of its values is below zero, as of what counts up from nothing.
+constexpr u16 PHI_NOT_NEGATIVE = 1 << 14;
+bool is_not_negative(Opt* o, Body* b, Operand value, TypeId t);
 Operand int_operand(Module* m, TypeId t, i64 value);
 // The answer of an integer compare (P_*) of constants as int_value gives them.
 bool compare_ints(u8 predicate, i64 a, i64 b);
 u8 opposite(u8 predicate);  // of an integer or a float compare
+u8 swapped(u8 predicate);   // of an integer compare: the one that says the same with its operands the other way around
+u32 int_bits(const Module* m, TypeId t);  // of an integer or an address; 0 for any other type
 inline u32 width_of(const Module* m, TypeId t) { return static_cast<u32>(m->types.data[t].count); }
 // The numbers of `bits` bits for which "x predicate k" is `wanted`: `count` of them from `first` on, going around.
 // (Of 64 bits, all of them are a count of 0.)

@@ -175,7 +175,7 @@ L0:
 
 @"?ks@@3US@@B" = internal global [24 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.8"() {
+define internal void @"global.init.9"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 8 @"?held@H@@2US@@A", i8 0, i64 24, i1 false)
   store i32 1, ptr @"?held@H@@2US@@A", align 4
@@ -195,7 +195,7 @@ L0:
 
 @"?live@E@@2HA" = dso_local global i32 0, align 4
 
-define internal void @"global.init.9"() {
+define internal void @"global.init.10"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 8 @"?se@@3USE@@A", i8 0, i64 16, i1 false)
   %t0 = call ptr @"??0E@@QEAA@H@Z"(ptr @"?$RT1@se@@3USE@@A", i32 1)
@@ -211,7 +211,7 @@ L0:
 
 @"?se@@3USE@@A" = dso_local global [16 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.10"() {
+define internal void @"global.init.11"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 8 @"?rr@@3URR@@A", i8 0, i64 8, i1 false)
   %t0 = call i32 @"?f@@YAHH@Z"(i32 1)
@@ -228,7 +228,7 @@ L0:
 
 @"?rr@@3URR@@A" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.11"() {
+define internal void @"global.init.12"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 8 @"?pp@@3UP@@A", i8 0, i64 32, i1 false)
   store ptr @.str.0, ptr @"?$RT1@pp@@3UP@@A", align 8
@@ -262,7 +262,7 @@ L0:
 
 @"?pp@@3UP@@A" = dso_local global [32 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.12"() {
+define internal void @"global.init.13"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 8 @"?$RT1@ref@@3AEBUS@@EB", i8 0, i64 24, i1 false)
   store i32 4, ptr @"?$RT1@ref@@3AEBUS@@EB", align 4
@@ -283,7 +283,7 @@ L0:
 
 @"?ref@@3AEBUS@@EB" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.13"() {
+define internal void @"global.init.14"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 8 @"?$RT1@ref2@@3AEBUS@@EB", i8 0, i64 24, i1 false)
   store i32 4, ptr @"?$RT1@ref2@@3AEBUS@@EB", align 4
@@ -304,7 +304,7 @@ L0:
 
 @"?ref2@@3AEBUS@@EB" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.14"() {
+define internal void @"global.init.15"() {
 L0:
   %m0 = alloca [16 x i8], align 8
   %m1 = alloca [8 x i8], align 4
@@ -2073,13 +2073,13 @@ L0:
   call void @"global.init.5"()
   call void @"global.init.6"()
   call void @"global.init.7"()
-  call void @"global.init.8"()
   call void @"global.init.9"()
   call void @"global.init.10"()
   call void @"global.init.11"()
   call void @"global.init.12"()
   call void @"global.init.13"()
   call void @"global.init.14"()
+  call void @"global.init.15"()
   ret void
 }
 
@@ -2117,28 +2117,6 @@ $"?$RT1@ls@@3V?$initializer_list@US@@@std@@A" = comdat any
 
 @"?$RT1@ks@@3US@@B" = internal global [8 x i8] zeroinitializer, align 4
 
-@"?$RT1@held@H@@2US@@A" = internal global [8 x i8] zeroinitializer, align 4
-
-@"?$RT1@se@@3USE@@A" = internal global [8 x i8] zeroinitializer, align 4
-
-@"?$RT1@rr@@3URR@@A" = internal global [16 x i8] zeroinitializer, align 8
-
-@"?$RT2@rr@@3URR@@A" = internal global [8 x i8] zeroinitializer, align 4
-
-@"?$RT1@pp@@3UP@@A" = internal global [16 x i8] zeroinitializer, align 8
-
-@"?$RT2@pp@@3UP@@A" = internal global [32 x i8] zeroinitializer, align 8
-
-@"?$RT3@pp@@3UP@@A" = internal global [4 x i8] zeroinitializer, align 4
-
-@"?$RT4@pp@@3UP@@A" = internal global [8 x i8] zeroinitializer, align 4
-
-@"?$RT2@ref@@3AEBUS@@EB" = internal global [8 x i8] zeroinitializer, align 4
-
-@"?$RT2@ref2@@3AEBUS@@EB" = internal global [8 x i8] zeroinitializer, align 4
-
-@"?$RT1@hv2@@3UHW@@A" = internal global [8 x i8] zeroinitializer, align 4
-
 @"?$RT1@inl@H@@2US@@A" = internal global [8 x i8] zeroinitializer, align 4
 
 define linkonce_odr dso_local void @"??__E?inl@H@@2US@@A@@YAXXZ"() comdat {
@@ -2162,6 +2140,28 @@ $"??__E?inl@H@@2US@@A@@YAXXZ" = comdat any
 $"?inl@H@@2US@@A" = comdat any
 
 @"?inl@H@@2US@@A" = linkonce_odr dso_local global [24 x i8] zeroinitializer, comdat, align 8
+
+@"?$RT1@held@H@@2US@@A" = internal global [8 x i8] zeroinitializer, align 4
+
+@"?$RT1@se@@3USE@@A" = internal global [8 x i8] zeroinitializer, align 4
+
+@"?$RT1@rr@@3URR@@A" = internal global [16 x i8] zeroinitializer, align 8
+
+@"?$RT2@rr@@3URR@@A" = internal global [8 x i8] zeroinitializer, align 4
+
+@"?$RT1@pp@@3UP@@A" = internal global [16 x i8] zeroinitializer, align 8
+
+@"?$RT2@pp@@3UP@@A" = internal global [32 x i8] zeroinitializer, align 8
+
+@"?$RT3@pp@@3UP@@A" = internal global [4 x i8] zeroinitializer, align 4
+
+@"?$RT4@pp@@3UP@@A" = internal global [8 x i8] zeroinitializer, align 4
+
+@"?$RT2@ref@@3AEBUS@@EB" = internal global [8 x i8] zeroinitializer, align 4
+
+@"?$RT2@ref2@@3AEBUS@@EB" = internal global [8 x i8] zeroinitializer, align 4
+
+@"?$RT1@hv2@@3UHW@@A" = internal global [8 x i8] zeroinitializer, align 4
 
 @"?$RT1@held@?$TH@H@@2US@@A" = internal global [8 x i8] zeroinitializer, align 4
 

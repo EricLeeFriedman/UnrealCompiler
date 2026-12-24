@@ -781,12 +781,12 @@ L0:
 
 define dso_local i32 @"?vectors@@YAHXZ"() {
 L0:
-  %v65 = alloca <4 x i32>, align 1
-  %v66 = alloca <4 x i32>, align 1
-  %v67 = alloca <4 x i32>, align 1
-  %v68 = alloca <4 x i32>, align 1
-  %v69 = alloca <4 x i32>, align 1
-  %v70 = alloca <4 x float>, align 1
+  %v65 = alloca <4 x i32>, align 16
+  %v66 = alloca <4 x i32>, align 16
+  %v67 = alloca <4 x i32>, align 16
+  %v68 = alloca <4 x i32>, align 16
+  %v69 = alloca <4 x i32>, align 16
+  %v70 = alloca <4 x float>, align 16
   store <4 x i32> zeroinitializer, ptr %v65, align 1
   store i32 1, ptr %v65, align 4
   %t0 = sub nsw i32 0, 2

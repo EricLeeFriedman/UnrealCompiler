@@ -420,9 +420,11 @@ static bool befriends(Sema* s, u32 base, u32 key, u32 derived) {
         if (kw_at(s, t) != Kw::friend_) continue;
         Kw k = kw_at(s, t + 1);
         if (k != Kw::class_ && k != Kw::struct_) continue;
-        u32 name = t + 2;
+        u32 name = tok_is(s, t + 2, Tok::ColonColon) ? t + 3 : t + 2;
         while (name + 2 < sx->decl_end && tok_is(s, name + 1, Tok::ColonColon)) name += 2;
         u32 named = name < p->tok_ref.count ? p->tok_ref.data[name] : 0;
+        // (A class this declaration is the first to name: the one it declares, kept at "class".)
+        if (named == 0 && t + 1 < p->tok_ref.count) named = p->tok_ref.data[t + 1];
         if (named != 0 && p->decls.data[named].kind == DeclKind::Class && tag_key(s, named) == key) return true;
         // ("template <class A, class B> friend struct pair;": every instance of that template, which the parser has no
         // declaration for: by its name.)
@@ -542,6 +544,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     bool constrained_dtor = false;    // a destructor whose requires-clause holds
     bool keeps_value = false;         // a member of its own is a reference or const
     u32 plain_dtor = 0;               // the facts of its destructor with no requires-clause
+    bool provided_dtor = false;
     bool declares_copy_assign = false;
     AssignSeen assigns[kAssignsKept] = {};  // its copy and move assignments whose clauses hold
     u32 assign_count = 0;
@@ -627,6 +630,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                     constrained_dtor = true;
                 } else {
                     plain_dtor = dtor;
+                    provided_dtor = provided;
                 }
                 continue;
             }
@@ -754,6 +758,9 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     // A default constructor of its own that it provides is not deleted by a base's or member's
     // (std::vector's, whose _Compressed_pair has none).
     if (own_default) facts &= ~kClassDeletedDefault;
+    // (A destructor of its own with a body is not deleted by a base's or member's that others cannot call: LLVM's
+    // MachineRegionInfo, a friend of the base whose destructor is private.)
+    if (provided_dtor && !constrained_dtor) facts &= ~kClassDeletedDtor;
     if (!constrained_dtor) facts |= plain_dtor;
     // (A deleted copy constructor counts where no constrained one that holds is chosen over it, and
     // copy constructors it declares none of which holds leave it none, deleted.)
@@ -2335,6 +2342,55 @@ bool is_virtual_base_of(Sema* s, Entity base, Entity derived, bool* result, Why*
     return true;
 }
 
+// How many base class subobjects of class `base` an object of class `derived` has, counting a
+// virtual base once however many ways it is reached; false if that is not known. `virtual_seen`: one of
+// those ways has a virtual base in it. `walked` holds the virtual bases that have been looked into.
+struct BaseCount {
+    Entity walked[64];
+    u32 walked_count;
+    u32 count;
+    bool virtual_seen;
+};
+
+UC_ASSERT_PLAIN_DATA(BaseCount);
+
+static bool count_base_subobjects(Sema* s, Entity base, Entity derived, BaseCount* c, u32 depth) {
+    if (base.decl == derived.decl && base.inst == derived.inst) {
+        ++c->count;
+        return true;
+    }
+    if (depth > 1000) return false;
+    Why why = Why::None;
+    u32 def = 0;
+    u32 env = 0;
+    const BaseSpec* bases = nullptr;
+    u32 n = 0;
+    if (!class_pattern(s, derived.decl, derived.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &n, &why)) return false;
+    for (u32 i = 0; i < n; ++i) {
+        if (bases[i].decl == 0) return false;
+        const Entity b = {bases[i].decl, bases[i].inst};
+        if (bases[i].is_virtual) {
+            bool again = false;
+            for (u32 k = 0; k < c->walked_count && !again; ++k) again = c->walked[k].decl == b.decl && c->walked[k].inst == b.inst;
+            if (again) continue;  // (one object, with all that is in it)
+            if (c->walked_count == 64) return false;
+            c->walked[c->walked_count++] = b;
+        }
+        const u32 before = c->count;
+        if (!count_base_subobjects(s, base, b, c, depth + 1)) return false;
+        if (bases[i].is_virtual && c->count > before) c->virtual_seen = true;
+    }
+    return true;
+}
+
+bool base_subobjects(Sema* s, Entity base, Entity derived, u32* count, bool* virtual_seen) {
+    BaseCount c = {};
+    if (!count_base_subobjects(s, base, derived, &c, 0)) return false;
+    *count = c.count;
+    *virtual_seen = c.virtual_seen;
+    return true;
+}
+
 bool is_direct_base(Sema* s, Entity derived, Entity base) {
     u32 def = 0;
     u32 env = 0;
@@ -2775,6 +2831,7 @@ static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth) {
         for (bool first = true; first || c != 0; first = false) {
             QualType type = 0;
             u32 init = 0;
+            u32 field = 0;
             if (i < base_count) {
                 type = type_record(s, bases[i].decl, bases[i].inst);
             } else {
@@ -2782,15 +2839,23 @@ static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth) {
                 if (c == 0) break;
                 type = decl_type(s, c, env);
                 init = p->decls.data[c].init;
+                field = c;
                 c = p->decls.data[c].next;
             }
             if (type == 0 || is_unresolved(s, type)) return Answer::Unknown;
             Type t = canonical_type(s, type);
-            if (init != 0) {
+            // ("C c = {};": made from nothing, as with no initializer.)
+            const bool from_nothing = init != 0 && t.kind == TypeKind::Record && p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first == 0;
+            if (init != 0 && !from_nothing) {
                 // (A number or a pointer from a constant throws nothing.)
                 Value known = {};
                 Why known_why = Why::None;
-                if (t.kind == TypeKind::Record || t.kind == TypeKind::Array || !eval_node(s, init, Env{env, def}, &known, &known_why)) result = Answer::Unknown;
+                const bool object = t.kind == TypeKind::Record || t.kind == TypeKind::Array;
+                if (!object && eval_node(s, init, Env{env, def}, &known, &known_why)) continue;
+                // (Else as "noexcept(initializer)" has it, but for what makes an object of its value.)
+                const int throws = noexcept_operand(s, init, Env{env, field});
+                if (throws == 1) return Answer::No;
+                if (object || throws != 0) result = Answer::Unknown;
                 continue;
             }
             while (t.kind == TypeKind::Array) t = canonical_type(s, t.a);

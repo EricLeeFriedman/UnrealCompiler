@@ -4,7 +4,7 @@ target triple = "x86_64-pc-windows-msvc"
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %t0 = call i32 @"?g@?$B@$0A@$0A@@@SAHXZ"()
-  %t1 = call i32 @"?f@?$D@$0A@$0?0@@@SAHXZ"()
+  %t1 = call i32 @"?f@?$D@$0A@$0?0@@SAHXZ"()
   %t2 = add nsw i32 %t0, %t1
   %t3 = call i32 @"?f@?$B@$0A@$1?x@A@@QEAAXXZ@@SAHXZ"()
   %t4 = add nsw i32 %t2, %t3
@@ -21,12 +21,12 @@ L0:
 
 $"?g@?$B@$0A@$0A@@@SAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"?f@?$D@$0A@$0?0@@@SAHXZ"() comdat {
+define linkonce_odr dso_local i32 @"?f@?$D@$0A@$0?0@@SAHXZ"() comdat {
 L0:
   ret i32 3
 }
 
-$"?f@?$D@$0A@$0?0@@@SAHXZ" = comdat any
+$"?f@?$D@$0A@$0?0@@SAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"?f@?$B@$0A@$1?x@A@@QEAAXXZ@@SAHXZ"() comdat {
 L0:

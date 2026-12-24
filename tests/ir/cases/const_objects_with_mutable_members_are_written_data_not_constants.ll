@@ -79,7 +79,9 @@ $"?Get@Counter@@QEBAHXZ" = comdat any
 
 @.str.2 = private unnamed_addr constant [3 x i16] [i16 106, i16 107, i16 0], align 2
 
+@.str.3 = private unnamed_addr constant [3 x i16] [i16 106, i16 107, i16 0], align 2
+
 $"?W@Holder@@2ULazy@@B" = comdat any
 
-@"?W@Holder@@2ULazy@@B" = linkonce_odr dso_local global <{ ptr, [8 x i8] }> <{ ptr @.str.2, [8 x i8] c"\03\00\00\00\00\00\00\00" }>, comdat, align 8
+@"?W@Holder@@2ULazy@@B" = linkonce_odr dso_local global <{ ptr, [8 x i8] }> <{ ptr @.str.3, [8 x i8] c"\03\00\00\00\00\00\00\00" }>, comdat, align 8
 

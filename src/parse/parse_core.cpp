@@ -1148,6 +1148,14 @@ static u32 add_decl(Parser* p, DeclKind kind, u32 name, u32 tok, u32 scope, u16 
         u32* slot = name_slot(p, scope, name);
         d.prev_named = *slot;
         *slot = id;
+        if (name < kNameSpecial && p->scopes.data[scope].kind == ScopeKind::Class) {
+            NameScopes* in = &p->name_scopes.data[name];
+            if (kind == DeclKind::Typedef || kind == DeclKind::Class || kind == DeclKind::Enum) {
+                in->type_member = 1;
+            } else if (kind != DeclKind::UsingDecl && name != p->decls.data[p->scopes.data[scope].owner].name) {
+                in->value_member = 1;
+            }
+        }
     }
     if (p->orphans != nullptr) {
         if (p->orphans->last != 0) {

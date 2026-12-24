@@ -38,7 +38,7 @@ L0:
   %v113 = alloca ptr, align 8
   %v114 = alloca i8, align 1
   %v116 = alloca i128, align 16
-  %v117 = alloca <4 x float>, align 1
+  %v117 = alloca <4 x float>, align 16
   %v118 = alloca [128 x i8], align 64
   %v119 = alloca i32, align 4
   %v120 = alloca i8, align 1
@@ -390,12 +390,12 @@ L34:
   call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m16)
   br label %L2
 L2:
-  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %coro.allocated = icmp ne ptr %coro.free, null
-  br i1 %coro.allocated, label %L36, label %L37
+  %t184 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t185 = icmp ne ptr %t184, null
+  br i1 %t185, label %L36, label %L37
 L36:
-  %coro.freed.size = call i64 @llvm.coro.size.i64()
-  call void @"??3@YAXPEAX_K@Z"(ptr %coro.free, i64 %coro.freed.size)
+  %t186 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t184, i64 %t186)
   br label %L37
 L37:
   br label %L3

@@ -1,0 +1,29 @@
+// "for (V v : uses)" of elements that convert to V, by reference or by value; "auto&" bound to a
+// const result; and a class named through a base that depends on a template's parameter.
+struct V { int n; unsigned r; V(int n, unsigned r) : n(n), r(r) {} V(const V& o) : n(o.n + 1), r(o.r) {} };
+struct Use { V v; operator const V&() const { return v; } };
+struct Made { V v; operator V() const { return v; } };
+struct Uses { const Use* b; const Use* e; const Use* begin() const { return b; } const Use* end() const { return e; } };
+struct Fixed { int q = 6; const Fixed self() const { return *this; } };
+const Fixed fixed() { return Fixed(); }
+template <class T> struct Base { struct Known { int a, b; }; Known k = {1, 2}; };
+template <class S, template <class> class B> struct Derived : B<S> {
+    using typename B<S>::Known;
+    int set(int a, int b) {
+        Known k = this->k;
+        if (a) k = Known{a, b};
+        return k.a * 10 + k.b;
+    }
+};
+int run() {
+    Use u[2] = {{V(1, 2)}, {V(3, 4)}};
+    Made m[2] = {{V(5, 6)}, {V(7, 8)}};
+    int sum = 0;
+    for (V v : u) sum += v.n * static_cast<int>(v.r);
+    for (V v : m) sum += v.n * static_cast<int>(v.r);
+    for (V v : Uses{u, u + 2}) sum += v.n;
+    auto& f = fixed();
+    auto& g = f.self();
+    Derived<int, Base> d;
+    return sum + 1000 * (f.q + g.q) + 100000 * d.set(3, 4);
+}

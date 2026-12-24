@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i64 @"?first_of@@YA_JT__m128i@@@Z"(<2 x i64> %a0) {
 L0:
-  %v61 = alloca <2 x i64>, align 1
+  %v61 = alloca <2 x i64>, align 16
   store <2 x i64> %a0, ptr %v61, align 1
   %t0 = load <2 x i64>, ptr %v61, align 1
   %t1 = sext i32 0 to i64

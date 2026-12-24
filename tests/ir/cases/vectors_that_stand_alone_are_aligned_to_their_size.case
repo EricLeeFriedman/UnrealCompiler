@@ -1,0 +1,48 @@
+typedef float f4 __attribute__((__vector_size__(16)));
+typedef int i2 __attribute__((__vector_size__(8)));
+int wrong;
+void check(const void* p, int align) { wrong += reinterpret_cast<unsigned long long>(p) % align != 0; }
+float use(const f4& v) {
+  check(&v, 16);
+  return v[0];
+}
+f4 global;
+f4 list[3];
+inline f4 shared = {3};
+template <class T>
+T of_template{};
+struct S {
+  static f4 member;
+};
+f4 S::member = {4};
+f4 twice(f4 a) {
+  use(a);
+  return a + a;
+}
+struct Converts {
+  operator f4() const { return f4{7}; }
+};
+float locals(const f4& v, f4 p, char pad) {
+  char before = 1;
+  f4 x = v;
+  char between = 2;
+  f4 pair[2] = {x};
+  i2 small = {1, 2};
+  check(&small, 8);
+  static char kept;
+  static f4 zeros;
+  static f4 made = twice(p);
+  float r = use(x) + use(pair[1]) + use(zeros) + use(made) + use(p) + use(x + p);
+  const f4& bound = x + x;
+  const f4& converted = Converts();
+  auto lambda = [x, before](f4 w) { return use(x) + use(w); };
+  r += use(bound) + use(converted) + lambda(p) + use(between ? x : x + p);
+  return r + small[1] + pad + before + kept;
+}
+int run() {
+  f4 one = {1, 2};
+  f4 three = {3};
+  float r = locals(one, three, 5);
+  r += use(global) + use(list[1]) + use(shared) + use(of_template<f4>) + use(S::member);
+  return static_cast<int>(r) * 10 + wrong;
+}

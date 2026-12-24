@@ -1,0 +1,44 @@
+// "T(o)" by o's explicit conversion function to T, before T's members made from another conversion; "switch" by the one function
+// that gives an integer; "&&" with a scoped enumeration beside.
+int used;
+struct Pair {
+    int a;
+    int b;
+};
+struct Source {
+    operator int() const { used = 1; return 4; }
+    explicit operator Pair() const { used = 2; return Pair{5, 6}; }
+};
+struct Holder {
+    Pair pair;
+    explicit Holder(const Source& s) : pair(s) {}
+};
+enum class Kind { None };
+struct Several {
+    operator const char*() { return "a"; }
+    operator double() { return 1.5; }
+    operator long() const { return 2; }
+};
+struct Flagged {
+    operator Kind() { return Kind::None; }
+    operator int() const { return 3; }
+};
+
+int run() {
+    Source source = {};
+    Pair pair(source);
+    int result = pair.a + pair.b * 10 + used * 100;
+    Holder holder(source);
+    result += holder.pair.b * 1000;
+    result += static_cast<Pair>(source).b * 10000;
+    Pair listed{source};
+    result += listed.a * 100000;
+    Several several = {};
+    switch (several) {
+        case 2: result += 1000000; break;
+        default: break;
+    }
+    Flagged flagged = {};
+    if (flagged && result != 0) result += 2000000;
+    return result;
+}

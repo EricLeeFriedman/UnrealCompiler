@@ -1,0 +1,10 @@
+typedef float m256 __attribute__((__vector_size__(32), __aligned__(32)));
+struct S { m256 get(int k) { m256 r = {(float)k, 2, 3, 4, 5, 6, 7, 8}; return r; } };
+static m256 add(m256 a, m256 b) { for (int i = 0; i < 8; i++) a[i] += b[i] * 10; return a; }
+static m256 __vectorcall swapped(m256 a, m256 b) { return add(b, a); }
+int run() {
+  m256 a = {1, 2, 3, 4, 5, 6, 7, 8};
+  S s;
+  m256 (*fp)(m256, m256) = add;
+  return (int)(fp(a, a)[7] + swapped(a, s.get(9))[0] + s.get(3)[0]);
+}

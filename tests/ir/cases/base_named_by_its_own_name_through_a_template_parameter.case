@@ -1,0 +1,10 @@
+// The name a base's template has in the base, in a class that is no template and reaches it through a parameter.
+template <class B, B Best, B Worst> struct Bits { B k = Worst; Bits& add(B b) { k |= b; return *this; } };
+struct Root { int z; };
+template <class S, class B> struct With : B, S { using StateType = S; };
+struct Attr : With<Bits<unsigned short, 7, 0>, Root> {
+    static void note(int k, Bits& s, bool twice = false) { s.add(k); if (twice) s.add(k << 4); }
+    static int read(const Bits& s) { return s.k; }
+    int go() { note(2, *this); note(1, *this, true); return read(*this); }
+};
+int run() { Attr a; return a.go(); }

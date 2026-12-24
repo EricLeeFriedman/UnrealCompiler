@@ -265,6 +265,53 @@ bool has_no_signs(FnCg* c, Operand o, u32 bits) {
     return true;
 }
 
+// A number that is loaded and wanted with its sign in more bits as well, as an array's count is that is compared and then used as an
+// index, is loaded that way, and what widened it is not needed: whoever uses the narrow one looks at its lower part.
+void widen_loads(FnCg* c) {
+    const u32 n = c->f->inst_count;
+    auto loaded = [&](const Inst& inst) -> u32 {
+        const u32 at = is_value(inst.a) ? op_payload(inst.a) - 1 : 0;
+        if (at < c->f->arg_count || (inst.b != T_I8 && inst.b != T_I16 && inst.b != T_I32)) return 0;
+        const Inst& load = c->insts[at];
+        if (load.op != OP_LOAD || (load.flags & MEM_ORDER) || (is_value(load.a) && c->insts[op_payload(load.a) - 1].op == OP_ALLOCA)) return 0;
+        return at;
+    };
+    u32 widened = 0;
+    for (u32 i = c->f->arg_count; i < n; i++) {
+        const Inst& inst = c->insts[i];
+        if (inst.op != OP_SEXT || (inst.type != T_I32 && inst.type != T_I64)) continue;
+        const u32 at = loaded(inst);
+        // (In another part of the function it would be in the frame. With zeroes above it, it is wanted that way.)
+        if (!at || c->values[at].size == 8 || (c->f->personality && c->block_of[at] != c->block_of[i])) continue;
+        const_cast<Inst&>(c->insts[at]).flags |= LOAD_SIGNED;
+        widened++;
+    }
+    if (!widened) return;
+    for (u32 i = c->f->arg_count; i < n; i++) {
+        const Inst& inst = c->insts[i];
+        if (inst.op != OP_ZEXT) continue;
+        if (const u32 at = loaded(inst)) const_cast<Inst&>(c->insts[at]).flags &= static_cast<u16>(~LOAD_SIGNED);
+    }
+    Temp temp = temp_begin(c->scratch);
+    Array<Operand*> slots = {};
+    slots.init(c->scratch);
+    for (u32 i = c->f->arg_count; i < n; i++) {
+        slots.clear();
+        inst_operand_slots(c->m, c->extra, const_cast<Inst*>(&c->insts[i]), &slots);
+        for (Operand* slot : slots) {
+            if (!is_value(*slot)) continue;
+            const u32 made = op_payload(*slot) - 1;
+            const Inst& inst = c->insts[made];
+            if (inst.op != OP_SEXT || (inst.type != T_I32 && inst.type != T_I64)) continue;
+            const u32 at = loaded(inst);
+            if (!at || !(c->insts[at].flags & LOAD_SIGNED) || (c->f->personality && c->block_of[at] != c->block_of[made])) continue;
+            *slot = inst.a;
+            c->values[at].size = 8;
+        }
+    }
+    temp_end(temp);
+}
+
 // Half of the product of two numbers of 64 bits, written as LLVM has it: both widened to 128 bits, multiplied, and cut, for
 // the upper half after a shift. The processor does it in one step, so the cut becomes that multiplication, and nothing uses
 // the rest any more.
@@ -1373,6 +1420,7 @@ void analyze(FnCg* c) {
     }
     find_clean_flags(c);
     drop_widening(c);
+    widen_loads(c);
     drop_names(c);
     find_half_products(c);
     order_blocks(c);

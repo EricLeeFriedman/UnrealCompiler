@@ -218,6 +218,7 @@ enum : u16 {
     MEM_ORDER_SHIFT = 8, MEM_ORDER = 7 << 8,   // AtomicOrder; a cmpxchg's on success
     MEM_FAIL_SHIFT = 11, MEM_FAIL = 7 << 11,   // a cmpxchg's on failure
     MEM_THREAD = 128,                          // (on a fence) for this thread alone: the compiler moves nothing across it, the processor may
+    LOAD_SIGNED = 128,                         // (on a load, set by the code generator) with its sign in all of the register
     MEM_INALLOCA = 64,                         // (on an alloca)
     MEM_GS = 0x4000, MEM_FS = 0x8000,          // a load or store through `ptr addrspace(256)` or `(257)`: relative to gs or fs
     // getelementptr.

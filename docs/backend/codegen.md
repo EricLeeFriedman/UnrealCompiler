@@ -179,6 +179,9 @@ what is live on either way out of it, or given to a phi after it, is in a regist
 `cg_call.cpp`), and a table of virtual functions is loaded into a register that no argument needs. A copy without a call
 (`llvm.memcpy` of a known size) adds up its addresses itself, as loads and stores do (`copied_in_place`).
 
+**Loaded with their sign.** A number that is loaded and used with its sign in more bits as well, as a count is that is compared and
+then indexes something, is loaded with `movsx` or `movsxd` and kept once (`widen_loads`).
+
 **Registers of temporaries.** What a block makes for itself is in whatever caller-saved register is free. When none is,
 the value goes to memory that is not used for the longest time (`used_last`, up to 48 instructions ahead). For vectors
 and floating point there are only five such registers, so a block that puts values in memory again and again, or one

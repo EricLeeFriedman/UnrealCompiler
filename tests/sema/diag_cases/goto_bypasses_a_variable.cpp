@@ -1,3 +1,4 @@
+// flags: --strict
 struct Plain { int a; };
 struct Z { Z operator=(const Z&); };  // plain-data-ok: needs a user-declared assignment
 struct Y { ~Y(); };  // plain-data-ok: needs a destructor

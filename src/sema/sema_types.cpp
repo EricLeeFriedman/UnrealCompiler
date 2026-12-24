@@ -997,6 +997,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->pack_subs.init(&s->arena);
     s->closure_binds.init(&s->arena, 1 << 4);
     s->closure_bind_list.init(&s->arena);
+    s->outer_packs.init(&s->arena);
     s->call_params.init(&s->arena);
     s->const_cells.init(&s->arena);
     s->const_blocks.init(&s->arena, 1 << 8);

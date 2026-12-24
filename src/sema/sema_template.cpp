@@ -7177,6 +7177,8 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
         if ((tok.kind != Tok::Identifier || tok.reserved != 0) && kw_at(s, t) != Kw::auto_) continue;
         u32 decl = p->tok_ref.data[t];
         if (decl == 0) continue;
+        // ("sizeof...(Ts)" names a pack and expands none: "(b + sizeof...(Ts))..." is as long as b's.)
+        if (t >= 3 && tok_is(s, t - 1, Tok::LParen) && tok_is(s, t - 2, Tok::Ellipsis) && kw_at(s, t - 3) == Kw::sizeof_) continue;
         const Decl& d = p->decls.data[decl];
         // (Or a lambda's "auto&&... Values", bound for this reading as a pack.)
         bool bound_pack = false;

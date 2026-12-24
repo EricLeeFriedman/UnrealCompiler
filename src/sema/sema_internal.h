@@ -604,9 +604,7 @@ struct Typer {
     u32 auto_pack;         // such a lambda's "auto&&... Values": the parameter, where its elements' types
     u32 auto_pack_types;   //   are in Sema::type_lists for this call, and how many
     u32 auto_pack_count;
-    u32 outer_pack;        // the same of a lambda around that one, for "sizeof...(a)" in it
-    u32 outer_pack_types;
-    u32 outer_pack_count;
+    u32 outer_packs;       // 1 + those of the lambdas around that one in Sema::outer_packs, or 0
     u32 own_values[4];     // and its template parameters of values, "[]<uint32... I>(TSeq<uint32, I...>)",
     TArg own_value_args[4];  //   with what this call's types make them (a pack for a pack)
     u32 own_value_count;
@@ -629,6 +627,10 @@ void body_typer_begin(Sema* s, Typer* t, u32 function);
 // nothing is. (An unnamed class's members in a class are numbered, "<unnamed-type-$S1>".)
 Str unnamed_type_name(Sema* s, u32 cls, u32 inst);
 Str unnamed_enum_variable_name(Sema* s, u32 cls);
+
+// Whether `decl` is the "auto" pack of a lambda `t` is in: where its elements' types are in
+// Sema::type_lists, and how many.
+bool lambda_pack(const Typer* t, u32 decl, u32* types, u32* count);
 
 enum class LiteralForm : u8;
 // Starts on the body of `function`, typed in `inst` or, with 0, as it is written.

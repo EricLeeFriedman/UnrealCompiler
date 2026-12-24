@@ -3130,6 +3130,7 @@ u8 intrinsic_of(Str name) {
     if (starts("llvm.va_start")) return I_VA_START;
     if (starts("llvm.va_end")) return I_VA_END;
     if (starts("llvm.va_copy")) return I_VA_COPY;
+    if (starts("llvm.threadlocal.address")) return I_THREAD_VARIABLE;
     return I_OTHER;
 }
 

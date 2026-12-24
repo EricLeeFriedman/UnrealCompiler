@@ -186,8 +186,9 @@ not every round takes. It took `hash` from 1.29 to 1.14 times `-O2`'s time and `
 
 **Addresses worked out once** (`opt_address.cpp`). An instruction can name a variable and a constant distance from it, but
 not with an index as well: that address takes an instruction of its own, and one kind of port. Such an address becomes a value, made
-before the outermost loop that uses it (for at most eight variables), or before the first of several uses in a block with
-no call between them. It is a `freeze` of the variable, which nothing looks through, so this pass is the last. A
+before the outermost loop that uses it (for at most eight variables), or before the first of several uses one after the other
+with no call between them. So does the address of a `thread_local` variable, which takes three loads to find, with an index or not;
+one that is named for a single load or store stays where it is, because the instruction can add the variable's place itself. The value is a `freeze` of the variable, which nothing looks through, so this pass is the last. A
 transform multiplication over two arrays took half the time, and `hash` went from 1.14 to 1.01 times `-O2`'s.
 
 ## Switching passes off
@@ -208,7 +209,7 @@ The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass ha
 | `t` | loops that test at their start keep doing so |
 | `w` | short loops with a known number of rounds are not written out |
 | `s` | a counter that is widened with its sign keeps its 32 bits |
-| `a` | the address of a variable is worked out at each use with an index |
+| `a` | the address of a variable is worked out at each use with an index, and that of a `thread_local` one at each use |
 | `h` | what does not change in a loop is computed in every round |
 | `j` | a jump to a block that only jumps on, or whose branch is decided by where one comes from, stays |
 

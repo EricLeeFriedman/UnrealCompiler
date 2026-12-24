@@ -23,6 +23,26 @@ bool symbol_is_plain(FnCg* c, u32 symbol) {
     return !symbol_is_tls(s) && s.dll != DLL_IMPORT && !symbol_may_be_null(s);
 }
 
+// `to` = the thread's block for this module, from the array at gs:[58h].
+static void load_thread_block(FnCg* c, Reg to) {
+    Asm* a = &c->a;
+    Reg index = to == SCRATCH ? RAX : SCRATCH;
+    if (to == SCRATCH) push_r(a, RAX);
+    mov_rm(a, 4, index, mem_ref(extern_ref(c, str_lit("_tls_index")), 0));
+    Mem array = mem_base(NO_REG, 0x58);
+    array.segment = 0x65;
+    mov_rm(a, 8, to, array);
+    mov_rm(a, 8, to, mem_index(to, index, 3, 0));
+    if (to == SCRATCH) pop_r(a, RAX);
+}
+
+// Where a variable of the thread is, when `block` is the thread's block.
+static Mem thread_mem(Reg block, u32 symbol, i32 disp) {
+    Mem m = mem_base(block, disp);
+    m.ref = ref_make(REF_SYMBOL, symbol);
+    return m;
+}
+
 void load_symbol(FnCg* c, Reg to, u32 symbol, i64 addend) {
     Asm* a = &c->a;
     const Symbol& s = c->m->symbols[symbol];
@@ -32,18 +52,9 @@ void load_symbol(FnCg* c, Reg to, u32 symbol, i64 addend) {
         return;
     }
     if (symbol_is_tls(s)) {
-        // The thread's block for this module, from the array at gs:[58h], and the variable's place in it.
-        Reg index = to == SCRATCH ? RAX : SCRATCH;
-        if (to == SCRATCH) push_r(a, RAX);
-        mov_rm(a, 4, index, mem_ref(extern_ref(c, str_lit("_tls_index")), 0));
-        Mem array = mem_base(NO_REG, 0x58);
-        array.segment = 0x65;
-        mov_rm(a, 8, to, array);
-        mov_rm(a, 8, to, mem_index(to, index, 3, 0));
-        lea(a, to, mem_base(to, 0x7FFFFF00));
-        memset(a->p - 4, 0, 4);
-        a->relocs.push(CodeReloc{asm_at(a) - 4, ref_make(REF_SYMBOL, symbol), 0, CR_SECREL, {}});
-        if (to == SCRATCH) pop_r(a, RAX);
+        load_thread_block(c, to);
+        lea(a, to, thread_mem(to, symbol, near == addend ? near : 0));
+        if (near == addend) return;
     } else if (s.dll == DLL_IMPORT) {
         mov_rm(a, 8, to, mem_ref(ref_make(REF_IMPORT, symbol), 0));
     } else if (symbol_may_be_null(s)) {
@@ -313,11 +324,22 @@ Mem use_address(FnCg* c, Operand o) {
         }
         return mem_base(use_reg(c, o, T_PTR), 0);
     }
-    if (op_kind(o) == OPK_GLOBAL && symbol_is_plain(c, op_payload(o))) return mem_ref(ref_make(REF_SYMBOL, op_payload(o)), 0);
+    auto in_thread = [&](u32 symbol, i32 disp) {
+        const Reg block = take_g(c);
+        load_thread_block(c, block);
+        return thread_mem(block, symbol, disp);
+    };
+    if (op_kind(o) == OPK_GLOBAL) {
+        if (symbol_is_plain(c, op_payload(o))) return mem_ref(ref_make(REF_SYMBOL, op_payload(o)), 0);
+        if (symbol_is_tls(c->m->symbols[op_payload(o)])) return in_thread(op_payload(o), 0);
+    }
     if (op_kind(o) == OPK_CONST && c->m->consts[op_payload(o)].kind == CK_ADDR) {
         const ConstAddr& addr = c->m->addrs[static_cast<u32>(c->m->consts[op_payload(o)].bits)];
         if (addr.symbol && !addr.minus && !addr.block && symbol_is_plain(c, addr.symbol) && addr.addend == static_cast<i32>(addr.addend)) {
             return mem_ref(ref_make(REF_SYMBOL, addr.symbol), static_cast<i32>(addr.addend));
+        }
+        if (addr.symbol && !addr.minus && !addr.block && symbol_is_tls(c->m->symbols[addr.symbol]) && addr.addend == static_cast<i32>(addr.addend)) {
+            return in_thread(addr.symbol, static_cast<i32>(addr.addend));
         }
     }
     return mem_base(use_reg(c, o, T_PTR), 0);
@@ -359,7 +381,7 @@ Mem use_any_mem(FnCg* c, Operand o, TypeId t) {
 void copy_mem(FnCg* c, const Mem& to, const Mem& from, u32 size) {
     Asm* a = &c->a;
     u32 at = 0;
-    if (size > 256 && to.kind == MEM_BASE && from.kind == MEM_BASE && to.index == NO_REG && from.index == NO_REG) {
+    if (size > 256 && is_one_register(to) && is_one_register(from)) {
         // SCRATCH counts up to zero, so that one addition moves both addresses and ends the loop.
         u32 whole = size & ~15u;
         mov_ri(a, SCRATCH, static_cast<u64>(-static_cast<i64>(whole)));
@@ -388,7 +410,7 @@ void zero_mem(FnCg* c, const Mem& to, u32 size) {
     Asm* a = &c->a;
     u32 at = 0;
     if (size >= 16) x_rr(a, X_XORPS, XSCRATCH, XSCRATCH);
-    if (size > 256 && to.kind == MEM_BASE && to.index == NO_REG) {
+    if (size > 256 && is_one_register(to)) {
         u32 whole = size & ~15u;
         mov_ri(a, SCRATCH, static_cast<u64>(-static_cast<i64>(whole)));
         u32 again = asm_label(a);
@@ -702,7 +724,7 @@ void gen_ptradd(FnCg* c, u32 i, const Inst& inst) {
         Mem m = use_address(c, inst.a);
         consume_address(c, inst.a);
         Reg to = def_reg(c, i, m.kind == MEM_BASE && m.index == NO_REG ? m.base : NO_REG);
-        if (m.kind == MEM_BASE && m.index == NO_REG && m.disp == 0) {
+        if (is_one_register(m) && m.disp == 0) {
             if (by == 0) { if (to != m.base) mov_rr(a, 8, to, m.base); }
             else if (to == m.base) alu_ri(a, ALU_ADD, 8, to, static_cast<i32>(by));
             else lea(a, to, mem_base(m.base, static_cast<i32>(by)));

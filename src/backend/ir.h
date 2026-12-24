@@ -385,7 +385,7 @@ UC_ASSERT_PLAIN_DATA(Comdat);
 
 // Functions LLVM defines that the backend treats by name. Others keep I_OTHER and are looked up by
 // their names where they are needed.
-enum Intrinsic : u8 { I_NOT = 0, I_OTHER, I_MEMCPY, I_MEMMOVE, I_MEMSET, I_DBG, I_LIFETIME, I_VA_START, I_VA_END, I_VA_COPY };
+enum Intrinsic : u8 { I_NOT = 0, I_OTHER, I_MEMCPY, I_MEMMOVE, I_MEMSET, I_DBG, I_LIFETIME, I_VA_START, I_VA_END, I_VA_COPY, I_THREAD_VARIABLE };
 
 // ---- debug information ----------------------------------------------------------------------------
 

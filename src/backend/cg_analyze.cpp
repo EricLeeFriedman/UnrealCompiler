@@ -444,8 +444,8 @@ bool lanes_from_memory(const Analysis* an, u32 i, u32 written) {
     FnCg* c = an->c;
     const Inst& load = inst_at(c, i);
     const u32 at = an->only_user[i];
-    return an->lane_uses[i] == c->values[i].uses && at <= written && at - i <= FAR_FOR_LANES && !(load.flags & (MEM_VOLATILE | MEM_ORDER)) && is_value(load.a) &&
-           inst_at(c, op_payload(load.a) - 1).op != OP_ALLOCA;
+    return an->lane_uses[i] == c->values[i].uses && at <= written && at - i <= FAR_FOR_LANES && !(load.flags & (MEM_VOLATILE | MEM_ORDER)) &&
+           (is_value(load.a) ? inst_at(c, op_payload(load.a) - 1).op != OP_ALLOCA : op_kind(load.a) == OPK_GLOBAL && symbol_is_plain(c, op_payload(load.a)));
 }
 
 // Whether load `i` can be part of the instruction that uses its value: one with a form that reads memory,
@@ -454,7 +454,7 @@ bool used_from_memory(const Analysis* an, u32 i, u32 written) {
     FnCg* c = an->c;
     const Inst& load = inst_at(c, i);
     const u32 by = an->only_user[i], at = generated_at(an, by);
-    if (at > written || at - i > FAR || (load.flags & (MEM_VOLATILE | MEM_ORDER)) || !is_value(load.a) || inst_at(c, op_payload(load.a) - 1).op == OP_ALLOCA) return false;
+    if (at > written || at - i > FAR || (load.flags & (MEM_VOLATILE | MEM_ORDER)) || (is_value(load.a) && inst_at(c, op_payload(load.a) - 1).op == OP_ALLOCA)) return false;
     const Inst& user = inst_at(c, by);
     const TyInfo& ti = type_info(c, load.type);
     if ((ti.cls != C_GPR && ti.cls != C_XMM) || is_mask(ti)) return false;
@@ -490,7 +490,7 @@ void fold_addresses(Analysis* an) {
                 v->flags |= VF_DEFERRED;
             } else if (inst.op == OP_LOAD && v->uses == 1 && !(v->flags & VF_CROSS) && used_from_memory(an, i, written)) {
                 v->flags |= VF_DEFERRED;
-                an->index_depth[op_payload(inst.a) - 1] = 1;  // (the instruction has another operand to keep in a register)
+                if (is_value(inst.a)) an->index_depth[op_payload(inst.a) - 1] = 1;  // (the instruction has another operand to keep in a register)
             }
             if (v->uses == 0 && removable(inst)) {
                 v->flags |= VF_DEAD;

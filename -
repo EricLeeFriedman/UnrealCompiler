@@ -1,0 +1,92 @@
+target triple = "x86_64-pc-windows-msvc"
+
+
+@counter = thread_local global i32 5
+@cells = thread_local global [4 x i32] [i32 1, i32 2, i32 3, i32 4]
+@single = internal thread_local global i64 0
+
+define void @called() noinline {
+b0:
+  store volatile i64 9, ptr @single
+  ret void
+}
+
+define i32 @branch(i32 %v1) noinline {
+b0:
+  %v2 = call ptr @llvm.threadlocal.address.p0(ptr @counter)
+  %v3 = load i32, ptr %v2
+  %v4 = icmp slt i32 %v3, %v1
+  br i1 %v4, label %b1, label %b2
+b1:
+  store i32 %v1, ptr %v2
+  br label %b2
+b2:
+  ret i32 %v3
+}
+
+define i32 @past.call() noinline {
+b0:
+  %v1 = call ptr @llvm.threadlocal.address.p0(ptr @counter)
+  %v2 = load i32, ptr %v1
+  %v3 = add i32 %v2, 1
+  store i32 %v3, ptr %v1
+  call void @called()
+  %v6 = freeze ptr @counter
+  %v7 = load volatile i32, ptr %v6
+  %v8 = add i32 %v7, 2
+  store volatile i32 %v8, ptr %v6
+  ret i32 %v8
+}
+
+define i32 @sum(i64 %v1) noinline {
+b0:
+  %v2 = freeze ptr @cells
+  br label %b1
+b1:
+  %v4 = phi i64 [ 0, %b0 ], [ %v13, %b1 ]
+  %v5 = phi i32 [ 0, %b0 ], [ %v12, %b1 ]
+  %v6 = getelementptr i32, ptr %v2, i64 %v4
+  %v7 = load i32, ptr %v6
+  %v8 = getelementptr i8, ptr %v2, i64 4
+  %v9 = load volatile i32, ptr %v8
+  call void @called()
+  %v11 = mul i32 %v7, %v9
+  %v12 = add i32 %v5, %v11
+  %v13 = add i64 %v4, 1
+  %v14 = icmp ult i64 %v13, %v1
+  br i1 %v14, label %b1, label %b2
+b2:
+  ret i32 %v12
+}
+
+define ptr @address() noinline {
+b0:
+  %v1 = call ptr @llvm.threadlocal.address.p0(ptr @cells)
+  ret ptr %v1
+}
+
+define i32 @main() {
+b0:
+  %v1 = call i32 @branch(i32 7)
+  %v2 = call i32 @past.call()
+  %v3 = call i32 @sum(i64 4)
+  %v4 = call ptr @address()
+  %v5 = getelementptr i8, ptr %v4, i64 12
+  %v6 = load i32, ptr %v5
+  %v7 = load i64, ptr @single
+  %v8 = trunc i64 %v7 to i32
+  %v9 = mul i32 %v2, 10
+  %v10 = mul i32 %v3, 100
+  %v11 = mul i32 %v6, 10000
+  %v12 = mul i32 %v8, 100000
+  %v13 = add i32 %v1, %v9
+  %v14 = add i32 %v10, %v13
+  %v15 = add i32 %v11, %v14
+  %v16 = add i32 %v12, %v15
+  %v17 = icmp ne i32 %v16, 942105
+  %v18 = zext i1 %v17 to i32
+  ret i32 %v18
+}
+
+declare ptr @llvm.threadlocal.address.p0(ptr) 
+

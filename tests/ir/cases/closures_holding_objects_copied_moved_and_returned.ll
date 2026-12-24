@@ -5,7 +5,54 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?N@@3HA" = internal global i32 0, align 4
 
-define internal i32 @"lambda.2"(ptr %closure, i32 %a0) {
+define internal i32 @"lambda.0"(ptr %closure, i32 %a0) {
+L0:
+  %v47 = alloca ptr, align 8
+  %v49 = alloca i32, align 4
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v47, align 8
+  store i32 %a0, ptr %v49, align 4
+  %t0 = load ptr, ptr %v47, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = load i32, ptr %v49, align 4
+  %t3 = add nsw i32 %t1, %t2
+  ret i32 %t3
+}
+
+define internal i32 @"lambda.2"(ptr %closure) {
+L0:
+  %v54 = alloca ptr, align 8
+  %v56 = alloca ptr, align 8
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v54, align 8
+  %c1 = getelementptr inbounds i8, ptr %closure, i64 4
+  store ptr %c1, ptr %v56, align 8
+  %t0 = load ptr, ptr %v54, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = load ptr, ptr %v56, align 8
+  %t3 = load i32, ptr %t2, align 4
+  %t4 = add nsw i32 %t1, %t3
+  ret i32 %t4
+}
+
+define internal void @"lambda.1"(ptr %closure, ptr sret([8 x i8]) align 4 %ret) {
+L0:
+  %v54 = alloca ptr, align 8
+  %v56 = alloca ptr, align 8
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v54, align 8
+  %c1 = getelementptr inbounds i8, ptr %closure, i64 4
+  store ptr %c1, ptr %v56, align 8
+  %t0 = load ptr, ptr %v54, align 8
+  %t1 = load i32, ptr %t0, align 4
+  store i32 %t1, ptr %ret, align 4
+  %t2 = getelementptr inbounds i8, ptr %ret, i64 4
+  %t3 = load ptr, ptr %v56, align 8
+  %t4 = call ptr @"??0T@@QEAA@AEBU0@@Z"(ptr %t2, ptr %t3)
+  ret void
+}
+
+define internal i32 @"lambda.3"(ptr %closure, i32 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v44 = alloca ptr, align 8
@@ -83,53 +130,6 @@ L2:
   ret void
 }
 
-define internal i32 @"lambda.0"(ptr %closure, i32 %a0) {
-L0:
-  %v47 = alloca ptr, align 8
-  %v49 = alloca i32, align 4
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v47, align 8
-  store i32 %a0, ptr %v49, align 4
-  %t0 = load ptr, ptr %v47, align 8
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = load i32, ptr %v49, align 4
-  %t3 = add nsw i32 %t1, %t2
-  ret i32 %t3
-}
-
-define internal i32 @"lambda.3"(ptr %closure) {
-L0:
-  %v54 = alloca ptr, align 8
-  %v56 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v54, align 8
-  %c1 = getelementptr inbounds i8, ptr %closure, i64 4
-  store ptr %c1, ptr %v56, align 8
-  %t0 = load ptr, ptr %v54, align 8
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = load ptr, ptr %v56, align 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = add nsw i32 %t1, %t3
-  ret i32 %t4
-}
-
-define internal void @"lambda.1"(ptr %closure, ptr sret([8 x i8]) align 4 %ret) {
-L0:
-  %v54 = alloca ptr, align 8
-  %v56 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v54, align 8
-  %c1 = getelementptr inbounds i8, ptr %closure, i64 4
-  store ptr %c1, ptr %v56, align 8
-  %t0 = load ptr, ptr %v54, align 8
-  %t1 = load i32, ptr %t0, align 4
-  store i32 %t1, ptr %ret, align 4
-  %t2 = getelementptr inbounds i8, ptr %ret, i64 4
-  %t3 = load ptr, ptr %v56, align 8
-  %t4 = call ptr @"??0T@@QEAA@AEBU0@@Z"(ptr %t2, ptr %t3)
-  ret void
-}
-
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v47 = alloca [4 x i8], align 4
@@ -162,7 +162,7 @@ L0:
   call void @"?maker@Widget@@QEAA@XZ"(ptr %v52, ptr sret([16 x i8]) align 8 %v53)
   %t10 = getelementptr inbounds i8, ptr %v52, i64 4
   store i32 5, ptr %t10, align 4
-  %t11 = call i32 @"lambda.2"(ptr %v53, i32 2)
+  %t11 = call i32 @"lambda.3"(ptr %v53, i32 2)
   call void @"?put@@YAXH@Z"(i32 %t11)
   call void @"??1T@@QEAA@XZ"(ptr %v53)
   call void @"??1T@@QEAA@XZ"(ptr %v52)
@@ -172,7 +172,7 @@ L0:
   %t13 = getelementptr inbounds i8, ptr %v55, i64 4
   %t14 = call ptr @"??0T@@QEAA@H@Z"(ptr %t13, i32 4)
   call void @"lambda.1"(ptr %v55, ptr sret([8 x i8]) align 4 %v57)
-  %t15 = call i32 @"lambda.3"(ptr %v57)
+  %t15 = call i32 @"lambda.2"(ptr %v57)
   call void @"?put@@YAXH@Z"(i32 %t15)
   %t16 = getelementptr inbounds i8, ptr %v57, i64 4
   call void @"??1T@@QEAA@XZ"(ptr %t16)

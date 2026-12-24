@@ -326,13 +326,15 @@ UC_ASSERT_PLAIN_DATA(ParseStats);
 enum : u32 {
     kDeferredBody = 0,      // a member function's body
     kDeferredNoexcept = 1,  // a member function's "noexcept(condition)": tok is the condition's first
+    kDeferredInit = 2,      // a data member's initializer, already parsed once: again where it names what the class declares after it
 };
 
 struct DeferredParse {
     u32 tok;     // where it starts
     u32 scope;   // the scope to parse it in
     u32 parent;  // the declaration its declarations are written inside
-    u32 kind;    // kDeferredBody or kDeferredNoexcept
+    u32 kind;    // kDeferredBody, kDeferredNoexcept or kDeferredInit
+    u32 end;     // of a kDeferredInit: the token past it
 };
 UC_ASSERT_PLAIN_DATA(DeferredParse);
 
@@ -421,6 +423,9 @@ inline constexpr u8 kClassAnonymousGlobal = 1 << 2;
 // ... an explicit instantiation, "template class X<int>;" or "extern template class X<int>;":
 // it names X<int>, made as it would be anyway, and specializes nothing.
 inline constexpr u8 kClassInstantiation = 1 << 7;
+// ... a member class defined for one instance of the class template around it, "template <>
+// struct A<int>::B { ... };": the B of that instance alone. Decl::target is the template's B.
+inline constexpr u8 kClassForInstance = 1 << 3;
 
 // Decl::reserved of a ClassTemplate: a specialization of it, explicit or partial, is declared,
 // which may declare members the template does not.

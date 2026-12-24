@@ -542,6 +542,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     bool constrained_dtor = false;    // a destructor whose requires-clause holds
     bool keeps_value = false;         // a member of its own is a reference or const
     u32 plain_dtor = 0;               // the facts of its destructor with no requires-clause
+    bool provided_dtor = false;
     bool declares_copy_assign = false;
     AssignSeen assigns[kAssignsKept] = {};  // its copy and move assignments whose clauses hold
     u32 assign_count = 0;
@@ -627,6 +628,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                     constrained_dtor = true;
                 } else {
                     plain_dtor = dtor;
+                    provided_dtor = provided;
                 }
                 continue;
             }
@@ -754,6 +756,9 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     // A default constructor of its own that it provides is not deleted by a base's or member's
     // (std::vector's, whose _Compressed_pair has none).
     if (own_default) facts &= ~kClassDeletedDefault;
+    // (A destructor of its own with a body is not deleted by a base's or member's that others cannot call: LLVM's
+    // MachineRegionInfo, a friend of the base whose destructor is private.)
+    if (provided_dtor && !constrained_dtor) facts &= ~kClassDeletedDtor;
     if (!constrained_dtor) facts |= plain_dtor;
     // (A deleted copy constructor counts where no constrained one that holds is chosen over it, and
     // copy constructors it declares none of which holds leave it none, deleted.)
@@ -2761,6 +2766,7 @@ static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth) {
         for (bool first = true; first || c != 0; first = false) {
             QualType type = 0;
             u32 init = 0;
+            u32 field = 0;
             if (i < base_count) {
                 type = type_record(s, bases[i].decl, bases[i].inst);
             } else {
@@ -2768,15 +2774,23 @@ static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth) {
                 if (c == 0) break;
                 type = decl_type(s, c, env);
                 init = p->decls.data[c].init;
+                field = c;
                 c = p->decls.data[c].next;
             }
             if (type == 0 || is_unresolved(s, type)) return Answer::Unknown;
             Type t = canonical_type(s, type);
-            if (init != 0) {
+            // ("C c = {};": made from nothing, as with no initializer.)
+            const bool from_nothing = init != 0 && t.kind == TypeKind::Record && p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first == 0;
+            if (init != 0 && !from_nothing) {
                 // (A number or a pointer from a constant throws nothing.)
                 Value known = {};
                 Why known_why = Why::None;
-                if (t.kind == TypeKind::Record || t.kind == TypeKind::Array || !eval_node(s, init, Env{env, def}, &known, &known_why)) result = Answer::Unknown;
+                const bool object = t.kind == TypeKind::Record || t.kind == TypeKind::Array;
+                if (!object && eval_node(s, init, Env{env, def}, &known, &known_why)) continue;
+                // (Else as "noexcept(initializer)" has it, but for what makes an object of its value.)
+                const int throws = noexcept_operand(s, init, Env{env, field});
+                if (throws == 1) return Answer::No;
+                if (object || throws != 0) result = Answer::Unknown;
                 continue;
             }
             while (t.kind == TypeKind::Array) t = canonical_type(s, t.a);

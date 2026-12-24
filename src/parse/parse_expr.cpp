@@ -952,6 +952,14 @@ bool parse_builtin_operands(Parser* p, NodeKind kind, const char* shape) {
     return ok && expect(p, Tok::RParen, "expected ')'");
 }
 
+// Whether what is parsed is inside a class, a member function's body among it.
+static bool in_class_scope(const Parser* p) {
+    for (u32 scope = p->scope; scope != 0; scope = p->scopes.data[scope].parent) {
+        if (p->scopes.data[scope].kind == ScopeKind::Class) return true;
+    }
+    return false;
+}
+
 bool parse_primary(Parser* p) {
     const PpToken& t = cur(p);
     switch (t.kind) {
@@ -1071,7 +1079,12 @@ bool parse_primary(Parser* p) {
         case Kw::super: {
             NameInfo n = {};
             if (!parse_name(p, &n, 0)) return false;
-            if (n.kind == NameKind::Type || (n.kind == NameKind::ClassTemplate && (at(p, Tok::LParen) || at(p, Tok::LBrace)))) {
+            // ("K = Pair{a, b}" where nothing seen is named Pair, a base that is not followed here may have it: only a type is
+            // followed by a brace. Not after "requires" or in a clause of several: the function's body.)
+            const Tok before = first != 0 ? p->toks.data[first - 1].kind : Tok::Semi;
+            const bool named_by_base = n.decl == 0 && (n.kind == NameKind::Unknown || n.kind == NameKind::Dependent) && n.name_tok == first && at(p, Tok::LBrace) && in_class_scope(p) &&
+                                       before != Tok::AmpAmp && before != Tok::PipePipe && kw_of(p->toks.data[first != 0 ? first - 1 : 0]) != Kw::requires_;
+            if (n.kind == NameKind::Type || named_by_base || (n.kind == NameKind::ClassTemplate && (at(p, Tok::LParen) || at(p, Tok::LBrace)))) {
                 return parse_functional_cast_tail(p, node_type(p, first));
             }
             if ((n.flags & kNameIsDestructor) && n.name_tok >= first + 3 && p->toks.data[n.name_tok - 2].kind == Tok::ColonColon && at(p, Tok::LParen)) {
@@ -1474,6 +1487,12 @@ static bool parse_postfix_after(Parser* p, u32 left) {
                 u32 made = node_wrap(p, NodeKind::Member, p->pos, left);
                 if (made != 0) p->nodes.data[made].op = static_cast<u16>(tk(p));
                 bump(p);
+                if (at_ident(p) && peek(p, 1).kind == Tok::ColonColon) {
+                    // A qualifier the function itself gives a name, "using Base = Redeclarable<T>; Prev->Base::Common": for semantic
+                    // analysis, which looks in the object's class first.
+                    const u32 found = lookup_unqualified(p, cur(p).ident);
+                    if (p->decls.data[found].kind == DeclKind::Typedef && (p->decls.data[found].flags & kDeclLocal)) p->tok_ref.data[p->pos] = found;
+                }
                 NameInfo n = {};
                 u32 saved_object = p->member_object;
                 p->member_object = made;

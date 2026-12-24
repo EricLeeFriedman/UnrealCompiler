@@ -31,7 +31,7 @@ $"?v1@?$tr@HUP@@@@SA?BUow@@XZ" = comdat any
 
 define linkonce_odr dso_local void @"?v2@?$tr@HUP@@@@SA?BUow@@XZ"(ptr sret([4 x i8]) align 4 %ret) comdat {
 L0:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 @.str.0, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 @"??$sq@H@P@@2Uow@@B", i64 4, i1 false)
   ret void
 }
 
@@ -39,19 +39,23 @@ $"?v2@?$tr@HUP@@@@SA?BUow@@XZ" = comdat any
 
 define linkonce_odr dso_local void @"?v3@?$tr3@H@@SA?BUow@@XZ"(ptr sret([4 x i8]) align 4 %ret) comdat {
 L0:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 @.str.1, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 @"??$gsq@H@@3Uow@@B", i64 4, i1 false)
   ret void
 }
 
 $"?v3@?$tr3@H@@SA?BUow@@XZ" = comdat any
 
-@.str.0 = private unnamed_addr constant [4 x i8] c"\03\00\00\00", align 4
-
-@.str.1 = private unnamed_addr constant [4 x i8] c"\03\00\00\00", align 4
-
 $"?x@P@@2Uow@@B" = comdat any
 
 @"?x@P@@2Uow@@B" = linkonce_odr dso_local constant [4 x i8] c"\03\00\00\00", comdat, align 4
+
+$"??$sq@H@P@@2Uow@@B" = comdat any
+
+@"??$sq@H@P@@2Uow@@B" = linkonce_odr dso_local constant [4 x i8] c"\03\00\00\00", comdat, align 4
+
+$"??$gsq@H@@3Uow@@B" = comdat any
+
+@"??$gsq@H@@3Uow@@B" = linkonce_odr dso_local constant [4 x i8] c"\03\00\00\00", comdat, align 4
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

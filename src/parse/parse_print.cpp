@@ -430,6 +430,12 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
             put(out, str_lit(" Compound"));
             continue;
         }
+        if (id & kBodyCondition) {
+            Temp note = temp_begin(out->scratch);
+            put(out, annotator.annotate(annotator.context, id, annotator.function, lambdas, min_of<u32>(lambda_count, kMaxLambdas), out->scratch));
+            temp_end(note);
+            continue;
+        }
         const Node& n = p->nodes.data[id];
         const char* word = body_word(n.kind);
         if (word != nullptr) {
@@ -542,6 +548,14 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
             stack.data[a] = stack.data[b - 1];
             stack.data[b - 1] = swap;
         }
+        if (annotator.annotate == nullptr) continue;
+        if (n.kind != NodeKind::If && n.kind != NodeKind::Switch && n.kind != NodeKind::While && n.kind != NodeKind::Do && n.kind != NodeKind::For && n.kind != NodeKind::Conditional) continue;
+        // Before its condition: after the "do" statement's body or the statement before the condition.
+        if (n.first == 0) continue;
+        const bool second = n.kind == NodeKind::Do || n.kind == NodeKind::For || (n.kind != NodeKind::Conditional && (n.reserved & 1) != 0);
+        const u32 before = second ? stack.pop() : 0;
+        stack.push(id | kBodyCondition);
+        if (second) stack.push(before);
     }
     temp_end(temp);
 }

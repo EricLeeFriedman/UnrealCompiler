@@ -1,0 +1,106 @@
+namespace n0 {
+template<class X, int N = []<class... Q>() { return (int)sizeof...(Q); }.template operator()<X, int>()> int f(X) { return N; }
+int run() { return f(1); }
+}
+namespace n1 {
+template<class X, int N = [](auto x) { return (int)sizeof(x); }(X{})> int f(X) { return N; }
+int run() { return f(1) * 10 + f('a'); }
+}
+namespace n2 {
+template<int N> struct I { static const int v = N; }; int run() { return I<[](auto x) { return (int)sizeof(x); }('c')>::v; }
+}
+namespace n3 {
+template<class X, int N = [](auto x) { return (int)sizeof(x); }('c')> int f(X) { return N; }
+int run() { return f(1); }
+}
+namespace n4 {
+template<class X> constexpr int g() { return [](auto x) { return (int)sizeof(x); }(X{}); } template<class X, int N = g<X>()> int f(X) { return N; }
+int run() { return f('c'); }
+}
+namespace n5 {
+constexpr int g() { return [](auto x) { return (int)sizeof(x); }('c'); } static_assert(g() == 1); int a[g()]; int run() { return sizeof(a); }
+}
+namespace n6 {
+template<class X> constexpr int g() { auto l = [](auto x) { return (int)sizeof(x); }; return l(X{}); } int a[g<int>()]; int run() { return sizeof(a); }
+}
+namespace n7 {
+template<class X> constexpr int g(X x) { return [](auto x) { return (int)sizeof(x); }(x); } int a[g(3)]; int run() { return sizeof(a); }
+}
+namespace n8 {
+constexpr int s1(int a, int b) { auto add = [](auto... x) { return (x + ... + (int)sizeof...(x)); }; return add(a, b, 'c') * 2 + [](auto a, auto... r) { return a - (0 + ... + r); }(9, 1, 2); } int a[s1(1, 2)]; int run() { return sizeof(a); }
+}
+namespace n9 {
+template<class T> constexpr bool same_ref = false; template<class T> constexpr bool same_ref<T&> = true; constexpr int f() { int v = 1; const int c = 2; auto l = [](auto&& x) { return same_ref<decltype(x)> ? 10 : 1; }; return l(v) + l(3) * 100 + l(c) * 1000; }
+int run() { constexpr int k = f(); return k; }
+}
+namespace n10 {
+constexpr int f() { auto l = []<class T, int N>(const T (&a)[N]) { T s = 0; for (T x : a) s += x; return (int)s + N; }; int a[] = {1, 2, 3}; char b[] = {4, 5}; return l(a) * 100 + l(b); }
+int run() { constexpr int k = f(); return k; }
+}
+namespace n11 {
+constexpr int f() { auto rec = [](auto self, int n) -> int { return n == 0 ? 0 : n + self(self, n - 1); }; return rec(rec, 10); }
+int run() { constexpr int k = f(); return k; }
+}
+namespace n12 {
+template<class... T> constexpr int cnt() { return []<class... Q>() { return (0 + ... + (int)sizeof(Q)); }.template operator()<T...>(); }
+int run() { constexpr int k = cnt<int, char, double>(); return k; }
+}
+namespace n13 {
+constexpr int f() { auto l = [](auto x) { if constexpr (sizeof(x) == 1) return 1; else if constexpr (sizeof(x) == 8) return 8; else return 4; }; return l('c') * 100 + l(1.0) * 10 + l(1); }
+int run() { constexpr int k = f(); return k; }
+}
+namespace n14 {
+constexpr int f() { auto l = [](auto f, auto... x) { return f(x...) + f(x..., x...); }; return l([](auto... y) { return (int)sizeof...(y) * 10 + (0 + ... + y); }, 1, 2, 3); }
+int run() { constexpr int k = f(); return k; }
+}
+namespace n15 {
+template<int... I> struct Seq {}; template<class F, int... I> constexpr int each(F f, Seq<I...>) { return (f(I) + ...); } constexpr int k = each([](auto i) { return i * i; }, Seq<1, 2, 3>{}); int run() { return k; }
+}
+namespace n16 {
+constexpr int f() { auto outer = [](auto a) { return [a](auto b) { return a * 10 + b + (int)sizeof(a) + (int)sizeof(b); }; }; return outer('\1')(2) * 1000 + outer(3)('\4'); }
+int run() { constexpr int k = f(); return k; }
+}
+namespace n17 {
+template<class T> concept Small = []{ return sizeof(T) < 4; }(); template<class T> concept Sm2 = [](auto x) { return sizeof(x) < 4; }(T{}); template<class T> requires Small<T> int f(T) { return 1; } template<class T> int f(T) { return 2; } template<Sm2 T> int g(T) { return 1; } template<class T> int g(T) { return 2; }
+int run() { return f('c') * 1000 + f(1) * 100 + g('c') * 10 + g(1); }
+}
+namespace n18 {
+struct Fn { template<class T> constexpr int operator()(T x) const { return sizeof(x); } constexpr int operator()(char) const { return 50; } }; constexpr int f() { Fn f; return f.operator()(1.0) + f.operator()('c') + f(2) + f.template operator()<short>(3); }
+int run() { constexpr int k = f(); return k; }
+}
+namespace n19 {
+constexpr int f() { return [](auto a) { return [](auto b) { return (int)sizeof(decltype(a)) * 10 + (int)sizeof(b); }('c'); }(1.0); } static_assert(f() == 81); int a[f()]; int run() { return sizeof(a); }
+}
+namespace n20 {
+constexpr int g() { return [](auto x) { auto y = x; return (int)sizeof(y); }('c'); } int a[g()]; int run() { return sizeof(a); }
+}
+namespace n21 {
+template<class X, int N = []<class... Q>() { int k = 0, f = -1; ((__is_same(Q, X) ? f = k : 0, ++k), ...); return f; }.template operator()<char, X, long>()> int f(X) { return N; }
+int run() { return f(1); }
+}
+int run() {
+  int r = 0;
+  r = r * 7 + n0::run();
+  r = r * 7 + n1::run();
+  r = r * 7 + n2::run();
+  r = r * 7 + n3::run();
+  r = r * 7 + n4::run();
+  r = r * 7 + n5::run();
+  r = r * 7 + n6::run();
+  r = r * 7 + n7::run();
+  r = r * 7 + n8::run();
+  r = r * 7 + n9::run();
+  r = r * 7 + n10::run();
+  r = r * 7 + n11::run();
+  r = r * 7 + n12::run();
+  r = r * 7 + n13::run();
+  r = r * 7 + n14::run();
+  r = r * 7 + n15::run();
+  r = r * 7 + n16::run();
+  r = r * 7 + n17::run();
+  r = r * 7 + n18::run();
+  r = r * 7 + n19::run();
+  r = r * 7 + n20::run();
+  r = r * 7 + n21::run();
+  return r;
+}

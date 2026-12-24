@@ -374,6 +374,10 @@ void find_passed(FnCg* c);  // fills FnCg::passed_in
 constexpr u16 INSERT_ALONE = 1u << 14;
 constexpr u16 INSERT_BOTH = 1u << 13;   // a double put in the first lane of a new vector is put in the second as well
 constexpr u16 MUL_HIGH = 1u << 14, MUL_HIGH_SIGNED = 1u << 15;
+// Whether the function is as it was written, for the debugger (Codegen::keep_variables).
+inline bool keeps_variables(const FnCg* c) { return c->cg->keep_variables || (c->m->fn_attrs[c->m->symbols[c->f->symbol].attrs].flags & FA_OPTNONE); }
+// (cg_registers.cpp) Whether the instruction has read its operands when it writes its result, if that goes to a register.
+bool reads_first(FnCg* c, u32 i);
 // (cg_registers.cpp) Gives registers to the variables that matter most. `exact`: a value has its own
 // only where `uses` say that it is live, and else in every block from its first to its last.
 void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const Loop> loops);

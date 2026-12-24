@@ -209,7 +209,8 @@ bool gives(const FnCg* c, u32 n, u32 from, u32 to) {
     return false;
 }
 
-// Whether the instruction has read its operands when it writes its result, if that goes to a register.
+}  // namespace
+
 bool reads_first(FnCg* c, u32 i) {
     const Inst& inst = c->insts[i];
     if (inst.op >= OP_ADD && inst.op <= OP_BITCAST && (is_vector(c, inst.type) || (inst.op >= OP_TRUNC && is_vector(c, inst.b)))) {
@@ -225,6 +226,8 @@ bool reads_first(FnCg* c, u32 i) {
         default: return inst.op >= OP_ADD && inst.op <= OP_BITCAST;
     }
 }
+
+namespace {
 
 // Whether phi `phi` is given the value `value` at `at`, the end of the block at `position`.
 bool is_given(const FnCg* c, u32 phi, u32 value, u32 position, u32 at) {
@@ -376,6 +379,7 @@ u32 registers_named(FnCg* c, const Inst& inst) {
         case OP_RET: return is_simple_return(c, inst) ? 0 : reg_bit(RAX) | reg_bit(XMM0);
         case OP_ALLOCA: return c->dynamic_stack ? LENT : 0;
         case OP_FENCE: return 0;
+        case OP_FREEZE: return type_info(c, inst.type).kind == TY_HALF ? LENT : 0;
         case OP_CMPXCHG: return type_info(c, inst.type).cls == C_GPR ? reg_bit(RAX) : LENT;
         case OP_ATOMICRMW: {
             const TyInfo ti = type_info(c, inst.type);
@@ -744,7 +748,7 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         if (c->lend.registers) lendable = find_lendable(r);
     }
     // For a debugger a variable keeps its place after its last use, in code that nobody optimized.
-    const bool keep = c->cg->keep_variables || (c->m->fn_attrs[c->m->symbols[c->f->symbol].attrs].flags & FA_OPTNONE);
+    const bool keep = keeps_variables(c);
     // Visual Studio reads another register for a breakpoint's condition on a number of 32 bits or less in one of these, and none
     // right for a floating-point number in any. (MSVC's own programs have that too. The variables window is right.)
     constexpr u32 MISREAD = reg_bit(RBX) | reg_bit(R12) | reg_bit(R13);

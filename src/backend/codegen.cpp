@@ -637,12 +637,30 @@ bool is_free_to_call(FnCg* c, Reg r) {
     return true;
 }
 
+// Whether variables have `r`, which calls change, in this block, but none from where instruction `i` makes its value to where that is
+// used last: it may be in `r` as long.
+bool is_free_until_used(FnCg* c, Reg r, u32 i) {
+    const u32 lent = c->values[i].cls == C_XMM ? TEMP_XMMS : TEMP_GPRS;
+    if (!c->lent || !c->last_use || !(c->lent[c->at] & lent & reg_bit(r)) || (c->values[i].flags & VF_CROSS)) return false;
+    const u32 last = c->last_use[i];
+    if (last <= i || i != c->inst) return false;
+    for (u32 k = c->piece_heads[c->at]; k; k = c->pieces[k].next) {
+        const VarPiece& piece = c->pieces[k];
+        if (c->vars[piece.var].reg != r) continue;
+        const bool ended = piece.last < i || (piece.last == i && reads_first(c, i));
+        if (piece.first > last) continue;
+        const bool starts_later = piece.first == last && c->vars[piece.var].inst == last && reads_first(c, last);
+        if (piece.way || !(ended || starts_later)) return false;
+    }
+    return true;
+}
+
 Reg def_reg(FnCg* c, u32 i, Reg prefer) {
     Value* v = &c->values[i];
     Reg home = home_reg(c, v);
     if (home != NO_REG) return home;
     Reg r = prefer;
-    bool ours = r != NO_REG && r != SCRATCH && r != XSCRATCH && (class_mask(c, v->cls) & reg_bit(r)) && !c->owner[r];
+    bool ours = r != NO_REG && r != SCRATCH && r != XSCRATCH && ((class_mask(c, v->cls) & reg_bit(r)) || is_free_until_used(c, r, i)) && !c->owner[r];
     Reg wanted = c->passed_in && c->passed_in[i] ? static_cast<Reg>(c->passed_in[i] - 1) : NO_REG;
     // (Wanted where nothing is passed: r10 is as good.)
     if (wanted == RAX && ((c->locked | c->taken) & reg_bit(RAX) || c->owner[RAX])) wanted = R10;
@@ -1624,15 +1642,33 @@ struct Edit {
     i32 moved;         // how far what follows moves
 };
 
+// What the jump at `offset` of the body goes to, as in Fixup::target: 0 when there is another instruction (or a jump to block 0).
+u32 jump_there(const FnCg* c, u32 offset) {
+    const Asm& a = c->a;
+    if (offset + 5 > asm_at(&a) || a.start[offset] != 0xE9) return 0;
+    const Fixup *begin = a.fixups.data, *end = begin + a.fixups.count;
+    const Fixup* next = std::lower_bound(begin, end, offset + 1, [](const Fixup& fix, u32 at) { return fix.offset < at; });
+    return next != end && next->offset == offset + 1 && (next->target & JUMP_BIT) ? next->target & ~JUMP_BIT : 0;
+}
+
+// A jump to a jump goes to where that one does. (Not in a module nobody optimized: a breakpoint on a `break;` is on such a jump.)
+void follow_jumps(FnCg* c) {
+    constexpr u32 LONGEST_WAY = 8;  // (an endless loop of nothing but jumps has no end)
+    for (Fixup& fix : c->a.fixups) {
+        if (!(fix.target & JUMP_BIT)) continue;
+        for (u32 n = 0; n < LONGEST_WAY; n++) {
+            const u32 next = jump_there(c, fixup_place(c, fix.target));
+            if (!next) break;
+            fix.target = next | JUMP_BIT;
+        }
+    }
+}
+
 // Whether a jump to `target` ends at `label`, there and then or after one more jump.
 bool goes_to(const FnCg* c, u32 target, u32 label) {
-    const Asm& a = c->a;
     if ((target & ~JUMP_BIT) == label) return true;
-    const u32 at = fixup_place(c, target);
-    if (at + 5 > asm_at(&a) || a.start[at] != 0xE9) return false;
-    const Fixup *begin = a.fixups.data, *end = begin + a.fixups.count;
-    const Fixup* next = std::lower_bound(begin, end, at + 1, [](const Fixup& fix, u32 offset) { return fix.offset < offset; });
-    return next != end && next->offset == at + 1 && next->target == (label | JUMP_BIT);
+    const u32 next = jump_there(c, fixup_place(c, target));
+    return next && next == label;
 }
 
 // Whether a call that a handler may be for returns to `offset`.
@@ -1797,6 +1833,7 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     u32 shift = asm_at(&prologue);
     if (!c->keeps_places) {
         turn_loops(c);
+        if (!keeps_variables(c)) follow_jumps(c);
         shorten_jumps(c, shift);
     }
     // Tables go after the code, four bytes for each value: how far its block is from the table.

@@ -40,6 +40,7 @@ parts are, what is not generated yet, and how it is tested.
   (`shorten_jumps` in `codegen.cpp`). One to what comes next is left out. The no-ops that put a loop at a multiple of 16 are counted anew there, from the
   start of the prologue, so none are run on the way in. A function with inline assembly keeps the long ones.
   A jump to an epilogue of at most 10 bytes becomes that epilogue. A branch to a block with nothing in it goes to the block after (`pass_block`).
+  A jump to another jump goes to where that one does (`follow_jumps`), but not in code nobody optimized, where a breakpoint on a `break;` is on such a jump.
   When the phis on one way out of a branch get no more than two constants, addresses or copies, they are written before the jump, unless the other way
   still reads what is in their registers (`sets_before_jump`): that saves a jump around them.
 - **Going on to a virtual function** (`gen_steps` in `codegen.cpp`): what a pointer to a virtual member function points to loads the
@@ -58,6 +59,8 @@ parts are, what is not generated yet, and how it is tested.
   gets a register of its own only when the name has one too (`loses_its_name`), or it would be given away too early.
 - **What a later block passes to a call** is made in the call's register too (`passed_registers`), as in `if (p) Free(p)`: also in one that
   an argument of the function is in, from where that ends (`left_by_arguments`, `FnCg::leaving`).
+- **What a call returns** stays in rax when it is used up before the variable that has rax in that block starts
+  (`is_free_until_used`). The same goes for any value that is best made in a register that variables have at other times.
 - **Where arguments of a call are made** (`find_passed`): a value that is passed in a register is made in that register if it is
   free, and so is what it is made from in place.
 - **Loads and bit tests.** A load with one use is part of the instruction that uses it (`add`, `cmp`, `mulsd` and the like

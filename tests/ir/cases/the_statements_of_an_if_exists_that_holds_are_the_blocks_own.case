@@ -1,0 +1,9 @@
+struct B { static int x; void f() {} }; int B::x = 3;
+struct D { int* n; ~D() { *n += 10000; } };
+static void body(int& n) {
+  __if_exists(B::x) { D d = {&n}; int inside = B::x; n += inside; __if_exists(B::f) { n += 10; } __if_not_exists(B::f) { n += 100; } }
+  n += inside;
+  __if_not_exists(B::x) { n += 1000; not read at all }
+  __if_exists(B::nothing) { n += 2000; }
+}
+int run() { int n = 0; body(n); return n; }

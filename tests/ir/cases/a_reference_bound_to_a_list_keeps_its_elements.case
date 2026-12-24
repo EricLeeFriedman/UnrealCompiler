@@ -1,0 +1,6 @@
+extern "C" int printf(const char*, ...);
+struct G { int v; G(int v) : v(v) { printf("G%d ", v); } ~G() { printf("~%d ", v); } };
+namespace std { template<class E> struct initializer_list { const E* b; const E* e; unsigned long long size() const { return e - b; } const E* begin() const { return b; } const E* end() const { return e; } }; }
+typedef std::initializer_list<G> IL;
+void take(const IL& l) { printf("t "); }
+int run() { { const IL& r = {G(8), G(9)}; printf("a | "); } { auto&& r = {G(3)}; printf("c | "); } { IL&& r = {G(4)}; printf("d | "); } { take({6}); printf("f | "); } return 0; }

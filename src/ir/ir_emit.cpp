@@ -270,6 +270,7 @@ struct EhNode {
     u32 label;
     u8 part;         // kPart...; kPartElements: `flag` is the slot that says how many of them are made
     u8 needed;       // something goes to it: it is written
+    bool framed;     // made after a coroutine's frame: it shares no pad with what is before it
 };
 UC_ASSERT_PLAIN_DATA(EhNode);
 
@@ -391,8 +392,9 @@ enum : u32 { kMaxTemps = 2048 };
 // In a constructor of a class with virtual bases: a base that has virtual bases of its own, which is ended without them;
 // a virtual base, `held` bytes into the object (as text), which is there if the constructor makes the whole object; and the object as
 // another of its constructors made it, with its virtual bases or not.
-enum : u8 { kPartNone = 0, kPartObject = 1, kPartElements = 2, kPartCall = 3, kPartBase = 4, kPartVirtual = 5, kPartDelegated = 6, kPartFinally = 7 };
+enum : u8 { kPartNone = 0, kPartObject = 1, kPartElements = 2, kPartCall = 3, kPartBase = 4, kPartVirtual = 5, kPartDelegated = 6, kPartFinally = 7, kPartFrame = 8 };
 // (kPartFinally: the "__finally" block whose function `at` names, which runs as an exception passes.)
+// (kPartFrame: a coroutine's frame, freed as an exception leaves the call that began it.)
 // In Emit::seh_escaped and seh_named: "this", and the frame of the function a "__finally" block's is in.
 inline constexpr u32 kSehThis = 0xFFFFFFFFu;
 inline constexpr u32 kSehFrame = 0xFFFFFFFEu;
@@ -571,6 +573,8 @@ struct Emit {
     QualType co_ramp_type[16];  //   (the coroutine has copies of its own)
     u32 co_ramp_count;
     u32 co_dispatch;       // with exceptions: the catchswitch of the try the body is in (its label + 1)
+    bool co_framed;        // past llvm.coro.begin
+    u32 co_node;           // the coroutine's body, for what a pad of its frame says
     u32 scope_ids[256];   // the statements being generated that end what is declared in them, outermost
     u32 scope_clean[256];  //   first: a number each, counted up through the function, and how many
                            //   objects were alive where each began
@@ -986,6 +990,28 @@ enum : u32 { kHvaElements = 14 };
 u32 data_member_null(Sema* s, QualType type) { return null_data_member_is_zero(s, type) ? 0 : 0xFFFFFFFFu; }
 
 static Str data_member_null_text(Sema* s, QualType type) { return data_member_null(s, type) == 0 ? str_lit("0") : str_lit("-1"); }
+
+// What the build's backend is given for every function (-msse4.2): a function's own
+// "target-features" replace those rather than add to them, so they are written first, as clang
+// writes every function's, and the function's own after them.
+constexpr const char* kBuildFeatures = "+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87";
+
+enum : u32 { kFeatureAvx = 1u << 4 };  // in Emit::features
+
+// Whether a value of `sc` in a register is in a ymm one: a vector of 32 bytes, or __vectorcall's
+// aggregate of them. cl.exe returns a __m256 in ymm0, and takes one in a register under
+// __vectorcall, whatever "/arch" says; LLVM does so only in a function that has AVX, and splits
+// the value over two xmm registers in one that has not.
+static bool in_ymm(Scalar sc) {
+    if (sc.kind == kVector) return sc.lanes * sc.bits == 256;
+    return sc.kind == kHva && (sc.bits >> 3) >= 8;  // (reg_type's elements from "<8 x float>" on)
+}
+
+// The attributes of a function made to call another, after its parameters: AVX where the result
+// it passes on is in a ymm register (in_ymm).
+static void put_forwarded_features(Arena* out, Scalar result) {
+    if (in_ymm(result)) putf(out, " \"target-features\"=\"%s,+avx\"", kBuildFeatures);
+}
 
 const char* reg_type(Scalar sc) {
     switch (sc.kind) {
@@ -5635,6 +5661,7 @@ Val vector_from_list(Emit* e, QualType type, u32 list) {
     QualType element = canonical_type(s, type).a;
     Scalar lane = scalar_of(s, element);
     if (scalar.kind != kVector || (lane.kind != kInt && lane.kind != kFloat)) return fail(e, "a vector of this type");
+    if (p->nodes.data[list].first != 0 && !lists_elements(e, list)) return convert(e, rvalue(e, p->nodes.data[list].first), type & ~kQualMask, false);
     Val made = {};
     made.type = type & ~kQualMask;
     made.scalar = scalar;
@@ -6731,6 +6758,30 @@ StaticName static_local_name(Emit* e, u32 decl, u32 number) {
     // (In C a static local is its function's own in each object file, as clang has it, inline
     // or not.)
     bool shared = (function_linkage[0] == 'l' || function_linkage[0] == 'w') && (e->typer.lambda_count == 0 || lambda != 0) && !p->lang_c;
+    // (A lambda in a variable's initializer is in no function, though one that calls it may be
+    // the one it is generated beside: "inline auto make = [] { static int n; ... };" is shared as
+    // the variable is. So is a generic one's, one for each call's types.)
+    if (e->typer.lambda_count != 0 && !p->lang_c) {
+        const u32 node = e->typer.lambdas[e->typer.lambda_count - 1];
+        const u32 inst = lambda != 0 ? lambda_inst : e->typer.body_inst;
+        const u64* home = s->lambda_functions.find(canonical_type(s, type_closure(s, node, inst, 0)).a);
+        const u32 variable = home != nullptr ? static_cast<u32>(*home) : 0;
+        const DeclKind home_kind = variable != 0 ? p->decls.data[variable].kind : DeclKind::None;
+        // (A lambda of a member's default initializer is its class's, "<lambda_1>@k@M@@", one in
+        // every object file, as an inline variable's is.)
+        if (home_kind == DeclKind::Var || home_kind == DeclKind::Field) {
+            shared = home_kind == DeclKind::Field || (lambda != 0 && inst != 0) || (p->decls.data[variable].flags & kDeclTemplated) || has_specifier(s, variable, Kw::inline_) ||
+                     (p->scopes.data[p->decls.data[variable].scope].kind == ScopeKind::Class && has_specifier(s, variable, Kw::constexpr_));
+            lambda = node;
+            lambda_inst = inst;
+            // (A generic one's body is of one call's types, "??$?RH@<lambda_1>": that instance.)
+            const u32 subs = s->pack_subs.count;
+            bind_auto_subs(&e->typer);
+            const u32 call = lambda_call_instance(s, decl, inst);
+            s->pack_subs.truncate(subs);
+            if (call != 0) lambda_inst = call;
+        }
+    }
     // (This module's own is numbered by the order the module makes them in, not by its instance:
     // how many instances there are is sema's business, and the module's text stays the same.)
     u64 name_at = arena_pos(e->scratch);
@@ -6765,7 +6816,8 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     const Parser* p = s->p;
     Module* m = e->m;
     const Decl& d = p->decls.data[decl];
-    u64 key = (u64{e->inst} << 32) | decl;
+    // (In a lambda of a class template's member initializer, the instance is its body's.)
+    u64 key = (u64{e->inst == 0 && e->typer.lambda_count != 0 ? e->typer.body_inst : e->inst} << 32) | decl;
     // (In a lambda with "auto" parameters, each call's types make a function of their own, with
     // static variables of its own: "[](auto w) { static int count; }" for an int and a double.)
     // (Those of its own body: not the enclosing function's, which a lambda in it names, "static
@@ -6776,6 +6828,17 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
         u32 lambda_scope = p->decls.data[e->typer.auto_params[k]].scope;
         for (u32 at = d.scope, steps = 0; at > 1 && steps < 64 && variant == 0; at = p->scopes.data[at].parent, ++steps) {
             if (at == lambda_scope) variant = e->typer.auto_variants[k];
+        }
+    }
+    // (A pack of them, "[](auto... a)", by the types its call gives it, none included.)
+    if (e->typer.auto_pack != 0) {
+        const u32 lambda_scope = p->decls.data[e->typer.auto_pack].scope;
+        bool inside = false;
+        for (u32 at = d.scope, steps = 0; at > 1 && steps < 64 && !inside; at = p->scopes.data[at].parent, ++steps) inside = at == lambda_scope;
+        if (inside) {
+            variant = hash_u64(variant ^ (u64{e->typer.auto_pack_count} + 1));
+            for (u32 i = 0; i < e->typer.auto_pack_count; ++i) variant = hash_u64(variant ^ canonical(s, s->type_lists.data[e->typer.auto_pack_types + i]));
+            variant |= 1;
         }
     }
     if (variant != 0) key = hash_u64(key ^ variant) | (u64{1} << 63);
@@ -7353,6 +7416,8 @@ Val rvalue_for(Emit* e, u32 node, QualType target, bool direct) {
         // "f({})" or "f({x})" for a number or a pointer: zero, or x.
         const Node& list = p->nodes.data[node];
         Scalar scalar = scalar_of(s, target);
+        // (For a vector they are its elements, "v = {1, 2}".)
+        if (scalar.kind == kVector) return vector_from_list(e, target & ~kQualMask, node);
         if (scalar.kind == kNone || scalar.kind == kVoid || list.first != list.last) return fail(e, "a list of initializers");
         if (list.first != 0) return rvalue_for(e, list.first, target, direct);
         Val zero = {};
@@ -11419,7 +11484,9 @@ Val closure_pointer(Emit* e, u32 node, QualType target, QualType of_type) {
             }
             putf(e->scratch, " %%a%u", i);
         }
-        put(e->scratch, str_lit(") {\nL0:\n  "));
+        put(e->scratch, str_lit(")"));
+        put_forwarded_features(e->scratch, result.scalar);
+        put(e->scratch, str_lit(" {\nL0:\n  "));
         bool returns_value = result.how == kPassScalar || result.how == kPassCoerced;
         if (returns_value) put(e->scratch, str_lit("%r = "));
         putf(e->scratch, "call %.*s @\"lambda.%u\"(ptr null", S(result_type), info.number);
@@ -12131,7 +12198,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 // "f({a, b})" for a reference to a class: a temporary of the class made from the list.
                 QualType made_type = canonical_type(s, param).a & ~kQualMask;
                 Scalar made_scalar = scalar_of(s, made_type);
-                if (made_scalar.kind != kNone && made_scalar.kind != kVoid && made_scalar.kind != kVector && made_scalar.kind != kPair) {
+                if (made_scalar.kind != kNone && made_scalar.kind != kVoid && made_scalar.kind != kPair) {
                     // (A number or a pointer from "{}" or "{x}": a temporary holding it.)
                     Val value = rvalue_for(e, arg, made_type);
                     if (e->why != nullptr) return Val{};
@@ -12382,6 +12449,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     v.is_lvalue = by_reference;
     if (object_pending && !place_object()) return Val{};
     if (constructed.len == 0) result = vectorcall_result(s, (ft.flags & kTypeVectorcall) != 0, ft.a, closure != nullptr ? closure->with_this : has_object, result);
+    if (in_ymm(result.scalar)) e->features |= kFeatureAvx;
     // An object that is the result is made where the caller wants it, or in a temporary.
     Str made = {};
     if (result.how == kPassAddress || result.how == kPassCoerced) {
@@ -12463,6 +12531,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         if (!first) put(e->out, str_lit(", "));
         first = false;
         if (args[i].scalar.kind == kNone || args[i].scalar.kind == kVoid) return fail(e, "an argument of this type");
+        if ((ft.flags & kTypeVectorcall) && in_ymm(args[i].scalar)) e->features |= kFeatureAvx;
         putf(e->out, "%s%s %.*s", reg_type(args[i].scalar), args[i].scalar.kind == kBool ? " zeroext" : args[i].scalar.kind == kHva ? " inreg" : "", S(args[i].text));
     }
     if (constructed.len != 0 && constructor_takes_flag(s, callee, callee_inst)) {
@@ -17298,6 +17367,7 @@ void end_static_member_temporary(Emit* e, Str place, QualType type) {
 void array_into(Emit* e, u32 list, Str to, QualType type) { array_items_into(e, e->s->p->nodes.data[list].first, to, type, false); }
 
 // A vector of `type` at `object` from the list `list`: zeros, then each element in its place.
+static bool lists_elements(Emit* e, u32 list);
 void vector_list_into(Emit* e, u32 list, Str object, QualType type) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -17309,6 +17379,12 @@ void vector_list_into(Emit* e, u32 list, Str object, QualType type) {
         return;
     }
     ensure_block(e);
+    if (p->nodes.data[list].first != 0 && !lists_elements(e, list)) {
+        // ("f4 v{a}" of a vector a: a.)
+        Val whole = convert(e, rvalue(e, p->nodes.data[list].first), type & ~kQualMask, false);
+        store(e, whole, object);
+        return;
+    }
     putf(e->out, "  store %s zeroinitializer, ptr %.*s, align %u\n", reg_type(vsc), S(object), scalar_align(vsc));
     u32 index = 0;
     for (u32 item = p->nodes.data[list].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next, ++index) {
@@ -19440,7 +19516,8 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         fail(e, "an object made from something that is not one of its class");
         return;
     }
-    bool calls = n.kind == NodeKind::Call || ((n.kind == NodeKind::Binary || n.kind == NodeKind::Unary || n.kind == NodeKind::Postfix) &&
+    // (A "co_await"'s is await_resume's result.)
+    bool calls = n.kind == NodeKind::Call || n.kind == NodeKind::CoAwait || ((n.kind == NodeKind::Binary || n.kind == NodeKind::Unary || n.kind == NodeKind::Postfix) &&
                                              is_overloaded(e, node));
     PropertyUse use = {};
     if (!calls && typed.category == kPrvalue) calls = body_property(&e->typer, node, &use);  // (get's result, made here)
@@ -20129,7 +20206,36 @@ static void co_destroyed(Emit* e) {
 
 // "co_await x" of what is given, `operand`: what await_resume gives. At final_suspend (`final`)
 // the coroutine is not resumed.
-static Val co_await_value(Emit* e, u32 node, const CoAwait& a, Val operand, bool final) {
+// The cleanup of the call that began a coroutine, in force until its initial await_resume.
+struct CoRamp {
+    u32 given_alive;  // the entries of clean_at that are what the call was given
+    u32 parts;        // part_count without the frame
+    u32 slots[16];    // for each of co_ramp_at: its place in clean_at
+    Str copies[16];   //   and the coroutine's copy of it
+};
+
+static void co_try_begin(Emit* e);
+
+// The coroutine is made: its copies stand in clean_at where what they copy stood, and the
+// promise and the frame are no longer destroyed on the way out. (The call destroys what it was
+// given first to last, as any function does, and the coroutine's copies of them are ended last
+// to first, as they were made, [class.dtor].)
+static void co_ramp_over(Emit* e, const CoRamp* ramp) {
+    e->clean_count = ramp->given_alive;
+    e->part_count = ramp->parts;
+    for (u32 i = 0; i < e->co_ramp_count; ++i) {
+        e->clean_at[ramp->slots[i]] = ramp->copies[i];
+        e->clean_made_as[ramp->slots[i]] = ++e->clean_made;
+    }
+    params_destroyed_first_to_last(e, 0);
+    eh_mark(e);
+    e->co_body_clean = e->clean_count;
+}
+
+// What await_resume gives is made at `into`, where that is given and it is an object. With
+// `ramp`, this is the initial await: what leaves it before await_resume leaves the call, and
+// await_resume is in the coroutine's try ([dcl.fct.def.coroutine]/5).
+static Val co_await_value(Emit* e, u32 node, const CoAwait& a, Val operand, bool final, Str into = Str{}, const CoRamp* ramp = nullptr) {
     Sema* s = e->s;
     Val awaiter = operand;
     if (a.transform.fn != 0) {
@@ -20176,6 +20282,7 @@ static Val co_await_value(Emit* e, u32 node, const CoAwait& a, Val operand, bool
         putf(e->out, "  call void @llvm.coro.resume(ptr %.*s)\n", S(address.text));
     }
     ensure_block(e);
+    if (ramp != nullptr) co_ramp_over(e, ramp);
     Str state = temp_name(e);
     putf(e->out, "  %.*s = call i8 @llvm.coro.suspend(token %.*s, i1 %s)\n", S(state), S(save), final ? "true" : "false");
     putf(e->out, "  switch i8 %.*s, label %%L%u [\n    i8 0, label %%L%u\n    i8 1, label %%L%u\n  ]\n", S(state), e->co_ret, resume_label, destroy_label);
@@ -20184,6 +20291,15 @@ static Val co_await_value(Emit* e, u32 node, const CoAwait& a, Val operand, bool
     co_destroyed(e);
     begin_block(e, resume_label);
     if (e->why != nullptr) return Val{};
+    if (ramp != nullptr) co_try_begin(e);
+    if (into.len != 0 && a.result.category == kPrvalue && canonical_type(s, a.result.type).kind == TypeKind::Record) {
+        Val made = {};
+        made.text = into;
+        made.type = a.result.type;
+        made.is_lvalue = true;
+        call_given(e, node, a.resume.fn, a.resume.inst, a.result.type, &awaiter, 1, into);
+        return made;
+    }
     return co_made(e, node, a.resume, a.result, &awaiter, 1);
 }
 
@@ -20192,6 +20308,8 @@ static Val co_await_expr(Emit* e, u32 node) {
     if (!e->coroutine || !body_co_await(&e->typer, node, &a)) return fail(e, "a co_await or co_yield whose awaiter is not followed");
     Sema* s = e->s;
     u32 given = s->p->nodes.data[node].first;
+    const Str into = e->into;
+    e->into = Str{};
     if (s->p->nodes.data[given].kind == NodeKind::InitList) {
         // "co_yield {a, b};": the object yield_value takes (or refers to), made from the list.
         QualType fn_type = a.transform.fn != 0 ? decl_type(s, a.transform.fn, a.transform.inst) : 0;
@@ -20217,11 +20335,11 @@ static Val co_await_expr(Emit* e, u32 node) {
             store(e, convert(e, rvalue_for(e, given, taken), taken, false), made.text);
         }
         if (e->why != nullptr) return Val{};
-        return co_await_value(e, node, a, made, false);
+        return co_await_value(e, node, a, made, false, into);
     }
     Val operand = expr(e, given);
     if (e->why != nullptr) return Val{};
-    return co_await_value(e, node, a, operand, false);
+    return co_await_value(e, node, a, operand, false, into);
 }
 
 // "co_return x;": the promise's return_value given x (or x evaluated, and return_void), what
@@ -20337,6 +20455,15 @@ static void co_return_object(Emit* e, Str returned, const Passing& result) {
     e->terminated = true;
 }
 
+// The coroutine's parameter `i` of type `type` with a destructor, given in a register as "%a.in":
+// put in memory as "%a", and from there on one passed by address, of which co_begin takes a copy.
+static void spill_parameter(Emit* e, u32 i, QualType type, Passing* passed) {
+    if (passed->how != kPassCoerced || !needs_destruction(e->s, type, 0)) return;
+    putf(e->out, "  %%a%u = alloca [%u x i8], align %u\n  store %s %%a%u.in, ptr %%a%u, align %u\n", i, passed->size, passed->align, reg_type(passed->scalar), i, i,
+         passed->align);
+    passed->how = kPassAddress;
+}
+
 // The coroutine's start, after its parameters are stored: the frame, the promise, the object
 // returned, made at `returned`, and initial_suspend awaited. The parameters (`count` of them, at
 // the slots `params`, of the types listed from `types`, passed as `passed`) passed by address
@@ -20442,6 +20569,29 @@ static void co_begin(Emit* e, u32 node, Str returned, const Passing& result, con
     begin_block(e, begun);
     putf(e->out, "  %%coro.memory = phi ptr [ null, %%L%u ], [ %.*s, %%L%u ]\n", entry, S(memory), allocated_in);
     put(e->out, str_lit("  %coro.frame = call ptr @llvm.coro.begin(token %coro.id, ptr %coro.memory)\n"));
+    // (A pad that destroys a parameter is one before the frame and another after: a variable
+    // may not be used where the frame may or may not have been made.)
+    e->co_framed = true;
+    for (u32 k = 0; k < e->clean_count; ++k) e->clean_eh_in[k] = ~0u;
+    // (What leaves the call before the body begins, from a copy, the promise, get_return_object
+    // or initial_suspend, destroys the promise and the copies made, frees the frame, and then
+    // destroys what the call was given: that stays in clean_at meanwhile, the frame after it.)
+    const u32 given_alive = e->clean_count;
+    const u32 parts = e->part_count;
+    e->co_node = node;
+    if (e->m->unwind && e->eh_region_count != 0 && parts < kMaxParts) {
+        e->part_at[parts] = Str{};
+        e->part_type[parts] = 0;
+        e->part_kind[parts] = kPartFrame;
+        e->part_held[parts] = Str{};
+        e->part_clean[parts] = given_alive;
+        e->part_eh_out[parts] = 0;
+        e->part_region[e->part_count++] = e->eh_region_count - 1;
+        eh_mark(e);
+    }
+    CoRamp ramp = {};
+    ramp.given_alive = given_alive;
+    ramp.parts = parts;
     for (u32 i = 0; i < count && e->why == nullptr; ++i) {
         if (passed[i].how != kPassAddress) continue;
         QualType type = s->type_lists.data[types + i] & ~kQualMask;
@@ -20453,20 +20603,19 @@ static void co_begin(Emit* e, u32 node, Str returned, const Passing& result, con
         if (e->why != nullptr) return;
         ensure_block(e);
         putf(e->out, "  store ptr %.*s, ptr %%v%u, align 8\n", S(copy), params[i]);
-        for (u32 k = 0; k < e->clean_count; ++k) {
+        for (u32 k = 0; k < given_alive; ++k) {
             if (!str_eq(e->clean_at[k], from)) continue;
             if (e->co_ramp_count == 16) {
                 fail(e, "a coroutine with this many parameters to destroy");
                 return;
             }
+            ramp.slots[e->co_ramp_count] = k;
+            ramp.copies[e->co_ramp_count] = copy;
             e->co_ramp_at[e->co_ramp_count] = from;
             e->co_ramp_type[e->co_ramp_count++] = e->clean_type[k];
-            e->clean_at[k] = copy;
+            push_clean(e, copy, e->clean_type[k]);
         }
     }
-    // (The call destroys the ones it was given first to last, as any function does, and the
-    // coroutine's copies of them are ended last to first, as they were made, [class.dtor].)
-    params_destroyed_first_to_last(e, 0);
     Val made_from[2 + kMaxCallArgs] = {};
     u32 made_count = 0;
     CoCall constructor = {};
@@ -20487,6 +20636,7 @@ static void co_begin(Emit* e, u32 node, Str returned, const Passing& result, con
         construct_into(e, e->co.promise, 0, false, e->co_promise);
     }
     if (e->why != nullptr) return;
+    push_clean(e, e->co_promise, e->co.promise);
     Val promise = co_promise(e);
     if ((canonical(s, e->co.returned.type) & ~kQualMask) != (canonical(s, e->result) & ~kQualMask)) {
         fail(e, "a coroutine whose get_return_object gives another type");
@@ -20498,10 +20648,47 @@ static void co_begin(Emit* e, u32 node, Str returned, const Passing& result, con
     CoAwait a = {};
     if (e->why == nullptr && !coroutine_await(&e->typer, e->co, e->co.initial, 2, &a)) fail(e, "a coroutine whose initial_suspend is not followed");
     if (e->why != nullptr) return;
-    e->co_body_clean = e->clean_count;
-    co_await_value(e, node, a, initial, false);
+    co_await_value(e, node, a, initial, false, Str{}, &ramp);
     flush_temps(e);
-    co_try_begin(e);
+}
+
+// Frees a coroutine's frame, where one was allocated: by the promise's operator delete where it
+// has one.
+static void co_free_frame(Emit* e, u32 node) {
+    Sema* s = e->s;
+    ensure_block(e);
+    u32 free_label = e->labels++;
+    u32 freed = e->labels++;
+    Str memory = temp_name(e);
+    Str allocated = temp_name(e);
+    putf(e->out, "  %.*s = call ptr @llvm.coro.free(token %%coro.id, ptr %%coro.frame)\n", S(memory));
+    putf(e->out, "  %.*s = icmp ne ptr %.*s, null\n", S(allocated), S(memory));
+    branch_if(e, allocated, free_label, freed);
+    begin_block(e, free_label);
+    Str size = temp_name(e);
+    putf(e->out, "  %.*s = call i64 @llvm.coro.size.i64()\n", S(size));
+    CoCall releaser = {};
+    bool sized = true;
+    if (!coroutine_deallocation(&e->typer, e->co, &releaser, &sized)) {
+        fail(e, "a coroutine whose promise's operator delete is not followed");
+        return;
+    }
+    if (releaser.fn == 0) {
+        putf(e->out, "  call void @\"??3@YAXPEAX_K@Z\"(ptr %.*s, i64 %.*s)\n", S(memory), S(size));
+    } else {
+        Val released[2] = {};
+        released[0].text = memory;
+        released[0].type = type_pointer(s, type_builtin(s, Builtin::Void));
+        released[0].scalar = scalar_of(s, released[0].type);
+        released[1].text = size;
+        released[1].type = type_builtin(s, Builtin::ULongLong);
+        released[1].scalar = scalar_of(s, released[1].type);
+        call_given(e, node, releaser.fn, releaser.inst, type_builtin(s, Builtin::Void), released, sized ? 2 : 1, Str{});
+        if (e->why != nullptr) return;
+        ensure_block(e);
+    }
+    branch(e, freed);
+    begin_block(e, freed);
 }
 
 // The coroutine's end: the body's end, final_suspend awaited, the promise destroyed and the
@@ -20532,36 +20719,8 @@ static void co_end(Emit* e, u32 node, Str returned, const Passing& result) {
     begin_block(e, e->co_cleanup);
     if (needs_destruction(s, e->co.promise, 0)) destroy_object(e, e->co_promise, e->co.promise, 0);
     destroy_down_to(e, 0);  // (the parameters' copies)
-    ensure_block(e);
-    u32 free_label = e->labels++;
-    u32 freed = e->labels++;
-    put(e->out, str_lit("  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)\n"));
-    put(e->out, str_lit("  %coro.allocated = icmp ne ptr %coro.free, null\n"));
-    branch_if(e, str_lit("%coro.allocated"), free_label, freed);
-    begin_block(e, free_label);
-    put(e->out, str_lit("  %coro.freed.size = call i64 @llvm.coro.size.i64()\n"));
-    CoCall releaser = {};
-    bool sized = true;
-    if (!coroutine_deallocation(&e->typer, e->co, &releaser, &sized)) {
-        fail(e, "a coroutine whose promise's operator delete is not followed");
-        return;
-    }
-    if (releaser.fn == 0) {
-        put(e->out, str_lit("  call void @\"??3@YAXPEAX_K@Z\"(ptr %coro.free, i64 %coro.freed.size)\n"));
-    } else {
-        Val released[2] = {};
-        released[0].text = str_lit("%coro.free");
-        released[0].type = type_pointer(s, type_builtin(s, Builtin::Void));
-        released[0].scalar = scalar_of(s, released[0].type);
-        released[1].text = str_lit("%coro.freed.size");
-        released[1].type = type_builtin(s, Builtin::ULongLong);
-        released[1].scalar = scalar_of(s, released[1].type);
-        call_given(e, node, releaser.fn, releaser.inst, type_builtin(s, Builtin::Void), released, sized ? 2 : 1, Str{});
-        if (e->why != nullptr) return;
-        ensure_block(e);
-    }
-    branch(e, freed);
-    begin_block(e, freed);
+    co_free_frame(e, node);
+    if (e->why != nullptr) return;
     branch(e, e->co_ret);
     begin_block(e, e->co_ret);
     put(e->out, str_lit("  %coro.end = call i1 @llvm.coro.end(ptr null, i1 false, token none)\n"));
@@ -23519,7 +23678,11 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
                 bool lasting = e->static_members.len != 0;
                 Str held_at = lasting ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);
                 // (From a list, "const TArray<UObject*>& Assets = { SelectedAsset };": the list.)
+                // ("const std::initializer_list<T>& r = {a, b};": its elements last as long.)
+                QualType list_element = 0;
+                e->list_lives = !lasting && is_initializer_list(s, referred, &list_element);
                 construct_into(e, referred, p->nodes.data[d.init].kind == NodeKind::InitList ? d.init : init, false, held_at);
+                e->list_lives = false;
                 if (e->why != nullptr) return;
                 ensure_block(e);
                 putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(held_at), S(address));
@@ -28611,6 +28774,27 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
     return emit_call(e, node, 0, 0, 0, false, args, argc, false);
 }
 
+
+// Writes the instruction sets `e`'s function turned out to need after its parameters: those of
+// its calls of the compiler's own functions ("sha1rnds4" through a macro, "_mm_sha1rnds4_epu32"),
+// which a function may use anywhere with MSVC and without which LLVM selects no instruction, and
+// AVX where a value is in a ymm register (in_ymm). (After the build's own, kBuildFeatures.)
+static void put_needed_features(Emit* e) {
+    if (e->why != nullptr || e->features == 0 || e->features_at == 0) return;
+    u64 mark = arena_pos(e->scratch);
+    putf(e->scratch, " \"target-features\"=\"%s", kBuildFeatures);
+    const char* names[] = {"+sha", "+aes", "+pclmul", "+f16c", "+avx", "+avx2", "+fma", "+bmi", "+bmi2", "+lzcnt", "+xsave", "+rdrnd", "+rdseed"};
+    for (u32 i = 0; i < 13; ++i) {
+        if (e->features & (1u << i)) putf(e->scratch, ",%s", names[i]);
+    }
+    put(e->scratch, str_lit("\""));
+    u64 len = arena_pos(e->scratch) - mark;
+    u64 tail = arena_pos(e->out) - e->features_at;
+    arena_push(e->out, len, 1);
+    std::memmove(e->out->base + e->features_at + len, e->out->base + e->features_at, tail);
+    std::memcpy(e->out->base + e->features_at, e->scratch->base + mark, len);
+}
+
 // The function of the lambda Module::lambdas has at `index`, written before the function it
 // is in: that one's text so far is set aside, and put back after it. False, with *why set and
 // nothing written, if it cannot be generated.
@@ -28674,6 +28858,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             if (rc.kind == TypeKind::Closure && e->why == nullptr) returned_closure(e, ft.a, ln.last);
         }
         Passing result = result_passing(m, s, ft.a, e->this_class != 0);
+        if (in_ymm(result.scalar)) e->features |= kFeatureAvx;
         if (m->debug) {
             char* lambda_name = static_cast<char*>(arena_push(m->scratch, 24, 1));
             int lambda_len = std::snprintf(lambda_name, 24, "lambda.%u", info.number);
@@ -28734,7 +28919,10 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                 } else {
                     put(e->out, str_from_cstr(passed[count].how == kPassAddress ? "ptr" : reg_type(passed[count].scalar)));
                 }
-                putf(e->out, " %%a%u", count);
+                // (A coroutine's parameter with a destructor, given in a register: as for a function's.)
+                const bool spilled = passed[count].how == kPassCoerced && needs_destruction(s, s->type_lists.data[ft.b + count], 0) &&
+                                     has_coroutine_operator(p, ln.last, 0);
+                putf(e->out, spilled ? " %%a%u.in" : " %%a%u", count);
                 ++count;
             }
         }
@@ -28742,6 +28930,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         if (ft.flags & kTypeVariadic) put(e->out, str_lit(", ..."));
         e->coroutine = has_coroutine_operator(p, ln.last, 0);
         put(e->out, str_lit(")"));
+        e->features_at = arena_pos(e->out);
         if (parse_optimize_off_at(p, ln.tok)) put(e->out, str_lit(" noinline optnone"));
         put(e->out, e->coroutine ? str_lit(" presplitcoroutine {\nL0:\n") : str_lit(" {\nL0:\n"));
         e->labels = 1;
@@ -28795,6 +28984,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         }
         u32 params_from = e->clean_count;
         for (u32 i = 0; i < count && e->why == nullptr; ++i) {
+            if (e->coroutine) spill_parameter(e, i, s->type_lists.data[ft.b + i], &passed[i]);
             put(e->out, str_lit("  "));
             put_slot(e, params[i]);
             if (passed[i].how == kPassScalar) {
@@ -28901,6 +29091,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
         }
         put(e->out, str_lit("}\n\n"));
+        put_needed_features(e);
     }
     if (e->eh_begun) e->m->eh_pool_used = e->eh_first;
     bool ok = e->why == nullptr;
@@ -29318,10 +29509,6 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
 // The instruction sets a function asks for with "__attribute__((__target__("f16c")))", as
 // clang's headers declare their intrinsics: written after its parameters as LLVM's
 // "target-features" ("+f16c"), without which its instructions are not selected.
-// What the build's backend is given for every function (-msse4.2): a function's own
-// "target-features" replace those rather than add to them, so they are written first, as clang
-// writes every function's, and the function's own after them.
-constexpr const char* kBuildFeatures = "+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87";
 
 // How function `fn` is to be inlined, as clang writes it: "alwaysinline" where a declaration
 // says "__forceinline" (Unreal's FORCEINLINE), "noinline" where one says
@@ -29624,6 +29811,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         bool is_constructor = d.name == kNameConstructor;
         e->vectorcall = (ft.flags & kTypeVectorcall) != 0;
         if (!is_constructor) result = vectorcall_result(s, e->vectorcall, returned, has_this, result);
+        if (in_ymm(result.scalar)) e->features |= kFeatureAvx;
         if (is_constructor) {
             // A constructor returns the object's address.
             if (plain_layout(s, e->this_class) == nullptr) fail(e, "a constructor of a class that is not plain");
@@ -29707,6 +29895,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
                 if (closure_size(e, s->type_lists.data[ft.b + i], &size, &align)) passed[i] = param_passing(e->m, s, s->type_lists.data[ft.b + i]);
             }
             passed[i] = vectorcall_param(s, ft, i, has_this, passed[i]);
+            if (e->vectorcall && in_ymm(passed[i].scalar)) e->features |= kFeatureAvx;
             if (passed[i].how == kPassBad && e->why == nullptr) {
                 fail(e, "a parameter of this type");
             } else if (passed[i].how == kPassScalar) {
@@ -29715,7 +29904,11 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
                 put(e->out, str_from_cstr(passed[i].how == kPassAddress ? "ptr" : reg_type(passed[i].scalar)));
                 if (passed[i].how == kPassCoerced && passed[i].scalar.kind == kHva) put(e->out, str_lit(" inreg"));
             }
-            putf(e->out, " %%a%u", i);
+            // (A coroutine's parameter with a destructor, given in a register: it is put in memory
+            // as "%a", and is then as one passed by address, of which the coroutine takes a copy.)
+            const bool spilled = passed[i].how == kPassCoerced && needs_destruction(s, s->type_lists.data[ft.b + i], 0) &&
+                                 d.init != 0 && has_coroutine_operator(p, d.init, 0);
+            putf(e->out, spilled ? " %%a%u.in" : " %%a%u", i);
         }
         // (A constructor of a class with virtual bases is told last whether it makes the whole object.)
         if (is_constructor && constructor_takes_flag(s, fn, inst)) put(e->out, str_lit(", i32 %is_most_derived"));
@@ -29740,6 +29933,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         }
         u32 params_from = e->clean_count;
         for (u32 i = 0; i < count && e->why == nullptr; ++i) {
+            if (e->coroutine) spill_parameter(e, i, s->type_lists.data[ft.b + i], &passed[i]);
             put(e->out, str_lit("  "));
             put_slot(e, params[i]);
             QualType param_type = s->type_lists.data[ft.b + i];
@@ -29903,24 +30097,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
         }
         put(e->out, str_lit("}\n\n"));
-        if (e->why == nullptr && e->features != 0 && e->features_at != 0) {
-            // The instruction sets its calls of the compiler's own functions need ("sha1rnds4"
-            // through a macro, "_mm_sha1rnds4_epu32"), which a function may use anywhere with
-            // MSVC: without them LLVM selects no instruction for the call. (After the build's
-            // own, kBuildFeatures.)
-            u64 mark = arena_pos(e->scratch);
-            putf(e->scratch, " \"target-features\"=\"%s", kBuildFeatures);
-            const char* names[] = {"+sha", "+aes", "+pclmul", "+f16c", "+avx", "+avx2", "+fma", "+bmi", "+bmi2", "+lzcnt", "+xsave", "+rdrnd", "+rdseed"};
-            for (u32 i = 0; i < 13; ++i) {
-                if (e->features & (1u << i)) putf(e->scratch, ",%s", names[i]);
-            }
-            put(e->scratch, str_lit("\""));
-            u64 len = arena_pos(e->scratch) - mark;
-            u64 tail = arena_pos(e->out) - e->features_at;
-            arena_push(e->out, len, 1);
-            std::memmove(e->out->base + e->features_at + len, e->out->base + e->features_at, tail);
-            std::memcpy(e->out->base + e->features_at, e->scratch->base + mark, len);
-        }
+        put_needed_features(e);
         if (e->why == nullptr && comdat) putf(e->out, "$\"%.*s\" = comdat any\n\n", S(name));
     }
     if (e->eh_begun) e->m->eh_pool_used = e->eh_first;
@@ -33587,7 +33764,9 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, i64 adjust, i32 vtor
     u64 ret_at = arena_pos(m->scratch);
     if (sret) putf(m->scratch, ", ptr sret([%u x i8]) align %u %%ret", result.size, result.align);
     Str ret = Str{reinterpret_cast<const char*>(m->scratch->base) + ret_at, arena_pos(m->scratch) - ret_at};
-    putf(m->out, "define linkonce_odr dso_local %.*s @\"%.*s\"(ptr %%this%.*s%.*s) comdat {\nL0:\n", S(returned), S(name), S(ret), S(params));
+    putf(m->out, "define linkonce_odr dso_local %.*s @\"%.*s\"(ptr %%this%.*s%.*s)", S(returned), S(name), S(ret), S(params));
+    put_forwarded_features(m->out, result.scalar);
+    put(m->out, str_lit(" comdat {\nL0:\n"));
     put_thunk_this(m->out, adjust, vtordisp);
     bool value = !str_eq(returned, str_lit("void"));
     putf(m->out, "  %s%scall %.*s @\"%.*s\"(ptr %%t0%.*s", value ? "%t1 = " : "", sig != 0 ? "" : "tail ", S(returned), S(target), S(ret));
@@ -34786,8 +34965,9 @@ static bool eh_throw_info(Emit* e, QualType thrown, QualType* made_out, u64* siz
             fail(e, "a thrown pointer to a class whose bases are not followed");
             return false;
         }
-        // (A pointer, or nullptr, may be caught as void* too.)
-        if (e->why == nullptr && (tc.kind == TypeKind::Pointer || type == type_builtin(s, Builtin::NullPtr))) list[count++] = eh_catchable(e, type_pointer(s, type_builtin(s, Builtin::Void)), whole, 1, Str{}, size);
+        // (A pointer to an object, or nullptr, may be caught as void* too; one to a function may not.)
+        if (e->why == nullptr && (tc.kind == TypeKind::Pointer ? canonical_type(s, tc.a).kind != TypeKind::Function : type == type_builtin(s, Builtin::NullPtr)))
+            list[count++] = eh_catchable(e, type_pointer(s, type_builtin(s, Builtin::Void)), whole, 1, Str{}, size);
         if (e->why != nullptr) return false;
     }
     // The CatchableTypeArray and the ThrowInfo.
@@ -35107,13 +35287,13 @@ static u32 eh_node(Emit* e, Str at, Str flag, Str held, QualType type, u32 pad, 
     Module* m = e->m;
     for (u32 i = e->eh_count, seen = 0; i-- > 0 && seen < 16; ++seen) {
         const EhNode& n = m->eh_pool.data[e->eh_first + i];
-        if (n.type == type && n.pad == pad && n.next == next && n.part == part && str_eq(n.at, at) && str_eq(n.flag, flag) && str_eq(n.held, held)) return i + 1;
+        if (n.type == type && n.pad == pad && n.next == next && n.part == part && n.framed == e->co_framed && str_eq(n.at, at) && str_eq(n.flag, flag) && str_eq(n.held, held)) return i + 1;
     }
     if (e->eh_first + e->eh_count >= m->eh_pool.capacity) {
         fail(e, "this many objects to destroy as an exception passes");
         return 0;
     }
-    m->eh_pool.data[e->eh_first + e->eh_count] = EhNode{at, flag, held, type, pad, next, e->labels++, part, 0};
+    m->eh_pool.data[e->eh_first + e->eh_count] = EhNode{at, flag, held, type, pad, next, e->labels++, part, 0, e->co_framed};
     m->eh_pool_used = e->eh_first + ++e->eh_count;
     return e->eh_count;
 }
@@ -35426,7 +35606,7 @@ static void eh_end(Emit* e) {
             call_undoing(e, n.type, n.at);
         } else if (n.part == kPartFinally) {
             run_finally(e, n.at, true);
-        } else if (n.type == 0 && n.part != kPartCall) {
+        } else if (n.type == 0 && n.part != kPartCall && n.part != kPartFrame) {
             use_intrinsic(e, "void @__std_terminate()");
             putf(e->out, "  call void @__std_terminate() [ \"funclet\"(token %%cl%u) ]\n  unreachable\n", n.label);
             e->terminated = true;
@@ -35476,6 +35656,8 @@ static void eh_end(Emit* e) {
         } else if (n.part == kPartCall) {
             // (One with a flag, made only where it says.)
             if (n.flag.len != 0) call_undoing(e, n.type, n.at);
+        } else if (n.part == kPartFrame) {
+            co_free_frame(e, e->co_node);
         } else if (n.part != kPartFinally) {
             destroy_object(e, at, n.type, 0);
         }
@@ -35653,7 +35835,8 @@ void try_block(Emit* e, u32 block, u32 ctor, bool rethrow) {
         u32 decl = 0;
         if (handler_block != 0 && p->nodes.data[handler_block].kind == NodeKind::DeclStmt) {
             const Node& ds = p->nodes.data[handler_block];
-            if (ds.extra > ds.ref) decl = ds.ref;
+            // (The handler's variable is declared last: "catch (void (*f)(int))" declares the pointer's parameter first.)
+            if (ds.extra > ds.ref) decl = ds.extra - 1;
             handler_block = ds.next;
         }
         u32 pad = first_pad + i;
@@ -35675,6 +35858,14 @@ void try_block(Emit* e, u32 block, u32 ctor, bool rethrow) {
             if (is_reference(s, type)) {
                 flags |= 8;
                 caught = canonical_type(s, type).a;
+            }
+            // (A reference to an array or a function is caught by the pointer's descriptor, as clang has it.)
+            if (const Type held = canonical_type(s, caught); held.kind == TypeKind::Array) {
+                // (A reference to an array has no qualifiers of its elements in the flags:
+                // "catch (const char (&)[4])" takes a "char*" and no "const char*".)
+                caught = type_pointer(s, is_reference(s, type) ? canonical(s, held.a) & ~kQualMask : held.a);
+            } else if (held.kind == TypeKind::Function) {
+                caught = type_pointer(s, caught & ~kQualMask);
             }
             Type ct = canonical_type(s, caught);
             if (ct.kind == TypeKind::Pointer) {

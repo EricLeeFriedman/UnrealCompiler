@@ -83,12 +83,12 @@ L12:
   call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m4)
   br label %L2
 L2:
-  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %coro.allocated = icmp ne ptr %coro.free, null
-  br i1 %coro.allocated, label %L14, label %L15
+  %t15 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t16 = icmp ne ptr %t15, null
+  br i1 %t16, label %L14, label %L15
 L14:
-  %coro.freed.size = call i64 @llvm.coro.size.i64()
-  call void @"??3promise_type@T@@SAXPEAX@Z"(ptr %coro.free)
+  %t17 = call i64 @llvm.coro.size.i64()
+  call void @"??3promise_type@T@@SAXPEAX@Z"(ptr %t15)
   br label %L15
 L15:
   br label %L3
@@ -208,19 +208,19 @@ L16:
   call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m12)
   br label %L2
 L2:
-  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %coro.allocated = icmp ne ptr %coro.free, null
-  br i1 %coro.allocated, label %L18, label %L19
+  %t21 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t22 = icmp ne ptr %t21, null
+  br i1 %t22, label %L18, label %L19
 L18:
-  %coro.freed.size = call i64 @llvm.coro.size.i64()
-  call void @"??3@YAXPEAX_K@Z"(ptr %coro.free, i64 %coro.freed.size)
+  %t23 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t21, i64 %t23)
   br label %L19
 L19:
   br label %L3
 L3:
   %coro.end = call i1 @llvm.coro.end(ptr null, i1 false, token none)
-  %t21 = load i64, ptr %m0, align 8
-  ret i64 %t21
+  %t24 = load i64, ptr %m0, align 8
+  ret i64 %t24
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {

@@ -390,12 +390,12 @@ L34:
   call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m16)
   br label %L2
 L2:
-  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %coro.allocated = icmp ne ptr %coro.free, null
-  br i1 %coro.allocated, label %L36, label %L37
+  %t184 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t185 = icmp ne ptr %t184, null
+  br i1 %t185, label %L36, label %L37
 L36:
-  %coro.freed.size = call i64 @llvm.coro.size.i64()
-  call void @"??3@YAXPEAX_K@Z"(ptr %coro.free, i64 %coro.freed.size)
+  %t186 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t184, i64 %t186)
   br label %L37
 L37:
   br label %L3

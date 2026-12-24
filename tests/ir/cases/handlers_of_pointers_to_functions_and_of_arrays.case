@@ -1,0 +1,19 @@
+struct S { int m; int f(char) { return 3; } };
+void g(int) {}
+int run() {
+  int a[3] = {4, 5, 6};
+  int total = 0;
+  for (int k = 0; k < 4; ++k) {
+    try {
+      if (k == 0) throw a;
+      if (k == 1) throw &g;
+      if (k == 2) throw &S::f;
+      throw &S::m;
+    }
+    catch (int held[3]) { total += held[0]; }
+    catch (void (*)(int)) { total += 10; }
+    catch (int (S::*method)(char)) { S s; total += (s.*method)('a') * 100; }
+    catch (int S::*) { total += 1000; }
+  }
+  return total;
+}

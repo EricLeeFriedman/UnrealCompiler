@@ -1,0 +1,7 @@
+int f1(int x) { return x; }
+int run() {
+  int total = 0;
+  try { throw &f1; } catch (void*) { total += 1; } catch (const void*) { total += 2; } catch (int (&)(int)) { total += 4; } catch (...) { total += 8; }
+  try { throw "abc"; } catch (char*) { total += 16; } catch (const char (&)[4]) { total += 32; } catch (const char* p) { total += 64 * (p[0] == 'a'); }
+  return total;
+}

@@ -5528,12 +5528,42 @@ void base_members_of_using(Sema* s, u32* decl, u32* inst) {
 
 namespace {
 
+// Of a class's functions of one name from `found` that take no arguments and all have a ref-qualifier,
+// the one called for an object of qualifiers `quals`, an rvalue or not. 0 if that is not certain.
+static u32 pick_by_ref_qualifier(Sema* s, u32 found, u32 inst, u32 quals, bool rvalue) {
+    const Parser* p = s->p;
+    u32 best = 0;
+    u32 best_rank = 0;
+    for (u32 x = found; x != 0; x = p->decls.data[x].prev_named) {
+        if (p->decls.data[x].scope != p->decls.data[found].scope) continue;
+        const QualType type = p->decls.data[x].kind == DeclKind::Function ? expr_decl_type(s, x, inst) : 0;
+        if (type == 0 || is_unresolved(s, type)) return 0;
+        const Type f = canonical_type(s, type);
+        if (f.kind != TypeKind::Function || f.c != 0 || !(f.flags & (kTypeRefLValue | kTypeRefRValue)) || (f.flags & (kTypeVolatile | kTypeVariadic))) return 0;
+        const bool is_const = (f.flags & kTypeConst) != 0;
+        const bool takes_rvalue = (f.flags & kTypeRefRValue) != 0;
+        if ((quals & kQualVolatile) != 0 || ((quals & kQualConst) != 0 && !is_const)) continue;
+        if (rvalue ? !takes_rvalue && !is_const : takes_rvalue) continue;
+        // (An rvalue is bound by "&&" before "const &"; then the one with fewer qualifiers is the better.)
+        const u32 rank = 1u + (rvalue && takes_rvalue ? 2u : 0u) + (is_const ? 0u : 1u);
+        if (rank > best_rank) best = x;
+        if (rank > best_rank) best_rank = rank;
+    }
+    return best;
+}
+
 // The operator-> a class object is given, from its declarations from `found`: as
 // pick_function picks it, or the only one, a template whose arguments are all defaults
 // ("template <class T2 = T, enable_if_t<...> = 0> T2* operator->() const", std::shared_ptr's).
 // *inst becomes the template's instance.
 static u32 pick_arrow(Sema* s, u32 found, u32* inst, u32 quals, u8 category, bool* certain) {
+    // (Of several with ref-qualifiers, the one for an object that is an rvalue or not.)
     u32 fn = pick_function(s, found, *inst, 0, quals, category, certain);
+    if (fn != 0 && *certain) return fn;
+    if (const u32 by_ref = pick_by_ref_qualifier(s, found, *inst, quals, category != kLvalue); by_ref != 0) {
+        *certain = true;
+        return by_ref;
+    }
     if (fn != 0) return fn;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[found];
@@ -7995,12 +8025,12 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     }
     list.list_count = static_cast<u8>(items < 255 ? items : 255);
     if (list.list_lists != 0 && list.list_rows == 0 && !uniform) {
-        u32 deep = 0;
+        u32 levels = 0;
         u32 budget = 64;
-        const QualType leaf = list_leaf_type(t, node, depth, &deep, &budget);
-        if (leaf != 0 && deep >= 3) {
+        const QualType leaf = list_leaf_type(t, node, depth, &levels, &budget);
+        if (leaf != 0 && levels >= 3) {
             list.list_deep = leaf;
-            list.list_depth = static_cast<u8>(deep);
+            list.list_depth = static_cast<u8>(levels);
         }
     }
     if (items != 1) {
@@ -9164,7 +9194,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             // (Through an object's operator->, and what that returns, down to a pointer.)
             for (u32 steps = 0; steps < 8 && written.type != 0 && canonical_type(s, written.type).kind == TypeKind::Record; ++steps) {
                 u32 arrow_inst = 0;
-                u32 arrow = body_arrow_function(s, written.type, written.category != kLvalue, &arrow_inst);
+                u32 arrow = body_arrow_function(s, written.category != kLvalue ? type_reference(s, written.type, true) : written.type, &arrow_inst);
                 QualType arrow_type = arrow != 0 ? expr_decl_type(s, arrow, arrow_inst) : 0;
                 const Type at = arrow_type != 0 && !is_unresolved(s, arrow_type) ? canonical_type(s, arrow_type) : Type{};
                 written = at.kind == TypeKind::Function ? of_declared(s, at.a, false) : unknown();

@@ -969,13 +969,18 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
             if (arg.reserved == kArgFunction) {
                 // A function's address: "$1" and the function's whole name. For a parameter
                 // declared "auto", "$M" and the type it turned out to have come first.
+                // (A member function's: "$H", "$I" or "$J" where its class has the multiple, the virtual or the unspecified inheritance
+                // model, and after the name the pointer's other fields, one to three, each zero.)
+                u32 model = 0;
+                if (vt.kind == TypeKind::MemberPointer && !inheritance_model(s, vt.b, &model)) return false;
                 if (m->auto_value) {
                     put(m, str_lit("$M"));
                     if (!put_type(m, canonical(s, arg.type), false)) return false;
-                    put(m, '1');
                 } else {
-                    put(m, str_lit("$1"));
+                    put(m, '$');
                 }
+                put(m, "1HIJ"[model]);
+                const Str fields = Str{"A@A@A@", u64{model} * 2};
                 u32 fn = static_cast<u32>(arg.value);
                 u32 fn_inst = static_cast<u32>(arg.value >> 32);
                 const Decl& fd = s->p->decls.data[fn];
@@ -996,6 +1001,7 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                         put(m, str_lit("$B"));
                         put_number(m, static_cast<i64>(slot) * 8);
                         put(m, str_lit("AA"));
+                        put(m, fields);
                         return true;
                     }
                 }
@@ -1006,6 +1012,7 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 const bool named = mangle_function(m, fn);
                 m->inst = outer_inst;
                 m->part_home = outer_part;
+                put(m, fields);
                 return named;
             }
             if (m->auto_value && (vt.kind == TypeKind::Builtin || vt.kind == TypeKind::Enum || arg.type == 0) && arg.reserved != kArgFloating) {
@@ -1056,8 +1063,15 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 return true;
             }
             if (vt.kind == TypeKind::MemberPointer && !m->auto_value && arg.reserved == 0) {
-                // A null pointer to a member: a data member's is -1 ("$0?0@"), a member function's zero ("$0A@").
-                put(m, type_of(s, canonical(s, vt.a)).kind == TypeKind::Function ? str_lit("$0A@") : str_lit("$0?0@"));
+                // A null pointer to a member: a data member's is -1 ("$0?0@"), a member function's zero ("$0A@", or by its class's inheritance
+                // model "$HA@" or "$IA@A@").
+                u32 model = 0;
+                const bool function = type_of(s, canonical(s, vt.a)).kind == TypeKind::Function;
+                if (function && inheritance_model(s, vt.b, &model) && (model == 1 || model == 2)) {
+                    put(m, model == 1 ? str_lit("$HA@") : str_lit("$IA@A@"));
+                    return true;
+                }
+                put(m, function ? str_lit("$0A@") : str_lit("$0?0@"));
                 return true;
             }
             if (arg.type != 0 && vt.kind != TypeKind::Builtin && vt.kind != TypeKind::Enum) return false;

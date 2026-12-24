@@ -43,7 +43,7 @@ L0:
   %this.addr = alloca ptr, align 8
   %v17 = alloca i32, align 4
   %v18 = alloca ptr, align 8
-  %v19 = alloca ptr, align 8
+  %v19 = alloca i32, align 4
   store ptr %this, ptr %this.addr, align 8
   store i32 0, ptr %v17, align 4
   %t0 = load ptr, ptr %this.addr, align 8
@@ -70,19 +70,18 @@ L7:
 L2:
   %cs2 = catchswitch within none [label %L8, label %L9] unwind label %L1
 L8:
-  %cp8 = catchpad within %cs2 [ptr @"??_R0H@8", i32 8, ptr %v19]
-  %t9 = load ptr, ptr %v19, align 8
-  %t10 = load i32, ptr %t9, align 4
-  store i32 %t10, ptr %v17, align 4
+  %cp8 = catchpad within %cs2 [ptr @"??_R0H@8", i32 0, ptr null]
+  %t9 = sub nsw i32 0, 2
+  store i32 %t9, ptr %v17, align 4
   catchret from %cp8 to label %L3
 L9:
   %cp9 = catchpad within %cs2 [ptr null, i32 64, ptr null]
-  %t11 = sub nsw i32 0, 1
-  store i32 %t11, ptr %v17, align 4
+  %t10 = sub nsw i32 0, 1
+  store i32 %t10, ptr %v17, align 4
   catchret from %cp9 to label %L3
 L3:
-  %t12 = load i32, ptr %v17, align 4
-  ret i32 %t12
+  %t11 = load i32, ptr %v17, align 4
+  ret i32 %t11
 L1:
   %cl1 = cleanuppad within none []
   call void @__std_terminate() [ "funclet"(token %cl1) ]

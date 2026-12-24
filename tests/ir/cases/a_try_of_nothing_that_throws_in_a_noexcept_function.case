@@ -15,8 +15,8 @@ struct Text {
         int n = 0;
         try {
             for (const char* at = c_str(); *at; ++at) ++n;
-        } catch (const int& code) {
-            n = code;
+        } catch (int) {
+            n = -2;
         } catch (...) {
             n = -1;
         }

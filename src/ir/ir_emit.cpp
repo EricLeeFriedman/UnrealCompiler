@@ -9558,7 +9558,7 @@ Val name_expr(Emit* e, u32 node) {
     if (named_kind == DeclKind::FunctionTemplate || (named_kind == DeclKind::Function && tok_is(e->s, n.tok + 1, Tok::Less) && skip_template_args(e->s, n.tok + 1) != 0)) {
         return template_id_address(e, node);
     }
-    if (u32 fn = 0, fn_inst = 0; named_kind == DeclKind::Function && body_callee(&e->typer, node, &fn, &fn_inst)) {
+    if (u32 fn = 0, fn_inst = 0; (named_kind == DeclKind::Function || named_kind == DeclKind::UsingDecl) && body_callee(&e->typer, node, &fn, &fn_inst)) {
         // The name several functions go by, given to a parameter that settled which: that one.
         QualType type = decl_type(e->s, fn, fn_inst);
         if (type != 0 && !is_unresolved(e->s, type) && (home_scope(e->s->p, fn).kind != ScopeKind::Class || has_specifier(e->s, member_declaration(e->s, fn, fn_inst), Kw::static_))) {

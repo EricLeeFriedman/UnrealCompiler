@@ -18859,10 +18859,10 @@ static bool static_member_functions(Typer* t, const Node& nn, u32* fns, QualType
     Sema* s = t->s;
     const Parser* p = s->p;
     *count = 0;
-    if (nn.extra == 0 || nn.extra == nn.tok || tok_is(s, nn.tok + 1, Tok::Less)) return false;
+    if (tok_is(s, nn.tok + 1, Tok::Less)) return false;
     u32 found = 0;
     u32 inst = 0;
-    if (!resolve_name(t, nn, &found, &inst) || found == 0 || p->decls.data[found].name == 0) return false;
+    if (!resolve_name(t, nn, &found, &inst) || found == 0 || !using_base_function(s, &found, &inst) || p->decls.data[found].name == 0) return false;
     u32 scope = p->decls.data[found].scope;
     if (p->scopes.data[scope].kind != ScopeKind::Class) return false;
     const u32* latest = p->names.find((u64{scope} << 32) | p->decls.data[found].name);
@@ -19136,11 +19136,11 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             u32 set_insts[4] = {};
             QualType set_pointers[4] = {};
             u32 set_count = 0;
-            if (value.type == 0 && !direct && argument_function_set(t, init, &set_name, set_fns, set_insts, set_pointers, &set_count)) {
-                // "K b = f;" of several functions: the constructor chosen for a pointer to one picks it, as below.
+            if (value.type == 0 && ((direct && names_functions(p, init)) || argument_function_set(t, init, &set_name, set_fns, set_insts, set_pointers, &set_count))) {
+                // "K b = f;" and "(K)f" of several functions: the constructor chosen for a pointer to one picks it, as below.
                 first_arg = init;
                 one_written = true;
-                copy_init = true;
+                copy_init = !direct;
             } else if (value.type == 0) {
                 return unknown_result;
             }

@@ -804,6 +804,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UnusedParameter: return "unused parameter";
         case DiagCode::DeprecatedDeclaration: return "a function, variable or member marked deprecated is used";
         case DiagCode::UnusedVariable: return "a local variable is never used";
+        case DiagCode::UnusedResult: return "the result is thrown away, and the function or its type says it must be used";
         case DiagCode::DeprecatedCopy: return "the implicit copy constructor of this class is deprecated: it declares a copy assignment operator or a destructor";
         case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
         case DiagCode::IncompleteType: return "sizeof or alignof of a class that is never defined";
@@ -826,6 +827,9 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::FunctionConflicting: return "a function is declared again with a different type";
         case DiagCode::FunctionOnlyAttribute: return "this attribute applies to functions only";
         case DiagCode::IgnoredFunctionAttribute: return "this attribute applies to functions only and is ignored here";
+        case DiagCode::AttributeNeedsExternalName: return "this attribute needs a variable or function that other files can see";
+        case DiagCode::AttributeIndexOutOfBounds: return "this attribute names a parameter that the function does not have";
+        case DiagCode::AttributeArgumentCount: return "this attribute does not take that number of arguments";
         case DiagCode::MemberRedeclared: return "a member of this name, or a function with these parameters, is already declared in the class";
         case DiagCode::SpecifiersDoNotFit: return "these specifiers do not go together, or not with this declaration";
         case DiagCode::SpecialFunctionForm: return "a constructor, destructor, conversion or operator function cannot be declared so";

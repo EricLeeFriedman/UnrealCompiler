@@ -563,6 +563,7 @@ enum class DiagCode : u16 {
     FormatExtraArguments,
     FormatArgumentType,
     DeprecatedCopy,
+    UnusedResult,
     ImplicitFallthrough,
     IncompleteType,
     MemberWithoutObject,
@@ -619,6 +620,9 @@ enum class DiagCode : u16 {
     MemberOfItsOwnClass,
     FunctionOnlyAttribute,
     IgnoredFunctionAttribute,
+    AttributeNeedsExternalName,
+    AttributeIndexOutOfBounds,
+    AttributeArgumentCount,
     Count,
 };
 struct SemaDiag {

@@ -8121,12 +8121,15 @@ static bool implicit_assignment_call(Typer* t, u32 node, const Node& callee, con
     bool can_move = false;
     bool templates = false;
     QualType self = canonical(s, type_record(s, qc.a, qc.d)) & ~kQualMask;
-    if (callee.next == 0 || p->nodes.data[callee.next].next != 0 || !assignment_members(s, self, &declares, &can_move, &templates) || declares || templates) return false;
-    *out = unknown();
+    if (callee.next == 0 || p->nodes.data[callee.next].next != 0 || !assignment_members(s, self, &declares, &can_move, &templates) || declares) return false;
     Expr from = type_expr(t, callee.next, depth + 1);
+    const bool same = from.type != 0 && (canonical(s, from.type) & ~kQualMask) == self;
+    // (Beside others it declares, "void operator=(const std::string&)" or a template: for an object of the class itself that the copy or the
+    // move it is given takes as it is, "PluginLoader::operator=(V)" of a const V.)
+    if (templates && !(same && (from.category == kLvalue ? (qt_quals(canonical(s, from.type)) & kQualConst) != 0 : can_move))) return false;
+    *out = unknown();
     if (from.type == 0) return true;
     const Type fc = canonical_type(s, from.type);
-    bool same = (canonical(s, from.type) & ~kQualMask) == self;
     bool derived = same;
     Why base_why = Why::None;
     if (!derived && fc.kind == TypeKind::Record && !is_base_of(s, Entity{qc.a, qc.d}, Entity{fc.a, fc.d}, &derived, &base_why, 0)) derived = false;
@@ -8840,7 +8843,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 Found has = lookup_in_class(s, qc.a, qc.d, named, &found, &inst, &why, 0);
                 if (has == Found::Yes) own_operator = true;
                 Expr assigned = {};
-                if (has == Found::No && !t->in_template && named == kNameOperatorTok + static_cast<u32>(Tok::Equal) &&
+                if (has != Found::Unknown && !t->in_template && named == kNameOperatorTok + static_cast<u32>(Tok::Equal) &&
                     implicit_assignment_call(t, node, callee, qc, depth, &assigned)) {
                     return assigned;
                 }
@@ -8884,7 +8887,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 if (in_class == Found::Unknown) return unknown();
                 own_operator = in_class == Found::Yes;
                 Expr assigned = {};
-                if (in_class == Found::No && !t->in_template && operator_name == kNameOperatorTok + static_cast<u32>(Tok::Equal) && own.kind == TypeKind::Record &&
+                if (!t->in_template && operator_name == kNameOperatorTok + static_cast<u32>(Tok::Equal) && own.kind == TypeKind::Record &&
                     implicit_assignment_call(t, node, callee, own, depth, &assigned)) {
                     return assigned;
                 }
@@ -9177,26 +9180,15 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             u32 quals = 0;
             u8 cat = 0;
             Type qc = {};
-            if (object_class(t, target->first, target->op == static_cast<u16>(Tok::Arrow), &cls, &quals, &cat, depth + 1)) qc = canonical_type(s, type_record(s, cls.decl, cls.inst));
-            if (qc.kind == TypeKind::Record && target->tok >= 2 && tok_is(s, target->tok - 1, Tok::ColonColon)) {
-                u32 start = target->tok - 2;  // (the qualifier's first name)
-                for (u32 steps = 0; steps < 8 && start >= 2 && tok_is(s, start - 1, Tok::ColonColon) && tok_at(s, start - 2).kind == Tok::Identifier; ++steps) start -= 2;
-                QualType qualifier = 0;
-                bool is_namespace = false;
-                Why why = Why::None;
-                qc = {};
-                bool is_name = tok_at(s, start).kind == Tok::Identifier;
-                // (One name is the object's class's own before the context's: a "Base" that a base has too.)
-                if (is_name && start + 2 == target->tok) qualifier = object_qualifier_named(t, cls, tok_at(s, start).ident);
-                if (is_name && (qualifier != 0 || read_qualifier(s, start, target->tok - 1, t->env, &qualifier, &is_namespace, &why)) && !is_namespace &&
-                    qualifier != 0 && !is_unresolved(s, qualifier)) {
-                    qc = canonical_type(s, qualifier);
-                }
+            const bool qualified = target->tok >= 2 && tok_is(s, target->tok - 1, Tok::ColonColon);
+            if (qualified ? qualified_member_class(t, *target, target->tok, &cls, &quals, &cat, depth + 1)
+                          : object_class(t, target->first, target->op == static_cast<u16>(Tok::Arrow), &cls, &quals, &cat, depth + 1)) {
+                qc = canonical_type(s, type_record(s, cls.decl, cls.inst));
             }
             u32 found_assign = 0;
             u32 found_inst = 0;
             Why look_why = Why::None;
-            if (qc.kind == TypeKind::Record && lookup_in_class(s, qc.a, qc.d, kNameOperatorTok + static_cast<u32>(Tok::Equal), &found_assign, &found_inst, &look_why, 0) == Found::No) {
+            if (qc.kind == TypeKind::Record && lookup_in_class(s, qc.a, qc.d, kNameOperatorTok + static_cast<u32>(Tok::Equal), &found_assign, &found_inst, &look_why, 0) != Found::Unknown) {
                 Expr assigned = {};
                 if (implicit_assignment_call(t, node, *target, qc, depth, &assigned)) return assigned;
             }
@@ -11127,6 +11119,19 @@ Expr class_assignment(Sema* s, const Expr& a, const Expr& b) {
     return lvalue(self);
 }
 
+// Whether "a = b", two objects of class `self`, calls an operator= template of the class over the copy or move assignment it is given:
+// one that binds b without the const the copy's "const X&" adds, "template <class U> X& operator=(U&&)" given an lvalue that is not
+// const. (`can_move`: the class is given a move assignment, which takes what is no lvalue as well as any template.)
+static bool template_takes_better(Sema* s, u32 function, const Expr* operands, QualType self, bool can_move) {
+    if (operands[1].category == kLvalue ? (qt_quals(canonical(s, operands[1].type)) & kQualConst) != 0 : can_move) return false;
+    const OverloadResult r = resolve_operator(s, function, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
+    const QualType type = r.kind == Overload::Chosen && r.decl != 0 ? decl_type(s, r.decl, r.inst) : 0;
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c == 0) return false;
+    const Type taken = canonical_type(s, s->type_lists.data[ft.b + ft.c - 1]);
+    return (taken.kind == TypeKind::LValueRef || taken.kind == TypeKind::RValueRef) && canonical(s, taken.a) == self;
+}
+
 // Whether class `def` declares a constructor.
 static bool declares_constructor(Sema* s, u32 def) {
     u32 scope = s->p->decls.data[def].own_scope;
@@ -13004,7 +13009,8 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                 bool only_templates = false;
                 QualType whole = canonical(s, operands[0].type) & ~kQualMask;
                 if (quick.type == 0 && operands[1].type != 0 && (canonical(s, operands[1].type) & ~kQualMask) == whole &&
-                    assignment_members(s, whole, &only_declares, &only_move, &only_templates) && !only_declares && only_templates) {
+                    assignment_members(s, whole, &only_declares, &only_move, &only_templates) && !only_declares && only_templates &&
+                    !template_takes_better(s, t->function, operands, whole, only_move)) {
                     quick = lvalue(whole);
                 }
                 // (Or a value of another type that none of the templates takes, which a

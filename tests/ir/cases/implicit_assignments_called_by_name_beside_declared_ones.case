@@ -1,0 +1,8 @@
+// The assignment a class is given, called by name through a template's instance or beside others the class declares.
+template<class T> struct AR { T* p; int n; AR():p(0),n(0){} AR(T*a,int b):p(a),n(b){} };
+template<class T> struct MR : AR<const T> { MR(){} MR(T*a,int b):AR<const T>(a,b){} };
+template<class T> struct OW : MR<T> { OW(){} OW(T*a,int n):MR<T>(a,n){} OW(OW&&o){*this=static_cast<OW&&>(o);} OW& operator=(OW&&Other){ this->MR<T>::operator=(Other); Other.MR<T>::operator=(MR<T>()); return *this; } };
+struct Pl { int k; Pl():k(0){} void operator=(const int&x){k=x;} };
+template<class D> struct St : D { template<class T> void set(const T&V){ D::operator=(V); } };
+struct Op { int h; int v; Op():h(0),v(0){} Op(int x):h(1),v(x){} Op(const Op&)=default; Op& operator=(const Op&)=default; template<class U> Op& operator=(U&&u){h=2;v=u;return *this;} };
+int run(){ int a[2]={5,7}; OW<int> x(a,2); OW<int> y; y=static_cast<OW<int>&&>(x); St<Pl> s; s.set(Pl()); s.set(4); St<Op> o; o.set(Op(9)); return y.p[1]+y.n*10+x.n*100+s.k+o.v*1000+o.h*100000; }

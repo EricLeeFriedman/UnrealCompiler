@@ -617,8 +617,8 @@ struct Emit {
     bool seh_left;               //   and whether a "__leave" has left it
     u32 seh_depth;               // how many "__try" blocks this is inside
     u32 finally_count;           // how many "__finally" blocks are waiting, among the clean_count
-    Str seh_code;                // in an "__except" block: the slot the exception's code is in
-    bool seh_code_used;
+    bool seh_handling;           // in an "__except" block,
+    Str seh_code;                //   the slot the exception's code is in, once the block asks
     u32 seh_leave;               // inside a "__try" block: the label "__leave" goes to (0 outside one)
     u32 seh_escaped[32];          // the variables of the function its filters name, by their declarations,
     u32 seh_escaped_count;       //   given to llvm.localescape in order (a filter's index into them),
@@ -14216,9 +14216,9 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     if ((code_asked || info_asked) && argc == 0) {
         // GetExceptionInformation() and GetExceptionCode() in a filter: the EXCEPTION_POINTERS
         // the filter is given, and the code in the EXCEPTION_RECORD it points to first.
-        if (e->seh_code.len != 0 && !e->seh_filter && code_asked) {
+        if (e->seh_handling && !e->seh_filter && code_asked) {
             ensure_block(e);
-            e->seh_code_used = true;
+            if (e->seh_code.len == 0) e->seh_code = temp_slot(e, 4, 4);
             v.text = temp_name(e);
             putf(e->out, "  %.*s = load i32, ptr %.*s, align 4\n", S(v.text), S(e->seh_code));
             return v;
@@ -34914,16 +34914,15 @@ void seh_try_statement(Emit* e, u32 node) {
     e->terminated = true;
     begin_block(e, handler_block);
     const Str outer_code = e->seh_code;
-    const bool outer_used = e->seh_code_used;
-    e->seh_code = temp_slot(e, 4, 4);
-    e->seh_code_used = false;
+    const bool outer_handling = e->seh_handling;
+    e->seh_code = Str{};
+    e->seh_handling = true;
     statement(e, block);
     const Str code_slot = e->seh_code;
-    const bool code_used = e->seh_code_used;
     e->seh_code = outer_code;
-    e->seh_code_used = outer_used;
+    e->seh_handling = outer_handling;
     if (e->why != nullptr) return;
-    if (code_used) {
+    if (code_slot.len != 0) {
         // (The code is the pad's to give: kept before it is left.)
         use_intrinsic(e, "i32 @llvm.eh.exceptioncode(token)");
         const Str code = temp_name(e);

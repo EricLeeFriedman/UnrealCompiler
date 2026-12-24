@@ -324,13 +324,17 @@ STOPS = (
 
 
 # And in the optimized program.
+# The stop is in the function that is called: Visual Studio puts a breakpoint on a line of an inlined function at the start of
+# the caller (with LLVM's object as well), or never stops at it (cl.exe's). And what it is asked for a value in an inlined
+# function's frame it looks up in the caller, cl.exe's object or ours: those values are for cdb to read.
 INLINED_STOPS = (
-    ("in-outer", "outer-return", {"a": "1", "made": "11", "holder.kept": "1"}),
+    ("in-stop", "stop-here", {"x": "5"}),
 )
+INLINED_STACK = "stop < [Inline Frame] Holder::inner < [Inline Frame] outer < main < "
 
 
-def visual_studio(folders, all_stops, out):
-    """What is wrong with what Visual Studio shows of each program."""
+def visual_studio(folders, all_stops, out, stack=""):
+    """What is wrong with what Visual Studio shows of each program; each call stack is to start with `stack`."""
     script = pathlib.Path(__file__).with_name("visual_studio.ps1")
     stops = ";".join(f"{name}:{LINE[line]}:{'|'.join(values)}" for name, line, values in all_stops)
     command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Folders", ",".join(map(str, folders)), "-Stops", stops, "-Out", str(out)]
@@ -354,6 +358,8 @@ def visual_studio(folders, all_stops, out):
             if (folder.name, name, "stack") not in seen:
                 wrong.append(f"{folder.name}: {name}: it does not stop there")
                 continue
+            if not seen[folder.name, name, "stack"].startswith(stack):
+                wrong.append(f"{folder.name}: {name}: the call stack is {seen[folder.name, name, 'stack']}, not {stack}")
             wrong += [f"{folder.name}: {name}: {what} is {seen.get((folder.name, name, what))}, not {value}" for what, value in values.items()
                       if value not in (seen.get((folder.name, name, what)) or "").split()[-1:]]
     return wrong
@@ -411,7 +417,7 @@ def main():
             print("---- what cdb said\n" + out + "\n----", flush=True)
     if args.visual_studio:
         wrong = visual_studio([work / name for name, *_ in BUILDS], STOPS, work / "visual-studio.txt")
-        wrong += visual_studio([work / f"inlined-{name}" for name, backend, *_ in BUILDS if backend != "llvm"], INLINED_STOPS, work / "visual-studio-inlined.txt")
+        wrong += visual_studio([work / f"inlined-{name}" for name, backend, *_ in BUILDS if backend != "llvm"], INLINED_STOPS, work / "visual-studio-inlined.txt", INLINED_STACK)
         print("Visual Studio: " + ("everything is as it should be" if not wrong else "\n  ".join(["not as it should be", *wrong])), flush=True)
         failed = failed or bool(wrong)
     return 1 if failed else 0

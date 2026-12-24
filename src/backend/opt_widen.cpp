@@ -114,11 +114,13 @@ bool widen_counter(Widen* w, u32 phi) {
         if (first != second && is_outside(w, first ? inst.b : inst.a, header)) w->counter_of[i] = phi + 1;
     }
     auto from_outside = [&](u32 e) { return !dominates(&w->g, header, w->g.place[b->extra.data[insts[phi].a + 2 * e + 1]]); };
+    // (Nothing can be made at the end of a block that chooses a handler.)
+    auto has_room = [&](u32 block) { return insts[b->blocks.data[block].first_inst + b->blocks.data[block].inst_count - 1].op != OP_CATCHSWITCH; };
     bool fits = true;
     for (u32 e = 0; e < insts[phi].b; e++) {
         const Operand v = b->extra.data[insts[phi].a + 2 * e];
         const u32 from = b->extra.data[insts[phi].a + 2 * e + 1];
-        if (w->g.place[from] == OPT_NONE) fits = false;
+        if (w->g.place[from] == OPT_NONE || !has_room(from)) fits = false;
         else if (from_outside(e)) fits &= op_kind(v) != OPK_GLOBAL && (!is_value(v) || op_payload(v) - 1 != b->blocks.data[from].first_inst + b->blocks.data[from].inst_count - 1);
         else if (is_member(w, v, phi) && op_payload(v) - 1 != phi) need(w, v, phi);
         else fits = false;
@@ -133,7 +135,9 @@ bool widen_counter(Widen* w, u32 phi) {
         }
         if (inst.op != OP_PHI || i == phi) continue;
         for (u32 e = 0; e < inst.b; e++) {
-            if (is_member(w, b->extra.data[inst.a + 2 * e], phi)) cost += in_loop(w->g.place[b->extra.data[inst.a + 2 * e + 1]]);
+            if (!is_member(w, b->extra.data[inst.a + 2 * e], phi)) continue;
+            cost += in_loop(w->g.place[b->extra.data[inst.a + 2 * e + 1]]);
+            fits &= has_room(b->extra.data[inst.a + 2 * e + 1]);
         }
     }
     // (An inner counter may start at this one, and have been widened.)

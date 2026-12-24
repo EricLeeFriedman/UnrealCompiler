@@ -1388,6 +1388,20 @@ static bool deduce_bound(Deduction* d, u32 bound_param, u64 count) {
     return bind_slot(d, slot, converted);
 }
 
+// Whether no number given to a parameter declared "auto" stands where the pattern names a value parameter of another
+// type: "K<V>" with "template <char V>" is not made K<1>, [temp.deduct.type]/19. (Among the arguments of a template-id
+// alone: a specialization's own argument, "template <long L> struct P<L>", is converted, as clang has it.)
+static bool auto_types_fit(Sema* s, const TArg* pattern, u32 np, const TArg* args, u32 na) {
+    for (u32 i = 0; i < np && i < na; ++i) {
+        const TArg& arg = args[i];
+        if (pattern[i].kind != ArgKind::ValueParam || arg.kind != ArgKind::Value || arg.reserved2 != kArgAutoType || arg.reserved != 0 || arg.type == 0) continue;
+        const QualType own = decl_type_written(s, static_cast<u32>(pattern[i].value));
+        const TypeKind kind = own != 0 && !is_unresolved(s, own) ? canonical_type(s, own).kind : TypeKind::Param;
+        if ((kind == TypeKind::Builtin || kind == TypeKind::Enum) && (canonical(s, own) & ~kQualMask) != (canonical(s, arg.type) & ~kQualMask)) return false;
+    }
+    return true;
+}
+
 bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
     Sema* s = d->s;
     if (depth > 64) return false;
@@ -1582,7 +1596,8 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                 temp_end(temp);
                 return ok;
             }
-            return deduce_list(d, s->targs.data + pin.first_arg, pin.arg_count, s->targs.data + ain.first_arg, ain.arg_count);
+            return auto_types_fit(s, s->targs.data + pin.first_arg, pin.arg_count, s->targs.data + ain.first_arg, ain.arg_count) &&
+                   deduce_list(d, s->targs.data + pin.first_arg, pin.arg_count, s->targs.data + ain.first_arg, ain.arg_count);
         }
         default: return false;
     }
@@ -1615,6 +1630,9 @@ bool deduce_arg(Deduction* d, const TArg& pattern, const TArg& arg) {
                 QualType declared = decl_type_written(s, static_cast<u32>(pattern.value));
                 const TypeKind kind = declared != 0 && is_unresolved(s, declared) ? canonical_type(s, declared).kind : TypeKind::Builtin;
                 if (kind == TypeKind::Pointer || kind == TypeKind::MemberPointer) return deduce_type(d, declared, canonical(s, arg.type) & ~kQualMask, 0);
+                // (And "template <class T, T V>" given the number of a parameter declared "auto", whose type is its
+                // own: T is that type.)
+                if (kind == TypeKind::Param) return deduce_type(d, declared, canonical(s, arg.type) & ~kQualMask, 0);
             }
             return true;
         }

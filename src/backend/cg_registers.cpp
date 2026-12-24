@@ -702,6 +702,8 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         r->tried = push_array_zero<u8>(c->scratch, n);
         if (c->lend.registers) lendable = find_lendable(r);
     }
+    // For a debugger a variable keeps its place after its last use, in code that nobody optimized.
+    const bool keep = c->cg->keep_variables || (c->m->fn_attrs[c->m->symbols[c->f->symbol].attrs].flags & FA_OPTNONE);
     // First what is worth saving and restoring a register for by itself. Then the others, for as long as all that are left
     // are worth it together: they may share one.
     u32 left = 0;
@@ -720,8 +722,8 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         if (again && (k >= MOST_VARS || v->reg != NO_REG || v->is_alloca || (v->only_wanted && !v->past_a_call))) continue;
         // (A coroutine's variables are found from the address of its frame, which a debugger needs to the end too.)
         const bool frame = is_value(c->f->coro_frame) && v->inst == op_payload(c->f->coro_frame) - 1;
-        const bool whole = v->is_alloca || (frame && c->cg->keep_variables && !v->only_wanted);  // (in one register from its first block to its last)
-        if (whole && c->cg->keep_variables) v->last = max_of(v->last, (c->parts.count ? c->parts[0].last : c->order_count) - 1);
+        const bool whole = v->is_alloca || (frame && keep && !v->only_wanted);  // (in one register from its first block to its last)
+        if (whole && keep) v->last = max_of(v->last, (c->parts.count ? c->parts[0].last : c->order_count) - 1);
         // (Those that are only wanted come last. Without its phi's register such a value is no variable.)
         if (v->only_wanted) c->values[v->inst].var = 0;
         if (k >= MOST_VARS && !v->only_wanted) continue;

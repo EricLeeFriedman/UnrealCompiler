@@ -19,8 +19,8 @@ namespace {
 enum : u32 { SUB_SYMBOLS = 0xF1, SUB_LINES = 0xF2, SUB_STRINGS = 0xF3, SUB_FILES = 0xF4, SUB_INLINED = 0xF6 };
 enum : u16 {
     S_FRAMEPROC = 0x1012, S_OBJNAME = 0x1101, S_THUNK32 = 0x1102, S_COMPILE3 = 0x113C, S_LPROC32_ID = 0x1146, S_GPROC32_ID = 0x1147,
-    S_PROC_ID_END = 0x114F, S_UDT = 0x1108, S_LOCAL = 0x113E, S_BLOCK32 = 0x1103, S_END = 0x0006, S_INLINESITE = 0x114D, S_INLINESITE_END = 0x114E,
-    S_CONSTANT = 0x1107, S_LDATA32 = 0x110C, S_GDATA32 = 0x110D, S_LTHREAD32 = 0x1112, S_GTHREAD32 = 0x1113, S_DEFRANGE_REGISTER = 0x1141, S_DEFRANGE_FRAMEPOINTER_REL = 0x1142,
+    S_PROC_ID_END = 0x114F, S_UDT = 0x1108, S_CONSTANT = 0x1107, S_LOCAL = 0x113E, S_BLOCK32 = 0x1103, S_END = 0x0006, S_INLINESITE = 0x114D, S_INLINESITE_END = 0x114E,
+    S_LDATA32 = 0x110C, S_GDATA32 = 0x110D, S_LTHREAD32 = 0x1112, S_GTHREAD32 = 0x1113, S_DEFRANGE_REGISTER = 0x1141, S_DEFRANGE_FRAMEPOINTER_REL = 0x1142,
     S_DEFRANGE_SUBFIELD_REGISTER = 0x1143,    S_DEFRANGE_REGISTER_REL = 0x1145, S_BUILDINFO = 0x114C,
 };
 enum : u8 { PROC_HAS_FP = 0x01, PROC_NORETURN = 0x08, PROC_NOINLINE = 0x40, PROC_OPTIMIZED = 0x80 };
@@ -47,6 +47,7 @@ struct Global {
     u32 symbol, type, scope;
     u32 function;  // the one it is declared in (a static variable); 0: none
     bool local;    // only this module sees it
+    u64 value;     // of one without a symbol, a constant that has no storage
 };
 UC_ASSERT_PLAIN_DATA(Global);
 
@@ -363,6 +364,25 @@ void put_var_ranges(Writer* w, u32 symbol, Slice<const VarRange> ranges, const S
     }
 }
 
+void put_constant(Writer* w, const NamedConstant& c) {
+    const u32 record = begin_record(w, S_CONSTANT);
+    put32(w, c.type);
+    const i64 v = static_cast<i64>(c.value);
+    if (c.value < 0x8000) {
+        put16(w, static_cast<u16>(c.value));
+    } else if (c.is_signed) {
+        const u32 size = v == static_cast<i8>(v) ? 1 : v == static_cast<i16>(v) ? 2 : v == static_cast<i32>(v) ? 4 : 8;
+        put16(w, size == 1 ? 0x8000 : size == 2 ? 0x8001 : size == 4 ? 0x8003 : 0x8009);
+        put(w, &c.value, size);
+    } else {
+        const u32 size = c.value <= 0xFFFF ? 2 : c.value <= 0xFFFFFFFF ? 4 : 8;
+        put16(w, size == 2 ? 0x8002 : size == 4 ? 0x8004 : 0x800A);
+        put(w, &c.value, size);
+    }
+    put_name(w, c.name);
+    end_record(w, record);
+}
+
 // A variable of the function, or, with `in`, of a block that has that code in part `part`. With `site` it is of a call that
 // was inlined, whose code is there.
 void put_variable(Writer* w, const FunctionCode& code, u32 symbol, const VarPlace& place, const Local& local, u32 part, const Stretch* in, const Stretch* site) {
@@ -376,7 +396,7 @@ void put_variable(Writer* w, const FunctionCode& code, u32 symbol, const VarPlac
         last_funclet = part ? part + 1 : 1;
     }
     const Slice<const VarRange> ranges = {w->cg->var_ranges.data + place.first_range, place.reg == VAR_IN_RANGES ? place.range_count : 0};
-    bool nowhere = place.reg == VAR_NOWHERE || start >= end;
+    bool nowhere = place.reg == VAR_NOWHERE || place.reg == VAR_CONSTANT || start >= end;
     if (place.reg == VAR_IN_RANGES) {
         nowhere = true;
         if (site) in = site;
@@ -389,6 +409,15 @@ void put_variable(Writer* w, const FunctionCode& code, u32 symbol, const VarPlac
             clip(in, &from, &to);
             nowhere = from >= to;
         }
+    }
+    if (place.reg == VAR_CONSTANT && types_is_integer(&w->types, local.type)) {
+        NamedConstant c = {};
+        c.name = local.name;
+        c.type = type;
+        c.is_signed = types_is_signed(&w->types, local.type);
+        c.value = c.is_signed || place.size == 8 ? static_cast<u64>(place.value) : static_cast<u64>(place.value) & ((u64{1} << place.size * 8) - 1);
+        put_constant(w, c);
+        return;
     }
     enum : u16 { IS_PARAMETER = 1, IS_OPTIMIZED_OUT = 0x100 };
     u32 record = begin_record(w, S_LOCAL);
@@ -444,21 +473,34 @@ void put_variables(Writer* w, const FunctionCode& code, u32 symbol, u32 first_lo
 
 // ---- global and static variables ------------------------------------------------------------------
 
+// The value of a constant without storage: "!DIExpression(DW_OP_constu, 42, DW_OP_stack_value)".
+bool read_constant(Str expression, u64* value) {
+    const Str start = str_lit("!DIExpression(DW_OP_constu, "), end = str_lit(", DW_OP_stack_value)");
+    if (expression.len <= start.len + end.len || memcmp(expression.data, start.data, start.len) != 0) return false;
+    if (memcmp(expression.data + expression.len - end.len, end.data, end.len) != 0) return false;
+    for (u64 i = start.len; i < expression.len - end.len; i++) {
+        const char c = expression.data[i];
+        if (c < '0' || c > '9') return false;
+        *value = *value * 10 + static_cast<u64>(c - '0');
+    }
+    return true;
+}
+
 // Reads the compile unit's list of variables, which has their order; a symbol names the entry that describes it.
 void read_globals(Writer* w) {
     const Module* m = w->m;
+    const Str list = md_list(m, md_field(md_line(m, m->compile_unit), str_lit("globals")));
     w->globals.init(w->arena, m->debug_globals.count);
-    if (!m->debug_globals.count) return;
+    if (!list.len) return;
     u32* symbol_of = push_array_zero<u32>(w->arena, u64{m->metadata.count} + 1);  // by node
     for (const DebugGlobal& global : m->debug_globals) {
         if (global.node <= m->metadata.count) symbol_of[global.node] = global.symbol;
     }
-    Str list = md_list(m, md_field(md_line(m, m->compile_unit), str_lit("globals")));
     u32 node = 0;
     for (u64 at = 0; md_list_next(list, &at, &node);) {
         u32 symbol = node <= m->metadata.count ? symbol_of[node] : 0;
-        if (!symbol || m->symbols.data[symbol].linkage == L_AVAILABLE_EXTERNALLY) continue;
         Global g = {};
+        if (symbol ? m->symbols.data[symbol].linkage == L_AVAILABLE_EXTERNALLY : !read_constant(md_field(md_line(m, node), str_lit("expr")), &g.value)) continue;
         g.symbol = symbol;
         u32 declaration = 0;
         MdField field = {};
@@ -473,6 +515,10 @@ void read_globals(Writer* w) {
         // Of a class's variable, the declaration in the class says which class.
         if (declaration) g.scope = md_ref(md_field(md_line(m, declaration), str_lit("scope")));
         g.function = md_function_of(m, g.scope);
+        if (!symbol && g.function) {  // (beside those outside functions, by its own name)
+            g.function = 0;
+            g.scope = 0;
+        }
         w->static_count += g.function != 0;
         w->globals.push(g);
     }
@@ -487,39 +533,33 @@ void read_globals(Writer* w) {
     for (u32 i = 0; i < w->globals.count; i++) w->globals.data[i] = unsorted[static_cast<u32>(keys[i])];
 }
 
-// Whether a variable's type is a number or an enumeration, under what else is said of it.
-bool is_number(const Writer* w, u32 type) {
-    for (u32 left = 100; type && left; left--) {
-        Str line = md_line(w->m, type), kind = md_kind(line);
-        if (str_eq(kind, str_lit("DIBasicType"))) return !str_eq(md_field(line, str_lit("encoding")), str_lit("DW_ATE_float"));
-        if (!str_eq(kind, str_lit("DIDerivedType"))) return str_eq(kind, str_lit("DICompositeType")) && str_eq(md_field(line, str_lit("tag")), str_lit("DW_TAG_enumeration_type"));
-        Str tag = md_field(line, str_lit("tag"));
-        if (!str_eq(tag, str_lit("DW_TAG_const_type")) && !str_eq(tag, str_lit("DW_TAG_typedef"))) return false;
-        type = md_ref(md_field(line, str_lit("baseType")));
-    }
-    return false;
-}
-
 // A variable the optimizer dropped is a value without a place, when it is a constant number, and nothing otherwise.
 void put_dropped(Writer* w, const Global& g, u32 type, Str name) {
     const Symbol& s = w->m->symbols.data[g.symbol];
     const Variable& v = w->m->variables.data[s.body];
-    if (!(s.flags & SF_CONSTANT) || v.reloc_count || !is_number(w, g.type) || (v.size != 1 && v.size != 2 && v.size != 4 && v.size != 8)) return;
-    u64 value = 0;
-    if (!v.zero) memcpy(&value, w->m->data.data + v.data, v.size);
-    u32 record = begin_record(w, S_CONSTANT);
-    put32(w, type);
-    if (value < 0x8000) {
-        put16(w, static_cast<u16>(value));
-    } else {
-        put16(w, v.size == 8 ? 0x800A : v.size == 4 ? 0x8004 : 0x8002);  // (LF_UQUADWORD, LF_ULONG, LF_USHORT: the type says how to read it)
-        for (u32 k = 0; k < (v.size == 8 ? 4u : v.size == 4 ? 2u : 1u); k++) put16(w, static_cast<u16>(value >> (16 * k)));
+    if (!(s.flags & SF_CONSTANT) || v.reloc_count || !types_is_integer(&w->types, g.type) || (v.size != 1 && v.size != 2 && v.size != 4 && v.size != 8)) return;
+    NamedConstant c = {};
+    if (!v.zero) memcpy(&c.value, w->m->data.data + v.data, v.size);
+    c.name = name;
+    c.type = type;
+    c.is_signed = types_is_signed(&w->types, g.type);
+    if (c.is_signed) {  // (extended to 64 bits)
+        const u32 unused = 64 - 8 * static_cast<u32>(v.size);
+        c.value = static_cast<u64>(static_cast<i64>(c.value << unused) >> unused);
     }
-    put_name(w, name);
-    end_record(w, record);
+    put_constant(w, c);
 }
 
 void put_global(Writer* w, const Global& g) {
+    if (!g.symbol) {
+        NamedConstant c = {};
+        c.name = types_qualified_name(&w->types, g.name, g.scope);
+        c.value = g.value;
+        c.type = types_complete(&w->types, g.type);
+        c.is_signed = types_is_signed(&w->types, g.type);
+        put_constant(w, c);
+        return;
+    }
     const Symbol& s = w->m->symbols.data[g.symbol];
     bool thread = s.tls != 0;
     u32 type = types_complete(&w->types, g.type);
@@ -753,12 +793,13 @@ void put_globals(Writer* w) {
     u32 alone = 0, count = w->globals.count - w->static_count;
     const Global* globals = w->globals.data + w->static_count;
     for (u32 i = 0; i < count; i++) alone += w->m->symbols.data[globals[i].symbol].comdat != 0;
-    if (alone < count) {
+    if (alone < count || w->types.constants.count) {
         begin_piece(w, 0);
         u32 symbols = begin_subsection(w, SUB_SYMBOLS);
         for (u32 i = 0; i < count; i++) {
             if (!w->m->symbols.data[globals[i].symbol].comdat) put_global(w, globals[i]);
         }
+        for (u32 i = 0; i < w->types.constants.count; i++) put_constant(w, types_constant(&w->types, i));
         end_subsection(w, symbols);
         end_piece(w);
     }

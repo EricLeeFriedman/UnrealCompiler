@@ -74,10 +74,11 @@ struct VarPlace {
     u8 is_near;  // not in the register but in memory, `offset` from what is in the register
     i32 offset;  // in the frame, from the stack pointer after the prologue
     u32 start, end;
+    i64 value;   // VAR_CONSTANT: what it always is
     u32 first_range, range_count;  // VAR_IN_RANGES: in Codegen::var_ranges, by `at`, then by the place, then by where they start
 };
 UC_ASSERT_PLAIN_DATA(VarPlace);
-enum : u8 { VAR_IN_RANGES = 0xFD /* see Codegen::var_ranges */, VAR_IN_FRAME = 0xFE, VAR_NOWHERE = 0xFF };
+enum : u8 { VAR_CONSTANT = 0xFC, VAR_IN_RANGES = 0xFD /* see Codegen::var_ranges */, VAR_IN_FRAME = 0xFE, VAR_NOWHERE = 0xFF };
 
 // Where some bytes of a variable are for a stretch of its function's code. A variable that the optimizer made into values
 // has any number of them.
@@ -187,8 +188,8 @@ struct Codegen {
     Array<EscapedSlot> escaped, recovers;
     SiteBlocks* site_blocks;         // by entry of Module::debug_sites, when the module has notes of values
     Array<BlockLabel> taken_blocks;  // whose address something in the module is (offset: not used)
-    // Set by the caller, for code nobody optimized: a variable of the program keeps its place after its last use, for the
-    // debugger. (With and without debug information: the code is the same.)
+    // Set by the caller, for a module nobody optimized: a variable of the program keeps its place after its last use, for the
+    // debugger. (With and without debug information: the code is the same.) An `optnone` function's do in any module.
     u8 keep_variables;
 };
 UC_ASSERT_PLAIN_DATA(Codegen);

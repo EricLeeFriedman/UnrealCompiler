@@ -117,7 +117,7 @@ def constants(frontend, backend, work):
     found = {name: value for name, _, value in info.constants}
     placed = [variable[0] for variable in info.globals]
     # (The frontend writes no variable for the constants of this file alone, `small` and `color`.)
-    if found != {"n::below": (1 << 32) - 3, "n::large": 1 << 40, "n::middle": 50000} or placed != ["n::asked"]:
+    if found != {"n::below": -3, "n::large": 1 << 40, "n::middle": 50000} or placed != ["n::asked"]:
         return f"{found} and {placed}"
     return None
 

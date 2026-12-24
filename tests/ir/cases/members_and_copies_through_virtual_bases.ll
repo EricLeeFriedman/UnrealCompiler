@@ -715,7 +715,7 @@ L0:
   %t0 = call ptr @"??0E@n0@@QEAA@XZ"(ptr %v84, i32 1)
   store i32 8, ptr %v85, align 4
   %t1 = load i32, ptr %v85, align 4
-  %t3 = icmp eq i32 %t1, -1
+  %t3 = icmp eq i32 %t1, 0
   %t5 = add i32 %t1, -16
   %t2 = insertvalue { i32, i32 } zeroinitializer, i32 %t5, 0
   %t6 = select i1 %t3, { i32, i32 } { i32 0, i32 -1 }, { i32, i32 } %t2
@@ -1811,7 +1811,7 @@ L2:
   ret i32 %t16
 L1:
   %cl1 = cleanuppad within none []
-  call void @"??3@YAXPEAX@Z"(ptr %t1) [ "funclet"(token %cl1) ]
+  call void @"??3@YAXPEAX_K@Z"(ptr %t1, i64 32) [ "funclet"(token %cl1) ]
   cleanupret from %cl1 unwind to caller
 }
 
@@ -3168,7 +3168,7 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 declare i32 @__CxxFrameHandler3(...)
 
-declare dso_local void @"??3@YAXPEAX@Z"(ptr)
+declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 
 declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 

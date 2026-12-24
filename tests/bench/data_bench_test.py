@@ -28,7 +28,7 @@ WINDOWS = ["--target=x86_64-pc-windows-msvc", "-nostdlibinc", "-isystem", SYSROO
 
 # (The interpreter takes 2 to 17 seconds for each, and in a build with sanitizers many times that, beside other tests. It runs
 # `quats` and `groups`, floats and bytes, and tests/backend/vector_test.py compares it by the operation. The two code generators run all.)
-SLOW = {"rotate", "compose", "inverse", "skin", "boxes", "angles", "colors", "text", "halves", "narrow"}
+SLOW = {"rotate", "compose", "inverse", "skin", "boxes", "angles", "colors", "text", "halves", "narrow", "moves"}
 
 
 def expected(program):

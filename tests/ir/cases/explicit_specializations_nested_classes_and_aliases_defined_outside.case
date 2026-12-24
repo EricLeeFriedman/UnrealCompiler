@@ -1,0 +1,37 @@
+// Members of an explicit specialization, and of a class inside one, defined outside it: named by the
+// specialization or by an alias of it.
+template <class T> struct Value;
+template <> struct Value<int> {
+    class Saved {
+        int m;
+    public:
+        Saved(int);
+        static Saved save(int v);
+        static bool needed(int v);
+        int restore() const;
+        ~Saved();
+    };
+    static int go(int v) { return Saved::save(v).restore() + Saved::needed(v); }
+};
+int gone = 0;
+Value<int>::Saved::Saved(int a) : m(a) {}
+Value<int>::Saved Value<int>::Saved::save(int v) { return Saved(v); }
+bool Value<int>::Saved::needed(int v) { return v > 2; }
+int Value<int>::Saved::restore() const { return m; }
+Value<int>::Saved::~Saved() { ++gone; }
+template <> struct Value<char> { class Saved; };
+class Value<char>::Saved { public: static int size(int v); char c[3]; };
+int Value<char>::Saved::size(int v) { return static_cast<int>(sizeof(Saved)) + v; }
+template <class T> struct Graph { int s; int q(); };
+template <> struct Graph<int> { int s; int z; int label(int); static int width(int); Graph(); ~Graph(); };
+using Alias = Graph<int>;
+typedef Graph<int> Defined;
+int Alias::label(int n) { return s + z + n + width(1); }
+int Defined::width(int n) { return static_cast<int>(sizeof(Graph)) + n; }
+Alias::Graph() : s(1), z(2) {}
+Defined::~Graph() { gone += 10; }
+int run() {
+    int r = Value<int>::go(5) + Value<char>::Saved::size(4);
+    { Alias a; r += 100 * a.label(3); }
+    return r + 10000 * gone;
+}

@@ -1,0 +1,19 @@
+enum class En { q = 3 };
+enum U { u = 4 };
+void thr(int k) {
+    if (k == 0) throw En::q;
+    throw u;
+}
+int run() {
+    int sum = 0;
+    for (int k = 0; k < 2; ++k) {
+        try {
+            thr(k);
+        } catch (En e) {
+            sum += static_cast<int>(e) * 10;
+        } catch (U e) {
+            sum += e;
+        }
+    }
+    return sum;
+}

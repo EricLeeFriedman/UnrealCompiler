@@ -1,0 +1,11 @@
+extern "C" void __faststorefence();
+int stored;
+int checked(int x) {
+    if (x < 0) __builtin_debugtrap();
+    return x;
+}
+int run() {
+    stored = checked(42);
+    __faststorefence();
+    return stored;
+}

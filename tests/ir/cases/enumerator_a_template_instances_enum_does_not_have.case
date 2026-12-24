@@ -1,0 +1,20 @@
+// "sizeof(E::LARGEST)" of an enum inside a class template instance that has no such name: the partial specialization is
+// not a match, so no operator~ takes the enum, and "~Mask" is the built-in one.
+template <bool B, class T = void> struct enable {};
+template <class T> struct enable<true, T> { using type = T; };
+template <bool B, class T = void> using enable_t = typename enable<B, T>::type;
+template <class E, class = void> struct is_bits { static constexpr bool value = false; };
+template <class E> struct is_bits<E, enable_t<sizeof(E::LARGEST) >= 0>> { static constexpr bool value = true; };
+template <class E, typename = enable_t<is_bits<E>::value>> constexpr E operator~(E v) { return v; }
+
+template <int N> struct Info {
+    enum Mask : unsigned long long { kMask = 7 };
+    enum Marked : unsigned long long { kBits = 7, LARGEST = 7 };
+    static long long clear(long long v) { return v & ~kMask; }
+    static long long keep(long long v) { return v & ~kBits; }
+};
+
+int run() {
+    return static_cast<int>(Info<2>::clear(61) * 1000 + Info<2>::keep(61) * 10 + is_bits<Info<3>::Mask>::value * 2 +
+                            is_bits<Info<3>::Marked>::value);
+}

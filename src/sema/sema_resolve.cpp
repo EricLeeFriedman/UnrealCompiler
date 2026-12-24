@@ -1143,7 +1143,12 @@ Named read_name(Reader* r, bool* single_param) {
                 if (named.kind == DeclKind::Class && (named.flags & kDeclHidden) && named.target != 0 && (s->p->decls.data[named.target].flags & kDeclTemplated)) {
                     tmpl = template_of_class(s, named.target);
                 }
-                if (named.kind == DeclKind::ClassTemplate && tok_is(s, t, Tok::ColonColon)) tmpl = template_key(s, decl);
+                // (Or alone, "void add(State& s)". What may be an argument for a template
+                // template parameter, "Of<State>", stays the template.)
+                if (named.kind == DeclKind::ClassTemplate && t < s->p->toks.count) {
+                    const Tok after = tok_at(s, t).kind;
+                    if (after == Tok::ColonColon || after == Tok::Amp || after == Tok::AmpAmp || after == Tok::Star || after == Tok::Identifier || after == Tok::RParen) tmpl = template_key(s, decl);
+                }
                 QualType base = tmpl != 0 ? inherited_specialization(s, r->env, tmpl) : 0;
                 if (base != 0) cur = named_type(s, base, name_tok);
             }
@@ -1928,7 +1933,8 @@ QualType adjust_parameter(Sema* s, QualType t) {
     if (c.kind == TypeKind::Array) {
         const Type& own = type_of(s, t);
         QualType element = own.kind == TypeKind::Array ? own.a : c.a;
-        return type_pointer(s, element);
+        // (Const, which a mangled name shows: "void f(int a[4])" is "?f@@YAXQEAH@Z".)
+        return type_pointer(s, element) | kQualConst;
     }
     if (c.kind == TypeKind::Function) return type_pointer(s, t & ~kQualMask);
     return t;
@@ -2825,8 +2831,10 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                     QualType defined = outside != 0 && p->decls.data[outside].init != 0 ? decl_type(s, outside, inst) : 0;
                     if (defined != 0 && !is_unresolved(s, defined) && canonical_type(s, defined).kind == TypeKind::Array && !(canonical_type(s, defined).flags & kTypeIncomplete)) result = defined;
                 }
+                // ("decltype(auto) a = (n);" too, whose initializer gives the type.)
+                const bool decltype_auto = syntax->spec_end >= syntax->spec_first + 4 && kw_at(s, syntax->spec_end - 4) == Kw::decltype_ && kw_at(s, syntax->spec_end - 2) == Kw::auto_;
                 if (d.init != 0 && !as_written && result != 0 && is_unresolved(s, result) &&
-                    (unresolved_why(s, result) == Why::Auto || unresolved_why(s, result) == Why::Template) &&
+                    (unresolved_why(s, result) == Why::Auto || unresolved_why(s, result) == Why::Template || decltype_auto) &&
                     !(d.flags & (kDeclLocal | kDeclTemplated)) &&
                     (p->scopes.data[d.scope].kind == ScopeKind::Namespace ||
                      (p->scopes.data[d.scope].kind == ScopeKind::Class && inst == 0 && p->scopes.data[d.scope].owner != 0 &&
@@ -2838,7 +2846,7 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                     // template's, "constexpr static auto ShouldChooseDefault = [](...) {...};".
                     Typer t = {};
                     body_begin_variable(s, &t, decl);
-                    QualType deduced = unresolved_why(s, result) == Why::Auto ? body_auto_type(&t, decl) : deduced_class_variable(&t, decl, 0);
+                    QualType deduced = unresolved_why(s, result) == Why::Auto || decltype_auto ? body_auto_type(&t, decl) : deduced_class_variable(&t, decl, 0);
                     if (deduced != 0 && !is_unresolved(s, deduced)) {
                         bool is_const = is_constexpr;
                         for (u32 tok = syntax->spec_first; tok < syntax->spec_end && !is_const; ++tok) is_const = kw_at(s, tok) == Kw::const_;
@@ -2864,7 +2872,7 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                     }
                 }
                 if (d.init != 0 && !as_written && inst != 0 && result != 0 && is_unresolved(s, result) &&
-                    (unresolved_why(s, result) == Why::Auto || unresolved_why(s, result) == Why::Template) &&
+                    (unresolved_why(s, result) == Why::Auto || unresolved_why(s, result) == Why::Template || decltype_auto) &&
                     d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Namespace && !(d.flags & kDeclLocal) && s->insts.data[inst].tmpl != 0 &&
                     p->decls.data[s->insts.data[inst].tmpl].kind == DeclKind::VarTemplate) {
                     // A variable template's specialization declared "auto": what its initializer makes
@@ -2972,6 +2980,11 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     s->pack_subs.truncate(s->pack_subs.count - call_subs);
     if (as_written || bound) return result;
     if (aside_packs) packs_aside_end(s, aside);
+    // (A handler of an array or a function is one of a pointer, [except.handle]/2.)
+    if (s->p->decls.data[decl].kind == DeclKind::Var && result != 0 && !is_unresolved(s, result)) {
+        const DeclSyntax* handler = syntax_or_null(s, decl);
+        if (handler != nullptr && (handler->extra & kSyntaxHandler)) result = adjust_parameter(s, result);
+    }
     info = info_of(s, decl, inst);
     info->type = result;
     info->align = max_of(info->align, align);

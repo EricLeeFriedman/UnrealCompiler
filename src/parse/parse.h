@@ -331,13 +331,16 @@ UC_ASSERT_PLAIN_DATA(ParseStats);
 enum : u32 {
     kDeferredBody = 0,      // a member function's body
     kDeferredNoexcept = 1,  // a member function's "noexcept(condition)": tok is the condition's first
+    kDeferredInit = 2,      // a data member's initializer, already parsed once: again where it names what the class declares after it
+    kDeferredLambda = 3,    // a data member's initializer with a lambda in it, passed over: parsed once, then
 };
 
 struct DeferredParse {
     u32 tok;     // where it starts
     u32 scope;   // the scope to parse it in
     u32 parent;  // the declaration its declarations are written inside
-    u32 kind;    // kDeferredBody or kDeferredNoexcept
+    u32 kind;    // one of the above
+    u32 end;     // of a kDeferredInit or kDeferredLambda: the token past it
 };
 UC_ASSERT_PLAIN_DATA(DeferredParse);
 
@@ -386,6 +389,7 @@ enum : u32 {
     kSyntaxPure = 1 << 1,      // "= 0"
     kSyntaxOverride = 1 << 2,  // override
     kSyntaxFinal = 1 << 6,     // final, sealed
+    kSyntaxHandler = 1 << 8,   // Var: a handler's, "catch (int a[3])", whose type is adjusted as a parameter's is
     kSyntaxImplicitC = 1 << 7, // Function: declared by a call: in C of a name never declared, "int f()",
                                // or of "__builtin_<f>", with c_library_signature(extra >> 8 - 1)
     kSyntaxStatic = 1 << 3,
@@ -426,6 +430,9 @@ inline constexpr u8 kClassAnonymousGlobal = 1 << 2;
 // ... an explicit instantiation, "template class X<int>;" or "extern template class X<int>;":
 // it names X<int>, made as it would be anyway, and specializes nothing.
 inline constexpr u8 kClassInstantiation = 1 << 7;
+// ... a member class defined for one instance of the class template around it, "template <>
+// struct A<int>::B { ... };": the B of that instance alone. Decl::target is the template's B.
+inline constexpr u8 kClassForInstance = 1 << 3;
 
 // Decl::reserved of a ClassTemplate: a specialization of it, explicit or partial, is declared,
 // which may declare members the template does not.
@@ -471,7 +478,9 @@ UC_ASSERT_PLAIN_DATA(PackChange);
 // The scopes a name is declared in, the first three of them, and how many there are: most names
 // are declared in one or two scopes, and an unqualified lookup asks every scope around it.
 struct NameScopes {
-    u32 count;
+    u32 count : 30;
+    u32 type_member : 1;   // some class has a type of the name
+    u32 value_member : 1;  // some class has a function, variable or template of the name
     u32 scopes[3];
 };
 UC_ASSERT_PLAIN_DATA(NameScopes);

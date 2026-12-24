@@ -83,6 +83,8 @@ void gen_shift(FnCg* c, u32 i, const Inst& inst) {
     if (ti.bits < 8) extend_reg(c, RCX, RCX, ti.bits, false, 4);
     i64 moved = 0;
     const bool constant = const_int(c, inst.a, inst.type, &moved) && ti.bits >= 32;
+    // (It has its sign above its width, which is what "ashr" moves in; "lshr" wants zeroes there.)
+    if (inst.op == OP_LSHR && ti.bits < 64) moved &= (i64{1} << ti.bits) - 1;
     Reg x = constant ? RCX : operand();
     consume(c, inst.a);
     consume(c, inst.b);
@@ -1036,7 +1038,8 @@ bool gen_min_max(FnCg* c, u32 i, const Inst& inst) {
     if (!is_deferred(c, inst.a, OP_FCMP) || (inst.type != T_FLOAT && inst.type != T_DOUBLE)) return false;
     const Inst compare = c->insts[op_payload(inst.a) - 1];
     if (compare.type != inst.type) return false;
-    const bool straight = x[0] == compare.a && x[1] == compare.b, crossed = x[0] == compare.b && x[1] == compare.a;
+    const bool straight = same_number(c->m, x[0], compare.a) && same_number(c->m, x[1], compare.b);
+    const bool crossed = same_number(c->m, x[0], compare.b) && same_number(c->m, x[1], compare.a);
     if (!straight && !crossed) return false;
     bool less = false, first_when_true = true;
     switch (compare.sub) {
@@ -1048,7 +1051,7 @@ bool gen_min_max(FnCg* c, u32 i, const Inst& inst) {
     }
     // Now: when compare.a is less (or greater) than compare.b it is `taken`, else the other.
     const Operand taken = first_when_true ? x[0] : x[1], other = first_when_true ? x[1] : x[0];
-    const bool smaller = less == (taken == compare.a);
+    const bool smaller = less == (first_when_true == straight);
     value_of(c, inst.a)->uses = 0;
     consume(c, compare.a);
     consume(c, compare.b);

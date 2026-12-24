@@ -1,0 +1,33 @@
+// "P->Base::m" where Base is an alias of a base class declared in the function, or names a base
+// that is a template's instance; and an enumerator named through an object and its enumeration.
+struct Link { int* common = nullptr; int get() { return *common; } };
+struct Entry : Link {
+    Entry* before = nullptr;
+    int find(Entry* p) {
+        using Base = Link;
+        for (; p != nullptr; p = p->before) {
+            if (p->Base::common) {
+                Base::common = p->Base::common;
+                return p->Base::get();
+            }
+        }
+        return -1;
+    }
+};
+template <class T> struct Holder { T held; };
+struct Whole : Holder<int> {
+    void set(Whole* p, int v) { using Base = Holder; p->Base::held = v; }
+    int get(Whole* p) { using Base = Holder<int>; return p->Base::held; }
+};
+struct Check { enum Error { None, First, Second }; int n = 0; };
+int run() {
+    int v = 20;
+    Entry a, b;
+    a.common = &v;
+    b.before = &a;
+    Whole w;
+    w.set(&w, 3);
+    Check c;
+    Check* p = &c;
+    return b.find(&b) + w.get(&w) + 100 * c.Error::Second + 1000 * p->Error::First + 10000 * (b.common == &v);
+}

@@ -1,0 +1,30 @@
+// A data member's initializer is read as if it stood at the class's end: a lambda in it too names the class's own member, declared
+// after it, before a variable outside.
+int last = 1;
+int zero = 100;
+struct Held {
+    int first = [] { return last; }();
+    static const int last = 4;
+    int second = [this](int by) { return zero * by + more(); }(5);
+    int (*twice)(int) = [](int n) { return n * 2; }, listed = 3;
+    int zero = 0;
+    int more() { return 7 + nested; }
+    int nested = [this] {
+        auto inner = [this] { return listed + last; };
+        return inner();
+    }();
+};
+template <class T>
+struct Sized {
+    T value;
+    int size = [this] { return three() * bytes; }();
+    int three() { return 3; }
+    static const int bytes = sizeof(T);
+};
+
+int run() {
+    Held held = {};
+    Sized<char> small = {};
+    Sized<double> large = {};
+    return held.first + held.twice(4) * 10 + held.nested * 1000 + small.size * 100000 + large.size * 1000000;
+}

@@ -1,0 +1,30 @@
+struct A {
+  int a;
+  int b;
+};
+struct S {
+  virtual void v() {}
+  int k;
+};
+template <int A::*M>
+struct Plain {
+  static int f() { return (M == nullptr) + 2 * !M; }
+};
+template <int S::*M>
+struct Virtual {
+  static int S::*get() { return M; }
+};
+template <int (A::*F)()>
+int function() { return F == nullptr; }
+template <const int* P>
+int pointer() { return P == nullptr; }
+constexpr int A::*no_a = nullptr;
+constexpr int S::*no_s = nullptr;
+constexpr int (A::*no_f)() = nullptr;
+constexpr const int* no_p = nullptr;
+int run() {
+  int r = Plain<nullptr>::f() + 4 * Plain<no_a>::f() + 16 * Plain<&A::a>::f() + 64 * Plain<&A::b>::f();
+  r += 100 * (Virtual<nullptr>::get() == nullptr) + 200 * (Virtual<no_s>::get() == nullptr) + 400 * (Virtual<&S::k>::get() == nullptr);
+  r += 1000 * Plain<static_cast<int A::*>(nullptr)>::f();
+  return r + 10000 * function<nullptr>() + 20000 * function<no_f>() + 40000 * pointer<no_p>();
+}

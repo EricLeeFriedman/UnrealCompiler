@@ -1,0 +1,15 @@
+// A reference that adds const to an array's elements, or further in where they are pointers, binds to the
+// array itself: as a global, a static or a local, a member and a parameter.
+struct S { int v; };
+int tb[4] = {1,2,3,4};
+int* pa[2] = {tb, tb+1};
+S sa[2] = {{5},{6}};
+const int (&rka)[4] = tb;
+const int* const (&rkp)[2] = pa;
+const S (&rks)[2] = sa;
+const volatile int (&rcv)[4] = tb;
+struct H { const int (&m)[4]; const S (&s)[2]; };
+H h{tb, sa};
+int f(const int (&x)[4]) { return x[1]; }
+int g(const int* const (&x)[2]) { return *x[1]; }
+int run() { const int (&loc)[4] = tb; static const int (&st)[4] = tb; return rka[0] + *rkp[1]*10 + rks[1].v*100 + h.m[2]*1000 + h.s[0].v*10000 + f(tb)*100000 + g(pa)*1000000 + loc[3] + st[2] + rcv[0]; }

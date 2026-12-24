@@ -23,6 +23,10 @@ QualType type_member_pointer(Sema* s, QualType pointee, QualType cls);
 // The inheritance model of a class for its member pointers (MicrosoftCXXABI): 0 single,
 // 1 multiple, 2 virtual, 3 unspecified (a class that is only declared); false if the class cannot be laid out.
 bool inheritance_model(Sema* s, QualType cls, u32* model);
+// Whether the null of `type`, a pointer to a data member that is its offset alone (model 0 or 1), is 0. It is -1, as 0 is a first
+// member's offset, but not where the class has a table of virtual functions, whose place that is (MicrosoftCXXABI).
+bool null_data_member_is_zero(Sema* s, QualType type);
+inline constexpr u64 kNullDataMember = ~u64{0};  // the evaluator's null of one, and a template argument's
 QualType type_array(Sema* s, QualType element, u64 bound, bool incomplete);
 QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count, u16 flags, u32 d = 0);
 QualType type_without_noexcept(Sema* s, QualType type);  // the canonical function type with its noexcept dropped; any other type canonical
@@ -128,6 +132,9 @@ bool find_whole_binding(Sema* s, u32 inst, u32 param, TArg* out);
 // template. *outside is set if the declaration is inside a template that none of them
 // instantiates: it has to be found again, in the instance.
 u32 owner_inst(Sema* s, u32 decl, u32 inst, bool* outside);
+// The instance of a generic lambda's body, inside `inst`, for the call whose types pack_subs has bound, made if it is
+// not there; `decl` is something the body declares. 0 if no generic lambda is around it.
+u32 lambda_call_instance(Sema* s, u32 decl, u32 inst);
 // The arguments between "<" at `less` and its ">", as written and read in `env`, appended to
 // `out`: a pack expansion of a known pack is expanded. False with *why if they cannot be read.
 bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why);
@@ -170,6 +177,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
 // args, args[0].type is the function type the address is given to, which deduces too.
 enum : u32 { kDeduceAddress = 0xFFFFFFFFu };
 // The most arguments a call or an initializer may have and still be resolved.
+enum : u32 { kMaxListElems = 16 };  // of a list in braces given as an argument, the most initializers whose types are recorded (Expr::list_elems)
 enum : u32 { kMaxCallArgs = 96 };
 enum : u32 { kMaxLambdaDepth = 16 };  // lambdas written inside one another, as deep as a body is typed
 // Which of two function templates is the more specialized for a call with `argc` arguments, by
@@ -298,8 +306,12 @@ u32 inherited_constructor_path(Sema* s, QualType type, u32 home, u32 inst, QualT
 // Whether an object of class `derived` certainly has more than one subobject of class `base` (a virtual base is one
 // however often it is named): no conversion to it is unambiguous, [conv.ptr]/3.
 bool base_is_repeated(Sema* s, Entity derived, Entity base);
+// Whether class `def` takes a base's constructors with a using-declaration.
+bool class_inherits_constructors(Sema* s, u32 def);
 // Whether `base` is among the bases class `derived` itself names.
 bool is_direct_base(Sema* s, Entity derived, Entity base);
+// Whether a class is certainly not converted to its base `base` from outside the classes.
+bool base_conversion_barred(Sema* s, Entity derived, Entity base);
 // Whether `base` is `derived` or one of its bases. False with *why set if it cannot be told.
 bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth);
 // How many subobjects of class `base` an object of `derived` has, and whether one is reached through a virtual base. False where that is not known.
@@ -449,10 +461,10 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
 // A template argument that names functions of several types, a static member function's or a
 // namespace's, "I::Free" of overloaded Frees: *out a Dependent with kArgOverloads. False if not.
 bool overloads_arg(Sema* s, u32 node, Env env, TArg* out);
-// Of the functions a kArgOverloads argument names, the one of function type `target`, as a Value
+// Of the functions a kArgOverloads argument names, the one of function type `target` (with `member` of the member functions that are not static), as a Value
 // with kArgFunction. False if there is none of that type (*out a Dependent then) or if that is not
 // told (*out unchanged).
-bool overload_of_type(Sema* s, TArg set, QualType target, TArg* out);
+bool overload_of_type(Sema* s, TArg set, QualType target, bool member, TArg* out);
 // The value as a number of the given integer type's width and sign.
 Value value_convert(const Sema* s, Value v, QualType to);
 // The value of an enumerator or constant variable in an instance.
@@ -516,6 +528,16 @@ constexpr u32 kUnsettledSet = 0xFFFFFFFFu;
 // address_set of an argument that names overloaded functions: Sema::type_lists holds at `address_inst` how many, then the pointer to each.
 constexpr u32 kFunctionSet = 0xFFFFFFFEu;
 
+// Where the stack is: the frame's own address (a local's may be elsewhere, where AddressSanitizer keeps it).
+#if defined(_MSC_VER) && !defined(__clang__)
+#define UC_STACK_HERE() static_cast<u64>(reinterpret_cast<uintptr_t>(_AddressOfReturnAddress()))
+#else
+#define UC_STACK_HERE() static_cast<u64>(reinterpret_cast<uintptr_t>(__builtin_frame_address(0)))
+#endif
+
+// The most types Expr::list_row_elems holds.
+constexpr u32 kMaxListRowElems = 64;
+
 struct Expr {
     QualType type;
     u8 category;
@@ -529,7 +551,7 @@ struct Expr {
     bool list_uniform;  // they all have `type`, the first one's, as far as that was looked into
     u8 list_category;   // the first initializer's category, as `category` is
     u8 list_quals;      // and its qualifiers, which `type` leaves out
-    u8 list_nulls;      // bit i set: the i-th initializer of `list_elems` is the literal 0 or nullptr, whose type there is int or nullptr_t
+    u16 list_nulls;     // bit i set: the i-th initializer of `list_elems` is the literal 0 or nullptr, whose type there is int or nullptr_t
     bool list_zero;     // its only initializer is the literal 0 of a number's type: it fits any number, so it never narrows
     bool list_literal;  // its only initializer is an integer literal, "{1}": it fits any integer type, so it never narrows to one
     u8 list_nested;     // its only initializer is itself a list in braces: how many that one has,
@@ -541,10 +563,21 @@ struct Expr {
     QualType list_mixed[2]; // the two types they are of where they are of two and list_rows is 0, "{{1, 2.5}, {3, 4}}"
     QualType list_rows; // every initializer of those inner lists is of this one type; 0 if not so, or not
                         // looked into (more than 16 of them, or an inner list that is not flat)
+    QualType list_deep; // lists three or more deep, "{{{1, 2}, {3}}, {{4}}}": the one type of every innermost
+    u8 list_depth;      // initializer, and how many braces are around each; 0 if not so
+    u8 list_deep_widest;  // and how many the longest of the innermost lists has
     u32 list_elems;     // of a list of a few initializers none of which is a list but "{}", a pack
                         // or a null pointer constant: where their types start in Sema::type_lists,
                         // + 1, each a reference for one that is not a prvalue (an lvalue's "T&", an
                         // xvalue's "T&&"), 0 for "{}"; 0 if not recorded
+    u32 list_deep_elems; // where some initializers are lists that hold something and some are none, "{*k, {0, 0}}", and list_elems
+                        // is 0: the types as there, 0 for a list, then as many numbers, how many each list has; 0 if not recorded
+    u32 list_row_elems; // where every initializer is a list, "{{1, s}, {2, s}}": the types of what the first
+                        // list_row_count of them hold, list_row_size each, as list_elems has them; 0 if
+                        // not recorded
+    u8 list_row_count;
+    u8 list_row_size;
+    u64 list_row_nulls; // bit i set: the i-th of those is a null pointer constant, as list_nulls
     QualType list_inner;  // its only initializer is a list of one initializer that is not a list,
                           // "{{i}}": that one's type, a reference for one that is not a prvalue; 0 if not
     QualType list_inner_first;  // its only initializer is a list of two or more whose first is not a
@@ -1066,9 +1099,9 @@ struct BindingOf {
 UC_ASSERT_PLAIN_DATA(BindingOf);
 // False if the binding is not one that is followed.
 bool binding_of(Typer* t, u32 binding, BindingOf* out);
-// The operator-> of an object of class type `cls` ("p->m" calls it for the pointer), with its
-// instance in *inst; 0 if the class has none or which one is not certain.
-u32 body_arrow_function(Sema* s, QualType cls, u32* inst);
+// The operator-> of an object of class type `object` ("p->m" calls it for the pointer), or an rvalue
+// reference to one for an rvalue, with its instance in *inst; 0 if the class has none or which one is not certain.
+u32 body_arrow_function(Sema* s, QualType object, u32* inst);
 // Lambdas. How the lambda at Node `lambda` captures the variable named `name`, by its capture
 // list: 0 not at all, 1 by copy, 2 by reference. What calling it returns, worked out with `t`
 // the typer where it is written; 0 if that is not known. Whether `decl` is a variable a
@@ -1423,6 +1456,7 @@ struct OperandWanted {
     bool member;       // a pointer to a member: the right operand of "p->*m"
     bool place;        // what can be changed, by a function that gives a reference to it: "++x", "x += 1"
     Entity by;         // this conversion function, whatever the others say; 0 where it is not chosen yet
+    bool integer;      // an integer or an enumeration alone: the condition of a "switch"
 };
 UC_ASSERT_PLAIN_DATA(OperandWanted);
 // Which of the built-in operators `op` ([over.built]) takes `operands`, one of them an object of a class that has several conversion

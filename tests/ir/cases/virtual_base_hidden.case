@@ -1,0 +1,29 @@
+// What a class with virtual bases takes from them: a conversion hidden on one way, an empty
+// virtual base where one with a table is, a base that shares a class without "virtual" and the
+// casts to a reference to a virtual base.
+struct A { virtual int w() { return 1; } int v = 2; operator int() { return 3; } };
+struct B : virtual A { int w() override { return 4; } operator int() { return 5; } };
+struct D : virtual B {};
+struct Empty {};
+struct E : virtual Empty, virtual A { int w() override { return 6; } };
+struct F : virtual E {};
+struct Plain : A { int w() override { return 7; } };
+struct Shared : virtual A {};
+struct Both : Shared, Plain, virtual A {};
+struct Mid : B {};
+struct H : virtual B, Mid { int w() override { return 8; } };
+// (B comes after A's other part in Wide's object, so B's function is reached by going forward.)
+struct Pad : virtual A { int u = 9; };
+struct Wide : virtual Pad, virtual B, A {};
+int run() {
+    Wide wide;
+    D d;
+    F f;
+    Both both;
+    H h;
+    int sum = d.w() + 10 * (int)d + 100 * ((A&)d).w() + 1000 * f.w();
+    sum += 10000 * static_cast<Shared&>(both).w() + 100000 * static_cast<Plain&>(both).w();
+    sum += 1000000 * static_cast<A&>(d).v + 10000000 * static_cast<A&>(h).w();
+    sum += 100000000 * static_cast<B&>(wide).w();
+    return sum;
+}

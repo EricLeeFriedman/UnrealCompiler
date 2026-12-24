@@ -465,11 +465,17 @@ L0:
 
 define internal void @"static.end.6"() {
 L0:
-  call void @"??1T@@QEAA@XZ"(ptr @"static.75.0")
+  call void @"??1T@@QEAA@XZ"(ptr @"?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A")
   ret void
 }
 
 define internal void @"static.end.7"() {
+L0:
+  call void @"??1T@@QEAA@XZ"(ptr @"static.75.0")
+  ret void
+}
+
+define internal void @"static.end.8"() {
 L0:
   call void @"??1T@@QEAA@XZ"(ptr @"static.142.1")
   ret void
@@ -1030,7 +1036,7 @@ L1:
 L2:
   %v75 = getelementptr inbounds i8, ptr @"static.75.0", i64 0
   call void @"?mk@@YA@H@Z"(ptr sret([4 x i8]) align 4 %v75, i32 3)
-  %t6 = call i32 @atexit(ptr @"static.end.8")
+  %t6 = call i32 @atexit(ptr @"static.end.9")
   call void @_Init_thread_footer(ptr @"static.75.0.guard")
   br label %L3
 L3:
@@ -1310,15 +1316,9 @@ L7:
   ret i32 %t14
 }
 
-define internal void @"static.end.8"() {
-L0:
-  call void @"??1T@@QEAA@XZ"(ptr @"static.75.0")
-  ret void
-}
-
 define internal void @"static.end.9"() {
 L0:
-  call void @"??1T@@QEAA@XZ"(ptr @"?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A")
+  call void @"??1T@@QEAA@XZ"(ptr @"static.75.0")
   ret void
 }
 
@@ -1376,6 +1376,19 @@ declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 
 declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 
+define linkonce_odr dso_local void @"??__E?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A@@YAXXZ"() comdat {
+L0:
+  call void @"?mk@@YA@H@Z"(ptr sret([4 x i8]) align 4 @"?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A", i32 12)
+  %t0 = call i32 @atexit(ptr @"static.end.6")
+  ret void
+}
+
+$"??__E?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A@@YAXXZ" = comdat any
+
+$"?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A" = comdat any
+
+@"?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
+
 @"static.75.0" = internal global [4 x i8] zeroinitializer, align 4
 
 @"static.75.0.guard" = internal global i32 0, align 4
@@ -1387,19 +1400,6 @@ declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 @"static.144.2" = internal global [4 x i8] zeroinitializer, align 4
 
 @"static.144.2.guard" = internal global i32 0, align 4
-
-define linkonce_odr dso_local void @"??__E?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A@@YAXXZ"() comdat {
-L0:
-  call void @"?mk@@YA@H@Z"(ptr sret([4 x i8]) align 4 @"?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A", i32 12)
-  %t0 = call i32 @atexit(ptr @"static.end.9")
-  ret void
-}
-
-$"??__E?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A@@YAXXZ" = comdat any
-
-$"?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A" = comdat any
-
-@"?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

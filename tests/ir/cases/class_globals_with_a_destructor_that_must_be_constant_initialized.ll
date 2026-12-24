@@ -30,9 +30,9 @@ L0:
 
 @"?g3@@3UL@@A" = internal global [16 x i8] c"\08\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 8
 
-define internal void @"global.init.3"() {
+define internal void @"global.init.4"() {
 L0:
-  %t0 = call i32 @atexit(ptr @"static.end.2")
+  %t0 = call i32 @atexit(ptr @"static.end.3")
   ret void
 }
 
@@ -120,13 +120,13 @@ L0:
 
 define internal void @"static.end.2"() {
 L0:
-  call void @"??1L@@QEAA@XZ"(ptr @"?g3@@3UL@@A")
+  call void @"??1L@@QEAA@XZ"(ptr @"?h@H@@2UL@@A")
   ret void
 }
 
 define internal void @"static.end.3"() {
 L0:
-  call void @"??1L@@QEAA@XZ"(ptr @"?h@H@@2UL@@A")
+  call void @"??1L@@QEAA@XZ"(ptr @"?g3@@3UL@@A")
   ret void
 }
 
@@ -150,7 +150,7 @@ L0:
   call void @"global.init.0"()
   call void @"global.init.1"()
   call void @"global.init.2"()
-  call void @"global.init.3"()
+  call void @"global.init.4"()
   ret void
 }
 
@@ -170,7 +170,7 @@ $"?h@H@@2UL@@A" = comdat any
 
 define linkonce_odr dso_local void @"??__E?h@H@@2UL@@A@@YAXXZ"() comdat {
 L0:
-  %t0 = call i32 @atexit(ptr @"static.end.3")
+  %t0 = call i32 @atexit(ptr @"static.end.2")
   ret void
 }
 

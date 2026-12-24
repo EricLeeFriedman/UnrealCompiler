@@ -1,0 +1,19 @@
+// A type that only a template's instance used as a base has: named in the members of a class that is no template.
+struct State { int q = 4; int get() const { return q; } };
+struct Info {
+    enum Kind { kMust = 1, kMay = 2, kRead = 4, kWrite = 8 };
+    struct Count { int k; Count(int k) : k(k + 1) {} };
+};
+template <class S, class B> struct With : B, S { using StateType = S; S& state() { return *this; } };
+struct Impl : With<State, Info> {
+    int mix(Kind k, bool b) {
+        if (b) k = Kind((k & ~kMust) | kMay);
+        Kind other = Kind(k & (b ? Kind::kRead | Kind::kMay : Kind::kWrite));
+        return k * 100 + other + (Kind)8 + static_cast<Kind>(1);
+    }
+    int count(int n) { return Count(n).k; }
+    int held() { StateType& s = state(); StateType t; t.q = 3; return s.get() * 10 + t.get(); }
+    int outside();
+};
+int Impl::outside() { Impl::StateType& s = state(); return s.get(); }
+int run() { Impl i; return i.mix(Info::kMust, true) + i.mix(Info::kWrite, false) + i.count(4) + i.held() + i.outside(); }

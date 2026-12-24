@@ -202,6 +202,128 @@ bool join(Join* j, const Piece& q, Piece* p) {
     return true;
 }
 
+// ---- numbers next to each other that are compared --------------------------------------------------
+
+constexpr u32 MOST_LEAVES = 8;
+
+// Two halves of one side of a comparison that can be one: loads next to each other, or constants.
+bool halves_meet(const Join* j, Operand low, Operand high) {
+    i64 number = 0;
+    if (int_value(j->o->m, low, T_I32, &number)) return int_value(j->o->m, high, T_I32, &number);
+    if (!is_value(low) || !is_value(high)) return false;
+    Piece pieces[2] = {};
+    const Operand halves[2] = {low, high};
+    for (u32 k = 0; k < 2; k++) {
+        const u32 at = op_payload(halves[k]) - 1;
+        const Inst& load = j->insts[at];
+        if (load.op != OP_LOAD || load.type != T_I32 || !is_plain(load)) return false;
+        pieces[k].load = at;
+        pieces[k].source = place_of(j->o->m, j->insts, load.a, T_I32);
+    }
+    return loads_meet(j, pieces[0], pieces[1]);
+}
+
+// The two halves as one number of 64 bits.
+Operand join_halves(Join* j, Operand low, Operand high) {
+    i64 a = 0, b = 0;
+    if (int_value(j->o->m, low, T_I32, &a) && int_value(j->o->m, high, T_I32, &b)) {
+        return int_operand(j->o->m, T_I64, static_cast<i64>((static_cast<u64>(a) & 0xFFFFFFFF) | static_cast<u64>(b) << 32));
+    }
+    const u32 x = op_payload(low) - 1, y = op_payload(high) - 1, at = max_of(x, y);
+    Inst load = make_inst(OP_LOAD, T_I64, j->insts[x].a, 0);
+    load.flags = static_cast<u16>(align_of(j->o->m, j->insts[x]));
+    drop(j, x);
+    drop(j, y);
+    j->insts[at] = load;
+    return op_value(at + 1);
+}
+
+// "((A ^ X.A) | (B ^ X.B) | (C ^ X.C) | (D ^ X.D)) == 0", as an FGuid is compared: two numbers at a time. `test`: the comparison, in
+// the block that starts at `first`. What is new is written where the last of the old instructions were.
+void compare_wide(Join* j, u32 test, u32 first) {
+    Module* m = j->o->m;
+    const Inst& compare = j->insts[test];
+    i64 zero = 0;
+    if ((compare.sub != P_EQ && compare.sub != P_NE) || compare.type != T_I32 || !is_value(compare.a) || !int_value(m, compare.b, T_I32, &zero) || zero) return;
+    const u8 joins = j->insts[op_payload(compare.a) - 1].op;
+    if (joins != OP_OR) return;
+    if (!j->uses) count_uses(j);
+    u32 places[2 * MOST_LEAVES] = {}, leaves[MOST_LEAVES] = {}, waiting[2 * MOST_LEAVES] = {op_payload(compare.a) - 1};
+    u32 place_count = 0, leaf_count = 0;
+    for (u32 count = 1; count;) {
+        const u32 i = waiting[--count];
+        const Inst& inst = j->insts[i];
+        if (i < first || j->uses[i] != 1 || (inst.op != OP_OR && inst.op != OP_XOR) || leaf_count == MOST_LEAVES || place_count + 1 >= 2 * MOST_LEAVES) return;
+        u32 at = place_count++;
+        for (; at && places[at - 1] > i; at--) places[at] = places[at - 1];
+        places[at] = i;
+        if (inst.op == OP_XOR) {
+            leaves[leaf_count++] = i;
+        } else {
+            if (!is_value(inst.a) || !is_value(inst.b) || count + 2 > 2 * MOST_LEAVES) return;
+            waiting[count++] = op_payload(inst.a) - 1;
+            waiting[count++] = op_payload(inst.b) - 1;
+        }
+    }
+    if (leaf_count % 2) return;
+
+    // Which two are next to each other.
+    struct Both {
+        Operand side[2][2];  // each side's low and high half
+        u32 ready;           // the last instruction of the block that it needs
+    };
+    Both pairs[MOST_LEAVES / 2] = {};
+    u32 pair_count = 0;
+    while (leaf_count) {
+        const Inst one = j->insts[leaves[--leaf_count]];
+        bool found = false;
+        for (u32 k = 0; k < leaf_count && !found; k++) {
+            const Inst other = j->insts[leaves[k]];
+            for (u32 way = 0; way < 4 && !found; way++) {
+                const Inst& low = way & 1 ? other : one;
+                const Inst& high = way & 1 ? one : other;
+                const Operand a = high.a, b = high.b;
+                Both both = {{{low.a, way & 2 ? b : a}, {low.b, way & 2 ? a : b}}, 0};
+                if (!halves_meet(j, both.side[0][0], both.side[0][1]) || !halves_meet(j, both.side[1][0], both.side[1][1])) continue;
+                for (u32 n = 0; n < 4; n++) {
+                    const Operand half = both.side[n / 2][n % 2];
+                    if (is_value(half) && op_payload(half) - 1 >= first && op_payload(half) - 1 < test) both.ready = max_of(both.ready, op_payload(half) - 1);
+                }
+                u32 at = pair_count++;
+                for (; at && pairs[at - 1].ready > both.ready; at--) pairs[at] = pairs[at - 1];
+                pairs[at] = both;
+                leaves[k] = leaves[--leaf_count];
+                found = true;
+            }
+        }
+        if (!found) return;
+    }
+    // One "^" for each two and an "|" for each but the first, in the last places: after what they need?
+    const u32 wanted = pair_count == 1 ? 0 : 2 * pair_count - 1, spare = place_count - wanted;
+    for (u32 k = 0; k < pair_count && wanted; k++) {
+        if (places[spare + (k ? 2 * k - 1 : 0)] <= pairs[k].ready) return;
+    }
+    if (!opt_may(j->o, OPT_JOIN)) return;
+    for (u32 k = 0; k < place_count; k++) drop(j, places[k]);
+    Inst wide = make_inst(OP_ICMP, T_I64, 0, int_operand(m, T_I64, 0));
+    wide.sub = compare.sub;
+    for (u32 k = 0; k < pair_count; k++) {
+        const Operand a = join_halves(j, pairs[k].side[0][0], pairs[k].side[0][1]), b = join_halves(j, pairs[k].side[1][0], pairs[k].side[1][1]);
+        if (!wanted) {
+            const bool turn = !is_value(a);
+            wide.a = turn ? b : a;
+            wide.b = turn ? a : b;
+            break;
+        }
+        const u32 at = places[spare + (k ? 2 * k - 1 : 0)];
+        const bool turn = !is_value(a);
+        j->insts[at] = make_inst(OP_XOR, T_I64, turn ? b : a, turn ? a : b);
+        if (k) j->insts[places[spare + 2 * k]] = make_inst(OP_OR, T_I64, wide.a, op_value(at + 1));
+        wide.a = op_value((k ? places[spare + 2 * k] : at) + 1);
+    }
+    j->insts[test] = wide;
+}
+
 void forget(Join* j, const Place& place) {
     u32 kept = 0;
     for (const Piece& p : j->pieces) {
@@ -232,6 +354,7 @@ void opt_join(Opt* o, const Function& f, const View& v) {
         j->zero = j->number = 0;
         for (u32 i = max_of(block.first_inst, v.arg_count); i < block.first_inst + block.inst_count; i++) {
             const Inst& inst = j->insts[i];
+            if (inst.op == OP_ICMP) compare_wide(j, i, block.first_inst);
             if (inst.op != OP_LOAD && inst.op != OP_STORE) {
                 if (is_call(inst)) j->zero = j->number = 0;
                 if (j->pieces.count && (is_call(inst) ? !(callee_flags(o, call_words(v.extra, inst)) & SYM_NOMEM) : !is_removable(o, v, inst))) j->pieces.clear();

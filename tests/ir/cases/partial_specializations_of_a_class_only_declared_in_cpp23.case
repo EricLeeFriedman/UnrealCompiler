@@ -1,0 +1,21 @@
+// A class template declared, specialized for some types, and only then defined: "B<T>::f" defined
+// after that is the template's own member, not the partial specialization's. And a constraint
+// whose first operand holds does not look into the type for its second.
+template <class T> concept IsInt = __is_same(T, int);
+template <class T> struct B;
+template <IsInt T> struct B<T> { typedef int I4; static int f(); };
+template <IsInt T> int B<T>::f() { typename B<T>::I4 i = 1; return i; }
+template <class T> struct B { typedef int I5; static int f(); };
+template <class T> int B<T>::f() { typename B<T>::I5 i = 2; return i; }
+
+template <class T> requires(sizeof(T) > 2) || (T::value != 0)
+int either(T) { return 1; }
+template <class T> int after(T) requires(sizeof(T) > 2) || (T::value != 0) { return 2; }
+template <class T> int both(T) requires(sizeof(T) > 2) && (T::value > 3) { return 3; }
+template <class T> int both(T) { return 4; }
+struct Has { static constexpr int value = 5; };
+struct Large { static constexpr int value = 5; int x[4]; };
+
+int run() {
+    return B<int>::f() + 10 * B<float>::f() + 100 * either(1.0) + 1000 * after(1.0) + 100 * either(Has{}) + 1000 * after(Has{}) + 10000 * both(1.0) + 100000 * both(Large{});
+}

@@ -22,9 +22,9 @@ L0:
 
 define internal i32 @"lambda.0"(ptr %closure, i32 %a0) {
 L0:
-  %v39 = alloca i32, align 4
-  store i32 %a0, ptr %v39, align 4
-  %t0 = load i32, ptr %v39, align 4
+  %v44 = alloca i32, align 4
+  store i32 %a0, ptr %v44, align 4
+  %t0 = load i32, ptr %v44, align 4
   %t1 = add nsw i32 %t0, 1
   ret i32 %t1
 }
@@ -32,12 +32,12 @@ L0:
 define internal i32 @"lambda.1"(ptr %closure, i32 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
-  %v42 = alloca i32, align 4
+  %v45 = alloca i32, align 4
   %this.at = getelementptr inbounds i8, ptr %closure, i64 0
   %this = load ptr, ptr %this.at, align 8
   store ptr %this, ptr %this.addr, align 8
-  store i32 %a0, ptr %v42, align 4
-  %t0 = load i32, ptr %v42, align 4
+  store i32 %a0, ptr %v45, align 4
+  %t0 = load i32, ptr %v45, align 4
   %t1 = mul nsw i32 %t0, 2
   %t2 = load ptr, ptr %this.addr, align 8
   %t3 = load i32, ptr %t2, align 4
@@ -71,12 +71,12 @@ L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [8 x i8], align 8
   %this.addr = alloca ptr, align 8
-  %v44 = alloca i32, align 4
+  %v42 = alloca i32, align 4
   store ptr %this, ptr %this.addr, align 8
-  store i32 %a0, ptr %v44, align 4
+  store i32 %a0, ptr %v42, align 4
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load i32, ptr %v44, align 4
+  %t2 = load i32, ptr %v42, align 4
   store i32 %t2, ptr %t1, align 4
   %t3 = getelementptr inbounds i8, ptr %t1, i64 8
   %t4 = call ptr @"??$?0V<lambda_1>@Post@Streamer@@@?$Fn@$$A6AHH@Z@@QEAA@$$QEAV<lambda_1>@Post@Streamer@@@Z"(ptr %t3, ptr %m0)

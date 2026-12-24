@@ -1,0 +1,3 @@
+struct A { long long pa = 1; int a = 2; int fa() { return a; } }; struct B { long long pb = 3; int b = 4; int fb() { return b; } };
+struct C : A, B {}; struct F { int z = 7; }; struct G : F, C {};
+int run() { int B::*bb = &B::b; int G::*gd = bb; G g; int (B::*bf)() = &B::fb; int (G::*gf)() = bf; return g.*gd * 1000 + (gd == &G::b) * 512 + (gd == &B::b) * 256 + (&B::b == gd) * 128 + (gd != bb) * 64 + (bb == gd) * 32 + (&G::b == bb) * 16 + (gf == &G::fb) * 8 + (gf == bf) * 4 + (bf != gf) * 2 + (gf == &B::fb); }

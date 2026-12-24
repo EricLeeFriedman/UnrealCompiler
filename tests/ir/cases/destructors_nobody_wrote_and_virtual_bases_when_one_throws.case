@@ -1,0 +1,16 @@
+int seen = 0, bang = 0;
+struct D { int k; D(int k_) : k(k_) {} ~D() noexcept(false) { seen = seen * 3 + k; if (k == bang) throw k; } };
+struct N { int k; N(int k_) : k(k_) {} ~N() { seen = seen * 3 + k; } };
+struct S { N a{1}; D b{2}; N c{3}; D d{4}; };
+struct T : S { D z{5}; N y{6}; };
+struct V { D d{7}; };
+struct C : virtual V { N n{8}; ~C() noexcept(false) { if (bang == 9) throw 9; } };
+struct P { D d{1}; virtual ~P() noexcept(false) {} };
+int run() {
+    for (bang = 0; bang < 10; ++bang) {
+        try { T t; } catch (int e) { seen += e * 100; }
+        try { C c; } catch (int e) { seen += e * 100; }
+        try { P* p = new P; p->~P(); ::operator delete(p); } catch (int e) { seen += e * 100; }
+    }
+    return seen;
+}

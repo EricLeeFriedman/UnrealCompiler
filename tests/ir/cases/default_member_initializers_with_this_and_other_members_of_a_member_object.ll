@@ -96,8 +96,7 @@ L0:
   %t1 = getelementptr inbounds i8, ptr %t0, i64 8
   %t2 = call ptr @"??0?$Reg@UThing@@@@QEAA@PEAUThing@@@Z"(ptr %t1, ptr %t0)
   %t3 = getelementptr inbounds i8, ptr %t0, i64 16
-  %t4 = sext i32 7 to i64
-  store i64 %t4, ptr %t3, align 8
+  store i64 7, ptr %t3, align 8
   ret ptr %t0
 }
 

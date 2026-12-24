@@ -1106,7 +1106,7 @@ void gen_inst(FnCg* c, u32 i, const Inst& inst) {
         case OP_ATOMICRMW: gen_atomicrmw(c, i, inst); break;
         case OP_CMPXCHG: gen_cmpxchg(c, i, inst); break;
         case OP_FENCE:
-            if ((inst.flags & MEM_ORDER) >> MEM_ORDER_SHIFT == AO_SEQ_CST) {
+            if ((inst.flags & MEM_ORDER) >> MEM_ORDER_SHIFT == AO_SEQ_CST && !(inst.flags & MEM_THREAD)) {
                 static constexpr u8 mfence[] = {0x0F, 0xAE, 0xF0};
                 x_bytes(&c->a, mfence, 3);
             }

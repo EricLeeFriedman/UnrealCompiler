@@ -58,7 +58,7 @@ struct Known { Operand base, object, value; TypeId type; i64 offset; u64 size; }
 struct Snapshot { const Known* known; u32 count; };
 struct Undo { u32 what; u32 old; };
 struct HeaderPhi { u32 inst, place, index; };
-struct Fact { Operand condition; u32 truth; };
+struct Fact { Operand condition, tested; u32 truth; };  // (the same said in two ways, often in one)
 
 struct Rebuild {
     Opt* o;
@@ -1907,13 +1907,19 @@ void write_condbr(Rebuild* r, const Inst& inst) {
         const u32 before = r->out->extra.count;
         Inst test = make_inst(OP_ICMP, cut.b, tested, op_imm(0));
         test.sub = P_NE;
-        tested = settle(r, put(r, test), before);
+        tested = known_now(r, settle(r, put(r, test), before));
+        i64 when = 0;
+        if (opt_on(r->o, OPT_BRANCH) && int_value(r->m, tested, T_I1, &when)) {
+            r->o->stats->changes++;
+            write_br(r, when ? yes : no);
+            return;
+        }
     }
     u32 at = put(r, make_inst(OP_CONDBR, no, tested, yes));
     r->out->insts.data[at].flags = inst.flags;
     if (yes == no) return;
-    if (u32 s = r->g.place[yes]; s > r->here && has_one_way_in(r, s)) r->facts[s] = Fact{condition, 2};
-    if (u32 s = r->g.place[no]; s > r->here && has_one_way_in(r, s)) r->facts[s] = Fact{condition, 1};
+    if (u32 s = r->g.place[yes]; s > r->here && has_one_way_in(r, s)) r->facts[s] = Fact{condition, tested, 2};
+    if (u32 s = r->g.place[no]; s > r->here && has_one_way_in(r, s)) r->facts[s] = Fact{condition, tested, 1};
 }
 
 void write_switch(Rebuild* r, u32 i) {
@@ -2078,7 +2084,10 @@ void write_block(Rebuild* r, u32 b, bool header) {
     r->here = b;
     if (b != 0) body_open(r->out);
     r->out_block[b] = r->out->blocks.count - 1;
-    if (r->facts[b].truth) learn(r, r->facts[b].condition, r->facts[b].truth == 2, 0);
+    if (const Fact& fact = r->facts[b]; fact.truth) {
+        learn(r, fact.condition, fact.truth == 2, 0);
+        learn(r, fact.tested, fact.truth == 2, 0);
+    }
     write_phis(r, b, header);
     for (u32 k = r->first_part_phi[b]; r->var_in && k < r->first_part_phi[b + 1]; k++) note_part(r, r->part_phis[k], NOTE_JOIN);
     enter_memory(r, b, header);

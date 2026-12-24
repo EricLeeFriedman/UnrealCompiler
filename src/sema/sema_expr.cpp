@@ -2610,6 +2610,7 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
         // says, and each pointer with the qualifiers written after its '*' (and, below the
         // variable's own, those the value's pointers have).
         QualType level = c.kind == TypeKind::Array ? type_pointer(s, c.a) : canonical(s, e.type) & ~kQualMask;
+        if (c.kind == TypeKind::Function) level = type_pointer(s, level);  // "auto* p = f;"
         u32 level_quals[8] = {};
         for (u32 i = 0; i < stars; ++i) {
             const Type lc = type_of(s, level);
@@ -2643,6 +2644,7 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
             return lvalue(add_quals(s, e.type, quals));
         case Tok::Star: {
             QualType pointer = c.kind == TypeKind::Array ? type_pointer(s, c.a) : e.type;
+            if (c.kind == TypeKind::Function) pointer = type_pointer(s, e.type & ~kQualMask);  // "auto* p = f;"
             const Type pc = canonical_type(s, pointer);
             if (pc.kind != TypeKind::Pointer) return unknown();
             return lvalue(type_pointer(s, add_quals(s, pc.a, quals)));

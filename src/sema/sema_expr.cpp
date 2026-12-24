@@ -22012,6 +22012,99 @@ static void type_operands(Typer* t, u32 node, u32 depth) {
 // The condition of each static_assert, typed as an expression in a body is, so that the errors found in
 // it are found. (Whether it holds is not judged.) In a function, where the function is; elsewhere, where
 // the namespace or class is. Not in templates.
+// Whether the evaluator's value of the expression at `node` is one to report by: numbers, operators and casts of them, sizes of types
+// written with keywords and "*", and enumerators and constants made of those, named alone and declared at namespace or class scope.
+// Of traits, concepts, calls, typedefs (whose attributes may change an alignment) and the layouts of classes, the value is not sure
+// enough to say that what a header asserts is false.
+static bool plainly_valued(Sema* s, u32 node, Env env, u32 depth);
+
+// Whether the type written at tokens [first, end) is made of the keywords of built-in types, "const" and "*".
+static bool plain_type_written(Sema* s, u32 first, u32 end) {
+    for (u32 t = first; t < end; ++t) {
+        const Kw kw = kw_at(s, t);
+        if (tok_is(s, t, Tok::Star) || kw == Kw::const_ || kw == Kw::void_ || kw == Kw::bool_ || kw == Kw::char_ || kw == Kw::wchar_t_ ||
+            kw == Kw::short_ || kw == Kw::int_ || kw == Kw::long_ || kw == Kw::signed_ || kw == Kw::unsigned_ || kw == Kw::float_ || kw == Kw::double_) {
+            continue;
+        }
+        return false;
+    }
+    return first < end;
+}
+
+static bool plainly_valued(Sema* s, u32 node, Env env, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 24) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Number: case NodeKind::Char: case NodeKind::Bool: return true;
+        case NodeKind::Paren: case NodeKind::Unary: case NodeKind::Binary: case NodeKind::Conditional:
+            for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                if (!plainly_valued(s, child, env, depth + 1)) return false;
+            }
+            return n.first != 0;
+        case NodeKind::CStyleCast: case NodeKind::NamedCast: {
+            if (n.first == 0 || p->nodes.data[n.first].kind != NodeKind::Type) return false;
+            const Node& written = p->nodes.data[n.first];
+            return plain_type_written(s, written.tok, written.extra) && plainly_valued(s, written.next, env, depth + 1);
+        }
+        case NodeKind::Sizeof: case NodeKind::Alignof: {
+            if (n.first == 0 || p->nodes.data[n.first].kind != NodeKind::Type) return false;
+            const Node& written = p->nodes.data[n.first];
+            return plain_type_written(s, written.tok, written.extra);
+        }
+        case NodeKind::Name: {
+            if (n.ref == 0 || (n.extra != 0 && n.extra != n.tok)) return false;
+            const Decl& d = p->decls.data[n.ref];
+            const ScopeKind home = p->scopes.data[d.scope].kind;
+            if (home != ScopeKind::Namespace && home != ScopeKind::Class && d.kind != DeclKind::Enumerator) return false;
+            if ((d.flags & kDeclTemplated) || decl_is_dependent(s, n.ref)) return false;
+            if (d.kind == DeclKind::Enumerator) {
+                // (Its value and those it counts on from.)
+                if (d.parent == 0 || p->decls.data[d.parent].kind != DeclKind::Enum) return false;
+                const ScopeKind outer = p->scopes.data[p->decls.data[d.parent].scope].kind;
+                if (outer != ScopeKind::Namespace && outer != ScopeKind::Class) return false;
+                u32 steps = 0;
+                for (u32 one = p->decls.data[d.parent].first_child; one != 0 && steps < 64; one = p->decls.data[one].next, ++steps) {
+                    u32 init = p->decls.data[one].kind == DeclKind::Enumerator ? p->decls.data[one].init : 0;
+                    if (init != 0 && !plainly_valued(s, init, Env{0, one}, depth + 8)) return false;
+                    if (one == n.ref) return true;
+                }
+                return false;
+            }
+            if (d.kind != DeclKind::Var || d.init == 0) return false;
+            QualType type = decl_type(s, n.ref, 0);
+            if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Builtin) return false;
+            if (!(qt_quals(canonical(s, type)) & kQualConst)) return false;
+            return plainly_valued(s, d.init, Env{0, n.ref}, depth + 8);
+        }
+        default: return false;
+    }
+}
+
+// Whether a name, a size or "true" or "false" is written in the expression: one of numbers alone may be what the preprocessor made
+// of "__has_builtin(x) == 1", which says what this compiler has, not what is wrong in the program.
+static bool names_something(const Parser* p, u32 node, u32 depth) {
+    if (node == 0 || depth > 24) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Name || n.kind == NodeKind::Bool || n.kind == NodeKind::Sizeof || n.kind == NodeKind::Alignof) return true;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (names_something(p, child, depth + 1)) return true;
+    }
+    return false;
+}
+
+// Whether `scope` is in the body of a generic lambda, "[](auto x) {...}" or "[]<class T>": a template, judged only where instantiated.
+static bool in_generic_lambda(Sema* s, u32 scope) {
+    const Parser* p = s->p;
+    for (u32 steps = 0; scope != 0 && steps < 64; ++steps) {
+        const Scope& sc = p->scopes.data[scope];
+        const u32* lambda = sc.reserved == kScopeOfLambda ? p->lambda_scopes.find(scope) : nullptr;
+        if (lambda != nullptr && lambda_generic(s, *lambda, 0) != 0) return true;
+        scope = sc.lexical != 0 ? sc.lexical : sc.parent;
+    }
+    return false;
+}
+
 static void check_static_assert(Sema* s, const StaticAssertNote& note) {
     const Parser* p = s->p;
     u32 scope = note.scope;
@@ -22027,13 +22120,67 @@ static void check_static_assert(Sema* s, const StaticAssertNote& note) {
             break;
         }
     }
-    if (owner == 0 || decl_is_dependent(s, owner)) return;
+    if (owner == 0 || decl_is_dependent(s, owner) || in_generic_lambda(s, note.scope)) return;
     Typer t = {};
     typer_begin(s, &t, owner);
     if (t.in_template) return;
     type_expr(&t, note.node, 0);
     type_operands(&t, note.node, 0);
-    if (!t.invalid && !p->lang_c && never_constant_node(s, note.node, t.env)) sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
+    if (t.invalid) return;
+    if (!p->lang_c && never_constant_node(s, note.node, t.env)) {
+        sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
+        return;
+    }
+    Value v = {};
+    Why why = Why::None;
+    if (!p->lang_c && names_something(p, note.node, 0) && plainly_valued(s, note.node, t.env, 0) && eval_number_node(s, note.node, t.env, &v, &why) && v.object == 0 && v.bits == 0) sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::StaticAssertFailed);
+}
+
+// The bound of an array that may not have a variable length (at namespace or class scope, or of static storage) and an enumerator's
+// value and a bit-field's width, outside templates: an error where one is certainly no constant.
+static void check_constant_operands(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || (d.flags & kDeclTemplated) || (p->scopes.data[d.scope].flags & kScopeTemplated) || in_generic_lambda(s, d.scope)) return;
+    if (d.kind == DeclKind::Enumerator) {
+        if (d.init == 0 || decl_is_dependent(s, decl)) return;
+        u8 found = never_constant_node(s, d.init, Env{0, decl});
+        bool scoped = d.parent != 0 && (p->decls.data[d.parent].flags & kDeclScoped);
+        if (found == kNeverConstant || (found != 0 && scoped)) sema_report(s, first_token(p, d.init, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
+        return;
+    }
+    if (d.kind == DeclKind::Field) {
+        const DeclSyntax* sx = syntax_or_null(s, decl);
+        if (sx != nullptr && sx->extra != 0 && !decl_is_dependent(s, decl) && never_constant_node(s, sx->extra, Env{0, decl})) {
+            sema_report(s, first_token(p, sx->extra, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
+        }
+    }
+    if (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Typedef) return;
+    // (A block's own array may have a variable length, as an extension, unless it is static or extern.)
+    ScopeKind in = p->scopes.data[d.scope].kind;
+    if (in != ScopeKind::Namespace && in != ScopeKind::Class && !(d.kind == DeclKind::Var && (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_)))) return;
+    if (decl_is_dependent(s, decl)) return;
+    QualType type = decl_type(s, decl, 0);
+    for (u32 steps = 0; type != 0 && steps < 16; ++steps) {
+        const Type c = canonical_type(s, type);
+        if (c.kind == TypeKind::Array || c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) {
+            type = c.a;
+            continue;
+        }
+        // (A bound that could not be read, or that is negative, at its "[".)
+        const u32* node = c.kind == TypeKind::Unresolved && c.b != 0 && tok_is(s, c.b, Tok::LSquare) ? p->bounds.find(c.b) : nullptr;
+        if (node == nullptr) return;
+        if (never_constant_node(s, *node, Env{0, decl})) {
+            sema_report(s, c.b, DiagSeverity::Error, DiagCode::NotConstantExpression);
+            return;
+        }
+        Value v = {};
+        Why why = Why::None;
+        if (!number_expression(s, *node) && plainly_valued(s, *node, Env{0, decl}, 0) && eval_number_node(s, *node, Env{0, decl}, &v, &why) && !v.is_unsigned && value_signed(v) < 0) {
+            sema_report(s, c.b, DiagSeverity::Error, DiagCode::NegativeArraySize);
+        }
+        return;
+    }
 }
 
 // "S() : p(1) {}": the one value in parentheses must convert to the member's number, enumeration or
@@ -22296,6 +22443,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_global_initializer(s, decl);
     for (u32 i = 0; i < p->rivals.count; ++i) check_name_rival(s, p->rivals.data[i]);
     for (u32 i = 0; i < p->static_asserts.count; ++i) check_static_assert(s, p->static_asserts.data[i]);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) check_constant_operands(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_unknown_type(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_initializers(s, decl);
     for (u32 decl = 1; decl < p->decls.count && (s->options.warnings & kWarnInaccessibleBase); ++decl) check_bases_accessible(s, decl);

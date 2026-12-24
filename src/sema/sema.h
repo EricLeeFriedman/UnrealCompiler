@@ -238,6 +238,8 @@ struct Inst {
     u8 written;      // how many arguments were written where it was first named, + 1
     Why why;         // why no definition could be chosen
     u16 shown;       // how many arguments its printed name has, + 1, once that is worked out
+    u32 call_params; // the instance of a generic lambda's body for one call's types (lambda_call_inst): where the parameters its
+                     //   arguments are for are in Sema::call_params, + 1; 0 for a template's
 };
 UC_ASSERT_PLAIN_DATA(Inst);
 
@@ -883,6 +885,7 @@ struct Sema {
     HashMap<u32, u64> spec_args;  // a specialization at namespace scope to its own arguments: first << 32 | count
     Array<Entity> completed;      // classes in an instance whose definition was needed, in order
     Array<PackSub> pack_subs;
+    Array<u32> call_params;       // the parameters bound by each instance of a generic lambda's body (Inst::call_params)
     const struct Typer* emit_typer;     // while a statement or a local's type is worked out: an expression in that lambda is
                                         //   typed with its locals and "auto" parameters (unevaluated_typer)
     HashMap<u64, u32> closure_binds;     // a Lambda node written inside a lambda with "auto" parameters, the

@@ -70,7 +70,7 @@ bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function);
 // The name clang gives a class with no name that a declaration after it is declared with,
 // "struct { ... } ParallelSetup;" in a class: "<unnamed-type-ParallelSetup>". Empty if there
 // is none.
-Str unnamed_type_name(Sema* s, u32 cls) {
+Str unnamed_type_name(Sema* s, u32 cls, u32 inst) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[cls];
     if (d.name != 0 || d.kind != DeclKind::Class || (d.flags & (kDeclTemplated | kDeclTypedefName))) return Str{};
@@ -81,17 +81,17 @@ Str unnamed_type_name(Sema* s, u32 cls) {
     // (Or a namespace's, "static struct { ... } GCache;": internal, named alike.)
     bool in_namespace = p->scopes.data[d.scope].kind == ScopeKind::Namespace;
     if (p->scopes.data[d.scope].kind != ScopeKind::Class && !local && !in_namespace) return Str{};
-    QualType own = canonical(s, type_record(s, cls, 0)) & ~kQualMask;
+    const u32 own = tag_key(s, cls);
     for (u32 x = d.next, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].next, ++steps) {
         const Decl& xd = p->decls.data[x];
         if (xd.kind != DeclKind::Field && xd.kind != DeclKind::Var) continue;
         if (xd.name == 0 || xd.name >= kNameSpecial) continue;
-        QualType type = decl_type(s, x, 0);
+        QualType type = decl_type(s, x, local ? inst : 0);
         if (type == 0 || is_unresolved(s, type)) continue;
         // (Of it, or an array of it or a pointer to it: "struct { ... } Table[4];".)
         Type tc = canonical_type(s, type);
         while (tc.kind == TypeKind::Array || tc.kind == TypeKind::Pointer) tc = canonical_type(s, tc.a);
-        if (tc.kind != TypeKind::Record || (canonical(s, type_record(s, tc.a, tc.d)) & ~kQualMask) != own) continue;
+        if (tc.kind != TypeKind::Record || tag_key(s, tc.a) != own) continue;
         Str var = ident_text(s, xd.name);
         u64 length = 14 + var.len + 1;
         char* text = static_cast<char*>(arena_push(&s->arena, length, 1));
@@ -357,7 +357,7 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
         const u32 own_name = by_typedef ? owner.target : owner.name;
         if (own_name == 0 && scope.kind == ScopeKind::Class) {
             // A class with no name, named by what is declared with it.
-            Str unnamed = unnamed_type_name(s, scope.owner);
+            Str unnamed = unnamed_type_name(s, scope.owner, inst);
             if (unnamed.len == 0) return false;
             put_name(m, unnamed);
             if ((owner.flags & kDeclLocal) && p->scopes.data[owner.scope].kind != ScopeKind::Class) {
@@ -1432,6 +1432,39 @@ static bool lambda_call_shape(Sema* s, u32 lambda, u32* arrow, bool* is_mutable)
     return false;
 }
 
+// Whether parameter `param` is declared with "auto".
+static bool names_auto(Sema* s, u32 param) {
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok < sx->spec_end; ++tok) {
+        if (kw_at(s, tok) == Kw::auto_) return true;
+    }
+    return false;
+}
+
+// What the "auto" of a lambda's parameter stands for where the parameter's type is `arg`: X for "auto", "auto&" and "const auto&" of
+// an X, and "auto&&" of an rvalue; X& for "auto&&" of an lvalue. Of a pack, each element's (added to Sema::targs).
+static TArg auto_argument(Sema* s, u32 param, TArg arg) {
+    if (arg.kind == ArgKind::Pack) {
+        TArg pack = arg;
+        pack.value = (u64{s->targs.count} << 32) | pack_count(arg);
+        for (u32 i = 0; i < pack_count(arg); ++i) {
+            const TArg element = s->targs.data[pack_first(arg) + i];
+            s->targs.push(auto_argument(s, param, element));
+        }
+        return pack;
+    }
+    if (arg.kind != ArgKind::Type) return arg;
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    bool is_const = false;
+    bool forwards = false;
+    for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) is_const = is_const || kw_at(s, tok) == Kw::const_;
+    for (u32 tok = sx->decl_first; tok < sx->decl_end; ++tok) forwards = forwards || tok_is(s, tok, Tok::AmpAmp);
+    const Type t = canonical_type(s, arg.type);
+    if (t.kind == TypeKind::RValueRef || (t.kind == TypeKind::LValueRef && !forwards)) arg.type = canonical(s, t.a);
+    if (is_const) arg.type = canonical(s, arg.type) & ~u32{kQualConst};
+    return arg;
+}
+
 // The whole name of the call operator of the lambda at `lambda` (not generic), in `inst`:
 // "??R<lambda_1>@?1??f@@YAHXZ@" and its type, as cl.exe writes it: "QEBA@" (the result is not written, deduced or not; clang has "?A?<auto>@@"
 // for a deduced one; "QEAA" for a mutable one), its parameters, and "Z" ("XZ" for none).
@@ -1456,8 +1489,46 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false) {
         u32 written_less = skip_group(s, ln.tok, p->toks.count);
         if (written_less < p->toks.count && tok_is(s, written_less, Tok::Less)) is_generic = true;
     }
-    if (is_generic && !generic) return false;
-    put(m, is_generic ? str_lit("??$?R<auto>@") : str_lit("??R"));
+    // (The instance of its body for one call's types, which a class declared there is in: "??$?RH@", as clang has it.)
+    const u32 params = inst != 0 && is_generic ? s->insts.data[inst].call_params : 0;
+    bool bound = false;
+    if (params != 0) {
+        const u32 first = s->call_params.data[params - 1];
+        u32 own[8] = {};
+        const u32 own_count = lambda_template_params(s, lambda, own, 8);
+        for (u32 param = p->nodes.data[lambda].ref, i = 0; param != 0 && i < p->nodes.data[lambda].op && !bound; param = p->decls.data[param].next, ++i) bound = param == first;
+        for (u32 i = 0; i < own_count && !bound; ++i) bound = own[i] == first;
+    }
+    if (is_generic && !generic && !bound) return false;
+    const u32 call = inst;
+    if (bound) {
+        put(m, str_lit("??$?R"));
+        const Inst in = s->insts.data[inst];
+        // (A template's arguments have names and types numbered of their own.)
+        const Mangler outer = *m;
+        m->name_count = 0;
+        m->type_count = 0;
+        for (u32 pass = 0; pass < 2; ++pass) {
+            // Those written, "[]<class T>", then what each "auto" is.
+            for (u32 k = 0; k < in.bind_count; ++k) {
+                const u32 param = s->call_params.data[params - 1 + k];
+                if ((p->decls.data[param].kind == DeclKind::Param) != (pass == 1)) continue;
+                TArg arg = s->targs.data[in.first_bind + k];
+                if (pass == 1 && names_auto(s, param)) arg = auto_argument(s, param, arg);
+                else if (pass == 1) continue;
+                if (!put_template_arg(m, arg, 0)) return false;
+            }
+        }
+        std::memcpy(static_cast<void*>(m->names), outer.names, sizeof(outer.names));
+        std::memcpy(static_cast<void*>(m->name_insts), outer.name_insts, sizeof(outer.name_insts));
+        std::memcpy(static_cast<void*>(m->types), outer.types, sizeof(outer.types));
+        m->name_count = outer.name_count;
+        m->type_count = outer.type_count;
+        put(m, '@');
+        inst = in.parent;
+    } else {
+        put(m, is_generic ? str_lit("??$?R<auto>@") : str_lit("??R"));
+    }
     // (Its names and types are numbered with those around it, as clang's are, and the ones it
     // adds count after it: "?Visit@V@?1???R<lambda_0>@?0??0P@@UEAA_NPEB_W_N@Z@QEBA?A?<auto>@@XZ@UEAA_N01@Z".)
     u64 at = m->out->pos;
@@ -1472,13 +1543,9 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false) {
     put(m, '@');
     const Node& ln = p->nodes.data[lambda];
     u32 param = ln.ref;
-    for (u32 i = 0; i < ln.op; ++i, param = p->decls.data[param].next) {
-        QualType type = param != 0 ? decl_type(s, param, inst) : 0;
-        if (type == 0 || is_unresolved(s, type)) {
-            if (!is_generic) return false;
-            put(m, str_lit("<auto>@"));
-            continue;
-        }
+    u32 written = 0;
+    const auto put_parameter = [&](QualType type) {
+        ++written;
         // A type written before, of more than one character, is written by its place.
         QualType key = canonical(s, type);
         bool seen = false;
@@ -1488,12 +1555,35 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false) {
                 seen = true;
             }
         }
-        if (seen) continue;
+        if (seen) return true;
         u64 before = m->out->pos;
         if (!put_type(m, key, true)) return false;
         if (m->out->pos - before > 1 && m->type_count < 10) m->types[m->type_count++] = key;
+        return true;
+    };
+    for (u32 i = 0; i < ln.op; ++i, param = p->decls.data[param].next) {
+        QualType type = param != 0 ? decl_type(s, param, call) : 0;
+        TArg given = {};
+        if (bound && (type == 0 || is_unresolved(s, type)) && find_whole_binding(s, call, param, &given)) {
+            if (given.kind == ArgKind::Pack) {
+                // (A pack: a parameter for each of its elements.)
+                for (u32 k = 0; k < pack_count(given); ++k) {
+                    const TArg element = s->targs.data[pack_first(given) + k];
+                    if (element.kind != ArgKind::Type || element.type == 0 || !put_parameter(element.type)) return false;
+                }
+                continue;
+            }
+            if (given.kind == ArgKind::Type) type = given.type;
+        }
+        if (type == 0 || is_unresolved(s, type)) {
+            if (!is_generic) return false;
+            put(m, str_lit("<auto>@"));
+            ++written;
+            continue;
+        }
+        if (!put_parameter(type)) return false;
     }
-    put(m, ln.op == 0 ? str_lit("XZ") : str_lit("@Z"));
+    put(m, written == 0 ? str_lit("XZ") : str_lit("@Z"));
     return true;
 }
 
@@ -1777,9 +1867,9 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 if (c.d == 0 && shared_namespace(p, d.scope)) put_own_mark(m);
                 return put_scope(m, c.a, c.d);
             }
-            if (own_name == 0 && c.kind == TypeKind::Record && c.d == 0) {
+            if (own_name == 0 && c.kind == TypeKind::Record && (c.d == 0 || ((d.flags & kDeclLocal) && p->scopes.data[d.scope].kind != ScopeKind::Class))) {
                 // A class with no name that a declaration after it is declared with.
-                Str named = unnamed_type_name(s, c.a);
+                Str named = unnamed_type_name(s, c.a, c.d);
                 if (named.len == 0) return false;
                 const char* key = sema_class_keyword(s, c.a);
                 put(m, key[0] == 'u' ? 'T' : key[0] == 'c' ? 'V' : 'U');

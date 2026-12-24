@@ -6064,18 +6064,55 @@ void templates_begin(Sema* s) {
 
 // ---- bindings -------------------------------------------------------------------------------
 
+// The argument a parameter of a generic lambda has in the instance of its body among `inst` and those around it (`holder`).
+static bool find_call_binding(Sema* s, u32 inst, u32 param, TArg* out, u32* holder = nullptr) {
+    for (u32 i = inst; i != 0; i = s->insts.data[i].parent) {
+        const Inst& in = s->insts.data[i];
+        for (u32 k = 0; in.call_params != 0 && k < in.bind_count; ++k) {
+            if (s->call_params.data[in.call_params - 1 + k] != param) continue;
+            *out = s->targs.data[in.first_bind + k];
+            if (holder != nullptr) *holder = i;
+            return true;
+        }
+    }
+    return false;
+}
+
+u32 bind_call_subs(Sema* s, u32 inst) {
+    if (s->call_params.count == 0) return 0;
+    const u32 before = s->pack_subs.count;
+    for (u32 i = inst; i != 0; i = s->insts.data[i].parent) {
+        const Inst& in = s->insts.data[i];
+        for (u32 k = 0; in.call_params != 0 && k < in.bind_count; ++k) {
+            PackSub sub = {};
+            sub.param = s->call_params.data[in.call_params - 1 + k];
+            sub.arg = s->targs.data[in.first_bind + k];
+            // (A pack that an expansion being read has at one element stays so.)
+            bool at_element = false;
+            for (u32 j = 0; j < before && sub.arg.kind == ArgKind::Pack; ++j) at_element = at_element || (s->pack_subs.data[j].param == sub.param && s->pack_subs.data[j].arg.kind != ArgKind::Pack);
+            if (!at_element) s->pack_subs.push(sub);
+        }
+    }
+    return s->pack_subs.count - before;
+}
+
 bool find_binding(Sema* s, u32 inst, u32 param, TArg* out) {
+    // (A class of a generic lambda's body keeps the types of its own call, whatever call is being read.)
+    // (Of a pack, the element that an expansion being read is at.)
+    const bool of_call = s->call_params.count != 0 && find_call_binding(s, inst, param, out);
+    if (of_call && out->kind != ArgKind::Pack) return true;
     for (u32 i = s->pack_subs.count; i-- > 0;) {
-        if (s->pack_subs.data[i].param == param) {
+        if (s->pack_subs.data[i].param == param && (!of_call || s->pack_subs.data[i].arg.kind != ArgKind::Pack)) {
             *out = s->pack_subs.data[i].arg;
             return true;
         }
     }
-    return find_whole_binding(s, inst, param, out);
+    return of_call || find_whole_binding(s, inst, param, out);
 }
 
 bool find_whole_binding(Sema* s, u32 inst, u32 param, TArg* out) {
     if (inst == 0) return false;
+    if (s->call_params.count != 0 && find_call_binding(s, inst, param, out)) return true;
     u32 pos = s->param_pos.data[param];
     if (pos == 0) return false;
     u32 index = (pos & 0xFFFF) - 1;
@@ -6101,9 +6138,112 @@ static bool in_function_body(const Parser* p, u32 decl) {
     return false;
 }
 
+// A hash of arguments that are alike as args_equal has it: a value's type is not told everywhere.
+static u64 hash_call_args(const Sema* s, const TArg* args, u32 count, u64 h) {
+    for (u32 i = 0; i < count; ++i) {
+        const TArg& a = args[i];
+        h = hash_u64(h ^ (u64{static_cast<u8>(a.kind)} << 56));
+        h = a.kind == ArgKind::Pack ? hash_call_args(s, s->targs.data + pack_first(a), pack_count(a), h ^ pack_count(a)) : hash_u64(h ^ (a.kind == ArgKind::Type ? a.type : a.value));
+    }
+    return h;
+}
+
+// What the body of a generic lambda declares, `decl`, where the types of one call are known: they are bound by pack_subs
+// (bind_auto_subs), or by an instance among `inst` and those around it. The instance of the body for those types, inside `inst`,
+// that a class declared there is made in: each call has a class of its own. (Inside that of a lambda around the lambda, if that
+// is generic too.) That of the lambda `decl` is
+// in where one among them has it. 0 if no such lambda is
+// around it, or its call is not known (`*unknown`).
+static u32 lambda_call_inst(Sema* s, u32 decl, u32 inst, bool* unknown) {
+    enum : u32 { kMaxBound = 16, kMaxAround = 8 };
+    const Parser* p = s->p;
+    const DeclKind kind = p->decls.data[decl].kind;
+    const bool type = kind == DeclKind::Class || kind == DeclKind::Enum || kind == DeclKind::Enumerator;
+    if (!type && s->call_params.count == 0) return 0;
+    u32 around[kMaxAround] = {};
+    u32 around_count = 0;
+    for (u32 sc = p->decls.data[decl].scope; sc > 1 && p->scopes.data[sc].kind != ScopeKind::Namespace; sc = p->scopes.data[sc].parent) {
+        const Scope& scope = p->scopes.data[sc];
+        if (scope.kind != ScopeKind::Function || (scope.reserved != kScopeOfLambda && scope.owner != 0)) continue;
+        const u32* lambda = p->lambda_scopes.find(sc);
+        if (lambda == nullptr) continue;
+        if (around_count == kMaxAround) return 0;
+        around[around_count++] = *lambda;
+    }
+    bool generic = false;
+    u32 at = inst;
+    // (Outermost first: the instance of a lambda's body is inside that of the one around it.)
+    while (around_count-- > 0) {
+        const Node n = p->nodes.data[around[around_count]];
+        u32 params[kMaxBound] = {};
+        TArg args[kMaxBound] = {};
+        u32 count = 0;
+        auto bind = [&](u32 param) {
+            generic = true;
+            TArg arg = {};
+            if (s->call_params.count != 0 && find_call_binding(s, inst, param, &arg, &at)) return true;
+            for (u32 i = 0; i < s->pack_subs.count; ++i) {
+                // (The whole pack, not the element an expansion is at.)
+                const PackSub& sub = s->pack_subs.data[i];
+                if (sub.param != param || ((p->decls.data[param].flags & kDeclPack) && sub.arg.kind != ArgKind::Pack)) continue;
+                if (count == kMaxBound) return false;
+                params[count] = param;
+                args[count] = sub.arg;
+                if (sub.arg.kind == ArgKind::Type && sub.arg.type != 0) args[count].type = canonical(s, sub.arg.type);
+                ++count;
+                return true;
+            }
+            return false;
+        };
+        bool known = true;
+        for (u32 param = n.ref, i = 0; param != 0 && i < n.op && known; param = p->decls.data[param].next, ++i) {
+            const QualType declared = decl_type(s, param, inst);
+            if (declared == 0 || is_unresolved(s, declared)) known = bind(param);
+        }
+        u32 own[8] = {};
+        const u32 own_count = lambda_template_params(s, around[around_count], own, 8);
+        for (u32 i = 0; i < own_count && known; ++i) known = bind(own[i]);
+        if (!known) {
+            *unknown = type;
+            return 0;
+        }
+        if (count == 0) continue;
+        if (!type) return 0;
+        u64 key = hash_u64((u64{around[around_count]} << 32) ^ at ^ 0x4c414d4244414341ull);
+        for (u32 i = 0; i < count; ++i) key = hash_u64(key ^ params[i]);
+        key = hash_call_args(s, args, count, key);
+        if (key == ~0ull) key = 0;
+        u32* head = s->inst_hash.find(key);
+        u32 made = 0;
+        for (u32 i = head != nullptr ? *head : 0; i != 0 && made == 0; i = s->insts.data[i].next) {
+            const Inst& one = s->insts.data[i];
+            if (one.call_params == 0 || one.parent != at || !args_equal(s, s->targs.data + one.first_bind, one.bind_count, args, count)) continue;
+            bool same = true;
+            for (u32 k = 0; k < count && same; ++k) same = s->call_params.data[one.call_params - 1 + k] == params[k];
+            if (same) made = i;
+        }
+        if (made == 0) {
+            made = temp_inst(s, params[0], at, args, count);
+            s->insts.data[made].call_params = s->call_params.count + 1;
+            s->insts.data[made].next = head != nullptr ? *head : 0;
+            for (u32 i = 0; i < count; ++i) s->call_params.push(params[i]);
+            s->inst_hash.put(key, made);
+        }
+        at = made;
+    }
+    return generic ? at : 0;
+}
+
 u32 owner_inst(Sema* s, u32 decl, u32 inst, bool* outside) {
     const Parser* p = s->p;
     *outside = false;
+    // (Most are of a namespace, or of a class in one, so in no lambda. What is no type has an instance only where one was made.)
+    const DeclKind kind = p->decls.data[decl].kind;
+    const Scope& around = p->scopes.data[p->decls.data[decl].scope];
+    const bool plain = around.kind == ScopeKind::Namespace || (around.kind == ScopeKind::Class && p->scopes.data[around.parent].kind == ScopeKind::Namespace);
+    if (!plain && (s->call_params.count != 0 || kind == DeclKind::Class || kind == DeclKind::Enum || kind == DeclKind::Enumerator)) {
+        if (const u32 call = lambda_call_inst(s, decl, inst, outside); call != 0 || *outside) return call;
+    }
     u32 cls = 0;
     for (u32 sc = p->decls.data[decl].scope; sc > 1; sc = p->scopes.data[sc].parent) {
         const Scope& scope = p->scopes.data[sc];

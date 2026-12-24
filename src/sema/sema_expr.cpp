@@ -2970,8 +2970,6 @@ u32 lambda_own_params(Sema* s, u32 lambda, u32* out, u32 cap) {
     return count;
 }
 
-namespace {
-
 // The template parameters of the lambda's own, "[]<typename S, typename P>()", in the order
 // written, up to `cap`: how many. 0 if it has none that it names, a template, or a pack before
 // another.
@@ -3017,6 +3015,44 @@ u32 lambda_template_params(Sema* s, u32 lambda, u32* out, u32 cap) {
     }
     return count;
 }
+
+void bind_call_inst(Typer* t, u32 inst) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (s->call_params.count == 0) return;
+    u32 chain[8] = {};
+    u32 depth = 0;
+    for (u32 i = inst; i != 0 && depth < 8; i = s->insts.data[i].parent) {
+        if (s->insts.data[i].call_params != 0) chain[depth++] = i;
+    }
+    while (depth-- > 0) {
+        const Inst in = s->insts.data[chain[depth]];
+        t->variant = hash_u64(t->variant ^ chain[depth]) | 1;
+        for (u32 k = 0; k < in.bind_count; ++k) {
+            const u32 param = s->call_params.data[in.call_params - 1 + k];
+            const TArg arg = s->targs.data[in.first_bind + k];
+            if (arg.kind == ArgKind::Type) {
+                if (t->auto_count == kMaxAutoBound) continue;
+                t->auto_params[t->auto_count] = param;
+                t->auto_variants[t->auto_count] = t->variant;
+                t->auto_types[t->auto_count++] = arg.type;
+            } else if (arg.kind == ArgKind::Pack && p->decls.data[param].kind == DeclKind::Param) {
+                t->auto_pack = param;
+                t->auto_pack_types = s->type_lists.count;
+                t->auto_pack_count = pack_count(arg);
+                for (u32 i = 0; i < pack_count(arg); ++i) {
+                    const TArg element = s->targs.data[pack_first(arg) + i];
+                    s->type_lists.push(element.kind == ArgKind::Type ? element.type : 0);
+                }
+            } else if (t->own_value_count < 4) {
+                t->own_values[t->own_value_count] = param;
+                t->own_value_args[t->own_value_count++] = arg;
+            }
+        }
+    }
+}
+
+namespace {
 
 // The arguments written for a call of a lambda with template parameters of its own
 // (Sema::explicit_own), mixed into the hash a call's types make.
@@ -4724,8 +4760,17 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
         if (lookup_inherited(s, t->env, tok_at(s, n.tok).ident, decl, inst, &why) == Found::Yes) return true;
     }
     bool outside = false;
+    // (An enumerator that a generic lambda's body declares: of this call's enumeration.)
+    const u32 pushed = s->p->decls.data[n.ref].kind == DeclKind::Enumerator && (t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0) ? bind_auto_subs(t) : 0;
     *inst = owner_inst(s, n.ref, t->env.inst, &outside);
+    s->pack_subs.truncate(s->pack_subs.count - pushed);
+    // (Or a member of a union with no name that it declares, named alone.)
+    if (const u32 home = s->p->decls.data[n.ref].parent; s->p->decls.data[n.ref].kind == DeclKind::Field && t->variant != 0 && *inst == 0 &&
+        s->p->decls.data[home].kind == DeclKind::Class && (s->p->decls.data[home].reserved & kClassAnonymousLocal)) {
+        *inst = type_of(s, body_local_class(t, home)).d;
+    }
     *decl = n.ref;
+    if (pushed != 0 && *inst != 0 && s->insts.data[*inst].call_params != 0) return true;
     if (t->body_inst != 0 && ((*inst == 0 && !outside && decl_is_dependent(s, n.ref)) || (s->p->decls.data[n.ref].flags & kDeclLocal))) {
         // In an instance: the function's parameters and locals are read with the instance's
         // arguments (for a member template, those are more than its class's), and so is
@@ -14723,6 +14768,7 @@ void typer_begin_inst(Sema* s, Typer* t, u32 function, u32 inst) {
     t->in_template = false;
     t->body_inst = inst;
     t->this_known = false;
+    bind_call_inst(t, inst);
     if (t->cls == 0) return;
     // (A member of a partial specialization defined outside it, "C<T, void>::f", is placed
     // among the class template's own: its class is the partial specialization the instance
@@ -16380,6 +16426,7 @@ static void bind_call_types(Typer* typer, u32 fn) {
     Sema* s = typer->s;
     const Parser* p = s->p;
     Typer& t = *typer;
+    if (t.auto_count == 0 && t.auto_pack == 0) bind_call_inst(typer, t.env.inst);
     if (t.auto_count == 0) {
         // In a lambda with "auto" parameters, read for one call's types (bind_auto_subs): those
         // parameters are declared as that call has them, "decltype(*Data)".
@@ -20931,6 +20978,16 @@ static QualType pack_element_local_type(Typer* t, u32 decl) {
     return type != 0 && !is_unresolved(s, type) ? type : 0;
 }
 
+QualType body_local_class(Typer* t, u32 decl) {
+    Sema* s = t->s;
+    const u32 pushed = t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0 ? bind_auto_subs(t) : 0;
+    bool outside = false;
+    const u32 call = owner_inst(s, decl, t->body_inst, &outside);
+    s->pack_subs.truncate(s->pack_subs.count - pushed);
+    // (In a generic lambda, one for each call's types.)
+    return type_record(s, tag_key(s, decl), call != 0 && s->insts.data[call].call_params != 0 ? call : t->body_inst);
+}
+
 QualType body_lambda_local_type(Typer* t, u32 decl) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -20950,11 +21007,14 @@ QualType body_lambda_local_type(Typer* t, u32 decl) {
     // around "[&](int Index) { MatchType Value{}; }", too.)
     u32 lambda_tok = p->nodes.data[t->lambdas[0]].tok;
     for (u32 tok = sx->spec_first; tok < sx->decl_end && !names; ++tok) {
-        if (kw_at(s, tok) == Kw::decltype_) names = true;
+        const Kw word = kw_at(s, tok);
+        if (word == Kw::decltype_) names = true;
+        // (Or a class or an enumeration declared in it, which each call has one of.)
+        if (word == Kw::struct_ || word == Kw::class_ || word == Kw::union_ || word == Kw::enum_) names = true;
         u32 ref = p->tok_ref.data[tok];
         if (ref == 0) continue;
         const Decl& rd = p->decls.data[ref];
-        if (rd.kind == DeclKind::Typedef && (rd.flags & kDeclLocal) && rd.tok > lambda_tok) names = true;
+        if ((rd.kind == DeclKind::Typedef || rd.kind == DeclKind::Class || rd.kind == DeclKind::Enum || rd.kind == DeclKind::Enumerator) && (rd.flags & kDeclLocal) && rd.tok > lambda_tok) names = true;
         // (Or a constant declared in it, whose value is the call's: "constexpr size_t
         // RequiredSize = F(Size, HashSize); uint8 TestMemory[RequiredSize];".)
         if (rd.kind == DeclKind::Var && (rd.flags & kDeclLocal) && rd.tok > lambda_tok) names = true;

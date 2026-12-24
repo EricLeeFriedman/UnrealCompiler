@@ -1,0 +1,29 @@
+// The declarations a program needs for operator new and delete in their forms. The functions are in the
+// Windows runtime, or in what stands in for it (tests/objrun).
+#pragma once
+#include <exception>
+namespace std {
+struct nothrow_t { explicit nothrow_t() = default; };
+extern const nothrow_t nothrow;
+#ifdef __cpp_aligned_new
+enum class align_val_t : size_t {};
+#endif
+class bad_alloc : public exception {
+public:
+    bad_alloc() noexcept : exception("bad allocation", 1) {}
+};
+class bad_array_new_length : public bad_alloc {};
+using new_handler = void(__cdecl*)();
+}
+void* operator new(size_t);
+void* operator new[](size_t);
+void* operator new(size_t, const std::nothrow_t&) noexcept;
+void* operator new[](size_t, const std::nothrow_t&) noexcept;
+void operator delete(void*) noexcept;
+void operator delete[](void*) noexcept;
+void operator delete(void*, const std::nothrow_t&) noexcept;
+void operator delete[](void*, const std::nothrow_t&) noexcept;
+inline void* operator new(size_t, void* at) noexcept { return at; }
+inline void* operator new[](size_t, void* at) noexcept { return at; }
+inline void operator delete(void*, void*) noexcept {}
+inline void operator delete[](void*, void*) noexcept {}

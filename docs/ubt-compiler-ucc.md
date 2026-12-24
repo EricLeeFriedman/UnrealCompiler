@@ -51,12 +51,13 @@ All paths are under `Engine/Source/Programs/UnrealBuildTool/`.
 | 12 | `Executors/ExecutorFactory.cs` | `public ActionExecutor GetExecutor(` | first line of its body: `{ ActionExecutor? uccBuild = UccBuildExecutor.TryCreate(targetDescriptors, logger); if (uccBuild != null) { return uccBuild; } }` | the ucc-build executor, when a package is found |
 | 13 | same | `public ActionExecutor? PrecreateExecutor(` | the same line | UBT asks here first for most builds |
 | 14 | `Platform/Windows/VCCompileAction.cs` | in `public VCCompileAction(VCEnvironment environment)`, `CompilerVersion = environment.CompilerVersion.ToString();` | after it: `if (CompilerType == WindowsCompiler.Ucc) { CompilerVersion = UccPackage.CompileVersion(CompilerVersion, environment.CompilerPath); }` | UBT recompiles an object when the command's recorded version changes. `ucc.exe`'s file version is always clang's (20.1.8), so this adds the package's own version (`20.1.8 ucc 2026-12-20-25d7dd36`): moving to another package recompiles everything the old one compiled, as moving to another MSVC does |
+| 15 | `Platform/Windows/UEBuildWindows.cs` | `base.GetExternalBuildMetadata(ProjectFile, Metadata);` | after it: `Metadata.Append(UccPackage.BuildMetadata(ProjectFile));` | the versions of edit 14 are only worked out when UBT makes a target's makefile, and it uses the makefile again for as long as this text is the same. With the package's version and the backend in the text, a changed `ucc.cfg`, `UCC_BACKEND` or package is seen by the next build. Without a package nothing is added |
 
 And two files, copied to `Engine/Restricted/UnrealCompiler/Source/Programs/UnrealBuildTool/`
 (UBT's project compiles `Restricted/*/Source/Programs/UnrealBuildTool/**/*.cs`):
 
 - `UccPackage.cs`: finding and checking the package, the compiler's name, and whether a target
-  builds with Ucc, and the package's version for each compile (used by edits 4, 5, 7, 11, 12, 13 and 14).
+  builds with Ucc, and the package's version for each compile (used by edits 4, 5, 7, 11, 12, 13, 14 and 15).
 - `UccBuildExecutor.cs`: the UBT executor that hands each build's actions to `ucc-build`, the
   build scheduler.
 

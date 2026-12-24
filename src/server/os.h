@@ -45,6 +45,8 @@ void os_sleep_ms(u32 ms);
 [[noreturn]] void os_exit(i32 code);
 void os_write_stdout(Bytes text);
 void os_write_stderr(Bytes text);
+bool os_read_stdin(void* buffer, u64 size);  // exactly `size` bytes; false at the end of the input
+u64 os_cpu_ns();  // processor time this process has used; POSIX: with the processes it waited for
 
 struct OsThread {
     void* handle;
@@ -110,6 +112,7 @@ i32 os_run_direct(Arena* arena, OsStr compiler, Bytes args, u32* os_error);
 
 OsStr os_exe_path(Arena* arena);  // the running executable
 OsStr os_cwd(Arena* arena);
+bool os_set_cwd(OsStr dir);
 // The arguments after the program name, in the form of ClientInfo::args.
 Bytes os_args(Arena* arena, int argc, char** argv);
 // `args` (ClientInfo::args form) with `first` before them. `first` is ASCII and needs no quoting.

@@ -31,6 +31,7 @@ struct CcCompile {
     Slice<Str> default_libs;  // compile_suite.py runtime_libraries: libcmt (or msvcrt, ...) and oldnames
     // 0 when our frontend takes it; otherwise why clang-cl compiles it, for the log.
     const char* not_ours;
+    bool no_optimize;  // the last /O flag is /Od
     bool lang_c;  // a C compile: a .c file (not /TP), or /TC
 };
 UC_ASSERT_PLAIN_DATA(CcCompile);

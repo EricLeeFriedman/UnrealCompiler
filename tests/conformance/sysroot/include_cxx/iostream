@@ -1,0 +1,101 @@
+// cout, cerr and cin over the C library's streams, with the formatting the test programs use. The text is
+// what a real <iostream> gives; everything is in the header, so there is no library to build.
+#pragma once
+#include <stdio.h>
+#include <cstdlib>
+#include <string>
+namespace std {
+class ios_base {
+public:
+    using fmtflags = int;
+    enum : int { dec = 1, hex = 2, oct = 4, fixed = 8, scientific = 16, left = 32, right = 64, boolalpha = 128, floatfield = 24, basefield = 7, adjustfield = 96, showpoint = 256 };
+    static bool sync_with_stdio(bool) { return true; }
+    int precision() const { return precision_; }
+    int precision(int n) { int old = precision_; precision_ = n; return old; }
+    int width(int n) { int old = width_; width_ = n; return old; }
+    char fill(char c) { char old = fill_; fill_ = c; return old; }
+    int flags() const { return flags_; }
+    int flags(int f) { int old = flags_; flags_ = f; return old; }
+    int setf(int f) { int old = flags_; flags_ |= f; return old; }
+    int setf(int f, int mask) { int old = flags_; flags_ = (flags_ & ~mask) | f; return old; }
+    void unsetf(int f) { flags_ &= ~f; }
+protected:
+    constexpr explicit ios_base(int file) : file_(file), flags_(dec), precision_(6), width_(0), fill_(' ') {}
+    int file_, flags_, precision_, width_;
+    char fill_;
+};
+using ios = ios_base;
+class ostream : public ios_base {
+public:
+    constexpr explicit ostream(int file) : ios_base(file) {}
+    ostream& write(const char* s, size_t n) { fwrite(s, 1, n, file_ == 1 ? stdout : stderr); return *this; }
+    ostream& put(char c) { return write(&c, 1); }
+    ostream& flush() { fflush(file_ == 1 ? stdout : stderr); return *this; }
+    ostream& text(const char* s, size_t n) {
+        size_t wide = width_ > 0 ? static_cast<size_t>(width_) : 0;
+        width_ = 0;
+        if (flags_ & left) write(s, n);
+        for (size_t i = n; i < wide; i++) put(fill_);
+        return flags_ & left ? *this : write(s, n);
+    }
+    ostream& operator<<(char c) { return text(&c, 1); }
+    ostream& operator<<(signed char c) { return *this << static_cast<char>(c); }
+    ostream& operator<<(unsigned char c) { return *this << static_cast<char>(c); }
+    ostream& operator<<(const char* s) { return text(s, strlen(s)); }
+    ostream& operator<<(const string& s) { return text(s.data(), s.size()); }
+    ostream& operator<<(bool b) { return flags_ & boolalpha ? *this << (b ? "true" : "false") : *this << static_cast<int>(b); }
+    ostream& operator<<(short v) { return integer(v, static_cast<unsigned short>(v)); }
+    ostream& operator<<(int v) { return integer(v, static_cast<unsigned>(v)); }
+    ostream& operator<<(long v) { return integer(v, static_cast<unsigned long>(v)); }
+    ostream& operator<<(long long v) { return integer(v, static_cast<unsigned long long>(v)); }
+    ostream& operator<<(unsigned short v) { return integer(v, v); }
+    ostream& operator<<(unsigned v) { return integer(v, v); }
+    ostream& operator<<(unsigned long v) { return integer(v, v); }
+    ostream& operator<<(unsigned long long v) { return number(flags_ & hex ? "%llx" : flags_ & oct ? "%llo" : "%llu", v); }
+    ostream& operator<<(float v) { return *this << static_cast<double>(v); }
+    ostream& operator<<(long double v) { return *this << static_cast<double>(v); }
+    ostream& operator<<(double v) {
+        char buffer[400];
+        int n = snprintf(buffer, sizeof(buffer), flags_ & fixed ? "%.*f" : flags_ & scientific ? "%.*e" : flags_ & showpoint ? "%#.*g" : "%.*g", precision_, v);
+        return text(buffer, static_cast<size_t>(n));
+    }
+    ostream& operator<<(const void* p) { return number("%016llX", reinterpret_cast<unsigned long long>(p)); }
+    ostream& operator<<(ostream& (*f)(ostream&)) { return f(*this); }
+    ostream& operator<<(ios_base& (*f)(ios_base&)) { f(*this); return *this; }
+private:
+    template <class V> ostream& number(const char* format, V v) {
+        char buffer[40];
+        int n = snprintf(buffer, sizeof(buffer), format, v);
+        return text(buffer, static_cast<size_t>(n));
+    }
+    ostream& integer(long long v, unsigned long long bits) { return flags_ & (hex | oct) ? *this << bits : number("%lld", v); }
+};
+inline ostream& endl(ostream& s) { return s.put('\n').flush(); }
+inline ostream& flush(ostream& s) { return s.flush(); }
+inline ios_base& dec(ios_base& s) { s.setf(ios_base::dec, ios_base::basefield); return s; }
+inline ios_base& hex(ios_base& s) { s.setf(ios_base::hex, ios_base::basefield); return s; }
+inline ios_base& fixed(ios_base& s) { s.setf(ios_base::fixed, ios_base::floatfield); return s; }
+inline ios_base& left(ios_base& s) { s.setf(ios_base::left, ios_base::adjustfield); return s; }
+inline ios_base& right(ios_base& s) { s.setf(ios_base::right, ios_base::adjustfield); return s; }
+class istream : public ios_base {
+public:
+    constexpr explicit istream(int file) : ios_base(file), good_(true) {}
+    explicit operator bool() const { return good_; }
+    bool operator!() const { return !good_; }
+    int get() { int c = getchar(); if (c == EOF) good_ = false; return c; }
+    istream& getline(char* s, size_t n) {
+        size_t used = 0;
+        int c = EOF;
+        while (used + 1 < n && (c = getchar()) != EOF && c != '\n') s[used++] = static_cast<char>(c);
+        s[used] = 0;
+        if (c == EOF && used == 0) good_ = false;
+        return *this;
+    }
+private:
+    bool good_;
+};
+__declspec(selectany) extern ostream cout(1);
+__declspec(selectany) extern ostream cerr(2);
+__declspec(selectany) extern ostream clog(2);
+__declspec(selectany) extern istream cin(0);
+}

@@ -448,7 +448,7 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
         c->locked = c->taken = 0;
     }
 
-    // The callee, when it is an address that is computed: in rax, which passes nothing.
+    // The callee, when it is an address that is computed: in rax, which passes nothing. Or that is what it is read through.
     u32 callee_symbol = op_kind(call->callee) == OPK_GLOBAL ? op_payload(call->callee) : 0;
     bool direct = callee_symbol && (symbol_is_plain(c, callee_symbol) || m->symbols[callee_symbol].dll == DLL_IMPORT);
     for (u32 n = 0; n < parts.count; n++) {
@@ -456,7 +456,17 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
     }
     Source callee = {};
     callee.kind = AT_OPERAND;
-    if (!direct) callee = source_of(call->callee, T_PTR);
+    if (!direct && is_memory(c, call->callee)) {
+        callee.mem = use_loaded(c, call->callee);
+        callee.kind = AT_ADDRESS;
+        if (callee.mem.base != NO_REG && !is_one_register(callee.mem)) {
+            callee.reg = take_g(c);
+            mov_rm(a, 8, callee.reg, callee.mem);
+            callee.kind = AT_REG;
+        }
+    } else if (!direct) {
+        callee = source_of(call->callee, T_PTR);
+    }
 
     // Nothing is needed from the values any more but what is in those places now.
     for (u32 k = 0; k < call->arg_count; k++) consume(c, args[k].value);
@@ -478,6 +488,10 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
         uses_xscratch |= parts[n].reg == XSCRATCH;
     }
     if (!direct && callee.kind == AT_REG) add_move(RAX, callee.reg);
+    if (callee.kind == AT_ADDRESS && callee.mem.base != NO_REG) {
+        add_move(RAX, callee.mem.base);
+        callee.mem.base = RAX;
+    }
     auto move = [&](Reg to, Reg from) {
         if (is_xmm(to)) x_rr(a, X_MOVAPS, to, from);
         else mov_rr(a, 8, to, from);
@@ -562,7 +576,8 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
     // (A call that returned to where this one starts would be taken for this one.)
     if (c->eh && c->last_call == asm_at(a)) nops(a, 1);
     u32 start = asm_at(a);
-    if (!direct) call_r(a, RAX);
+    if (callee.kind == AT_ADDRESS) call_m(a, callee.mem);
+    else if (!direct) call_r(a, RAX);
     else if (m->symbols[callee_symbol].dll == DLL_IMPORT) call_m(a, mem_ref(ref_make(REF_IMPORT, callee_symbol), 0));
     else call_ref(a, ref_make(REF_SYMBOL, callee_symbol));
     c->last_call = asm_at(a);

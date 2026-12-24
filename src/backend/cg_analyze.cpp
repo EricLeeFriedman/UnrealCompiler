@@ -470,6 +470,9 @@ bool used_from_memory(const Analysis* an, u32 i, u32 written) {
             return (ti.bits == 32 || ti.bits == 64) && !const_i32(c, other, load.type, &imm) && (user.op != OP_SUB || user.b == op_value(i + 1));
         case OP_SEXT: return (ti.bits == 8 || ti.bits == 16 || ti.bits == 32) && type_info(c, user.type).cls == C_GPR;
         case OP_FCMP: case OP_FADD: case OP_FSUB: case OP_FMUL: case OP_FDIV: return ti.kind != TY_HALF;
+        // (Of a virtual function, say. One that is left for good has nothing to keep an address in by then.)
+        case OP_CALL: case OP_INVOKE:
+            return reinterpret_cast<const CallWords*>(c->extra + user.a)->callee == op_value(i + 1) && (user.op == OP_INVOKE || user.sub != TAIL_MUSTTAIL);
         default: return false;
     }
 }

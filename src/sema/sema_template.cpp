@@ -3286,6 +3286,9 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             QualType param = decl_type_written(s, c);
             if (param == 0) return 0;
             if (args[i].is_list) {
+                // (The class's whole initializer, "array a{f, g};", is for a constructor from a std::initializer_list, and no
+                // member's: the values in it are the members'.)
+                if (args[i].list_whole) return 0;
                 // (A list in braces for a member that is no array initializes it whole and deduces
                 // nothing from it, "Out{{1, 2}, 3}" of "struct Out { In<T> in; T c; }".)
                 const TypeKind kind = type_of(s, canonical(s, param)).kind;

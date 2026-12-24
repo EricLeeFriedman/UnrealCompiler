@@ -7,13 +7,13 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?sa@@3PAUS@@A" = dso_local global [8 x i8] c"\05\00\00\00\06\00\00\00", align 4
 
-@"?rka@@3AEAY03$$CBHEB" = dso_local constant ptr @"?tb@@3PAHA", align 8
+@"?rka@@3AEAY03$$CBHEA" = dso_local constant ptr @"?tb@@3PAHA", align 8
 
-@"?rkp@@3AEAY01QEBHEB" = dso_local constant ptr @"?pa@@3PAPEAHA", align 8
+@"?rkp@@3AEAY01QEBHEA" = dso_local constant ptr @"?pa@@3PAPEAHA", align 8
 
-@"?rks@@3AEAY01$$CBUS@@EB" = dso_local constant ptr @"?sa@@3PAUS@@A", align 8
+@"?rks@@3AEAY01$$CBUS@@EA" = dso_local constant ptr @"?sa@@3PAUS@@A", align 8
 
-@"?rcv@@3AEAY03$$CDHED" = dso_local constant ptr @"?tb@@3PAHA", align 8
+@"?rcv@@3AEAY03$$CDHEA" = dso_local constant ptr @"?tb@@3PAHA", align 8
 
 define internal void @"global.init.0"() {
 L0:
@@ -71,12 +71,12 @@ L2:
   call void @_Init_thread_footer(ptr @"static.32.0.guard")
   br label %L3
 L3:
-  %t6 = load ptr, ptr @"?rka@@3AEAY03$$CBHEB", align 8
+  %t6 = load ptr, ptr @"?rka@@3AEAY03$$CBHEA", align 8
   %t7 = sext i32 0 to i64
   %t8 = mul i64 %t7, 4
   %t9 = getelementptr inbounds i8, ptr %t6, i64 %t8
   %t10 = load i32, ptr %t9, align 4
-  %t11 = load ptr, ptr @"?rkp@@3AEAY01QEBHEB", align 8
+  %t11 = load ptr, ptr @"?rkp@@3AEAY01QEBHEA", align 8
   %t12 = sext i32 1 to i64
   %t13 = mul i64 %t12, 8
   %t14 = getelementptr inbounds i8, ptr %t11, i64 %t13
@@ -84,7 +84,7 @@ L3:
   %t16 = load i32, ptr %t15, align 4
   %t17 = mul nsw i32 %t16, 10
   %t18 = add nsw i32 %t10, %t17
-  %t19 = load ptr, ptr @"?rks@@3AEAY01$$CBUS@@EB", align 8
+  %t19 = load ptr, ptr @"?rks@@3AEAY01$$CBUS@@EA", align 8
   %t20 = sext i32 1 to i64
   %t21 = mul i64 %t20, 4
   %t22 = getelementptr inbounds i8, ptr %t19, i64 %t21
@@ -124,7 +124,7 @@ L3:
   %t56 = getelementptr inbounds i8, ptr %t53, i64 %t55
   %t57 = load i32, ptr %t56, align 4
   %t58 = add nsw i32 %t52, %t57
-  %t59 = load ptr, ptr @"?rcv@@3AEAY03$$CDHED", align 8
+  %t59 = load ptr, ptr @"?rcv@@3AEAY03$$CDHEA", align 8
   %t60 = sext i32 0 to i64
   %t61 = mul i64 %t60, 4
   %t62 = getelementptr inbounds i8, ptr %t59, i64 %t61

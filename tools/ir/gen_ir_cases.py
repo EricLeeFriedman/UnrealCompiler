@@ -404,7 +404,7 @@ def main():
             our_links, their_links = linkages(case["expected"]), linkages(their_ir)
             for name, kind in their_links.items():
                 # (A reference or a pointer to an array of const: "...EA" is cl's name for it and ours, "...EB" clang's.)
-                mine = our_links.get(name) or our_links.get(re.sub(r"(@@[0-3][A-T]E[A-D]Y.*\$\$C[B-D].*E)[B-D]$", r"\1A", name))
+                mine = our_links.get(name) or our_links.get(re.sub(r"(@@[0-3][A-T]E[A-D]Y.*(?:\$\$C[B-D]|[QRS]E).*E)[B-D]$", r"\1A", name))
                 if name.startswith("llvm.") or case["name"].startswith("not_generated") or (mine == "shared" and kind == "internal") or (mine == "internal" and kind == "shared"):
                     continue
                 if mine is None and (kind.startswith("strong") or kind.endswith("dllexport")):

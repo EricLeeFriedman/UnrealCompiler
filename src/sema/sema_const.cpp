@@ -96,8 +96,12 @@ static bool never_readable(Sema* s, u32 decl, u32 inst, bool outside, u32 depth)
     if (local && !outside) return false;
     const DeclSyntax* sx = syntax_or_null(s, decl);
     if (sx == nullptr) return false;
-    for (u32 t = sx->spec_first; t < sx->spec_end; ++t) {
-        if (kw_at(s, t) == Kw::constexpr_ || kw_at(s, t) == Kw::constinit_) return false;
+    // ("constexpr float pi = 3.14; extern const float pi;": constexpr from the declaration before.)
+    for (u32 one = decl, steps = 0; one != 0 && steps < 64; one = p->decls.data[one].prev_named, ++steps) {
+        const DeclSyntax* ox = p->decls.data[one].scope == d.scope ? syntax_or_null(s, one) : nullptr;
+        for (u32 t = ox != nullptr ? ox->spec_first : 0; ox != nullptr && t < ox->spec_end; ++t) {
+            if (kw_at(s, t) == Kw::constexpr_ || kw_at(s, t) == Kw::constinit_) return false;
+        }
     }
     QualType type = decl_type(s, decl, inst);
     if (type == 0 || is_unresolved(s, type)) return false;

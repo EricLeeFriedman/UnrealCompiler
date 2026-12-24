@@ -6621,6 +6621,17 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
             if (at == lambda_scope) variant = e->typer.auto_variants[k];
         }
     }
+    // (A pack of them, "[](auto... a)", by the types its call gives it, none included.)
+    if (e->typer.auto_pack != 0) {
+        const u32 lambda_scope = p->decls.data[e->typer.auto_pack].scope;
+        bool inside = false;
+        for (u32 at = d.scope, steps = 0; at > 1 && steps < 64 && !inside; at = p->scopes.data[at].parent, ++steps) inside = at == lambda_scope;
+        if (inside) {
+            variant = hash_u64(variant ^ (u64{e->typer.auto_pack_count} + 1));
+            for (u32 i = 0; i < e->typer.auto_pack_count; ++i) variant = hash_u64(variant ^ canonical(s, s->type_lists.data[e->typer.auto_pack_types + i]));
+            variant |= 1;
+        }
+    }
     if (variant != 0) key = hash_u64(key ^ variant) | (u64{1} << 63);
     // (A thread_local one is one object for each thread, whose first value is a constant.)
     bool per_thread = has_specifier(s, decl, Kw::thread_local_);

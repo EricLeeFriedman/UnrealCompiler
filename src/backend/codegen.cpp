@@ -593,6 +593,22 @@ void consume(FnCg* c, Operand o) {
     }
 }
 
+// Whether variables have `r`, which calls change, in this block, but none from here to the next call: what the call is passed
+// may be made there. Whatever is in such a register is somewhere else after the call.
+bool is_free_to_call(FnCg* c, Reg r) {
+    if (!c->lent || !(c->lent[c->at] & LENT & reg_bit(r))) return false;
+    const Block& b = c->blocks[c->block];
+    const u32 end = min_of(b.first_inst + b.inst_count, c->inst + LOOK_AHEAD);
+    u32 call = c->inst + 1;
+    while (call < end && !is_plain_call(c, c->insts[call])) call++;
+    if (call >= end) return false;
+    for (u32 k = c->piece_heads[c->at]; k; k = c->pieces[k].next) {
+        const VarPiece& piece = c->pieces[k];
+        if (c->vars[piece.var].reg == r && (piece.way || (piece.first < call && piece.last >= c->inst))) return false;
+    }
+    return true;
+}
+
 Reg def_reg(FnCg* c, u32 i, Reg prefer) {
     Value* v = &c->values[i];
     Reg home = home_reg(c, v);
@@ -602,7 +618,7 @@ Reg def_reg(FnCg* c, u32 i, Reg prefer) {
     Reg wanted = c->passed_in && c->passed_in[i] ? static_cast<Reg>(c->passed_in[i] - 1) : NO_REG;
     // (Wanted where nothing is passed: r10 is as good.)
     if (wanted == RAX && ((c->locked | c->taken) & reg_bit(RAX) || c->owner[RAX])) wanted = R10;
-    if (wanted != NO_REG && (class_mask(c, v->cls) & ~c->locked & ~c->taken & reg_bit(wanted)) && !c->owner[wanted]) {
+    if (wanted != NO_REG && !((c->locked | c->taken) & reg_bit(wanted)) && !c->owner[wanted] && ((class_mask(c, v->cls) & reg_bit(wanted)) || is_free_to_call(c, wanted))) {
         r = wanted;
     } else if (!ours) {
         r = take_reg(c, v->cls);

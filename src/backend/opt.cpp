@@ -560,7 +560,7 @@ void look_at(Driver* d, u32 index, Array<u32>* callees) {
     FnInfo* info = &o->info[index];
     u32 attrs = s.attrs ? m->fn_attrs.data[s.attrs].flags : 0;
     bool skip = (attrs & (FA_OPTNONE | FA_NAKED)) != 0 || d->block_taken[f.symbol];
-    bool inlinable = !(attrs & (FA_NOINLINE | FA_OPTNONE | FA_NAKED | FA_RETURNS_TWICE)) && body_is_known(s) && !(m->types.data[s.type].flags & TYF_VARARG) &&
+    bool inlinable = !(attrs & (FA_NOINLINE | FA_OPTNONE | FA_NAKED | FA_RETURNS_TWICE)) && body_is_known(s) &&
                      !f.coro_frame && f.cconv == 0;
     if (f.personality) {
         // (A structured handler may be entered from any instruction that can fault, which no edge shows.)

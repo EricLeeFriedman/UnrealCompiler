@@ -98,7 +98,7 @@ For each function:
    slots move to the caller's entry, and one with more than 4 KB of them, or that brings the caller past 4 KB
    taken in, is not inlined: they would be there for as long as the caller runs. In a caller that handles exceptions, the callee's calls unwind to
    where the call did, and inside a funclet they are given that funclet. Not taken in: `noinline`,
-   `optnone`, naked and variadic functions, those that call `setjmp`, those with another personality,
+   `optnone` and naked functions, variadic ones that ask for their arguments, those that call `setjmp`, those with another personality,
    and recursion.
 2. **Rebuild.** One forward pass over the blocks in reverse postorder writes the function anew. While
    it goes it does, on each instruction as it is written:

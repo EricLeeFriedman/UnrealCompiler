@@ -1876,6 +1876,47 @@ void end_function_part(FnCg* c) {
     if (c->parts.count) c->parts[0].end = asm_at(&c->a);
 }
 
+constexpr i64 MOST_STEP = 1 << 20;
+
+// The number of loads at the start of a function that does nothing but fetch another through its first argument and go on to
+// it with everything as it came (what a pointer to a virtual member function points to), or 0. The code needs rax alone.
+u32 count_steps(FnCg* c) {
+    if (c->f->block_count != 1 || c->f->arg_count != 1 || c->insts[0].type != T_PTR || c->insts[0].a) return 0;
+    const Inst* call = &c->insts[c->f->inst_count - 2];
+    if (c->f->inst_count < 4 || call->op != OP_CALL || call->sub != TAIL_MUSTTAIL || !(call->flags & CALL_FORWARDS_VARARGS)) return 0;
+    const CallWords* words = reinterpret_cast<const CallWords*>(c->extra + call->a);
+    const CallArg* first = reinterpret_cast<const CallArg*>(c->extra + call->a + CALL_WORDS);
+    const u32 last = c->f->inst_count - 3;
+    if (words->arg_count != 1 || first->value != op_value(1) || first->attrs || words->callee != op_value(last + 1) || c->insts[last].op != OP_LOAD) return 0;
+    u32 steps = 0;
+    for (u32 i = 1; i <= last; i++) {
+        const Inst& inst = c->insts[i];
+        i64 n = 0;
+        if (inst.a != op_value(i)) return 0;
+        if (inst.op == OP_LOAD && inst.type == T_PTR && !(inst.flags & MEM_VOLATILE)) steps++;
+        else if (inst.op != OP_PTRADD || !const_int(c, inst.b, T_I64, &n) || n < -MOST_STEP || n > MOST_STEP) return 0;
+    }
+    return steps;
+}
+
+void gen_steps(FnCg* c) {
+    i64 offset = 0;
+    Reg from = RCX;
+    for (u32 i = 1; i + 2 < c->f->inst_count; i++) {
+        const Inst& inst = c->insts[i];
+        if (inst.op == OP_PTRADD) {
+            i64 n = 0;
+            const_int(c, inst.b, T_I64, &n);
+            offset += n;
+            continue;
+        }
+        mov_rm(&c->a, 8, RAX, mem_base(from, static_cast<i32>(offset)));
+        from = RAX;
+        offset = 0;
+    }
+    x_rr(&c->a, 0xFF, 4, RAX);
+}
+
 // `again`: it failed for want of registers that were lent, and `lend` now says to lend fewer.
 bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* error, Lending* lend, bool* again) {
     arena_reset(&cg->scratch);
@@ -1920,6 +1961,8 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     analyze(&c);
     // A naked function is its assembly and nothing else, which has a stack frame if it wants one.
     bool naked = m->fn_attrs[m->symbols[c.f->symbol].attrs].flags & FA_NAKED;
+    const u32 steps = c.forwards_arguments ? count_steps(&c) : 0;
+    naked |= steps != 0;
     if (naked) {
         c.dynamic_stack = c.has_calls = false;
         c.saved = c.outgoing = c.frame_size = 0;
@@ -1990,6 +2033,11 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
         if ((c.block_flags[c.block] & BF_SHADOW) && terminator(&c, c.block).op != OP_CATCHSWITCH) gen_phis_shadow(&c, c.block);
         const Block& b = c.blocks[c.block];
         if (c.loop_consts.count) enter_loop_consts(&c);
+        if (steps) {
+            gen_steps(&c);
+            if (c.locs) note_line(&c, c.f->inst_count - 2);
+            break;
+        }
         for (u32 i = b.first_inst; i < b.first_inst + b.inst_count && !c.failed; i++) {
             const Inst& inst = c.insts[i];
             if (c.places) follow_values(&c, i);

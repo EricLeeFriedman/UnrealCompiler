@@ -477,6 +477,13 @@ void visit_data(const Module* m, Visit visit) {
     }
 }
 
+// Which of LLVM's own functions does what a function of the C library does, or I_NOT.
+u8 copying_intrinsic(Str name) {
+    if (str_eq(name, str_lit("memcpy"))) return I_MEMCPY;
+    if (str_eq(name, str_lit("memmove"))) return I_MEMMOVE;
+    return str_eq(name, str_lit("memset")) ? u8{I_MEMSET} : u8{I_NOT};
+}
+
 void find_symbols(Driver* d) {
     Module* m = d->opt.m;
     u32 n = m->symbols.count;
@@ -494,6 +501,12 @@ void find_symbols(Driver* d) {
             d->opt.sym[s] = intrinsic_flags(Str{name.data + 5, name.len - 5});
         } else if (symbol.attrs && (m->fn_attrs.data[symbol.attrs].flags & FA_NOUNWIND)) {
             d->opt.sym[s] = SYM_NOUNWIND;
+        }
+        if (!symbol.body && copying_intrinsic(symbol_name(m, s)) && !(symbol.attrs && (m->fn_attrs.data[symbol.attrs].flags & FA_NOBUILTIN))) {
+            const Type& type = m->types.data[symbol.type];
+            const TypeId* types = m->type_members.data + type.elem;
+            const TypeId second = symbol_name(m, s).data[3] == 's' ? T_I32 : T_PTR;
+            if (type.count == 4 && types[0] == T_PTR && types[1] == T_PTR && types[2] == second && types[3] == T_I64) d->opt.sym[s] |= SYM_NOUNWIND | SYM_COPIES;
         }
     }
     auto taken = [&](const ConstAddr& a) {
@@ -880,6 +893,21 @@ u32 intrinsic_symbol(Opt* o, const char* name, TypeId type, u32 count) {
     s->intrinsic = I_OTHER;
     s->type = type_function(m, types, count + 1, false);
     o->sym[o->sym_count++] = intrinsic_flags(Str{text + 5, static_cast<u64>(len) - 5});
+    return found;
+}
+
+u32 copying_symbol(Opt* o, u32 library) {
+    Module* m = o->m;
+    const u8 which = copying_intrinsic(symbol_name(m, library));
+    const u32 found = symbol_named(m, str_from_cstr(which == I_MEMCPY ? "llvm.memcpy.p0.p0.i64" : which == I_MEMMOVE ? "llvm.memmove.p0.p0.i64" : "llvm.memset.p0.i64"));
+    Symbol* s = &m->symbols.data[found];
+    if (s->kind != SYM_NONE) return found;
+    TypeId types[5] = {T_VOID, T_PTR, which == I_MEMSET ? T_I8 : T_PTR, T_I64, T_I1};
+    UC_CHECK(found == o->sym_count);
+    s->kind = SYM_FUNCTION;
+    s->intrinsic = which;
+    s->type = type_function(m, types, 5, false);
+    o->sym[o->sym_count++] = SYM_INTRINSIC | SYM_NOUNWIND;
     return found;
 }
 

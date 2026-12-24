@@ -1728,12 +1728,47 @@ Operand count_bits(const Rebuild* r, const Inst& inst, u32 symbol) {
     return int_operand(r->m, inst.type, static_cast<i64>(value));
 }
 
+constexpr i64 MOST_COPIED = 128, MOST_MOVED = 32;  // bytes: more than these are for the C library
+
+// A call of the C library's memcpy, memmove or memset of a small known size is LLVM's own, which is no call in the end.
+bool write_library(Rebuild* r, u32 i) {
+    Module* m = r->m;
+    const Inst& inst = r->in.insts[i];
+    const CallWords* call = call_words(r->in.extra, inst);
+    const CallArg* args = call_args(r->in.extra, inst);
+    const Operand size = get(r, args[2].value);
+    i64 bytes = 0, value = 0;
+    if (call->arg_count != 3 || !int_value(m, size, T_I64, &bytes) || bytes < 0 || bytes > MOST_COPIED) return false;
+    const Operand to = get(r, args[0].value);
+    Operand from = get(r, args[1].value);
+    const bool sets = args[1].type != T_PTR;
+    if (!sets && bytes > MOST_MOVED && str_eq(symbol_name(m, op_payload(call->callee)), str_lit("memmove"))) return false;
+    if (sets && !int_value(m, from, args[1].type, &value)) return false;
+    if (!opt_may(r->o, OPT_FOLD)) return false;
+    if (sets) from = op_imm(static_cast<i32>(value & 0xFF));
+    CallWords words = {};
+    words.callee = op_global(copying_symbol(r->o, op_payload(call->callee)));
+    words.arg_count = 4;
+    words.funclet = call->funclet ? get(r, call->funclet) : 0;
+    Array<u32>* extra = &r->out->extra;
+    const u32 first = extra->count;
+    extra->append(reinterpret_cast<const u32*>(&words), CALL_WORDS);
+    const CallArg given[4] = {{to, T_PTR, 0}, {from, sets ? T_I8 : T_PTR, 0}, {size, T_I64, 0}, {op_imm(0), T_I1, 0}};
+    extra->append(reinterpret_cast<const u32*>(given), 4 * CALL_ARG_WORDS);
+    put(r, make_inst(OP_CALL, T_VOID, first, 0));
+    if (bytes) forget(r, where_is(r, to, static_cast<u64>(bytes)));
+    r->found_more = true;  // (now it may be a load and a store, and what it copies no longer be in memory)
+    r->map[i] = to;
+    return true;
+}
+
 void write_call(Rebuild* r, u32 i) {
     Module* m = r->m;
     const Inst& inst = r->in.insts[i];
     const CallWords* call = call_words(r->in.extra, inst);
     const CallArg* args = call_args(r->in.extra, inst);
     u8 flags = callee_flags(r->o, call);
+    if ((flags & SYM_COPIES) && write_library(r, i)) return;
     if (flags & SYM_INTRINSIC) {
         u32 symbol = op_payload(call->callee);
         u8 intrinsic = m->symbols.data[symbol].intrinsic;

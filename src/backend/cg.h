@@ -705,6 +705,8 @@ bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, 
 u32 find_x86_intrinsic(Str name);  // `name` is what comes after "llvm.x86."; ~0: not one we generate
 // True for an intrinsic that turns into a call of a library function, or may.
 bool intrinsic_calls(u32 which);
+// Of one of these: it copies or sets memory of a size so small that it is done here, without a call.
+bool copies_here(FnCg* c, u32 which, const CallArg* args);
 // True for one that does nothing with its arguments, which are then not uses.
 bool intrinsic_ignores_arguments(u32 which);
 

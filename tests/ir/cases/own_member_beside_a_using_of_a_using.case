@@ -1,0 +1,16 @@
+// A class's own function hides what a using-declaration brings in, where that names a base's
+// using-declaration too.
+struct B0 { int g(int) { return 11; } static int s(int) { return 3; } int v = 5; };
+struct B2 : B0 { using B0::g; using B0::s; using B0::v; };
+struct B5 : B2 {
+    int g(int) { return 16; }
+    static int s(int) { return 7; }
+    using B2::g;
+    using B2::s;
+    using B2::v;
+};
+int run() {
+    B5 o;
+    B5* p = &o;
+    return o.g(1) + 100 * p->g(1) + 10000 * o.s(1) + 100000 * o.v;
+}

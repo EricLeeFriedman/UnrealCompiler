@@ -3051,6 +3051,17 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
         bump(p);
         return true;
     }
+    // Microsoft's attributes, "[uuid("...")] class C;" and "[returnvalue:SA_Post(attr=1)]", which clang-cl
+    // takes and says nothing of: stepped over. (No declaration begins with one "[".)
+    if (t.kind == Tok::LSquare && peek(p).kind != Tok::LSquare && !p->lang_c && (ctx == DeclCtx::Namespace || ctx == DeclCtx::Class)) {
+        const u32 open = p->pos;
+        if (!skip_balanced(p)) return fail(p, "expected ']'");
+        // (Its words are no names of the program's: marked as looked up, for the check of names nothing declares.)
+        for (u32 i = open; i < p->pos; ++i) {
+            if (p->toks.data[i].kind == Tok::Identifier) p->tok_ref.data[i] = p->global_decl;
+        }
+        return at(p, Tok::Eof) || at(p, Tok::RBrace) || parse_declaration(p, ctx);
+    }
     // "__attribute__((weak)) extern \"C\" void f();": the linkage specification is the declaration's, the
     // attributes are of what it declares. The two tokens "extern" and "C" are moved before the attributes.
     if ((at_kw(p, Kw::attribute) || at_kw(p, Kw::declspec)) && p->tentative == 0) {

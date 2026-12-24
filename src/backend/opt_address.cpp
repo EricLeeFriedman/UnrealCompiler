@@ -99,6 +99,13 @@ bool opt_address(Opt* o, Body* b, Body* out) {
     Array<BaseUse> found = {};
     found.init(o->scratch, 16);
     bool named = false;
+    u8* indexed = push_array_zero<u8>(o->scratch, in.inst_count);  // by instruction: whether an index is added to it
+    for (u32 i = in.arg_count; i < in.inst_count; i++) {
+        const Inst& inst = in.insts[i];
+        i64 by = 0;
+        const Operand to = inst.op == OP_GEP ? in.extra[inst.a] : inst.op == OP_PTRADD && !int_value(m, inst.b, inst.type, &by) ? inst.a : 0;
+        if (is_value(to)) indexed[op_payload(to) - 1] = 1;
+    }
     for (u32 i = in.arg_count; i < in.inst_count && found.count < MOST_BASES; i++) {
         const Inst& inst = in.insts[i];
         const Operand* base = base_of(b, i);
@@ -114,7 +121,8 @@ bool opt_address(Opt* o, Body* b, Body* out) {
             if (inst.op == OP_CALL && !names) continue;
             named |= names;
         } else {
-            if ((inst.op != OP_PTRADD && inst.op != OP_GEP) || (inst.op == OP_PTRADD && int_value(m, inst.b, inst.type, &by))) continue;
+            // (A constant distance is part of the instruction, but not where an index is added to it: "Table[2][i]".)
+            if ((inst.op != OP_PTRADD && inst.op != OP_GEP) || (inst.op == OP_PTRADD && !indexed[i] && int_value(m, inst.b, inst.type, &by))) continue;
         }
         found.push(use);
     }

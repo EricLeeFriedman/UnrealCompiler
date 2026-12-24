@@ -940,7 +940,12 @@ void pack_function(Opt* o, u32 index) {
     o->block_slots.init(o->scratch, 64);
     o->function = index;
     follow(o, *f);
-    Body packed = {};
+    Body looped = {}, packed = {};
+    if (opt_loops(o, function_view(o->m, *f), &looped)) {
+        store_body(o, f, &looped);
+        store_followed(o, f);
+        follow(o, *f);
+    }
     if (opt_pack(o, function_view(o->m, *f), &packed)) {
         store_body(o, f, &packed);
         store_followed(o, f);
@@ -1104,7 +1109,7 @@ u32 math_symbol(Opt* o, TypeId type, bool root) {
 }
 
 bool opt_passes(const char* letters, u32* off) {
-    static constexpr char names[] = "ipfrlbudtjhwsacmkvqn";
+    static constexpr char names[] = "ipfrlbudtjhwsacmkvqne";
     for (; *letters; letters++) {
         const char* at = strchr(names, *letters);
         if (!at) return false;

@@ -1,0 +1,15 @@
+int seen = 0, bang = 0;
+struct D { int k; D(int k_) : k(k_) {} ~D() noexcept(false) { seen = seen * 3 + k; if (k == bang) throw k; } };
+struct Base { D b{1}; };
+struct Quiet : Base { D m{2}; ~Quiet() try { if (bang == 4) throw 4; } catch (int e) { seen = seen * 3 + e; return; } };
+struct Goes : Base { D m{3}; int mode = 0; ~Goes() noexcept(false) try { D l(2); if (mode == 1) throw 7; if (mode == 2) return; } catch (int e) { seen = seen * 3 + e; if (e == 7) return; } };
+int run() {
+    for (int b = 0; b < 5; ++b) {
+        bang = b;
+        try { Quiet q; } catch (int e) { seen += e * 100; }
+        for (int mode = 0; mode < 3; ++mode) {
+            try { bang = mode == 1 ? 0 : b; Goes g; g.mode = mode; } catch (int e) { seen += e * 100; }
+        }
+    }
+    return seen;
+}

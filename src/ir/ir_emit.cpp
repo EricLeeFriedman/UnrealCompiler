@@ -19249,7 +19249,8 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         fail(e, "an object made from something that is not one of its class");
         return;
     }
-    bool calls = n.kind == NodeKind::Call || ((n.kind == NodeKind::Binary || n.kind == NodeKind::Unary || n.kind == NodeKind::Postfix) &&
+    // (A "co_await"'s is await_resume's result.)
+    bool calls = n.kind == NodeKind::Call || n.kind == NodeKind::CoAwait || ((n.kind == NodeKind::Binary || n.kind == NodeKind::Unary || n.kind == NodeKind::Postfix) &&
                                              is_overloaded(e, node));
     PropertyUse use = {};
     if (!calls && typed.category == kPrvalue) calls = body_property(&e->typer, node, &use);  // (get's result, made here)
@@ -19932,7 +19933,8 @@ static void co_destroyed(Emit* e) {
 
 // "co_await x" of what is given, `operand`: what await_resume gives. At final_suspend (`final`)
 // the coroutine is not resumed.
-static Val co_await_value(Emit* e, u32 node, const CoAwait& a, Val operand, bool final) {
+// What await_resume gives is made at `into`, where that is given and it is an object.
+static Val co_await_value(Emit* e, u32 node, const CoAwait& a, Val operand, bool final, Str into = Str{}) {
     Sema* s = e->s;
     Val awaiter = operand;
     if (a.transform.fn != 0) {
@@ -19987,6 +19989,14 @@ static Val co_await_value(Emit* e, u32 node, const CoAwait& a, Val operand, bool
     co_destroyed(e);
     begin_block(e, resume_label);
     if (e->why != nullptr) return Val{};
+    if (into.len != 0 && a.result.category == kPrvalue && canonical_type(s, a.result.type).kind == TypeKind::Record) {
+        Val made = {};
+        made.text = into;
+        made.type = a.result.type;
+        made.is_lvalue = true;
+        call_given(e, node, a.resume.fn, a.resume.inst, a.result.type, &awaiter, 1, into);
+        return made;
+    }
     return co_made(e, node, a.resume, a.result, &awaiter, 1);
 }
 
@@ -19995,6 +20005,8 @@ static Val co_await_expr(Emit* e, u32 node) {
     if (!e->coroutine || !body_co_await(&e->typer, node, &a)) return fail(e, "a co_await or co_yield whose awaiter is not followed");
     Sema* s = e->s;
     u32 given = s->p->nodes.data[node].first;
+    const Str into = e->into;
+    e->into = Str{};
     if (s->p->nodes.data[given].kind == NodeKind::InitList) {
         // "co_yield {a, b};": the object yield_value takes (or refers to), made from the list.
         QualType fn_type = a.transform.fn != 0 ? decl_type(s, a.transform.fn, a.transform.inst) : 0;
@@ -20020,11 +20032,11 @@ static Val co_await_expr(Emit* e, u32 node) {
             store(e, convert(e, rvalue_for(e, given, taken), taken, false), made.text);
         }
         if (e->why != nullptr) return Val{};
-        return co_await_value(e, node, a, made, false);
+        return co_await_value(e, node, a, made, false, into);
     }
     Val operand = expr(e, given);
     if (e->why != nullptr) return Val{};
-    return co_await_value(e, node, a, operand, false);
+    return co_await_value(e, node, a, operand, false, into);
 }
 
 // "co_return x;": the promise's return_value given x (or x evaluated, and return_void), what

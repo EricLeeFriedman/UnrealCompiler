@@ -27,6 +27,8 @@ extern int g[];
 int h[] = {1, 2};
 struct Fine { int m : three; int n[three]; };
 static_assert(sizeof(h) == 2 * sizeof(int));
+static_assert(0 == 1 - 0 || three == 3);
+static_assert(__has_builtin(__builtin_no_such) || three);
 void local(int n) {
     int block[n];                   // (a block's own may have a variable length)
     block[0] = 0;

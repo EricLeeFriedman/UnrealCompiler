@@ -1,0 +1,36 @@
+// "new (tag) T[n]{...}" by the program's own operator new[], and "::operator new(n)" beside the program's own.
+#define _CPPUNWIND 1
+using size_t = decltype(sizeof(0));
+int lg; void add(int k) { lg = lg * 10 + k; }
+struct nt {};
+void* operator new[](size_t n, const nt&) noexcept { add(1); return n > 200 ? nullptr : ::operator new[](n); }
+void operator delete[](void* p, const nt&) noexcept { add(2); ::operator delete[](p); }
+void* operator new[](size_t n, int k, char c) { add(k); return ::operator new[](n); }
+void operator delete[](void* p, int k, char c) { add(k + 1); ::operator delete[](p); }
+struct P { int k; P(int k = 0) : k(k) { add(3); if (k == 9) throw 1; } ~P() { add(4); } };
+struct Z { int a; int b = 6; };
+int t1() { int* p = new (nt{}) int[3]{1, 2}; int r = p[0] * 100 + p[1] * 10 + p[2]; delete[] p; return r; }
+int t2() { lg = 0; P* p = new (nt{}) P[2]; delete[] p; return lg; }
+int t3() { lg = 0; P* p = new (nt{}) P[80]; return lg * 2 + (p == nullptr); }
+int t4() { lg = 0; try { P* p = new (nt{}) P[3]{1, 9}; delete[] p; } catch (int) { add(0); } return lg; }
+int t5() { lg = 0; try { P* p = new (5, 'a') P[3]{1, 9}; delete[] p; } catch (int) { add(0); } return lg; }
+int t6() { lg = 0; int n = 3; P* p = new (5, 'a') P[n]{1, 2}; int r = p[1].k * 10 + p[2].k; delete[] p; return lg % 100000 * 100 + r; }
+int t7() { int n = 4; Z* p = new (nt{}) Z[n]{{1}, {2, 3}}; int r = p[0].b + p[1].b * 10 + p[3].b * 100 + p[1].a * 1000; delete[] p; return r; }
+int t8() { char* p = new (nt{}) char[6]{"ab"}; int r = p[1] + p[2] + p[5]; delete[] p; return r; }
+int t9() { lg = 0; int* p = new (nt{}) int[100]{1, 2}; return lg * 2 + (p == nullptr); }
+void* operator new(size_t n, const nt&) noexcept { return ::operator new(n); } void operator delete(void* p, const nt&) noexcept { ::operator delete(p); }
+int u1() { nt t; int* p = new (t) int(7); int r = *p; delete p; return r; }
+int u2() { int* p = (int*)operator new(8, nt{}); *p = 3; int r = *p; operator delete(p); return r; }
+int run() { unsigned h = 7;
+    h = h * 31u + static_cast<unsigned>(t1());
+    h = h * 31u + static_cast<unsigned>(t2());
+    h = h * 31u + static_cast<unsigned>(t3());
+    h = h * 31u + static_cast<unsigned>(t4());
+    h = h * 31u + static_cast<unsigned>(t5());
+    h = h * 31u + static_cast<unsigned>(t6());
+    h = h * 31u + static_cast<unsigned>(t7());
+    h = h * 31u + static_cast<unsigned>(t8());
+    h = h * 31u + static_cast<unsigned>(t9());
+    h = h * 31u + static_cast<unsigned>(u1());
+    h = h * 31u + static_cast<unsigned>(u2());
+    return static_cast<int>(h & 0x7fffffffu); }

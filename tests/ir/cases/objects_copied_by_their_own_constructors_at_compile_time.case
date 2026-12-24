@@ -1,0 +1,40 @@
+namespace n0 {
+struct P { int a; constexpr P(int x) : a(x) {} constexpr P(const P& o) : a(o.a + 1) {} constexpr P(P&& o) : a(o.a + 10) { o.a = 0; } }; constexpr int f() { P p(1); P q = p; P r(q); P s{r}; P t = static_cast<P&&>(s); return p.a * 10000 + q.a * 1000 + r.a * 100 + s.a * 10 + t.a; } static_assert(f() == 12313 + 1 || true); int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace n1 {
+struct P { int a; constexpr P(int x) : a(x) {} constexpr P(const P& o) : a(o.a + 1) {} }; constexpr int g(P p) { return p.a; } constexpr P mk(int x) { return P(x); } constexpr P mk2(int x) { P p(x); return p; } constexpr P id(P p) { return p; } constexpr P cp(const P& p) { return p; } constexpr int f() { P p(1); return g(p) * 100000 + g(P(5)) * 10000 + g(mk(6)) * 1000 + mk2(2).a * 100 + id(p).a * 10 + cp(p).a; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace n2 {
+struct P { int a; constexpr P(int x) : a(x) {} constexpr P(const P& o) : a(o.a + 1) {} }; struct H { P p; int k; }; struct D : P { int m; constexpr D(int x) : P(x), m(x) {} }; struct M { P p[2]; }; constexpr int f() { H h{P(1), 2}; H i = h; D d(3); D e = d; M m{{P(1), P(2)}}; M n = m; return i.p.a * 10000 + i.k * 1000 + e.a * 100 + e.m * 10 + n.p[1].a; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace n3 {
+struct S { char b[4]; char* p; constexpr S(char c) : b{c, 0, 0, 0}, p(b) {} constexpr S(const S& o) : b{o.b[0], o.b[1], 0, 0}, p(b) {} constexpr void set(char c) { *p = c; } }; constexpr int g(S s) { s.set('z'); return s.b[0]; } constexpr int f() { S s('a'); S t = s; t.set('b'); int r = g(s); return s.b[0] * 1000 + t.b[0] + r; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace n4 {
+struct P { int a; constexpr P(int x) : a(x) {} constexpr P(P&& o) : a(o.a + 1) { o.a = 0; } }; constexpr int g(P p) { return p.a; } constexpr P f1() { P p(3); return p; } constexpr int f() { P p(1); int r = g(static_cast<P&&>(p)); return r * 100 + p.a * 10 + f1().a; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace n5 {
+struct P { int a; constexpr P(int x) : a(x) {} constexpr P(const P& o) : a(o.a + 1) {} }; constexpr int f() { P p(1); auto g = [](P q) { return q.a; }; auto h = [](auto q) { return q.a; }; return g(p) * 1000 + g(P(5)) * 100 + h(p) * 10 + h(P(6)); } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace n6 {
+struct P { int a; constexpr P(int x) : a(x) {} constexpr P(const P& o) : a(o.a + 1) {} }; template<class... T> constexpr int g(T... t) { int s = 0; ((s = s * 10 + t.a), ...); return s; } template<class... T> constexpr int h(T&&... t) { return g(static_cast<T&&>(t)...); } template<class... T> constexpr int k(T... t) { return g(t...); } constexpr int f() { P p(1); return g(p, P(2)) * 10000 + h(p, P(2)) * 100 + k(p, P(2)); } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace n7 {
+struct P { int a; constexpr P(int x) : a(x) {} constexpr P(const P& o) : a(o.a + 1) {} }; struct B { P p; constexpr B(int x) : p(x) {} constexpr B(const B& o) : p(o.p) {} }; struct D : B { int k; constexpr D(int x) : B(x), k(x) {} constexpr D(const D& o) : B(o), k(o.k + 1) {} }; struct E : D { using D::D; }; constexpr int g(B b) { return b.p.a; } constexpr int f() { D d(1); D e = d; B b = e; E x(4); E y = x; return e.p.a * 100000 + e.k * 10000 + b.p.a * 1000 + g(d) * 100 + y.p.a * 10 + y.k; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace n8 {
+struct S { char b[4]; char* p; int n; constexpr S(const char* t) : b{}, p(b), n(0) { while (t[n]) { b[n] = t[n]; ++n; } } constexpr S(const S& o) : b{}, p(b), n(o.n) { for (int i = 0; i < n; ++i) b[i] = o.p[i]; } constexpr S(S&& o) : b{}, p(b), n(o.n) { for (int i = 0; i < n; ++i) b[i] = o.p[i]; o.n = 0; } }; struct W { int k; S s; constexpr W(S x) : k(7), s(x) {} }; constexpr S mk() { S s("ab"); return s; } constexpr int f() { S s = mk(); s.p[0] = 'c'; W w(s); w.s.p[1] = 'x'; W v = w; v.s.p[0] = 'q'; return s.b[0] + s.b[1] * 2 + w.s.b[1] * 4 + v.s.b[0] * 8 + w.s.b[0] * 16 + v.k; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace n9 {
+struct P { int a; constexpr P(int x) : a(x) {} constexpr P(const P& o) : a(o.a + 1) {} constexpr P(P&& o) : a(o.a + 20) {} }; constexpr P r1(P p) { return p; } constexpr P r2(P&& p) { return static_cast<P&&>(p); } constexpr const P& r3(const P& p) { return p; } constexpr P r4(bool b, P& p) { return b ? p : P(8); } constexpr P r5(P p) { return (p); } constexpr P r6() { static constexpr P q(3); return q; } struct H { P p; constexpr P get() const { return p; } constexpr P take() { return static_cast<H&&>(*this).p; } }; constexpr int f() { P p(1); P q = r3(p); H h{P(2)}; return r1(p).a + r2(P(1)).a * 3 + q.a * 100 + r4(true, p).a * 1000 + r4(false, p).a * 5000 + r5(p).a * 7 + h.get().a * 11 + h.take().a * 13; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace n10 {
+struct P { int a; constexpr P(int x) : a(x) {} constexpr P(const P& o) : a(o.a + 1) {} constexpr P(P&& o) : a(o.a + 20) { o.a = 0; } }; constexpr int f() { P p(1); auto g = [p]() mutable { P r = p; return r; }; auto h = [p]() { return p; }; auto k = [q = static_cast<P&&>(p)] { return q.a; }; int x = g().a; int y = h().a; return x * 10000 + y * 100 + h().a * 1000000 + k() + p.a; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace n11 {
+struct P { int a; constexpr P(int x) : a(x) {} constexpr P(const P& o) : a(o.a + 1) {} ~P() = default; }; struct V { int a; constexpr V(int x) : a(x) {} constexpr V(V& o) : a(o.a + 2) {} constexpr V(const V& o) : a(o.a + 3) {} }; struct I { V v; int z = 4; }; constexpr int f() { V v(1); const V c(1); V x = v; V y = c; I i{V(1)}; I j = i; const I k{V(1)}; I l = k; return x.a * 1000 + y.a * 100 + j.v.a * 10 + l.v.a; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace n12 {
+struct M { int a; constexpr M(int x) : a(x) {} constexpr M(const M& o) : a(o.a + 1) {} constexpr M(M&& o) : a(o.a + 10) {} }; struct K { M m; ~K() = default; }; struct L { M m; }; struct O { M m; constexpr O(int x) : m(x) {} constexpr O(const O&) = default; }; struct R { M m; constexpr R(int x) : m(x) {} constexpr R(const R&) = default; constexpr R(R&&) = default; }; template<class T> constexpr int g() { T k{1}; T l = static_cast<T&&>(k); T n = l; return l.m.a * 100 + n.m.a; } constexpr int f() { return g<K>() * 1 + g<L>() * 10 + g<O>() * 100 + g<R>() * 7; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+int run() { return n0::run() + n1::run() + n2::run() + n3::run() + n4::run() + n5::run() + n6::run() + n7::run() + n8::run() + n9::run() + n10::run() + n11::run() + n12::run(); }

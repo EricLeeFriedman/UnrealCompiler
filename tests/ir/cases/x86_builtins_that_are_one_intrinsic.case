@@ -1,0 +1,47 @@
+// The builtins of the intrinsic headers that are one call of an LLVM intrinsic, one of each
+// shape: the tables are in src/sema/x86_builtins.cpp.
+typedef char V16c __attribute__((__vector_size__(16)));
+typedef short V8s __attribute__((__vector_size__(16)));
+typedef int V4i __attribute__((__vector_size__(16)));
+typedef long long V2q __attribute__((__vector_size__(16)));
+typedef float V4f __attribute__((__vector_size__(16)));
+typedef double V2d __attribute__((__vector_size__(16)));
+typedef char V32c __attribute__((__vector_size__(32)));
+typedef int V8i __attribute__((__vector_size__(32)));
+typedef float V8f __attribute__((__vector_size__(32)));
+#define AVX2 __attribute__((__target__("avx2,fma,bmi,bmi2,lzcnt")))
+static int sum(const void* p, int n) {
+    const unsigned char* b = (const unsigned char*)p;
+    unsigned h = 17;
+    for (int i = 0; i < n; ++i) h = h * 31 + b[i];
+    return (int)h;
+}
+__attribute__((__target__("sse4.2"))) static int narrow() {
+    V16c c = {1, -2, 3, -4, 5, -6, 7, -8, 90, 100, -110, 120, 13, 14, 15, 16};
+    V8s s = {1000, -2000, 3000, 30000, 5, -6, 700, -800};
+    V4i i = {100000, -7, 9, 1234567};
+    V4f f = {1.5f, -2.5f, 8.0f, 100.0f};
+    V16c made = __builtin_ia32_pshufb128(c, c);
+    V8s high = __builtin_ia32_pmulhw128(s, s);
+    V4i sums = __builtin_ia32_pmaddwd128(s, s);
+    V4f roots = __builtin_ia32_rsqrtps(f);
+    unsigned crc = __builtin_ia32_crc32si(__builtin_ia32_crc32qi(1u, 7), 0x12345678u);
+    int h = sum(&made, 16) ^ sum(&high, 16) ^ sum(&sums, 16) ^ __builtin_ia32_ptestz128((V2q)i, (V2q)i);
+    return h ^ sum(&roots, 4) ^ (int)crc ^ __builtin_ia32_pmovmskb128(c);
+}
+AVX2 static int wide() {
+    V8i i = {1, -2, 300, -40000, 5, 6, -7, 8};
+    V8f f = {1.0f, 2.0f, 3.0f, 4.0f, -5.0f, 6.0f, 7.0f, 8.0f};
+    V32c c = {};
+    for (int k = 0; k < 32; ++k) c[k] = (char)(k * 9 - 100);
+    V8i shifted = __builtin_ia32_psllv8si(i, (V8i){1, 2, 3, 4, 5, 6, 7, 40});
+    V8f added = __builtin_ia32_haddps256(f, f);
+    V8f picked = __builtin_ia32_blendvps256(f, added, f);
+    unsigned long long low = __builtin_ia32_pext_di(0x123456789abcdef0ull, 0xff00ff00ull);
+    unsigned deposited = __builtin_ia32_pdep_si(0xabu, 0xf0f0u) + __builtin_ia32_bzhi_si(0xffffffffu, 11);
+    int h = sum(&shifted, 32) ^ sum(&picked, 32) ^ __builtin_ia32_pmovmskb256(c);
+    h ^= (int)deposited;
+    __builtin_ia32_vzeroupper();
+    return h;
+}
+int run() { return narrow() ^ wide(); }

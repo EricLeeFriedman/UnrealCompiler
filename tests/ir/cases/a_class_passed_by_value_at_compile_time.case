@@ -1,0 +1,43 @@
+namespace n0 {
+struct P { int a, b; }; constexpr int g(P q) { q.a = 7; return q.a + q.b; } constexpr int f() { P p{1, 2}; return g(p) * 10 + p.a; }
+int run() { constexpr int k = f(); return k; }
+}
+namespace n1 {
+struct P { int a, b; }; constexpr int f() { P p{1, 2}; auto g = [](P q) { q.a = 7; return q.a + q.b; }; return g(p) * 10 + p.a; }
+int run() { constexpr int k = f(); return k; }
+}
+namespace n2 {
+struct P { int a, b; }; template<class T> constexpr int g(T q) { q.a = 7; return q.a; } constexpr int f() { P p{1, 2}; return g(p) * 10 + p.a; }
+int run() { constexpr int k = f(); return k; }
+}
+namespace n3 {
+struct P { int a, b; }; struct M { constexpr int g(P q) const { q.a = 7; return q.a + q.b; } }; constexpr int f() { P p{1, 2}; return M{}.g(p) * 10 + p.a; }
+int run() { constexpr int k = f(); return k; }
+}
+namespace n4 {
+struct P { int a, b; }; constexpr P g(P q) { q.a = 7; return q; } constexpr int f() { P p{1, 2}; P r = g(p); r.b = 5; return r.a * 100 + r.b * 10 + p.a + p.b; }
+int run() { constexpr int k = f(); return k; }
+}
+namespace n5 {
+struct It { const int* p; constexpr It& operator++() { ++p; return *this; } constexpr int operator*() const { return *p; } constexpr bool operator!=(const It& o) const { return p != o.p; } }; constexpr int sum(It b, It e) { int s = 0; for (; b != e; ++b) s += *b; return s; } constexpr int f() { int a[] = {1, 2, 3}; It b{a}, e{a + 3}; int x = sum(b, e); return x * 10 + sum(b, e); }
+int run() { constexpr int k = f(); return k; }
+}
+namespace n6 {
+struct P { int a, b; constexpr int sum() const { return a + b; } }; constexpr int f() { P p{1, 2}; auto l = [](const auto& q) { return q.sum() + (int)sizeof(q); }; auto m = [](auto q) { q.a = 7; return q.sum(); }; return l(p) * 100 + m(p) * 10 + p.a; }
+int run() { constexpr int k = f(); return k; }
+}
+namespace n7 {
+struct S { int v; constexpr S(int x) : v(x) {} }; struct T { S s; constexpr T(S x) : s(x) { s.v++; x.v = 50; } }; constexpr int f() { S s(3); T t(s); T u = t; u.s.v = 9; return s.v * 100 + t.s.v * 10 + u.s.v; } static_assert(f() != -1); int a_[f()]; int run() { return sizeof(a_)/sizeof(int); }
+}
+int run() {
+  int r = 0;
+  r = r * 7 + n0::run();
+  r = r * 7 + n1::run();
+  r = r * 7 + n2::run();
+  r = r * 7 + n3::run();
+  r = r * 7 + n4::run();
+  r = r * 7 + n5::run();
+  r = r * 7 + n6::run();
+  r = r * 7 + n7::run();
+  return r;
+}

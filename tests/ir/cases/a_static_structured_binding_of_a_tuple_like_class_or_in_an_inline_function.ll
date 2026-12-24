@@ -181,10 +181,11 @@ L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = mul i64 0, 4
-  %t2 = getelementptr inbounds i8, ptr %t0, i64 %t1
-  %t3 = load i32, ptr %t2, align 4
-  ret i32 %t3
+  %t1 = sext i32 0 to i64
+  %t2 = mul i64 %t1, 4
+  %t3 = getelementptr inbounds i8, ptr %t0, i64 %t2
+  %t4 = load i32, ptr %t3, align 4
+  ret i32 %t4
 }
 
 $"??$get@$0A@@P@@QEBAHXZ" = comdat any
@@ -194,10 +195,11 @@ L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = mul i64 1, 4
-  %t2 = getelementptr inbounds i8, ptr %t0, i64 %t1
-  %t3 = load i32, ptr %t2, align 4
-  ret i32 %t3
+  %t1 = sext i32 1 to i64
+  %t2 = mul i64 %t1, 4
+  %t3 = getelementptr inbounds i8, ptr %t0, i64 %t2
+  %t4 = load i32, ptr %t3, align 4
+  ret i32 %t4
 }
 
 $"??$get@$00@P@@QEBAHXZ" = comdat any
@@ -207,10 +209,11 @@ L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = mul i64 2, 4
-  %t2 = getelementptr inbounds i8, ptr %t0, i64 %t1
-  %t3 = load i32, ptr %t2, align 4
-  ret i32 %t3
+  %t1 = sext i32 2 to i64
+  %t2 = mul i64 %t1, 4
+  %t3 = getelementptr inbounds i8, ptr %t0, i64 %t2
+  %t4 = load i32, ptr %t3, align 4
+  ret i32 %t4
 }
 
 $"??$get@$01@P@@QEBAHXZ" = comdat any
@@ -220,9 +223,10 @@ L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = mul i64 0, 4
-  %t2 = getelementptr inbounds i8, ptr %t0, i64 %t1
-  ret ptr %t2
+  %t1 = sext i32 0 to i64
+  %t2 = mul i64 %t1, 4
+  %t3 = getelementptr inbounds i8, ptr %t0, i64 %t2
+  ret ptr %t3
 }
 
 $"??$get@$0A@@R@@QEAAAEAHXZ" = comdat any
@@ -232,9 +236,10 @@ L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = mul i64 1, 4
-  %t2 = getelementptr inbounds i8, ptr %t0, i64 %t1
-  ret ptr %t2
+  %t1 = sext i32 1 to i64
+  %t2 = mul i64 %t1, 4
+  %t3 = getelementptr inbounds i8, ptr %t0, i64 %t2
+  ret ptr %t3
 }
 
 $"??$get@$00@R@@QEAAAEAHXZ" = comdat any

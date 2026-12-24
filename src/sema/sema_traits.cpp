@@ -137,6 +137,7 @@ struct MoveDeclared {
     bool anything;           // one of those, an operator= or a destructor: it is not given the plain ones
     bool hidden_ctor;        // a copy or move constructor that is private or protected
     bool hidden_assign;      // such an operator=
+    bool nobodys;            // one of these is private, in a class with no friend and no class in it
 };
 
 static bool move_declared(Sema* s, u32 decl, u32 inst, MoveDeclared* out);
@@ -2958,12 +2959,23 @@ static bool move_declared(Sema* s, u32 decl, u32 inst, MoveDeclared* out) {
     Why why = Why::None;
     if (!class_pattern(s, decl, inst, &def, &env, &why)) return false;
     *out = MoveDeclared{};
+    // Whether something other than a derived class may name the class's private members: a friend, or a class in it.
+    bool others = false;
+    for (u32 c = p->decls.data[def].first_child; c != 0 && !others; c = p->decls.data[c].next) {
+        const Decl& member = p->decls.data[c];
+        others = (member.flags & kDeclFriend) != 0 || member.kind == DeclKind::ClassTemplate || (member.kind == DeclKind::Class && !(member.flags & kDeclHidden));
+    }
     for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& member = p->decls.data[c];
         if (member.flags & kDeclFriend) continue;
         const u8 access = member.reserved & kDeclAccessMask;
-        const bool hidden = access == kDeclPrivate || access == kDeclProtected;
+        // (One deleted is no more there for a friend than for the rest: "private: Entry(const Entry&) = delete;".)
+        const DeclSyntax* sx = syntax_or_null(s, c);
+        const bool deleted = sx != nullptr && (sx->extra & kSyntaxDeleted) != 0;
+        const bool nobodys = access == kDeclPrivate && !others;
+        const bool hidden = !deleted && (access == kDeclProtected || access == kDeclPrivate) && !nobodys;
         if (member.name == kNameOperatorTok + static_cast<u32>(Tok::Equal) && hidden) out->hidden_assign = true;
+        if (member.name == kNameOperatorTok + static_cast<u32>(Tok::Equal) && nobodys) out->nobodys = true;
         if (member.name == kNameDestructor || member.name == kNameOperatorTok + static_cast<u32>(Tok::Equal)) out->anything = true;
         if (member.name != kNameConstructor) continue;
         if (member.kind == DeclKind::FunctionTemplate) out->copy_or_move_ctor = true;
@@ -2980,6 +2992,7 @@ static bool move_declared(Sema* s, u32 decl, u32 inst, MoveDeclared* out) {
         if (target.kind == TypeKind::Record && target.a == tag_key(s, decl) && (target.d == inst || target.d == env)) {
             out->copy_or_move_ctor = true;
             if (hidden) out->hidden_ctor = true;
+            if (nobodys) out->nobodys = true;
         }
     }
     if (out->copy_or_move_ctor) out->anything = true;
@@ -3015,7 +3028,7 @@ static bool moved_fields(const Parser* p, u32 def, bool variant, MovedFields* ou
 
 // (Both remembered in one map by the class and the question: classes share members, as
 // members_assignable's do. One met again while it is being worked out is not one.)
-static u64 moved_key(Entity cls, u32 question) { return (u64{cls.decl} << 32) | (u64{cls.inst} << 4) | question; }
+static u64 moved_key(Entity cls, u32 question) { return (u64{cls.decl} << 32) | (u64{cls.inst} << 5) | question; }
 
 static bool move_restricted(Sema* s, Entity cls, u32 depth) {
     const u64 key = moved_key(cls, 0);
@@ -3033,7 +3046,7 @@ static bool move_restricted_walk(Sema* s, Entity cls, u32 depth) {
     if (facts & (kClassMoveNoCopy | kClassDeletedCopy | kClassDeletedCopyAssign)) return true;
     if (declares_deleted_move(s, cls, false) || declares_deleted_move(s, cls, true)) return true;
     MoveDeclared declared = {};
-    if (!move_declared(s, cls.decl, cls.inst, &declared) || declared.anything) return false;
+    if (!move_declared(s, cls.decl, cls.inst, &declared) || declared.anything) return declared.nobodys;
     u32 def = 0;
     u32 env = 0;
     if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
@@ -3057,20 +3070,20 @@ static bool move_restricted_walk(Sema* s, Entity cls, u32 depth) {
 // the usual one. A class that declares a move assignment and no copy or move constructor cannot be
 // constructed from an rvalue of itself. One that declares nothing moves each member; where one
 // cannot be moved, its move is deleted, which overload resolution passes over, so it copies each.
-// Unknown where this says nothing.
-static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls);
+// Unknown where this says nothing. `from_const` asks the same of a const lvalue of C, which each member is copied from.
+static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls, bool from_const);
 
-static Answer moved_by_members(Sema* s, Trait trait, Entity cls) {
+static Answer moved_by_members(Sema* s, Trait trait, Entity cls, bool from_const) {
     const u32 which = trait == Trait::IsConstructible ? 1u : trait == Trait::IsTriviallyConstructible ? 2u : trait == Trait::IsAssignable ? 3u : 4u;
-    const u64 key = moved_key(cls, which | (s->access_inside != 0 ? 8u : 0u));
+    const u64 key = moved_key(cls, which | (s->access_inside != 0 ? 8u : 0u) | (from_const ? 16u : 0u));
     if (const u32* known = s->moved_members.find(key)) return *known == 4 ? Answer::Unknown : static_cast<Answer>(*known - 1);
     s->moved_members.put(key, 4);
-    const Answer result = moved_by_members_walk(s, trait, cls);
+    const Answer result = moved_by_members_walk(s, trait, cls, from_const);
     s->moved_members.put(key, static_cast<u32>(result) + 1);
     return result;
 }
 
-static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls) {
+static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls, bool from_const) {
     const Parser* p = s->p;
     const bool assign = trait == Trait::IsAssignable || trait == Trait::IsTriviallyAssignable;
     const bool trivially = trait == Trait::IsTriviallyAssignable || trait == Trait::IsTriviallyConstructible;
@@ -3079,9 +3092,10 @@ static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls) {
     MoveDeclared declared = {};
     if (!class_facts(s, cls.decl, cls.inst, &facts, &why, 0) || !move_declared(s, cls.decl, cls.inst, &declared)) return Answer::Unknown;
     if (declared.anything) {
-        return !assign && (facts & kClassMoveNoCopy) && !declared.copy_or_move_ctor ? Answer::No : Answer::Unknown;
+        return !from_const && !assign && (facts & kClassMoveNoCopy) && !declared.copy_or_move_ctor ? Answer::No : Answer::Unknown;
     }
-    if (facts & (kClassUnknown | kClassPolymorphic | kClassVirtualBases | kClassDeletedDtor)) return Answer::Unknown;
+    if (facts & (kClassUnknown | kClassVirtualBases | kClassDeletedDtor)) return Answer::Unknown;
+    if (trivially && (facts & kClassPolymorphic)) return Answer::Unknown;
     u32 def = 0;
     u32 env = 0;
     const BaseSpec* bases = nullptr;
@@ -3095,7 +3109,7 @@ static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls) {
     MovedFields fields = {};
     if (!moved_fields(p, def, (p->decls.data[def].flags & kDeclUnion) != 0, &fields, 0)) return Answer::Unknown;
     // (From an rvalue of each member, then, where one cannot be, from a const lvalue of each.)
-    for (u32 copying = 0; copying < 2; ++copying) {
+    for (u32 copying = from_const ? 1 : 0; copying < 2; ++copying) {
         bool all = true;
         bool all_trivial = true;
         // (The bases, then the fields.)
@@ -3139,9 +3153,9 @@ static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls) {
             element_type(s, type, &quals);
             quals &= kQualMask;
             QualType whole = type_record(s, held.decl, held.inst) | quals;
-            const u32 from_const = !base && has_specifier(s, c, Kw::mutable_) ? 0u : static_cast<u32>(kQualConst);
+            const u32 source_quals = !base && has_specifier(s, c, Kw::mutable_) ? 0u : static_cast<u32>(kQualConst);
             QualType types[2] = {assign ? type_reference(s, whole, false) : whole,
-                                 copying != 0 ? type_reference(s, whole | from_const, false) : type_reference(s, whole, true)};
+                                 copying != 0 ? type_reference(s, whole | source_quals, false) : type_reference(s, whole, true)};
             Value one = {};
             if (!trait_value(s, variant ? plain : assign ? Trait::IsAssignable : Trait::IsConstructible, types, 2, &one, &why)) return Answer::Unknown;
             all = one.bits != 0;
@@ -3380,7 +3394,19 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
         const u32 source_quals = qt_quals(source.kind == TypeKind::RValueRef ? canonical(s, source.a) : canonical(s, types[1]));
         if (rvalue && !(source_quals & kQualMask) && (assign == (c0.kind == TypeKind::LValueRef)) && target.kind == TypeKind::Record &&
             plain.kind == TypeKind::Record && target.a == plain.a && target.d == plain.d && !(assign && (qt_quals(canonical(s, c0.a)) & kQualMask))) {
-            result = moved_by_members(s, trait, Entity{target.a, target.d});
+            result = moved_by_members(s, trait, Entity{target.a, target.d}, false);
+        }
+        // (Nor from an lvalue of itself, where a base or member cannot be copied: "class Base { Base(const Base&); };".)
+        if (!rvalue && assign == (c0.kind == TypeKind::LValueRef) && target.kind == TypeKind::Record) {
+            const QualType referred = canonical(s, source.a);
+            const Type from = type_of(s, referred);
+            u32 facts = 0;
+            if (from.kind == TypeKind::Record && target.a == from.a && target.d == from.d && !(qt_quals(referred) & kQualVolatile) &&
+                !(assign && (qt_quals(canonical(s, c0.a)) & kQualMask)) && class_facts(s, target.a, target.d, &facts, why, 0) &&
+                ((qt_quals(referred) & kQualConst) || !(facts & (kClassUnknown | kClassCopyNonConst))) &&
+                moved_by_members(s, trait, Entity{target.a, target.d}, true) == Answer::No) {
+                result = Answer::No;
+            }
         }
     }
     // (From an object of itself, two that are taken as a const lvalue is: a const one about to end, by a class whose functions do not

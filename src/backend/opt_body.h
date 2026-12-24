@@ -232,8 +232,9 @@ bool opt_sink(Opt* o, Body* b, Body* out);     // of what opt_hoist wrote
 bool opt_address(Opt* o, Body* b, Body* out);  // of what the others wrote, as the last but three
 bool opt_compare(Opt* o, Body* b, Body* out);  // of that
 bool opt_lanes(Opt* o, Body* b, Body* out);  // of that, as the last
-// These when all functions are done, as one that is copied into another is better copied as it was. The first is of what
-// store_body wrote, the others are in place, on the module.
+// These when all functions are done, as one that is copied into another is better copied as it was. The first two are of
+// what store_body wrote, the others are in place, on the module.
+bool opt_loops(Opt* o, const View& in, Body* out);
 bool opt_pack(Opt* o, const View& in, Body* out);
 void opt_join(Opt* o, const Function& f, const View& v);
 void opt_tail(Opt* o, const Function& f, const View& v);

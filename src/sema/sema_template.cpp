@@ -989,6 +989,11 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 *out = object_arg(s, type, in, &made) ? made : dependent_arg(Why::Constant);
                 return true;
             }
+            if (in.reserved == kArgMember && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Pointer) {
+                // A data member's address for a parameter that is a pointer to an object, "X<const bool*, &C::flow>" of a flow that is not static.
+                *why = Why::Substitution;
+                return false;
+            }
             if (!convert_value(s, type, in, out)) *out = dependent_arg(Why::Constant);
             keep_auto_type(s, param, out);
             return true;
@@ -1170,6 +1175,7 @@ struct Deduction {
                              //   type a function's address is given to, as reference collapsing
                              //   makes "T&&" of an lvalue reference
     bool ambiguous_base;     // a class argument has two bases that are specializations of the parameter's template and give different arguments
+    u32 other_base;          // the instance of the one base an argument that did not match has of the parameter's template
     bool class_params;       // the parameters are a class template's, deduced from its constructors:
                              //   "T&&" of one is not a forwarding reference, [temp.deduct.call]/3
     u64 written_packs;       // the packs (by slot) whose first elements are written, "f<int>(t)":
@@ -2236,6 +2242,8 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         bool any_template = pct.d != 0 && s->p->decls.data[s->insts.data[pct.d].tmpl].kind == DeclKind::TemplateTemplateParam;
         TArg first[kMaxParams];  // plain-data-ok: copied from the slots when a base gives a deduction
         bool found = false;
+        u32 unmatched = 0;  // the bases that are specializations of that template and do not match
+        d->other_base = 0;
         Entity first_base = {};
         Entity stack[64] = {};
         u32 count = 0;
@@ -2273,6 +2281,9 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
                                 return false;
                             }
                         }
+                    } else {
+                        ++unmatched;
+                        d->other_base = bases[i].inst;
                     }
                     std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
                 }
@@ -2283,6 +2294,7 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
             std::memcpy(static_cast<void*>(d->slots), first, sizeof(first));
             return true;
         }
+        if (unmatched != 1) d->other_base = 0;
     }
     return false;
 }
@@ -5846,7 +5858,9 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 return 0;
             }
         }
+        d.other_base = 0;
         if (deduce_from_argument(&d, param, actual)) continue;
+        const u32 other_base = d.other_base;
         if (d.ambiguous_base || actual.address_set == kFunctionSet) return 0;
         // Not matched, where nothing is deduced: the argument is converted to the parameter's
         // type once the other arguments have said what that is.
@@ -5948,11 +5962,13 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                     return 0;
                 }
             }
-            if (want.kind == TypeKind::Record && given.kind == TypeKind::Record && want.d != 0 && given.d != 0 &&
-                s->insts.data[want.d].tmpl == s->insts.data[given.d].tmpl && s->insts.data[want.d].tmpl != 0 &&
-                s->insts.data[want.d].arg_count == s->insts.data[given.d].arg_count) {
+            // (Or as its base has in its place, given a class derived from a std::string.)
+            const u32 given_inst = other_base != 0 ? other_base : given.d;
+            if (want.kind == TypeKind::Record && given.kind == TypeKind::Record && want.d != 0 && given_inst != 0 &&
+                s->insts.data[want.d].tmpl == s->insts.data[given_inst].tmpl && s->insts.data[want.d].tmpl != 0 &&
+                s->insts.data[want.d].arg_count == s->insts.data[given_inst].arg_count) {
                 const Inst& wi = s->insts.data[want.d];
-                const Inst& gi = s->insts.data[given.d];
+                const Inst& gi = s->insts.data[given_inst];
                 for (u32 k = 0; k < wi.arg_count; ++k) {
                     const TArg wa = s->targs.data[wi.first_arg + k];
                     const TArg ga = s->targs.data[gi.first_arg + k];
@@ -7317,10 +7333,15 @@ bool static_variable_arg(Sema* s, u32 node, Env env, TArg* out, bool any_type) {
     bool address = p->nodes.data[node].kind == NodeKind::Unary && p->nodes.data[node].op == static_cast<u16>(Tok::Amp);
     if (address) node = p->nodes.data[node].first;
     const Node& n = p->nodes.data[node];
-    if (node == 0 || n.kind != NodeKind::Name || n.ref == 0) return false;
-    const Decl& d = p->decls.data[n.ref];
+    if (node == 0 || n.kind != NodeKind::Name) return false;
     u32 decl = n.ref;
     u32 inst = 0;
+    if (decl == 0) {
+        // "&C::flow" of a parameter C, where the class it is here has a static data member of that name.
+        if (!address || n.extra == 0 || n.extra == n.tok || !resolve_name_node(s, node, env, &decl, &inst) || decl == 0) return false;
+        if (p->decls.data[decl].kind != DeclKind::Var || p->scopes.data[p->decls.data[decl].scope].kind != ScopeKind::Class) return false;
+    }
+    const Decl& d = p->decls.data[decl];
     if (d.kind == DeclKind::VarTemplate) {
         // A variable template's instance, "vt<int>": the declaration that defines it.
         if (!tok_is(s, n.tok + 1, Tok::Less)) return false;

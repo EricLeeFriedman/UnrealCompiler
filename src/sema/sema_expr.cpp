@@ -4680,7 +4680,8 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
                             *inst = c.d;
                             return true;
                         }
-                        if (c.d == 0) t->invalid = true;
+                        // (Of a class template's instance too, "enum M : u64 { Mask = 7 };" in it, where the template defines it.)
+                        if (c.d == 0 || definition != 0) t->invalid = true;
                         return false;
                     }
                     const Decl& e = s->p->decls.data[n.ref];

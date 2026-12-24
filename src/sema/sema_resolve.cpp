@@ -1928,7 +1928,8 @@ QualType adjust_parameter(Sema* s, QualType t) {
     if (c.kind == TypeKind::Array) {
         const Type& own = type_of(s, t);
         QualType element = own.kind == TypeKind::Array ? own.a : c.a;
-        return type_pointer(s, element);
+        // (Const, which a mangled name shows: "void f(int a[4])" is "?f@@YAXQEAH@Z".)
+        return type_pointer(s, element) | kQualConst;
     }
     if (c.kind == TypeKind::Function) return type_pointer(s, t & ~kQualMask);
     return t;

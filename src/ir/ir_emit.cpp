@@ -400,6 +400,7 @@ enum : u32 {
     kCallDeleteArrayAligned = 4,
     kCallGuardAbort = 5,
     kCallClearBit = 6,      // none: this thread's bit for a thread_local variable is cleared, `temp_at` the instruction
+    kCallWritten = 7,       // the callee and its arguments, which the caller has had declared
     kCallFirstDelete = 16,  // and on: Module::given_back_by's, `temp_at` its arguments in their parentheses
 };
 
@@ -515,6 +516,7 @@ struct Emit {
     u32 static_member_count; //   member is bound to is a variable of the module that lives as long as it
     bool static_thread;      //   (each thread's own: that variable is thread_local)
     bool move_value;       // the object value_into is asked to make next is moved from what it is given
+    bool flushing_over_parts;  // flush_temps has parts listed above the temporary being destroyed
     bool part;             // set for one object made, copied or ended: it is a base's part of a bigger
                            //   object, whose virtual bases are not this one's to make or end
     bool copy_nonconst;    // set while the parts of a class whose implicit copy takes "C&" are copied: their source is not const
@@ -3973,6 +3975,9 @@ void call_special(Emit* e, QualType type, u32 kind, Str to, Str from, bool part)
 }
 
 void destroy_object(Emit* e, Str address, QualType type, u32 depth);
+// Notes that a call of the destructor `fn` may throw: it is "noexcept(false)".
+static void note_destructor_throws(Emit* e, u32 fn, u32 inst);
+static void list_parts_before(Emit* e, Str address, const RecordLayout* layout, u32 bases, u32 fields);
 
 // The first so many of the elements at `array`, objects of type `element`, are destroyed, last first: as many as the slot `index` says,
 // which counts down.
@@ -4064,8 +4069,15 @@ void destroy_object(Emit* e, Str address, QualType type, u32 depth) {
         }
         // (An array of those arrays: still no elements.)
         if (element_size == 0) return;
+        // (Where an element's destructor may throw, the ones before it are still destroyed.)
+        const bool may_throw = ending_throws(s, element) == 1;
+        const u32 before = e->temp_count;
         if (array.b <= 4) {
-            for (u32 i = array.b; i-- > 0 && e->why == nullptr;) destroy_object(e, offset_address(e, address, u64{i} * element_size), element, depth + 1);
+            for (u32 i = array.b; i-- > 0 && e->why == nullptr;) {
+                for (u32 j = 0; may_throw && j < i; ++j) made_part(e, address, u64{j} * element_size, element);
+                destroy_object(e, offset_address(e, address, u64{i} * element_size), element, depth + 1);
+                if (may_throw) parts_done(e, before);
+            }
             return;
         }
         // (A longer one in a loop, its index counting down.)
@@ -4073,7 +4085,9 @@ void destroy_object(Emit* e, Str address, QualType type, u32 depth) {
         if (e->why != nullptr) return;
         ensure_block(e);
         putf(e->out, "  store i64 %u, ptr %.*s, align 8\n", array.b, S(index));
+        if (may_throw) made_part(e, address, 0, element, index);
         destroy_counted(e, address, element, index, depth);
+        if (may_throw) parts_done(e, before);
         return;
     }
     if (canonical_type(s, type).kind != TypeKind::Record || depth > kMaxObjectNesting) {
@@ -4088,41 +4102,80 @@ void destroy_object(Emit* e, Str address, QualType type, u32 depth) {
     }
     const RecordLayout layout = *found;
     u32 own = own_special(s, &layout, kNameDestructor);
+    // (Where a destructor in it may throw, what is not yet ended is still destroyed.)
+    const bool may_throw = ending_throws(s, type) == 1;
+    const u32 whole = e->temp_count;
+    const RecordLayout* order[32] = {};
+    u32 vbases = 0;
+    u32 vbase_listed[32] = {};  // where each is among the temporaries
+    if (!part && layout.vbase_count != 0 && !collect_vbases(s, &layout, order, &vbases, 32, 0)) {
+        fail(e, "an object with more virtual bases than are followed");
+        return;
+    }
+    for (u32 i = 0; may_throw && !e->flushing_over_parts && i < vbases; ++i) {
+        u64 offset = 0;
+        vbase_listed[i] = e->temp_count;
+        if (vbase_offset(s, &layout, order[i], &offset)) made_part(e, address, offset, layout_type(s, order[i]), Str{}, kPartBase);
+    }
     if (own != 0) {
         special_call(e, own, layout.inst, address, Str{});
+        if (e->why == nullptr && ending_throws(s, type) == 1) note_destructor_throws(e, own, layout.inst);
     } else {
+        // (Before each, the bases and members that are ended after it.)
+        const bool listing = may_throw && !e->flushing_over_parts;
+        const u32 direct = layout.base_count - layout.vbase_count;
         for (u32 i = layout.field_count; i-- > 0 && e->why == nullptr;) {
             u32 field = s->field_decls.data[layout.first_field + i];
             if (p->decls.data[field].kind != DeclKind::Field) continue;
             QualType field_type = decl_type(s, field, layout.inst);
             if (!needs_destruction(s, field_type, 0)) continue;
+            const u32 before = e->temp_count;
+            if (listing) list_parts_before(e, address, &layout, direct, i);
             destroy_object(e, offset_address(e, address, s->field_offsets.data[layout.first_field + i] / 8), field_type & ~kQualMask, depth + 1);
+            if (listing) parts_done(e, before);
         }
-        for (u32 i = layout.base_count - layout.vbase_count; i-- > 0 && e->why == nullptr;) {
+        for (u32 i = direct; i-- > 0 && e->why == nullptr;) {
             const BasePlace base = s->bases.data[layout.first_base + i];
             const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
             if (bl == nullptr) continue;
+            const u32 before = e->temp_count;
+            if (listing) list_parts_before(e, address, &layout, i, 0);
             e->part = true;
             destroy_object(e, offset_address(e, address, base.offset), layout_type(s, bl), depth + 1);
+            if (listing) parts_done(e, before);
         }
     }
     // The whole object's virtual bases, last made first, after the rest (as "??_D" ends them):
     // a part's are not its own to end.
     if (part || layout.vbase_count == 0) return;
-    const RecordLayout* order[32] = {};
-    u32 vbases = 0;
-    if (!collect_vbases(s, &layout, order, &vbases, 32, 0)) {
-        fail(e, "an object with more virtual bases than are followed");
-        return;
-    }
     for (u32 i = vbases; i-- > 0 && e->why == nullptr;) {
         u64 offset = 0;
         if (!vbase_offset(s, &layout, order[i], &offset)) {
             fail(e, "a virtual base whose place is not known");
             return;
         }
+        if (may_throw && !e->flushing_over_parts) parts_done(e, vbase_listed[i] > whole ? vbase_listed[i] : whole);
         e->part = true;
         destroy_object(e, offset_address(e, address, offset), layout_type(s, order[i]), depth + 1);
+    }
+}
+
+// Lists the first `bases` non-virtual bases of the object of `layout`'s class at `address`, and
+// its first `fields` members, as what an exception from here on destroys.
+static void list_parts_before(Emit* e, Str address, const RecordLayout* layout, u32 bases, u32 fields) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    for (u32 i = 0; i < bases && e->why == nullptr; ++i) {
+        const BasePlace base = s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        if (bl != nullptr) made_base(e, address, base.offset, layout_type(s, bl), bl->vbase_count != 0);
+    }
+    for (u32 i = 0; i < fields && e->why == nullptr; ++i) {
+        const u32 field = s->field_decls.data[layout->first_field + i];
+        if (p->decls.data[field].kind != DeclKind::Field) continue;
+        const QualType type = decl_type(s, field, layout->inst);
+        if (needs_destruction(s, type, 0)) made_part(e, address, s->field_offsets.data[layout->first_field + i] / 8, type & ~kQualMask);
     }
 }
 
@@ -4728,13 +4781,13 @@ static void made_base(Emit* e, Str to, u64 offset, QualType type, bool has_virtu
 }
 
 // An exception from here on makes the call `call` of the function `which` says (kCall...), until parts_done.
-static void call_if_thrown(Emit* e, u32 which, Str call) {
+static void call_if_thrown(Emit* e, u32 which, Str call, Str flag = Str{}) {
     if (!e->m->unwind || e->eh_region_count == 0 || e->why != nullptr) return;
     if (e->temp_count == kMaxTemps) return (void)fail(e, "this many things to undo as an exception passes");
     const u32 i = e->temp_count++;
     e->stacks.temp_at[i] = call;
     e->stacks.temp_type[i] = which;
-    e->stacks.temp_flag[i] = Str{};
+    e->stacks.temp_flag[i] = flag;
     e->stacks.temp_held[i] = Str{};
     e->stacks.temp_part[i] = kPartCall;
     e->stacks.temp_eh_key[i] = nullptr;
@@ -4807,6 +4860,10 @@ void flush_temps(Emit* e) {
             continue;
         }
         if (e->terminated) continue;
+        // (A "noexcept(false)" destructor: what it throws destroys those made before its temporary.)
+        if (e->m->unwind && ending_throws(e->s, e->stacks.temp_type[i]) == 1) eh_mark(e);
+        // (Parts kept above the temporaries: nothing more can be listed over them.)
+        e->flushing_over_parts = kept != all;
         const Str flag = e->stacks.temp_flag[i];
         if (flag.len == 0) {
             destroy_object(e, e->stacks.temp_at[i], e->stacks.temp_type[i], 0);
@@ -4814,6 +4871,7 @@ void flush_temps(Emit* e) {
             destroy_if_made(e, e->stacks.temp_at[i], e->stacks.temp_held[i], flag, e->stacks.temp_type[i]);
         }
     }
+    e->flushing_over_parts = false;
     e->temp_count = e->temp_floor;
     for (; kept < all && e->why == nullptr; ++kept) {
         if (kept != e->temp_count) temp_moved(e, kept, e->temp_count);
@@ -4854,8 +4912,15 @@ void params_destroyed_first_to_last(Emit* e, u32 from) {
 // Destroys the variables made since `down_to` of them were alive, last made first. They stay
 // listed: this is one way out of their block, and there may be others.
 void destroy_down_to(Emit* e, u32 down_to) {
-    for (u32 i = e->clean_count; i-- > down_to && e->why == nullptr;) {
+    const u32 alive = e->clean_count;
+    for (u32 i = alive; i-- > down_to && e->why == nullptr;) {
         const bool is_finally = e->clean_type[i] == 0 && e->clean_fn[i].len != 0 && e->clean_at[i].len == 0;
+        if (!e->seh_personality && e->m->unwind && e->clean_type[i] != 0 && ending_throws(e->s, e->clean_type[i]) == 1) {
+            // (What a "noexcept(false)" destructor throws goes on from before its object was made:
+            // it is not destroyed twice.)
+            e->clean_count = i;
+            eh_mark(e);
+        }
         if (e->seh_personality && (is_finally || e->clean_eh_key[i] == e->clean_made_as[i])) {
             // (Beside a "__try" any call may throw, a destructor's too. What it throws goes on from
             // before the object was made: it is not destroyed twice.)
@@ -4887,6 +4952,10 @@ void destroy_down_to(Emit* e, u32 down_to) {
         destroy_object(e, e->clean_at[i], e->clean_type[i], 0);
     }
     e->eh_leaving = false;
+    if (e->clean_count != alive) {
+        e->clean_count = alive;
+        eh_mark(e);
+    }
 }
 
 // Before a return: everything alive is destroyed.
@@ -6097,6 +6166,11 @@ Str mangled(Emit* e, u32 decl, u32 inst) {
     u64 start = arena_pos(e->scratch);
     if (!sema_mangle(e->s, decl, inst, e->scratch)) return Str{};
     return Str{reinterpret_cast<const char*>(e->scratch->base) + start, arena_pos(e->scratch) - start};
+}
+
+static void note_destructor_throws(Emit* e, u32 fn, u32 inst) {
+    Used* used = find_used(e->m, mangled(e, fn, inst));
+    if (used != nullptr) used->throws = 2;
 }
 
 // The scope function `fn` is a member of: a function template's function is where its
@@ -15135,7 +15209,10 @@ static void give_back_if_thrown(Emit* e, QualType made, bool is_array, bool glob
             call_if_thrown(e, is_array ? kCallDeleteArrayAligned : kCallDeleteAligned,
                            kept_text(e, "@\"%s@YAXPEAXW4align_val_t@std@@@Z\"(ptr %.*s, i64 %u)", is_array ? "??_V" : "??3", S(memory), align));
         } else {
-            call_if_thrown(e, is_array ? kCallDeleteArray : kCallDelete, kept_text(e, "@\"%s@YAXPEAX@Z\"(ptr %.*s)", is_array ? "??_V" : "??3", S(memory)));
+            // (The sized form, as clang calls it: told the bytes that were asked for.)
+            call_if_thrown(e, kCallWritten, kept_text(e, "@\"%s@YAXPEAX_K@Z\"(ptr %.*s, i64 %.*s)", is_array ? "??_V" : "??3", S(memory), S(bytes)));
+            e->m->uses_delete = e->m->uses_delete || !is_array;
+            e->m->uses_delete_array_sized = e->m->uses_delete_array_sized || is_array;
         }
         return;
     }
@@ -16017,6 +16094,30 @@ Val delete_expr(Emit* e, u32 node) {
         Str index = temp_slot(e, 8, 8);
         if (e->why != nullptr) return Val{};
         putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(length), S(index));
+        // (A destructor that may throw: the rest are still ended and the memory freed.)
+        const bool may_throw = ending_throws(s, held) == 1;
+        const u32 before_parts = e->temp_count;
+        Str bytes = {};
+        Str total = {};
+        if (may_throw) {
+            bytes = temp_name(e);
+            total = temp_name(e);
+            putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(length), static_cast<unsigned long long>(size));
+            putf(e->out, "  %.*s = add i64 %.*s, %u\n", S(total), S(bytes), cookie);
+            if (own_array) {
+                Str args = kept_text(e, "(ptr %.*s", S(memory));
+                if (own_deleter.sized) args = kept_text(e, "%.*s, i64 %.*s", S(args), S(total));
+                if (own_deleter.align_type != 0) args = kept_text(e, "%.*s, i64 %u", S(args), align);
+                call_if_thrown(e, kCallFirstDelete + e->m->given_back_by.push(Entity{own_deleter.fn, own_deleter.inst}), kept_text(e, "%.*s)", S(args)));
+            } else if (align > 16) {
+                call_if_thrown(e, kCallDeleteArrayAligned, kept_text(e, "@\"??_V@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr %.*s, i64 %.*s, i64 %u)", S(memory), S(total), align));
+                e->m->uses_delete_array_sized_aligned = true;
+            } else {
+                call_if_thrown(e, kCallDeleteArray, kept_text(e, "@\"??_V@YAXPEAX_K@Z\"(ptr %.*s, i64 %.*s)", S(memory), S(total)));
+                e->m->uses_delete_array_sized = true;
+            }
+            made_part(e, pointer.text, 0, held, index);
+        }
         u32 head = e->labels++;
         u32 body = e->labels++;
         u32 done = e->labels++;
@@ -16038,10 +16139,14 @@ Val delete_expr(Emit* e, u32 node) {
         ensure_block(e);
         branch(e, head);
         begin_block(e, done);
-        Str bytes = temp_name(e);
-        Str total = temp_name(e);
-        putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(length), static_cast<unsigned long long>(size));
-        putf(e->out, "  %.*s = add i64 %.*s, %u\n", S(total), S(bytes), cookie);
+        if (may_throw) {
+            parts_done(e, before_parts);
+        } else {
+            bytes = temp_name(e);
+            total = temp_name(e);
+            putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(length), static_cast<unsigned long long>(size));
+            putf(e->out, "  %.*s = add i64 %.*s, %u\n", S(total), S(bytes), cookie);
+        }
         if (own_array) {
             call_own_array_delete(e, node, own_deleter, memory, total, align);
             if (e->why != nullptr) return Val{};
@@ -16082,8 +16187,20 @@ Val delete_expr(Emit* e, u32 node) {
             e->m->uses_delete_plain = true;
         }
     } else {
+        // (Its memory is freed though its destructor throws.)
+        const u32 before_delete = e->temp_count;
+        if (is_class && ending_throws(s, held) == 1) {
+            if (align > 16) {
+                call_if_thrown(e, kCallDeleteAligned, kept_text(e, "@\"??3@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr %.*s, i64 %llu, i64 %u)", S(pointer.text), static_cast<unsigned long long>(size), align));
+                e->m->uses_delete_aligned = true;
+            } else {
+                call_if_thrown(e, kCallDelete, kept_text(e, "@\"??3@YAXPEAX_K@Z\"(ptr %.*s, i64 %llu)", S(pointer.text), static_cast<unsigned long long>(size)));
+                e->m->uses_delete = true;
+            }
+        }
         if (is_class || canonical_type(s, held).kind == TypeKind::Closure) destroy_object(e, pointer.text, held, 0);
         if (e->why != nullptr) return Val{};
+        parts_done(e, before_delete);
         ensure_block(e);
         if (align > 16) {
             // (A type aligned more than the allocator aligns: the form that is told the alignment.)
@@ -19530,6 +19647,8 @@ Val subscript_expr(Emit* e, u32 node) {
 Val throw_expr(Emit* e, u32 node);  // (below, with the special members it makes)
 void try_statement(Emit* e, u32 node);
 void try_block(Emit* e, u32 block, u32 ctor, bool rethrow);
+void destructor_parts(Emit* e);
+void destructor_end(Emit* e);
 void seh_try_statement(Emit* e, u32 node);
 namespace {
 
@@ -24912,7 +25031,7 @@ void statement_inner(Emit* e, u32 node) {
                     return;
                 }
                 leave(e);
-                if (e->is_destructor) {
+                if (e->is_destructor && e->epilogue != 0) {
                     branch(e, e->epilogue);
                     return;
                 }
@@ -29238,7 +29357,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             e->epilogue = e->labels++;
             if (plain_layout(s, e->this_class) == nullptr) fail(e, "a destructor of a class that is not plain");
         }
-        if (function_try && (e->is_destructor || block == 0)) fail(e, "a function-try-block of a destructor");
+        if (function_try && block == 0) fail(e, "a function-try-block with no block");
         // (A consteval constructor whose body leaves the object as its member initializers made
         // it: that body is not generated.)
         if (is_constructor && block != 0 && has_specifier(s, fn, Kw::consteval_) && consteval_body_inert(e, block, 0)) block = 0;
@@ -29303,39 +29422,19 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         if (u32 special = defaulted_special(s, fn); special != 0 && e->why == nullptr) {
             defaulted_body(e, special, params, count);
         } else if (function_try && e->why == nullptr) {
-            // "void f() try { ... } catch (...) { ... }": the body, and a constructor's member
-            // initializers, in a try.
-            try_block(e, block, is_constructor ? fn : 0, is_constructor);
+            // "void f() try { ... } catch (...) { ... }": the body, a constructor's member
+            // initializers and the end of a destructor's members and bases, in a try.
+            try_block(e, block, is_constructor ? fn : 0, is_constructor || e->is_destructor);
         } else if (block != 0) {
+            // (A destructor that may throw destroys its members and bases as the exception passes.)
+            if (e->is_destructor && ending_throws(s, e->this_class) == 1) destructor_parts(e);
             statement(e, block);
         }
         labels_placed(e);
         if (e->coroutine) co_end(e, block, co_returned, result);
         if (e->why == nullptr && !e->terminated) leave(e);
-        if (e->is_destructor && e->why == nullptr) {
-            // After the body: the members, then the bases, last made first.
-            begin_block(e, e->epilogue);
-            Str self = this_pointer(e);
-            const RecordLayout layout = *plain_layout(s, e->this_class);
-            // (A union's members are not: which of them is there, if any, is its own business,
-            // UE's "union TNoDestroy { ...; constexpr ~TNoDestroy() {} T Value; }".)
-            u32 fields = (layout.flags & kLayoutUnion) ? 0 : layout.field_count;
-            for (u32 i = fields; i-- > 0 && e->why == nullptr;) {
-                u32 field = s->field_decls.data[layout.first_field + i];
-                if (p->decls.data[field].kind != DeclKind::Field) continue;
-                QualType field_type = decl_type(s, field, layout.inst);
-                if (!needs_destruction(s, field_type, 0)) continue;
-                destroy_object(e, offset_address(e, self, s->field_offsets.data[layout.first_field + i] / 8), field_type & ~kQualMask, 0);
-            }
-            // (Not the virtual bases: whoever ends the whole object ends those.)
-            for (u32 i = layout.base_count - layout.vbase_count; i-- > 0 && e->why == nullptr;) {
-                const BasePlace base = s->bases.data[layout.first_base + i];
-                Why base_why = Why::None;
-                const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
-                if (bl == nullptr) continue;
-                e->part = true;
-                destroy_object(e, offset_address(e, self, base.offset), layout_type(s, bl), 0);
-            }
+        if (e->is_destructor && !function_try && e->why == nullptr) {
+            destructor_end(e);
             if (e->why == nullptr) {
                 ensure_block(e);
                 put(e->out, str_lit("  ret void\n"));
@@ -32677,7 +32776,32 @@ static void emit_deleter(Module* m, QualType type) {
     // (A destroying operator delete is given the object as it is, and ends it itself: the
     // destructor is run here only where the object is not to be freed.)
     if (destroying != 0) put(m->out, str_lit("  %keep = icmp eq i32 %flags, 0\n  br i1 %keep, label %L2, label %L1\nL2:\n"));
+    // (A destructor that may throw: the memory is freed as the exception passes, where it was to be.)
+    const bool may_throw = m->unwind && destroying == 0 && ending_throws(s, type) == 1;
+    if (may_throw) {
+        e->fn_start = start;
+        eh_begin(e);
+        const Str whole = str_from_cstr(self);
+        Str call = {};
+        u32 which = kCallDelete;
+        if (frees != 0) {
+            which = kCallFirstDelete + m->given_back_by.push(Entity{frees, delete_inst});
+            call = frees_sized ? kept_text(e, "(ptr %.*s, i64 %u)", S(whole), size) : kept_text(e, "(ptr %.*s)", S(whole));
+        } else if (align > 16) {
+            call = kept_text(e, "@\"??3@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr %.*s, i64 %u, i64 %u)", S(whole), size, align);
+            m->uses_delete_aligned = true;
+        } else {
+            call = kept_text(e, "@\"??3@YAXPEAX_K@Z\"(ptr %.*s, i64 %u)", S(whole), size);
+            m->uses_delete = true;
+        }
+        // (Only where the caller asked for the memory to be freed.)
+        const Str asked = temp_slot(e, 1, 1);
+        put(m->out, str_lit("  %asked = trunc i32 %flags to i8\n"));
+        putf(m->out, "  store i8 %%asked, ptr %.*s, align 1\n", S(asked));
+        call_if_thrown(e, which, call, asked);
+    }
     destroy_object(e, str_from_cstr(self), type, 0);
+    if (may_throw && e->why == nullptr) parts_done(e, 0);
     if (destroying != 0 && e->why == nullptr) {
         ensure_block(e);
         putf(m->out, "  ret ptr %s\nL1:\n", self);
@@ -32735,6 +32859,13 @@ static void emit_deleter(Module* m, QualType type) {
     } else {
         m->uses_delete = true;
         putf(m->out, "  call void @\"??3@YAXPEAX_K@Z\"(ptr %s, i64 %u)\n  br label %%L2\nL2:\n  ret ptr %s\n}\n\n", self, size, self);
+    }
+    if (may_throw) {
+        // (The pads go before the function's "}".)
+        arena_reset_to(m->out, arena_pos(m->out) - 3);
+        eh_end(e);
+        if (e->eh_begun) m->eh_pool_used = e->eh_first;
+        put(m->out, str_lit("}\n\n"));
     }
     putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
 }
@@ -34664,7 +34795,13 @@ static bool eh_may_throw(const Emit* e, const char* line, u64 len, u64 call_at) 
     if (name >= open || *name != '@') return true;  // (through a pointer)
     ++name;
     if (name < open && *name == '"') ++name;
-    if (open - name >= 3 && name[0] == '?' && name[1] == '?' && (name[2] == '1' || (name[2] == '_' && open - name >= 4 && name[3] == 'D'))) return false;
+    if (open - name >= 3 && name[0] == '?' && name[1] == '?' && (name[2] == '1' || (name[2] == '_' && open - name >= 4 && name[3] == 'D'))) {
+        // (Only one that is "noexcept(false)", as destroy_object notes.)
+        u64 n = static_cast<u64>(open - name);
+        if (name[n - 1] == '"') --n;
+        const Used* used = find_used(e->m, Str{name, n});
+        return used != nullptr && used->throws == 2;
+    }
     // (setjmp, as clang-cl calls it: so that the place it returns to is inside the objects alive
     // there, which longjmp's unwinding then leaves alone in this function.)
     if (open - name >= 8 && std::memcmp(name, "_setjmp\"", 8) == 0) return true;
@@ -34824,11 +34961,11 @@ static void eh_end(Emit* e) {
         u64 from = arena_pos(e->out) - e->fn_start;
         e->block = n.label;
         e->terminated = false;
-        if (n.part == kPartCall) {
+        if (n.part == kPartCall && n.flag.len == 0) {
             call_undoing(e, n.type, n.at);
         } else if (n.part == kPartFinally) {
             run_finally(e, n.at, true);
-        } else if (n.type == 0) {
+        } else if (n.type == 0 && n.part != kPartCall) {
             use_intrinsic(e, "void @__std_terminate()");
             putf(e->out, "  call void @__std_terminate() [ \"funclet\"(token %%cl%u) ]\n  unreachable\n", n.label);
             e->terminated = true;
@@ -34875,7 +35012,10 @@ static void eh_end(Emit* e) {
         if (n.part == kPartBase) e->part = true;
         if (n.part == kPartElements) {
             destroy_counted(e, at, n.type, n.flag, 0);
-        } else if (n.part != kPartCall && n.part != kPartFinally) {
+        } else if (n.part == kPartCall) {
+            // (One with a flag, made only where it says.)
+            if (n.flag.len != 0) call_undoing(e, n.type, n.at);
+        } else if (n.part != kPartFinally) {
             destroy_object(e, at, n.type, 0);
         }
         if (e->why != nullptr) return;
@@ -34915,6 +35055,75 @@ static void eh_end(Emit* e) {
     (void)used;
 }
 
+// In a destructor, before its body: an exception that leaves it from here on destroys the bases
+// and members that destructor_end destroys.
+void destructor_parts(Emit* e) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (!e->m->unwind || e->why != nullptr) return;
+    Str self = {};  // (loaded once there is something to list)
+    const RecordLayout layout = *plain_layout(s, e->this_class);
+    for (u32 i = 0; i < layout.base_count - layout.vbase_count && e->why == nullptr; ++i) {
+        const BasePlace base = s->bases.data[layout.first_base + i];
+        Why why = Why::None;
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        if (bl == nullptr) continue;
+        const QualType type = layout_type(s, bl);
+        if (!needs_destruction(s, type, 0)) continue;
+        if (self.len == 0) self = this_pointer(e);
+        eh_part(e, offset_address(e, self, base.offset), type, bl->vbase_count != 0 ? kPartBase : kPartNone, 0);
+    }
+    const u32 fields = (layout.flags & kLayoutUnion) ? 0 : layout.field_count;
+    for (u32 i = 0; i < fields && e->why == nullptr; ++i) {
+        const u32 field = s->field_decls.data[layout.first_field + i];
+        if (p->decls.data[field].kind != DeclKind::Field) continue;
+        const QualType type = decl_type(s, field, layout.inst);
+        if (!needs_destruction(s, type, 0)) continue;
+        if (self.len == 0) self = this_pointer(e);
+        eh_part(e, offset_address(e, self, s->field_offsets.data[layout.first_field + i] / 8), type & ~kQualMask, kPartNone, 0);
+    }
+}
+
+// The end of a destructor, after its body (and where its "return;"s go): the members, then the
+// bases, last made first. (Each is no longer listed by destructor_parts while it is destroyed.)
+void destructor_end(Emit* e) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    begin_block(e, e->epilogue);
+    const Str self = this_pointer(e);
+    const RecordLayout layout = *plain_layout(s, e->this_class);
+    // (A union's members are not: which of them is there, if any, is its own business,
+    // UE's "union TNoDestroy { ...; constexpr ~TNoDestroy() {} T Value; }".)
+    const u32 fields = (layout.flags & kLayoutUnion) ? 0 : layout.field_count;
+    for (u32 i = fields; i-- > 0 && e->why == nullptr;) {
+        const u32 field = s->field_decls.data[layout.first_field + i];
+        if (p->decls.data[field].kind != DeclKind::Field) continue;
+        const QualType field_type = decl_type(s, field, layout.inst);
+        if (!needs_destruction(s, field_type, 0)) continue;
+        const Str at = offset_address(e, self, s->field_offsets.data[layout.first_field + i] / 8);
+        if (e->part_count != 0) {
+            --e->part_count;
+            eh_mark(e);
+        }
+        destroy_object(e, at, field_type & ~kQualMask, 0);
+    }
+    // (Not the virtual bases: whoever ends the whole object ends those.)
+    for (u32 i = layout.base_count - layout.vbase_count; i-- > 0 && e->why == nullptr;) {
+        const BasePlace base = s->bases.data[layout.first_base + i];
+        Why why = Why::None;
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        if (bl == nullptr) continue;
+        const Str at = offset_address(e, self, base.offset);
+        const QualType type = layout_type(s, bl);
+        if (e->part_count != 0 && needs_destruction(s, type, 0)) {
+            --e->part_count;
+            eh_mark(e);
+        }
+        e->part = true;
+        destroy_object(e, at, type, 0);
+    }
+}
+
 void try_statement(Emit* e, u32 node) {
     try_block(e, e->s->p->nodes.data[node].first, 0, false);
 }
@@ -34948,8 +35157,15 @@ void try_block(Emit* e, u32 block, u32 ctor, bool rethrow) {
     e->eh_dispatch = dispatch + 1;
     if (!eh_push(e, outer_pad, kEhDispatch | dispatch)) return;
     if (ctor != 0) member_initializers(e, ctor);
+    const bool ends_object = rethrow && e->is_destructor;
+    if (ends_object) destructor_parts(e);
     statement(e, block);
+    if (ends_object && e->why == nullptr) destructor_end(e);
     eh_pop(e);
+    // (A "return;" in a handler of a destructor's function-try-block leaves: its members and
+    // bases are destroyed before the handler runs.)
+    const u32 epilogue = e->epilogue;
+    if (ends_object) e->epilogue = 0;
     e->eh_dispatch = outer_dispatch;
     --e->try_depth;
     if (e->why != nullptr) return;
@@ -35051,6 +35267,7 @@ void try_block(Emit* e, u32 block, u32 ctor, bool rethrow) {
         debug_block_go(e, around);
         eh_funclet(e, from, pad);
     }
+    e->epilogue = epilogue;
     if (e->why != nullptr) return;
     e->terminated = true;
     begin_block(e, after);

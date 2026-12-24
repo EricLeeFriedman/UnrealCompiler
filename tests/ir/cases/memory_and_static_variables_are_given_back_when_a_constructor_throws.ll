@@ -488,11 +488,11 @@ L1:
   ret void
 L15:
   %cl15 = cleanuppad within none []
-  call void @"??3@YAXPEAX@Z"(ptr %t1) [ "funclet"(token %cl15) ]
+  call void @"??3@YAXPEAX_K@Z"(ptr %t1, i64 4) [ "funclet"(token %cl15) ]
   cleanupret from %cl15 unwind to caller
 L18:
   %cl18 = cleanuppad within none []
-  call void @"??_V@YAXPEAX@Z"(ptr %t8) [ "funclet"(token %cl18) ]
+  call void @"??_V@YAXPEAX_K@Z"(ptr %t8, i64 %t7) [ "funclet"(token %cl18) ]
   cleanupret from %cl18 unwind to caller
 L19:
   %cl19 = cleanuppad within none []
@@ -512,7 +512,7 @@ L84:
   cleanupret from %cl19 unwind label %L18
 L28:
   %cl28 = cleanuppad within none []
-  call void @"??3@YAXPEAX@Z"(ptr %t24) [ "funclet"(token %cl28) ]
+  call void @"??3@YAXPEAX_K@Z"(ptr %t24, i64 8) [ "funclet"(token %cl28) ]
   cleanupret from %cl28 unwind to caller
 L29:
   %cl29 = cleanuppad within none []
@@ -544,7 +544,7 @@ L42:
   cleanupret from %cl42 unwind to caller
 L43:
   %cl43 = cleanuppad within none []
-  call void @"??_V@YAXPEAX@Z"(ptr %t66) [ "funclet"(token %cl43) ]
+  call void @"??_V@YAXPEAX_K@Z"(ptr %t66, i64 %t65) [ "funclet"(token %cl43) ]
   cleanupret from %cl43 unwind to caller
 L44:
   %cl44 = cleanuppad within none []
@@ -568,11 +568,11 @@ L87:
   cleanupret from %cl46 unwind label %L43
 L58:
   %cl58 = cleanuppad within none []
-  call void @"??3@YAXPEAX@Z"(ptr %t88) [ "funclet"(token %cl58) ]
+  call void @"??3@YAXPEAX_K@Z"(ptr %t88, i64 4) [ "funclet"(token %cl58) ]
   cleanupret from %cl58 unwind to caller
 L61:
   %cl61 = cleanuppad within none []
-  call void @"??3@YAXPEAX@Z"(ptr %t91) [ "funclet"(token %cl61) ]
+  call void @"??3@YAXPEAX_K@Z"(ptr %t91, i64 8) [ "funclet"(token %cl61) ]
   cleanupret from %cl61 unwind to caller
 L62:
   %cl62 = cleanuppad within none []
@@ -934,13 +934,9 @@ declare void @_CxxThrowException(ptr, ptr)
 
 declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 
-declare dso_local void @"??3@YAXPEAX@Z"(ptr)
-
 declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 
 declare dso_local noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64)
-
-declare dso_local void @"??_V@YAXPEAX@Z"(ptr)
 
 declare dso_local void @"??_V@YAXPEAX_K@Z"(ptr, i64)
 

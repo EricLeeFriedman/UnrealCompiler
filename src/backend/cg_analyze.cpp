@@ -823,6 +823,42 @@ void place_vars(FnCg* c) {
     }
 }
 
+// Whether operand `o` of type i1 has zeroes above it however it gets to where it is used, if the phis marked so have.
+bool is_clean_flag(const FnCg* c, Operand o, u32 depth) {
+    if (!is_value(o)) return op_kind(o) == OPK_IMM;
+    const u32 at = op_payload(o) - 1;
+    const Inst& inst = c->insts[at];
+    switch (inst.op) {
+        case OP_ICMP: case OP_FCMP: return true;
+        case OP_AND: case OP_OR: case OP_XOR: return depth < 4 && is_clean_flag(c, inst.a, depth + 1) && is_clean_flag(c, inst.b, depth + 1);
+        case OP_PHI: return (c->values[at].flags & VF_ZX) != 0;
+        default: return false;
+    }
+}
+// Phis of comparisons and of true and false.
+void find_clean_flags(FnCg* c) {
+    Array<u32> phis = {};
+    phis.init(c->scratch);
+    for (u32 b = 0; b < c->f->block_count; b++) {
+        for (u32 i = c->blocks[b].first_inst; c->insts[i].op == OP_PHI; i++) {
+            if (c->insts[i].type != T_I1) continue;
+            phis.push(i);
+            c->values[i].flags |= VF_ZX;
+        }
+    }
+    for (bool changed = phis.count != 0; changed;) {
+        changed = false;
+        for (u32 i : phis) {
+            if (!(c->values[i].flags & VF_ZX)) continue;
+            bool clean = true;
+            for (u32 k = 0; k < c->insts[i].b && clean; k++) clean = is_clean_flag(c, c->extra[c->insts[i].a + 2 * k], 0);
+            if (clean) continue;
+            c->values[i].flags &= static_cast<u8>(~VF_ZX);
+            changed = true;
+        }
+    }
+}
+
 }  // namespace
 
 void analyze(FnCg* c) {
@@ -854,6 +890,7 @@ void analyze(FnCg* c) {
         v->reg = NO_REG;
         v->slot = NO_SLOT;
     }
+    find_clean_flags(c);
     drop_widening(c);
     order_blocks(c);
     find_loops(&an);

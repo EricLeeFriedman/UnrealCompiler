@@ -164,7 +164,14 @@ times. It took `cull` from 1.37 to 1.05 times `-O2`'s time and `hash` from 1.23 
 that lead there are one row, going around: `c >= '0' && c <= '9'` is `c - '0' < 10`. An `if` whose sides only make
 numbers (two instructions together, no load, division or call) for at most two phis becomes selects. One that chooses the smaller or the larger of two floats does too, which is one
 instruction (`minss`). What is made on
-a side that was not taken promises nothing, so it loses its `nsw` and `nuw`.
+a side that was not taken promises nothing, so it loses its `nsw` and `nuw`. Two tests for some
+bits of a number, the sign being one, are one too: `(f & 1) || (f & 4)`. A choice that is all that is left of a side is sought
+again, so `x < low ? low : x > high ? high : x` has no branch.
+
+**Bit-fields.** What a bit-field is compared with is moved to where the field is, rather than the field down (`compare_in_place`,
+`opt_rebuild.cpp`), and `(x | some) & others` masks first, so that the constants of fields written one after another come
+together. A store that another one in its block writes over goes, when nothing between them can read what it wrote (`find_overwritten`,
+`opt_clean.cpp`; switched off with `l`).
 
 **Short loops** (`opt_unroll.cpp`). Before that, a `for` loop whose counter starts, ends and steps by constants, and goes
 around at most 16 times, is written out: one copy of its body for each round, when all copies together are small (160

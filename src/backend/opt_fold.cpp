@@ -17,7 +17,6 @@ u32 int_bits(const Module* m, TypeId t) {
     const Type& type = m->types.data[t];
     return type.kind == TY_INT ? static_cast<u32>(type.count) : type.kind == TY_PTR ? 64 : 0;
 }
-u64 mask_of(u32 bits) { return bits >= 64 ? ~u64{0} : (u64{1} << bits) - 1; }
 i64 extend(u64 v, u32 bits) {
     if (bits == 1) return static_cast<i64>(v & 1);
     return bits >= 64 ? static_cast<i64>(v) : static_cast<i64>(v << (64 - bits)) >> (64 - bits);
@@ -185,11 +184,17 @@ bool compare_float(u8 predicate, double a, double b) {
         default: return true;
     }
 }
+
+}  // namespace
+
 u8 opposite(u8 predicate) {
     static constexpr u8 of[] = {P_NE, P_EQ, P_ULE, P_ULT, P_UGE, P_UGT, P_SLE, P_SLT, P_SGE, P_SGT,
                                 P_TRUE, P_UNE, P_FULE, P_FULT, P_FUGE, P_FUGT, P_UEQ, P_UNO, P_ONE, P_OLE, P_OLT, P_OGE, P_OGT, P_OEQ, P_ORD, P_FALSE};
     return of[predicate];
 }
+
+namespace {
+
 u8 swapped(u8 predicate) {
     static constexpr u8 of[] = {P_EQ, P_NE, P_ULT, P_ULE, P_UGT, P_UGE, P_SLT, P_SLE, P_SGT, P_SGE};
     return of[predicate];
@@ -315,6 +320,10 @@ Operand fold_int(Folder* f) {
         case OP_OR:
             if (b == 0) return inst->a;
             if (b == ones) return int_operand(m, t, ones);
+            if (x && x->op == OP_OR && int_value(m, x->b, t, &inner)) {
+                inst->a = x->a;
+                inst->b = int_operand(m, t, b | inner);
+            }
             return 0;
         case OP_XOR:
             if (b == 0) return inst->a;
@@ -555,6 +564,19 @@ Operand fold_icmp(Folder* f) {
     if (x->op == OP_ADD && int_value(m, x->b, t, &inner)) {
         inst->a = x->a;
         inst->b = int_operand(m, t, extend(static_cast<u64>(b) - static_cast<u64>(inner), bits));
+        return 0;
+    }
+    if (x->op == OP_LSHR && int_value(m, x->b, t, &inner) && inner > 0 && inner < static_cast<i64>(bits)) {
+        if (inner == static_cast<i64>(bits) - 1 && (b == 0 || b == 1)) {
+            // The sign.
+            inst->sub = (inst->sub == P_EQ) == (b == 1) ? P_SLT : P_SGE;
+            inst->a = x->a;
+            inst->b = op_imm(0);
+        } else if (b == 0 && inner <= 30) {
+            inst->sub = inst->sub == P_EQ ? P_ULT : P_UGE;
+            inst->a = x->a;
+            inst->b = int_operand(m, t, i64{1} << inner);
+        }
         return 0;
     }
     if (x->op == OP_SUB && b == 0) {

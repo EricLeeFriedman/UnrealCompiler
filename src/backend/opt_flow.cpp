@@ -420,6 +420,40 @@ void compute_before(Jumps* j, u32 i, const u32* user) {
     }
 }
 
+// A block that only goes on to one with phis goes, where a branch in one other block leads to it and that block does not
+// lead to those phis already.
+void skip_empty(Jumps* j) {
+    Opt* o = j->o;
+    Body* b = j->b;
+    const u32 n = b->blocks.count;
+    u32* from = push_array<u32>(o->scratch, n);   // the one block that leads to each, or OPT_NONE
+    u32* edges = push_array_zero<u32>(o->scratch, n);
+    for (u32 k = 0; k < n; k++) {
+        o->block_slots.clear();
+        inst_successor_slots(b->extra.data, end_of(b, k), &o->block_slots);
+        for (const u32* slot : o->block_slots) from[*slot] = k, edges[*slot]++;
+    }
+    for (u32 k = 1; k < n; k++) {
+        const Inst& end = *end_of(b, k);
+        if (edges[k] != 1 || end.op != OP_BR || b->blocks.data[k].inst_count != 1 || end.a == k) continue;
+        const u32 to = end.a, before = from[k];
+        Inst* branch = end_of(b, before);
+        const u32 phis = count_phis(b, to);
+        if (!phis || branch->op != OP_CONDBR || branch->b == to || branch->type == to || before == k || !opt_may(o, OPT_JUMP)) continue;
+        if (branch->b == k) branch->b = to;
+        else branch->type = to;
+        const u32 first = b->blocks.data[to].first_inst;
+        for (u32 i = first; i < first + phis; i++) {
+            u32* pairs = b->extra.data + b->insts.data[i].a;
+            for (u32 e = 0; e < b->insts.data[i].b; e++) {
+                if (pairs[2 * e + 1] == k) pairs[2 * e + 1] = before;
+            }
+        }
+        edges[k] = 0;
+        if (edges[to] == 1) from[to] = before;
+    }
+}
+
 }  // namespace
 
 void opt_jumps(Opt* o, Body* b) {
@@ -450,6 +484,7 @@ void opt_jumps(Opt* o, Body* b) {
         Inst* end = end_of(b, k);
         if (end->op == OP_CONDBR && end->b == end->type && count_phis(b, end->b) == 0) *end = make_inst(OP_BR, T_VOID, end->b, 0);
     }
+    skip_empty(j);
     if (!decides && !constants) return;
     j->uses = push_array_zero<u32>(o->scratch, b->insts.count);
     u32* user = push_array<u32>(o->scratch, b->insts.count);  // the last of them

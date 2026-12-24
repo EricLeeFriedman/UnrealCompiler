@@ -715,6 +715,23 @@ bool skip_exists_group(Parser* p, u32 condition, bool known) {
 
 // ---- expressions ----------------------------------------------------------------------------
 
+// Whether what is parsed is inside a class, a member function's body among it.
+static bool in_class_scope(const Parser* p) {
+    for (u32 scope = p->scope; scope != 0; scope = p->scopes.data[scope].parent) {
+        if (p->scopes.data[scope].kind == ScopeKind::Class) return true;
+    }
+    return false;
+}
+
+// Whether `n`, which nothing seen declares, is a type of a base class that is not followed here ("Base<int>"'s): outside
+// every template a name has to be declared before it is used, and only types are members of the name.
+bool type_of_base(const Parser* p, const NameInfo& n) {
+    if (n.decl != 0 || p->template_depth != 0 || (n.kind != NameKind::Unknown && n.kind != NameKind::Dependent)) return false;
+    if ((n.flags & kNameHasTemplateArgs) || n.name >= p->name_scopes.count) return false;
+    const NameScopes& in = p->name_scopes.data[n.name];
+    return in.type_member && !in.value_member && ((n.flags & kNameQualified) || in_class_scope(p));
+}
+
 bool paren_holds_type(Parser* p) {
     Mark mark = look_begin(p);
     bump(p);
@@ -952,14 +969,6 @@ bool parse_builtin_operands(Parser* p, NodeKind kind, const char* shape) {
     return ok && expect(p, Tok::RParen, "expected ')'");
 }
 
-// Whether what is parsed is inside a class, a member function's body among it.
-static bool in_class_scope(const Parser* p) {
-    for (u32 scope = p->scope; scope != 0; scope = p->scopes.data[scope].parent) {
-        if (p->scopes.data[scope].kind == ScopeKind::Class) return true;
-    }
-    return false;
-}
-
 bool parse_primary(Parser* p) {
     const PpToken& t = cur(p);
     switch (t.kind) {
@@ -1084,7 +1093,7 @@ bool parse_primary(Parser* p) {
             const Tok before = first != 0 ? p->toks.data[first - 1].kind : Tok::Semi;
             const bool named_by_base = n.decl == 0 && (n.kind == NameKind::Unknown || n.kind == NameKind::Dependent) && n.name_tok == first && at(p, Tok::LBrace) && in_class_scope(p) &&
                                        before != Tok::AmpAmp && before != Tok::PipePipe && kw_of(p->toks.data[first != 0 ? first - 1 : 0]) != Kw::requires_;
-            if (n.kind == NameKind::Type || named_by_base || (n.kind == NameKind::ClassTemplate && (at(p, Tok::LParen) || at(p, Tok::LBrace)))) {
+            if (n.kind == NameKind::Type || named_by_base || (at(p, Tok::LParen) && type_of_base(p, n)) || (n.kind == NameKind::ClassTemplate && (at(p, Tok::LParen) || at(p, Tok::LBrace)))) {
                 return parse_functional_cast_tail(p, node_type(p, first));
             }
             if ((n.flags & kNameIsDestructor) && n.name_tok >= first + 3 && p->toks.data[n.name_tok - 2].kind == Tok::ColonColon && at(p, Tok::LParen)) {

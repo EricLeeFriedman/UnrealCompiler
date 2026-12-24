@@ -635,8 +635,8 @@ Flags gen_compare(FnCg* c, const Inst& cmp) {
         consume(c, q);
         return one(int_cond(predicate));
     }
-    auto operand = [&](Operand o) { return direct ? use_reg(c, o, cmp.type) : sign ? use_sext(c, o, cmp.type) : use_zext(c, o, cmp.type); };
-    Reg x = operand(p);
+    auto operand = [&](Operand o, Reg to) { return direct ? use_reg(c, o, cmp.type) : sign ? use_sext(c, o, cmp.type, to) : use_zext(c, o, cmp.type, to); };
+    Reg x = operand(p, NO_REG);
     if (const_i32(c, q, cmp.type, &imm)) {
         if (!direct && !sign) {
             if (ti.bits < 32) imm &= static_cast<i32>((1u << ti.bits) - 1);
@@ -652,7 +652,7 @@ Flags gen_compare(FnCg* c, const Inst& cmp) {
         } else if (imm == 0 && (predicate == P_EQ || predicate == P_NE || sign)) test_rr(a, size, x, x);
         else alu_ri(a, ALU_CMP, size, x, imm);
     } else {
-        alu_rr(a, ALU_CMP, size, x, operand(q));
+        alu_rr(a, ALU_CMP, size, x, operand(q, SCRATCH));
     }
     consume(c, p);
     consume(c, q);
@@ -969,7 +969,11 @@ void gen_select(FnCg* c, u32 i, const Inst& inst) {
     c->flags_free = true;
     Reg yes = use_reg(c, x[0], inst.type), no = use_reg(c, x[1], inst.type);
     c->flags_free = false;
+    // (What the compare took for itself is free again once the flags are made.)
+    const u32 locked = c->locked, taken = c->taken;
     Flags fl = gen_condition(c, inst.a);
+    c->locked = locked;
+    c->taken = taken;
     consume(c, x[0]);
     consume(c, x[1]);
     if (v->cls == C_XMM) {

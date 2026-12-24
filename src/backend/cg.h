@@ -362,8 +362,9 @@ void claim(FnCg* c, Reg r);
 // It must not be written: other uses may follow.
 Reg use_reg(FnCg* c, Operand o, TypeId t);
 // The same with the bits above the type's width made zero (or copies of the sign).
-Reg use_zext(FnCg* c, Operand o, TypeId t);
-Reg use_sext(FnCg* c, Operand o, TypeId t);
+// (In `to`, which may be SCRATCH, when what is asked for is not in a register already.)
+Reg use_zext(FnCg* c, Operand o, TypeId t, Reg to = NO_REG);
+Reg use_sext(FnCg* c, Operand o, TypeId t, Reg to = NO_REG);
 // Puts it in this very register, which is then ours to change.
 void load_fixed(FnCg* c, Reg to, Operand o, TypeId t);
 // Puts it in a register of ours: `to` was claimed or taken.

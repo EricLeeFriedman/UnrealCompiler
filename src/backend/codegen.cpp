@@ -541,27 +541,27 @@ Reg use_reg(FnCg* c, Operand o, TypeId t) {
 
 namespace {
 
-Reg use_extended(FnCg* c, Operand o, TypeId t, bool sign) {
+Reg use_extended(FnCg* c, Operand o, TypeId t, bool sign, Reg to) {
     const TyInfo ti = type_info(c, t);
     i64 value = 0;
     if (const_int(c, o, t, &value)) {
         if (!sign && ti.bits < 64) value = static_cast<i64>(static_cast<u64>(value) & ((u64{1} << ti.bits) - 1));
-        Reg r = take_g(c);
-        mov_ri(&c->a, r, ti.size == 4 ? static_cast<u32>(value) : static_cast<u64>(value));
-        return r;
+        if (to == NO_REG) to = take_g(c);
+        mov_ri(&c->a, to, ti.size == 4 ? static_cast<u32>(value) : static_cast<u64>(value));
+        return to;
     }
     Reg r = use_reg(c, o, t);
     if (ti.bits == 32 || ti.bits == 64) return r;
     if (!sign && is_value(o) && (value_of(c, o)->flags & VF_ZX)) return r;
-    Reg to = take_g(c);
+    if (to == NO_REG) to = take_g(c);
     extend_reg(c, to, r, ti.bits, sign, ti.size);
     return to;
 }
 
 }  // namespace
 
-Reg use_zext(FnCg* c, Operand o, TypeId t) { return use_extended(c, o, t, false); }
-Reg use_sext(FnCg* c, Operand o, TypeId t) { return use_extended(c, o, t, true); }
+Reg use_zext(FnCg* c, Operand o, TypeId t, Reg to) { return use_extended(c, o, t, false, to); }
+Reg use_sext(FnCg* c, Operand o, TypeId t, Reg to) { return use_extended(c, o, t, true, to); }
 
 void consume(FnCg* c, Operand o) {
     if (!is_value(o)) return;

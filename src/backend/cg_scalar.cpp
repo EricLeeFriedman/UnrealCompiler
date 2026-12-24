@@ -81,11 +81,14 @@ void gen_shift(FnCg* c, u32 i, const Inst& inst) {
     }
     load_fixed(c, RCX, inst.b, inst.type);
     if (ti.bits < 8) extend_reg(c, RCX, RCX, ti.bits, false, 4);
-    Reg x = operand();
+    i64 moved = 0;
+    const bool constant = const_int(c, inst.a, inst.type, &moved) && ti.bits >= 32;
+    Reg x = constant ? RCX : operand();
     consume(c, inst.a);
     consume(c, inst.b);
     Reg to = def_reg(c, i, x == RCX ? NO_REG : x);
-    if (to != x) mov_rr(a, ti.size, to, x);
+    if (constant) mov_ri(a, to, ti.size == 4 ? static_cast<u32>(moved) : static_cast<u64>(moved));
+    else if (to != x) mov_rr(a, ti.size, to, x);
     shift_rcl(a, op, ti.size, to);
     def_done(c, i, inst.op == OP_LSHR || ti.bits == 32 ? VF_ZX : u8{0});
 }
@@ -323,6 +326,14 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
         if (to != x) mov_rr(a, ti.size, to, x);
         unary_r(a, UN_NEG, ti.size, to);
         def_done(c, i, clean);
+        return;
+    }
+    if (inst.op == OP_XOR && i > 0 && inst.a == op_value(i) && turned_back(c, i - 1)) {
+        const Reg x = use_reg(c, p, inst.type);
+        consume(c, p);
+        const Reg to = def_reg(c, i, x);
+        if (to != x) mov_rr(a, 4, to, x);
+        def_done(c, i, VF_ZX);
         return;
     }
     if (const_i32(c, q, inst.type, &imm)) {
@@ -1099,8 +1110,13 @@ void gen_select(FnCg* c, u32 i, const Inst& inst) {
     }
     // Where both flags must say yes, start with yes and let either take it back; else the other way round.
     bool start_yes = fl.mode == FL_AND;
+    const bool either = fl.mode == FL_ONE;
+    // (One flag can be asked both ways: so the one whose register nothing else needs is what it starts with, if there is one.)
+    const auto is_left = [&](Reg r) { return r != SCRATCH && (c->temps & reg_bit(r)) && !c->owner[r]; };
+    if (either && !is_left(no) && is_left(yes)) start_yes = true;
+    Reg to = def_reg(c, i, start_yes ? yes : no);
+    if (either && to != (start_yes ? yes : no) && to == (start_yes ? no : yes)) start_yes = !start_yes;
     Reg start = start_yes ? yes : no, other = start_yes ? no : yes;
-    Reg to = def_reg(c, i, start);
     if (to == other && to != start) {
         mov_rr(a, v->size, SCRATCH, other);
         other = SCRATCH;

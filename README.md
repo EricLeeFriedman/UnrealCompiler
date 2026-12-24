@@ -40,8 +40,8 @@ runs a UBT build's whole action list with whatever compiler the build uses
 ## Status
 
 The frontend is complete enough to build Unreal Engine end to end. What remains is coverage of
-rarer constructs (the files that still fall back to clang-cl), our own optimizer, and
-confirmed benchmark numbers.
+rarer constructs (the files that still fall back to clang-cl), the speed of the code our optimizer
+makes, and confirmed benchmark numbers.
 
 - The full UE 5.8 editor builds with `Compiler=Ucc`, every C++ file our frontend accepts compiled
   by it, the rest by the bundled clang-cl.

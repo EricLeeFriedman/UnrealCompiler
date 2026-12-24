@@ -185,10 +185,10 @@ schedules its actions ([build-scheduler.md](build-scheduler.md#inside-ubt)).
 ## Limits
 
 - Windows x64 hosts and Win64 targets only.
-- The backend is an LLVM process per file; linking LLVM into our frontend's process is the next
-  step for speed.
-- Our frontend runs one file per process; `ucc-build` does not yet hand it whole groups of
+- Where LLVM makes the code (Shipping and Test builds, and modules our backend does not compile), it runs as a
+  process of its own for each file.
+- Our frontend compiles one file at a time in a process; `ucc-build` does not yet hand it whole groups of
   files ([build-scheduler.md](build-scheduler.md#limits)).
-- UBT's own executor (UBA) detours the processes it starts; our frontend starts a second process
-  and LLVM. Builds through `ucc-build`, or with `-NoUBA`, are the tested way so far. Distributed
+- UBT's own executor (UBA) detours the processes it starts; our frontend runs in a second process,
+  and LLVM, when it makes the code, in a third. Builds through `ucc-build`, or with `-NoUBA`, are the tested way so far. Distributed
   builds through Horde: [distributed-builds.md](distributed-builds.md).

@@ -287,7 +287,7 @@ void gen_lane_call(FnCg* c, u32 i, const Inst& inst, u32 op, const CallWords* ca
         // those are from before 2015.)
         if (to != x && op != LN_CTTZ) alu_rr(a, ALU_XOR, 4, to, to);
         x_rr(a, x_size(population ? X_POPCNT : op == LN_CTTZ ? X_TZCNT : X_BSR, ti.size), to, x);
-        if (op == LN_CTLZ) alu_ri(a, ALU_XOR, 4, to, static_cast<i32>(ti.bits) - 1);
+        if (op == LN_CTLZ && !turned_back(c, i)) alu_ri(a, ALU_XOR, 4, to, static_cast<i32>(ti.bits) - 1);
         def_done(c, i, VF_ZX);
         return;
     }
@@ -543,6 +543,22 @@ u32 copied_in_place(FnCg* c, const CallWords* call, u32 which) {
     if (!const_int(c, args[2].value, args[2].type, &size) || size < 0 || size > (special == IN_MEMMOVE ? INLINE_MOVE : INLINE_COPY)) return 0;
     if (special != IN_MEMSET) return 2;
     return const_int(c, args[1].value, T_I8, &value);
+}
+
+// Whether the zeroes above the highest bit set, which `bsr` numbers from below, are counted for nothing but its number: "63 - zeroes",
+// which is "zeroes ^ 63" and comes next. It is there already.
+bool turned_back(FnCg* c, u32 i) {
+    if (i + 1 >= c->f->inst_count || c->insts[i].op != OP_CALL || c->values[i].uses != 1 || (c->values[i].flags & VF_CROSS)) return false;
+    const Inst& next = c->insts[i + 1];
+    const TyInfo ti = type_info(c, next.type);
+    i32 with = 0;
+    if (next.op != OP_XOR || next.a != op_value(i + 1) || (ti.bits != 32 && ti.bits != 64) || !const_i32(c, next.b, next.type, &with) || with != static_cast<i32>(ti.bits) - 1) return false;
+    const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + c->insts[i].a);
+    const u32 which = called_intrinsic(c, call);
+    i64 poison = 0;
+    if (!which || call->arg_count != 2 || intrinsic_lane_kind(which) != LN_CTLZ) return false;
+    const CallArg* args = reinterpret_cast<const CallArg*>(c->extra + c->insts[i].a + CALL_WORDS);
+    return const_int(c, args[1].value, args[1].type, &poison) && poison;
 }
 
 bool intrinsic_leaves_zeroes(FnCg* c, const CallWords* call, u32 which) {

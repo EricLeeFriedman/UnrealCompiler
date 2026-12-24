@@ -129,8 +129,12 @@ For each function:
    `call`, and the cleanup only it could reach goes away), and that all it does is to make its result: a small function
    with no loads and stores, that calls only such functions and certainly returns.
 
-At the end, `linkonce_odr` and internal functions nothing refers to any more are dropped, which is
-where inlining pays back its cost: they are not generated, written or linked.
+At the end, `linkonce_odr` and internal functions and variables nothing refers to any more are dropped,
+which is where inlining pays back its cost: they are not generated, written or linked. What only they refer
+to goes too. A variable in a section of its own stays, as do all of a COMDAT when one of them does. Most of
+what goes is `inline constexpr` constants of headers, which every file that includes them would hold: without
+them the objects of 28 of Unreal's files are a third smaller (7.2 MB, now 4.8 MB). A debugger still knows a
+dropped constant that is a number: it is described by its value.
 
 Not there yet: the list of functions inlined, and "only reads memory".
 
@@ -245,7 +249,7 @@ The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass ha
 | `l` | what was loaded or stored before is loaded again, and small copies stay calls of `memcpy` |
 | `b` | branches on a known condition stay, and blocks are not joined |
 | `u` | nothing is learned of whether a function throws |
-| `d` | functions nothing refers to stay |
+| `d` | functions and variables nothing refers to stay |
 | `t` | loops that test at their start keep doing so |
 | `w` | short loops with a known number of rounds are not written out |
 | `s` | a counter that is widened with its sign keeps its 32 bits |

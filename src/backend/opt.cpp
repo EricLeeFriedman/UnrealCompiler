@@ -460,18 +460,22 @@ void visit_symbols(const Module* m, Operand o, Visit visit) {
     }
 }
 
+// The same for what a variable has an address of.
+template <class Visit>
+void visit_reloc(const Module* m, const Reloc& r, Visit visit) {
+    if (!(r.symbol & RELOC_RARE)) {
+        visit(r.symbol);
+        return;
+    }
+    const ConstAddr& a = m->rare_relocs.data[r.symbol & ~RELOC_RARE].addr;
+    if (a.symbol) visit(a.symbol);
+    if (a.minus) visit(a.minus);
+}
+
 // Calls visit(symbol) for what the module's variables and aliases name.
 template <class Visit>
 void visit_data(const Module* m, Visit visit) {
-    for (const Reloc& r : m->relocs) {
-        if (!(r.symbol & RELOC_RARE)) {
-            visit(r.symbol);
-            continue;
-        }
-        const ConstAddr& a = m->rare_relocs.data[r.symbol & ~RELOC_RARE].addr;
-        if (a.symbol) visit(a.symbol);
-        if (a.minus) visit(a.minus);
-    }
+    for (const Reloc& r : m->relocs) visit_reloc(m, r, visit);
     for (u32 s = 1; s < m->symbols.count; s++) {
         if (m->symbols.data[s].kind == SYM_ALIAS) visit_symbols(m, op_const(m->symbols.data[s].body), visit);
     }
@@ -807,54 +811,84 @@ bool may_drop(const Symbol& s) {
     return s.dll != DLL_EXPORT && (s.linkage == L_PRIVATE || s.linkage == L_INTERNAL || s.linkage == L_LINKONCE || s.linkage == L_LINKONCE_ODR);
 }
 
-// Functions nothing refers to any more become declarations, which are not in the object.
-void drop_functions(Driver* d) {
+// Functions and variables nothing refers to any more become declarations, which are not in the object.
+void drop_unused(Driver* d) {
     Opt* o = &d->opt;
     Module* m = o->m;
-    u32 n = m->functions.count;
-    u8* live = push_array_zero<u8>(d->keep, m->symbols.count);
-    u32* comdat_members = push_array_zero<u32>(d->keep, m->comdats.count + 1);
+    const u32 n = m->functions.count, symbols = m->symbols.count;
+    u8* live = push_array_zero<u8>(d->keep, symbols);
+    // By COMDAT, its first member, and by symbol the next one: the linker takes all of them from one object.
+    u32* first_member = push_array_zero<u32>(d->keep, u64{m->comdats.count} + 1);
+    u32* next_member = push_array_zero<u32>(d->keep, symbols);
+    for (u32 s = symbols; s-- > 1;) {
+        const u32 comdat = m->symbols.data[s].comdat;
+        if (!comdat) continue;
+        next_member[s] = first_member[comdat];
+        first_member[comdat] = s;
+    }
     Array<u32> work = {};
-    work.init(d->keep, n);
+    work.init(d->keep, symbols);
     auto refer = [&](u32 s) {
         if (live[s]) return;
         live[s] = 1;
-        if (m->symbols.data[s].kind == SYM_FUNCTION && m->symbols.data[s].body && (m->symbols.data[s].flags & SF_DEFINED)) work.push(m->symbols.data[s].body);
+        work.push(s);
     };
-    for (u32 s = 1; s < m->symbols.count; s++) {
-        if (m->symbols.data[s].comdat) comdat_members[m->symbols.data[s].comdat]++;
-    }
-    visit_data(m, refer);
-    for (u32 i = 1; i < n; i++) {
-        const Function& f = m->functions.data[i];
-        const Symbol& s = m->symbols.data[f.symbol];
-        // (One in a COMDAT with something else stays with it.)
-        if (s.linkage == L_AVAILABLE_EXTERNALLY) continue;
-        if (!may_drop(s) || (s.comdat && comdat_members[s.comdat] > 1)) refer(f.symbol);
+    auto stays = [&](const Symbol& s) {
+        if (s.linkage == L_AVAILABLE_EXTERNALLY) return false;
+        return !may_drop(s) || (s.kind == SYM_VARIABLE && s.section);  // (the linker puts what is in a section of its own where it is looked for)
+    };
+    for (u32 s = 1; s < symbols; s++) {
+        const Symbol& symbol = m->symbols.data[s];
+        if ((symbol.kind == SYM_ALIAS || (symbol.flags & SF_DEFINED)) && stays(symbol)) refer(s);
     }
     while (work.count) {
-        const Function& f = m->functions.data[work.pop()];
-        if (m->symbols.data[f.symbol].linkage == L_AVAILABLE_EXTERNALLY) continue;
-        u32* extra = function_extra(m, &f);
-        if (f.personality) visit_symbols(m, f.personality, refer);
-        for (u32 i = f.arg_count; i < f.inst_count; i++) {
-            o->slots.clear();
-            inst_operand_slots(m, extra, &m->insts.data[f.first_inst + i], &o->slots);
-            for (Operand* slot : o->slots) {
-                if (op_kind(*slot) == OPK_GLOBAL || op_kind(*slot) == OPK_CONST) visit_symbols(m, *slot, refer);
+        const u32 at = work.pop();
+        const Symbol& s = m->symbols.data[at];
+        if (s.kind == SYM_ALIAS) {
+            visit_symbols(m, op_const(s.body), refer);
+        } else if (!(s.flags & SF_DEFINED) || s.linkage == L_AVAILABLE_EXTERNALLY) {
+            continue;
+        } else if (s.kind == SYM_VARIABLE) {
+            const Variable& v = m->variables.data[s.body];
+            for (u32 r = v.first_reloc; r < v.first_reloc + v.reloc_count; r++) visit_reloc(m, m->relocs.data[r], refer);
+        } else if (s.kind == SYM_FUNCTION && s.body) {
+            const Function& f = m->functions.data[s.body];
+            u32* extra = function_extra(m, &f);
+            if (f.personality) visit_symbols(m, f.personality, refer);
+            for (u32 i = f.arg_count; i < f.inst_count; i++) {
+                o->slots.clear();
+                inst_operand_slots(m, extra, &m->insts.data[f.first_inst + i], &o->slots);
+                for (Operand* slot : o->slots) {
+                    if (op_kind(*slot) == OPK_GLOBAL || op_kind(*slot) == OPK_CONST) visit_symbols(m, *slot, refer);
+                }
             }
         }
+        if (s.comdat) {
+            for (u32 k = first_member[s.comdat]; k; k = next_member[k]) refer(k);
+        }
+    }
+    // (One change, or none: what is left would name something that is gone.)
+    if (!opt_may(o, OPT_DROP)) return;
+    auto drop = [&](Symbol* s) {
+        s->flags = static_cast<u8>(s->flags & ~SF_DEFINED);
+        s->comdat = 0;
+        s->linkage = L_EXTERNAL;
+    };
+    for (u32 s = 1; s < symbols; s++) {
+        Symbol* symbol = &m->symbols.data[s];
+        if (live[s] || symbol->kind == SYM_FUNCTION || !(symbol->kind == SYM_ALIAS || (symbol->flags & SF_DEFINED))) continue;
+        o->stats->variables_dropped++;
+        drop(symbol);
+        if (symbol->kind == SYM_ALIAS) symbol->kind = SYM_NONE;
     }
     u32 kept = 1;
     for (u32 i = 1; i < n; i++) {
         Function f = m->functions.data[i];
         Symbol* s = &m->symbols.data[f.symbol];
-        if (!live[f.symbol] && (may_drop(*s) || s->linkage == L_AVAILABLE_EXTERNALLY) && opt_may(o, OPT_DROP)) {
+        if (!live[f.symbol]) {
             o->stats->functions_dropped++;
-            s->flags = static_cast<u8>(s->flags & ~SF_DEFINED);
+            drop(s);
             s->body = 0;
-            s->comdat = 0;
-            s->linkage = L_EXTERNAL;
             continue;
         }
         s->body = kept;
@@ -945,7 +979,7 @@ void opt_module(Module* m, const OptOptions& options, Arena* scratch, OptStats* 
         opt_join(&d->opt, m->functions.data[i], function_view(m, m->functions.data[i]));
         if (!d->opt.info[i].has_pads) opt_tail(&d->opt, m->functions.data[i], function_view(m, m->functions.data[i]));
     }
-    drop_functions(d);
+    drop_unused(d);
     temp_end(temp);
 }
 

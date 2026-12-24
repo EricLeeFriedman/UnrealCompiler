@@ -20,7 +20,7 @@ enum : u32 { SUB_SYMBOLS = 0xF1, SUB_LINES = 0xF2, SUB_STRINGS = 0xF3, SUB_FILES
 enum : u16 {
     S_FRAMEPROC = 0x1012, S_OBJNAME = 0x1101, S_THUNK32 = 0x1102, S_COMPILE3 = 0x113C, S_LPROC32_ID = 0x1146, S_GPROC32_ID = 0x1147,
     S_PROC_ID_END = 0x114F, S_UDT = 0x1108, S_LOCAL = 0x113E, S_BLOCK32 = 0x1103, S_END = 0x0006, S_INLINESITE = 0x114D, S_INLINESITE_END = 0x114E,
-    S_LDATA32 = 0x110C, S_GDATA32 = 0x110D, S_LTHREAD32 = 0x1112, S_GTHREAD32 = 0x1113, S_DEFRANGE_REGISTER = 0x1141, S_DEFRANGE_FRAMEPOINTER_REL = 0x1142,
+    S_CONSTANT = 0x1107, S_LDATA32 = 0x110C, S_GDATA32 = 0x110D, S_LTHREAD32 = 0x1112, S_GTHREAD32 = 0x1113, S_DEFRANGE_REGISTER = 0x1141, S_DEFRANGE_FRAMEPOINTER_REL = 0x1142,
     S_DEFRANGE_SUBFIELD_REGISTER = 0x1143,    S_DEFRANGE_REGISTER_REL = 0x1145, S_BUILDINFO = 0x114C,
 };
 enum : u8 { PROC_HAS_FP = 0x01, PROC_NORETURN = 0x08, PROC_NOINLINE = 0x40, PROC_OPTIMIZED = 0x80 };
@@ -487,11 +487,48 @@ void read_globals(Writer* w) {
     for (u32 i = 0; i < w->globals.count; i++) w->globals.data[i] = unsorted[static_cast<u32>(keys[i])];
 }
 
+// Whether a variable's type is a number or an enumeration, under what else is said of it.
+bool is_number(const Writer* w, u32 type) {
+    for (u32 left = 100; type && left; left--) {
+        Str line = md_line(w->m, type), kind = md_kind(line);
+        if (str_eq(kind, str_lit("DIBasicType"))) return !str_eq(md_field(line, str_lit("encoding")), str_lit("DW_ATE_float"));
+        if (!str_eq(kind, str_lit("DIDerivedType"))) return str_eq(kind, str_lit("DICompositeType")) && str_eq(md_field(line, str_lit("tag")), str_lit("DW_TAG_enumeration_type"));
+        Str tag = md_field(line, str_lit("tag"));
+        if (!str_eq(tag, str_lit("DW_TAG_const_type")) && !str_eq(tag, str_lit("DW_TAG_typedef"))) return false;
+        type = md_ref(md_field(line, str_lit("baseType")));
+    }
+    return false;
+}
+
+// A variable the optimizer dropped is a value without a place, when it is a constant number, and nothing otherwise.
+void put_dropped(Writer* w, const Global& g, u32 type, Str name) {
+    const Symbol& s = w->m->symbols.data[g.symbol];
+    const Variable& v = w->m->variables.data[s.body];
+    if (!(s.flags & SF_CONSTANT) || v.reloc_count || !is_number(w, g.type) || (v.size != 1 && v.size != 2 && v.size != 4 && v.size != 8)) return;
+    u64 value = 0;
+    if (!v.zero) memcpy(&value, w->m->data.data + v.data, v.size);
+    u32 record = begin_record(w, S_CONSTANT);
+    put32(w, type);
+    if (value < 0x8000) {
+        put16(w, static_cast<u16>(value));
+    } else {
+        put16(w, v.size == 8 ? 0x800A : v.size == 4 ? 0x8004 : 0x8002);  // (LF_UQUADWORD, LF_ULONG, LF_USHORT: the type says how to read it)
+        for (u32 k = 0; k < (v.size == 8 ? 4u : v.size == 4 ? 2u : 1u); k++) put16(w, static_cast<u16>(value >> (16 * k)));
+    }
+    put_name(w, name);
+    end_record(w, record);
+}
+
 void put_global(Writer* w, const Global& g) {
-    bool thread = w->m->symbols.data[g.symbol].tls != 0;
+    const Symbol& s = w->m->symbols.data[g.symbol];
+    bool thread = s.tls != 0;
     u32 type = types_complete(&w->types, g.type);
     // (A debugger finds a function's variable by its own name, as it does the others of the function.)
     Str name = g.function ? g.name : types_qualified_name(&w->types, g.name, g.scope);
+    if (!(s.flags & SF_DEFINED)) {
+        put_dropped(w, g, type, name);
+        return;
+    }
     u32 record = begin_record(w, thread ? (g.local ? S_LTHREAD32 : S_GTHREAD32) : g.local ? S_LDATA32 : S_GDATA32);
     put32(w, type);
     put_place(w, g.symbol);

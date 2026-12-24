@@ -6908,6 +6908,7 @@ Expr builtin_call(Sema* s, u32 tok) {
     };
     static const Known known[] = {
         {"__debugbreak", Builtin::Void},          {"__builtin_trap", Builtin::Void},
+        {"__builtin_debugtrap", Builtin::Void},   {"__faststorefence", Builtin::Void},
         {"__builtin_verbose_trap", Builtin::Void},
         {"__va_start", Builtin::Void},            {"__builtin_va_start", Builtin::Void},
         {"__builtin_va_end", Builtin::Void},      {"__builtin_va_copy", Builtin::Void},
@@ -9781,8 +9782,10 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
         }
         case Tok::PlusEqual: case Tok::MinusEqual: case Tok::StarEqual: case Tok::SlashEqual: case Tok::PercentEqual:
         case Tok::LessLessEqual: case Tok::GreaterGreaterEqual: case Tok::AmpEqual: case Tok::PipeEqual: case Tok::CaretEqual: {
-            if (a.category != kLvalue || enum_a || (enum_b && is_scoped_enum(s, cb))) return unknown();
-            if (!is_arithmetic(ca) && !(pointer_a && ca.kind == TypeKind::Pointer && (op == Tok::PlusEqual || op == Tok::MinusEqual))) return unknown();
+            // (To an enum in C, "features |= SSE2": as the whole number it is.)
+            const bool c_enum = enum_a && s->p->lang_c;
+            if (a.category != kLvalue || (enum_a && !c_enum) || (enum_b && is_scoped_enum(s, cb))) return unknown();
+            if (!is_arithmetic(ca) && !c_enum && !(pointer_a && ca.kind == TypeKind::Pointer && (op == Tok::PlusEqual || op == Tok::MinusEqual))) return unknown();
             Expr r = lvalue(canonical(s, a.type));
             r.bit_width = a.bit_width;
             return r;

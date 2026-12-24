@@ -5012,8 +5012,19 @@ static bool name_is_undeclared(Typer* t, const Node& n) {
     return sema_name_declared_only_after(s, word.ident, n.tok);
 }
 
+// Whether `type` is a class, no specialization of a template, that has no member `name`, nor has a base of it.
+static bool class_has_no_member(Sema* s, QualType type, u32 name) {
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record || c.d != 0 || c.a == 0 || decl_is_dependent(s, c.a)) return false;
+    u32 found = 0;
+    u32 found_inst = 0;
+    Why why = Why::None;
+    return lookup_in_class(s, c.a, c.d, name, &found, &found_inst, &why, 0) == Found::No;
+}
+
 // "N::f" where N is a namespace and the parser found no declaration of that name in it (nor in
-// the namespaces it reaches by using-directives and inline namespaces): an error. Only a plain
+// the namespaces it reaches by using-directives and inline namespaces), or a class: an error. Only a plain
 // identifier after "::", not followed by "<", outside templates and where only judged.
 static void report_missing_namespace_member(Typer* t, const Node& n) {
     Sema* s = t->s;
@@ -5025,7 +5036,8 @@ static void report_missing_namespace_member(Typer* t, const Node& n) {
     QualType type = 0;
     bool is_namespace = false;
     Why why = Why::None;
-    if (!read_qualifier(s, n.extra, n.tok - 1, t->env, &type, &is_namespace, &why) || !is_namespace) return;
+    if (!read_qualifier(s, n.extra, n.tok - 1, t->env, &type, &is_namespace, &why)) return;
+    if (!is_namespace && !class_has_no_member(s, type, word.ident)) return;
     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
 }
 
@@ -22034,6 +22046,10 @@ static void check_name_rival(Sema* s, const NameRival& rival) {
     if (rival.tok >= p->tok_ref.count) return;
     const u32 taken = p->tok_ref.data[rival.tok];
     if (taken != rival.decl) return;  // (read otherwise in the end)
+    if (rival.other == 0) {
+        if (member_in_unrelated_bases(s, rival.one, 0, p->decls.data[rival.decl].name)) sema_report(s, rival.tok, DiagSeverity::Error, DiagCode::MemberInTwoBases);
+        return;
+    }
     const u32 a = named_through(p, rival.one);
     const u32 b = named_through(p, rival.other);
     if (a == 0 || b == 0 || a == b) return;
@@ -23124,12 +23140,7 @@ static void check_using_declaration(Sema* s, u32 decl) {
     if (!read_qualifier(s, first, d.tok - 1, Env{}, &type, &is_namespace, &why)) return;
     if (!is_namespace) {
         // (A class: not found in it or its bases, either.)
-        if (type == 0 || is_unresolved(s, type)) return;
-        const Type c = canonical_type(s, type);
-        if (c.kind != TypeKind::Record || c.d != 0 || c.a == 0 || decl_is_dependent(s, c.a)) return;
-        u32 found = 0;
-        u32 found_inst = 0;
-        if (lookup_in_class(s, c.a, c.d, word.ident, &found, &found_inst, &why, 0) != Found::No) return;
+        if (!class_has_no_member(s, type, word.ident)) return;
     }
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoMember);
 }

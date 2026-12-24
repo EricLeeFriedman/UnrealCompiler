@@ -302,6 +302,8 @@ bool base_is_repeated(Sema* s, Entity derived, Entity base);
 bool is_direct_base(Sema* s, Entity derived, Entity base);
 // Whether `base` is `derived` or one of its bases. False with *why set if it cannot be told.
 bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth);
+// Whether `base` is a virtual base of `derived`. False where the bases are not known, with `why` said.
+bool is_virtual_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth);
 
 // ---- constants (sema_const.cpp) -------------------------------------------------------------
 

@@ -4072,14 +4072,15 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
             order = function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, a.conv_count);
             if (order != 0) return order;
         }
-        // (Alike but that one is constrained and the other is not: the constrained one.)
-        order = function_template_constraint_order(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
-        if (order != 0) return order;
         // (Of two that take the call alike, one whose parameters end in a pack, given nothing for
-        // it, is the less specialized: "Logf(const F&)" before "Logf(const F&, Types...)".)
+        // it, is the less specialized: "Logf(const F&)" before "Logf(const F&, Types...)",
+        // whatever constrains them: only parameters of the same types are compared by that, [temp.func.order]/6.)
         bool a_pack = function_ends_in_pack(s, a.tmpl);
         bool b_pack = function_ends_in_pack(s, b.tmpl);
         if (a_pack != b_pack) return a_pack ? 1 : -1;
+        // (Alike but that one is constrained and the other is not: the constrained one.)
+        order = function_template_constraint_order(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
+        if (order != 0) return order;
         return 0;
     }
     if (a.reversed != b.reversed) return a.reversed ? 1 : -1;  // the operator as written, before the rewritten one

@@ -33,6 +33,7 @@ struct CcCompile {
     const char* not_ours;
     bool no_optimize;  // the last /O flag is /Od
     bool lang_c;  // a C compile: a .c file (not /TP), or /TC
+    bool show_includes;  // /showIncludes: what was read is listed on standard output too
 };
 UC_ASSERT_PLAIN_DATA(CcCompile);
 
@@ -56,8 +57,8 @@ bool cc_expand(Arena* arena, Slice<Str> args, Slice<Str>* out, Str* unreadable);
 // Reads the expanded arguments of one compile. A compile goes to our frontend only when it
 // compiles one .cpp file (C++) or .c file (C, or C++ with /TP; /TC makes either C) to an object
 // (/c, /Fo<file>.obj), creating a precompiled header (/Yc) only with /Fp naming it and only of
-// C++, and does nothing else: no preprocessing only (/E, /EP, /P), no listing (/FA,
-// /showIncludes), no source named by /Tc or /Tp, no analysis.
+// C++, and does nothing else: no preprocessing only (/E, /EP, /P), no listing
+// (/FA), no source named by /Tc or /Tp, no analysis.
 CcCompile cc_read(Arena* arena, Slice<Str> args);
 
 // The system directories clang-cl searches, given those the command line names (cc.system_dirs):

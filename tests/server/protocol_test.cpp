@@ -392,7 +392,12 @@ static void test_cc_args(Arena* arena) {
     CHECK(read({"/c", "a.cpp", "/Foa.o"}).not_ours != nullptr);
     CHECK(read({"/c", "a.cpp", "/Foa.obj", "/P"}).not_ours != nullptr);
     CHECK(read({"/c", "a.cpp", "/Foa.obj", "/FAs", "/Faa.asm"}).not_ours != nullptr);
-    CHECK(read({"/c", "a.cpp", "/Foa.obj", "/showIncludes"}).not_ours != nullptr);
+    CHECK(read({"/c", "a.cpp", "/Foa.obj", "/showIncludes:user"}).not_ours != nullptr);
+    // As CMake writes a compile for Ninja.
+    cc = read({"/nologo", "-TP", "/DX=1", "/showIncludes", "/Fodir\\a.cpp.obj", "/Fddir\\", "-c", "--", "-a.cpp"});
+    CHECK(cc.not_ours == nullptr && cc.show_includes && str_eq(cc.source, str_lit("-a.cpp")) && same_list(cc.rest, {"-TP", "/DX=1"}));
+    CHECK(read({"/c", "/Foa.obj", "--", "a.cpp", "b.cpp"}).not_ours != nullptr);
+    CHECK(!read({"/c", "a.cpp", "/Foa.obj"}).show_includes);
     CHECK(read({"/c", "A.CPP", "/FoA.OBJ", "/TP"}).not_ours == nullptr);
 
     // The system directories: clang's own first unless -resource-dir names them, then the command

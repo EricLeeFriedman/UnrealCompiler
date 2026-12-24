@@ -17,7 +17,7 @@
 //      Or, with UCC_BACKEND=ours, our own backend (src/backend) does, in this process and from the
 //      module in memory: see "Our own backend" below.
 //   5. With /clang:-MF<file>, that file lists everything the compile read, as clang-cl's -MD
-//      does, for UBT's dependency checks.
+//      does, for UBT's dependency checks. With /showIncludes, standard output lists it, as Ninja reads it.
 //
 // Anything short of a complete object (an error, a function or initializer not generated, LLVM
 // refusing the module, a crash, the time limit) ends the process with a non-zero code, and the

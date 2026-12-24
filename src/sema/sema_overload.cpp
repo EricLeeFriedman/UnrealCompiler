@@ -5055,7 +5055,32 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
 }
 
 OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure) {
-    return constructors_in(s, cls, args, argc, copy_init, braces, sure, false);
+    // Remembered, as an operator's answer is (resolve_operator): the same classes are made of the
+    // same types over and over. Only a constructor that was chosen, with no argument that is a list
+    // or a set of templates, which the key does not tell from another of its type.
+    bool remembered = cls != 0;
+    u64 key = hash_u64((u64{cls} << 32) | (u64{argc} << 3) | (u64{copy_init} << 2) | (u64{braces} << 1) | u64{sure});
+    for (u32 i = 0; i < argc && remembered; ++i) {
+        const Expr& a = args[i];
+        remembered = !a.is_list && a.address_set == 0;
+        key = hash_u64(key ^ ((u64{a.type} << 32) | (u64{a.bit_width} << 8) | (u64{a.category} << 2) | (u64{a.is_string} << 1) | u64{a.is_null}));
+    }
+    if (!remembered) return constructors_in(s, cls, args, argc, copy_init, braces, sure, false);
+    if (const u32* known = s->constructor_results.find(key)) {
+        OverloadResult out = {};
+        std::memcpy(static_cast<void*>(&out), s->operator_result_words.data + *known, sizeof(OverloadResult));
+        return out;
+    }
+    const u32 cut_before = s->models_cut;
+    const OverloadResult out = constructors_in(s, cls, args, argc, copy_init, braces, sure, false);
+    if (out.kind == Overload::Chosen && s->models_cut == cut_before) {
+        const u32 words = (sizeof(OverloadResult) + 7) / 8;
+        const u32 at = s->operator_result_words.count;
+        for (u32 i = 0; i < words; ++i) s->operator_result_words.push(0);
+        std::memcpy(static_cast<void*>(s->operator_result_words.data + at), &out, sizeof(OverloadResult));
+        s->constructor_results.put(key, at);
+    }
+    return out;
 }
 
 OverloadResult constructors_by_standard(Sema* s, QualType cls, const Expr& arg) { return constructors_in(s, cls, &arg, 1, true, false, false, true); }

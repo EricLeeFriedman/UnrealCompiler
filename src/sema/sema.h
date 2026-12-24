@@ -750,6 +750,8 @@ struct Sema {
     HashMap<u64, u32> operator_results;  // a hash of an operator's name, the namespace it is used in and
                                          //   its operands' types, to where resolve_operator's answer is kept
     Array<u64> operator_result_words;    // those answers, each in as many words as it takes
+    HashMap<u64, u32> constructor_results;  // the same of resolve_constructor's, for those chosen: a hash of the class, of how it
+                                            // is made and of each argument, in operator_result_words too
     HashMap<u64, u64> models;           // a hash of a concept class and template arguments to what
                                         //   requires_member_models said of them, + 1
     u32 lookup_also;                    // for the next resolve_call: functions a using-declaration inside the

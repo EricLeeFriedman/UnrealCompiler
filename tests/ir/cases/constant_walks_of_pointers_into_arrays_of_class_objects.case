@@ -1,0 +1,34 @@
+struct V { int q; int a; int m[2]; constexpr int sum() const { return q + a + m[0] + m[1]; } }; constexpr V t[3] = {{1,2,{3,4}},{5,6,{7,8}},{9,10,{11,12}}}; struct W { V v[2]; int k; }; constexpr W ws[2] = {{{{1,2,{3,4}},{5,6,{7,8}}},100},{{{9,10,{11,12}},{13,14,{15,16}}},200}}; template<int N> struct S { static constexpr int v = N; };
+constexpr int w1() { int s = 0; for (const V* p = t; p != t + 3; ++p) s += p->a; return s; }
+int k1 = w1(); static_assert(true); int q1() { return S<w1()>::v; }
+constexpr int w3() { const V* p = t; const V* e = t + 3; return e - p; }
+int k3 = w3(); static_assert(true); int q3() { return S<w3()>::v; }
+constexpr int w4() { const V* p = t; return p[1].a + p[2].m[1]; }
+int k4 = w4(); static_assert(true); int q4() { return S<w4()>::v; }
+constexpr int w5() { const V* p = t + 1; return (*p).a * 100 + p[-1].q; }
+int k5 = w5(); static_assert(true); int q5() { return S<w5()>::v; }
+constexpr int w6() { const V* p = &t[2]; p--; return p->sum(); }
+int k6 = w6(); static_assert(true); int q6() { return S<w6()>::v; }
+constexpr int w7() { const V* p = t; p++; const V c = *p; return c.a + c.m[0]; }
+int k7 = w7(); static_assert(true); int q7() { return S<w7()>::v; }
+constexpr int w8() { const W* p = ws; ++p; return p->v[1].a + p->k + (p - 1)->v[0].m[1]; }
+int k8 = w8(); static_assert(true); int q8() { return S<w8()>::v; }
+constexpr int w9() { const V* p = ws[1].v; return p[1].q + (p + 1)->a; }
+int k9 = w9(); static_assert(true); int q9() { return S<w9()>::v; }
+constexpr int w10() { const int* p = t[1].m; return p[0] + p[1] + *(p + 1); }
+int k10 = w10(); static_assert(true); int q10() { return S<w10()>::v; }
+constexpr int w11() { const int* p = &t[1].a; return *p; }
+int k11 = w11(); static_assert(true); int q11() { return S<w11()>::v; }
+constexpr int w12() { return t[1].q; }
+int k12 = w12(); static_assert(true); int q12() { return S<w12()>::v; }
+constexpr int w13() { const V* p = t; const V* q = t; q += 2; return (p < q) * 10 + (p == q - 2) + (q - p) * 100; }
+int k13 = w13(); static_assert(true); int q13() { return S<w13()>::v; }
+constexpr int w14() { int s = 0; for (const V& v : t) s += v.a; return s; }
+int k14 = w14(); static_assert(true); int q14() { return S<w14()>::v; }
+constexpr int w15() { struct It { static constexpr const V* begin() { return t; } static constexpr const V* end() { return t + 3; } }; int s = 0; for (const V& v : It{}) s += v.m[0]; return s; }
+int k15 = w15(); static_assert(true); int q15() { return S<w15()>::v; }
+constexpr int w16() { const V* p = t; int s = 0; while (p != t + 3) s += (p++)->a; return s; }
+int k16 = w16(); static_assert(true); int q16() { return S<w16()>::v; }
+constexpr int w18() { const V* p = nullptr; return p == nullptr; }
+int k18 = w18(); static_assert(true); int q18() { return S<w18()>::v; }
+int run() { int r = 0; r = r * 31 + q1(); r = r * 31 + q3(); r = r * 31 + q4(); r = r * 31 + q5(); r = r * 31 + q6(); r = r * 31 + q7(); r = r * 31 + q8(); r = r * 31 + q9(); r = r * 31 + q10(); r = r * 31 + q11(); r = r * 31 + q12(); r = r * 31 + q13(); r = r * 31 + q14(); r = r * 31 + q15(); r = r * 31 + q16(); r = r * 31 + q18(); return r; }

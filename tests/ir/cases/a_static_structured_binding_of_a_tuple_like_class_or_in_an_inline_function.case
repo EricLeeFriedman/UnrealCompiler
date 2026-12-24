@@ -1,0 +1,10 @@
+namespace std { template<class> struct tuple_size; template<unsigned long long, class> struct tuple_element; }
+int made;
+struct P { int v[3]; template<int I> int get() const { return v[I]; } };
+struct R { int v[2]; template<int I> int& get() { return v[I]; } };
+namespace std { template<> struct tuple_size<P> { static constexpr int value = 3; }; template<unsigned long long I> struct tuple_element<I, P> { using type = int; };
+template<> struct tuple_size<R> { static constexpr int value = 2; }; template<unsigned long long I> struct tuple_element<I, R> { using type = int; }; }
+P make() { ++made; return P{{1, 2, 3}}; }
+int f(int set) { static auto [a, b, c] = make(); static R r{{4, 5}}; static auto& [x, y] = r; if (set) { a = set; x = set; } return a * 100 + b + c + x + y + r.v[0]; }
+inline int g(int set) { static auto [a, b, c] = make(); static int arr[2] = {7, 8}; static auto [p, q] = arr; if (set) { a += set; p += set; } return a + b + c + p + q; }
+int run() { int s = f(0); s = s * 1000 + f(7); s = s * 1000 + f(0); s = s * 1000 + g(2) + g(0); return s * 10 + made; }

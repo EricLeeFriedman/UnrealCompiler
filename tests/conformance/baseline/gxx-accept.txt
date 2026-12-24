@@ -812,12 +812,14 @@ cpp0x/initlist59.C
 cpp0x/initlist61.C
 cpp0x/initlist65.C
 cpp0x/initlist66.C
+cpp0x/initlist68.C
 cpp0x/initlist73.C
 cpp0x/initlist74.C
 cpp0x/initlist8.C
 cpp0x/initlist81.C
 cpp0x/initlist82.C
 cpp0x/initlist83.C
+cpp0x/initlist84.C
 cpp0x/initlist88.C
 cpp0x/initlist89.C
 cpp0x/initlist94.C
@@ -1833,6 +1835,7 @@ cpp1y/var-templ31.C
 cpp1y/var-templ33.C
 cpp1y/var-templ34.C
 cpp1y/var-templ36.C
+cpp1y/var-templ37.C
 cpp1y/var-templ38.C
 cpp1y/var-templ39.C
 cpp1y/var-templ4.C
@@ -2131,6 +2134,7 @@ cpp1z/nontype-auto23.C
 cpp1z/nontype-auto24.C
 cpp1z/nontype-auto4.C
 cpp1z/nontype-auto5.C
+cpp1z/nontype-auto7.C
 cpp1z/nontype-auto8.C
 cpp1z/nontype-auto9.C
 cpp1z/nontype4.C
@@ -2357,6 +2361,7 @@ cpp2a/consteval-expinst1.C
 cpp2a/consteval-memfn2.C
 cpp2a/consteval-prop12.C
 cpp2a/consteval-prop13.C
+cpp2a/consteval-prop16.C
 cpp2a/consteval-prop21.C
 cpp2a/consteval-prop4.C
 cpp2a/consteval-prop5.C
@@ -2610,6 +2615,7 @@ cpp2a/spaceship-union1.C
 cpp2a/srcloc14.C
 cpp2a/typename11.C
 cpp2a/typename12.C
+cpp2a/typename13.C
 cpp2a/typename15.C
 cpp2a/typename16.C
 cpp2a/typename18.C

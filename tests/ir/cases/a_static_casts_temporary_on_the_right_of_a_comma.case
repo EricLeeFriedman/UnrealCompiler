@@ -1,0 +1,6 @@
+int x = 7;
+const float& gf = (0, static_cast<const float&>(x));
+long long&& gm = (x++, static_cast<long long&&>(x));
+int local() { static const float& r = (0, static_cast<const float&>(x)); return r; }
+int clobber(int n) { volatile int a[64]; for (int i = 0; i < 64; ++i) a[i] = n; return a[3]; }
+int run() { int i = 5; const float& c = (0, static_cast<const float&>(i)); const long long& d = (i++, static_cast<const long long&>(i)); local(); x = 100; clobber(9); return c * 1000 + d * 100 + gf + gm * 10 + local(); }

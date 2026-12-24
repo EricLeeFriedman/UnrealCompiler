@@ -14448,6 +14448,14 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 const Type pc = n.kind == NodeKind::Delete && object.type != 0 && !is_unresolved(s, object.type) ? canonical_type(s, object.type) : Type{};
                 if (pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Record) {
                     const bool array = tok_is(s, n.tok + 1, Tok::LSquare);
+                    const Type pointee = canonical_type(s, pc.a);
+                    if (!array && (s->options.warnings & (kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor)) && pointee.a != 0 && !decl_is_dependent(s, pointee.a) &&
+                        class_deletes_without_virtual_destructor(s, pointee.a, pointee.d)) {
+                        const bool abstract = class_is_abstract(s, canonical(s, type_record(s, tag_key(s, pointee.a), pointee.d)) & ~kQualMask);
+                        if (s->options.warnings & (abstract ? kWarnDeleteAbstractNonVirtualDtor : kWarnDeleteNonVirtualDtor)) {
+                            sema_report(s, n.tok, DiagSeverity::Warning, abstract ? DiagCode::DeleteAbstractNonVirtualDtor : DiagCode::DeleteNonVirtualDtor);
+                        }
+                    }
                     if (!report_destructor_access(t, n.tok, pc.a) && !allocation_is_global(s, node)) {
                         report_function_access(t, n.tok, only_own_function(s, pc.a, array ? kNameOperatorDeleteArray : kNameOperatorDelete), pc.a);
                     }

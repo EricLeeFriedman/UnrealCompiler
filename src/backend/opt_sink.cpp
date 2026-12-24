@@ -272,7 +272,7 @@ bool opt_sink(Opt* o, Body* b, Body* out) {
         const Block& block = in.blocks[g.order.data[p]];
         for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
             s->block_of[i] = p;
-            s->pad[p] |= op_is_pad(in.insts[i].op);
+            if (op_is_pad(in.insts[i].op)) s->pad[p] = 1;
         }
     }
     s->now_in = push_array<u32>(o->scratch, in.inst_count);

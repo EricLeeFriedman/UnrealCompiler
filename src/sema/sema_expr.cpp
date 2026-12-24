@@ -2686,6 +2686,8 @@ static bool lambda_says(Sema* s, u32 lambda, Kw keyword) {
     return false;
 }
 
+}  // namespace
+
 // Whether the lambda is declared mutable: its call operator is then not const.
 bool lambda_is_mutable(Sema* s, u32 lambda) {
     u32 tok = skip_group(s, s->p->nodes.data[lambda].tok, s->p->toks.count);
@@ -2702,6 +2704,28 @@ bool lambda_is_mutable(Sema* s, u32 lambda) {
         if (t.kind == Tok::LParen || t.kind == Tok::LSquare) tok = skip_group(s, tok, limit) - 1;
     }
     return false;
+}
+
+namespace {
+
+// The innermost lambda being typed with "[*this]", which has a copy of the object; 0 if there is none.
+u32 lambda_with_this_copy(const Typer* t) {
+    Sema* s = t->s;
+    for (u32 i = t->lambda_count; i > 0; --i) {
+        const u32 lambda = t->lambdas[i - 1];
+        const u32 open = s->p->nodes.data[lambda].tok;
+        const u32 close = skip_group(s, open, s->p->toks.count);
+        for (u32 tok = open + 1; tok + 1 < close; ++tok) {
+            if (tok_is(s, tok, Tok::Star) && kw_at(s, tok + 1) == Kw::this_) return lambda;
+        }
+    }
+    return 0;
+}
+
+// Whether "*this" is const here: a const member function's, or the copy a lambda that is not mutable has.
+bool this_is_const(const Typer* t) {
+    const u32 copier = lambda_with_this_copy(t);
+    return copier != 0 && !lambda_is_mutable(t->s, copier) ? true : t->is_const;
 }
 
 // A local variable or parameter named inside lambdas it was declared outside of: what the
@@ -4094,7 +4118,7 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                 // [expr.prim.id]/3: an lvalue of its type.)
                 if (t->cls == 0 && !local && s->unevaluated != 0) return field_expr(s, decl, inst, 0);
                 if (t->cls == 0 && !local) return unknown();
-                Expr e = field_expr(s, decl, inst, t->is_const && !local ? u32{kQualConst} : 0u);
+                Expr e = field_expr(s, decl, inst, !local && this_is_const(t) ? u32{kQualConst} : 0u);
                 // clang does not promote a bit-field by its width inside a template: the width
                 // is only settled for it when the template is instantiated.
                 if (t->in_template) e.bit_width = 0;
@@ -7866,7 +7890,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         bool is_member = p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class && !(p->decls.data[found].flags & kDeclFriend);
         if (is_member) {
             // Called on "*this".
-            object_quals = t->is_const ? u32{kQualConst} : 0u;
+            object_quals = this_is_const(t) ? u32{kQualConst} : 0u;
             object_or_null = &object;
             if (t->this_known) object = lvalue((t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0)) | object_quals);
             qualified_member = qualified && without_this(t);
@@ -12365,21 +12389,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             if (t->cls == 0 || !t->this_known) return unknown();
             QualType cls = t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0);
             // ("void f() volatile" and "void f() __restrict": the object's type is qualified; the pointer is "C *__restrict".)
-            bool is_const = t->is_const;
-            bool is_restrict = t->is_restrict;
-            // ("[*this]": the lambda has a copy of the object, which it sees const unless the lambda is mutable, and no
-            // longer "__restrict".)
-            for (u32 i = t->lambda_count; i > 0; --i) {
-                u32 lambda = t->lambdas[i - 1];
-                u32 open = p->nodes.data[lambda].tok;
-                u32 close = skip_group(s, open, p->toks.count);
-                bool copies = false;
-                for (u32 tok = open + 1; tok + 1 < close && !copies; ++tok) copies = tok_is(s, tok, Tok::Star) && kw_at(s, tok + 1) == Kw::this_;
-                if (!copies) continue;
-                if (!lambda_is_mutable(s, lambda)) is_const = true;
-                is_restrict = false;
-                break;
-            }
+            // (The copy a lambda has is no longer "__restrict".)
+            const u32 copier = lambda_with_this_copy(t);
+            const bool is_const = this_is_const(t);
+            const bool is_restrict = t->is_restrict && copier == 0;
             QualType pointer = type_pointer(s, cls | (is_const ? u32{kQualConst} : 0u) | (t->is_volatile ? u32{kQualVolatile} : 0u));
             return prvalue(is_restrict ? pointer | kQualRestrict : pointer);
         }

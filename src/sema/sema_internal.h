@@ -75,6 +75,7 @@ QualType read_type_id(Sema* s, u32 first, u32 end, Env env);
 QualType closure_function_type(Sema* s, QualType closure);
 QualType std_list_element(Sema* s, QualType type);
 int lambda_generic(Sema* s, u32 lambda, u32 env);
+bool lambda_is_mutable(Sema* s, u32 lambda);
 int closure_converts(Sema* s, QualType closure, QualType to);
 int closure_base_converts(Sema* s, QualType cls, QualType to, u32 depth);
 // Whether the tokens [first, end) are exactly the name of a class template, with no arguments

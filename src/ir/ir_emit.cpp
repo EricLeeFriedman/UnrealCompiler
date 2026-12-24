@@ -7557,7 +7557,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             }
             return field_of(e, Str{text, static_cast<u64>(len)}, whole, decl, typed.type, typed.bit_width);
         }
-        return field_of(e, Str{text, static_cast<u64>(len)}, type_record(s, tag_key(s, local), e->typer.body_inst), decl, typed.type, typed.bit_width);
+        return field_of(e, Str{text, static_cast<u64>(len)}, body_local_class(&e->typer, local), decl, typed.type, typed.bit_width);
     }
     if (d.kind == DeclKind::Field) {
         // A member named alone in a member function: this->m.
@@ -24647,7 +24647,12 @@ void collect_cases(Emit* e, u32 node, Scalar sc, u32* default_label, CaseRanges*
             Value high = {};
             Why why = Why::None;
             u32 high_node = n.op != 0 && n.first != 0 ? p->nodes.data[n.first].next : 0;
-            if (!eval_number_node(e->s, n.first, e->typer.env, &value, &why) || (n.op != 0 && !eval_number_node(e->s, high_node, e->typer.env, &high, &why))) {
+            // (In a generic lambda, "case sizeof(x):": read with this call's types.)
+            const bool bind = (e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0) && e->typer.pack_at == 0;
+            const u32 pushed = bind ? bind_auto_subs(&e->typer) : 0;
+            const bool known = eval_number_node(e->s, n.first, e->typer.env, &value, &why) && (n.op == 0 || eval_number_node(e->s, high_node, e->typer.env, &high, &why));
+            e->s->pack_subs.truncate(e->s->pack_subs.count - pushed);
+            if (!known) {
                 fail(e, "a case whose value is not known here");
                 return;
             }
@@ -24935,10 +24940,12 @@ void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
             if (d.kind == DeclKind::Class && (d.reserved & kClassAnonymousLocal)) {
                 // "union { const void* as_void; T as_T; };" alone in a block: a local object of
                 // it, its members named alone. (Its slot is named by the union's declaration.)
+                // (One in the body of a lambda written here is that function's.)
+                if (d.parent != n.last) continue;
                 Why why = Why::None;
                 u64 size = 0;
                 u32 align = 0;
-                if (!sema_size_align(s, type_record(s, tag_key(s, decl), e->typer.body_inst), &size, &align, &why)) {
+                if (!sema_size_align(s, body_local_class(&e->typer, decl), &size, &align, &why)) {
                     fail(e, "an unnamed union in a block whose size is not known");
                     return;
                 }
@@ -26591,7 +26598,12 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
         // parameters.)
         Typer around = e->typer;
         if (body_closure_site(e->s, &e->typer, type)) {
+            // (In a member function of a class that a lambda's body declares, "return [this] { ... };": of that class.)
+            const QualType this_before = e->this_class;
+            const Typer& there = e->typer;
+            if (there.function != around.function) e->this_class = there.cls != 0 && !there.free_function ? there.this_type : 0;
             i32 index = lambda_info(e, c.a);
+            e->this_class = this_before;
             e->typer = around;
             if (index < 0) return false;
             *size = e->m->lambdas.data[index].size;
@@ -27186,8 +27198,9 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
     if (info == nullptr || !info->emitted) {
         // (Its function may be among those still to be generated: this one is tried again then.)
         // (Or a function template's instance, which was called and laid the closure out.)
+        // (Or a member function of a class that a generic lambda's body declares.)
         const bool in_other_instance = c.d != 0 && c.d != e->typer.body_inst && s->insts.data[c.d].tmpl != 0 &&
-                                       p->decls.data[s->insts.data[c.d].tmpl].kind == DeclKind::FunctionTemplate;
+                                       (p->decls.data[s->insts.data[c.d].tmpl].kind == DeclKind::FunctionTemplate || s->insts.data[c.d].call_params != 0);
         if (in_other_instance || closure_function_elsewhere(e, c) != 0) e->m->closure_elsewhere = true;
         return fail(e, "a call of a closure of a lambda written elsewhere");
     }

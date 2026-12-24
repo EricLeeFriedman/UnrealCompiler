@@ -4525,6 +4525,11 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
     const u32 pushed = s->p->decls.data[n.ref].kind == DeclKind::Enumerator && (t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0) ? bind_auto_subs(t) : 0;
     *inst = owner_inst(s, n.ref, t->env.inst, &outside);
     s->pack_subs.truncate(s->pack_subs.count - pushed);
+    // (Or a member of a union with no name that it declares, named alone.)
+    if (const u32 home = s->p->decls.data[n.ref].parent; s->p->decls.data[n.ref].kind == DeclKind::Field && t->variant != 0 && *inst == 0 &&
+        s->p->decls.data[home].kind == DeclKind::Class && (s->p->decls.data[home].reserved & kClassAnonymousLocal)) {
+        *inst = type_of(s, body_local_class(t, home)).d;
+    }
     *decl = n.ref;
     if (t->body_inst != 0 && ((*inst == 0 && !outside && decl_is_dependent(s, n.ref)) || (s->p->decls.data[n.ref].flags & kDeclLocal))) {
         // In an instance: the function's parameters and locals are read with the instance's
@@ -20432,6 +20437,16 @@ static QualType pack_element_local_type(Typer* t, u32 decl) {
     return type != 0 && !is_unresolved(s, type) ? type : 0;
 }
 
+QualType body_local_class(Typer* t, u32 decl) {
+    Sema* s = t->s;
+    const u32 pushed = t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0 ? bind_auto_subs(t) : 0;
+    bool outside = false;
+    const u32 call = owner_inst(s, decl, t->body_inst, &outside);
+    s->pack_subs.truncate(s->pack_subs.count - pushed);
+    // (In a generic lambda, one for each call's types.)
+    return type_record(s, tag_key(s, decl), call != 0 && s->insts.data[call].call_params != 0 ? call : t->body_inst);
+}
+
 QualType body_lambda_local_type(Typer* t, u32 decl) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -20458,7 +20473,7 @@ QualType body_lambda_local_type(Typer* t, u32 decl) {
         u32 ref = p->tok_ref.data[tok];
         if (ref == 0) continue;
         const Decl& rd = p->decls.data[ref];
-        if ((rd.kind == DeclKind::Typedef || rd.kind == DeclKind::Class || rd.kind == DeclKind::Enum) && (rd.flags & kDeclLocal) && rd.tok > lambda_tok) names = true;
+        if ((rd.kind == DeclKind::Typedef || rd.kind == DeclKind::Class || rd.kind == DeclKind::Enum || rd.kind == DeclKind::Enumerator) && (rd.flags & kDeclLocal) && rd.tok > lambda_tok) names = true;
         // (Or a constant declared in it, whose value is the call's: "constexpr size_t
         // RequiredSize = F(Size, HashSize); uint8 TestMemory[RequiredSize];".)
         if (rd.kind == DeclKind::Var && (rd.flags & kDeclLocal) && rd.tok > lambda_tok) names = true;

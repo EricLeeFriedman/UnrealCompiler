@@ -68,7 +68,7 @@ bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function);
 // The name clang gives a class with no name that a declaration after it is declared with,
 // "struct { ... } ParallelSetup;" in a class: "<unnamed-type-ParallelSetup>". Empty if there
 // is none.
-Str unnamed_type_name(Sema* s, u32 cls) {
+Str unnamed_type_name(Sema* s, u32 cls, u32 inst) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[cls];
     if (d.name != 0 || d.kind != DeclKind::Class || (d.flags & (kDeclTemplated | kDeclTypedefName))) return Str{};
@@ -79,17 +79,17 @@ Str unnamed_type_name(Sema* s, u32 cls) {
     // (Or a namespace's, "static struct { ... } GCache;": internal, named alike.)
     bool in_namespace = p->scopes.data[d.scope].kind == ScopeKind::Namespace;
     if (p->scopes.data[d.scope].kind != ScopeKind::Class && !local && !in_namespace) return Str{};
-    QualType own = canonical(s, type_record(s, cls, 0)) & ~kQualMask;
+    const u32 own = tag_key(s, cls);
     for (u32 x = d.next, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].next, ++steps) {
         const Decl& xd = p->decls.data[x];
         if (xd.kind != DeclKind::Field && xd.kind != DeclKind::Var) continue;
         if (xd.name == 0 || xd.name >= kNameSpecial) continue;
-        QualType type = decl_type(s, x, 0);
+        QualType type = decl_type(s, x, local ? inst : 0);
         if (type == 0 || is_unresolved(s, type)) continue;
         // (Of it, or an array of it or a pointer to it: "struct { ... } Table[4];".)
         Type tc = canonical_type(s, type);
         while (tc.kind == TypeKind::Array || tc.kind == TypeKind::Pointer) tc = canonical_type(s, tc.a);
-        if (tc.kind != TypeKind::Record || (canonical(s, type_record(s, tc.a, tc.d)) & ~kQualMask) != own) continue;
+        if (tc.kind != TypeKind::Record || tag_key(s, tc.a) != own) continue;
         Str var = ident_text(s, xd.name);
         u64 length = 14 + var.len + 1;
         char* text = static_cast<char*>(arena_push(&s->arena, length, 1));
@@ -368,7 +368,7 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
         const u32 own_name = by_typedef ? owner.target : owner.name;
         if (own_name == 0 && scope.kind == ScopeKind::Class) {
             // A class with no name, named by what is declared with it.
-            Str unnamed = unnamed_type_name(s, scope.owner);
+            Str unnamed = unnamed_type_name(s, scope.owner, inst);
             if (unnamed.len == 0) return false;
             put_name(m, unnamed);
             if ((owner.flags & kDeclLocal) && p->scopes.data[owner.scope].kind != ScopeKind::Class) {
@@ -1794,9 +1794,9 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 if (c.d == 0 && shared_namespace(p, d.scope)) put_own_mark(m);
                 return put_scope(m, c.a, c.d);
             }
-            if (own_name == 0 && c.kind == TypeKind::Record && c.d == 0) {
+            if (own_name == 0 && c.kind == TypeKind::Record && (c.d == 0 || ((d.flags & kDeclLocal) && p->scopes.data[d.scope].kind != ScopeKind::Class))) {
                 // A class with no name that a declaration after it is declared with.
-                Str named = unnamed_type_name(s, c.a);
+                Str named = unnamed_type_name(s, c.a, c.d);
                 if (named.len == 0) return false;
                 const char* key = sema_class_keyword(s, c.a);
                 put(m, key[0] == 'u' ? 'T' : key[0] == 'c' ? 'V' : 'U');

@@ -5764,14 +5764,16 @@ u32 bind_call_subs(Sema* s, u32 inst) {
 
 bool find_binding(Sema* s, u32 inst, u32 param, TArg* out) {
     // (A class of a generic lambda's body keeps the types of its own call, whatever call is being read.)
-    if (find_call_binding(s, inst, param, out)) return true;
+    // (Of a pack, the element that an expansion being read is at.)
+    const bool of_call = find_call_binding(s, inst, param, out);
+    if (of_call && out->kind != ArgKind::Pack) return true;
     for (u32 i = s->pack_subs.count; i-- > 0;) {
-        if (s->pack_subs.data[i].param == param) {
+        if (s->pack_subs.data[i].param == param && (!of_call || s->pack_subs.data[i].arg.kind != ArgKind::Pack)) {
             *out = s->pack_subs.data[i].arg;
             return true;
         }
     }
-    return find_whole_binding(s, inst, param, out);
+    return of_call || find_whole_binding(s, inst, param, out);
 }
 
 bool find_whole_binding(Sema* s, u32 inst, u32 param, TArg* out) {
@@ -5800,6 +5802,16 @@ static bool in_function_body(const Parser* p, u32 decl) {
         if (kind == ScopeKind::Namespace) return false;
     }
     return false;
+}
+
+// A hash of arguments that are alike as args_equal has it: a value's type is not told everywhere.
+static u64 hash_call_args(const Sema* s, const TArg* args, u32 count, u64 h) {
+    for (u32 i = 0; i < count; ++i) {
+        const TArg& a = args[i];
+        h = hash_u64(h ^ (u64{static_cast<u8>(a.kind)} << 56));
+        h = a.kind == ArgKind::Pack ? hash_call_args(s, s->targs.data + pack_first(a), pack_count(a), h ^ pack_count(a)) : hash_u64(h ^ (a.kind == ArgKind::Type ? a.type : a.value));
+    }
+    return h;
 }
 
 // What the body of a generic lambda declares, `decl`, where the types of one call are known: they are bound by pack_subs
@@ -5842,7 +5854,9 @@ static u32 lambda_call_inst(Sema* s, u32 decl, u32 inst, bool* unknown) {
                 if (sub.param != param || ((p->decls.data[param].flags & kDeclPack) && sub.arg.kind != ArgKind::Pack)) continue;
                 if (count == kMaxBound) return false;
                 params[count] = param;
-                args[count++] = sub.arg;
+                args[count] = sub.arg;
+                if (sub.arg.kind == ArgKind::Type && sub.arg.type != 0) args[count].type = canonical(s, sub.arg.type);
+                ++count;
                 return true;
             }
             return false;
@@ -5863,7 +5877,7 @@ static u32 lambda_call_inst(Sema* s, u32 decl, u32 inst, bool* unknown) {
         if (!type) return 0;
         u64 key = hash_u64((u64{around[around_count]} << 32) ^ at ^ 0x4c414d4244414341ull);
         for (u32 i = 0; i < count; ++i) key = hash_u64(key ^ params[i]);
-        key = hash_args(s, args, count, key);
+        key = hash_call_args(s, args, count, key);
         if (key == ~0ull) key = 0;
         u32* head = s->inst_hash.find(key);
         u32 made = 0;

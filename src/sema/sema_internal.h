@@ -757,6 +757,8 @@ QualType decl_type_fresh(Sema* s, u32 decl, u32 inst);
 // The type of local variable `decl` of a lambda with "auto" parameters, for the call the typer
 // is bound to, where its declaration names them ("decltype(Values)..."); 0 where it does not.
 QualType body_lambda_local_type(Typer* t, u32 decl);
+// The class `decl` that the body being typed declares, as this body has it.
+QualType body_local_class(Typer* t, u32 decl);
 // The template parameters of the lambda's own that its parameters' types name: how many (sema_expr.cpp).
 u32 lambda_own_params(Sema* s, u32 lambda, u32* out, u32 cap);
 u32 lambda_template_params(Sema* s, u32 lambda, u32* out, u32 cap);

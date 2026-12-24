@@ -1826,10 +1826,13 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     Asm prologue = {};
     asm_begin(&prologue, &cg->prologue_code, c->scratch);
     Unwind unwind = {};
-    write_prologue(c, &prologue, Prologue{0, c->saved, c->stack_bytes, c->xmm_saves, c->saves_arguments, c->dynamic_stack}, &unwind);
-    u32 prologue_size = asm_at(&prologue);
+    // (No more than this many bytes can be between the tests and the returns, whatever the jumps and the paddings come to.)
+    write_early_tests(c, &prologue, asm_at(a) + 5 * a->fixups.count + 3 * LOOP_ALIGN * c->pads.count + pushed_bytes(c->saved) / 4 + 7 + 16 * c->early_count <= 127 && !(c->saved >> XMM0));
+    const u32 tests_size = asm_at(&prologue);
+    write_prologue(c, &prologue, Prologue{tests_size, c->saved, c->stack_bytes, c->xmm_saves, c->saves_arguments, c->dynamic_stack}, &unwind);
+    u32 prologue_size = asm_at(&prologue) - tests_size;
     // (Inline assembly may count on where its bytes are: jumps stay as they are. Loops are at a multiple of LOOP_ALIGN in the body then.)
-    if (c->keeps_places && c->aligned) pad_nops(&prologue, (0u - prologue_size) & (LOOP_ALIGN - 1));
+    if (c->keeps_places && c->aligned) pad_nops(&prologue, (0u - asm_at(&prologue)) & (LOOP_ALIGN - 1));
     u32 shift = asm_at(&prologue);
     if (!c->keeps_places) {
         turn_loops(c);
@@ -1839,6 +1842,7 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     // Tables go after the code, four bytes for each value: how far its block is from the table.
     u32 body_size = asm_at(a);
     u32 own_size = c->parts.count ? c->parts[0].end : body_size;
+    write_early_ways(c, a, prologue.start, shift);
     if (tables.count) {
         while (asm_at(a) & 3) int3(a);
         for (const Table& table : tables) {
@@ -1891,6 +1895,7 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     out.first_part = cg->parts.count;
     if (unwind.count || c->eh) {
         CodePart part = {};
+        part.start = tests_size;
         part.end = shift + own_size;
         part.first_unwind = store_unwind(cg, unwind);
         part.unwind_count = static_cast<u8>(unwind.count);
@@ -1902,8 +1907,15 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     if (c->eh) write_eh_tables(c, shift, &out);
     out.part_count = cg->parts.count - out.first_part;
     out.first_line = cg->lines.count;
-    out.line_count = c->lines.count;
+    // (The function starts on its first line. The jumps are on the lines of what asks.)
+    auto add_early = [&](u32 offset, u32 inst) {
+        const u32 loc = c->locs[inst];
+        if (loc && c->m->debug_locs.data[loc].line) cg->lines.push(LineEntry{offset, loc});
+    };
+    for (u32 k = 0; k < c->early_count && c->lines.count; k++) add_early(c->early[k].jump, c->early[k].at);
     for (const LineEntry& line : c->lines) cg->lines.push(LineEntry{shift + line.offset, line.loc});
+    for (u32 k = 0; k < c->early_count && c->lines.count; k++) add_early(shift + c->early[k].start, c->early[k].ret);
+    out.line_count = cg->lines.count - out.first_line;
     out.first_var = cg->vars.count;
     if (c->lines.count) {
         write_var_places(c, shift);
@@ -2088,9 +2100,10 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
 
     scan_calls(&c);
     c.outgoing = c.frame_size = outgoing_size(&c);
-    analyze(&c);
     // A naked function is its assembly and nothing else, which has a stack frame if it wants one.
     bool naked = m->fn_attrs[m->symbols[c.f->symbol].attrs].flags & FA_NAKED;
+    if (!naked && !keeps_variables(&c)) find_early_ways(&c);
+    analyze(&c);
     const u32 steps = c.forwards_arguments ? count_steps(&c) : 0;
     naked |= steps != 0;
     if (naked) {
@@ -2201,6 +2214,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
             end_function_part(&c);
         }
         if (!c.failed && cg->twice && !lend->made_once) {
+            restore_early_ways(&c);
             keep->types = c.types;
             keep->type_capacity = c.type_capacity;
             lend->made_once = 1;
@@ -2211,6 +2225,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     }
     keep->types = c.types;
     keep->type_capacity = c.type_capacity;
+    restore_early_ways(&c);
     if (c.failed) error->function = index;
     *again = c.out_of_registers && lend->registers != 0;
     if (*again && lend->full_count < MOST_FULL) lend->full[lend->full_count++] = c.at ? c.at - 1 : 0;  // (the loop had gone on by one)

@@ -207,6 +207,18 @@ struct ValueRange {
 UC_ASSERT_PLAIN_DATA(ValueRange);
 struct NotedValues;     // what cg_debug.cpp knows of the values variables of the program are
 
+// A question that a function asks first and returns after, when the answer is `if_true` (cg_early.cpp).
+struct EarlyWay {
+    Inst branch;           // what asks, as it was
+    u32 at, ret;           // where that is, and what returns
+    Operand value;         // what is returned
+    bool if_true;
+    u32 jump, after;       // where the jump is, and what comes after it, from the start of the function
+    u32 start;             // what it goes to, in the body
+};
+UC_ASSERT_PLAIN_DATA(EarlyWay);
+constexpr u32 MOST_EARLY = 4;
+
 struct FnCg {
     Codegen* cg;
     Module* m;
@@ -322,6 +334,8 @@ struct FnCg {
     u32 epilogue;            // the label of the code that returns
     bool epilogue_used;
     Array<EpilogueField> epilogue_fields;
+    EarlyWay early[MOST_EARLY];
+    u32 early_count;
 };
 UC_ASSERT_PLAIN_DATA(FnCg);
 
@@ -771,6 +785,17 @@ bool is_simple_return(const FnCg* c, const Inst& inst);  // of a constant, or of
 // ---- constants kept in registers (cg_loop_const.cpp) ----------------------------------------------
 
 void turn_loops(FnCg* c);  // the last block of a loop before its first, where that takes fewer jumps
+
+// ---- returning at once (cg_early.cpp) -------------------------------------------------------------
+
+// Finds what the function's first blocks ask before they return, for FnCg::early. They ask it no more in the instructions
+// from then until restore_early_ways.
+void find_early_ways(FnCg* c);
+void restore_early_ways(FnCg* c);
+// Asks that before the prologue. `near`: the returns are close enough for short jumps.
+void write_early_tests(FnCg* c, Asm* a, bool near);
+// Writes the returns after the body in `a`, which comes `shift` bytes after the start of `tests`, and has the tests jump there.
+void write_early_ways(FnCg* c, Asm* a, u8* tests, u32 shift);
 void choose_loop_consts(FnCg* c, Slice<const Loop> loops, Stretches* taken);  // after the variables have their registers
 void enter_loop_consts(FnCg* c);  // at the start of a block: which are in registers there
 void load_loop_consts(FnCg* c);   // those of a loop the current block goes to
@@ -886,6 +911,21 @@ void visit_successors(FnCg* c, const Inst& t, Visit visit) {
             if (t.b != NO_BLOCK) visit(t.b);
             break;
         default: break;
+    }
+}
+// The flags for which an integer compare is true.
+constexpr Cond int_cond(u8 predicate) {
+    switch (predicate) {
+        case P_EQ: return CC_E;
+        case P_NE: return CC_NE;
+        case P_UGT: return CC_A;
+        case P_UGE: return CC_AE;
+        case P_ULT: return CC_B;
+        case P_ULE: return CC_BE;
+        case P_SGT: return CC_G;
+        case P_SGE: return CC_GE;
+        case P_SLT: return CC_L;
+        default: return CC_LE;
     }
 }
 inline const Inst& terminator(const FnCg* c, u32 block) { return c->insts[c->blocks[block].first_inst + c->blocks[block].inst_count - 1]; }

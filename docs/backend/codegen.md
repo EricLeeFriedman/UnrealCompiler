@@ -16,6 +16,7 @@ parts are, what is not generated yet, and how it is tested.
 | `cg_vector.cpp`, `cg_vector_cast.cpp`, `cg_shuffle.cpp` | [Vectors](#vectors): arithmetic, compares and selects; conversions and masks; shuffles, inserts and extracts |
 | `cg_loop_const.cpp` | Which constants an innermost loop keeps in registers |
 | `cg_layout.cpp` | After the pass: where the parts of a loop go |
+| `cg_early.cpp` | What a function asks before its prologue, to return at once |
 | `cg_wide.cpp`, `cg_lane.cpp` | Integers over 64 bits and aggregates; everything else, a lane at a time |
 | `cg_intrinsic.cpp`, `cg_x86.cpp` | `llvm.*` and `llvm.x86.*` |
 | `cg_eh.cpp` | Exceptions: funclets, the states of calls, and the tables Windows unwinds by ([below](#exceptions)) |
@@ -59,6 +60,11 @@ parts are, what is not generated yet, and how it is tested.
   gets a register of its own only when the name has one too (`loses_its_name`), or it would be given away too early.
 - **What a later block passes to a call** is made in the call's register too (`passed_registers`), as in `if (p) Free(p)`: also in one that
   an argument of the function is in, from where that ends (`left_by_arguments`, `FnCg::leaving`).
+- **Returning at once** (`cg_early.cpp`): what the first blocks of a function ask of its arguments before they return, as in `if (!p) return;`,
+  is asked in the registers the arguments come in, before the prologue. Such a call saves nothing and has no frame. The function's unwind entry
+  starts at its prologue, and Windows takes code without an entry for that of a function that has not moved the stack pointer. The line of the
+  function's `{` is at its first byte and that of the question at the jump, so breakpoints on both are hit by every call. Not in code nobody
+  optimized, nor with inline assembly, exceptions, `setjmp`, variable arguments or a result returned in memory.
 - **What a call returns** stays in rax when it is used up before the variable that has rax in that block starts
   (`is_free_until_used`). The same goes for any value that is best made in a register that variables have at other times.
 - **Where arguments of a call are made** (`find_passed`): a value that is passed in a register is made in that register if it is

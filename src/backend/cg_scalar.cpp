@@ -577,20 +577,6 @@ void gen_freeze(FnCg* c, u32 i, const Inst& inst) {
 
 namespace {
 
-constexpr Cond int_cond(u8 predicate) {
-    switch (predicate) {
-        case P_EQ: return CC_E;
-        case P_NE: return CC_NE;
-        case P_UGT: return CC_A;
-        case P_UGE: return CC_AE;
-        case P_ULT: return CC_B;
-        case P_ULE: return CC_BE;
-        case P_SGT: return CC_G;
-        case P_SGE: return CC_GE;
-        case P_SLT: return CC_L;
-        default: return CC_LE;
-    }
-}
 constexpr u8 swapped(u8 predicate) {
     switch (predicate) {
         case P_UGT: return P_ULT;

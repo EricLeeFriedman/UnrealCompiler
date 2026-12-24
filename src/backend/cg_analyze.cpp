@@ -593,6 +593,30 @@ void separate_parts(Analysis* an) {
     temp_end(temp);
 }
 
+// How often each block runs: a loop's eight times as often as what is around it, and of two ways to go on each half as
+// often, but for one that ends the program or unwinds, or that leaves a loop.
+void guess_runs(FnCg* c) {
+    c->block_runs = push_array_zero<u32>(c->scratch, c->order_count);
+    u32* runs = c->block_runs;  // (first without the loops, of WHOLE)
+    constexpr u32 WHOLE = 1024;
+    runs[0] = WHOLE;
+    for (u32 k = 0; k < c->order_count; k++) {
+        const Inst& t = terminator(c, c->order[k]);
+        const u32 depth = c->loop_depth[k], share = min_of(runs[k], WHOLE);
+        auto is_rare = [&](u32 to) {
+            const CallWords* call = t.op == OP_INVOKE ? reinterpret_cast<const CallWords*>(c->extra + t.a) : nullptr;
+            return terminator(c, to).op == OP_UNREACHABLE || (call && to == call->unwind);
+        };
+        u32 ways = 0;
+        visit_successors(c, t, [&](u32 to) { ways += !is_rare(to) && c->loop_depth[c->position[to]] >= depth; });
+        visit_successors(c, t, [&](u32 to) {
+            const u32 at = c->position[to];
+            if (at > k && !is_rare(to)) runs[at] += c->loop_depth[at] < depth ? WHOLE : share / ways;
+        });
+        runs[k] = max_of(share * ONE_RUN / WHOLE, 1u) << (3 * min_of(depth, 5u));
+    }
+}
+
 void find_loop_depths(Analysis* an) {
     FnCg* c = an->c;
     c->loop_depth = push_array_zero<u32>(c->scratch, u64{c->order_count} + 1);
@@ -1033,7 +1057,7 @@ void find_live_ranges(Analysis* an) {
         Var* v = &c->vars[var];
         v->first = min_of(v->first, position);
         v->last = max_of(v->last, position);
-        v->weight += 1u << (3 * min_of(c->loop_depth[position], 6u));
+        v->weight = min_of(v->weight + c->block_runs[position], 1u << 31);
         u32 part = c->part_of ? c->part_of[c->order[position]] : 0;
         v->part = v->part == NO_PART || v->part == part ? part : SEVERAL_PARTS;
         if (passed) v->part = SEVERAL_PARTS;
@@ -1337,6 +1361,7 @@ void analyze(FnCg* c) {
     if (c->failed) return;
     if (c->parts.count) separate_parts(&an);
     find_loop_depths(&an);
+    guess_runs(c);
     count_uses(&an);
     fold_addresses(&an);
     place_allocas(&an);

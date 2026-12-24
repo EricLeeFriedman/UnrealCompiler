@@ -340,6 +340,30 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
         def_done(c, i, VF_ZX);
         return;
     }
+    if (inst.op != OP_SUB && !is_value(p)) std::swap(p, q);
+    if (i64 wide = 0; inst.op != OP_SUB && ti.bits == 64 && is_value(p) && const_int(c, q, inst.type, &wide)) {
+        // (Made where the result goes: a register of its own is one that something else may need.)
+        const bool loads = is_memory(c, p);
+        const Mem m = loads ? use_loaded(c, p) : Mem{};
+        const Reg x = loads ? NO_REG : use_reg(c, p, inst.type);
+        consume(c, p);
+        const Reg to = def_reg(c, i, x);
+        const Reg from = to == x || (loads && (to == m.base || to == m.index)) ? SCRATCH : to;
+        mov_ri(a, from, static_cast<u64>(wide));
+        const Alu op = inst.op == OP_ADD ? ALU_ADD : inst.op == OP_AND ? ALU_AND : inst.op == OP_OR ? ALU_OR : ALU_XOR;
+        if (loads) {
+            if (inst.op == OP_MUL) x_rm(a, x_size(X_IMUL, 8), from, m);
+            else alu_rm(a, op, 8, from, m);
+            if (from != to) mov_rr(a, 8, to, from);
+        } else {
+            const Reg other = from == to ? x : from;
+            if (inst.op == OP_MUL) x_rr(a, x_size(X_IMUL, 8), to, other);
+            else alu_rr(a, op, 8, to, other);
+        }
+        if (inst.op != OP_MUL) sets_zero_flag(c, 8, from);
+        def_done(c, i, clean);
+        return;
+    }
     if (inst.op != OP_SUB && (is_memory(c, p) || (in_frame(c, p) && !is_memory(c, q)))) std::swap(p, q);
     if (is_memory(c, q) || (in_frame(c, q) && !in_frame(c, p) && (ti.bits == 32 || ti.bits == 64))) {
         const bool loads = is_memory(c, q);

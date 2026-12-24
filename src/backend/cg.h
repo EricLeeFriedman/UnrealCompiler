@@ -82,7 +82,7 @@ struct Var {
     bool gaps;         // a value: but not in all of them
     bool only_wanted;  // a value of one block that a phi is given: it is a variable only in that phi's register
     bool past_a_call;  // (with only_wanted) or a value of one block that a call comes before the last use of: in any that calls keep
-    u32 weight;        // accesses, eight times as many for each loop they are in
+    u32 weight;        // accesses, each as many as `block_runs` has for its block
     TypeId type;
     u32 part;          // the only part of the function it is used in, or SEVERAL_PARTS
     bool doubled;      // in its register for the function itself, and in its slot for the funclets
@@ -117,6 +117,8 @@ struct LoopConst {
 UC_ASSERT_PLAIN_DATA(LoopConst);
 constexpr u32 POOL_ZERO = 0xFFFFFFFF;
 constexpr u32 MOST_LOOP_CONSTS = 256;  // in a function
+
+constexpr u32 ONE_RUN = 16;
 
 // Positions of blocks: from where a back edge goes to where it leaves.
 struct Loop { u32 first, last; };
@@ -232,6 +234,7 @@ struct FnCg {
     u32* position;       // by block: its place in `order` (~0: not reachable)
     u32* pred_count;     // by block: edges from reachable blocks
     u32* loop_depth;     // by position
+    u32* block_runs;     // by position: how often it is thought to run, in parts of what the function does (ONE_RUN)
     u32* block_start;    // by block: where its code starts
     u8* block_flags;     // by block: BF_*
     u32 at;              // position of the block being generated

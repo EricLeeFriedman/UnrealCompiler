@@ -76,7 +76,7 @@ void find_overwritten(Clean* c, const Block& block) {
     Opt* o = c->o;
     const View& v = c->in;
     // What is stored over from here on, whatever comes before.
-    struct Later { Operand base; i64 from, to; };
+    struct Later { Operand base, object; i64 from, to; };
     constexpr u32 MOST_LATER = 8;
     Later later[MOST_LATER] = {};
     u32 count = 0, next = 0;
@@ -91,7 +91,7 @@ void find_overwritten(Clean* c, const Block& block) {
             count = 0;
             continue;
         }
-        Later at = {resolve(c, inst.op == OP_LOAD ? inst.a : inst.b), 0, 0};
+        Later at = {resolve(c, inst.op == OP_LOAD ? inst.a : inst.b), 0, 0, 0};
         for (Operand before = 0; before != at.base;) {
             i64 by = 0;
             before = at.base;
@@ -99,18 +99,27 @@ void find_overwritten(Clean* c, const Block& block) {
             at.base = resolve(c, at.base);
             at.from = static_cast<i64>(static_cast<u64>(at.from) + static_cast<u64>(by));
         }
+        at.object = at.base;
+        while (is_value(at.object) && v.insts[op_payload(at.object) - 1].op == OP_PTRADD) at.object = resolve(c, v.insts[op_payload(at.object) - 1].a);
         const u64 size = type_store_size(o->m, inst.type);
         at.to = static_cast<i64>(static_cast<u64>(at.from) + size);
         if (inst.op == OP_LOAD) {
             u32 kept = 0;
             for (u32 k = 0; k < count; k++) {
-                if (later[k].base == at.base && (later[k].to <= at.from || at.to <= later[k].from)) later[kept++] = later[k];
+                const bool other = later[k].base == at.base ? later[k].to <= at.from || at.to <= later[k].from : are_apart(o->m, v.insts, later[k].object, at.object);
+                if (other) later[kept++] = later[k];
             }
             count = kept;
             continue;
         }
-        bool over = false;
-        for (u32 k = 0; k < count; k++) over |= later[k].base == at.base && later[k].from <= at.from && at.to <= later[k].to;
+        // (By one of them, or by several next to each other.)
+        i64 left = at.from;
+        for (u32 k = 0; k < count && left < at.to; k++) {
+            if (later[k].base != at.base || later[k].from > left || left >= later[k].to) continue;
+            left = later[k].to;
+            k = ~0u;
+        }
+        const bool over = left >= at.to;
         const u8 kind = o->m->types.data[inst.type].kind;
         if (over && !inst.sub && opt_may(o, OPT_FORWARD)) {
             c->overwritten[i] = 1;

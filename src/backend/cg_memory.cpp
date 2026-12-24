@@ -639,7 +639,7 @@ void store_part(FnCg* c, const Inst& store) {
     for (u32 k = 0; k < 8; k++) high &= part.bytes[k] == 0xFF || part.bytes[k] == k + 8;
     if (!part.low && !high) {
         const Reg own = take_x(c);
-        shuffle_bytes(c, own, from, from, part.bytes, false);
+        shuffle_bytes(c, own, from, from, part.bytes, false, false);
         from = own;
     }
     if (!part.low && high) x_rm(&c->a, X_MOVHPS_ST, from, m);

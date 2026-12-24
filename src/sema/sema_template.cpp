@@ -2397,6 +2397,19 @@ static int binding_order(Sema* s, const Type& a, const Type& b, const Expr* args
     return a_better ? 1 : -1;
 }
 
+// Whether each of the arguments is of the very type of its parameter of function type `ft`, or
+// of what that refers to: no conversion binds them better.
+static bool takes_exactly(Sema* s, const Type& ft, const Expr* args, u32 argc) {
+    if (ft.c < argc) return false;
+    for (u32 i = 0; i < argc; ++i) {
+        QualType param = canonical(s, s->type_lists.data[ft.b + i]);
+        const Type pt = type_of(s, param);
+        if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) param = canonical(s, pt.a);
+        if (args[i].type == 0 || (param & ~kQualMask) != (canonical(s, args[i].type) & ~kQualMask)) return false;
+    }
+    return true;
+}
+
 // The template parameter that type `type` is, with any pointers, a reference and qualifiers around it; 0 if it is
 // anything else.
 static u32 plain_parameter_of(Sema* s, QualType type) {

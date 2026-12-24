@@ -632,12 +632,34 @@ bool never_null(const Folder* f, Operand o) {
     return f->m->symbols.data[op_payload(base)].linkage != L_EXTERN_WEAK;
 }
 
+// "What cmpxchg found is what it was to find" is what it says itself. (Also for a weak one: the processor's never fails
+// when they are the same.)
+bool ask_exchange(Folder* f) {
+    Inst* inst = f->inst;
+    if (inst->sub != P_EQ) return false;
+    for (u32 k = 0; k < 2; k++) {
+        const Inst* found = made_by(f, k ? inst->b : inst->a);
+        const Inst* from = found && found->op == OP_EXTRACTVALUE ? made_by(f, found->a) : nullptr;
+        if (!from || from->op != OP_CMPXCHG) continue;
+        const u32* words = f->b->extra.data + found->b;
+        if (words[1] != 1 || words[2] != 0 || f->b->extra.data[from->a + 1] != (k ? inst->a : inst->b)) continue;
+        const u32 made[3] = {words[0], 1, 1};
+        const Operand exchange = found->a;
+        const u32 at = f->b->extra.count;
+        f->b->extra.append(made, 3);
+        *inst = make_inst(OP_EXTRACTVALUE, T_I1, exchange, at);
+        return true;
+    }
+    return false;
+}
+
 Operand fold_icmp(Folder* f) {
     Module* m = f->m;
     Inst* inst = f->inst;
     TypeId t = inst->type;
     u32 bits = int_bits(m, t);
     if (!bits || bits > 64) return 0;
+    if (ask_exchange(f)) return 0;
     i64 a = 0, b = 0;
     bool has_a = int_value(m, inst->a, t, &a), has_b = int_value(m, inst->b, t, &b);
     if (has_a && has_b) {
@@ -1032,6 +1054,9 @@ Operand fold_select(Folder* f) {
         const u32 *p = f->b->extra.data + way->b, *q = f->b->extra.data + found->b;
         if (from && from->op == OP_CMPXCHG && p[1] == 1 && p[2] == 1 && q[1] == 1 && q[2] == 0 && f->b->extra.data[from->a + 1] == x[0]) return x[1];
     }
+    // "a == b ? a : b" is b.
+    if (way && way->op == OP_ICMP && way->type == inst->type && inst->type != T_PTR && (way->sub == P_EQ || way->sub == P_NE) &&
+        ((way->a == x[0] && way->b == x[1]) || (way->a == x[1] && way->b == x[0]))) return way->sub == P_EQ ? x[1] : x[0];
     i64 yes = 0, no = 0;
     if (inst->type == T_I1 && int_value(m, x[0], T_I1, &yes) && int_value(m, x[1], T_I1, &no)) {
         if (yes && !no) return inst->a;

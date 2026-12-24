@@ -5032,6 +5032,14 @@ bool assigns_by_operator(Sema* s, QualType type) { return class_has(s, type, kCl
 
 bool copies_from_const(Sema* s, QualType type) { return !class_has(s, type, kClassCopyNonConst); }
 
+// Whether the copy constructor, or with `assign` the copy assignment, that class `type` is given takes "T&": a base or a member is
+// copied by nothing but one that does.
+bool copied_from_nonconst(Sema* s, QualType type, bool assign) {
+    if (!assign) return class_has(s, type, kClassCopyNonConst);
+    const Type c = canonical_type(s, type);
+    return c.kind == TypeKind::Record && class_has(s, type, kClassNonTrivialCopyAssign) && assigned_from_non_const_alone(s, Entity{c.a, c.d}, false, 0);
+}
+
 bool class_is_aggregate(Sema* s, QualType type) {
     const QualType self = canonical(s, type) & ~kQualMask;
     Value aggregate = {};

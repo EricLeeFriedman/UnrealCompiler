@@ -1,0 +1,95 @@
+// A copy the compiler writes that takes "C&", and one of a mutable member: the parts are copied as objects that are not const, so "A(A&)" and a constructor template are chosen over "A(const A&)", and the same for operator=.
+namespace n0 {
+struct A { int v; A(int a = 0) : v(a) {} A(const A& o) : v(o.v + 100) {} A(A& o) : v(o.v + 200) {} A& operator=(const A&) { v = 100; return *this; } A& operator=(A&) { v = 200; return *this; } };
+struct B { int v; B(int a = 0) : v(a) {} B(B& o) : v(o.v + 1) {} B& operator=(B& o) { v = o.v + 1; return *this; } };
+struct D1 : A, B {};
+struct D2 { A a; B b; };
+struct D3 { B b[2]; A a[2]; };
+struct D4 : D2 { A c; };
+struct V : virtual A, B { A m; };
+struct T { int k; T() : k(0) {} T(const T&) : k(1) {} template<class U> T(U&) : k(2) {} T& operator=(const T&) { k = 1; return *this; } template<class U> T& operator=(U&) { k = 2; return *this; } };
+struct D5 : B { T t; };
+struct D6 { A a; };
+struct D7 { mutable A a; };
+struct Do : B { A a; Do() {} Do(Do&) = default; Do& operator=(Do&) = default; };
+static int t1() { D1 a, b; a = b; return a.A::v; }
+static int t2() { D1 b; D1 a(b); return a.A::v; }
+static int t3() { D2 a, b; a = b; return a.a.v; }
+static int t4() { D2 b; D2 a(b); return a.a.v; }
+static int t5() { D3 a, b; a = b; return a.a[1].v; }
+static int t6() { D3 b; D3 a(b); return a.a[1].v; }
+static int t7() { D4 a, b; a = b; return a.a.v + a.c.v * 3; }
+static int t8() { D4 b; D4 a(b); return a.a.v + a.c.v * 3; }
+static int t9() { V a, b; a = b; return a.A::v + a.m.v * 3; }
+static int t10() { V b; V a(b); return a.A::v + a.m.v * 3; }
+static int t11() { D5 a, b; a = b; return a.t.k; }
+static int t12() { D5 b; D5 a(b); return a.t.k; }
+static int t13() { D6 a, b; a = b; return a.a.v; }
+static int t14() { D6 b; D6 a(b); return a.a.v; }
+static int t15() { D7 a; const D7 b; a = b; return a.a.v; }
+static int t16() { const D7 b; D7 a(b); return a.a.v; }
+static int t17() { Do a, b; a = b; return a.a.v; }
+static int t18() { Do b; Do a(b); return a.a.v; }
+struct Tpl { int k; Tpl() : k(0) {} template<class... X> Tpl(X&&...) : k(5) {} Tpl(const Tpl&) : k(6) {} };
+struct E1 : B { Tpl t; };
+struct E2 { mutable Tpl t; };
+struct DA { A a; DA() {} DA(const DA&) = default; DA(DA&) = default; DA& operator=(const DA&) = default; DA& operator=(DA&) = default; };
+struct E3 : B { DA d; };
+struct Del { int k; Del() : k(3) {} Del(const Del&) : k(4) {} Del& operator=(const Del& o) { k = 4; return *this; } Del& operator=(Del&&) { k = 7; return *this; } };
+struct E4 : B { Del d; };
+struct U0 { union { int x; B* y; }; A a; B b; };
+struct E5 : B { A big[12]; };
+struct E6 : B { A big[2][2]; };
+struct Vr : B { Vr() {} int* p; virtual ~Vr() {} A a; };
+struct ByV { int k; ByV() : k(1) {} ByV(const ByV&) : k(2) {} ByV& operator=(ByV o) { k = o.k + 10; return *this; } };
+struct E7 : B { ByV v; };
+static int t19() { E1 b; E1 a(b); return a.t.k; }
+static int t20() { const E2 b; E2 a(b); return a.t.k; }
+static int t21() { const DA b; DA a(b); return a.a.v; }
+static int t22() { E3 a, b; a = b; return a.d.a.v; }
+static int t23() { E3 b; E3 a(b); return a.d.a.v; }
+static int t24() { E4 a, b; a = b; return a.d.k; }
+static int t25() { U0 a, b; a = b; return a.a.v; }
+static int t26() { E5 a, b; a = b; return a.big[11].v; }
+static int t27() { E5 b; E5 a(b); return a.big[11].v; }
+static int t28() { E6 b; E6 a(b); return a.big[1][1].v; }
+static int t29() { Vr a, b; a = b; return a.a.v; }
+static int t30() { E7 a, b; a = b; return a.v.k; }
+static int t31() { D7 b; D7 a(static_cast<D7&&>(b)); int r = a.a.v; a = static_cast<D7&&>(b); return a.a.v * 3 + r; }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    h = add(h, n0::t6());
+    h = add(h, n0::t7());
+    h = add(h, n0::t8());
+    h = add(h, n0::t9());
+    h = add(h, n0::t10());
+    h = add(h, n0::t11());
+    h = add(h, n0::t12());
+    h = add(h, n0::t13());
+    h = add(h, n0::t14());
+    h = add(h, n0::t15());
+    h = add(h, n0::t16());
+    h = add(h, n0::t17());
+    h = add(h, n0::t18());
+    h = add(h, n0::t19());
+    h = add(h, n0::t20());
+    h = add(h, n0::t21());
+    h = add(h, n0::t22());
+    h = add(h, n0::t23());
+    h = add(h, n0::t24());
+    h = add(h, n0::t25());
+    h = add(h, n0::t26());
+    h = add(h, n0::t27());
+    h = add(h, n0::t28());
+    h = add(h, n0::t29());
+    h = add(h, n0::t30());
+    h = add(h, n0::t31());
+    return static_cast<int>(h & 0x7fffffffu);
+}

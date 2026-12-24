@@ -458,6 +458,7 @@ bool copies_by_constructor(Sema* s, QualType type);
 bool assigns_by_operator(Sema* s, QualType type);  // the same of assigning one, by an operator=
 // Whether a const object of class `type` is copied, not only one that is not: false of "T(T&)".
 bool copies_from_const(Sema* s, QualType type);
+bool copied_from_nonconst(Sema* s, QualType type, bool assign);
 // Whether class `type` is an aggregate, as __is_aggregate says. False where not told.
 bool class_is_aggregate(Sema* s, QualType type);
 // A template argument that is the address of a function template's instance, "&f<A>", of a

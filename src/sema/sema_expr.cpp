@@ -11792,6 +11792,8 @@ static bool marked_unused_in_front(Sema* s, u32 first, bool parameter) {
     return attribute_names(s, t, first, str_lit("maybe_unused"), str_lit("unused")) || attribute_names(s, t, first, str_lit("__maybe_unused__"), str_lit("__unused__"));
 }
 
+static bool declared_with_attribute_list(Sema* s, u32 decl);
+
 // "#pragma unused(a, b)" marks what has these names as used.
 static bool named_by_pragma_unused(const Parser* p, u32 name) {
     for (u32 k = 0; k < p->pragma_unused.count; ++k) {
@@ -11817,7 +11819,7 @@ static bool is_plain_local(Sema* s, u32 decl) {
         if (o.kind == DeclKind::FunctionTemplate || o.kind == DeclKind::ClassTemplate) return false;
     }
     if (!in_function || named_by_pragma_unused(p, d.name)) return false;
-    if (declared_with_attributes(s, decl)) return false;
+    if (declared_with_attribute_list(s, decl)) return false;
     const DeclSyntax* x = syntax_or_null(s, decl);
     if (x == nullptr || kw_at(s, x->spec_first) == Kw::extern_) return false;
     // (attributes written before the specifiers, "__attribute__((cleanup(f))) int x;")
@@ -11913,10 +11915,21 @@ static void check_unused_variables(Sema* s, Arena* arena) {
         const Decl& d = p->decls.data[decl];
         if (used[decl] || !is_plain_local(s, decl)) continue;
         QualType type = decl_type(s, decl, 0);
-        if (type == 0 || is_unresolved(s, type)) continue;
+        if (type == 0) continue;
+        if (is_unresolved(s, type) && canonical_type(s, type).kind != TypeKind::Pointer && canonical_type(s, type).kind != TypeKind::LValueRef) {
+            Typer typer = {};  // ("auto x = ...": what it is deduced as)
+            typer.s = s;
+            type = auto_variable(&typer, decl, 0).type;
+            if (type == 0 || is_unresolved(s, type)) continue;
+        }
         Type c = canonical_type(s, type);
         while (c.kind == TypeKind::Array && c.a != 0) c = canonical_type(s, c.a);
-        if (c.kind != TypeKind::Pointer && c.kind != TypeKind::Enum && !is_arithmetic(c)) continue;
+        if (c.kind == TypeKind::LValueRef) {
+            // (Only a reference to what is named: one that extends a temporary's life may be there for that.)
+            if (d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Name) continue;
+        } else if (c.kind != TypeKind::Pointer && c.kind != TypeKind::MemberPointer && c.kind != TypeKind::Enum && !is_arithmetic(c)) {
+            continue;
+        }
         if (captured_by_name(s, lambdas, lambda_count, d.tok, false)) continue;  // (a capture is a use)
         sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::UnusedVariable);
     }

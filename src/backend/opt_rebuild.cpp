@@ -402,8 +402,8 @@ bool find_copy(Rebuild* r, u32 i, u32 place, u8 intrinsic) {
     return true;
 }
 
-// Which addresses are of which slot, and what is done with them.
-// (Backwards in the order: a loop none of whose blocks leads out in another way is taken for one that does.)
+// From which places all ways leave the function by an exception, or end the program.
+// (Backwards in the order: a loop is not known to be such a place, which is safe.)
 void find_leaving(Rebuild* r) {
     r->leaves = push_array_zero<u8>(r->scratch, r->g.n);
     for (u32 b = r->g.n; b-- > 0;) {
@@ -415,6 +415,7 @@ void find_leaving(Rebuild* r) {
     }
 }
 
+// Which addresses are of which slot, and what is done with them.
 void find_uses(Rebuild* r) {
     Opt* o = r->o;
     Module* m = r->m;

@@ -202,6 +202,15 @@ constructor and those of its members often do the same.
 first place that gives it out to where the question is asked, which is so when that place comes later in the order of blocks and no loop goes back
 over it (`find_loop_ends`).
 
+**Slots known apart** (`is_apart`, `opt_fold.cpp`). An address in a stack slot is never one in another slot or in a variable, so a compare
+of the two has an answer, and members at one place of two objects are the same when the objects are. What is known of a slot is kept
+past an atomic instruction on another object. A block all of whose ways leave the function by an exception, or end the program
+(`find_leaving`, `opt_rebuild.cpp`), may give the slot's address out without its being known to the rest of the function.
+
+**The same on both ways** (`one_computation`, `opt_rebuild.cpp`). What each way into a block computes from the same operands is computed
+once, where they meet, and needs no phi. When it was the address of a member of a slot, the slot may become values then, so the
+function is rebuilt once more. A block that starts with the pad of a handler or a clean-up keeps its phi: nothing else may come before the pad.
+
 **Short loops** (`opt_unroll.cpp`). Before that, a `for` loop whose counter starts, ends and steps by constants, and goes
 around at most 16 times, is written out: one copy of its body for each round, when all copies together are small (160
 instructions that will still be there, counted without what folds in each copy). The test may be the first half of
@@ -228,6 +237,13 @@ something new, so it is run once more.
 `and` or `or` of two compares becomes two branches, because the processor tests and branches in one step and would need three
 instructions to join the answers. A way out of a loop that carries values gets a block of its own, so their moves
 are not made in every round.
+
+**Loops that do nothing** (`drop_loops` in `opt_flow.cpp`). A loop of one block that only makes numbers nothing else uses goes, when
+its counter is sure to reach its end (`comes_to_an_end`): that is what is left of the destructors of an array whose elements need none.
+
+**Index checks.** `i < 0 || i >= count` is two tests widened to an integer and joined; they are joined first (`join_bits`), so there is
+one number to branch on. A loop's counter that starts at no less than zero and is only added to is never negative (`counts_up`), which
+answers the first of them.
 
 **Addresses worked out once** (`opt_address.cpp`). An instruction can name a variable and a constant distance from it, but
 not with an index as well: that address takes an instruction of its own, and one kind of port. Such an address becomes a value, made

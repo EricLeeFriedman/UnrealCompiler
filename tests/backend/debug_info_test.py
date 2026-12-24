@@ -139,6 +139,20 @@ def blocks(frontend, backend, work):
     return None if found == BLOCKS_TREE else f"{found}, not {BLOCKS_TREE}"
 
 
+LAST_CALL = "int leaf(int);\nint go(int n) {\n    int k = n + 1;\n    int m = k * 2;\n    return leaf(m);\n}\n"
+
+
+def last_call(frontend, backend, work):
+    """What is wrong with the variables of a function that ends in a call, not optimized, or None. While that call runs, a debugger looks for them
+    where it returns to, which is the epilogue."""
+    modules.module_of(frontend, work, "last_call", LAST_CALL)
+    subprocess.run([backend, "compile", str(work / "last_call.ll"), "-o", str(work / "last_call.obj")], timeout=60, check=True)
+    f, = compare_debug_info.DebugInfo((work / "last_call.obj").read_bytes(), True).functions.values()
+    returns_to = f.code.data[f.start:f.start + f.size].rindex(b"\xe8") + 5
+    ends = {name: places[-1][3] for (name, *_), places in zip(f.locals, f.places)}
+    return None if set(ends) == {"n", "k", "m"} and min(ends.values()) > returns_to else f"the call returns to {returns_to}, the variables end at {ends}"
+
+
 def coroutine(backend, base):
     """What is wrong with the variables of the coroutine of a case, not optimized, or None. The code that goes on after a suspension has a handler,
     which wants the address of the coroutine's frame too, and still that has to be in a register, as the variables are found by it."""
@@ -283,6 +297,7 @@ def main():
     for what, wrong in (("many variables", many_variables(frontend, backend, work)), ("blocks", blocks(frontend, backend, work)),
                         ("coroutine", coroutine(backend, next(base for name, base in tried if name == "a_generator_coroutine_yields_by_its_promise"))),
                         ("constants", constants(frontend, backend, work)), ("loops", loops(frontend, backend, work)),
+                        ("a call at the end", last_call(frontend, backend, work)),
                         ("inlined calls", inlined(frontend, backend, work))):
         if wrong:
             failures += 1

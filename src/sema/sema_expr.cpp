@@ -542,6 +542,17 @@ static QualType type_to_specialize(Sema* s, u32 fn, u32 inst, bool void_result, 
     return type_function(s, type_builtin(s, Builtin::Void), params, count, static_cast<u16>(w.flags & ~kTypeUnresolvedPart));
 }
 
+// The scope of the class template `cls` is a partial specialization of, which holds what is defined outside the specialization, "C<T, void>::f".
+// 0 if it is none.
+static u32 partial_primary_scope(Sema* s, u32 cls) {
+    const Parser* p = s->p;
+    if (cls == 0) return 0;
+    const Decl& d = p->decls.data[cls];
+    if (d.kind != DeclKind::Class || !(d.flags & kDeclSpecialization) || d.target == 0 || is_explicit_specialization(s, cls)) return 0;
+    const u32 primary = p->decls.data[d.target].target;
+    return primary != 0 ? p->decls.data[primary].own_scope : 0;
+}
+
 // The declaration of function `fn` that has its body, if `fn` itself has none: a member of a
 // class template, a member template or a function template that is declared first and defined
 // later. It is the one of that name in the same scope whose type in `inst` is `fn`'s. `fn`
@@ -593,18 +604,23 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
     QualType type = 0;
     bool in_class_template = inst != 0 && !is_template && p->scopes.data[pd.scope].kind == ScopeKind::Class && p->scopes.data[pd.scope].owner != 0 &&
                              (p->decls.data[p->scopes.data[pd.scope].owner].flags & kDeclTemplated) != 0;
-    if (in_class_template) {
+    const u32 primary_scope = inst != 0 && !is_template && p->scopes.data[pd.scope].kind == ScopeKind::Class ? partial_primary_scope(s, p->scopes.data[pd.scope].owner) : 0;
+    if (in_class_template || primary_scope != 0) {
         // A member of a class template's instance that the program defines for that instance
         // itself ("template <> void C<int>::f() { ... }"): that definition, before the
         // template's own.
+        // (A partial specialization's is placed among the class template's own.)
         outside_definitions(s);
-        const u32* head = s->outside_defs.find((u64{pd.scope} << 32) | pd.name);
+        const u32 homes[2] = {pd.scope, primary_scope != pd.scope ? primary_scope : 0};
         u32 declared = 0;
-        for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
-            u32 x = s->outside_list.data[at - 1].decl;
-            if (p->decls.data[x].kind != DeclKind::Function || member_specialization_inst(s, x) != inst) continue;
-            if (defines(s, fn, x, inst, &type)) return x;
-            if (declared == 0 && same_function(s, fn, x, inst, &type)) declared = x;
+        for (u32 home : homes) {
+            const u32* head = home != 0 ? s->outside_defs.find((u64{home} << 32) | pd.name) : nullptr;
+            for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+                u32 x = s->outside_list.data[at - 1].decl;
+                if (p->decls.data[x].kind != DeclKind::Function || member_specialization_inst(s, x) != inst) continue;
+                if (defines(s, fn, x, inst, &type)) return x;
+                if (declared == 0 && same_function(s, fn, x, inst, &type)) declared = x;
+            }
         }
         // (Or only declared so, "template <> C<int>::C();": defined in another object file, and
         // not made here from the template's body.)
@@ -714,11 +730,8 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
     // A member of a partial specialization defined outside it, "C<T, void>::f": among the
     // class template's own, those whose qualifier is not its parameters.
     u32 owner = p->scopes.data[pd.scope].owner;
-    if (owner != 0 && p->decls.data[owner].kind == DeclKind::Class && (p->decls.data[owner].flags & kDeclSpecialization) && p->decls.data[owner].target != 0 &&
-        !is_explicit_specialization(s, owner)) {
-        u32 primary = p->decls.data[p->decls.data[owner].target].target;
-        u32 primary_scope = primary != 0 ? p->decls.data[primary].own_scope : 0;
-        const u32* in_primary = primary_scope != 0 && primary_scope != pd.scope ? s->outside_defs.find((u64{primary_scope} << 32) | pd.name) : nullptr;
+    if (u32 around = partial_primary_scope(s, owner); around != 0) {
+        const u32* in_primary = around != pd.scope ? s->outside_defs.find((u64{around} << 32) | pd.name) : nullptr;
         for (u32 at = in_primary != nullptr ? *in_primary : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
             u32 x = s->outside_list.data[at - 1].decl;
             const Decl& xd = p->decls.data[x];
@@ -13537,6 +13550,15 @@ QualType node_type(Typer* t, u32 type_node) {
     return type;
 }
 
+// Whether `arg`, the first argument "T(...)" or "T{...}" is written with, is the braces themselves, "T{a, b}", and not a list among
+// the arguments in parentheses, "T({a, b})".
+static bool whole_list(Sema* s, u32 arg) {
+    const Parser* p = s->p;
+    if (arg == 0 || p->nodes.data[arg].kind != NodeKind::InitList || p->nodes.data[arg].next != 0) return false;
+    const u32 brace = p->nodes.data[arg].tok;
+    return brace == 0 || !tok_is(s, brace - 1, Tok::LParen);
+}
+
 // "TStringView(Range)": a class template named without arguments, which the arguments deduce
 // (see deduce_class_arguments). 0 if not known.
 QualType deduced_class(Typer* t, u32 type_node, u32 first_arg, u32 depth) {
@@ -13549,8 +13571,8 @@ QualType deduced_class(Typer* t, u32 type_node, u32 first_arg, u32 depth) {
     Expr args[kMaxCallArgs] = {};
     u32 argc = 0;
     // ("T{a, b}": first as the list, for a constructor that takes a std::initializer_list; then
-    // the list's elements, as the arguments of "T(a, b)" are.)
-    if (first_arg != 0 && p->nodes.data[first_arg].kind == NodeKind::InitList && p->nodes.data[first_arg].next == 0) {
+    // the list's elements, as the arguments of "T(a, b)" are. Not "T({a, b})": one argument, a list.)
+    if (whole_list(s, first_arg)) {
         if (is_designated_list(s, p->nodes.data[first_arg].first)) return designated_deduced_class(t, key, owner, p->nodes.data[first_arg].first, tn.tok, depth);
         if (p->nodes.data[first_arg].first != 0) {
             if (QualType listed = list_deduced_class(t, key, owner, first_arg, tn.tok, depth); listed != 0) return listed;
@@ -13581,7 +13603,7 @@ bool deduced_class_fails(Typer* t, u32 type_node, u32 first_arg) {
     if (tn.kind != NodeKind::Type || !read_class_template_name(s, tn.tok, tn.extra, t->env, &key, &owner)) return false;
     Expr args[kMaxCallArgs] = {};
     u32 argc = 0;
-    const bool from_list = first_arg != 0 && p->nodes.data[first_arg].kind == NodeKind::InitList && p->nodes.data[first_arg].next == 0;
+    const bool from_list = whole_list(s, first_arg);
     if (from_list) first_arg = p->nodes.data[first_arg].first;
     for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
         if (argc == kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::InitList) return false;
@@ -15134,7 +15156,8 @@ static u32 qualified_class_inst(Sema* s, u32 function, bool templated) {
         // specialization's member all the same.)
         const Decl& dd = p->decls.data[def];
         const Decl& od = p->decls.data[scope.owner];
-        bool same_template = (dd.flags & kDeclSpecialization) && is_explicit_specialization(s, def) && (od.flags & kDeclTemplated) && dd.target != 0 &&
+        // (Or one of an instance of a partial specialization, "template <> int DI<A*>::v(3);".)
+        bool same_template = (dd.flags & kDeclSpecialization) && (od.flags & kDeclTemplated) && dd.target != 0 &&
                              p->decls.data[dd.target].target == scope.owner;
         if (!same_template) return 0;
     }

@@ -408,7 +408,9 @@ L0:
 define internal i32 @"?t13@n0@@YAHXZ"() {
 L0:
   %m0 = alloca [1 x i8], align 1
-  %t0 = call i32 @"?x@n0@@YAH$$QEAP6AHH@Z@Z"(ptr %m0)
+  %m1 = alloca [8 x i8], align 8
+  store ptr @"lambda.6.invoke", ptr %m1, align 8
+  %t0 = call i32 @"?x@n0@@YAH$$QEAP6AHH@Z@Z"(ptr %m1)
   ret i32 %t0
 }
 
@@ -423,7 +425,9 @@ L0:
 define internal i32 @"?t14@n0@@YAHXZ"() {
 L0:
   %m0 = alloca [1 x i8], align 1
-  %t0 = call i32 @"?y@n0@@YAHAEBQ6AHH@Z@Z"(ptr %m0)
+  %m1 = alloca [8 x i8], align 8
+  store ptr @"lambda.7.invoke", ptr %m1, align 8
+  %t0 = call i32 @"?y@n0@@YAHAEBQ6AHH@Z@Z"(ptr %m1)
   ret i32 %t0
 }
 
@@ -515,6 +519,18 @@ define internal void @"lambda.5.invoke"() {
 L0:
   call void @"lambda.5"(ptr null)
   ret void
+}
+
+define internal i32 @"lambda.6.invoke"(i32 %a0) {
+L0:
+  %r = call i32 @"lambda.6"(ptr null, i32 %a0)
+  ret i32 %r
+}
+
+define internal i32 @"lambda.7.invoke"(i32 %a0) {
+L0:
+  %r = call i32 @"lambda.7"(ptr null, i32 %a0)
+  ret i32 %r
 }
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)

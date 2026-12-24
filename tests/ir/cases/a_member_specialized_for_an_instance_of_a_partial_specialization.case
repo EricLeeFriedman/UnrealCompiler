@@ -1,0 +1,15 @@
+// Members of one instance of a partial specialization, specialized on their own: static data members and functions.
+template <class T, class = void> struct Info {};
+template <class T> struct Info<T*> {
+    static int value;
+    static int made();
+    int plus(int a);
+};
+struct A {};
+struct B {};
+template <> int Info<A*>::value(3);
+template <> int Info<B*>::value(5);
+template <> int Info<A*>::made() { return 7; }
+template <> int Info<B*>::made() { return 11; }
+template <> int Info<B*>::plus(int a) { return a + 1; }
+int run() { return Info<A*>::value + Info<B*>::value * 10 + Info<A*>::made() * 100 + Info<B*>::made() * 1000 + Info<B*>().plus(1) * 100000; }

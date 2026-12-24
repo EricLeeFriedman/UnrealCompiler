@@ -2081,6 +2081,7 @@ bool parse_template_declaration(Parser* p, DeclCtx ctx) {
     ++p->template_depth;
     bool ok = true;
     bool had_requires = at_kw(p, Kw::requires_);
+    if (at_kw(p, Kw::static_assert_) && p->tentative == 0) ok = fail(p, "a static_assert declaration cannot be a template");
     if (at_kw(p, Kw::requires_)) {
         // What the clause declares (a requires-expression's parameters) follows the template's
         // parameters, inside the template.
@@ -2986,6 +2987,10 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                     } else {
                         break;
                     }
+                }
+                if (ok && p->tentative == 0 && !p->lang_c && d.is_function && at(p, Tok::Equal) && peek(p).kind == Tok::Number &&
+                    !str_eq(pp_spelling(p->pp, &p->arena, peek(p)), str_lit("0"))) {
+                    fail(p, "only '= 0', '= default' or '= delete' can follow a function's declarator");  // (and read on)
                 }
                 if (ok && at(p, Tok::Equal) && (peek(p).kind == Tok::Number || kw_of(peek(p)) == Kw::default_ || kw_of(peek(p)) == Kw::delete_)) {
                     if (decl != 0) {

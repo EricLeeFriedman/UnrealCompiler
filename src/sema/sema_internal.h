@@ -306,6 +306,8 @@ bool is_direct_base(Sema* s, Entity derived, Entity base);
 bool base_conversion_barred(Sema* s, Entity derived, Entity base);
 // Whether `base` is `derived` or one of its bases. False with *why set if it cannot be told.
 bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth);
+// How many subobjects of class `base` an object of `derived` has, and whether one is reached through a virtual base. False where that is not known.
+bool base_subobjects(Sema* s, Entity base, Entity derived, u32* count, bool* virtual_seen);
 // Whether `base` is a virtual base of `derived`. False where the bases are not known, with `why` said.
 bool is_virtual_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth);
 
@@ -1455,6 +1457,8 @@ bool conversion_binds_better(Sema* s, QualType cls, u32 a, u32 a_inst, u32 b, u3
 // instance it is a member in and `*holder`, the class it is a member of; 0 if there is none, -1 if that is not decided here. `to` a
 // reference: the one it is bound by, [over.match.ref], one that gives an lvalue it can refer to first where it is to an lvalue.
 int value_conversion(Sema* s, QualType from, QualType to, bool direct, u32* fn, u32* inst, QualType* holder);
+// Whether `object`, of a class whose conversion functions are all known, is converted to `to`, a number, an enumeration or a pointer, by none.
+bool class_converts_to_no(Sema* s, const Expr& object, QualType to, bool direct);
 // Of the conversion functions to the type `found` gives in its class, "a.operator T()": the one an object with qualifiers `quals`,
 // an rvalue or not, calls. `found` itself where that is not decided here.
 u32 conversion_named(Sema* s, u32 found, u32 inst, u32 quals, bool rvalue);

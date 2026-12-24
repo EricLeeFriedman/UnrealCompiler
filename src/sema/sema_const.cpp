@@ -807,6 +807,11 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         r.type = type_of(s, t).canonical;
         return r;
     }
+    if (v.object != 0 && (c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin)))) {
+        // (An address as a number, "(size_t)&Items[1]": known when the program is linked, not here.)
+        *ok = false;
+        return v;
+    }
     if (c.kind == TypeKind::Builtin) {
         b = c.builtin;
     } else if (c.kind == TypeKind::Enum) {

@@ -2404,6 +2404,31 @@ static QualType list_deduced_class(Typer* t, u32 key, u32 owner, u32 list_node, 
     return deduce_class_arguments(t->s, key, owner, &list, 1, tok);
 }
 
+// Whether a list in braces names the fields its values are for, "{.a = 1, .b = 2}".
+static bool is_designated_list(Sema* s, u32 first_item) {
+    const Parser* p = s->p;
+    return first_item != 0 && p->nodes.data[first_item].kind == NodeKind::Designator && tok_at(s, p->nodes.data[first_item].tok).kind == Tok::Identifier;
+}
+
+// The class such a list deduces, each value the argument for the field it names.
+static QualType designated_deduced_class(Typer* t, u32 key, u32 owner, u32 first_item, u32 tok, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    Expr args[kMaxCallArgs] = {};
+    u32 names[kMaxCallArgs] = {};
+    u32 argc = 0;
+    for (u32 item = first_item; item != 0; item = p->nodes.data[item].next, ++argc) {
+        const Node& n = p->nodes.data[item];
+        if (argc == kMaxCallArgs || n.kind != NodeKind::Designator || n.first == 0 || tok_at(s, n.tok).kind != Tok::Identifier) return 0;
+        const u32 value = n.last;
+        if (p->nodes.data[value].kind == NodeKind::InitList) return 0;  // (a list for a field: not followed)
+        args[argc] = type_expr(t, value, depth + 1);
+        if (args[argc].type == 0) return 0;
+        names[argc] = tok_at(s, n.tok).ident;
+    }
+    return deduce_designated_class(s, key, owner, args, names, argc, tok);
+}
+
 static QualType deduced_class_arguments_of(Typer* t, u32 decl, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -2446,6 +2471,9 @@ static QualType deduced_class_arguments_of(Typer* t, u32 decl, u32 depth) {
     bool outside = false;
     u32 owner = through_parameter || through_member ? given_owner : owner_inst(s, named, t->env.inst, &outside);
     if (outside) return 0;
+    if (d.init != 0 && in.kind == NodeKind::InitList && is_designated_list(s, in.first)) {
+        return designated_deduced_class(t, template_key(s, named), owner, in.first, name_tok, depth);
+    }
     if (d.init != 0 && in.kind == NodeKind::InitList && in.first != 0) {
         // "TArray A{X::StaticStruct()}": first as the list, which a constructor that takes a
         // std::initializer_list deduces from, [over.match.class.deduct].
@@ -13349,6 +13377,7 @@ QualType deduced_class(Typer* t, u32 type_node, u32 first_arg, u32 depth) {
     // ("T{a, b}": first as the list, for a constructor that takes a std::initializer_list; then
     // the list's elements, as the arguments of "T(a, b)" are.)
     if (first_arg != 0 && p->nodes.data[first_arg].kind == NodeKind::InitList && p->nodes.data[first_arg].next == 0) {
+        if (is_designated_list(s, p->nodes.data[first_arg].first)) return designated_deduced_class(t, key, owner, p->nodes.data[first_arg].first, tn.tok, depth);
         if (p->nodes.data[first_arg].first != 0) {
             if (QualType listed = list_deduced_class(t, key, owner, first_arg, tn.tok, depth); listed != 0) return listed;
         }

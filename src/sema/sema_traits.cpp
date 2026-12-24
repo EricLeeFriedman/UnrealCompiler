@@ -327,7 +327,7 @@ const u32 kAssignsKept = 8;
 
 // The access of each field of `def` in order: 0 public, 1 protected, 2 private. Returns whether
 // they all have the same.
-bool fields_same_access(Sema* s, u32 def) {
+static bool same_access_in_text(const Sema* s, u32 def) {
     const Parser* p = s->p;
     const DeclSyntax* sx = syntax_or_null(s, def);
     if (sx == nullptr || sx->spec_end == 0) return true;
@@ -358,6 +358,13 @@ bool fields_same_access(Sema* s, u32 def) {
         if (static_cast<int>(access) != first) return false;
     }
     return true;
+}
+
+// (Asked for each instance of a class template, and it goes over the whole class.)
+bool fields_same_access(Sema* s, u32 def) {
+    u32* known = s->class_words.find_or_add(def, 0);
+    if ((*known & kClassWordsAccessAsked) == 0) *known |= kClassWordsAccessAsked | (same_access_in_text(s, def) ? kClassWordsOneAccess : 0);
+    return (*known & kClassWordsOneAccess) != 0;
 }
 
 // The class of a member's type, arrays taken off, if it is one.

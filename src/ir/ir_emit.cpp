@@ -652,28 +652,6 @@ void put(Arena* a, Str text) {
     if (text.len != 0) std::memcpy(arena_push(a, text.len, 1), text.data, text.len);
 }
 
-// Whether putf writes `format` itself: the conversions the module's text is written with.
-// (Others, if any are ever written, go through vsnprintf.)
-bool plain_format(const char* format) {
-    for (const char* c = format; *c != 0; ++c) {
-        if (*c != '%') continue;
-        ++c;
-        if (*c == '%' || *c == 's' || *c == 'u' || *c == 'd' || *c == 'c') continue;
-        if (c[0] == '.' && c[1] == '*' && c[2] == 's') {
-            c += 2;
-        } else if (c[0] == 'l' && c[1] == 'l' && (c[2] == 'u' || c[2] == 'd')) {
-            c += 2;
-        } else if (c[0] == '0' && c[1] == '2' && c[2] == 'X') {
-            c += 2;
-        } else if (c[0] == '0' && c[1] == '1' && c[2] == '6' && c[3] == 'l' && c[4] == 'l' && c[5] == 'X') {
-            c += 5;
-        } else {
-            return false;
-        }
-    }
-    return true;
-}
-
 // `value` in decimal, or in upper-case hexadecimal with at least `digits` digits.
 void put_unsigned(Arena* a, u64 value, bool hex, u32 digits) {
     char text[24];  // plain-data-ok: filled from the end
@@ -700,65 +678,64 @@ void put_signed(Arena* a, i64 value) {
 __attribute__((format(printf, 2, 3)))
 #endif
 void putf(Arena* a, const char* format, ...) {
+    // The conversions the module's text is written with are written here as vsnprintf would, which would
+    // be most of what the text costs. Any other, if one is ever written, has the whole go through vsnprintf.
     va_list args;
     va_start(args, format);
-    if (plain_format(format)) {
-        // Written here as vsnprintf would: the module's text is most of what is written.
-        const char* run = format;
-        const char* c = format;
-        for (; *c != 0; ++c) {
-            if (*c != '%') continue;
-            put(a, Str{run, static_cast<u64>(c - run)});
-            ++c;
-            switch (*c) {
-                case '%': put(a, str_lit("%")); break;
-                case 's': {
-                    const char* text = va_arg(args, const char*);
-                    if (text == nullptr) text = "(null)";
-                    put(a, Str{text, strlen(text)});
-                    break;
-                }
-                case 'u': put_unsigned(a, va_arg(args, unsigned), false, 0); break;
-                case 'd': put_signed(a, va_arg(args, int)); break;
-                case 'c': {
-                    char one = static_cast<char>(va_arg(args, int));
-                    put(a, Str{&one, 1});
-                    break;
-                }
-                case '.': {
-                    // "%.*s": at most that many characters, up to a zero.
-                    int most = va_arg(args, int);
-                    const char* text = va_arg(args, const char*);
-                    if (text == nullptr) text = "(null)";
-                    u64 len = most < 0 ? strlen(text) : strnlen(text, static_cast<u64>(most));
-                    put(a, Str{text, len});
-                    c += 2;
-                    break;
-                }
-                case 'l':
-                    if (c[2] == 'u') {
-                        put_unsigned(a, va_arg(args, unsigned long long), false, 0);
-                    } else {
-                        put_signed(a, va_arg(args, long long));
-                    }
-                    c += 2;
-                    break;
-                default:
-                    if (c[1] == '2') {
-                        put_unsigned(a, va_arg(args, unsigned), true, 2);
-                        c += 2;
-                    } else {
-                        put_unsigned(a, va_arg(args, unsigned long long), true, 16);
-                        c += 5;
-                    }
-                    break;
-            }
-            run = c + 1;
+    const u64 begin = arena_pos(a);
+    const char* run = format;
+    const char* c = format;
+    bool known = true;
+    for (; *c != 0; ++c) {
+        if (*c != '%') continue;
+        put(a, Str{run, static_cast<u64>(c - run)});
+        ++c;
+        if (*c == 's') {
+            const char* text = va_arg(args, const char*);
+            if (text == nullptr) text = "(null)";
+            put(a, Str{text, strlen(text)});
+        } else if (c[0] == '.' && c[1] == '*' && c[2] == 's') {
+            // At most that many characters, up to a zero.
+            int most = va_arg(args, int);
+            const char* text = va_arg(args, const char*);
+            if (text == nullptr) text = "(null)";
+            put(a, Str{text, most < 0 ? strlen(text) : strnlen(text, static_cast<u64>(most))});
+            c += 2;
+        } else if (*c == 'u') {
+            put_unsigned(a, va_arg(args, unsigned), false, 0);
+        } else if (*c == 'd') {
+            put_signed(a, va_arg(args, int));
+        } else if (c[0] == 'l' && c[1] == 'l' && c[2] == 'u') {
+            put_unsigned(a, va_arg(args, unsigned long long), false, 0);
+            c += 2;
+        } else if (c[0] == 'l' && c[1] == 'l' && c[2] == 'd') {
+            put_signed(a, va_arg(args, long long));
+            c += 2;
+        } else if (*c == '%') {
+            put(a, str_lit("%"));
+        } else if (*c == 'c') {
+            char one = static_cast<char>(va_arg(args, int));
+            put(a, Str{&one, 1});
+        } else if (c[0] == '0' && c[1] == '2' && c[2] == 'X') {
+            put_unsigned(a, va_arg(args, unsigned), true, 2);
+            c += 2;
+        } else if (c[0] == '0' && c[1] == '1' && c[2] == '6' && c[3] == 'l' && c[4] == 'l' && c[5] == 'X') {
+            put_unsigned(a, va_arg(args, unsigned long long), true, 16);
+            c += 5;
+        } else {
+            known = false;
+            break;
         }
+        run = c + 1;
+    }
+    if (known) {
         put(a, Str{run, static_cast<u64>(c - run)});
         va_end(args);
         return;
     }
+    arena_reset_to(a, begin);
+    va_end(args);
+    va_start(args, format);
     char buffer[512];  // plain-data-ok: vsnprintf fills it
     va_list again;
     va_copy(again, args);
@@ -1324,35 +1301,63 @@ bool copy_trivial(Sema* s, QualType type, u32 depth) {
     return layout != nullptr && copy_trivial_class(s, layout, depth + 1);
 }
 
-// Whether ending an object of this type runs a destructor: its class's own, or a member's or
-// a base's.
-bool needs_destruction(Sema* s, QualType type, u32 depth) {
-    const Parser* p = s->p;
-    if (type == 0 || is_unresolved(s, type) || depth > kClassDepth) return false;
+static bool class_ends_with_destructor(Sema* s, const RecordLayout copy, u32 depth, bool* sure);
+
+// needs_destruction, and whether the answer stays so: `*sure` is cleared where it is "no" only for
+// something not known yet.
+static bool ends_with_destructor(Sema* s, QualType type, u32 depth, bool* sure) {
+    if (type == 0 || is_unresolved(s, type) || depth > kClassDepth) {
+        *sure = false;
+        return false;
+    }
     const Type c = canonical_type(s, type);
-    if (c.kind == TypeKind::Array) return needs_destruction(s, c.a, depth + 1);
+    if (c.kind == TypeKind::Array) return ends_with_destructor(s, c.a, depth + 1, sure);
     if (c.kind == TypeKind::Closure) {
         // (A closure that holds copies of objects: they are ended with it.)
         const u64* known = s->closure_sizes.find(closure_key(c.a, c.d, c.b));
+        if (known == nullptr) *sure = false;
         return known != nullptr && (*known & kClosureHasObjects);
     }
     if (c.kind != TypeKind::Record) return false;
+    const u32 key = canonical(s, type) & ~kQualMask;
+    if (const u32* known = s->destroyed.find(key)) return *known == 2;
     Why why = Why::None;
     const RecordLayout* found = sema_type_layout(s, type, &why);
-    if (found == nullptr) return false;
-    const RecordLayout copy = *found;
+    if (found == nullptr) {
+        *sure = false;
+        return false;
+    }
+    bool own_sure = true;
+    const bool ends = class_ends_with_destructor(s, *found, depth, &own_sure);
+    if (ends || own_sure) s->destroyed.put(key, ends ? 2 : 1);
+    if (!own_sure) *sure = false;
+    return ends;
+}
+
+// The same of an object of the class laid out as `copy` (a copy: the layouts move as more are made).
+static bool class_ends_with_destructor(Sema* s, const RecordLayout copy, u32 depth, bool* sure) {
+    const Parser* p = s->p;
+    Why why = Why::None;
     for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
         const DeclSyntax* fx = d.kind == DeclKind::Function ? syntax_or_null(s, child) : nullptr;
         if (d.kind == DeclKind::Function && d.name == kNameDestructor && !(d.flags & kDeclFriend) && !(fx != nullptr && (fx->extra & kSyntaxDefaulted))) return true;
-        if (d.kind == DeclKind::Field && needs_destruction(s, decl_type(s, child, copy.inst), depth + 1)) return true;
+        if (d.kind == DeclKind::Field && ends_with_destructor(s, decl_type(s, child, copy.inst), depth + 1, sure)) return true;
     }
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
         const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
-        if (inner != nullptr && needs_destruction(s, type_record(s, tag_key(s, inner->name_decl != 0 ? inner->name_decl : inner->decl), inner->inst), depth + 1)) return true;
+        if (inner == nullptr) *sure = false;
+        if (inner != nullptr && ends_with_destructor(s, type_record(s, tag_key(s, inner->name_decl != 0 ? inner->name_decl : inner->decl), inner->inst), depth + 1, sure)) return true;
     }
     return false;
+}
+
+// Whether ending an object of this type runs a destructor: its class's own, or a member's or
+// a base's.
+bool needs_destruction(Sema* s, QualType type, u32 depth) {
+    bool sure = true;
+    return ends_with_destructor(s, type, depth, &sure);
 }
 
 // The class's own destructor (`name` kNameDestructor), copy constructor or copy assignment:
@@ -1394,7 +1399,8 @@ static bool one_argument_then_defaults(Sema* s, u32 fn, const Type& ft, u32* ext
     return seen == ft.c;
 }
 
-u32 own_special(Sema* s, const RecordLayout* layout, u32 name, bool moving = false) {
+// (*sure is cleared where the answer rests on a type or a requires-clause that may not be known yet.)
+static u32 find_own_special(Sema* s, const RecordLayout* layout, u32 name, bool moving, bool* sure) {
     const Parser* p = s->p;
     QualType self = type_record(s, tag_key(s, layout->name_decl != 0 ? layout->name_decl : layout->decl), layout->inst);
     u32 def = layout->decl;
@@ -1411,6 +1417,7 @@ u32 own_special(Sema* s, const RecordLayout* layout, u32 name, bool moving = fal
         // one beside it whose clause holds is chosen over it, the more constrained: std::expected's
         // destructor beside "~expected() requires trivially destructible = default;".)
         bool constrained = has_trailing_requires(s, child);
+        if (constrained) *sure = false;
         if (constrained && trailing_clause_holds(s, child, inst) == 0) continue;
         if (constrained_sibling_holds(s, def, child, inst)) continue;
         const DeclSyntax* fx = syntax_or_null(s, child);
@@ -1423,6 +1430,7 @@ u32 own_special(Sema* s, const RecordLayout* layout, u32 name, bool moving = fal
         }
         if (fx != nullptr && (fx->extra & (kSyntaxDefaulted | kSyntaxDeleted))) continue;
         if (name == kNameDestructor) return child;
+        if (is_unresolved(s, decl_type(s, child, inst))) *sure = false;
         if (!takes_own_class(s, child, inst, self)) continue;
         // The one that takes a reference that is not to something about to end: the copy.
         // (`moving`: the one that takes a reference to something about to end, if the class
@@ -1439,6 +1447,16 @@ u32 own_special(Sema* s, const RecordLayout* layout, u32 name, bool moving = fal
     }
     if (moving && move == 0 && defaulted_move) return 0;
     return moving && move != 0 ? move : copy;
+}
+
+u32 own_special(Sema* s, const RecordLayout* layout, u32 name, bool moving = false) {
+    const u32 which = name == kNameDestructor ? 0 : name == kNameConstructor ? 1 + moving : 3 + moving;
+    const u64 key = (u64{layout->inst} << 32) | layout->decl;
+    if (const u32* known = s->own_specials[which].find(key)) return *known;
+    bool sure = true;
+    const u32 own = find_own_special(s, layout, name, moving, &sure);
+    if (sure) s->own_specials[which].put(key, own);
+    return own;
 }
 
 // The layout of a plain class type, or null.
@@ -32616,10 +32634,15 @@ static bool eh_starts(const char* line, u64 len, const char* prefix) {
     return len >= n && std::memcmp(line, prefix, n) == 0;
 }
 
+// (`needle` has two characters or more. Looked for by its second: most begin with a space, which every line is full of.)
 static const char* eh_find(const char* line, u64 len, const char* needle) {
-    u64 n = std::strlen(needle);
-    for (u64 i = 0; i + n <= len; ++i) {
-        if (std::memcmp(line + i, needle, n) == 0) return line + i;
+    const u64 n = std::strlen(needle);
+    if (len < n) return nullptr;
+    const char* const last = line + (len - n) + 1;  // the latest its second character can be
+    for (const char* at = line + 1; at <= last; ++at) {
+        at = static_cast<const char*>(std::memchr(at, needle[1], static_cast<u64>(last - at) + 1));
+        if (at == nullptr) return nullptr;
+        if (std::memcmp(at - 1, needle, n) == 0) return at - 1;
     }
     return nullptr;
 }

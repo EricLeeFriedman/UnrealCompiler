@@ -14,7 +14,8 @@ int fine10() { auto lambda = []() -> int* { return nullptr; }; (void)lambda; ret
 void fine11() { return; }
 template <class T> T* fine12() { return nullptr; }
 
-void* bad1() { return false; }     // error
+void* fine13() { return false; }
+void* bad1() { return true; }      // error
 bool bad2() { return nullptr; }    // error
 int* bad3() { return 1; }          // error
 int bad4(int* p) { return p; }     // error

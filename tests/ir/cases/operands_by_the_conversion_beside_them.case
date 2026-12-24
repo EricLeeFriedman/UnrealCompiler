@@ -1,0 +1,38 @@
+// The conversion function that an operand of a built-in operator takes, by the operand beside it.
+namespace n0 {
+struct S{int a,b; int f(){return 5;}};
+const int z = 0;
+static int t1(){ int S::*m = &S::b; m = z; return (m == nullptr) * 10 + (m == 0); }
+static int t2(){ int S::*m = &S::b; m = false; int (S::*g)() = &S::f; g = z; return !m * 10 + !g; }
+struct A{operator int()const{return 4;}operator char*()const{return p;} static char p[9];}; char A::p[9]="abcdefgh";
+struct B{operator char*()const{return A::p+6;}};
+static int t3(){ A a; B b; return int(a-b)*10; }
+static int t4(){ A a; B b; char* q = A::p+2; return (b==a)*100 + (a<b)*10 + int(a-q); }
+static int t5(){ A a; int v[6]={1,2,3,4,5,6}; return (a+1)*10+v[a]; }
+struct D1{operator double()const{return 9.25;}}; enum E1{e1=5}; enum class S1{s1=2};
+static int kind(int){return 1;} static int kind(double){return 2;} static int kind(bool){return 3;} static int kind(const char*){return 4;} static int kind(unsigned long long){return 5;} static int kind(E1){return 6;}
+struct Bl{operator bool()const{return true;}}; struct Un{operator unsigned long long()const{return 7;}}; struct En{operator E1()const{return e1;}};
+struct Mx{operator S1(){return S1::s1;}operator long long()const{return 40;}};
+struct Cp{operator const char*()const{return A::p+3;}operator E1(){return e1;}};
+static int t6(){ volatile bool c=true; D1 d; Bl b; Un u; En n; int r=kind(c?d:e1); r=r*10+kind(c?b:b); r=r*10+kind(c?b:u); r=r*10+kind(c?n:n); r=r*10+kind(c?n:'a'); return r; }
+static int t7(){ volatile bool c=false; D1 d; Bl b; Un u; En n; char*q=A::p+1; Cp k; return int((c?d:e1)*10) + (c?b:u)*100 + int(*(c?k:q)) + int(*(c?q:k)); }
+static int t8(){ Mx m; return (m+1)*10 + (m<50) + (m^1) + m/ 3; }
+static int t9(){ En n; Cp k; char*q=A::p+1; int r=n[q]; r=r*2+k[n]; r=r*2+e1[k]; const Cp& ck=k; r=r*2+2[ck]; return r*2+q[n]; }
+struct Pl{operator int&(){return v;}operator const int*()const{return &v;} int v;};
+static int t10(){ Pl p{3}; const Pl q{4}; p+=q[0]; ++p; p*=p; return p*100 + *q + (p==q); }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    h = add(h, n0::t6());
+    h = add(h, n0::t7());
+    h = add(h, n0::t8());
+    h = add(h, n0::t9());
+    h = add(h, n0::t10());
+    return static_cast<int>(h & 0x7fffffffu);
+}

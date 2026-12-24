@@ -19,18 +19,18 @@ L0:
   store ptr %v86, ptr %m0, align 8
   %t1 = getelementptr inbounds i8, ptr %m0, i64 8
   store ptr %v87, ptr %t1, align 8
-  %t2 = call ptr @"??$?RU?$Tuple@AEAHAEAJ@@@?$GetByIndex@$00@@QEBAAEAJ$$QEAU?$Tuple@AEAHAEAJ@@@Z"(ptr @.str.0, ptr %m0)
+  %t2 = call ptr @"??$?RU?$Tuple@AEAHAEAJ@@@?$GetByIndex@$00@@QEBAAEAJ$$QEAU?$Tuple@AEAHAEAJ@@@Z"(ptr @"??$GetElementByIndex@$00@@3U?$GetByIndex@$00@@B", ptr %m0)
   store ptr %t2, ptr %v89, align 8
-  %t3 = call ptr @"??$?RAEAU?$Tuple@AEAHAEAJ@@@?$GetByIndex@$0A@@@QEBAAEAHAEAU?$Tuple@AEAHAEAJ@@@Z"(ptr @.str.1, ptr %v88)
+  %t3 = call ptr @"??$?RAEAU?$Tuple@AEAHAEAJ@@@?$GetByIndex@$0A@@@QEBAAEAHAEAU?$Tuple@AEAHAEAJ@@@Z"(ptr @"??$GetElementByIndex@$0A@@@3U?$GetByIndex@$0A@@@B", ptr %v88)
   store ptr %t3, ptr %v90, align 8
   %t4 = load ptr, ptr %v89, align 8
   %t5 = load i32, ptr %t4, align 4
   %t6 = load ptr, ptr %v90, align 8
   %t7 = load i32, ptr %t6, align 4
   %t8 = add nsw i32 %t5, %t7
-  %t9 = call i32 @"??R?$Getter@$00@@QEBAHH@Z"(ptr @.str.2, i32 3)
+  %t9 = call i32 @"??R?$Getter@$00@@QEBAHH@Z"(ptr @"??$GetIt@$00@@3U?$Getter@$00@@B", i32 3)
   %t10 = add nsw i32 %t8, %t9
-  %t11 = call i32 @"??$?RH@?$Getter2@$01@@QEBAHH@Z"(ptr @.str.3, i32 4)
+  %t11 = call i32 @"??$?RH@?$Getter2@$01@@QEBAHH@Z"(ptr @"??$GetIt2@$01@@3U?$Getter2@$01@@B", i32 4)
   %t12 = add nsw i32 %t10, %t11
   %t13 = load i32, ptr @"??$Plain@$04@@3HA", align 4
   %t14 = add nsw i32 %t12, %t13
@@ -112,15 +112,23 @@ L0:
 
 $"??$Get@$0A@@?$Tuple@AEAHAEAJ@@QEGAA$$QEA_PXZ" = comdat any
 
-@.str.0 = private unnamed_addr constant [1 x i8] c"\00", align 1
-
-@.str.1 = private unnamed_addr constant [1 x i8] c"\00", align 1
-
-@.str.2 = private unnamed_addr constant [1 x i8] c"\00", align 1
-
-@.str.3 = private unnamed_addr constant [1 x i8] c"\00", align 1
-
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
+
+$"??$GetElementByIndex@$00@@3U?$GetByIndex@$00@@B" = comdat any
+
+@"??$GetElementByIndex@$00@@3U?$GetByIndex@$00@@B" = linkonce_odr dso_local global [1 x i8] zeroinitializer, comdat, align 1
+
+$"??$GetElementByIndex@$0A@@@3U?$GetByIndex@$0A@@@B" = comdat any
+
+@"??$GetElementByIndex@$0A@@@3U?$GetByIndex@$0A@@@B" = linkonce_odr dso_local global [1 x i8] zeroinitializer, comdat, align 1
+
+$"??$GetIt@$00@@3U?$Getter@$00@@B" = comdat any
+
+@"??$GetIt@$00@@3U?$Getter@$00@@B" = linkonce_odr dso_local global [1 x i8] zeroinitializer, comdat, align 1
+
+$"??$GetIt2@$01@@3U?$Getter2@$01@@B" = comdat any
+
+@"??$GetIt2@$01@@3U?$Getter2@$01@@B" = linkonce_odr dso_local global [1 x i8] zeroinitializer, comdat, align 1
 
 $"??$Plain@$04@@3HA" = comdat any
 

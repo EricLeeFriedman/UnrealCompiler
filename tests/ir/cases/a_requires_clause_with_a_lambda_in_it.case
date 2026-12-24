@@ -1,0 +1,24 @@
+namespace n0 {
+template<class X> requires ([](auto x) { return sizeof(x) == 1; }(X{})) int f(X) { return 5; } template<class X> int f(X) { return 6; }
+int run() { return f('c') * 10 + f(1); }
+}
+namespace n1 {
+template<class X> requires (sizeof(X) == 1 && [](auto x) { return sizeof(x) == 1; }(X{})) int f(X) { return 5; } template<class X> int f(X) { return 6; }
+int run() { return f('c') * 10 + f(1); }
+}
+namespace n2 {
+template<class X> requires ([] { return sizeof(X) == 1; }()) int f(X) { return 5; } template<class X> int f(X) { return 6; }
+int run() { return f('c') * 10 + f(1); }
+}
+namespace n3 {
+template<class X> int f(X) requires ([](auto x) { return sizeof(x) == 1; }(X{})) { return 5; } template<class X> int f(X) { return 6; }
+int run() { return f('c') * 10 + f(1); }
+}
+int run() {
+  int r = 0;
+  r = r * 7 + n0::run();
+  r = r * 7 + n1::run();
+  r = r * 7 + n2::run();
+  r = r * 7 + n3::run();
+  return r;
+}

@@ -10578,6 +10578,29 @@ static void check_deprecated_copy(Sema* s, u32 decl) {
     }
 }
 
+static bool attribute_names(Sema* s, u32 first, u32 end, Str name, Str other);
+
+// Whether "maybe_unused" or "unused" is written in front of the declaration whose specifiers begin at `first`,
+// "[[maybe_unused]] int x;": back to the statement's beginning, or a parameter's.
+static bool marked_unused_in_front(Sema* s, u32 first, bool parameter) {
+    u32 t = first;
+    u32 squares = 0;
+    u32 parens = 0;
+    for (; t > 1; --t) {
+        const u32 before = t - 1;
+        if (tok_is(s, before, Tok::Semi) || tok_is(s, before, Tok::LBrace) || tok_is(s, before, Tok::RBrace)) break;
+        if (tok_is(s, before, Tok::RSquare)) ++squares;
+        if (tok_is(s, before, Tok::LSquare) && squares != 0) --squares;
+        if (tok_is(s, before, Tok::RParen)) ++parens;
+        if (tok_is(s, before, Tok::LParen)) {
+            if (parens == 0) break;
+            --parens;
+        }
+        if (parameter && squares == 0 && parens == 0 && tok_is(s, before, Tok::Comma)) break;
+    }
+    return attribute_names(s, t, first, str_lit("maybe_unused"), str_lit("unused")) || attribute_names(s, t, first, str_lit("__maybe_unused__"), str_lit("__unused__"));
+}
+
 // Whether `decl` is a local variable that a function's own body declares with no attribute (maybe_unused,
 // unused), and no template, lambda or class around it.
 static bool is_plain_local(Sema* s, u32 decl) {
@@ -10599,7 +10622,7 @@ static bool is_plain_local(Sema* s, u32 decl) {
     for (u32 t = x->spec_first; t-- > 1 && !tok_is(s, t, Tok::Semi) && !tok_is(s, t, Tok::LBrace) && !tok_is(s, t, Tok::RBrace);) {
         if (kw_at(s, t) == Kw::attribute || kw_at(s, t) == Kw::declspec) return false;
     }
-    return true;
+    return !marked_unused_in_front(s, x->spec_first, false);
 }
 
 // A local variable of a scalar, enum or pointer type that nothing refers to (-Wunused-variable).
@@ -10646,6 +10669,8 @@ static void check_unused_parameters(Sema* s, Arena* arena) {
         const Decl& fn = p->decls.data[d.parent];
         if (fn.kind != DeclKind::Function || fn.init == 0 || p->nodes.data[fn.init].kind != NodeKind::Body || (fn.flags & kDeclLambda)) continue;
         if (declared_with_attribute_list(s, decl)) continue;
+        const DeclSyntax* own = syntax_or_null(s, decl);
+        if (own != nullptr && marked_unused_in_front(s, own->spec_first, true)) continue;
         const DeclSyntax* x = syntax_or_null(s, d.parent);
         if (x == nullptr) continue;
         bool attributed = false;
@@ -19385,16 +19410,17 @@ static bool type_says_nodiscard(Sema* s, QualType type) {
 }
 
 // An expression whose value nothing takes.
-static void check_discarded(Typer* t, u32 node, u32 depth) {
+static void check_discarded(Typer* t, u32 node, u32 depth, bool comparisons = true) {
     Sema* s = t->s;
     const Parser* p = s->p;
     if (node == 0 || depth > 32) return;
     const Node& n = p->nodes.data[node];
     bool warn = false;
     switch (n.kind) {
-        case NodeKind::Paren: check_discarded(t, n.first, depth + 1); return;
+        case NodeKind::Paren: check_discarded(t, n.first, depth + 1, comparisons); return;
         case NodeKind::Comma:
-            for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) check_discarded(t, c, depth + 1);
+            // ("a == b, a;": clang says nothing of the comparison on the left of a comma.)
+            for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) check_discarded(t, c, depth + 1, comparisons && p->nodes.data[c].next == 0);
             return;
         case NodeKind::Call: {
             Expr made = type_expr(t, node, 0);
@@ -19417,7 +19443,7 @@ static void check_discarded(Typer* t, u32 node, u32 depth) {
         case NodeKind::Binary:
         case NodeKind::Assign: {
             const Tok op = static_cast<Tok>(n.op);
-            if (n.kind == NodeKind::Binary && (s->options.warnings & kWarnUnusedComparison) &&
+            if (n.kind == NodeKind::Binary && comparisons && (s->options.warnings & kWarnUnusedComparison) &&
                 (op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual)) {
                 // Built in, or an operator that returns a value. Not where a macro wrote the operator.
                 Expr compared = type_expr(t, node, 0);
@@ -19460,7 +19486,7 @@ static void check_discarded(Typer* t, u32 node, u32 depth) {
                 break;
             }
             if (to.kind == TypeKind::Builtin && to.builtin == Builtin::Void) return;
-            check_discarded(t, p->nodes.data[n.first].next, depth + 1);
+            check_discarded(t, p->nodes.data[n.first].next, depth + 1, comparisons);
             return;
         }
         default: return;
@@ -19468,18 +19494,15 @@ static void check_discarded(Typer* t, u32 node, u32 depth) {
     if (warn && (s->options.warnings & kWarnUnusedResult) && !(parse_warnings_off_at(s->p, n.tok) & 1)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::UnusedResult);
 }
 
-// Counts in `sets` the variables and parameters that the discarded expression `node` only gives a value:
-// "x = 1;", "x += 2;", "x++;". A step or a compound assignment of a volatile object reads it.
-static void count_discarded_sets(Sema* s, u32 node, u32* sets, u32 depth) {
+// Counts in `sets` the variable or parameter that the expression statement `node` only gives a value: "x = 1;",
+// "x += 2;", "x++;". Nothing in a comma or in parentheses counts, as in clang. A step or a compound assignment
+// of a volatile object reads it.
+static void count_discarded_sets(Sema* s, u32 node, u32* sets) {
     const Parser* p = s->p;
-    if (node == 0 || depth > 32) return;
+    if (node == 0) return;
     const Node& n = p->nodes.data[node];
     bool plain_assign = false;
     switch (n.kind) {
-        case NodeKind::Paren: count_discarded_sets(s, n.first, sets, depth + 1); return;
-        case NodeKind::Comma:
-            for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) count_discarded_sets(s, c, sets, depth + 1);
-            return;
         case NodeKind::Assign: plain_assign = n.op == static_cast<u32>(Tok::Equal); break;
         case NodeKind::Unary:
         case NodeKind::Postfix:
@@ -19487,10 +19510,8 @@ static void count_discarded_sets(Sema* s, u32 node, u32* sets, u32 depth) {
             break;
         default: return;
     }
-    u32 target = n.first;
-    while (target != 0 && p->nodes.data[target].kind == NodeKind::Paren) target = p->nodes.data[target].first;
-    if (target == 0) return;
-    const Node& name = p->nodes.data[target];
+    if (n.first == 0) return;
+    const Node& name = p->nodes.data[n.first];
     if (name.kind != NodeKind::Name || name.ref == 0 || name.ref >= p->decls.count) return;
     const DeclKind kind = p->decls.data[name.ref].kind;
     if (kind != DeclKind::Var && kind != DeclKind::Param) return;
@@ -19542,10 +19563,39 @@ static void check_unused_results(Typer* t, u32 node, u32 depth, u32* sets = null
             }
             return;
         default:
-            if (sets != nullptr) count_discarded_sets(t->s, node, sets, 0);
+            if (sets != nullptr) count_discarded_sets(t->s, node, sets);
             else check_discarded(t, node, 0);
             return;
     }
+}
+
+// Whether a lambda written where the variable or parameter at `tok` is in scope captures something of its
+// name, "[x]": no node says so.
+static bool captured_by_name(Sema* s, const u32* lambdas, u32 count, u32 tok, bool parameter) {
+    const Parser* p = s->p;
+    const u32 ident = tok_at(s, tok).ident;
+    // (To the "}" that ends the block; a parameter's is the body that follows.)
+    u32 end = tok;
+    u32 braces = 0;
+    for (; end < p->toks.count; ++end) {
+        if (tok_is(s, end, Tok::LBrace)) {
+            ++braces;
+        } else if (tok_is(s, end, Tok::RBrace)) {
+            if (braces == 0) break;
+            if (--braces == 0 && parameter) break;
+        }
+    }
+    for (u32 i = 0; i < count; ++i) {
+        u32 t = p->nodes.data[lambdas[i]].tok;
+        if (t < tok || t > end) continue;
+        u32 squares = 0;
+        for (; t < p->toks.count; ++t) {
+            if (tok_is(s, t, Tok::LSquare)) ++squares;
+            if (tok_is(s, t, Tok::RSquare) && (squares == 0 || --squares == 0)) break;
+            if (tok_at(s, t).kind == Tok::Identifier && tok_at(s, t).ident == ident) return true;
+        }
+    }
+    return false;
 }
 
 // -Wunused-but-set-variable and -parameter: a scalar (in C a structure too) that is named only where a value
@@ -19556,9 +19606,29 @@ static void check_set_but_unused(Sema* s, Arena* arena) {
     u64 mark = arena->pos;
     u32* named = push_array_zero<u32>(arena, p->decls.count);
     u32* sets = push_array_zero<u32>(arena, p->decls.count);
+    u32* lambdas = push_array_zero<u32>(arena, p->nodes.count);
+    u32 lambda_count = 0;
     for (u32 n = 1; n < p->nodes.count; ++n) {
         const Node& node = p->nodes.data[n];
         if (node.ref != 0 && node.ref < p->decls.count && node.kind == NodeKind::Name) ++named[node.ref];
+        if (node.kind == NodeKind::Lambda) lambdas[lambda_count++] = n;
+        // A condition reads what it declares ("if (int x = g())"), and clang says nothing of a range-for's variable.
+        u32 declared = 0;
+        if (node.kind == NodeKind::If && node.op < 2) declared = (node.reserved & 1) ? p->nodes.data[node.first].next : node.first;
+        if (node.kind == NodeKind::For && node.first != 0) declared = p->nodes.data[node.first].next;
+        if (node.kind == NodeKind::While || node.kind == NodeKind::Switch || node.kind == NodeKind::RangeFor) {
+            // (The body is last; before it the condition, or the range and before that the declaration.)
+            const u32 back = node.kind == NodeKind::RangeFor ? 2u : 1u;
+            u32 children = 0;
+            for (u32 c = node.first; c != 0; c = p->nodes.data[c].next) ++children;
+            u32 at = 0;
+            for (u32 c = node.first; c != 0 && declared == 0; c = p->nodes.data[c].next, ++at) {
+                if (at + back + 1 == children) declared = c;
+            }
+        }
+        if (declared != 0 && p->nodes.data[declared].kind == NodeKind::DeclStmt) {
+            for (u32 decl = p->nodes.data[declared].ref; decl < p->nodes.data[declared].extra && decl < p->decls.count; ++decl) ++named[decl];
+        }
     }
     Typer typer = {};
     typer.s = s;
@@ -19572,11 +19642,13 @@ static void check_set_but_unused(Sema* s, Arena* arena) {
         if (sets[decl] == 0 || sets[decl] != named[decl]) continue;
         const bool parameter = d.kind == DeclKind::Param;
         if (!(s->options.warnings & (parameter ? kWarnUnusedButSetParameter : kWarnUnusedButSetVariable))) continue;
-        if (parameter ? declared_with_attribute_list(s, decl) || decl_is_dependent(s, decl) : !is_plain_local(s, decl)) continue;
+        const DeclSyntax* x = syntax_or_null(s, decl);
+        if (parameter ? declared_with_attribute_list(s, decl) || decl_is_dependent(s, decl) || (x != nullptr && marked_unused_in_front(s, x->spec_first, true)) : !is_plain_local(s, decl)) continue;
         QualType type = decl_type(s, decl, 0);
         if (type == 0 || is_unresolved(s, type)) continue;
         const Type c = canonical_type(s, type);
         if (c.kind != TypeKind::Pointer && c.kind != TypeKind::Enum && !is_arithmetic(c) && !(c.kind == TypeKind::Record && p->lang_c)) continue;
+        if (captured_by_name(s, lambdas, lambda_count, d.tok, parameter)) continue;
         sema_report(s, d.tok, DiagSeverity::Warning, parameter ? DiagCode::UnusedButSetParameter : DiagCode::UnusedButSetVariable);
     }
     arena->pos = mark;

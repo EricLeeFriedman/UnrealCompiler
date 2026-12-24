@@ -827,6 +827,19 @@ TEST(sema_warns_of_a_variable_that_is_only_written) {
     CHECK_EQ(told(text, kWarnUnusedButSetParameter, DiagCode::UnusedButSetParameter), 1u);
 }
 
+TEST(sema_says_nothing_of_a_variable_that_may_be_read) {
+    const char* text =
+        "int g(); void f([[maybe_unused]] int p, [[maybe_unused, gnu::unused]] int q) {\n"
+        "    p = 1; q = 1; [[maybe_unused]] int a, b; a = 1; b = 1; [[gnu::unused]] int c; c = 1; [[maybe_unused]] int u;\n"
+        "    int d; d = 1; auto l = [d] {}; if (int e = g()) e = 1; while (int w = g()) w = 0;\n"
+        "    int h; g(), h = 1; int i; ((i = 2)); int j = 0; for (;; j++, g()) {} int arr[2] = {}; for (int x : arr) x = 1;\n"
+        "}\n";
+    CHECK_EQ(told(text, kWarnUnusedButSetVariable, DiagCode::UnusedButSetVariable), 0u);
+    CHECK_EQ(told(text, kWarnUnusedButSetParameter, DiagCode::UnusedButSetParameter), 0u);
+    CHECK_EQ(told(text, kWarnUnusedVariable, DiagCode::UnusedVariable), 0u);
+    CHECK_EQ(told("void f(int a, int b) { a == b, a; }\n", kWarnUnusedComparison, DiagCode::UnusedComparison), 0u);
+}
+
 TEST(sema_warns_of_a_comparison_whose_result_is_thrown_away) {
     const char* text =
         "struct A { bool operator==(const A&); void operator!=(int); };\n"

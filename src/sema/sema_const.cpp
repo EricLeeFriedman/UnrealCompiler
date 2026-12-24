@@ -10089,6 +10089,8 @@ static bool cast_number(Eval* e, const Value& v, QualType type, Value* out) {
         *out = v;
         return true;
     }
+    // (A lambda converted to a pointer to its function: that function's address has no value here.)
+    if (canonical_type(s, to).kind == TypeKind::Pointer && is_closure_value(s, v)) return fail(e, Why::Constant);
     if (canonical_type(s, to).kind == TypeKind::Pointer && (v.object != 0 || v.bits == 0)) {
         // (A pointer into an array, or the null pointer, "T*(nullptr)": itself.)
         *out = v.object != 0 ? v : make_value(0, 64, true);

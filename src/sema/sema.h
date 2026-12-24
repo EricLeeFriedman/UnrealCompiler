@@ -181,6 +181,13 @@ enum : u8 {
 enum : u8 {
     kArgFloating = 11,  // TArg::reserved of a Value: a floating number, "S<1.5f>": `value` the bits of the double it is, and
                         // `type` its type, the parameter's
+    kArgSubobject = 12,  // ... an element or a member of a variable of static storage, "U<arr[1]>", "P<&om.x>": `value` where its
+                         // place is in Sema::targs, and `type` the subobject's (a pointer to it, where its address was given).
+    // The place, which equal places share: the header, TArg::reserved2 the number of its steps, `value` the variable | its instance
+    // << 32 and `type` the subobject's; then where it is in the variable, in bytes; the expression written | its instance << 32; and
+    // its steps, from the variable in.
+    kArgPlace = 13,
+    kArgPlacePart = 14,  // (TArg::reserved2 of a step: 0 an element, `value` its index; 1 a member, `value` its field)
 };
 enum ArgumentLambda : u64 {
     kLambdaWrittenThere = 1,  // "B<[] { return 4; }>", or the default of a parameter
@@ -719,6 +726,7 @@ struct Sema {
     Array<Inst> insts;            // [0] unused
     HashMap<u64, u32> inst_hash;  // an instance's hash to the latest instance with it
     Array<TArg> targs;            // [0] unused
+    Array<u32> subobject_places;  // where in `targs` each kArgPlace header is
     Array<TemplateInfo> templates;      // [0] unused
     HashMap<u32, u32> template_index;   // a template's key declaration to its TemplateInfo
     Array<u32> key_of;            // by declaration: a template's key declaration, once asked for

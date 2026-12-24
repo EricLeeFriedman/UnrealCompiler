@@ -982,7 +982,8 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
                 if (arg.reserved == kArgObject || (arg.reserved == kArgParamObject && arg.reserved2 == 0)) return arg.type;
                 // (One declared "auto": the value's own type, which an element of a pack of them has apart from the others.)
                 if (arg.reserved == kArgFloating || (arg.reserved == 0 && arg.reserved2 == kArgAutoType)) return arg.type;
-                if (arg.reserved != kArgVariable) return 0;
+                if (arg.reserved != kArgVariable && arg.reserved != kArgSubobject) return 0;
+                if (canonical_type(s, arg.type).kind == TypeKind::LValueRef) return canonical_type(s, arg.type).a;
                 return canonical_type(s, arg.type).kind == TypeKind::Pointer ? 0 : arg.type;
             }
             if (kind != DeclKind::Var && kind != DeclKind::Field) return 0;
@@ -1620,6 +1621,16 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
                 if (arg.kind == ArgKind::Dependent && static_cast<Why>(arg.value) != Why::None) return fail(e, static_cast<Why>(arg.value));
                 if (arg.kind != ArgKind::Value) return fail(e, Why::Dependent);
                 if (arg.reserved == kArgUuid) return fail(e, Why::Constant);  // (an address: not held)
+                if (arg.reserved == kArgSubobject) {
+                    // An element or a member it refers to: as it was written. (Its address: not held.)
+                    if (canonical_type(s, arg.type).kind == TypeKind::Pointer) return fail(e, Why::Constant);
+                    const u64 written = s->targs.data[static_cast<u32>(arg.value) + 2].value;
+                    const Env outer = e->env;
+                    e->env = Env{static_cast<u32>(written >> 32), 0};
+                    const bool read = eval(e, static_cast<u32>(written), out, depth + 1);
+                    e->env = outer;
+                    return read;
+                }
                 if (arg.reserved == kArgVariable) {
                     // A variable it refers to: that variable. (Its address: not held.)
                     if (canonical_type(s, arg.type).kind == TypeKind::Pointer) return fail(e, Why::Constant);

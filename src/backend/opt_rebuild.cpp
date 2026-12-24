@@ -54,7 +54,7 @@ struct Copy {
 };
 
 struct Side { u32 home; u8 local; u8 truth; };  // home: the place it is in; local: an alloca nothing else knows; truth: 1 false, 2 true, here
-struct Known { Operand base, object, value; TypeId type; i64 offset; u64 size; };  // what is in memory
+struct Known { Operand base, object, value; TypeId type; i64 offset; u64 size; };  // what is in memory. Of type T_VOID: zeroes, any number of them
 struct Snapshot { const Known* known; u32 count; };
 struct Undo { u32 what; u32 old; };
 struct HeaderPhi { u32 inst, place, index; };
@@ -1161,10 +1161,26 @@ bool may_overlap(const Rebuild* r, const Known& k, const Where& w) {
 }
 void forget(Rebuild* r, const Where& w) {
     u32 kept = 0;
+    Known after = {};
     for (u32 k = 0; k < r->known_count; k++) {
-        if (!may_overlap(r, r->known[k], w)) r->known[kept++] = r->known[k];
+        const Known known = r->known[k];
+        if (!may_overlap(r, known, w)) {
+            r->known[kept++] = known;
+        } else if (known.type == T_VOID && known.base == w.base && w.size <= u64{1} << 40) {
+            // The zeroes before what is written, and those after it.
+            const i64 end = known.offset + static_cast<i64>(known.size), from = w.offset + static_cast<i64>(w.size);
+            if (from < end) after = Known{known.base, known.object, 0, T_VOID, from, static_cast<u64>(end - from)};
+            if (known.offset < w.offset) {
+                r->known[kept] = known;
+                r->known[kept++].size = static_cast<u64>(w.offset - known.offset);
+            } else if (after.size) {
+                r->known[kept++] = after;
+                after = {};
+            }
+        }
     }
     r->known_count = kept;
+    if (after.size && kept < MAX_KNOWN) r->known[r->known_count++] = after;
 }
 // Something wrote that knows every address the program let out.
 void forget_shared(Rebuild* r) {
@@ -1178,6 +1194,15 @@ void remember(Rebuild* r, const Where& w, TypeId type, Operand value) {
     Known k = {w.base, w.object, value, type, w.offset, w.size};
     if (r->known_count < MAX_KNOWN) r->known[r->known_count++] = k;
     else r->known[r->known_next++ % MAX_KNOWN] = k;
+}
+
+// Whether there are only zeroes in memory there.
+bool zero_there(const Rebuild* r, const Where& w) {
+    for (u32 k = 0; k < r->known_count; k++) {
+        const Known& known = r->known[k];
+        if (known.type == T_VOID && known.base == w.base && known.offset <= w.offset && w.offset + static_cast<i64>(w.size) <= known.offset + static_cast<i64>(known.size)) return true;
+    }
+    return false;
 }
 
 // What a constant variable has at an offset, or 0.
@@ -1304,10 +1329,14 @@ Operand load(Rebuild* r, TypeId type, Operand address, u16 flags) {
     if (whole && opt_on(r->o, OPT_FORWARD)) {
         for (u32 k = 0; k < r->known_count; k++) {
             const Known known = r->known[k];
-            if (known.base != w.base || known.offset != w.offset || known.size != w.size) continue;
+            if (known.type == T_VOID || known.base != w.base || known.offset != w.offset || known.size != w.size) continue;
             if (known.type != type && (!is_plain(m, known.type) || !is_plain(m, type)) && !(known.type == T_I1 && type == T_I8) && !(known.type == T_I8 && type == T_I1)) continue;
             r->o->stats->changes++;
             return known_now(r, convert(r, known.value, known.type, type));
+        }
+        if (zero_there(r, w)) {
+            r->o->stats->changes++;
+            return zero_of(m, type);
         }
         if (op_kind(w.object) == OPK_GLOBAL && (w.base == w.object || op_kind(w.base) == OPK_CONST)) {
             i64 offset = w.offset;
@@ -1360,7 +1389,7 @@ void store(Rebuild* r, TypeId type, Operand value, Operand address, u16 flags) {
     bool whole = !(flags & MEM_SPECIAL) && fills_its_bytes(m, type);
     Where w = where_is(r, address, type_size(m, type));
     if (whole && opt_on(r->o, OPT_FORWARD)) {
-        bool there = is_undef(m, value);
+        bool there = is_undef(m, value) || (value == zero_of(m, type) && zero_there(r, w));
         for (u32 k = 0; k < r->known_count && !there; k++) {
             const Known& known = r->known[k];
             there = known.base == w.base && known.offset == w.offset && known.type == type && known.value == value;
@@ -1632,7 +1661,7 @@ void enter_memory(Rebuild* r, u32 b, bool header) {
             everywhere = false;
             for (u32 j = 0; j < other.count && !everywhere; j++) {
                 const Known& x = other.known[j];
-                everywhere = x.base == known.base && x.offset == known.offset && x.type == known.type && x.value == known.value;
+                everywhere = x.base == known.base && x.offset == known.offset && x.size == known.size && x.type == known.type && x.value == known.value;
             }
         }
         if (everywhere) r->known[r->known_count++] = known;
@@ -1911,6 +1940,12 @@ void write_call(Rebuild* r, u32 i) {
             return;
         }
     }
+    // Zeroes for a whole object are often put there by its constructor again, and by what it is a part of before.
+    i64 bytes = 0, byte = 0, is_volatile = 0;
+    const bool zeroes = (flags & SYM_INTRINSIC) && m->symbols.data[op_payload(call->callee)].intrinsic == I_MEMSET && opt_on(r->o, OPT_FORWARD) &&
+                        int_value(m, get(r, args[1].value), T_I8, &byte) && byte == 0 && int_value(m, get(r, args[2].value), args[2].type, &bytes) && bytes > 0 &&
+                        int_value(m, args[3].value, T_I1, &is_volatile) && !is_volatile;
+    if (zeroes && zero_there(r, where_is(r, get(r, args[0].value), static_cast<u64>(bytes))) && opt_may(r->o, OPT_FORWARD)) return;
     u32 before = r->out->extra.count, at = copy(r, i);
     if (flags & SYM_NOMEM) {
         r->map[i] = flags & SYM_PURE ? settle(r, at, before) : op_value(at + 1);
@@ -1923,7 +1958,9 @@ void write_call(Rebuild* r, u32 i) {
     if (intrinsic == I_MEMCPY || intrinsic == I_MEMMOVE || intrinsic == I_MEMSET) {
         i64 size = 0;
         bool known = int_value(m, out_args[2].value, out_args[2].type, &size) && size >= 0;
-        forget(r, where_is(r, out_args[0].value, known ? static_cast<u64>(size) : ~u64{0}));
+        const Where to = where_is(r, out_args[0].value, known ? static_cast<u64>(size) : ~u64{0});
+        forget(r, to);
+        if (zeroes) remember(r, to, T_VOID, 0);
         return;
     }
     forget_shared(r);

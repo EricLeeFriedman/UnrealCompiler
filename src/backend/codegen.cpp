@@ -974,12 +974,20 @@ bool moves_before_jump(FnCg* c, u32 to, u32 other, u32* written) {
     return true;
 }
 
+// Whether one instruction, which leaves the flags as they are, puts constant `o` in a register.
+bool is_set_at_once(FnCg* c, Operand o, TypeId type) {
+    i64 number = 0;
+    if (op_kind(o) == OPK_GLOBAL) return symbol_is_plain(c, op_payload(o));
+    if (type == T_FLOAT || type == T_DOUBLE) return true;
+    return const_int(c, o, type, &number);
+}
+
 // Whether the phis of `to`, further on, are given no more than a constant or two, or what is in other registers, and
 // `other` needs nothing of what is in theirs. Then they are written before the jump, which costs less than a jump around
 // that on the way to `other`. `written` is their registers.
 bool sets_before_jump(FnCg* c, u32 to, u32 other, u32* written) {
     constexpr u32 MOST = 2;
-    if (!c->arriving || c->parts.count || ((c->block_flags[to] | c->block_flags[other]) & BF_SHADOW)) return false;
+    if (!c->arriving || ((c->block_flags[to] | c->block_flags[other]) & BF_SHADOW)) return false;
     u32 moves = 0, read = 0;
     *written = 0;
     const Block& b = c->blocks[to];
@@ -988,15 +996,14 @@ bool sets_before_jump(FnCg* c, u32 to, u32 other, u32* written) {
         const Operand o = phi_source(c, c->insts[i]);
         if ((v.flags & VF_DEAD) || is_undef(c, o)) continue;
         const Reg home = home_reg(c, &v);
-        if (v.cls != C_GPR || home == NO_REG || c->vars[v.var].doubled || c->vars[v.var].is_alloca) return false;
-        i64 constant = 0;
+        if ((v.cls != C_GPR && v.cls != C_XMM) || home == NO_REG || c->vars[v.var].doubled || c->vars[v.var].is_alloca) return false;
         if (is_value(o)) {
             const Value& from = *value_of(c, o);
             const Reg there = from.flags & (VF_LAZY | VF_FOLDED | VF_DEFERRED) ? NO_REG : home_reg(c, &from);
             if (there == NO_REG) return false;
             if (there == home) continue;
             read |= reg_bit(there);
-        } else if (!const_int(c, o, c->insts[i].type, &constant)) {
+        } else if (!is_set_at_once(c, o, c->insts[i].type)) {
             return false;
         }
         if (++moves > MOST) return false;

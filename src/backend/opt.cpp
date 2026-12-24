@@ -446,22 +446,18 @@ void learn(Driver* d, u32 index) {
     u64 slots = 0;
     for (u32 i = f.arg_count; i < f.inst_count; i++) {
         const Inst& inst = m->insts.data[f.first_inst + i];
+        size += inst_size(o, extra, inst);
         switch (inst.op) {
             case OP_ALLOCA: {
                 u64 bytes = 0;
                 if (fixed_alloca(o, inst, &bytes)) slots += bytes;
                 break;
             }
-            case OP_BR: case OP_RET: case OP_UNREACHABLE: case OP_BITCAST: case OP_PTRTOINT: case OP_INTTOPTR: case OP_PHI: break;
-            case OP_PTRADD: size += op_kind(inst.b) != OPK_IMM; break;
-            case OP_TRUNC: size += inst.type == T_I1; break;           // (the same register)
-            case OP_ZEXT: size += inst.b != T_I32 && inst.b != T_I1; break;  // (32 bits have zeroes above them, and so has a flag)
             case OP_CALL: case OP_INVOKE: {
                 const CallWords* call = call_words(extra, inst);
                 u8 known = callee_flags(o, call);
                 memory |= !(known & SYM_NOMEM) || inst.op == OP_INVOKE;
                 traps |= !(known & SYM_PURE);
-                size += known & SYM_INTRINSIC ? 1 : 3 + call->arg_count;
                 if (!call_unwinds(o, call)) break;
                 if (inst.op == OP_CALL) unwinds = true;
                 if (inst.op == OP_CALL && call->funclet) info->pad_calls = 1;
@@ -469,24 +465,21 @@ void learn(Driver* d, u32 index) {
             }
             case OP_CATCHSWITCH:
                 info->has_pads = 1;
-                size += 4;
                 if (extra[inst.a + 1] == NO_BLOCK) edge_out = true;
                 else info->inner_unwind = 1;
                 break;
-            case OP_CLEANUPPAD: info->has_pads = 1; size += 4; break;
+            case OP_CLEANUPPAD: info->has_pads = 1; break;
             case OP_CLEANUPRET:
                 if (inst.b == NO_BLOCK) edge_out = true;
                 else info->inner_unwind = 1;
                 break;
             case OP_LOAD: case OP_STORE: case OP_ATOMICRMW: case OP_CMPXCHG: case OP_FENCE: case OP_VA_ARG: case OP_INDIRECTBR:
                 memory = true;
-                size++;
                 break;
             case OP_UDIV: case OP_SDIV: case OP_UREM: case OP_SREM:
                 traps = true;
-                size++;
                 break;
-            default: size++; break;
+            default: break;
         }
         if (inst.op == OP_UNREACHABLE || inst.op == OP_ALLOCA || inst.op == OP_CATCHSWITCH || inst.op == OP_CLEANUPPAD) memory = true;
     }
@@ -648,6 +641,21 @@ void drop_functions(Driver* d) {
 }
 
 }  // namespace
+
+u32 inst_size(const Opt* o, const u32* extra, const Inst& inst) {
+    switch (inst.op) {
+        case OP_ALLOCA: case OP_BR: case OP_RET: case OP_UNREACHABLE: case OP_BITCAST: case OP_PTRTOINT: case OP_INTTOPTR: case OP_PHI: case OP_CLEANUPRET: return 0;
+        case OP_PTRADD: return op_kind(inst.b) != OPK_IMM;
+        case OP_TRUNC: return inst.type == T_I1;              // (the same register)
+        case OP_ZEXT: return inst.b != T_I32 && inst.b != T_I1;  // (32 bits have zeroes above them, and so has a flag)
+        case OP_CALL: case OP_INVOKE: {
+            const CallWords* call = call_words(extra, inst);
+            return callee_flags(o, call) & SYM_INTRINSIC ? 1 : 3 + call->arg_count;
+        }
+        case OP_CATCHSWITCH: case OP_CLEANUPPAD: return 4;
+        default: return 1;
+    }
+}
 
 u32 intrinsic_symbol(Opt* o, const char* name, TypeId type, u32 count) {
     Module* m = o->m;

@@ -53,6 +53,132 @@ void put_br(Inliner* n, u32* to, u32 loc) {
     body_close(n->out);
 }
 
+constexpr u32 LOOKED_AT = 4;  // times the size up to which a function is copied, that one may have to be gone through for a call
+
+// The size a function would have where it is copied: arguments that are constants decide branches in it and make
+// numbers, and what an argument points to may be a stack slot of the caller's, which then is a value.
+u32 size_here(Opt* o, const View& v, const Inst& inst, const Function& f) {
+    Module* m = o->m;
+    const CallArg* args = call_args(v.extra, inst);
+    enum : u8 { ANY, NUMBER, SLOT, NOT_NULL };  // SLOT: an address in the slot argument `number` points to
+    struct Value { u8 kind; i64 number; };
+    Temp temp = temp_begin(o->scratch);
+    Value* values = push_array_zero<Value>(o->scratch, f.inst_count);
+    bool* reached = push_array_zero<bool>(o->scratch, f.block_count);
+    u32* saved = push_array_zero<u32>(o->scratch, u64{f.arg_count} + 1);  // by argument: loads and stores through it
+    bool any = false;
+    for (u32 k = 0; k < f.arg_count; k++) {
+        const Operand a = args[k].value;
+        Operand base = a;
+        i64 at = 0;
+        if (args[k].type == T_PTR) address_of(m, v.insts, a, &base, &at);
+        if (int_value(m, a, args[k].type, &values[k].number)) values[k].kind = NUMBER;
+        else if (is_value(base) && v.insts[op_payload(base) - 1].op == OP_ALLOCA) values[k] = Value{SLOT, k};
+        else if (op_kind(a) == OPK_GLOBAL) values[k].kind = NOT_NULL;
+        any |= values[k].kind != ANY;
+    }
+    u32 size = 0;
+    if (!any) {
+        temp_end(temp);
+        return ~0u;
+    }
+    const Inst* insts = m->insts.data + f.first_inst;
+    const Block* blocks = m->blocks.data + f.first_block;
+    const u32* extra = function_extra(m, &f);
+    constexpr u32 LOST = 1u << 31;  // the address of the slot goes elsewhere
+    auto of = [&](Operand x, TypeId t) {
+        Value y = {};
+        if (is_value(x)) return values[op_payload(x) - 1];
+        if (int_value(m, x, t, &y.number)) y.kind = NUMBER;
+        return y;
+    };
+    auto cut = [&](i64 number, TypeId t) {
+        const u32 bits = m->types.data[t].kind == TY_INT ? static_cast<u32>(m->types.data[t].count) : 64;
+        return Value{NUMBER, static_cast<i64>(static_cast<u64>(number) << (64 - bits)) >> (64 - bits)};
+    };
+    reached[0] = true;
+    // (Only a loop goes back, to a block that was reached before.)
+    for (u32 b = 0; b < f.block_count; b++) {
+        if (!reached[b]) continue;
+        for (u32 i = blocks[b].first_inst; i < blocks[b].first_inst + blocks[b].inst_count; i++) {
+            const Inst& x = insts[i];
+            if (x.op == OP_CONDBR || x.op == OP_SWITCH) {
+                const Value on = of(x.a, x.op == OP_CONDBR ? T_I1 : x.type);
+                if (on.kind == NUMBER) {
+                    u32 to = on.number ? x.b : x.type;
+                    if (x.op == OP_SWITCH) {
+                        const u32* w = extra + x.b;
+                        to = w[0];
+                        for (u32 k = 0; k < w[1]; k++) {
+                            i64 which = 0;
+                            if (int_value(m, w[2 + 2 * k], x.type, &which) && which == on.number) to = w[3 + 2 * k];
+                        }
+                    }
+                    reached[to] = true;
+                    continue;
+                }
+            }
+            if (op_is_terminator(x.op)) {
+                Inst end = x;
+                o->block_slots.clear();
+                inst_successor_slots(const_cast<u32*>(extra), &end, &o->block_slots);
+                for (const u32* slot : o->block_slots) reached[*slot] = true;
+            }
+            if (x.op == OP_ICMP) {
+                const Value p = of(x.a, x.type), q = of(x.b, x.type);
+                if (p.kind == NUMBER && q.kind == NUMBER) values[i] = Value{NUMBER, compare_ints(x.sub, p.number, q.number) ? -1 : 0};
+                else if ((p.kind == SLOT || p.kind == NOT_NULL) && q.kind == NUMBER && q.number == 0 && (x.sub == P_EQ || x.sub == P_NE)) values[i] = Value{NUMBER, x.sub == P_NE ? -1 : 0};
+                else size++;
+                continue;
+            }
+            if ((x.op >= OP_ADD && x.op <= OP_XOR) || x.op == OP_TRUNC || x.op == OP_ZEXT || x.op == OP_SEXT) {
+                const bool one = x.op >= OP_TRUNC;
+                const Value p = of(x.a, one ? static_cast<TypeId>(x.b) : x.type), q = one ? Value{NUMBER, 0} : of(x.b, x.type);
+                const u32 bits = m->types.data[one ? x.b : x.type].kind == TY_INT ? static_cast<u32>(m->types.data[one ? x.b : x.type].count) : 0;
+                if (p.kind == NUMBER && q.kind == NUMBER && bits && bits <= 64) {
+                    const u64 n = static_cast<u64>(p.number), k = static_cast<u64>(q.number);
+                    switch (x.op) {
+                        case OP_ADD: values[i] = cut(static_cast<i64>(n + k), x.type); break;
+                        case OP_SUB: values[i] = cut(static_cast<i64>(n - k), x.type); break;
+                        case OP_AND: values[i] = cut(static_cast<i64>(n & k), x.type); break;
+                        case OP_OR: values[i] = cut(static_cast<i64>(n | k), x.type); break;
+                        case OP_XOR: values[i] = cut(static_cast<i64>(n ^ k), x.type); break;
+                        case OP_SHL: if (k < bits) values[i] = cut(static_cast<i64>(n << k), x.type); break;
+                        case OP_TRUNC: case OP_SEXT: if (m->types.data[x.type].count <= 64) values[i] = cut(p.number, x.type); break;
+                        case OP_ZEXT: if (m->types.data[x.type].count <= 64) values[i] = cut(static_cast<i64>(n << (64 - bits) >> (64 - bits)), x.type); break;
+                        default: break;
+                    }
+                    if (values[i].kind == NUMBER) continue;
+                }
+            }
+            size += inst_size(o, extra, x);
+            if (x.op == OP_LOAD || x.op == OP_STORE) {
+                if (const Value to = of(x.op == OP_LOAD ? x.a : x.b, T_PTR); to.kind == SLOT) saved[to.number]++;
+                if (x.op == OP_LOAD) continue;
+                if (const Value stored = of(x.a, x.type); stored.kind == SLOT) saved[stored.number] |= LOST;
+                continue;
+            }
+            if (x.op == OP_PTRADD) {
+                if (const Value to = of(x.a, T_PTR); to.kind == SLOT && op_kind(x.b) == OPK_IMM) {
+                    values[i] = to;
+                    continue;
+                }
+            }
+            Inst any_inst = x;
+            o->slots.clear();
+            inst_operand_slots(m, const_cast<u32*>(extra), &any_inst, &o->slots);
+            for (const Operand* slot : o->slots) {
+                if (is_value(*slot) && values[op_payload(*slot) - 1].kind == SLOT) saved[values[op_payload(*slot) - 1].number] |= LOST;
+            }
+        }
+    }
+    for (u32 k = 0; k < f.arg_count; k++) {
+        if (values[k].kind == SLOT && !(saved[k] & LOST)) size -= saved[k];
+    }
+    temp_end(temp);
+    return size;
+}
+
 // Whether a call is replaced by the body of what it calls. `cold`: where it is, the program seldom is.
 bool wanted(Opt* o, const View& v, const Inst& inst, bool cold, u32 caller_size, u32 taken_in, u32* callee) {
     Module* m = o->m;
@@ -81,10 +207,15 @@ bool wanted(Opt* o, const View& v, const Inst& inst, bool cold, u32 caller_size,
     *callee = s.body;
     if (to.always) return true;
     if (to.slots && (to.slots > MOST_SLOTS || taken_in + to.slots > MOST_SLOTS)) return false;
-    i32 size = static_cast<i32>(to.size) - 4 - static_cast<i32>(call->arg_count);
+    const i32 call_size = 6 + static_cast<i32>(call->arg_count);
+    i32 size = static_cast<i32>(to.size) - call_size;
     i32 most = cold ? SIZE_COLD : to.only_once ? SIZE_ONLY_ONCE : to.hint ? SIZE_HINT : SIZE_PLAIN;
     if (to.straight) most += most / 2;
     if (caller_size > SIZE_CALLER) most = SIZE_COLD;
+    if (size > most && most && size <= most * static_cast<i32>(LOOKED_AT) && call->arg_count) {
+        const u32 here = size_here(o, v, inst, body);
+        if (here != ~0u) size = static_cast<i32>(here) - call_size;
+    }
     return size <= most;
 }
 

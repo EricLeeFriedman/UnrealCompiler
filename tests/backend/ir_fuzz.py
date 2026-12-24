@@ -32,7 +32,7 @@ declare i32 @printf(ptr, ...)
 declare void @exit(i32)
 """ % "".join(chr(ord("a") + i % 26) for i in range(128))
 
-PASSES = "ipfrlbudtjhwsacmkn"  # (docs/backend/optimizer.md)
+PASSES = "ipfrlbudtjhwsacmkvn"  # (docs/backend/optimizer.md)
 WIDTHS = [1, 1, 2, 3, 5, 7, 8, 8, 9, 13, 16, 16, 17, 24, 25, 31, 32, 32, 32, 32, 33, 40, 45, 48, 57, 63, 64, 64, 64, 64, 65, 100, 128]
 X86 = {"<16 x i8>": [("sse2.packuswb.128", "<8 x i16>", "<8 x i16>"), ("ssse3.pshuf.b.128", "<16 x i8>", "<16 x i8>"), ("sse41.pblendvb", *["<16 x i8>"] * 3)],
        "<8 x i16>": [("sse2.pmulhu.w", "<8 x i16>", "<8 x i16>"), ("sse2.packssdw.128", "<4 x i32>", "<4 x i32>"), ("sse2.psrai.w", "<8 x i16>", "i32")],

@@ -25,7 +25,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PASSES = "ipfrlbudtjhwsacmkn"
+PASSES = "ipfrlbudtjhwsacmkvn"
 
 
 def check(backend, objrun, work, module, is_own):

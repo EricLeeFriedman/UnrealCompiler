@@ -164,7 +164,8 @@ of machine code can key on everything the code was made from.
 the test at its end (`opt_turn`), if the test is small and calls nothing. That is simple there because the
 variables are still in memory, so no value of the test is used outside it. After the rebuild, a block that holds only
 phis and a branch on one of them is passed by whoever comes to it with a constant (`opt_jumps`): that is what
-`a && b` leaves behind. Several such blocks may follow each other, and the last way in takes the branch along. A phi of
+`a && b` leaves behind. Several such blocks may follow each other, and the last ways in take the branch along (`decide_before`): several only when each
+compares something itself, because then the branch takes the comparison as it is. A phi of
 constants whose one use makes another number of it is a phi of those numbers (`compute_before`): a flag that is widened,
 compared and negated to mask something.
 
@@ -262,7 +263,7 @@ the instruction that takes it, if there is one; the generator then has one regis
 there, before the first of them: arithmetic, and a load over which nothing may write. It is not computed for nothing on the other ways, and does not keep a
 register until then. Not into a loop, and not when it would keep two values in its place. An address a constant distance
 from another (`&Array.Num`) is worked out in each block that needs it, when the other is there anyway. With this and what is said above of remainders
-and hash buckets, the main bodies of the functions of 173 of Unreal's modules have 0.9% more instructions than `-O2`'s; it was 2.2%.
+and hash buckets, the main bodies of the functions of 173 of Unreal's modules have 0.8% more instructions than `-O2`'s; it was 2.2%.
 
 **Compared again** (`opt_compare.cpp`). A branch whose condition was computed in another block has a comparison of its own again: the
 processor's flags do not last that long, and a number kept for it takes a register and a test.
@@ -273,7 +274,8 @@ something new, so it is run once more.
 **Two branches for two tests** (`opt_split` in `opt_flow.cpp`). The very last pass undoes what helped the others: a branch on the
 `and` or `or` of two compares becomes two branches, because the processor tests and branches in one step and would need three
 instructions to join the answers. A way out of a loop that carries values gets a block of its own, so their moves
-are not made in every round.
+are not made in every round. Ways from branches to a block whose phis are the same on all of them share one block before it
+(`find_shared`): `a.X == b.X && a.Y == b.Y && ...` says "no" in one place, not after each member.
 
 **Loops that do nothing** (`drop_loops` in `opt_flow.cpp`). A loop of one block that only makes numbers nothing else uses goes, when
 its counter is sure to reach its end (`comes_to_an_end`): that is what is left of the destructors of an array whose elements need none.

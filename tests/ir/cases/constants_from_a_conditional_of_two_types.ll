@@ -1,8 +1,6 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?F@@3HB" = internal constant i32 8, align 4
-
 @"?one@@3HC" = dso_local global i32 1, align 4
 
 define dso_local i32 @"?run@@YAHXZ"() {
@@ -92,28 +90,18 @@ L23:
 L24:
   %t29 = phi i32 [ 16, %L22 ], [ 0, %L23 ]
   %t30 = add nsw i32 %t27, %t29
-  br i1 true, label %L25, label %L26
+  %t31 = load double, ptr %v21, align 8
+  %t32 = fcmp oeq double 0x3FF8000000000000, %t31
+  br i1 %t32, label %L25, label %L26
 L25:
-  %t31 = sitofp i32 3 to double
   br label %L27
 L26:
   br label %L27
 L27:
-  %t32 = phi double [ %t31, %L25 ], [ 0x3FE0000000000000, %L26 ]
-  %t33 = sitofp i32 2 to double
-  %t34 = fdiv double %t32, %t33
-  %t35 = load double, ptr %v21, align 8
-  %t36 = fcmp oeq double %t34, %t35
-  br i1 %t36, label %L28, label %L29
-L28:
-  br label %L30
-L29:
-  br label %L30
-L30:
-  %t37 = phi i32 [ 32, %L28 ], [ 0, %L29 ]
-  %t38 = add nsw i32 %t30, %t37
-  %t39 = mul nsw i32 8, 64
-  %t40 = add nsw i32 %t38, %t39
-  ret i32 %t40
+  %t33 = phi i32 [ 32, %L25 ], [ 0, %L26 ]
+  %t34 = add nsw i32 %t30, %t33
+  %t35 = mul nsw i32 8, 64
+  %t36 = add nsw i32 %t34, %t35
+  ret i32 %t36
 }
 

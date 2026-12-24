@@ -45,8 +45,8 @@ L4:
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v28 = alloca [1 x i8], align 1
-  %t0 = call i32 @"?bytes@@YAHPEBX_K@Z"(ptr @.str.0, i64 4)
-  %t1 = call i32 @"?bytes@@YAHPEBX_K@Z"(ptr @.str.1, i64 2)
+  %t0 = call i32 @"?bytes@@YAHPEBX_K@Z"(ptr @"?Magic@@3HB", i64 4)
+  %t1 = call i32 @"?bytes@@YAHPEBX_K@Z"(ptr @"?Version@N@@3FB", i64 2)
   %t2 = add nsw i32 %t0, %t1
   %t3 = call i32 @"?g@S@@QEAAHXZ"(ptr %v28)
   %t4 = add nsw i32 %t2, %t3
@@ -78,7 +78,7 @@ L0:
 
 $"?Add@S@@SAHH@Z" = comdat any
 
-@.str.0 = private unnamed_addr constant [4 x i8] c"tesc", align 4
+@"?Magic@@3HB" = internal constant [4 x i8] c"tesc", align 4
 
-@.str.1 = private unnamed_addr constant [2 x i8] c"\02\00", align 2
+@"?Version@N@@3FB" = internal constant [2 x i8] c"\02\00", align 2
 

@@ -1,0 +1,20 @@
+// What clang folds of the built-ins of <cmath> and <cstdlib>: initializers, a template argument and a bound.
+double a = __builtin_fabs(-2.0);
+float b = __builtin_fabsf(-3);
+double c = __builtin_copysign(2.0, -0.0);
+double d = __builtin_fmin(0.0, -0.0);
+double e = __builtin_fmax(-0.0, 0.0);
+double f = __builtin_fmin(__builtin_nan(""), 1.5);
+double g = __builtin_fmax(2.5, __builtin_nan(""));
+double h = __builtin_fmin(__builtin_nan("1"), __builtin_nan("3"));
+double i = __builtin_fabs(-__builtin_nan("7"));
+float j = __builtin_copysignf(1.5f, -__builtin_nanf(""));
+long long k = __builtin_llabs(-5ll);
+int l = __builtin_isnan(__builtin_nanf("")) + 2 * __builtin_isinf(-__builtin_inff()) + 4 * __builtin_signbit(-0.0) + 8 * __builtin_isfinite(1.0);
+int m = 10 * __builtin_isnormal(1e-40f) + __builtin_isnormal(1e-40);
+int n = __builtin_fpclassify(10, 11, 12, 13, 14, 1e-40f) + 100 * __builtin_fpclassify(10, 11, 12, 13, 14, -0.0);
+bool o = __builtin_isunordered(1.0, __builtin_nan("")) && !__builtin_islessgreater(1.0, 1.0) && __builtin_isgreaterequal(2.0f, 2);
+template <int N> struct Held { static constexpr int value = N; };
+int p = Held<__builtin_abs(-3) + (__builtin_fabs(-1.0) == 1.0)>::value;
+char q[__builtin_abs(-4)];
+int run() { return p + static_cast<int>(a + b + k) + static_cast<int>(sizeof(q)); }

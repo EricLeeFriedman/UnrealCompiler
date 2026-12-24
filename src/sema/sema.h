@@ -178,6 +178,10 @@ enum : u8 {
     kArgLambda = 10,   // TArg::reserved of a Value: the function a lambda that captures nothing converts to, "+[] { return 4; }":
                        // `value` the closure's type | where its object is in Sema::const_cells << 32, and `type` the pointer's
 };
+enum : u8 {
+    kArgFloating = 11,  // TArg::reserved of a Value: a floating number, "S<1.5f>": `value` the bits of the double it is, and
+                        // `type` its type, the parameter's
+};
 enum ArgumentLambda : u64 {
     kLambdaWrittenThere = 1,  // "B<[] { return 4; }>", or the default of a parameter
     kLambdaOfVariable = 2,    // "constexpr auto f = [] { return 4; };" and "B<f>"
@@ -412,6 +416,9 @@ struct SemaOptions {
     // comparison that accepts both.
     u32 mark_defaulted_values;
     u32 warnings;  // the kWarn bits of the warnings that are on: none unless -W flags turn them on
+    // 0: what clang-cl accepts is accepted, with its -fms-compatibility and -fms-extensions, as Unreal
+    // is built. 1: the standard's rules, as clang has them without those two.
+    u32 strict;
 };
 
 
@@ -549,6 +556,8 @@ enum class DiagCode : u16 {
     MemberNotAccessible,
     BaseNotAccessible,
     ValueReturnedFromVoid,
+    NoValueReturned,
+    FieldWithoutObject,
     CaseRepeated,
     CaseNotConstant,
     CaseBypassesVariable,
@@ -583,6 +592,9 @@ enum class DiagCode : u16 {
     UnusedButSetVariable,
     UnusedButSetParameter,
     UnusedComparison,
+    ShadowedLocal,
+    ShadowedMember,
+    ShadowedGlobal,
     ImplicitFallthrough,
     IncompleteType,
     IncompletePointee,
@@ -610,6 +622,7 @@ enum class DiagCode : u16 {
     ClassRedefined,
     UnionMembersInitialized,
     NarrowingConversion,
+    TooManyInitializers,
     DeclaresNothing,
     TypedefConflicting,
     InlineInBlock,
@@ -652,6 +665,10 @@ enum class DiagCode : u16 {
     AttributeNeedsExternalName,
     AttributeIndexOutOfBounds,
     AttributeArgumentCount,
+    PropertyWithoutAccessor,
+    AddressOfProperty,
+    ListForEllipsis,
+    OverloadedNameForEllipsis,
     Count,
 };
 struct SemaDiag {
@@ -727,6 +744,7 @@ struct Sema {
     HashMap<u64, u64> mangled;          // a declaration | instance << 32 to sema_mangle's name: its length << 32
                                         //   | where it starts in mangled_text (only one that is found)
     Array<char> mangled_text;
+    bool names_constants;           // inside sema_mangle_constant
     HashMap<u64, u64> static_closures;  // an instance to whether the generator finds it names a lambda or class
                                         //   of one object file alone (names_static_closure in ir_emit.cpp): 1 if
                                         //   so | lambda_functions.count << 1 when that was found
@@ -1031,6 +1049,9 @@ bool sema_mangle_special(Sema* s, QualType record, u32 kind, bool is_virtual, Ar
 // for its function, or 0. False, with nothing written, for what is not mangled yet: see
 // sema_mangle.cpp.
 bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out);
+// The same for a variable of a namespace, a const one of this object file's own too, which sema_mangle gives no name while only its
+// value is used: for one whose address is wanted. (sema_mangle gives it that name from then on.)
+bool sema_mangle_constant(Sema* s, u32 decl, Arena* out);
 // The name of the static local variable `var`, declared in the outermost block of function
 // `fn`: "?v@?1??f@@YAHXZ@4HA". `type` is its type where the caller knows it ("static auto v =
 // ...", deduced in the body), else 0. False if it has none here (a type not named yet).

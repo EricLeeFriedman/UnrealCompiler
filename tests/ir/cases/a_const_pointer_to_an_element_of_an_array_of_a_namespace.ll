@@ -5,6 +5,10 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?plain@@3PAHA" = dso_local global [5 x i32] [i32 9, i32 8, i32 7, i32 6, i32 5], align 4
 
+@"?b@@3QEBHEB" = internal constant <{ ptr }> <{ ptr getelementptr (i8, ptr @"?a@@3QBHB", i64 4) }>, align 8
+
+@"?c@@3QEAHEA" = internal constant <{ ptr }> <{ ptr getelementptr (i8, ptr @"?plain@@3PAHA", i64 12) }>, align 8
+
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %t0 = sext i32 1 to i64

@@ -107,3 +107,23 @@ void one_operand_an_object(Numbers n, Number i, Both b, ToScoped s, bool c) {
     auto x5 = c ? s : 2;
     auto x6 = c ? 2.5 : i;
 }
+
+namespace statements {
+struct Index { operator int() const; operator long() const; };
+struct Place { operator int*() const; operator long*() const; };
+struct Null { operator decltype(nullptr)() const; operator int*() const; };
+struct Volatile { operator int() volatile; operator int*() const volatile; };
+int numbers[9];
+void all(Index i, Place p, int* q, Null n, void* v, Volatile& w, bool c) {
+    numbers[i];         // error
+    (void)numbers[i];   // error
+    q[i];               // error
+    p[1];               // error
+    (void)numbers[2];
+    if (n) return;
+    v = c ? n : v;
+    v = c ? v : n;
+    c = !n || n == v || n == nullptr || w == q || w != nullptr;
+    c = n == 0;         // error
+}
+}

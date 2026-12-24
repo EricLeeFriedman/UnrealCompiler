@@ -1,0 +1,34 @@
+// A lambda that captures nothing where a bool is wanted: its pointer to a function is not null.
+namespace n0 {
+struct S{}; int g(bool b) { return b?1:5; } int g(S) { return 2; }
+static int t1() { return g([](int){}); }
+static int t2(){ bool b=[]{}; int r=b; if([]{}) r+=2; r+= !+[]{} ? 4:0; r+= ![]{} ? 8:16; r+=([]{}&&true)*32; return r; }
+int h(const bool& b){return b?3:4;}
+static int t3(){return h([]{});}
+static int t4(){ auto l=[](int x){return x;}; bool b=l; return g(l)+b*10+(l&&true)*100+(l?1000:0)+static_cast<bool>(l)*10000; }
+bool f5(){ return [](int){}; } struct M{bool b; M():b([]{}){} };
+static int t5(){ M m; bool a[2]={+[]{}!=nullptr}; return f5()+m.b*10+a[0]*100+a[1]*1000; }
+int g106(const int*&) { return 1; } int g106(bool) { return 2; } int g115(S) { return 1; } template<class T1> int g115(bool b,T1) { return b?2:0; } template<class T1> int g115(wchar_t&,T1&) { return 3; } int gTI; 
+static int t6() { return g106([](int){})*10+ g115([](int){}, gTI); }
+}
+namespace n1 {
+static int t1(){ auto l=[](int x){return x;}; return static_cast<bool>(l); }
+static int t2(){ auto l=[](int x){return x;}; return (bool)l; }
+static int t3(){ auto l=[](int x){return x;}; return bool(l); }
+static int t4(){ auto l=[](int x){return x;}; return (l?1000:0)+(l&&true); }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    h = add(h, n0::t6());
+    h = add(h, n1::t1());
+    h = add(h, n1::t2());
+    h = add(h, n1::t3());
+    h = add(h, n1::t4());
+    return static_cast<int>(h & 0x7fffffffu);
+}

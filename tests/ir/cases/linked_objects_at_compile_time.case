@@ -1,0 +1,72 @@
+namespace m5 {
+struct N { int a; N* next; }; constexpr int f() { N x{1, nullptr}; N y{2, &x}; N z{3, &y}; int s = 0; for (N* p = &z; p; p = p->next) s = s * 10 + p->a; N** pp = &z.next; *pp = &x; return s + (z.next == &x); } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace a6 {
+struct N { int a; N* next; }; constexpr int f() { N x{1, nullptr}; N y{2, nullptr}; N** pp = &y.next; *pp = &x; return y.next->a + (y.next == &x) * 4; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace v3 {
+struct S { int v = 0; constexpr S& operator=(const S& o) { if (this != &o) v = o.v + 1; return *this; } }; constexpr int f() { S a, b; a.v = 3; b.v = 5; a = a; int r = a.v; a = b; return r * 10 + a.v; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace v5 {
+struct L { struct N { int v; N* next; N* prev; }; N n[4] = {}; N* head = nullptr; int used = 0; constexpr void push(int v) { N* x = &n[used++]; x->v = v; x->next = head; if (head) head->prev = x; head = x; } constexpr int sum() const { int s = 0; for (const N* p = head; p != nullptr; p = p->next) s = s * 10 + p->v; return s; } constexpr void pop() { head = head->next; head->prev = nullptr; } }; constexpr int f() { L l; l.push(1); l.push(2); l.push(3); l.pop(); return l.sum(); } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace v6 {
+struct T { int k; T* l = nullptr; T* r = nullptr; }; constexpr void ins(T** root, T* n) { while (*root) root = n->k < (*root)->k ? &(*root)->l : &(*root)->r; *root = n; } constexpr int walk(const T* t) { return t ? walk(t->l) * 10 + t->k + walk(t->r) * 100 : 0; } constexpr int f() { T a{2}, b{1}, c{3}; T* root = nullptr; ins(&root, &a); ins(&root, &b); ins(&root, &c); return walk(root); } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace b6 {
+struct S { int v = 0; constexpr bool is(const S& o) const { return this == &o; } constexpr bool isp(const S* o) const { return this == o; } }; constexpr int f() { S a, b; return a.is(a) + a.is(b) * 2 + a.isp(&a) * 4 + a.isp(&b) * 8 + 16; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace b9 {
+struct T { int k; T* l = nullptr; }; constexpr int f() { T a{2}; T b{3, &a}; T* p = &b; T** r = &p; r = &(*r)->l; return (*r)->k; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace d1 {
+struct A { int a = 1; }; struct B { int b = 2; constexpr bool same(const B* o) const { return this == o; } }; struct D : A, B { int d = 3; constexpr bool mine(const D* o) const { return o == this; } }; constexpr int f() { D d, x; B& r = d; const B* p = &d; D* q = &d; return (p == &r) + (q == p) * 2 + d.same(&d) * 4 + d.same(&r) * 8 + d.mine(q) * 16 + d.same(&x) * 32 + (p != &x) * 64 + (static_cast<const D*>(p) == q) * 128; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace d2 {
+struct S { int v = 0; constexpr operator int() const { return 1; } constexpr bool is(const S& o) const { return this == &o; } constexpr bool nn() const { return this != nullptr; } }; constexpr int f() { S a, b; return a.is(a) + a.is(b) * 2 + a.nn() * 4; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace d3 {
+struct N { N* next = this; int v = 1; constexpr N* self() { return this; } }; constexpr int f() { N a; a.v = 5; return a.self()->v * 10 + (a.self() == &a); } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace d4 {
+struct R { R* next; R* prev; int v; constexpr R(int x) : next(this), prev(this), v(x) {} constexpr void link(R* n) { n->next = this; n->prev = prev; prev->next = n; prev = n; } constexpr bool alone() const { return next == this; } }; constexpr int f() { R h(0), a(1), b(2); int e = h.alone(); h.link(&a); h.link(&b); int s = 0; for (R* p = h.next; p != &h; p = p->next) s = s * 10 + p->v; return s * 10 + e + h.alone() * 5; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace h12 {
+struct O { int n = 0; O* parent = nullptr; O* kids[3] = {}; int count = 0; constexpr void add(O* k) { kids[count++] = k; k->parent = this; } constexpr int total() const { int s = n; for (int i = 0; i < count; ++i) s += kids[i]->total(); return s; } }; constexpr int f() { O r, a, b, c; r.n = 1; a.n = 2; b.n = 3; c.n = 4; r.add(&a); r.add(&b); a.add(&c); return r.total() * 10 + (c.parent->parent == &r); } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace h14 {
+struct B { int b = 1; }; struct C { int c = 2; }; struct D : B, C { int d = 3; constexpr C* asC() { return this; } }; constexpr int g(C* c) { c->c = 8; return static_cast<D*>(c)->d; } constexpr int f() { D d; C* c = d.asC(); int r = g(c) + g(&d); return r * 10 + d.c + (c == &d); } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace h15 {
+template <class D> struct Crtp { constexpr int go() { D* d = static_cast<D*>(this); d->n += 2; return d->n; } }; struct X : Crtp<X> { int n = 5; }; constexpr int f() { X x; return x.go() + x.go(); } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace i2 {
+struct B { int b = 1; }; struct C { int c = 2; }; struct D : B, C { int d = 3; }; constexpr int f() { D d; C* c = &d; return static_cast<D*>(c)->d; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace g1 {
+struct N { int v = 1; constexpr N* self() { return this; } constexpr int get() const { return v; } }; constexpr int f() { N a; return a.self()->get(); } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace g5 {
+struct N { int v = 1; constexpr N* self() { return this; } }; constexpr int f() { N a; a.self()->v = 6; return a.v; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+int run() {
+    unsigned r = 0;
+    r = r * 31 + static_cast<unsigned>(m5::run());
+    r = r * 31 + static_cast<unsigned>(a6::run());
+    r = r * 31 + static_cast<unsigned>(v3::run());
+    r = r * 31 + static_cast<unsigned>(v5::run());
+    r = r * 31 + static_cast<unsigned>(v6::run());
+    r = r * 31 + static_cast<unsigned>(b6::run());
+    r = r * 31 + static_cast<unsigned>(b9::run());
+    r = r * 31 + static_cast<unsigned>(d1::run());
+    r = r * 31 + static_cast<unsigned>(d2::run());
+    r = r * 31 + static_cast<unsigned>(d3::run());
+    r = r * 31 + static_cast<unsigned>(d4::run());
+    r = r * 31 + static_cast<unsigned>(h12::run());
+    r = r * 31 + static_cast<unsigned>(h14::run());
+    r = r * 31 + static_cast<unsigned>(h15::run());
+    r = r * 31 + static_cast<unsigned>(i2::run());
+    r = r * 31 + static_cast<unsigned>(g1::run());
+    r = r * 31 + static_cast<unsigned>(g5::run());
+    return static_cast<int>(r);
+}

@@ -1,0 +1,60 @@
+// A list of one object as an argument and a result: for its class, a base, and an array with more elements.
+namespace n0 {
+struct B{int q;}; struct D:B{int w;}; struct S{int v; S(int x):v(x){} S(const S& o):v(o.v+1){} S(S&& o):v(o.v+2){}}; struct T:S{T(int x):S(x){}}; struct FB{int k; FB(const B& b):k(b.q){}};
+int g2(const D(&)[4]) { return 1; } int g2(B b) { return b.q; }
+static int t2(){D d; d.q=5; d.w=6; return g2({d});}
+int h(S s){return s.v;} int k(const S& s){return s.v;} int l(S&& s){return s.v;} int l(FB){return 90;}
+static int t3(){T t(10); return h({t})*10000+k({t})*100+l({T(3)});}
+int m(B){return 1;} int m(FB){return 2;}
+static int t4(){D d{}; return m({d});}
+struct P{operator int()const{return 3;}}; struct Q:P{int z;};
+int n(P){return 1;} int n(long){return 2;}
+static int t5(){Q q{}; return n({q});}
+int o(const B&){return 1;} int o(B&&){return 2;}
+static int t6(){D d{}; return o({d})*10+o({D{}});}
+int p(const D(&)[2]){return 1;} int p(const D(&)[1]){return 2;}
+static int t7(){D d{}; return p({d});}
+}
+namespace n1 {
+int log=0; struct S{int v; S(int x):v(x){} S(const S& o):v(o.v+1){log+=1;} S(S&& o):v(o.v+2){log+=10;}~S(){log+=100;}}; struct T:S{T(int x):S(x){}};
+struct W{int v; W(const S& s):v(s.v){} void m(const S& s){v=s.v;} static int st(S&& s){return s.v;} int operator()(const S&s){return s.v;} int operator[](const S&s){return s.v;} void operator=(const S& s){v=s.v;}};
+struct N{const S& r;}; template<class U> int tf(const U& u, const S& s){return s.v;}
+static int t1(){ {T t(10); W w({t}); log+=w.v*10000;} int r=log; log=0; return r;}
+static int t2(){ {T t(10); W w(S(3)); w.m({t}); log+=w.v*10000; w.m({T(7)}); log+=w.v*10000;} int r=log; log=0; return r;}
+static int t3(){ {T t(10); W w(S(3)); log+=w({t})*10000; log+=W::st({T(7)})*10000; w={t}; log+=w.v*10000;} int r=log; log=0; return r;}
+static int t4(){ {T t(10); const S& s={t}; log+=s.v*10000; const S& u{t}; log+=u.v*10000; S&& q={T(4)}; log+=q.v*10000;} int r=log; log=0; return r;}
+static int t5(){ {T t(10); N n{t}; log+=n.r.v*10000; N m{{t}}; log+=m.r.v*10000; log+=tf(1,{t})*10000;} int r=log; log=0; return r;}
+struct R{const S& s; R(const S& x):s{x}{} }; const S& gt(T& t){ return {t}; }
+static int t6(){ {T t(10); R r(t); log+=r.s.v*10000; log+=gt(t).v*10000; } int r=log; log=0; return r;}
+static int t7(){ {T t(10); S s={t}; log+=s.v*10000; S u{t}; log+=u.v*10000; S* p=new S{t}; log+=p->v*10000;} int r=log; log=0; return r;}
+int gi=5; int& ri(int& x){ return {x}; } const S& rs(S& x){ return {x}; } struct V2{int a[2]; int& operator[](int i){return {a[i]};} S sm=1; const S& get()const{return {sm};} };
+static int t8(){ ri(gi)=7; V2 v={{1,2}}; v[1]=9; S q(3); log=0; int r=&rs(q)==&q; r+=(&v.get()==&v.sm)*10; log=0; return gi*1000+v.a[1]*100+r; }
+}
+namespace n2 {
+void fnv(int) {} int gi; int* gp;
+int g(const void*&&) { return 2; } int g(void* const&) { return 4; }
+int h(const void*) { return 2; } int h(void* const&) { return 4; }
+static int t9() { return g(fnv) * 100 + g(&gi) * 10 + g(gp); }
+static int t10() { return h(&gi) * 10 + h(gp); }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    h = add(h, n0::t6());
+    h = add(h, n0::t7());
+    h = add(h, n1::t1());
+    h = add(h, n1::t2());
+    h = add(h, n1::t3());
+    h = add(h, n1::t4());
+    h = add(h, n1::t5());
+    h = add(h, n1::t6());
+    h = add(h, n1::t7());
+    h = add(h, n1::t8());
+    h = add(h, n2::t9());
+    h = add(h, n2::t10());
+    return static_cast<int>(h & 0x7fffffffu);
+}

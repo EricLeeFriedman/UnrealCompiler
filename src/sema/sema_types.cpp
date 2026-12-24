@@ -589,7 +589,8 @@ void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
     // where the tokens before it are.
     while (tok != 0 && tok < s->p->toks.count && s->p->toks.data[tok].loc >= kPpScratchBase) --tok;
     // A warning in a system header is not the project's to fix (clang does the same).
-    if (severity == DiagSeverity::Warning && tok < s->p->toks.count && pp_in_system_header(s->p->pp, s->p->toks.data[tok].loc)) return;
+    // (Narrowing is a warning of clang's that is an error unless told otherwise.)
+    if ((severity == DiagSeverity::Warning || code == DiagCode::NarrowingConversion) && tok < s->p->toks.count && pp_in_system_header(s->p->pp, s->p->toks.data[tok].loc)) return;
     if (s->diags.arena == nullptr) s->diags.init(&s->arena);
     if (s->diags.count >= kMaxDiags) return;
     for (u32 i = 0; i < s->diags.count; ++i) {
@@ -814,6 +815,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UsingNamespaceDeclaration: return "a using-declaration that names a namespace";
         case DiagCode::BaseNotAccessible: return "a conversion to or from a private or protected base where it is not accessible";
         case DiagCode::ValueReturnedFromVoid: return "a value is returned from a function that returns none";
+        case DiagCode::FieldWithoutObject: return "a member that is not static is named where there is no object";
+        case DiagCode::NoValueReturned: return "\"return;\" in a function that returns a value";
         case DiagCode::CaseRepeated: return "a case of this value is in the switch already";
         case DiagCode::CaseNotConstant: return "the value of a case is not a constant";
         case DiagCode::CaseBypassesVariable: return "the switch jumps to this label past the declaration of a variable that is initialized or has a non-trivial constructor or destructor";
@@ -858,6 +861,9 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UnusedParameter: return "unused parameter";
         case DiagCode::UnusedButSetVariable: return "a local variable is given values that are never read";
         case DiagCode::UnusedComparison: return "the result of this comparison is thrown away";
+        case DiagCode::ShadowedLocal: return "this declaration hides a local variable or parameter";
+        case DiagCode::ShadowedMember: return "this declaration hides a member of the class";
+        case DiagCode::ShadowedGlobal: return "this declaration hides a variable of a namespace";
         case DiagCode::UnusedButSetParameter: return "a parameter is given values that are never read";
         case DiagCode::DeprecatedDeclaration: return "a function, variable or member marked deprecated is used";
         case DiagCode::UnusedVariable: return "a local variable is never used";
@@ -876,6 +882,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::OperatorNeedsClassParameter: return "an operator function needs a parameter of class or enumeration type";
         case DiagCode::DeclaresNothing: return "a declaration that declares nothing";
         case DiagCode::NarrowingConversion: return "non-constant-expression cannot be narrowed in initializer list";
+        case DiagCode::TooManyInitializers: return "more initializers than there is something to initialize";
         case DiagCode::UnionMembersInitialized: return "more than one member of a union has a default member initializer";
         case DiagCode::ClassRedefined: return "a class is defined twice in one scope";
         case DiagCode::AnonymousBitFieldInit: return "an unnamed bit-field cannot have a default member initializer";
@@ -890,10 +897,14 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::AttributeNeedsExternalName: return "this attribute needs a variable or function that other files can see";
         case DiagCode::AttributeIndexOutOfBounds: return "this attribute names a parameter that the function does not have";
         case DiagCode::AttributeArgumentCount: return "this attribute does not take that number of arguments";
+        case DiagCode::ListForEllipsis: return "a list in braces cannot be passed to \"...\"";
+        case DiagCode::OverloadedNameForEllipsis: return "the name of an overloaded function passed to \"...\" does not say which one";
         case DiagCode::MemberRedeclared: return "a member of this name, or a function with these parameters, is already declared in the class";
         case DiagCode::SpecifiersDoNotFit: return "these specifiers do not go together, or not with this declaration";
         case DiagCode::SpecialFunctionForm: return "a constructor, destructor, conversion or operator function cannot be declared so";
         case DiagCode::FunctionQualifiers: return "only a member function that is not static takes const, volatile, & or && after its parameters";
+        case DiagCode::PropertyWithoutAccessor: return "this property declares no get or put function for what is done with it";
+        case DiagCode::AddressOfProperty: return "a property has no address";
         case DiagCode::NotVirtual: return "\"= 0\", override and final are for a virtual function, and override for one that overrides another";
         case DiagCode::OverridesFinal: return "this function overrides one that is final";
         case DiagCode::OverridesOtherReturn: return "a virtual function returns another type than the function it overrides";

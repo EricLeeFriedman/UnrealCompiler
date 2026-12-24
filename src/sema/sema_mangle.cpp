@@ -1487,15 +1487,9 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false) {
     put(m, '@');
     const Node& ln = p->nodes.data[lambda];
     u32 param = ln.ref;
-    for (u32 i = 0; i < ln.op; ++i, param = p->decls.data[param].next) {
-        QualType type = param != 0 ? decl_type(s, param, call) : 0;
-        TArg given = {};
-        if (bound && (type == 0 || is_unresolved(s, type)) && find_whole_binding(s, call, param, &given) && given.kind == ArgKind::Type) type = given.type;
-        if (type == 0 || is_unresolved(s, type)) {
-            if (!is_generic) return false;
-            put(m, str_lit("<auto>@"));
-            continue;
-        }
+    u32 written = 0;
+    const auto put_parameter = [&](QualType type) {
+        ++written;
         // A type written before, of more than one character, is written by its place.
         QualType key = canonical(s, type);
         bool seen = false;
@@ -1505,12 +1499,35 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false) {
                 seen = true;
             }
         }
-        if (seen) continue;
+        if (seen) return true;
         u64 before = m->out->pos;
         if (!put_type(m, key, true)) return false;
         if (m->out->pos - before > 1 && m->type_count < 10) m->types[m->type_count++] = key;
+        return true;
+    };
+    for (u32 i = 0; i < ln.op; ++i, param = p->decls.data[param].next) {
+        QualType type = param != 0 ? decl_type(s, param, call) : 0;
+        TArg given = {};
+        if (bound && (type == 0 || is_unresolved(s, type)) && find_whole_binding(s, call, param, &given)) {
+            if (given.kind == ArgKind::Pack) {
+                // (A pack: a parameter for each of its elements.)
+                for (u32 k = 0; k < pack_count(given); ++k) {
+                    const TArg element = s->targs.data[pack_first(given) + k];
+                    if (element.kind != ArgKind::Type || element.type == 0 || !put_parameter(element.type)) return false;
+                }
+                continue;
+            }
+            if (given.kind == ArgKind::Type) type = given.type;
+        }
+        if (type == 0 || is_unresolved(s, type)) {
+            if (!is_generic) return false;
+            put(m, str_lit("<auto>@"));
+            ++written;
+            continue;
+        }
+        if (!put_parameter(type)) return false;
     }
-    put(m, ln.op == 0 ? str_lit("XZ") : str_lit("@Z"));
+    put(m, written == 0 ? str_lit("XZ") : str_lit("@Z"));
     return true;
 }
 

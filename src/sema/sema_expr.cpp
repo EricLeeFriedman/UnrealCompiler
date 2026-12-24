@@ -4531,6 +4531,7 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
         *inst = type_of(s, body_local_class(t, home)).d;
     }
     *decl = n.ref;
+    if (pushed != 0 && *inst != 0 && s->insts.data[*inst].call_params != 0) return true;
     if (t->body_inst != 0 && ((*inst == 0 && !outside && decl_is_dependent(s, n.ref)) || (s->p->decls.data[n.ref].flags & kDeclLocal))) {
         // In an instance: the function's parameters and locals are read with the instance's
         // arguments (for a member template, those are more than its class's), and so is

@@ -5755,7 +5755,10 @@ u32 bind_call_subs(Sema* s, u32 inst) {
             PackSub sub = {};
             sub.param = s->call_params.data[in.call_params - 1 + k];
             sub.arg = s->targs.data[in.first_bind + k];
-            s->pack_subs.push(sub);
+            // (A pack that an expansion being read has at one element stays so.)
+            bool at_element = false;
+            for (u32 j = 0; j < before && sub.arg.kind == ArgKind::Pack; ++j) at_element = at_element || (s->pack_subs.data[j].param == sub.param && s->pack_subs.data[j].arg.kind != ArgKind::Pack);
+            if (!at_element) s->pack_subs.push(sub);
         }
     }
     return s->pack_subs.count - before;

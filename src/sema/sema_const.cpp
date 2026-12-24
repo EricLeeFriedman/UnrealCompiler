@@ -10295,7 +10295,9 @@ bool enumerator_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 if (init != 0) {
                     Eval e = {s, Env{inst, one}, Why::None, nullptr, 0};
                     Value v = {};
+                    const u32 call_subs = bind_call_subs(s, inst);
                     ok = eval_operand(&e, init, Tok::None, &v, 1) && !is_record_value(s, v);
+                    s->pack_subs.truncate(s->pack_subs.count - call_subs);
                     reason = e.why;
                     if (ok) bits = v.is_unsigned || v.width == 64 ? v.bits : static_cast<u64>(value_signed(v));
                 } else if (have_previous) {
@@ -10691,7 +10693,11 @@ bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     Eval e = {s, env, Why::None, nullptr, 0};
     // (A floating value is the evaluator's own: what asks for a value here reads its bits as
     // an integer's.)
-    if (eval(&e, node, out, 0) && !own_kind(s, *out)) return true;
+    // (In a class of a generic lambda's body, "int c[sizeof...(x)];": with the types of its call.)
+    const u32 call_subs = bind_call_subs(s, env.inst);
+    const bool known = eval(&e, node, out, 0) && !own_kind(s, *out);
+    s->pack_subs.truncate(s->pack_subs.count - call_subs);
+    if (known) return true;
     *why = e.why == Why::None ? Why::Constant : e.why;
     return false;
 }

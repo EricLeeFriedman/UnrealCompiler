@@ -1,0 +1,25 @@
+// A static member function whose parameters are its class's pack, called where a constant is needed;
+// a chain of using-declarations a dozen classes deep; and a conditional of two objects of a class
+// that is not defined.
+typedef unsigned long long Size;
+template <class A, class B> struct Second { typedef B type; };
+template <class... Ts> struct Layout { static constexpr Size add(Size s) { return s; } };
+template <class N, class... Ts> struct Layout<N, Ts...> : Layout<Ts...> {
+    typedef Layout<Ts...> Parent;
+    static constexpr Size add(Size s, Size count, typename Second<Ts, Size>::type... rest) { return Parent::add(s + sizeof(N) * count, rest...); }
+};
+struct Attribute { enum { kOne = Layout<int, char, double>::add(8, 1, 2, 3), kTwo = Layout<short>::add(0, 4) }; int slots[kOne - 30]; };
+template <int N> struct Token {};
+template <int N> struct Chain : Chain<N - 1> {
+    using Chain<N - 1>::get;
+    static int get(Token<N>) { return N; }
+};
+template <> struct Chain<0> { static int get(Token<0>) { return 100; } };
+struct Never;
+const Never& either(bool c, const Never& a, const Never& b) { return c ? a : b; }
+int run() {
+    int x = 0, y = 0;
+    const Never& a = reinterpret_cast<const Never&>(x);
+    const Never& b = reinterpret_cast<const Never&>(y);
+    return Attribute::kOne + 100 * Attribute::kTwo + static_cast<int>(sizeof(Attribute)) + Chain<12>::get(Token<0>()) + 1000 * Chain<12>::get(Token<7>()) + 100000 * (&either(true, a, b) == &a);
+}

@@ -1,0 +1,43 @@
+// "template <> struct A<int>::B {...}": the B of that instance alone, named by the instance or an alias.
+template <class T> struct Manager {
+    struct Result {
+        T t;
+        int own() { return 1; }
+        enum { kKind = 1 };
+    };
+    Result* held;
+    int kind() { return Result::kKind + held->own(); }
+};
+struct Loop { int z; };
+typedef Manager<Loop> LoopManager;
+template <> struct Manager<int>::Result {
+    int a[4];
+    enum { kKind = 2 };
+    int own() { return a[1]; }
+};
+template <> class LoopManager::Result {
+    Loop* m;
+    int l;
+    bool marked = false;
+public:
+    enum { kKind = 3 };
+    explicit Result(Loop& m, int l) : m(&m), l(l) {}
+    ~Result() { m->z = 50; }
+    void mark() { marked = true; }
+    int own() { return m->z + l + marked; }
+};
+int run() {
+    Manager<int>::Result i = {{4, 5, 6, 7}};
+    Manager<int> mi = {&i};
+    Manager<char>::Result c = {'a'};
+    Manager<char> mc = {&c};
+    Loop loop = {8};
+    int r = 0;
+    {
+        LoopManager::Result l(loop, 3);
+        l.mark();
+        LoopManager ml = {&l};
+        r = ml.kind();
+    }
+    return r + 100 * mi.kind() + 1000 * mc.kind() + 10000 * loop.z + static_cast<int>(sizeof(Manager<int>::Result) + sizeof(Manager<char>::Result));
+}

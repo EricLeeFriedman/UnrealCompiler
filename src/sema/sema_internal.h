@@ -520,6 +520,9 @@ constexpr u32 kUnsettledSet = 0xFFFFFFFFu;
 // address_set of an argument that names overloaded functions: Sema::type_lists holds at `address_inst` how many, then the pointer to each.
 constexpr u32 kFunctionSet = 0xFFFFFFFEu;
 
+// The most types Expr::list_row_elems holds.
+constexpr u32 kMaxListRowElems = 64;
+
 struct Expr {
     QualType type;
     u8 category;
@@ -551,6 +554,12 @@ struct Expr {
                         // or a null pointer constant: where their types start in Sema::type_lists,
                         // + 1, each a reference for one that is not a prvalue (an lvalue's "T&", an
                         // xvalue's "T&&"), 0 for "{}"; 0 if not recorded
+    u32 list_row_elems; // where every initializer is a list, "{{1, s}, {2, s}}": the types of what the first
+                        // list_row_count of them hold, list_row_size each, as list_elems has them; 0 if
+                        // not recorded
+    u8 list_row_count;
+    u8 list_row_size;
+    u64 list_row_nulls; // bit i set: the i-th of those is a null pointer constant, as list_nulls
     QualType list_inner;  // its only initializer is a list of one initializer that is not a list,
                           // "{{i}}": that one's type, a reference for one that is not a prvalue; 0 if not
     QualType list_inner_first;  // its only initializer is a list of two or more whose first is not a

@@ -1,0 +1,35 @@
+// The function an overloaded name says, by the pointer type it is converted to: "D(f)", "(D)f",
+// static_cast, a template's name with arguments, a pointer to member, and a member beside
+// templates of its name.
+int over(int) { return 1; }
+int over(char) { return 2; }
+using D = int (*)(int);
+template <class F> struct Kept { F f; Kept(int, F f) : f(f) {} };
+struct S {
+    static int part(int) { return 3; }
+    static int part(char) { return 4; }
+    D a() { return D(part); }
+    D b() { return static_cast<D>(&S::part); }
+    Kept<D> c() { return Kept<D>(1, D(part)); }
+};
+template <bool B> struct When {};
+template <> struct When<true> { using type = int; };
+template <class T, typename When<sizeof(T) == 4>::type = 0> int size_of() { return 40; }
+template <class T, typename When<sizeof(T) != 4>::type = 0> int size_of() { return 50; }
+using None = int (*)();
+struct M { int f(int) { return 5; } int f(char) { return 6; } };
+using MP = int (M::*)(char);
+template <class K> struct Tree {
+    int a = 0;
+    template <class N> void drop(N* n) { a = *n; }
+    void drop(int n, unsigned l) { a += n * static_cast<int>(l); }
+    void visit(void (Tree::*f)(int, unsigned)) { (this->*f)(2, 3); }
+    void clear() { visit(&Tree::drop); }
+};
+int run() {
+    S s;
+    M m;
+    Tree<int> t;
+    t.clear();
+    return D(over)(1) + ((D)over)(1) + D{over}(1) + s.a()(1) + s.b()(1) + s.c().f(1) + None(size_of<char>)() + None(size_of<int>)() + (m.*MP(&M::f))('a') + 1000 * t.a;
+}

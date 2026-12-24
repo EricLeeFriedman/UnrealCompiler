@@ -1,0 +1,33 @@
+// Which of several functions a list of lists is for: by whether each inner list makes the element,
+// of a std::initializer_list, of an array or of a class.
+namespace std {
+template <class T> struct initializer_list {
+    const T* b;
+    const T* e;
+    constexpr initializer_list() : b(nullptr), e(nullptr) {}
+    const T* begin() const { return b; }
+    const T* end() const { return e; }
+};
+}  // namespace std
+struct Str { int n; Str(const char*) : n(1) {} Str(const Str& o) : n(o.n) {} };
+struct Tag { int n; Tag(int n) : n(n) {} Tag(const Tag& o) : n(o.n) {} };
+struct Attr { void* p; Attr() = default; explicit Attr(void* q) : p(q) {} };
+template <class A, class B> struct Pair { A a; B b; Pair(const A& a, const B& b) : a(a), b(b) {} };
+template <class T> struct Ref {
+    unsigned long long n;
+    Ref(std::initializer_list<T> l) : n(static_cast<unsigned long long>(l.end() - l.begin())) {}
+};
+template <class T> struct Arr {
+    unsigned long long n;
+    template <unsigned long long N> Arr(const T (&)[N]) : n(N) {}
+};
+int f(Ref<Pair<unsigned, Str>> r) { return 10 + static_cast<int>(r.n); }
+int f(Ref<Pair<unsigned, Tag>> r) { return 20 + static_cast<int>(r.n); }
+struct Both { int a; Str b; };
+int h(Arr<Attr> r) { return 50 + static_cast<int>(r.n); }
+int h(Both b) { return 60 + b.a; }
+int run() {
+    Str s("a");
+    Tag t(3);
+    return f({{1u, s}}) + f({{1u, t}, {2u, t}, {3u, t}}) + 100 * h({5, s});
+}

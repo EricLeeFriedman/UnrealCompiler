@@ -7693,6 +7693,74 @@ static int number_test_builtin_call(Eval* e, Str text, u32 first_arg, Value* out
     return 1;
 }
 
+// "__builtin_popcount(n)", "__builtin_clz(n)", "__builtin_bswap32(n)" and the rest that count or move bits, which clang folds.
+// 1, -1 and 0 as floating_builtin_call says. (A count of the zeros of 0 is no constant.)
+static int bit_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u32 depth) {
+    Sema* s = e->s;
+    enum Op : u8 { Ones, Leading, Trailing, FirstSet, SignBits, Parity, Bytes, Bits, Left, Right };
+    struct Named {
+        const char* name;
+        Op op;
+        u8 width;
+    };
+    static const Named kNamed[] = {
+        {"popcount", Ones, 32},       {"popcountl", Ones, 32},       {"popcountll", Ones, 64},     {"clz", Leading, 32},
+        {"clzl", Leading, 32},        {"clzll", Leading, 64},        {"ctz", Trailing, 32},        {"ctzl", Trailing, 32},
+        {"ctzll", Trailing, 64},      {"ffs", FirstSet, 32},         {"ffsl", FirstSet, 32},       {"ffsll", FirstSet, 64},
+        {"clrsb", SignBits, 32},      {"clrsbl", SignBits, 32},      {"clrsbll", SignBits, 64},    {"parity", Parity, 32},
+        {"parityl", Parity, 32},      {"parityll", Parity, 64},      {"bswap16", Bytes, 16},       {"bswap32", Bytes, 32},
+        {"bswap64", Bytes, 64},       {"bitreverse8", Bits, 8},      {"bitreverse16", Bits, 16},   {"bitreverse32", Bits, 32},
+        {"bitreverse64", Bits, 64},   {"rotateleft8", Left, 8},      {"rotateleft16", Left, 16},   {"rotateleft32", Left, 32},
+        {"rotateleft64", Left, 64},   {"rotateright8", Right, 8},    {"rotateright16", Right, 16}, {"rotateright32", Right, 32},
+        {"rotateright64", Right, 64},
+    };
+    const Str stem = {text.data + 10, text.len - 10};
+    const Named* named = nullptr;
+    for (const Named& one : kNamed) {
+        if (str_eq(stem, str_from_cstr(one.name))) named = &one;
+    }
+    if (named == nullptr) return 0;
+    const u32 width = named->width;
+    const u64 mask = ~u64{0} >> (64 - width);
+    const u32 wanted = named->op == Left || named->op == Right ? 2 : 1;
+    u64 given[2] = {};
+    u32 count = 0;
+    for (u32 arg = first_arg; arg != 0; arg = s->p->nodes.data[arg].next) {
+        Value v = {};
+        if (count == wanted || !eval(e, arg, &v, depth + 1) || v.object != 0 || is_floating(s, v)) return -1;
+        given[count++] = (v.width == 64 ? v.bits : static_cast<u64>(static_cast<i64>(value_signed(v)))) & mask;
+    }
+    if (count != wanted) return -1;
+    u64 x = given[0];
+    if (named->op == SignBits && ((x >> (width - 1)) & 1)) x = ~x & mask;
+    u32 ones = 0;
+    u32 top = 0;     // (one past the highest bit set)
+    u32 bottom = 0;  // (one past the lowest, 0 for none)
+    u64 turned = 0;
+    for (u32 i = 0; i < width; ++i) {
+        if (!((x >> i) & 1)) continue;
+        ++ones;
+        top = i + 1;
+        if (bottom == 0) bottom = i + 1;
+        turned |= u64{1} << (named->op == Bytes ? width - 8 - (i & ~7u) + (i & 7u) : width - 1 - i);
+    }
+    const u32 by = static_cast<u32>(given[1] % width);
+    const u32 left = named->op == Left ? by : (width - by) % width;
+    switch (named->op) {
+        case Ones: *out = make_value(ones, 32, false); return 1;
+        case Parity: *out = make_value(ones & 1, 32, false); return 1;
+        case FirstSet: *out = make_value(bottom, 32, false); return 1;
+        case SignBits: *out = make_value(width - top - 1, 32, false); return 1;
+        case Leading: *out = make_value(width - top, 32, false); return top != 0 ? 1 : -1;
+        case Trailing: *out = make_value(bottom - 1, 32, false); return top != 0 ? 1 : -1;
+        case Bytes: case Bits: *out = make_value(turned, static_cast<u8>(width), true); return 1;
+        case Left: case Right:
+            *out = make_value((left == 0 ? x : (x << left) | (x >> (width - left))) & mask, static_cast<u8>(width), true);
+            return 1;
+    }
+    return -1;
+}
+
 // "__builtin_huge_val()", "__builtin_inf()", "__builtin_nan("")" and their float forms
 // (std::numeric_limits<double>::infinity() and quiet_NaN() in MSVC's library): infinity and the
 // quiet NaN, as clang folds them. 1 if it is worked out, -1 if not, 0 for a call that is none of
@@ -7709,6 +7777,8 @@ static int floating_builtin_call(Eval* e, const Node& callee, u32 first_arg, Val
     if (text.len <= 10 || std::memcmp(text.data, "__builtin_", 10) != 0) return 0;
     const int tested = number_test_builtin_call(e, text, first_arg, out, depth);
     if (tested != 0) return tested;
+    const int counted = bit_builtin_call(e, text, first_arg, out, depth);
+    if (counted != 0) return counted;
     // ("__builtin_inf" itself ends in 'f': a double's.)
     bool is_float = text.len != 0 && text.data[text.len - 1] == 'f' && !str_eq(text, str_lit("__builtin_inf"));
     // (A long double is a double here: "__builtin_infl()", "__builtin_huge_vall()". Not
@@ -8475,8 +8545,10 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         // The counts must agree, but for default arguments, taken by a function that is no
         // template. (A C variadic function, "Test(...)", takes any more there are: what it is
         // given there it cannot read.)
-        // (A parameter pack, the last, of a template: any number of arguments past the others.)
-        if (pack && (d.kind != DeclKind::FunctionTemplate || argc + 1 < params)) continue;
+        // (A parameter pack, the last: any number of arguments past the others. A function that is no
+        // template has the types its class's pack gives, "add(sz, size_type<Ts>... counts)": their
+        // number is checked with its type below.)
+        if (pack && argc + 1 < params) continue;
         if (!pack && argc < params && !defaulted) continue;
         // The instance the body is read in: for a template, one that holds the arguments
         // written in the call. A template parameter that is deduced has none there, and a
@@ -8762,6 +8834,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         chosen_by_ellipsis = by_ellipsis;
         // (Of two templates, one without a parameter pack is the more specialized:
         // "Max(T, T)" over "Max(T, A...)", [temp.deduct.partial]/11.)
+        if (d.kind != DeclKind::FunctionTemplate) pack = false;
         if (chosen != 0 && !by_ellipsis && pack && !chosen_by_pack) continue;
         if (chosen != 0 && !by_ellipsis && !pack && chosen_by_pack) chosen = 0;
         chosen_by_pack = pack;

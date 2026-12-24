@@ -311,6 +311,7 @@ struct FnCg {
 
     bool aligned;            // offsets in the body are aligned as they are in memory
     Array<LoopPad> pads;
+    Array<u32> traps;         // where a breakpoint is, in the body: code that is there for what never happens
     Array<Loop> inner_loops;  // of more than one block, with no loop in them
 
     u32 flags_at, flags_size;  // where in the code the flags say if register flags_of, of that size, is zero
@@ -369,6 +370,7 @@ void find_passed(FnCg* c);  // fills FnCg::passed_in
 // Flags of an OP_MUL of 64 bits that only `analyze` sets: the upper half of the whole product is wanted.
 // Set by drop_names on an insertelement whose vector is the number in its first element: there are zeroes in the others.
 constexpr u16 INSERT_ALONE = 1u << 14;
+constexpr u16 INSERT_BOTH = 1u << 13;   // a double put in the first lane of a new vector is put in the second as well
 constexpr u16 MUL_HIGH = 1u << 14, MUL_HIGH_SIGNED = 1u << 15;
 // (cg_registers.cpp) Gives registers to the variables that matter most. `exact`: a value has its own
 // only where `uses` say that it is live, and else in every block from its first to its last.
@@ -468,6 +470,8 @@ constexpr Reg SCRATCH = R11, XSCRATCH = XMM5;
 
 inline Value* value_of(FnCg* c, Operand o) { return &c->values[op_payload(o) - 1]; }
 inline bool is_value(Operand o) { return op_kind(o) == OPK_VALUE && o != 0; }
+// Whether gen_cast may make the value another name for the register of what it is made from, which then has to stay as long.
+inline bool may_be_name(const Inst& inst) { return inst.op == OP_TRUNC || inst.op == OP_ZEXT || inst.op == OP_PTRTOINT || inst.op == OP_INTTOPTR; }
 
 // Any register of the class that is not locked, emptied if it must be; it is this instruction's until its end.
 Reg take_reg(FnCg* c, u8 cls);

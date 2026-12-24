@@ -1,0 +1,18 @@
+extern "C" unsigned long _exception_code(void);
+__declspec(noinline) void crash() { *(volatile int*)0 = 1; }
+int log_ = 0; int g(int k) { log_ = log_ * 3 + k; return k; }
+template<class T> int ft(T t) { int n = (int)t; int r = 0; __try { r = g(n); } __finally { r += n; } __try { crash(); } __except (n > 2 ? 1 : 1) { r += n + (int)(_exception_code() == 0xC0000005); } return r; }
+template<class T> struct S { T m; int go(int a) { int k = a; __try { m = (T)g(a); __try { crash(); } __except (k + (int)m > 0 ? 1 : 0) { g(k); } } __finally { m = (T)(m * 2 + k); } return (int)m; } };
+int lam(int a) { auto l = [](int x) { int y = x; __try { g(x); } __finally { y += x; g(y); } return y; }; return l(a); }
+int lamc(int a) { auto l = [] (int x) { __try { crash(); } __except (x > 0 ? 1 : 0) { x += 100; } return x; }; return l(a); }
+int nest(int a) { __try { g(a); } __finally { __try { g(4); } __finally { g(5); a++; } g(a); } return a; }
+int nest3(int a) { __try { __try { crash(); } __finally { __try { g(a); } __finally { __try { g(2); } __finally { a += 3; g(a); } } } } __except (1) { g(9); } return a; }
+int gin(int a) { __try { g(a); } __finally { int i = 0; again: ++i; if (i < a) goto again; a = i + 1; } return a; }
+struct M { int m = 4;
+  int lam(int a) { auto l = [this](int x) { int y = x; __try { __try { crash(); } __except (m + y > 0 ? 1 : 0) { y += m; } } __finally { y += m; g(y); } return y; }; return l(a); }
+  int flt(int a) { __try { crash(); } __except (m == 4 && a ? 1 : 0) { a += m; } return a; } };
+int cap(int a) { int k = a * 2; auto l = [&](int x) { __try { g(x); } __finally { x += k; } return x; }; return l(a); }
+int two(int a) { auto l = [](int x) { __try { g(x); } __finally { g(x + 1); } return x; }; auto r = [](int x) { __try { g(x); } __finally { g(x + 2); } return x; }; int v = 0; __try { v = l(a) + r(a); } __finally { v++; } return v; }
+template<class T> T tl(T v) { auto l = [v] { return (int)v; }; T t = v; __try { auto m = [](int q) { __try { g(q); } __finally { q++; } return q; }; t = (T)m((int)t); } __finally { t = (T)(t + 1); } return (T)(t + l()); }
+int quit(int a) { __try { g(a); } __finally { if (a == 77) return g(a); if (a == 78) goto out; g(2); } g(3); out: return a; }
+int run() { M s; S<int> si; S<char> sc; int r = ft(1) + ft(2.5) * 3 + si.go(3) * 5 + sc.go(5) * 7 + lam(3) * 11 + lamc(4) * 13 + nest(1) * 17 + nest3(2) * 19 + gin(4) * 23; return r + s.lam(2) * 29 + s.flt(1) * 31 + two(2) * 37 + (int)tl(3) * 41 + tl('a') * 43 + cap(2) * 47 + quit(2) * 53; }

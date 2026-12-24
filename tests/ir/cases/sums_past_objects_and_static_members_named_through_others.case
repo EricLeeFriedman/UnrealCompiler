@@ -1,0 +1,9 @@
+// "1 + arr" and "&n + 1" as template arguments, sizeof of a closure another function writes, an empty capture pack captured
+// again, and static constants named through an object or after a comma where their address is wanted.
+struct M{int x; int y[3];}; M om{}; int n=5; int arr[4]={1,2,3,4}; template<int*P,int*Q> int d(){return (int)((char*)P-(char*)Q);} template<int*P> int v(){return *P;}
+struct C{ static constexpr int N=3; }; int g; int same(const int& r){ return (int)(&r==&C::N); }
+template<class A> auto mk(A a){ return [a]{ return a; }; }
+template<class...A> int f(A...a){ auto l=[...xs=a]{ return [...ys=xs]{ return (int)sizeof...(ys); }(); }; return l(); }
+int run(){ int h=0; h=h*31+d<om.y+3,om.y>(); h=h*31+d<&om.y[0]+2,om.y>(); h=h*31+d<&n+1,&n>(); h=h*31+d<&*(2+arr),arr>(); h=h*31+d<&arr[1]+2,&arr[0]>(); h=h*31+v<1+arr>(); h=h*31+v<&*(1+arr)>();
+  h=h*31+(int)sizeof(mk(2.0))+(int)sizeof(decltype(mk(1))); h=h*31+f()+f(1,2);
+  C c; const int* p=&c.N; h=h*31+same(c.N)+same((g++,C::N))+(p==&C::N)+(&(g++,C::N)==p); return h*31+g; }

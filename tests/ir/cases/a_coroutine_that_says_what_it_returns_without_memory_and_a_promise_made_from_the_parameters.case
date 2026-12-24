@@ -1,0 +1,46 @@
+namespace std {
+template<class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template<class P = void> struct coroutine_handle;
+template<> struct coroutine_handle<void> {
+  void* p;
+  static coroutine_handle from_address(void* a) noexcept { coroutine_handle h; h.p = a; return h; }
+  void* address() const noexcept { return p; }
+  void resume() const { __builtin_coro_resume(p); }
+  void destroy() const { __builtin_coro_destroy(p); }
+  bool done() const { return __builtin_coro_done(p); }
+};
+template<class P> struct coroutine_handle : coroutine_handle<> {
+  static coroutine_handle from_address(void* a) noexcept { coroutine_handle h; h.p = a; return h; }
+  static coroutine_handle from_promise(P& x) { coroutine_handle h; h.p = __builtin_coro_promise((char*)&x, alignof(P), true); return h; }
+  P& promise() const { return *(P*)__builtin_coro_promise(this->p, alignof(P), false); }
+};
+struct suspend_always { bool await_ready() const noexcept { return false; } void await_suspend(coroutine_handle<>) const noexcept {} void await_resume() const noexcept {} };
+struct suspend_never { bool await_ready() const noexcept { return true; } void await_suspend(coroutine_handle<>) const noexcept {} void await_resume() const noexcept {} };
+}
+struct Gen {
+  struct promise_type {
+    int v;
+    Gen get_return_object() { return Gen{std::coroutine_handle<promise_type>::from_promise(*this)}; }
+    std::suspend_always initial_suspend() noexcept { return {}; }
+    std::suspend_always final_suspend() noexcept { return {}; }
+    std::suspend_always yield_value(int x) { v = x; return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+  };
+  std::coroutine_handle<promise_type> h;
+  int next() { h.resume(); return h.done() ? -1 : h.promise().v; }
+};
+static int refuse = 0; static char frames[2048];
+struct T { struct promise_type { int a; promise_type(int x, int y) : a(x * 10 + y) {}
+  static T get_return_object_on_allocation_failure() { return T{-1, {}}; }
+  void* operator new(decltype(sizeof(0))) noexcept { return refuse ? nullptr : frames; } void operator delete(void*) {}
+  T get_return_object() { return T{a, std::coroutine_handle<promise_type>::from_promise(*this)}; }
+  std::suspend_never initial_suspend() noexcept { return {}; } std::suspend_always final_suspend() noexcept { return {}; }
+  void return_void() {} void unhandled_exception() {} };
+  int v; std::coroutine_handle<promise_type> h; };
+T make(int x, int y) { co_return; }
+T (*volatile call)(int, int) = make;
+struct Aw { int v; bool await_ready() { return true; } void await_suspend(std::coroutine_handle<>) {} int await_resume() { return v; } };
+struct W { int v; Aw operator co_await() { return Aw{v + 1}; } };
+Gen g() { co_yield co_await W{10}; }
+int run() { T a = call(3, 4); a.h.destroy(); refuse = 1; T b = call(1, 2); Gen x = g(); int s = x.next(); x.h.destroy(); return a.v * 10000 + (b.v + 2) * 100 + s; }

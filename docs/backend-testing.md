@@ -349,6 +349,11 @@ tests (`objrun_test.py --backend`) have a case for each, and run every other cas
 the same, returned, and changed member by member. Each prints its memory after every call, and prints the same when it is not optimized, when it is, and when
 the optimizer does all but pack numbers (`--no-pass=q`). 20,000 programs had no difference.
 
+`tests/backend/loop_fuzz.py` makes loops over arrays, which the optimizer does several elements at a time: elements of 8 to 64 bits and
+floating-point numbers, copied, worked with, widened, compared, added up, with counters and addresses of every kind. Each loop is called for every number of rounds from none to 20 or more,
+with arrays that are apart, the same, or overlap by a few bytes. All memory is compared with what LLVM `-O0` makes. Its first 7,000 programs
+found one fault, in the code generator: the register of an address that was taken for a number was given away before the number had been used. CI gives it half a minute.
+
 `tests/backend/wide_fuzz.py` makes C++ programs of what the other generators leave out: SSE intrinsics, floats with NaNs
 and signed zeros, small structs by value, 8 and 16-bit numbers, switches of every shape, bytes of one variable written
 through another, virtual calls, lambdas, variadic calls, atomics, and exceptions through all of it. Every program is
@@ -508,6 +513,7 @@ each suite has a baseline in `tests/conformance/baseline`, and CI fails if a tes
 | `tests/backend/eh_fuzz.py`: random C++ programs that throw | order of clean-ups, which handler, the values handlers see | Linux | 3,000 programs with no difference | 1 hour, over 12,000 with no difference |
 | `tests/backend/wide_fuzz.py`: random C++ programs, optimized | vectors, floats, structs by value, small integers, switches, aliasing, classes, atomics, exceptions, loops, calls passed on | Linux | an hour with no difference | two hours, 10,283 programs with no difference (2 more, on LLVM `-O2`'s module, were refused) |
 | `tests/backend/ir_fuzz.py`: random functions in LLVM IR | integers of any width, vectors, loops, dropped values, few registers | Linux | an hour with no difference | 1 hour, 22,799 of 22,800 the same; the other, a shift of a vector of `i128` that LLVM `-O2` made, is refused now |
+| `tests/backend/loop_fuzz.py`: random loops over arrays | elements at once, overlapping memory, what is left over | Linux | 10,000 programs with no difference | 10,000 with no difference |
 | `tests/backend/seh_fuzz.py`: random programs with `__try` | filters, `__finally`, hardware exceptions | Linux | an hour with no difference | 1 hour, 16,372 the same; one program overflowed a signed integer, which the test now allows for |
 | llvm-test-suite `SingleSource`, C++ | exceptions, the C++ run time, the STL in use | Windows | 102 | 102 |
 | MSVC STL `tests/std` | the standard library Unreal builds against: Windows ABI, unwinding, threads, atomics | Windows | the tests the LLVM route passes (758 on 2026-12-22) | 758 |

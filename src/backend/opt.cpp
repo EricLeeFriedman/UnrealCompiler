@@ -916,9 +916,10 @@ void optimize_function(Driver* d, u32 index) {
         Body wide = {}, addressed = {}, sunk = {}, split = {}, compared = {}, halved = {};
         Body* last = opt_widen(o, &bodies[2], &wide) ? &wide : &bodies[2];
         if (opt_hoist(o, body_view(last, o), &bodies[4])) last = &bodies[4];
+        // (So that what only one way out of a loop needs has a place there.)
+        if (opt_split(o, body_view(last, o), &split)) last = &split;
         if (opt_sink(o, last, &sunk)) last = &sunk;
         if (opt_address(o, last, &addressed)) last = &addressed;
-        if (opt_split(o, body_view(last, o), &split)) last = &split;
         if (opt_compare(o, last, &compared)) last = &compared;
         if (opt_lanes(o, last, &halved)) last = &halved;
         store_body(o, f, last);
@@ -940,7 +941,12 @@ void pack_function(Opt* o, u32 index) {
     o->block_slots.init(o->scratch, 64);
     o->function = index;
     follow(o, *f);
-    Body packed = {};
+    Body looped = {}, packed = {};
+    if (opt_loops(o, function_view(o->m, *f), &looped)) {
+        store_body(o, f, &looped);
+        store_followed(o, f);
+        follow(o, *f);
+    }
     if (opt_pack(o, function_view(o->m, *f), &packed)) {
         store_body(o, f, &packed);
         store_followed(o, f);
@@ -1104,7 +1110,7 @@ u32 math_symbol(Opt* o, TypeId type, bool root) {
 }
 
 bool opt_passes(const char* letters, u32* off) {
-    static constexpr char names[] = "ipfrlbudtjhwsacmkvqn";
+    static constexpr char names[] = "ipfrlbudtjhwsacmkvqne";
     for (; *letters; letters++) {
         const char* at = strchr(names, *letters);
         if (!at) return false;

@@ -42,7 +42,7 @@ L0:
   ret i32 %t1
 }
 
-define internal noundef i32 @"?filt$0@0@guarded@@"(ptr noundef %seh.info, ptr noundef %seh.frame) {
+define internal noundef i32 @"?filt$0@0@guarded@@YAHH@Z"(ptr noundef %seh.info, ptr noundef %seh.frame) {
 L0:
   %t0 = load ptr, ptr %seh.info, align 8
   %t1 = load i32, ptr %t0, align 4
@@ -66,23 +66,23 @@ L0:
   store i32 0, ptr %v23, align 4
   %t0 = load i32, ptr %v21, align 4
   %t1 = invoke i32 @"?calm@@YAHH@Z"(i32 %t0)
-          to label %L3 unwind label %L1
-L3:
+          to label %L5 unwind label %L1
+L5:
   store i32 %t1, ptr %v23, align 4
   %t2 = load i32, ptr %v21, align 4
   invoke void @"?boom@@YAXH@Z"(i32 %t2)
-          to label %L4 unwind label %L1
-L4:
+          to label %L6 unwind label %L1
+L6:
   %t3 = load i32, ptr %v23, align 4
   %t4 = add nsw i32 %t3, 100
   store i32 %t4, ptr %v23, align 4
   br label %L2
 L1:
-  %cs1 = catchswitch within none [label %L5] unwind to caller
-L5:
-  %cp5 = catchpad within %cs1 [ptr @"?filt$0@0@guarded@@"]
-  catchret from %cp5 to label %L6
-L6:
+  %cs1 = catchswitch within none [label %L3] unwind to caller
+L3:
+  %cp3 = catchpad within %cs1 [ptr @"?filt$0@0@guarded@@YAHH@Z"]
+  catchret from %cp3 to label %L4
+L4:
   %t5 = load i32, ptr %v23, align 4
   %t6 = add nsw i32 %t5, 7
   ret i32 %t6
@@ -99,8 +99,8 @@ L0:
   store i32 0, ptr %v26, align 4
   %t0 = load i32, ptr %v24, align 4
   %t1 = invoke i32 @"?calm@@YAHH@Z"(i32 %t0)
-          to label %L5 unwind label %L1
-L5:
+          to label %L7 unwind label %L1
+L7:
   store i32 %t1, ptr %v26, align 4
   %t2 = load i32, ptr %v26, align 4
   %t3 = icmp sgt i32 %t2, 5
@@ -110,18 +110,18 @@ L3:
 L4:
   %t4 = load i32, ptr %v26, align 4
   %t5 = invoke i32 @"?calm@@YAHH@Z"(i32 %t4)
-          to label %L6 unwind label %L1
-L6:
+          to label %L8 unwind label %L1
+L8:
   %t6 = load i32, ptr %v26, align 4
   %t7 = add nsw i32 %t6, %t5
   store i32 %t7, ptr %v26, align 4
   br label %L2
 L1:
-  %cs1 = catchswitch within none [label %L7] unwind to caller
-L7:
-  %cp7 = catchpad within %cs1 [ptr null]
-  catchret from %cp7 to label %L8
-L8:
+  %cs1 = catchswitch within none [label %L5] unwind to caller
+L5:
+  %cp5 = catchpad within %cs1 [ptr null]
+  catchret from %cp5 to label %L6
+L6:
   %t8 = sub nsw i32 0, 1
   store i32 %t8, ptr %v26, align 4
   br label %L2
@@ -136,15 +136,15 @@ L0:
   store i32 %a0, ptr %v27, align 4
   %t0 = load i32, ptr %v27, align 4
   invoke void @"?boom@@YAXH@Z"(i32 %t0)
-          to label %L3 unwind label %L1
-L3:
+          to label %L5 unwind label %L1
+L5:
   br label %L2
 L1:
-  %cs1 = catchswitch within none [label %L4] unwind to caller
+  %cs1 = catchswitch within none [label %L3] unwind to caller
+L3:
+  %cp3 = catchpad within %cs1 [ptr null]
+  catchret from %cp3 to label %L4
 L4:
-  %cp4 = catchpad within %cs1 [ptr null]
-  catchret from %cp4 to label %L5
-L5:
   ret i32 3
 L2:
   ret i32 4

@@ -1,0 +1,13 @@
+int base = 3; int& br = base; int* rp = &br;
+struct S { int a, x; int in[3]; } s = {1,2,{7,8,9}}; S& rs = s; int* px = &rs.x; int* pi = rs.in; int* pj = &rs.in[2]; S* ps = &rs;
+int arr[3] = {4,5,6}; int (&ra)[3] = arr; int* pa = ra; int* pb = &ra[1]; int* pc = ra + 2; int (*pd)[3] = &ra;
+int*& rrp = rp; int** prp = &rrp; int* tbl[] = { &br, &rs.x, ra, ra + 1 }; struct T { int* p; } t = { &br };
+const int& cr = 5; const int* pcr = &cr; int& chain = br; int* pch = &chain;
+struct B1 { int q; }; struct B2 { int w; }; struct D : B1, B2 {} dd; B2& b2 = dd; B2* pb2 = &b2; int* pw = &b2.w; void* v = &br;
+int run() {
+  if (rp != &base) return 1; if (px != &s.x) return 2; if (pi != s.in) return 3; if (pj != s.in + 2) return 4; if (ps != &s) return 5;
+  if (pa != arr || pb != arr + 1 || pc != arr + 2 || pd != &arr) return 6; if (prp != &rp) return 7;
+  if (tbl[0] != &base || tbl[1] != &s.x || tbl[2] != arr || tbl[3] != arr + 1) return 8; if (t.p != &base) return 9;
+  if (*pcr != 5) return 10; if (pch != &base) return 11; if (pb2 != static_cast<B2*>(&dd) || pw != &dd.w) return 12; if (v != &base) return 13;
+  static int* sl = &br; static int* sm = &rs.x; if (sl != &base || sm != &s.x) return 14;
+  return 0; }

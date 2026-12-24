@@ -710,7 +710,7 @@ u32 defined_lanes(FnCg* c, Operand o, TypeId type) {
         if (is_undef(c, o)) return lanes;
         if (!is_value(o)) return ~0u;
         const Inst& inst = c->insts[op_payload(o) - 1];
-        if (inst.op != OP_INSERTELEMENT || inst.type != type || (inst.flags & INSERT_ALONE)) return ~0u;
+        if (inst.op != OP_INSERTELEMENT || inst.type != type || (inst.flags & (INSERT_ALONE | INSERT_BOTH))) return ~0u;
         const u32* x = c->extra + inst.a;
         i64 at = 0;
         if (!const_int(c, x[2], x[3], &at) || at < 0 || at > 31) return ~0u;
@@ -879,7 +879,9 @@ void gen_insertelement(FnCg* c, u32 i, const Inst& inst) {
             consume(c, x[0]);
             consume(c, x[1]);
             const Reg to = def_reg(c, i, base);
-            if (fresh) {
+            if (inst.flags & INSERT_BOTH) {
+                x_rm(a, X_MOVDDUP, to, m);
+            } else if (fresh) {
                 x_load(a, v.bits / 8, to, m);
             } else {
                 move_x(c, to, base);
@@ -925,7 +927,8 @@ void gen_insertelement(FnCg* c, u32 i, const Inst& inst) {
             consume(c, x[0]);
             consume(c, x[1]);
             Reg to = def_reg(c, i, part);
-            move_x(c, to, part);
+            if (inst.flags & INSERT_BOTH) x_rr(a, X_MOVDDUP, to, part);
+            else move_x(c, to, part);
             def_done(c, i);
             return;
         }

@@ -13,16 +13,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?w@n2@@3QBHB" = internal constant [2 x i32] [i32 1, i32 2], align 4
 
-define internal void @"global.init.0"() {
-L0:
-  %t0 = sext i32 1 to i64
-  %t1 = mul i64 %t0, 4
-  %t2 = getelementptr inbounds i8, ptr @"?w@n2@@3QBHB", i64 %t1
-  store ptr %t2, ptr @"?v@n2@@3AEBHEB", align 8
-  ret void
-}
-
-@"?v@n2@@3AEBHEB" = dso_local global [8 x i8] zeroinitializer, align 8
+@"?v@n2@@3AEBHEB" = dso_local constant ptr getelementptr (i8, ptr @"?w@n2@@3QBHB", i64 4), align 8
 
 @"?de@n2@@3AEBNEB" = dso_local constant ptr @"?dd@n2@@3NB", align 8
 
@@ -40,7 +31,7 @@ L0:
 
 @"?n@n6@@3HA" = dso_local global i32 2, align 4
 
-define internal void @"global.init.1"() {
+define internal void @"global.init.0"() {
 L0:
   %t0 = load i32, ptr @"?n@n6@@3HA", align 4
   %t1 = sitofp i32 %t0 to double
@@ -57,7 +48,7 @@ L0:
 
 @"?zz@n6@@3PEBMEB" = dso_local global <{ ptr }> <{ ptr @"?y@n6@@3MB" }>, align 8
 
-define internal void @"global.init.2"() {
+define internal void @"global.init.1"() {
 L0:
   %t0 = call i32 @"?f@n7@@YAHXZ"()
   store i32 %t0, ptr @"?x@n7@@3HB", align 4
@@ -667,7 +658,13 @@ $"?n@B@n9@@2QEBDEB" = comdat any
 
 @"?n@B@n9@@2QEBDEB" = linkonce_odr dso_local constant <{ ptr }> <{ ptr @.str.16 }>, comdat, align 8
 
-@"?p@n10@@3QEAHEA" = internal constant <{ ptr }> <{ ptr @"?t@n10@@3HA" }>, align 8
+define internal void @"global.init.2"() {
+L0:
+  store ptr @"?t@n10@@3HA", ptr @"?p@n10@@3QEAHEA", align 8
+  ret void
+}
+
+@"?p@n10@@3QEAHEA" = internal global [8 x i8] zeroinitializer, align 8
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

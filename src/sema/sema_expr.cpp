@@ -11845,7 +11845,7 @@ static bool signatures_differ(Sema* s, QualType a, QualType b) {
 
 // "int A::f() {...}" or "int N::x = 1;" where the class or namespace declares nothing of that name, or, of a class that
 // is no template's, functions that all take other parameters.
-static void check_defined_member(Sema* s, u32 decl) {
+static void check_defined_member(Sema* s, u32 decl, HashMap<u32, u32>* named, const u32* next_named) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if ((d.kind != DeclKind::Function && d.kind != DeclKind::Var) || p->lang_c || d.name == 0 || d.scope == 0 || d.name == kNameDeductionGuide) return;
@@ -11867,9 +11867,10 @@ static void check_defined_member(Sema* s, u32 decl) {
         if (compared && o.kind == DeclKind::FunctionTemplate) continue;
         found = !compared || o.kind != DeclKind::Function || !signatures_differ(s, type, decl_type(s, before, 0));
     }
-    for (u32 other = 1; other < p->decls.count && !found; ++other) {
+    const u32* first = named->find(d.name);
+    for (u32 other = first != nullptr ? *first : 0; other != 0 && !found; other = next_named[other]) {
         const Decl& o = p->decls.data[other];
-        if (o.name != d.name || other == decl || !declares_in(s, o.scope, d.scope)) continue;
+        if (other == decl || !declares_in(s, o.scope, d.scope)) continue;
         if (o.kind == DeclKind::UsingDecl ? !(d.flags & kDeclSpecialization) : declarator_is_qualified(s, o)) continue;
         if (compared && (o.kind == DeclKind::FunctionTemplate || (o.flags & kDeclTemplated))) continue;
         found = !compared || o.kind != DeclKind::Function || !signatures_differ(s, type, decl_type(s, other, 0));
@@ -23396,7 +23397,21 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_declaration_forms(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_redefinition(s, decl);
     check_declared(s);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_defined_member(s, decl);
+    {
+        // (Every declaration of one name, for check_defined_member.)
+        const u64 mark = arena->pos;
+        HashMap<u32, u32> named = {};
+        named.init(arena);
+        u32* next_named = push_array_zero<u32>(arena, p->decls.count);
+        for (u32 decl = p->decls.count; decl-- > 1;) {
+            bool added = false;
+            u32* first = named.find_or_add(p->decls.data[decl].name, 0, &added);
+            next_named[decl] = *first;
+            *first = decl;
+        }
+        for (u32 decl = 1; decl < p->decls.count; ++decl) check_defined_member(s, decl, &named, next_named);
+        arena_reset_to(arena, mark);
+    }
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_decltype_alias(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) check_types_accessible(s, decl);
     check_unused_variables(s, arena);

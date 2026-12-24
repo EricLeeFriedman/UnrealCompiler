@@ -848,6 +848,18 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
         if (settings.keep_ir) os_write_file(os_of(arena, concat(arena, cc.object, str_lit(".ucc.ll"))), bytes_of(module));
         return kCcIncomplete;
     }
+    // Sema's checks, which generating code does not run. A file they say anything of goes to clang-cl, which
+    // gives the errors and warnings in its own words and applies -Werror; where we are wrong, it still builds.
+    // (After the module: the checks fill in tables of their own, and the module is what a build without them gets.)
+    {
+        Temp checking = temp_begin(scratch);
+        sema_print_expression_types(sema, scratch);
+        temp_end(checking);
+        const u64 checked_ns = since(&mark);
+        if (settings.verbose) errf("ucc: %s: checked in %.1f ms, %u to report\n", cc.source.data, checked_ns / 1e6, sema->diags.count);
+        prof->sema_ir_ns += checked_ns;
+        if (sema->diags.count != 0) return kCcErrors;
+    }
     u64 emitted = mark;
 
     // Beside the object. Not in the temporary folder, even under UBA, which keeps a process's

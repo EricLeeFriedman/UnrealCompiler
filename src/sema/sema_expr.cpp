@@ -13864,7 +13864,7 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
         const Type target = canonical_type(s, tc.a);
         if (target.kind == TypeKind::Function || !glvalue) return -1;
         if (!is_static) return word == Kw::const_cast_ && tc.kind == TypeKind::LValueRef && from.category != kLvalue ? 0 : 1;
-        const bool taken = tc.kind == TypeKind::RValueRef || from.category == kLvalue || (qt_quals(canonical(s, tc.a)) & kQualMask) == kQualConst;
+        const bool taken = tc.kind == TypeKind::RValueRef || from.category == kLvalue || (object_qualifiers(s, tc.a) & kQualMask) == kQualConst;
         const bool drops = drops_qualifiers(s, from.type, tc.a);
         if (target.kind != TypeKind::Record || fc.kind != TypeKind::Record) return similar_types(s, tc.a, from.type) ? (taken && !drops ? 1 : 0) : -1;
         // (To the class itself or a base of it, or from a class down to one derived from it.)

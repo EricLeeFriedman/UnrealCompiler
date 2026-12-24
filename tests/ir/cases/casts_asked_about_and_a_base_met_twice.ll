@@ -4,37 +4,37 @@ target triple = "x86_64-pc-windows-msvc"
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [8 x i8], align 8
-  %v66 = alloca [16 x i8], align 4
-  %v67 = alloca [32 x i8], align 8
-  %v68 = alloca ptr, align 8
-  %v69 = alloca ptr, align 8
-  %v70 = alloca [8 x i8], align 4
-  store i32 1, ptr %v66, align 4
-  %t0 = getelementptr inbounds i8, ptr %v66, i64 4
+  %v72 = alloca [16 x i8], align 4
+  %v73 = alloca [32 x i8], align 8
+  %v74 = alloca ptr, align 8
+  %v75 = alloca ptr, align 8
+  %v76 = alloca [8 x i8], align 4
+  store i32 1, ptr %v72, align 4
+  %t0 = getelementptr inbounds i8, ptr %v72, i64 4
   store i32 2, ptr %t0, align 4
-  %t1 = getelementptr inbounds i8, ptr %v66, i64 8
+  %t1 = getelementptr inbounds i8, ptr %v72, i64 8
   store i32 1, ptr %t1, align 4
-  %t2 = getelementptr inbounds i8, ptr %v66, i64 12
+  %t2 = getelementptr inbounds i8, ptr %v72, i64 12
   store i32 3, ptr %t2, align 4
-  %t3 = call ptr @"??0Named@@QEAA@XZ"(ptr %v67, i32 1)
-  %t4 = icmp eq ptr %v66, null
-  %t5 = getelementptr inbounds i8, ptr %v66, i64 8
+  %t3 = call ptr @"??0Named@@QEAA@XZ"(ptr %v73, i32 1)
+  %t4 = icmp eq ptr %v72, null
+  %t5 = getelementptr inbounds i8, ptr %v72, i64 8
   %t6 = select i1 %t4, ptr null, ptr %t5
-  store ptr %t6, ptr %v68, align 8
-  %t7 = getelementptr inbounds i8, ptr %v67, i64 8
+  store ptr %t6, ptr %v74, align 8
+  %t7 = getelementptr inbounds i8, ptr %v73, i64 8
   %t8 = load ptr, ptr %t7, align 8
   %t9 = getelementptr inbounds i8, ptr %t8, i64 4
   %t10 = load i32, ptr %t9, align 4
   %t11 = sext i32 %t10 to i64
   %t12 = getelementptr inbounds i8, ptr %t7, i64 %t11
-  store ptr %t12, ptr %v69, align 8
-  %t13 = getelementptr inbounds i8, ptr %v66, i64 8
+  store ptr %t12, ptr %v75, align 8
+  %t13 = getelementptr inbounds i8, ptr %v72, i64 8
   store i32 7, ptr %t13, align 4
   store ptr null, ptr %m0, align 8
-  %t14 = icmp eq ptr %v67, null
+  %t14 = icmp eq ptr %v73, null
   br i1 %t14, label %L2, label %L1
 L1:
-  %t15 = getelementptr inbounds i8, ptr %v67, i64 8
+  %t15 = getelementptr inbounds i8, ptr %v73, i64 8
   %t16 = load ptr, ptr %t15, align 8
   %t17 = getelementptr inbounds i8, ptr %t16, i64 4
   %t18 = load i32, ptr %t17, align 4
@@ -45,26 +45,34 @@ L1:
 L2:
   %t21 = load ptr, ptr %m0, align 8
   store i32 8, ptr %t21, align 4
-  store i32 1, ptr %v70, align 4
-  %t22 = getelementptr inbounds i8, ptr %v70, i64 4
+  store i32 1, ptr %v76, align 4
+  %t22 = getelementptr inbounds i8, ptr %v76, i64 4
   store i32 2, ptr %t22, align 4
-  %t23 = load ptr, ptr %v68, align 8
+  %t23 = load ptr, ptr %v74, align 8
   %t24 = load i32, ptr %t23, align 4
   %t25 = mul nsw i32 %t24, 1000
-  %t26 = load ptr, ptr %v69, align 8
+  %t26 = load ptr, ptr %v75, align 8
   %t27 = load i32, ptr %t26, align 4
   %t28 = mul nsw i32 %t27, 100
   %t29 = add nsw i32 %t25, %t28
-  %t30 = getelementptr inbounds i8, ptr %v66, i64 4
+  %t30 = getelementptr inbounds i8, ptr %v72, i64 4
   %t31 = load i32, ptr %t30, align 4
   %t32 = mul nsw i32 %t31, 10
   %t33 = add nsw i32 %t29, %t32
-  %t34 = call i32 @"??$chosen@URoot@@ULeft@@@@YAHPEAULeft@@@Z"(ptr %v70)
+  %t34 = call i32 @"??$chosen@URoot@@ULeft@@@@YAHPEAULeft@@@Z"(ptr %v76)
   %t35 = add nsw i32 %t33, %t34
-  %t36 = call i32 @"??$chosen@UOther@@ULeft@@@@YAHPEAULeft@@@Z"(ptr %v70)
+  %t36 = call i32 @"??$chosen@UOther@@ULeft@@@@YAHPEAULeft@@@Z"(ptr %v76)
   %t37 = mul nsw i32 %t36, 3
   %t38 = add nsw i32 %t35, %t37
-  ret i32 %t38
+  br i1 true, label %L3, label %L4
+L3:
+  br label %L5
+L4:
+  br label %L5
+L5:
+  %t39 = phi i32 [ 0, %L3 ], [ 100000, %L4 ]
+  %t40 = add nsw i32 %t38, %t39
+  ret i32 %t40
 }
 
 define linkonce_odr dso_local ptr @"??0Named@@QEAA@XZ"(ptr %this, i32 %is_most_derived) comdat {
@@ -92,8 +100,8 @@ $"??0Named@@QEAA@XZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$chosen@URoot@@ULeft@@@@YAHPEAULeft@@@Z"(ptr %a0) comdat {
 L0:
-  %v62 = alloca ptr, align 8
-  store ptr %a0, ptr %v62, align 8
+  %v68 = alloca ptr, align 8
+  store ptr %a0, ptr %v68, align 8
   ret i32 1
 }
 
@@ -101,8 +109,8 @@ $"??$chosen@URoot@@ULeft@@@@YAHPEAULeft@@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$chosen@UOther@@ULeft@@@@YAHPEAULeft@@@Z"(ptr %a0) comdat {
 L0:
-  %v62 = alloca ptr, align 8
-  store ptr %a0, ptr %v62, align 8
+  %v68 = alloca ptr, align 8
+  store ptr %a0, ptr %v68, align 8
   ret i32 2
 }
 

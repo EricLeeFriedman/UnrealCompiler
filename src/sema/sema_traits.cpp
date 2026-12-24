@@ -2767,10 +2767,23 @@ static Answer own_assignment(Sema* s, Trait trait, QualType cls, bool rvalue) {
     return parts_taken(s, trait, def, env, rvalue);
 }
 
+static Answer implicit_move_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, bool copy = false);
+
+// The same of an abstract base, which is made as a part of the class though no object of its own is: by the constructor it declares for
+// `from`, or by the one it is given.
+static Answer abstract_base_nothrow(Sema* s, const Type& base, QualType whole, QualType from, u32 depth, bool copy) {
+    MoveDeclared declared = {};
+    if (!move_declared(s, base.a, base.d, &declared)) return Answer::Unknown;
+    if (!declared.copy_or_move_ctor) return implicit_move_nothrow(s, base.a, base.d, depth + 1, copy || declared.anything);
+    const Expr given = expr_of_declared(s, from, false);
+    const OverloadResult r = given.type != 0 ? constructors_for(s, whole, &given, 1, false, false, true) : OverloadResult{};
+    return r.kind == Overload::Chosen && r.decl != 0 && function_never_throws(s, r.decl, r.inst) ? Answer::Yes : Answer::Unknown;
+}
+
 // Whether the move constructor a class is given (it declares none) throws nothing: where each
 // base and member is moved without throwing, a number or a pointer or a class whose own move does
 // not throw. (With `copy`, the copy constructor it is given, from a const lvalue of each.)
-static Answer implicit_move_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, bool copy = false) {
+static Answer implicit_move_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, bool copy) {
     const Parser* p = s->p;
     u32 def = 0;
     u32 env = 0;
@@ -2799,6 +2812,12 @@ static Answer implicit_move_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, bool
             if (t.kind != TypeKind::Record) continue;
             QualType whole = type_record(s, t.a, t.d);
             QualType operands[2] = {whole, copy ? type_reference(s, whole | kQualConst, false) : type_reference(s, whole, true)};
+            if (i < base_count && class_is_abstract(s, whole)) {
+                const Answer part = abstract_base_nothrow(s, t, whole, operands[1], depth, copy);
+                if (part == Answer::No) return part;
+                if (part == Answer::Unknown) result = part;
+                break;
+            }
             Value v = {};
             Why inner = Why::None;
             if (!trait_value(s, Trait::IsNothrowConstructible, operands, 2, &v, &inner)) {
@@ -3010,6 +3029,8 @@ static bool holds_what_never_moves(Sema* s, Entity cls) {
         MoveDeclared theirs = {};
         if ((facts & (kClassUnknown | kClassPrivateDtor | kClassProtectedDtor)) || !move_declared(s, part.decl, part.inst, &theirs) || theirs.hidden_ctor) continue;
         const QualType whole = type_record(s, part.decl, part.inst) | (quals & kQualConst);
+        // (An abstract base is made and moved as a part of the class, though no object of its own is.)
+        if (i < layout->base_count && class_is_abstract(s, whole)) continue;
         QualType types[2] = {whole, type_reference(s, whole, true)};
         Value one = {};
         if (trait_value(s, Trait::IsConstructible, types, 2, &one, &why) && one.bits == 0) return true;
@@ -3224,6 +3245,13 @@ static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls, bool from_
             Value one = {};
             if (!trait_value(s, variant ? plain : assign ? Trait::IsAssignable : Trait::IsConstructible, types, 2, &one, &why)) return Answer::Unknown;
             all = one.bits != 0;
+            if (!all && base && !assign && class_is_abstract(s, whole)) {
+                // (An abstract base is made as a part of the class, though no object of its own is: by the constructor that takes it.)
+                const Expr from = expr_of_declared(s, types[1], false);
+                const Answer made = from.type != 0 ? chosen_constructor(s, constructors_for(s, whole, &from, 1, false, false, true), false) : Answer::Unknown;
+                if (made == Answer::Unknown || trivially) return Answer::Unknown;
+                all = made == Answer::Yes;
+            }
             if (!all) {
                 // (A no that rests on access alone is not told: the holder may be a friend.)
                 MoveDeclared theirs = {};

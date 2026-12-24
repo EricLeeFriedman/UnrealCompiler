@@ -550,6 +550,7 @@ enum class DiagCode : u16 {
     BaseNotAccessible,
     ValueReturnedFromVoid,
     NoValueReturned,
+    FieldWithoutObject,
     CaseRepeated,
     CaseNotConstant,
     CaseBypassesVariable,

@@ -7,7 +7,7 @@ L0:
   ret void
 }
 
-@"?gq@@3PEQA@@HEQ1@" = dso_local global [8 x i8] zeroinitializer, align 4
+@"?gq@@3PEQA@@HEQ1@" = dso_local global [8 x i8] c"\00\00\00\00\FF\FF\FF\FF", align 4
 
 define internal void @"global.init.1"() {
 L0:
@@ -80,104 +80,106 @@ L0:
   %v42 = alloca [24 x i8], align 8
   %t0 = call ptr @"??0A@@QEAA@XZ"(ptr %v40, i32 1)
   call void @llvm.memset.p0.i64(ptr align 8 %v41, i8 0, i64 24, i1 false)
+  %t1 = getelementptr inbounds i8, ptr %v41, i64 20
+  store i32 -1, ptr %t1, align 4
   store { ptr, i32, i32 } { ptr @"?f@A@@QEAAHH@Z", i32 0, i32 0 }, ptr %v41, align 8
-  %t1 = getelementptr inbounds i8, ptr %v41, i64 16
-  store { i32, i32 } { i32 8, i32 0 }, ptr %t1, align 4
+  %t2 = getelementptr inbounds i8, ptr %v41, i64 16
+  store { i32, i32 } { i32 8, i32 0 }, ptr %t2, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v42, ptr align 8 %v41, i64 24, i1 false)
   store { i32, i32 } { i32 8, i32 0 }, ptr %m0, align 4
-  %t2 = load i64, ptr %m0, align 4
+  %t3 = load i64, ptr %m0, align 4
   store { ptr, i32, i32 } { ptr @"?f@A@@QEAAHH@Z", i32 0, i32 0 }, ptr %m1, align 8
-  %t3 = call i32 @"?use@@YAHAEAUA@@P81@EAAHH@ZPEQ1@H@Z"(ptr %v40, ptr %m1, i64 %t2)
+  %t4 = call i32 @"?use@@YAHAEAUA@@P81@EAAHH@ZPEQ1@H@Z"(ptr %v40, ptr %m1, i64 %t3)
   call void @"?get@@YAP8A@@EAAHH@ZXZ"(ptr sret([16 x i8]) align 8 %m2)
-  %t4 = load { ptr, i32, i32 }, ptr %m2, align 8
-  %t5 = extractvalue { ptr, i32, i32 } %t4, 0
-  %t6 = extractvalue { ptr, i32, i32 } %t4, 1
-  %t7 = extractvalue { ptr, i32, i32 } %t4, 2
-  %t8 = load ptr, ptr %v40, align 8
-  %t9 = ashr exact i32 %t7, 2
-  %t10 = getelementptr inbounds i32, ptr %t8, i32 %t9
-  %t11 = load i32, ptr %t10, align 4
-  %t12 = getelementptr inbounds i8, ptr %v40, i32 %t11
-  %t13 = getelementptr inbounds i8, ptr %t12, i32 %t6
-  %t14 = call i32 %t5(ptr %t13, i32 2)
-  %t15 = add nsw i32 %t3, %t14
-  %t16 = call i64 @"?getd@@YAPEQA@@HXZ"()
-  store i64 %t16, ptr %m3, align 4
-  %t17 = load { i32, i32 }, ptr %m3, align 4
-  %t18 = extractvalue { i32, i32 } %t17, 1
-  %t19 = load ptr, ptr %v40, align 8
-  %t20 = ashr exact i32 %t18, 2
-  %t21 = getelementptr inbounds i32, ptr %t19, i32 %t20
-  %t22 = load i32, ptr %t21, align 4
-  %t23 = getelementptr inbounds i8, ptr %v40, i32 %t22
-  %t24 = extractvalue { i32, i32 } %t17, 0
-  %t25 = getelementptr inbounds i8, ptr %t23, i32 %t24
-  %t26 = load i32, ptr %t25, align 4
-  %t27 = add nsw i32 %t15, %t26
-  %t28 = load { ptr, i32, i32 }, ptr @"?gp@@3P8A@@EAAHH@ZEQ1@", align 8
-  %t29 = extractvalue { ptr, i32, i32 } %t28, 0
-  %t30 = extractvalue { ptr, i32, i32 } %t28, 1
-  %t31 = extractvalue { ptr, i32, i32 } %t28, 2
-  %t32 = load ptr, ptr %v40, align 8
-  %t33 = ashr exact i32 %t31, 2
-  %t34 = getelementptr inbounds i32, ptr %t32, i32 %t33
-  %t35 = load i32, ptr %t34, align 4
-  %t36 = getelementptr inbounds i8, ptr %v40, i32 %t35
-  %t37 = getelementptr inbounds i8, ptr %t36, i32 %t30
-  %t38 = call i32 %t29(ptr %t37, i32 3)
-  %t39 = add nsw i32 %t27, %t38
-  %t40 = load { i32, i32 }, ptr @"?gq@@3PEQA@@HEQ1@", align 4
-  %t41 = extractvalue { i32, i32 } %t40, 1
-  %t42 = load ptr, ptr %v40, align 8
-  %t43 = ashr exact i32 %t41, 2
-  %t44 = getelementptr inbounds i32, ptr %t42, i32 %t43
-  %t45 = load i32, ptr %t44, align 4
-  %t46 = getelementptr inbounds i8, ptr %v40, i32 %t45
-  %t47 = extractvalue { i32, i32 } %t40, 0
-  %t48 = getelementptr inbounds i8, ptr %t46, i32 %t47
-  %t49 = load i32, ptr %t48, align 4
-  %t50 = add nsw i32 %t39, %t49
-  %t51 = load { ptr, i32, i32 }, ptr @"?gn@@3P8A@@EAAHH@ZEQ1@", align 8
-  %t52 = extractvalue { ptr, i32, i32 } %t51, 0
-  %t53 = extractvalue { ptr, i32, i32 } { ptr null, i32 0, i32 -1 }, 0
-  %t54 = icmp eq ptr %t52, %t53
-  %t55 = icmp eq ptr %t52, null
-  %t56 = extractvalue { ptr, i32, i32 } %t51, 1
-  %t57 = extractvalue { ptr, i32, i32 } { ptr null, i32 0, i32 -1 }, 1
-  %t58 = icmp eq i32 %t56, %t57
-  %t59 = extractvalue { ptr, i32, i32 } %t51, 2
-  %t60 = extractvalue { ptr, i32, i32 } { ptr null, i32 0, i32 -1 }, 2
-  %t61 = icmp eq i32 %t59, %t60
-  %t62 = and i1 %t58, %t61
-  %t63 = or i1 %t55, %t62
-  %t64 = and i1 %t54, %t63
-  %t65 = zext i1 %t64 to i32
-  %t66 = add nsw i32 %t50, %t65
-  %t67 = load { ptr, i32, i32 }, ptr %v42, align 8
-  %t68 = extractvalue { ptr, i32, i32 } %t67, 0
-  %t69 = extractvalue { ptr, i32, i32 } %t67, 1
-  %t70 = extractvalue { ptr, i32, i32 } %t67, 2
-  %t71 = load ptr, ptr %v40, align 8
-  %t72 = ashr exact i32 %t70, 2
-  %t73 = getelementptr inbounds i32, ptr %t71, i32 %t72
-  %t74 = load i32, ptr %t73, align 4
-  %t75 = getelementptr inbounds i8, ptr %v40, i32 %t74
-  %t76 = getelementptr inbounds i8, ptr %t75, i32 %t69
-  %t77 = call i32 %t68(ptr %t76, i32 4)
-  %t78 = add nsw i32 %t66, %t77
-  %t79 = getelementptr inbounds i8, ptr %v42, i64 16
-  %t80 = load { i32, i32 }, ptr %t79, align 4
-  %t81 = extractvalue { i32, i32 } %t80, 1
-  %t82 = load ptr, ptr %v40, align 8
-  %t83 = ashr exact i32 %t81, 2
-  %t84 = getelementptr inbounds i32, ptr %t82, i32 %t83
-  %t85 = load i32, ptr %t84, align 4
-  %t86 = getelementptr inbounds i8, ptr %v40, i32 %t85
-  %t87 = extractvalue { i32, i32 } %t80, 0
-  %t88 = getelementptr inbounds i8, ptr %t86, i32 %t87
-  %t89 = load i32, ptr %t88, align 4
-  %t90 = add nsw i32 %t78, %t89
-  ret i32 %t90
+  %t5 = load { ptr, i32, i32 }, ptr %m2, align 8
+  %t6 = extractvalue { ptr, i32, i32 } %t5, 0
+  %t7 = extractvalue { ptr, i32, i32 } %t5, 1
+  %t8 = extractvalue { ptr, i32, i32 } %t5, 2
+  %t9 = load ptr, ptr %v40, align 8
+  %t10 = ashr exact i32 %t8, 2
+  %t11 = getelementptr inbounds i32, ptr %t9, i32 %t10
+  %t12 = load i32, ptr %t11, align 4
+  %t13 = getelementptr inbounds i8, ptr %v40, i32 %t12
+  %t14 = getelementptr inbounds i8, ptr %t13, i32 %t7
+  %t15 = call i32 %t6(ptr %t14, i32 2)
+  %t16 = add nsw i32 %t4, %t15
+  %t17 = call i64 @"?getd@@YAPEQA@@HXZ"()
+  store i64 %t17, ptr %m3, align 4
+  %t18 = load { i32, i32 }, ptr %m3, align 4
+  %t19 = extractvalue { i32, i32 } %t18, 1
+  %t20 = load ptr, ptr %v40, align 8
+  %t21 = ashr exact i32 %t19, 2
+  %t22 = getelementptr inbounds i32, ptr %t20, i32 %t21
+  %t23 = load i32, ptr %t22, align 4
+  %t24 = getelementptr inbounds i8, ptr %v40, i32 %t23
+  %t25 = extractvalue { i32, i32 } %t18, 0
+  %t26 = getelementptr inbounds i8, ptr %t24, i32 %t25
+  %t27 = load i32, ptr %t26, align 4
+  %t28 = add nsw i32 %t16, %t27
+  %t29 = load { ptr, i32, i32 }, ptr @"?gp@@3P8A@@EAAHH@ZEQ1@", align 8
+  %t30 = extractvalue { ptr, i32, i32 } %t29, 0
+  %t31 = extractvalue { ptr, i32, i32 } %t29, 1
+  %t32 = extractvalue { ptr, i32, i32 } %t29, 2
+  %t33 = load ptr, ptr %v40, align 8
+  %t34 = ashr exact i32 %t32, 2
+  %t35 = getelementptr inbounds i32, ptr %t33, i32 %t34
+  %t36 = load i32, ptr %t35, align 4
+  %t37 = getelementptr inbounds i8, ptr %v40, i32 %t36
+  %t38 = getelementptr inbounds i8, ptr %t37, i32 %t31
+  %t39 = call i32 %t30(ptr %t38, i32 3)
+  %t40 = add nsw i32 %t28, %t39
+  %t41 = load { i32, i32 }, ptr @"?gq@@3PEQA@@HEQ1@", align 4
+  %t42 = extractvalue { i32, i32 } %t41, 1
+  %t43 = load ptr, ptr %v40, align 8
+  %t44 = ashr exact i32 %t42, 2
+  %t45 = getelementptr inbounds i32, ptr %t43, i32 %t44
+  %t46 = load i32, ptr %t45, align 4
+  %t47 = getelementptr inbounds i8, ptr %v40, i32 %t46
+  %t48 = extractvalue { i32, i32 } %t41, 0
+  %t49 = getelementptr inbounds i8, ptr %t47, i32 %t48
+  %t50 = load i32, ptr %t49, align 4
+  %t51 = add nsw i32 %t40, %t50
+  %t52 = load { ptr, i32, i32 }, ptr @"?gn@@3P8A@@EAAHH@ZEQ1@", align 8
+  %t53 = extractvalue { ptr, i32, i32 } %t52, 0
+  %t54 = extractvalue { ptr, i32, i32 } { ptr null, i32 0, i32 -1 }, 0
+  %t55 = icmp eq ptr %t53, %t54
+  %t56 = icmp eq ptr %t53, null
+  %t57 = extractvalue { ptr, i32, i32 } %t52, 1
+  %t58 = extractvalue { ptr, i32, i32 } { ptr null, i32 0, i32 -1 }, 1
+  %t59 = icmp eq i32 %t57, %t58
+  %t60 = extractvalue { ptr, i32, i32 } %t52, 2
+  %t61 = extractvalue { ptr, i32, i32 } { ptr null, i32 0, i32 -1 }, 2
+  %t62 = icmp eq i32 %t60, %t61
+  %t63 = and i1 %t59, %t62
+  %t64 = or i1 %t56, %t63
+  %t65 = and i1 %t55, %t64
+  %t66 = zext i1 %t65 to i32
+  %t67 = add nsw i32 %t51, %t66
+  %t68 = load { ptr, i32, i32 }, ptr %v42, align 8
+  %t69 = extractvalue { ptr, i32, i32 } %t68, 0
+  %t70 = extractvalue { ptr, i32, i32 } %t68, 1
+  %t71 = extractvalue { ptr, i32, i32 } %t68, 2
+  %t72 = load ptr, ptr %v40, align 8
+  %t73 = ashr exact i32 %t71, 2
+  %t74 = getelementptr inbounds i32, ptr %t72, i32 %t73
+  %t75 = load i32, ptr %t74, align 4
+  %t76 = getelementptr inbounds i8, ptr %v40, i32 %t75
+  %t77 = getelementptr inbounds i8, ptr %t76, i32 %t70
+  %t78 = call i32 %t69(ptr %t77, i32 4)
+  %t79 = add nsw i32 %t67, %t78
+  %t80 = getelementptr inbounds i8, ptr %v42, i64 16
+  %t81 = load { i32, i32 }, ptr %t80, align 4
+  %t82 = extractvalue { i32, i32 } %t81, 1
+  %t83 = load ptr, ptr %v40, align 8
+  %t84 = ashr exact i32 %t82, 2
+  %t85 = getelementptr inbounds i32, ptr %t83, i32 %t84
+  %t86 = load i32, ptr %t85, align 4
+  %t87 = getelementptr inbounds i8, ptr %v40, i32 %t86
+  %t88 = extractvalue { i32, i32 } %t81, 0
+  %t89 = getelementptr inbounds i8, ptr %t87, i32 %t88
+  %t90 = load i32, ptr %t89, align 4
+  %t91 = add nsw i32 %t79, %t90
+  ret i32 %t91
 }
 
 define linkonce_odr dso_local i32 @"?f@A@@QEAAHH@Z"(ptr %this, i32 %a0) comdat {

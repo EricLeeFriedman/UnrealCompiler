@@ -508,9 +508,27 @@ static bool floating_of_text(Sema* s, Str text, Value* out) {
 // (A floating value is false at zero, -0.0 too.)
 bool is_record_value(const Sema* s, const Value& v);
 
+// A pointer to a data member: its `bits` are the member's offset, and all ones where it is null, whatever its class makes of
+// null in memory (see null_data_member_is_zero).
+bool data_member_value(const Sema* s, const Value& v) {
+    if (v.object != 0 || v.type == 0 || is_unresolved(s, v.type)) return false;
+    const Type& c = canonical_type(s, v.type);
+    return c.kind == TypeKind::MemberPointer && canonical_type(s, c.a).kind != TypeKind::Function;
+}
+
+// A null pointer constant, "nullptr" or 0.
+static bool null_constant(const Sema* s, const Value& v) {
+    if (v.object != 0 || v.bits != 0 || v.width == 0 || is_floating(s, v)) return false;
+    if (v.type == 0) return true;
+    if (is_unresolved(s, v.type)) return false;
+    const Type& c = canonical_type(s, v.type);
+    return c.kind == TypeKind::Builtin && (c.builtin == Builtin::NullPtr || builtin_is_integer(c.builtin));
+}
+
 // (A pointer into an array is never null, at its first element too: "if (InString)" of a
 // string literal's characters, whose `bits` are the index 0.)
 bool is_true(const Sema* s, Value v) {
+    if (data_member_value(s, v)) return v.bits != kNullDataMember;
     if (v.object != 0 && !is_record_value(s, v)) return true;
     return is_floating(s, v) ? as_double(v) != 0 : v.bits != 0;
 }
@@ -762,11 +780,25 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         v.type = type_of(s, t).canonical;
         return v;
     }
-    if (c.kind == TypeKind::MemberPointer && v.object == 0 && v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, c.a).kind != TypeKind::Function &&
+    if (c.kind == TypeKind::MemberPointer && v.object == 0 && v.type != 0 && !is_unresolved(s, v.type) &&
         (canonical(s, v.type) & ~kQualMask) == (canonical(s, t) & ~kQualMask)) {
-        // A pointer to a data member, of its own type: itself (its offset).
+        // A pointer to a member, of its own type: itself (a data member's offset, or a null one).
         *ok = true;
         return v;
+    }
+    if (c.kind == TypeKind::MemberPointer && null_constant(s, v)) {
+        *ok = true;
+        Value null = make_value(canonical_type(s, c.a).kind == TypeKind::Function ? 0 : kNullDataMember, 64, false);
+        null.type = type_of(s, t).canonical;
+        return null;
+    }
+    if (data_member_value(s, v)) {
+        // (To bool, or to nothing else but its own type.)
+        *ok = c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool;
+        if (!*ok) return v;
+        Value r = int_value(is_true(s, v) ? 1 : 0);
+        r.type = type_of(s, t).canonical;
+        return r;
     }
     if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool && v.object != 0 && !is_record_value(s, v)) {
         // A pointer into an array, to bool: true, at its first element too ("bool b = Str;").
@@ -875,6 +907,10 @@ Value value_of_arg(const Sema* s, const TArg& arg) {
     }
     Value v = make_value(arg.value, 64, false);
     if (arg.type == 0) return v;
+    if (const Type& c = canonical_type(s, arg.type); c.kind == TypeKind::MemberPointer && canonical_type(s, c.a).kind != TypeKind::Function) {
+        v.type = canonical(s, arg.type) & ~kQualMask;  // (see data_member_value)
+        return v;
+    }
     if (arg.reserved == kArgFloating) {
         v.type = arg.type;
         return v;
@@ -1132,6 +1168,13 @@ bool apply_binary(Sema* s, Tok op, Value a, Value b, Value* out) {
 
 static bool apply_binary_numbers(Sema* s, Tok op, Value a, Value b, Value* out) {
     if (is_floating(s, a) || is_floating(s, b)) return floating_binary(s, op, a, b, out);
+    if (data_member_value(s, a) || data_member_value(s, b)) {
+        if (op != Tok::EqualEqual && op != Tok::ExclaimEqual) return false;
+        const u64 x = null_constant(s, a) ? kNullDataMember : a.bits;
+        const u64 y = null_constant(s, b) ? kNullDataMember : b.bits;
+        *out = bool_value(s, (x == y) == (op == Tok::EqualEqual));
+        return true;
+    }
     if (op == Tok::LessLess || op == Tok::GreaterGreater) {
         u64 shift = b.bits;
         if (shift >= a.width) return false;
@@ -8338,7 +8381,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         arg_nodes[argc] = arg;
         if (const Node an = p->nodes.data[arg]; an.kind == NodeKind::Unary && static_cast<Tok>(an.op) == Tok::Amp) {
             QualType held = expression_type(e, arg, depth + 1);
-            if (held != 0 && !is_unresolved(s, held) && canonical_type(s, held).kind == TypeKind::MemberPointer) {
+            if (held != 0 && !is_unresolved(s, held) && canonical_type(s, held).kind == TypeKind::MemberPointer &&
+                canonical_type(s, canonical_type(s, held).a).kind == TypeKind::Function) {
                 args[argc] = {};
                 args[argc].type = canonical(s, held) & ~kQualMask;
                 ++argc;
@@ -8686,6 +8730,13 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             }
             if (args[i].width == 0) {
                 viable = ct.kind == TypeKind::MemberPointer || ct.kind == TypeKind::Param;
+                continue;
+            }
+            if (ct.kind == TypeKind::MemberPointer && null_constant(s, args[i])) continue;
+            if (args[i].type != 0 && !is_unresolved(s, args[i].type) && canonical_type(s, args[i].type).kind == TypeKind::MemberPointer) {
+                const bool same = ct.kind == TypeKind::MemberPointer && (canonical(s, pt) & ~kQualMask) == (canonical(s, args[i].type) & ~kQualMask);
+                viable = same || ct.kind == TypeKind::Param || (ct.kind == TypeKind::Builtin && ct.builtin == Builtin::Bool);
+                if (same) ++exact;
                 continue;
             }
             // (An integer for a parameter of an integer type, a floating value for one of a
@@ -11285,6 +11336,8 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 // (A floating value is kept as the bits of its double: those again, not an
                 // integer of those bits converted, "constexpr double N = -1.5;" read twice.)
                 out->type = info->value_type;
+            } else if (data_member_value(s, as_address)) {
+                *out = as_address;  // (an offset, 0 too, or null: see data_member_value)
             } else if (function_address_value(s, as_address)) {
                 *out = as_address;  // (a function's address: see function_address_value)
             } else if (info->value_type != 0) {
@@ -11454,7 +11507,7 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                     v.object = at;
                 }
                 reason = ok ? Why::None : e.why == Why::None ? Why::Constant : e.why;
-            } else if (in.kind == NodeKind::InitList && in.first == 0 && (kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer)) {
+            } else if (in.kind == NodeKind::InitList && in.first == 0 && (kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer || kind == TypeKind::MemberPointer)) {
                 // A number, an enum or a pointer from empty braces, "const char zero{};": zero.
                 v = make_value(0, 64, false);
                 ok = true;
@@ -11611,7 +11664,8 @@ TArg arg_of_value(Sema* s, const Value& v) {
         arg.reserved2 = static_cast<u16>((v.width == 64 ? 3 : 1) + (v.is_unsigned ? 1 : 0));
     } else if (!is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::MemberPointer &&
                canonical_type(s, canonical_type(s, v.type).a).kind != TypeKind::Function) {
-        arg.reserved = kArgMember;  // (a pointer to a data member, "mptr" of "constexpr int X::* mptr = &X::y;")
+        // (A pointer to a data member, "mptr" of "constexpr int X::* mptr = &X::y;". A null one is as "nullptr" gives it.)
+        if (is_true(s, v)) arg.reserved = kArgMember;
         arg.type = canonical(s, v.type);
     }
     return arg;

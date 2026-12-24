@@ -302,7 +302,10 @@ bool convert_value(Sema* s, QualType param_type, const TArg& in, TArg* out) {
     // The null pointer, "nullptr", for a parameter that is a pointer: that pointer's null.
     if ((ct.kind == TypeKind::Pointer || ct.kind == TypeKind::MemberPointer) && in.reserved == 0 && in.type != 0) {
         const Type& given = canonical_type(s, in.type);
-        if (!(given.kind == TypeKind::Builtin && given.builtin == Builtin::NullPtr)) return false;
+        // (Or a constant that is null of the parameter's own type, "constexpr int C::* None = nullptr;".)
+        const bool same = given.kind == ct.kind && (canonical(s, given.a) & ~kQualMask) == (canonical(s, ct.a) & ~kQualMask) && (ct.kind == TypeKind::Pointer || given.b == ct.b);
+        if (!same && !(given.kind == TypeKind::Builtin && given.builtin == Builtin::NullPtr)) return false;
+        if (same && in.value != 0 && in.value != kNullDataMember) return false;
         out->type = type_of(s, param_type).canonical;
         // (A null pointer to a data member is -1, not the offset zero of the first member.)
         out->value = ct.kind == TypeKind::MemberPointer && canonical_type(s, ct.a).kind != TypeKind::Function ? ~u64{0} : 0;

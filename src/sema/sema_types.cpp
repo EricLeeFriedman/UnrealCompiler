@@ -402,6 +402,18 @@ bool inheritance_model(Sema* s, QualType cls, u32* model) {
     return true;
 }
 
+bool null_data_member_is_zero(Sema* s, QualType type) {
+    const Type& c = canonical_type(s, type);
+    if (c.kind != TypeKind::MemberPointer || canonical_type(s, c.a).kind == TypeKind::Function || canonical_type(s, c.b).kind != TypeKind::Record) return false;
+    const QualType cls = c.b;
+    u32 model = 0;
+    if (!inheritance_model(s, cls, &model) || model > 1) return false;
+    const Type& of = canonical_type(s, cls);
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, of.a, of.d, &why);
+    return layout != nullptr && (layout->flags & kLayoutPolymorphic) != 0;
+}
+
 u32 sema_decl_align(Sema* s, u32 var, u32 inst) {
     if (decl_type(s, var, inst) == 0) return 0;  // (which reads the attributes among its specifiers)
     u32 align = info_of(s, var, inst)->align;

@@ -995,9 +995,10 @@ Expr number_type(Sema* s, u32 tok) {
                 bit_precise = true;  // C23's "5wb" and "5uwb": a _BitInt just wide enough
                 ++i;
             } else if ((c == 'i' || c == 'I') && i + 2 < text.len && text.data[i + 1] == '6' && text.data[i + 2] == '4') {
-                longs = 2;
+                microsoft = 64;
                 i += 2;
             } else if ((c == 'i' || c == 'I') && i + 2 < text.len && text.data[i + 1] == '3' && text.data[i + 2] == '2') {
+                microsoft = 32;
                 i += 2;
             } else if ((c == 'i' || c == 'I') && i + 2 < text.len && text.data[i + 1] == '1' && text.data[i + 2] == '6') {
                 microsoft = 16;
@@ -1020,6 +1021,12 @@ Expr number_type(Sema* s, u32 tok) {
             result = prvalue(type_bit_int(s, width, !is_unsigned));
         } else if (ok && bit_precise) {
             ok = false;
+        } else if (ok && (microsoft == 32 || microsoft == 64)) {
+            // "1i32" and "0xFFFFFFFFFFFFFFFFi64" are of exactly that type, signed however large.
+            if (microsoft == 64 || value <= 0xFFFFFFFFull) {
+                result = prvalue(type_builtin(s, microsoft == 32 ? (is_unsigned ? Builtin::UInt : Builtin::Int) : (is_unsigned ? Builtin::ULongLong : Builtin::LongLong)));
+                result.is_null = value == 0;
+            }
         } else if (ok && microsoft != 0) {
             // Microsoft's "127i8" and "5ui16" are of exactly that width: char (as clang has
             // it) or short, or the unsigned type of that width. One too large for it is left.
@@ -1044,7 +1051,8 @@ Expr number_type(Sema* s, u32 tok) {
             } else if (longs == 1) {
                 b = fits31 ? Builtin::Long : (other_base && fits32) ? Builtin::ULong : fits63 ? Builtin::LongLong : Builtin::ULongLong;
             } else {
-                b = fits63 ? Builtin::LongLong : Builtin::ULongLong;
+                // (As MSVC has it, and clang-cl: "0xFFFFFFFFFFFFFFFFLL" and "...i64" are signed.)
+                b = fits63 || !s->options.strict ? Builtin::LongLong : Builtin::ULongLong;
             }
             result = prvalue(type_builtin(s, b));
             result.is_null = value == 0 && !imaginary;

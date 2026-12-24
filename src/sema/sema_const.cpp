@@ -428,9 +428,10 @@ bool eval_number(Sema* s, u32 tok, Value* out) {
         } else if (c == 'l' || c == 'L') {
             ++longs;
         } else if ((c == 'i' || c == 'I') && i + 2 < text.len && text.data[i + 1] == '6' && text.data[i + 2] == '4') {
-            longs = 2;
+            microsoft = 64;
             i += 2;
         } else if ((c == 'i' || c == 'I') && i + 2 < text.len && text.data[i + 1] == '3' && text.data[i + 2] == '2') {
+            microsoft = 32;
             i += 2;
         } else if ((c == 'i' || c == 'I') && i + 2 < text.len && text.data[i + 1] == '1' && text.data[i + 2] == '6') {
             microsoft = 16;
@@ -446,6 +447,12 @@ bool eval_number(Sema* s, u32 tok, Value* out) {
     }
     temp_end(temp);
     if (!ok) return false;
+    if (microsoft == 32 || microsoft == 64) {
+        // Exactly that type, signed however large.
+        if (microsoft == 32 && value > 0xFFFFFFFFull) return false;
+        *out = make_value(microsoft == 32 && !is_unsigned ? static_cast<u64>(static_cast<i64>(static_cast<i32>(static_cast<u32>(value)))) : value, microsoft, is_unsigned);
+        return true;
+    }
     if (microsoft != 0) {
         // A char or a short, or the unsigned type of that width: one too large for it is left.
         if (value > (microsoft == 8 ? (is_unsigned ? 0xFFull : 0x7Full) : (is_unsigned ? 0xFFFFull : 0x7FFFull))) return false;
@@ -466,7 +473,8 @@ bool eval_number(Sema* s, u32 tok, Value* out) {
             }
         }
     }
-    if (wide && !is_unsigned && value > 0x7FFFFFFFFFFFFFFFull) is_unsigned = true;
+    // ("LL" and "i64" are signed however large, as MSVC has them.)
+    if (wide && !is_unsigned && value > 0x7FFFFFFFFFFFFFFFull && (longs < 2 || s->options.strict)) is_unsigned = true;
     *out = make_value(value, wide ? 64 : 32, is_unsigned);
     if (longs == 1 && !wide) out->type = type_builtin(s, is_unsigned ? Builtin::ULong : Builtin::Long);  // (32 bits, but no int)
     return true;

@@ -7946,7 +7946,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     u32 lengths[kMaxListElems] = {};
     bool deep = false;  // one of them is a list that holds something
     u32 recorded = 0;
-    u16 nulls = 0;
+    u64 nulls = 0;
     // (The first initializer's type stands for the list's elements where an
     // initializer_list constructor is judged: one element that cannot be its element type
     // is enough to rule it out.)
@@ -7956,7 +7956,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
             list.list_lists = 0;
             PackUse use = {};
             if (!body_pack_use(t, item, &use)) return Expr{};
-            for (u32 k = 0; k < use.count && (items + k == 0 || (uniform && k < 16) || (recorded == items + k && recorded < kMaxListElems)); ++k) {
+            for (u32 k = 0; k < use.count && (items + k == 0 || (uniform && k < kMaxListElems) || (recorded == items + k && recorded < kMaxListElems)); ++k) {
                 u32 before = body_pack_begin(t, use, k);
                 Expr one = type_expr(t, p->nodes.data[item].first, depth + 1);
                 body_pack_end(t, use, before);
@@ -7964,7 +7964,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
                 // (Each element's type, as for an initializer written out: the list's class is judged by them, "chk<T>({std::forward<A>(a)...})".)
                 if (recorded == items + k && recorded < kMaxListElems && type != 0 && !one.is_list && one.bit_width == 0 && canonical_type(s, type).builtin != Builtin::Void) {
                     QualType held = canonical(s, one.type);
-                    if (one.is_null) nulls = static_cast<u16>(nulls | (1u << recorded));
+                    if (one.is_null) nulls |= u64{1} << recorded;
                     elems[recorded++] = one.category != kPrvalue ? type_reference(s, held, one.category == kXvalue) : held;
                 }
                 if (items + k == 0) {
@@ -7973,7 +7973,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
                     uniform = false;
                 }
             }
-            if (use.count > 16) uniform = false;
+            if (use.count > kMaxListElems) uniform = false;
             items += use.count;
             continue;
         }
@@ -8040,7 +8040,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         if (recorded == items && recorded < kMaxListElems && type != 0 && !one.is_list && one.bit_width == 0 && p->nodes.data[item].kind != NodeKind::Designator &&
             canonical_type(s, type).builtin != Builtin::Void) {
             QualType held = canonical(s, one.type);
-            if (one.is_null) nulls = static_cast<u16>(nulls | (1u << recorded));
+            if (one.is_null) nulls |= u64{1} << recorded;
             elems[recorded++] = one.category != kPrvalue ? type_reference(s, held, one.category == kXvalue) : held;
         }
         if (items++ == 0) {
@@ -17751,8 +17751,8 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
         // "R(decltype(&C::template Requires<Ts...>)*)" (TModels_V): as before the declaration,
         // naming the template's parameters and what is declared around it.
         // (Or read for one of those parameters, "void Set(decltype(Hook) H)", whose type is
-        // asked for in the body.)
-        bool own_param = env.of != fn && p->decls.data[env.of].kind == DeclKind::Param && p->decls.data[env.of].parent == fn;
+        // asked for in the body. Or for a parameter of a lambda in a default argument, "bool (*P)(int&) = [](decltype(*declval<It>()) X) {...}".)
+        bool own_param = env.of != fn && p->decls.data[env.of].kind == DeclKind::Param;
         return env.of == fn || own_param ? instance_decltype(s, *kept, env, invalid) : 0;
     }
     Typer t = {};
@@ -20120,8 +20120,8 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
         out->differ_negated = true;
     }
     if (differ.kind == Overload::None) {
-        // No operator compares them: the built-in one, each made a bool by its one conversion
-        // function ("operator bool() const", of an iterator that is false at the end).
+        // No operator compares them: the built-in one, each made a number or a pointer by its one
+        // conversion function ("operator bool() const", of an iterator that is false at the end).
         out->differ_negated = false;
         if (enum_iterator) {
             differ.kind = Overload::Chosen;
@@ -20130,12 +20130,18 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
         } else {
         out->it_bool_fn = class_scalar_function(s, out->iterator, false, &out->it_bool_inst);
         out->end_bool_fn = class_scalar_function(s, out->sentinel, false, &out->end_bool_inst);
-        QualType bool_type = type_builtin(s, Builtin::Bool);
         const u32 fns[2] = {out->it_bool_fn, out->end_bool_fn};
         const u32 fn_insts[2] = {out->it_bool_inst, out->end_bool_inst};
         for (u32 i = 0; i < 2; ++i) {
             QualType to = fns[i] != 0 ? conversion_target(s, fns[i], fn_insts[i]) : 0;
-            if (to == 0 || is_unresolved(s, to) || (canonical(s, to) & ~kQualMask) != bool_type) return false;
+            if (to == 0 || is_unresolved(s, to)) return false;
+            // (Both to one type, so the two are compared as that: a bool, or the int of a "NodeId" that
+            // is its own iterator.)
+            to = canonical(s, to) & ~kQualMask;
+            const Type tc = canonical_type(s, to);
+            bool number = tc.kind == TypeKind::Builtin && builtin_is_integer(tc.builtin);
+            if ((!number && tc.kind != TypeKind::Pointer && tc.kind != TypeKind::Enum) || (i != 0 && to != out->compared)) return false;
+            out->compared = to;
         }
         differ.kind = Overload::Chosen;
         differ.decl = 0;

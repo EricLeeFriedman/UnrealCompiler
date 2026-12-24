@@ -1,0 +1,7 @@
+// A member of an inner class specialized for one instance, defined outside it by the arguments it is written with.
+template <class A, class B> struct Proxy { class Result { public: int k = 1; }; };
+typedef Proxy<int, long> IL;
+template <> class Proxy<int, long>::Result { public: int k = 2; bool inv(long &b); };
+bool __declspec(noinline) use(Proxy<int, long>::Result &r, long l) { return r.inv(l); }
+bool Proxy<int, long>::Result::inv(long &b) { return b == k; }
+int run() { Proxy<int, long>::Result r; return use(r, 2); }

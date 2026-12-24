@@ -24773,16 +24773,22 @@ void range_for_statement(Emit* e, u32 node) {
     begin_block(e, top);
     Str more = {};
     if (rf.differ_fn == 0 && rf.it_bool_fn != 0) {
-        // Each a bool by its conversion function, the two compared.
-        QualType bool_type = type_builtin(s, Builtin::Bool);
-        Val a = call_given(e, node, rf.it_bool_fn, rf.it_bool_inst, bool_type, &it, 1, Str{});
+        // Each a number or a pointer by its conversion function, the two compared.
+        Val a = call_given(e, node, rf.it_bool_fn, rf.it_bool_inst, rf.compared, &it, 1, Str{});
         if (e->why != nullptr) return;
-        Str a_bit = to_scalar(e, a.is_lvalue ? load(e, a) : a, Scalar{kBool, 8, false}, false);
-        Val b = call_given(e, node, rf.end_bool_fn, rf.end_bool_inst, bool_type, &end, 1, Str{});
+        if (a.is_lvalue) a = load(e, a);
+        const bool is_bool = a.scalar.kind == kBool;
+        Str a_text = is_bool ? to_scalar(e, a, Scalar{kBool, 8, false}, false) : a.text;
+        Val b = call_given(e, node, rf.end_bool_fn, rf.end_bool_inst, rf.compared, &end, 1, Str{});
         if (e->why != nullptr) return;
-        Str b_bit = to_scalar(e, b.is_lvalue ? load(e, b) : b, Scalar{kBool, 8, false}, false);
+        if (b.is_lvalue) b = load(e, b);
+        Str b_text = is_bool ? to_scalar(e, b, Scalar{kBool, 8, false}, false) : b.text;
         more = temp_name(e);
-        putf(e->out, "  %.*s = xor i1 %.*s, %.*s\n", S(more), S(a_bit), S(b_bit));
+        if (is_bool) {
+            putf(e->out, "  %.*s = xor i1 %.*s, %.*s\n", S(more), S(a_text), S(b_text));
+        } else {
+            putf(e->out, "  %.*s = icmp ne %s %.*s, %.*s\n", S(more), a.scalar.kind == kPointer ? "ptr" : mem_type(a.scalar), S(a_text), S(b_text));
+        }
         flush_temps(e);
     } else if (rf.differ_fn == 0) {
         Val a = load(e, it);
@@ -26909,6 +26915,7 @@ static bool member_of_explicit_specialization(Sema* s, u32 decl) {
     for (u32 scope = d.scope; p->scopes.data[scope].kind == ScopeKind::Class;) {
         const u32 owner = p->scopes.data[scope].owner;
         if (owner == 0) return false;
+        if (p->decls.data[owner].reserved & kClassForInstance) return true;  // "template <> class R<int>::In { ... };"
         if (p->decls.data[owner].flags & (kDeclSpecialization | kDeclTemplated)) {
             return !(p->decls.data[owner].flags & kDeclTemplated) && is_explicit_specialization(s, owner);
         }
@@ -37341,10 +37348,11 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         // (Or of a class inside one: "template <> thread_local FMallocBinned3::FPerThreadFreeBlockLists*
         // FMallocBinned3::FPerThreadFreeBlockLists::ThreadSingleton = nullptr;".)
         // (Or a static member of a class template's explicit specialization, "const PMatrix<float,
-        // 3, 3> PMatrix<float, 3, 3>::Zero = ...;": a variable of that instance, defined here.)
+        // 3, 3> PMatrix<float, 3, 3>::Zero = ...;": a variable of that instance, defined here. Or one of a partial specialization's
+        // instance, "template <> int Info<A*>::Empty = 5;".)
         u32 data_owner = where == ScopeKind::Class ? p->scopes.data[d.scope].owner : 0;
         if (where == ScopeKind::Class && d.parent != data_owner && !(d.flags & kDeclTemplated) &&
-            ((p->decls.data[data_owner].flags & kDeclTemplated) || decl_is_dependent(s, data_owner) || member_of_explicit_specialization(s, decl))) {
+            ((p->decls.data[data_owner].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, data_owner))) {
             u32 member_inst = specialized_member_inst(s, decl);
             QualType type = member_inst != 0 ? decl_type(s, decl, member_inst) : 0;
             // (One with no initializer only declares the specialization, "template <> const

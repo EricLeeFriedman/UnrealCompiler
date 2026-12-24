@@ -8150,12 +8150,8 @@ static bool may_assign_constant(Sema* s, Entity cls, bool inside, u32 depth) {
     u32 env = 0;
     Why why = Why::None;
     if (depth > 32 || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return true;
-    // (An operator= that names its object may be the copy or move one, which is not looked at.)
-    const u32 scope = p->decls.data[def].own_scope;
-    const u32* assigns = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
-    for (u32 x = assigns != nullptr ? *assigns : 0; x != 0; x = p->decls.data[x].prev_named) {
-        if (p->decls.data[x].scope == scope && p->decls.data[x].kind == DeclKind::Function && has_explicit_object_param(p, x)) return true;
-    }
+    // (One whose own operator= is const or names its object may be assigned by that, which is not looked at.)
+    if (assigns_const_object(s, cls)) return true;
     for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& d = p->decls.data[c];
         const bool unnamed = d.kind == DeclKind::Class && (d.reserved & kClassAnonymousMember);
@@ -24047,7 +24043,9 @@ static void check_parts_made(Sema* s, u32 decl) {
         if (init.ref != 0 && p->decls.data[init.ref].kind == DeclKind::Field) made = decl_type(s, init.ref, 0);
         else if (init.extra == init.tok + 1 && p->tok_ref.data[init.tok] != 0 && p->decls.data[p->tok_ref.data[init.tok]].kind == DeclKind::Class) made = type_record(s, tag_key(s, p->tok_ref.data[init.tok]), 0);
         if (made == 0 || is_unresolved(s, made) || canonical_type(s, made).kind != TypeKind::Record) continue;
-        report_no_constructor(s, &t, init.tok, constructor_for(&t, canonical(s, made) & ~kQualMask, child, true, 0));
+        // ("member{t}": from the list in its braces; "member({t})" gives a constructor one.)
+        const bool braces = init.first != 0 && p->nodes.data[init.first].kind == NodeKind::InitList && p->nodes.data[init.first].next == 0 && !tok_is(s, p->nodes.data[init.first].tok - 1, Tok::LParen);
+        report_no_constructor(s, &t, init.tok, constructor_for(&t, canonical(s, made) & ~kQualMask, braces ? init.first : child, true, 0));
     }
     const Entity self = {cls, 0};
     const AccessContext c = access_context(s, &t);

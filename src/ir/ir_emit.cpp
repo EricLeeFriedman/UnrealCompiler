@@ -14810,6 +14810,16 @@ static void new_check_begin(Emit* e, u32 allocator, u32 inst, Str memory, NewChe
     ++e->conditional;
 }
 
+// Whether an operator delete of function type `ft` is a destroying one, [expr.delete]/10: it takes
+// a std::destroying_delete_t after the object's address, and ends the object itself.
+static bool is_destroying_delete(Sema* s, const Type& ft) {
+    if (ft.c < 2) return false;
+    const Type tag = canonical_type(s, s->type_lists.data[ft.b + 1]);
+    if (tag.kind != TypeKind::Record) return false;
+    const u32 name = s->p->decls.data[tag.a].name;
+    return name != 0 && name < kNameSpecial && str_eq(ident_text(s, name), str_lit("destroying_delete_t"));
+}
+
 // The form of the program's operator delete that gives back the memory of a "new" whose constructor throws, [expr.new]/28: for
 // one with no placement arguments (`allocator` 0), of the class's own ones the one told the alignment for a type aligned more than
 // the allocator aligns, and one not told the size before one that is. For one with them, the one with the same parameters after the
@@ -14845,7 +14855,7 @@ static int matching_delete(Sema* s, QualType made, bool is_array, bool global, b
         if (p->decls.data[x].scope != scope || p->decls.data[x].kind != DeclKind::Function) continue;
         const QualType xt = decl_type(s, x, inst);
         const Type xf = xt != 0 && !is_unresolved(s, xt) ? canonical_type(s, xt) : Type{};
-        if (xf.kind != TypeKind::Function || xf.c == 0) continue;
+        if (xf.kind != TypeKind::Function || xf.c == 0 || is_destroying_delete(s, xf)) continue;  // (no object was made to destroy)
         int fits = 0;
         if (allocator != 0) {
             bool same = xf.c == like.c;
@@ -32154,6 +32164,12 @@ static void emit_deleter(Module* m, QualType type) {
     u32 delete_inst = 0;
     u32 frees = 0;       // the operator delete called, 0 for the global one
     bool frees_sized = false;
+    // A destroying one, if there is any, is the one called: of those the form told the alignment
+    // where the type needs it, and then the one not told the size.
+    u32 destroying = 0;
+    int destroying_fits = 0;
+    bool destroying_sized = false;
+    bool destroying_aligned = false;
     Found has_own = lookup_in_class(s, cls, inst, kNameOperatorDelete, &own_delete, &delete_inst, &why, 0);
     if (has_own == Found::Yes) {
         const Parser* p = s->p;
@@ -32166,6 +32182,18 @@ static void emit_deleter(Module* m, QualType type) {
             QualType dt = decl_type(s, x, delete_inst);
             const Type ft = dt != 0 && !is_unresolved(s, dt) ? canonical_type(s, dt) : Type{};
             if (ft.kind != TypeKind::Function || ft.c == 0 || (ft.flags & kTypeVariadic)) continue;
+            if (is_destroying_delete(s, ft) && ft.c <= 4) {
+                const bool aligned = ft.c > 2 && canonical_type(s, s->type_lists.data[ft.b + ft.c - 1]).kind == TypeKind::Enum;
+                const bool told = ft.c - (aligned ? 1 : 0) == 3;
+                const int fits = 1 + (aligned == (align > 16) ? 2 : 0) + (told ? 0 : 1);
+                if (fits > destroying_fits) {
+                    destroying = x;
+                    destroying_fits = fits;
+                    destroying_sized = told;
+                    destroying_aligned = aligned;
+                }
+                continue;
+            }
             if (ft.c == 1) frees = x;
             Scalar second = ft.c == 2 ? scalar_of(s, s->type_lists.data[ft.b + 1]) : Scalar{};
             if (ft.c == 2 && second.kind == kInt && second.bits == 64 && !second.is_signed) sized = x;
@@ -32174,6 +32202,7 @@ static void emit_deleter(Module* m, QualType type) {
             frees = sized;
             frees_sized = true;
         }
+        if (destroying != 0) frees = destroying;
     }
     if (has_own != Found::No && frees == 0) {
         // (The table still names it: declared, so that the module is whole.)
@@ -32204,20 +32233,23 @@ static void emit_deleter(Module* m, QualType type) {
     }
     // ("this" is where the destructor's slot is: moved back to the object's start.)
     u64 shift = deleter_shift(s, found);
-    if (shift != 0) {
-        putf(m->out, "  %%start = getelementptr inbounds i8, ptr %%this, i64 -%llu\n", static_cast<unsigned long long>(shift));
-        destroy_object(e, str_lit("%start"), type, 0);
-    } else {
-        destroy_object(e, str_lit("%this"), type, 0);
-    }
+    if (shift != 0) putf(m->out, "  %%start = getelementptr inbounds i8, ptr %%this, i64 -%llu\n", static_cast<unsigned long long>(shift));
     const char* self = shift != 0 ? "%start" : "%this";
+    // (A destroying operator delete is given the object as it is, and ends it itself: the
+    // destructor is run here only where the object is not to be freed.)
+    if (destroying != 0) put(m->out, str_lit("  %keep = icmp eq i32 %flags, 0\n  br i1 %keep, label %L2, label %L1\nL2:\n"));
+    destroy_object(e, str_from_cstr(self), type, 0);
+    if (destroying != 0 && e->why == nullptr) {
+        ensure_block(e);
+        putf(m->out, "  ret ptr %s\nL1:\n", self);
+    }
     put_temp_slots(e);  // (the count of an array member ended in a loop)
     if (e->why != nullptr) {
         arena_reset_to(m->out, start);
         putf(m->out, "; not generated: %.*s: %s\n\ndeclare dso_local ptr @\"%.*s\"(ptr, i32)\n\n", S(name), e->why, S(name));
         return;
     }
-    put(m->out, str_lit("  %keep = icmp eq i32 %flags, 0\n  br i1 %keep, label %L2, label %L1\nL1:\n"));
+    if (destroying == 0) put(m->out, str_lit("  %keep = icmp eq i32 %flags, 0\n  br i1 %keep, label %L2, label %L1\nL1:\n"));
     if (frees != 0) {
         // The class's own: called by its name, and generated if only this module can define it.
         const Parser* p = s->p;
@@ -32237,12 +32269,27 @@ static void emit_deleter(Module* m, QualType type) {
             m->is_wanted.find_or_add((u64{delete_inst} << 32) | definition, 1, &added);
             if (added) m->wanted.push(Entity{definition, delete_inst});
         }
-        if (frees_sized) {
-            putf(m->out, "  call void @\"%.*s\"(ptr %s, i64 %u)\n", S(free_name), self, size);
+        if (destroying != 0) {
+            // (The class that declares it may be a base of this one that does not start where the object does.)
+            const u32 declared_in = p->scopes.data[p->decls.data[frees].scope].owner;
+            u64 offset = 0;
+            const char* given = self;
+            if (declared_in != cls && base_place(s, found, declared_in, &offset, 0, nullptr) && offset != 0) {
+                putf(m->out, "  %%base = getelementptr inbounds i8, ptr %s, i64 %llu\n", self, static_cast<unsigned long long>(offset));
+                given = "%base";
+            }
+            putf(m->out, "  call void @\"%.*s\"(ptr %s, i8 undef", S(free_name), given);
+            if (destroying_sized) putf(m->out, ", i64 %u", size);
+            if (destroying_aligned) putf(m->out, ", i64 %u", align);
+            putf(m->out, ")\n  ret ptr %s\n}\n\n", self);
         } else {
-            putf(m->out, "  call void @\"%.*s\"(ptr %s)\n", S(free_name), self);
+            if (frees_sized) {
+                putf(m->out, "  call void @\"%.*s\"(ptr %s, i64 %u)\n", S(free_name), self, size);
+            } else {
+                putf(m->out, "  call void @\"%.*s\"(ptr %s)\n", S(free_name), self);
+            }
+            putf(m->out, "  br label %%L2\nL2:\n  ret ptr %s\n}\n\n", self);
         }
-        putf(m->out, "  br label %%L2\nL2:\n  ret ptr %s\n}\n\n", self);
     } else if (align > 16) {
         m->uses_delete_aligned = true;
         putf(m->out, "  call void @\"??3@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr %s, i64 %u, i64 %u)\n  br label %%L2\nL2:\n  ret ptr %s\n}\n\n", self, size, align, self);

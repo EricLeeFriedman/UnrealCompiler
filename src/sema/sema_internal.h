@@ -1283,6 +1283,8 @@ int converts_by_function(Sema* s, QualType cls, QualType to);
 bool plain_aggregate(Sema* s, QualType record);
 int constructor_is_explicit(Sema* s, u32 fn, u32 inst);
 int const_default_inits(Sema* s, QualType type, u32 depth);
+// Whether the implicit default constructor of the class `type` is certainly deleted.
+bool implicit_default_deleted(Sema* s, QualType type);
 // The type "decltype(operand)" names, for the "decltype" at token `tok` read in `env`: from the
 // expression typer, where it is written inside a function and its operand has a type there.
 // 0 if not. *invalid if it is a function template's trailing return type and the operand is

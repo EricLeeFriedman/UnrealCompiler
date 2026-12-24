@@ -22530,6 +22530,7 @@ static void check_parts_made(Sema* s, u32 decl) {
         }
         report_no_constructor(s, &t, d.tok, r);
         report_deleted_constructor(s, &t, d.tok, r);
+        if (r.kind == Overload::Chosen && r.implicit != kImplicitNone && implicit_default_deleted(s, type)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
     }
     for (u32 m = p->decls.data[cls].first_child; m != 0; m = p->decls.data[m].next) {
         const Decl field = p->decls.data[m];
@@ -22551,6 +22552,7 @@ static void check_parts_made(Sema* s, u32 decl) {
         report_no_constructor(s, &t, d.tok, r);
         report_deleted_constructor(s, &t, d.tok, r);
         report_private_constructor(s, &t, d.tok, type, r);
+        if (r.kind == Overload::Chosen && r.implicit != kImplicitNone && implicit_default_deleted(s, type)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
     }
 }
 

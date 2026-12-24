@@ -71,6 +71,9 @@ struct Opt {
 };
 UC_ASSERT_PLAIN_DATA(Opt);
 
+// The lowest `bits` bits of a number.
+inline u64 mask_of(u32 bits) { return bits >= 64 ? ~u64{0} : (u64{1} << bits) - 1; }
+
 // Whether a pass may make its next change. Counts it if so.
 inline bool opt_may(Opt* o, u32 pass) {
     if (o->options.off & pass) return false;
@@ -154,11 +157,13 @@ bool opt_turn(Opt* o, const View& in, Body* out);
 // Writes `out` always. True: with what it found out, more slots can be made into values another time.
 bool opt_rebuild(Opt* o, const View& in, Body* out);
 void opt_jumps(Opt* o, Body* b);  // (in place)
-// Writes `out` always. True: an address is chosen from two now, so that opt_rebuild may find something.
+// Writes `out` always. True: an address is chosen from two now, so that opt_rebuild may find something, or a side of a
+// branch only makes numbers now.
 bool opt_clean(Opt* o, const View& in, Body* out);
 bool opt_thread(Opt* o, const View& in, Body* out);  // of what opt_clean wrote; opt_rebuild has to follow
 bool opt_widen(Opt* o, Body* b, Body* out);  // of what opt_clean wrote, which it changes when it returns true
 bool opt_hoist(Opt* o, const View& in, Body* out);  // of what opt_clean wrote
+bool opt_address(Opt* o, Body* b, Body* out);  // of what the others wrote, as the last
 
 // ---- constants (opt_fold.cpp) ---------------------------------------------------------------------
 
@@ -167,6 +172,7 @@ bool int_value(const Module* m, Operand o, TypeId t, i64* out);
 Operand int_operand(Module* m, TypeId t, i64 value);
 // The answer of an integer compare (P_*) of constants as int_value gives them.
 bool compare_ints(u8 predicate, i64 a, i64 b);
+u8 opposite(u8 predicate);  // of an integer or a float compare
 bool float_value(const Module* m, Operand o, TypeId t, u64* bits);
 Operand float_operand(Module* m, TypeId t, u64 bits);
 inline bool is_undef(const Module* m, Operand o) {

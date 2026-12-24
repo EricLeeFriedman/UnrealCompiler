@@ -536,9 +536,10 @@ void optimize_function(Driver* d, u32 index) {
             opt_jumps(o, &rebuilt);
             chose = opt_clean(o, body_view(&rebuilt, o), &bodies[2]);
         }
-        Body wide = {};
-        const Body* last = opt_widen(o, &bodies[2], &wide) ? &wide : &bodies[2];
+        Body wide = {}, addressed = {};
+        Body* last = opt_widen(o, &bodies[2], &wide) ? &wide : &bodies[2];
         if (opt_hoist(o, body_view(last, o), &bodies[4])) last = &bodies[4];
+        if (opt_address(o, last, &addressed)) last = &addressed;
         store_body(o, f, last);
         f->coro_frame = o->followed.data[0];
         u32 first_var = m->debug_vars.count;
@@ -623,7 +624,7 @@ void drop_functions(Driver* d) {
 }  // namespace
 
 bool opt_passes(const char* letters, u32* off) {
-    static constexpr char names[] = "ipfrlbudtjhws";
+    static constexpr char names[] = "ipfrlbudtjhwsa";
     for (; *letters; letters++) {
         const char* at = strchr(names, *letters);
         if (!at) return false;

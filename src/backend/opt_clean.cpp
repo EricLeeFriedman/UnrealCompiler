@@ -16,11 +16,13 @@ bool is_removable(const Opt* o, const View& v, const Inst& inst) {
 
 namespace {
 
-// Two tests of one number after each other that lead to one place, as in "c >= '0' && c <= '9'", which one test does.
+// Two tests of one number after each other that lead to one place, as in "c >= '0' && c <= '9'" or "(f & 1) || (f & 4)",
+// which one test does.
 struct Merged {
     Operand value;
     TypeId type;
     u64 first, count;  // the numbers that lead there: so many from `first` on, going around
+    u64 mask;          // or, when this is not 0, those that have any of these bits
     u32 to, otherwise;
 };
 
@@ -39,6 +41,7 @@ struct Clean {
     Body* out;
     Array<u32> order;
     u8* live;         // by instruction
+    u8* overwritten;  // by instruction: a store of what nobody reads before it is stored over
     u8* reached;      // by block
     u32* edges;       // by block: how many edges to it from blocks that are reached
     u32* joined;      // by block: the block that is written right after it, as one with it, plus one
@@ -56,7 +59,7 @@ struct Clean {
     u32* chooses;     // by block that ends with the branch of a choice: its entry in `choices`, plus one
     u32* chosen_end;  // and by the last side of one
     Array<Operand> given;  // what each choice gives the phis of the block it goes on to
-    bool chose_address;
+    bool again;        // another round may find something: see opt_clean
 };
 enum : u8 { AT_CAN = 1, AT_ELSEWHERE = 2 };
 
@@ -64,6 +67,56 @@ Operand resolve(const Clean* c, Operand o) {
     if (!c->o->replaced) return o;
     while (is_value(o) && c->o->replaced[op_payload(o) - 1]) o = c->o->replaced[op_payload(o) - 1];
     return o;
+}
+
+// The stores of a block that another store in it writes over, when nothing between them can have read what they wrote.
+void find_overwritten(Clean* c, const Block& block) {
+    Opt* o = c->o;
+    const View& v = c->in;
+    // What is stored over from here on, whatever comes before.
+    struct Later { Operand base; i64 from, to; };
+    constexpr u32 MOST_LATER = 8;
+    Later later[MOST_LATER] = {};
+    u32 count = 0, next = 0;
+    for (u32 i = block.first_inst + block.inst_count; i-- > block.first_inst;) {
+        const Inst& inst = v.insts[i];
+        if (o->replaced && o->replaced[i]) continue;
+        if (inst.op != OP_LOAD && inst.op != OP_STORE) {
+            if (is_call(inst) ? !(callee_flags(o, call_words(v.extra, inst)) & SYM_NOMEM) : !is_removable(o, v, inst)) count = 0;
+            continue;
+        }
+        if (inst.flags & (MEM_VOLATILE | MEM_ORDER | MEM_GS | MEM_FS)) {
+            count = 0;
+            continue;
+        }
+        Later at = {resolve(c, inst.op == OP_LOAD ? inst.a : inst.b), 0, 0};
+        for (Operand before = 0; before != at.base;) {
+            i64 by = 0;
+            before = at.base;
+            address_of(o->m, v.insts, before, &at.base, &by);
+            at.base = resolve(c, at.base);
+            at.from = static_cast<i64>(static_cast<u64>(at.from) + static_cast<u64>(by));
+        }
+        const u64 size = type_store_size(o->m, inst.type);
+        at.to = static_cast<i64>(static_cast<u64>(at.from) + size);
+        if (inst.op == OP_LOAD) {
+            u32 kept = 0;
+            for (u32 k = 0; k < count; k++) {
+                if (later[k].base == at.base && (later[k].to <= at.from || at.to <= later[k].from)) later[kept++] = later[k];
+            }
+            count = kept;
+            continue;
+        }
+        bool over = false;
+        for (u32 k = 0; k < count; k++) over |= later[k].base == at.base && later[k].from <= at.from && at.to <= later[k].to;
+        const u8 kind = o->m->types.data[inst.type].kind;
+        if (over && opt_may(o, OPT_FORWARD)) {
+            c->overwritten[i] = 1;
+        } else if (kind != TY_STRUCT && kind != TY_ARRAY) {  // (which may leave some bytes as they are)
+            if (count < MOST_LATER) later[count++] = at;
+            else later[next++ % MOST_LATER] = at;
+        }
+    }
 }
 
 void mark(Clean* c) {
@@ -79,8 +132,9 @@ void mark(Clean* c) {
     };
     for (u32 b : c->order) {
         const Block& block = v.blocks[b];
+        find_overwritten(c, block);
         for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
-            if (is_removable(o, v, v.insts[i])) continue;
+            if (is_removable(o, v, v.insts[i]) || c->overwritten[i]) continue;
             // (Of two tests made one, only the number is used.)
             const bool is_end = i + 1 == block.first_inst + block.inst_count;
             if (is_end && c->merged_end[b]) {
@@ -148,9 +202,10 @@ Operand get(const Clean* c, Operand o) {
 u32 width_of(const Module* m, TypeId t) { return static_cast<u32>(m->types.data[t].count); }
 
 // The numbers of `bits` bits for which "x predicate k" is `wanted`: `count` of them from `first` on, going around.
+// (Of 64 bits, all of them are a count of 0.)
 void numbers_of(u8 predicate, u64 k, u32 bits, bool wanted, u64* first, u64* count) {
-    const u64 all = u64{1} << bits, lowest = all >> 1;  // (the lowest signed one)
-    const u64 below = (k - lowest) & (all - 1);          // how many signed ones are less than k
+    const u64 mask = mask_of(bits), lowest = u64{1} << (bits - 1);  // (the lowest signed one)
+    const u64 below = (k - lowest) & mask;                          // how many signed ones are less than k
     switch (predicate) {
         case P_EQ: case P_NE: *first = k, *count = 1; break;
         case P_ULT: case P_UGE: *first = 0, *count = k; break;
@@ -160,8 +215,29 @@ void numbers_of(u8 predicate, u64 k, u32 bits, bool wanted, u64* first, u64* cou
     }
     const bool other = predicate == P_NE || predicate == P_UGE || predicate == P_UGT || predicate == P_SGE || predicate == P_SGT;
     if (other != wanted) return;
-    *first = (*first + *count) & (all - 1);
-    *count = all - *count;
+    *first = (*first + *count) & mask;
+    *count = mask - *count + 1;
+}
+
+// Whether a comparison is the test for any of some bits of a number, or for none of them. The sign is one.
+bool tests_bits(const Clean* c, const Inst& cmp, Operand* number, u64* mask, bool* any) {
+    const Module* m = c->o->m;
+    i64 k = 0;
+    if (cmp.op != OP_ICMP || m->types.data[cmp.type].kind != TY_INT || !int_value(m, cmp.b, cmp.type, &k) || k != 0) return false;
+    const u32 bits = width_of(m, cmp.type);
+    const Operand tested = resolve(c, cmp.a);
+    if (bits < 8 || bits > 64 || !is_value(tested)) return false;
+    *any = cmp.sub == P_NE || cmp.sub == P_SLT;
+    if (cmp.sub == P_SLT || cmp.sub == P_SGE) {
+        *number = tested;
+        *mask = u64{1} << (bits - 1);
+        return bits <= 32;
+    }
+    const Inst& masked = c->in.insts[op_payload(tested) - 1];
+    if ((cmp.sub != P_NE && cmp.sub != P_EQ) || masked.op != OP_AND || !int_value(m, resolve(c, masked.b), cmp.type, &k)) return false;
+    *number = resolve(c, masked.a);
+    *mask = static_cast<u64>(k) & mask_of(bits);
+    return bits <= 32 || (k >= 0 && k <= INT32_MAX);
 }
 
 // Whether the end of block `b` tests a number that the end of the block after it tests again, with the same place to go to.
@@ -180,14 +256,19 @@ bool find_merged(Clean* c, u32 b, Merged* merged, u32* second) {
         const Inst& x = v.insts[op_payload(tests[0]) - 1];
         const Inst& y = v.insts[op_payload(tests[1]) - 1];
         i64 k = 0, l = 0;
-        if (x.op != OP_ICMP || y.op != OP_ICMP || x.type != y.type || resolve(c, x.a) != resolve(c, y.a) || o->m->types.data[x.type].kind != TY_INT) continue;
+        if (x.op != OP_ICMP || y.op != OP_ICMP || x.type != y.type || o->m->types.data[x.type].kind != TY_INT) continue;
         const u32 bits = width_of(o->m, x.type);
-        if (bits < 8 || bits > 32 || !int_value(o->m, x.b, x.type, &k) || !int_value(o->m, y.b, y.type, &l)) continue;
+        Operand of[2] = {};
+        u64 masks[2] = {};
+        bool any[2] = {};
+        const bool of_bits = tests_bits(c, x, &of[0], &masks[0], &any[0]) && tests_bits(c, y, &of[1], &masks[1], &any[1]) && of[0] == of[1] &&
+                             any[0] == yes && any[1] == (next_end.b == to);
+        if (!of_bits && (resolve(c, x.a) != resolve(c, y.a) || bits < 8 || bits > 64 || !int_value(o->m, x.b, x.type, &k) || !int_value(o->m, y.b, y.type, &l))) continue;
         // Nothing else happens between them, and it makes no difference which of them led there.
         bool good = true;
         const Block& between = v.blocks[next];
         for (u32 i = between.first_inst; i < between.first_inst + between.inst_count - 1; i++) {
-            good &= (o->replaced && o->replaced[i]) || i == op_payload(tests[1]) - 1;
+            good &= (o->replaced && o->replaced[i]) || i == op_payload(tests[1]) - 1 || (of_bits && v.insts[i].op == OP_AND);
         }
         const Block& target = v.blocks[to];
         for (u32 i = target.first_inst; v.insts[i].op == OP_PHI; i++) {
@@ -200,17 +281,25 @@ bool find_merged(Clean* c, u32 b, Merged* merged, u32* second) {
             good &= given[0] == given[1];
         }
         if (!good) continue;
-        const u64 all = u64{1} << bits;
+        if (of_bits) {
+            if (!opt_may(o, OPT_JUMP)) return false;
+            *merged = Merged{of[0], x.type, 0, 0, masks[0] | masks[1], to, next_end.b == to ? next_end.type : next_end.b};
+            *second = next;
+            return true;
+        }
+        const u64 mask = mask_of(bits);
         u64 first[2] = {}, count[2] = {};
-        numbers_of(x.sub, static_cast<u64>(k) & (all - 1), bits, yes, &first[0], &count[0]);
-        numbers_of(y.sub, static_cast<u64>(l) & (all - 1), bits, next_end.b == to, &first[1], &count[1]);
+        numbers_of(x.sub, static_cast<u64>(k) & mask, bits, yes, &first[0], &count[0]);
+        numbers_of(y.sub, static_cast<u64>(l) & mask, bits, next_end.b == to, &first[1], &count[1]);
+        if (!count[0] || !count[1] || count[0] > mask || count[1] > mask) continue;  // (none, or all)
         for (u32 n = 0; n < 2; n++) {
             // (Where the second starts in the first, or right after it, the two are one row of numbers.)
-            const u64 after = (first[1 - n] - first[n]) & (all - 1);
+            const u64 after = (first[1 - n] - first[n]) & mask;
             if (after > count[n]) continue;
+            if (count[1 - n] > mask - after) return false;  // (all of them)
             const u64 together = max_of(count[n], after + count[1 - n]);
-            if (together == 0 || together >= all || !opt_may(o, OPT_JUMP)) return false;
-            *merged = Merged{x.a, x.type, first[n], together, to, next_end.b == to ? next_end.type : next_end.b};
+            if (!opt_may(o, OPT_JUMP)) return false;
+            *merged = Merged{x.a, x.type, first[n], together, 0, to, next_end.b == to ? next_end.type : next_end.b};
             *second = next;
             return true;
         }
@@ -221,13 +310,17 @@ bool find_merged(Clean* c, u32 b, Merged* merged, u32* second) {
 // Writes the test.
 Operand put_merged(Clean* c, const Merged& t, u32 loc) {
     Module* m = c->o->m;
-    const u64 all = u64{1} << width_of(m, t.type);
+    const u64 mask = mask_of(width_of(m, t.type));
     auto number = [&](u64 n) { return int_operand(m, t.type, static_cast<i64>(n)); };
     Inst test = make_inst(OP_ICMP, t.type, get(c, t.value), 0);
-    if (t.count == 1 || t.count == all - 1) {
+    if (t.mask) {
+        test.a = op_value(body_put(c->out, make_inst(OP_AND, t.type, test.a, number(t.mask)), loc) + 1);
+        test.sub = P_NE;
+        test.b = op_imm(0);
+    } else if (t.count == 1 || t.count == mask) {
         test.sub = t.count == 1 ? P_EQ : P_NE;
         test.b = number(t.count == 1 ? t.first : t.first - 1);
-    } else if (t.first != 0 && t.first + t.count == all) {
+    } else if (t.first != 0 && t.first + t.count - 1 == mask) {
         test.sub = P_UGE;
         test.b = number(t.first);
     } else {
@@ -238,28 +331,42 @@ Operand put_merged(Clean* c, const Merged& t, u32 loc) {
     return op_value(body_put(c->out, test, loc) + 1);
 }
 
-// Whether `side` is entered from one block alone and does nothing but make a number or two, for the block it goes to.
-bool only_makes_numbers(const Clean* c, u32 side, u32* count) {
-    const View& v = c->in;
-    if (c->edges[side] != 1 || c->is_joined[side] || c->joined[side] || c->first_test[side] || c->merged_end[side] || block_end(v, side).op != OP_BR) return false;
-    const Block& block = v.blocks[side];
-    for (u32 i = block.first_inst; i < block.first_inst + block.inst_count - 1; i++) {
-        if (c->o->replaced && c->o->replaced[i]) continue;
-        const Inst& inst = v.insts[i];
-        const Type& type = c->o->m->types.data[inst.type];
-        const bool cheap = inst.op == OP_ADD || inst.op == OP_SUB || (inst.op >= OP_SHL && inst.op <= OP_XOR) || inst.op == OP_ICMP || inst.op == OP_TRUNC ||
-                           inst.op == OP_ZEXT || inst.op == OP_SEXT || inst.op == OP_PTRADD;
-        if (!cheap || (type.kind != TY_PTR && (type.kind != TY_INT || type.count > 64)) || ++*count > MOST_EITHER_WAY) return false;
-        if (inst.op >= OP_TRUNC && inst.op <= OP_SEXT && (c->o->m->types.data[inst.b].kind != TY_INT || c->o->m->types.data[inst.b].count > 64)) return false;
-    }
-    return true;
-}
-
 Operand given_by(const Clean* c, const Inst& phi, u32 from) {
     for (u32 e = 0; e < phi.b; e++) {
         if (c->in.extra[phi.a + 2 * e + 1] == from) return resolve(c, c->in.extra[phi.a + 2 * e]);
     }
     return 0;
+}
+
+// Whether `side` is entered from one block alone and does nothing but make a number or two, for the block it goes to.
+bool only_makes_numbers(const Clean* c, u32 side, u32* count) {
+    const View& v = c->in;
+    if (c->edges[side] != 1 || c->is_joined[side] || c->joined[side] || c->first_test[side] || c->merged_end[side] || block_end(v, side).op != OP_BR) return false;
+    const Block& block = v.blocks[side];
+    if (block.inst_count > 32) return false;
+    // Which of them are used: only they themselves and the phis of the block it goes to can.
+    u32 used = 0;
+    auto use = [&](Operand o) {
+        o = resolve(c, o);
+        if (is_value(o) && op_payload(o) - 1 >= block.first_inst && op_payload(o) - 1 < block.first_inst + block.inst_count) used |= 1u << (op_payload(o) - 1 - block.first_inst);
+    };
+    for (u32 k = v.blocks[block_end(v, side).a].first_inst; v.insts[k].op == OP_PHI; k++) use(given_by(c, v.insts[k], side));
+    for (u32 i = block.first_inst + block.inst_count - 1; i-- > block.first_inst;) {
+        if (c->o->replaced && c->o->replaced[i]) continue;
+        const Inst& inst = v.insts[i];
+        const Type& type = c->o->m->types.data[inst.type];
+        const bool is_cast = inst.op == OP_TRUNC || inst.op == OP_ZEXT || inst.op == OP_SEXT;
+        const bool cheap = inst.op == OP_ADD || inst.op == OP_SUB || (inst.op >= OP_SHL && inst.op <= OP_XOR) || inst.op == OP_ICMP || is_cast || inst.op == OP_PTRADD ||
+                           (inst.op == OP_SELECT && v.extra[inst.b + 2] == T_I1);
+        if (!cheap || (type.kind != TY_PTR && (type.kind != TY_INT || type.count > 64))) return false;
+        if (is_cast && (c->o->m->types.data[inst.b].kind != TY_INT || c->o->m->types.data[inst.b].count > 64)) return false;
+        if (!(used >> (i - block.first_inst) & 1)) continue;
+        if (++*count > MOST_EITHER_WAY) return false;
+        use(inst.a);
+        if (inst.op == OP_SELECT) use(v.extra[inst.b]), use(v.extra[inst.b + 1]);
+        else if (!is_cast) use(inst.b);
+    }
+    return true;
 }
 
 // Whether a choice between two floats by a compare of the two is one instruction: the smaller or the larger of them.
@@ -307,6 +414,19 @@ bool find_choice(Clean* c, u32 b, Choice* choice) {
     return opt_may(o, OPT_JUMP);
 }
 
+// The opposite of a condition that is written: another comparison, where it is one.
+Operand put_opposite(Clean* c, Operand condition, u32 loc) {
+    Inst made = make_inst(OP_XOR, T_I1, condition, op_imm(1));
+    if (is_value(condition)) {
+        const Inst& test = c->out->insts.data[op_payload(condition) - 1];
+        if (test.op == OP_ICMP || test.op == OP_FCMP) {
+            made = test;
+            made.sub = opposite(test.sub);
+        }
+    }
+    return op_value(body_put(c->out, made, loc) + 1);
+}
+
 // Writes what chooses the numbers of a choice: both sides are written.
 void put_chosen(Clean* c, Choice* choice, u32 loc) {
     const View& v = c->in;
@@ -327,13 +447,17 @@ void put_chosen(Clean* c, Choice* choice, u32 loc) {
             made = make_inst(OP_AND, T_I1, choice->condition, x);
         } else if (type == T_I1 && int_value(c->o->m, x, T_I1, &value) && value != 0) {
             made = make_inst(OP_OR, T_I1, choice->condition, y);
+        } else if (type == T_I1 && int_value(c->o->m, x, T_I1, &value)) {  // (false)
+            made = make_inst(OP_AND, T_I1, put_opposite(c, choice->condition, loc), y);
+        } else if (type == T_I1 && int_value(c->o->m, y, T_I1, &value)) {  // (true)
+            made = make_inst(OP_OR, T_I1, put_opposite(c, choice->condition, loc), x);
         } else {
             const u32 words = out->extra.count;
             out->extra.push(x);
             out->extra.push(y);
             out->extra.push(T_I1);
             made = make_inst(OP_SELECT, type, choice->condition, words);
-            c->chose_address |= type == T_PTR && is_value(x) && is_value(y);
+            c->again |= type == T_PTR && is_value(x) && is_value(y);
         }
         *given = op_value(body_put(out, made, loc) + 1);
     }
@@ -382,6 +506,7 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
     c->order.init(o->scratch, in.block_count);
     order_blocks(o, in, &c->order);
     c->live = push_array_zero<u8>(o->scratch, in.inst_count);
+    c->overwritten = push_array_zero<u8>(o->scratch, in.inst_count);
     c->reached = push_array_zero<u8>(o->scratch, in.block_count);
     c->edges = push_array_zero<u32>(o->scratch, in.block_count);
     c->joined = push_array_zero<u32>(o->scratch, in.block_count);
@@ -430,6 +555,8 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
         }
         c->chosen_end[at] = c->choices.count;
         c->edges[choice.join]--;
+        // (What is left may be a side of another choice, as in "x < low ? low : x > high ? high : x".)
+        c->again |= c->edges[b] == 1;
     }
     for (u32 b : c->order) {
         const Inst& end = block_end(in, b);
@@ -531,7 +658,7 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
         if (is_value(followed)) followed = c->map[op_payload(followed) - 1];
     }
     o->replaced = nullptr;
-    return c->chose_address;
+    return c->again;
 }
 
 }  // namespace uc::be

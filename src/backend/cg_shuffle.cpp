@@ -368,8 +368,74 @@ bool chunk_source(const u32* x, const VecInfo& from, const VecInfo& to, u32 n, C
 
 }  // namespace
 
+namespace {
+
+// What a shuffle of one vector does, as pshufd is told: which 32 bits of it are where in the result.
+struct OneShuffle {
+    u8 order;
+    bool twice;  // it is one element of 64 bits twice
+    u8 element;  // which
+};
+// False when it is another kind of shuffle.
+bool one_shuffle(FnCg* c, const Inst& inst, OneShuffle* out) {
+    const u32* x = c->extra + inst.a;
+    const TyInfo from = type_info(c, x[2]), to = type_info(c, inst.type);
+    if (from.cls != C_XMM || to.cls != C_XMM || is_mask(from)) return false;
+    const VecInfo v = lanes_of(c, x[2]);
+    if (!has_sse_lanes(v) || (v.count != 2 && v.count != 4) || v.count * v.stride != 16 || lanes_of(c, inst.type).count != v.count) return false;
+    u32 lanes[4] = {};
+    for (u32 k = 0; k < v.count; k++) {
+        const u32 element = x[3 + k];
+        if (element >= v.count && element != ~0u) return false;
+        lanes[k] = element == ~0u ? k : element;
+    }
+    *out = {};
+    if (v.count == 4) {
+        out->order = static_cast<u8>(lanes[0] | lanes[1] << 2 | lanes[2] << 4 | lanes[3] << 6);
+        return true;
+    }
+    if (x[3] == ~0u) lanes[0] = lanes[1];
+    if (x[4] == ~0u) lanes[1] = lanes[0];
+    out->order = static_cast<u8>((4 + 10 * lanes[0]) | (4 + 10 * lanes[1]) << 4);
+    out->twice = lanes[0] == lanes[1];
+    out->element = static_cast<u8>(lanes[0]);
+    return true;
+}
+
+}  // namespace
+
+bool is_aligned_16(FnCg* c, const Inst& load) {
+    return ((load.flags & MEM_ALIGN) ? u64{1} << ((load.flags & MEM_ALIGN) - 1) : type_align(c->m, load.type)) >= 16;
+}
+
+Operand lanes_read(FnCg* c, const Inst& inst) {
+    if (inst.op == OP_EXTRACTELEMENT) {
+        const u32* x = c->extra + inst.b;
+        const TyInfo ti = type_info(c, x[0]);
+        i64 at = 0;
+        return is_value(inst.a) && ti.cls == C_XMM && !is_mask(ti) && const_int(c, x[1], x[2], &at) && at >= 0 && at < lanes_of(c, x[0]).count ? inst.a : 0;
+    }
+    if (inst.op != OP_SHUFFLEVECTOR) return 0;
+    const Operand o = c->extra[inst.a];
+    if (!is_value(o) || c->insts[op_payload(o) - 1].op != OP_LOAD) return 0;
+    OneShuffle s = {};
+    return one_shuffle(c, inst, &s) && ((s.twice && has_feature(c, FA_SSSE3)) || is_aligned_16(c, c->insts[op_payload(o) - 1])) ? o : 0;
+}
+
 void gen_shuffle(FnCg* c, u32 i, const Inst& inst) {
     const u32* x = c->extra + inst.a;
+    if (is_memory(c, x[0]) && lanes_read(c, inst)) {
+        OneShuffle one = {};
+        one_shuffle(c, inst, &one);
+        const Mem m = use_loaded(c, x[0]);
+        consume(c, x[0]);
+        consume(c, x[1]);
+        const Reg to = def_reg(c, i);
+        if (one.twice && has_feature(c, FA_SSSE3)) x_rm(&c->a, X_MOVDDUP, to, mem_plus(m, 8 * one.element));
+        else x_rmi(&c->a, X_PSHUFD, to, m, one.order);
+        def_done(c, i);
+        return;
+    }
     const VecInfo from = lanes_of(c, x[2]), to_info = lanes_of(c, inst.type);
     const bool direct = has_sse_lanes(from) && has_sse_lanes(to_info) && from.stride == to_info.stride;
     ChunkSource s = {};
@@ -543,6 +609,15 @@ void gen_extractelement(FnCg* c, u32 i, const Inst& inst) {
     const VecInfo v = lanes_of(c, x[0]);
     Value* result = &c->values[i];
     i64 at = 0;
+    if (is_memory(c, inst.a) && lanes_read(c, inst)) {
+        const_int(c, x[1], x[2], &at);
+        const Mem m = mem_plus(use_loaded(c, inst.a), static_cast<i32>(at * v.stride));
+        consume(c, inst.a);
+        const Reg to = def_reg(c, i);
+        load_scalar(c, to, m, inst.type);
+        def_done(c, i, result->cls == C_GPR ? VF_ZX : u8{0});
+        return;
+    }
     if (type_info(c, x[0]).cls == C_XMM && const_int(c, x[1], x[2], &at) && at >= 0 && at < v.count) {
         const bool mask = is_mask(type_info(c, x[0]));
         Reg from = use_reg(c, inst.a, x[0]);

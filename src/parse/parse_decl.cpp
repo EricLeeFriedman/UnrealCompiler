@@ -2117,7 +2117,8 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
         // "struct A { A(); } A::A() {}": the class's own constructor cannot be declared here.
         if (body_close != 0 && p->tentative == 0 && ds->tag_decl != 0 && t.kind == Tok::Identifier && t.ident == p->decls.data[ds->tag_decl].name &&
             peek(p).kind == Tok::ColonColon && !at_member_pointer(p)) {
-            return semicolon_missing_after(p, body_close);
+            ok = semicolon_missing_after(p, body_close);
+            break;
         }
         if (t.kind == Tok::Identifier && t.reserved != 0) {
             Kw k = kw_of(t);
@@ -2125,7 +2126,10 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
             // "struct A { } struct B { };": none of these can follow a class's or an enum's body in one
             // declaration, so the ";" after it was forgotten. Said at the "}", as clang does.
             // (In C "auto" is a storage class, and can.)
-            if (body_close != 0 && p->tentative == 0 && starts_another_declaration(k) && !(p->lang_c && k == Kw::auto_)) return semicolon_missing_after(p, body_close);
+            if (body_close != 0 && p->tentative == 0 && starts_another_declaration(k) && !(p->lang_c && k == Kw::auto_)) {
+                ok = semicolon_missing_after(p, body_close);
+                break;
+            }
             switch (k) {
                 case Kw::typedef_: ds->is_typedef = true; friend_storage(p, ds); bump(p); continue;
                 case Kw::friend_:

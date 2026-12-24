@@ -1,0 +1,70 @@
+// Specializations for one instance of member variable templates, member enumerations, member class templates and
+// static members of member classes, and surrogate call functions ranked as overloads are.
+namespace c_memtmpl {
+template<class T> struct S{template<class U> int t(U){return 1;} template<class U> static int st(U){return 5;}};
+template<> template<> int S<char*>::t<int>(int){return 2;} template<> template<class U> int S<long>::t(U){return 3;}
+template<> template<> int S<long>::t<char>(char){return 4;} template<> template<> int S<int>::st<int>(int){return 6;}
+int run(){S<char*>a;S<long>b;S<int>c;return a.t(1)*100000+a.t('a')*10000+b.t(1)*1000+b.t('a')*100+c.t(1)*10+S<int>::st(1)*S<char>::st(1);}
+}
+namespace c_memclass {
+template<class T> struct S{struct N{int f(){return 1;} char p[4];}; int g(){return N{}.f()*10+(int)sizeof(N);}};
+template<> struct S<char>::N{int f(){return 2;} char p[7];}; template<> int S<long>::N::f(){return 3;}
+int run(){return S<char>{}.g()*10000+S<int>{}.g()*100+S<long>{}.g();}
+}
+namespace c_memclass2_out_of_line {
+template<class T> struct S{struct N{static int f();static int v;};}; template<class T> int S<T>::N::f(){return 1;} template<class T> int S<T>::N::v=10;
+template<> struct S<char>::N{static int f(); static int w;}; int S<char>::N::f(){return 2;} int S<char>::N::w=30; template<> int S<int>::N::v=40; template<> int S<int>::N::f(){return 7;}
+int run(){return S<char>::N::f()*1000+S<char>::N::w*10+S<int>::N::v+S<int>::N::f()+S<long>::N::f()+S<long>::N::v;}
+}
+namespace c_memvar {
+template<class T> struct S{template<class U> static constexpr int v=1;}; template<> template<class U> constexpr int S<char>::v=2; template<> template<> constexpr int S<char>::v<int> =3; template<> template<> constexpr int S<long>::v<int> =4;
+int run(){return S<char>::v<int>*1000+S<char>::v<char>*100+S<long>::v<int>*10+S<int>::v<int>;}
+}
+namespace c_partial {
+template<class T> struct S{template<class U> int t(U){return 1;} struct N{int f(){return 1;}};};
+template<class T> struct S<T*>{template<class U> int t(U){return 2;} struct N{int f(){return 2;}};};
+template<> template<> int S<char*>::t<int>(int){return 3;} template<> struct S<int*>::N{int f(){return 4;}}; template<> int S<long*>::N::f(){return 5;}
+int run(){return S<char*>{}.t(1)*100000+S<int*>{}.t(1)*10000+S<char>{}.t(1)*1000+S<int*>::N{}.f()*100+S<long*>::N{}.f()*10+S<char*>::N{}.f();}
+}
+namespace c_memenum {
+template<class T> struct S{enum E:int;static int g();}; template<> enum S<char>::E:int{a=3}; template<> enum S<int>::E:int{a=4};
+int run(){return S<char>::a*10+S<int>::a;}
+}
+namespace c_memclasstmpl {
+template<class T> struct S{template<class U> struct M{static const int v=1;};}; template<> template<class U> struct S<char>::M{static const int v=2;}; template<> template<> struct S<char>::M<int>{static const int v=3;}; template<> template<> struct S<long>::M<int>{static const int v=4;};
+int run(){return S<char>::M<char>::v*1000+S<char>::M<int>::v*100+S<long>::M<int>::v*10+S<long>::M<char>::v;}
+}
+namespace c_surr {
+typedef int(*A)(int); typedef int(*B)(double); int fa(int){return 1;} int fb(double){return 2;}
+struct F{operator A()const{return fa;} operator B()const{return fb;}}; struct G:F{};
+int run(){F f;return f(1)*1000+f(1.0)*100+f('a')*10+G{}(2.0);}
+}
+namespace c_surr_qual {
+typedef int(*A)(int); typedef int(&B)(int,int); int fa(int){return 1;} int fb(int,int){return 2;}
+struct F{operator A(){return fa;} operator B()const{return fb;} operator int()const{return 9;}};
+int run(){F f;return f(1)*10+f(1,2);}
+}
+namespace c_set {
+int g(double){return 1;} template<class T> int g(T){return 2;} int g(char,int){return 3;}
+struct C{int v;C(int(*p)(int)):v(p(1)){} }; struct D{int v;D(int(*p)(double)):v(p(1)){} D(int):v(0){} };
+int run(){C c(g);D d(g);C e=g;return c.v*100+d.v*10+e.v;}
+}
+namespace c_deeper {
+template<class T> struct S{struct N{struct M{int f(){return 1;}};};}; template<> struct S<char>::N{struct M{int f(){return 2;}};}; template<> struct S<int>::N::M{int f(){return 3;}};
+int run(){return S<char>::N::M{}.f()*100+S<int>::N::M{}.f()*10+S<long>::N::M{}.f();}
+}
+int run() {
+    unsigned h = 0;
+    h = h * 31 + c_memtmpl::run();
+    h = h * 31 + c_memclass::run();
+    h = h * 31 + c_memclass2_out_of_line::run();
+    h = h * 31 + c_memvar::run();
+    h = h * 31 + c_partial::run();
+    h = h * 31 + c_memenum::run();
+    h = h * 31 + c_memclasstmpl::run();
+    h = h * 31 + c_surr::run();
+    h = h * 31 + c_surr_qual::run();
+    h = h * 31 + c_set::run();
+    h = h * 31 + c_deeper::run();
+    return (int)(h % 1000000007u);
+}

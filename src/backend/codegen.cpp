@@ -364,6 +364,11 @@ bool known_value(FnCg* c, Operand o, TypeId type, u32* budget, i64* out) {
             if (!known_value(c, inst.a, inst.type, budget, &a) || !known_value(c, inst.b, inst.type, budget, &b)) return false;
             *out = widened(inst.op == OP_XOR ? a ^ b : inst.op == OP_AND ? a & b : a | b);
             return true;
+        case OP_ZEXT:
+            // (Seen through, as it may be gone the next time this is asked.)
+            if (inst.b != T_I32 || inst.type != T_I64 || !known_value(c, inst.a, inst.b, budget, &a)) return false;
+            *out = static_cast<i64>(static_cast<u32>(a));
+            return true;
         case OP_PHI: {
             // The same from every block that can go to this one.
             const u32* from = c->extra + inst.a;

@@ -4816,7 +4816,7 @@ static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr*
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
-    if (base_depth > 8 || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
+    if (base_depth > 256 || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
     const u32 oq = qt_quals(canonical(s, object.type)) & (kQualConst | kQualVolatile);
     const u32 scope = p->decls.data[def].own_scope;
     const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;

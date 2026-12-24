@@ -73,6 +73,7 @@ void check_function(Verifier* v, const Function* f, Array<TypedOperand>* operand
             if (inst.op == OP_PHI) {
                 if (phis_over) fault(v, "a phi after another instruction of its block");
             } else {
+                if (phis_over && op_is_pad(inst.op)) fault(v, "a handler's pad after another instruction of its block");
                 phis_over = true;
             }
             if (inst.type >= m->types.count && inst.op != OP_CONDBR) fault(v, "a type that does not exist");

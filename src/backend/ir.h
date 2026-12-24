@@ -195,6 +195,7 @@ enum Opcode : u8 {
 constexpr u32 NO_BLOCK = 0xFFFFFFFF;
 
 constexpr bool op_is_terminator(u8 op) { return (op >= OP_RET && op <= OP_CLEANUPRET) || op == OP_INVOKE; }
+constexpr bool op_is_pad(u8 op) { return op == OP_CATCHSWITCH || op == OP_CATCHPAD || op == OP_CLEANUPPAD; }
 
 enum Predicate : u8 {
     // icmp

@@ -1,4 +1,4 @@
-# The optimizer (stage 7)
+# The optimizer
 
 What stands between our backend's code and LLVM `-O2`'s, and the plan for closing it to the target of
 [speed-benchmarks.md](speed-benchmarks.md): 1.25 times LLVM's time over the counted kernels, no kernel
@@ -412,4 +412,4 @@ It stays one pass ([codegen.md](codegen.md)). What optimized code needs of it:
 2. An hour of fuzzing with the passes on finds no difference.
 3. `data` and `ue-core` are measured against the target. (Decided 2026-12-24: the merge into `main` does not wait for it.)
 4. Compiling stays at least ten times cheaper than LLVM `-O2` (`tools/backend/compare_cost.py`).
-5. The whole editor, built with the passes on, passes the tests it passes today.
+5. The whole editor, built with the passes on, passes the tests it passes without them.

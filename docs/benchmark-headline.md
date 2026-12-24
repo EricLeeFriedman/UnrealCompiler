@@ -17,7 +17,7 @@ Measured on 2026-12-22, two runs of each row, interleaved, 24 processes at once:
 | clang-cl 20.1.8 | 2,260.6 s | 2,206.2 | 2,315.1 |
 | Ours: the package, with our own backend (`--package <folder> --backend ours`) | 281.2 s | 297.7 | 264.8 |
 
-- **What to know when comparing.** MSVC and clang-cl optimise and our backend does not yet: the code it makes takes
+- **What to know when comparing.** MSVC and clang-cl optimised and our backend, at that commit, did not: the code it made took
   about 3 times as long in the engine's own core tests ([backend-testing.md](backend-testing.md#the-unreal-editor)).
 - **Who made the objects:** our backend, all 1,798 in both runs. Nothing went to LLVM or clang-cl.
 - **The editor it makes works:** `check` on our last run starts and quits it and passes 1,048 of the 1,049 tests. The

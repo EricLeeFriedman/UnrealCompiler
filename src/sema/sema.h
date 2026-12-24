@@ -174,6 +174,14 @@ enum : u8 {
                        // its instance << 32; the object its constructor makes of the elements, once the
                        // parameter's type is known, is a kArgObject
 };
+enum : u8 {
+    kArgLambda = 10,   // TArg::reserved of a Value: the function a lambda that captures nothing converts to, "+[] { return 4; }":
+                       // `value` the closure's type | where its object is in Sema::const_cells << 32, and `type` the pointer's
+};
+enum ArgumentLambda : u64 {
+    kLambdaWrittenThere = 1,  // "B<[] { return 4; }>", or the default of a parameter
+    kLambdaOfVariable = 2,    // "constexpr auto f = [] { return 4; };" and "B<f>"
+};
 struct TArg {
     ArgKind kind;
     u8 reserved;
@@ -598,6 +606,7 @@ enum class DiagCode : u16 {
     LocalRedefined,
     VariableConflicting,
     FunctionConflicting,
+    DefinesNoMember,
     FunctionWithoutType,
     MemberRedeclared,
     SpecifiersDoNotFit,
@@ -813,6 +822,7 @@ struct Sema {
                                         //   lambda: an answer it changed during is not kept, it may be known later
     u32 cut_retries;                    // how many failures were not recorded for that (limited by kMaxCutRetries)
     u32 depth_cuts;                     // how many times the limit on that nesting cut an operand short
+    HashMap<u64, u64> argument_lambdas;  // the Lambda nodes whose closures are template arguments (closure_value_arg), and how: ArgumentLambda
     HashMap<u64, u64> lambda_functions;  // a Lambda node to the function its expression is written in, and
                                          //   << 32 the Lambda whose body it is in, if any
     HashMap<u64, u64> deductions;       // a hash of a function template and a call's argument types to what

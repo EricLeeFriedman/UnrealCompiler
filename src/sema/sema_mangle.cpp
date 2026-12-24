@@ -963,6 +963,19 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 put_number(m, static_cast<i64>(arg.value));
                 return true;
             }
+            if (arg.reserved == kArgLambda) {
+                // (The function of a lambda's closure, its "__invoke": named by the closure.)
+                put(m, str_lit("$1?__invoke@"));
+                if (!put_type(m, static_cast<QualType>(arg.value & 0xFFFFFFFFu), false)) return false;
+                put(m, '@');
+                return true;
+            }
+            if (arg.reserved == kArgObject && vt.kind == TypeKind::Closure) {
+                put(m, str_lit("$2"));
+                if (!put_type(m, canonical(s, arg.type) & ~kQualMask, false)) return false;
+                put(m, '@');
+                return true;
+            }
             if (arg.reserved == kArgObject && vt.kind == TypeKind::Record) {
                 // An object of a class: "$" and its value.
                 u32 length = 0;
@@ -1792,6 +1805,19 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             u32 function = static_cast<u32>(*fn & 0xFFFFFFFFu);
             const Decl& fd = p->decls.data[function];
             u32 in_decltype = 0;
+            if (const u64* argument = s->argument_lambdas.find(c.a); argument != nullptr && *argument == kLambdaWrittenThere) {
+                // (A template argument, "B<[] { return 4; }>", or the default of a parameter: a name by where it is, this file's alone.)
+                char text[40] = {};
+                const u32 at = p->nodes.data[c.a].tok;
+                const int len = c.d != 0 ? std::snprintf(text, sizeof(text), "<lambda_%u_arg_%u>", at, c.d) : std::snprintf(text, sizeof(text), "<lambda_%u_arg>", at);
+                char* kept = static_cast<char*>(arena_push(&s->arena, static_cast<u64>(len), 1));
+                std::memcpy(kept, text, static_cast<u64>(len));
+                put(m, 'V');
+                put_name(m, Str{kept, static_cast<u64>(len)});
+                put_own_mark(m);
+                put(m, '@');
+                return true;
+            }
             if ((fd.kind == DeclKind::Function || fd.kind == DeclKind::Typedef) && decltype_lambda_ordinal(s, c.a, &in_decltype)) {
                 // Written in "decltype(...)": "<lambda_N_>" in a function (N counted through the
                 // file, as cl.exe does), "<lambda_N>" where a type is named at namespace scope.

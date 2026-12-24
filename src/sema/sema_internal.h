@@ -73,6 +73,7 @@ bool same_explicit_specialization(Sema* s, u32 a, u32 b);
 QualType read_type_id(Sema* s, u32 first, u32 end, Env env);
 // The function type a captureless lambda's closure type converts to a pointer to; 0 if not known.
 QualType closure_function_type(Sema* s, QualType closure);
+QualType std_list_element(Sema* s, QualType type);
 int lambda_generic(Sema* s, u32 lambda, u32 env);
 int closure_converts(Sema* s, QualType closure, QualType to);
 int closure_base_converts(Sema* s, QualType cls, QualType to, u32 depth);
@@ -173,6 +174,9 @@ enum : u32 { kMaxLambdaDepth = 16 };  // lambdas written inside one another, as 
 // other one.
 int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false);
 int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 argc);
+// The same of a member function template of class `cls`, in the instance `member_inst`, and one that is no member: `argc` counts the
+// object, which the member takes as a first parameter. `swap`: as above.
+int member_beside_free_order(Sema* s, u32 member, u32 member_inst, QualType cls, u32 free, u32 free_inst, u32 argc, bool swap = false);
 void convert_concept_arg(Sema* s, u32 decl, u32 param, TArg* args, u32 i);
 // The word that ends type template parameter `param`'s constraint, the concept's name ("Col" of
 // "Col... Ts", "integral" of "std::integral T", "sentinel_for" of "sentinel_for<It> S"); 0 for
@@ -290,6 +294,12 @@ bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u3
 bool string_arg(Sema* s, const Node& n, bool suffixed, TArg* out);
 // The unit at `index` of the string `arg`, as string_arg made it.
 bool string_arg_unit(Sema* s, const TArg& arg, u32 index, u64* out);
+// "[] { return 4; }" as a template argument, a lambda that captures nothing and names no parameter of a template around it: the
+// object of its closure type, as a kArgObject.
+bool closure_value_arg(Sema* s, u32 node, Env env, TArg* out);
+// What a lambda that is a template argument, written in `env`, returns: worked out, for closure_function_type.
+void type_argument_lambda(Sema* s, u32 lambda, Env env);
+bool lambda_pointer_arg(Sema* s, const TArg& closure, QualType pointer, TArg* out);
 // A template argument that is an object (kArgObject), for a parameter of class type `record`:
 // the object of that class its constexpr constructor makes from it, as a kArgObject.
 bool object_arg(Sema* s, QualType record, const TArg& in, TArg* out);
@@ -480,6 +490,7 @@ struct Expr {
                         // + 1 (255 for more); 0 if they are not all lists
     u8 list_widest;     // the most initializers one of its initializers that is a list has, of those
                         // that hold no list, pack or designator: "{{1, 2}, {3}}" has 2
+    QualType list_mixed[2]; // the two types they are of where they are of two and list_rows is 0, "{{1, 2.5}, {3, 4}}"
     QualType list_rows; // every initializer of those inner lists is of this one type; 0 if not so, or not
                         // looked into (more than 16 of them, or an inner list that is not flat)
     u32 list_elems;     // of a list of a few initializers none of which is a list but "{}", a pack
@@ -1159,6 +1170,10 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
 // class is given without declaring them. Overload::None if no constructor is meant: an
 // aggregate initialized with braces. `braces` for "T{a}" and "T x{a}".
 OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces);
+
+// Of the constructors `cls` declares from a std::initializer_list alone, the best for `list`, all that is written in
+// braces, [over.match.list]. Chosen, None where none takes it, or Unknown.
+OverloadResult best_list_constructor(Sema* s, QualType cls, const Expr& list, bool copy_init);
 // resolve_constructor, but with `sure`, Overload::None only where the class's constructors were
 // all seen and none can take the arguments: an answer, not a gap.
 OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure);
@@ -1263,6 +1278,8 @@ struct OperandWanted {
     QualType beside;   // the other operand's type where that is a pointer or an enumeration it is compared with, else 0
     bool pointer;      // a pointer before a number: "*x", "x[i]", "x == p", "x - p"
     bool any_pointer;  // one to void too
+    bool member;       // a pointer to a member: the right operand of "p->*m"
+    bool place;        // what can be changed, by a function that gives a reference to it: "++x", "x += 1"
 };
 UC_ASSERT_PLAIN_DATA(OperandWanted);
 // (`other` of type 0: none. `first`: the operand is the left one.)

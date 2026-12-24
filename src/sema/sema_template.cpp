@@ -8408,6 +8408,26 @@ bool member_places(Sema* s, Entity cls, u32 name, MemberPlaces* out, u32 depth) 
     return true;
 }
 
+// Whether class `cls` has `base` as a virtual base, in *result; false where that cannot be told.
+bool has_virtual_base(Sema* s, Entity cls, Entity base, bool* result, u32 depth) {
+    *result = false;
+    if (depth > 32) return false;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        const BaseSpec b = bases[i];
+        *result = b.is_virtual && b.decl == base.decl && b.inst == base.inst;
+        if (*result) return true;
+        if (b.decl == 0 || !has_virtual_base(s, Entity{b.decl, b.inst}, base, result, depth + 1)) return false;
+        if (*result) return true;
+    }
+    return true;
+}
+
 // The places of `places` that no other hides: one in a virtual base that another's class has too is hidden by it,
 // [class.member.lookup]/6. False where that cannot be told.
 bool visible_places(Sema* s, const MemberPlaces& places, MemberPlace (&left)[8], u32* count) {
@@ -8420,8 +8440,7 @@ bool visible_places(Sema* s, const MemberPlaces& places, MemberPlace (&left)[8],
             for (u32 v = 0; v < a.virtual_count && k != i && !hidden; ++v) {
                 const Entity base = places.virtuals[a.virtual_first + v];
                 if (base.decl == other.decl && base.inst == other.inst) continue;
-                Why why = Why::None;
-                if (!is_base_of(s, base, other, &hidden, &why, 0)) return false;
+                if (!has_virtual_base(s, other, base, &hidden, 0)) return false;
             }
         }
         if (!hidden) left[(*count)++] = a;

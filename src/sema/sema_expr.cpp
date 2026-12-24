@@ -6317,6 +6317,8 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         member_in_unrelated_bases(s, cls.decl, cls.inst, ident)) {
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberInTwoBases);
     }
+    // (Where the expression is judged, in a requirement or a substitution: it is not valid.)
+    if (found == Found::Yes && name.kind == Tok::Identifier && t->judging && !s->p->lang_c && member_in_unrelated_bases(s, cls.decl, cls.inst, ident)) t->invalid = true;
     if (found == Found::Yes) through_using(s, decl, inst);
     // (A member function: where every function of that name in its class is private and this code is not in the class, the call
     // is an error whichever one is chosen.)
@@ -13500,7 +13502,8 @@ static bool static_cast_certainly_invalid(Sema* s, QualType to, QualType from) {
     bool seen_down = false;
     if (!base_subobjects(s, Entity{tt.a, tt.d}, Entity{ft.a, ft.d}, &up, &seen_up)) return false;
     if (!base_subobjects(s, Entity{ft.a, ft.d}, Entity{tt.a, tt.d}, &down, &seen_down)) return false;
-    return up != 1 && down != 1;
+    if (down == 1 && up == 0) return seen_down;  // (not down from a virtual base)
+    return up != 1 && !(up > 1 && is_direct_base(s, Entity{ft.a, ft.d}, Entity{tt.a, tt.d}));
 }
 
 // ---- named casts that no conversion answers, [expr.const.cast], [expr.reinterpret.cast], [expr.static.cast], [expr.dynamic.cast] ----
@@ -13577,6 +13580,95 @@ static bool named_cast_not_allowed(Sema* s, Kw word, QualType to, const Expr& fr
         return !from_null && (dc.kind != TypeKind::Pointer || canonical_type(s, dc.a).kind != TypeKind::Record || drops_qualifiers(s, dc.a, tc.a));
     }
     return false;
+}
+
+// A dynamic_cast to a reference or a pointer, as named_cast_judged.
+static int dynamic_cast_judged(Sema* s, QualType to, const Expr& from) {
+    const Type tc = canonical_type(s, to);
+    if (tc.kind != TypeKind::Pointer && tc.kind != TypeKind::LValueRef && tc.kind != TypeKind::RValueRef) return 0;
+    const bool pointer = tc.kind == TypeKind::Pointer;
+    const Type dc = canonical_type(s, decayed(s, from));
+    if (pointer && dc.kind != TypeKind::Pointer) return 0;
+    const QualType object = pointer ? dc.a : from.type;
+    const Type oc = canonical_type(s, object);
+    const Type target = canonical_type(s, tc.a);
+    const bool to_void = pointer && target.kind == TypeKind::Builtin && target.builtin == Builtin::Void;
+    if (oc.kind != TypeKind::Record || (target.kind != TypeKind::Record && !to_void) || drops_qualifiers(s, object, tc.a)) return 0;
+    if (tc.kind == TypeKind::LValueRef && from.category != kLvalue) return 0;
+    if (!to_void) {
+        u32 up = 0;
+        bool is_virtual = false;
+        if (!base_subobjects(s, Entity{target.a, target.d}, Entity{oc.a, oc.d}, &up, &is_virtual)) return -1;
+        if (up == 1) return base_conversion_barred(s, Entity{oc.a, oc.d}, Entity{target.a, target.d}) ? -1 : 1;
+        if (up > 1) return base_conversion_barred(s, Entity{oc.a, oc.d}, Entity{target.a, target.d}) ? 0 : 1;
+    }
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, oc.a, oc.d, &why);
+    return layout == nullptr ? -1 : (layout->flags & kLayoutPolymorphic) != 0 ? 1 : 0;
+}
+
+// Whether `word`_cast<`to`>(value) is a cast the language has: 1, 0, or -1 if that is not told here.
+static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
+    const Type tc = canonical_type(s, to);
+    const Type fc = canonical_type(s, from.type);
+    const bool is_static = word == Kw::static_cast_;
+    if (fc.kind == TypeKind::Function || tc.kind == TypeKind::MemberPointer || fc.kind == TypeKind::MemberPointer || tc.kind == TypeKind::Array) return -1;
+    if (word == Kw::dynamic_cast_) return dynamic_cast_judged(s, to, from);
+    const bool to_ref = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
+    if (!to_ref && (tc.kind == TypeKind::Record || fc.kind == TypeKind::Record)) return is_static ? -1 : 0;
+    if (named_cast_not_allowed(s, word, to, from)) return 0;
+    const bool glvalue = from.category == kLvalue || from.category == kXvalue;
+    if (to_ref) {
+        const Type target = canonical_type(s, tc.a);
+        if (target.kind == TypeKind::Function || !glvalue) return -1;
+        if (!is_static) return 1;
+        const bool taken = tc.kind == TypeKind::RValueRef || from.category == kLvalue;
+        const bool drops = drops_qualifiers(s, from.type, tc.a);
+        if (target.kind != TypeKind::Record || fc.kind != TypeKind::Record) return similar_types(s, tc.a, from.type) ? (taken && !drops ? 1 : 0) : -1;
+        if (!taken) return -1;
+        // (To the class itself or a base of it, or from a class down to one derived from it.)
+        const Entity given = {fc.a, fc.d};
+        const Entity wanted = {target.a, target.d};
+        u32 up = 0;
+        u32 down = 0;
+        bool is_virtual = false;
+        if (!base_subobjects(s, wanted, given, &up, &is_virtual) || !base_subobjects(s, given, wanted, &down, &is_virtual)) return -1;
+        if (up == 0 && down == 0) return -1;
+        if (drops) return 0;
+        if (up != 0) return base_conversion_barred(s, given, wanted) ? -1 : 1;
+        if (down > 1 || is_virtual) return 0;
+        return base_conversion_barred(s, wanted, given) ? -1 : 1;
+    }
+    const QualType source = decayed(s, from);
+    const Type dc = canonical_type(s, source);
+    const bool from_number = is_arithmetic(dc) || dc.kind == TypeKind::Enum;
+    const bool from_nullptr = dc.kind == TypeKind::Builtin && dc.builtin == Builtin::NullPtr;
+    if (is_arithmetic(tc) || tc.kind == TypeKind::Enum) {
+        const bool to_bool = tc.kind == TypeKind::Builtin && tc.builtin == Builtin::Bool;
+        if (from_number) return 1;
+        if (is_static) return from_nullptr ? (to_bool ? 1 : 0) : -1;
+        // (A pointer to any integer, as cl takes it and clang when it is compatible with cl.)
+        return dc.kind == TypeKind::Pointer ? (to_bool || tc.kind == TypeKind::Enum || is_floating(tc.builtin) ? 0 : 1) : -1;
+    }
+    if (tc.kind == TypeKind::Builtin && tc.builtin == Builtin::NullPtr && !from_nullptr) return from.is_null ? -1 : 0;
+    if (tc.kind != TypeKind::Pointer) return -1;
+    if (from_nullptr && word == Kw::const_cast_) return 0;
+    if (dc.kind != TypeKind::Pointer) return !is_static && from_number ? 1 : -1;
+    if (!is_static) return similar_types(s, to, source) && word == Kw::reinterpret_cast_ ? expr_converts(s, from, to) : 1;
+    const Type tp = canonical_type(s, tc.a);
+    const Type fp = canonical_type(s, dc.a);
+    if (tp.kind == TypeKind::Function || fp.kind == TypeKind::Function) {
+        // (Between a pointer to a function and one to void: as cl takes it.)
+        if (tp.kind == fp.kind) return -1;
+        const Type other = tp.kind == TypeKind::Function ? fp : tp;
+        return other.kind == TypeKind::Builtin && other.builtin == Builtin::Void ? 1 : 0;
+    }
+    if (fp.kind == TypeKind::Builtin && fp.builtin == Builtin::Void) return 1;
+    if (tp.kind != TypeKind::Record || fp.kind != TypeKind::Record) return -1;
+    u32 down = 0;
+    bool is_virtual = false;
+    if (!base_subobjects(s, Entity{fp.a, fp.d}, Entity{tp.a, tp.d}, &down, &is_virtual) || down != 1 || is_virtual) return -1;
+    return base_conversion_barred(s, Entity{tp.a, tp.d}, Entity{fp.a, fp.d}) ? -1 : 1;
 }
 
 Expr cast_expr(Typer* t, const Node& n) {
@@ -15339,6 +15431,11 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             int inner = expr_valid(t, operand, depth + 1);
             if (inner <= 0) return inner;
             Expr from = type_expr(t, operand, 0);
+            if (n.kind == NodeKind::NamedCast && from.type != 0 && !is_unresolved(s, from.type)) {
+                const QualType named = node_type(t, n.first);
+                const int judged = named != 0 && !is_unresolved(s, named) ? named_cast_judged(s, kw_at(s, n.tok), named, from) : -1;
+                if (judged >= 0) return judged;
+            }
             Expr to = type_expr(t, node, 0);
             if (from.type == 0 || to.type == 0) return -1;
             if ((canonical(s, from.type) & ~kQualMask) == (canonical(s, to.type) & ~kQualMask)) return 1;
@@ -15377,6 +15474,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 // (A deleted constructor chosen is a failure, "explicit Target(From) = delete" is not
                 // stepped around by From's conversion function.)
                 if (made == Overload::Chosen && constructor_usable(s, made_result) == 0) return 0;
+                // (An aggregate: where its first element takes the value.)
+                if (made == Overload::Chosen && made_result.implicit == kImplicitAggregate) return class_constructible_from(s, canonical(s, target) & ~kQualMask, from);
                 if (made == Overload::Chosen) return 1;
                 // (Or by a conversion function of the value's class to it, an explicit one
                 // too, "static_cast<strong_ordering>(weird)" of "explicit operator Ordering()".)
@@ -15386,6 +15485,15 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     return 1;
                 }
                 if (made == Overload::None) return 0;
+            }
+            // (To a reference or a pointer, or to nullptr_t, that the value is not converted to: nothing else a static_cast does was found.)
+            if (n.kind == NodeKind::NamedCast && is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, from.type).kind != TypeKind::Function) {
+                const Type tt = canonical_type(s, target);
+                const bool counted = tt.kind == TypeKind::LValueRef || tt.kind == TypeKind::RValueRef || (tt.kind == TypeKind::Builtin && tt.builtin == Builtin::NullPtr) ||
+                                     (tt.kind == TypeKind::Pointer && canonical_type(s, tt.a).kind != TypeKind::Function);
+                const Type ft = canonical_type(s, decayed(s, from));
+                const bool from_function = ft.kind == TypeKind::Pointer && canonical_type(s, ft.a).kind == TypeKind::Function;
+                if (counted && (!from_function || tt.kind != TypeKind::Pointer) && expr_converts(s, from, target) == 0) return 0;
             }
             return -1;
         }

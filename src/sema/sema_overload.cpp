@@ -6533,6 +6533,8 @@ static u32 unhidden_conversion(Sema* s, QualType from, u32 found, QualType to, u
     return other;
 }
 
+bool class_inherits_constructors(Sema* s, u32 def) { return inherits_constructors(s, def); }
+
 u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too) {
     bool ambiguous = false;
     const u32 found = conversion_search(s, from, to, inst, explicit_too, &ambiguous);

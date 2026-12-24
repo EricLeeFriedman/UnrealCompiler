@@ -437,15 +437,42 @@ $"??_7A@@6B@" = comdat any
 
 $"??_7Wide@@6BA@@@" = comdat any
 
-@"??_7Wide@@6BPad@@@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?w@B@@UEAAHXZ"], comdat, align 8
+define linkonce_odr dso_local i32 @"?w@B@@WPPPPPPNI@EAAHXZ"(ptr %this) comdat {
+L0:
+  %t0 = getelementptr i8, ptr %this, i64 40
+  %t1 = tail call i32 @"?w@B@@UEAAHXZ"(ptr %t0)
+  ret i32 %t1
+}
+
+$"?w@B@@WPPPPPPNI@EAAHXZ" = comdat any
+
+@"??_7Wide@@6BPad@@@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?w@B@@WPPPPPPNI@EAAHXZ"], comdat, align 8
 
 $"??_7Wide@@6BPad@@@" = comdat any
 
-@"??_7D@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?w@B@@UEAAHXZ"], comdat, align 8
+define linkonce_odr dso_local i32 @"?w@B@@WPPPPPPOI@EAAHXZ"(ptr %this) comdat {
+L0:
+  %t0 = getelementptr i8, ptr %this, i64 24
+  %t1 = tail call i32 @"?w@B@@UEAAHXZ"(ptr %t0)
+  ret i32 %t1
+}
+
+$"?w@B@@WPPPPPPOI@EAAHXZ" = comdat any
+
+@"??_7D@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?w@B@@WPPPPPPOI@EAAHXZ"], comdat, align 8
 
 $"??_7D@@6B@" = comdat any
 
-@"??_7F@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?w@E@@UEAAHXZ"], comdat, align 8
+define linkonce_odr dso_local i32 @"?w@E@@WPPPPPPOI@EAAHXZ"(ptr %this) comdat {
+L0:
+  %t0 = getelementptr i8, ptr %this, i64 24
+  %t1 = tail call i32 @"?w@E@@UEAAHXZ"(ptr %t0)
+  ret i32 %t1
+}
+
+$"?w@E@@WPPPPPPOI@EAAHXZ" = comdat any
+
+@"??_7F@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?w@E@@WPPPPPPOI@EAAHXZ"], comdat, align 8
 
 $"??_7F@@6B@" = comdat any
 

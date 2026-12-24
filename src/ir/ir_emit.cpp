@@ -1641,6 +1641,16 @@ bool vbptr_maker_place(Sema* s, QualType cls, u32* at) {
 // base, its vbtable entry, and the part's offset within it.
 bool vbase_place(Sema* s, const RecordLayout* layout, u32 cls, const RecordLayout* target, const RecordLayout** vbase, u32* index, u64* within) {
     if (layout->vbase_count == 0 || !(layout->flags & kLayoutVbptr)) return false;
+    // (A base of the class's own before one inside another, as base_layout_place chooses.)
+    for (u32 i = 0; target != nullptr && i < layout->base_count; ++i) {
+        const BasePlace& base = s->bases.data[layout->first_base + i];
+        Why why = Why::None;
+        if (layout_of(s, base.decl, base.inst, &why) != target) continue;
+        if (i + layout->vbase_count < layout->base_count) return false;
+        *vbase = target;
+        *within = 0;
+        return vbtable_index(s, layout, target, index, 0);
+    }
     for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
         Why why = Why::None;
@@ -2296,6 +2306,8 @@ bool class_offset(Sema* s, QualType from, QualType to, u64* offset, bool* down) 
     const RecordLayout* b = sema_type_layout(s, to, &why);
     *down = false;
     if (a == nullptr || b == nullptr) return false;
+    // (A virtual base that another base has a part of too: the virtual one, whose place the object's vbtable says.)
+    if (a->vbase_count != 0 && in_virtual_base(s, from, to)) return false;
     // The base that is that very class first: of two bases that are instances of one
     // template, "E<int, 0>" and "E<long, 1>", the one meant.
     if (base_layout_place(s, a, b, offset, 0)) return true;
@@ -33100,7 +33112,7 @@ static void emit_table(Module* m, QualType type) {
                 if (self != nullptr && sema_vtable_place(s, slot.decl, slot.inst, &place, &index) &&
                     !(place <= offset && part_layout_at(s, self, ol, offset - place))) {
                     u64 owner_at = 0;
-                    if (base_layout_place(s, self, ol, &owner_at, 0) && owner_at + place != offset) {
+                    if (part_layout_place(s, self, ol, &owner_at) && owner_at + place != offset) {
                         entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, static_cast<i64>(offset) - static_cast<i64>(owner_at + place), 0, sig, sig_inst));
                         continue;
                     }

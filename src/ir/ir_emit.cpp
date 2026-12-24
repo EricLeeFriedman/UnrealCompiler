@@ -23479,7 +23479,9 @@ bool names_declaration(const Parser* p, u32 node, u32 decl, u32 depth) {
     if (n.kind == NodeKind::DeclStmt) {
         for (u32 other = n.ref; other < n.extra; ++other) {
             const Decl& d = p->decls.data[other];
-            if ((d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition) && d.init != 0 && other != decl && names_declaration(p, d.init, decl, depth + 1)) return true;
+            // (Or a member function of a class declared here, or a member's own initializer.)
+            const bool written = d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition || d.kind == DeclKind::Function || d.kind == DeclKind::Field || d.kind == DeclKind::Param;
+            if (written && d.init != 0 && other != decl && names_declaration(p, d.init, decl, depth + 1)) return true;
         }
     }
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {

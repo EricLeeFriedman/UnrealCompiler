@@ -48,11 +48,15 @@ L7:
 
 @.str.2 = private unnamed_addr constant [2 x i8] c"G\00", align 1
 
+@.str.3 = private unnamed_addr constant [5 x i16] [i16 69, i16 120, i16 101, i16 99, i16 0], align 2
+
+@.str.4 = private unnamed_addr constant [4 x i8] c"Two\00", align 1
+
 $"?Name@S@@2VLN@@B" = comdat any
 
-@"?Name@S@@2VLN@@B" = linkonce_odr dso_local constant <{ ptr, [8 x i8] }> <{ ptr @.str.0, [8 x i8] c"\00\00\00\00\01\00\00\00" }>, comdat, align 8
+@"?Name@S@@2VLN@@B" = linkonce_odr dso_local constant <{ ptr, [8 x i8] }> <{ ptr @.str.3, [8 x i8] c"\00\00\00\00\01\00\00\00" }>, comdat, align 8
 
 $"?Two@S@@2VLN@@B" = comdat any
 
-@"?Two@S@@2VLN@@B" = linkonce_odr dso_local constant <{ ptr, [8 x i8] }> <{ ptr @.str.1, [8 x i8] c"\00\00\00\00\00\00\00\00" }>, comdat, align 8
+@"?Two@S@@2VLN@@B" = linkonce_odr dso_local constant <{ ptr, [8 x i8] }> <{ ptr @.str.4, [8 x i8] c"\00\00\00\00\00\00\00\00" }>, comdat, align 8
 

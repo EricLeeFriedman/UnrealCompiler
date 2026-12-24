@@ -57,10 +57,6 @@ L0:
 
 $"??0KeyAndIndex@@QEAA@XZ" = comdat any
 
-$"?InvalidKey@KeyAndIndex@@2UKey@@B" = comdat any
-
-@"?InvalidKey@KeyAndIndex@@2UKey@@B" = linkonce_odr dso_local constant [4 x i8] c"\07\00\00\00", comdat, align 4
-
 $"?Max@Limits@@2JB" = comdat any
 
 @"?Max@Limits@@2JB" = linkonce_odr dso_local constant i32 40, comdat, align 4
@@ -72,4 +68,8 @@ $"?Scale@Limits@@2NB" = comdat any
 $"?InvalidIndex@KeyAndIndex@@2HB" = comdat any
 
 @"?InvalidIndex@KeyAndIndex@@2HB" = linkonce_odr dso_local constant i32 4294967295, comdat, align 4
+
+$"?InvalidKey@KeyAndIndex@@2UKey@@B" = comdat any
+
+@"?InvalidKey@KeyAndIndex@@2UKey@@B" = linkonce_odr dso_local constant [4 x i8] c"\07\00\00\00", comdat, align 4
 

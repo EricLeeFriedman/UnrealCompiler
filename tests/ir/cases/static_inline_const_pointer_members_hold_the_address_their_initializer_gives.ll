@@ -83,10 +83,6 @@ L0:
 
 @.str.5 = private unnamed_addr constant [2 x i8] c"t\00", align 1
 
-$"?P@I@@2QEBHEB" = comdat any
-
-@"?P@I@@2QEBHEB" = linkonce_odr dso_local constant <{ ptr }> <{ ptr @"?Arr@@3PAHA" }>, comdat, align 8
-
 $"?P@A@@2QEB_WEB" = comdat any
 
 @"?P@A@@2QEB_WEB" = linkonce_odr dso_local constant <{ ptr }> <{ ptr @.str.0 }>, comdat, align 8
@@ -110,6 +106,10 @@ $"?P@F@@2QEBHEB" = comdat any
 $"?P@H@@2QEBDEB" = comdat any
 
 @"?P@H@@2QEBDEB" = linkonce_odr dso_local constant <{ ptr }> <{ ptr @.str.3 }>, comdat, align 8
+
+$"?P@I@@2QEBHEB" = comdat any
+
+@"?P@I@@2QEBHEB" = linkonce_odr dso_local constant <{ ptr }> <{ ptr @"?Arr@@3PAHA" }>, comdat, align 8
 
 $"?P@?$TT@H@@2QEBDEB" = comdat any
 

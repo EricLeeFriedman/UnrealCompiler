@@ -143,6 +143,7 @@ struct Used {
     bool is_function;
     bool defined;
     bool by_address;  // a table of virtual functions holds its address
+    bool unwanted;    // noted only by a definition that was taken back: neither defined nor declared unless used again
     u8 throws;        // 1: declared not to throw, 2: it may, 0: not asked yet
 };
 UC_ASSERT_PLAIN_DATA(Used);
@@ -357,6 +358,7 @@ struct Module {
     Array<Str> static_end_names;   // the static locals to end when the program does: each one's name,
     Array<QualType> static_end_types;  //   and its type
     Array<u32> making_globals;     // the variables being made by made_at_start now (their index in `used`): one that names itself
+    u32 only_if_computed;  // a static member being made though unused: not where its value is a constant
     Array<u32> anonymous_unions;   // the unnamed unions of namespaces whose object this module has defined
     Array<u32> failed_globals;     // the variables of namespaces whose value is computed when the program
                                    //   starts and could not be: what names them is not generated
@@ -5983,11 +5985,16 @@ Val uuid_object(Emit* e, const u8* g) {
 // Notes that the module uses `name`, and returns its place in Module::used.
 u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function) {
     u32* at = m->used_index.find_or_add(hash_str(name), 0);
-    if (*at != 0 && str_eq(m->used.data[*at - 1].name, name)) return *at - 1;
+    if (*at != 0 && str_eq(m->used.data[*at - 1].name, name)) {
+        m->used.data[*at - 1].unwanted = false;
+        return *at - 1;
+    }
     if (*at != 0) {
         // Another name with the same hash has the place: this one is looked for in the list.
         for (u32 i = 0; i < m->used.count; ++i) {
-            if (str_eq(m->used.data[i].name, name)) return i;
+            if (!str_eq(m->used.data[i].name, name)) continue;
+            m->used.data[i].unwanted = false;
+            return i;
         }
         Used other = {};
         other.name = push_str(m->scratch, name);
@@ -6898,6 +6905,14 @@ Val constant_of(Emit* e, QualType type, const Value& value) {
 void emit_global_made(Module* m, u32 var, QualType type, u32 inst = 0, bool specialized = false);
 Str address_constant(Module* m, u32 node, QualType pointer);
 
+// Whether the definitions `text` hold a function: a comdat variable's initializer, "??__E", or a lambda's that its value names.
+static bool has_function(const char* text, u64 len) {
+    for (u64 i = 0; i + 7 <= len; ++i) {
+        if (std::memcmp(text + i, "define ", 7) == 0) return true;
+    }
+    return false;
+}
+
 // A variable template's specialization that is an object made when the program starts, by a
 // function its comdat keeps ("??__E" and its name): defined now, its text kept with the static
 // definitions, as the function that names it is being generated. False if it cannot be made.
@@ -6910,6 +6925,7 @@ bool made_at_start(Module* m, u32 pattern, u32 var_inst, QualType type) {
     if (!sema_mangle(s, pattern, var_inst, m->scratch)) return false;
     Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
     if (name.len == 0) return false;
+    const u32 used_before = m->used.count;
     u32 index = note_used(m, name, pattern, var_inst, false);
     if (m->used.data[index].defined) return true;
     // (Being made further out: a variable whose initializer names itself, through another
@@ -6936,6 +6952,13 @@ bool made_at_start(Module* m, u32 pattern, u32 var_inst, QualType type) {
         return false;
     }
     u64 len = arena_pos(m->out) - at;
+    if (m->only_if_computed == pattern && !has_function(reinterpret_cast<const char*>(m->out->base) + at, len)) {
+        // (Constants: made with the first that names it.)
+        arena_reset_to(m->out, at);
+        m->used.data[index].defined = false;
+        m->used.data[index].unwanted = index >= used_before;
+        return true;
+    }
     char* text = static_cast<char*>(arena_push(m->scratch, len, 1));
     std::memcpy(text, m->out->base + at, len);
     arena_reset_to(m->out, at);
@@ -29480,14 +29503,9 @@ static bool made_though_unused(Sema* s, u32 decl, u32 owner) {
     if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) return false;
     if (needs_destruction(s, type, 0)) return true;
     if (has_specifier(s, decl, Kw::constexpr_)) return false;
-    if (scalar_of(s, type).kind == kNone) {
-        QualType element = type;
-        while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
-        return canonical_type(s, element).kind == TypeKind::Record;
-    }
-    Value value = {};
-    Why why = Why::None;
-    return d.init != 0 && !scalar_node(s, d.init, Env{0, decl}, &value, &why);
+    QualType element = type;
+    while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
+    return d.init != 0 || canonical_type(s, element).kind == TypeKind::Record;
 }
 
 static void emit_variable_here(Module* m, u32 var) {
@@ -35822,7 +35840,10 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             !class_has_declspec(s, data_owner, str_lit("dllimport")) && !in_unnamed_namespace(s, decl)) {
             emit_variable(m, decl);
         } else if (made_though_unused(s, decl, data_owner)) {
+            // (Only where it is computed: constants are made with the file that names them.)
+            m->only_if_computed = decl;
             made_at_start(m, decl, 0, decl_type(s, decl, 0));
+            m->only_if_computed = 0;
         }
     }
     if (m->look_over != nullptr && variables.count != 0) look_note(m, stats, walk_decl(variables, variables.count - 1), &mark, &m->look_over->look_variables);
@@ -36213,7 +36234,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     // What is used and not defined here is declared.
     for (u32 i = 0; i < m->used.count; ++i) {
         const Used used = m->used.data[i];
-        if (used.defined) continue;
+        if (used.defined || used.unwanted) continue;
         if (used.is_function) {
             // (A function declared "= default" has no body to generate: where one is called
             // by its name all the same, the call is of nothing this module or any other

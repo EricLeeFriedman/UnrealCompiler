@@ -163,13 +163,13 @@ $"?Mutable@Style@@2UName@@A" = comdat any
 
 @"?Mutable@Style@@2UName@@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
 
-$"?Scale@Style@@2MB" = comdat any
-
-@"?Scale@Style@@2MB" = linkonce_odr dso_local constant [4 x i8] c"\00\00\C0@", comdat, align 4
-
 $"?Count@Style@@2HA" = comdat any
 
 @"?Count@Style@@2HA" = linkonce_odr dso_local global [4 x i8] c"\03\00\00\00", comdat, align 4
+
+$"?Scale@Style@@2MB" = comdat any
+
+@"?Scale@Style@@2MB" = linkonce_odr dso_local constant [4 x i8] c"\00\00\C0@", comdat, align 4
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

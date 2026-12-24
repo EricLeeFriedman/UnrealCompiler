@@ -116,10 +116,6 @@ $"?Lock@?$Allocator@N@@SAXXZ" = comdat any
 
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?Count@Table@@2UCounted@@A@@YAXXZ", ptr @"?Count@Table@@2UCounted@@A" }]
 
-$"?CreateMutex@Table@@2UMutex@@A" = comdat any
-
-@"?CreateMutex@Table@@2UMutex@@A" = linkonce_odr dso_local global [8 x i8] c"\00\00\00\00\00\00\00\00", comdat, align 8
-
 define linkonce_odr dso_local void @"??__E?Count@Table@@2UCounted@@A@@YAXXZ"() comdat {
 L0:
   %t0 = call ptr @"??0Counted@@QEAA@XZ"(ptr @"?Count@Table@@2UCounted@@A")
@@ -139,6 +135,10 @@ $"?FreeListMutex@?$Allocator@H@@2UMutex@@A" = comdat any
 $"?FreeListMutex@?$Allocator@N@@2UMutex@@A" = comdat any
 
 @"?FreeListMutex@?$Allocator@N@@2UMutex@@A" = linkonce_odr dso_local global [8 x i8] c"\00\00\00\00\00\00\00\00", comdat, align 8
+
+$"?CreateMutex@Table@@2UMutex@@A" = comdat any
+
+@"?CreateMutex@Table@@2UMutex@@A" = linkonce_odr dso_local global [8 x i8] c"\00\00\00\00\00\00\00\00", comdat, align 8
 
 $"?Global@Table@@2PEAU1@EA" = comdat any
 

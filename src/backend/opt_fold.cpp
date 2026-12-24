@@ -770,10 +770,13 @@ Operand fold_float(Folder* f) {
     }
 }
 
-// An address that cannot be null: of a variable, a function, or a stack slot.
+// An address that cannot be null: of a variable, a function, or a stack slot, or of what lies further on in an object: adding to its
+// address does not go over the end of the memory, also when a null pointer is one that may be used.
 bool never_null(const Folder* f, Operand o) {
     Operand base = 0;
     i64 offset = 0;
+    if (const Inst* made = made_by(f, o); made && made->op == OP_PTRADD && (made->flags & (GEP_INBOUNDS | GEP_NUSW | GEP_NUW)) && int_value(f->m, made->b, made->type, &offset) && offset > 0)
+        return true;
     address_of(f->m, f->b->insts.data, o, &base, &offset);
     if (const Inst* made = made_by(f, base)) return made->op == OP_ALLOCA;
     if (op_kind(base) != OPK_GLOBAL || offset != 0) return false;

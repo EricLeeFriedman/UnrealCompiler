@@ -345,7 +345,8 @@ assignment from a call that reads the variable goes through a temporary (`are_ap
 
 A member that is some bytes into its object is in no variable that ends within these bytes (`is_further_on`, `opt_fold.cpp`): the object
 would have begun before the variable. So writing `current->count` does not have `current` read again, for a global `current` or a slot whose
-address is known elsewhere. The program says that it stays in one object with `inbounds`, which `bytes_before` adds up.
+address is known elsewhere. The program says that it stays in one object with `inbounds`, which `bytes_before` adds up. For the same reason the address of a member that is
+not the first is never null (`never_null`): every loop over a `TArray` asked that of the array's count.
 
 **Stores joined** (`opt_join.cpp`). Constants written to neighbouring places are written by one store: of up to eight bytes, or sixteen
 when they are zeroes (an empty string or array is a pointer and two counts) or one half is a number that takes a register of its own. Those

@@ -213,12 +213,16 @@ struct DebugFn {
     Str linkage;
     u32 decl;   // the function, and the instance it is generated in; 0 for a lambda's
     u32 inst;
+    QualType closure;    // a lambda's: its class,
+    QualType fn_type;    //   what it is called as,
+    QualType this_class; //   and the class of the "this" it captures, or 0
 };
 UC_ASSERT_PLAIN_DATA(DebugFn);
 
 // A parameter or local variable given debug information: a DILocalVariable for its slot.
 struct DebugVar {
-    u32 decl;      // its declaration; 0 for "this"
+    u32 decl;      // its declaration, whose number its slot goes by; 0 for "this"
+    u32 named;     // the declaration that names it: the same, but for an element of a parameter pack
     QualType type; // as declared (a reference type for a reference)
     u32 arg;       // a parameter's number, from 1; 0 for a local variable
     u32 line;      // where it is declared, in its function's file; 0 for its function's line
@@ -19920,16 +19924,18 @@ static u32 debug_block_enter(Emit* e, u32 node) {
 static void debug_var(Emit* e, u32 decl, QualType type, u32 arg, bool deref) {
     if (e->debug_fn == 0 || e->why != nullptr || type == 0 || is_unresolved(e->s, type)) return;
     const Parser* p = e->s->p;
-    if (decl != 0 && (decl >= p->decls.count || p->decls.data[decl].name == 0 || p->decls.data[decl].name >= kNameSpecial)) return;
+    const u32 named = decl >= p->decls.count ? e->pack_param : decl;
+    if (decl != 0 && (named == 0 || p->decls.data[named].name == 0 || p->decls.data[named].name >= kNameSpecial)) return;
     DebugVar v = {};
     v.decl = decl;
+    v.named = named;
     v.type = type;
     v.arg = arg;
     v.deref = deref;
     if (decl != 0) {
         Str file = {};
         u32 line = 0;
-        parse_token_use(e->s->p, p->decls.data[decl].tok, &file, &line);
+        parse_token_use(e->s->p, p->decls.data[named].tok, &file, &line);
         if (str_eq(file, e->debug_file)) v.line = line;
     }
     v.block = e->debug_block;
@@ -19982,6 +19988,7 @@ struct DebugTypes {
     u32 vtable_pointer;        // "__vtbl_ptr_type"
     u32 depth;
     Array<u32> pending;        // the classes and enums named and not yet described: (QualType, node) pairs
+    HashMap<u64, u32> closures; // a lambda's class (closure_key) to its place in Module::lambdas
     Array<u32> retained;       // classes described that nothing here may name (the compile unit's retainedTypes)
     // A precompiled prefix's object (Module::pch_object) describes in full the instances its
     // classes name, made or not, but not the ones only such an unmade instance names: those can
@@ -20082,6 +20089,113 @@ static u32 debug_scope(DebugTypes* t, u32 sc, u32 inst) {
 static const char* debug_access(u8 reserved) {
     u8 access = reserved & kDeclAccessMask;
     return access == kDeclPrivate ? "DIFlagPrivate" : access == kDeclProtected ? "DIFlagProtected" : "DIFlagPublic";
+}
+
+// The instance of the class around a function generated in `inst`: a member of a class template's
+// instance is in that instance; a function template's instance, in the one around it.
+static u32 debug_class_inst(const Sema* s, u32 inst) {
+    const u32 own_template = inst != 0 ? s->insts.data[inst].tmpl : 0;
+    const bool function_template = own_template != 0 && s->p->decls.data[own_template].kind == DeclKind::FunctionTemplate;
+    return function_template ? s->insts.data[inst].parent : inst;
+}
+
+// The class of the lambda `node` with the function it is written in, "run::<lambda_1>", on `out`. In another lambda:
+// "run::<lambda_1>::operator()::<lambda_1>". What is around the function is its scope's to say (debug_closure_scope).
+static void put_lambda_name(Sema* s, u32 node, u32 inst, u32 bind, Arena* out, u32 depth) {
+    const u64* site = s->lambda_functions.find(node);
+    const u32 function = site != nullptr ? static_cast<u32>(*site) : 0;
+    const u32 outer = site != nullptr ? static_cast<u32>(*site >> 32) : 0;
+    if (outer != 0 && depth < 16) {
+        put_lambda_name(s, outer, inst, 0, out, depth + 1);
+        put(out, str_lit("::operator()::"));
+    } else if (function != 0 && s->p->decls.data[function].kind == DeclKind::Function) {
+        put_own_name(s, function, out);
+        put(out, str_lit("::"));
+    }
+    // (Its own name is the first in its mangled one, "V<lambda_1>@?0??run@@YAXXZ@".)
+    const u64 at = arena_pos(out);
+    char own[48] = {};
+    u32 len = 0;
+    if (sema_mangle_type(s, type_closure(s, node, inst, bind), out)) {
+        const char* text = reinterpret_cast<const char*>(out->base);
+        u64 from = at;
+        while (from < arena_pos(out) && text[from] != '<') ++from;
+        for (; from < arena_pos(out) && len < sizeof(own); ++from) {
+            own[len++] = text[from];
+            if (text[from] == '>') break;
+        }
+    }
+    arena_reset_to(out, at);
+    put(out, len != 0 && own[len - 1] == '>' ? Str{own, len} : str_lit("<lambda>"));
+}
+
+static Str debug_lambda_name(Sema* s, QualType closure, Arena* arena) {
+    const Type ty = canonical_type(s, closure);
+    const u64 at = arena_pos(arena);
+    put_lambda_name(s, ty.a, ty.d, ty.b, arena, 0);
+    return Str{reinterpret_cast<const char*>(arena->base) + at, arena_pos(arena) - at};
+}
+
+// The node of what is around the function a lambda is written in, or 0.
+static u32 debug_closure_scope(DebugTypes* t, QualType closure) {
+    const Type ty = canonical_type(t->s, closure);
+    const u64* site = t->s->lambda_functions.find(ty.a);
+    const u32 decl = site != nullptr ? static_cast<u32>(*site) : 0;
+    return decl != 0 ? debug_scope(t, t->s->p->decls.data[decl].scope, debug_class_inst(t->s, ty.d)) : 0;
+}
+
+// A lambda's class: what it captures, as clang describes it ("__this" for the "this" it captures).
+static void debug_closure(DebugTypes* t, QualType closure, u32 id) {
+    Sema* s = t->s;
+    Arena* scratch = t->m->scratch;
+    const Type ty = canonical_type(s, closure);
+    const Str name = debug_lambda_name(s, closure, scratch);
+    const u32 scope = debug_closure_scope(t, closure);
+    const u64* known = s->closure_sizes.find(closure_key(ty.a, ty.d, ty.b));
+    const u64 bytes = known != nullptr ? *known & 0xFFFFFFFFull : 1;
+    const u32* at = t->closures.find(closure_key(ty.a, ty.d, ty.b));
+    Array<u32> elements = {};
+    elements.init(scratch, 16);
+    auto member = [&](Str called, QualType type, u32 offset) {
+        const u32 type_node = debug_type(t, type);
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        if (is_reference(s, type)) size = 8;
+        else if (!sema_size_align(s, type, &size, &align, &why)) return;
+        const u32 node = t->next++;
+        putf(t->out, "!%u = !DIDerivedType(tag: DW_TAG_member, ", node);
+        put_debug_name(t->out, "name", called);
+        putf(t->out, ", scope: !%u, baseType: !%u, size: %llu, offset: %llu, flags: DIFlagPublic)\n", id, type_node, static_cast<unsigned long long>(size) * 8, u64{offset} * 8ull);
+        elements.push(node);
+    };
+    if (at != nullptr) {
+        const LambdaInfo info = t->m->lambdas.data[*at];
+        for (u32 i = 0; i < info.capture_count; ++i) {
+            const Capture c = t->m->captures.data[info.first_capture + i];
+            const u32 decl = c.element != 0 ? info.pack_param : c.decl;
+            const u32 called = decl != 0 ? s->p->decls.data[decl].name : 0;
+            if (called == 0 || called >= kNameSpecial || c.type == 0 || is_unresolved(s, c.type)) continue;
+            member(ident_text(s, called), c.by_ref ? type_reference(s, c.type, false) : c.type, c.offset);
+        }
+        if (info.this_offset != kNoThis && info.this_class != 0) member(str_lit("__this"), info.copy_this ? info.this_class : type_pointer(s, info.this_class), info.this_offset);
+    }
+    putf(t->out, "!%u = distinct !DICompositeType(tag: DW_TAG_class_type, ", id);
+    put_debug_name(t->out, "name", name);
+    if (scope != 0) putf(t->out, ", scope: !%u", scope);
+    putf(t->out, ", size: %llu, flags: DIFlagTypePassByValue, elements: !{", static_cast<unsigned long long>(bytes) * 8);
+    for (u32 i = 0; i < elements.count; ++i) {
+        if (i != 0) put(t->out, str_lit(", "));
+        put_node(t->out, elements.data[i]);
+    }
+    put(t->out, str_lit("}"));
+    const u64 unique_at = arena_pos(scratch);
+    put(scratch, str_lit(".?A"));
+    if (sema_mangle_type(s, canonical(s, closure) & ~kQualMask, scratch)) {
+        put(t->out, str_lit(", "));
+        put_debug_name(t->out, "identifier", Str{reinterpret_cast<const char*>(scratch->base) + unique_at, arena_pos(scratch) - unique_at});
+    }
+    put(t->out, str_lit(")\n"));
 }
 
 // A function type: its result, "this" for a member function (`self` the class), its parameters.
@@ -20639,12 +20753,17 @@ static u32 debug_type(DebugTypes* t, QualType q) {
             return id;
         }
         case TypeKind::Closure: {
-            // A lambda's class: so many bytes.
-            const u64* known = s->closure_sizes.find(closure_key(ty.a, ty.d, ty.b));
+            // (Described later, as a record is: what it captures may name it.)
+            const QualType c = canonical(s, q) & ~kQualMask;
+            if (c != q) {
+                id = debug_type(t, c);
+                break;
+            }
             id = t->next++;
-            putf(t->out, "!%u = distinct !DICompositeType(tag: DW_TAG_class_type, name: \"<lambda>\", size: %llu, flags: DIFlagTypePassByValue, elements: !{})\n", id,
-                 known != nullptr ? static_cast<unsigned long long>(*known & 0xFFFFFFFFull) * 8 : 8ull);
-            break;
+            t->types.put(q, id);
+            t->pending.push(q);
+            t->pending.push(id);
+            return id;
         }
         case TypeKind::Complex: {
             // CodeView has complex numbers of floating parts; of integers, the two parts.
@@ -20767,6 +20886,13 @@ static void debug_global(DebugTypes* t, const DebugGlobal& g, const u32* fn_ids,
     putf(t->out, ", scope: !%u", scope);  // (!0, the compile unit: the global namespace)
     if (file != 0) putf(t->out, ", file: !%u, line: %u", file, line);
     putf(t->out, ", type: !%u, isLocal: %s, isDefinition: true)\n", type, g.is_local ? "true" : "false");
+}
+
+static void debug_described(DebugTypes* t, QualType named, u32 id) {
+    const TypeKind kind = canonical_type(t->s, named).kind;
+    if (kind == TypeKind::Enum) debug_enum(t, named, id);
+    else if (kind == TypeKind::Closure) debug_closure(t, named, id);
+    else debug_record(t, named, id);
 }
 
 // The module's text from `start` on, its markers turned into "!dbg" attachments, and the
@@ -20956,6 +21082,11 @@ static void debug_finish(Module* m, u64 start) {
     t.file_list.init(scratch, 64);
     t.pending.init(scratch, 256);
     t.retained.init(scratch, 256);
+    t.closures.init(scratch, m->lambdas.count + 16);
+    for (u32 i = 0; i < m->lambdas.count; ++i) {
+        const LambdaInfo& info = m->lambdas.data[i];
+        t.closures.find_or_add(closure_key(info.node, info.inst, info.bind), i);
+    }
     t.declared_only.init(scratch, 256);
     if (m->pch_object) {
         t.chosen_count = s->insts.count;
@@ -20986,11 +21117,7 @@ static void debug_finish(Module* m, u64 start) {
             const Parser* p = s->p;
             const Decl& d = p->decls.data[f.decl];
             const Scope& home = p->scopes.data[d.scope];
-            // A member of a class template's instance is in that instance; a function
-            // template's instance, in the one around it.
-            u32 own_template = f.inst != 0 ? s->insts.data[f.inst].tmpl : 0;
-            bool function_template = own_template != 0 && p->decls.data[own_template].kind == DeclKind::FunctionTemplate;
-            u32 class_inst = function_template ? s->insts.data[f.inst].parent : f.inst;
+            const u32 class_inst = debug_class_inst(s, f.inst);
             u32 around = debug_scope(&t, d.scope, class_inst);
             if (around != 0) scope = around;
             QualType self = 0;
@@ -21009,6 +21136,17 @@ static void debug_finish(Module* m, u64 start) {
                 if (angle == 0 && shown.data[k] == ':' && shown.data[k + 1] == ':') own = k + 2;
             }
             if (around != 0) shown = Str{shown.data + own, shown.len - own};
+        }
+        if (f.closure != 0) {
+            // (With the "this" it captures it is described as that class's own, so that a debugger finds the class's
+            // members by their names alone, as the code of the lambda does.)
+            const u64 name_at = arena_pos(scratch);
+            debug_lambda_name(s, f.closure, scratch);
+            put(scratch, str_lit("::operator()"));
+            shown = Str{reinterpret_cast<const char*>(scratch->base) + name_at, arena_pos(scratch) - name_at};
+            const u32 around = debug_closure_scope(&t, f.closure);
+            if (around != 0) scope = around;
+            type = debug_function_type(&t, f.fn_type, f.this_class);
         }
         putf(out, "!%u = distinct !DISubprogram(", fn_ids[i]);
         put_debug_name(out, "name", shown);
@@ -21040,17 +21178,13 @@ static void debug_finish(Module* m, u64 start) {
     u32 described = 0;
     for (; described + 1 < t.pending.count; described += 2) {
         QualType named = t.pending.data[described];
-        if (canonical_type(s, named).kind == TypeKind::Enum) {
-            debug_enum(&t, named, t.pending.data[described + 1]);
-        } else {
-            debug_record(&t, named, t.pending.data[described + 1]);
-        }
+        debug_described(&t, named, t.pending.data[described + 1]);
     }
     for (u32 i = 0; i + 2 < declared_vars.count; i += 3) {
         const DebugVar v = m->debug_vars.data[declared_vars.data[i]];
         u32 type = debug_type(&t, v.type);
         putf(out, "!%u = !DILocalVariable(", declared_vars.data[i + 1]);
-        put_debug_name(out, "name", v.decl != 0 ? ident_text(s, s->p->decls.data[v.decl].name) : str_lit("this"));
+        put_debug_name(out, "name", v.decl != 0 ? ident_text(s, s->p->decls.data[v.named].name) : str_lit("this"));
         if (v.arg != 0) putf(out, ", arg: %u", v.arg);
         putf(out, ", scope: !%u", declared_vars.data[i + 2]);
         if (type != 0) {
@@ -21069,11 +21203,7 @@ static void debug_finish(Module* m, u64 start) {
     // (Classes the variables name: described too.)
     for (u32 i = described; i + 1 < t.pending.count; i += 2) {
         QualType named = t.pending.data[i];
-        if (canonical_type(s, named).kind == TypeKind::Enum) {
-            debug_enum(&t, named, t.pending.data[i + 1]);
-        } else {
-            debug_record(&t, named, t.pending.data[i + 1]);
-        }
+        debug_described(&t, named, t.pending.data[i + 1]);
     }
     if (retained != 0) {
         putf(out, "!%u = !{", retained);
@@ -26905,7 +27035,14 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             int lambda_len = std::snprintf(lambda_name, 24, "lambda.%u", info.number);
             Str shown = Str{lambda_name, static_cast<u64>(lambda_len)};
             debug_begin(e, ln.tok, shown, shown);
+            if (e->debug_fn != 0) {
+                DebugFn* f = &m->debug_fns.data[e->debug_fn - 1];
+                f->closure = type_closure(s, info.node, info.inst, info.bind);
+                f->fn_type = info.fn_type;
+                f->this_class = e->this_class;
+            }
         }
+        const u32 first_arg = e->this_class != 0 ? 2 : 1;
         put(e->out, str_lit("define internal "));
         if (result.how == kPassBad) {
             fail(e, "a function that returns this type");
@@ -26965,7 +27102,11 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         e->slots_at = arena_pos(e->out);
         e->eh_nothrow = false;
         eh_begin(e);
-        if (e->this_class != 0) put(e->out, str_lit("  %this.addr = alloca ptr, align 8\n"));
+        if (e->this_class != 0) {
+            put(e->out, str_lit("  %this.addr = alloca ptr, align 8\n"));
+            debug_var(e, 0, type_pointer(s, e->this_class), 1, false);
+        }
+        const u32 own_pack = e->pack_param;
         for (u32 i = 0; i < info.capture_count && e->why == nullptr; ++i) {
             if (e->captured_count == 64) {
                 fail(e, "a lambda that captures this many variables");
@@ -26982,11 +27123,15 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                 u32 slot = p->decls.count + c.element;
                 e->indirect[e->indirect_count++] = slot;
                 putf(e->out, "  %%v%u = alloca ptr, align 8\n", slot);
+                e->pack_param = info.pack_param;
+                debug_var(e, slot, c.type, 0, true);
+                e->pack_param = own_pack;
                 continue;
             }
             u32 decl = c.decl;
             e->captured[e->captured_count++] = decl;
             putf(e->out, "  %%v%u = alloca ptr, align 8\n", decl);
+            debug_var(e, decl, c.type, 0, true);
         }
         if (info.pack_param != 0) {
             e->pack_param = info.pack_param;
@@ -27001,13 +27146,16 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             put_slot(e, params[i]);
             if (passed[i].how == kPassScalar) {
                 putf(e->out, " = alloca %s, align %u\n", mem_type(passed[i].scalar), scalar_align(passed[i].scalar));
+                debug_var(e, params[i], s->type_lists.data[ft.b + i], i + first_arg, false);
             } else if (passed[i].how == kPassCoerced) {
                 putf(e->out, " = alloca [%u x i8], align %u\n", passed[i].size, passed[i].align);
+                debug_var(e, params[i], s->type_lists.data[ft.b + i], i + first_arg, false);
                 char* own = static_cast<char*>(arena_push(e->scratch, 16, 1));
                 int own_len = std::snprintf(own, 16, "%%v%u", params[i]);
                 push_clean(e, Str{own, static_cast<u64>(own_len)}, s->type_lists.data[ft.b + i] & ~kQualMask);
             } else {
                 put(e->out, str_lit(" = alloca ptr, align 8\n"));
+                debug_var(e, params[i], s->type_lists.data[ft.b + i], i + first_arg, true);
                 e->indirect[e->indirect_count++] = params[i];
                 char* incoming = static_cast<char*>(arena_push(e->scratch, 16, 1));
                 int incoming_len = std::snprintf(incoming, 16, "%%a%u", i);

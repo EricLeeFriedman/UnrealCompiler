@@ -179,6 +179,18 @@ struct NameView {
     char** blocks() const;
 };
 struct Name { unsigned index; };
+struct Actor {
+    int health;
+    template <class F> __declspec(noinline) int call(F f) { return f(health + 1); }
+    int heal(int bonus) {
+        int healed = 3;
+        call([this, bonus, &healed](int given) {
+            healed += given + bonus + health;
+            return healed;  // in-lambda
+        });
+        return healed;
+    }
+};
 static char block[64] = "none\\0\\0\\0\\0velocity";
 static char* table[2] = {nullptr, block};
 char** AllBlocks = table;
@@ -189,6 +201,8 @@ int main() {
     Name names[2] = {{1 << 16}, {(1 << 16) + 1}};
     List<Name> named = {{names}, 2};
     Shared<int> shared = {&numbers[1]};
+    Actor actor = {40};
+    if (actor.heal(5) != 89) return 1;
     printf("seen %d\\n", list.count + named.count + *shared.object + (NameView().blocks()[1] == block));  // views-seen
     return 0;
 }
@@ -386,6 +400,7 @@ INLINED_STOPS = (
 )
 # (A view's text is the value; one of its elements is asked for by the expression the view has for them.)
 VIEWED_STOPS = (
+    ("in-lambda", "in-lambda", {"given": "41", "bonus": "5", "healed": "89", "this->health": "40", "health": "40"}),
     ("views", "views-seen", {"list": "Num=3", "named": "Num=2", "shared": "Safe=20", "names[0]": "none", "names[1]": "velocity", "((List<int,Sized<32> >::Element*)list.storage.data)[2]": "30"}),
 )
 INLINED_STACK = "stop < [Inline Frame] Holder::inner < [Inline Frame] outer < main < "
@@ -479,10 +494,16 @@ def main():
         if not cdb:
             continue
         s = Session()
+        s.step("in-lambda", f"bp `prog!prog.cpp:{LINE['in-lambda']}`", "g", "k 3", "dv", "?? this->health", "?? given")
         s.step("viewed", ".nvload views.natvis", f"bp `prog!prog.cpp:{LINE['views-seen']}`", "g", "dx list", "dx named", "dx shared", "dx names[1]", "g")
         out, parts = s.run(cdb, work / f"viewed-{name}")
         wrong = [f"nothing fits {wanted}" for wanted in (r"list\s*: Num=3\b", r"\[2\]\s*: 30\b", r"named\s*: Num=2\b", r"\[0\]\s*: none\b", r"\[1\]\s*: velocity\b",
                                                          r"shared\s*: Safe=20\b", r"names\[1\]\s*: velocity\b") if not re.search(wanted, parts.get("viewed", ""))]
+        if backend != "llvm":
+            stack = [function for function, _ in frames(parts.get("in-lambda", ""))]
+            wrong += [] if [name.split("::", 1)[0] for name in stack] == ["Actor"] * 3 and "heal::<lambda_1>::operator()" in stack[0] else [f"the lambda's call stack is {stack}"]
+            wrong += [f"in the lambda nothing fits {wanted}" for wanted in (r"int 0n40\b", r"int 0n41\b", r"\bgiven = 0n41\b", r"\bbonus = ", r"\bhealed = ")
+                      if not re.search(wanted, parts.get("in-lambda", ""))]
         print(f"viewed-{name}: " + ("the views are as they should be" if not wrong else "\n  ".join(["not as it should be", *wrong])), flush=True)
         if wrong:
             failed = True

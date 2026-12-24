@@ -260,7 +260,21 @@ int use(Constants& k) {
     List<const char* const> v; List<N::Hidden> w; List<N::Iv> x; List<N::E> y; Constants::Named z; List<decltype(nullptr)> z1; List<bool> z2;
     return k.value;
 }
+int sink(int);
+struct Actor {
+    int health;
+    template <class F> int call(F f) { return f(health); }
+    template <class... A> int heal(int bonus, A... more) {
+        int healed = 3;
+        return call([this, bonus, &healed, more...](int given) { auto in = [=](auto x) { return x + bonus; }; return in(healed) + given + health + sink(more...); });
+    }
+};
+int run(Actor& a) { return a.heal(1, 2) + [](S by_value) { return by_value.m; }(S()); }
 """
+# A lambda's function, the variables it has, and what its class has. (The class's members are found from the function by "this".)
+LAMBDAS = {"heal::<lambda_1>::operator()": ("Actor", ["bonus", "given", "healed", "in", "more", "this"], ["__this", "bonus", "healed", "more"]),
+           "heal::<lambda_1>::operator()::<lambda_1>::operator()": ("Actor", ["bonus", "x"], ["bonus"]),
+           "run::<lambda_1>::operator()": (None, ["by_value"], [])}
 # What clang calls them (clang++ --target=x86_64-pc-windows-msvc -g -gcodeview).
 TYPE_NAMES = """List<S,Sized<32> >|List<C *,Sized<-1> >|List<List<int,Sized<32> >,Sized<32> >|Shared<S,1>|Shared<S,7>|OfPlain<1>|Numbers<1,'a',5,-7>
 Numbers<0,'\\n',18446744073709551615,0>|Pack<>|Pack<int,const S *,Mode>|OfTemplate<Wrap>|OfPointer<&target>|OfPointer<nullptr>|OfFunction<&call>|OfMember<&S::m>
@@ -301,6 +315,19 @@ def types_described(frontend, work):
     values = {field(node, "name"): field(node, "extraData") for node in inside("Constants") if "DIFlagStaticMember" in nodes[node]}
     if values != TYPE_CONSTANTS:
         return f"the constants of a class are {values}, not {TYPE_CONSTANTS}"
+    for name, (around, variables, captured) in LAMBDAS.items():
+        function = next((node for node, line in nodes.items() if "!DISubprogram(" in line and field(node, "name") == name), None)
+        if function is None:
+            return f"no function is named {name}"
+        scope = field(function, "scope")
+        if (field(scope, "name") if "!DICompositeType(" in nodes[scope] else None) != around:
+            return f"{name} is in {nodes[scope]}, not {around}"
+        found = sorted(field(node, "name") for node, line in nodes.items() if "!DILocalVariable(" in line and f"scope: {function}," in line)
+        if found != variables:
+            return f"{name} has the variables {found}, not {variables}"
+        found = sorted(field(node, "name") for node in inside(name.removesuffix("::operator()"))) if captured else []
+        if found != captured:
+            return f"the class of {name} has {found}, not {captured}"
     return None
 
 

@@ -6293,6 +6293,8 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
                 typed_one.type = string_literal_type(s, init);
                 typed_one.category = kLvalue;
             }
+            // (An array or an address, "StringTable Names = Storage;": as "(Storage)" would be given.)
+            if (typed_one.type == 0) typed_one = constructor_arg(e, init, v, depth);
             if (typed_one.type == 0) return fail(e, Why::Call);
             return construct(e, type, &v, &typed_one, 1, out, depth);
         }

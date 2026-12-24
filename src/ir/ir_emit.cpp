@@ -24821,7 +24821,19 @@ void statement_inner(Emit* e, u32 node) {
             return;
         }
         case NodeKind::Return: {
-            if (e->seh_finally) return (void)fail(e, "a return in a __finally block");
+            if (e->seh_finally) {
+                // Out of a "__finally" block: undefined, and nothing is left of it but what the
+                // value given does, as clang writes it.
+                if (n.first != 0) {
+                    expr(e, n.first);
+                    flush_temps(e);
+                }
+                if (e->why != nullptr) return;
+                ensure_block(e);
+                put(e->out, str_lit("  unreachable\n"));
+                e->terminated = true;
+                return;
+            }
             Scalar sc = scalar_of(s, e->result);
             if (e->is_constructor) {
                 if (n.first != 0) {
@@ -25097,6 +25109,13 @@ void statement_inner(Emit* e, u32 node) {
         case NodeKind::Try: try_statement(e, node); return;
         case NodeKind::Label:
         case NodeKind::Goto: {
+            if (e->seh_finally && n.kind == NodeKind::Goto && n.op == 0 && !has_label(p, e->body, p->toks.data[n.extra].ident, 0)) {
+                // (Out of the block: undefined, as a return is.)
+                ensure_block(e);
+                put(e->out, str_lit("  unreachable\n"));
+                e->terminated = true;
+                return;
+            }
             // A goto leaves the statements it is in for one around them, or stays in its own:
             // what was declared since the label's place ends, as at a break. One that would
             // enter a statement, or pass a declaration of an object with a destructor going

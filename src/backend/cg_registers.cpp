@@ -560,14 +560,16 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
             if (!exact || left < WORTH_SAVING) break;
         }
         if (again && (k >= MOST_VARS || v->reg != NO_REG || v->is_alloca || (v->only_wanted && !v->past_a_call))) continue;
-        if (v->is_alloca && c->cg->keep_variables) v->last = max_of(v->last, (c->parts.count ? c->parts[0].last : c->order_count) - 1);
+        // (A coroutine's variables are found from the address of its frame, which a debugger needs to the end too.)
+        const bool frame = is_value(c->f->coro_frame) && v->inst == op_payload(c->f->coro_frame) - 1;
+        const bool whole = v->is_alloca || (frame && c->cg->keep_variables && !v->only_wanted);  // (in one register from its first block to its last)
+        if (whole && c->cg->keep_variables) v->last = max_of(v->last, (c->parts.count ? c->parts[0].last : c->order_count) - 1);
         // (Those that are only wanted come last. Without its phi's register such a value is no variable.)
         if (v->only_wanted) c->values[v->inst].var = 0;
         if (k >= MOST_VARS && !v->only_wanted) continue;
         // (A coroutine's variables are found from the address of its frame, by its code and by a debugger, so
         // that is in a register also when funclets use it. Nothing changes it.)
         // So may any value be that is made once, before a funclet needs it: it is written to the frame, but not read from there.
-        const bool frame = is_value(c->f->coro_frame) && v->inst == op_payload(c->f->coro_frame) - 1;
         const bool once = exact && !v->is_alloca && !v->only_wanted && c->insts[v->inst].op != OP_PHI && (v->inst >= c->f->arg_count || arrives_in(r, var) != NO_REG);
         bool doubled = v->part == SEVERAL_PARTS && (frame || once) && !c->part_of[c->block_of[v->inst]];
         u32 last = doubled ? min_of(v->last, c->parts[0].last - 1) : v->last;
@@ -582,7 +584,7 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         for (Reg reg : order) {
             if (reg == RBP && (c->dynamic_stack || part)) continue;
             if (reg_bit(reg) & LENT) {
-                if (lendable && !v->is_alloca) set |= reg_bit(reg);
+                if (lendable && !whole) set |= reg_bit(reg);
                 continue;
             }
             if (!(*saved & reg_bit(reg))) {
@@ -591,7 +593,7 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
             }
             set |= reg_bit(reg);
         }
-        const bool pieces = exact && !v->is_alloca;
+        const bool pieces = exact && !whole;
         if (pieces) {
             if (v->only_wanted && !v->past_a_call) set &= wanted_registers(r, var);
             if (!set) continue;

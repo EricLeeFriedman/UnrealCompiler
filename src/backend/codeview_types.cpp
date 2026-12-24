@@ -1110,6 +1110,15 @@ u32 types_function(TypeTable* t, u32 subprogram) {
 
 u32 types_complete(TypeTable* t, u32 type) { return complete_type(t, type); }
 
+bool types_has_parts(TypeTable* t, u32 type) {
+    for (u32 left = 1000; left && type; left--) {
+        const TypeNode* n = node_at(t, type);
+        if (n->kind != N_TYPEDEF && (n->kind < N_CONST || n->kind > N_RESTRICT)) return n->kind == N_CLASS || n->kind == N_STRUCT;
+        type = n->base;
+    }
+    return false;
+}
+
 u32 types_reference_to(TypeTable* t, u32 type) {
     u32 to = type_of(t, type);
     // (LLVM gives such a pointer the size of what it points at, which spoils its flags from 64 bytes on.)

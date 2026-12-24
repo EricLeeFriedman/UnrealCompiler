@@ -488,6 +488,7 @@ void drop_loops(Jumps* j) {
         block->inst_count = 1;
         for (DebugNote& note : b->notes) {
             if (is_inside(note.value)) note.value = 0;
+            if (note.at > first && note.at < last) note.at = first;
         }
     }
 }

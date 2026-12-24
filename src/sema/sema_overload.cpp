@@ -986,6 +986,11 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             // that captures something does not.
             QualType fn = closure_function_type(s, from);
             if (fn != 0) {
+                // (A lambda converts to a pointer to a __vectorcall function too, [expr.prim.lambda.closure] as MSVC has it.)
+                if (type_of(s, canonical(s, t.a)).flags & kTypeVectorcall) {
+                    const Type made = type_of(s, canonical(s, fn));
+                    fn = type_function(s, made.a, s->type_lists.data + made.b, made.c, static_cast<u16>(made.flags | kTypeVectorcall));
+                }
                 if (canonical(s, fn) == canonical(s, t.a)) {
                     Conv c = conv_of(Rank::User);
                     c.second_rank = Rank::Exact;

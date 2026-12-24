@@ -1027,11 +1027,20 @@ constexpr u32 kClassDepth = 1000;
 bool plain_class(Sema* s, const RecordLayout* layout, u32 depth);
 bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth);
 bool base_layout_at(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64 offset, u32 depth);
-bool part_layout_at(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64 offset);
-bool part_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset);
-const BasePlace* vtordisp_base(Sema* s, const RecordLayout* layout, u64 offset);
-enum : u32 { kNoVtordisp, kVtordisp, kVtordispUnknown };
-u32 slot_vtordisp(Sema* s, const RecordLayout* layout, u64 offset, const VSlot& slot, i32* vtordisp, i64* adjust);
+bool virtual_base_at(Sema* s, const RecordLayout* layout, u64 offset, BasePlace* found);
+// How "this" is moved on its way from a table's slot to the function in it, as clang's ThisAdjustment has it: by the vtordisp
+// `vtordisp` bytes past it, if not 0; then, if `vbptr` is not 0, to the virtual base at byte `entry` of the vbtable whose pointer is
+// `vbptr` bytes before it; then back by `adjust`.
+struct ThisMove {
+    i64 adjust;
+    i32 vtordisp;
+    i32 vbptr;
+    i32 entry;
+};
+UC_ASSERT_PLAIN_DATA(ThisMove);
+bool slot_this(Sema* s, const RecordLayout* layout, u64 offset, const VSlot& slot, ThisMove* move);
+bool vbtable_index(Sema* s, const RecordLayout* layout, const RecordLayout* vbase, u32* index, u32 depth);
+u64 deleter_shift(Sema* s, const RecordLayout* layout);
 
 // Whether objects of this type are plain bytes: a scalar, or an array or a plain class of them.
 bool plain_type(Sema* s, QualType type, u32 depth) {
@@ -1079,9 +1088,7 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
     if (s->plain_classes.find(key) != nullptr) return true;
     if (depth > kClassDepth) return false;
     if (layout->flags & kLayoutPolymorphic) {
-        // Its tables known; and each function in a table that is not at the object's start
-        // taking "this" where that table is (one that takes it elsewhere, an override of
-        // functions of two bases, would be called through a thunk, which is not made).
+        // Its tables known; and where each function in a table that is not at the object's start takes "this".
         Temp temp = temp_begin(&s->scratch);
         Array<VTableAt> tables = {};
         tables.init(&s->scratch);
@@ -1093,27 +1100,9 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
             for (u32 i = 0; i < slots.count && ok && tables.data[t].offset != 0; ++i) {
                 const VSlot slot = slots.data[i];
                 if (slot.kind != kSlotFunction) continue;
-                // (An override from outside a virtual base with a vtordisp: through a vtordisp
-                // thunk.)
-                i32 vtordisp = 0;
-                i64 adjust = 0;
-                u32 through = slot_vtordisp(s, layout, tables.data[t].offset, slot, &vtordisp, &adjust);
-                ok = through != kVtordispUnknown;
-                if (through != kNoVtordisp) continue;
-                u64 place = 0;
-                u32 index = 0;
-                // (The slot's function is its own class's: where it takes "this" is in an
-                // object of that class, which is the base this table is from or a class
-                // derived from it, at the same place; or elsewhere (an override of functions of
-                // two bases, or of a virtual base's), which a thunk adjusts.)
-                const Parser* pp = s->p;
-                u32 owner = pp->decls.data[slot.decl].parent;
-                Why owner_why = Why::None;
-                const RecordLayout* ol = owner != 0 ? layout_of(s, tag_key(s, owner), slot.inst, &owner_why) : nullptr;
-                u64 owner_at = 0;
-                ok = ol != nullptr && sema_vtable_place(s, slot.decl, slot.inst, &place, &index) &&
-                     ((place <= tables.data[t].offset && part_layout_at(s, layout, ol, tables.data[t].offset - place)) ||
-                      (part_layout_place(s, layout, ol, &owner_at) && owner_at + place != tables.data[t].offset));
+                // (Where the function takes "this", a thunk moves it.)
+                ThisMove move = {};
+                ok = slot_this(s, layout, tables.data[t].offset, slot, &move);
             }
         }
         temp_end(temp);
@@ -1713,72 +1702,89 @@ bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* 
     return false;
 }
 
-// The same in a whole object of `layout`'s class, where it is known: also in one of its virtual
-// bases, where the whole object has that.
-bool part_layout_at(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64 offset) {
-    if (base_layout_at(s, layout, target, offset, 0)) return true;
+// The virtual base of `layout`'s class that byte `offset` of an object is in. False if none.
+bool virtual_base_at(Sema* s, const RecordLayout* layout, u64 offset, BasePlace* found) {
     for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
-        const BasePlace& base = s->bases.data[layout->first_base + i];
+        const BasePlace base = s->bases.data[layout->first_base + i];
         Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
-        if (inner != nullptr && base.offset <= offset && base_layout_at(s, inner, target, offset - base.offset, 0)) return true;
+        const RecordLayout* inner = offset >= base.offset ? layout_of(s, base.decl, base.inst, &why) : nullptr;
+        if (inner == nullptr || offset - base.offset >= (inner->vbase_count != 0 ? inner->nv_size : inner->size)) continue;
+        *found = base;
+        return true;
     }
     return false;
 }
 
-bool part_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset) {
-    if (base_layout_place(s, layout, target, offset, 0)) return true;
-    for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
-        const BasePlace& base = s->bases.data[layout->first_base + i];
+// Whether `target` is `layout`'s class or one of its bases that are not virtual, at a place from which byte `offset` is in it (`at`:
+// where that place is).
+static bool part_around(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64 offset, u64* at, u32 depth) {
+    if (layout == target) {
+        *at = 0;
+        return offset < (layout->vbase_count != 0 ? layout->nv_size : layout->size);
+    }
+    if (depth > kClassDepth) return false;
+    for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
+        const BasePlace base = s->bases.data[layout->first_base + i];
         Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
-        u64 within = 0;
-        if (inner != nullptr && base_layout_place(s, inner, target, &within, 0)) {
-            *offset = base.offset + within;
-            return true;
-        }
+        const RecordLayout* inner = offset >= base.offset ? layout_of(s, base.decl, base.inst, &why) : nullptr;
+        if (inner == nullptr || !part_around(s, inner, target, offset - base.offset, at, depth + 1)) continue;
+        *at += base.offset;
+        return true;
     }
     return false;
 }
 
-// The virtual base with a vtordisp in front of it that the table at `offset` in an object of
-// `layout`'s class is in, or null.
-const BasePlace* vtordisp_base(Sema* s, const RecordLayout* layout, u64 offset) {
-    for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
-        const BasePlace* base = &s->bases.data[layout->first_base + i];
-        if (!base->vtordisp || offset < base->offset) continue;
-        Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, base->decl, base->inst, &why);
-        if (inner != nullptr && offset - base->offset < (inner->vbase_count != 0 ? inner->nv_size : inner->size)) return base;
-    }
-    return nullptr;
-}
-
-// Whether the function of `slot`, in the table at `offset` in an object of `layout`'s class, is
-// called through a vtordisp thunk: the table is in a virtual base with a vtordisp, and the
-// function is an override from outside that base. Then *vtordisp is where the vtordisp is from
-// the table, and *adjust what "this" is moved back by after it. An override from another virtual
-// base (which would take the vtordisp and that base's place too) is not known.
-u32 slot_vtordisp(Sema* s, const RecordLayout* layout, u64 offset, const VSlot& slot, i32* vtordisp, i64* adjust) {
-    const BasePlace* vb = vtordisp_base(s, layout, offset);
-    if (vb == nullptr) return kNoVtordisp;
+// How the function of `slot` in the table at `offset` in an object of `layout`'s class gets the "this" it takes from the table's place.
+// False where that is not known.
+bool slot_this(Sema* s, const RecordLayout* layout, u64 offset, const VSlot& slot, ThisMove* move) {
     Why why = Why::None;
-    const RecordLayout* inner = layout_of(s, vb->decl, vb->inst, &why);
-    u32 owner = s->p->decls.data[slot.decl].parent;
+    const bool destructor = slot.kind == kSlotDestructor;
+    const u32 owner = destructor ? slot.decl : s->p->decls.data[slot.decl].parent;
     const RecordLayout* ol = owner != 0 ? layout_of(s, tag_key(s, owner), slot.inst, &why) : nullptr;
-    u64 owner_at = 0;
+    if (ol == nullptr) return false;
+    // Where the function takes "this" in an object of its own class.
     u64 place = 0;
     u32 index = 0;
-    if (inner == nullptr || ol == nullptr || !part_layout_place(s, layout, ol, &owner_at) ||
-        !sema_vtable_place(s, slot.decl, slot.inst, &place, &index)) {
-        return kVtordispUnknown;
+    if (destructor) {
+        place = deleter_shift(s, ol);
+    } else if (!sema_vtable_place(s, slot.decl, slot.inst, &place, &index)) {
+        return false;
     }
-    u64 inner_size = inner->vbase_count != 0 ? inner->nv_size : inner->size;
-    if (owner_at >= vb->offset && owner_at - vb->offset < inner_size) return kNoVtordisp;
-    if (owner_at >= layout->nv_size) return kVtordispUnknown;
-    *vtordisp = static_cast<i32>(static_cast<i64>(vb->offset) - static_cast<i64>(offset) - 4);
-    *adjust = static_cast<i64>(offset) - static_cast<i64>(owner_at + place);
-    return kVtordisp;
+    // The part of its class that overrides what the table has: the one the table is in, or the one that has the virtual base the table
+    // is in as a virtual base.
+    BasePlace vb = {};
+    const bool in_vb = virtual_base_at(s, layout, offset, &vb);
+    const RecordLayout* vl = in_vb ? layout_of(s, vb.decl, vb.inst, &why) : nullptr;
+    if (in_vb && vl == nullptr) return false;
+    u64 at = 0;
+    const RecordLayout* in = nullptr;  // the virtual base that part is in, if in one
+    if (in_vb && part_around(s, vl, ol, offset - vb.offset, &at, 0)) {
+        at += vb.offset;
+        in = vl;
+    } else if (in_vb || !part_around(s, layout, ol, offset, &at, 0)) {
+        if (!in_vb) return false;
+        if (!base_layout_place(s, layout, ol, &at, 0)) {
+            for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count && in == nullptr; ++i) {
+                const BasePlace base = s->bases.data[layout->first_base + i];
+                const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+                if (inner == nullptr || !base_layout_place(s, inner, ol, &at, 0)) continue;
+                at += base.offset;
+                in = inner;
+            }
+            if (in == nullptr) return false;
+        }
+    }
+    move->adjust = static_cast<i64>(offset) - static_cast<i64>(at + place);
+    if (!in_vb || !vb.vtordisp || in == vl) return true;
+    move->vtordisp = static_cast<i32>(static_cast<i64>(vb.offset) - static_cast<i64>(offset) - 4);
+    if (in == nullptr) return true;
+    // (Overridden in another virtual base: its place is read from the object's vbtable.)
+    u32 entry = 0;
+    if (!vbtable_index(s, layout, in, &entry, 0)) return false;
+    move->vbptr = static_cast<i32>(static_cast<i64>(offset) - static_cast<i64>(layout->vbptr_offset));
+    move->entry = static_cast<i32>(entry * 4);
+    move->adjust = -static_cast<i64>(place);
+    return true;
 }
 
 // Whether `type` is a C variable-length array, "unsigned bits[n]".
@@ -3400,30 +3406,29 @@ bool class_abstract(Sema* s, const RecordLayout* layout) {
     return pure;
 }
 
-// Where "this" points in an object of `layout`'s class for its destructor "delete" calls: at the
-// first of its tables that has the destructor's slot (at the start, but for a class whose
-// destructor overrides a virtual base's).
+// Where "this" points in an object of `layout`'s class for its destructor "delete" calls: at the start, but where the destructor
+// overrides those of virtual bases alone, at the first of these.
 u64 deleter_shift(Sema* s, const RecordLayout* layout) {
     if (layout->vbase_count == 0 || !(layout->flags & kLayoutPolymorphic)) return 0;
     Temp temp = temp_begin(&s->scratch);
     Array<VTableAt> tables = {};
     tables.init(&s->scratch);
-    u64 shift = 0;
-    bool found = false;
+    u64 shift = ~u64{0};
     if (sema_vtables(s, layout->decl, layout->inst, &tables)) {
-        for (u32 t = 0; t < tables.count && !found; ++t) {
+        for (u32 t = 0; t < tables.count && shift != 0; ++t) {
+            BasePlace vb = {};
+            const u64 at = virtual_base_at(s, layout, tables.data[t].offset, &vb) ? vb.offset : 0;
+            if (at >= shift) continue;
             Array<VSlot> slots = {};
             slots.init(&s->scratch);
             if (!sema_vtable_at(s, layout->decl, layout->inst, tables.data[t].offset, &slots)) continue;
-            for (u32 i = 0; i < slots.count && !found; ++i) {
-                if (slots.data[i].kind != kSlotDestructor) continue;
-                shift = tables.data[t].offset;
-                found = true;
+            for (const VSlot& slot : slots) {
+                if (slot.kind == kSlotDestructor) shift = at;
             }
         }
     }
     temp_end(temp);
-    return shift;
+    return shift != ~u64{0} ? shift : 0;
 }
 
 // Stores, in the whole object of `layout`'s class at `to`, its vbptrs; the vbtables are defined
@@ -33088,45 +33093,65 @@ static void put_ms_number(Arena* out, u64 n) {
 
 // A thunk's adjustment in its name, for a function whose access letter is `access` ("U" public,
 // "M" protected, "E" private): "W" and what "this" is moved back by; or, through a vtordisp,
-// "$4", where the vtordisp is, and that.
-static bool put_thunk_adjustment(Arena* out, char access, i64 adjust, i32 vtordisp) {
-    if (vtordisp == 0) {
+// "$4", where the vtordisp is, and that; or, through a vbtable too, "$R4" and all four numbers.
+static bool put_thunk_adjustment(Arena* out, char access, const ThisMove& move) {
+    if (move.vtordisp == 0) {
         const char* adjustor = access == 'U' ? "W" : access == 'M' ? "O" : access == 'E' ? "G" : nullptr;
-        if (adjustor == nullptr || adjust == 0) return false;
+        if (adjustor == nullptr || move.adjust == 0) return false;
         put(out, str_from_cstr(adjustor));
         // (Forward, "this" given at a virtual base that comes before the overrider's class: the
         // number as 32 bits hold it.)
-        put_ms_number(out, static_cast<u32>(adjust));
+        put_ms_number(out, static_cast<u32>(move.adjust));
         return true;
     }
-    const char* adjustor = access == 'U' ? "$4" : access == 'M' ? "$2" : access == 'E' ? "$0" : nullptr;
-    if (adjustor == nullptr) return false;
-    put(out, str_from_cstr(adjustor));
-    put_ms_number(out, static_cast<u32>(vtordisp));
-    if (adjust == 0) {
-        put(out, str_lit("A@"));
-    } else {
-        put_ms_number(out, static_cast<u32>(adjust));
+    const char* letter = access == 'U' ? "4" : access == 'M' ? "2" : access == 'E' ? "0" : nullptr;
+    if (letter == nullptr) return false;
+    put(out, str_from_cstr(move.vbptr != 0 ? "$R" : "$"));
+    put(out, str_from_cstr(letter));
+    const auto number = [&](u32 value) {
+        if (value == 0) {
+            put(out, str_lit("A@"));
+        } else {
+            put_ms_number(out, value);
+        }
+    };
+    if (move.vbptr != 0) {
+        number(static_cast<u32>(move.vbptr));
+        number(static_cast<u32>(move.entry));
     }
+    number(static_cast<u32>(move.vtordisp));
+    // (The last number is what "this" is moved by, where the other forms have what it is moved back by.)
+    number(static_cast<u32>(move.vbptr != 0 ? -move.adjust : move.adjust));
     return true;
 }
 
-// The start of a thunk's body: "this" moved back by the vtordisp, if any, and by `adjust`, as
-// %t0.
-static void put_thunk_this(Arena* out, i64 adjust, i32 vtordisp) {
+// The start of a thunk's body: "this" moved as `move` says, as %t0.
+static void put_thunk_this(Arena* out, const ThisMove& move) {
     Str from = str_lit("%this");
-    if (vtordisp != 0) {
-        putf(out, "  %%d0 = getelementptr inbounds i8, ptr %%this, i64 %d\n", vtordisp);
+    if (move.vtordisp != 0) {
+        putf(out, "  %%d0 = getelementptr inbounds i8, ptr %%this, i64 %d\n", move.vtordisp);
         put(out, str_lit("  %d1 = load i32, ptr %d0, align 4\n  %d2 = sub i32 0, %d1\n  %d3 = getelementptr i8, ptr %this, i32 %d2\n"));
         from = str_lit("%d3");
     }
-    putf(out, "  %%t0 = getelementptr i8, ptr %.*s, i64 %lld\n", S(from), static_cast<long long>(-adjust));
+    if (move.vbptr != 0) {
+        putf(out, "  %%b0 = getelementptr inbounds i8, ptr %.*s, i64 %d\n  %%b1 = load ptr, ptr %%b0, align 8\n", S(from), -move.vbptr);
+        putf(out, "  %%b2 = getelementptr inbounds i8, ptr %%b1, i64 %d\n  %%b3 = load i32, ptr %%b2, align 4\n", move.entry);
+        put(out, str_lit("  %b4 = sext i32 %b3 to i64\n  %b5 = getelementptr inbounds i8, ptr %b0, i64 %b4\n"));
+        from = str_lit("%b5");
+    }
+    putf(out, "  %%t0 = getelementptr i8, ptr %.*s, i64 %lld\n", S(from), static_cast<long long>(-move.adjust));
+}
+
+// What a thunk's `move` adds to the key it is remembered by.
+static u64 this_move_key(const ThisMove& move) {
+    return static_cast<u64>(move.adjust) ^ (u64{static_cast<u32>(move.vtordisp)} * 0x9E3779B97F4A7C15ull) ^
+           (((u64{static_cast<u32>(move.vbptr)} << 32) | static_cast<u32>(move.entry)) * 0xD6E8FEB86659FD93ull);
 }
 
 // The destructor "delete" calls through the table of a base that is `offset` bytes into an
 // object of class `type`: "??_E" with the adjustment in its name, which moves "this" back to
 // the object's start and calls the class's own. Its name, on the scratch arena.
-static Str emit_deleter_thunk(Module* m, QualType type, i64 offset, i32 vtordisp) {
+static Str emit_deleter_thunk(Module* m, QualType type, const ThisMove& move) {
     Str target = deleter_name(m, type);
     if (target.len == 0) return Str{};
     // "??_GC@@UEAAPEAXI@Z" -> "??_EC@@W<offset>EAAPEAXI@Z": the access letter becomes the
@@ -33136,10 +33161,10 @@ static Str emit_deleter_thunk(Module* m, QualType type, i64 offset, i32 vtordisp
     u64 start = arena_pos(m->scratch);
     put(m->scratch, str_lit("??_E"));
     put(m->scratch, Str{target.data + 4, tail - 4});
-    if (!put_thunk_adjustment(m->scratch, access == 'E' || access == 'M' ? access : 'U', offset, vtordisp)) return Str{};
+    if (!put_thunk_adjustment(m->scratch, access == 'E' || access == 'M' ? access : 'U', move)) return Str{};
     put(m->scratch, Str{target.data + tail + 1, target.len - tail - 1});
     Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + start, arena_pos(m->scratch) - start};
-    u64 key = ((u64{type} << 32) ^ static_cast<u64>(offset)) ^ (u64{static_cast<u32>(vtordisp)} * 0x9E3779B97F4A7C15ull);
+    u64 key = (u64{type} << 32) ^ this_move_key(move);
     for (u32 i = 0; i < m->thunks.count; ++i) {
         if (m->thunks.data[i] == key) return name;
     }
@@ -33148,7 +33173,7 @@ static Str emit_deleter_thunk(Module* m, QualType type, i64 offset, i32 vtordisp
     for (u32 k = 0; k < m->deleters.count; ++k) listed = listed || m->deleters.data[k] == type;
     if (!listed) m->deleters.push(type);
     putf(m->out, "define linkonce_odr dso_local ptr @\"%.*s\"(ptr %%this, i32 %%flags) comdat {\nL0:\n", S(name));
-    put_thunk_this(m->out, offset, vtordisp);
+    put_thunk_this(m->out, move);
     putf(m->out, "  %%t1 = tail call ptr @\"%.*s\"(ptr %%t0, i32 %%flags)\n  ret ptr %%t1\n}\n\n$\"%.*s\" = comdat any\n\n", S(target), S(name));
     return name;
 }
@@ -33185,7 +33210,13 @@ static bool result_move(Sema* s, u32 fn, u32 inst, u32 sig, u32 sig_inst, Result
     const RecordLayout* lf = sema_type_layout(s, cf, &why);
     const RecordLayout* lo = lf != nullptr ? sema_type_layout(s, co, &why) : nullptr;
     if (lf == nullptr || lo == nullptr) return false;
-    if (base_layout_place(s, lf, lo, &move->offset, 0)) {
+    // (A virtual base of the class's own before the same class inside another base, as MSVC chooses.)
+    bool own = false;
+    for (u32 i = lf->base_count - lf->vbase_count; i < lf->base_count && !own; ++i) {
+        const BasePlace base = s->bases.data[lf->first_base + i];
+        own = layout_of(s, base.decl, base.inst, &why) == lo;
+    }
+    if (!own && base_layout_place(s, lf, lo, &move->offset, 0)) {
         move->moved = move->offset != 0;
         return true;
     }
@@ -33216,7 +33247,7 @@ static void put_result_move(Arena* out, const ResultMove& move) {
     put(out, str_lit("}\n\n"));
 }
 
-// A virtual function's adjustor thunk, for a table `adjust` bytes past where the function
+// A virtual function's adjustor thunk, for a table whose place `to_this` moves to where the function
 // takes "this" (an override of functions of two bases, "_getUObject" of each interface): it
 // moves "this" back and calls the function. Named as the function is, with its access letter
 // replaced by the adjustor's and the adjustment ("U" -> "W8"). Its name, on the scratch arena;
@@ -33225,8 +33256,8 @@ static void put_result_move(Arena* out, const ResultMove& move) {
 // With `sig` (the function whose slot it is in, in `sig_inst`), it is the thunk of a slot whose
 // function returns a pointer or reference to a base of the class `fn` returns one to (a
 // covariant result): it also moves the result to that base's part, and is named with `sig`'s
-// type, as clang-cl does ("?Clone@D@@QEAAPEAUB@@XZ"). Then `adjust` may be 0.
-static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, i64 adjust, i32 vtordisp, u32 sig = 0, u32 sig_inst = 0) {
+// type, as clang-cl does ("?Clone@D@@QEAAPEAUB@@XZ"). Then `to_this` may move nothing.
+static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, const ThisMove& to_this, u32 sig = 0, u32 sig_inst = 0) {
     Sema* s = m->s;
     const Parser* p = s->p;
     u64 at = arena_pos(m->scratch);
@@ -33262,9 +33293,9 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, i64 adjust, i32 vtor
         // with none moved, the function's own.)
         char letter = move.moved ? 'U' : access;
         u64 adjust_at = arena_pos(m->scratch);
-        if (adjust == 0 && vtordisp == 0) {
+        if (to_this.adjust == 0 && to_this.vtordisp == 0) {
             put(m->scratch, str_from_cstr(letter == 'U' ? "Q" : letter == 'M' ? "I" : "A"));
-        } else if (!put_thunk_adjustment(m->scratch, letter, adjust, vtordisp)) {
+        } else if (!put_thunk_adjustment(m->scratch, letter, to_this)) {
             return Str{};
         }
         Str adjustment = push_str(m->scratch, Str{reinterpret_cast<const char*>(m->scratch->base) + adjust_at, arena_pos(m->scratch) - adjust_at});
@@ -33272,11 +33303,11 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, i64 adjust, i32 vtor
         if (!sema_mangle_thunk(s, fn, inst, sig, sig_inst, adjustment, m->scratch)) return Str{};
     } else {
         put(m->scratch, Str{target.data, access_at});
-        if (!put_thunk_adjustment(m->scratch, access, adjust, vtordisp)) return Str{};
+        if (!put_thunk_adjustment(m->scratch, access, to_this)) return Str{};
         put(m->scratch, Str{target.data + access_at + 1, target.len - access_at - 1});
     }
     Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
-    u64 key = ((u64{fn} << 32) ^ (u64{inst} << 16) ^ static_cast<u64>(adjust)) ^ (u64{static_cast<u32>(vtordisp)} * 0x9E3779B97F4A7C15ull) ^
+    u64 key = (u64{fn} << 32) ^ (u64{inst} << 16) ^ this_move_key(to_this) ^
               (u64{sig} * 0xC2B2AE3D27D4EB4Full) ^ (u64{sig_inst} * 0x165667B19E3779F9ull);
     for (u32 i = 0; i < m->thunks.count; ++i) {
         if (m->thunks.data[i] == key) return name;
@@ -33315,7 +33346,7 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, i64 adjust, i32 vtor
     if (sret) putf(m->scratch, ", ptr sret([%u x i8]) align %u %%ret", result.size, result.align);
     Str ret = Str{reinterpret_cast<const char*>(m->scratch->base) + ret_at, arena_pos(m->scratch) - ret_at};
     putf(m->out, "define linkonce_odr dso_local %.*s @\"%.*s\"(ptr %%this%.*s%.*s) comdat {\nL0:\n", S(returned), S(name), S(ret), S(params));
-    put_thunk_this(m->out, adjust, vtordisp);
+    put_thunk_this(m->out, to_this);
     bool value = !str_eq(returned, str_lit("void"));
     putf(m->out, "  %s%scall %.*s @\"%.*s\"(ptr %%t0%.*s", value ? "%t1 = " : "", sig != 0 ? "" : "tail ", S(returned), S(target), S(ret));
     // (The arguments as the parameters were written, names and all.)
@@ -33408,16 +33439,13 @@ static void emit_table(Module* m, QualType type) {
                 Why slot_why = Why::None;
                 const RecordLayout* sl = layout_of(s, slot.decl, slot.inst, &slot_why);
                 QualType of = sl != nullptr ? layout_type(s, sl) : 0;
-                u64 shift = sl != nullptr ? deleter_shift(s, sl) : 0;
-                const BasePlace* vb = of != 0 ? vtordisp_base(s, found, offset) : nullptr;
-                if (vb != nullptr) {
-                    // (In a virtual base with a vtordisp: through a vtordisp thunk.)
-                    i32 vtordisp = static_cast<i32>(static_cast<i64>(vb->offset) - static_cast<i64>(offset) - 4);
-                    entries.push(emit_deleter_thunk(m, of, static_cast<i64>(offset) - static_cast<i64>(shift), vtordisp));
+                ThisMove move = {};
+                if (of != 0 && !slot_this(s, found, offset, slot, &move)) {
+                    entries.push(Str{});
                     continue;
                 }
-                if (of != 0 && offset != shift) {
-                    entries.push(offset > shift ? emit_deleter_thunk(m, of, static_cast<i64>(offset - shift), 0) : Str{});
+                if (move.adjust != 0 || move.vtordisp != 0) {
+                    entries.push(emit_deleter_thunk(m, of, move));
                     continue;
                 }
                 Str deleter = of != 0 ? deleter_name(m, of) : Str{};
@@ -33433,33 +33461,19 @@ static void emit_table(Module* m, QualType type) {
             u32 sig = slot.kind == kSlotFunction && (slot.flags & kSlotShadowed) ? slot.sig_decl : 0;
             u32 sig_inst = sig != 0 ? slot.sig_inst : 0;
             if (slot.kind == kSlotFunction && offset != 0) {
-                i32 vtordisp = 0;
-                i64 adjust = 0;
-                if (slot_vtordisp(s, found, offset, slot, &vtordisp, &adjust) == kVtordisp) {
-                    entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, adjust, vtordisp, sig, sig_inst));
+                // (A function that takes "this" elsewhere in the object: through a thunk.)
+                ThisMove move = {};
+                if (!slot_this(s, found, offset, slot, &move)) {
+                    entries.push(Str{});
+                    continue;
+                }
+                if (move.adjust != 0 || move.vtordisp != 0) {
+                    entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, move, sig, sig_inst));
                     continue;
                 }
             }
-            if (slot.kind == kSlotFunction && offset != 0) {
-                // (A function that takes "this" elsewhere in the object: through a thunk.)
-                u64 place = 0;
-                u32 index = 0;
-                u32 owner = p->decls.data[slot.decl].parent;
-                Why owner_why = Why::None;
-                const RecordLayout* ol = owner != 0 ? layout_of(s, tag_key(s, owner), slot.inst, &owner_why) : nullptr;
-                // (The class's layout as Sema keeps it: the places compare layouts by address.)
-                const RecordLayout* self = ol != nullptr ? sema_type_layout(s, type, &owner_why) : nullptr;
-                if (self != nullptr && sema_vtable_place(s, slot.decl, slot.inst, &place, &index) &&
-                    !(place <= offset && part_layout_at(s, self, ol, offset - place))) {
-                    u64 owner_at = 0;
-                    if (part_layout_place(s, self, ol, &owner_at) && owner_at + place != offset) {
-                        entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, static_cast<i64>(offset) - static_cast<i64>(owner_at + place), 0, sig, sig_inst));
-                        continue;
-                    }
-                }
-            }
             if (sig != 0) {
-                entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, 0, 0, sig, sig_inst));
+                entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, ThisMove{}, sig, sig_inst));
                 continue;
             }
             u64 at = arena_pos(m->scratch);
@@ -34293,8 +34307,8 @@ static Str rtti_locator(Module* m, const RecordLayout* layout, Str table, u64 of
     Str chd = td.len != 0 ? rtti_hierarchy(m, layout, 0) : Str{};
     if (chd.len == 0) return Str{};
     // (In a virtual base with a vtordisp before it: how far the table's pointer is past it.)
-    const BasePlace* vb = vtordisp_base(s, layout, offset);
-    u64 cd = vb != nullptr ? offset - vb->offset + 4 : 0;
+    BasePlace vb = {};
+    u64 cd = virtual_base_at(s, layout, offset, &vb) && vb.vtordisp ? offset - vb.offset + 4 : 0;
     u64 at = arena_pos(a);
     putf(a, "??_R4%.*s", static_cast<int>(table.len - 4), table.data + 4);
     Str col = Str{reinterpret_cast<const char*>(a->base) + at, arena_pos(a) - at};

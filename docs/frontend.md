@@ -1139,7 +1139,8 @@ compiler's own include directory, and so the MSVC STL), or included by a relativ
 header, gets no warnings, as in clang; errors there are still reported. The warnings so far:
 
 - **`-Wunused-variable`**: a local variable of scalar, enum or pointer type that is never used
-  (not in templates, lambdas or classes).
+  (lambdas, member functions and local classes included; not in templates). Not the variable of an `if`,
+  `while`, `for` or `switch` condition; a range-for's is warned of.
 - **`-Wunused-parameter`**: a named parameter of a defined function (templates included) that is
   never used; not a pack, or a parameter with attributes. `#pragma unused(a, b)` marks parameters
   as used.
@@ -1149,8 +1150,7 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   on by default.
 - **`-Wunused-but-set-variable`** (also under `-Wunused` and `-Wall`): a local of scalar, enum
   or pointer type (in C a structure too) that is given values and never read (`x = 1;`, `x += 2;`,
-  `x++;`). A step or compound assignment of a volatile object reads it. Not in templates, lambdas
-  or classes.
+  `x++;`). A step or compound assignment of a volatile object reads it. Not in templates.
 - **`-Wunused-but-set-parameter`** (in `-Wextra` and `-Weverything`): the same of a parameter.
 - **`-Wunused-label`**: a label that no `goto` names.
 - **`-Wformat`**: a printf-family call (or a function declared `format(printf, n, m)`) whose

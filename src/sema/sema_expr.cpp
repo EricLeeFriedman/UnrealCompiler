@@ -10627,20 +10627,31 @@ static bool marked_unused_in_front(Sema* s, u32 first, bool parameter) {
     return attribute_names(s, t, first, str_lit("maybe_unused"), str_lit("unused")) || attribute_names(s, t, first, str_lit("__maybe_unused__"), str_lit("__unused__"));
 }
 
-// Whether `decl` is a local variable that a function's own body declares with no attribute (maybe_unused,
-// unused), and no template, lambda or class around it.
+// "#pragma unused(a, b)" marks what has these names as used.
+static bool named_by_pragma_unused(const Parser* p, u32 name) {
+    for (u32 k = 0; k < p->pragma_unused.count; ++k) {
+        if (p->pragma_unused.data[k] == name) return true;
+    }
+    return false;
+}
+
+// Whether `decl` is a local variable of a function, a member function or a lambda, declared with no attribute
+// (maybe_unused, unused), with no template around it.
 static bool is_plain_local(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (d.kind != DeclKind::Var || d.name == 0 || d.name >= kNameSpecial || !(d.flags & kDeclLocal)) return false;
-    if (d.flags & (kDeclTemplated | kDeclHidden | kDeclLambda | kDeclPack | kDeclDependent)) return false;
+    if (d.flags & (kDeclTemplated | kDeclHidden | kDeclPack | kDeclDependent)) return false;
     if (p->scopes.data[d.scope].kind != ScopeKind::Block || (p->scopes.data[d.scope].flags & kScopeTemplated)) return false;
-    if (d.parent == 0 || p->decls.data[d.parent].kind != DeclKind::Function) return false;
+    bool in_function = false;  // (a lambda's locals have the variable it initializes between them and the function)
     for (u32 up = d.parent, steps = 0; up != 0 && steps < 64; up = p->decls.data[up].parent, ++steps) {
         const Decl& o = p->decls.data[up];
-        if (o.kind == DeclKind::Function && (o.flags & (kDeclLambda | kDeclTemplated))) return false;
-        if (o.kind == DeclKind::FunctionTemplate || o.kind == DeclKind::Class || o.kind == DeclKind::ClassTemplate) return false;
+        in_function = in_function || o.kind == DeclKind::Function;
+        if (o.kind == DeclKind::Function && (o.flags & kDeclTemplated)) return false;
+        if (o.kind == DeclKind::Class && (o.flags & (kDeclTemplated | kDeclSpecialization))) return false;
+        if (o.kind == DeclKind::FunctionTemplate || o.kind == DeclKind::ClassTemplate) return false;
     }
+    if (!in_function || named_by_pragma_unused(p, d.name)) return false;
     if (declared_with_attributes(s, decl)) return false;
     const DeclSyntax* x = syntax_or_null(s, decl);
     if (x == nullptr || kw_at(s, x->spec_first) == Kw::extern_) return false;
@@ -10649,6 +10660,23 @@ static bool is_plain_local(Sema* s, u32 decl) {
         if (kw_at(s, t) == Kw::attribute || kw_at(s, t) == Kw::declspec) return false;
     }
     return !marked_unused_in_front(s, x->spec_first, false);
+}
+
+// The declaration of an "if", "for", "while" or "switch" statement's condition, or of a range-for's variable: the node
+// (a DeclStmt where the condition declares something), or 0.
+static u32 condition_or_range_declaration(const Parser* p, const Node& node) {
+    if (node.kind == NodeKind::If && node.op < 2) return (node.reserved & 1) ? p->nodes.data[node.first].next : node.first;
+    if (node.kind == NodeKind::For && node.first != 0) return p->nodes.data[node.first].next;
+    if (node.kind != NodeKind::While && node.kind != NodeKind::Switch && node.kind != NodeKind::RangeFor) return 0;
+    // (The body is last; before it the condition, or the range and before that the declaration.)
+    const u32 back = node.kind == NodeKind::RangeFor ? 2u : 1u;
+    u32 children = 0;
+    for (u32 c = node.first; c != 0; c = p->nodes.data[c].next) ++children;
+    u32 at = 0;
+    for (u32 c = node.first; c != 0; c = p->nodes.data[c].next, ++at) {
+        if (at + back + 1 == children) return c;
+    }
+    return 0;
 }
 
 // A local variable of a scalar, enum or pointer type that nothing refers to (-Wunused-variable).
@@ -10660,6 +10688,11 @@ static void check_unused_variables(Sema* s, Arena* arena) {
     for (u32 n = 1; n < p->nodes.count; ++n) {
         const Node& node = p->nodes.data[n];
         if (node.ref != 0 && node.ref < p->decls.count && node.kind == NodeKind::Name) used[node.ref] = 1;
+        // (A condition reads what it declares, "if (T* p = find())"; a range-for does not.)
+        const u32 declared = node.kind == NodeKind::RangeFor ? 0 : condition_or_range_declaration(p, node);
+        if (declared != 0 && p->nodes.data[declared].kind == NodeKind::DeclStmt) {
+            for (u32 decl = p->nodes.data[declared].ref; decl < p->nodes.data[declared].extra && decl < p->decls.count; ++decl) used[decl] = 1;
+        }
     }
     for (u32 decl = 1; decl < p->decls.count; ++decl) {
         const Decl& d = p->decls.data[decl];
@@ -10689,9 +10722,7 @@ static void check_unused_parameters(Sema* s, Arena* arena) {
         const Decl& d = p->decls.data[decl];
         if (d.kind != DeclKind::Param || used[decl] || d.name == 0 || d.name >= kNameSpecial || d.parent == 0) continue;
         if (d.flags & (kDeclHidden | kDeclPack | kDeclDependent)) continue;
-        bool pragma_named = false;
-        for (u32 k = 0; k < p->pragma_unused.count && !pragma_named; ++k) pragma_named = p->pragma_unused.data[k] == d.name;
-        if (pragma_named) continue;
+        if (named_by_pragma_unused(p, d.name)) continue;
         const Decl& fn = p->decls.data[d.parent];
         if (fn.kind != DeclKind::Function || fn.init == 0 || p->nodes.data[fn.init].kind != NodeKind::Body || (fn.flags & kDeclLambda)) continue;
         if (declared_with_attribute_list(s, decl)) continue;
@@ -19643,19 +19674,7 @@ static void check_set_but_unused(Sema* s, Arena* arena) {
         if (node.ref != 0 && node.ref < p->decls.count && node.kind == NodeKind::Name) ++named[node.ref];
         if (node.kind == NodeKind::Lambda) lambdas[lambda_count++] = n;
         // A condition reads what it declares ("if (int x = g())"), and clang says nothing of a range-for's variable.
-        u32 declared = 0;
-        if (node.kind == NodeKind::If && node.op < 2) declared = (node.reserved & 1) ? p->nodes.data[node.first].next : node.first;
-        if (node.kind == NodeKind::For && node.first != 0) declared = p->nodes.data[node.first].next;
-        if (node.kind == NodeKind::While || node.kind == NodeKind::Switch || node.kind == NodeKind::RangeFor) {
-            // (The body is last; before it the condition, or the range and before that the declaration.)
-            const u32 back = node.kind == NodeKind::RangeFor ? 2u : 1u;
-            u32 children = 0;
-            for (u32 c = node.first; c != 0; c = p->nodes.data[c].next) ++children;
-            u32 at = 0;
-            for (u32 c = node.first; c != 0 && declared == 0; c = p->nodes.data[c].next, ++at) {
-                if (at + back + 1 == children) declared = c;
-            }
-        }
+        const u32 declared = condition_or_range_declaration(p, node);
         if (declared != 0 && p->nodes.data[declared].kind == NodeKind::DeclStmt) {
             for (u32 decl = p->nodes.data[declared].ref; decl < p->nodes.data[declared].extra && decl < p->decls.count; ++decl) ++named[decl];
         }
@@ -19667,6 +19686,8 @@ static void check_set_but_unused(Sema* s, Arena* arena) {
         if (f.kind != DeclKind::Function || f.init == 0 || p->nodes.data[f.init].kind != NodeKind::Body || (f.flags & (kDeclTemplated | kDeclLambda))) continue;
         check_unused_results(&typer, f.init, 0, sets);
     }
+    // (A lambda's body is in an expression, which the walk over statements does not go into.)
+    for (u32 i = 0; i < lambda_count; ++i) check_unused_results(&typer, p->nodes.data[lambdas[i]].last, 0, sets);
     for (u32 decl = 1; decl < p->decls.count; ++decl) {
         const Decl& d = p->decls.data[decl];
         if (sets[decl] == 0 || sets[decl] != named[decl]) continue;

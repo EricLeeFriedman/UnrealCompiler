@@ -296,6 +296,6 @@ It stays one pass ([codegen.md](codegen.md)). What optimized code needs of it:
 1. Every backend suite passes with all passes on, and with each pass off in turn; the interpreter gives
    the same answers on the module before and after the passes. No program in the baselines is lost.
 2. An hour of fuzzing with the passes on finds no difference.
-3. `data` and `ue-core` meet the target.
+3. `data` and `ue-core` are measured against the target. (Decided 2026-12-24: the merge into `main` does not wait for it.)
 4. Compiling stays at least ten times cheaper than LLVM `-O2` (`tools/backend/compare_cost.py`).
 5. The whole editor, built with the passes on, passes the tests it passes today.

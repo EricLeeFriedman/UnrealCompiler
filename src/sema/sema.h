@@ -556,6 +556,7 @@ enum class DiagCode : u16 {
     FormatExtraArguments,
     FormatArgumentType,
     DeprecatedCopy,
+    UnusedResult,
     ImplicitFallthrough,
     IncompleteType,
     MemberWithoutObject,

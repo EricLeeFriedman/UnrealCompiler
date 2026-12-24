@@ -11907,7 +11907,46 @@ bool overloads_arg(Sema* s, u32 node, Env env, TArg* out) {
     return true;
 }
 
-bool overload_of_type(Sema* s, TArg set, QualType target, TArg* out) {
+// A pointer to the member function `decl` of instance `inst`, not a static one, as a template's argument.
+static bool member_function_arg(Sema* s, u32 decl, u32 inst, TArg* out) {
+    const u32 owner = s->p->scopes.data[s->p->decls.data[decl].scope].owner;
+    if (owner == 0) return false;
+    bool outside = false;
+    u32 owner_instance = owner_inst(s, decl, inst, &outside);
+    if (outside) return false;
+    bool unknown = false;
+    bool is_virtual = (function_facts(s, decl, owner_instance, &unknown) & kFactVirtual) != 0;
+    if (unknown) return false;
+    if (is_virtual) {
+        // (A virtual one: the address of the function that calls what the object's table
+        // has at its slot, a slot of the class's first table.)
+        u64 table = 0;
+        u32 slot = 0;
+        if (!sema_vtable_place(s, member_declaration(s, decl, owner_instance), owner_instance, &table, &slot) || table != 0) return false;
+    }
+    QualType type = decl_type(s, decl, inst);
+    if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return false;
+    QualType cls = type_record(s, tag_key(s, owner), owner_instance);
+    QualType pointer = type_member_pointer(s, canonical(s, type) & ~kQualMask, canonical(s, cls) & ~kQualMask);
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (!sema_size_align(s, pointer, &size, &align, &why)) return false;
+    if (size != 8) {
+        // (Of a class with more than one base and no virtual one: the function and a "this"
+        // adjustment, which the generator works out, "&T::Reset" of a class with two bases.)
+        const RecordLayout* layout = size == 16 ? sema_type_layout(s, cls, &why) : nullptr;
+        if (layout == nullptr || layout->vbase_count != 0) return false;
+    }
+    *out = {};
+    out->kind = ArgKind::Value;
+    out->reserved = kArgFunction;
+    out->type = pointer;
+    out->value = (u64{inst} << 32) | decl;
+    return true;
+}
+
+bool overload_of_type(Sema* s, TArg set, QualType target, bool member, TArg* out) {
     const Parser* p = s->p;
     if (set.kind != ArgKind::Dependent || set.reserved != kArgOverloads || set.type == 0 || set.type >= s->targs.count) return false;
     if (target == 0 || is_unresolved(s, target) || canonical_type(s, target).kind != TypeKind::Function) return false;
@@ -11916,6 +11955,7 @@ bool overload_of_type(Sema* s, TArg set, QualType target, TArg* out) {
     u32 inst = static_cast<u32>(one.value >> 32);
     const Decl& d = p->decls.data[decl];
     if (d.kind == DeclKind::FunctionTemplate) {
+        if (member) return false;
         // The templates of the name, the one specialization that the target type deduces.
         const u32* named = p->names.find((u64{d.scope} << 32) | d.name);
         Expr to = {};
@@ -11968,7 +12008,8 @@ bool overload_of_type(Sema* s, TArg set, QualType target, TArg* out) {
             continue;
         }
         if (p->decls.data[x].kind != DeclKind::Function || (p->decls.data[x].flags & kDeclSpecialization)) return false;
-        if (p->scopes.data[d.scope].kind == ScopeKind::Class && !is_static_member(s, x)) continue;  // (a function pointer is not to a non-static member)
+        // (A function pointer is not to a non-static member, and a pointer to a member is to nothing else.)
+        if (member != (p->scopes.data[d.scope].kind == ScopeKind::Class && !is_static_member(s, x))) continue;
         QualType type = decl_type(s, x, inst);
         if (type == 0 || is_unresolved(s, type)) return false;
         if ((canonical(s, type) & ~kQualMask) != (canonical(s, target) & ~kQualMask)) continue;
@@ -11982,6 +12023,7 @@ bool overload_of_type(Sema* s, TArg set, QualType target, TArg* out) {
         out->value = static_cast<u64>(Why::Substitution);
         return false;
     }
+    if (member) return member_function_arg(s, matching, inst, out);
     *out = {};
     out->kind = ArgKind::Value;
     out->reserved = kArgFunction;
@@ -12174,41 +12216,7 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
             QualType type = decl_type(s, decl, inst);
             if (again == 0 || type == 0 || is_unresolved(s, again) || is_unresolved(s, type) || canonical(s, again) != canonical(s, type)) return false;
         }
-        u32 owner = p->scopes.data[d.scope].owner;
-        if (owner == 0) return false;
-        bool outside = false;
-        u32 owner_instance = owner_inst(s, decl, inst, &outside);
-        if (outside) return false;
-        bool unknown = false;
-        bool is_virtual = (function_facts(s, decl, owner_instance, &unknown) & kFactVirtual) != 0;
-        if (unknown) return false;
-        if (is_virtual) {
-            // (A virtual one: the address of the function that calls what the object's table
-            // has at its slot, a slot of the class's first table.)
-            u64 table = 0;
-            u32 slot = 0;
-            if (!sema_vtable_place(s, member_declaration(s, decl, owner_instance), owner_instance, &table, &slot) || table != 0) return false;
-        }
-        QualType type = decl_type(s, decl, inst);
-        if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return false;
-        QualType cls = type_record(s, tag_key(s, owner), owner_instance);
-        QualType pointer = type_member_pointer(s, canonical(s, type) & ~kQualMask, canonical(s, cls) & ~kQualMask);
-        u64 size = 0;
-        u32 align = 0;
-        Why why = Why::None;
-        if (!sema_size_align(s, pointer, &size, &align, &why)) return false;
-        if (size != 8) {
-            // (Of a class with more than one base and no virtual one: the function and a "this"
-            // adjustment, which the generator works out, "&T::Reset" of a class with two bases.)
-            const RecordLayout* layout = size == 16 ? sema_type_layout(s, cls, &why) : nullptr;
-            if (layout == nullptr || layout->vbase_count != 0) return false;
-        }
-        *out = {};
-        out->kind = ArgKind::Value;
-        out->reserved = kArgFunction;
-        out->type = pointer;
-        out->value = (u64{inst} << 32) | decl;
-        return true;
+        return member_function_arg(s, decl, inst, out);
     }
     bool written_args = tok_is(s, n.tok + 1, Tok::Less) && skip_template_args(s, n.tok + 1) != 0;
     if (d.kind == DeclKind::FunctionTemplate && (written_args || (target != 0 && !tok_is(s, n.tok + 1, Tok::Less)))) {

@@ -901,13 +901,13 @@ static void keep_auto_type(Sema* s, u32 param, TArg* arg) {
 bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, const TArg& in, TArg* out, Why* why) {
     *out = in;
     if (in.kind == ArgKind::Dependent && in.reserved == kArgOverloads && s->p->decls.data[param].kind == DeclKind::TemplateValueParam) {
-        // Functions of several types by one name, for a parameter of a pointer to a function: the one of that
-        // type ("F<f>" of a class's static f(int) beside its f()).
+        // Functions of several types by one name, for a parameter of a pointer to a function or to a member: the one of that
+        // type ("F<f>" of a class's static f(int) beside its f(); "M<&C::begin>" beside a begin that is const).
         QualType want = value_param_type(s, tmpl, parent, param, bound, count);
         const Type wt = want != 0 && !is_unresolved(s, want) ? canonical_type(s, want) : Type{};
-        if (wt.kind == TypeKind::Pointer || wt.kind == TypeKind::Function) {
+        if (wt.kind == TypeKind::Pointer || wt.kind == TypeKind::Function || wt.kind == TypeKind::MemberPointer) {
             TArg chosen = in;
-            if (overload_of_type(s, in, wt.kind == TypeKind::Function ? canonical(s, want) & ~kQualMask : canonical(s, wt.a) & ~kQualMask, &chosen)) {
+            if (overload_of_type(s, in, wt.kind == TypeKind::Function ? canonical(s, want) & ~kQualMask : canonical(s, wt.a) & ~kQualMask, wt.kind == TypeKind::MemberPointer, &chosen)) {
                 *out = chosen;
                 return true;
             }
@@ -5492,9 +5492,9 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // the one of that type ("Default<I::Deserialize, I::Free>" of overloaded Frees).
             QualType type = value_param_type(s, tmpl, parent, d.params[i], d.slots, i);
             const Type pt = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-            if (pt.kind != TypeKind::Pointer) return -1;
+            if (pt.kind != TypeKind::Pointer && pt.kind != TypeKind::MemberPointer) return -1;
             TArg chosen = written[i];
-            if (!overload_of_type(s, written[i], canonical(s, pt.a) & ~kQualMask, &chosen)) {
+            if (!overload_of_type(s, written[i], canonical(s, pt.a) & ~kQualMask, pt.kind == TypeKind::MemberPointer, &chosen)) {
                 return chosen.kind == ArgKind::Dependent && chosen.reserved != kArgOverloads && static_cast<Why>(chosen.value) == Why::Substitution ? 0 : -1;
             }
             d.slots[i] = chosen;

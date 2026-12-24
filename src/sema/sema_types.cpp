@@ -814,6 +814,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::OperatorAsParameterName: return "an operator used as the name of a parameter";
         case DiagCode::UsingNamespaceDeclaration: return "a using-declaration that names a namespace";
         case DiagCode::BaseNotAccessible: return "a conversion to or from a private or protected base where it is not accessible";
+        case DiagCode::NonConstOnConst: return "a member function that is not const is called on a const object";
         case DiagCode::ValueReturnedFromVoid: return "a value is returned from a function that returns none";
         case DiagCode::FieldWithoutObject: return "a member that is not static is named where there is no object";
         case DiagCode::NoValueReturned: return "\"return;\" in a function that returns a value";

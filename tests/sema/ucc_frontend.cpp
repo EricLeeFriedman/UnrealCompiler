@@ -1,7 +1,7 @@
 // Test tool: preprocesses, parses and analyses translation units and writes the layout of their
 // records in clang's -fdump-record-layouts-complete format, for tools/sema/compare_layouts.py.
 //
-//   ucc-frontend --jobs <list> [--passes <n>] [--trace <file>] [--types | --mangle | --ir [--no-debug-info] | --check]
+//   ucc-frontend --jobs <list> [--passes <n>] [--trace <file>] [--types | --mangle | --ir [--no-debug-info] | --check] [--strict]
 //       <list> names one job per line: "<job file>\t<output file>" (see tests/pp/pp_job.h).
 //       All jobs run in one session. Prints one line of timing and counts per job, then totals.
 //       With --trace, <file> gets a line for each record that could not be laid out, saying
@@ -70,6 +70,7 @@ int main(int argc, char** argv) {
     u32 prefix_includes = 0;        // --prefix-includes: the prefix is the first n forced includes
     bool share = false;             // with --ir, write <output file>.share (--share-index)
     u32 warnings = 0;               // -W flags: the sema warnings that are on
+    u32 strict = 0;                 // --strict: the standard's rules, not clang-cl's (SemaOptions::strict)
     bool pch_types = false;         // --pch-types: the first forced include's classes are declared only
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--jobs") == 0 && i + 1 < argc) {
@@ -84,6 +85,8 @@ int main(int argc, char** argv) {
             ir = true;
         } else if (strcmp(argv[i], "--check") == 0) {
             types = true;  // (types every expression of every body, as --types does, for the errors sema reports)
+        } else if (strcmp(argv[i], "--strict") == 0) {
+            strict = 1;
         } else if (strcmp(argv[i], "--no-debug-info") == 0) {
             ir_options.no_debug_info = true;  // (--ir writes the module without debug information)
         } else if (strcmp(argv[i], "--vtables") == 0) {
@@ -226,6 +229,7 @@ int main(int argc, char** argv) {
             options.default_pack = job.pack;
             options.mark_defaulted_values = 1;
             options.warnings = warnings;
+            options.strict = strict;
             sema_begin(&sema, &parser, options);
             IrOptions object_options = ir_options;
             object_options.prefix_decls = parser.decls.count;
@@ -319,6 +323,7 @@ int main(int argc, char** argv) {
             if (trace_path != nullptr && last) options.trace = &trace_arena;
             options.mark_defaulted_values = types ? 0 : 1;
             options.warnings = warnings;
+            options.strict = strict;
             sema_begin(&sema, &parser, options);
             double analyse_seconds = seconds_since(t1);
             arena_reset(&out_arena);

@@ -10229,7 +10229,7 @@ static void check_redefinition(Sema* s, u32 decl) {
         // A typedef declared again as another type, "typedef int I; typedef char I;". Only the sure cases of
         // variable_types_conflict, and not inside a template.
         const Scope& qhome = p->scopes.data[d.scope];
-        if (!(qhome.flags & kScopeTemplated) && qhome.kind != ScopeKind::Class && !decl_is_dependent(s, decl) && !declared_with_attribute_list(s, decl) && has_specifier(s, decl, Kw::typedef_)) {
+        if (!(qhome.flags & kScopeTemplated) && (qhome.kind != ScopeKind::Class || !s->options.strict) && !decl_is_dependent(s, decl) && !declared_with_attribute_list(s, decl) && has_specifier(s, decl, Kw::typedef_)) {
             for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
                 const Decl& o = p->decls.data[before];
                 if (o.scope != d.scope || o.kind != DeclKind::Typedef || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
@@ -10251,7 +10251,7 @@ static void check_redefinition(Sema* s, u32 decl) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InlineInBlock);
         return;
     }
-    if (d.kind == DeclKind::Typedef && !p->lang_c && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal))) {
+    if (s->options.strict && d.kind == DeclKind::Typedef && !p->lang_c && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal))) {
         // A typedef declared again in one class, "typedef int T; typedef int T;": a class's members are declared once
         // (unlike a namespace's, where the same type is allowed again).
         const Scope& thome = p->scopes.data[d.scope];
@@ -19528,7 +19528,8 @@ static void check_function_statements(Sema* s, u32 decl) {
             if (!address_taken) sema_report(s, c.labels[l], DiagSeverity::Warning, DiagCode::UnusedLabel);
         }
     }
-    if (c.local_labels || p->lang_c) return;
+    // (A goto past a variable's declaration is clang-cl's -Wmicrosoft-goto, not an error.)
+    if (c.local_labels || p->lang_c || !s->options.strict) return;
     for (u32 g = 0; g < c.goto_count; ++g) {
         for (u32 l = 0; l < c.label_count; ++l) {
             if (tok_at(s, c.labels[l]).ident != tok_at(s, c.gotos[g]).ident) continue;

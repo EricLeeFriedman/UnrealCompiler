@@ -404,6 +404,9 @@ struct SemaOptions {
     // comparison that accepts both.
     u32 mark_defaulted_values;
     u32 warnings;  // the kWarn bits of the warnings that are on: none unless -W flags turn them on
+    // 0: what clang-cl accepts is accepted, with its -fms-compatibility and -fms-extensions, as Unreal
+    // is built. 1: the standard's rules, as clang has them without those two.
+    u32 strict;
 };
 
 

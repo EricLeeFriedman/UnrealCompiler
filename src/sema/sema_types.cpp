@@ -812,6 +812,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::NonStaticMemberTemplate: return "a non-static data member declared as a template";
         case DiagCode::OperatorAsParameterName: return "an operator used as the name of a parameter";
         case DiagCode::UsingNamespaceDeclaration: return "a using-declaration that names a namespace";
+        case DiagCode::BaseNotAccessible: return "a conversion to or from a private or protected base where it is not accessible";
         case DiagCode::MemberNotAccessible: return "a private or protected member used where it is not accessible";
         case DiagCode::StaticMemberReinitialized: return "a static data member defined with an initializer outside its class, which has one inside";
         case DiagCode::SelfComparison: return "an object compared with itself";
@@ -899,9 +900,12 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ArrayWithoutBound: return "this array needs a bound: it is given no value here, or is not the last member";
         case DiagCode::MemberOfItsOwnClass: return "a class cannot have a member of its own type";
         case DiagCode::FunctionWithoutType: return "a function is declared with no type";
+        case DiagCode::DefaultArgumentAgain: return "the parameter has a default argument in an earlier declaration";
+        case DiagCode::SpecializesNothing: return "a partial specialization for the template's own parameters";
         case DiagCode::FunctionRedefined: return "a function is defined twice with the same type";
         case DiagCode::VariableRedefined: return "a variable is defined twice with the same type";
         case DiagCode::AssignToConst: return "a const variable is assigned to";
+        case DiagCode::NotAnLvalue: return "the operator needs an lvalue that can be changed: a value or an array is none";
         case DiagCode::NegativeArraySize: return "an array is declared with a negative size";
         case DiagCode::AbstractClassObject: return "an object of an abstract class is made";
         case DiagCode::DeletedFunction: return "the function called is deleted";

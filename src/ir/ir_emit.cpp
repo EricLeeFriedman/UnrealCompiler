@@ -2402,6 +2402,15 @@ Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
     made.type = to;
     made.scalar = scalar_of(s, to);
     if (made.scalar.kind == kVoid) return made;
+    if (!is_explicit && !s->p->lang_c && (v.scalar.kind == kInt || v.scalar.kind == kBool) && v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Builtin) {
+        // (An integer becomes a pointer without a cast only where it is a null pointer constant, and by C++98's rule, which Microsoft's
+        // compiler keeps, that is any constant of value 0: "f(N)", "int* p = z;".)
+        const TypeKind wanted = canonical_type(s, to).kind;
+        if (wanted == TypeKind::Pointer || wanted == TypeKind::MemberPointer) {
+            v.text = str_lit("0");
+            v.scalar = Scalar{kInt, 32, true};
+        }
+    }
     if (e->why == nullptr && v.type != 0 && canonical_type(s, to).kind == TypeKind::MemberPointer && made.scalar.kind == kMember && canonical_type(s, v.type).kind == TypeKind::MemberPointer &&
         (v.scalar.kind == kInt || v.scalar.kind == kPointer || v.scalar.kind == kPair || v.scalar.kind == kMember) &&
         (canonical_type(s, canonical_type(s, v.type).a).kind == TypeKind::Function) == made.scalar.lane_float) {

@@ -1,0 +1,21 @@
+// A value written for a template's parameter is of the parameter's type while the function's type is read.
+namespace n0 {
+template <int N> int foo(decltype(N)) { return 1 + N; }
+template <long N> int foo(decltype(N)) { return 100 + N; }
+template <unsigned char C> int ub() { return C + (int)sizeof(C); }
+template <bool B> int bb(decltype(B) x) { return B ? 1 : x; }
+template <class T, T V> int tv(decltype(V) x) { return (int)sizeof(x) + (int)V; }
+static int t1() { return foo<5>(6) + foo<5L>(6L) * 1000; }
+static int t2() { return ub<65>() + ub<'a'>() * 100; }
+static int t3() { return bb<true>(false) + bb<false>(true) * 10; }
+static int t4() { return tv<short, 5>(1) + tv<long long, 'a'>(1) * 100; }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    return static_cast<int>(h & 0x7fffffffu);
+}

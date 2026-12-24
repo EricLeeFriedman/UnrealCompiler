@@ -12,7 +12,8 @@ struct S {
     void member(int* p = 0, bool b = false);
 };
 
-void bad1(int* j = false);    // error
+void fine8(int* j = false);
+void bad1(int* j = true);     // error
 void bad2(bool k = nullptr);  // error
 void bad3(int* p = 1.5);      // error
 void bad4(int n = &global);   // error

@@ -10,7 +10,8 @@ int* pointer = &number;
 const char* text = "a";
 long wide = 'a';
 
-int* bad1 = false;       // error
+int* fine9 = false;
+int* bad1 = true;        // error
 bool bad2 = nullptr;     // error
 int* bad3 = 1.5;         // error
 int bad4 = &number;      // error

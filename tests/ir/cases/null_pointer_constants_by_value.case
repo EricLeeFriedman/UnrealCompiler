@@ -1,0 +1,35 @@
+// Any integral constant expression of value 0 is a null pointer constant, as C++98 and Microsoft's compiler have it.
+namespace n0 {
+int f(int* p) { return p == nullptr ? 5 : 6; }
+struct P { int* p; int k; P(int* q, int j = 2) : p(q), k(j) {} };
+struct S { static const int v = 0; static constexpr bool b = false; int m(const char* c) { return c ? 1 : 2; } };
+const int gz = 0;
+template <int N> int h() { return f(N); }
+template <int N> bool eq(int* p) { return p == N && !(N != p); }
+template <class T> int hv() { P a(T::v); P* b = new P(T::b, 7); int r = a.k * 10 + b->k + (a.p == nullptr) + (b->p == nullptr); delete b; return r; }
+template <class T> int ini() { int* p = T(); const char* q = sizeof(T) - 4; p = T(0); return (p == nullptr) + (q == nullptr); }
+struct M { int x; int g() { return x; } };
+static int t1() { return h<0>() + f(gz) * 10 + f(1 - 1) * 100 + f(false) * 1000; }
+static int t2() { int x = 0; return eq<0>(nullptr) + eq<0>(&x) * 2; }
+static int t3() { return hv<S>(); }
+static int t4() { return ini<int>(); }
+static int t5() { S s; const int z = 0; return s.m(z); }
+static int t6() { int* p = gz; int* q = false; return (p == nullptr) + (q == nullptr); }
+static int t7() { constexpr int z = 0; int (M::*a)() = z; int M::*b = z; return (a == nullptr) + (b == nullptr); }
+static int t8() { int* a[2] = {gz, false}; struct A { int* p; char* q; } b = {gz, 0}; return (a[0] == nullptr) + (a[1] == nullptr) + (b.p == nullptr); }
+static int t9() { bool c = true; int x = 4; int* p = c ? gz : &x; return p == nullptr; }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    h = add(h, n0::t6());
+    h = add(h, n0::t7());
+    h = add(h, n0::t8());
+    h = add(h, n0::t9());
+    return static_cast<int>(h & 0x7fffffffu);
+}

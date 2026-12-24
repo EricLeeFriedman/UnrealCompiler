@@ -3844,6 +3844,39 @@ static bool deduced_result(Sema* s, u32 tmpl) {
     return ft.kind == TypeKind::Function && ft.a != 0 && is_unresolved(s, ft.a) && unresolved_why(s, ft.a) == Why::Auto;
 }
 
+// The class or other type, without a reference, of the parameter that conversion `i` of candidate `c` is to; 0 if not known.
+static QualType converted_to(Sema* s, const Candidate& c, u32 i) {
+    if (c.decl == 0 || (c.has_object && i == 0)) return 0;
+    if (c.has_object) --i;
+    const QualType type = decl_type(s, c.decl, c.inst);
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (ft.kind != TypeKind::Function || i >= ft.c) return 0;
+    const Type param = canonical_type(s, s->type_lists.data[ft.b + i]);
+    const bool reference = param.kind == TypeKind::LValueRef || param.kind == TypeKind::RValueRef;
+    const QualType to = reference ? param.a : s->type_lists.data[ft.b + i];
+    return is_unresolved(s, to) ? 0 : canonical(s, to) & ~kQualMask;
+}
+
+// Whether conversion `i` of `a` and of `b`, each by a constructor or a conversion function, are certainly by different functions:
+// to classes neither of which is a base of the other, or to a class and to what is no class. Neither is better then,
+// [over.ics.rank]/3.3.
+static bool made_apart(Sema* s, const Candidate& a, const Candidate& b, u32 i) {
+    if (a.conv[i].rank != Rank::User || b.conv[i].rank != Rank::User) return false;
+    const QualType x = converted_to(s, a, i);
+    const QualType y = converted_to(s, b, i);
+    if (x == 0 || y == 0) return false;
+    const Type cx = canonical_type(s, x);
+    const Type cy = canonical_type(s, y);
+    if (cx.kind != TypeKind::Record || cy.kind != TypeKind::Record) return (cx.kind == TypeKind::Record) != (cy.kind == TypeKind::Record);
+    const Entity ex = Entity{cx.a, cx.d};
+    const Entity ey = Entity{cy.a, cy.d};
+    if (tag_key(s, cx.a) == tag_key(s, cy.a) && cx.d == cy.d) return false;
+    bool x_base = true;
+    bool y_base = true;
+    Why why = Why::None;
+    return is_base_of(s, ex, ey, &x_base, &why, 0) && is_base_of(s, ey, ex, &y_base, &why, 0) && !x_base && !y_base;
+}
+
 OverloadResult choose(Set* set) {
     Sema* s = set->s;
     OverloadResult out = {};
@@ -3992,14 +4025,14 @@ OverloadResult choose(Set* set) {
         }
         const Candidate& a = set->list.data[pair[0]];
         const Candidate& b = set->list.data[pair[1]];
-        bool tied = two && a.is_template && b.is_template && a.tmpl != 0 && b.tmpl != 0 && !a.reversed && !b.reversed && !a.has_object && !b.has_object &&
-                    !a.tmpl_of_instance && !b.tmpl_of_instance && !a.inherited && !b.inherited && a.implicit == kImplicitNone && b.implicit == kImplicitNone &&
+        bool tied = two && a.is_template && b.is_template && a.tmpl != 0 && b.tmpl != 0 && !a.reversed && !b.reversed && a.has_object == b.has_object &&
+                    (!a.has_object || s->p->decls.data[a.tmpl].scope == s->p->decls.data[b.tmpl].scope) && !a.static_object && !b.static_object && !a.tmpl_of_instance && !b.tmpl_of_instance && !a.inherited && !b.inherited && a.implicit == kImplicitNone && b.implicit == kImplicitNone &&
                     a.conv_count == b.conv_count && function_ends_in_pack(s, a.tmpl) == function_ends_in_pack(s, b.tmpl);
         for (u32 i = 0; i < a.conv_count && tied; ++i) {
             Rank rank = a.conv[i].rank;
             tied = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion) && !a.conv[i].list_not_judged && compare_conv(a.conv[i], b.conv[i]) == 0;
         }
-        if (tied && function_templates_surely_tied(s, a.tmpl, b.tmpl, a.conv_count)) out.surely_ambiguous = true;
+        if (tied && function_templates_surely_tied(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u))) out.surely_ambiguous = true;
         // (Or two functions each better for a different argument, "f(T&, const U&)" and "f(const T&, U&)" of two ints, or
         // "f(void*, int)" and "f(T*, long)": the conversions decide before whether one is a template, or the more
         // specialized, is asked, [over.match.best]/2.)
@@ -4025,7 +4058,7 @@ OverloadResult choose(Set* set) {
                           a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.decl != 0 && b.decl != 0 && a.conv_count == b.conv_count;
         for (u32 i = 0; i < a.conv_count && plain_pair; ++i) {
             Rank rank = a.conv[i].rank;
-            plain_pair = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion || told_user(a.conv[i], b.conv[i]) ||
+            plain_pair = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion || told_user(a.conv[i], b.conv[i]) || made_apart(s, a, b, i) ||
                           (rank == Rank::User && b.conv[i].rank == Rank::User && (a.conv[i].user_several || b.conv[i].user_several))) &&
                          !a.conv[i].list_not_judged && !b.conv[i].list_not_judged && compare_conv(a.conv[i], b.conv[i]) == 0;
         }

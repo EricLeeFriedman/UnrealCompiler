@@ -636,7 +636,7 @@ Str parse_print_declarations(Parser* p, Arena* arena, bool kinds);
 // (And before the condition of a statement or of "c ? a : b", with that node and this bit.)
 const u32 kBodyCondition = 0x80000000u;
 using BodyAnnotation = Str (*)(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch);
-Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullptr, void* context = nullptr);
+Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullptr, void* context = nullptr, const u8* wanted = nullptr);
 // Which branch of the "if constexpr" at `node` is taken: 1 the first, 2 the other (or none,
 // if it has no else), 0 if that is not known. The branch not taken is written as clang has it
 // in an instance, as an empty "Compound", and the function is asked nothing about what is in it.

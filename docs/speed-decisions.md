@@ -184,6 +184,17 @@ same bytes with and without them; run that check before suspecting them.
 - **Measured:** not yet on a full build: the one data point is 20 fixed jobs on a 14-core,
   20-thread machine, 7% faster than 14 ([build-scheduler.md](build-scheduler.md)).
 
+### Checking only source files
+- **What it does:** the error and warning checks of a compile look at declarations and bodies written in source files
+  (`.cpp`, `.c`, `.cc`, `.cxx`), not in headers.
+- **When it is on:** every compile of ours through `ucc.exe`.
+- **Turn it off:** `UCC_CHECK=all` checks headers too. (`UCC_CHECK=off` checks nothing.)
+- **Effect on the output:** output-neutral: it only decides which files are handed to clang-cl for their messages.
+- **Risks:** an error or warning in a header's code that code generation does not meet, a header template's instance
+  included, is not reported. A plain `clang-cl` compile reports it.
+- **Measured:** on 40 engine files (frontend and our backend, object written) the checks add about 11% to a compile
+  with this, against about 90% for checking everything.
+
 ## Off by default
 
 ### Each inline function once per DLL (`--share-inline`)

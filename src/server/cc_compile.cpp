@@ -808,6 +808,9 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     sema_options.default_pack = cc.pack;
     sema_options.vtordisp = cc.vtordisp;
     sema_options.warnings = cc.warnings;
+    // UCC_CHECK: which code is checked after it is generated; unset, what source files have.
+    const Str check = utf8_of(arena, os_getenv(arena, "UCC_CHECK"));
+    sema_options.source_files_only = str_eq(check, str_lit("all")) ? 0u : 1u;
     sema_options.mark_defaulted_values = 1;
     sema_begin(sema, parser, sema_options);
     IrOptions ir_options = {};
@@ -851,7 +854,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     // Sema's checks, which generating code does not run. A file they say anything of goes to clang-cl, which
     // gives the errors and warnings in its own words and applies -Werror; where we are wrong, it still builds.
     // (After the module: the checks fill in tables of their own, and the module is what a build without them gets.)
-    {
+    if (!str_eq(check, str_lit("off"))) {
         Temp checking = temp_begin(scratch);
         sema_print_expression_types(sema, scratch);
         temp_end(checking);

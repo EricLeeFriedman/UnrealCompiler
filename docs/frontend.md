@@ -1135,9 +1135,11 @@ names, since what a module exports is not read.
 parser's as `error <file>(<line>): <text>` (or `warning`). They are counted in the `errors` figure
 of its job line. The clang `-verify` conformance run uses it.
 
-A compile through `ucc.exe` runs the same checks after it has generated a file's code. A file they say anything
-of, error or warning, is compiled by clang-cl instead, which reports it in its own words and applies `-Werror`; an
-error of ours that clang does not have costs that file time and nothing else.
+A compile through `ucc.exe` runs these checks after it has generated a file's code, on what is written in source
+files: headers' declarations and function bodies are not checked. A file they say anything of, error or warning, is
+compiled by clang-cl instead, which reports it in its own words and applies `-Werror`; an error of ours that clang does
+not have costs that file time and nothing else. `UCC_CHECK=all` checks headers too, at a much higher cost, and
+`UCC_CHECK=off` checks nothing ([speed-decisions.md](speed-decisions.md#checking-only-source-files)).
 
 Warnings are off by default. clang-cl style flags turn them on: `-W<name>`, `-Wno-<name>`, and the
 groups `-Wall` (unused variables (set ones too), labels and results, printf formats, self-comparisons), `-Wextra` (those,

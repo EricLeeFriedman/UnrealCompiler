@@ -428,6 +428,9 @@ struct SemaOptions {
     // 0: what clang-cl accepts is accepted, with its -fms-compatibility and -fms-extensions, as Unreal
     // is built. 1: the standard's rules, as clang has them without those two.
     u32 strict;
+    // 1: the checks of what is written look only at declarations and bodies in source files, not headers: what
+    // ucc.exe asks for, where checking every header's bodies again would nearly double a compile. 0: everything.
+    u32 source_files_only;
 };
 
 

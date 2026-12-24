@@ -15289,6 +15289,11 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
                     made_each = !member_null_offsets(s, made, 0, nulls, &null_count, 1, 0) || null_count != 0;
                 }
                 counted = needs_destruction(s, made, 0);
+                // ("new T[n]{{1, 2}, {3}}": an element given a list is made from it, as those of
+                // an array variable are.)
+                for (u32 item = has_init ? p->nodes.data[init].first : 0; item != 0; item = p->nodes.data[item].next) {
+                    made_each = made_each || p->nodes.data[item].kind == NodeKind::InitList;
+                }
                 // ("new T[]{a, b}": each element is made from its initializer, by a constructor
                 // or as an aggregate's. A pack's elements are copied in by the loop below.)
                 if (listed && listed_count != 0) {

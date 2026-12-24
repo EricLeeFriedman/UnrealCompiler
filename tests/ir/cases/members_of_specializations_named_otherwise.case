@@ -1,0 +1,37 @@
+// A member of an explicit specialization defined outside it, whose argument is written another way: past a variable that has a
+// namespace's name, and as a member of an instance, which is not the same member of another.
+namespace lib {
+template <class E> struct List { using entry = E; E first; };
+struct A { int a; };
+struct B { int b[2]; };
+struct C { int c[3]; };
+using As = List<A>;
+using Bs = List<B>;
+using Cs = List<C>;
+namespace attr { enum Kind { One, Two }; }
+namespace match {
+struct Any { int n; };
+extern const Any attr;
+namespace in {
+template <class T> struct Traits;
+template <class T> struct Traits<const T&> : Traits<T> {};
+template <> struct Traits<bool> { static int get(int); static int help(int a) { return a * 3; } };
+template <> struct Traits<attr::Kind> { static int get(int); int m = 4; static int help(int a) { return a * 5; } int more(int) const; };
+template <> struct Traits<lib::As::entry> { static int get(int); int n = 1; int m = 6; static int help(int a) { return a * 7; } int more(int) const; };
+template <> struct Traits<lib::Bs::entry> { static int get(int); int k = 1; int n = 2; int m = 8; static int help(int a) { return a * 11; } int more(int) const; };
+template <> struct Traits<lib::Cs::entry> { using val = long long; static int get(int); int m = 9; static int help(int a) { return a * 13; } int more(int) const; };
+}
+}
+}
+using namespace lib;
+int match::in::Traits<lib::attr::Kind>::get(int a) { return help(a) + 1; }
+int match::in::Traits<lib::attr::Kind>::more(int a) const { return help(a) + m; }
+int match::in::Traits<Cs::entry>::get(int a) { return help(a) + 2 + sizeof(val); }
+int match::in::Traits<Cs::entry>::more(int a) const { return help(a) + m; }
+int match::in::Traits<Bs::entry>::get(int a) { return help(a) + 3; }
+int match::in::Traits<Bs::entry>::more(int a) const { return help(a) + m; }
+int match::in::Traits<As::entry>::get(int a) { return help(a) + 4; }
+int match::in::Traits<As::entry>::more(int a) const { return help(a) + m; }
+int match::in::Traits<bool>::get(int a) { return help(a) + 5; }
+template <class T> int both() { match::in::Traits<T> t; return t.get(2) * 100 + t.more(3); }
+int run() { return ((both<attr::Kind>() * 7 + both<A>()) * 7 + both<B>()) * 7 + both<C>() + match::in::Traits<bool>::get(1); }

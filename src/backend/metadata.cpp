@@ -144,24 +144,30 @@ bool md_list_next(Str list, u64* at, u32* node) {
     return true;
 }
 
-DebugLoc md_location(const Module* m, u32 node) {
+DebugLoc md_location(const Module* m, u32 node, u32* inlined_at) {
     DebugLoc loc = {};
-    // (Bounded, as nothing has checked that calls inlined into each other end.)
-    for (u32 depth = 0; node && depth < 1000; depth++) {
-        loc = DebugLoc{};
-        Str line = md_line(m, node);
-        node = 0;
-        if (!str_eq(md_kind(line), str_lit("DILocation"))) break;
-        MdField field = {};
-        for (u64 at = 0; md_next(line, &at, &field);) {
-            if (str_eq(field.name, str_lit("line"))) loc.line = md_u32(field.value);
-            else if (str_eq(field.name, str_lit("scope"))) loc.scope = md_ref(field.value);
-            else if (str_eq(field.name, str_lit("inlinedAt"))) node = md_ref(field.value);
-        }
+    *inlined_at = 0;
+    Str line = md_line(m, node);
+    if (!str_eq(md_kind(line), str_lit("DILocation"))) return loc;
+    MdField field = {};
+    for (u64 at = 0; md_next(line, &at, &field);) {
+        if (str_eq(field.name, str_lit("line"))) loc.line = md_u32(field.value);
+        else if (str_eq(field.name, str_lit("scope"))) loc.scope = md_ref(field.value);
+        else if (str_eq(field.name, str_lit("inlinedAt"))) *inlined_at = md_ref(field.value);
     }
     // A line table has 24 bits for a line, and two of those numbers mean something else.
     if (loc.line > 0xFFFFFF || loc.line == 0xFEEFEE || loc.line == 0xF00F00) loc.line = 0;
     return loc;
+}
+
+u32 md_function_of(const Module* m, u32 scope) {
+    for (u32 left = 1000; scope && left; left--) {  // (Nothing has checked that scopes end.)
+        Str line = md_line(m, scope), kind = md_kind(line);
+        if (str_eq(kind, str_lit("DISubprogram"))) return scope;
+        if (!str_eq(kind, str_lit("DILexicalBlock")) && !str_eq(kind, str_lit("DILexicalBlockFile"))) return 0;
+        scope = md_ref(md_field(line, str_lit("scope")));
+    }
+    return 0;
 }
 
 }  // namespace uc::be

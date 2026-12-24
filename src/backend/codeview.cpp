@@ -16,10 +16,10 @@ namespace uc::be {
 
 namespace {
 
-enum : u32 { SUB_SYMBOLS = 0xF1, SUB_LINES = 0xF2, SUB_STRINGS = 0xF3, SUB_FILES = 0xF4 };
+enum : u32 { SUB_SYMBOLS = 0xF1, SUB_LINES = 0xF2, SUB_STRINGS = 0xF3, SUB_FILES = 0xF4, SUB_INLINED = 0xF6 };
 enum : u16 {
     S_FRAMEPROC = 0x1012, S_OBJNAME = 0x1101, S_THUNK32 = 0x1102, S_COMPILE3 = 0x113C, S_LPROC32_ID = 0x1146, S_GPROC32_ID = 0x1147,
-    S_PROC_ID_END = 0x114F, S_UDT = 0x1108, S_LOCAL = 0x113E, S_BLOCK32 = 0x1103, S_END = 0x0006,
+    S_PROC_ID_END = 0x114F, S_UDT = 0x1108, S_LOCAL = 0x113E, S_BLOCK32 = 0x1103, S_END = 0x0006, S_INLINESITE = 0x114D, S_INLINESITE_END = 0x114E,
     S_LDATA32 = 0x110C, S_GDATA32 = 0x110D, S_LTHREAD32 = 0x1112, S_GTHREAD32 = 0x1113, S_DEFRANGE_REGISTER = 0x1141, S_DEFRANGE_FRAMEPOINTER_REL = 0x1142,
     S_DEFRANGE_REGISTER_REL = 0x1145, S_BUILDINFO = 0x114C,
 };
@@ -75,6 +75,19 @@ struct Stretch {
 };
 UC_ASSERT_PLAIN_DATA(Stretch);
 
+// A call in the function being written that was replaced by the body of what it calls.
+struct SiteInfo {
+    u32 site;                      // in Module::debug_sites
+    u32 first_local, last_local;   // in Writer::locals plus one
+    u32 first_line, last_line;     // of the function's line entries, those that have code of it
+    u32 first_child, last_child, next;  // the calls inlined into it, in Writer::sites plus one
+};
+UC_ASSERT_PLAIN_DATA(SiteInfo);
+
+// A function that was inlined somewhere in the module, and where it is written.
+struct Inlined { u32 type, file, line; };
+UC_ASSERT_PLAIN_DATA(Inlined);
+
 struct StaticOf { u32 global, next; };  // of a scope: in Writer::globals; the next in Writer::statics plus one
 UC_ASSERT_PLAIN_DATA(StaticOf);
 
@@ -96,6 +109,11 @@ struct Writer {
     Array<ScopeInfo> scopes;
     Array<Stretch> stretches;
     u32* scope_at;          // by metadata node: its entry of `scopes`, when that is of this node
+    Array<SiteInfo> sites;  // the first stands for the function itself
+    u32* site_at;           // by entry of Module::debug_sites: its entry of `sites`, when that is of this site
+    // Of the module.
+    Array<Inlined> inlined;
+    u32* inlined_at;        // by metadata node of a function: its entry of `inlined` plus one
 };
 UC_ASSERT_PLAIN_DATA(Writer);
 
@@ -344,11 +362,11 @@ void put_variable(Writer* w, const FunctionCode& code, u32 symbol, const VarPlac
 }
 
 // The variables of a scope: the parameters in their order, then the others in the order they are declared.
-void put_variables(Writer* w, const FunctionCode& code, u32 symbol, const ScopeInfo& scope, u32 part, const Stretch* in) {
+void put_variables(Writer* w, const FunctionCode& code, u32 symbol, u32 first_local, u32 part, const Stretch* in) {
     const VarPlace* vars = w->cg->vars.data + code.first_var;
     Array<u64> parameters = {};  // the number of each, and where it is in `vars`
     parameters.init(w->arena);
-    for (u32 i = scope.first_local; i; i = w->locals.data[i - 1].next) {
+    for (u32 i = first_local; i; i = w->locals.data[i - 1].next) {
         if (u64 argument = w->locals.data[i - 1].argument) parameters.push(argument << 32 | (i - 1));
     }
     std::sort(parameters.begin(), parameters.end());
@@ -356,23 +374,12 @@ void put_variables(Writer* w, const FunctionCode& code, u32 symbol, const ScopeI
         u32 i = static_cast<u32>(parameter);
         put_variable(w, code, symbol, vars[i], w->locals.data[i], part, in);
     }
-    for (u32 i = scope.first_local; i; i = w->locals.data[i - 1].next) {
+    for (u32 i = first_local; i; i = w->locals.data[i - 1].next) {
         if (!w->locals.data[i - 1].argument) put_variable(w, code, symbol, vars[i - 1], w->locals.data[i - 1], part, in);
     }
 }
 
 // ---- global and static variables ------------------------------------------------------------------
-
-// The function a scope is in, or 0.
-u32 function_around(const Module* m, u32 scope) {
-    for (u32 left = 1000; scope && left; left--) {  // (Nothing has checked that scopes end.)
-        Str line = md_line(m, scope), kind = md_kind(line);
-        if (str_eq(kind, str_lit("DISubprogram"))) return scope;
-        if (!str_eq(kind, str_lit("DILexicalBlock")) && !str_eq(kind, str_lit("DILexicalBlockFile"))) return 0;
-        scope = md_ref(md_field(line, str_lit("scope")));
-    }
-    return 0;
-}
 
 // Reads the compile unit's list of variables, which has their order; a symbol names the entry that describes it.
 void read_globals(Writer* w) {
@@ -402,7 +409,7 @@ void read_globals(Writer* w) {
         if (!g.name.len) continue;  // (A string.)
         // Of a class's variable, the declaration in the class says which class.
         if (declaration) g.scope = md_ref(md_field(md_line(m, declaration), str_lit("scope")));
-        g.function = function_around(m, g.scope);
+        g.function = md_function_of(m, g.scope);
         w->static_count += g.function != 0;
         w->globals.push(g);
     }
@@ -492,6 +499,55 @@ void add_code(Writer* w, u32 first, u32 scope, u32 start, u32 end) {
     }
 }
 
+// The line of the function itself that code comes from: for code of a function that was inlined, that of the call.
+u32 outermost(const Module* m, u32 loc) {
+    while (m->debug_locs.data[loc].site) loc = m->debug_sites.data[m->debug_locs.data[loc].site].loc;
+    return loc;
+}
+
+// The entry of `inlined` of a function.
+u32 inlined_function(Writer* w, u32 node) {
+    u32* known = &w->inlined_at[node - 1];
+    if (!*known) {
+        u32 line = md_u32(md_field(md_line(w->m, node), str_lit("line")));
+        *known = w->inlined.push(Inlined{types_function(&w->types, node), file_of(w, node), line}) + 1;
+    }
+    return *known - 1;
+}
+
+// The entry of `sites` of a call, made when it is new, with those it is inside of. Its first line entry is then `line`.
+u32 site_of(Writer* w, u32 site, u32 line) {
+    if (!site) return 0;
+    u32 at = w->site_at[site];
+    if (at < w->sites.count && w->sites.data[at].site == site) return at;
+    const DebugSite& call = w->m->debug_sites.data[site];
+    u32 parent = site_of(w, w->m->debug_locs.data[call.loc].site, line);
+    SiteInfo info = {};
+    info.site = site;
+    info.first_line = info.last_line = line;
+    at = w->sites.push(info);
+    w->site_at[site] = at;
+    SiteInfo* around = &w->sites.data[parent];
+    if (around->last_child) w->sites.data[around->last_child - 1].next = at + 1;
+    else around->first_child = at + 1;
+    around->last_child = at + 1;
+    inlined_function(w, call.function);
+    return at;
+}
+
+// Which calls were inlined into the function, and between which of its line entries their code is.
+void read_sites(Writer* w, const FunctionCode& code) {
+    const Module* m = w->m;
+    const LineEntry* lines = w->cg->lines.data + code.first_line;
+    w->sites.clear();
+    w->sites.push(SiteInfo{});
+    for (u32 i = 0; i < code.line_count; i++) {
+        u32 site = m->debug_locs.data[lines[i].loc].site;
+        site_of(w, site, i);
+        for (; site; site = m->debug_locs.data[m->debug_sites.data[site].loc].site) w->sites.data[w->site_at[site]].last_line = i;
+    }
+}
+
 // Reads which variables are in which block, and which code is.
 void read_scopes(Writer* w, const FunctionCode& code, u32 subprogram, Array<u32>* roots) {
     const Module* m = w->m;
@@ -508,7 +564,7 @@ void read_scopes(Writer* w, const FunctionCode& code, u32 subprogram, Array<u32>
         u32 part_end = code.part_count ? w->cg->parts.data[code.first_part + part].end : code.code_size;
         u32 first = w->stretches.count;
         for (; line < code.line_count && lines[line].offset < part_end; line++) {
-            u32 node = m->debug_locs.data[lines[line].loc].scope;
+            u32 node = m->debug_locs.data[outermost(m, lines[line].loc)].scope;
             if (node != last) last_scope = scope_of(w, node);
             last = node;
             if (last_scope) add_code(w, first, last_scope, lines[line].offset, line + 1 < code.line_count ? min_of(lines[line + 1].offset, part_end) : part_end);
@@ -527,6 +583,16 @@ void read_scopes(Writer* w, const FunctionCode& code, u32 subprogram, Array<u32>
             else if (str_eq(field.name, str_lit("scope"))) node = md_ref(field.value);
         }
         w->locals.push(local);
+        if (u32 site = vars[i].site) {
+            // (All are the inlined function's, whatever block of it they are in, as LLVM has it.)
+            u32 at = w->site_at[site];
+            if (at >= w->sites.count || w->sites.data[at].site != site) continue;
+            SiteInfo* info = &w->sites.data[at];
+            if (info->last_local) w->locals.data[info->last_local - 1].next = i + 1;
+            else info->first_local = i + 1;
+            info->last_local = i + 1;
+            continue;
+        }
         // (Of a block that has no code there is nothing to show: no one stops in it.)
         u32 home = scope_of(w, node);  // (may move the scopes)
         ScopeInfo* scope = &w->scopes.data[home];
@@ -562,7 +628,7 @@ void put_blocks(Writer* w, const FunctionCode& code, u32 symbol, u32 part, const
             put_place(w, symbol, in.start);
             put_name(w, Str{});
             end_record(w, record);
-            put_variables(w, code, symbol, scope, part, &in);
+            put_variables(w, code, symbol, scope.first_local, part, &in);
             put_statics(w, scope);
         }
         put_blocks(w, code, symbol, part, in);
@@ -616,6 +682,104 @@ void put_type_names(Writer* w, const Array<NamedType>& names) {
         put_name(w, named.name);
         end_record(w, record);
     }
+}
+
+// ---- calls that were inlined ----------------------------------------------------------------------
+
+// A number in the bytes that say which code a call became.
+void put_packed(Writer* w, u32 v) {
+    if (v < 0x80) {
+        put8(w, static_cast<u8>(v));
+    } else if (v < 0x4000) {
+        put8(w, static_cast<u8>(v >> 8 | 0x80));
+        put8(w, static_cast<u8>(v));
+    } else {
+        v = min_of(v, 0x1FFFFFFFu);
+        for (u32 shift : {24u, 16u, 8u, 0u}) put8(w, static_cast<u8>(v >> shift | (shift == 24 ? 0xC0 : 0)));
+    }
+}
+enum : u8 { SITE_CODE = 3, SITE_LENGTH = 4, SITE_FILE = 5, SITE_LINE = 6, SITE_CODE_AND_LINE = 11 };
+
+// Which code a call became, and of which lines it is: steps from the inlined function's own place and the start of the
+// code. In code of a call inlined in turn, the line is that call's.
+void put_site_lines(Writer* w, const FunctionCode& code, const SiteInfo& site, u32 record) {
+    constexpr u32 MOST = 0xF000;  // bytes, so that the record's length fits its 16 bits. What does not fit is not said.
+    const Module* m = w->m;
+    const LineEntry* lines = w->cg->lines.data + code.first_line;
+    const Inlined& function = w->inlined.data[inlined_function(w, m->debug_sites.data[site.site].function)];
+    u32 file = function.file, line = function.line, at = 0;  // what was said last
+    bool open = false;
+    auto close = [&](u32 end) {
+        if (!open) return;
+        put_packed(w, SITE_LENGTH);
+        put_packed(w, end - at);
+        at = end;
+        open = false;
+    };
+    for (u32 i = site.first_line; i <= site.last_line && w->out->bytes.count - record < MOST; i++) {
+        u32 here = lines[i].loc;
+        while (here && m->debug_locs.data[here].site != site.site) here = m->debug_sites.data[m->debug_locs.data[here].site].loc;
+        if (!here) {
+            close(lines[i].offset);
+            continue;
+        }
+        const DebugLoc& loc = m->debug_locs.data[here];
+        u32 new_file = file_of(w, loc.scope);
+        if (open && new_file == file && loc.line == line) continue;
+        if (new_file != file) {
+            put_packed(w, SITE_FILE);
+            put_packed(w, w->files.data[new_file].entry);
+        }
+        u32 distance = lines[i].offset - at;
+        u32 step = loc.line >= line ? (loc.line - line) << 1 : (line - loc.line) << 1 | 1;
+        if (step < 8 && distance < 16) {
+            put_packed(w, SITE_CODE_AND_LINE);
+            put_packed(w, step << 4 | distance);
+        } else {
+            if (step) {
+                put_packed(w, SITE_LINE);
+                put_packed(w, step);
+            }
+            put_packed(w, SITE_CODE);
+            put_packed(w, distance);
+        }
+        file = new_file;
+        line = loc.line;
+        at = lines[i].offset;
+        open = true;
+    }
+    close(site.last_line + 1 < code.line_count ? lines[site.last_line + 1].offset : code.code_size);
+}
+
+// The calls inlined into the function, or into another such call.
+void put_sites(Writer* w, const FunctionCode& code, u32 symbol, const SiteInfo& around) {
+    for (u32 i = around.first_child; i; i = w->sites.data[i - 1].next) {
+        const SiteInfo& site = w->sites.data[i - 1];
+        u32 record = begin_record(w, S_INLINESITE);
+        put32(w, 0);  // (what it is in, and its end: the linker's to fill in)
+        put32(w, 0);
+        put32(w, w->inlined.data[inlined_function(w, w->m->debug_sites.data[site.site].function)].type);
+        put_site_lines(w, code, site, record);
+        end_record(w, record);
+        put_variables(w, code, symbol, site.first_local, 0, nullptr);
+        put_sites(w, code, symbol, site);
+        end_record(w, begin_record(w, S_INLINESITE_END));
+    }
+}
+
+// Where the functions that were inlined are written.
+void put_inlined(Writer* w) {
+    if (!w->inlined.count) return;
+    begin_piece(w, 0);
+    u32 start = begin_subsection(w, SUB_INLINED);
+    put32(w, 0);  // (each has one file)
+    for (const Inlined& function : w->inlined) {
+        put32(w, function.type);
+        put32(w, w->files.data[function.file].entry);
+        put32(w, function.line);
+    }
+    end_subsection(w, start);
+    end_piece(w);
 }
 
 u32 frame_options(const Writer* w, const FunctionCode& code, const Function& f, u32 attrs) {
@@ -708,6 +872,7 @@ void put_function(Writer* w, const FunctionCode& code) {
         return;
     }
     u32 attrs = m->fn_attrs.data[s.attrs].flags;
+    read_sites(w, code);
     u32 record = begin_record(w, s.linkage == L_INTERNAL || s.linkage == L_PRIVATE ? S_LPROC32_ID : S_GPROC32_ID);
     // (Its parent, its end and what follows it: the linker's to fill in.)
     put32(w, 0);
@@ -734,11 +899,12 @@ void put_function(Writer* w, const FunctionCode& code) {
     Array<u32> roots = {};  // by part of the function: the stretch that has its blocks, plus one
     roots.init(w->arena, max_of(code.part_count, 1u));
     read_scopes(w, code, f.subprogram, &roots);
-    put_variables(w, code, f.symbol, w->scopes.data[0], 0, nullptr);
+    put_variables(w, code, f.symbol, w->scopes.data[0].first_local, 0, nullptr);
     put_statics(w, w->scopes.data[0]);
     for (u32 part = 0; part < roots.count; part++) {
         if (roots.data[part]) put_blocks(w, code, f.symbol, part, w->stretches.data[roots.data[part] - 1]);
     }
+    put_sites(w, code, f.symbol, w->sites.data[0]);
     put_type_names(w, w->types.local_names);
     end_record(w, begin_record(w, S_PROC_ID_END));
     end_subsection(w, symbols);
@@ -749,7 +915,7 @@ void put_function(Writer* w, const FunctionCode& code) {
     const LineEntry* entries = w->cg->lines.data + code.first_line;
     if (scope_line && entries[0].offset) lines.push(Line{0, scope_line, file_of(w, f.subprogram)});
     for (u32 i = 0; i < code.line_count; i++) {
-        const DebugLoc& loc = m->debug_locs.data[entries[i].loc];
+        const DebugLoc& loc = m->debug_locs.data[outermost(m, entries[i].loc)];
         Line next = {entries[i].offset, loc.line, file_of(w, loc.scope)};
         if (lines.count && lines.last().line == next.line && lines.last().file == next.file) continue;
         lines.push(next);
@@ -815,10 +981,15 @@ void codeview_symbols(const Module* m, const Codegen* cg, Arena* arena, DebugSym
     w->statics.init(arena, 16);
     w->scopes.init(arena, 64);
     w->stretches.init(arena, 64);
+    w->sites.init(arena, 64);
+    w->site_at = push_array_zero<u32>(arena, m->debug_sites.count);
+    w->inlined.init(arena, 64);
+    w->inlined_at = push_array_zero<u32>(arena, m->metadata.count);
     types_begin(&w->types, m, arena);
     read_globals(w);
     put_compiler(w);
     for (const FunctionCode& code : cg->functions) put_function(w, code);
+    put_inlined(w);
     name_globals(w);
     types_retained(&w->types);
     types_begin_function(&w->types, 0);

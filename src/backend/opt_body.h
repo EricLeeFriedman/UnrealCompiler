@@ -65,6 +65,7 @@ struct Opt {
     u32 function;        // the one being rewritten
     // Values outside the code that follow it: the coroutine's frame, then the slot of each variable a debugger knows.
     Array<Operand> followed;
+    Array<DebugVar> vars;     // those variables, with the ones of what was inlined; `slot` is as it was before
     Operand* replaced;        // by instruction opt_rebuild wrote: the value to use instead, or 0
     Array<Operand*> slots;    // of the instruction at hand
     Array<u32*> block_slots;

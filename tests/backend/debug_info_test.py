@@ -107,6 +107,70 @@ def blocks(frontend, backend, work):
     return None if found == BLOCKS_TREE else f"{found}, not {BLOCKS_TREE}"
 
 
+INLINED = """\
+int g(int);
+struct Pair {
+    int a, b;
+    __forceinline Pair(int x) : a(x), b(g(x)) {}
+    __forceinline int sum() const {
+        return a + g(b);
+    }
+};
+__forceinline int leaf(int x) {
+    int doubled = g(x);
+    if (doubled > 100)
+        doubled = g(100);
+    return doubled;
+}
+__forceinline int middle(int a) {
+    Pair pair(a);
+    return leaf(pair.a) + pair.sum();
+}
+int top(int n) {
+    int r = middle(n);
+    for (int i = 0; i < n; i++)
+        r += leaf(i);
+    return r;
+}
+"""
+# What each call of g is in, with the line, the innermost first.
+INLINED_CALLS = [[("Pair", 4), ("middle", 16), ("top", 20)], [("leaf", 10), ("middle", 17), ("top", 20)], [("leaf", 12), ("middle", 17), ("top", 20)],
+                 [("sum", 6), ("middle", 17), ("top", 20)], [("leaf", 10), ("top", 22)], [("leaf", 12), ("top", 22)]]
+INLINED_VARIABLES = {"Pair": {"this", "x"}, "sum": {"this"}, "leaf": {"x", "doubled"}, "middle": {"a", "pair"}}
+
+
+def inlined(frontend, backend, work):
+    """What is wrong with what is said of functions the optimizer inlined, or None."""
+    modules.module_of(frontend, work, "inlined", INLINED)
+    subprocess.run([backend, "compile", "--opt", str(work / "inlined.ll"), "-o", str(work / "inlined.obj")], timeout=60, check=True)
+    info = compare_debug_info.DebugInfo((work / "inlined.obj").read_bytes(), True)
+    top = info.functions["?top@@YAHH@Z"]
+    name = lambda number: info.types[number - compare_debug_info.FIRST_TYPE][1][8:].split(b"\0")[0].decode()   # (two types, then the name)
+
+    def around(at, sites):
+        for site in sites:
+            for start, size, _, line in site.code:
+                if start <= at < start + size:
+                    return around(at, site.sites) + [(name(site.function), line)]
+        return []
+
+    def variables(sites):
+        for site in sites:
+            yield name(site.function), {v[0] for v in site.locals}
+            yield from variables(site.sites)
+
+    calls = []
+    for at, symbol, kind in sorted(top.code.relocs):
+        at -= top.start
+        if kind == compare_debug_info.REL32 and 0 < at < top.size and info.object.symbols[symbol].name == "?g@@YAHH@Z":
+            line = [line for start, _, line in top.lines if start < at][-1]
+            calls.append(around(at, top.sites) + [(top.name, line)])
+    if sorted(calls) != sorted(INLINED_CALLS):
+        return f"the calls of g are in {calls}, not {INLINED_CALLS}"
+    wrong = [(function, found) for function, found in variables(top.sites) if found != INLINED_VARIABLES[function]]
+    return f"variables of inlined functions: {wrong}" if wrong else None
+
+
 def main():
     frontend, backend, work = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3]).resolve()
     cases, failed = modules.write_modules(frontend, work, [])
@@ -121,7 +185,8 @@ def main():
                 if wrong:
                     failures += 1
                     print(f"case {case['name']}{', optimized' if optimize else ''}: {wrong}")
-    for what, wrong in (("many variables", many_variables(frontend, backend, work)), ("blocks", blocks(frontend, backend, work))):
+    for what, wrong in (("many variables", many_variables(frontend, backend, work)), ("blocks", blocks(frontend, backend, work)),
+                        ("inlined calls", inlined(frontend, backend, work))):
         if wrong:
             failures += 1
             print(f"{what}: {wrong}")

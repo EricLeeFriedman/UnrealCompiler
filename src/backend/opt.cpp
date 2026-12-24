@@ -509,8 +509,9 @@ void optimize_function(Driver* d, u32 index) {
         o->block_slots.init(o->scratch, 64);
         o->followed.init(o->scratch, f->debug_var_count + 1);
         o->followed.push(f->coro_frame);
-        const DebugVar* vars = m->debug_vars.data + f->first_debug_var;
-        for (u32 i = 0; i < f->debug_var_count; i++) o->followed.push(vars[i].slot & DEBUG_VAR_IN_CORO ? 0 : op_value(vars[i].slot + 1));
+        o->vars.init(o->scratch, f->debug_var_count);
+        o->vars.append(m->debug_vars.data + f->first_debug_var, f->debug_var_count);
+        for (const DebugVar& var : o->vars) o->followed.push(var.slot & DEBUG_VAR_IN_CORO ? 0 : op_value(var.slot + 1));
         View v = function_view(m, *f);
         Body bodies[6] = {}, unrolled[3] = {};
         if (opt_inline(o, v, &bodies[0], &f->personality)) v = body_view(&bodies[0], o);
@@ -542,8 +543,8 @@ void optimize_function(Driver* d, u32 index) {
         store_body(o, f, last);
         f->coro_frame = o->followed.data[0];
         u32 first_var = m->debug_vars.count;
-        for (u32 i = 0; i < f->debug_var_count; i++) {
-            DebugVar var = m->debug_vars.data[f->first_debug_var + i];
+        for (u32 i = 0; i < o->vars.count; i++) {
+            DebugVar var = o->vars.data[i];
             Operand slot = o->followed.data[i + 1];
             if (!(var.slot & DEBUG_VAR_IN_CORO)) {
                 bool there = is_value(slot) && m->insts.data[f->first_inst + op_payload(slot) - 1].op == OP_ALLOCA;
@@ -552,6 +553,7 @@ void optimize_function(Driver* d, u32 index) {
             m->debug_vars.push(var);
         }
         f->first_debug_var = first_var;
+        f->debug_var_count = o->vars.count;
         temp_end(temp);
         // (These were in what was just given back.)
         o->slots.init(o->scratch);

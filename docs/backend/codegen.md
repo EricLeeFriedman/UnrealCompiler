@@ -175,6 +175,10 @@ everything else in the object are the same with and without them.
   that declare something, and each instruction's line says which block it is in. A block's code is from its first instruction to its
   last (`read_scopes`); one that has code in funclets too, as of a destructor or a handler in it, has a record for each part of
   the function. A block that has no code is not there.
+- **Inlined calls.** Each copied instruction keeps its own line and says at which call its function was inlined
+  (`DebugLoc::site`, `Module::debug_sites`; from our optimizer or from the module's maker). A call has a record (`S_INLINESITE`) with the
+  code it became and the lines of it, the function's variables, and the calls inlined into it in turn; a list says where each such function
+  is written. So a call stack shows the inlined functions, and one can step into them. The function's own line table has the line of the outermost call there.
 - **Types** (`codeview_types.cpp`) are the records LLVM writes, in its order, so that a class
   described by an object of either backend is the same class to the linker.
 - **Hashes** (`.debug$H`), when the module has the `CodeViewGHash` flag: of each type, by which
@@ -187,8 +191,8 @@ everything else in the object are the same with and without them.
 - In a coroutine, a handler does not find the variables that outlive a suspension, nor does a part so short that it
   keeps the address of the frame in no register (`.destroy`): only a record that LLVM's linker drops could say where they are.
 - Constants that have no storage, which our frontend does not describe either.
-- Columns, the command line in the build record, which calls were inlined into a function by the
-  module's maker (the line is that of the outermost call), annotations, heap allocation sites and
+- Columns, the command line in the build record, the blocks inside an inlined function (its variables are all the function's,
+  as LLVM has it), annotations, heap allocation sites and
   jump table records.
 
 **What differs from LLVM's on purpose.** LLVM gives the variables of a block whose code is in several places to the block
@@ -222,7 +226,8 @@ python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good l
   code with LLVM's object: data bytes, relocations, sections, COMDATs, symbols.
 - **Debug information.** `compare_debug_info.py` compares it with LLVM's for the same module: the
   functions, their names and flags, the source files, the first line of each function, the line of
-  every call, every type and its hash, each function's variables and their types, and the global variables. `debug_info_test.py`, one of the repository's tests, checks on every recorded module that it is well formed and
+  every call, every type and its hash, each function's variables and their types, and the global variables, and of a module with calls
+  that were inlined already, which those are, their lines and their variables. `debug_info_test.py`, one of the repository's tests, checks on every recorded module that it is well formed and
   changes nothing else in the object. `debugger_test.py` runs a program in the Windows debugger, steps through it and reads its variables, the global ones too.
 - **`__vectorcall`.** `vectorcall_test.py` makes C functions with random parameters and results, and
   has our objects call LLVM's and LLVM's call ours.

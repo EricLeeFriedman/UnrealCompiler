@@ -620,8 +620,8 @@ u32 function_type(TypeTable* t, u32 node, u32 in, i32 this_adjustment, bool is_s
             if (made) {
                 enter(t);
                 type = pointer_type(t, node_at(t, argument), n->flags & NF_LVALUE ? PO_LVALUE_THIS : n->flags & NF_RVALUE ? u32{PO_RVALUE_THIS} : 0);
-                leave(t);
                 *pair_type(t, argument, node, &made) = type;
+                leave(t);
             }
             self = type;
         } else {
@@ -655,8 +655,8 @@ u32 method_type(TypeTable* t, u32 method, u32 in) {
     if (!made) return type;
     enter(t);
     type = function_type(t, n->base, in, n->this_adjustment, n->flags & NF_STATIC, function_options(t, node_at(t, n->base), in, n->name));
-    leave(t);
     *pair_type(t, method, in, &made) = type;
+    leave(t);
     return type;
 }
 
@@ -1027,9 +1027,10 @@ u32 type_of(TypeTable* t, u32 node, u32 with) {
     if (!with) n->has_type = true;
     enter(t);
     u32 type = make_type(t, node, with);
-    leave(t);
+    // (Known before `leave`, which may write classes that name it.)
     if (with) *pair_type(t, node, with, &made) = type;
     else n->type = type;
+    leave(t);
     return type;
 }
 

@@ -220,9 +220,14 @@ TEST(ir_reader_keeps_lines_and_metadata) {
     CHECK_EQ(m.metadata.count, 11u);
     CHECK_EQ(m.inst_locs.count, m.insts.count);
     u32 first = m.functions.data[1].first_inst, count = m.functions.data[1].inst_count;
-    const u32 wanted[4] = {0, 12, 12, 12};
+    const u32 wanted[4] = {0, 12, 90, 12};
     for (u32 i = 0; i < 4; i++) CHECK_EQ(m.debug_locs.data[m.inst_locs.data[first + count - 4 + i]].line, wanted[i]);
-    CHECK_EQ(m.debug_locs.data[m.inst_locs.data[first + count - 2]].scope, 5u);
+    const DebugLoc inlined = m.debug_locs.data[m.inst_locs.data[first + count - 2]];
+    CHECK_EQ(inlined.scope, 6u);
+    REQUIRE(inlined.site == 1 && m.debug_sites.count == 2);
+    CHECK_EQ(m.debug_sites.data[1].function, 6u);
+    CHECK_EQ(m.debug_sites.data[1].loc, m.inst_locs.data[first + count - 1]);
+    CHECK_EQ(m.debug_locs.data[m.inst_locs.data[first + count - 1]].site, 0u);
 
     // The two variables; the third is not at the start of its slot.
     const Function& f = m.functions.data[1];

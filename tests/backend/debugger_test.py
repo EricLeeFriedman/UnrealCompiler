@@ -2,7 +2,8 @@
 """A session in the Windows debugger (cdb) with a program whose objects our backend made: a breakpoint by
 source line, steps, call stacks with function names and lines, a handler, a function of a COMDAT, and the
 values of variables, which are in registers or in the frame, in a function and in its handler, and of global, static
-and thread-local ones, of a coroutine's, and of two variables with one name in two blocks.
+and thread-local ones, of a coroutine's, and of two variables with one name in two blocks. And in
+another program, which our optimizer has been over, the call stack through functions that were inlined.
 
     debugger_test.py --ucc UCC.exe --clang-cl CLANG_CL.exe --work DIR [--cdb CDB.exe] [--visual-studio]
 
@@ -128,7 +129,34 @@ int main() {
 }
 """
 MAIN_RESULT = "result 121"
-LINE = {m.group(1): n for n, text in enumerate(SOURCE.split("\n"), 1) for m in [re.search(r"// ([a-z-]+)$", text)] if m}
+# Compiled by our optimizer: a call stack through functions that are inlined into each other.
+INLINED = """\
+#include <stdio.h>
+__declspec(noinline) int stop(int x) {
+    return x + printf("at %d\\n", x);  // stop-here
+}
+struct Holder {
+    int kept;
+    __forceinline int inner(int a) {
+        int twice = a * 2 + kept;
+        return stop(twice) + 1;  // inner-call
+    }
+};
+__forceinline int outer(int a) {
+    Holder holder = {a};
+    int made = holder.inner(a + 1);  // outer-call
+    return made + 3;
+}
+int main(int argc, char**) {
+    int result = 0;
+    for (int i = 0; i < 2; i++)
+        result += outer(argc + i);  // main-outer
+    printf("result %d\\n", result);
+    return result == 31 ? 0 : 1;
+}
+"""
+INLINED_RESULT = "result 31"
+LINE = {m.group(1): n for source in (SOURCE, INLINED) for n, text in enumerate(source.split("\n"), 1) for m in [re.search(r"// ([a-z-]+)$", text)] if m}
 
 
 def find_cdb():
@@ -181,9 +209,9 @@ def microsofts_linker():
 BUILDS = (("llvm", "llvm", "", "/debug"), ("ours", "ours-only", "", "/debug"), ("ours-ghash", "ours-only", "", "/debug:ghash"), ("ours-link", "ours-only", "link", "/debug"))
 
 
-def make(args, folder, backend, linker, debug):
+def make(args, folder, backend, linker, debug, source=SOURCE, result=MAIN_RESULT):
     folder.mkdir(parents=True)
-    (folder / "prog.cpp").write_text(SOURCE, encoding="ascii", newline="\n")
+    (folder / "prog.cpp").write_text(source, encoding="ascii", newline="\n")
     env = dict(os.environ, UCC_REAL_COMPILER=args.clang_cl, UCC_CLANG=os.path.join(os.path.dirname(args.clang_cl), "clang.exe"),
                UCC_FRONTEND_LOG=str(folder / "frontend.log"), UCC_CACHE_DIR=str(folder / "cache"), UCC_DISABLE="1", UCC_BACKEND=backend, UCC_KEEP_IR="1")
     code, out = run([args.ucc, "/nologo", "/c", "/Od", "/Z7", "/EHsc", "/MD", "/std:c++20", "prog.cpp", "/Foprog.obj"], cwd=folder, env=env)
@@ -197,6 +225,11 @@ def make(args, folder, backend, linker, debug):
         code, out = run([env["UCC_CLANG"], "--target=x86_64-pc-windows-msvc", "-O0", "-w", "-c", "-x", "ir", "prog.obj.ucc.ll", "-o", "prog.obj"], cwd=folder)
         if code:
             raise SystemExit(f"LLVM does not take the module: {out}")
+    if backend != "llvm" and source is INLINED:
+        optimizer = os.path.join(os.path.dirname(args.ucc), "ucc-backend.exe")
+        code, out = run([optimizer, "compile", "--opt", "prog.obj.ucc.ll", "-o", "prog.obj"], cwd=folder)
+        if code:
+            raise SystemExit(f"our optimizer does not take the module: {out}")
     linker = microsofts_linker() if linker else os.path.join(os.path.dirname(args.clang_cl), "lld-link.exe")
     code, out = run([linker, "/nologo", debug, "/incremental:no", "/opt:noref", "/subsystem:console", "/out:prog.exe", "/pdb:prog.pdb", "prog.obj"], cwd=folder)
     if code:
@@ -204,7 +237,7 @@ def make(args, folder, backend, linker, debug):
     if out.strip():
         print(f"{folder.name}: the linker says {out.strip()}")
     code, out = run([str(folder / "prog.exe")], cwd=folder)
-    if code or MAIN_RESULT not in out:
+    if code or result not in out:
         raise SystemExit(f"the program does not do what it should: {code} {out}")
 
 
@@ -346,6 +379,19 @@ def main():
         wrong = judge(out, parts, backend)
         print(f"{name}: " + ("the session is as it should be" if not wrong else "\n  ".join(["not as it should be", *wrong])), flush=True)
         if wrong:
+            failed = True
+            print("---- what cdb said\n" + out + "\n----", flush=True)
+    for name, backend, linker, debug in BUILDS if cdb else ():
+        make(args, work / f"inlined-{name}", backend, linker, debug, INLINED, INLINED_RESULT)
+        s = Session()
+        s.step("inlined", f"bp `prog!prog.cpp:{LINE['stop-here']}`", "g", "k", "g", "k")
+        s.step("to-the-end", "bc *", "g")
+        out, parts = s.run(cdb, work / f"inlined-{name}")
+        got = [(function.split("::")[-1], line) for function, line in frames(parts.get("inlined", ""))]
+        wanted = [("stop", LINE["stop-here"]), ("inner", LINE["inner-call"]), ("outer", LINE["outer-call"]), ("main", LINE["main-outer"])] * 2
+        ok = got == wanted and INLINED_RESULT in out
+        print(f"inlined-{name}: " + ("the session is as it should be" if ok else f"not as it should be\n  {got}, not {wanted}"), flush=True)
+        if not ok:
             failed = True
             print("---- what cdb said\n" + out + "\n----", flush=True)
     if args.visual_studio:

@@ -1257,6 +1257,7 @@ void write_var_places(FnCg* c, u32 shift) {
     for (u32 i = 0; i < c->f->debug_var_count; i++) {
         VarPlace place = {};
         place.node = vars[i].node;
+        place.site = vars[i].site;
         place.reg = VAR_NOWHERE;
         bool near = vars[i].slot != DEBUG_VAR_NO_SLOT && (vars[i].slot & DEBUG_VAR_IN_CORO);
         if (vars[i].slot == DEBUG_VAR_NO_SLOT || (near && !is_value(c->f->coro_frame))) {

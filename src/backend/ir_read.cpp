@@ -743,7 +743,13 @@ void read_debug_var(Reader* r) {
     p += 14;
     bool pointer = strncmp(p, "DW_OP_deref", 11) == 0;
     if (pointer) p += 11;
-    if (*p == ')' && node && node < DEBUG_VAR_POINTER) r->m->debug_vars.push(DebugVar{l->id - 1, node | (pointer ? DEBUG_VAR_POINTER : 0)});
+    if (*p != ')' || !node || node >= DEBUG_VAR_POINTER) return;
+    // Its place, which says whether its function was inlined: the record's last argument, or the call's !dbg.
+    p++;
+    constexpr Str after = str_lit("), !dbg ");
+    if (strncmp(p, ", ", 2) == 0) p += 2;
+    else if (strncmp(p, after.data, after.len) == 0) p += after.len;
+    r->m->debug_vars.push(DebugVar{l->id - 1, node | (pointer ? DEBUG_VAR_POINTER : 0), *p == '!' ? md_ref(Str{p, static_cast<u64>(r->end - p)}) : 0});
 }
 
 // The id of a local used at slot `loc`; when it is not defined yet, the link that goes in the slot for now.
@@ -3704,6 +3710,27 @@ void mark_metadata(Reader* r, Str text, u32 depth) {
     }
 }
 
+// Which entries of debug_locs and debug_sites the nodes became, by node plus one; 0: not yet.
+struct LocsMade { u32 *locs, *sites, count; };
+
+// The entry of debug_locs of a DILocation, with the calls it was inlined at.
+u32 make_loc(Module* m, LocsMade* made, u32 node, u32 depth) {
+    if (!node || node > made->count) return 0;
+    if (made->locs[node]) return made->locs[node];
+    u32 at = 0;
+    DebugLoc loc = md_location(m, node, &at);
+    if (at && at <= made->count && depth < 1000) {  // (Nothing has checked that calls inlined into each other end.)
+        if (!made->sites[at]) {
+            u32 call = make_loc(m, made, at, depth + 1), function = md_function_of(m, loc.scope);
+            // (Without a line for the call there is no place to say that it was inlined at.)
+            if (call && function) made->sites[at] = m->debug_sites.push(DebugSite{function, call});
+        }
+        loc.site = made->sites[at];
+        if (!loc.site) loc.line = 0;
+    }
+    return made->locs[node] = m->debug_locs.push(loc);
+}
+
 // Keeps the metadata when the object should have debug information: there is a compile unit, and the
 // module's flags ask for CodeView. inst_locs has metadata nodes until now.
 void keep_debug_info(Reader* r) {
@@ -3736,14 +3763,13 @@ void keep_debug_info(Reader* r) {
 
     m->debug_locs.push(DebugLoc{});
     inst_locs_fill(m, m->insts.count, 0);
-    u32* made = push_array_zero<u32>(r->scratch, u64{count} + 1);  // by node plus one: its entry of debug_locs
-    for (u32& loc : m->inst_locs) {
-        if (loc == 0 || loc > count) {
-            loc = 0;
-            continue;
-        }
-        if (!made[loc]) made[loc] = m->debug_locs.push(md_location(m, loc));
-        loc = made[loc];
+    m->debug_sites.push(DebugSite{});
+    LocsMade made = {push_array_zero<u32>(r->scratch, u64{count} + 1), push_array_zero<u32>(r->scratch, u64{count} + 1), count};
+    for (u32& loc : m->inst_locs) loc = make_loc(m, &made, loc, 0);
+    // (Until now `site` is the node of the variable's own DILocation. One that is in no code needs no site.)
+    for (DebugVar& var : m->debug_vars) {
+        u32 loc = m->debug_sites.count > 1 ? make_loc(m, &made, var.site, 0) : 0;
+        var.site = m->debug_locs.data[loc].site;
     }
 }
 

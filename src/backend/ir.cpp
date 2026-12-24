@@ -32,6 +32,7 @@ void tables_begin(Module* m) {
     m->passthrough.init(&m->arenas[next++]);
     m->inst_locs.init(&m->arenas[next++]);
     m->debug_locs.init(&m->arenas[next++]);
+    m->debug_sites.init(&m->arenas[next++]);
     m->debug_vars.init(&m->arenas[next++]);
     m->debug_globals.init(&m->arenas[next++]);
     m->metadata.init(&m->arenas[next++]);

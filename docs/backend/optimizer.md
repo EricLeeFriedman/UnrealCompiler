@@ -137,8 +137,8 @@ loops is not planned; the target does not count them.
 one says so. Volatile and atomic accesses are never moved, merged or dropped. Memory whose address
 escaped is changed by every call and by any store that could overlap it.
 
-**Debug information.** The line of an inlined instruction is the line of the outermost call, as the
-module's own inlined code already has it. A variable that became values has no place in the frame, and
+**Debug information.** An inlined instruction keeps its line and gets an entry that says at which call it was inlined
+(`line_here` in `opt_inline.cpp`), and the callee's variables become the caller's, with the same entry. A variable that became values has no place in the frame, and
 says that it is optimized out.
 
 **Later stages use this too.** Each function keeps a list of the functions inlined into it, so a store

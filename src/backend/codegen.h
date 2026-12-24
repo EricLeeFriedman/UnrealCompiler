@@ -67,6 +67,7 @@ enum : u8 {
 // the frame is there in the funclets too.
 struct VarPlace {
     u32 node;    // as in DebugVar
+    u32 site;    // too
     u8 reg;      // the register it is in, or VAR_IN_FRAME, or VAR_NOWHERE: nothing uses it
     u8 size;     // of what is in the register
     u8 is_float;

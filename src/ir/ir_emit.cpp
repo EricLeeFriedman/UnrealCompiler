@@ -85,7 +85,8 @@ struct DeclaredSpecials {
     bool deleted[kSpecialDestructor + 1];
     bool any_constructor;
     bool callable_empty;  // a constructor that can be called with no arguments
-    bool defaults_given;  // one of those, no template's, that has parameters: "D(int v = 7)"
+    bool defaults_given;  // one of those that is not the plain "D()": a template, or "D(int v = 7)"
+    bool constexpr_template_default;  // ... and it is a constexpr template with no parameters
 };
 UC_ASSERT_PLAIN_DATA(DeclaredSpecials);
 
@@ -23054,10 +23055,22 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
                                              canonical_type(s, canonical_type(s, type).a).kind == TypeKind::Record)) {
             QualType referred = is_reference(s, type) ? canonical(s, canonical_type(s, type).a) : 0;
             u32 referred_quals = qt_quals(referred);
-            // (An array's "const" is its elements'.)
-            const Type made = referred != 0 ? canonical_type(s, referred) : Type{};
+            Type made = referred != 0 ? canonical_type(s, referred) : Type{};
+            // ("const int (&r)[] = {1, 2}": an array of as many as are written.)
+            if (made.kind == TypeKind::Array && (made.flags & kTypeIncomplete) && canonical_type(s, made.a).kind != TypeKind::Array) {
+                u64 count = 0;
+                bool plain = true;
+                for (u32 item = in->first; item != 0; item = p->nodes.data[item].next, ++count) {
+                    plain = plain && p->nodes.data[item].kind != NodeKind::Designator && p->nodes.data[item].kind != NodeKind::Pack;
+                }
+                if (plain) {
+                    referred = type_array(s, made.a, count, false) | referred_quals;
+                    made = canonical_type(s, referred);
+                }
+            }
             const bool made_array = made.kind == TypeKind::Array && !(made.flags & kTypeIncomplete);
-            if (made_array) referred_quals |= qt_quals(canonical(s, made.a));
+            // (An array's "const" is its elements'.)
+            for (Type at = made; at.kind == TypeKind::Array; at = canonical_type(s, at.a)) referred_quals |= qt_quals(canonical(s, at.a));
             bool takes_temporary = referred != 0 && (canonical_type(s, type).kind == TypeKind::RValueRef || ((referred_quals & kQualConst) && !(referred_quals & kQualVolatile)));
             u64 size = 0;
             u32 align = 0;
@@ -33391,6 +33404,13 @@ static u32 needed_params(const Parser* p, u32 fn) {
     return needed;
 }
 
+static bool takes_params(const Parser* p, u32 fn) {
+    for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind == DeclKind::Param && p->scopes.data[p->decls.data[c].scope].owner == fn) return true;
+    }
+    return false;
+}
+
 static DeclaredSpecials declared_specials(Sema* s, const RecordLayout* layout) {
     const Parser* p = s->p;
     DeclaredSpecials out = {};
@@ -33399,7 +33419,11 @@ static DeclaredSpecials declared_specials(Sema* s, const RecordLayout* layout) {
         const Decl& d = p->decls.data[child];
         if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && p->decls.data[d.target].name == kNameConstructor) {
             out.any_constructor = true;
-            if (needed_params(p, d.target) == 0) out.callable_empty = true;  // (one that must be given an argument cannot)
+            if (needed_params(p, d.target) == 0) {  // (one that must be given an argument cannot)
+                out.callable_empty = out.defaults_given = true;
+                // ("template<class U = T> constexpr A() : B() {}": constexpr and given nothing, as std::atomic's.)
+                if (function_is_constexpr(s, d.target) && !takes_params(p, d.target)) out.constexpr_template_default = true;
+            }
             continue;
         }
         if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
@@ -33556,7 +33580,7 @@ static bool default_is_zeros(Sema* s, const RecordLayout* layout, u32 depth) {
     const RecordLayout copy = *layout;
     if ((copy.flags & kLayoutPolymorphic) || copy.vbase_count != 0) return false;
     DeclaredSpecials d = declared_specials(s, &copy);
-    if ((d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) || (d.decl[kSpecialDefault] == 0 && d.defaults_given)) return false;
+    if ((d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) || (d.decl[kSpecialDefault] == 0 && d.defaults_given && !d.constexpr_template_default)) return false;
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
         Why why = Why::None;

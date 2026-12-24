@@ -500,10 +500,10 @@ each suite has a baseline in `tests/conformance/baseline`, and CI fails if a tes
 | Encoder: every instruction form we emit, disassembled by LLVM | the bytes of each instruction | Linux | 137,580 | 137,580 | stage 3 |
 | Fuzzing: Csmith and YARPGen programs | code no test suite has | Linux | 1 hour with no difference | 1 hour, 7,889 modules the same | stage 3 |
 | `backend-singlesource-cxx`, clang's IR and ours | C++ programs with exceptions, against a small stand-in library | Linux | 97 and 96 | 97 and 96 | stage 4 |
-| `tests/backend/eh_fuzz.py`: random C++ programs that throw | order of clean-ups, which handler, the values handlers see | Linux | 3,000 programs with no difference | 3,000 (LLVM's own levels disagree on 1) | stage 4 |
-| `tests/backend/wide_fuzz.py`: random C++ programs, optimized | vectors, floats, structs by value, small integers, switches, aliasing, classes, atomics, exceptions, loops, calls passed on | Linux | an hour with no difference | 38,000 programs with no difference | stage 7 |
-| `tests/backend/ir_fuzz.py`: random functions in LLVM IR | integers of any width, vectors, loops, dropped values, few registers | Linux | an hour with no difference | not run for an hour yet | stage 7 |
-| `tests/backend/seh_fuzz.py`: random programs with `__try` | filters, `__finally`, hardware exceptions | Linux | an hour with no difference | not run for an hour yet | stage 7 |
+| `tests/backend/eh_fuzz.py`: random C++ programs that throw | order of clean-ups, which handler, the values handlers see | Linux | 3,000 programs with no difference | 1 hour, over 12,000 with no difference | stage 4 |
+| `tests/backend/wide_fuzz.py`: random C++ programs, optimized | vectors, floats, structs by value, small integers, switches, aliasing, classes, atomics, exceptions, loops, calls passed on | Linux | an hour with no difference | two hours, 10,283 programs with no difference (2 more, on LLVM `-O2`'s module, were refused) | stage 7 |
+| `tests/backend/ir_fuzz.py`: random functions in LLVM IR | integers of any width, vectors, loops, dropped values, few registers | Linux | an hour with no difference | 1 hour, 22,799 of 22,800 the same; the other, a shift of a vector of `i128` that LLVM `-O2` made, is refused now | stage 7 |
+| `tests/backend/seh_fuzz.py`: random programs with `__try` | filters, `__finally`, hardware exceptions | Linux | an hour with no difference | 1 hour, 16,372 the same; one program overflowed a signed integer, which the test now allows for | stage 7 |
 | llvm-test-suite `SingleSource`, C++ | exceptions, the C++ run time, the STL in use | Windows | 102 | 102 | stage 4 |
 | MSVC STL `tests/std` | the standard library Unreal builds against: Windows ABI, unwinding, threads, atomics | Windows | the tests the LLVM route passes (758 on 2026-12-22) | 758 | stage 4 |
 | Self-host | a 100,000-line program: stage 2 passes its tests, stages 2 and 3 give the same objects | Windows | 107 objects | 107 | stage 4 |

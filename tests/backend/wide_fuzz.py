@@ -1364,7 +1364,15 @@ def result(args, objects):
 ALLOCA = re.compile(r"(\w+)\* (\w+) = \(\w+\*\)__builtin_alloca\((.*)\);")  # (what s_frame writes)
 
 
-def compare(args, folder, text, backends, frontends):
+def without_nsw(module):
+    """Lets the module's integers wrap, for a program whose sums may overflow."""
+    with open(module, encoding="utf-8") as f:
+        text = f.read()
+    with open(module, "w", encoding="utf-8") as f:
+        f.write(re.sub(r"^(  \S+ = (?:add|sub|mul|shl)(?: nuw)?) nsw ", r"\1 ", text, flags=re.M))
+
+
+def compare(args, folder, text, backends, frontends, wraps=False):
     """(verdict, why, frontend, backend) of the first backend whose program does something else, or ("same", ...)."""
     os.makedirs(folder, exist_ok=True)
     source, reference = os.path.join(folder, "a.cpp"), os.path.join(folder, "llvm.obj")
@@ -1383,6 +1391,8 @@ def compare(args, folder, text, backends, frontends):
             with open(arrays, "w", encoding="utf-8") as f:
                 f.write(ALLOCA.sub(r"\1 array\2[80]; \1* \2 = ((void)(\3), array\2);", text))
             why = to_ir(args, arrays, plain)
+        for made in {module, plain} if wraps and not why else ():
+            without_nsw(made)
         why = why or build(args, "llvm-O0", plain, reference)
         if why:
             return "not made", why, frontend, ""

@@ -175,7 +175,7 @@ namespace UnrealBuildTool
 			string uba = Horde == null ? "" : $"--uba \"{UbaBinaries}\" --uba-control {(crypto.Length != 0 ? $"--uba-crypto {crypto} " : "")}";
 			ProcessStartInfo startInfo = new ProcessStartInfo(Tool("ucc-build.exe").FullName)
 			{
-				Arguments = $"run --history \"{historyFile}\" {uba}{ExtraArguments} \"{actionFile}\"",
+				Arguments = $"run --parent {Environment.ProcessId} --history \"{historyFile}\" {uba}{ExtraArguments} \"{actionFile}\"",
 				UseShellExecute = false,
 				RedirectStandardInput = Horde != null,
 				RedirectStandardOutput = true,
@@ -201,7 +201,7 @@ namespace UnrealBuildTool
 				WriteToolOutput(line.Data);
 			};
 			process.ErrorDataReceived += (sender, line) => { if (line.Data != null) { WriteToolOutput(line.Data); } };
-			// If UBT goes away, ucc-build goes too; its own compilers end with it.
+			// If UBT goes away, ucc-build goes too (--parent, where it had no time for this); what it started ends with it.
 			EventHandler stop = (sender, args) => { try { process.Kill(true); } catch (Exception) { } };
 			process.Start();
 			AppDomain.CurrentDomain.ProcessExit += stop;

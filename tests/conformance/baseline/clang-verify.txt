@@ -107,6 +107,7 @@ CXX/dcl.decl/dcl.init/dcl.init.general/p16-cxx20.cpp
 CXX/dcl.decl/dcl.init/dcl.init.ref/basic.cpp
 CXX/dcl.decl/dcl.init/dcl.init.ref/p1.cpp
 CXX/dcl.decl/dcl.init/dcl.init.ref/p3.cpp
+CXX/dcl.decl/dcl.init/dcl.init.ref/p5-cxx0x-no-extra-copy.cpp
 CXX/dcl.decl/dcl.init/dcl.init.string/p1.cpp
 CXX/dcl.decl/dcl.init/dcl.init.string/p2.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p10.cpp
@@ -241,6 +242,7 @@ CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/p3-0x.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/p4.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.conv/p2.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.conv/p3.cpp
+CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.partial/p11.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.partial/p3.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.partial/p9-0x.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.type/p1.cpp
@@ -268,6 +270,7 @@ CXX/temp/temp.spec/temp.explicit/p6.cpp
 FixIt/fixit-nullability-declspec.cpp
 FixIt/fixit-static-assert.cpp
 FixIt/fixit-unrecoverable.cpp
+FixIt/format-darwin-enum-class.cpp
 FixIt/member-mismatch.cpp
 FixIt/no-typo.c
 FixIt/typo-crash.cpp
@@ -445,6 +448,7 @@ Sema/eval-info.c
 Sema/ext-int.c
 Sema/fallthrough-attr.c
 Sema/format-string-percentm.c
+Sema/format-strings-bitfield-promotion.c
 Sema/format-strings-bitfield-promotion.cxx
 Sema/format-strings-int-typedefs.c
 Sema/gnu-attributes.c
@@ -546,6 +550,7 @@ SemaCXX/address-packed-member-memops.cpp
 SemaCXX/address-space-arithmetic.cpp
 SemaCXX/align-x86-abi7.cpp
 SemaCXX/alignment-of-derived-class.cpp
+SemaCXX/ambig-user-defined-conversions.cpp
 SemaCXX/anonymous-union-cxx11.cpp
 SemaCXX/atomic-builtin-compound-assignment-overload.cpp
 SemaCXX/attr-aligned.cpp
@@ -642,7 +647,6 @@ SemaCXX/lambda-attributes.cpp
 SemaCXX/lambda-expressions-gh56071.cpp
 SemaCXX/lambdas-implicit-explicit-template.cpp
 SemaCXX/libcxx_move_hack.cpp
-SemaCXX/libstdcxx_pointer_return_false_hack.cpp
 SemaCXX/linkage-invalid-decl.cpp
 SemaCXX/local-classes.cpp
 SemaCXX/lookup-template-name-extern-CXX.cpp

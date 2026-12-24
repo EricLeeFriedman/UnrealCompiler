@@ -1,0 +1,26 @@
+#pragma once
+#include <new>
+#include <utility>
+namespace std {
+template <class T> struct uc_element { using type = T; static void destroy(T* p) { delete p; } };
+template <class T> struct uc_element<T[]> { using type = T; static void destroy(T* p) { delete[] p; } };
+template <class T> class unique_ptr {
+public:
+    using element_type = typename uc_element<T>::type;
+    explicit unique_ptr(element_type* p = nullptr) noexcept : p_(p) {}
+    unique_ptr(unique_ptr&& other) noexcept : p_(other.release()) {}
+    unique_ptr& operator=(unique_ptr&& other) noexcept { reset(other.release()); return *this; }
+    unique_ptr(const unique_ptr&) = delete;
+    unique_ptr& operator=(const unique_ptr&) = delete;
+    ~unique_ptr() { reset(); }
+    element_type* get() const noexcept { return p_; }
+    element_type* release() noexcept { element_type* p = p_; p_ = nullptr; return p; }
+    void reset(element_type* p = nullptr) noexcept { element_type* old = p_; p_ = p; if (old) uc_element<T>::destroy(old); }
+    element_type& operator*() const { return *p_; }
+    element_type* operator->() const noexcept { return p_; }
+    element_type& operator[](size_t i) const { return p_[i]; }
+    explicit operator bool() const noexcept { return p_ != nullptr; }
+private:
+    element_type* p_;
+};
+}

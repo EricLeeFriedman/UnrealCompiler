@@ -1,0 +1,43 @@
+// T{d} where d is of a class derived from T copies d's part.
+namespace n0 {
+struct D;
+struct B { int x = 1; B() = default; B(const B& o) : x(o.x + 10) {} B(const D& o); };
+struct D : B { int y = 2; };
+B::B(const D& o) : x(o.y + 100) {}
+struct H { B b; int z; };
+struct T0 { int x = 1; ~T0() {} };
+struct T1 : T0 { int y = 2; };
+struct G { T0 t; int z; };
+struct K { T0 t; K(const T1& a) : t{a} {} };
+struct K2 { B t; K2(const D& a) : t{a} {} };
+struct P { int x; }; struct P3 : P { int q; };
+static int t1() { D d; B b{d}; return b.x; }
+static int t2() { D d; B b = {d}; return b.x; }
+static int t3() { D d; H h{{d}, 3}; return h.b.x; }
+static int t4() { D d; H h{d, 3}; return h.b.x; }
+static int t5() { T1 d; d.x = 5; G g{{d}, 3}; return g.t.x + g.z; }
+static int t6() { T1 d; d.x = 5; K g{d}; return g.t.x; }
+static int t7() { D d; K2 g{d}; return g.t.x; }
+static int t8() { P3 d{{4}, 5}; P p{d}; P a[2] = {{d}, d}; return p.x + a[0].x * 10 + a[1].x * 100; }
+static int t9() { T1 d; d.x = 6; T0* p = new T0{d}; int r = p->x; delete p; return r; }
+static int t10() { return P{P3{{7}, 8}}.x; }
+static int t11() { T1 d; d.x = 6; auto f = [](T0 t) { return t.x; }; return f({d}); }
+static int t12() { D d; auto f = [](B t) { return t.x; }; return f({d}); }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    h = add(h, n0::t6());
+    h = add(h, n0::t7());
+    h = add(h, n0::t8());
+    h = add(h, n0::t9());
+    h = add(h, n0::t10());
+    h = add(h, n0::t11());
+    h = add(h, n0::t12());
+    return static_cast<int>(h & 0x7fffffffu);
+}

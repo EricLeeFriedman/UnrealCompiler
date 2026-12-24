@@ -10,7 +10,6 @@
 // Every action is run as the command UBT wrote, which is the fallback compiler (clang-cl or
 // cl) for compiles. With --frontend, clang-cl compiles go to ucc-shim instead, which compiles
 // each C++ file with our frontend and hands the rest to that clang-cl (docs/packaging.md).
-// Route::Frontend in exec/graph.h is where our own compiler will take whole groups at once.
 #include "base/arena.h"
 #include "exec/cmdline.h"
 #include "exec/graph.h"
@@ -22,7 +21,10 @@
 #include "exec/text.h"
 #include "exec/uba.h"
 #include "server/client.h"
+#include "server/config.h"
 #include "server/os.h"
+
+#include <cstring>
 
 namespace uc::exec {
 
@@ -47,8 +49,11 @@ static const char kUsage[] =
     "  --memory-limit <p> start nothing new while p% of memory is in use (default 90, 100 = never hold)\n"
     "  --stop-on-error    start nothing new after the first failure\n"
     "  --no-pch-debug-info  run PCH compiles exactly as UBT wrote them\n"
+    "  --no-ispc-once     run ISPC's commands exactly as UBT wrote them: twice for each file\n"
     "  --share-inline     compile each inline function once per DLL: our frontend's compiles of a\n"
     "                     link run in two halves with a share step between them (not with --uba)\n"
+    "  --no-workers       start our compiler for every file; without, a large build that uses our\n"
+    "                     backend (ucc.cfg, UCC_BACKEND) keeps one process per job for all of its compiles\n"
     "  --server <exe>     send compiles to the compile server, starting this one if none runs\n"
     "  --frontend <shim>  clang-cl compiles go to this ucc-shim, which compiles C++ files with our\n"
     "                     frontend and passes the rest to the build's clang-cl\n"
@@ -56,6 +61,7 @@ static const char kUsage[] =
     "  --profile          with --report: our frontend's compiles record where their time went\n"
     "                     (preprocess, parse, sema and IR, LLVM, ...) in the report (docs/profiling.md)\n"
     "  --history <file>   schedule by the action times in this file, and add this run's to it\n"
+    "  --parent <pid>     end the build when this process ends, however it does (UBT's executor)\n"
     "  --quiet            print only failures and the summary\n"
     "  --uba <dir>        run as an Unreal Build Accelerator host with the UbaHost.dll in <dir>\n"
     "                     (Engine/Binaries/Win64/UnrealBuildAccelerator/x64), so agents on other\n"
@@ -81,7 +87,10 @@ struct Options {
     RunOptions run;
     UbaOptions uba;
     bool keep_actions;
+    u32 parent;  // process id; 0: none
     bool no_pch_debug_info;
+    bool no_ispc_once;
+    bool no_workers;
     bool share_inline;
     bool profile;
     Slice<Str> ubt;  // the UBT executable and its arguments
@@ -153,10 +162,16 @@ static bool parse_options(Slice<Str> args, Options* options) {
             options->run.stop_on_error = true;
         } else if (str_eq(arg, str_lit("--no-pch-debug-info"))) {
             options->no_pch_debug_info = true;
+        } else if (str_eq(arg, str_lit("--no-ispc-once"))) {
+            options->no_ispc_once = true;
+        } else if (str_eq(arg, str_lit("--no-workers"))) {
+            options->no_workers = true;
         } else if (str_eq(arg, str_lit("--profile"))) {
             options->profile = true;
         } else if (str_eq(arg, str_lit("--share-inline"))) {
             options->share_inline = true;
+        } else if (str_eq(arg, str_lit("--parent")) && has_value) {
+            if (!parse_u32(args[++i], &options->parent) || options->parent == 0) return false;
         } else if (str_eq(arg, str_lit("--quiet"))) {
             options->run.quiet = true;
         } else if (str_eq(arg, str_lit("--keep-actions"))) {
@@ -181,6 +196,14 @@ static const u32 kShareMinCompiles = 3;
 
 // The commands of the build's compiles that are our shim: the one --frontend routes to, and any
 // compiler with ucc.cfg beside it (the Compiler=Ucc toolchain's ucc.exe).
+static Str config_beside(Arena* arena, Str command) {
+    Text cfg = {};
+    text_init(&cfg, arena);
+    put(&cfg, Str{command.data, command.len - path_leaf(command).len});
+    put(&cfg, "ucc.cfg");
+    return text_str(&cfg);
+}
+
 static Slice<StrId> our_compilers(Arena* arena, Graph* graph, Str frontend_shim) {
     Array<StrId> found = {};
     found.init(arena, 4);
@@ -196,15 +219,24 @@ static Slice<StrId> our_compilers(Arena* arena, Graph* graph, Str frontend_shim)
         if (known) continue;
         others.push(a.command_path);
         Str command = graph_str(graph, a.command_path);
-        Text cfg = {};
-        text_init(&cfg, arena);
-        put(&cfg, Str{command.data, command.len - path_leaf(command).len});
-        put(&cfg, "ucc.cfg");
-        Str cfg_path = text_str(&cfg);
+        Str cfg_path = config_beside(arena, command);
         if (command.len != path_leaf(command).len && ucc::os_file_exists(ucc::os_from_utf8(arena, {reinterpret_cast<const u8*>(cfg_path.data), cfg_path.len})))
             found.push(a.command_path);
     }
     return {found.data, found.count};
+}
+
+// Whether our own backend makes objects in this build: UCC_BACKEND says so, else `backend` in the first compiler's ucc.cfg
+// (as the compiler itself reads them, cc_compile.h).
+static bool uses_our_backend(Arena* arena, const Graph* graph, Slice<StrId> compilers) {
+    const char* backend = ucc::os_to_utf8(arena, ucc::os_getenv(arena, "UCC_BACKEND"));
+    if (*backend == 0 && compilers.count != 0) {
+        const Str path = config_beside(arena, graph_str(graph, compilers.data[0]));
+        ucc::Bytes text = {};
+        if (!ucc::os_read_file(arena, ucc::os_from_utf8(arena, {reinterpret_cast<const u8*>(path.data), path.len}), &text)) return false;
+        backend = ucc::os_to_utf8(arena, ucc::os_from_utf8(arena, ucc::parse_config(text).backend));
+    }
+    return std::strcmp(backend, "auto") == 0 || std::strcmp(backend, "ours") == 0 || std::strcmp(backend, "ours-only") == 0;
 }
 
 // Loads, analyses and (unless only analysing) runs the actions in `path`. Returns the exit code.
@@ -235,6 +267,10 @@ static int build(Arena* arena, const Options& options, Str path) {
     }
     graph_analyze(graph);
     u32 pch_debug_info = options.no_pch_debug_info ? 0 : graph_share_pch_debug_info(graph);
+    // (Agents take the compiles this machine has no slot for, so with them nothing is gained by
+    // having the C++ code wait for the objects.)
+    IspcOnce ispc = {};
+    if (!options.no_ispc_once) ispc = graph_ispc_once(graph, options.uba.binaries_dir.len == 0 && graph->actions.count >= kIspcMergeMinActions);
     if (options.server_exe.len != 0) graph_route_to_server(graph);
     Str clang_cl = {};
     bool clang_cl_is_shim = false;
@@ -269,6 +305,11 @@ static int build(Arena* arena, const Options& options, Str path) {
     if (!options.run.quiet || !run) {
         put_analysis_summary(&text, *graph);
         put_timing_summary(&text, *graph);
+        if (ispc.merged != 0) {
+            put(&text, "ucc-build: ");
+            put_u64(&text, ispc.merged);
+            put(&text, " ISPC files are compiled once for their header and their objects\n");
+        }
         if (pch_debug_info != 0) {
             put(&text, "ucc-build: ");
             put_u64(&text, pch_debug_info);
@@ -334,6 +375,7 @@ static int build(Arena* arena, const Options& options, Str path) {
             profile_forget(arena, *graph);
         }
         keep_system_awake();
+        if (options.parent != 0) end_with_process(options.parent);
         ActionRunner runner = {};
         if (!spawner_init(&runner.spawner)) {
             errf("ucc-build: could not prepare to start processes\n");
@@ -353,6 +395,19 @@ static int build(Arena* arena, const Options& options, Str path) {
             if (server.endpoint.empty()) server.endpoint = ucc::os_default_endpoint(arena);
             server.server_exe = ucc::os_from_utf8(arena, {reinterpret_cast<const u8*>(options.server_exe.data), options.server_exe.len});
             runner.server = &server;
+        }
+        // Not with agents, which take compiles as processes. (With LLVM, a clang.exe runs for every file anyway.)
+        CompileWorkers* workers = nullptr;
+        const Slice<StrId> compilers = our_compilers(arena, graph, options.frontend_shim);
+        if (!options.no_workers && options.uba.binaries_dir.len == 0 && uses_our_backend(arena, graph, compilers)) {
+            StrId program = {};
+            u32 routed = graph_route_to_workers(graph, compilers, kWorkerMinCompiles, &program);
+            if (routed != 0) {
+                workers = push_struct_zero<CompileWorkers>(arena);
+                lock_init(&workers->lock);
+                workers->program = graph_str(graph, program);
+                runner.workers = workers;
+            }
         }
         // Opened after the environment is set: the agents' processes see this one's.
         Uba* uba = nullptr;
@@ -380,6 +435,20 @@ static int build(Arena* arena, const Options& options, Str path) {
         }
         put_run_summary(&text, summary);
         put_pch_images_summary(&text, images);
+        if (workers) {
+            compile_workers_stop(workers);
+            put(&text, "ucc-build: ");
+            put_u64(&text, workers->ran);
+            put(&text, " compiles in ");
+            put_u64(&text, workers->starts);
+            put(&text, " processes that stayed for the next");
+            if (workers->given_back != 0) {
+                put(&text, "; ");
+                put_u64(&text, workers->given_back);
+                put(&text, " ran on their own after all");
+            }
+            put_char(&text, '\n');
+        }
         if (uba) {
             UbaStats stats = uba_stop(uba, !options.run.quiet);
             put(&text, "ucc-build: Unreal Build Accelerator: ");

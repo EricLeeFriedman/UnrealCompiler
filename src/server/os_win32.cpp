@@ -176,6 +176,26 @@ static void write_std(DWORD which, Bytes text) {
 void os_write_stdout(Bytes text) { write_std(STD_OUTPUT_HANDLE, text); }
 void os_write_stderr(Bytes text) { write_std(STD_ERROR_HANDLE, text); }
 
+bool os_read_stdin(void* buffer, u64 size) {
+    HANDLE handle = GetStdHandle(STD_INPUT_HANDLE);
+    u8* at = static_cast<u8*>(buffer);
+    while (size) {
+        DWORD n = 0;
+        DWORD chunk = size > 0x10000 ? 0x10000 : static_cast<DWORD>(size);
+        if (!ReadFile(handle, at, chunk, &n, nullptr) || n == 0) return false;
+        at += n;
+        size -= n;
+    }
+    return true;
+}
+
+u64 os_cpu_ns() {
+    FILETIME created = {}, exited = {}, kernel = {}, user = {};
+    if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) return 0;
+    u64 ticks = ((static_cast<u64>(kernel.dwHighDateTime) << 32) | kernel.dwLowDateTime) + ((static_cast<u64>(user.dwHighDateTime) << 32) | user.dwLowDateTime);
+    return ticks * 100;
+}
+
 struct ThreadStart {
     void (*entry)(void*);
     void* arg;
@@ -453,6 +473,8 @@ OsStr os_cwd(Arena* arena) {
     cwd[len] = 0;
     return {cwd, static_cast<u32>(len)};
 }
+
+bool os_set_cwd(OsStr dir) { return SetCurrentDirectoryW(dir.ptr) != 0; }
 
 Bytes os_args(Arena* arena, int, char**) {
     const wchar_t* tail = command_line_tail();

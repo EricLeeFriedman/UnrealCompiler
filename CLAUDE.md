@@ -19,6 +19,10 @@ that are easiest to break by habit:
 - **No exceptions, no RTTI.**
 - **Shared counters** are plain integers accessed through `base/atomic.h`.
 - **Refer to data by 32-bit index or `Id<Tag>`**, not by pointer.
+- **Write for batches, not single items.** Functions take a `Slice` and loop inside; data of one kind lives in a flat array, with fields laid out for the pass that reads
+  them. No per-item objects, linked nodes or virtual calls.
+- **Parallel by construction.** A unit of work reads shared data nobody writes and writes only its
+  own arena, so units run on any thread with no locks, and output is the same at any thread count.
 
 Put `UC_ASSERT_PLAIN_DATA(T);` after each new type that other code builds on.
 
@@ -30,3 +34,10 @@ Before finishing, build and run the tests with `python build.py all` (a new
 source file goes in build.py's COMPONENTS or PROGRAMS). The tests include `lint.no_heap` and `lint.plain_data`,
 which reject most violations of the above. After changing `src/base`, check that
 `tools/mutation/mutate_base.py` has no stale entries.
+
+## The backend
+
+`src/backend` makes the code of Development and Debug builds, so a wrong instruction there is a wrong program. A change to it
+comes with a test in `tests/backend`, and with a run of the random programs that reach it (`tools/backend/fuzz.py`,
+`tests/backend/*_fuzz.py`; [docs/backend-testing.md](docs/backend-testing.md)) when it changes an optimizer pass or register
+allocation. A new CI job goes in the `needs` of "CI passed" in `.github/workflows/ci.yml`.

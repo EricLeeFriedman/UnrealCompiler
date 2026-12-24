@@ -1,0 +1,38 @@
+// The algorithms the test programs call, written plainly.
+#pragma once
+#include <array>
+#include <iterator>
+#include <utility>
+namespace std {
+template <class T> constexpr const T& min(const T& a, const T& b) { return b < a ? b : a; }
+template <class T> constexpr const T& max(const T& a, const T& b) { return a < b ? b : a; }
+template <class I, class O> O copy(I first, I last, O to) { for (; first != last; ++first, ++to) *to = *first; return to; }
+template <class I, class T> void fill(I first, I last, const T& v) { for (; first != last; ++first) *first = v; }
+template <class I, class N, class T> I fill_n(I first, N n, const T& v) { for (; n > 0; --n, ++first) *first = v; return first; }
+template <class I, class F> void generate(I first, I last, F f) { for (; first != last; ++first) *first = f(); }
+template <class I, class F> F for_each(I first, I last, F f) { for (; first != last; ++first) f(*first); return f; }
+template <class I, class T> I find(I first, I last, const T& v) { while (first != last && !(*first == v)) ++first; return first; }
+template <class I, class F> I find_if(I first, I last, F f) { while (first != last && !f(*first)) ++first; return first; }
+template <class I, class T> ptrdiff_t count(I first, I last, const T& v) { ptrdiff_t n = 0; for (; first != last; ++first) n += *first == v; return n; }
+template <class I, class J> bool equal(I first, I last, J other) { for (; first != last; ++first, ++other) if (!(*first == *other)) return false; return true; }
+template <class I, class O, class F> O transform(I first, I last, O to, F f) { for (; first != last; ++first, ++to) *to = f(*first); return to; }
+template <class I> void iter_swap(I a, I b) { swap(*a, *b); }
+template <class I> void reverse(I first, I last) { while (first != last && first != --last) { iter_swap(first, last); ++first; } }
+template <class I> I max_element(I first, I last) { I best = first; for (; first != last; ++first) if (*best < *first) best = first; return best; }
+template <class I> I min_element(I first, I last) { I best = first; for (; first != last; ++first) if (*first < *best) best = first; return best; }
+template <class I, class F> void uc_sift(I first, ptrdiff_t at, ptrdiff_t n, F before) {
+    for (ptrdiff_t child = at * 2 + 1; child < n; child = at * 2 + 1) {
+        if (child + 1 < n && before(first[child], first[child + 1])) child++;
+        if (!before(first[at], first[child])) return;
+        iter_swap(first + at, first + child);
+        at = child;
+    }
+}
+template <class I, class F> void sort(I first, I last, F before) {
+    ptrdiff_t n = last - first;
+    for (ptrdiff_t i = n / 2; i-- > 0;) uc_sift(first, i, n, before);
+    while (n > 1) { n--; iter_swap(first, first + n); uc_sift(first, 0, n, before); }
+}
+template <class I> void nth_element(I first, I, I last) { sort(first, last, [](const auto& a, const auto& b) { return a < b; }); }
+template <class I> void sort(I first, I last) { sort(first, last, [](const auto& a, const auto& b) { return a < b; }); }
+}

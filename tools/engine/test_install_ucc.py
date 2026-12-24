@@ -46,6 +46,10 @@ FILES = {
 					return "2015";
 			}
 		}
+		public override void GetExternalBuildMetadata(FileReference? ProjectFile, StringBuilder Metadata)
+		{
+			base.GetExternalBuildMetadata(ProjectFile, Metadata);
+		}
 	}
 }
 """,
@@ -269,6 +273,9 @@ class InstallUcc(unittest.TestCase):
                          "\t\t\tif (Compiler == WindowsCompiler.Ucc) { return true; } " + install_ucc.MARKER)
         self.assertIn("\t\t\t\tcase WindowsCompiler.Ucc: " + install_ucc.MARKER, lines)
         self.assertNotIn("\n", windows.replace("\r\n", ""))  # line ends stay CRLF
+        # A target's makefile keeps the package's version and the backend, so a change of either makes it again.
+        at = next(i for i, l in enumerate(lines) if "UccPackage.BuildMetadata(ProjectFile)" in l)
+        self.assertEqual(lines[at - 1].strip(), "base.GetExternalBuildMetadata(ProjectFile, Metadata);")
 
         sdk = self.text("Platform/Windows/MicrosoftPlatformSDK.cs").split("\r\n")
         at = next(i for i, l in enumerate(sdk) if "WindowsCompiler.Ucc" in l)

@@ -840,6 +840,39 @@ TEST(sema_says_nothing_of_a_variable_that_may_be_read) {
     CHECK_EQ(told("void f(int a, int b) { a == b, a; }\n", kWarnUnusedComparison, DiagCode::UnusedComparison), 0u);
 }
 
+TEST(sema_warns_of_unused_locals_in_members_lambdas_and_local_classes) {
+    const char* text =
+        "int g();\n"
+        "struct S { void f() { int a; int b; b = 1; } struct T { void h() { int c = 0; } }; };\n"  // a, c; b
+        "void f() {\n"
+        "    auto l = [](int p) { int d; int e; e = 1; p = 2; [] { int deep; }(); };\n"  // d, deep; e and p
+        "    struct L { void m() { static int once = g(); } };\n"  // once
+        "}\n";
+    CHECK_EQ(told(text, kWarnUnusedVariable, DiagCode::UnusedVariable), 5u);
+    CHECK_EQ(told(text, kWarnUnusedButSetVariable, DiagCode::UnusedButSetVariable), 2u);
+    CHECK_EQ(told(text, kWarnUnusedButSetParameter, DiagCode::UnusedButSetParameter), 1u);
+}
+
+TEST(sema_says_nothing_of_locals_in_templates_or_of_a_condition_variable) {
+    const char* text =
+        "int* g();\n"
+        "template <class T> struct B { void f() { int x; auto l = [] { int y; }; } };\n"
+        "template <class T> void t() { auto l = [] { int y; int z; z = 1; }; struct Z { void m() { int w; } }; }\n"
+        "struct M { void m() { int z; int y; y = 1;\n#pragma unused(z, y)\n} };\n"
+        "struct S { void f() { if (int* p = g()) {} else if (int* q = g()) {} while (int* r = g()) {} } };\n";
+    CHECK_EQ(told(text, kWarnUnusedVariable, DiagCode::UnusedVariable), 0u);
+    CHECK_EQ(told(text, kWarnUnusedButSetVariable, DiagCode::UnusedButSetVariable), 0u);
+}
+
+TEST(sema_says_nothing_of_a_handler_a_captured_or_an_if_exists_variable) {
+    const char* text =
+        "struct M { void f() { int k = 1; auto l = [k] {}; auto r = [&k] {}; try {} catch (int e) {} } };\n"
+        "void c() { int n = 1; auto l = [&] { n = 2; }; int m = 1; auto r = [&, n] { m = 2; }; }\n"
+        "void p() { int x; int y; __if_exists(M::f) { y = x; } __if_not_exists(M::zz) { (void)x; } }\n";
+    CHECK_EQ(told(text, kWarnUnusedVariable, DiagCode::UnusedVariable), 0u);
+    CHECK_EQ(told(text, kWarnUnusedButSetVariable, DiagCode::UnusedButSetVariable), 0u);
+}
+
 TEST(sema_warns_of_a_comparison_whose_result_is_thrown_away) {
     const char* text =
         "struct A { bool operator==(const A&); void operator!=(int); };\n"
@@ -849,6 +882,23 @@ TEST(sema_warns_of_a_comparison_whose_result_is_thrown_away) {
         "    (void)(x == 1); bool b = x != 1; a != 1; EQ(x, 5); x = x >= 1;\n"
         "}\n";
     CHECK_EQ(told(text, kWarnUnusedComparison, DiagCode::UnusedComparison), 3u);
+}
+
+TEST(format_warnings_of_printf_calls) {
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse(&f,
+                  "int printf(const char*, ...);\nenum class E { a };\nvoid f(int i, double d, const char* s) {\n"
+                  "    printf(\"%y\", i);\n    printf(\"%\", i);\n    printf(\"%#d\", i);\n    printf(\"%*d\", d, i);\n"
+                  "    printf(\"%d\\0x\", i);\n    printf(\"%Lf\", d);\n    printf(\"%d\", E::a);\n"
+                  "    printf(\"%hs %lf %I64d %-05.2f %+i\", s, d, 1LL, d, i);\n}\n"));
+    f.sema.options.warnings = kWarnFormat;
+    sema_print_expression_types(&f.sema, &f.out_arena);
+    const DiagCode wanted[] = {DiagCode::FormatInvalidSpecifier, DiagCode::FormatIncompleteSpecifier, DiagCode::FormatMeaninglessModifier, DiagCode::FormatStarNotInt,
+                               DiagCode::FormatEmbeddedNul, DiagCode::FormatArgumentType, DiagCode::FormatArgumentType};
+    CHECK_EQ(f.sema.diags.count, 7u);
+    for (u32 i = 0; i < 7 && i < f.sema.diags.count; ++i) CHECK_EQ(f.sema.diags.data[i].code, static_cast<u16>(wanted[i]));
+    fixture_end(&f);
 }
 
 TEST(warning_flags_turn_warnings_on_and_off_in_order) {

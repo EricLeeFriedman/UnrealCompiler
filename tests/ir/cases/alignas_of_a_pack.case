@@ -1,0 +1,29 @@
+namespace n0 {
+template<class... T> struct V { alignas(T...) unsigned char b[8]; int i; }; int run() { V<int, double> v; return sizeof(v) * 10 + alignof(V<char>); }
+}
+namespace n1 {
+template<int... T> struct V { alignas(T...) unsigned char b[8]; int i; }; int run() { V<4, 32> v; return sizeof(v) * 10 + alignof(V<4>); }
+}
+namespace n2 {
+template<class H, class... R> struct U { union { H h; U<R...> r; }; U() {} ~U() {} }; template<class H> struct U<H> { union { H h; }; U() {} ~U() {} }; int run() { U<int, double> v; return sizeof(v); }
+}
+namespace n3 {
+template<class... T> struct U; template<> struct U<> {}; template<class H, class... R> struct U<H, R...> { union { H h; U<R...> r; }; U() {} ~U() {} }; int run() { U<int, double> v; return sizeof(v); }
+}
+namespace n4 {
+template<class... T> struct V { alignas(sizeof(T) * 2 ...) char b[8]; }; template<class... T> int g() { alignas(T...) char b[3]; return alignof(decltype(b)) + ((unsigned long long)b & 7); }
+int run() { return alignof(V<int, double>) * 10 + g<char, double>(); }
+}
+namespace n5 {
+template<class... T> struct V { alignas(T...) alignas(16) char b[8]; alignas(alignof(T)...) int z; }; int run() { return alignof(V<int, double>) * 10 + sizeof(V<>); }
+}
+int run() {
+  int r = 0;
+  r = r * 7 + n0::run();
+  r = r * 7 + n1::run();
+  r = r * 7 + n2::run();
+  r = r * 7 + n3::run();
+  r = r * 7 + n4::run();
+  r = r * 7 + n5::run();
+  return r;
+}

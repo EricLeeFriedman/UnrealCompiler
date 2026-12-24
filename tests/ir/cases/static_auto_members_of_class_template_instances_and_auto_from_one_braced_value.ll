@@ -13,7 +13,6 @@ L0:
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [12 x i8], align 4
-  %m1 = alloca [8 x i8], align 8
   %v52 = alloca [8 x i8], align 8
   %v53 = alloca i32, align 4
   %v54 = alloca [16 x i8], align 8
@@ -54,8 +53,7 @@ L6:
   %t12 = load i32, ptr %v55, align 4
   %t13 = add nsw i32 %t12, %t11
   store i32 %t13, ptr %v55, align 4
-  store i64 18446744073709551615, ptr %m1, align 8
-  %t14 = call i64 @"?take@@YA_KAEB_K@Z"(ptr %m1)
+  %t14 = call i64 @"?take@@YA_KAEB_K@Z"(ptr @"?npos@?$Str@FU?$Alloc@F@@@@2_KB")
   %t15 = xor i64 0, -1
   %t16 = icmp eq i64 %t14, %t15
   br i1 %t16, label %L7, label %L8
@@ -142,4 +140,8 @@ L0:
 $"?size@?$initializer_list@H@std@@QEBA_KXZ" = comdat any
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
+
+$"?npos@?$Str@FU?$Alloc@F@@@@2_KB" = comdat any
+
+@"?npos@?$Str@FU?$Alloc@F@@@@2_KB" = linkonce_odr dso_local constant i64 18446744073709551615, comdat, align 8
 

@@ -109,6 +109,7 @@ expected checksums are in `tests/bench/data_bench.scale1.txt`.
 | `groups` | lookups in a hash table with a byte of control for each cell, 16 compared at once |
 | `halves` | floats of 32 bits to 16 bits and back, with integer operations |
 | `narrow` | matrices of doubles made relative to a point and given as floats |
+| `moves` | characters that fall and slide along a floor, on vectors of three doubles that are worked on member by member |
 
 It shares its options, its clock and its rules for honest numbers with `data` (`tests/bench/bench.h`), and
 `python build.py test bench.vector` checks its answers the same way. `data_bench_linux.py --program vector` times it.

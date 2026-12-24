@@ -19966,11 +19966,12 @@ static Val co_promise(Emit* e) {
 // destroyed, then what co_cleanup does.
 static void co_destroyed(Emit* e) {
     for (u32 i = e->temp_count; i-- > 0 && e->why == nullptr;) {
-        if (e->stacks.temp_flag[i].len != 0) {
-            fail(e, "a coroutine suspended where a temporary may not have been made");
-            return;
-        }
         if (e->stacks.temp_part[i] == kPartCall) continue;  // (what only an exception undoes, clang has it so too)
+        if (e->stacks.temp_flag[i].len != 0) {
+            // (Made only where its expression was evaluated, "a && co_await b".)
+            destroy_if_made(e, e->stacks.temp_at[i], e->stacks.temp_held[i], e->stacks.temp_flag[i], e->stacks.temp_type[i]);
+            continue;
+        }
         destroy_object(e, e->stacks.temp_at[i], e->stacks.temp_type[i], 0);
     }
     destroy_down_to(e, e->co_body_clean);

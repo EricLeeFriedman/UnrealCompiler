@@ -3266,6 +3266,33 @@ bool has_own_template_args(Sema* s, Entity cls) {
 }
 
 
+// The class `owner` an enumeration is a member of, in instance `inst`: that class alone, not its bases or its template
+// arguments ([basic.lookup.argdep]/3.3).
+static void associate_class_of_enum(Sema* s, Associated* a, u32 owner, u32 inst) {
+    const Parser* p = s->p;
+    if (inst == 0 && decl_is_dependent(s, owner)) return;
+    Entity cls = Entity{tag_key(s, owner), inst};
+    if (inst != 0) {
+        // (A partial specialization's: the class is named by its template.)
+        const Inst& in = s->insts.data[inst];
+        if (in.tmpl != 0 && in.pattern == owner && p->decls.data[in.tmpl].kind == DeclKind::ClassTemplate) cls.decl = p->decls.data[in.tmpl].target;
+    }
+    for (u32 i = 0; i < a->class_count; ++i) {
+        if (a->classes[i].decl == cls.decl && a->classes[i].inst == cls.inst) return;
+    }
+    if (a->class_count == kMaxAssociated) {
+        a->unknown = true;
+        return;
+    }
+    u32 env = 0;
+    u32 def = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) def = 0;
+    a->classes[a->class_count] = cls;
+    a->defs[a->class_count] = def;
+    a->with_args[a->class_count++] = false;
+}
+
 void associate_type(Sema* s, Associated* a, QualType type, u32 depth) {
     if (type == 0 || depth > 64) return;
     const Parser* p = s->p;
@@ -3287,10 +3314,7 @@ void associate_type(Sema* s, Associated* a, QualType type, u32 depth) {
         case TypeKind::Enum: {
             u32 sc = p->decls.data[c.a].scope;
             // An enum in a class: the class is associated, and its namespace with it.
-            if (p->scopes.data[sc].kind == ScopeKind::Class && p->scopes.data[sc].owner != 0 && c.d == 0 &&
-                !decl_is_dependent(s, p->scopes.data[sc].owner)) {
-                associate_class(s, a, Entity{tag_key(s, p->scopes.data[sc].owner), 0}, depth + 1, false);
-            }
+            if (p->scopes.data[sc].kind == ScopeKind::Class && p->scopes.data[sc].owner != 0) associate_class_of_enum(s, a, p->scopes.data[sc].owner, c.d);
             while (sc > 1 && p->scopes.data[sc].kind != ScopeKind::Namespace) sc = p->scopes.data[sc].parent;
             if (sc != 0) linked_scopes(p, sc, a->scopes, &a->scope_count, 64, true);
             break;

@@ -2273,6 +2273,17 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
 // written outside the class, the declaration there with the same type.
 u32 in_class_declaration(Sema* s, u32 fn, u32 cls, u32 inst) {
     const Parser* p = s->p;
+    // (A member specialized for an instance of a partial specialization is filed with the template's own: it is the
+    // one the partial specialization declares.)
+    u32 scope = p->decls.data[fn].scope;
+    if (inst != 0) {
+        const u32 pattern = s->insts.data[inst].pattern;
+        const u32 tmpl = s->insts.data[inst].tmpl;
+        if (pattern != 0 && pattern != cls && tmpl != 0 && p->decls.data[tmpl].target == cls && (p->decls.data[pattern].flags & kDeclSpecialization) && p->decls.data[pattern].own_scope != 0) {
+            cls = pattern;
+            scope = p->decls.data[pattern].own_scope;
+        }
+    }
     if (p->decls.data[fn].parent == cls) return fn;
     // (A member template's function is declared as the template: only a template is its
     // declaration, not a function of the same type beside it, "I& Load(int)" and
@@ -2284,7 +2295,7 @@ u32 in_class_declaration(Sema* s, u32 fn, u32 cls, u32 inst) {
     if (fn_templated && p->decls.data[fn_parent].parent == cls) return fn;
     QualType type = decl_type(s, fn, inst);
     if (type == 0 || is_unresolved(s, type)) return 0;
-    const u32* latest = p->names.find((u64{p->decls.data[fn].scope} << 32) | p->decls.data[fn].name);
+    const u32* latest = p->names.find((u64{scope} << 32) | p->decls.data[fn].name);
     for (u32 named = latest != nullptr ? *latest : 0; named != 0; named = p->decls.data[named].prev_named) {
         // (A member template is declared there as the template: its function is the declaration.)
         const Decl& nd = p->decls.data[named];

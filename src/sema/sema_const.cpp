@@ -7601,15 +7601,98 @@ bool quiet_nan_bits(Str quoted, bool f32, u64* bits) {
 namespace {
 
 // "__builtin_huge_val()", "__builtin_inf()", "__builtin_nan("")" and their float forms
+// "__builtin_isnan(x)", "__builtin_signbit(x)", "__builtin_fpclassify(...)", "__builtin_isless(a, b)"
+// and "__builtin_abs(n)", which clang folds. 1, -1 and 0 as floating_builtin_call says.
+static int number_test_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    enum Test : u32 { None, IsNan, IsInf, IsFinite, IsNormal, SignBit, Classify, Greater, GreaterEqual, Less, LessEqual, LessGreater, Unordered, Abs };
+    struct Named {
+        const char* name;
+        Test test;
+        u32 count;
+    };
+    static const Named kNamed[] = {
+        {"__builtin_isnan", IsNan, 1},          {"__builtin_isinf", IsInf, 1},                 {"__builtin_isfinite", IsFinite, 1},
+        {"__builtin_isnormal", IsNormal, 1},    {"__builtin_signbit", SignBit, 1},             {"__builtin_signbitf", SignBit, 1},
+        {"__builtin_signbitl", SignBit, 1},     {"__builtin_fpclassify", Classify, 6},         {"__builtin_isgreater", Greater, 2},
+        {"__builtin_isgreaterequal", GreaterEqual, 2}, {"__builtin_isless", Less, 2},          {"__builtin_islessequal", LessEqual, 2},
+        {"__builtin_islessgreater", LessGreater, 2},   {"__builtin_isunordered", Unordered, 2}, {"__builtin_abs", Abs, 1},
+        {"__builtin_labs", Abs, 1},             {"__builtin_llabs", Abs, 1},
+    };
+    Named named = {};
+    for (u32 i = 0; i < sizeof(kNamed) / sizeof(kNamed[0]) && named.test == None; ++i) {
+        if (str_eq(text, str_from_cstr(kNamed[i].name))) named = kNamed[i];
+    }
+    if (named.test == None) return 0;
+    Value given[6] = {};
+    u32 count = 0;
+    for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
+        if (count == named.count || !eval(e, arg, &given[count], depth + 1) || given[count].object != 0) return -1;
+        ++count;
+    }
+    if (count != named.count) return -1;
+    if (named.test == Abs) {
+        const u32 width = str_eq(text, str_lit("__builtin_llabs")) ? 64 : 32;
+        if (is_floating(s, given[0])) return -1;
+        i64 n = given[0].width == 64 ? static_cast<i64>(given[0].bits) : static_cast<i64>(value_signed(given[0]));
+        if (width == 32) n = static_cast<i32>(n);
+        // (The least of its type has no positive one: not a constant.)
+        if (static_cast<u64>(n) == (width == 32 ? 0xffffffff80000000ull : 0x8000000000000000ull)) return -1;
+        *out = make_value(static_cast<u64>(n < 0 ? -n : n), width, false);
+        return 1;
+    }
+    const Value& v = given[named.test == Classify ? 5 : 0];
+    if (named.count != 2 && !is_floating(s, v)) return -1;
+    const double x = number_double(s, v);
+    const double y = named.count == 2 ? number_double(s, given[1]) : 0;
+    u64 bits = 0;
+    std::memcpy(&bits, &x, sizeof(bits));
+    const u64 size = bits & ~(u64{1} << 63);
+    constexpr u64 kInfinity = 0x7ff0000000000000ull;
+    // (The least normal number of its own type: 2^-126 of a float, 2^-1022 of a double.)
+    const bool small_type = named.count != 2 && canonical_type(s, v.type).builtin == Builtin::Float;
+    const bool normal = size < kInfinity && size >= (small_type ? 0x3810000000000000ull : 0x0010000000000000ull);
+    u64 result = 0;
+    switch (named.test) {
+        case IsNan: result = x != x; break;
+        case IsInf: result = size == kInfinity; break;
+        case IsFinite: result = size < kInfinity; break;
+        case IsNormal: result = normal; break;
+        case SignBit: result = bits >> 63; break;
+        // (The five it is given: of no number, infinity, a normal, a subnormal and zero.)
+        case Classify: {
+            const Value& chosen = given[x != x ? 0 : size == kInfinity ? 1 : size == 0 ? 4 : normal ? 2 : 3];
+            if (is_floating(s, chosen)) return -1;
+            result = chosen.bits;
+            break;
+        }
+        case Greater: result = x > y; break;
+        case GreaterEqual: result = x >= y; break;
+        case Less: result = x < y; break;
+        case LessEqual: result = x <= y; break;
+        case LessGreater: result = x < y || x > y; break;
+        case Unordered: result = x != x || y != y; break;
+        default: return -1;
+    }
+    *out = make_value(result & 0xffffffffu, 32, false);
+    return 1;
+}
+
 // (std::numeric_limits<double>::infinity() and quiet_NaN() in MSVC's library): infinity and the
 // quiet NaN, as clang folds them. 1 if it is worked out, -1 if not, 0 for a call that is none of
 // them. (A NaN with a payload, "__builtin_nan("0x1")", has it in its low bits, as GCC has it.)
-static int floating_builtin_call(Eval* e, const Node& callee, u32 first_arg, Value* out) {
+static int floating_builtin_call(Eval* e, const Node& callee, u32 first_arg, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
-    if (callee.kind != NodeKind::Name || callee.ref != 0 || (callee.extra != 0 && callee.extra != callee.tok)) return 0;
+    // (Some are declared as the C library's functions are, "fabs" for "__builtin_fabs": what is
+    // written says which it is.)
+    if (callee.kind != NodeKind::Name || (callee.extra != 0 && callee.extra != callee.tok)) return 0;
     const PpToken& word = tok_at(s, callee.tok);
     Str text = word.kind == Tok::Identifier ? ident_text(s, word.ident) : Str{};
+    if (text.len <= 10 || std::memcmp(text.data, "__builtin_", 10) != 0) return 0;
+    const int tested = number_test_builtin_call(e, text, first_arg, out, depth);
+    if (tested != 0) return tested;
     // ("__builtin_inf" itself ends in 'f': a double's.)
     bool is_float = text.len != 0 && text.data[text.len - 1] == 'f' && !str_eq(text, str_lit("__builtin_inf"));
     // (A long double is a double here: "__builtin_infl()", "__builtin_huge_vall()". Not
@@ -7618,8 +7701,45 @@ static int floating_builtin_call(Eval* e, const Node& callee, u32 first_arg, Val
     Str stem = is_float || is_long ? Str{text.data, text.len - 1} : text;
     bool infinite = str_eq(stem, str_lit("__builtin_huge_val")) || str_eq(stem, str_lit("__builtin_inf"));
     bool nan = str_eq(stem, str_lit("__builtin_nan"));
-    if (!infinite && !nan) return 0;
+    // (The ones of <cmath> that clang folds. It does not fold "__builtin_floor", "__builtin_sqrt" and the like.)
+    const bool absolute = str_eq(stem, str_lit("__builtin_fabs"));
+    const bool sign_of = str_eq(stem, str_lit("__builtin_copysign"));
+    const bool lesser = str_eq(stem, str_lit("__builtin_fmin")) || str_eq(stem, str_lit("__builtin_fminimum_num"));
+    const bool greater = str_eq(stem, str_lit("__builtin_fmax")) || str_eq(stem, str_lit("__builtin_fmaximum_num"));
+    if (!infinite && !nan && !absolute && !sign_of && !lesser && !greater) return 0;
     QualType type = type_builtin(s, is_float ? Builtin::Float : is_long ? Builtin::LongDouble : Builtin::Double);
+    if (absolute || sign_of || lesser || greater) {
+        const u32 wanted = absolute ? 1 : 2;
+        double given[2] = {};
+        u32 count = 0;
+        for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
+            Value v = {};
+            if (count == wanted || !eval(e, arg, &v, depth + 1) || v.object != 0) return -1;
+            given[count++] = number_in(s, v, type);
+        }
+        if (count != wanted) return -1;
+        constexpr u64 kSign = u64{1} << 63;
+        u64 a = 0;
+        u64 b = 0;
+        std::memcpy(&a, &given[0], sizeof(a));
+        std::memcpy(&b, &given[1], sizeof(b));
+        u64 bits = a & ~kSign;
+        if (sign_of) bits |= b & kSign;
+        if (lesser || greater) {
+            // The other where one is no number; of two zeros, -0.0 is the lesser.
+            const double x = given[0];
+            const double y = given[1];
+            const bool zeros = x == 0 && y == 0;
+            const bool second = x != x || (lesser ? y < x || (zeros && (b & kSign) != 0) : y > x || (zeros && (a & kSign) != 0));
+            bits = second ? b : a;
+            // ("fminimum_num" of two that are no numbers gives a quiet one.)
+            if (x != x && y != y && stem.len > str_lit("__builtin_fmin").len) bits |= u64{1} << 51;
+        }
+        double made = 0;
+        std::memcpy(&made, &bits, sizeof(made));
+        *out = floating_value(s, made, type);
+        return 1;
+    }
     if (infinite) {
         if (first_arg != 0) return -1;
         u64 bits = 0x7FF0000000000000ull;
@@ -8024,7 +8144,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         if (placed != 0) return placed > 0;
     }
     if (!object_call) {
-        int folded = floating_builtin_call(e, callee, first_arg, out);
+        int folded = floating_builtin_call(e, callee, first_arg, out, depth);
         if (folded != 0) return folded > 0 || fail(e, Why::Constant);
         int counted = string_length_call(e, callee, first_arg, out, depth);
         if (counted != 0) return counted > 0 || fail(e, Why::Constant);

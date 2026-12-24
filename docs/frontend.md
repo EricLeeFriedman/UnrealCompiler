@@ -1135,8 +1135,13 @@ names, since what a module exports is not read.
 parser's as `error <file>(<line>): <text>` (or `warning`). They are counted in the `errors` figure
 of its job line. The clang `-verify` conformance run uses it.
 
-Warnings are off by default, so an engine build prints none. clang-cl style flags turn them on,
-in a compile through `ucc.exe` and in `ucc-frontend` alike: `-W<name>`, `-Wno-<name>`, and the
+**A compile through `ucc.exe` does not report any of them, nor sema's errors.** It generates code without
+running these checks and prints no sema diagnostic, so `-W` flags print nothing there, and a program that
+only sema rejects (a `static_assert` that is false, an assignment to a `const` object, a private member used
+from outside) compiles. It stops only where our frontend cannot make the module and clang-cl compiles the
+file instead. The checks run in `ucc-frontend --check`.
+
+Warnings are off by default. In `ucc-frontend --check`, clang-cl style flags turn them on: `-W<name>`, `-Wno-<name>`, and the
 groups `-Wall` (unused variables (set ones too), labels and results, printf formats, self-comparisons), `-Wextra` (those,
 unused parameters and signed/unsigned comparisons), `-Wunused` (unused variables, labels, values and results) and `-Weverything`. `/W0` to `/W4`
 change nothing yet. A header found in a system directory (`-isystem`, `/imsvc`, `/external:I`, the

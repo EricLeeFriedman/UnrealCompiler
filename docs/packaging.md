@@ -58,7 +58,7 @@ error that no Ucc toolchain was found.
 UnrealCompiler/
   ucc-package.txt                 format = 5, version, commit, built, llvm
   README.md
-  LICENSE.md                      UnrealCompiler's license (PolyForm Noncommercial 1.0.0)
+  LICENSE.md                      UnrealCompiler's license (MIT)
   Win64/ucc-build.exe             the build scheduler
   Win64/ucc-server.exe            the compile server (optional)
   Win64/toolchain/
@@ -143,8 +143,8 @@ Changing `Compiler` changes every compile's command line, so UBT rebuilds everyt
 
 ## Licensing
 
-UnrealCompiler itself is under PolyForm Noncommercial 1.0.0 (the repository's `LICENSE.md`), whose
-terms must go with every copy: `make_package.py` copies the file to the package's root.
+UnrealCompiler itself is under the MIT license (the repository's `LICENSE.md`), whose notice must go
+with every copy: `make_package.py` copies the file to the package's root.
 
 The package redistributes LLVM's `clang-cl.exe`, `lld-link.exe`, clang's headers and runtime
 libraries under LLVM's license (Apache 2.0 with LLVM exceptions), which allows that provided the

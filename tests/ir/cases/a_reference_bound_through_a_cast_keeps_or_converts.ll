@@ -77,70 +77,84 @@ L0:
   ret i32 %t11
 }
 
+define dso_local i32 @"?of_kind@@YAHXZ"() {
+L0:
+  %v48 = alloca i8, align 1
+  %v49 = alloca ptr, align 8
+  store i8 3, ptr %v48, align 1
+  store ptr %v48, ptr %v49, align 8
+  %t0 = trunc i32 13 to i8
+  store i8 %t0, ptr %v48, align 1
+  %t1 = load ptr, ptr %v49, align 8
+  %t2 = load i8, ptr %t1, align 1
+  %t3 = zext i8 %t2 to i32
+  ret i32 %t3
+}
+
 define dso_local i32 @"?local_casts@@YAHXZ"() {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [4 x i8], align 4
-  %v46 = alloca float, align 4
-  %v47 = alloca ptr, align 8
-  %v48 = alloca ptr, align 8
-  store float 0x4016000000000000, ptr %v46, align 4
-  %t0 = load float, ptr %v46, align 4
+  %v51 = alloca float, align 4
+  %v52 = alloca ptr, align 8
+  %v53 = alloca ptr, align 8
+  store float 0x4016000000000000, ptr %v51, align 4
+  %t0 = load float, ptr %v51, align 4
   %t1 = fptosi float %t0 to i32
   store i32 %t1, ptr %m0, align 4
-  store ptr %m0, ptr %v47, align 8
-  %t2 = load float, ptr %v46, align 4
+  store ptr %m0, ptr %v52, align 8
+  %t2 = load float, ptr %v51, align 4
   %t3 = fptosi float %t2 to i32
   store i32 %t3, ptr %m1, align 4
-  store ptr %m1, ptr %v48, align 8
-  %t4 = load atomic i32, ptr @"static.49.0.guard" unordered, align 4
+  store ptr %m1, ptr %v53, align 8
+  %t4 = load atomic i32, ptr @"static.54.0.guard" unordered, align 4
   %t5 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t6 = load i32, ptr %t5, align 4
   %t7 = icmp sgt i32 %t4, %t6
   br i1 %t7, label %L1, label %L3
 L1:
-  call void @_Init_thread_header(ptr @"static.49.0.guard")
-  %t8 = load atomic i32, ptr @"static.49.0.guard" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.54.0.guard")
+  %t8 = load atomic i32, ptr @"static.54.0.guard" unordered, align 4
   %t9 = icmp eq i32 %t8, -1
   br i1 %t9, label %L2, label %L3
 L2:
-  %v49 = getelementptr inbounds i8, ptr @"static.49.0", i64 0
-  %t10 = call ptr @"??0Derived@@QEAA@XZ"(ptr @"static.49.0.rt1")
+  %v54 = getelementptr inbounds i8, ptr @"static.54.0", i64 0
+  %t10 = call ptr @"??0Derived@@QEAA@XZ"(ptr @"static.54.0.rt1")
   %t11 = call i32 @atexit(ptr @"static.end.4")
-  store ptr @"static.49.0.rt1", ptr %v49, align 8
-  call void @_Init_thread_footer(ptr @"static.49.0.guard")
+  store ptr @"static.54.0.rt1", ptr %v54, align 8
+  call void @_Init_thread_footer(ptr @"static.54.0.guard")
   br label %L3
 L3:
-  %t12 = load atomic i32, ptr @"static.50.1.guard" unordered, align 4
+  %t12 = load atomic i32, ptr @"static.55.1.guard" unordered, align 4
   %t13 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t14 = load i32, ptr %t13, align 4
   %t15 = icmp sgt i32 %t12, %t14
   br i1 %t15, label %L4, label %L6
 L4:
-  call void @_Init_thread_header(ptr @"static.50.1.guard")
-  %t16 = load atomic i32, ptr @"static.50.1.guard" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.55.1.guard")
+  %t16 = load atomic i32, ptr @"static.55.1.guard" unordered, align 4
   %t17 = icmp eq i32 %t16, -1
   br i1 %t17, label %L5, label %L6
 L5:
-  %v50 = getelementptr inbounds i8, ptr @"static.50.1", i64 0
-  %t18 = call ptr @"??0T@@QEAA@H@Z"(ptr @"static.50.1.rt1", i32 2)
+  %v55 = getelementptr inbounds i8, ptr @"static.55.1", i64 0
+  %t18 = call ptr @"??0T@@QEAA@H@Z"(ptr @"static.55.1.rt1", i32 2)
   %t19 = call i32 @atexit(ptr @"static.end.5")
-  store ptr @"static.50.1.rt1", ptr %v50, align 8
-  call void @_Init_thread_footer(ptr @"static.50.1.guard")
+  store ptr @"static.55.1.rt1", ptr %v55, align 8
+  call void @_Init_thread_footer(ptr @"static.55.1.guard")
   br label %L6
 L6:
-  %t20 = load ptr, ptr %v47, align 8
+  %t20 = load ptr, ptr %v52, align 8
   %t21 = load i32, ptr %t20, align 4
   %t22 = mul nsw i32 %t21, 100
-  %t23 = load ptr, ptr %v48, align 8
+  %t23 = load ptr, ptr %v53, align 8
   %t24 = load i32, ptr %t23, align 4
   %t25 = mul nsw i32 %t24, 10
   %t26 = add nsw i32 %t22, %t25
-  %t27 = load ptr, ptr @"static.49.0", align 8
+  %t27 = load ptr, ptr @"static.54.0", align 8
   %t28 = getelementptr inbounds i8, ptr %t27, i64 8
   %t29 = load i32, ptr %t28, align 4
   %t30 = add nsw i32 %t26, %t29
-  %t31 = load ptr, ptr @"static.50.1", align 8
+  %t31 = load ptr, ptr @"static.55.1", align 8
   %t32 = load i32, ptr %t31, align 4
   %t33 = add nsw i32 %t30, %t32
   ret i32 %t33
@@ -148,7 +162,7 @@ L6:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %v52 = alloca i32, align 4
+  %v57 = alloca i32, align 4
   %t0 = load ptr, ptr @"?by_static@@3AEBUBase@@EB", align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 8
   %t2 = load i32, ptr %t1, align 4
@@ -170,22 +184,24 @@ L0:
   %t18 = load i32, ptr %t17, align 4
   %t19 = mul nsw i32 %t18, 10000
   %t20 = add nsw i32 %t16, %t19
-  store i32 %t20, ptr %v52, align 4
+  store i32 %t20, ptr %v57, align 4
   %t21 = call i32 @"?made_of_calls@@YAHXZ"()
-  %t22 = load i32, ptr %v52, align 4
-  %t23 = add nsw i32 %t22, %t21
-  store i32 %t23, ptr %v52, align 4
-  %t24 = call i32 @"?local_casts@@YAHXZ"()
-  %t25 = call i32 @"?local_casts@@YAHXZ"()
-  %t26 = add nsw i32 %t24, %t25
-  %t27 = load i32, ptr %v52, align 4
-  %t28 = add nsw i32 %t27, %t26
-  store i32 %t28, ptr %v52, align 4
-  %t29 = load i32, ptr %v52, align 4
-  %t30 = load i32, ptr @"?ended@@3HA", align 4
-  %t31 = mul nsw i32 %t30, 7
-  %t32 = add nsw i32 %t29, %t31
-  ret i32 %t32
+  %t22 = call i32 @"?of_kind@@YAHXZ"()
+  %t23 = add nsw i32 %t21, %t22
+  %t24 = load i32, ptr %v57, align 4
+  %t25 = add nsw i32 %t24, %t23
+  store i32 %t25, ptr %v57, align 4
+  %t26 = call i32 @"?local_casts@@YAHXZ"()
+  %t27 = call i32 @"?local_casts@@YAHXZ"()
+  %t28 = add nsw i32 %t26, %t27
+  %t29 = load i32, ptr %v57, align 4
+  %t30 = add nsw i32 %t29, %t28
+  store i32 %t30, ptr %v57, align 4
+  %t31 = load i32, ptr %v57, align 4
+  %t32 = load i32, ptr @"?ended@@3HA", align 4
+  %t33 = mul nsw i32 %t32, 7
+  %t34 = add nsw i32 %t31, %t33
+  ret i32 %t34
 }
 
 define internal void @"static.end.0"() {
@@ -214,13 +230,13 @@ L0:
 
 define internal void @"static.end.4"() {
 L0:
-  call void @"??1Derived@@UEAA@XZ"(ptr @"static.49.0.rt1")
+  call void @"??1Derived@@UEAA@XZ"(ptr @"static.54.0.rt1")
   ret void
 }
 
 define internal void @"static.end.5"() {
 L0:
-  call void @"??1T@@QEAA@XZ"(ptr @"static.50.1.rt1")
+  call void @"??1T@@QEAA@XZ"(ptr @"static.55.1.rt1")
   ret void
 }
 
@@ -390,17 +406,17 @@ declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 
 @"?$RT1@member@@3AEBHEB" = internal global [8 x i8] zeroinitializer, align 4
 
-@"static.49.0" = internal global ptr null, align 8
+@"static.54.0" = internal global ptr null, align 8
 
-@"static.49.0.guard" = internal global i32 0, align 4
+@"static.54.0.guard" = internal global i32 0, align 4
 
-@"static.49.0.rt1" = internal global [24 x i8] zeroinitializer, align 8
+@"static.54.0.rt1" = internal global [24 x i8] zeroinitializer, align 8
 
-@"static.50.1" = internal global ptr null, align 8
+@"static.55.1" = internal global ptr null, align 8
 
-@"static.50.1.guard" = internal global i32 0, align 4
+@"static.55.1.guard" = internal global i32 0, align 4
 
-@"static.50.1.rt1" = internal global [4 x i8] zeroinitializer, align 4
+@"static.55.1.rt1" = internal global [4 x i8] zeroinitializer, align 4
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

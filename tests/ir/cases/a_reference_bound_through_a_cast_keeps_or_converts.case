@@ -18,6 +18,14 @@ int made_of_calls() {
   { T c{(made += 1, T(9))}; T d = T{(made += 2, T(8))}; made += c.v + d.v; }
   return made;
 }
+// (A scoped enumeration converts to no number by itself: the cast reads the object.)
+enum class Kind : unsigned char { A = 3 };
+int of_kind() {
+  Kind k = Kind::A;
+  const unsigned char& bits = (const unsigned char&)k;
+  k = static_cast<Kind>(13);
+  return bits;
+}
 int local_casts() {
   float f = 5.5f;
   const int& a = (const int&)f;
@@ -28,7 +36,7 @@ int local_casts() {
 }
 int run() {
   int sum = by_static.q + by_c.q * 10 + by_name.q * 100 + member * 1000 + number * 10000;
-  sum += made_of_calls();
+  sum += made_of_calls() + of_kind();
   sum += local_casts() + local_casts();
   return sum + ended * 7;
 }

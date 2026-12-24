@@ -179,6 +179,9 @@ what is live on either way out of it, or given to a phi after it, is in a regist
 `cg_call.cpp`), and a table of virtual functions is loaded into a register that no argument needs. A copy without a call
 (`llvm.memcpy` of a known size) adds up its addresses itself, as loads and stores do (`copied_in_place`).
 
+**The address of a result.** A function that makes its result where its caller says returns that address in `rax`. The IR does not show it, so
+each `ret` is given the address before anything else is asked (`return_address_of_result`), and it is a value like another.
+
 **Loaded with their sign.** A number that is loaded and used with its sign in more bits as well, as a count is that is compared and
 then indexes something, is loaded with `movsx` or `movsxd` and kept once (`widen_loads`).
 

@@ -352,8 +352,8 @@ void gen_binary(FnCg* c, u32 i, const Inst& inst) {
                 clean = VF_ZX;
             } else {
                 // (What a mask of fewer than 32 bits leaves is made in 32 bits, which takes a byte less.)
-                const u32 size = op == ALU_AND && ti.size == 8 && imm >= 0 ? 4 : ti.size;
-                if (size < ti.size) clean = VF_ZX;
+                const u32 size = op == ALU_AND && imm >= 0 ? 4 : ti.size;
+                if (op == ALU_AND && imm >= 0) clean = VF_ZX;
                 if (to != x) mov_rr(a, size, to, x);
                 if (op == ALU_XOR && imm == -1) {
                     unary_r(a, UN_NOT, ti.size, to);  // (which leaves the flags as they are)

@@ -279,7 +279,7 @@ struct FnCg {
     bool has_calls;
     bool sret_hidden;        // returns through a pointer the caller passes, which the IR does not show
     u32 arg_slots;           // that the function's named arguments take
-    i32 sret_slot;           // where the pointer to return in rax is kept, or NO_SLOT
+    i32 sret_slot;           // where that pointer is kept, which is returned in rax, or NO_SLOT
     i32 forward_slot;        // forwards_arguments: rcx, rdx, r8, r9, xmm0-3 as they came
     // Exceptions.
     EhKind eh;               // EH_NONE: nothing here handles any, and there is one part

@@ -700,10 +700,6 @@ void gen_arguments(FnCg* c) {
         const Inst& arg = c->insts[k];
         u32 flags = arg.a ? m->param_attrs[arg.a].flags : 0;
         if (flags & (PA_INALLOCA | PA_PREALLOCATED | PA_NEST)) cg_fail(c, "an inalloca, preallocated or nest argument");
-        if ((flags & PA_SRET) && c->sret_slot == NO_SLOT && parts.count < 4) {
-            c->sret_slot = frame_alloc(c, 8, 8);
-            mov_mr(a, 8, frame_mem(c, c->sret_slot), ARG_GPR[parts.count]);
-        }
         u32 first = parts.count;
         add_parts(c, k, 0, arg.type, true, &parts);
         if (is_hva(c, c->f->cconv, arg.type, arg.a) && !mark_hva(&parts, first)) cg_fail(c, "an aggregate of vectors that has no registers");

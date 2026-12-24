@@ -908,6 +908,26 @@ bool join_bits(Rebuild* r, u32 at) {
     return true;
 }
 
+// Some bits of a number that was cut off and is widened again, the last instruction: cut off where it is wanted, if at all. Then the mask
+// is seen by what follows, as the next one with a bit-field.
+bool widen_mask(Rebuild* r, u32 at) {
+    Body* out = r->out;
+    Module* m = r->m;
+    const Inst wide = out->insts.data[at];
+    const u32 bits = int_bits(m, wide.type), narrow = int_bits(m, wide.b);
+    i64 mask = 0;
+    if (!is_value(wide.a) || !bits || bits > 64 || !narrow) return false;
+    const Inst masked = out->insts.data[op_payload(wide.a) - 1];
+    if (masked.op != OP_AND || !is_value(masked.a) || !int_value(m, masked.b, wide.b, &mask)) return false;
+    const Inst cut = out->insts.data[op_payload(masked.a) - 1];
+    if (cut.op != OP_TRUNC || !int_bits(m, cut.b) || int_bits(m, cut.b) < bits || int_bits(m, cut.b) > 64 || !opt_may(r->o, OPT_FOLD)) return false;
+    body_truncate(out, at);
+    r->sides.truncate(at);
+    const Operand of = cut.b == wide.type ? cut.a : make(r, OP_TRUNC, wide.type, cut.a, cut.b);
+    put(r, make_inst(OP_AND, wide.type, of, int_operand(m, wide.type, static_cast<i64>(static_cast<u64>(mask) & mask_of(narrow)))));
+    return true;
+}
+
 // "(x | some) & others", the last instruction, as "(x & others) | (some & others)": constants that follow each other,
 // as where one bit-field after another is written, then come together.
 bool mask_first(Rebuild* r, u32 at) {
@@ -1144,7 +1164,7 @@ Operand settle(Rebuild* r, u32 at, u32 extra_before) {
     Operand value = 0;
     const u8 op = out->insts.data[at].op;
     if (opt_on(r->o, OPT_FOLD)) {
-        if (((op == OP_AND || op == OP_OR || op == OP_XOR) && join_bits(r, at)) || ((op == OP_OR || op == OP_ADD || op == OP_XOR || op == OP_TRUNC) && move_bits(r, at)) || (op == OP_ICMP && compare_in_place(r, at)) || (op == OP_AND && mask_first(r, at)) || ((op == OP_AND || op == OP_OR) && join_tests(r, at))) at = out->insts.count - 1;
+        if (((op == OP_AND || op == OP_OR || op == OP_XOR) && join_bits(r, at)) || ((op == OP_OR || op == OP_ADD || op == OP_XOR || op == OP_TRUNC) && move_bits(r, at)) || (op == OP_ICMP && compare_in_place(r, at)) || (op == OP_AND && mask_first(r, at)) || (op == OP_ZEXT && widen_mask(r, at)) || ((op == OP_AND || op == OP_OR) && join_tests(r, at))) at = out->insts.count - 1;
         for (u32 tries = 0; tries < 4 && !value; tries++) {
             Inst before = out->insts.data[at];
             value = fold_inst(r->o, out, &out->insts.data[at]);
@@ -2607,11 +2627,38 @@ void finish(Rebuild* r) {
     }
 }
 
+// Whether something asks for the sign of a loop's counter that never has one. That is known of a phi as it is written, but this one was in
+// memory until now (`counts_up`).
+bool tests_a_counter(const Rebuild* r) {
+    const Inst* insts = r->out->insts.data;
+    u8* counts = nullptr;
+    for (const HeaderPhi& h : r->headers) {
+        const Inst& phi = insts[h.inst];
+        const u32 bits = int_bits(r->m, phi.type);
+        if (h.index < r->in_phis[h.place] || bits < 8 || bits > 64 || r->o->replaced[h.inst]) continue;
+        bool up = true;
+        for (u32 e = 0; e < phi.b && up; e++) {
+            const Operand v = r->out->extra.data[phi.a + 2 * e];
+            i64 more = 0;
+            const Inst* sum = is_value(v) ? &insts[op_payload(v) - 1] : nullptr;
+            up = v == op_value(h.inst + 1) || (sum && sum->op == OP_ADD && (sum->flags & F_NSW) && sum->a == op_value(h.inst + 1) && int_value(r->m, sum->b, phi.type, &more) && more >= 0) ||
+                 is_not_negative(r->o, r->out, v, phi.type);
+        }
+        if (!up) continue;
+        if (!counts) counts = push_array_zero<u8>(r->scratch, r->out->insts.count);
+        counts[h.inst] = 1;
+    }
+    for (u32 i = r->in.arg_count; counts && i < r->out->insts.count; i++) {
+        if (insts[i].op == OP_ICMP && insts[i].sub >= P_SGT && is_value(insts[i].a) && counts[op_payload(insts[i].a) - 1] && (insts[i].b == op_imm(0) || insts[i].b == op_imm(-1))) return true;
+    }
+    return false;
+}
+
 // Whether a slot stayed in memory for an offset that turned out to be a number, or for what found_more
 // tells of: another time it can be made into values.
 bool found_offsets(const Rebuild* r) {
     if (!opt_may(r->o, OPT_PROMOTE)) return false;
-    if (r->found_more) return true;
+    if (r->found_more || tests_a_counter(r)) return true;
     // (Or for what a block did with it that turned out never to run.)
     for (u32 b = 0; b < r->g.n && r->slots.count; b++) {
         if (r->out_block[b] != OPT_NONE) continue;

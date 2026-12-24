@@ -108,6 +108,9 @@ bool removable(const Inst& inst) {
     }
 }
 
+// Whether what instruction `a` makes is still in its register where `b` is: another part of the function finds it in the frame.
+bool in_one_part(const FnCg* c, u32 a, u32 b) { return !c->part_of || c->part_of[c->block_of[a]] == c->part_of[c->block_of[b]]; }
+
 // Whether the code for `inst`, which makes 32 bits, always leaves zeroes above them in its register.
 bool leaves_zeroes(FnCg* c, const Inst& inst) {
     switch (inst.op) {
@@ -127,7 +130,6 @@ bool leaves_zeroes(FnCg* c, const Inst& inst) {
 // zeroes above it. So what uses the wide one gets the narrow one, which is then kept in 64 bits. A loop's counter that
 // indexes something is the usual case: the two would be a register each.
 void drop_widening(FnCg* c) {
-    if (c->f->personality) return;
     Temp temp = temp_begin(c->scratch);
     u32 phis = 0, widened = 0;
     u8* clean = nullptr;
@@ -161,7 +163,7 @@ void drop_widening(FnCg* c) {
     widened = 0;
     for (u32 i = c->f->arg_count; i < n; i++) {
         const Inst& inst = c->insts[i];
-        if (inst.op != OP_ZEXT || inst.b != T_I32 || inst.type != T_I64 || !is_value(inst.a) || !(clean[op_payload(inst.a) - 1] & (CLEAN | CUT))) continue;
+        if (inst.op != OP_ZEXT || inst.b != T_I32 || inst.type != T_I64 || !is_value(inst.a) || !(clean[op_payload(inst.a) - 1] & (CLEAN | CUT)) || !in_one_part(c, op_payload(inst.a) - 1, i)) continue;
         clean[i] |= WIDENED;
         clean[op_payload(inst.a) - 1] |= WANTED;
         c->values[op_payload(inst.a) - 1].size = 8;
@@ -282,7 +284,7 @@ void widen_loads(FnCg* c) {
         if (inst.op != OP_SEXT || (inst.type != T_I32 && inst.type != T_I64)) continue;
         const u32 at = loaded(inst);
         // (In another part of the function it would be in the frame. With zeroes above it, it is wanted that way.)
-        if (!at || c->values[at].size == 8 || (c->f->personality && c->block_of[at] != c->block_of[i])) continue;
+        if (!at || c->values[at].size == 8 || !in_one_part(c, at, i)) continue;
         const_cast<Inst&>(c->insts[at]).flags |= LOAD_SIGNED;
         widened++;
     }
@@ -304,12 +306,29 @@ void widen_loads(FnCg* c) {
             const Inst& inst = c->insts[made];
             if (inst.op != OP_SEXT || (inst.type != T_I32 && inst.type != T_I64)) continue;
             const u32 at = loaded(inst);
-            if (!at || !(c->insts[at].flags & LOAD_SIGNED) || (c->f->personality && c->block_of[at] != c->block_of[made])) continue;
+            if (!at || !(c->insts[at].flags & LOAD_SIGNED) || !in_one_part(c, at, made)) continue;
             *slot = inst.a;
             c->values[at].size = 8;
         }
     }
     temp_end(temp);
+}
+
+// A function that makes its result where its caller says returns that address, which the IR does not show. Here it does from now on.
+void return_address_of_result(FnCg* c) {
+    u32 k = 0;
+    while (k < c->f->arg_count && k < 4 && !(c->insts[k].a && (c->m->param_attrs[c->insts[k].a].flags & PA_SRET))) k++;
+    if (k == c->f->arg_count || k == 4) return;
+    for (u32 b = 0; b < c->f->block_count; b++) {
+        const Block& block = c->blocks[b];
+        const u32 last = block.first_inst + block.inst_count - 1;
+        Inst& ret = const_cast<Inst&>(c->insts[last]);
+        if (ret.op != OP_RET || ret.type != T_VOID) continue;
+        // (What is jumped to returns it itself.)
+        if (block.inst_count > 1 && c->insts[last - 1].op == OP_CALL && (c->insts[last - 1].sub == TAIL_MUSTTAIL || c->insts[last - 1].sub == TAIL_LAST)) continue;
+        ret.type = T_PTR;
+        ret.a = op_value(k + 1);
+    }
 }
 
 // Half of the product of two numbers of 64 bits, written as LLVM has it: both widened to 128 bits, multiplied, and cut, for
@@ -1418,15 +1437,16 @@ void analyze(FnCg* c) {
         v->reg = NO_REG;
         v->slot = NO_SLOT;
     }
+    return_address_of_result(c);
     find_clean_flags(c);
-    drop_widening(c);
-    widen_loads(c);
     drop_names(c);
     find_half_products(c);
     order_blocks(c);
     find_loops(&an);
     if (c->f->personality) find_parts(c);
     if (c->failed) return;
+    drop_widening(c);
+    widen_loads(c);
     if (c->parts.count) separate_parts(&an);
     find_loop_depths(&an);
     guess_runs(c);

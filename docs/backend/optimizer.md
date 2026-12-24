@@ -265,7 +265,8 @@ its counter is sure to reach its end (`comes_to_an_end`): that is what is left o
 
 **Index checks.** `i < 0 || i >= count` is two tests widened to an integer and joined; they are joined first (`join_bits`), so there is
 one number to branch on. A loop's counter that starts at no less than zero and is only added to is never negative (`counts_up`), which
-answers the first of them.
+answers the first of them. That is said of a phi when it is written, so where the counter was still in memory and something
+asks for its sign the function is rebuilt once more (`tests_a_counter`). Some bits of a number that was cut off and widened again are taken from the number itself (`widen_mask`).
 
 **Addresses worked out once** (`opt_address.cpp`). An instruction can name a variable and a constant distance from it, but
 not with an index as well: that address takes an instruction of its own, and one kind of port. Such an address becomes a value, made

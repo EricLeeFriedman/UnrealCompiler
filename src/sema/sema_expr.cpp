@@ -17969,6 +17969,15 @@ bool moved_when_returned(Typer* t, u32 node, Expr value, u32 depth) {
     return plain;
 }
 
+// Whether every declaration of the name of `decl` is a function template.
+static bool templates_only(const Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    for (u32 d = decl, steps = 0; d != 0; d = p->decls.data[d].prev_named, ++steps) {
+        if (steps >= 4096 || p->decls.data[d].kind != DeclKind::FunctionTemplate) return false;
+    }
+    return decl != 0;
+}
+
 // The constructor of `type` for the arguments `args`; for those written in braces, the list at
 // `list`, and a class with several constructors from a std::initializer_list, the best of these.
 static OverloadResult constructor_of_args(Typer* t, QualType type, u32 list, const Expr* args, u32 argc, bool copy_init, bool braces, u32 depth) {
@@ -18138,7 +18147,8 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 u32 tmpl = 0;
                 u32 tmpl_inst = 0;
                 if (named != 0 && p->nodes.data[named].kind == NodeKind::Name && !tok_is(s, p->nodes.data[named].tok + 1, Tok::Less) &&
-                    resolve_name(t, p->nodes.data[named], &tmpl, &tmpl_inst) && p->decls.data[tmpl].kind == DeclKind::FunctionTemplate) {
+                    resolve_name(t, p->nodes.data[named], &tmpl, &tmpl_inst) && templates_only(s, tmpl)) {
+                    // (A plain function of the name beside them is one of a set of functions, below.)
                     template_at = argc;
                     template_name = named;
                     args[argc] = prvalue(type_builtin(s, Builtin::NullPtr));

@@ -3238,9 +3238,17 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             if (fd.kind != DeclKind::Field) continue;
             // (A designated list names its fields, in their order; one not named deduces nothing.)
             if (names != nullptr && fd.name != names[i]) continue;
-            if ((fd.flags & kDeclPack) || args[i].type == 0 || args[i].is_list) return 0;
+            if (fd.flags & kDeclPack) return 0;
             QualType param = decl_type_written(s, c);
             if (param == 0) return 0;
+            if (args[i].is_list) {
+                // (A list in braces for a member that is no array initializes it whole and deduces
+                // nothing from it, "Out{{1, 2}, 3}" of "struct Out { In<T> in; T c; }".)
+                if (type_of(s, canonical(s, param)).kind == TypeKind::Array) return 0;
+                ++i;
+                continue;
+            }
+            if (args[i].type == 0) return 0;
             if (is_unresolved(s, param)) fits = deduce_from_argument(&deduction, param, args[i]);
             ++i;
         }

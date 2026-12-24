@@ -1708,6 +1708,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
             c.pads.push(LoopPad{at, size});
             pad_nops(&c.a, size);
             c.aligned = true;
+            c.line_from = asm_at(&c.a);  // (a breakpoint on the loop's first line is hit in every round)
         }
         c.block_start[c.block] = asm_at(&c.a);
         if (c.at) enter_block(&c);

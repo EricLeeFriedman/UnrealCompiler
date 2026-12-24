@@ -339,7 +339,13 @@ void write_block_before(Rewrite* w, u32 loop) {
     const Loop& l = h->loops.data[loop];
     const u32 header = h->g.order.data[l.header];
     const Block& block = h->in.blocks[header];
-    const u32 loc = h->in.locs ? h->in.locs[block.first_inst + block.inst_count - 1] : 0;
+    // It is of the line that goes to the loop: a breakpoint on one inside is to stop in every round.
+    u32 loc = 0;
+    for (u32 k = h->g.first_pred[l.header]; k < h->g.first_pred[l.header + 1] && h->in.locs && !loc; k++) {
+        const u32 from = h->g.preds[k];
+        const Block& before = h->in.blocks[h->g.order.data[from]];
+        if (!is_inside(h, h->loop_of[from], loop)) loc = h->in.locs[before.first_inst + before.inst_count - 1];
+    }
     body_open(out);
     for (u32 i = block.first_inst; l.outside > 1 && h->in.insts[i].op == OP_PHI; i++) {
         const Inst& phi = h->in.insts[i];

@@ -109,6 +109,39 @@ def blocks(frontend, backend, work):
     return None if found == BLOCKS_TREE else f"{found}, not {BLOCKS_TREE}"
 
 
+LOOPS = """\
+int g(int);
+void h();
+int work(int* p, int n) {
+    int total = 0;
+    int i = 0;
+    while (i < n) {
+        int v = p[i];       // 7
+        total += g(v);
+        if (total > 100) {
+            h();
+            total -= 5;
+        }
+        i++;                // 13
+    }
+    for (int k = 0; k < n; k++)
+        total ^= p[k];      // 16
+    return total;
+}
+"""
+
+
+def loops(frontend, backend, work):
+    """What is wrong with the lines of optimized loops, or None: a breakpoint goes to a line's first code, and one inside a loop is to stop in
+    every round, so what the optimizer puts before the loop, and what aligns it, must be of another line."""
+    modules.module_of(frontend, work, "loops", LOOPS)
+    subprocess.run([backend, "compile", "--opt", str(work / "loops.ll"), "-o", str(work / "loops.obj")], timeout=60, check=True)
+    f, = compare_debug_info.DebugInfo((work / "loops.obj").read_bytes(), True).functions.values()
+    found = [(line, at) for at, _, line in f.lines if line in (7, 8, 9, 10, 11, 13, 16)]
+    aligned = all(at % 16 == 0 for line, at in found if line in (7, 16))
+    return None if [line for line, _ in found] == [7, 8, 9, 10, 11, 13, 16] and aligned else f"their lines are at {found}"
+
+
 INLINED = """\
 int g(int);
 struct Pair {
@@ -206,6 +239,7 @@ def main():
                     failures += 1
                     print(f"case {name}{', optimized' if optimize else ''}: {wrong}")
     for what, wrong in (("many variables", many_variables(frontend, backend, work)), ("blocks", blocks(frontend, backend, work)),
+                        ("loops", loops(frontend, backend, work)),
                         ("inlined calls", inlined(frontend, backend, work))):
         if wrong:
             failures += 1

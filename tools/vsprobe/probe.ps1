@@ -63,10 +63,10 @@ try {
             foreach ($bp in $debugger.Breakpoints) { Say @($name, "$line", "breakpoint", "$($bp.FileLine)", "$($bp.FunctionName)", "children $($bp.Children.Count)"); foreach ($c in $bp.Children) { Say @($name, "$line", "bound", "$($c.FileLine)", "$($c.FunctionName)", "$($c.Address)") } }
             $n = 0
             foreach ($frame in @($debugger.CurrentThread.StackFrames)) {
-                if ($n -ge 5) { break }
+                if ($n -ge 5 -or $frame.FunctionName -match "invoke_main|scrt") { break }
                 $at = ""; try { $at = ([EnvDTE90a.StackFrame2]$frame).LineNumber } catch { $at = "?" }
-                $debugger.CurrentStackFrame = $frame
-                $values = foreach ($e in "@rip", "a", "made", "holder.kept", "twice", "result", "i") { $x = $debugger.GetExpression($e, $false, 10000); "$e=$(if ($x.IsValidValue) { $x.Value } else { '-' })" }
+                try { $debugger.CurrentStackFrame = $frame } catch { Say @($name, "$line", "frame $n", $frame.FunctionName, "not selected") }
+                $values = foreach ($e in "@rip", "a", "made", "holder.kept", "twice", "result", "i") { try { $x = $debugger.GetExpression($e, $false, 10000); "$e=$(if ($x.IsValidValue) { $x.Value } else { '-' })" } catch { "$e=?" } }
                 Say @($name, "$line", "frame $n", $frame.FunctionName, "line $at", ($values -join " "))
                 $n++
             }

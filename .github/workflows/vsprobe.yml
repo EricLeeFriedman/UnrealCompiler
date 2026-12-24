@@ -23,11 +23,12 @@ jobs:
             Copy-Item tools\vsprobe\prog.cpp C:\dbg\$n
             Push-Location C:\dbg\$n
             if ($n -eq "msvc") { cl /nologo /c /O2 /Ob2 /Z7 /Zo /MD prog.cpp /Foprog.obj } else { Copy-Item "$env:GITHUB_WORKSPACE\tools\vsprobe\$n.bin" prog.obj }
-            link /nologo /debug /incremental:no /opt:noref /subsystem:console /out:prog.exe /pdb:prog.pdb prog.obj msvcrt.lib ucrt.lib vcruntime.lib legacy_stdio_definitions.lib
+            link /nologo /debug /incremental:no /opt:noref /subsystem:console /map /out:prog.exe /pdb:prog.pdb prog.obj msvcrt.lib ucrt.lib vcruntime.lib legacy_stdio_definitions.lib
             .\prog.exe
             Pop-Location
           }
           dumpbin /nologo /disasm:nobytes /linenumbers C:\dbg\msvc\prog.obj | Select-Object -First 90
+          foreach ($n in "ours", "fast", "llvm", "msvc") { dumpbin /nologo /disasm C:\dbg\$n\prog.exe | Select-Object -First 70 }
           exit 0
       - name: Probe
         shell: pwsh

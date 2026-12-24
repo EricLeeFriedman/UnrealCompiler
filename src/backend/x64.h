@@ -83,7 +83,7 @@ constexpr Enc
     X_MOVQ = E_F3 | E_0F | 0x7E, X_MOVQ_ST = E_66 | E_0F | 0xD6,
     X_MOVD_TO_XMM = E_66 | E_0F | 0x6E, X_MOVD_FROM_XMM = E_66 | E_0F | 0x7E,  // (reg: the xmm; rm: the general one; E_W: movq)
     X_MOVHLPS = E_0F | 0x12, X_MOVLHPS = E_0F | 0x16,
-    X_MOVHPS = X_MOVLHPS,  // from 8 bytes of memory, to the upper half
+    X_MOVHPS = X_MOVLHPS, X_MOVHPS_ST = E_0F | 0x17,  // from 8 bytes of memory to the upper half, and back
     X_MOVMSKPS = E_0F | 0x50, X_MOVMSKPD = E_66 | E_0F | 0x50, X_PMOVMSKB = E_66 | E_0F | 0xD7,  // to a general register
     X_ADDPS = E_0F | 0x58, X_MULPS = E_0F | 0x59, X_SUBPS = E_0F | 0x5C, X_MINPS = E_0F | 0x5D, X_DIVPS = E_0F | 0x5E, X_MAXPS = E_0F | 0x5F,
     X_SQRTPS = E_0F | 0x51, X_RSQRTPS = E_0F | 0x52, X_RCPPS = E_0F | 0x53,

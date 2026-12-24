@@ -523,6 +523,18 @@ bool part_of_vector(FnCg* c, const Inst& inst, VectorPart* out) {
     return out->low || has_feature(c, FA_SSSE3);
 }
 
+bool widens_half(FnCg* c, const Inst& inst) {
+    const u32* x = c->extra + inst.a;
+    const TyInfo ti = type_info(c, inst.type);
+    if (!is_half(c, x[2]) || ti.cls != C_XMM || ti.size != 16 || is_mask(ti) || !is_value(x[0])) return false;
+    const VecInfo from = lanes_of(c, x[2]), to = lanes_of(c, inst.type);
+    if (!has_sse_lanes(to) || from.stride != to.stride) return false;
+    for (u32 k = 0; k < to.count; k++) {
+        if (x[3 + k] != ~0u && (x[3 + k] != k || k >= from.count)) return false;
+    }
+    return true;
+}
+
 bool is_aligned_16(FnCg* c, const Inst& load) {
     return ((load.flags & MEM_ALIGN) ? u64{1} << ((load.flags & MEM_ALIGN) - 1) : type_align(c->m, load.type)) >= 16;
 }
@@ -552,6 +564,13 @@ void gen_shuffle(FnCg* c, u32 i, const Inst& inst) {
         const Reg to = def_reg(c, i);
         if (one.twice && has_feature(c, FA_SSSE3)) x_rm(&c->a, X_MOVDDUP, to, mem_plus(m, 8 * one.element));
         else x_rmi(&c->a, X_PSHUFD, to, m, one.order);
+        def_done(c, i);
+        return;
+    }
+    if (widens_half(c, inst)) {
+        const Mem m = is_memory(c, x[0]) ? use_loaded(c, x[0]) : use_mem(c, x[0], x[2]);
+        consume(c, x[0]);
+        x_load(&c->a, 8, def_reg(c, i), m);
         def_done(c, i);
         return;
     }

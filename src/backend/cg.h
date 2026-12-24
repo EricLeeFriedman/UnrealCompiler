@@ -640,6 +640,7 @@ void ones(FnCg* c, Reg r);
 // `to` = x op y (with a byte after it when imm is not -1), where `to` may be y. May change XSCRATCH.
 void sse_three(FnCg* c, Enc op, Reg to, Reg x, Reg y, i32 imm = -1);
 // The 16 bytes from `at` of a vector's cell or register, in `to`: a register of ours.
+bool is_half(FnCg* c, TypeId t);  // vectors of 8 bytes, in memory
 void load_chunk(FnCg* c, Reg to, Operand o, TypeId t, u32 at);
 // 16 bytes each, `count` of them, in memory or (one) in a register.
 inline u32 chunks_of(FnCg* c, TypeId t) { return type_info(c, t).cell / 16; }
@@ -674,6 +675,9 @@ struct VectorPart {
 };
 UC_ASSERT_PLAIN_DATA(VectorPart);
 bool part_of_vector(FnCg* c, const Inst& shuffle, VectorPart* out);
+// Whether a shuffle's result is the 8 bytes of a vector in memory, as they are there, with anything above: what is made
+// is a load of 8 bytes, which leaves zeroes above.
+bool widens_half(FnCg* c, const Inst& shuffle);
 // (cg_vector_cast.cpp) Whether a cast of the part does that.
 bool casts_part(FnCg* c, const Inst& cast);
 // Whether one is made with vector instructions, not an element at a time.

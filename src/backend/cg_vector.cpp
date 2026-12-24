@@ -80,9 +80,17 @@ void sse_three(FnCg* c, Enc op, Reg to, Reg x, Reg y, i32 imm) {
     move_x(c, to, in);
 }
 
+// Whether vectors of type `t` are 8 bytes, stored so: 16 read right after would wait for the store.
+bool is_half(FnCg* c, TypeId t) {
+    const TyInfo ti = type_info(c, t);
+    if (ti.cls != C_MEM || ti.kind != TY_VECTOR || ti.cell != 16 || is_mask(ti)) return false;
+    const VecInfo v = lanes_of(c, t);
+    return has_sse_lanes(v) && v.count * v.stride == 8;
+}
+
 void load_chunk(FnCg* c, Reg to, Operand o, TypeId t, u32 at) {
     if (type_info(c, t).cls == C_XMM) load_to(c, to, o, t);
-    else x_load(&c->a, 16, to, mem_plus(use_mem(c, o, t), static_cast<i32>(at)));
+    else x_load(&c->a, is_half(c, t) ? 8 : 16, to, mem_plus(use_mem(c, o, t), static_cast<i32>(at)));
 }
 
 namespace {
@@ -843,6 +851,7 @@ bool vector_asks_first(FnCg* c, const Inst& inst) {
     i64 at = 0;
     switch (inst.op) {
         case OP_SHUFFLEVECTOR:
+            if (widens_half(c, inst)) return true;
             return has_feature(c, FA_SSSE3) && in_register(x[inst.a + 2]) && !is_mask(type_info(c, x[inst.a + 2])) &&
                    (in_register(inst.type) || (c->values[&inst - c->insts].flags & VF_DEFERRED));
         case OP_EXTRACTELEMENT: return in_register(x[inst.b]) && const_int(c, x[inst.b + 1], x[inst.b + 2], &at) && at >= 0 && at < lanes_of(c, x[inst.b]).count;

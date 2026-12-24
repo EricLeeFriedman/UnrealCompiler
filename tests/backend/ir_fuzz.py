@@ -281,13 +281,41 @@ class Module:
             self.count += 1
             place = f"%p{self.count}"
             self.lines.append(f"  {place} = getelementptr inbounds i8, ptr @memory, i64 {index}")
-        if r.random() < .5:
+        if type in VECTORS and r.random() < .4:
+            self.half(type, place)
+        elif r.random() < .5:
             self.add(f"load {type}, ptr {place}, align 1", type)
         else:
             v = self.value(type)
             if self.is_float(type):
                 v = self.bits(v, type)
             self.lines.append(f"  store {type} {v}, ptr {place}, align 1")
+
+    def half(self, type, place):
+        """Half a vector loaded, with zeroes or half of another put beside it, or half of one stored (or some other lanes)."""
+        r = self.r
+        count, element = VECTORS[type]
+        few = count // 2
+        short = f"<{few} x {element}>"
+        lanes = lambda numbers: "<" + ", ".join("i32 " + str(n) for n in numbers) + ">"
+        if r.random() < .5:
+            v = self.value(type, .05)
+            if self.is_float(type):
+                v = self.bits(v, type)
+            first = r.choice((0, few))
+            order = [r.randrange(count) for _ in range(few)] if r.random() < .25 else range(first, first + few)
+            part = self.add(f"shufflevector {type} {v}, {type} poison, <{few} x i32> {lanes(order)}")
+            self.lines.append(f"  store {short} {part}, ptr {place}, align 1")
+            return
+        part = self.add(f"load {short}, ptr {place}, align 1")
+        wide = self.add(f"shufflevector {short} {part}, {short} poison, <{count} x i32> {lanes([*range(few)] + ['poison'] * few)}")
+        for _ in range(r.choice((1, 1, 2))):
+            other = f"<{', '.join([element + ' poison'] * few + [element + ' ' + ('0.0' if element in FLOATS else '0')] * few)}>" if r.random() < .5 else self.value(type, .2)
+            if r.random() < .6:
+                self.add(f"shufflevector {type} {wide}, {type} {other}, <{count} x i32> {lanes([*range(few), *range(count + few, 2 * count)])}", type)
+            else:
+                other = self.value(type, .2)
+                self.add(f"shufflevector {type} {other}, {type} {wide}, <{count} x i32> {lanes([*range(few), *range(count, count + few)])}", type)
 
     def pointer(self):
         """Where 64 bytes are that a function may use: known, or read from memory."""

@@ -97,6 +97,10 @@ needed, for the upper half or for `pshufb`'s unused lanes, an innermost loop kee
 **Out of vectors.** The first element of an integer vector is stored from the vector's register (`store_element`). The signs of
 `x | (y & 0x20)`, which is how text is tested for ASCII, are those of `x`, and taken from it (`take_signs_early`).
 
+**Halves.** 8 bytes loaded into the lower half of a vector are one `movsd`, which reads memory itself and leaves zeroes above,
+so a shuffle that puts zeroes there is dropped (`widens_half`, `zeroes_above`). Half of a vector is stored from its register, by `movsd`
+or `movhps` (`store_part`). A vector of 8 bytes in the frame is read as 8: 16 would wait for the store that put it there (`is_half`).
+
 ## What is not generated yet
 
 A function with one of these is an error that names the function and the reason, and no object is

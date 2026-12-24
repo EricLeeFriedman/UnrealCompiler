@@ -620,6 +620,25 @@ void gen_update(FnCg* c, const Inst& store, const Inst& made) {
 
 }  // namespace
 
+void store_part(FnCg* c, const Inst& store) {
+    VectorPart part = {};
+    part_of_vector(c, c->insts[op_payload(store.a) - 1], &part);
+    const u32 size = type_info(c, store.type).store;
+    const Mem m = data_address(c, store.b, store.flags);
+    Reg from = use_reg(c, part.vector, part.type);
+    bool high = size == 8;
+    for (u32 k = 0; k < 8; k++) high &= part.bytes[k] == 0xFF || part.bytes[k] == k + 8;
+    if (!part.low && !high) {
+        const Reg own = take_x(c);
+        shuffle_bytes(c, own, from, from, part.bytes, false);
+        from = own;
+    }
+    if (!part.low && high) x_rm(&c->a, X_MOVHPS_ST, from, m);
+    else x_store(&c->a, size, m, from);
+    consume(c, store.a);
+    consume_address(c, store.b);
+}
+
 void gen_store(FnCg* c, u32 i, const Inst& inst) {
     (void)i;
     Asm* a = &c->a;
@@ -647,6 +666,7 @@ void gen_store(FnCg* c, u32 i, const Inst& inst) {
         consume_address(c, inst.b);
         return;
     }
+    if (is_deferred(c, inst.a, OP_SHUFFLEVECTOR)) return store_part(c, inst);
     if (is_value(inst.a) && (value_of(c, inst.a)->flags & VF_DEFERRED)) return gen_update(c, inst, c->insts[op_payload(inst.a) - 1]);
     check_whole_bytes(c, inst.type);
     if (is_bool_vector(c, inst.type)) {

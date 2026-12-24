@@ -37,7 +37,8 @@ struct Slot {
     u8 escaped;         // its address is where other code may find it
     u8 read;            // something loads from it, or copies
     u8 somewhere;       // it is used at an offset that is not known
-    u32 escape_place, escape_inst;  // the first in the order of places that lets it out
+    u32 escape_place, escape_inst;  // the first in the order of places that lets it out, but for those with Rebuild::leaves
+    u32 leave_place, leave_inst;    // and the first of these
     Array<Part> parts;  // in no order
 };
 enum : u8 { AC_LOAD, AC_STORE, AC_COPY };
@@ -83,6 +84,7 @@ struct Rebuild {
     u32* next_var;      // by variable: another one in the same slot
     Array<u32> slot_of; // by part, when var_in is there: its slot
     u32 *first_part_phi, *part_phis;  // by place: the parts that have a phi there
+    u8* leaves;         // by place: all ways from it leave the function by an exception, or end the program
     u32* loop_end;      // by place that something later in the order may come back to: the last place of all such, plus one
     // The walk.
     u32 here;           // the block being written, and the instruction of `in`
@@ -379,7 +381,11 @@ void find_access(Rebuild* r, u32 i, u32 place, Operand address, u8 kind) {
 void escape(Rebuild* r, u32 i, u32 place, Operand o) {
     if (!is_value(o) || !r->root[op_payload(o) - 1]) return;
     Slot* s = &r->slots.data[r->root[op_payload(o) - 1] - 1];
-    if (!s->escaped) {
+    if (!s->escaped) s->escape_place = s->leave_place = OPT_NONE;
+    if (r->leaves[place] && s->leave_place == OPT_NONE) {
+        s->leave_place = place;
+        s->leave_inst = i;
+    } else if (!r->leaves[place] && s->escape_place == OPT_NONE) {
         s->escape_place = place;
         s->escape_inst = i;
     }
@@ -425,6 +431,19 @@ bool find_copy(Rebuild* r, u32 i, u32 place, u8 intrinsic) {
         r->accesses.push(Access{i, place, r->copies.count - 1, AC_COPY});
     }
     return true;
+}
+
+// From which places all ways leave the function by an exception, or end the program.
+// (Backwards in the order: a loop is not known to be such a place, which is safe.)
+void find_leaving(Rebuild* r) {
+    r->leaves = push_array_zero<u8>(r->scratch, r->g.n);
+    for (u32 b = r->g.n; b-- > 0;) {
+        const u8 end = block_end(r->in, r->g.order.data[b]).op;
+        if (end != OP_CLEANUPRET && end != OP_UNREACHABLE && end != OP_BR && end != OP_CONDBR && end != OP_SWITCH && end != OP_INVOKE) continue;
+        bool all = true;
+        for (u32 k = r->g.first_succ[b]; k < r->g.first_succ[b + 1]; k++) all &= r->leaves[r->g.succs[k]] != 0;
+        r->leaves[b] = all;
+    }
 }
 
 // Which addresses are of which slot, and what is done with them.
@@ -1235,8 +1254,12 @@ bool is_local(const Rebuild* r, Operand object) {
     const u32 slot = r->sides.data[op_payload(object) - 1].slot;
     if (!slot) return false;
     const Slot& s = r->slots.data[slot - 1];
-    if (!s.escaped || s.escape_place >= max_of(r->loop_end[r->here], r->here + 1)) return true;
-    return s.escape_place == r->here && !r->loop_end[r->here] && r->now < s.escape_inst;
+    if (!s.escaped) return true;
+    // (What a clean-up is given on the way out is not known to what runs when nothing was thrown.)
+    const bool leaves = r->leaves[r->here] && s.leave_place < s.escape_place;
+    const u32 place = leaves ? s.leave_place : s.escape_place;
+    if (place >= max_of(r->loop_end[r->here], r->here + 1)) return true;
+    return place == r->here && !r->loop_end[r->here] && r->now < (leaves ? s.leave_inst : s.escape_inst);
 }
 // The places from the head of a loop to its end, and all that such stretches have in common, are one.
 void find_loop_ends(Rebuild* r) {
@@ -1521,7 +1544,8 @@ void store(Rebuild* r, TypeId type, Operand value, Operand address, u16 flags) {
     forget(r, w);
     u32 at = put(r, make_inst(OP_STORE, type, value, address));
     r->out->insts.data[at].flags = flags;
-    if (whole) remember(r, w, type, value);
+    const bool zeroes = value == zero_of(m, type);  // (of which any part is known too)
+    if (whole) remember(r, w, zeroes ? T_VOID : type, zeroes ? 0 : value);
 }
 
 // ---- the walk -------------------------------------------------------------------------------------
@@ -1760,13 +1784,48 @@ bool counts_up(Rebuild* r, u32 b, u32 i) {
     return true;
 }
 
+// Whether phi `k` of a block all of whose edges are written is given the same computation on each, of what is there before:
+// that instruction, which promises what all of them do, or one that is nothing. As where both sides of a branch take one
+// object's address.
+// (Not in a handler's or a clean-up's block: nothing but phis may come before its pad.)
+Inst one_computation(const Rebuild* r, u32 b, u32 k) {
+    const u32 width = 1 + r->phi_count[b];
+    const Operand* edge = r->incoming + r->first_incoming[b];
+    const Inst* insts = r->out->insts.data;
+    if (r->arrived[b] < 2 || !is_value(edge[1 + k])) return {};
+    if (op_is_pad(r->in.insts[r->in.blocks[r->g.order.data[b]].first_inst + r->in_phis[b]].op)) return {};
+    Inst made = insts[op_payload(edge[1 + k]) - 1];
+    if (!((made.op >= OP_ADD && made.op <= OP_BITCAST) || made.op == OP_PTRADD) || !is_there(r, made.a, b)) return {};
+    const bool one = made.op >= OP_TRUNC && made.op <= OP_BITCAST;  // (`b` is a type)
+    if (!one && !is_there(r, made.b, b)) return {};
+    for (u32 e = 1; e < r->arrived[b]; e++) {
+        const Operand v = edge[u64{e} * width + 1 + k];
+        if (!is_value(v)) return {};
+        const Inst& other = insts[op_payload(v) - 1];
+        if (other.op != made.op || other.sub != made.sub || other.type != made.type || other.a != made.a || other.b != made.b) return {};
+        made.flags &= other.flags;
+    }
+    return made;
+}
+
 void write_phis(Rebuild* r, u32 b, bool header) {
     u32 count = r->phi_count[b], width = 1 + count;
     const Operand* edge = r->incoming + r->first_incoming[b];
     u32 first = r->in.blocks[r->g.order.data[b]].first_inst;
+    const auto give = [&](u32 k, Operand value) {
+        if (k < r->in_phis[b]) r->map[first + k] = value;
+        else put_part(r, r->part_phis[r->first_part_phi[b] + k - r->in_phis[b]], value);
+    };
+    Inst* computed = header || !count ? nullptr : push_array_zero<Inst>(r->scratch, count);
+    bool any = false;
     for (u32 k = 0; k < count; k++) {
         r->loc = k < r->in_phis[b] && r->in.locs ? r->in.locs[first + k] : 0;
         Operand value = header ? 0 : one_value(r, b, k);
+        if (!value && !header && opt_on(r->o, OPT_REUSE)) computed[k] = one_computation(r, b, k);
+        if (!value && !header && computed[k].op && opt_may(r->o, OPT_REUSE)) {
+            any = true;
+            continue;
+        }
         if (!value) {
             Array<u32>* x = &r->out->extra;
             u32 pairs = header ? pred_count(r, b) : r->arrived[b];
@@ -1784,8 +1843,16 @@ void write_phis(Rebuild* r, u32 b, bool header) {
             }
             value = op_value(at + 1);
         }
-        if (k < r->in_phis[b]) r->map[first + k] = value;
-        else put_part(r, r->part_phis[r->first_part_phi[b] + k - r->in_phis[b]], value);
+        if (computed) computed[k] = {};
+        give(k, value);
+    }
+    for (u32 k = 0; k < count && any; k++) {
+        const Inst made = computed[k];
+        if (!made.op) continue;
+        r->loc = k < r->in_phis[b] && r->in.locs ? r->in.locs[first + k] : 0;
+        r->found_more |= made.op == OP_PTRADD && is_value(made.a) && r->out->insts.data[op_payload(made.a) - 1].op == OP_ALLOCA;
+        const u32 before = r->out->extra.count;
+        give(k, settle(r, put(r, made), before));
     }
 }
 
@@ -2319,7 +2386,11 @@ void write_inst(Rebuild* r, u32 i) {
             r->map[i] = op_value(copy(r, i) + 1);
             forget_shared(r);
             // (These may write a slot whose address went nowhere else.)
-            if (inst.op == OP_ATOMICRMW || inst.op == OP_CMPXCHG || inst.op == OP_VA_ARG) r->known_count = 0;
+            if (inst.op == OP_VA_ARG) r->known_count = 0;
+            if (inst.op == OP_ATOMICRMW || inst.op == OP_CMPXCHG) {
+                const Inst& made = r->out->insts.last();
+                forget(r, where_is(r, inst.op == OP_ATOMICRMW ? made.a : r->out->extra.data[made.a], type_size(r->m, made.type)));
+            }
             return;
         case OP_GEP:
             if (opt_on(r->o, OPT_FOLD) && write_index(r, i)) return;
@@ -2517,6 +2588,7 @@ bool opt_rebuild(Opt* o, const View& in, Body* out) {
     r->slots.init(r->scratch, 32);
     r->copies.init(r->scratch, 16);
     r->accesses.init(r->scratch, in.inst_count / 2 + 16);
+    find_leaving(r);
     find_uses(r);
     find_loop_ends(r);
     find_vars(r);

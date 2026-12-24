@@ -156,7 +156,8 @@ call changes all, but takes what it passes from wherever that is, so a value may
 uses it, and from the call that returns it) and the temporaries leave them free: `count_temporaries` finds how many each block has at once. Where an
 instruction has too few after all, the function is generated again with one fewer lent in that block, and if that fails with none. A phi that is written
 after a branch has chosen its way (`written_on_the_way`) may have the register of what only the other way needs, so what
-follows a loop costs the loop no register. An argument stays where it arrives when it can (`arrives_in`), and what is
+follows a loop costs the loop no register. An argument stays where it arrives when it can (`arrives_in`); one that comes on the
+stack is used from where the caller put it (`INCOMING_SLOT`), unless a call at the function's end puts its own there (`reuses_arguments`). What is
 returned is made in `rax` or `xmm0` (`returned_registers`), so a small function that calls nothing saves no register. An operand that is used once, by an instruction that makes its result in
 that operand's register, asks for the register the result will have. Of two operands that may change places it is
 the one that is not kept: `mask & (n + 1)`. A value that is only on the stack is used from there by arithmetic and compares. A number of 32 bits that is

@@ -445,7 +445,7 @@ The optimizer may lose no test that passes without it. Where CI runs it:
 | Backend optimizer passes (`backend-passes.yml`) | the Linux suites once for each pass, with that pass off (`UCC_OPT_FLAGS`) |
 
 The last one takes about two hours of runners, so it is not part of a pull request: it runs after merges
-into `backend`, two passes at a time, and only the newest merge waits its turn.
+into `main`, two passes at a time, and only the newest merge waits its turn.
 
 ## What it costs
 

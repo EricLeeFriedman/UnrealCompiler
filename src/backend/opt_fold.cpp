@@ -666,6 +666,30 @@ bool ask_exchange(Folder* f) {
     return false;
 }
 
+// Whether two addresses are in two objects of which one at least is a stack slot, the other that or a variable.
+bool is_apart(const Folder* f, Operand a, Operand b) {
+    const Operand addresses[2] = {a, b};
+    Operand objects[2] = {};
+    u32 slots = 0;
+    for (u32 k = 0; k < 2; k++) {
+        i64 offset = 0;
+        address_of(f->m, f->b->insts.data, addresses[k], &objects[k], &offset);
+        const Inst* made = made_by(f, objects[k]);
+        u64 size = 0;
+        if (made && made->op == OP_ALLOCA && fixed_alloca(f->o, *made, &size)) {
+            slots++;
+        } else if (op_kind(objects[k]) == OPK_GLOBAL && f->m->symbols.data[op_payload(objects[k])].kind == SYM_VARIABLE &&
+                   (f->m->symbols.data[op_payload(objects[k])].flags & SF_DEFINED)) {
+            size = f->m->variables.data[f->m->symbols.data[op_payload(objects[k])].body].size;
+        } else {
+            return false;
+        }
+        // (One behind the end may be where the other starts.)
+        if (offset < 0 || static_cast<u64>(offset) >= size) return false;
+    }
+    return slots && objects[0] != objects[1];
+}
+
 Operand fold_icmp(Folder* f) {
     Module* m = f->m;
     Inst* inst = f->inst;
@@ -694,7 +718,16 @@ Operand fold_icmp(Folder* f) {
     if (!has_b && t == T_PTR && (inst->sub == P_EQ || inst->sub == P_NE)) {
         // Two addresses made from one are the same when what was added is.
         Place p = {}, q = {};
-        if (!places_of(f, inst->a, inst->b, &p, &q)) return 0;
+        if (!places_of(f, inst->a, inst->b, &p, &q)) {
+            if (is_apart(f, inst->a, inst->b)) return op_imm(inst->sub == P_NE);
+            // Two that are as far from two others are the same when those are, as the members of two objects.
+            const Inst *x = made_by(f, inst->a), *y = made_by(f, inst->b);
+            i64 far = 0, too = 0;
+            if (!x || !y || x->op != OP_PTRADD || y->op != OP_PTRADD || !int_value(m, x->b, x->type, &far) || !int_value(m, y->b, y->type, &too) || far != too) return 0;
+            inst->a = x->a;
+            inst->b = y->a;
+            return fold_icmp(f);
+        }
         if (p.index == q.index && p.scale == q.scale) return op_imm((p.distance == q.distance) == (inst->sub == P_EQ));
         if (p.distance != q.distance) return 0;
         const Place& more = p.index ? p : q;

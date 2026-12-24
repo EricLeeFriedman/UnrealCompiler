@@ -1,0 +1,46 @@
+// An address as a number of 8 bytes is the linker's to fill in: an object made earlier when the program starts reads it.
+typedef unsigned long long Number;
+struct Pair { int a, b; };
+struct First { int x; };
+struct Second { int y; };
+struct Both : First, Second { int z; };
+enum class Key : Number {};
+struct Early { Number got[10]; Early(); };
+Early early;
+extern Pair pair;
+extern int items[4];
+extern Both both;
+int function(int n) { return n + 3; }
+extern const Number table[2];
+const Number table[2] = {(Number)&pair.a, (Number)&pair.b};
+struct Holder { static const Number member; };
+const Number Holder::member = (Number)(items + 1);
+template<class T> struct Each { static Number at; static T it; };
+template<class T> Number Each<T>::at = (Number)&Each<T>::it;
+template<class T> T Each<T>::it;
+Number added = 4 + (Number)&items[1];
+Number taken = (Number)&items[3] - 4;
+Number called = reinterpret_cast<Number>(&function);
+Key key = (Key)(Number)&pair.b;
+long long base = (long long)(Second*)&both;
+void* back = (void*)((Number)&items[1] + 4);
+int narrow = (int)(Number)&pair;
+Number masked = (Number)&pair & ~7ull;
+Early::Early() {
+    got[0] = table[0]; got[1] = table[1]; got[2] = Holder::member; got[3] = added; got[4] = taken;
+    got[5] = called; got[6] = (Number)key; got[7] = base; got[8] = (Number)back; got[9] = Each<int>::at;
+}
+Pair pair;
+int items[4];
+Both both;
+int run() {
+    static const Number local[] = {(Number)&pair.b, 5};
+    const Number* seen = local;
+    const Number wanted[10] = {(Number)&pair, (Number)&pair.b, (Number)&items[1], (Number)&items[2], (Number)&items[2],
+                               (Number)&function, (Number)&pair.b, (Number)(Second*)&both, (Number)&items[2], (Number)&Each<int>::it};
+    int right = 0;
+    for (int i = 0; i < 10; ++i) right = right * 2 + (early.got[i] == wanted[i]);
+    right = right * 2 + (seen[0] == wanted[1] && seen[1] == 5);
+    right = right * 2 + (narrow == (int)(Number)&pair && masked == ((Number)&pair & ~7ull));
+    return right;
+}

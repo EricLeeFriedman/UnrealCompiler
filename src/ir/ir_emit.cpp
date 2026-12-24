@@ -32244,7 +32244,49 @@ static bool complex_constant(Emit* e, u32 node, double* re, double* im, u32 dept
     }
 }
 
-static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth = 0) {
+static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth = 0);
+
+// An address as a number of 8 bytes, "(uintptr_t)&Global", and a constant added to or taken from one: the linker's to fill in,
+// with the bytes a pointer there would have. False for anything else.
+static bool image_address_number(Emit* e, ConstImage* image, u32 node, u64 offset, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (depth > 16) return false;
+    for (u32 steps = 0; steps < 8 && node != 0 && p->nodes.data[node].kind == NodeKind::Paren; ++steps) node = p->nodes.data[node].first;
+    if (node == 0) return false;
+    const Expr typed = body_expr(&e->typer, node);
+    if (typed.type == 0 || is_unresolved(s, typed.type) || is_overloaded(e, node)) return false;
+    const Scalar sc = scalar_of(s, typed.type);
+    if (sc.kind != kInt || sc.bits != 64) return false;
+    const Node n = p->nodes.data[node];
+    if ((n.kind == NodeKind::CStyleCast || (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) != Kw::dynamic_cast_)) && n.last != 0) {
+        const Expr given = body_expr(&e->typer, n.last);
+        if (given.type == 0 || is_unresolved(s, given.type)) return false;
+        const Type gc = canonical_type(s, given.type);
+        QualType pointer = pointer_of(e, n.last);
+        if (gc.kind == TypeKind::Function) pointer = type_pointer(s, canonical(s, given.type) & ~kQualMask);
+        if (pointer != 0) return image_scalar(e, image, pointer, n.last, offset, depth + 1);
+        return image_address_number(e, image, n.last, offset, depth + 1);
+    }
+    const Tok op = n.kind == NodeKind::Binary ? static_cast<Tok>(n.op) : Tok::Eof;
+    if ((op != Tok::Plus && op != Tok::Minus) || n.first == 0 || n.first == n.last) return false;
+    Value by = {};
+    Why why = Why::None;
+    u32 address = n.first;
+    if (!scalar_node(s, n.last, e->typer.env, &by, &why)) {
+        if (op == Tok::Minus || !scalar_node(s, n.first, e->typer.env, &by, &why)) return false;
+        address = n.last;
+    }
+    if (by.object != 0) return false;
+    const u32 before = image->address_at.count;
+    if (!image_address_number(e, image, address, offset, depth + 1) || image->address_at.count != before + 1) return false;
+    Str* at = &image->address_of.data[before];
+    const u64 distance = constant_bits(by, sc);
+    *at = constant_address(e, *at, op == Tok::Minus ? 0 - distance : distance);
+    return true;
+}
+
+static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth) {
     if (e->s->p->lang_c && depth <= 8) {
         QualType member_type = 0;
         u32 item = literal_member(e, node, &member_type, 0);
@@ -32506,7 +32548,9 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
         Expr from = by_cast ? body_expr(&e->typer, cn.last) : Expr{};
         const Type fc = from.type != 0 && !is_unresolved(s, from.type) ? canonical_type(s, from.type) : Type{};
         if ((fc.kind == TypeKind::Builtin && builtin_is_integer(fc.builtin)) || fc.kind == TypeKind::Enum) {
-            if (!scalar_node(s, cn.last, e->typer.env, &value, &why) || value.object != 0) return false;
+            // (Or from an address's number, "(void*)((uintptr_t)&Items[1] + 4)".)
+            if (!scalar_node(s, cn.last, e->typer.env, &value, &why)) return image_address_number(e, image, cn.last, offset, depth);
+            if (value.object != 0) return false;
             Scalar wide = {};
             wide.kind = kInt;
             wide.bits = 64;
@@ -32516,6 +32560,8 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
         }
     }
     if (!scalar_node(s, node, e->typer.env, &value, &why)) {
+        if (sc.kind == kInt && sc.bits == 64 && image_address_number(e, image, node, offset, depth)) return true;
+        if (e->why != nullptr) return false;
         // A number of floating type for an integer, "static int32 GNetPingICMPInterval = 5.0;":
         // its whole part, where it fits (the evaluator keeps floating values to itself).
         double d = 0;

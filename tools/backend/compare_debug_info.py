@@ -49,6 +49,7 @@ S_FRAMEPROC, S_OBJNAME, S_THUNK32, S_COMPILE3, S_LPROC32_ID, S_GPROC32_ID, S_PRO
 S_UDT, S_LOCAL, S_BUILDINFO, S_BLOCK32, S_END, S_INLINESITE, S_INLINESITE_END = 0x1108, 0x113E, 0x114C, 0x1103, 0x6, 0x114D, 0x114E
 # Where a variable is, by the size of what comes before the stretch of code: in a register, in the frame, near a register.
 PLACES = {0x1141: 4, 0x1142: 4, 0x1143: 8, 0x1145: 8}
+S_CONSTANT, NUMBERS = 0x1107, {0x8002: "<H", 0x8004: "<I", 0x800A: "<Q"}
 S_GLOBALS = {0x110C: "data of this module", 0x110D: "data", 0x1112: "thread data of this module", 0x1113: "thread data"}
 S_PLACES = range(0x113F, 0x1146)
 IS_PARAMETER, IS_OPTIMIZED_OUT = 1, 0x100
@@ -124,6 +125,7 @@ class DebugInfo:
         self.placeless = 0   # variables that are said to be optimized out
         self.named = set()   # (name, type) that go with no function
         self.globals = []    # (name, type, kind, symbol, offset, in a section that goes with another) of those outside functions
+        self.constants = []  # (name, type, value) of variables that are not in the object
         self.build = None
         self.read_types()
         tables = []
@@ -365,6 +367,16 @@ class DebugInfo:
                 (inside.statics if inside else self.globals).append(variable)
                 if around:
                     around[-1][2].append(variable[0])
+            elif kind == S_CONSTANT and self.strict:
+                value, = struct.unpack_from("<H", data, p + 4)
+                name = p + 6
+                if value >= 0x8000:
+                    if value not in NUMBERS:
+                        raise BadObject("a constant is a number of kind %#x" % value)
+                    layout = NUMBERS[value]
+                    value, = struct.unpack_from(layout, data, name)
+                    name += struct.calcsize(layout)
+                self.constants.append((text(name), self.type_number(struct.unpack_from("<I", data, p)[0]), value))
             elif kind == S_UDT:
                 (inside.named if inside else self.named).add((text(p + 4), self.type_number(struct.unpack_from("<I", data, p)[0])))
             elif kind == S_BUILDINFO:

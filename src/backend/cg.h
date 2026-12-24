@@ -57,6 +57,8 @@ struct Value {
 };
 UC_ASSERT_PLAIN_DATA(Value);
 constexpr i32 NO_SLOT = -1;
+constexpr i32 INCOMING_SLOT = INT32_MIN;  // plus an offset: not in the function's frame, but among the arguments its caller put on the stack
+constexpr bool is_incoming(i32 slot) { return slot < INCOMING_SLOT / 2; }
 
 // base + index << scale + disp
 struct Fold {
@@ -420,7 +422,11 @@ inline Reg home_reg(const FnCg* c, const Value* v) {
     return var.doubled && c->part ? NO_REG : var.reg;
 }
 inline Reg frame_base(const FnCg* c) { return c->dynamic_stack || c->part ? RBP : RSP; }
-inline Mem frame_mem(const FnCg* c, i32 offset) { return mem_base(frame_base(c), offset); }
+inline Mem frame_mem(const FnCg* c, i32 offset) {
+    Mem m = mem_base(frame_base(c), is_incoming(offset) ? offset - INCOMING_SLOT : offset);
+    if (is_incoming(offset)) m.kind = MEM_INCOMING;
+    return m;
+}
 // A place of 8 or 16 bytes (or `size`, rounded up) until the end of this instruction.
 i32 temp_slot(FnCg* c, u32 size);
 
@@ -705,6 +711,8 @@ bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, 
 u32 find_x86_intrinsic(Str name);  // `name` is what comes after "llvm.x86."; ~0: not one we generate
 // True for an intrinsic that turns into a call of a library function, or may.
 bool intrinsic_calls(u32 which);
+// Of one of these: it copies or sets memory of a size so small that it is done here, without a call.
+bool copies_here(FnCg* c, u32 which, const CallArg* args);
 // True for one that does nothing with its arguments, which are then not uses.
 bool intrinsic_ignores_arguments(u32 which);
 

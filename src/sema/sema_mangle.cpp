@@ -2309,6 +2309,7 @@ const char* operator_code(u32 name) {
     if (name == kNameOperatorDelete) return "3";
     if (name == kNameOperatorNewArray) return "_U";
     if (name == kNameOperatorDeleteArray) return "_V";
+    if (name == kNameOperatorCoAwait) return "__L";
     if (name == kNameOperatorCall) return "R";
     if (name == kNameOperatorSubscript) return "A";
     if (name == kNameConversion) return "B";  // the type it converts to is its return type

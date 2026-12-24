@@ -969,6 +969,7 @@ struct Coroutine {
     Expr final;
     CoCall return_void;       // 0 if the promise has none
     CoCall unhandled_exception;
+    CoCall allocation_failure; // "get_return_object_on_allocation_failure", or 0 if it has none
 };
 UC_ASSERT_PLAIN_DATA(Coroutine);
 
@@ -1007,6 +1008,10 @@ bool body_coroutine(Typer* t, Coroutine* out);
 // parameters as lvalues; `count` of them), or given the size alone. `used` is how many it takes,
 // or 0 (out zero) where the promise has none: the global one. False where it has one that takes
 // neither.
+// The promise's constructor taking the coroutine's parameters (the object first, for a member), as
+// lvalues, `args`; false if none takes them, and the promise is made with no arguments
+// ([dcl.fct.def.coroutine]/5).
+bool coroutine_promise_constructor(Typer* t, const Coroutine& co, const Expr* args, u32 count, CoCall* out);
 bool coroutine_allocation(Typer* t, const Coroutine& co, const Expr* args, u32 count, CoCall* out, u32* used);
 // And the one it is freed by: the promise's operator delete, given the address and the size where
 // it takes that (`sized`); 0 where the promise has none: the global one, with the size.

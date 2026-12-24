@@ -1936,7 +1936,6 @@ lldb/test/API/tools/lldb-server/libraries-svr4/main.cpp
 lldb/test/API/tools/lldb-server/libraries-svr4/svr4lib_a.cpp
 lldb/test/API/tools/lldb-server/libraries-svr4/svr4lib_b_quote.cpp
 lldb/test/API/tools/lldb-server/memory-allocation/main.c
-lldb/test/API/tools/lldb-server/register-reading/main.cpp
 lldb/test/API/tools/lldb-server/registers-target-xml-reading/main.cpp
 lldb/test/API/tools/lldb-server/signal-filtering/main.cpp
 lldb/test/API/tools/lldb-server/thread-name/main.cpp

@@ -1,0 +1,40 @@
+// "template <const int& R>" is given the variable, not its value: two constants of one value are two arguments, and their
+// addresses can be asked for. For a parameter that is no reference the same name is the value.
+// run: 6
+const int k = 7;
+const int m = 7;
+int counter = 3;
+template <const int& R> struct T {
+    static int count;
+    const int* address() { return &R; }
+    int value() { return R; }
+};
+template <const int& R> int T<R>::count = 0;
+template <const int& R> int read() { return R; }
+template <int N> int number() { return N; }
+template <class T, T V> int typed() { return V; }
+template <auto& R> int any() { return static_cast<int>(R); }
+template <auto V> int any_value() { return V; }
+struct Q { static constexpr double d = 2.5; };
+template <const double& R> double real() { return R; }
+
+template <const int& R = k> struct ByDefault { const int* address() { return &R; } };
+template <const int& R = m> const int* by_default() { return &R; }
+const int below = -1;
+template <unsigned N> int fits(int) { return 1; }
+template <int N> int fits(long) { return 2; }
+
+int run() {
+    int right = 0;
+    T<k>::count = 1;
+    T<m>::count = 2;
+    right += T<k>::count == 1 && T<m>::count == 2;
+    right += T<k>{}.address() == &k && T<m>{}.address() == &m && T<k>{}.value() == 7;
+    right += read<k>() == 7 && number<k>() == 7 && number<k + 1>() == 8 && typed<long, k>() == 7 && any_value<k>() == 7;
+    static const int local = 9;
+    counter = 5;
+    right += read<local>() == 9 && any<counter>() == 5 && any<k>() == 7;
+    right += real<Q::d>() == 2.5;
+    right += ByDefault<>{}.address() == &k && by_default<>() == &m && fits<below>(0) == 2;
+    return right;
+}

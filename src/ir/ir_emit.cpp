@@ -5361,10 +5361,20 @@ Val constant_expr(Emit* e, u32 node, QualType type) {
     // (In an expansion, "(noexcept(t) && ...)": a pack named is that element's.)
     u32 outer = e->s->const_pack_at;
     e->s->const_pack_at = e->typer.pack_at;
-    bool known = scalar_node(e->s, node, e->typer.env, &value, &why);
+    const bool floating = floating_type(e->s, type);
+    bool known = floating ? eval_arg_node(e->s, node, e->typer.env, &value, &why) : scalar_node(e->s, node, e->typer.env, &value, &why);
     e->s->const_pack_at = outer;
     if (pushed != 0) e->s->pack_subs.truncate(e->s->pack_subs.count - pushed);
     if (!known) return fail(e, "an expression that should be a constant and has no value here");
+    if (floating && floating_type(e->s, value.type)) {
+        double number = 0;
+        std::memcpy(&number, &value.bits, sizeof(number));
+        Val made = {};
+        made.type = type;
+        made.scalar = scalar_of(e->s, type);
+        made.text = double_text(e->scratch, number);
+        return made;
+    }
     return constant_of(e, type, value);
 }
 

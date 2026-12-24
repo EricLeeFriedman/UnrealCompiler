@@ -576,6 +576,7 @@ struct Parser {
     u32 tentative;      // > 0: looking ahead; nothing is declared and errors only fail the attempt
     u32 property_clause;  // the "property" token of the last __declspec(property(...)) stepped over, or 0
     u32 has_properties;   // whether the program has a __declspec(property(...)) at all
+    u32 has_reference_parameters;  // ... a template parameter that is a reference, "template <const int& R>"
     u32 c_linkage;      // > 0: inside extern "C" (in C, everywhere)
     bool lang_c;        // the translation unit is C (PpOptions::lang_c)
     bool c23;           // C, and __STDC_VERSION__ is C23's or later: its keywords are on

@@ -44,6 +44,10 @@ be stopped in: do 6, 7 and 8 there.
 - Visual Studio puts a breakpoint on a line of an inlined function at the start of the function it is inlined in.
 - In optimized code, stepping into a call that was inlined can pass over it.
 - A member function whose every call was inlined is not in the program, so an expression cannot call it (`Str.Len()`).
+- In optimized code the condition of a breakpoint can read the wrong register in Visual Studio (seen in 2026, 18.13), with MSVC's
+  programs too: for a number of 32 bits or less in `EBX` (it reads `EDX`), `R12D` or `R13D`, and for a `float` or `double` in
+  any register. The variables window and the watch window are right, and so is Rider's debugger. A condition on the whole register works
+  (`@rbx == 7`). In code that is not optimized ours keeps such variables elsewhere, so conditions work there.
 - Expressions typed while an inlined function's frame is selected are evaluated in the function around it.
 
 ## Ours only

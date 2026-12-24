@@ -40,6 +40,7 @@ parts are, what is not generated yet, and how it is tested.
   the first when something in the loop jumps to it. Each time around then takes one jump instead of two, and a processor
   gets past one taken jump in a cycle at most. What is done only on a way out of the loop, and is jumped over otherwise, goes to the end of the function. Only innermost
   loops of up to 1024 bytes, in functions without exceptions.
+  A block that returns from the middle of a loop comes last in the function (`returns_from` in `order_blocks`), so the loop goes on into what follows it.
 - **Two loops that start with the same block**, one in the other, are told apart by a phi that stays as it is on the inner one's
   way back (`inner_end` in `cg_analyze.cpp`), so what the inner one uses counts for more and it is the one that is turned.
 - **Names for registers**: the low bits of a value are its own register under another name. A value made only for such a name
@@ -71,7 +72,9 @@ parts are, what is not generated yet, and how it is tested.
 
 A vector of 128 bits is in a register, and a longer or shorter one in the frame, where it is worked on
 16 bytes at a time. Which instructions may be used follows from the function's target features
-(SSSE3, SSE4.1, SSE4.2, POPCNT); with SSE2 alone the same results take a few instructions more.
+(SSSE3, SSE4.1, SSE4.2, POPCNT); with SSE2 alone the same results take a few instructions more. A function that
+does not state its features has all four (`FA_BUILD_FEATURES`): they are what every build is made for, and our frontend states a function's
+features only when it has more. What `/arch` allows beyond that comes from the command line (`Backend::more_features`).
 
 **Masks.** What a vector compare gives, `<N x i1>`, is in a register when N is 2, 4, 8 or 16: each
 i1 is all ones or all zeros in its share of the 16 bytes, which is what SSE compares make. So a
@@ -84,7 +87,8 @@ of one, and a number put into the first element of a vector that has nothing els
 `cg_analyze.cpp`), and what uses them uses the vector. A shuffle that only brings elements to where a widening conversion
 reads them is part of the conversion (`casts_part`).
 
-**A select** is one `blendvps`, `blendvpd` or `pblendvb` with SSE4.1, which reads its mask in `xmm0`. An instruction that
+**A select** is one `blendvps`, `blendvpd` or `pblendvb` with SSE4.1, which reads its mask in `xmm0`. When every
+register is taken, a value that is in `xmm0` changes places with the mask, which is not needed again, rather than go to memory (`changes_places`). An instruction that
 writes over one of its operands makes its result there, also when what follows in another block wants it (`made_in_place`).
 So a loop's running minimum, whose old value ends there, takes one register (`intrinsic_in_place`).
 
@@ -183,11 +187,32 @@ what is live on either way out of it, or given to a phi after it, is in a regist
 (`find_update`), and so is an atomic addition of which the program asks no more than whether it leaves a zero
 (`only_zero_asked`), as every release of a shared object does.
 
-**Registers of temporaries.** What a block makes for itself is in whatever caller-saved register is free. When none is,
+**Calls through a pointer.** The callee is called from the register it is in, unless an argument is put there first (`called`,
+`cg_call.cpp`), and a table of virtual functions is loaded into a register that no argument needs. A copy without a call
+(`llvm.memcpy` of a known size) adds up its addresses itself, as loads and stores do (`copied_in_place`).
+
+**The address of a result.** A function that makes its result where its caller says returns that address in `rax`. The IR does not show it, so
+each `ret` is given the address before anything else is asked (`return_address_of_result`), and it is a value like another.
+
+**One bit.** Whether a bit is set whose number is known only at run time (`x & 1 << n`, `x >> n & 1`) is a `bt` (`only_picks_bit`). What
+cuts a shift's distance to 0 to 31, or to 63, is left out: the processor does that itself (`drop_shift_masks`).
+
+**Addresses with two indexes.** `a + i + k + 8` has one index more than an instruction takes, so `a + i` is worked out in a register. Where
+several loads or stores want it, that happens once (`under_index`).
+
+**Loaded with their sign.** A number that is loaded and used with its sign in more bits as well, as a count is that is compared and
+then indexes something, is loaded with `movsx` or `movsxd` and kept once (`widen_loads`).
+
+**Registers of temporaries.** What a block makes for itself is in whatever caller-saved register is free. What the next call is passed is made in that argument's
+register, also where a variable has it in this block, if none has before the call (`is_free_to_call`). When none is,
 the value goes to memory that is not used for the longest time (`used_last`, up to 48 instructions ahead). For vectors
 and floating point there are only five such registers, so a block that puts values in memory again and again, or one
 in a loop, gets a callee-saved one more each time (`more_xmms`); and a value that is in memory is read from there by
 the instruction that uses it when no register is free.
+
+**Generated twice.** A function in which registers that were lent to values turn out to be missing is generated again, with fewer
+lent, from instructions the first time has changed already. So what the analysis changes has to give the same code when it is run on
+its own result. `ucc-backend compile --twice` generates every function twice, and the tests compare the two objects.
 
 **What may be in a register.** A value or variable that only the function itself uses keeps its
 callee-saved register: the unwinder brings those back to what they were at the call before it goes on.
@@ -226,6 +251,9 @@ everything else in the object are the same with and without them.
   register between the first and the last block that use it (`write_var_places`). A funclet finds
   those in the frame through `rbp`. A coroutine's are at an offset from its own frame, whose
   address is in a callee-saved register.
+  In code that nobody optimized (a module compiled so, or an `optnone` function) a variable keeps its place to the function's end.
+  There a number of 32 bits or less is never in `rbx`, `r12` or `r13`, nor a floating-point one in a register: Visual Studio reads
+  another register for a breakpoint's condition on it ([debugger-checks.md](debugger-checks.md)).
 - **Variables of optimized code.** The optimizer makes most variables into values and notes which one a variable, or a
   member of it, is from which instruction on (`Module::debug_notes`, [optimizer.md](optimizer.md#variables-for-the-debugger)). `cg_debug.cpp`
   carries that from block to block: where a block starts, a variable is what it is by every way there, or the phi of

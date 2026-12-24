@@ -118,7 +118,7 @@ void gen_memcpy(FnCg* c, const CallArg* args) {
             Mem to = use_address(c, args[0].value), from = use_address(c, args[1].value);
             copy_mem(c, to, from, static_cast<u32>(size));
         }
-        for (u32 k = 0; k < 3; k++) consume(c, args[k].value);
+        for (u32 k = 0; k < 2; k++) consume_address(c, args[k].value);
         return;
     }
     call_library(c, "memcpy", args, 3);
@@ -154,7 +154,7 @@ void gen_memmove(FnCg* c, const CallArg* args) {
         mov_mr(a, part, to, SCRATCH);
         mov_mr(a, part, mem_plus(to, second), r);
     }
-    for (u32 k = 0; k < 3; k++) consume(c, args[k].value);
+    for (u32 k = 0; k < 2; k++) consume_address(c, args[k].value);
 }
 
 void gen_memset(FnCg* c, const CallArg* args) {
@@ -176,7 +176,7 @@ void gen_memset(FnCg* c, const CallArg* args) {
             }
         }
     }
-    for (u32 k = 0; k < 3; k++) consume(c, args[k].value);
+    consume_address(c, args[0].value);
 }
 
 // A float or double, for which there are the instructions of a vector: it is the first lane of one.
@@ -535,13 +535,14 @@ u8 intrinsic_lane_kind(u32 which) {
 
 u32 intrinsic_x86_registers(u32 which) { return which >= X86_FIRST && which != NOT_KNOWN ? x86_registers(which - X86_FIRST) : ~0u; }
 
-bool copied_in_place(FnCg* c, const CallWords* call, u32 which) {
+u32 copied_in_place(FnCg* c, const CallWords* call, u32 which) {
     const u32 special = entry_of(which).special;
-    if (special != IN_MEMCPY && special != IN_MEMMOVE && special != IN_MEMSET) return false;
+    if (special != IN_MEMCPY && special != IN_MEMMOVE && special != IN_MEMSET) return 0;
     const CallArg* args = reinterpret_cast<const CallArg*>(reinterpret_cast<const u32*>(call) + CALL_WORDS);
     i64 size = 0, value = 0;
-    if (!const_int(c, args[2].value, args[2].type, &size) || size < 0 || size > (special == IN_MEMMOVE ? INLINE_MOVE : INLINE_COPY)) return false;
-    return special != IN_MEMSET || const_int(c, args[1].value, T_I8, &value);
+    if (!const_int(c, args[2].value, args[2].type, &size) || size < 0 || size > (special == IN_MEMMOVE ? INLINE_MOVE : INLINE_COPY)) return 0;
+    if (special != IN_MEMSET) return 2;
+    return const_int(c, args[1].value, T_I8, &value);
 }
 
 bool intrinsic_leaves_zeroes(FnCg* c, const CallWords* call, u32 which) {

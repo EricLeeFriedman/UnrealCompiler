@@ -3,7 +3,7 @@
 ; count 8: = sext i32 %v\d+ to i64$
 target triple = "x86_64-pc-windows-msvc"
 
-@numbers = global [8 x i32] [i32 3, i32 1, i32 4, i32 1, i32 5, i32 9, i32 2, i32 6]
+@numbers = global [17 x i32] [i32 3, i32 1, i32 4, i32 1, i32 5, i32 9, i32 2, i32 6, i32 0, i32 0, i32 0, i32 0, i32 0, i32 0, i32 0, i32 0, i32 0]
 @out = global [8 x i32] zeroinitializer
 
 define i32 @sum(ptr %p, i32 %from, i32 %n) noinline {
@@ -75,7 +75,7 @@ body:
   br i1 %is, label %end, label %next
 next:
   %i1 = add nsw i32 %i, 1
-  %more = icmp slt i32 %i1, 8
+  %more = icmp slt i32 %i1, 17
   br i1 %more, label %body, label %end
 end:
   %r = phi i32 [ %i, %body ], [ -1, %next ]

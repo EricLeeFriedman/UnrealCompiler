@@ -380,6 +380,18 @@ static u64 since(u64* mark) {
     return took;
 }
 
+// What the compile allows the processor besides what every build does, as run_llvm says it to clang.
+static u32 more_features(const CcCompile& cc) {
+    u32 features = 0;
+    for (Str a : cc.rest) {
+        // (AVX, or AVX2 and what came after it.)
+        if (a.len >= 9 && (a.data[0] == '/' || a.data[0] == '-') && memcmp(a.data + 1, "arch:AVX", 8) == 0) features |= a.len > 9 ? be::FA_AVX | be::FA_F16C : be::FA_AVX;
+        if (a.len >= 5 && memcmp(a.data, "-mavx", 5) == 0) features |= be::FA_AVX;
+        if (str_eq(a, str_lit("-mf16c"))) features |= be::FA_F16C;
+    }
+    return features;
+}
+
 // Our own backend in place of the LLVM step: the module's text to the compile's object, in this
 // process. `text` is followed by 16 zero bytes. Returns 0 when it made the object; kCcBackendRefused,
 // with the reason in `report` and nothing written, when it does not compile the module; or
@@ -392,6 +404,7 @@ static i32 run_ours(Arena* arena, const CcSettings& settings, const CcCompile& c
     bool ok = (thread_arenas_ready() || thread_arenas_init()) && be::backend_init(backend);
     if (!ok) snprintf(error.message, sizeof(error.message), "no memory for it");
     if (!cc.no_optimize) backend->opt = settings.optimizer;
+    backend->more_features = more_features(cc);
     ok = ok && be::backend_read(backend, text, &error);
     prof->backend_read_ns = since(&mark);
     if (ok) {

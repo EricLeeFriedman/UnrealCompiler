@@ -472,6 +472,14 @@ void load_to(FnCg* c, Reg to, Operand o, TypeId t) {
     peek_to(c, to, o, t);
 }
 
+// Whether `v`, used here for the last time, is in a register that what is in `to` can have instead of going to memory.
+static bool changes_places(const FnCg* c, Reg to, const Value& v) {
+    if (v.reg == NO_REG || v.uses != 1 || !(c->temps & reg_bit(v.reg)) || c->owner[v.reg] == 0 || &c->values[c->owner[v.reg] - 1] != &v) return false;
+    if (c->owner[to] == 0 || ((c->locked | c->taken) & (reg_bit(to) | reg_bit(v.reg)))) return false;
+    if (c->values[c->owner[to] - 1].flags & VF_IN_MEM) return false;
+    return !has_free_xmm(c);
+}
+
 void load_fixed(FnCg* c, Reg to, Operand o, TypeId t) {
     Value* v = is_value(o) ? value_of(c, o) : nullptr;
     if (v && v->reg == to) {
@@ -482,6 +490,19 @@ void load_fixed(FnCg* c, Reg to, Operand o, TypeId t) {
         } else {
             claim(c, to);
         }
+        return;
+    }
+    if (v && v->cls == C_XMM && changes_places(c, to, *v)) {
+        const Reg from = v->reg;
+        x_rr(&c->a, X_MOVAPS, XSCRATCH, to);
+        x_rr(&c->a, X_MOVAPS, to, from);
+        x_rr(&c->a, X_MOVAPS, from, XSCRATCH);
+        c->owner[from] = c->owner[to];
+        c->values[c->owner[from] - 1].reg = from;
+        c->owner[to] = op_payload(o);
+        v->reg = to;
+        c->taken |= reg_bit(to);
+        c->locked |= reg_bit(to);
         return;
     }
     claim(c, to);
@@ -575,7 +596,7 @@ void consume(FnCg* c, Operand o) {
         consume(c, x[1]);
         return;
     }
-    if (is_deferred(c, o, OP_AND)) {
+    if (is_deferred(c, o, OP_AND) || is_deferred(c, o, OP_SHL) || is_deferred(c, o, OP_LSHR)) {
         consume(c, c->insts[op_payload(o) - 1].a);
         consume(c, c->insts[op_payload(o) - 1].b);
         return;
@@ -593,14 +614,32 @@ void consume(FnCg* c, Operand o) {
     }
 }
 
+// Whether variables have `r`, which calls change, in this block, but none from here to the next call: what the call is passed
+// may be made there. Whatever is in such a register is somewhere else after the call.
+bool is_free_to_call(FnCg* c, Reg r) {
+    if (!c->lent || !(c->lent[c->at] & LENT & reg_bit(r))) return false;
+    const Block& b = c->blocks[c->block];
+    const u32 end = min_of(b.first_inst + b.inst_count, c->inst + LOOK_AHEAD);
+    u32 call = c->inst + 1;
+    while (call < end && !is_plain_call(c, c->insts[call])) call++;
+    if (call >= end) return false;
+    for (u32 k = c->piece_heads[c->at]; k; k = c->pieces[k].next) {
+        const VarPiece& piece = c->pieces[k];
+        if (c->vars[piece.var].reg == r && (piece.way || (piece.first < call && piece.last >= c->inst))) return false;
+    }
+    return true;
+}
+
 Reg def_reg(FnCg* c, u32 i, Reg prefer) {
     Value* v = &c->values[i];
     Reg home = home_reg(c, v);
     if (home != NO_REG) return home;
     Reg r = prefer;
     bool ours = r != NO_REG && r != SCRATCH && r != XSCRATCH && (class_mask(c, v->cls) & reg_bit(r)) && !c->owner[r];
-    if (const Reg wanted = c->passed_in && c->passed_in[i] ? static_cast<Reg>(c->passed_in[i] - 1) : NO_REG;
-        wanted != NO_REG && (class_mask(c, v->cls) & ~c->locked & ~c->taken & reg_bit(wanted)) && !c->owner[wanted]) {
+    Reg wanted = c->passed_in && c->passed_in[i] ? static_cast<Reg>(c->passed_in[i] - 1) : NO_REG;
+    // (Wanted where nothing is passed: r10 is as good.)
+    if (wanted == RAX && ((c->locked | c->taken) & reg_bit(RAX) || c->owner[RAX])) wanted = R10;
+    if (wanted != NO_REG && !((c->locked | c->taken) & reg_bit(wanted)) && !c->owner[wanted] && ((class_mask(c, v->cls) & reg_bit(wanted)) || is_free_to_call(c, wanted))) {
         r = wanted;
     } else if (!ours) {
         r = take_reg(c, v->cls);
@@ -886,25 +925,6 @@ bool reads_no_phi(FnCg* c, Operand o, u32 block) {
     return true;
 }
 
-// Whether what the phis of `to` get can be written before the jump that decides between it and `other`:
-// nobody reads those phis on the way to `other`. (Making the moves leaves the flags as they are.)
-bool moves_before_jump(FnCg* c, u32 to, u32 other) {
-    const Block& b = c->blocks[to];
-    if (c->parts.count || ((c->block_flags[to] | c->block_flags[other]) & BF_SHADOW)) return false;
-    u32 away = c->position[other];
-    for (u32 i = b.first_inst; c->insts[i].op == OP_PHI; i++) {
-        const Value& v = c->values[i];
-        if (v.flags & VF_DEAD) continue;
-        if (!v.var || c->vars[v.var].is_alloca || (c->vars[v.var].first <= away && away <= c->vars[v.var].last)) return false;
-    }
-    const Block& out = c->blocks[other];
-    for (u32 i = out.first_inst; c->insts[i].op == OP_PHI; i++) {
-        if (c->values[i].flags & VF_DEAD) continue;
-        if (is_phi_of(c, phi_source(c, c->insts[i]), to)) return false;
-    }
-    return true;
-}
-
 // The registers of variables that making `o` reads.
 u32 variables_read(FnCg* c, Operand o) {
     if (!is_value(o)) return 0;
@@ -922,6 +942,36 @@ u32 variables_read(FnCg* c, Operand o) {
     }
     const Reg home = home_reg(c, &v);
     return home == NO_REG ? 0 : reg_bit(home);
+}
+
+// Whether what the phis of `to` get can be written before the jump that decides between it and `other`:
+// nobody reads what is in their places on the way to `other`. (Making the moves leaves the flags as they are.) `written` is
+// their registers.
+bool moves_before_jump(FnCg* c, u32 to, u32 other, u32* written) {
+    const Block& b = c->blocks[to];
+    *written = 0;
+    if ((c->block_flags[to] | c->block_flags[other]) & BF_SHADOW) return false;
+    u32 away = c->position[other];
+    for (u32 i = b.first_inst; c->insts[i].op == OP_PHI; i++) {
+        const Value& v = c->values[i];
+        if (v.flags & VF_DEAD) continue;
+        if (!v.var || c->vars[v.var].is_alloca) return false;
+        const Reg home = home_reg(c, &v);
+        if (home != NO_REG) *written |= reg_bit(home);
+        // (In a register of its own it may be found not to be wanted there. Of what is in memory only from where to where it is used is known.)
+        if (home != NO_REG && c->arriving && !c->vars[v.var].doubled) {
+            if (c->arriving[away] & reg_bit(home)) return false;
+        } else if (c->parts.count || (c->vars[v.var].first <= away && away <= c->vars[v.var].last)) {
+            return false;
+        }
+    }
+    const Block& out = c->blocks[other];
+    for (u32 i = out.first_inst; c->insts[i].op == OP_PHI; i++) {
+        if (c->values[i].flags & VF_DEAD) continue;
+        const Operand from = phi_source(c, c->insts[i]);
+        if (is_phi_of(c, from, to) || (variables_read(c, from) & *written)) return false;
+    }
+    return true;
 }
 
 // Whether the phis of `to`, further on, are given no more than a constant or two, or what is in other registers, and
@@ -1004,8 +1054,9 @@ void gen_condbr(FnCg* c, const Inst& inst) {
     // does not mind (a processor takes a compare and the jump after it as one).
     for (bool when : {true, false}) {
         u32 to = when ? yes : no, other = when ? no : yes;
-        if (!(when ? yes_moves : no_moves) || c->position[to] > c->at || !moves_before_jump(c, to, ways[!when])) continue;
-        bool first = !in_flags && reads_no_phi(c, inst.a, to);
+        u32 written = 0;
+        if (!(when ? yes_moves : no_moves) || c->position[to] > c->at || !moves_before_jump(c, to, ways[!when], &written)) continue;
+        bool first = !in_flags && reads_no_phi(c, inst.a, to) && !(variables_read(c, inst.a) & written);
         if (first) gen_edge(c, to);
         Flags fl = gen_condition(c, inst.a);
         if (!first) gen_edge(c, to, true);
@@ -1396,6 +1447,8 @@ void patch32(Asm* a, u32 offset, u32 value) { memcpy(a->start + offset, &value, 
 // Where each variable of the program is, now that every block has its place. `shift`: the size of the prologue.
 void write_var_places(FnCg* c, u32 shift) {
     const DebugVar* vars = c->m->debug_vars.data + c->f->first_debug_var;
+    // The first byte of the epilogue too: a call may end the body, and in its caller's frame a debugger looks where the call returns to.
+    const u32 end = c->is_turned ? asm_at(&c->a) : min_of(c->body_end + 1, asm_at(&c->a));
     u32* starts = nullptr;  // of the blocks, in the order of the code, and where it ends
     Span* spans = nullptr;
     if (c->is_turned && c->f->debug_var_count) {
@@ -1417,7 +1470,7 @@ void write_var_places(FnCg* c, u32 shift) {
         }
         const Value& v = c->values[near ? op_payload(c->f->coro_frame) - 1 : vars[i].slot];
         place.start = shift;
-        place.end = shift + (c->is_turned ? asm_at(&c->a) : c->body_end);
+        place.end = shift + end;
         // (An alloca with neither a variable nor a fixed place is at an address found while the function runs.)
         i32 slot = (v.flags & (VF_LAZY | VF_DEAD)) == VF_LAZY ? v.slot : NO_SLOT;
         if (v.var && !(v.flags & (VF_LAZY | VF_DEAD))) {
@@ -1433,7 +1486,7 @@ void write_var_places(FnCg* c, u32 shift) {
             } else if (in_register) {
                 const u32 next = var.last + 1;
                 only.start = c->block_start[c->order[var.first]];
-                only.end = next < (c->parts.count ? c->parts[0].last : c->order_count) ? c->block_start[c->order[next]] : c->body_end;
+                only.end = next < (c->parts.count ? c->parts[0].last : c->order_count) ? c->block_start[c->order[next]] : end;
             }
             if (count) {
                 place.reg = var.reg;
@@ -1970,6 +2023,13 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
         } else {
             finish_frame(&c);
             end_function_part(&c);
+        }
+        if (!c.failed && cg->twice && !lend->made_once) {
+            keep->types = c.types;
+            keep->type_capacity = c.type_capacity;
+            lend->made_once = 1;
+            *again = true;
+            return false;
         }
         if (!c.failed) write_function(&c, tables, cases);
     }

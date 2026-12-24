@@ -6608,7 +6608,8 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     const Parser* p = s->p;
     Module* m = e->m;
     const Decl& d = p->decls.data[decl];
-    u64 key = (u64{e->inst} << 32) | decl;
+    // (In a lambda of a class template's member initializer, the instance is its body's.)
+    u64 key = (u64{e->inst == 0 && e->typer.lambda_count != 0 ? e->typer.body_inst : e->inst} << 32) | decl;
     // (In a lambda with "auto" parameters, each call's types make a function of their own, with
     // static variables of its own: "[](auto w) { static int count; }" for an int and a double.)
     // (Those of its own body: not the enclosing function's, which a lambda in it names, "static

@@ -2097,6 +2097,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     c.traps.init(c.scratch);
     if (c.f->subprogram && m->inst_locs.count) c.locs = m->inst_locs.data + c.f->first_inst;
     c.passed.init(c.scratch);
+    c.away.init(c.scratch);
     c.last_call = ~0u;
     Array<Table> tables = {};
     tables.init(c.scratch);

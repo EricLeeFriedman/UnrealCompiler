@@ -1976,15 +1976,12 @@ bool sema_vbtables(Sema* s, u32 class_decl, u32 inst, Array<VTableAt>* out) { re
 
 static bool vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot>* out, u32 depth);
 
-// Whether the class of `layout` is `target`'s or derived from it.
-static bool derives_from(Sema* s, const RecordLayout* layout, const RecordLayout* target, u32 depth) {
-    if (layout == target) return true;
-    if (depth > 1000) return false;
-    for (u32 i = 0; i < layout->base_count; ++i) {
+// Whether `target` is one of the virtual bases of the class of `layout`.
+static bool has_virtual_base(Sema* s, const RecordLayout* layout, const RecordLayout* target) {
+    for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
         Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
-        if (inner != nullptr && derives_from(s, inner, target, depth + 1)) return true;
+        if (layout_of(s, base.decl, base.inst, &why) == target) return true;
     }
     return false;
 }
@@ -2030,7 +2027,18 @@ static bool vbase_vtable(Sema* s, const RecordLayout* layout, const RecordLayout
         const BasePlace base = s->bases.data[copy.first_base + i];
         Why why = Why::None;
         const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
-        if (bl == nullptr || bl == vbase || !derives_from(s, bl, vbase, 0)) continue;
+        // (Only a base that has this virtual base overrides in it: one derived from the same class
+        // without "virtual" has a part of its own.)
+        if (bl == nullptr || bl == vbase || !has_virtual_base(s, bl, vbase)) continue;
+        // (What a virtual base overrides is taken through a base derived from it, which may
+        // override it in turn.)
+        bool dominated = false;
+        for (u32 k = 0; i + copy.vbase_count >= copy.base_count && k < copy.base_count && !dominated; ++k) {
+            const BasePlace other = s->bases.data[copy.first_base + k];
+            const RecordLayout* ol = layout_of(s, other.decl, other.inst, &why);
+            dominated = ol != nullptr && ol != bl && has_virtual_base(s, ol, bl);
+        }
+        if (dominated) continue;
         Temp temp = temp_begin(&s->scratch);
         Array<VSlot> theirs = {};
         theirs.init(&s->scratch);
@@ -2066,7 +2074,7 @@ static bool vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot
         // In a virtual base: that base's table, as the class and its bases override it.
         const BasePlace base = s->bases.data[layout.first_base + i];
         const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
-        if (bl == nullptr || base.offset > offset || offset - base.offset >= bl->nv_size) continue;
+        if (bl == nullptr || !(bl->flags & kLayoutPolymorphic) || base.offset > offset || offset - base.offset >= bl->nv_size) continue;
         return vbase_vtable(s, found, bl, offset - base.offset, out, depth + 1);
     }
     // The base the table is in: the one that has a table that far into it.

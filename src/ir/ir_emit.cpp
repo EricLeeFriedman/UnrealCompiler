@@ -1099,16 +1099,16 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
                 u32 index = 0;
                 // (The slot's function is its own class's: where it takes "this" is in an
                 // object of that class, which is the base this table is from or a class
-                // derived from it, at the same place; or, for an override of functions of two
-                // bases, before it, which a thunk adjusts.)
+                // derived from it, at the same place; or elsewhere (an override of functions of
+                // two bases, or of a virtual base's), which a thunk adjusts.)
                 const Parser* pp = s->p;
                 u32 owner = pp->decls.data[slot.decl].parent;
                 Why owner_why = Why::None;
                 const RecordLayout* ol = owner != 0 ? layout_of(s, tag_key(s, owner), slot.inst, &owner_why) : nullptr;
                 u64 owner_at = 0;
-                ok = ol != nullptr && sema_vtable_place(s, slot.decl, slot.inst, &place, &index) && place <= tables.data[t].offset &&
-                     (part_layout_at(s, layout, ol, tables.data[t].offset - place) ||
-                      (part_layout_place(s, layout, ol, &owner_at) && owner_at + place < tables.data[t].offset));
+                ok = ol != nullptr && sema_vtable_place(s, slot.decl, slot.inst, &place, &index) &&
+                     ((place <= tables.data[t].offset && part_layout_at(s, layout, ol, tables.data[t].offset - place)) ||
+                      (part_layout_place(s, layout, ol, &owner_at) && owner_at + place != tables.data[t].offset));
             }
         }
         temp_end(temp);
@@ -3212,7 +3212,8 @@ Str table_address(Emit* e, Str object, const RecordLayout* layout, u64 offset) {
         const BasePlace base = s->bases.data[layout->first_base + i];
         Why why = Why::None;
         const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
-        if (bl == nullptr || base.offset > offset || offset - base.offset >= (bl->nv_size != 0 ? bl->nv_size : 1)) continue;
+        // (An empty virtual base may be where one with a table is: the table is not in it.)
+        if (bl == nullptr || !(bl->flags & kLayoutPolymorphic) || base.offset > offset || offset - base.offset >= (bl->nv_size != 0 ? bl->nv_size : 1)) continue;
         u32 index = 0;
         if (!vbtable_index(s, layout, bl, &index, 0)) {
             fail(e, "a table of virtual functions in a virtual base whose place is not known");
@@ -11587,7 +11588,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             Why vb_why = Why::None;
             const RecordLayout* bl = layout_of(s, base.decl, base.inst, &vb_why);
             u32 index = 0;
-            if (bl == nullptr || base.offset > table_at || table_at - base.offset >= (bl->vbase_count != 0 ? bl->nv_size : bl->size)) continue;
+            if (bl == nullptr || !(bl->flags & kLayoutPolymorphic) || base.offset > table_at || table_at - base.offset >= (bl->vbase_count != 0 ? bl->nv_size : bl->size)) continue;
             if (!(copy.flags & kLayoutVbptr) || !vbtable_index(s, &copy, bl, &index, 0)) break;
             object = offset_address(e, virtual_base_address(e, object, copy.vbptr_offset, index), table_at - base.offset);
             found = true;
@@ -19305,7 +19306,11 @@ Val cast_expr(Emit* e, u32 node) {
                 u64 offset = 0;
                 bool named = n.kind == NodeKind::NamedCast;
                 bool down = false;
-                if (layout != nullptr && base != nullptr && (base_layout_place(s, layout, base, &offset, 0) || base_place(s, layout, base->decl, &offset, 0, base))) {
+                // (A virtual base is where the object's vbtable says.)
+                const Str part = !(named && kw_at(s, n.tok) == Kw::reinterpret_cast_) ? virtual_base_part(e, object.text, from, to) : Str{};
+                if (part.len != 0) {
+                    v.text = part;
+                } else if (layout != nullptr && base != nullptr && (base_layout_place(s, layout, base, &offset, 0) || base_place(s, layout, base->decl, &offset, 0, base))) {
                     v.text = offset_address(e, object.text, offset);
                 } else if (class_offset(s, from, to, &offset, &down) && down && !(named && kw_at(s, n.tok) == Kw::reinterpret_cast_)) {
                     // To a class derived from the object's: the object the base is part of.
@@ -32735,9 +32740,11 @@ static void put_ms_number(Arena* out, u64 n) {
 static bool put_thunk_adjustment(Arena* out, char access, i64 adjust, i32 vtordisp) {
     if (vtordisp == 0) {
         const char* adjustor = access == 'U' ? "W" : access == 'M' ? "O" : access == 'E' ? "G" : nullptr;
-        if (adjustor == nullptr || adjust <= 0) return false;
+        if (adjustor == nullptr || adjust == 0) return false;
         put(out, str_from_cstr(adjustor));
-        put_ms_number(out, static_cast<u64>(adjust));
+        // (Forward, "this" given at a virtual base that comes before the overrider's class: the
+        // number as 32 bits hold it.)
+        put_ms_number(out, static_cast<u32>(adjust));
         return true;
     }
     const char* adjustor = access == 'U' ? "$4" : access == 'M' ? "$2" : access == 'E' ? "$0" : nullptr;
@@ -33090,11 +33097,11 @@ static void emit_table(Module* m, QualType type) {
                 const RecordLayout* ol = owner != 0 ? layout_of(s, tag_key(s, owner), slot.inst, &owner_why) : nullptr;
                 // (The class's layout as Sema keeps it: the places compare layouts by address.)
                 const RecordLayout* self = ol != nullptr ? sema_type_layout(s, type, &owner_why) : nullptr;
-                if (self != nullptr && sema_vtable_place(s, slot.decl, slot.inst, &place, &index) && place <= offset &&
-                    !base_layout_at(s, self, ol, offset - place, 0)) {
+                if (self != nullptr && sema_vtable_place(s, slot.decl, slot.inst, &place, &index) &&
+                    !(place <= offset && part_layout_at(s, self, ol, offset - place))) {
                     u64 owner_at = 0;
-                    if (base_layout_place(s, self, ol, &owner_at, 0) && owner_at + place < offset) {
-                        entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, static_cast<i64>(offset - owner_at - place), 0, sig, sig_inst));
+                    if (base_layout_place(s, self, ol, &owner_at, 0) && owner_at + place != offset) {
+                        entries.push(emit_adjustor_thunk(m, slot.decl, slot.inst, static_cast<i64>(offset) - static_cast<i64>(owner_at + place), 0, sig, sig_inst));
                         continue;
                     }
                 }

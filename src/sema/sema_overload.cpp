@@ -5553,6 +5553,29 @@ static u32 object_flags(Sema* s, u32 fn, const Type& ft) {
     return flags;
 }
 
+// The class among `classes` that hides the conversion to `target` that classes[at] declares, or -1: one derived from that
+// class that declares one to the same type, [class.member.lookup]/6 (which a virtual base's other path does not undo).
+static int conversion_hider(Sema* s, const Entity* classes, u32 count, u32 at, QualType target) {
+    const Parser* p = s->p;
+    for (u32 i = 0; i < count; ++i) {
+        u32 def = 0;
+        u32 env = 0;
+        Why why = Why::None;
+        bool derived = false;
+        if ((classes[i].decl == classes[at].decl && classes[i].inst == classes[at].inst) || !class_pattern(s, classes[i].decl, classes[i].inst, &def, &env, &why)) continue;
+        if (!is_base_of(s, classes[at], classes[i], &derived, &why, 0) || !derived) continue;
+        u32 scope = p->decls.data[def].own_scope;
+        const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
+        for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 128; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& d = p->decls.data[x];
+            if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
+            const QualType other = conversion_target(s, x, env);
+            if (other != 0 && !is_unresolved(s, other) && canonical(s, other) == canonical(s, target)) return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
 static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 only, u32* fn, u32* inst, bool* by_closure) {
     const Parser* p = s->p;
     TypeKind category = canonical_type(s, object).kind;
@@ -5591,6 +5614,28 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
     QualType implicit_type = 0;
     bool implicit_several = false;
     QualType bool_type = type_builtin(s, Builtin::Bool);
+    // The class and its bases, breadth first.
+    bool virtual_seen = false;
+    for (u32 next = 0; next < count; ++next) {
+        u32 def = 0;
+        u32 env = 0;
+        Why why = Why::None;
+        const BaseSpec* bases = nullptr;
+        u32 base_count = 0;
+        if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why)) return -1;
+        for (u32 i = 0; i < base_count; ++i) {
+            if (bases[i].decl == 0) {
+                // A lambda's closure: one that captures nothing converts to a pointer to a
+                // function, which of them is for the target to say; one that captures has none.
+                const Type cc = canonical_type(s, bases[i].inst);
+                if (cc.kind != TypeKind::Closure || tok_is(s, p->nodes.data[cc.a].tok + 1, Tok::RSquare)) closure = true;
+                continue;
+            }
+            if (count == 32) return -1;
+            virtual_seen |= bases[i].is_virtual;
+            stack[count++] = Entity{bases[i].decl, bases[i].inst};
+        }
+    }
     for (u32 next = 0; next < count; ++next) {
         u32 def = 0;
         u32 env = 0;
@@ -5655,6 +5700,7 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
             if (has_trailing_requires(s, fn_decl) && trailing_clause_holds(s, fn_decl, fn_env) == 0) continue;
             QualType target = conversion_target(s, fn_decl, fn_env);
             if (target == 0 || is_unresolved(s, target)) return -1;
+            if (virtual_seen && conversion_hider(s, stack, count, next, target) >= 0) continue;
             Expr value = expr_of_declared(s, target, false);
             if (value.type == 0) return -1;
             if (canonical_type(s, value.type).kind == TypeKind::Record) continue;  // to another class: no built-in operator takes it
@@ -5713,20 +5759,6 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
                 chosen_flags = flags;
                 chosen_level = next;
             }
-        }
-        const BaseSpec* bases = nullptr;
-        u32 base_count = 0;
-        if (!class_bases(s, def, env, &bases, &base_count, &why)) return -1;
-        for (u32 i = 0; i < base_count; ++i) {
-            if (bases[i].decl == 0) {
-                // A lambda's closure: one that captures nothing converts to a pointer to a
-                // function, which of them is for the target to say; one that captures has none.
-                const Type cc = canonical_type(s, bases[i].inst);
-                if (cc.kind != TypeKind::Closure || tok_is(s, p->nodes.data[cc.a].tok + 1, Tok::RSquare)) closure = true;
-                continue;
-            }
-            if (count == 32) return -1;
-            stack[count++] = Entity{bases[i].decl, bases[i].inst};
         }
     }
     if (closure) {
@@ -6458,9 +6490,53 @@ static u32 conversion_to_base(Sema* s, QualType from, QualType to, bool from_con
     return 0;
 }
 
+// What conversion_search found depth first in a virtual base, where a class on another path hides it: that class's.
+static u32 unhidden_conversion(Sema* s, QualType from, u32 found, QualType to, u32* inst, bool explicit_too) {
+    const Parser* p = s->p;
+    const Type outer = canonical_type(s, from);
+    const bool reference = outer.kind == TypeKind::LValueRef || outer.kind == TypeKind::RValueRef;
+    const QualType object = reference ? outer.a : canonical(s, from);
+    const Type c = canonical_type(s, object);
+    if (c.kind != TypeKind::Record) return found;
+    Entity classes[32] = {};
+    u32 count = 0;
+    u32 at = 32;  // the class that declares `found`
+    bool virtual_seen = false;
+    classes[count++] = Entity{c.a, c.d};
+    for (u32 next = 0; next < count; ++next) {
+        u32 def = 0;
+        u32 env = 0;
+        Why why = Why::None;
+        const BaseSpec* bases = nullptr;
+        u32 base_count = 0;
+        if (!class_pattern(s, classes[next].decl, classes[next].inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why)) return found;
+        if (p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class && p->decls.data[found].scope == p->decls.data[def].own_scope && env == *inst) at = next;
+        for (u32 i = 0; i < base_count; ++i) {
+            if (bases[i].decl == 0) continue;
+            if (count == 32) return found;
+            virtual_seen |= bases[i].is_virtual;
+            classes[count++] = Entity{bases[i].decl, bases[i].inst};
+        }
+    }
+    if (!virtual_seen || at == 32) return found;
+    const QualType target = conversion_target(s, found, *inst);
+    if (target == 0 || is_unresolved(s, target)) return found;
+    const int hider = conversion_hider(s, classes, count, at, target);
+    if (hider < 0) return found;
+    QualType record = type_record(s, tag_key(s, classes[hider].decl), classes[hider].inst) | (qt_quals(canonical(s, object)) & kQualConst);
+    bool ambiguous = false;
+    u32 other_inst = 0;
+    const u32 other = conversion_search(s, reference ? type_reference(s, record, outer.kind == TypeKind::RValueRef) : record, to, &other_inst, explicit_too, &ambiguous);
+    if (other == 0) return found;
+    *inst = other_inst;
+    // (That one may be hidden in turn, but not by one the search of its class passed over.)
+    return other;
+}
+
 u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too) {
     bool ambiguous = false;
-    return conversion_search(s, from, to, inst, explicit_too, &ambiguous);
+    const u32 found = conversion_search(s, from, to, inst, explicit_too, &ambiguous);
+    return found != 0 ? unhidden_conversion(s, from, found, to, inst, explicit_too) : 0;
 }
 
 // ---- an object of a class converted to a number, an enumeration or a pointer: certainly ambiguous ----

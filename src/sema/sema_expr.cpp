@@ -7759,18 +7759,19 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
 
 // The one type of every innermost initializer of the lists in braces at `node`, and in *deep how many
 // braces are around each: 0 where the types or the depths differ, or a part is not followed.
-static QualType list_leaf_type(Typer* t, u32 node, u32 depth, u32* deep, u32* budget) {
+static QualType list_leaf_type(Typer* t, u32 node, u32 depth, u32* deep, u32* widest, u32* budget) {
     Sema* s = t->s;
     const Parser* p = s->p;
     QualType found = 0;
     *deep = 0;
+    u32 leaves = 0;
     for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next) {
         if (*budget == 0 || depth > 8 || p->nodes.data[item].kind == NodeKind::Pack || p->nodes.data[item].kind == NodeKind::Designator) return 0;
         --*budget;
         u32 below = 0;
         QualType type = 0;
         if (p->nodes.data[item].kind == NodeKind::InitList) {
-            type = list_leaf_type(t, item, depth + 1, &below, budget);
+            type = list_leaf_type(t, item, depth + 1, &below, widest, budget);
         } else {
             const Expr one = type_expr(t, item, depth + 1);
             type = one.type != 0 && !is_unresolved(s, one.type) && !one.is_list && one.bit_width == 0 ? canonical(s, one.type) & ~kQualMask : 0;
@@ -7778,6 +7779,7 @@ static QualType list_leaf_type(Typer* t, u32 node, u32 depth, u32* deep, u32* bu
         if (type == 0 || (found != 0 && (type != found || below + 1 != *deep))) return 0;
         found = type;
         *deep = below + 1;
+        if (below == 0 && ++leaves > *widest) *widest = leaves;
     }
     return found;
 }
@@ -7890,11 +7892,13 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     list.list_count = static_cast<u8>(items < 255 ? items : 255);
     if (list.list_lists != 0 && list.list_rows == 0 && !uniform) {
         u32 deep = 0;
+        u32 widest = 0;
         u32 budget = 64;
-        const QualType leaf = list_leaf_type(t, node, depth, &deep, &budget);
+        const QualType leaf = list_leaf_type(t, node, depth, &deep, &widest, &budget);
         if (leaf != 0 && deep >= 3) {
             list.list_deep = leaf;
             list.list_depth = static_cast<u8>(deep);
+            list.list_deep_widest = static_cast<u8>(min_of<u32>(widest, 255));
         }
     }
     if (items != 1) {
@@ -18064,6 +18068,8 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
         };
         FunctionSet sets[3] = {};
         u32 set_total = 0;
+        u32 template_at = ~0u;  // the argument "f" or "&f" of function templates is, if one is
+        u32 template_name = 0;
         bool packed = false;
         u32 written_count = 0;
         for (u32 arg = first_arg; arg != 0 && written_count <= kMaxCallArgs; arg = p->nodes.data[arg].next) ++written_count;
@@ -18122,6 +18128,25 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 any_list = true;
                 continue;
             }
+            if (kind != NodeKind::Pack && template_at == ~0u && argc < kMaxCallArgs && type_expr(t, arg, depth + 1).type == 0) {
+                // "U s(identity);": what it converts to is what the parameter it is given to says.
+                u32 named = arg;
+                while (named != 0 && (p->nodes.data[named].kind == NodeKind::Paren ||
+                                      (p->nodes.data[named].kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[named].op) == Tok::Amp))) {
+                    named = p->nodes.data[named].first;
+                }
+                u32 tmpl = 0;
+                u32 tmpl_inst = 0;
+                if (named != 0 && p->nodes.data[named].kind == NodeKind::Name && !tok_is(s, p->nodes.data[named].tok + 1, Tok::Less) &&
+                    resolve_name(t, p->nodes.data[named], &tmpl, &tmpl_inst) && p->decls.data[tmpl].kind == DeclKind::FunctionTemplate) {
+                    template_at = argc;
+                    template_name = named;
+                    args[argc] = prvalue(type_builtin(s, Builtin::NullPtr));
+                    args[argc].address_set = tmpl;
+                    args[argc++].address_inst = tmpl_inst;
+                    continue;
+                }
+            }
             if (kind != NodeKind::Pack && set_total < 3 && argc < kMaxCallArgs && type_expr(t, arg, depth + 1).type == 0) {
                 FunctionSet& set = sets[set_total];
                 if (argument_function_set(t, arg, &set.name, set.fns, set.insts, set.pointers, &set.count)) {
@@ -18135,7 +18160,25 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             nulls_from = first_arg;
             packed = packed || kind == NodeKind::Pack;
         }
-        if (packed || set_total != 0) nulls_from = 0;
+        if (packed || set_total != 0 || template_at != ~0u) nulls_from = 0;
+        if (template_at != ~0u) {
+            if (set_total != 0 || any_list) return unknown_result;
+            const OverloadResult r = resolve_constructor(s, type, args, argc, copy_init, braces);
+            if (r.kind != Overload::Chosen || r.implicit != kImplicitNone) return unknown_result;
+            const QualType chosen_type = decl_type(s, r.decl, r.inst);
+            const Type ct = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};
+            if (ct.kind != TypeKind::Function || template_at >= ct.c) return unknown_result;
+            const Type pt = type_of(s, canonical(s, s->type_lists.data[ct.b + template_at]));
+            const bool to = pt.kind == TypeKind::Pointer || pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef;
+            u32 picked = 0;
+            u32 picked_inst = 0;
+            if (!to || !template_function_for(s, args[template_at].address_set, args[template_at].address_inst, canonical(s, pt.a) & ~kQualMask, &picked, &picked_inst)) {
+                return unknown_result;
+            }
+            note_callee(s, node_key(t, template_name), picked, picked_inst);
+            judge_chosen(t, picked);
+            return r;
+        }
         if (set_total != 0) {
             // Each choice of one function from each in turn, as pointers to them: the one whose
             // pointers are exactly what the constructor chosen for them takes.

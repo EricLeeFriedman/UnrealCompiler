@@ -19277,6 +19277,8 @@ Val cast_expr(Emit* e, u32 node) {
     if (typed.category != kPrvalue) {
         // A cast to a reference names the same object: "static_cast<T&&>(x)" is x. To a base
         // class, the base's part of it.
+        // (To a reference to a function: the function's address, "static_cast<F&&>(f)".)
+        if (canonical_type(s, typed.type).kind == TypeKind::Function) return function_bound(e, operand_node, typed.type);
         Val object = expr(e, operand_node);
         if (e->why != nullptr) return Val{};
         if (!object.is_lvalue) {

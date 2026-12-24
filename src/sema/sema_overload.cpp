@@ -1400,7 +1400,7 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         // one of them deduces, exactly; to nothing else.
         const Type tc = canonical_type(s, to);
         // (Or to a reference to a function, [over.over]: "x * f" of "operator*(X, int (&)(int))".)
-        QualType function = tc.kind == TypeKind::Pointer || tc.kind == TypeKind::MemberPointer || tc.kind == TypeKind::LValueRef ? canonical(s, tc.a) & ~kQualMask : 0;
+        QualType function = tc.kind == TypeKind::Pointer || tc.kind == TypeKind::MemberPointer || tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef ? canonical(s, tc.a) & ~kQualMask : 0;
         u32 decl = 0;
         u32 inst = 0;
         if (function == 0 || type_of(s, function).kind != TypeKind::Function) return conv_of(Rank::None);
@@ -2166,6 +2166,16 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 // initializers, and an inner std::initializer_list of what they all are.)
                 const Type inner = canonical_type(s, element_arg.type);
                 if (arg.list_widest >= 2 && inner.kind != TypeKind::Record && inner.kind != TypeKind::Array) return conv_of(Rank::None);
+                // (More braces around each initializer than there are lists to make: "{{{1, 2}, {3}}, {{4}}}" is
+                // no "initializer_list<initializer_list<int>>". One pair may be around a number that is alone.)
+                if (arg.list_depth != 0) {
+                    QualType held_in = element_arg.type;
+                    u32 lists = 1;
+                    for (QualType next = 0; lists < 8 && (next = std_list_element(s, held_in)) != 0; ++lists) held_in = next;
+                    const TypeKind innermost = canonical_type(s, held_in).kind;
+                    const bool scalar = innermost == TypeKind::Builtin || innermost == TypeKind::Enum || innermost == TypeKind::Pointer;
+                    if (scalar && (arg.list_depth > lists + 1u || (arg.list_depth == lists + 1u && arg.list_deep_widest > 1))) return conv_of(Rank::None);
+                }
                 QualType held = arg.list_rows != 0 ? std_list_element(s, element_arg.type) : 0;
                 if (held != 0) {
                     worst = convert(s, expr_of_declared(s, arg.list_rows, false), held, true, false, 0);

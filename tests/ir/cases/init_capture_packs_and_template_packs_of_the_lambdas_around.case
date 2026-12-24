@@ -1,0 +1,29 @@
+extern "C" int printf(const char*, ...);
+namespace n0 {  // init caps
+static int run0(){ auto f=[](auto...a){ return [...x=a](auto...b){ int y[]={0,x...,b...}; int s=0; for(int v:y)s=s*7+v; return s+(int)sizeof...(x);};}; return f(1,2,3)(4)+f()(5,6); }
+}
+namespace n1 {  // lambda through two
+template<class...T> static int g(T...t){ auto o=[=](auto...a){ auto i=[=](auto...b){ return ((t*b)+...+0)*100+(a+...+0)*10+(t+...+0);}; return i(t...);}; return o(1,2); } static int run1(){return g(1,2,3)*100+g()+g(7);}
+}
+namespace n2 {  // forward
+template<class T> T&& fw(T&t){return static_cast<T&&>(t);} static int k(int&){return 1;} static int k(int&&){return 2;} static int k(const int&){return 3;} static int s(auto...v){int r=0;((r=r*10+v),...);return r;}
+static int run2(){int x=0;const int c=0;auto f=[](auto&&...a){return [&](auto g){return g(static_cast<decltype(a)>(a)...);};};return f(x,1,c)([](auto&&...b){return s(k(static_cast<decltype(b)>(b))...);});}
+}
+namespace n3 {  // typed packs in lists
+template<class...T> struct Tup{static constexpr int n=sizeof...(T);}; static int run3(){auto f=[]<class...T>(T...a){return [=]<class...U>(U...b){long long z[]={(long long)sizeof(T)...,(long long)sizeof(U)...,a...,b...};int s=0;for(auto v:z)s=s*3+(int)v;return s*10+Tup<T...,U...,int>::n;};};return f(1,'b')(2ll)+f()(1);}
+}
+namespace n4 {  // init capture pack
+static int run4(){ auto f=[](auto...a){ return [...x=a*2](auto...b){ return (x+...+0)*100+(b+...+0)*10+(int)sizeof...(x);};}; return f(1,2,3)(4)+f()(5,6); }
+}
+namespace n5 {  // template around
+template<class...T> static int g(T...t){ return [=](auto...a){ return [=](auto b){ return (a+...+b)+(t+...+0)*100+(int)sizeof...(T)*1000;}(5);}(1,2);} static int run5(){return g(1,2,3)+g();}
+}
+int run() {
+    printf("%d\n", n0::run0());
+    printf("%d\n", n1::run1());
+    printf("%d\n", n2::run2());
+    printf("%d\n", n3::run3());
+    printf("%d\n", n4::run4());
+    printf("%d\n", n5::run5());
+    return 0;
+}

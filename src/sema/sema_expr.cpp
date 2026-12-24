@@ -137,6 +137,11 @@ static u32 closure_bind(Typer* t, u32 node) {
         bind.pack_types = t->auto_pack_types;
         bind.pack_count = t->auto_pack_count;
         bind.outer_packs = t->outer_packs;
+        bind.own_value_count = t->own_value_count;
+        for (u32 i = 0; i < t->own_value_count; ++i) {
+            bind.own_values[i] = t->own_values[i];
+            bind.own_value_args[i] = t->own_value_args[i];
+        }
     }
     u64 key = hash_u64((u64{t->body_inst} << 32) | node) ^ bind.variant ^ (u64{pack_at} * 0xD6E8FEB86659FD93ull);
     for (u32 i = 0; i < count; ++i) {
@@ -150,6 +155,18 @@ static u32 closure_bind(Typer* t, u32 node) {
         const OuterPack outer = s->outer_packs.data[at - 1];
         key = hash_u64(key ^ outer.param ^ (u64{outer.count} << 32));
         for (u32 i = 0; i < outer.count; ++i) key = hash_u64(key) ^ canonical(s, s->type_lists.data[outer.types + i]);
+    }
+    for (u32 i = 0; i < bind.own_value_count; ++i) {
+        const TArg& arg = bind.own_value_args[i];
+        key = hash_u64(key ^ bind.own_values[i] ^ (u64{static_cast<u32>(arg.kind)} << 32));
+        if (arg.kind == ArgKind::Pack) {
+            for (u32 k = 0; k < pack_count(arg); ++k) {
+                const TArg& element = s->targs.data[pack_first(arg) + k];
+                key = hash_u64(key) ^ (element.type != 0 ? canonical(s, element.type) : element.value);
+            }
+        } else {
+            key = hash_u64(key) ^ (arg.type != 0 ? canonical(s, arg.type) : arg.value);
+        }
     }
     const u32* known = s->closure_binds.find(key);
     if (known != nullptr) return *known;
@@ -1850,6 +1867,7 @@ bool body_literal_operator(Typer* t, u32 node, u32* fn, u32* inst, LiteralForm* 
 static QualType array_from_initializer_inner(Sema* s, u32 decl, u32 inst, QualType type);
 static bool sizeof_pack_operand(Sema* s, u32 tok);
 static void keep_outer_pack(Typer* t, u32 param);
+static u32 capture_pack_param(Sema* s, u32 init);
 static void push_pack_sub(Sema* s, u32 param, u32 types, u32 count);
 static u32 push_lambda_packs(Typer* t, u32 stepped);
 static QualType array_from_list(Sema* s, u32 init, Env env, QualType type);
@@ -2146,9 +2164,12 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
                     u32 named = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
                     // (Not a "sizeof...(a)", which the expansion does not step: "(b + sizeof...(a))...".)
                     if (sizeof_pack_operand(s, tok)) named = 0;
+                    if (named != 0) named = init_capture_source(p, named);  // ("[...x = a]" is as long as a)
                     for (u32 i = s->pack_subs.count; named != 0 && i-- > 0 && !auto_pack;) {
                         const PackSub& sub = s->pack_subs.data[i];
-                        if (sub.param != named || sub.arg.kind != ArgKind::Pack || p->decls.data[named].kind != DeclKind::Param) continue;
+                        // (Or a lambda's own template parameter pack, "sizeof(T)..." of "[]<class... T>".)
+                        const DeclKind of = p->decls.data[named].kind;
+                        if (sub.param != named || sub.arg.kind != ArgKind::Pack || (of != DeclKind::Param && of != DeclKind::TemplateTypeParam && of != DeclKind::TemplateValueParam)) continue;
                         count = static_cast<u32>(sub.arg.value);
                         auto_pack = true;
                     }
@@ -4335,9 +4356,17 @@ static void push_pack_sub(Sema* s, u32 param, u32 types, u32 count) {
     s->pack_subs.push(sub);
 }
 
+u32 made_pack_source(Sema* s, u32 decl) {
+    decl = init_capture_source(s->p, decl);
+    const Decl& d = s->p->decls.data[decl];
+    if (d.kind != DeclKind::Var || !(d.flags & kDeclPack) || d.init == 0 || !body_is_init_capture(s, decl)) return decl;
+    const u32 from = capture_pack_param(s, d.init);
+    return from != 0 ? from : decl;
+}
+
 bool lambda_pack(const Typer* t, u32 decl, u32* types, u32* count) {
     if (decl == 0) return false;
-    decl = init_capture_source(t->s->p, decl);  // ("[...x = a]" of such a pack is as it)
+    decl = made_pack_source(t->s, decl);
     if (decl == t->auto_pack) {
         *types = t->auto_pack_types;
         *count = t->auto_pack_count;
@@ -20412,6 +20441,11 @@ static bool closure_site(Sema* s, Typer* there, QualType closure) {
         there->auto_pack_types = bind.pack_types;
         there->auto_pack_count = bind.pack_count;
         there->outer_packs = bind.outer_packs;
+        there->own_value_count = bind.own_value_count;
+        for (u32 i = 0; i < bind.own_value_count; ++i) {
+            there->own_values[i] = bind.own_values[i];
+            there->own_value_args[i] = bind.own_value_args[i];
+        }
     }
     return true;
 }
@@ -21360,7 +21394,10 @@ QualType body_lambda_local_type(Typer* t, u32 decl) {
     for (u32 tok = sx->decl_first; t->auto_pack != 0 && d.init != 0 && tok + 1 < sx->decl_end && !names; ++tok) {
         if (!tok_is(s, tok, Tok::LSquare) || !tok_is(s, tok + 1, Tok::RSquare)) continue;
         const u32 end = skip_group(s, p->nodes.data[d.init].tok, p->toks.count);
-        for (u32 at = p->nodes.data[d.init].tok; at < end && !names; ++at) names = p->tok_ref.data[at] == t->auto_pack;
+        for (u32 at = p->nodes.data[d.init].tok; at < end && !names; ++at) {
+            names = p->tok_ref.data[at] == t->auto_pack;
+            for (u32 i = 0; i < t->own_value_count && !names; ++i) names = p->tok_ref.data[at] == t->own_values[i];  // ("sizeof(T)...")
+        }
     }
     // (An alias declared in a lambda this one is inside, "using MatchType = decltype(Dummy);"
     // around "[&](int Index) { MatchType Value{}; }", too.)

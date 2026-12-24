@@ -440,8 +440,8 @@ L29:
   call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m12)
   br label %L2
 L2:
-  call void @"??1Gen@@QEAA@XZ"(ptr %m1)
   call void @"??1Gen@@QEAA@XZ"(ptr %m2)
+  call void @"??1Gen@@QEAA@XZ"(ptr %m1)
   %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
   %coro.allocated = icmp ne ptr %coro.free, null
   br i1 %coro.allocated, label %L31, label %L32
@@ -455,8 +455,8 @@ L3:
   %coro.end = call i1 @llvm.coro.end(ptr null, i1 false, token none)
   br i1 %coro.end, label %L34, label %L33
 L33:
-  call void @"??1Gen@@QEAA@XZ"(ptr %a1)
   call void @"??1Gen@@QEAA@XZ"(ptr %a0)
+  call void @"??1Gen@@QEAA@XZ"(ptr %a1)
   br label %L34
 L34:
   ret void

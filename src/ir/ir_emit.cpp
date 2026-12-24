@@ -32029,7 +32029,8 @@ static Str image_text(Emit* e, ConstImage* image) {
 }
 
 // An object of `type` with no initializer as the implicit constructor makes it: one of a class with virtual functions, its
-// tables' addresses and the values its members' declarations give them; an array's, each element. False for any other.
+// tables' addresses and the values its members' declarations give them; an array's, each element (of a class without virtual
+// functions too). False for any other.
 static bool image_default(Emit* e, ConstImage* image, QualType type, u64 offset, u32 depth) {
     Sema* s = e->s;
     const Type c = canonical_type(s, type);
@@ -32045,7 +32046,8 @@ static bool image_default(Emit* e, ConstImage* image, QualType type, u64 offset,
         return true;
     }
     const RecordLayout* layout = c.kind == TypeKind::Record ? plain_layout(s, type) : nullptr;
-    if (layout == nullptr || !(layout->flags & kLayoutPolymorphic)) return false;
+    // (An object alone of a class without them is the evaluator's to work out.)
+    if (layout == nullptr || (depth == 0 && !(layout->flags & kLayoutPolymorphic))) return false;
     // (Not one whose implicit constructor leaves a member with no value, unless it only leaves
     // zeros: clang makes that when the program starts.)
     if (!default_is_zeros(s, layout, 0) && default_leaves_indeterminate(s, layout, 0)) return false;

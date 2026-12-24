@@ -866,7 +866,7 @@ bool same_bytes(const Module* m, TypeId t) { return m->types.data[t].kind == TY_
 
 Bytes find_bytes(const Rebuild* r, Operand o, TypeId t, u32* steps) {
     const Module* m = r->m;
-    const u32 count = m->types.data[t].count / 8;
+    const u32 count = width_of(m, t) / 8;
     Bytes own = {o, t, count, {}};
     for (u32 k = 0; k < count; k++) own.at[k] = static_cast<u8>(k);
     if (!is_value(o) || *steps == 0) return own;
@@ -945,7 +945,7 @@ bool move_bits(Rebuild* r, u32 at) {
     Body* out = r->out;
     Module* m = r->m;
     const Inst inst = out->insts.data[at];
-    const u32 bits = m->types.data[inst.type].kind == TY_INT ? m->types.data[inst.type].count : 0;
+    const u32 bits = m->types.data[inst.type].kind == TY_INT ? width_of(m, inst.type) : 0;
     Operand x = 0, by = 0;
     if (inst.op == OP_TRUNC) {
         if (bits != 16 || !is_value(inst.a) || out->insts.data[op_payload(inst.a) - 1].op != OP_OR || !same_bytes(m, inst.b)) return false;

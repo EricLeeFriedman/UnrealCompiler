@@ -128,7 +128,7 @@ bool written_on_the_way(FnCg* c, u32 from, u32 to) {
         const Inst& given = c->insts[op_payload(o) - 1];
         const Value& v = c->values[op_payload(o) - 1];
         // (These two may be another name for a register, but not where they are needed in other blocks or with zeros above them.)
-        const bool name = (given.op == OP_TRUNC || given.op == OP_ZEXT) && !(v.flags & VF_CROSS) && v.size <= type_info(c, given.type).size;
+        const bool name = may_be_name(given) && !(v.flags & VF_CROSS) && v.size <= type_info(c, given.type).size;
         if ((v.flags & (VF_FOLDED | VF_LAZY | VF_DEFERRED)) || name) return false;
     }
     return true;
@@ -313,7 +313,7 @@ bool loses_its_name(const Registers* r, u32 n) {
     if (c->values[made].uses != 1) return false;
     for (u32 k = r->first_use[n]; k < r->first_use[n + 1]; k++) {
         const Inst& user = c->insts[r->uses[k].at];
-        if ((user.op != OP_TRUNC && user.op != OP_ZEXT) || !is_value(user.a) || op_payload(user.a) - 1 != made) continue;
+        if (!may_be_name(user) || !is_value(user.a) || op_payload(user.a) - 1 != made) continue;
         const u32 name = c->values[r->uses[k].at].var;
         return !name || c->vars[name].reg == NO_REG;
     }

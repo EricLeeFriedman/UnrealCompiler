@@ -266,6 +266,9 @@ register until then. Not into a loop, and not when it would keep two values in i
 from another (`&Array.Num`) is worked out in each block that needs it, when the other is there anyway. With this and what is said above of remainders
 and hash buckets, the main bodies of the functions of 173 of Unreal's modules have 0.6% more instructions than `-O2`'s; it was 2.2%.
 
+In a loop, the step of a counter or a pointer goes behind the last use of what it steps from. `*Text++` has the step first, so both were wanted
+at once, which took two registers, and a move and a jump at the end of each round.
+
 **Compared again** (`opt_compare.cpp`). A branch whose condition was computed in another block has a comparison of its own again: the
 processor's flags do not last that long, and a number kept for it takes a register and a test.
 What a round stores and the next one loads from the same place is handed on in a register (`Carried`), when nothing else in the loop
@@ -292,6 +295,7 @@ not with an index as well: that address takes an instruction of its own, and one
 before the outermost loop that uses it (for at most eight variables), or before the first of several uses one after the other
 with no call between them. So does the address of a `thread_local` variable, which takes three loads to find, with an index or not;
 one that is named for a single load or store stays where it is, because the instruction can add the variable's place itself. The value is a `freeze` of the variable, which nothing looks through, so only passes that never ask what an address is of come after it. A
+constant distance that an index is added to counts as such an address (`Tables[2][i]`), so the tables of a CRC are read through one register. A
 transform multiplication over two arrays took half the time, and `hash` went from 1.14 to 1.01 times `-O2`'s.
 
 **Halves wanted twice** (`opt_lanes.cpp`). `movddup` puts 8 bytes from memory in both halves of a register and is no more than a load.
@@ -313,6 +317,18 @@ what it gives them, a loop's way back included, and are single again when one do
 together in another order take one shuffle. Y and Z of three doubles are not loaded together where X is wanted too, as in a cross product: X and Y may just
 have been stored together, and the processor makes a load that needs two stores wait until both are in the cache. This is done when every function is
 finished, as in a function that is copied into another single members are easier to follow. A debugger is not told of a number that is in the middle of a vector.
+
+**Several elements at once** (`opt_loops.cpp`). A loop of one block that does the same to one element of an array after the other does it to 16
+bytes of them, and to 32 in a round when little is done and there are at most four in a vector: a copy, a fill, bytes made characters of 16 bits
+or the other way, a sum, `a[i] = a[i] * k + b[i]`. How often it goes around has to be known when it starts, from a counter or an address
+that goes to a limit which stays the same. Everything in it is then a number or address that grows by the same amount in each round, something worked out from elements that lie
+next to each other, or a sum of such (also with `&`, `|` or `^`; not of floating-point numbers, whose order matters). Anything else, a call or a second way out
+of the loop among it, and it stays as it is. Numbers that are narrower than the widest take the first part of a register.
+- *What is asked first*: whether there are enough rounds, and for two arrays that nothing is known of whether they are far enough apart: when both go
+  on by the same, by a subtraction and one compare. A "no" goes to the loop as it was, which also does the rounds that are left over.
+- *When none are left over*, the way goes on behind the loop. If something after it uses more than its sums and counters, at least one round is left for it.
+- It is done when every function is finished, before numbers are packed. LLVM does more: arrays read backwards or in steps, loops with an `if` around a store,
+  the smallest or largest, and more rounds in one. In the Unreal modules looked at nearly every loop that it does in vectors is one of those above.
 
 What a function writes its result to (`sret`) is taken to be none of the memory whose address it is passed, nor a variable, as clang has it with `noalias`: an
 assignment from a call that reads the variable goes through a temporary (`are_apart`, `opt_join.cpp`; all passes ask that).
@@ -364,6 +380,7 @@ The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass ha
 | `k` | what a comparison gave is kept for the branches of other blocks that need it |
 | `v` | half of a vector that is wanted twice over is taken from the register that has the vector |
 | `q` | what is done alike to numbers next to each other is done to one after the other |
+| `e` | a loop does one element after the other |
 | `j` | a jump to a block that only jumps on, or whose branch is decided by where one comes from, stays, and so does a branch on two tests joined by `and` or `or` |
 
 Changes the passes make count against `--opt-limit=N`. With a limit the optimizer stops changing things after
@@ -373,7 +390,7 @@ without our code generator, and a fault can be placed on one side or the other. 
 checked that every value is made before it is used on every way there (`--opt-check` for `compile`).
 
 The files: `opt.cpp` (the order, what is known of functions, what is dropped), `opt_inline.cpp`, `opt_rebuild.cpp`,
-`opt_fold.cpp`, `opt_vector.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_sink.cpp`, `opt_address.cpp`, `opt_compare.cpp`, `opt_lanes.cpp`, `opt_pack.cpp`, `opt_clean.cpp`, `opt_join.cpp`, `opt_tail.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
+`opt_fold.cpp`, `opt_vector.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_sink.cpp`, `opt_address.cpp`, `opt_compare.cpp`, `opt_lanes.cpp`, `opt_loops.cpp`, `opt_pack.cpp`, `opt_clean.cpp`, `opt_join.cpp`, `opt_tail.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
 modules made for each pass, with each pass off and with several limits.
 
 ## Variables for the debugger

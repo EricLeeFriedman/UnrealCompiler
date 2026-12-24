@@ -83,6 +83,8 @@ void gen_shift(FnCg* c, u32 i, const Inst& inst) {
     if (ti.bits < 8) extend_reg(c, RCX, RCX, ti.bits, false, 4);
     i64 moved = 0;
     const bool constant = const_int(c, inst.a, inst.type, &moved) && ti.bits >= 32;
+    // (It has its sign above its width, which is what "ashr" moves in; "lshr" wants zeroes there.)
+    if (inst.op == OP_LSHR && ti.bits < 64) moved &= (i64{1} << ti.bits) - 1;
     Reg x = constant ? RCX : operand();
     consume(c, inst.a);
     consume(c, inst.b);

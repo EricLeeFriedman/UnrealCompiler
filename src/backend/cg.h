@@ -469,6 +469,8 @@ constexpr Reg SCRATCH = R11, XSCRATCH = XMM5;
 
 inline Value* value_of(FnCg* c, Operand o) { return &c->values[op_payload(o) - 1]; }
 inline bool is_value(Operand o) { return op_kind(o) == OPK_VALUE && o != 0; }
+// Whether gen_cast may make the value another name for the register of what it is made from, which then has to stay as long.
+inline bool may_be_name(const Inst& inst) { return inst.op == OP_TRUNC || inst.op == OP_ZEXT || inst.op == OP_PTRTOINT || inst.op == OP_INTTOPTR; }
 
 // Any register of the class that is not locked, emptied if it must be; it is this instruction's until its end.
 Reg take_reg(FnCg* c, u8 cls);

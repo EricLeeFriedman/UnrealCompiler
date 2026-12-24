@@ -9416,7 +9416,7 @@ static bool eval_operand(Eval* e, u32 node, Tok op, Value* out, u32 depth) {
 // "a op b" of a binary operator (Eval's own case, with or without cells for objects).
 // Whether the expression at `node` is a call or a constructor, or what is read of what one
 // makes ("A1{v}.w[0]", "f().x"): evaluated, it makes an object, which needs cells.
-static bool makes_object(Sema* s, u32 node) {
+static bool makes_object(Sema* s, u32 node, Env env) {
     for (u32 steps = 0; node != 0 && steps < 16; ++steps) {
         const Node& n = s->p->nodes.data[node];
         if (n.kind == NodeKind::Call || n.kind == NodeKind::Construct) return true;
@@ -9428,12 +9428,18 @@ static bool makes_object(Sema* s, u32 node) {
             QualType type = decl_type(s, n.ref, 0);
             return type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record;
         }
+        // (A template parameter of a class type, "v == w": the object it is, read into cells.)
+        TArg arg = {};
+        if (n.kind == NodeKind::Name && n.ref != 0 && s->p->decls.data[n.ref].kind == DeclKind::TemplateValueParam && find_binding(s, env.inst, n.ref, &arg) &&
+            arg.kind == ArgKind::Value && arg.reserved == kArgObject) {
+            return true;
+        }
         // ("a <=> b", whose result is an object of a comparison category, even of numbers.)
         if (n.kind == NodeKind::Binary && static_cast<Tok>(n.op) == Tok::Spaceship) return true;
         if (n.kind == NodeKind::Binary && n.first != 0) {
             // (An operator of objects, "(a & b) == 0" of a class's operator&.)
             u32 right = s->p->nodes.data[n.first].next;
-            return makes_object(s, n.first) || (right != 0 && makes_object(s, right));
+            return makes_object(s, n.first, env) || (right != 0 && makes_object(s, right, env));
         }
         if (n.kind != NodeKind::Member && n.kind != NodeKind::Subscript && n.kind != NodeKind::Paren) return false;
         node = n.first;
@@ -9924,7 +9930,12 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
         }
         if (ok) ok = ft.c == 1 ? run_operator_at(e, fn, fn_inst, fn_type, args + 1, nodes + 1, 1, args[0], out, depth, named + 1, named_types + 1) : run_operator_at(e, fn, fn_inst, fn_type, args, nodes, 2, Value{}, out, depth, named, named_types);
         if (ok && negated) *out = bool_value(s, !is_true(s, *out));
-        if (ok && three_way) {
+        if (ok && three_way && !is_record_value(s, *out)) {
+            // (An "operator<=>" of the program's that gives a number: that number compared with 0.)
+            const i64 given = out->is_unsigned ? static_cast<i64>(out->bits) : as_signed(*out);
+            const i64 order = reversed ? -given : given;
+            *out = bool_value(s, op == Tok::Less ? order < 0 : op == Tok::Greater ? order > 0 : op == Tok::LessEqual ? order <= 0 : order >= 0);
+        } else if (ok && three_way) {
             // Which of the category's constants it is: less, equivalent, greater or unordered.
             QualType category = canonical(s, out->type) & ~kQualMask;
             int order = 2;
@@ -10646,7 +10657,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             if (e->cells == nullptr && op != Tok::AmpAmp && op != Tok::PipePipe && right != 0) {
                 // Outside any call, of objects calls or constructors make ("A::value() ==
                 // B::value()" of classes, by their operator==): cells for them, gone after.
-                bool makes = makes_object(s, n.first) || makes_object(s, right);
+                bool makes = makes_object(s, n.first, e->env) || makes_object(s, right, e->env);
                 if (makes) {
                     Eval probe = *e;
                     if (eval_binary_plain(&probe, node, n, out, depth)) {

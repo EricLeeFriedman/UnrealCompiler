@@ -22789,7 +22789,10 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         const u32 operand = extended_operand(e, init);
         e->extend_node = operand;
         e->extended_at = Str{};
-        Val object = with_address(e, expr(e, init));
+        // (A reference to a function is given its address, as a pointer to it would be: which of a
+        // template's instances, and a noexcept one for a type that may throw.)
+        const bool names_function = canonical_type(s, referred).kind == TypeKind::Function;
+        Val object = names_function ? rvalue_for(e, init, type_pointer(s, referred), false) : with_address(e, expr(e, init));
         e->extend_node = 0;
         e->place_of = outer_place;
         if (e->why != nullptr) return;
@@ -31778,7 +31781,11 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
                      (from == referred || (canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, referred).kind == TypeKind::Record &&
                                            class_offset(s, from, referred, &offset, &down) && !down));
         Str bound = {};
-        if (binds && !per_thread && typed.category == kXvalue) {
+        // (A function, or a template's name for one of its instances: its address.)
+        const bool names_function = canonical_type(s, referred).kind == TypeKind::Function && in.kind != NodeKind::InitList;
+        if (names_function) {
+            bound = rvalue_for(e, single, type_pointer(s, referred), false).text;
+        } else if (binds && !per_thread && typed.category == kXvalue) {
             // (A member of an object made here, "const T& R = Pr{5, T{5}}.y;": that object lives
             // as long as the reference.)
             e->static_members = place;

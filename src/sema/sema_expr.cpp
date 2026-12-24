@@ -2594,7 +2594,7 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
                 ++after;
             }
             function_pointer = shaped && after == sx->decl_end && tok_is(s, sx->decl_first + 1, Tok::Star);
-            function_reference = shaped && after == sx->decl_end && own == 0 && tok_is(s, sx->decl_first + 1, Tok::Amp);
+            function_reference = shaped && after == sx->decl_end && own == 0 && (tok_is(s, sx->decl_first + 1, Tok::Amp) || tok_is(s, sx->decl_first + 1, Tok::AmpAmp));
             if (function_pointer) quals |= own;
             if (!member_pointer && !function_pointer && !function_reference) return unknown();
         }
@@ -20070,7 +20070,10 @@ QualType body_auto_type(Typer* t, u32 decl) {
             // A pointer to member, or "auto (*q)(int)": auto_variable gave the pointer's own type.
             const Type c = canonical_type(s, e.type);
             if (c.kind == TypeKind::MemberPointer) return e.type;
-            if (c.kind == TypeKind::Function) return type_reference(s, e.type, false);  // "auto (&q)(int)"
+            if (c.kind == TypeKind::Function) {  // "auto (&q)(int)", "auto (&&q)(int)"
+                const DeclSyntax* sx = syntax_or_null(s, decl);
+                return type_reference(s, e.type, sx != nullptr && tok_is(s, sx->decl_first + 1, Tok::AmpAmp));
+            }
             return c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Function ? e.type : 0;
         }
         return ref == Tok::None ? e.type : type_reference(s, e.type, ref == Tok::AmpAmp);

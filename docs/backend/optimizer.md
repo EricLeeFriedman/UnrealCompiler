@@ -103,7 +103,7 @@ For each function:
    it goes it does, on each instruction as it is written:
    - *stack slots to values*: a slot, or a part of one (a member of a struct), that is only read and
      written as a scalar becomes values, with phis where paths meet. Copies of whole structs between
-     slots are split into their parts first. Uses that overlap share a part (`add_part`): integers give way, so those of
+     slots are split into their parts first, and so is a struct of up to 8 members that is loaded or stored as one value (`visit_members`), as a function that returns one ends. Uses that overlap share a part (`add_part`): integers give way, so those of
      a few bytes (3, 5, 6 and 7 too, as bit-fields are read and written: `add_odd`) are put into and taken out of the larger one they are bytes of, one that is read over two floats is put
      together from them, and a number in a vector is an element of it. Left on the stack, a number written in pieces and
      read whole costs about 12 cycles, for which the processor waits until the pieces are in the cache. When an offset

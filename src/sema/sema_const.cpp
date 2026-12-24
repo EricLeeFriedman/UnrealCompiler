@@ -1456,7 +1456,7 @@ int requirement_holds(Eval* e, const Node& r) {
     if (r.op == 3) {
         Value v = {};
         Why why = Why::None;
-        if (!eval_node(s, r.first, e->env, &v, &why)) {
+        if (!eval_constraint(s, r.first, e->env, &v, &why, 0)) {
             if (why == Why::Substitution) return 0;
             fail(e, why == Why::None ? Why::Constraint : why);
             return -1;

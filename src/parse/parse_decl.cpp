@@ -320,6 +320,26 @@ static bool written_so(Parser* p, const Decl& spec, u32 spec_end, u32 first, u32
     return same_written(p, spec.tok + 2, spec_end, first, close, theirs, mine);
 }
 
+// Whether the definition being parsed, of a member of the class whose arguments are written at [first, close), is one of the
+// template itself and not of a specialization: they are the parameters of its head, in order, and nothing constrains those.
+static bool names_the_template(Parser* p, u32 first, u32 close, u32 template_qualifiers) {
+    if (p->head_count == 0 || template_qualifiers == 0) return false;
+    const TemplateHead& head = p->heads.data[p->head_first + min_of(p->head_count, template_qualifiers) - 1];
+    const ParameterNames names = parameter_names(p, head.first_tok, head.end_tok);
+    for (u32 t = head.first_tok; t < head.end_tok; ++t) {
+        // (A name that is no parameter may be a concept's.)
+        if (kw_of(p->toks.data[t]) == Kw::requires_ || (is_ident(p->toks.data[t]) && parameter_at(p, names, t) == names.count)) return false;
+    }
+    u32 next = 0;
+    for (u32 t = first; t < close; ++t) {
+        const Tok kind = p->toks.data[t].kind;
+        if (kind == Tok::Comma || kind == Tok::Ellipsis) continue;
+        if (next == names.count || parameter_at(p, names, t) != next) return false;
+        ++next;
+    }
+    return next != 0 && next == names.count;
+}
+
 // "template <class A> class E<Twice<A>, X>::It { ... }", where "E<...>::" leads to the scope of
 // one partial specialization of E, which links to the others: the class It declared in the
 // specialization whose arguments are written with these tokens, and the scope it is in. 0 if
@@ -358,7 +378,7 @@ static u32 declared_in_written_specialization(Parser* p, const NameInfo& n, u32*
         }
         bool sure = false;
         if (end >= p->toks.count || !written_so(p, spec, end, open + 1, close, n.template_qualifiers, &sure)) continue;
-        if (first != 0 && !sure) continue;
+        if (!sure && (first != 0 || names_the_template(p, open + 1, close, n.template_qualifiers))) continue;
         const u32 found = find_tag(p, lookup_local(p, candidates[i], n.name), false);
         if (found != 0) {
             first = found;
@@ -512,7 +532,7 @@ static u32 written_partial_specialization_scope(Parser* p, u32 name_tok, u32 qua
         if (sure) return tried;
         if (first == 0) first = tried;
     }
-    return first;
+    return first != 0 && names_the_template(p, open + 1, close, template_qualifiers) ? 0 : first;
 }
 
 // ---- template heads -------------------------------------------------------------------------

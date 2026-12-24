@@ -19,7 +19,8 @@ made of:
     throw     exceptions through all of that
     atomic    interlocked operations and volatile variables
     loop      arrays on the stack, summed, filled, copied and searched, with counters of every width, up and down,
-              with pointers that walk, a loop in a loop, and loops made of goto
+              with pointers that walk, a loop in a loop, and loops made of goto: some with two ways in, state machines,
+              switches into a loop, variables that change places each round
 
 `--only int,float` leaves the other kinds out. Every program is defined behaviour in LLVM IR: a signed operation that
 could overflow (the generator keeps the range of every expression) is done on unsigned numbers, indices are masked,
@@ -928,6 +929,8 @@ class Program:
         a, t, count = r.choice([x for x in self.arrays() if x[2] > 1] or [("", "", 0)])
         if not a:
             return self.s_array(level, loop, inner)
+        if r.random() < .2:
+            return self.odd_loop(level, inner)
         i, x, kind = self.name("j"), self.name("x"), r.random()
         ct = r.choice(("i32", "i32", "u32", "u32", "i64", "u64", "u8", "i16", "u16"))
         n = count if r.random() < .6 else r.randint(1, count)
@@ -1000,6 +1003,39 @@ class Program:
             again, m = self.name("again"), self.name("n")
             return [f"i32 {m} = {r.randint(1, 9)};", f"{again}: {{"] + inner(False) + ["}", f"if (--{m} > 0 && {self.condition(2)}) goto {again};"]
         return before + [f"{head} {{"] + body(lambda: inner(True)) + ["}"]
+
+    def odd_loop(self, level, inner):
+        """A loop of a shape that few people write."""
+        r, m = self.r, self.name("n")
+        kind = r.random()
+        part = lambda: ["{"] + (inner(False) if r.random() < .5 and level < 3 else ["  " + self.assignment()]) + ["}"]
+        rounds = f"i32 {m} = {r.randint(2, 9)};"
+        if kind < .35:  # variables that change places
+            type = r.choice(self.types)
+            names = [self.name("v") for _ in range(r.randint(2, 5))]
+            out = [rounds] + [f"{type} {n} = {self.value(type, 1)};" for n in names]
+            self.scope += [(n, type) for n in names]
+            t, order = self.name("t"), r.sample(names, len(names))
+            out += [f"while ({m}-- > 0) {{", f"  {type} {t} = {order[0]};"] + [f"  {x} = {y};" for x, y in zip(order, order[1:])] + [f"  {order[-1]} = {t if r.random() < .6 else self.value(type, 1)};"]
+            if r.random() < .5:
+                out += [f"  if ({self.condition(1)}) {r.choice(('break', 'continue'))};", f"  swapped({names[0]}, {names[1]});"]
+            return out + ["}"] + [f"h({n});" for n in names]
+        if kind < .55:  # two ways in
+            a, b, end = self.name("one"), self.name("two"), self.name("end")
+            return [rounds, f"if ({self.condition(2)}) goto {b};", f"{a}:"] + part() + [f"if (--{m} <= 0) goto {end};", f"{b}:"] + part() + [
+                f"if ({self.condition(2)} && --{m} > 0) goto {a};", f"if (--{m} > 0) goto {b};", f"{end}: h({m});"]
+        n = r.randint(3, 6)
+        if kind < .8:  # a state machine
+            state = self.name("v")
+            out = [rounds, f"u32 {state} = (u32){self.integer(1).text} % {n}u;", f"while ({m}-- > 0) switch ({state}) {{"]
+            for i in range(n):
+                to = str(r.randrange(n + 1)) if r.random() < .6 else f"{self.condition(1)} ? {r.randrange(n)} : {r.randrange(n)}"
+                out += [f"case {i}:"] + part() + [f"{state} = {to};"] + (["break;"] if r.random() < .8 else [])
+            return out + [f"default: {state} = 0;", "}", f"h({state});"]
+        out = [rounds, f"switch ((u32){self.integer(1).text} % {n}u) {{", "do {"]  # a switch into a loop
+        for i in r.sample(range(n), n):
+            out += [f"case {i}:"] + part()
+        return out + [f"}} while (--{m} > 0 && {self.condition(1)});", "}", f"h({m});"]
 
     # ---- functions -----------------------------------------------------------------------------------
 

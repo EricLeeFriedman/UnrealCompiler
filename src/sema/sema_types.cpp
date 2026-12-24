@@ -336,6 +336,19 @@ bool inheritance_model_by_bases(Sema* s, u32 decl, u32 inst, u32* model, u32 dep
         *model = 0;
         return true;
     }
+    // (Its first virtual function, over a base that has none: see inheritance_model.)
+    const RecordLayout* base = layout_of(s, bases[0].decl, bases[0].inst, &why);
+    if (base != nullptr && !(base->flags & kLayoutPolymorphic)) {
+        const Parser* p = s->p;
+        for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+            const Decl& d = p->decls.data[child];
+            const DeclSyntax* sx = d.kind == DeclKind::Function && !(d.flags & kDeclFriend) ? syntax_or_null(s, child) : nullptr;
+            if (sx != nullptr && (sx->extra & kSyntaxVirtual) != 0) {
+                *model = 1;
+                return true;
+            }
+        }
+    }
     return inheritance_model(s, type_record(s, tag_key(s, bases[0].decl), bases[0].inst), model);
 }
 
@@ -387,7 +400,8 @@ bool inheritance_model(Sema* s, QualType cls, u32* model) {
         *model = 2;
         return true;
     }
-    // Multiple if any class on the way up has more than one base.
+    // Multiple if any class on the way up has more than one base, or a table of virtual functions where its base has none: the table comes
+    // first, so the base is not at the object's start.
     *model = 0;
     for (u32 steps = 0; layout != nullptr && steps < 256; ++steps) {
         u32 count = layout->base_count - layout->vbase_count;
@@ -396,8 +410,13 @@ bool inheritance_model(Sema* s, QualType cls, u32* model) {
             return true;
         }
         if (count == 0) return true;
+        const bool polymorphic = (layout->flags & kLayoutPolymorphic) != 0;
         BasePlace first = s->bases.data[layout->first_base];
         layout = layout_of(s, first.decl, first.inst, &why);
+        if (polymorphic && layout != nullptr && !(layout->flags & kLayoutPolymorphic)) {
+            *model = 1;
+            return true;
+        }
     }
     return true;
 }

@@ -1,0 +1,46 @@
+// A class that declares a copy or a destructor has no move, so what holds one copies it when it is moved
+struct Owned {
+    int n;
+    Owned() : n(0) {}
+    Owned(const Owned& o) : n(o.n) {}
+    Owned(Owned&& o) : n(o.n) { o.n = 0; }
+    Owned& operator=(const Owned& o) { n = o.n; return *this; }
+    Owned& operator=(Owned&& o) { n = o.n; o.n = 0; return *this; }
+    ~Owned() { n = 0; }
+};
+struct Option { virtual ~Option() {} };
+// It declares its copies, so it has no move: moving a Value copies the string of its base.
+struct Copied : Option {
+    bool valid;
+    Owned held;
+    Copied() : valid(true) {}
+protected:
+    Copied(const Copied&) = default;
+    Copied& operator=(const Copied&) = default;
+    ~Copied() = default;
+};
+struct Value final : Copied { int extra; Value() : extra(2) {} };
+struct Ended { Owned held; ~Ended() {} };
+struct Member { Ended part; Owned moved; };
+struct Array { Ended parts[2]; };
+int run() {
+    Value a;
+    a.held.n = 5;
+    Value b = static_cast<Value&&>(a);
+    int r = a.held.n * 10 + b.held.n;
+    Value c;
+    c = static_cast<Value&&>(b);
+    r = r * 10 + b.held.n;
+    Member m;
+    m.part.held.n = 3;
+    m.moved.n = 4;
+    Member n = static_cast<Member&&>(m);
+    r = r * 10 + m.part.held.n + m.moved.n;
+    Member o;
+    o = static_cast<Member&&>(n);
+    r = r * 10 + n.part.held.n + n.moved.n;
+    Array x;
+    x.parts[1].held.n = 6;
+    Array y = static_cast<Array&&>(x);
+    return r * 10 + x.parts[1].held.n + y.parts[1].held.n + c.extra;
+}

@@ -90,6 +90,7 @@ struct DeclaredSpecials {
 UC_ASSERT_PLAIN_DATA(DeclaredSpecials);
 
 static DeclaredSpecials declared_specials(Sema* s, const RecordLayout* layout);
+static bool implicitly_declared(const DeclaredSpecials& d, u32 kind);
 
 namespace {
 
@@ -4557,6 +4558,19 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
         OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
         if (r.kind == Overload::Chosen && r.decl != 0 && own_special_is_template(s, r.decl)) {
             special_call(e, r.decl, r.inst, to, from);
+            return;
+        }
+    }
+    if (!body && e->moving) {
+        // A class that declares a copy or a destructor, even "= default", has no move: a move of it, and so of each of its parts, is a copy.
+        const DeclaredSpecials declared = declared_specials(s, &layout);
+        const u32 copy = assign ? kSpecialCopyAssign : kSpecialCopy;
+        const u32 move = assign ? kSpecialMoveAssign : kSpecialMove;
+        if (declared.decl[move] == 0 && !implicitly_declared(declared, move) && !declared.deleted[copy]) {
+            e->part = part;
+            e->moving = false;
+            copy_object(e, to, from, type, assign, depth);
+            e->moving = true;
             return;
         }
     }

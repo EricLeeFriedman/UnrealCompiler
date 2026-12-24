@@ -753,6 +753,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::NoLiteralOperator: return "no literal operator with this suffix can take this literal";
         case DiagCode::NoMatchingFunction: return "no function of this name can take these arguments";
         case DiagCode::ConstexprNotConstant: return "a constexpr variable is not given a constant value";
+        case DiagCode::NotConstantExpression: return "an expression that must be a constant is not one";
         case DiagCode::NoMember: return "the class has no member of this name";
         case DiagCode::BitFieldTooWide: return "the width of a bit-field exceeds the width of its type";
         case DiagCode::AmbiguousConversion: return "the class converts to the type wanted here by two conversion functions that are equally good";
@@ -811,6 +812,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::DeprecatedCopy: return "the implicit copy constructor of this class is deprecated: it declares a copy assignment operator or a destructor";
         case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
         case DiagCode::IncompleteType: return "sizeof or alignof of a class that is never defined";
+        case DiagCode::IncompletePointee: return "arithmetic on a pointer to a class that is never defined";
+        case DiagCode::IncompleteCast: return "a value of a class that is never defined is made";
         case DiagCode::TypedefConflicting: return "a typedef is declared again as another type";
         case DiagCode::InlineInBlock: return "a function declared in a block cannot be inline";
         case DiagCode::JumpBypassesVariable: return "a goto jumps past the declaration of a variable that is initialized or has a non-trivial constructor or destructor";

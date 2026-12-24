@@ -549,6 +549,7 @@ struct Emit {
     Str static_members;    // a variable of static storage is being made, "@\"?name\"": a temporary its reference
     u32 static_member_count; //   member is bound to is a variable of the module that lives as long as it
     bool static_thread;      //   (each thread's own: that variable is thread_local)
+    bool static_shared;      //   (the program has one of the variable: of its temporaries too, kept by their comdats)
     bool move_value;       // the object value_into is asked to make next is moved from what it is given
     bool flushing_over_parts;  // flush_temps has parts listed above the temporary being destroyed
     bool part;             // set for one object made, copied or ended: it is a base's part of a bigger
@@ -7178,6 +7179,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     const StaticName named = static_local_name(e, decl, own_number);
     if (e->why != nullptr) return Str{};
     const bool shared = named.shared;
+    e->static_shared = shared;  // (for the temporaries its references keep)
     const char* function_linkage = named.linkage;
     const Str name = named.name;
     Str guard_name = {};
@@ -17550,7 +17552,12 @@ Str static_member_temporary(Emit* e, u64 size, u32 align) {
     }
     Str place = Str{reinterpret_cast<const char*>(e->scratch->base) + name_at, arena_pos(e->scratch) - name_at};
     u64 text_at = arena_pos(e->scratch);
-    putf(e->scratch, "%.*s = internal %sglobal [%llu x i8] zeroinitializer, align %u\n\n", S(place), e->static_thread ? "thread_local " : "", static_cast<unsigned long long>(size), align);
+    // (One whose variable is each object file's that uses it, "static const T& r = T();" in an inline
+    // function, is kept once with it, as clang keeps it: another file's code may read it by name.)
+    const bool shared = e->static_shared && named;
+    if (shared) putf(e->scratch, "$%.*s = comdat any\n\n", static_cast<int>(place.len - 1), place.data + 1);
+    putf(e->scratch, "%.*s = %s %sglobal [%llu x i8] zeroinitializer%s, align %u\n\n", S(place), shared ? "linkonce_odr dso_local" : "internal", e->static_thread ? "thread_local " : "",
+         static_cast<unsigned long long>(size), shared ? ", comdat" : "", align);
     e->m->static_definitions.push(Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at});
     return place;
 }
@@ -24140,67 +24147,111 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
     store(e, value, address);
 }
 
-// A reference of static storage bound to a member of an object made here, "static const T& R =
-// Pr{8, T{8}}.y;": the whole object is made a variable of the module (static_member_temporary)
-// that lives as long as the reference ([class.temporary]/6), not a slot of the function that
-// made it, and ended when the program ends. The address of the member, converted to
-// `referred_type`; empty if `init` is not a member of an object made here.
+// A reference of static storage bound to a part of an object made here, "static const T& R =
+// Pr{8, T{8}}.y;", "const int& r = IA{1, 2}[1];": the whole object is made a variable of the
+// module (static_member_temporary) that lives as long as the reference ([class.temporary]/6),
+// not a slot of the function that made it, and ended when the program ends. The part is taken
+// through members, elements, casts and commas, as extended_operand walks them. The address of
+// the part, converted to `referred_type`; empty if `init` is not such a part.
 Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type) {
     Sema* s = e->s;
     const Parser* p = s->p;
     QualType referred = canonical(s, referred_type) & ~kQualMask;
-    u32 chain[16] = {};
-    u32 links = 0;
-    u32 base = init;
+    // (The commas around it: their left operands are evaluated first, before the object is made.)
+    u32 left[8] = {};
+    u32 lefts = 0;
+    u32 top = init;
     for (;;) {
-        const Node& n = p->nodes.data[base];
+        const Node& n = p->nodes.data[top];
         if (n.kind == NodeKind::Paren && n.first != 0) {
-            base = n.first;
-        } else if (n.kind == NodeKind::Member && n.op != static_cast<u16>(Tok::Arrow) && links < 16) {
-            chain[links++] = base;
-            base = n.first;
+            top = n.first;
+        } else if (n.kind == NodeKind::Comma && !is_overloaded(e, top) && !declares_comma_operator(s) && lefts < 8) {
+            left[lefts++] = n.first;
+            top = n.last;
         } else {
             break;
         }
     }
-    if (links == 0) return Str{};
+    u32 base = top;
+    for (u32 steps = 0; base != 0 && steps < 64; ++steps) {
+        const Node& n = p->nodes.data[base];
+        if (n.kind == NodeKind::Paren && n.first != 0) {
+            base = n.first;
+            continue;
+        }
+        const Expr typed = body_expr(&e->typer, base);
+        if (typed.type == 0) return Str{};
+        if (typed.category == kPrvalue) break;
+        if (typed.category != kXvalue) return Str{};
+        if (n.kind == NodeKind::Member && n.op != static_cast<u16>(Tok::Arrow)) {
+            u32 decl = 0;
+            u32 inst = 0;
+            if (!body_member(&e->typer, base, &decl, &inst) || p->decls.data[decl].kind != DeclKind::Field) return Str{};
+            if (is_reference(s, decl_type(s, decl, inst))) return Str{};  // (what a reference member refers to is not the object's)
+            base = n.first;
+        } else if (n.kind == NodeKind::Subscript) {
+            const Expr array = body_expr(&e->typer, n.first);
+            if (is_overloaded(e, base) || array.type == 0 || canonical_type(s, array.type).kind != TypeKind::Array) return Str{};
+            base = n.first;
+        } else if (n.kind == NodeKind::NamedCast && (kw_at(s, n.tok) == Kw::static_cast_ || kw_at(s, n.tok) == Kw::const_cast_)) {
+            base = n.last;
+        } else {
+            return Str{};
+        }
+    }
+    if (base == 0 || (base == top && lefts == 0)) return Str{};  // (the whole object: made by the caller)
     Expr whole = body_expr(&e->typer, base);
     QualType whole_type = whole.type != 0 && !is_unresolved(s, whole.type) ? canonical(s, whole.type) & ~kQualMask : 0;
     u64 size = 0;
     u32 align = 0;
     Why why = Why::None;
-    if (whole_type == 0 || whole.category != kPrvalue || canonical_type(s, whole_type).kind != TypeKind::Record || !sema_size_align(s, whole_type, &size, &align, &why)) {
+    if (whole_type == 0 || whole.category != kPrvalue ||
+        (canonical_type(s, whole_type).kind != TypeKind::Record && canonical_type(s, whole_type).kind != TypeKind::Array) ||
+        !sema_size_align(s, whole_type, &size, &align, &why) || size == 0) {
         return Str{};
     }
-    Expr last = body_expr(&e->typer, chain[0]);
+    // (An array is one written with its list, "IA{1, 2}".)
+    u32 elements = 0;
+    if (canonical_type(s, whole_type).kind == TypeKind::Array) {
+        const Node& written = p->nodes.data[base];
+        elements = written.first != 0 ? p->nodes.data[written.first].next : 0;
+        if (elements == 0 || p->nodes.data[elements].kind != NodeKind::InitList || p->nodes.data[elements].next != 0) return Str{};
+    }
+    Expr last = body_expr(&e->typer, top);
     QualType last_type = last.type != 0 && !is_unresolved(s, last.type) ? canonical(s, last.type) & ~kQualMask : 0;
     u64 offset = 0;
     bool down = false;
     if (last.bit_width != 0 || last_type == 0 ||
-        !(last_type == referred || (canonical_type(s, last_type).kind == TypeKind::Record && class_offset(s, last_type, referred, &offset, &down) && !down))) {
+        !(last_type == referred || (canonical_type(s, last_type).kind == TypeKind::Array && similar_types(s, last_type, referred)) ||
+          (canonical_type(s, last_type).kind == TypeKind::Record && class_offset(s, last_type, referred, &offset, &down) && !down))) {
         return Str{};
     }
-    for (u32 i = 0; i < links; ++i) {
-        u32 decl = 0;
-        u32 inst = 0;
-        if (!body_member(&e->typer, chain[i], &decl, &inst) || p->decls.data[decl].kind != DeclKind::Field) return Str{};
-        if (is_reference(s, decl_type(s, decl, inst))) return Str{};  // (what a reference member refers to is not the object's)
-    }
+    for (u32 i = 0; i < lefts && e->why == nullptr; ++i) expr(e, left[i]);
+    flush_temps(e);
     Str held_at = static_member_temporary(e, size, align);
-    construct_into(e, whole_type, base, false, held_at);
+    if (elements != 0) {
+        array_into(e, elements, held_at, whole_type);
+    } else {
+        construct_into(e, whole_type, base, false, held_at);
+    }
     if (e->why != nullptr) return Str{};
+    flush_temps(e);
     end_static_member_temporary(e, held_at, whole_type);
     Val object = {};
     object.text = held_at;
     object.type = whole_type;
     object.is_lvalue = true;
-    for (u32 i = links; i-- > 0 && e->why == nullptr;) {
-        u32 decl = 0;
-        u32 inst = 0;
-        body_member(&e->typer, chain[i], &decl, &inst);
-        object = field_of(e, object.text, object.type, decl, body_expr(&e->typer, chain[i]).type, 0);
+    if (base != top) {
+        e->held_node = base;
+        e->held_val = object;
+        object = expr(e, top);
+        e->held_node = 0;
     }
     if (e->why != nullptr) return Str{};
+    if (!object.is_lvalue) {
+        fail(e, "a reference bound to a part of a temporary");
+        return Str{};
+    }
     return reference_to(e, object, referred_type);
 }
 
@@ -33343,6 +33394,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     const u64 header_at = arena_pos(m->out);
     putf(m->out, "define %s void @\"%.*s\"() %s{\nL0:\n", is_inline ? "linkonce_odr dso_local" : "internal", S(init_name), is_inline ? "comdat " : "");
     e->slots_at = arena_pos(m->out);
+    e->static_shared = is_inline;
     const u64 header_len = e->slots_at - header_at;
     char* header = static_cast<char*>(arena_push(m->scratch, header_len, 1));
     std::memcpy(header, m->out->base + header_at, header_len);
@@ -33366,6 +33418,17 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         QualType referred = canonical(s, canonical_type(s, held).a) & ~kQualMask;
         const Node& in = p->nodes.data[init];
         u32 single = (in.kind == NodeKind::ParenInit || in.kind == NodeKind::InitList) && in.first != 0 && in.first == in.last ? in.first : init;
+        // ("const int (&r)[] = {1, 2};": the temporary is an array of as many as are written.)
+        const Type unbounded = canonical_type(s, referred);
+        if (unbounded.kind == TypeKind::Array && (unbounded.flags & kTypeIncomplete) && canonical_type(s, unbounded.a).kind != TypeKind::Array &&
+            in.kind == NodeKind::InitList && in.first != 0 && !(single != init && p->nodes.data[single].kind == NodeKind::String)) {
+            u64 count = 0;
+            bool plain = true;
+            for (u32 item = in.first; item != 0; item = p->nodes.data[item].next, ++count) {
+                plain = plain && p->nodes.data[item].kind != NodeKind::Designator && p->nodes.data[item].kind != NodeKind::Pack;
+            }
+            if (plain) referred = type_array(s, unbounded.a, count, false) & ~kQualMask;
+        }
         Expr typed = in.kind == NodeKind::InitList && single == init ? Expr{} : body_expr(&e->typer, single);
         QualType from = canonical(s, typed.type) & ~kQualMask;
         u64 offset = 0;
@@ -33380,10 +33443,11 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         const bool names_function = canonical_type(s, referred).kind == TypeKind::Function && in.kind != NodeKind::InitList;
         if (names_function) {
             bound = function_bound(e, single, referred).text;
-        } else if (binds && !per_thread && typed.category == kXvalue) {
-            // (A member of an object made here, "const T& R = Pr{5, T{5}}.y;": that object lives
+        } else if (binds && typed.category == kXvalue) {
+            // (A part of an object made here, "const T& R = Pr{5, T{5}}.y;": that object lives
             // as long as the reference.)
             e->static_members = place;
+            e->static_thread = per_thread;
             e->static_member_count = 0;
             bound = static_member_of_temporary(e, single, referred);
             e->static_members = Str{};
@@ -33481,7 +33545,13 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
                 return;
             }
             e->why = nullptr;
-            if (canonical_type(s, referred).kind == TypeKind::Record) {
+            if (canonical_type(s, referred).kind == TypeKind::Array && in.kind == NodeKind::InitList) {
+                e->static_members = place;
+                e->static_thread = per_thread;
+                e->static_member_count = 1;
+                array_into(e, init, temporary, referred);
+                e->static_members = Str{};
+            } else if (canonical_type(s, referred).kind == TypeKind::Record) {
                 // (What its own members keep lasts as long: "?$RT2@" and on.)
                 e->static_members = place;
         e->static_thread = per_thread;

@@ -2117,7 +2117,9 @@ $"?$RT1@ls@@3V?$initializer_list@US@@@std@@A" = comdat any
 
 @"?$RT1@ks@@3US@@B" = internal global [8 x i8] zeroinitializer, align 4
 
-@"?$RT1@inl@H@@2US@@A" = internal global [8 x i8] zeroinitializer, align 4
+$"?$RT1@inl@H@@2US@@A" = comdat any
+
+@"?$RT1@inl@H@@2US@@A" = linkonce_odr dso_local global [8 x i8] zeroinitializer, comdat, align 4
 
 define linkonce_odr dso_local void @"??__E?inl@H@@2US@@A@@YAXXZ"() comdat {
 L0:
@@ -2163,7 +2165,9 @@ $"?inl@H@@2US@@A" = comdat any
 
 @"?$RT1@hv2@@3UHW@@A" = internal global [8 x i8] zeroinitializer, align 4
 
-@"?$RT1@held@?$TH@H@@2US@@A" = internal global [8 x i8] zeroinitializer, align 4
+$"?$RT1@held@?$TH@H@@2US@@A" = comdat any
+
+@"?$RT1@held@?$TH@H@@2US@@A" = linkonce_odr dso_local global [8 x i8] zeroinitializer, comdat, align 4
 
 define linkonce_odr dso_local void @"??__E?held@?$TH@H@@2US@@A@@YAXXZ"() comdat {
 L0:
@@ -2187,7 +2191,9 @@ $"?held@?$TH@H@@2US@@A" = comdat any
 
 @"?held@?$TH@H@@2US@@A" = linkonce_odr dso_local global [24 x i8] zeroinitializer, comdat, align 8
 
-@"?$RT1@?$vt@$02@@3US@@A" = internal global [8 x i8] zeroinitializer, align 4
+$"?$RT1@?$vt@$02@@3US@@A" = comdat any
+
+@"?$RT1@?$vt@$02@@3US@@A" = linkonce_odr dso_local global [8 x i8] zeroinitializer, comdat, align 4
 
 define linkonce_odr dso_local void @"??__E?$vt@$02@@3US@@A@@YAXXZ"() comdat {
 L0:

@@ -34,6 +34,33 @@ struct S { int n = 0; constexpr S& add(int k) { auto& self = *this; self.n += k;
 namespace n11 {
 constexpr void swap2(int& a, int& b) { int t = a; a = b; b = t; } constexpr int f() { int a[4] = {4, 3, 2, 1}; for (int i = 0; i < 4; ++i) for (int j = i + 1; j < 4; ++j) if (a[j] < a[i]) swap2(a[i], a[j]); return a[0] * 1000 + a[1] * 100 + a[2] * 10 + a[3]; } static_assert(f() == 1234); int a[f()]; int run() { return sizeof(a); }
 }
+namespace n12 {
+struct S { int k = 0; constexpr S& operator+=(int& o) { k += o; o = 0; return *this; } constexpr int operator()(int& o) { o++; return o; } constexpr int operator[](int& o) { o *= 2; return o; } }; constexpr int f() { S s; int n = 3; s += n; int a = s(n); int b = s[n]; return s.k * 100 + n * 10 + a + b; } int a_[f() + 1]; int run() { return sizeof(a_) / sizeof(int) - 1; }
+}
+namespace n13 {
+struct S { int k; friend constexpr S operator<<(S s, int& o) { o += s.k; return s; } friend constexpr bool operator==(S a, S b) { return a.k == b.k; } }; constexpr int f() { S s{2}; int n = 3; s << n << n; return n; } int a_[f() + 1]; int run() { return sizeof(a_) / sizeof(int) - 1; }
+}
+namespace n14 {
+struct V { int d[3]; constexpr int* begin() { return d; } constexpr int* end() { return d + 3; } }; constexpr int f() { V v{{1, 2, 3}}; for (int& x : v) x *= 2; for (auto& x : v) { auto g = [&] { x += 1; }; g(); } int s = 0; for (auto x : v) { s = s * 10 + x; x = 0; } return s; } int a_[f() + 1]; int run() { return sizeof(a_) / sizeof(int) - 1; }
+}
+namespace n15 {
+template<class T> constexpr void sw(T& a, T& b) { T t = static_cast<T&&>(a); a = static_cast<T&&>(b); b = static_cast<T&&>(t); } struct P { int x, y; }; constexpr int f() { P a{1, 2}, b{3, 4}; sw(a, b); sw(a.x, b.y); int c = 5, d = 6; sw(c, d); return a.x * 100000 + a.y * 10000 + b.x * 1000 + b.y * 100 + c * 10 + d; } int a_[f() + 1]; int run() { return sizeof(a_) / sizeof(int) - 1; }
+}
+namespace n16 {
+constexpr int f() { int i = 0; int a[3] = {0, 0, 0}; auto next = [&]() -> int& { return a[i++]; }; next() = 5; next() += 6; next()++; return a[0] * 100 + a[1] * 10 + a[2] + i; } int a_[f() + 1]; int run() { return sizeof(a_) / sizeof(int) - 1; }
+}
+namespace n17 {
+struct C { int n = 0; constexpr C& operator++() { ++n; return *this; } constexpr C operator++(int) { C t = *this; ++n; return t; } }; constexpr int f() { C c; C& r = ++c; r.n += 5; C o = c++; auto g = [c]() mutable { return (++c).n; }; int a = g(); int b = g(); return c.n * 1000 + o.n * 100 + a * 10 + b; } int a_[f() + 1]; int run() { return sizeof(a_) / sizeof(int) - 1; }
+}
+namespace n18 {
+constexpr int f() { int n = 1; const auto g = [&n](int k) { n += k; return n; }; const auto& h = g; auto i = h; i(1); h(2); return n; } int a_[f() + 1]; int run() { return sizeof(a_) / sizeof(int) - 1; }
+}
+namespace n19 {
+struct S { int a[3] = {1, 2, 3}; constexpr int& r(int i) { return a[i]; } constexpr const int& r(int i) const { return a[i]; } }; constexpr int f() { S s; const S& c = s; const int& x = c.r(1); s.r(1) = 9; int y = s.r(0)++; return x * 10 + y + s.r(0); } int a_[f() + 1]; int run() { return sizeof(a_) / sizeof(int) - 1; }
+}
+namespace n20 {
+constexpr int f() { int n = 1; { int n2 = 2; auto g = [&] { return n2; }; n += g(); } { int n3 = 4; n += [n3] { return n3; }(); } for (int i = 0; i < 2; ++i) { static_assert(true); int q = i; auto h = [&q] { q += 5; }; h(); n += q; } return n; } int a_[f() + 1]; int run() { return sizeof(a_) / sizeof(int) - 1; }
+}
 int run() {
     int r = 0;
     r = (r * 31 + n0::run()) % 1000003;
@@ -48,5 +75,14 @@ int run() {
     r = (r * 31 + n9::run()) % 1000003;
     r = (r * 31 + n10::run()) % 1000003;
     r = (r * 31 + n11::run()) % 1000003;
+    r = (r * 31 + n12::run()) % 1000003;
+    r = (r * 31 + n13::run()) % 1000003;
+    r = (r * 31 + n14::run()) % 1000003;
+    r = (r * 31 + n15::run()) % 1000003;
+    r = (r * 31 + n16::run()) % 1000003;
+    r = (r * 31 + n17::run()) % 1000003;
+    r = (r * 31 + n18::run()) % 1000003;
+    r = (r * 31 + n19::run()) % 1000003;
+    r = (r * 31 + n20::run()) % 1000003;
     return r;
 }

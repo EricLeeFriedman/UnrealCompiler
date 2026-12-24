@@ -487,7 +487,7 @@ static bool add_element_step(Sema* s, Subobject* at, i64 index, bool past_end) {
     step.kind = ArgKind::Value;
     step.reserved = kArgPlacePart;
     step.value = static_cast<u64>(index);
-    at->type = canonical(s, array.a);
+    at->type = canonical(s, array.a) | qt_quals(at->type);  // (an element of a const array is const)
     at->offset += size * static_cast<u64>(index);
     return true;
 }
@@ -512,13 +512,20 @@ static bool subobject_of(Sema* s, u32 node, Env env, Subobject* at, u32 depth) {
         *at = {};
         at->var = root.value;
         at->type = root.type;
+        if (has_specifier(s, static_cast<u32>(root.value), Kw::constexpr_)) at->type |= kQualConst;
         return true;
     }
     if (n.kind == NodeKind::Subscript) {
         if (n.first == 0 || p->nodes.data[n.first].next == 0 || p->nodes.data[p->nodes.data[n.first].next].next != 0) return false;
         Value index = {};
         Why why = Why::None;
-        return subobject_of(s, n.first, env, at, depth + 1) && eval_number_node(s, p->nodes.data[n.first].next, env, &index, &why) && index.object == 0 &&
+        u32 array = n.first;
+        u32 subscript = p->nodes.data[n.first].next;
+        if (p->nodes.data[array].kind == NodeKind::Number) {  // ("1[arr]" is "arr[1]")
+            array = subscript;
+            subscript = n.first;
+        }
+        return subobject_of(s, array, env, at, depth + 1) && eval_number_node(s, subscript, env, &index, &why) && index.object == 0 &&
                add_element_step(s, at, static_cast<i64>(arg_of_value(s, index).value), false);
     }
     if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star && n.first != 0) {
@@ -549,7 +556,8 @@ static bool subobject_of(Sema* s, u32 node, Env env, Subobject* at, u32 depth) {
     step.reserved = kArgPlacePart;
     step.reserved2 = 1;
     step.value = field;
-    at->type = canonical(s, type);
+    // (A member of a const object is const, but not a mutable one.)
+    at->type = canonical(s, type) | (has_specifier(s, field, Kw::mutable_) ? 0u : qt_quals(at->type));
     at->offset += offset;
     return true;
 }
@@ -602,15 +610,17 @@ static bool constexpr_pointer_arg(Sema* s, u32 decl, TArg* out) {
     if (init == 0 || !has_specifier(s, decl, Kw::constexpr_)) return false;
     while (p->nodes.data[init].kind == NodeKind::Paren && p->nodes.data[init].first != 0) init = p->nodes.data[init].first;
     const Env env = Env{0, decl};
-    if (p->nodes.data[init].kind == NodeKind::Name) {
-        if (!static_variable_arg(s, init, env, out, true) || out->reserved != kArgVariable) return false;
-        const Type array = canonical_type(s, out->type);
-        if (array.kind != TypeKind::Array) return false;
-        out->type = type_pointer(s, canonical(s, array.a));
-        return true;
+    // (The type is the pointer's own, "const int*" of one made from an "int" array's element.)
+    const QualType own = decl_type(s, decl, 0);
+    if (own == 0 || is_unresolved(s, own) || canonical_type(s, own).kind != TypeKind::Pointer) return false;
+    if (static_variable_arg(s, init, env, out, true)) {
+        const Type made = canonical_type(s, out->type);
+        if (out->reserved != kArgVariable || (made.kind != TypeKind::Pointer && !(made.kind == TypeKind::Array && p->nodes.data[init].kind == NodeKind::Name))) return false;
+    } else if (!subobject_arg(s, init, env, false, out) || canonical_type(s, out->type).kind != TypeKind::Pointer) {
+        return false;
     }
-    if (static_variable_arg(s, init, env, out, true)) return canonical_type(s, out->type).kind == TypeKind::Pointer;
-    return subobject_arg(s, init, env, false, out) && canonical_type(s, out->type).kind == TypeKind::Pointer;
+    out->type = canonical(s, own) & ~kQualMask;
+    return true;
 }
 
 // A kArgSubobject given to template value parameter `param` of type `type`, as variable_arg takes a variable.

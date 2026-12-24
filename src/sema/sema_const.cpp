@@ -2868,7 +2868,7 @@ static bool refer_to(Eval* e, u32 node, QualType type, bool is_const, Value* out
     Sema* s = e->s;
     const Parser* p = s->p;
     const Why why = e->why;
-    const bool never = e->never;
+    const auto never = e->never;
     while (node != 0 && p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
     if (node == 0) return fail(e, Why::Call);
     Value* place = place_of(e, node, depth + 1);
@@ -5582,7 +5582,7 @@ static void capture_init(Eval* e, Captures* c, u32 decl, bool by_reference) {
     }
     if (init == 0) return;
     const Why why = e->why;
-    const bool never = e->never;
+    const auto never = e->never;
     Value v = {};
     const QualType of = by_reference ? scalar_lvalue_type(e, init) : 0;
     bool ok = of != 0 ? refer_to(e, init, of, (of & kQualConst) != 0, &v, 0) : eval(e, init, &v, 0);

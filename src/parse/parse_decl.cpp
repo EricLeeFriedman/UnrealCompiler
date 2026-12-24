@@ -1249,6 +1249,13 @@ static bool at_lone_qualified_name(Parser* p) {
     return parts >= 2 && peek(p, k).kind == Tok::Identifier && peek(p, k + 1).kind == Tok::RParen && peek(p, k + 2).kind == Tok::Semi;
 }
 
+// After "throw": "(static)", a storage class where an exception specification lists types.
+static bool throws_storage_class(Parser* p) {
+    if (!at(p, Tok::LParen) || peek(p).kind != Tok::Identifier) return false;
+    const Kw k = kw_of(peek(p));
+    return k == Kw::static_ || k == Kw::extern_;
+}
+
 // At "decltype(x)::*", a pointer to a member of the class x's type is?
 static bool at_decltype_member_pointer(Parser* p) {
     if (!at_kw(p, Kw::decltype_) || peek(p).kind != Tok::LParen) return false;
@@ -1460,6 +1467,7 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                     }
                 } else if (k == Kw::throw_) {
                     bump(p);
+                    if (throws_storage_class(p)) return fail(p, "expected a type");
                     if (at(p, Tok::LParen) && !skip_balanced(p)) return fail(p, "expected ')'");
                 } else if (at(p, Tok::Arrow)) {
                     bump(p);
@@ -1596,6 +1604,12 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     }
     u32 name = d->name;
     u32 guide_for = 0;
+    // ("int operator+;" and "for (auto operator new : x)": only a function has such a name. One of
+    // a type by a name may be a function, "decltype(f) operator+;".)
+    if ((kind == DeclKind::Var || kind == DeclKind::Field) && ds->type_decl == 0 && ((name >= kNameConversion && name <= kNameOperatorCoAwait) || name >= kNameOperatorTok)) {
+        fail(p, "an operator function's name cannot be the name of a variable");
+        return 0;
+    }
     // (A data member may have its class's name, in a class that declares no constructor:
     // "struct List { Item List[4]; };". That is not a constructor. Nor is a function with a type
     // written, "void f::f()" of "typedef struct { void f(); } f;".)

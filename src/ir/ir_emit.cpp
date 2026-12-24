@@ -28282,6 +28282,107 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
     return emit_call(e, node, 0, 0, 0, false, args, argc, false);
 }
 
+// One function's definition. False, with nothing written and *why set, if it cannot be generated.
+// The instruction sets a function asks for with "__attribute__((__target__("f16c")))", as
+// clang's headers declare their intrinsics: written after its parameters as LLVM's
+// "target-features" ("+f16c"), without which its instructions are not selected.
+// What the build's backend is given for every function (-msse4.2): a function's own
+// "target-features" replace those rather than add to them, so they are written first, as clang
+// writes every function's, and the function's own after them.
+constexpr const char* kBuildFeatures = "+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87";
+
+// Where `needle` first stands in the `len` bytes at `line`, or null.
+static const char* text_find(const char* line, u64 len, const char* needle) {
+    const u64 want = std::strlen(needle);
+    const char* end = line + len;
+    for (const char* at = line; want <= len && at + want <= end; ++at) {
+        at = static_cast<const char*>(std::memchr(at, needle[0], static_cast<size_t>(end - at - want + 1)));
+        if (at == nullptr) break;
+        if (std::memcmp(at, needle, want) == 0) return at;
+    }
+    return nullptr;
+}
+
+// Whether `text` names a vector of 32 bytes, "<8 x float>".
+static bool names_ymm_vector(Str text) {
+    for (u64 i = 0; i < text.len; ++i) {
+        if (text.data[i] != '<') continue;
+        u64 at = i + 1;
+        u32 lanes = 0;
+        while (at < text.len && text.data[at] >= '0' && text.data[at] <= '9') lanes = lanes * 10 + static_cast<u32>(text.data[at++] - '0');
+        if (lanes == 0 || at + 3 >= text.len || std::memcmp(text.data + at, " x ", 3) != 0) continue;
+        at += 3;
+        u32 bits = 0;
+        if (text.data[at] == 'i') {
+            for (++at; at < text.len && text.data[at] >= '0' && text.data[at] <= '9'; ++at) bits = bits * 10 + static_cast<u32>(text.data[at] - '0');
+        } else {
+            bits = text.data[at] == 'd' ? 64 : text.data[at] == 'f' ? 32 : text.data[at] == 'h' || text.data[at] == 'b' ? 16 : 0;  // double, float, half, bfloat
+        }
+        if (lanes * bits == 256) return true;
+    }
+    return false;
+}
+
+static bool text_has(Str line, const char* part) { return text_find(line.data, line.len, part) != nullptr; }
+
+// cl.exe returns a __m256 in ymm0, and takes one in a register under __vectorcall, whatever
+// "/arch" says. LLVM does so only where the function has AVX, and splits the value over two xmm
+// registers where it has not: so the function at `from` that returns or takes one that way, or
+// calls one that does, is given "+avx".
+static void put_ymm_feature(Emit* e, u64 from) {
+    Arena* out = e->out;
+    const char* text = reinterpret_cast<const char*>(out->base) + from;
+    const u64 len = arena_pos(out) - from;
+    const char* define = text_find(text, len, "define ");
+    if (define == nullptr) return;
+    const char* end = text + len;
+    bool wanted = false;
+    for (const char* line = define; line < end && !wanted;) {
+        const char* nl = static_cast<const char*>(std::memchr(line, '\n', static_cast<size_t>(end - line)));
+        Str one = Str{line, static_cast<u64>((nl != nullptr ? nl : end) - line)};
+        line = nl != nullptr ? nl + 1 : end;
+        const bool defines = one.data == define;
+        if ((!defines && !text_has(one, "call ") && !text_has(one, "invoke ")) || text_has(one, "@llvm.")) continue;
+        if (!text_has(one, "x86_vectorcallcc")) {
+            // (Only the result: an argument is passed by address.)
+            const char* paren = static_cast<const char*>(std::memchr(one.data, '(', one.len));
+            if (paren != nullptr) one.len = static_cast<u64>(paren - one.data);
+        }
+        wanted = names_ymm_vector(one);
+    }
+    if (!wanted) return;
+    const char* nl = static_cast<const char*>(std::memchr(define, '\n', static_cast<size_t>(end - define)));
+    const Str header = Str{define, static_cast<u64>((nl != nullptr ? nl : end) - define)};
+    const char* at = nullptr;
+    const char* given = text_find(header.data, header.len, "\"target-features\"=\"");
+    u64 mark = arena_pos(e->scratch);
+    if (given != nullptr) {
+        const char* value = given + 19;
+        at = static_cast<const char*>(std::memchr(value, '"', static_cast<size_t>(header.data + header.len - value)));
+        if (at == nullptr || text_has(Str{value, static_cast<u64>(at - value)}, "+avx")) return;
+        put(e->scratch, str_lit(",+avx"));
+    } else {
+        // (After the parameters: the ")" that closes the "(" after the name.)
+        u32 depth = 0;
+        bool quoted = false;
+        const char* c = static_cast<const char*>(std::memchr(header.data, '@', header.len));
+        for (; c != nullptr && c < header.data + header.len && at == nullptr; ++c) {
+            if (*c == '"') quoted = !quoted;
+            if (quoted) continue;
+            if (*c == '(') ++depth;
+            if (*c == ')' && --depth == 0) at = c + 1;
+        }
+        if (at == nullptr) return;
+        putf(e->scratch, " \"target-features\"=\"%s,+avx\"", kBuildFeatures);
+    }
+    const u64 added = arena_pos(e->scratch) - mark;
+    const u64 place = static_cast<u64>(at - reinterpret_cast<const char*>(out->base));
+    const u64 tail = arena_pos(out) - place;
+    arena_push(out, added, 1);
+    std::memmove(out->base + place + added, out->base + place, tail);
+    std::memcpy(out->base + place, e->scratch->base + mark, added);
+}
+
 // The function of the lambda Module::lambdas has at `index`, written before the function it
 // is in: that one's text so far is set aside, and put back after it. False, with *why set and
 // nothing written, if it cannot be generated.
@@ -28576,6 +28677,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
         }
         put(e->out, str_lit("}\n\n"));
+        if (e->why == nullptr) put_ymm_feature(e, from);
     }
     if (e->eh_begun) e->m->eh_pool_used = e->eh_first;
     bool ok = e->why == nullptr;
@@ -28989,14 +29091,6 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
     e->terminated = true;
 }
 
-// One function's definition. False, with nothing written and *why set, if it cannot be generated.
-// The instruction sets a function asks for with "__attribute__((__target__("f16c")))", as
-// clang's headers declare their intrinsics: written after its parameters as LLVM's
-// "target-features" ("+f16c"), without which its instructions are not selected.
-// What the build's backend is given for every function (-msse4.2): a function's own
-// "target-features" replace those rather than add to them, so they are written first, as clang
-// writes every function's, and the function's own after them.
-constexpr const char* kBuildFeatures = "+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87";
 
 // How function `fn` is to be inlined, as clang writes it: "alwaysinline" where a declaration
 // says "__forceinline" (Unreal's FORCEINLINE), "noinline" where one says
@@ -29601,6 +29695,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             std::memmove(e->out->base + e->features_at + len, e->out->base + e->features_at, tail);
             std::memcpy(e->out->base + e->features_at, e->scratch->base + mark, len);
         }
+        if (e->why == nullptr) put_ymm_feature(e, start);
         if (e->why == nullptr && comdat) putf(e->out, "$\"%.*s\" = comdat any\n\n", S(name));
     }
     if (e->eh_begun) e->m->eh_pool_used = e->eh_first;

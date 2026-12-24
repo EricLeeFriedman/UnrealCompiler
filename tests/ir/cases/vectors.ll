@@ -213,7 +213,7 @@ L0:
   ret void
 }
 
-define dso_local <4 x double> @"?wide@@YA?AU__m256d@@U1@0@Z"(<4 x double> %a0, <4 x double> %a1) {
+define dso_local <4 x double> @"?wide@@YA?AU__m256d@@U1@0@Z"(<4 x double> %a0, <4 x double> %a1) "target-features"="+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+avx" {
 L0:
   %v62 = alloca <4 x double>, align 1
   %v63 = alloca <4 x double>, align 1
@@ -227,7 +227,7 @@ L0:
   ret <4 x double> %t4
 }
 
-define dso_local i32 @"?run@@YAHXZ"() {
+define dso_local i32 @"?run@@YAHXZ"() "target-features"="+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+avx" {
 L0:
   %m0 = alloca [32 x i8], align 16
   %v66 = alloca <4 x float>, align 16

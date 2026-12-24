@@ -6936,7 +6936,13 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
         // "int&&" given an lvalue.)
         // (For code as it is written the arguments are looked at all the same: one that no operator() takes is an error.)
         const bool written = !t->in_template && t->body_inst == 0 && s->unevaluated == 0;
-        const bool settled = quick.type != 0 && chosen && !t->judging;
+        bool settled = quick.type != 0 && chosen && !t->judging;
+        // (A class with conversion functions too: a surrogate call function may be better than its operator(),
+        // [over.call.object].)
+        u32 converts = 0;
+        u32 converts_inst = 0;
+        Why converts_why = Why::None;
+        if (settled && lookup_in_class(s, c.a, c.d, kNameConversion, &converts, &converts_inst, &converts_why, 0) != Found::No) settled = false;
         if ((settled && !written) || argc > kMaxCallArgs) return quick;
         // Not told by the number of arguments: the class's operator() chosen for their types.
         const Parser* p = s->p;

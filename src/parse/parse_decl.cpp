@@ -865,7 +865,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
             p->decls.data[tmpl].target = cls;
             parent_end(p, saved);
             adopt(p, &c.quals, cls);
-        } else if (has_args || c.is_specialization) {
+        } else if (has_args || (c.is_specialization && !qualified)) {
             cls = declare_unnamed(p, DeclKind::Class, n.name, tok, scope, base_flags | kDeclSpecialization);
             p->decls.data[cls].target = found;
             if (p->explicit_instantiation != 0 && !c.is_specialization) {
@@ -940,7 +940,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         p->decls.data[tmpl].target = cls;
         parent_end(p, saved);
         adopt(p, &c.quals, cls);
-    } else if (has_args || c.is_specialization) {
+    } else if (has_args || (c.is_specialization && !qualified)) {
         cls = declare_unnamed(p, DeclKind::Class, name, tok, scope, base_flags | kDeclSpecialization | kDeclDefinition);
         p->decls.data[cls].target = found;
         if (found != 0 && p->decls.data[found].kind == DeclKind::ClassTemplate) p->decls.data[found].reserved |= kTemplateSpecialized;

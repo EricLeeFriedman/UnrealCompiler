@@ -3987,7 +3987,9 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
     for (u32 i = 0; i < n; ++i) {
         // (The object of a call of a static member is compared with nothing, [over.match.best]/2:
         // a static member of a base beside a member of the class itself ties there.)
-        if (i == 0 && a.has_object && b.has_object && (a.static_object || b.static_object)) continue;
+        // (But with a surrogate call function: a static operator() is the better there, as clang has it.)
+        if (i == 0 && a.has_object && b.has_object && (a.static_object || b.static_object) &&
+            !(a.decl != 0 && s->p->decls.data[a.decl].name == kNameConversion) && !(b.decl != 0 && s->p->decls.data[b.decl].name == kNameConversion)) continue;
         // A reversed candidate's conversions are in the other order.
         const Conv& ca = a.conv[a.reversed && n == 2 ? 1 - i : i];
         const Conv& cb = b.conv[b.reversed && n == 2 ? 1 - i : i];
@@ -4536,9 +4538,10 @@ static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr*
         c.inst = env;
         c.has_object = true;
         c.result = g.a;
-        // (The object is converted to the pointer by a different function for each: none is better by it,
-        // [over.ics.rank]. It only says which can be called.)
-        c.conv[c.conv_count++] = conv_of(Rank::Exact);
+        // (The object is converted to the pointer by the conversion function, a user-defined conversion: an
+        // operator() takes it by a standard one, which is better, and between surrogates none is better,
+        // [over.ics.rank].)
+        c.conv[c.conv_count++] = conv_of(Rank::User);
         bool viable = true;
         bool maybe = false;
         for (u32 i = 0; i < argc && viable; ++i) {
@@ -4655,6 +4658,8 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     return out;
 }
 
+static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr* args, u32 argc, u32 base_depth);
+
 OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst, const Expr* object, const Expr* args, u32 argc,
                             bool unqualified, const TArg* written, u32 written_count) {
     OverloadResult out = {};
@@ -4711,6 +4716,11 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
         // (A literal operator, "std::operator\"\"s(p, n)": of those there, the ones with that suffix.)
         if (name == kNameLiteralOperator && s->lookup_name_tok != 0) set.suffix = named_suffix(s, s->lookup_name_tok);
         add_scope_candidates(&set, first, inst, object, args, argc, false, is_member, nullptr, 0);
+        // (A call of an object: its surrogate call functions are in the one set with its operator(), [over.call.object].)
+        if (name == kNameOperatorCall && object != nullptr && object->type != 0) {
+            const Type oc = canonical_type(s, object->type);
+            if (oc.kind == TypeKind::Record && !add_surrogates(&set, Entity{oc.a, oc.d}, *object, args, argc, 0)) set.overflow = true;
+        }
         u32 qualifier = s->lookup_name_tok != 0 ? qualifier_scope(s, s->lookup_name_tok) : 0;
         s->lookup_name_tok = 0;
         if (first != 0 && !is_member && qualifier != 0 && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Namespace) {

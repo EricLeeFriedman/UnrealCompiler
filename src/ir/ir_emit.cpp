@@ -16405,7 +16405,21 @@ Val call_expr(Emit* e, u32 node) {
     }
     u32 callee = 0;
     u32 callee_inst = 0;
-    if (!body_callee(&e->typer, node, &callee, &callee_inst)) {
+    bool chosen_found = body_callee(&e->typer, node, &callee, &callee_inst);
+    // (An object called whose class's surrogate call function was chosen over its operator(): a call through the pointer it gives.)
+    u32 surrogate = 0;
+    u32 surrogate_inst = 0;
+    if (chosen_found && p->decls.data[callee].name == kNameConversion) {
+        Expr object = body_expr(&e->typer, n.first);
+        if (object.type != 0 && canonical_type(s, object.type).kind == TypeKind::Record) {
+            chosen_found = false;
+            surrogate = callee;
+            surrogate_inst = callee_inst;
+            callee = 0;
+            callee_inst = 0;
+        }
+    }
+    if (!chosen_found) {
         // "operator new (n)", "operator delete (p)" and "operator delete (p, size)", and their
         // array forms, with no declaration in sight that takes these arguments: the
         // global allocation functions every translation unit has.
@@ -16614,6 +16628,9 @@ Val call_expr(Emit* e, u32 node) {
                     for (u32 arg = p->nodes.data[n.first].next; arg != 0 && count < kMaxCallArgs; arg = p->nodes.data[arg].next) given[count++] = body_expr(&e->typer, arg);
                     convert = surrogate_function(s, pointed, given, count, &convert_inst);
                     if (convert == 0) convert = class_pointer_function(s, type_reference(s, canonical(s, pointed.type), pointed.category != kLvalue), &convert_inst);
+                } else if (surrogate != 0 && through == n.first) {
+                    convert = surrogate;
+                    convert_inst = surrogate_inst;
                 }
                 QualType gives = convert != 0 ? conversion_target(s, convert, convert_inst) : 0;
                 const Type gc = gives != 0 && !is_unresolved(s, gives) ? canonical_type(s, gives) : Type{};

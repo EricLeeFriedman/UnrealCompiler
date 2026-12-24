@@ -22454,7 +22454,7 @@ bool names_declaration(const Parser* p, u32 node, u32 decl, u32 depth) {
     if (n.kind == NodeKind::DeclStmt) {
         for (u32 other = n.ref; other < n.extra; ++other) {
             const Decl& d = p->decls.data[other];
-            if (d.kind == DeclKind::Var && d.init != 0 && other != decl && names_declaration(p, d.init, decl, depth + 1)) return true;
+            if ((d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition) && d.init != 0 && other != decl && names_declaration(p, d.init, decl, depth + 1)) return true;
         }
     }
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
@@ -26809,7 +26809,7 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         // The variables it declares: what their initializers name.
         for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {
             const Decl& d = p->decls.data[decl];
-            if (d.kind == DeclKind::Var && d.init != 0) find_captures(e, lambda, d.init, first, depth + 1);
+            if ((d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition) && d.init != 0) find_captures(e, lambda, d.init, first, depth + 1);
         }
     }
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) find_captures(e, lambda, child, first, depth + 1);
@@ -27102,7 +27102,7 @@ bool names_this(Emit* e, u32 node, u32 depth) {
     if (n.kind == NodeKind::DeclStmt) {
         for (u32 decl = n.ref; decl < n.extra; ++decl) {
             const Decl& d = p->decls.data[decl];
-            if (d.kind == DeclKind::Var && d.init != 0 && names_this(e, d.init, depth + 1)) return true;
+            if ((d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition) && d.init != 0 && names_this(e, d.init, depth + 1)) return true;
         }
     }
     if (n.kind == NodeKind::Lambda) {

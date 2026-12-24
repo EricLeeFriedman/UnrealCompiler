@@ -44,7 +44,8 @@ uc::arena_reset(&tu);                                // O(1); pages stay committ
 - Memory never moves. A pointer is valid until the arena is reset below it.
 - `arena_push` returns uninitialised memory (debug builds fill it with `0xCD`, and fill freed
   memory with `0xDD`, so code that relies on stale or zero contents fails early). Use
-  `arena_push_zero` / `push_array_zero` when you need zeroes.
+  `arena_push_zero` / `push_array_zero` when you need zeroes. They write only what the arena had
+  in use before: memory it never used is zero already, and a page nobody touches costs nothing.
 - The reservation size is the hard limit for whatever lives in the arena. Hitting it is fatal
   with a message that names the arena; `arena_try_push` returns null instead, for callers that
   want to report "translation unit too large" themselves.

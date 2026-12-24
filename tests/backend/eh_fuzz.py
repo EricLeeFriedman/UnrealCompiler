@@ -19,6 +19,7 @@ there is one.
 import argparse
 import concurrent.futures
 import os
+import re
 import random
 import shutil
 import subprocess
@@ -137,6 +138,17 @@ def run(*command, timeout=60):
         return subprocess.CompletedProcess(command, "timeout", "", "")
 
 
+def is_broken(module):
+    """Whether LLVM's own module has a call that unwinds to a block with something before its pad, which LLVM's verifier refuses
+    (LLVM 20's -O2 moves a truncation there now and then, and its code generator may then never end)."""
+    with open(module, encoding="utf-8") as f:
+        for function in re.findall(r"^define .*?^}$", f.read(), re.M | re.S):
+            blocks = dict(re.findall(r"^([-\w.$]+):[^\n]*\n(?:  %[-\w.$]+ = phi [^\n]*\n)*([^\n]*)", function, re.M))
+            if any(not re.search(r"= (cleanuppad|catchswitch|catchpad) ", blocks.get(to, "")) for to in re.findall(r"unwind label %([-\w.$]+)", function)):
+                return True
+    return False
+
+
 def check(args, seed):
     """Why the seed's program fails, or None."""
     folder = os.path.join(args.work, str(seed))
@@ -158,6 +170,8 @@ def check(args, seed):
             expected = run(args.objrun, reference)
         r = run(args.backend, "compile", *(["--opt", "--opt-check"] if args.optimize else []), module, "-o", ours)
         if r.returncode != 0:
+            if level == "-O2" and is_broken(module):
+                break
             return f"{level}: not compiled: {r.stderr[:500]}"
         r = run(args.objrun, ours)
         if (r.returncode, r.stdout) != (expected.returncode, expected.stdout):

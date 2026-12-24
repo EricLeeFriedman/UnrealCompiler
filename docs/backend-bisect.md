@@ -163,5 +163,4 @@ is the test it uses: one program from its source files, exit status 0 when the b
 - CI's "Backend bisector and fuzz" job runs the second, and fuzzes LLVM `-O0` against LLVM `-O2`
   for five minutes with both generators and both frontends. No difference is allowed.
 
-Fuzzing for longer than a CI job is a cloud session's work for now: a scheduled workflow runs
-only from the default branch, and backend work stays off `main` until the cutover.
+Fuzzing for longer than a CI job is done by hand, with the seeds and the time given: no scheduled workflow does it.

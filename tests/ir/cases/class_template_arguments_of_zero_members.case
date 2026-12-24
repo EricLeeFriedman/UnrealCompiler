@@ -1,0 +1,11 @@
+// A member left to be zero and one written zero make the same template argument.
+struct P { float f; int* p; int a; int b[2]; };
+template <class A, class B> struct same { static const int v = 0; };
+template <class A> struct same<A, A> { static const int v = 1; };
+template <P V> struct S { static const int v = 1; };
+template <> struct S<P{}> { static const int v = 10; };
+
+int run() {
+  return same<S<P{}>, S<P{0.f, nullptr, 0, {0, 0}}>>::v * 10000 + same<S<P{.a = 1}>, S<P{0.f, nullptr, 1}>>::v * 1000 + same<S<P{}>, S<P{-0.f}>>::v * 100 +
+         S<P{0.f, nullptr, 0}>::v + S<P{.b = {0, 1}}>::v;
+}

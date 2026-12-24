@@ -2285,7 +2285,9 @@ u32 persist_block(Sema* s, QualType type, const Value* slots, u32 length) {
     // (Found by a hash of what is compared: no two of these blocks are the same.)
     u64 key = hash_u64((u64{type} << 32) | length);
     for (u32 i = 0; i < length; ++i) {
-        key = hash_u64(key ^ slots[i].bits) ^ hash_u64((u64{slots[i].object} << 32 | u64{slots[i].type}) ^ (u64{slots[i].width} << 56));
+        // (A zero's type and width are left out: one never written has neither.)
+        const bool zero = slots[i].bits == 0 && slots[i].object == 0;
+        key = hash_u64(key ^ slots[i].bits) ^ hash_u64(zero ? 0 : (u64{slots[i].object} << 32 | u64{slots[i].type}) ^ (u64{slots[i].width} << 56));
     }
     if (key == ~0ull) key = 0;
     u32* head_of = s->const_blocks.find(key);
@@ -2295,9 +2297,16 @@ u32 persist_block(Sema* s, QualType type, const Value* slots, u32 length) {
         bool same = true;
         for (u32 i = 0; i < length && same; ++i) {
             const Value& a = cells.data[at + 1 + i];
-            same = a.bits == slots[i].bits && a.object == slots[i].object && a.width == slots[i].width && a.type == slots[i].type;
+            // (A member zero-filled, never written, is the same as one written zero: "P{}" and "P{0, 0}".)
+            const bool unwritten = a.bits == 0 && a.object == 0 && ((a.width == 0 && a.type == 0) || (slots[i].width == 0 && slots[i].type == 0));
+            same = a.bits == slots[i].bits && a.object == slots[i].object && ((a.width == slots[i].width && a.type == slots[i].type) || unwritten);
         }
-        if (same) return (at + 1) | kValuePersist;
+        if (same) {
+            for (u32 i = 0; i < length; ++i) {
+                if (cells.data[at + 1 + i].width == 0 && cells.data[at + 1 + i].type == 0) cells.data[at + 1 + i] = slots[i];
+            }
+            return (at + 1) | kValuePersist;
+        }
     }
     u32 base = cells.count;
     Value head = make_value(length, 64, true);

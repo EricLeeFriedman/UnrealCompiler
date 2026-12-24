@@ -932,6 +932,8 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 const u32 head = static_cast<u32>(arg.value);
                 const u32 count = s->targs.data[head].reserved2;
                 const TArg* steps = s->targs.data + head + 3;
+                // (Past an object, "&om.x + 1": "5E" and the variable's name alone, as clang writes it.)
+                const bool past = count != 0 && steps[count - 1].reserved2 == 3;
                 if (m->auto_value) {
                     put(m, str_lit("$M"));
                     // (A parameter declared "auto&": the reference's type.)
@@ -941,6 +943,12 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                     put(m, str_lit("$"));
                 }
                 const u64 var = s->targs.data[head].value;
+                if (past) {
+                    put(m, str_lit("5E"));
+                    if (!put_variable_name(m, static_cast<u32>(var), static_cast<u32>(var >> 32))) return false;
+                    put(m, '@');
+                    return true;
+                }
                 for (u32 i = count; i-- > 0;) put(m, steps[i].reserved2 == 0 ? 'C' : '6');
                 put(m, '1');
                 if (!put_variable_name(m, static_cast<u32>(var), static_cast<u32>(var >> 32))) return false;

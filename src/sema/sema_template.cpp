@@ -500,6 +500,34 @@ static bool own_field(const Sema* s, const RecordLayout* layout, u32 field) {
     return false;
 }
 
+// The pointer's operand and the number's of the "+" at `node`: "1 + arr" is "arr + 1".
+static void sum_operands(Sema* s, u32 node, Env env, u32* pointer, u32* number) {
+    const Parser* p = s->p;
+    *pointer = p->nodes.data[node].first;
+    *number = p->nodes.data[*pointer].next;
+    Value value = {};
+    Why why = Why::None;
+    if (eval_number_node(s, *pointer, env, &value, &why) && value.object == 0) {
+        *number = *pointer;
+        *pointer = p->nodes.data[*number].next;
+    }
+}
+
+// Steps `at`, an object that is no array, past its end, "&n + 1". Its offset is all that is kept of how it got there.
+static bool add_past_step(Sema* s, Subobject* at, i64 count) {
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (count != 1 || at->count == kMaxPlaceSteps || canonical_type(s, at->type).kind == TypeKind::Array || !sema_size_align(s, at->type, &size, &align, &why)) return false;
+    TArg& step = at->steps[at->count++];
+    step = {};
+    step.kind = ArgKind::Value;
+    step.reserved = kArgPlacePart;
+    step.reserved2 = 3;
+    at->offset += size;
+    return true;
+}
+
 // Steps `at`, a class, into the base of its that declares `field`: each base on the way is a step.
 static bool add_base_steps(Sema* s, Subobject* at, u32 field, u32 depth) {
     Why why = Why::None;
@@ -564,7 +592,10 @@ static bool subobject_of(Sema* s, u32 node, Env env, Subobject* at, u32 depth, b
         if (sum.kind != NodeKind::Binary || static_cast<Tok>(sum.op) != Tok::Plus || sum.first == 0) {
             return subobject_of(s, operand, env, at, depth + 1) && add_element_step(s, at, 0, past_end);
         }
-        return subobject_of(s, sum.first, env, at, depth + 1) && eval_number_node(s, p->nodes.data[sum.first].next, env, &index, &why) && index.object == 0 &&
+        u32 pointer = 0;
+        u32 number = 0;
+        sum_operands(s, operand, env, &pointer, &number);
+        return subobject_of(s, pointer, env, at, depth + 1) && eval_number_node(s, number, env, &index, &why) && index.object == 0 &&
                add_element_step(s, at, static_cast<i64>(arg_of_value(s, index).value), past_end);
     }
     if (n.kind != NodeKind::Member || static_cast<Tok>(n.op) != Tok::Period || n.first == 0 || !subobject_of(s, n.first, env, at, depth + 1)) return false;
@@ -611,7 +642,34 @@ static bool subobject_arg(Sema* s, u32 node, Env env, bool references, TArg* out
     const Node& n = p->nodes.data[node];
     const bool address = n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp && n.first != 0;
     const bool sum = n.kind == NodeKind::Binary && static_cast<Tok>(n.op) == Tok::Plus && n.first != 0 && p->nodes.data[n.first].next != 0;
-    const u32 operand = address || sum ? n.first : node;
+    u32 operand = address ? n.first : node;
+    u32 number = 0;
+    if (sum) sum_operands(s, node, env, &operand, &number);
+    // ("&om.x + 1": the address of the object, and past it.)
+    bool object = false;
+    if (sum) {
+        while (p->nodes.data[operand].kind == NodeKind::Paren && p->nodes.data[operand].first != 0) operand = p->nodes.data[operand].first;
+        const Node& taken = p->nodes.data[operand];
+        object = taken.kind == NodeKind::Unary && static_cast<Tok>(taken.op) == Tok::Amp && taken.first != 0;
+        if (object) operand = taken.first;
+    }
+    // ("&arr[1] + 2" goes on in the array the element is of.)
+    i64 more = 0;
+    if (object && p->nodes.data[operand].kind == NodeKind::Subscript) {
+        u32 array = p->nodes.data[operand].first;
+        if (array == 0 || p->nodes.data[array].next == 0 || p->nodes.data[p->nodes.data[array].next].next != 0) return false;
+        u32 subscript = p->nodes.data[array].next;
+        if (p->nodes.data[array].kind == NodeKind::Number) {
+            array = subscript;
+            subscript = p->nodes.data[operand].first;
+        }
+        Value index = {};
+        Why why = Why::None;
+        if (!eval_number_node(s, subscript, env, &index, &why) || index.object != 0) return false;
+        more = static_cast<i64>(arg_of_value(s, index).value);
+        operand = array;
+        object = false;
+    }
     const NodeKind kind = p->nodes.data[operand].kind;
     const bool star = kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[operand].op) == Tok::Star;
     if (!sum && !star && kind != NodeKind::Subscript && kind != NodeKind::Member && kind != NodeKind::Paren) return false;
@@ -621,7 +679,17 @@ static bool subobject_arg(Sema* s, u32 node, Env env, bool references, TArg* out
     if (sum) {
         Value index = {};
         Why why = Why::None;
-        if (!eval_number_node(s, p->nodes.data[n.first].next, env, &index, &why) || index.object != 0 || !add_element_step(s, &at, static_cast<i64>(arg_of_value(s, index).value), true)) return false;
+        if (!eval_number_node(s, number, env, &index, &why) || index.object != 0) return false;
+        const i64 by = more + static_cast<i64>(arg_of_value(s, index).value);
+        if (object && by == 0 && at.count == 0) {
+            *out = {};
+            out->kind = ArgKind::Value;
+            out->reserved = kArgVariable;
+            out->type = type_pointer(s, at.type);
+            out->value = at.var;
+            return true;
+        }
+        if (object ? !add_past_step(s, &at, by) : !add_element_step(s, &at, by, true)) return false;
     }
     if (at.count == 0 || (!address && !sum && !references && canonical_type(s, at.type).kind != TypeKind::Array)) return false;
     // ("&arr[0]" and "arr + 0" are what "arr" is to a pointer: one argument.)

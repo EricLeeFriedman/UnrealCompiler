@@ -30,6 +30,15 @@ struct NamedType {
 };
 UC_ASSERT_PLAIN_DATA(NamedType);
 
+// A constant that has no storage: its value is all there is of it.
+struct NamedConstant {
+    Str name;
+    u64 value;  // extended to 64 bits as its type has it; a floating one's bits
+    u32 type;
+    bool is_signed;
+};
+UC_ASSERT_PLAIN_DATA(NamedConstant);
+
 struct TypeTable {
     const Module* m;
     Arena* arena;
@@ -45,6 +54,7 @@ struct TypeTable {
     u32 depth;                // of types being made inside each other
     u32 virtual_base_pointer; // the type of the pointer to a table of virtual bases, once made
     u32 subprogram;           // the function being described
+    Array<u32> constants;     // the static members with a value of the classes described
     Array<NamedType> local_names, global_names;  // of `subprogram`, and of no function
     // The record being made, and where in it other records are named.
     Array<u8> record;
@@ -59,6 +69,12 @@ void types_begin(TypeTable* t, const Module* m, Arena* arena);
 void types_begin_function(TypeTable* t, u32 subprogram);
 // A name with the namespaces and classes around it: N::S::f
 Str types_qualified_name(TypeTable* t, Str name, u32 scope);
+// The constant that TypeTable::constants names at `index`.
+NamedConstant types_constant(TypeTable* t, u32 index);
+// Whether it is an integer, or a bool, a character, an enum or a pointer.
+bool types_is_integer(TypeTable* t, u32 type);
+// Whether numbers of the type can be negative.
+bool types_is_signed(TypeTable* t, u32 type);
 // The number of a function, as its record among the symbols gives it.
 u32 types_function(TypeTable* t, u32 subprogram);
 // The type of a variable, whole when it is a class; of one that is reached by a pointer, a reference to it.

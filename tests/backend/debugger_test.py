@@ -4,7 +4,7 @@ source line, steps, call stacks with function names and lines, a handler, a func
 values of variables, which are in registers or in the frame, in a function and in its handler, and of global, static
 and thread-local ones, of a coroutine's, and of two variables with one name in two blocks. And in
 another program, which our optimizer has been over, the call stack through functions that were inlined and the variables of
-each that are still needed.
+each that are still needed. And in a third, containers like Unreal's seen through a natvis file.
 
     debugger_test.py --ucc UCC.exe --clang-cl CLANG_CL.exe --work DIR [--cdb CDB.exe] [--visual-studio]
 
@@ -134,18 +134,20 @@ MAIN_RESULT = "result 121"
 INLINED = """\
 #include <stdio.h>
 __declspec(noinline) int stop(int x) {
+    const int always = 7;
+    x += always - 7;
     return x + printf("at %d\\n", x);  // stop-here
 }
 struct Holder {
     int kept;
-    __forceinline int inner(int a) {
-        int twice = a * 2 + kept;
+    __forceinline int inner(int a, int step) {
+        int twice = a * 2 + kept + step - 4;
         return stop(twice) + 1;  // inner-call
     }
 };
 __forceinline int outer(int a) {
     Holder holder = {a};
-    int made = holder.inner(a + 1);  // outer-call
+    int made = holder.inner(a + 1, 4);  // outer-call
     return made + a + 2;     // outer-return
 }
 int main(int argc, char**) {
@@ -157,7 +159,69 @@ int main(int argc, char**) {
 }
 """
 INLINED_RESULT = "result 32"
-LINE = {m.group(1): n for source in (SOURCE, INLINED) for n, text in enumerate(source.split("\n"), 1) for m in [re.search(r"// ([a-z-]+)$", text)] if m}
+# Containers of the kinds Unreal has, and views of them that ask for what its natvis file asks for: a type by its whole
+# name, a default argument and an enumerator's number in it; the element's type by its name in the class; constants
+# that have no storage.
+VIEWED = """\
+#include <stdio.h>
+enum class Mode : unsigned char { NotSafe, Safe };
+template <int Bits> struct Sized { struct Storage { void* data; }; };
+template <class T, class A = Sized<32>> struct List {
+    typedef T Element;
+    typename A::Storage storage;
+    int count;
+};
+template <class T, Mode M = Mode::Safe> struct Shared { T* object; };
+struct NameView {
+    static constexpr unsigned Stride = 8;
+    static constexpr unsigned OffsetBits = 16;
+    static constexpr unsigned OffsetMask = (1 << OffsetBits) - 1;
+    char** blocks() const;
+};
+struct Name { unsigned index; };
+struct Actor {
+    int health;
+    template <class F> __declspec(noinline) int call(F f) { return f(health + 1); }
+    int heal(int bonus) {
+        int healed = 3;
+        call([this, bonus, &healed](int given) {
+            healed += given + bonus + health;
+            return healed;  // in-lambda
+        });
+        return healed;
+    }
+};
+static char block[64] = "none\\0\\0\\0\\0velocity";
+static char* table[2] = {nullptr, block};
+char** AllBlocks = table;
+char** NameView::blocks() const { return AllBlocks; }
+int main() {
+    int numbers[3] = {10, 20, 30};
+    List<int> list = {{numbers}, 3};
+    Name names[2] = {{1 << 16}, {(1 << 16) + 1}};
+    List<Name> named = {{names}, 2};
+    Shared<int> shared = {&numbers[1]};
+    Actor actor = {40};
+    if (actor.heal(5) != 89) return 1;
+    printf("seen %d\\n", list.count + named.count + *shared.object + (NameView().blocks()[1] == block));  // views-seen
+    return 0;
+}
+"""
+VIEWED_RESULT = "seen 26"
+VIEWS = """\
+<?xml version="1.0" encoding="utf-8"?>
+<AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010">
+  <Type Name="List&lt;*,*&gt;">
+    <DisplayString>Num={count}</DisplayString>
+    <Expand><ArrayItems><Size>count</Size><ValuePointer>(Element*)storage.data</ValuePointer></ArrayItems></Expand>
+  </Type>
+  <Type Name="Shared&lt;*,1&gt;"><DisplayString>Safe={*object}</DisplayString></Type>
+  <Type Name="Name">
+    <DisplayString>{AllBlocks[index &gt;&gt; NameView::OffsetBits] + NameView::Stride * (index &amp; NameView::OffsetMask),sb}</DisplayString>
+  </Type>
+</AutoVisualizer>
+"""
+LINE = {m.group(1): n for source in (SOURCE, INLINED, VIEWED) for n, text in enumerate(source.split("\n"), 1) for m in [re.search(r"// ([a-z-]+)$", text)] if m}
 
 
 def find_cdb():
@@ -231,8 +295,12 @@ def make(args, folder, backend, linker, debug, source=SOURCE, result=MAIN_RESULT
         code, out = run([optimizer, "compile", "--opt", "prog.obj.ucc.ll", "-o", "prog.obj"], cwd=folder)
         if code:
             raise SystemExit(f"our optimizer does not take the module: {out}")
+    views = []
+    if source is VIEWED:
+        (folder / "views.natvis").write_text(VIEWS, encoding="utf-8", newline="\n")
+        views = ["/natvis:views.natvis"]
     linker = microsofts_linker() if linker else os.path.join(os.path.dirname(args.clang_cl), "lld-link.exe")
-    code, out = run([linker, "/nologo", debug, "/incremental:no", "/opt:noref", "/subsystem:console", "/out:prog.exe", "/pdb:prog.pdb", "prog.obj"], cwd=folder)
+    code, out = run([linker, "/nologo", debug, "/incremental:no", "/opt:noref", "/subsystem:console", *views, "/out:prog.exe", "/pdb:prog.pdb", "prog.obj"], cwd=folder)
     if code:
         raise SystemExit(f"the program does not link: {out}")
     if out.strip():
@@ -328,7 +396,12 @@ STOPS = (
 # the caller (with LLVM's object as well), or never stops at it (cl.exe's). And what it is asked for a value in an inlined
 # function's frame it looks up in the caller, cl.exe's object or ours: those values are for cdb to read.
 INLINED_STOPS = (
-    ("in-stop", "stop-here", {"x": "5"}),
+    ("in-stop", "stop-here", {"x": "5", "always": "7"}),
+)
+# (A view's text is the value; one of its elements is asked for by the expression the view has for them.)
+VIEWED_STOPS = (
+    ("in-lambda", "in-lambda", {"given": "41", "bonus": "5", "healed": "89", "this->health": "40", "health": "40"}),
+    ("views", "views-seen", {"list": "Num=3", "named": "Num=2", "shared": "Safe=20", "names[0]": "none", "names[1]": "velocity", "((List<int,Sized<32> >::Element*)list.storage.data)[2]": "30"}),
 )
 INLINED_STACK = "stop < [Inline Frame] Holder::inner < [Inline Frame] outer < main < "
 
@@ -399,6 +472,7 @@ def main():
             continue
         s = Session()
         s.step("inlined", f"bp `prog!prog.cpp:{LINE['stop-here']}`", "g", "k", "g", "k")
+        s.step("in-inner", ".frame 1", "dv")
         s.step("in-outer", ".frame 2", "dv", "dt holder")
         s.step("in-main", ".frame 3", "dv")
         s.step("to-the-end", "bc *", "g")
@@ -406,7 +480,7 @@ def main():
         got = [(function.split("::")[-1], line) for function, line in frames(parts.get("inlined", ""))]
         wanted = [("stop", LINE["stop-here"]), ("inner", LINE["inner-call"]), ("outer", LINE["outer-call"]), ("main", LINE["main-outer"])] * 2
         wrong = [] if got == wanted else [f"{got}, not {wanted}"]
-        for step, value in (("in-outer", r"\ba = 0n2\b"), ("in-outer", r"\+0x000 kept\s+: 0n2\b"), ("in-main", r"\bi = 0n1\b"), ("in-main", r"\bresult = 0n14\b")) if backend != "llvm" else ():
+        for step, value in (("in-inner", r"\bstep = 0n4\b"), ("in-outer", r"\ba = 0n2\b"), ("in-outer", r"\+0x000 kept\s+: 0n2\b"), ("in-main", r"\bi = 0n1\b"), ("in-main", r"\bresult = 0n14\b")) if backend != "llvm" else ():
             if not re.search(value, parts.get(step, "")):
                 wrong.append(f"{step}: a variable is not {value}")
         if INLINED_RESULT not in out:
@@ -415,9 +489,29 @@ def main():
         if wrong:
             failed = True
             print("---- what cdb said\n" + out + "\n----", flush=True)
+    for name, backend, linker, debug in BUILDS:
+        make(args, work / f"viewed-{name}", backend, linker, debug, VIEWED, VIEWED_RESULT)
+        if not cdb:
+            continue
+        s = Session()
+        s.step("in-lambda", f"bp `prog!prog.cpp:{LINE['in-lambda']}`", "g", "k 3", "dv", "?? this->health", "?? given")
+        s.step("viewed", ".nvload views.natvis", f"bp `prog!prog.cpp:{LINE['views-seen']}`", "g", "dx list", "dx named", "dx shared", "dx names[1]", "g")
+        out, parts = s.run(cdb, work / f"viewed-{name}")
+        wrong = [f"nothing fits {wanted}" for wanted in (r"list\s*: Num=3\b", r"\[2\]\s*: 30\b", r"named\s*: Num=2\b", r"\[0\]\s*: none\b", r"\[1\]\s*: velocity\b",
+                                                         r"shared\s*: Safe=20\b", r"names\[1\]\s*: velocity\b") if not re.search(wanted, parts.get("viewed", ""))]
+        if backend != "llvm":
+            stack = [function for function, _ in frames(parts.get("in-lambda", ""))]
+            wrong += [] if [name.split("::", 1)[0] for name in stack] == ["Actor"] * 3 and "heal::<lambda_1>::operator()" in stack[0] else [f"the lambda's call stack is {stack}"]
+            wrong += [f"in the lambda nothing fits {wanted}" for wanted in (r"int 0n40\b", r"int 0n41\b", r"\bgiven = 0n41\b", r"\bbonus = ", r"\bhealed = ")
+                      if not re.search(wanted, parts.get("in-lambda", ""))]
+        print(f"viewed-{name}: " + ("the views are as they should be" if not wrong else "\n  ".join(["not as it should be", *wrong])), flush=True)
+        if wrong:
+            failed = True
+            print("---- what cdb said\n" + out + "\n----", flush=True)
     if args.visual_studio:
         wrong = visual_studio([work / name for name, *_ in BUILDS], STOPS, work / "visual-studio.txt")
         wrong += visual_studio([work / f"inlined-{name}" for name, backend, *_ in BUILDS if backend != "llvm"], INLINED_STOPS, work / "visual-studio-inlined.txt", INLINED_STACK)
+        wrong += visual_studio([work / f"viewed-{name}" for name, *_ in BUILDS], VIEWED_STOPS, work / "visual-studio-viewed.txt")
         print("Visual Studio: " + ("everything is as it should be" if not wrong else "\n  ".join(["not as it should be", *wrong])), flush=True)
         failed = failed or bool(wrong)
     return 1 if failed else 0

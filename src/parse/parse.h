@@ -541,6 +541,9 @@ struct Parser {
     u32 diag_off;                   // the same after the tokens taken so far, and what pushes kept
     u32 diag_depth;
     u32 diag_stack[32];
+    Array<PackChange> optimize_changes; // #pragma clang optimize off and MSVC's optimize("", off), in token order: 1, functions
+                                    //   defined after it are not optimized (bit 0 clang's, bit 1 MSVC's)
+    u32 optimize_off;               // the same after the tokens taken so far
     u32 ptm_value;                  // what the last #pragma pointers_to_members leaves (ptms' values)
     u32 vtordisp_value;             // the mode + 1 it leaves after the tokens taken so far (0: the
                                     //   default, 1), and the values pushes kept
@@ -647,5 +650,9 @@ void parse_token_place(Parser* p, u32 tok, Str* file, u32* line);
 void parse_token_use(Parser* p, u32 tok, Str* file, u32* line);
 // The warnings #pragma diagnostic / #pragma warning have turned off at token `tok` (bit 0: -Wdeprecated-declarations).
 u32 parse_warnings_off_at(const Parser* p, u32 tok);
+
+// Whether a function defined at token `tok` is one "#pragma clang optimize off" (Unreal's UE_DISABLE_OPTIMIZATION) or
+// "#pragma optimize("", off)" says not to optimize.
+bool parse_optimize_off_at(const Parser* p, u32 tok);
 
 }  // namespace uc

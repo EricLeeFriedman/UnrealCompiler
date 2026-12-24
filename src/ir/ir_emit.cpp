@@ -476,6 +476,16 @@ constexpr u64 kEmitStackBytes = u64{28} << 20;
 constexpr u64 kEmitStackBytes = u64{6} << 20;
 #endif
 
+// A static local variable whose constant value is being written, which may name the variable: "static Node n = {&n};".
+struct StaticMaking {
+    StaticMaking* outer;
+    u64 key;           // as Module::static_keys has it
+    u32 lambda_count;  // the lambdas around it (Typer::lambda_count): in one of its value's own, it is found as from elsewhere
+    u32 depth;
+    u32 number;        // for its name, given when the value first names it; 0 before
+};
+UC_ASSERT_PLAIN_DATA(StaticMaking);
+
 struct Emit {
     Module* m;
     Sema* s;
@@ -601,6 +611,7 @@ struct Emit {
     u32 captured_count;    //   address of the variable (or of the closure's copy of it)
     const ClosureCall* closure;  // set for one call: it is of a closure, not of a declared function
     u32 guards;                  // how many static locals of the function are made the first time through
+    StaticMaking* static_making; // the innermost static local whose constant value is being written
     Str thread_guard;            // the thread_local word whose bits say which thread_local locals of
     u32 thread_bits;             //   the function this thread has made, and how many bits are taken
     u32 held_node;               // an expression already evaluated, given back (once) where it is evaluated again: the closure
@@ -6670,6 +6681,85 @@ u64 flexible_extra(Sema* s, QualType type, u32 init) {
     return end > layout->size ? ((end + layout->align - 1) / layout->align) * layout->align - layout->size : 0;
 }
 
+struct StaticName {
+    Str name;
+    const char* linkage;  // of the function it is in
+    bool shared;          // with other object files
+};
+UC_ASSERT_PLAIN_DATA(StaticName);
+
+// The name of the static local variable `decl`; `number` tells this module's own ones apart. None if e->why is set.
+StaticName static_local_name(Emit* e, u32 decl, u32 number) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Module* m = e->m;
+    // Its name, and how other object files see it.
+    // (The function it is declared in, which a member function of a class local to it may
+    // name it from: "static constexpr EPropertyFlags F = ...; class W { W() { Flags |= F; } };".
+    // Its name and linkage are that function's.)
+    u32 owner_fn = e->fn;
+    u32 owner_inst = e->inst;
+    for (u32 sc_at = p->decls.data[decl].scope, steps = 0; sc_at > 1 && steps < 64; sc_at = p->scopes.data[sc_at].parent, ++steps) {
+        const Scope& around = p->scopes.data[sc_at];
+        if (around.kind != ScopeKind::Function || around.owner == 0) continue;
+        if (around.owner != e->fn && p->decls.data[around.owner].kind == DeclKind::Function && !(p->decls.data[around.owner].flags & kDeclTemplated)) {
+            owner_fn = around.owner;
+            owner_inst = 0;
+        }
+        break;
+    }
+    bool comdat = false;
+    const char* function_linkage = linkage_of(s, owner_fn, owner_inst, true, &comdat);
+    // In a lambda's body: the lambda's (not generic, nor generated where it is called).
+    u32 lambda = 0;
+    u32 lambda_inst = 0;
+    if (e->typer.lambda_count != 0) {
+        u32 node = e->typer.lambdas[e->typer.lambda_count - 1];
+        for (u32 i = 0; i < m->lambdas.count; ++i) {
+            const LambdaInfo& one = m->lambdas.data[i];
+            if (one.node != node || one.inst != e->typer.body_inst || one.generic || one.remote || one.bind != 0) continue;
+            lambda = node;
+            lambda_inst = one.inst;
+            break;
+        }
+    }
+    // linkonce_odr: the function may be in other object files. So may a lambda of such a
+    // function, whose own function is this module's: its static variable is named in its call
+    // operator as clang names it, so the program has one (Unreal's ensure keeps "have I
+    // reported this" there; a lambda that makes a singleton keeps it there). One that cannot be
+    // named so is this module's own: one for each object file.
+    // (In C a static local is its function's own in each object file, as clang has it, inline
+    // or not.)
+    bool shared = (function_linkage[0] == 'l' || function_linkage[0] == 'w') && (e->typer.lambda_count == 0 || lambda != 0) && !p->lang_c;
+    // (This module's own is numbered by the order the module makes them in, not by its instance:
+    // how many instances there are is sema's business, and the module's text stays the same.)
+    u64 name_at = arena_pos(e->scratch);
+    put(e->scratch, str_lit("@\""));
+    if (shared && lambda != 0 && !sema_mangle_static_local(s, decl, owner_fn, lambda_inst, declared_type(e, decl), e->scratch, lambda)) shared = false;
+    if (lambda != 0) {
+        if (!shared) putf(e->scratch, "static.%u.%u", decl, number);
+    } else if (shared) {
+        if (!sema_mangle_static_local(s, decl, owner_fn, owner_inst, declared_type(e, decl), e->scratch)) {
+            // (A constexpr one whose type has no name to mangle yet, fmt's "static constexpr
+            // struct {...} infos[] = {...}": this module's own. Its value is the same in every
+            // object file and nothing writes it; only its address differs from another's.)
+            if (!has_specifier(s, decl, Kw::constexpr_)) {
+                fail(e, "a static local variable of an inline function with no mangled name yet");
+                return StaticName{};
+            }
+            arena_reset_to(e->scratch, name_at);
+            put(e->scratch, str_lit("@\""));
+            putf(e->scratch, "static.%u.%u", decl, number);
+            shared = false;
+        }
+    } else {
+        putf(e->scratch, "static.%u.%u", decl, number);
+    }
+    put(e->scratch, str_lit("\""));
+    Str name = Str{reinterpret_cast<const char*>(e->scratch->base) + name_at, arena_pos(e->scratch) - name_at};
+    return StaticName{name, function_linkage, shared};
+}
+
 Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bool* made = nullptr) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -6697,6 +6787,12 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
         if (bit != nullptr) *bit = m->static_bits.data[i];
         if (made != nullptr) *made = m->static_made.data[i] != 0;
         return per_thread ? thread_address(e, m->static_names.data[i]) : m->static_names.data[i];
+    }
+    for (StaticMaking* making = e->static_making; making != nullptr; making = making->outer) {
+        // "static Node n = {&n};": its value names it.
+        if (making->key != key || making->lambda_count != e->typer.lambda_count) continue;
+        if (making->number == 0) making->number = (1u << 30) | (making->depth << 24) | m->static_keys.count;
+        return static_local_name(e, decl, making->number).name;
     }
     if (has_specifier(s, decl, Kw::extern_)) {
         // "extern T x;" in a function: the variable of that name of the namespace around it,
@@ -6858,6 +6954,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     // (A thread_local one too, "UE_AUTORTFM_DECLARE_THREAD_LOCAL_VAR(FLocalNetAnalyticsStructMap,
     // LocalNetAnalyticsMap)": its bytes in each thread's copy from the start, its ending registered
     // the first time through in that thread.)
+    StaticMaking making = {};
     bool destroyed = !ok && needs_destruction(s, type, 0);
     u64 flexible = flexible_extra(s, type, d.init);
     if (!ok && !reference && (d.init != 0 || tables_only || c.kind == TypeKind::Record) && (c.kind == TypeKind::Array || c.kind == TypeKind::Record || c.kind == TypeKind::Vector || sc.kind == kPointer) && !(c.flags & kTypeIncomplete) &&
@@ -6869,11 +6966,19 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
         // constructor chosen without their types is not chosen again, "static
         // FDelayedAutoRegisterHelper Helper(Phase, [] { ... });".)
         if (d.init != 0) type_lambdas_in(e, d.init, 0);
-        if (constant_value_text(e, is_constant, type, decl, e->inst, size, false, &constant_text)) {
+        making.outer = e->static_making;
+        making.key = key;
+        making.lambda_count = e->typer.lambda_count;
+        making.depth = making.outer != nullptr ? making.outer->depth + 1 : 0;
+        e->static_making = &making;
+        const bool constant_made = constant_value_text(e, is_constant, type, decl, e->inst, size, false, &constant_text);
+        e->static_making = making.outer;
+        if (constant_made) {
             ok = true;
         } else {
             constant_text = Str{};
             if (e->why != nullptr) return Str{};
+            making.number = 0;
         }
         // (Its value may name the variable itself, "static Fn Walk = [](int k) { Walk(k - 1); };":
         // the lambda's body, made for its address, came here and defined it first.)
@@ -6912,71 +7017,13 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
         Str zero = sc.kind == kBool ? str_lit("0") : zero_text(s, type, sc);  // (a bool in memory is an i8)
         std::snprintf(value, 32, "%.*s", S(zero));
     }
-    // Its name, and how other object files see it.
-    // (The function it is declared in, which a member function of a class local to it may
-    // name it from: "static constexpr EPropertyFlags F = ...; class W { W() { Flags |= F; } };".
-    // Its name and linkage are that function's.)
-    u32 owner_fn = e->fn;
-    u32 owner_inst = e->inst;
-    for (u32 sc_at = p->decls.data[decl].scope, steps = 0; sc_at > 1 && steps < 64; sc_at = p->scopes.data[sc_at].parent, ++steps) {
-        const Scope& around = p->scopes.data[sc_at];
-        if (around.kind != ScopeKind::Function || around.owner == 0) continue;
-        if (around.owner != e->fn && p->decls.data[around.owner].kind == DeclKind::Function && !(p->decls.data[around.owner].flags & kDeclTemplated)) {
-            owner_fn = around.owner;
-            owner_inst = 0;
-        }
-        break;
-    }
-    bool comdat = false;
-    const char* function_linkage = linkage_of(s, owner_fn, owner_inst, true, &comdat);
-    // In a lambda's body: the lambda's (not generic, nor generated where it is called).
-    u32 lambda = 0;
-    u32 lambda_inst = 0;
-    if (e->typer.lambda_count != 0) {
-        u32 node = e->typer.lambdas[e->typer.lambda_count - 1];
-        for (u32 i = 0; i < m->lambdas.count; ++i) {
-            const LambdaInfo& one = m->lambdas.data[i];
-            if (one.node != node || one.inst != e->typer.body_inst || one.generic || one.remote || one.bind != 0) continue;
-            lambda = node;
-            lambda_inst = one.inst;
-            break;
-        }
-    }
-    // linkonce_odr: the function may be in other object files. So may a lambda of such a
-    // function, whose own function is this module's: its static variable is named in its call
-    // operator as clang names it, so the program has one (Unreal's ensure keeps "have I
-    // reported this" there; a lambda that makes a singleton keeps it there). One that cannot be
-    // named so is this module's own: one for each object file.
-    // (In C a static local is its function's own in each object file, as clang has it, inline
-    // or not.)
-    bool shared = (function_linkage[0] == 'l' || function_linkage[0] == 'w') && (e->typer.lambda_count == 0 || lambda != 0) && !p->lang_c;
-    // (This module's own is numbered by the order the module makes them in, not by its instance:
-    // how many instances there are is sema's business, and the module's text stays the same.)
-    u32 own_number = m->static_keys.count;
-    u64 name_at = arena_pos(e->scratch);
-    put(e->scratch, str_lit("@\""));
-    if (shared && lambda != 0 && !sema_mangle_static_local(s, decl, owner_fn, lambda_inst, declared_type(e, decl), e->scratch, lambda)) shared = false;
-    if (lambda != 0) {
-        if (!shared) putf(e->scratch, "static.%u.%u", decl, own_number);
-    } else if (shared) {
-        if (!sema_mangle_static_local(s, decl, owner_fn, owner_inst, declared_type(e, decl), e->scratch)) {
-            // (A constexpr one whose type has no name to mangle yet, fmt's "static constexpr
-            // struct {...} infos[] = {...}": this module's own. Its value is the same in every
-            // object file and nothing writes it; only its address differs from another's.)
-            if (!has_specifier(s, decl, Kw::constexpr_)) {
-                fail(e, "a static local variable of an inline function with no mangled name yet");
-                return Str{};
-            }
-            arena_reset_to(e->scratch, name_at);
-            put(e->scratch, str_lit("@\""));
-            putf(e->scratch, "static.%u.%u", decl, own_number);
-            shared = false;
-        }
-    } else {
-        putf(e->scratch, "static.%u.%u", decl, own_number);
-    }
-    put(e->scratch, str_lit("\""));
-    Str name = Str{reinterpret_cast<const char*>(e->scratch->base) + name_at, arena_pos(e->scratch) - name_at};
+    // (The number its value was given for it, where that names it.)
+    const u32 own_number = making.number != 0 ? making.number : m->static_keys.count;
+    const StaticName named = static_local_name(e, decl, own_number);
+    if (e->why != nullptr) return Str{};
+    const bool shared = named.shared;
+    const char* function_linkage = named.linkage;
+    const Str name = named.name;
     Str guard_name = {};
     u32 guard_bit = 0;
     bool new_thread_guard = false;

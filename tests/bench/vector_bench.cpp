@@ -266,9 +266,9 @@ static void skin_setup(Bench* b) {
     for (u32 i = 0; i < b->n * 8; i++) b->bytes[i] = (u8)(i % 8 < 4 ? rng_below(&b->rng, 32) : rng_below(&b->rng, 256));
     b->out[0] = PUSH(&b->arena, f32, b->n * 6);
 }
-INLINE V4f load3f(const f32* p) { return _mm_movelh_ps(_mm_castpd_ps(_mm_load_sd((const f64*)p)), _mm_load_ss(p + 2)); }
+INLINE V4f load3f(const f32* p) { return _mm_movelh_ps(_mm_loadl_pi(_mm_setzero_ps(), (const __m64*)p), _mm_load_ss(p + 2)); }
 INLINE void store3f(f32* p, V4f v) {
-    _mm_store_sd((f64*)p, _mm_castps_pd(v));
+    _mm_storel_pi((__m64*)p, v);  // (which may be anywhere)
     _mm_store_ss(p + 2, _mm_movehl_ps(v, v));
 }
 INLINE f32 dot4f(V4f a, V4f b) {

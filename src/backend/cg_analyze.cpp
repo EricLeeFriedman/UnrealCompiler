@@ -790,7 +790,8 @@ void separate_parts(Analysis* an) {
 }
 
 // How often each block runs: a loop's eight times as often as what is around it, and of two ways to go on each half as
-// often, but for one that ends the program or unwinds, or that leaves a loop.
+// often, but for one that ends the program or unwinds, or that leaves a loop. What is asked before a loop, whether there is
+// anything for it to do, is mostly so.
 void guess_runs(FnCg* c) {
     c->block_runs = push_array_zero<u32>(c->scratch, c->order_count);
     u32* runs = c->block_runs;  // (first without the loops, of WHOLE)
@@ -803,11 +804,15 @@ void guess_runs(FnCg* c) {
             const CallWords* call = t.op == OP_INVOKE ? reinterpret_cast<const CallWords*>(c->extra + t.a) : nullptr;
             return terminator(c, to).op == OP_UNREACHABLE || (call && to == call->unwind);
         };
+        auto starts_loop = [&](u32 to) {
+            const Inst& next = terminator(c, to);
+            return c->loop_depth[c->position[to]] > depth || (next.op == OP_BR && c->loop_depth[c->position[next.a]] > depth);
+        };
         u32 ways = 0;
         visit_successors(c, t, [&](u32 to) { ways += !is_rare(to) && c->loop_depth[c->position[to]] >= depth; });
         visit_successors(c, t, [&](u32 to) {
             const u32 at = c->position[to];
-            if (at > k && !is_rare(to)) runs[at] += c->loop_depth[at] < depth ? WHOLE : share / ways;
+            if (at > k && !is_rare(to)) runs[at] += c->loop_depth[at] < depth ? WHOLE : starts_loop(to) ? share : share / ways;
         });
         runs[k] = max_of(share * ONE_RUN / WHOLE, 1u) << (3 * min_of(depth, 5u));
     }

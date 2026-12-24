@@ -6140,6 +6140,8 @@ static bool lists_array(Eval* e, QualType element, u32 node, Value* out, u32 dep
     return true;
 }
 
+static bool opaque_array_offset(Eval* e, u32 node, Value* out);
+
 static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 depth, Value* args, Expr* typed) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -6253,12 +6255,14 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
             // (Or an array variable whose elements are not known, given whole to a reference to an
             // array, "TConstArrayView<FTestPair> Paths = StaticPaths;": its address.)
             QualType whole = 0;
-            if (!opaque_array_name(e, arg, &args[argc], &whole)) return false;
+            const bool named_whole = opaque_array_name(e, arg, &args[argc], &whole);
+            // (Or "ga + 2": a pointer into one.)
+            if (!named_whole && !opaque_array_offset(e, arg, &args[argc])) return false;
             e->why = Why::None;
             e->never = never;
             typed[argc] = {};
-            typed[argc].type = whole;
-            typed[argc].category = kLvalue;
+            typed[argc].type = named_whole ? whole : args[argc].type;
+            typed[argc].category = named_whole ? kLvalue : kPrvalue;
             ++argc;
             continue;
         }
@@ -10226,9 +10230,22 @@ static bool opaque_array_offset(Eval* e, u32 node, Value* out) {
         return true;
     }
     Tok op = static_cast<Tok>(n.op);
-    if (n.kind != NodeKind::Binary || (op != Tok::Plus && op != Tok::Minus) || n.first == 0) return false;
-    u32 right = p->nodes.data[n.first].next;
-    if (right == 0 || !opaque_array_offset(e, n.first, out)) return false;
+    u32 left = 0;
+    u32 right = 0;
+    if (n.kind == NodeKind::Binary && (op == Tok::Plus || op == Tok::Minus) && n.first != 0) {
+        left = n.first;
+        right = p->nodes.data[left].next;
+    } else if (n.kind == NodeKind::Unary && op == Tok::Amp && n.first != 0) {
+        // ("&ga[1]": "ga + 1".)
+        u32 element = n.first;
+        while (p->nodes.data[element].kind == NodeKind::Paren && p->nodes.data[element].first != 0) element = p->nodes.data[element].first;
+        if (p->nodes.data[element].kind != NodeKind::Subscript) return false;
+        left = p->nodes.data[element].first;
+        right = left != 0 ? p->nodes.data[left].next : 0;
+        if (right != 0 && p->nodes.data[right].next != 0) return false;
+        op = Tok::Plus;
+    }
+    if (right == 0 || !opaque_array_offset(e, left, out)) return false;
     Value count = {};
     Eval probe = *e;
     if (!eval(&probe, right, &count, 1) || count.object != 0 || count.width == 0 || count.width == kWidthUnknown) return false;
@@ -10543,6 +10560,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             if (static_cast<Tok>(n.op) == Tok::Amp && scalar_address(e, n.first, out, depth)) return true;
             if (static_cast<Tok>(n.op) == Tok::Amp && object_address(e, node, out, depth)) return true;
             if (static_cast<Tok>(n.op) == Tok::Amp && function_value(e, node, out)) return true;
+            if (static_cast<Tok>(n.op) == Tok::Amp && opaque_array_offset(e, node, out)) return true;
             if (static_cast<Tok>(n.op) == Tok::Amp && variable_address(e, n.first, out)) return true;
             if (static_cast<Tok>(n.op) == Tok::Amp && s->p->nodes.data[n.first].kind == NodeKind::Name) {
                 // "&C::m" of a data member: its offset, a pointer to a member of that class.

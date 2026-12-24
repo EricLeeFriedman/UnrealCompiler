@@ -31227,11 +31227,55 @@ static u64 size_with_flexible_member(Emit* e, QualType held, u32 init, u64 size)
     return end > size ? end : size;
 }
 
+// A reference bound to an object of static storage, or a part of one, "int& r = ga[2];": that address, a constant. False where
+// what `node` names is not one, or is reached through another reference.
+static bool image_reference(Emit* e, ConstImage* image, QualType referred, u32 node, u64 offset) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    u32 root = node;
+    for (u32 steps = 0; steps < 16 && root != 0; ++steps) {
+        const Node& n = p->nodes.data[root];
+        const bool member = n.kind == NodeKind::Member && static_cast<Tok>(n.op) == Tok::Period;
+        if (n.kind != NodeKind::Paren && n.kind != NodeKind::Subscript && !member) break;
+        root = n.first;
+    }
+    const Node& named = p->nodes.data[root];
+    if (named.kind != NodeKind::Name || named.ref == 0 || p->decls.data[named.ref].kind != DeclKind::Var) return false;
+    const Decl& var = p->decls.data[named.ref];
+    const QualType type = decl_type(s, named.ref, 0);
+    if ((var.flags & (kDeclLocal | kDeclTemplated)) || p->scopes.data[var.scope].kind != ScopeKind::Namespace || has_specifier(s, named.ref, Kw::thread_local_) || type == 0 ||
+        is_unresolved(s, type) || is_reference(s, type) || is_imported(s, named.ref)) {
+        return false;
+    }
+    // (A base's part of it too, where it is at its start or a fixed way in.)
+    u64 root_var = 0;
+    u64 into = 0;
+    if (!sema_static_place(s, node, e->typer.env, &root_var, &into)) return false;
+    const Expr typed = body_expr(&e->typer, node);
+    if (typed.type == 0 || is_unresolved(s, typed.type)) return false;
+    const QualType from = canonical(s, typed.type) & ~kQualMask;
+    const QualType to = canonical(s, referred) & ~kQualMask;
+    if (from != to) {
+        u64 base_at = 0;
+        bool down = false;
+        if (canonical_type(s, from).kind != TypeKind::Record || canonical_type(s, to).kind != TypeKind::Record || !class_offset(s, from, to, &base_at, &down) || down) return false;
+        into += base_at;
+    }
+    if ((root_var >> 32) != 0) return false;  // (a template's instance: its address is made otherwise)
+    ConstString address = {};
+    address.variable = static_cast<u32>(root_var);
+    address.element = into;
+    address.unit = 1;
+    return image_sunk(e, image, &address, 1, offset);
+}
+
 static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     if (depth > 16 || node == 0) return false;
     const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) return image_reference(e, image, c.a, node, offset);
     if (c.kind == TypeKind::Record) return image_record(e, image, type, node, offset, depth);
     if (c.kind == TypeKind::Array && (c.flags & kTypeIncomplete) && p->lang_c) {
         // (C's flexible array member given elements, size_with_flexible_member: as an array of
@@ -31357,6 +31401,7 @@ static void type_lambdas_in(Emit* e, u32 node, u32 depth) {
 // written, and false returned, if one is not.
 // (With `evaluated_only`, only as the evaluator works out a constexpr constructor's object: for
 // one with a destructor, which a list does not make without its constructor.)
+static bool image_reference(Emit* e, ConstImage* image, QualType referred, u32 node, u64 offset);
 static bool constant_definition(Emit* e, Str name, const char* linkage, bool comdat, bool is_constant, QualType type, u32 var, u32 inst, u64 size, u32 align, bool evaluated_only) {
     Str value = {};
     if (!constant_value_text(e, is_constant, type, var, inst, size, evaluated_only, &value)) return false;
@@ -31653,6 +31698,23 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     // before it, may read.)
     bool reference = is_reference(s, held);
     bool constant_made = false;
+    if (reference && d.init != 0) {
+        ConstImage image = {};
+        image.size = 8;
+        image.bytes = push_array_zero<u8>(e->scratch, 8);
+        image.address_at.init(e->scratch, 2);
+        image.address_of.init(e->scratch, 2);
+        if (image_reference(e, &image, canonical_type(s, held).a, d.init, 0)) {
+            bool comdat = is_inline;
+            const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, explicit_member && !specialized_template ? inst : 0, false, &comdat);
+            if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
+            putf(m->out, "@\"%.*s\" = %sconstant ptr %.*s%s, align 8\n\n", S(name), linkage, S(image.address_of.data[0]), comdat ? ", comdat" : "");
+            index = note_used(m, name, var, inst, false);
+            m->used.data[index].defined = true;
+            return;
+        }
+        if (e->why != nullptr) e->why = nullptr;
+    }
     if (!reference) {
         bool destroyed = needs_destruction(s, held, 0);
         const Type hc = canonical_type(s, held);

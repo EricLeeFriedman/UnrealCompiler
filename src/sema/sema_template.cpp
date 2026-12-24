@@ -2058,6 +2058,15 @@ QualType builtin_template(Sema* s, u32 tmpl, const TArg* args, u32 count, u32 to
 
 }  // namespace
 
+bool sema_static_place(Sema* s, u32 node, Env env, u64* var, u64* offset) {
+    Subobject at = {};
+    if (!subobject_of(s, node, env, &at, 0, false)) return false;
+    *var = at.var;
+    *offset = at.offset;
+    return true;
+}
+
+
 // ---- deducing a function template's arguments from a call ------------------------------------
 
 namespace {

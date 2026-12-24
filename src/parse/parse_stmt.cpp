@@ -155,6 +155,7 @@ bool parse_handlers(Parser* p, u32 parent) {
                     syntax->spec_end = ds.end_tok;
                     syntax->decl_first = d.first_tok;
                     syntax->decl_end = d.end_tok;
+                    syntax->extra |= kSyntaxHandler;
                 }
                 node_add(p, made, node_decls(p, tok, first));
             }

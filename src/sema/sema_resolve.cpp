@@ -2972,6 +2972,11 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     s->pack_subs.truncate(s->pack_subs.count - call_subs);
     if (as_written || bound) return result;
     if (aside_packs) packs_aside_end(s, aside);
+    // (A handler of an array or a function is one of a pointer, [except.handle]/2.)
+    if (s->p->decls.data[decl].kind == DeclKind::Var && result != 0 && !is_unresolved(s, result)) {
+        const DeclSyntax* handler = syntax_or_null(s, decl);
+        if (handler != nullptr && (handler->extra & kSyntaxHandler)) result = adjust_parameter(s, result);
+    }
     info = info_of(s, decl, inst);
     info->type = result;
     info->align = max_of(info->align, align);

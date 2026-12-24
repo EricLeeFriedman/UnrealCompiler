@@ -5530,6 +5530,7 @@ Val vector_from_list(Emit* e, QualType type, u32 list) {
     QualType element = canonical_type(s, type).a;
     Scalar lane = scalar_of(s, element);
     if (scalar.kind != kVector || (lane.kind != kInt && lane.kind != kFloat)) return fail(e, "a vector of this type");
+    if (p->nodes.data[list].first != 0 && !lists_elements(e, list)) return convert(e, rvalue(e, p->nodes.data[list].first), type & ~kQualMask, false);
     Val made = {};
     made.type = type & ~kQualMask;
     made.scalar = scalar;
@@ -7180,6 +7181,8 @@ Val rvalue_for(Emit* e, u32 node, QualType target, bool direct) {
         // "f({})" or "f({x})" for a number or a pointer: zero, or x.
         const Node& list = p->nodes.data[node];
         Scalar scalar = scalar_of(s, target);
+        // (For a vector they are its elements, "v = {1, 2}".)
+        if (scalar.kind == kVector) return vector_from_list(e, target & ~kQualMask, node);
         if (scalar.kind == kNone || scalar.kind == kVoid || list.first != list.last) return fail(e, "a list of initializers");
         if (list.first != 0) return rvalue_for(e, list.first, target, direct);
         Val zero = {};
@@ -11936,7 +11939,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 // "f({a, b})" for a reference to a class: a temporary of the class made from the list.
                 QualType made_type = canonical_type(s, param).a & ~kQualMask;
                 Scalar made_scalar = scalar_of(s, made_type);
-                if (made_scalar.kind != kNone && made_scalar.kind != kVoid && made_scalar.kind != kVector && made_scalar.kind != kPair) {
+                if (made_scalar.kind != kNone && made_scalar.kind != kVoid && made_scalar.kind != kPair) {
                     // (A number or a pointer from "{}" or "{x}": a temporary holding it.)
                     Val value = rvalue_for(e, arg, made_type);
                     if (e->why != nullptr) return Val{};
@@ -17051,6 +17054,7 @@ void end_static_member_temporary(Emit* e, Str place, QualType type) {
 void array_into(Emit* e, u32 list, Str to, QualType type) { array_items_into(e, e->s->p->nodes.data[list].first, to, type, false); }
 
 // A vector of `type` at `object` from the list `list`: zeros, then each element in its place.
+static bool lists_elements(Emit* e, u32 list);
 void vector_list_into(Emit* e, u32 list, Str object, QualType type) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -17062,6 +17066,12 @@ void vector_list_into(Emit* e, u32 list, Str object, QualType type) {
         return;
     }
     ensure_block(e);
+    if (p->nodes.data[list].first != 0 && !lists_elements(e, list)) {
+        // ("f4 v{a}" of a vector a: a.)
+        Val whole = convert(e, rvalue(e, p->nodes.data[list].first), type & ~kQualMask, false);
+        store(e, whole, object);
+        return;
+    }
     putf(e->out, "  store %s zeroinitializer, ptr %.*s, align %u\n", reg_type(vsc), S(object), scalar_align(vsc));
     u32 index = 0;
     for (u32 item = p->nodes.data[list].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next, ++index) {
@@ -34372,8 +34382,8 @@ static bool eh_throw_info(Emit* e, QualType thrown, QualType* made_out, u64* siz
             fail(e, "a thrown pointer to a class whose bases are not followed");
             return false;
         }
-        // (A pointer may be caught as void* too.)
-        if (e->why == nullptr && tc.kind == TypeKind::Pointer) list[count++] = eh_catchable(e, type_pointer(s, type_builtin(s, Builtin::Void)), whole, 1, Str{}, size);
+        // (A pointer to an object may be caught as void* too; one to a function may not.)
+        if (e->why == nullptr && tc.kind == TypeKind::Pointer && canonical_type(s, tc.a).kind != TypeKind::Function) list[count++] = eh_catchable(e, type_pointer(s, type_builtin(s, Builtin::Void)), whole, 1, Str{}, size);
         if (e->why != nullptr) return false;
     }
     // The CatchableTypeArray and the ThrowInfo.
@@ -35239,7 +35249,8 @@ void try_block(Emit* e, u32 block, u32 ctor, bool rethrow) {
         u32 decl = 0;
         if (handler_block != 0 && p->nodes.data[handler_block].kind == NodeKind::DeclStmt) {
             const Node& ds = p->nodes.data[handler_block];
-            if (ds.extra > ds.ref) decl = ds.ref;
+            // (The handler's variable is declared last: "catch (void (*f)(int))" declares the pointer's parameter first.)
+            if (ds.extra > ds.ref) decl = ds.extra - 1;
             handler_block = ds.next;
         }
         u32 pad = first_pad + i;
@@ -35261,6 +35272,12 @@ void try_block(Emit* e, u32 block, u32 ctor, bool rethrow) {
             if (is_reference(s, type)) {
                 flags |= 8;
                 caught = canonical_type(s, type).a;
+            }
+            // (A reference to an array or a function is caught by the pointer's descriptor, as clang has it.)
+            if (const Type held = canonical_type(s, caught); held.kind == TypeKind::Array) {
+                caught = type_pointer(s, held.a);
+            } else if (held.kind == TypeKind::Function) {
+                caught = type_pointer(s, caught & ~kQualMask);
             }
             Type ct = canonical_type(s, caught);
             if (ct.kind == TypeKind::Pointer) {

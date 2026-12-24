@@ -8033,6 +8033,11 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
             const Type element = canonical_type(s, pc.a);
             if (element.kind == TypeKind::Builtin || element.kind == TypeKind::Pointer || element.kind == TypeKind::Enum) continue;
         }
+        // (A vector from one of its own type, "f({v})".)
+        if (args[i].list_count == 1 && pc.kind == TypeKind::Vector && args[i].type != 0 && !is_unresolved(s, args[i].type) &&
+            (canonical(s, args[i].type) & ~kQualMask) == (param & ~kQualMask)) {
+            continue;
+        }
         // (A number or a pointer from one initializer: that one converted, as judged.)
         if (args[i].list_count == 1 && (pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer || pc.kind == TypeKind::Enum)) {
             if (pc.kind != TypeKind::Builtin || !list_narrows(t, list_nodes[i], param, depth)) continue;

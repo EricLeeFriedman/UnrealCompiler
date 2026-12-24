@@ -150,7 +150,7 @@ i32 slot_alloc(FnCg* c, u32 size) {
 // Free after this instruction. (Not in a function that calls setjmp: what was there when it was
 // called must still be there when it returns again.)
 void slot_free(FnCg* c, i32 slot, u32 size) {
-    if (!c->returns_twice && slot < INCOMING_SLOT) c->dead_slots[size > 8].push(slot);
+    if (!c->returns_twice && !is_incoming(slot)) c->dead_slots[size > 8].push(slot);
 }
 
 }  // namespace

@@ -1712,25 +1712,27 @@ bool counts_up(Rebuild* r, u32 b, u32 i) {
 }
 
 // Whether phi `k` of a block all of whose edges are written is given the same computation on each, of what is there before:
-// the instruction that it is, as put on one of the edges, or 0. As where both sides of a branch take one object's address.
+// that instruction, which promises what all of them do, or one that is nothing. As where both sides of a branch take one
+// object's address.
 // (Not in a handler's or a clean-up's block: nothing but phis may come before its pad.)
-u32 one_computation(const Rebuild* r, u32 b, u32 k) {
+Inst one_computation(const Rebuild* r, u32 b, u32 k) {
     const u32 width = 1 + r->phi_count[b];
     const Operand* edge = r->incoming + r->first_incoming[b];
     const Inst* insts = r->out->insts.data;
-    if (r->arrived[b] < 2 || !is_value(edge[1 + k])) return 0;
-    if (op_is_pad(r->in.insts[r->in.blocks[r->g.order.data[b]].first_inst + r->in_phis[b]].op)) return 0;
-    const Inst made = insts[op_payload(edge[1 + k]) - 1];
-    if (!((made.op >= OP_ADD && made.op <= OP_BITCAST) || made.op == OP_PTRADD) || !is_there(r, made.a, b)) return 0;
+    if (r->arrived[b] < 2 || !is_value(edge[1 + k])) return {};
+    if (op_is_pad(r->in.insts[r->in.blocks[r->g.order.data[b]].first_inst + r->in_phis[b]].op)) return {};
+    Inst made = insts[op_payload(edge[1 + k]) - 1];
+    if (!((made.op >= OP_ADD && made.op <= OP_BITCAST) || made.op == OP_PTRADD) || !is_there(r, made.a, b)) return {};
     const bool one = made.op >= OP_TRUNC && made.op <= OP_BITCAST;  // (`b` is a type)
-    if (!one && !is_there(r, made.b, b)) return 0;
+    if (!one && !is_there(r, made.b, b)) return {};
     for (u32 e = 1; e < r->arrived[b]; e++) {
         const Operand v = edge[u64{e} * width + 1 + k];
-        if (!is_value(v)) return 0;
+        if (!is_value(v)) return {};
         const Inst& other = insts[op_payload(v) - 1];
-        if (other.op != made.op || other.sub != made.sub || other.type != made.type || other.a != made.a || other.b != made.b) return 0;
+        if (other.op != made.op || other.sub != made.sub || other.type != made.type || other.a != made.a || other.b != made.b) return {};
+        made.flags &= other.flags;
     }
-    return op_payload(edge[1 + k]);
+    return made;
 }
 
 void write_phis(Rebuild* r, u32 b, bool header) {
@@ -1741,13 +1743,13 @@ void write_phis(Rebuild* r, u32 b, bool header) {
         if (k < r->in_phis[b]) r->map[first + k] = value;
         else put_part(r, r->part_phis[r->first_part_phi[b] + k - r->in_phis[b]], value);
     };
-    u32* computed = header || !count ? nullptr : push_array_zero<u32>(r->scratch, count);
+    Inst* computed = header || !count ? nullptr : push_array_zero<Inst>(r->scratch, count);
     bool any = false;
     for (u32 k = 0; k < count; k++) {
         r->loc = k < r->in_phis[b] && r->in.locs ? r->in.locs[first + k] : 0;
         Operand value = header ? 0 : one_value(r, b, k);
         if (!value && !header && opt_on(r->o, OPT_REUSE)) computed[k] = one_computation(r, b, k);
-        if (!value && !header && computed[k] && opt_may(r->o, OPT_REUSE)) {
+        if (!value && !header && computed[k].op && opt_may(r->o, OPT_REUSE)) {
             any = true;
             continue;
         }
@@ -1768,15 +1770,16 @@ void write_phis(Rebuild* r, u32 b, bool header) {
             }
             value = op_value(at + 1);
         }
-        if (computed) computed[k] = 0;
+        if (computed) computed[k] = {};
         give(k, value);
     }
     for (u32 k = 0; k < count && any; k++) {
-        if (!computed[k]) continue;
-        const Inst made = r->out->insts.data[computed[k] - 1];
+        const Inst made = computed[k];
+        if (!made.op) continue;
         r->loc = k < r->in_phis[b] && r->in.locs ? r->in.locs[first + k] : 0;
         r->found_more |= made.op == OP_PTRADD && is_value(made.a) && r->out->insts.data[op_payload(made.a) - 1].op == OP_ALLOCA;
-        give(k, make(r, made.op, made.type, made.a, made.b));
+        const u32 before = r->out->extra.count;
+        give(k, settle(r, put(r, made), before));
     }
 }
 

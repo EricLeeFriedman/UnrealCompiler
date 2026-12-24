@@ -189,7 +189,7 @@ together. A store that another one in its block writes over goes, when nothing b
 own from then on (`write_library`, `opt_rebuild.cpp`): those of 1, 2, 4, 8 and 16 bytes become a load and a store, a slot that is copied through
 goes away, and the code generator writes the others without a call. A longer one, or one of unknown size, stays a call.
 
-**Other functions of the C library** (`library_flags`, `opt.cpp`). `sqrt` and `sqrtf` are the processor's instruction (`write_root`), as with
+**Other functions of the C library** (`library_flags`, `opt.cpp`). `sqrt`, `fabs` and those of a float are the processor's instruction (`write_math`), as with
 clang-cl, which does not keep the `errno` of a negative number either; the root of a float worked out as a double's is a float's. `strlen` and
 `wcslen` of a string written in the program, or of one of two, are numbers (`length_of`).
 

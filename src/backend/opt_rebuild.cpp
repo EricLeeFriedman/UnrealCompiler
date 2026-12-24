@@ -1824,11 +1824,11 @@ bool write_library(Rebuild* r, u32 i) {
     return true;
 }
 
-// A square root is an instruction. (The library's function also sets errno for that of a negative number, which clang-cl
+// A square root is an instruction, and so is taking a sign away. (The library's function also sets errno for that of a negative number, which clang-cl
 // does not keep either.)
-void write_root(Rebuild* r, u32 i, TypeId type, Operand of) {
+void write_math(Rebuild* r, u32 i, TypeId type, Operand of, bool root) {
     CallWords words = {};
-    words.callee = op_global(root_symbol(r->o, type));
+    words.callee = op_global(math_symbol(r->o, type, root));
     words.arg_count = 1;
     Array<u32>* extra = &r->out->extra;
     const u32 first = extra->count;
@@ -1873,8 +1873,8 @@ void write_call(Rebuild* r, u32 i) {
     const CallArg* args = call_args(r->in.extra, inst);
     u8 flags = callee_flags(r->o, call);
     if ((flags & SYM_COPIES) && write_library(r, i)) return;
-    if ((flags & SYM_ROOT) && call->arg_count == 1 && opt_may(r->o, OPT_FOLD)) {
-        write_root(r, i, inst.type, get(r, args[0].value));
+    if ((flags & SYM_MATH) && call->arg_count == 1 && opt_may(r->o, OPT_FOLD)) {
+        write_math(r, i, inst.type, get(r, args[0].value), symbol_name(m, op_payload(call->callee)).data[0] == 's');
         return;
     }
     if ((flags & SYM_LENGTH) && call->arg_count == 1 && opt_on(r->o, OPT_FOLD)) {
@@ -2132,7 +2132,7 @@ void write_inst(Rebuild* r, u32 i) {
                 const Inst* wide = is_value(of) ? &r->out->insts.data[op_payload(of) - 1] : nullptr;
                 if (wide && wide->op == OP_FPEXT && wide->b == T_FLOAT && op_kind(call->callee) == OPK_GLOBAL &&
                     str_eq(symbol_name(r->m, op_payload(call->callee)), str_lit("llvm.sqrt.f64")) && opt_may(r->o, OPT_FOLD)) {
-                    write_root(r, i, T_FLOAT, wide->a);
+                    write_math(r, i, T_FLOAT, wide->a, true);
                     return;
                 }
             }

@@ -1,6 +1,8 @@
 ; What is known of the C library: a square root is an instruction, also when a float's is asked for as a double's; the length
 ; of a string that is written in the program is a number, but not of one that may change or that has no end.
 ; gone: call .*@sqrt
+; gone: call .*@fabs
+; want: call double @llvm.fabs.f64
 ; count 2: call i64 @strlen
 ; count 1: call double @llvm.sqrt.f64
 ; count 2: call float @llvm.sqrt.f32
@@ -15,12 +17,14 @@ target triple = "x86_64-pc-windows-msvc"
 @after = internal constant [2 x i8] zeroinitializer
 
 declare double @sqrt(double)
+declare double @fabs(double)
 declare dllimport float @sqrtf(float)
 declare i64 @strlen(ptr)
 declare dllimport i64 @wcslen(ptr)
 
 define internal double @root(double %x) noinline {
-  %r = call double @sqrt(double %x)
+  %p = call double @fabs(double %x)
+  %r = call double @sqrt(double %p)
   ret double %r
 }
 define internal float @root.f(float %x) noinline {
@@ -59,7 +63,7 @@ end:
   ret i64 %a
 }
 define i32 @main() {
-  %a = call double @root(double 2.250000e+00)
+  %a = call double @root(double -2.250000e+00)
   %b = call float @root.f(float 6.250000e+00)
   %c = call float @root.through(float 2.000000e+00)
   %n = call i64 @known(i1 true)

@@ -500,8 +500,8 @@ u8 library_flags(const Module* m, u32 s) {
         return type.count == 4 && types[0] == T_PTR && types[1] == T_PTR && types[2] == second && types[3] == T_I64 ? SYM_NOUNWIND | SYM_COPIES : 0;
     }
     if (type.count != 2) return 0;
-    if (str_eq(name, str_lit("sqrt"))) return types[0] == T_DOUBLE && types[1] == T_DOUBLE ? SYM_NOUNWIND | SYM_ROOT : 0;
-    if (str_eq(name, str_lit("sqrtf"))) return types[0] == T_FLOAT && types[1] == T_FLOAT ? SYM_NOUNWIND | SYM_ROOT : 0;
+    if (str_eq(name, str_lit("sqrt")) || str_eq(name, str_lit("fabs"))) return types[0] == T_DOUBLE && types[1] == T_DOUBLE ? SYM_NOUNWIND | SYM_MATH : 0;
+    if (str_eq(name, str_lit("sqrtf")) || str_eq(name, str_lit("fabsf"))) return types[0] == T_FLOAT && types[1] == T_FLOAT ? SYM_NOUNWIND | SYM_MATH : 0;
     if (str_eq(name, str_lit("strlen")) || str_eq(name, str_lit("wcslen"))) return types[0] == T_I64 && types[1] == T_PTR ? SYM_NOUNWIND | SYM_LENGTH : 0;
     return 0;
 }
@@ -958,9 +958,9 @@ u32 copying_symbol(Opt* o, u32 library) {
     return found;
 }
 
-u32 root_symbol(Opt* o, TypeId type) {
+u32 math_symbol(Opt* o, TypeId type, bool root) {
     Module* m = o->m;
-    const u32 found = symbol_named(m, type == T_FLOAT ? str_lit("llvm.sqrt.f32") : str_lit("llvm.sqrt.f64"));
+    const u32 found = symbol_named(m, str_from_cstr(type == T_FLOAT ? (root ? "llvm.sqrt.f32" : "llvm.fabs.f32") : root ? "llvm.sqrt.f64" : "llvm.fabs.f64"));
     Symbol* s = &m->symbols.data[found];
     if (s->kind != SYM_NONE) return found;
     TypeId types[2] = {type, type};

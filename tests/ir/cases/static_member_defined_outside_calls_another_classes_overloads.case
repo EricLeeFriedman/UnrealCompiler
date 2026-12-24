@@ -1,0 +1,13 @@
+// "S::c(e, v)" in a static member defined outside its class: no object, and the overload that needs none.
+struct E {};
+struct A { A(E*, bool = false) {} };
+struct V0 { int k; };
+struct V : V0 {};
+struct S {
+    int c(A, V0&) { return 1; }
+    int c(const S&, V0&) { return 2; }
+    static int c(E*, V0& v) { return v.k; }
+};
+struct Z { static int m(const E* e); };
+int Z::m(const E* e) { V v; v.k = 42; return S::c(const_cast<E*>(e), v); }
+int run() { E e; return Z::m(&e); }

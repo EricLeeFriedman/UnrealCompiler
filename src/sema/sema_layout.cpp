@@ -2013,6 +2013,12 @@ static bool apply_overriders(Sema* s, u32 def, u32 env, Array<VSlot>* out, u32 s
     return !unknown;
 }
 
+// The class whose function, or destructor, stands in slot `slot`.
+static Entity slot_class(const Sema* s, const VSlot& slot) {
+    if (slot.decl == 0 || slot.kind == kSlotDestructor) return Entity{slot.decl, slot.inst};
+    return Entity{s->p->scopes.data[s->p->decls.data[slot.decl].scope].owner, slot.inst};
+}
+
 // The table `offset` bytes into virtual base `vbase` (outside its own virtual bases) of an object
 // of `layout`'s class: the base's own, with what the class and the bases between override in it.
 // Where bases on two ways to it override different slots, each overrider is kept.
@@ -2049,7 +2055,14 @@ static bool vbase_vtable(Sema* s, const RecordLayout* layout, const RecordLayout
         for (u32 k = 0; k < count && ok; ++k) {
             const VSlot a = theirs.data[k];
             const VSlot b = plain.data[k];
-            if (a.decl != b.decl || a.inst != b.inst || a.kind != b.kind || a.flags != b.flags) out->data[start + k] = a;
+            if (a.decl == b.decl && a.inst == b.inst && a.kind == b.kind && a.flags == b.flags) continue;
+            // (Not where one found on another way overrides this one too, in a virtual base of its class.)
+            const VSlot had = out->data[start + k];
+            bool overridden = false;
+            const Entity by = slot_class(s, had);
+            const Entity of = slot_class(s, a);
+            if (had.decl != b.decl && had.decl != a.decl && by.decl != 0 && of.decl != 0 && !is_virtual_base_of(s, of, by, &overridden, &why, 0)) ok = false;
+            if (!overridden) out->data[start + k] = a;
         }
         // (The slots a base on the way adds, for results it moves, after the base's; from one
         // base on the way only.)

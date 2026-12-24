@@ -25430,6 +25430,13 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
             // it is initialized from, which is the enclosing function's own.
             const Node& in = p->nodes.data[d.init];
             u32 named = in.kind == NodeKind::Name ? in.ref : 0;
+            // (Or from an expression of it, "[...xs = std::forward<A>(args)]", that keeps each
+            // element's type: evaluated for each where the closure is made.)
+            PackUse use = {};
+            const bool made = named == 0 && body_capture_pack(&e->typer, d.init, &use);
+            if (made) named = use.param;
+            // (Of an empty pack there is nothing to capture.)
+            if (in.kind != NodeKind::Name && e->pack_param != 0 && e->pack_count == 0) return;
             if (named == 0 || named != e->pack_param) {
                 fail(e, "a lambda's capture pack initialized from anything but the function's parameter pack");
                 return;
@@ -25437,7 +25444,7 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
             for (u32 i = first; i < e->m->captures.count; ++i) {
                 if (e->m->captures.data[i].decl == decl) return;
             }
-            bool by_ref = tok_is(s, d.tok - 1, Tok::Amp);
+            bool by_ref = init_capture_by_reference(s, decl);
             for (u32 k = 0; k < e->pack_count; ++k) {
                 QualType type = s->type_lists.data[e->pack_type_at + k];
                 if (type == 0 || is_unresolved(s, type)) {
@@ -25451,10 +25458,24 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
                     if (tc.kind == TypeKind::Array) type = type_pointer(s, tc.a);
                     if (tc.kind == TypeKind::Function) type = type_pointer(s, type);
                 }
+                if (made) {
+                    u32 before = body_pack_begin(&e->typer, use, k);
+                    Expr typed = body_expr(&e->typer, d.init);
+                    body_pack_end(&e->typer, use, before);
+                    if (typed.type == 0) {
+                        fail(e, "a lambda's capture with an initializer that has no type");
+                        return;
+                    }
+                    if ((canonical(s, typed.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask)) {
+                        fail(e, "a lambda's capture pack of another type than the pack it is made from");
+                        return;
+                    }
+                }
                 Capture c = {};
                 c.decl = decl;
                 c.element = k + 1;
                 c.type = type;
+                c.is_init = made;
                 c.by_ref = by_ref;
                 e->m->captures.push(c);
             }
@@ -25504,7 +25525,7 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
                 fail(e, "a lambda's capture with an initializer that has no type");
                 return;
             }
-            c.by_ref = tok_is(s, d.tok - 1, Tok::Amp);
+            c.by_ref = init_capture_by_reference(s, decl);
             const Type mc = canonical_type(s, made.type);
             c.type = canonical(s, made.type) & ~kQualMask;
             if (!c.by_ref && mc.kind == TypeKind::Array) c.type = type_pointer(s, mc.a);
@@ -26247,6 +26268,13 @@ Val lambda_expr(Emit* e, u32 node) {
         u32 align = 1;
         if (c.is_init) {
             u32 init = p->decls.data[c.decl].init;
+            PackUse use = {};
+            u32 pack_before = 0;
+            if (c.element != 0) {
+                // (An element of a pack made from an expression of the parameter pack.)
+                if (!body_capture_pack(&e->typer, init, &use)) return fail(e, "a lambda's capture pack whose elements are not known");
+                pack_before = body_pack_begin(&e->typer, use, c.element - 1);
+            }
             const Node& in = p->nodes.data[init];
             if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) init = in.first;
             if (c.by_ref) {
@@ -26265,6 +26293,7 @@ Val lambda_expr(Emit* e, u32 node) {
             } else {
                 return fail(e, "a lambda's capture with an initializer of this type");
             }
+            if (c.element != 0) body_pack_end(&e->typer, use, pack_before);
             continue;
         }
         QualType element_type = c.element != 0 ? s->type_lists.data[e->pack_type_at + c.element - 1] : 0;
@@ -27563,18 +27592,24 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             // ("return [&] { return f(ts...); };": its captures of this function's parameter pack are
             // laid out here, before the parameters are.)
             if (rc.kind == TypeKind::Closure && inst != 0) {
+                u32 empty_pack = 0;
                 for (u32 child = d.first_child; child != 0 && e->pack_param == 0; child = p->decls.data[child].next) {
                     const Decl& pd = p->decls.data[child];
                     u32 first = 0;
                     u32 elements = 0;
                     u32 types = 0;
                     if (pd.kind != DeclKind::Param || !(pd.flags & kDeclPack) || p->scopes.data[pd.scope].owner != fn) continue;
-                    if (!param_pack_range(s, child, inst, &first, &elements, &types) || elements == 0 || elements > kMaxCallArgs) continue;
+                    if (!param_pack_range(s, child, inst, &first, &elements, &types) || elements > kMaxCallArgs) continue;
+                    if (elements == 0) {
+                        empty_pack = child;
+                        continue;
+                    }
                     e->pack_param = child;
                     e->pack_first_slot = p->decls.count + 1;
                     e->pack_count = elements;
                     e->pack_type_at = types + first;
                 }
+                if (e->pack_param == 0) e->pack_param = empty_pack;  // (nothing to capture of one with no elements)
             }
             if (rc.kind == TypeKind::Closure && rc.d == e->typer.body_inst && rc.d != 0) lambda_info(e, rc.a);
             // (Or of a function of no template's, "static auto Make() { ...; return [x](...) {...}; }".)

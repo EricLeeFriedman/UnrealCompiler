@@ -654,6 +654,8 @@ struct PackUse {
 };
 UC_ASSERT_PLAIN_DATA(PackUse);
 // False if the node is not such an argument, or its packs have no arguments here.
+// The packs that the initializer of an init-capture pack names, "[...xs = f(args)]".
+bool body_capture_pack(Typer* t, u32 init, PackUse* out);
 bool body_pack_use(Typer* t, u32 pack_node, PackUse* out);
 // "throw x", in parentheses or not.
 bool is_throw_operand(const Parser* p, u32 node);
@@ -965,6 +967,7 @@ u32 body_capture_mode(Sema* s, u32 lambda, u32 name);
 bool body_variable_instance(Typer* t, u32 node, u32* pattern, u32* inst);
 QualType body_closure_result(Typer* t, u32 lambda);
 bool body_is_init_capture(Sema* s, u32 decl);
+bool init_capture_by_reference(Sema* s, u32 decl);
 // Whether a lambda's parameters end in a C ellipsis, "[X](...) { ... }".
 bool lambda_c_variadic(Sema* s, u32 lambda);
 bool lambda_is_consteval(Sema* s, u32 lambda);

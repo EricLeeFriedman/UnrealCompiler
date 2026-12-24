@@ -2770,7 +2770,7 @@ Expr init_capture(Typer* t, u32 decl, u32 depth) {
     Expr e = type_expr(&outer, init, depth + 1);
     if (e.type == 0) return unknown();
     Expr result = unknown();
-    if (tok_is(s, d.tok - 1, Tok::Amp)) {
+    if (init_capture_by_reference(s, decl)) {
         result = lvalue(canonical(s, e.type));
     } else {
         const Type c = canonical_type(s, e.type);
@@ -3756,6 +3756,7 @@ static void template_argument_expansions(Sema* s, u32 first, u32 end, InnerExpan
     }
 }
 
+static u32 capture_pack_param(Sema* s, u32 init);
 bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExpansions* inner);
 
 // "throw x", in parentheses or not.
@@ -3803,6 +3804,41 @@ bool body_fold_use(Typer* t, u32 fold_node, FoldUse* out) {
     return pack_use_between(t, second, close, &out->use, nullptr);
 }
 
+// Past the last token of the initializer "init" of a capture, "[...xs = f(args)]": at the "," or
+// "]" that ends the capture.
+static u32 capture_end(Sema* s, u32 first) {
+    u32 depth = 0;
+    for (u32 tok = first; tok < s->p->toks.count; ++tok) {
+        Tok kind = tok_at(s, tok).kind;
+        if (kind == Tok::LParen || kind == Tok::LSquare || kind == Tok::LBrace) {
+            ++depth;
+        } else if (kind == Tok::RParen || kind == Tok::RSquare || kind == Tok::RBrace) {
+            if (depth == 0) return tok;
+            --depth;
+        } else if (depth == 0 && kind == Tok::Comma) {
+            return tok;
+        }
+    }
+    return first;
+}
+
+// The function parameter pack that the capture's initializer "init" names, else 0.
+static u32 capture_pack_param(Sema* s, u32 init) {
+    const Parser* p = s->p;
+    u32 first = first_token(p, init, 0);
+    u32 end = capture_end(s, first);
+    for (u32 tok = first; tok < end; ++tok) {
+        u32 decl = p->tok_ref.data[tok];
+        if (decl != 0 && p->decls.data[decl].kind == DeclKind::Param && (p->decls.data[decl].flags & kDeclPack)) return decl;
+    }
+    return 0;
+}
+
+bool body_capture_pack(Typer* t, u32 init, PackUse* out) {
+    u32 first = first_token(t->s->p, init, 0);
+    return pack_use_between(t, first, capture_end(t->s, first), out, nullptr) && out->param != 0;
+}
+
 // The packs named by the tokens from `first` up to `end`, as body_pack_use gives them, but for
 // those in `inner` (if given).
 bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExpansions* inner) {
@@ -3829,6 +3865,9 @@ bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExp
     }
     from[ranges] = next;
     to[ranges++] = end;
+    u32 made_from[4] = {};
+    u32 made_to[4] = {};
+    u32 made_count = 0;
     for (u32 r = 0; r < ranges; ++r) {
         for (u32 tok = from[r]; tok < to[r]; ++tok) {
             const PpToken& word = tok_at(s, tok);
@@ -3839,7 +3878,20 @@ bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExp
                 u32 init = p->decls.data[decl].init;
                 const Node& in = p->nodes.data[init];
                 if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) init = in.first != 0 && in.first == in.last ? in.first : 0;
-                if (init != 0 && p->nodes.data[init].kind == NodeKind::Name) decl = p->nodes.data[init].ref;
+                if (init != 0 && p->nodes.data[init].kind == NodeKind::Name) {
+                    decl = p->nodes.data[init].ref;
+                } else if (init != 0) {
+                    // ("[...xs = std::forward<A>(args)]": the parameter pack it names.)
+                    if (u32 pack = capture_pack_param(s, init)) decl = pack;
+                    // (And the template's packs its initializer names, "A" of
+                    // "forward<A>(args)", bound while the capture is typed.)
+                    u32 first_of = first_token(p, init, 0);
+                    u32 end_of = capture_end(s, first_of);
+                    if (made_count < 4) {
+                        made_from[made_count] = first_of;
+                        made_to[made_count++] = end_of;
+                    }
+                }
             }
             if (decl == 0 || p->decls.data[decl].kind != DeclKind::Param || !(p->decls.data[decl].flags & kDeclPack)) continue;
             if (out->param != 0 && out->param != decl) return false;
@@ -3847,11 +3899,13 @@ bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExp
         }
     }
     bool named = true;
-    for (u32 r = 0; r < ranges; ++r) {
+    for (u32 r = 0; r < ranges + made_count; ++r) {
         u32 packs[8];  // plain-data-ok: find_packs fills `found` of them
         u32 found = 0;
         u32 count = 0;
-        if (find_packs(s, from[r], to[r], t->env, packs, 8, &found, &count)) {
+        const u32 first_of = r < ranges ? from[r] : made_from[r - ranges];
+        const u32 end_of = r < ranges ? to[r] : made_to[r - ranges];
+        if (find_packs(s, first_of, end_of, t->env, packs, 8, &found, &count)) {
             if (out->found != 0 && count != out->count) named = false;
             out->count = count;
         } else if (found != 0) {
@@ -18394,7 +18448,7 @@ static bool closure_copy_of(ClosureCopies* found, u32 decl) {
         if (d.kind == DeclKind::Var && !(d.flags & kDeclLocal)) return true;
         if (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::thread_local_)) return true;
     }
-    if (own_init ? tok_is(s, d.tok - 1, Tok::Amp) : capture_mode(s, found->lambda, d.name) != 1) return true;
+    if (own_init ? init_capture_by_reference(s, decl) : capture_mode(s, found->lambda, d.name) != 1) return true;
     for (u32 i = 0; i < found->count; ++i) {
         if (found->decls[i] == decl) return true;
     }
@@ -19108,6 +19162,13 @@ QualType body_lambda_local_type(Typer* t, u32 decl) {
     s->emit_typer = outer;
     s->pack_subs.truncate(s->pack_subs.count - pushed);
     return type != 0 && !is_unresolved(s, type) ? type : 0;
+}
+
+bool init_capture_by_reference(Sema* s, u32 decl) {
+    // ("[&x = y]", or a pack of them, "[&...xs = args]".)
+    u32 before = s->p->decls.data[decl].tok - 1;
+    if (tok_is(s, before, Tok::Ellipsis)) --before;
+    return tok_is(s, before, Tok::Amp);
 }
 
 bool body_is_init_capture(Sema* s, u32 decl) { return is_init_capture(s, decl); }
@@ -21042,3 +21103,4 @@ QualType generic_control_type(Sema* s, u32 node, Env env) {
 QualType lvalue_converted(Sema* s, const Expr& e) { return decayed(s, e); }
 
 }  // namespace uc
+

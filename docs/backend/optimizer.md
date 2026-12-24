@@ -263,7 +263,7 @@ the instruction that takes it, if there is one; the generator then has one regis
 there, before the first of them: arithmetic, and a load over which nothing may write. It is not computed for nothing on the other ways, and does not keep a
 register until then. Not into a loop, and not when it would keep two values in its place. An address a constant distance
 from another (`&Array.Num`) is worked out in each block that needs it, when the other is there anyway. With this and what is said above of remainders
-and hash buckets, the main bodies of the functions of 173 of Unreal's modules have 0.8% more instructions than `-O2`'s; it was 2.2%.
+and hash buckets, the main bodies of the functions of 173 of Unreal's modules have 0.6% more instructions than `-O2`'s; it was 2.2%.
 
 **Compared again** (`opt_compare.cpp`). A branch whose condition was computed in another block has a comparison of its own again: the
 processor's flags do not last that long, and a number kept for it takes a register and a test.

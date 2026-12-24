@@ -36,6 +36,9 @@ parts are, what is not generated yet, and how it is tested.
   A jump to an epilogue of at most 10 bytes becomes that epilogue. A branch to a block with nothing in it goes to the block after (`pass_block`).
   When the phis on one way out of a branch get no more than two constants, addresses or copies, they are written before the jump, unless the other way
   still reads what is in their registers (`sets_before_jump`): that saves a jump around them.
+- **Going on to a virtual function** (`gen_steps` in `codegen.cpp`): what a pointer to a virtual member function points to loads the
+  function through its first argument and jumps there with everything as it came. That is three instructions with rax alone, and nothing is
+  stored; any other function that passes `...` on keeps its argument registers in memory meanwhile.
 - **Loops with a branch in them** (`turn_loops` in `cg_layout.cpp`): the last block, which goes back to the start, is moved before
   the first when something in the loop jumps to it. Each time around then takes one jump instead of two, and a processor
   gets past one taken jump in a cycle at most. What is done only on a way out of the loop, and is jumped over otherwise, goes to the end of the function. Only innermost

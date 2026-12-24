@@ -638,6 +638,9 @@ struct Typer {
     u32 auto_pack;         // such a lambda's "auto&&... Values": the parameter, where its elements' types
     u32 auto_pack_types;   //   are in Sema::type_lists for this call, and how many
     u32 auto_pack_count;
+    u32 outer_pack;        // the same of a lambda around that one, for "sizeof...(a)" in it
+    u32 outer_pack_types;
+    u32 outer_pack_count;
     u32 own_values[4];     // and its template parameters of values, "[]<uint32... I>(TSeq<uint32, I...>)",
     TArg own_value_args[4];  //   with what this call's types make them (a pack for a pack)
     u32 own_value_count;

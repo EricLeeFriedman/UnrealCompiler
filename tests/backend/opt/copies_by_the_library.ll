@@ -85,14 +85,14 @@ define internal ptr @copy(ptr %to, ptr %from, i64 %size) alwaysinline {
   ret ptr %r
 }
 ; The four bytes are read as a number.
-define internal i32 @number(ptr %p) noinline {
+define i32 @number(ptr %p) noinline {
   %v = alloca i32
   %r = call ptr @copy(ptr %v, ptr %p, i64 4)
   %x = load i32, ptr %r
   ret i32 %x
 }
 ; A size that is not known is for the library.
-define internal ptr @any(ptr %to, ptr %from, i64 %size) noinline {
+define ptr @any(ptr %to, ptr %from, i64 %size) noinline {
   %r = call ptr @memcpy(ptr %to, ptr %from, i64 %size)
   %q = getelementptr i8, ptr %r, i64 1
   ret ptr %q

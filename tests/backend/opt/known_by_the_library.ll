@@ -22,22 +22,22 @@ declare dllimport float @sqrtf(float)
 declare i64 @strlen(ptr)
 declare dllimport i64 @wcslen(ptr)
 
-define internal double @root(double %x) noinline {
+define double @root(double %x) noinline {
   %p = call double @fabs(double %x)
   %r = call double @sqrt(double %p)
   ret double %r
 }
-define internal float @root.f(float %x) noinline {
+define float @root.f(float %x) noinline {
   %r = call float @sqrtf(float %x)
   ret float %r
 }
-define internal float @root.through(float %x) noinline {
+define float @root.through(float %x) noinline {
   %d = fpext float %x to double
   %r = call double @sqrt(double %d)
   %f = fptrunc double %r to float
   ret float %f
 }
-define internal i64 @known(i1 %which) noinline {
+define i64 @known(i1 %which) noinline {
   %a = call i64 @strlen(ptr @narrow)
   %p = getelementptr i8, ptr @narrow, i64 2
   %b = call i64 @strlen(ptr %p)
@@ -52,7 +52,7 @@ define internal i64 @known(i1 %which) noinline {
   %u = add i64 %t, %d1
   ret i64 %u
 }
-define internal i64 @unknown(i1 %never) noinline {
+define i64 @unknown(i1 %never) noinline {
   store volatile i8 0, ptr getelementptr (i8, ptr @changes, i64 1)
   %a = call i64 @strlen(ptr @changes)
   br i1 %never, label %no, label %end

@@ -6204,6 +6204,10 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
             if (type_of(s, wanted_class).kind == TypeKind::Record && given.kind == TypeKind::Record && type_of(s, wanted_class).d != 0 &&
                 s->insts.data[type_of(s, wanted_class).d].tmpl != 0) {
+                // (For a template template parameter's "F<T>", each specialization the class is or derives from was tried above, and none is one:
+                // "f(F<T>)" given a foo<int>::bar.)
+                const u32 named = s->insts.data[type_of(s, wanted_class).d].tmpl;
+                if (s->p->decls.data[named].kind == DeclKind::TemplateTemplateParam) return 0;
                 if (class_certainly_unrelated(s, wanted_class & ~kQualMask, type_record(s, given.a, given.d))) return 0;
             }
             // (Nor, for an object of that very template, where an argument of the specialization

@@ -47,6 +47,8 @@ enum : u8 {
     SYM_INTRINSIC = 8,
     SYM_COUNTS = 16,    // an intrinsic that counts bits: its result is no more than there are
     SYM_COPIES = 32,    // the C library's memcpy, memmove or memset
+    SYM_ROOT = 64,      // its sqrt or sqrtf
+    SYM_LENGTH = 128,   // its strlen or wcslen
 };
 // What callers need to know of a function, by its entry in Module::functions.
 struct FnInfo {
@@ -189,6 +191,7 @@ constexpr u32 MOST_MADE_SYMBOLS = 16;
 u32 intrinsic_symbol(Opt* o, const char* name, TypeId type, u32 count);
 // LLVM's own memcpy, memmove or memset, for that of the C library.
 u32 copying_symbol(Opt* o, u32 library);
+u32 root_symbol(Opt* o, TypeId type);
 // The size of what is allocated, or false when it is not known here or not in the entry block.
 bool fixed_alloca(Opt* o, const Inst& inst, u64* size);
 

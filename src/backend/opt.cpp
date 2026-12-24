@@ -488,6 +488,24 @@ u8 copying_intrinsic(Str name) {
     return str_eq(name, str_lit("memset")) ? u8{I_MEMSET} : u8{I_NOT};
 }
 
+// Which function of the C library a symbol without a body is, of those the optimizer knows.
+u8 library_flags(const Module* m, u32 s) {
+    const Symbol& symbol = m->symbols.data[s];
+    if (symbol.body || (symbol.attrs && (m->fn_attrs.data[symbol.attrs].flags & FA_NOBUILTIN))) return 0;
+    const Str name = symbol_name(m, s);
+    const Type& type = m->types.data[symbol.type];
+    const TypeId* types = m->type_members.data + type.elem;
+    if (copying_intrinsic(name)) {
+        const TypeId second = name.data[3] == 's' ? T_I32 : T_PTR;
+        return type.count == 4 && types[0] == T_PTR && types[1] == T_PTR && types[2] == second && types[3] == T_I64 ? SYM_NOUNWIND | SYM_COPIES : 0;
+    }
+    if (type.count != 2) return 0;
+    if (str_eq(name, str_lit("sqrt"))) return types[0] == T_DOUBLE && types[1] == T_DOUBLE ? SYM_NOUNWIND | SYM_ROOT : 0;
+    if (str_eq(name, str_lit("sqrtf"))) return types[0] == T_FLOAT && types[1] == T_FLOAT ? SYM_NOUNWIND | SYM_ROOT : 0;
+    if (str_eq(name, str_lit("strlen")) || str_eq(name, str_lit("wcslen"))) return types[0] == T_I64 && types[1] == T_PTR ? SYM_NOUNWIND | SYM_LENGTH : 0;
+    return 0;
+}
+
 void find_symbols(Driver* d) {
     Module* m = d->opt.m;
     u32 n = m->symbols.count;
@@ -506,12 +524,7 @@ void find_symbols(Driver* d) {
         } else if (symbol.attrs && (m->fn_attrs.data[symbol.attrs].flags & FA_NOUNWIND)) {
             d->opt.sym[s] = SYM_NOUNWIND;
         }
-        if (!symbol.body && copying_intrinsic(symbol_name(m, s)) && !(symbol.attrs && (m->fn_attrs.data[symbol.attrs].flags & FA_NOBUILTIN))) {
-            const Type& type = m->types.data[symbol.type];
-            const TypeId* types = m->type_members.data + type.elem;
-            const TypeId second = symbol_name(m, s).data[3] == 's' ? T_I32 : T_PTR;
-            if (type.count == 4 && types[0] == T_PTR && types[1] == T_PTR && types[2] == second && types[3] == T_I64) d->opt.sym[s] |= SYM_NOUNWIND | SYM_COPIES;
-        }
+        if (symbol.intrinsic == I_NOT) d->opt.sym[s] |= library_flags(m, s);
     }
     auto taken = [&](const ConstAddr& a) {
         if (a.block) d->block_taken[a.symbol] = 1;
@@ -942,6 +955,20 @@ u32 copying_symbol(Opt* o, u32 library) {
     s->intrinsic = which;
     s->type = type_function(m, types, 5, false);
     o->sym[o->sym_count++] = SYM_INTRINSIC | SYM_NOUNWIND;
+    return found;
+}
+
+u32 root_symbol(Opt* o, TypeId type) {
+    Module* m = o->m;
+    const u32 found = symbol_named(m, type == T_FLOAT ? str_lit("llvm.sqrt.f32") : str_lit("llvm.sqrt.f64"));
+    Symbol* s = &m->symbols.data[found];
+    if (s->kind != SYM_NONE) return found;
+    TypeId types[2] = {type, type};
+    UC_CHECK(found == o->sym_count);
+    s->kind = SYM_FUNCTION;
+    s->intrinsic = I_OTHER;
+    s->type = type_function(m, types, 2, false);
+    o->sym[o->sym_count++] = intrinsic_flags(str_lit("sqrt."));
     return found;
 }
 

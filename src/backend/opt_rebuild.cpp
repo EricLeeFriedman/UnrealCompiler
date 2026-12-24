@@ -1824,6 +1824,48 @@ bool write_library(Rebuild* r, u32 i) {
     return true;
 }
 
+// A square root is an instruction. (The library's function also sets errno for that of a negative number, which clang-cl
+// does not keep either.)
+void write_root(Rebuild* r, u32 i, TypeId type, Operand of) {
+    CallWords words = {};
+    words.callee = op_global(root_symbol(r->o, type));
+    words.arg_count = 1;
+    Array<u32>* extra = &r->out->extra;
+    const u32 first = extra->count;
+    extra->append(reinterpret_cast<const u32*>(&words), CALL_WORDS);
+    const CallArg given = {of, type, 0};
+    extra->append(reinterpret_cast<const u32*>(&given), CALL_ARG_WORDS);
+    r->map[i] = settle(r, put(r, make_inst(OP_CALL, type, first, 0)), first);
+}
+
+// The length of a string that is written in the program, or of one of two.
+Operand length_of(Rebuild* r, Operand string, bool wide, u32 depth) {
+    constexpr i64 MOST = 4096;
+    Operand base = 0;
+    i64 offset = 0;
+    address_of(r->m, r->out->insts.data, string, &base, &offset);
+    if (const Inst choice = is_value(base) ? r->out->insts.data[op_payload(base) - 1] : Inst{}; choice.op == OP_SELECT && offset == 0 && depth < 2) {
+        const u32* x = r->out->extra.data + choice.b;
+        const Operand ways[2] = {x[0], x[1]};
+        const u32 of = x[2];
+        const Operand yes = of == T_I1 ? length_of(r, ways[0], wide, depth + 1) : 0, no = yes ? length_of(r, ways[1], wide, depth + 1) : 0;
+        if (!yes || !no) return 0;
+        const u32 words[3] = {yes, no, T_I1};
+        const u32 before = r->out->extra.count;
+        r->out->extra.append(words, 3);
+        return settle(r, put(r, make_inst(OP_SELECT, T_I64, known_now(r, choice.a), before)), before);
+    }
+    if (op_kind(base) != OPK_GLOBAL) return 0;
+    const TypeId type = wide ? T_I16 : T_I8;
+    for (i64 k = 0; k < MOST; k++) {
+        i64 c = 0;
+        const Operand at = constant_at(r, op_payload(base), offset + (wide ? 2 * k : k), type);
+        if (!at || !int_value(r->m, at, type, &c)) return 0;
+        if (c == 0) return op_imm(static_cast<i32>(k));
+    }
+    return 0;
+}
+
 void write_call(Rebuild* r, u32 i) {
     Module* m = r->m;
     const Inst& inst = r->in.insts[i];
@@ -1831,6 +1873,17 @@ void write_call(Rebuild* r, u32 i) {
     const CallArg* args = call_args(r->in.extra, inst);
     u8 flags = callee_flags(r->o, call);
     if ((flags & SYM_COPIES) && write_library(r, i)) return;
+    if ((flags & SYM_ROOT) && call->arg_count == 1 && opt_may(r->o, OPT_FOLD)) {
+        write_root(r, i, inst.type, get(r, args[0].value));
+        return;
+    }
+    if ((flags & SYM_LENGTH) && call->arg_count == 1 && opt_on(r->o, OPT_FOLD)) {
+        if (const Operand known = length_of(r, get(r, args[0].value), symbol_name(m, op_payload(call->callee)).data[0] == 'w', 0)) {
+            r->o->stats->changes++;
+            r->map[i] = known;
+            return;
+        }
+    }
     if (flags & SYM_INTRINSIC) {
         u32 symbol = op_payload(call->callee);
         u8 intrinsic = m->symbols.data[symbol].intrinsic;
@@ -2069,6 +2122,23 @@ void write_inst(Rebuild* r, u32 i) {
             if (opt_on(r->o, OPT_FOLD) && write_index(r, i)) return;
             r->map[i] = copy_settled(r, i);
             return;
+        case OP_FPTRUNC: {
+            // The root of a float, worked out as a double's, is the same rounded once.
+            const Operand root = get(r, inst.a);
+            const Inst* made = inst.type == T_FLOAT && is_value(root) ? &r->out->insts.data[op_payload(root) - 1] : nullptr;
+            if (made && made->op == OP_CALL && made->type == T_DOUBLE && opt_on(r->o, OPT_FOLD)) {
+                const CallWords* call = call_words(r->out->extra.data, *made);
+                const Operand of = call->arg_count == 1 ? call_args(r->out->extra.data, *made)[0].value : 0;
+                const Inst* wide = is_value(of) ? &r->out->insts.data[op_payload(of) - 1] : nullptr;
+                if (wide && wide->op == OP_FPEXT && wide->b == T_FLOAT && op_kind(call->callee) == OPK_GLOBAL &&
+                    str_eq(symbol_name(r->m, op_payload(call->callee)), str_lit("llvm.sqrt.f64")) && opt_may(r->o, OPT_FOLD)) {
+                    write_root(r, i, T_FLOAT, wide->a);
+                    return;
+                }
+            }
+            r->map[i] = copy_settled(r, i);
+            return;
+        }
         case OP_UREM: case OP_SREM:
             r->map[i] = opt_on(r->o, OPT_FOLD) ? write_remainder(r, i) : 0;
             if (!r->map[i]) r->map[i] = copy_settled(r, i);

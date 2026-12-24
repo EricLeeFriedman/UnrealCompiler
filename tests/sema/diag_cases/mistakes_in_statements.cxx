@@ -142,3 +142,7 @@ extern "C" const int declared_only;
 extern "C" int const declared_and_given = 0;
 struct UnnamedBits { int : 8; int i = 42; };
 const UnnamedBits unnamed_bits;
+
+struct FromNumber { FromNumber(int); };
+struct Abstract : virtual FromNumber { Abstract() {} virtual void f() = 0; };
+struct Whole : virtual FromNumber { Whole() {} };  // error

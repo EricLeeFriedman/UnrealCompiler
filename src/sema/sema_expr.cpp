@@ -21777,9 +21777,12 @@ static void check_parts_made(Sema* s, u32 decl) {
     const BaseSpec* bases = nullptr;
     u32 count = 0;
     Why why = Why::None;
+    const QualType self_type = type_record(s, cls, 0);
     for (u32 i = 0; !bases_given && class_bases(s, cls, 0, &bases, &count, &why) && i < count; ++i) {
         const Entity base = {bases[i].decl, bases[i].inst};
         if (base.decl == 0) return;
+        // (A virtual base is made by the class of the whole object, which is never an abstract one.)
+        if (bases[i].is_virtual && class_is_abstract(s, self_type)) continue;
         const QualType type = type_record(s, base.decl, base.inst);
         const OverloadResult r = constructor_for(&t, type, 0, false, 0);
         const bool own = r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0;

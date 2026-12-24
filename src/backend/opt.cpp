@@ -1140,6 +1140,20 @@ u32 intrinsic_symbol(Opt* o, const char* name, TypeId type, u32 count) {
     return found;
 }
 
+u32 zeroes_symbol(Opt* o, TypeId type) {
+    Module* m = o->m;
+    const u32 found = symbol_named(m, str_from_cstr(type == T_I64 ? "llvm.cttz.i64" : "llvm.cttz.i32"));
+    Symbol* s = &m->symbols.data[found];
+    if (s->kind != SYM_NONE) return found;
+    TypeId types[3] = {type, type, T_I1};
+    UC_CHECK(found == o->sym_count);
+    s->kind = SYM_FUNCTION;
+    s->intrinsic = I_OTHER;
+    s->type = type_function(m, types, 3, false);
+    o->sym[o->sym_count++] = intrinsic_flags(str_lit("cttz."));
+    return found;
+}
+
 u32 copying_symbol(Opt* o, u32 library) {
     Module* m = o->m;
     const u8 which = copying_intrinsic(symbol_name(m, library));

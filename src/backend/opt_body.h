@@ -198,6 +198,7 @@ constexpr u32 MOST_MADE_SYMBOLS = 16;
 u32 intrinsic_symbol(Opt* o, const char* name, TypeId type, u32 count);
 // LLVM's own memcpy, memmove or memset, for that of the C library.
 u32 copying_symbol(Opt* o, u32 library);
+u32 zeroes_symbol(Opt* o, TypeId type);  // LLVM's own for how many bits are zero below the lowest that is one
 u32 math_symbol(Opt* o, TypeId type, bool root);  // LLVM's own for the square root, or for the number without its sign
 // The size of what is allocated, or false when it is not known here or not in the entry block.
 bool fixed_alloca(Opt* o, const Inst& inst, u64* size);

@@ -1144,6 +1144,76 @@ bool move_bits(Rebuild* r, u32 at) {
     return true;
 }
 
+// The last step, a shift, of how a program counts the bits of a number that are one without the instruction for it: the ones of each two bits, of
+// each four and of each eight, and a product that adds those up. It is that instruction; and where the number is the bits below the lowest that is
+// one, `(x & -x) - 1`, what finds that bit.
+bool count_ones(Rebuild* r, u32 at) {
+    Body* out = r->out;
+    Module* m = r->m;
+    const Inst inst = out->insts.data[at];
+    const TypeId t = inst.type;
+    i64 k = 0;
+    if ((t != T_I32 && t != T_I64) || !int_value(m, inst.b, t, &k) || k != (t == T_I64 ? 56 : 24)) return false;
+    const auto made = [&](Operand o, u8 op) -> const Inst* {
+        const Inst* x = is_value(o) ? &out->insts.data[op_payload(o) - 1] : nullptr;
+        return x && x->op == op && x->type == t ? x : nullptr;
+    };
+    // (The byte in each byte of the number.)
+    const auto each = [&](Operand o, u32 byte) {
+        i64 v = 0;
+        return int_value(m, o, t, &v) && (static_cast<u64>(v) & (t == T_I64 ? ~u64{0} : 0xFFFFFFFF)) == u64{byte} * (t == T_I64 ? 0x0101010101010101u : 0x01010101u);
+    };
+    // What `x >> by & mask` is of, or `x & mask` when `by` is 0; without a mask when that is 0.
+    const auto part = [&](Operand o, u32 byte, i64 by) -> Operand {
+        if (byte) {
+            const Inst* masked = made(o, OP_AND);
+            if (!masked || !each(masked->b, byte)) return 0;
+            o = masked->a;
+        }
+        if (!by) return o;
+        const Inst* down = made(o, OP_LSHR);
+        i64 v = 0;
+        return down && int_value(m, down->b, t, &v) && v == by ? down->a : 0;
+    };
+    const Inst* product = made(inst.a, OP_MUL);
+    if (!product || !each(product->b, 0x01)) return false;
+    const Operand eight = part(product->a, 0x0F, 0);
+    const Inst* sum = eight ? made(eight, OP_ADD) : nullptr;
+    if (!sum) return false;
+    const Operand four = part(sum->b, 0, 4) == sum->a ? sum->a : part(sum->a, 0, 4) == sum->b ? sum->b : 0;
+    sum = four ? made(four, OP_ADD) : nullptr;
+    if (!sum) return false;
+    Operand two = part(sum->a, 0x33, 0);
+    if (!two || part(sum->b, 0x33, 2) != two) two = part(sum->b, 0x33, 0);
+    if (!two || (part(sum->a, 0x33, 2) != two && part(sum->b, 0x33, 2) != two)) return false;
+    const Inst* less = made(two, OP_SUB);
+    Operand x = less && part(less->b, 0x55, 1) == less->a ? less->a : 0;
+    if (!x) return false;
+    const u32 attrs = m->symbols.data[m->functions.data[r->o->function].symbol].attrs;
+    if (!((attrs ? m->fn_attrs.data[attrs].flags : u32{FA_BUILD_FEATURES}) & FA_POPCNT) || !opt_may(r->o, OPT_FOLD)) return false;
+    bool lowest = false;
+    if (const Inst* below = made(x, OP_ADD); below && int_value(m, below->b, t, &k) && k == -1) {
+        const Inst* bit = made(below->a, OP_AND);
+        for (u32 side = 0; bit && side < 2 && !lowest; side++) {
+            const Operand of = side ? bit->b : bit->a;
+            const Inst* minus = made(side ? bit->a : bit->b, OP_SUB);
+            lowest = minus && minus->b == of && int_value(m, minus->a, t, &k) && k == 0;
+            if (lowest) x = of;
+        }
+    }
+    body_truncate(out, at);
+    r->sides.truncate(at);
+    CallWords words = {};
+    words.callee = op_global(lowest ? zeroes_symbol(r->o, t) : intrinsic_symbol(r->o, "ctpop", t, 1));
+    words.arg_count = lowest ? 2 : 1;
+    const u32 first = out->extra.count;
+    out->extra.append(reinterpret_cast<const u32*>(&words), CALL_WORDS);
+    const CallArg args[2] = {{x, t, 0}, {op_imm(0), T_I1, 0}};
+    out->extra.append(reinterpret_cast<const u32*>(args), words.arg_count * CALL_ARG_WORDS);
+    put(r, make_inst(OP_CALL, t, first, 0));
+    return true;
+}
+
 // What a compare says of its two numbers: less, the same and more, a bit each.
 u32 ways_of(u8 predicate) {
     constexpr u32 LESS = 1, SAME = 2, MORE = 4;
@@ -1270,7 +1340,7 @@ Operand settle(Rebuild* r, u32 at, u32 extra_before) {
     Operand value = 0;
     const u8 op = out->insts.data[at].op;
     if (opt_on(r->o, OPT_FOLD)) {
-        if (((op == OP_AND || op == OP_OR || op == OP_XOR) && join_bits(r, at)) || ((op == OP_OR || op == OP_ADD || op == OP_XOR || op == OP_TRUNC) && move_bits(r, at)) || (op == OP_ICMP && (compare_in_place(r, at) || use_low_bits(r, at))) || (op >= OP_SHL && op <= OP_ASHR && use_low_bits(r, at)) || (op == OP_AND && mask_first(r, at)) || (op == OP_ZEXT && widen_mask(r, at)) || ((op == OP_AND || op == OP_OR) && join_tests(r, at))) at = out->insts.count - 1;
+        if (((op == OP_AND || op == OP_OR || op == OP_XOR) && join_bits(r, at)) || ((op == OP_OR || op == OP_ADD || op == OP_XOR || op == OP_TRUNC) && move_bits(r, at)) || (op == OP_ICMP && (compare_in_place(r, at) || use_low_bits(r, at))) || (op == OP_LSHR && count_ones(r, at)) || (op >= OP_SHL && op <= OP_ASHR && use_low_bits(r, at)) || (op == OP_AND && mask_first(r, at)) || (op == OP_ZEXT && widen_mask(r, at)) || ((op == OP_AND || op == OP_OR) && join_tests(r, at))) at = out->insts.count - 1;
         for (u32 tries = 0; tries < 4 && !value; tries++) {
             Inst before = out->insts.data[at];
             value = fold_inst(r->o, out, &out->insts.data[at]);

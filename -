@@ -1,0 +1,23 @@
+target triple = "x86_64-pc-windows-msvc"
+
+
+
+define i1 @a(i32 %v1) {
+b0:
+  %v2 = icmp sgt i32 %v1, 0
+  ret i1 %v2
+}
+
+define i1 @b(i32 %v1) {
+b0:
+  %v2 = icmp sle i32 %v1, 0
+  ret i1 %v2
+}
+
+define i1 @c(i32 %v1) {
+b0:
+  %v2 = icmp sgt i32 %v1, 0
+  ret i1 %v2
+}
+
+

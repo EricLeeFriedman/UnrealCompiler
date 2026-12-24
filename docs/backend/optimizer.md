@@ -196,7 +196,13 @@ each one test (`join_tests`), and `a != 0 || b != 0` is one test of `a | b`. A l
 **Bit-fields.** What a bit-field is compared with is moved to where the field is, rather than the field down (`compare_in_place`,
 `opt_rebuild.cpp`), and `(x | some) & others` masks first, so that the constants of fields written one after another come
 together. A store that another one in its block writes over goes, when nothing between them can read what it wrote (`find_overwritten`,
-`opt_clean.cpp`; switched off with `l`). So does a `memset` or a copy of known size: a struct is often filled with zeroes and then set member by member.
+`opt_clean.cpp`; switched off with `l`), and so does one that is written over at the start of the block its own always goes on to: an array
+that grows says how many it has, and then one more. So does a `memset` or a copy of known size: a struct is often filled with zeroes and then set member by member.
+
+**Comparisons with a constant.** A signed comparison of a number with a constant added is one of the number itself, when the addition says that
+it does not go over the end (`nsw`): that the last index of an array, `n - 1`, is not negative is `n > 0`. Not for a loop's counter, which would be needed
+as it was and as it is next. Two comparisons of one number that make a row of numbers together are one, and need no subtraction if the
+row starts with the least number or ends with the most (`row_question`, `opt_fold.cpp`).
 
 **Copies by the C library.** `memcpy`, `memmove` and `memset` with a size that is known, up to 128 bytes (32 for `memmove`), are LLVM's
 own from then on (`write_library`, `opt_rebuild.cpp`): those of 1, 2, 4, 8 and 16 bytes become a load and a store, a slot that is copied through

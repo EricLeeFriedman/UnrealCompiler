@@ -930,11 +930,10 @@ bool join_tests(Rebuild* r, u32 at) {
         test.b = op_imm(0);
     } else {
         if (bit) test.a = make(r, OP_AND, t, test.a, number(~bit));
-        if (together == 1 || together == mask) {
-            test.sub = together == 1 ? P_EQ : P_NE;
-            test.b = number(together == 1 ? start : start - 1);
+        if (u64 with = 0; row_question(start, together, mask, &test.sub, &with)) {
+            test.b = number(with);
         } else {
-            if (start) test.a = make(r, OP_ADD, t, test.a, number(0 - start));
+            test.a = make(r, OP_ADD, t, test.a, number(0 - start));
             test.sub = P_ULT;
             test.b = number(together);
         }

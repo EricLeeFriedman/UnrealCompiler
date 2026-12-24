@@ -187,7 +187,7 @@ in four steps, and a function in which nothing is caught or cleaned up skips the
 so a phi, its next value and what it started from are usually one register. Two may meet at an instruction that reads
 all its operands before it writes its result (`reads_first`), and where a phi is given that value. Those
 that are used most choose first: a use counts for as often as its block is thought to run (`guess_runs`), eight times as often
-in a loop, half as often on each of two ways, and hardly ever on one that unwinds or ends the program. The first
+in a loop (and a loop at least as often as the function itself, however many questions come before it), half as often on each of two ways, and hardly ever on one that unwinds or ends the program. The first
 of them to choose takes a register that is free for the others too, when there is one (`shared_registers`). Variables may also
 have the registers calls change, `rax`, `rcx`, `rdx`, `r8` to `r10` and `xmm0` to `xmm4`, in blocks where no instruction
 names them (`registers_named`: a division names `rax` and `rdx`, a shift by a variable `rcx`, a compare-and-swap `rax`, a select of lanes `xmm0`, a copy of a few bytes nothing; a

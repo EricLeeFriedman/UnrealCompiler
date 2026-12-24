@@ -274,6 +274,9 @@ inline u32 width_of(const Module* m, TypeId t) { return static_cast<u32>(m->type
 void numbers_of(u8 predicate, u64 k, u32 bits, bool wanted, u64* first, u64* count);
 // Whether two such rows of numbers are one together, and not all there are: that one.
 bool one_row(const u64* first, const u64* count, u64 mask, u64* start, u64* together);
+// The question whether a number is in such a row, when it is one of the number as it is: a row that starts with the least number there
+// is or ends with the most, or has one or all but one. Otherwise the start has to be taken away first.
+bool row_question(u64 start, u64 together, u64 mask, u8* predicate, u64* with);
 bool float_value(const Module* m, Operand o, TypeId t, u64* bits);
 Operand float_operand(Module* m, TypeId t, u64 bits);
 inline bool is_undef(const Module* m, Operand o) {

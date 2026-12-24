@@ -844,7 +844,7 @@ u8* find_failed_checks(FnCg* c) {
 
 // How often each block runs: a loop's eight times as often as what is around it, and of two ways to go on each half as
 // often, but for one that ends the program or unwinds, that is for a check that failed, or that leaves a loop. What is asked before a loop, whether there is
-// anything for it to do, is mostly so.
+// anything for it to do, is mostly so. A loop is worth something however many questions come before it: when it runs, it is what takes the time.
 void guess_runs(FnCg* c) {
     c->block_runs = push_array_zero<u32>(c->scratch, c->order_count);
     u32* runs = c->block_runs;  // (first without the loops, of WHOLE)
@@ -868,7 +868,7 @@ void guess_runs(FnCg* c) {
             const u32 at = c->position[to];
             if (at > k && !is_rare(to)) runs[at] += c->loop_depth[at] < depth ? WHOLE : starts_loop(to) ? share : share / ways;
         });
-        runs[k] = max_of(share * ONE_RUN / WHOLE, 1u) << (3 * min_of(depth, 5u));
+        runs[k] = max_of((depth ? max_of(share, WHOLE / 8) : share) * ONE_RUN / WHOLE, 1u) << (3 * min_of(depth, 5u));
     }
 }
 

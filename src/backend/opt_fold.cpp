@@ -221,6 +221,17 @@ bool one_row(const u64* first, const u64* count, u64 mask, u64* start, u64* toge
     return false;
 }
 
+bool row_question(u64 start, u64 together, u64 mask, u8* predicate, u64* with) {
+    const u64 lowest = (mask >> 1) + 1, end = (start + together) & mask;  // (the lowest signed one, and the first after them)
+    if (together == 1) return *predicate = P_EQ, *with = start, true;
+    if (together == mask) return *predicate = P_NE, *with = (start - 1) & mask, true;
+    if (start == 0) return *predicate = P_ULT, *with = together, true;
+    if (end == 0) return *predicate = P_UGE, *with = start, true;
+    if (start == lowest) return *predicate = P_SLT, *with = end, true;
+    if (end == lowest) return *predicate = P_SGE, *with = start, true;
+    return false;
+}
+
 // ---- folding --------------------------------------------------------------------------------------
 
 namespace {
@@ -555,16 +566,20 @@ Operand fold_int(Folder* f) {
             if (b == 0) return inst->a;
             if (inst->op == OP_SUB) {
                 inst->op = OP_ADD;
-                inst->flags = 0;
-                b = extend(u64{0} - static_cast<u64>(b), bits);
+                const i64 added = extend(u64{0} - static_cast<u64>(b), bits);
+                inst->flags = added != b ? static_cast<u16>(inst->flags & F_NSW) : u16{0};  // (the least number is its own negative)
+                b = added;
                 inst->b = int_operand(m, t, b);
             }
             if (x && x->op == OP_ADD && int_value(m, x->b, t, &inner)) {
-                b = extend(static_cast<u64>(b) + static_cast<u64>(inner), bits);
-                if (b == 0) return x->a;
+                const i64 both = extend(static_cast<u64>(b) + static_cast<u64>(inner), bits);
+                if (both == 0) return x->a;
+                // (Two steps the same way that stay inside are one that does.)
+                const bool inside = (inst->flags & x->flags & F_NSW) && (b < 0) == (inner < 0) && (b < 0) == (both < 0);
+                b = both;
                 inst->a = x->a;
                 inst->b = int_operand(m, t, b);
-                inst->flags = 0;
+                inst->flags = inside ? F_NSW : 0;
             }
             return 0;
         case OP_MUL:
@@ -904,6 +919,9 @@ Operand fold_icmp(Folder* f) {
         if (equality && t == T_PTR && never_null(f, inst->a)) return op_imm(inst->sub == P_NE);
     }
     if (inst->sub == P_ULT && b == 1) inst->sub = P_EQ, inst->b = op_imm(0), b = 0, equality = true;
+    // (Against zero a comparison is the shortest there is.)
+    if (b == 1 && bits > 1 && (inst->sub == P_SLT || inst->sub == P_SGE)) inst->sub = inst->sub == P_SLT ? P_SLE : P_SGT, inst->b = op_imm(0), b = 0;
+    if (b == -1 && bits > 1 && (inst->sub == P_SGT || inst->sub == P_SLE)) inst->sub = inst->sub == P_SGT ? P_SGE : P_SLT, inst->b = op_imm(0), b = 0;
     if (equality && b != 0) {
         // One bit of a number that is the same as the bit itself is not zero.
         const Inst* x = made_by(f, inst->a);
@@ -941,6 +959,17 @@ Operand fold_icmp(Folder* f) {
         inst->a = x->a;
         inst->b = int_operand(m, t, extend(0 - static_cast<u64>(b), bits));
         return fold_icmp(f);
+    }
+    if (i64 more = 0; x->op == OP_ADD && inst->sub >= P_SGT && (x->flags & F_NSW) && int_value(m, x->b, t, &more) && bits < 64) {
+        // A number with a constant added, as the last index of an array has, compares as the number does when nothing went over the end. (Not a loop's
+        // counter: that would be needed as it was and as it is next.)
+        const i64 before = b - more;
+        if (extend(static_cast<u64>(before), bits) != before) return op_imm((before > 0) == (inst->sub == P_SLT || inst->sub == P_SLE));
+        if (const Inst* counter = made_by(f, x->a); !counter || counter->op != OP_PHI) {
+            inst->a = x->a;
+            inst->b = int_operand(m, t, before);
+            return fold_icmp(f);
+        }
     }
     if (const u64 most = most_of(f, inst->a, t, 0), all = mask_of(bits); !equality && t != T_I1 && most != all) {
         // All the numbers it can be are on one side of this one.

@@ -1,0 +1,53 @@
+namespace std {
+template <class E> struct initializer_list {
+  const E* b;
+  unsigned long long n;
+  const E* begin() const { return b; }
+  const E* end() const { return b + n; }
+  unsigned long long size() const { return n; }
+};
+}
+
+struct C {
+  void a() const noexcept {}
+  void b() const {}
+  void c() noexcept {}
+  void d() {}
+};
+
+template <class T> int member(void (T::*)() const noexcept) { return 1; }
+template <class T> int member(void (T::*)() const) { return 2; }
+template <class T> int member(void (T::*)()) { return 3; }
+
+int chosen(void (C::*)() noexcept) { return 4; }
+int chosen(void (C::*)()) { return 5; }
+
+template <class T> int apply(int (*f)(T), T v) { return f(v); }
+template <class T> int apply_after(T v, int (*f)(T)) { return f(v) + 1; }
+template <class T> int twice(T v) { return static_cast<int>(v) * 2; }
+
+template <class T> int rows(std::initializer_list<std::initializer_list<T>> l) {
+  int r = 0;
+  for (auto& row : l) {
+    for (auto v : row) r = r * 10 + static_cast<int>(v);
+    r = r * 2 + static_cast<int>(row.size());
+  }
+  return r + static_cast<int>(sizeof(T));
+}
+
+int inc(int a) { return a + 1; }
+double mix(double a, int b) { return a + b; }
+
+int run() {
+  int m = member(&C::a) * 1000 + member(&C::b) * 100 + member(&C::c) * 10 + member(&C::d);
+  int k = chosen(&C::c) * 10 + chosen(&C::d);
+  int t = apply(twice, 'a') + apply_after('b', twice);
+  int l = rows({{1, 2}, {3}}) + rows({{1.0}, {2.0, 3.0}});
+  auto (*q)(int) = inc;
+  auto (*r)(double, int) = &mix;
+  auto (* const s)(int) = inc;
+  auto* p = inc;
+  static auto (*u)(int) = inc;
+  int f = q(3) * 100 + static_cast<int>(r(1.5, 2)) * 10 + s(1) + p(4) + u(0);
+  return m + k * 3 + t * 5 + l * 7 + f * 11;
+}

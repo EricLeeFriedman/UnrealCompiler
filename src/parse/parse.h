@@ -248,6 +248,9 @@ enum : u8 {
     kScopeDependentBase = 1 << 0,  // a class with a base that depends on template parameters
     kScopeTemplated = 1 << 1,      // inside a template: names may be dependent
     kScopeComplete = 1 << 2,
+    kScopeVirtualBase = 1 << 3,    // a class with a virtual base, itself or through its bases
+    kScopeSeveralBases = 1 << 4,   // a class with more than one base, itself or through its bases
+    kScopeUsingEnum = 1 << 5,      // "using enum E;" is written in it
     // A class's scope: the access its next member is declared with, a kDeclAccess value << 2.
     kScopeAccessMask = 3 << 6,
 };
@@ -278,6 +281,7 @@ struct ScopeLink {
     u32 next;
     u32 tok;  // the token the parser was at when the link was made: a using-directive's names count from there on
     u32 dependent;  // a base named with template arguments that depend on a template parameter: not looked in by an unqualified name, [temp.dep]
+    u32 is_virtual; // a virtual base
 };
 UC_ASSERT_PLAIN_DATA(ScopeLink);
 
@@ -297,6 +301,7 @@ UC_ASSERT_PLAIN_DATA(StaticAssertNote);
 
 // A name that lookup finds in two namespaces that using-directives make visible together: what it was taken to name
 // (`decl`), what it names in that one's namespace and in the other. Kept for semantic analysis, which tells whether they are one entity ([namespace.udir]/6).
+// Or a member of a base (`decl`) of the class `one`, which more than one of its bases declares: `other` is 0.
 struct NameRival {
     u32 tok;
     u32 decl;

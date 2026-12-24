@@ -1,12 +1,12 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-define dso_local x86_vectorcallcc [2 x <4 x float>] @"?swap@@YQ?AUH2@@U1@@Z"([2 x <4 x float>] inreg %a0) {
+define dso_local x86_vectorcallcc { <4 x float>, <4 x float> } @"?swap@@YQ?AUH2@@U1@@Z"({ <4 x float>, <4 x float> } inreg %a0) {
 L0:
   %m0 = alloca [32 x i8], align 16
   %v21 = alloca [32 x i8], align 16
   %v23 = alloca [32 x i8], align 16
-  store [2 x <4 x float>] %a0, ptr %v21, align 16
+  store { <4 x float>, <4 x float> } %a0, ptr %v21, align 16
   call void @llvm.memset.p0.i64(ptr align 16 %v23, i8 0, i64 32, i1 false)
   %t0 = getelementptr inbounds i8, ptr %v21, i64 16
   %t1 = load <4 x float>, ptr %t0, align 1
@@ -15,17 +15,17 @@ L0:
   %t3 = load <4 x float>, ptr %v21, align 1
   store <4 x float> %t3, ptr %t2, align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 16 %m0, ptr align 16 %v23, i64 32, i1 false)
-  %t4 = load [2 x <4 x float>], ptr %m0, align 16
-  ret [2 x <4 x float>] %t4
+  %t4 = load { <4 x float>, <4 x float> }, ptr %m0, align 16
+  ret { <4 x float>, <4 x float> } %t4
 }
 
-define dso_local x86_vectorcallcc [3 x float] @"?bump@@YQ?AUF3@@U1@HN@Z"([3 x float] inreg %a0, i32 %a1, double %a2) {
+define dso_local x86_vectorcallcc { float, float, float } @"?bump@@YQ?AUF3@@U1@HN@Z"({ float, float, float } inreg %a0, i32 %a1, double %a2) {
 L0:
   %m0 = alloca [12 x i8], align 4
   %v24 = alloca [12 x i8], align 4
   %v25 = alloca i32, align 4
   %v26 = alloca double, align 8
-  store [3 x float] %a0, ptr %v24, align 4
+  store { float, float, float } %a0, ptr %v24, align 4
   store i32 %a1, ptr %v25, align 4
   store double %a2, ptr %v26, align 8
   %t0 = load i32, ptr %v25, align 4
@@ -40,8 +40,8 @@ L0:
   %t8 = fadd float %t7, %t5
   store float %t8, ptr %t6, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %v24, i64 12, i1 false)
-  %t9 = load [3 x float], ptr %m0, align 4
-  ret [3 x float] %t9
+  %t9 = load { float, float, float }, ptr %m0, align 4
+  ret { float, float, float } %t9
 }
 
 define dso_local x86_vectorcallcc i32 @"?spill@@YQHT__m128@@0000UH2@@@Z"(<4 x float> %a0, <4 x float> %a1, <4 x float> %a2, <4 x float> %a3, <4 x float> %a4, ptr %a5) {
@@ -86,12 +86,12 @@ L0:
   ret i32 %t24
 }
 
-define dso_local x86_vectorcallcc void @"?both@S@@QEAQ?AUH2@@U2@@Z"(ptr %this, ptr sret([32 x i8]) align 16 %ret, [2 x <4 x float>] inreg %a0) {
+define dso_local x86_vectorcallcc void @"?both@S@@QEAQ?AUH2@@U2@@Z"(ptr %this, ptr sret([32 x i8]) align 16 %ret, { <4 x float>, <4 x float> } inreg %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v42 = alloca [32 x i8], align 16
   store ptr %this, ptr %this.addr, align 8
-  store [2 x <4 x float>] %a0, ptr %v42, align 16
+  store { <4 x float>, <4 x float> } %a0, ptr %v42, align 16
   %t0 = getelementptr inbounds i8, ptr %v42, i64 16
   %t1 = load <4 x float>, ptr %t0, align 1
   %t2 = load <4 x float>, ptr %v42, align 1
@@ -101,12 +101,12 @@ L0:
   ret void
 }
 
-define dso_local x86_vectorcallcc i32 @"?c_sum@@YQHHUH2@@@Z"(i32 %a0, [2 x <4 x float>] inreg %a1) {
+define dso_local x86_vectorcallcc i32 @"?c_sum@@YQHHUH2@@@Z"(i32 %a0, { <4 x float>, <4 x float> } inreg %a1) {
 L0:
   %v44 = alloca i32, align 4
   %v45 = alloca [32 x i8], align 16
   store i32 %a0, ptr %v44, align 4
-  store [2 x <4 x float>] %a1, ptr %v45, align 16
+  store { <4 x float>, <4 x float> } %a1, ptr %v45, align 16
   %t0 = load i32, ptr %v44, align 4
   %t1 = sext i32 1 to i64
   %t2 = mul i64 %t1, 4
@@ -128,9 +128,9 @@ L0:
   %t0 = load ptr, ptr %v49, align 8
   %t1 = load ptr, ptr %v50, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 16 %m0, ptr align 16 %t1, i64 32, i1 false)
-  %t2 = load [2 x <4 x float>], ptr %m0, align 16
-  %t3 = call x86_vectorcallcc [2 x <4 x float>] %t0([2 x <4 x float>] inreg %t2)
-  store [2 x <4 x float>] %t3, ptr %m1, align 16
+  %t2 = load { <4 x float>, <4 x float> }, ptr %m0, align 16
+  %t3 = call x86_vectorcallcc { <4 x float>, <4 x float> } %t0({ <4 x float>, <4 x float> } inreg %t2)
+  store { <4 x float>, <4 x float> } %t3, ptr %m1, align 16
   %t4 = sext i32 0 to i64
   %t5 = mul i64 %t4, 4
   %t6 = getelementptr inbounds i8, ptr %m1, i64 %t5
@@ -227,9 +227,9 @@ L0:
   store ptr %v106, ptr %v107, align 8
   store ptr @"?both@S@@QEAQ?AUH2@@U2@@Z", ptr %v109, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %v105, i64 12, i1 false)
-  %t23 = load [3 x float], ptr %m0, align 4
-  %t24 = call x86_vectorcallcc [3 x float] @"?bump@@YQ?AUF3@@U1@HN@Z"([3 x float] inreg %t23, i32 10, double 0x4034000000000000)
-  store [3 x float] %t24, ptr %v110, align 4
+  %t23 = load { float, float, float }, ptr %m0, align 4
+  %t24 = call x86_vectorcallcc { float, float, float } @"?bump@@YQ?AUF3@@U1@HN@Z"({ float, float, float } inreg %t23, i32 10, double 0x4034000000000000)
+  store { float, float, float } %t24, ptr %v110, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 16 %m1, ptr align 16 %v104, i64 32, i1 false)
   %t25 = call i32 @"?call@@YAHP6Q?AUH2@@U1@@Z0@Z"(ptr @"?swap@@YQ?AUH2@@U1@@Z", ptr %m1)
   call void @llvm.memcpy.p0.p0.i64(ptr align 16 %m2, ptr align 16 %v104, i64 32, i1 false)
@@ -265,8 +265,8 @@ L0:
   %t55 = load ptr, ptr %v107, align 8
   %t56 = load ptr, ptr %v109, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 16 %m3, ptr align 16 %v104, i64 32, i1 false)
-  %t57 = load [2 x <4 x float>], ptr %m3, align 16
-  call x86_vectorcallcc void %t56(ptr %t55, ptr sret([32 x i8]) align 16 %m4, [2 x <4 x float>] inreg %t57)
+  %t57 = load { <4 x float>, <4 x float> }, ptr %m3, align 16
+  call x86_vectorcallcc void %t56(ptr %t55, ptr sret([32 x i8]) align 16 %m4, { <4 x float>, <4 x float> } inreg %t57)
   %t58 = sext i32 0 to i64
   %t59 = mul i64 %t58, 4
   %t60 = getelementptr inbounds i8, ptr %m4, i64 %t59
@@ -275,8 +275,8 @@ L0:
   %t63 = mul nsw i32 %t62, 100000000
   %t64 = add nsw i32 %t54, %t63
   call void @llvm.memcpy.p0.p0.i64(ptr align 16 %m5, ptr align 16 %v104, i64 32, i1 false)
-  %t65 = load [2 x <4 x float>], ptr %m5, align 16
-  %t66 = call x86_vectorcallcc i32 @"?c_sum@@YQHHUH2@@@Z"(i32 3, [2 x <4 x float>] inreg %t65)
+  %t65 = load { <4 x float>, <4 x float> }, ptr %m5, align 16
+  %t66 = call x86_vectorcallcc i32 @"?c_sum@@YQHHUH2@@@Z"(i32 3, { <4 x float>, <4 x float> } inreg %t65)
   %t67 = add nsw i32 %t64, %t66
   %t68 = mul nsw i32 2, 7
   %t69 = add nsw i32 %t67, %t68

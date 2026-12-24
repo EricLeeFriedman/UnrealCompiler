@@ -1,0 +1,39 @@
+// What "requires" says of a cast, what an aggregate with a base is made from, and which part a pointer goes to where a class has a base twice.
+struct Root { int a = 1; int only() { return a; } };
+struct Left : Root { int b = 2; };
+struct Both : Left, Root { int c = 3; };
+struct Named : Left, virtual Root { int c = 4; };
+struct Virtual : virtual Root { int d = 5; };
+struct Other {};
+struct Table { virtual int size() { return 1; } virtual ~Table() {} };
+struct Wide { Wide(int) {} };
+struct Taken : Wide { using Wide::Wide; int x; };
+template <class From, class To> concept Static = requires(From from) { static_cast<To>(from); };
+template <class T> T&& made();
+template <class From, class To> concept OfValue = requires { static_cast<To>(made<From>()); };
+template <class From, class To> concept Reinterpret = requires(From from) { reinterpret_cast<To>(from); };
+template <class From, class To> concept Dynamic = requires(From from) { dynamic_cast<To>(from); };
+template <class T> concept Calls = requires(T& t) { t.only(); };
+template <class To, class T> int chosen(T* p) {
+    if constexpr (requires { static_cast<To*>(p); }) return 1;
+    else return 2;
+}
+static_assert(Static<Root*, Left*> && Static<Left&, Root&> && Static<Root&, Left&> && Static<Both*, Root*> && Static<Left, Root&&>);
+static_assert(!Static<Left*, Other*> && !Static<Root*, Virtual*> && !Static<Root&, Virtual&> && !Static<const Left*, Root*> && !Static<Left&, Other&>);
+static_assert(!Static<const int, int&> && !Static<int*, int> && !Static<int*, Other> && !Static<int, Left> && Static<void*, int*>);
+static_assert(OfValue<int[2], const int (&)[2]> && OfValue<const int[5][2], const int (&)[5][2]> && !OfValue<int[2], int (&)[2]> && !OfValue<const int[2], const volatile int (&)[2]>);
+static_assert(Reinterpret<int*, long long> && Reinterpret<long long, int*> && !Reinterpret<const int*, int*> && !Reinterpret<Root, Root>);
+static_assert(Dynamic<Table*, Root*> && Dynamic<Left*, Root*> && !Dynamic<Root*, Left*> && !Dynamic<int, int>);
+static_assert(__is_convertible_to(Both*, Root*) && __is_constructible(Left, Root&) && !__is_constructible(Left, int) && !__is_constructible(Both, Root&));
+static_assert(!__is_aggregate(Taken) && __is_constructible(Taken, int));
+static_assert(Calls<Left> && Calls<Virtual> && !Calls<Both>);
+int run() {
+    Both both;
+    Named named;
+    Root* first = &both;
+    Root& second = named;
+    static_cast<Root&>(both).a = 7;
+    static_cast<Root*>(&named)->a = 8;
+    Left left;
+    return first->a * 1000 + second.a * 100 + both.b * 10 + chosen<Root>(&left) + chosen<Other>(&left) * 3 + (OfValue<const int[2], const int (&)[2]> ? 0 : 100000);
+}

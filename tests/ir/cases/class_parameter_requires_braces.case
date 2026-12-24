@@ -1,0 +1,6 @@
+struct V { int a, b; constexpr bool operator==(const V&) const = default; constexpr int operator+(const V& o) const { return a + o.a; } };
+template<V v> struct S { static int f() { return 1; } };
+template<V v> requires (v == V{0, 0}) struct S<v> { static int f() { return 2; } };
+template<int v> struct T { static int f() { return 3; } };
+template<int v> requires (v == int{0}) struct T<v> { static int f() { return 4; } };
+int run() { return S<V{1, 0}>::f() * 1000 + S<V{0, 0}>::f() * 100 + T<1>::f() * 10 + T<0>::f(); }

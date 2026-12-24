@@ -1,0 +1,47 @@
+// The operands of "||" and "&&" in a constraint are constraints themselves: one that decides leaves the others out, and one
+// that cannot be formed does not hold.
+namespace n0 {
+    template<class T> requires(sizeof(T)>2)||T::value int f(T){return 1;}
+    int run(){ return f(1); }
+}
+namespace n1 {
+    template<class T> requires(sizeof(T)>2)||T::value int f(T){return 1;}
+    template<class T> requires(sizeof(T)<=2)&&(!T::value) int f(T){return 2;}
+    int f(...){return 3;}
+    struct V{static constexpr bool value=false;};
+    int run(){ return f(1.0)+f(V{})*10+f('a')*100; }
+}
+namespace n2 {
+    template<class T> requires(T::value||sizeof(T)>2) int f(T){return 1;}
+    int f(...){return 3;}
+    template<class T> int g(T) requires (T::value&&true)||(sizeof(T)>4){return 1;}
+    int g(...){return 3;}
+    template<class T> requires (!(T::value||true)) int k(T){return 1;}
+    int k(...){return 3;}
+    int run(){ return f(1.0)+f('a')*10+g(1.0)*100+g(1)*1000+k(1)*10000; }
+}
+namespace n3 {
+    template<class T> concept N=requires{ requires sizeof(T)>2||T::value; };
+    template<class T> concept N2=requires{ requires T::value||sizeof(T)>2; };
+    template<class T> concept N3=requires{ requires (T::value||sizeof(T)>2)&&true; };
+    int run(){ return N<int>+N<char>*10+N2<int>*100+N3<int>*1000; }
+}
+namespace n4 {
+    template<class T> struct A{ int m() requires (sizeof(T)>2)||T::value {return 1;} int m() requires (sizeof(T)<=2) {return 2;} };
+    template<class T> requires (sizeof(T)>2)||T::value struct B{ static constexpr int v=1; };
+    template<class T> constexpr int bv=0;
+    template<class T> requires (sizeof(T)>2||T::value) constexpr int bv<T> =1;
+    int run(){ return A<int>().m()+A<char>().m()*10+B<int>::v*100+bv<int>*1000+bv<char>*10000; }
+}
+namespace n5 {
+    template<class T> auto l=[](auto x) requires (sizeof(x)>2)||T::value {return 1;};
+    template<class T,int N=(sizeof(T)>2||T::value)> int f(int){return 1;}
+    template<class T> int f(...){return 2;}
+    template<class T> int e(T) requires requires(T t){ requires (sizeof(t)>2)||T::value; } {return 1;}
+    int e(...){return 5;}
+    int run(){ return l<int>(1)+f<int>(0)*10+e(1)*100+e('a')*1000; }
+}
+
+int run() {
+    return n0::run() ^ n1::run() ^ n2::run() ^ n3::run() ^ n4::run() ^ n5::run();
+}

@@ -26,6 +26,7 @@
 //     more: ..                     (after the function) out: mov eax, r10d; jmp done
 //
 // So does what comes back but has a breakpoint in it, as a check that fails does: it is there for what never happens.
+// (The end of the function itself: its funclets come after that.)
 //
 // Nothing in the blocks changes, and only bytes are moved here.
 
@@ -82,13 +83,13 @@ bool has_trap(const FnCg* c, u32 from, u32 to) {
 }
 
 // Finds what is to gain in the loop, if anything.
-bool find_turn(FnCg* c, const Loop& loop, Turn* t, Array<Cut>* cuts) {
+bool find_turn(FnCg* c, const Loop& loop, u32 own_blocks, Turn* t, Array<Cut>* cuts) {
     const Asm& a = c->a;
     const u32 head = c->order[loop.first], last = c->order[loop.last];
     t->last_block = last;
     t->head = c->block_start[head];
     t->last = c->block_start[last];
-    const u32 end = loop.last + 1 < c->order_count ? c->block_start[c->order[loop.last + 1]] : c->body_end;
+    const u32 end = loop.last + 1 < own_blocks ? c->block_start[c->order[loop.last + 1]] : c->body_end;
     if (t->last <= t->head || end - t->head > LARGEST_LOOP) return false;
     t->after = end;
     const u32 first_fix = first_fixup(a.fixups.data, a.fixups.count, t->head), last_fix = first_fixup(a.fixups.data, a.fixups.count, t->last);
@@ -148,25 +149,29 @@ bool find_turn(FnCg* c, const Loop& loop, Turn* t, Array<Cut>* cuts) {
 }  // namespace
 
 void turn_loops(FnCg* c) {
-    if (c->eh || c->parts.count || !c->inner_loops.count) return;
+    // (What a structured exception's handler is for is said of all there is between two calls, and a load may be the cause of one.)
+    if (c->eh == EH_SEH || !c->inner_loops.count) return;
     Asm* a = &c->a;
+    // (Of the function itself: the loops of funclets stay as they are.)
+    const u32 own_blocks = c->parts.count ? c->parts[0].last : c->order_count;
     Turn* turns = push_array<Turn>(c->scratch, c->inner_loops.count);
     Array<Cut> cuts = {};
     cuts.init(c->scratch);
     u32 count = 0, pad = 0;
     for (const Loop& loop : c->inner_loops) {
+        if (loop.first >= own_blocks) continue;
         const u32 head = c->block_start[c->order[loop.first]];
         while (pad < c->pads.count && c->pads[pad].offset + c->pads[pad].size < head) pad++;
         if (pad == c->pads.count || c->pads[pad].offset + c->pads[pad].size != head) continue;
         Turn t = {};
-        if (!find_turn(c, loop, &t, &cuts)) continue;
+        if (!find_turn(c, loop, own_blocks, &t, &cuts)) continue;
         t.pad = pad;
         turns[count++] = t;
     }
     if (!count) return;
     c->is_turned = true;
 
-    const u32 size = asm_at(a), fix_count = a->fixups.count, line_count = c->lines.count, label_count = a->labels.count;
+    const u32 size = asm_at(a), own_size = c->parts.count ? c->parts[0].end : size, fix_count = a->fixups.count, line_count = c->lines.count, label_count = a->labels.count;
     u8* old = push_array<u8>(c->scratch, size);
     memcpy(old, a->start, size);
     Fixup* fixups = push_array<Fixup>(c->scratch, fix_count);
@@ -175,7 +180,7 @@ void turn_loops(FnCg* c) {
     if (line_count) memcpy(lines, c->lines.data, u64{line_count} * sizeof(LineEntry));
     a->p = a->start;
     a->fixups.count = c->lines.count = 0;
-    Piece* pieces = push_array<Piece>(c->scratch, u64{count} * 4 + u64{cuts.count} * 2 + 1);
+    Piece* pieces = push_array<Piece>(c->scratch, u64{count} * 4 + u64{cuts.count} * 2 + 2);
     u32 piece_count = 0;
     auto move = [&](u32 from, u32 to) {
         const u32 now = asm_at(a);
@@ -228,12 +233,14 @@ void turn_loops(FnCg* c) {
         asm_bind(a, after);
         done = t.after;
     }
-    move(done, size);
+    move(done, own_size);
     for (Cut& cut : cuts) {
         asm_bind(a, cut.label);
         move(cut.from, cut.to);
         if (cut.returns) jmp_to(a, fixups[cut.jump].target & ~JUMP_BIT);
     }
+    const u32 own_end = asm_at(a);
+    if (own_size < size) move(own_size, size);
     std::sort(pieces, pieces + piece_count, [](const Piece& x, const Piece& y) { return x.start != y.start ? x.start < y.start : x.now < y.now; });
 
     auto moved = [&](u32 offset) {
@@ -269,6 +276,20 @@ void turn_loops(FnCg* c) {
             at = to;
         }
     }
+    for (FnPart& part : c->parts) {
+        if (!part.start) {
+            part.end = own_end;
+            continue;
+        }
+        part.start = moved(part.start);
+        part.end = moved(part.end - 1) + 1;
+    }
+    // (Handlers are found by address, so these are in the order of that.)
+    for (EhCall& call : c->eh_calls) {
+        call.start = moved(call.start);
+        call.end = moved(call.end - 1) + 1;
+    }
+    std::sort(c->eh_calls.data, c->eh_calls.data + c->eh_calls.count, [](const EhCall& x, const EhCall& y) { return x.start < y.start; });
     c->epilogue_end = moved(c->epilogue_end - 1) + 1;
     c->body_end = moved(c->body_end);
 }

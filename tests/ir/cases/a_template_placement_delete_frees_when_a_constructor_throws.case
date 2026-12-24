@@ -1,0 +1,19 @@
+typedef decltype(sizeof 0) size_t;
+extern "C" void* malloc(size_t); extern "C" void free(void*);
+int seen = 0;
+struct Pool { int id; };
+template<class P> void* operator new(size_t n, P& p, int) { return malloc(n); }
+template<class P> void operator delete(void* m, P& p, int k) { seen = seen * 7 + p.id + k; free(m); }
+template<class P> void* operator new[](size_t n, P& p, int) { return malloc(n); }
+template<class P> void operator delete[](void* m, P& p, int) { seen = seen * 7 + p.id + 1; free(m); }
+struct C { C() { throw 1; } template<class U> void* operator new(size_t n, U) { return malloc(n); } template<class U> void operator delete(void* m, U u) { seen = seen * 7 + static_cast<int>(u); free(m); } };
+struct M { M() { throw 2; } template<class... A> static void* operator new(size_t n, A...) { return malloc(n); } template<class... A> static void operator delete(void* m, A...) { seen = seen * 7 + static_cast<int>(sizeof...(A)); free(m); } };
+struct W { int v; W() { throw 3; } };
+int run() {
+    Pool p{2};
+    try { new (p, 3) W; } catch (int) {}
+    try { new (p, 3) W[2]; } catch (int) {}
+    try { new (4) C; } catch (int) {}
+    try { new (1, 2.0) M; } catch (int) {}
+    return seen;
+}

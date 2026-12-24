@@ -681,6 +681,14 @@ def expected_diagnostics(text, prefixes, skipped=frozenset()):
     return found, elsewhere
 
 
+def labelled_diagnostics(text, prefixes):
+    """{(severity, line of the main file)} of what is expected at a label, "expected-error@#CALL {{...}}", which stands in a comment on
+    the line it is given on. One of these is not missed where we do not give it, but it is not unexpected where we do."""
+    labels = {m.group(1): number for number, line in enumerate(text.splitlines(), 1) for m in re.finditer(r"//.*?(?<!@)#([\w.-]+)", line)}
+    return {(m.group(2), labels[m.group(3)]) for m in re.finditer(r"([\w-]+?)-(error|warning)(?:-re)?@#([\w.-]+)", text)
+            if m.group(1) in prefixes and m.group(3) in labels}
+
+
 CONDITIONAL = re.compile(r"\s*(?:#|%:)\s*(if|ifdef|ifndef|elif|elifdef|elifndef|else|endif)\b")
 PP_DIRECTIVE = re.compile(r"\s*(?:#|%:)\s*(?!error\b|warning\b|pragma\b|embed\b)")
 
@@ -881,7 +889,7 @@ def run_verify_test(args, relative):
                 missing = sorted(line for s, line in set(expected) - set(got) if s == severity)
                 if missing:
                     return "missing-" + severity, f"no {severity} on lines {missing[:12]}; we gave {sorted(got)[:12]}"
-            if (set(got) - set(expected) or other_files) and not elsewhere:
+            if (set(got) - set(expected) - labelled_diagnostics(text, prefixes) or other_files) and not elsewhere:
                 if needs_blocks(run, [l for l in out.splitlines() if l.strip().startswith("error ")]):
                     return "not-counted", "needs -fblocks, which our target does not enable"
                 return "unexpected-diagnostic", "\n".join(l.strip() for l in out.splitlines() if l.strip().startswith(("error ", "warning ")))[:800]

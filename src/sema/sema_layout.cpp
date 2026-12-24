@@ -275,6 +275,10 @@ void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, 
             u32 m = s->member_fn_list.data[at - 1].decl;
             if (p->decls.data[m].flags & kDeclFriend) continue;
             Entity method = {m, base_inst};
+            // (A function that is not virtual is not overridden, so its signature is not asked:
+            // that of a defaulted "auto operator<=>" needs this class laid out.)
+            bool unsure = false;
+            if (name != kNameDestructor && !(method_facts(s, m, base_inst, &unsure) & kFactVirtual) && !unsure) continue;
             if (name == kNameDestructor || same_signature(s, fn, method, unknown)) {
                 if (method_facts(s, m, base_inst, unknown) & kFactVirtual) {
                     out->push(method);
@@ -1972,15 +1976,12 @@ bool sema_vbtables(Sema* s, u32 class_decl, u32 inst, Array<VTableAt>* out) { re
 
 static bool vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot>* out, u32 depth);
 
-// Whether the class of `layout` is `target`'s or derived from it.
-static bool derives_from(Sema* s, const RecordLayout* layout, const RecordLayout* target, u32 depth) {
-    if (layout == target) return true;
-    if (depth > 1000) return false;
-    for (u32 i = 0; i < layout->base_count; ++i) {
+// Whether `target` is one of the virtual bases of the class of `layout`.
+static bool has_virtual_base(Sema* s, const RecordLayout* layout, const RecordLayout* target) {
+    for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
         Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
-        if (inner != nullptr && derives_from(s, inner, target, depth + 1)) return true;
+        if (layout_of(s, base.decl, base.inst, &why) == target) return true;
     }
     return false;
 }
@@ -2012,6 +2013,12 @@ static bool apply_overriders(Sema* s, u32 def, u32 env, Array<VSlot>* out, u32 s
     return !unknown;
 }
 
+// The class whose function, or destructor, stands in slot `slot`.
+static Entity slot_class(const Sema* s, const VSlot& slot) {
+    if (slot.decl == 0 || slot.kind == kSlotDestructor) return Entity{slot.decl, slot.inst};
+    return Entity{s->p->scopes.data[s->p->decls.data[slot.decl].scope].owner, slot.inst};
+}
+
 // The table `offset` bytes into virtual base `vbase` (outside its own virtual bases) of an object
 // of `layout`'s class: the base's own, with what the class and the bases between override in it.
 // Where bases on two ways to it override different slots, each overrider is kept.
@@ -2026,7 +2033,18 @@ static bool vbase_vtable(Sema* s, const RecordLayout* layout, const RecordLayout
         const BasePlace base = s->bases.data[copy.first_base + i];
         Why why = Why::None;
         const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
-        if (bl == nullptr || bl == vbase || !derives_from(s, bl, vbase, 0)) continue;
+        // (Only a base that has this virtual base overrides in it: one derived from the same class
+        // without "virtual" has a part of its own.)
+        if (bl == nullptr || bl == vbase || !has_virtual_base(s, bl, vbase)) continue;
+        // (What a virtual base overrides is taken through a base derived from it, which may
+        // override it in turn.)
+        bool dominated = false;
+        for (u32 k = 0; i + copy.vbase_count >= copy.base_count && k < copy.base_count && !dominated; ++k) {
+            const BasePlace other = s->bases.data[copy.first_base + k];
+            const RecordLayout* ol = layout_of(s, other.decl, other.inst, &why);
+            dominated = ol != nullptr && ol != bl && has_virtual_base(s, ol, bl);
+        }
+        if (dominated) continue;
         Temp temp = temp_begin(&s->scratch);
         Array<VSlot> theirs = {};
         theirs.init(&s->scratch);
@@ -2037,7 +2055,14 @@ static bool vbase_vtable(Sema* s, const RecordLayout* layout, const RecordLayout
         for (u32 k = 0; k < count && ok; ++k) {
             const VSlot a = theirs.data[k];
             const VSlot b = plain.data[k];
-            if (a.decl != b.decl || a.inst != b.inst || a.kind != b.kind || a.flags != b.flags) out->data[start + k] = a;
+            if (a.decl == b.decl && a.inst == b.inst && a.kind == b.kind && a.flags == b.flags) continue;
+            // (Not where one found on another way overrides this one too, in a virtual base of its class.)
+            const VSlot had = out->data[start + k];
+            bool overridden = false;
+            const Entity by = slot_class(s, had);
+            const Entity of = slot_class(s, a);
+            if (had.decl != b.decl && had.decl != a.decl && by.decl != 0 && of.decl != 0 && !is_virtual_base_of(s, of, by, &overridden, &why, 0)) ok = false;
+            if (!overridden) out->data[start + k] = a;
         }
         // (The slots a base on the way adds, for results it moves, after the base's; from one
         // base on the way only.)
@@ -2062,7 +2087,7 @@ static bool vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot
         // In a virtual base: that base's table, as the class and its bases override it.
         const BasePlace base = s->bases.data[layout.first_base + i];
         const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
-        if (bl == nullptr || base.offset > offset || offset - base.offset >= bl->nv_size) continue;
+        if (bl == nullptr || !(bl->flags & kLayoutPolymorphic) || base.offset > offset || offset - base.offset >= bl->nv_size) continue;
         return vbase_vtable(s, found, bl, offset - base.offset, out, depth + 1);
     }
     // The base the table is in: the one that has a table that far into it.

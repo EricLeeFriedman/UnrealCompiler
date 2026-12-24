@@ -1137,7 +1137,14 @@ void gen_cmpxchg(FnCg* c, u32 i, const Inst& inst) {
         cg_fail(c, "cmpxchg on this type");
         return;
     }
-    load_fixed(c, RAX, x[1], inst.type);
+    if (c->lent && (c->lent[c->at] & reg_bit(RAX))) {
+        // (A variable has it that is what is expected, or comes to be only after this.)
+        if (!is_value(x[1]) || home_reg(c, value_of(c, x[1])) != RAX) load_to(c, RAX, x[1], inst.type);
+        c->taken |= reg_bit(RAX);
+        c->locked |= reg_bit(RAX);
+    } else {
+        load_fixed(c, RAX, x[1], inst.type);
+    }
     Mem m = data_address(c, x[0], inst.flags);
     Reg next = use_reg(c, x[2], inst.type);
     lock_cmpxchg(a, ti.store, m, next);

@@ -1,0 +1,13 @@
+// A virtual base's function overridden by a class that is a virtual base itself: the table's thunk moves "this" to where that class is.
+struct Base { virtual int first() { return 10; } virtual int second() { return 12; } };
+struct Middle : virtual Base { long long x = 2; int second() override { return 20 + static_cast<int>(x); } };
+struct Most : virtual Middle { };
+struct Beside : virtual Base, virtual Middle { int y = 3; int first() override { return 30 + y; } };
+int run() {
+    Most most;
+    Beside beside;
+    Base* one = &most;
+    Base* two = &beside;
+    Middle* middle = &beside;
+    return one->first() + one->second() * 2 + two->first() * 3 + two->second() * 4 + middle->second() * 5;
+}

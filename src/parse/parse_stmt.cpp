@@ -69,6 +69,19 @@ bool starts_cast_before_semi(Parser* p) {
     return result;
 }
 
+// "for (auto x : x)", "for (const auto& [SC, _] : SC)": the range names what is outside, as the variable and the names of
+// a structured binding are in scope in the loop's body alone, [stmt.ranged]/1. Takes those that declarations [first, end) made
+// in this scope out of it, or puts them back.
+void hide_range_variables(Parser* p, u32 first, u32 end, bool hide) {
+    for (u32 i = first; i < end; ++i) {
+        // (The latest first to hide, the earliest first to put back.)
+        const u32 decl = hide ? end - 1 - (i - first) : i;
+        const Decl& d = p->decls.data[decl];
+        if ((d.kind != DeclKind::Var && d.kind != DeclKind::Binding) || d.scope != p->scope || d.name == 0) continue;
+        p->names.put((u64{d.scope} << 32) | d.name, hide ? d.prev_named : decl);
+    }
+}
+
 bool parse_for(Parser* p) {
     u32 for_tok = p->pos;
     bump(p);  // for
@@ -78,6 +91,8 @@ bool parse_for(Parser* p) {
     bool range = false;
     u32 parts[2] = {};
     u32 range_decl = 0;
+    u32 range_first = 0;  // the declarations of the range-for's variable: [range_first, range_end)
+    u32 range_end = 0;
     // Up to two parts may come before a range-for's declaration: "for (init; decl : range)".
     for (u32 part = 0; ok && part < 2 && !range; ++part) {
         if (eat(p, Tok::Semi)) {
@@ -94,6 +109,8 @@ bool parse_for(Parser* p) {
             u32 made = node_decls(p, tok, first);
             if (range) {
                 range_decl = made;
+                range_first = static_cast<u32>(first);
+                range_end = p->decls.count;
             } else {
                 parts[part] = made;
             }
@@ -112,7 +129,9 @@ bool parse_for(Parser* p) {
         }
         node_add(p, made, range_decl);
         bump(p);  // :
+        hide_range_variables(p, range_first, range_end, true);
         ok = parse_initializer_clause(p);
+        hide_range_variables(p, range_first, range_end, false);
         node_add(p, made, p->node);
     } else if (ok) {
         node_add(p, made, parts[0] != 0 ? parts[0] : node_new(p, NodeKind::None, for_tok));
@@ -329,6 +348,11 @@ bool parse_statement(Parser* p) {
     u32 first = p->pos;
     switch (kw_of(t)) {
         case Kw::extension:
+            // (A throw is an expression "__extension__" does not take.)
+            if (peek(p).kind == Tok::Identifier && kw_of(peek(p)) == Kw::throw_) {
+                bump(p);
+                return fail(p, "expected an expression");
+            }
             // GNU's "__extension__ union { ... } u = ...;" in a block: the declaration (or the
             // expression) after it.
             if (peek(p).kind != Tok::Identifier) return parse_declaration_or_expression_statement(p);

@@ -1,0 +1,4 @@
+struct V { int a; constexpr bool operator==(const V&) const = default; };
+template<V v, V w> requires (v != w) int f() { return 1; }
+template<V v, V w> requires (v == w) int f() { return 2; }
+int run() { return f<V{1}, V{2}>() * 10 + f<V{1}, V{1}>(); }

@@ -1,0 +1,24 @@
+// A class only declared at the call has no conversion functions and no bases, so candidates that would need one are out
+// (llvm::raw_ostream declared and not defined, "OS << \"x\"").
+struct Text { const char* s; int n; Text(const char* s) : s(s), n(1) {} Text(const Text&) = default; Text(int n) : s(""), n(n) {} };
+struct Num { explicit Num(); Num(unsigned, unsigned long long, bool = false); Num(const Num&); };
+struct Signed : Num { explicit Signed(unsigned, bool = true); explicit Signed(Num, bool = true); };
+struct Out;
+struct X {};
+template <class T> struct Stream {};
+template <class T> Stream<T>& operator<<(Stream<T>&, X);
+Out& operator<<(Out&, const Num&);
+Out& operator<<(Out&, const Signed&);
+Out& operator<<(Out&, const Text&);
+Out& number(Out&, const Text&);
+Out& number(Out&, const Num&);
+void print(Out& o) { number(o << "x" << 40, 7) << "ab"; }
+struct Out { int n; };
+Out& operator<<(Out& o, const Text& t) { o.n = o.n * 2 + t.n; return o; }
+Out& number(Out& o, const Text& t) { o.n = o.n * 3 + t.n; return o; }
+
+int run() {
+    Out o = {1};
+    print(o);
+    return o.n;
+}

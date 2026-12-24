@@ -1,0 +1,21 @@
+// A constant that is zero is written as one, in a class template too; what may change is not.
+template <class T> struct S {
+    static constexpr int c = 0;
+    inline static int z = 0;
+    inline static T* const p = nullptr;
+    inline static const double d = 0.0;
+    inline static const int b[2] = {};
+    inline static int a[3] = {};
+};
+template <class T> constexpr int zero = 0;
+template <class T> int counted = 0;
+struct M { mutable int m = 0; };
+template <class T> constexpr M held{};
+int run() {
+    S<int>::z += 2;
+    S<int>::a[1] += 3;
+    counted<int> += 4;
+    held<int>.m = 6;
+    const int& r = S<int>::c;
+    return S<int>::z + S<int>::a[1] * 10 + counted<int> * 100 + held<int>.m * 1000 + r + (S<int>::p == nullptr) + S<int>::b[1] + (int)*&S<int>::d + *&zero<char>;
+}

@@ -1,0 +1,53 @@
+namespace std {
+template <class E> struct initializer_list {
+  const E* b;
+  unsigned long long n;
+  const E* begin() const { return b; }
+  const E* end() const { return b + n; }
+  unsigned long long size() const { return n; }
+};
+}
+
+using F = int(int);
+
+int plus_one(int x) { return x + 1; }
+int plus_two(int x) noexcept { return x + 2; }
+int plus_two(char) { return 100; }
+int plus_three(int x) noexcept { return x + 3; }
+template <class T> T identity(T x) noexcept { return x; }
+
+struct Holds {
+  F& r;
+};
+struct Defaults {
+  F& r = plus_three;
+  F& q = identity;
+};
+struct Made {
+  F& r;
+  Made() : r(plus_three) {}
+};
+
+F& by_name() { return identity; }
+F& throwing() { return plus_three; }
+int use(F& f) { return f(3); }
+int use_default(F& f = plus_three, F& g = identity) { return f(1) + g(2); }
+
+template <class T> int deep(std::initializer_list<std::initializer_list<std::initializer_list<T>>> l) {
+  return static_cast<int>(l.size() * 10 + sizeof(T));
+}
+
+int run() {
+  Holds a{plus_three};
+  Holds b{identity};
+  Holds* n = new Holds{plus_three};
+  Defaults d;
+  Made m;
+  auto capture = [&r = plus_three] { return r(1); };
+  auto (*q)(int) = plus_two;
+  int total = a.r(1) + b.r(2) * 10 + n->r(3) * 100 + d.r(4) + d.q(5) * 10 + m.r(6) * 100;
+  total += by_name()(7) + throwing()(8) * 10 + use(plus_three) * 100 + use(identity) * 1000 + use_default();
+  total += capture() + q(9) * 10000 + deep({{{1, 2}, {3}}, {{4}}}) * 100000;
+  delete n;
+  return total;
+}

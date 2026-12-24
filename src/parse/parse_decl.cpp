@@ -229,6 +229,9 @@ static bool same_arguments(Parser* p, u32 a, u32 a_end, u32 a_scope, u32 b, u32 
     bool argument_starts = true;
     u32 depth = 0;
     for (;;) {
+        // (The whole list too: "D<int>::f" of "template <> struct D<int, void>".)
+        if (defaults && depth == 0 && a == a_end && b < b_end && p->toks.data[b].kind == Tok::Comma) return inside_lists(p, b, b_end, 1);
+        if (defaults && depth == 0 && b == b_end && a < a_end && p->toks.data[a].kind == Tok::Comma) return inside_lists(p, a, a_end, 1);
         // (A list closed by the ">>" that closes the whole too has no token of its own here:
         // the rest of the other's is in it.)
         if (defaults && depth != 0 && a == a_end && b < b_end && p->toks.data[b].kind == Tok::Comma) return inside_lists(p, b, b_end, depth);
@@ -317,6 +320,26 @@ static bool written_so(Parser* p, const Decl& spec, u32 spec_end, u32 first, u32
     return same_written(p, spec.tok + 2, spec_end, first, close, theirs, mine);
 }
 
+// Whether the definition being parsed, of a member of the class whose arguments are written at [first, close), is one of the
+// template itself and not of a specialization: they are the parameters of its head, in order, and nothing constrains those.
+static bool names_the_template(Parser* p, u32 first, u32 close, u32 template_qualifiers) {
+    if (p->head_count == 0 || template_qualifiers == 0) return false;
+    const TemplateHead& head = p->heads.data[p->head_first + min_of(p->head_count, template_qualifiers) - 1];
+    const ParameterNames names = parameter_names(p, head.first_tok, head.end_tok);
+    for (u32 t = head.first_tok; t < head.end_tok; ++t) {
+        // (A name that is no parameter may be a concept's.)
+        if (kw_of(p->toks.data[t]) == Kw::requires_ || (is_ident(p->toks.data[t]) && parameter_at(p, names, t) == names.count)) return false;
+    }
+    u32 next = 0;
+    for (u32 t = first; t < close; ++t) {
+        const Tok kind = p->toks.data[t].kind;
+        if (kind == Tok::Comma || kind == Tok::Ellipsis) continue;
+        if (next == names.count || parameter_at(p, names, t) != next) return false;
+        ++next;
+    }
+    return next != 0 && next == names.count;
+}
+
 // "template <class A> class E<Twice<A>, X>::It { ... }", where "E<...>::" leads to the scope of
 // one partial specialization of E, which links to the others: the class It declared in the
 // specialization whose arguments are written with these tokens, and the scope it is in. 0 if
@@ -355,7 +378,7 @@ static u32 declared_in_written_specialization(Parser* p, const NameInfo& n, u32*
         }
         bool sure = false;
         if (end >= p->toks.count || !written_so(p, spec, end, open + 1, close, n.template_qualifiers, &sure)) continue;
-        if (first != 0 && !sure) continue;
+        if (!sure && (first != 0 || names_the_template(p, open + 1, close, n.template_qualifiers))) continue;
         const u32 found = find_tag(p, lookup_local(p, candidates[i], n.name), false);
         if (found != 0) {
             first = found;
@@ -364,6 +387,26 @@ static u32 declared_in_written_specialization(Parser* p, const NameInfo& n, u32*
         if (sure) break;
     }
     return first;
+}
+
+// The scopes of the specializations written before class template `tmpl` was defined, where it was only declared, linked from
+// `scope`, the definition's: "D<int>::f" names a member of one of them after it too.
+static void link_earlier_specializations(Parser* p, u32 tmpl, u32 scope) {
+    const u32 home = p->decls.data[tmpl].scope;
+    for (u32 x = p->decls.data[tmpl].prev_named; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.kind != DeclKind::ClassTemplate || d.scope != home || d.target == 0) continue;
+        // (The first of them stands for the template's own scope, and links to the others.)
+        const u32 first = p->decls.data[d.target].own_scope;
+        const u32 owner = first != 0 ? p->scopes.data[first].owner : 0;
+        if (owner == 0 || !(p->decls.data[owner].flags & kDeclSpecialization)) continue;
+        scope_link(p, scope, first);
+        for (u32 l = p->scopes.data[first].first_link; l != 0; l = p->links.data[l].next) {
+            const u32 other = p->links.data[l].scope;
+            const u32 of = p->scopes.data[other].kind == ScopeKind::Class ? p->scopes.data[other].owner : 0;
+            if (of != 0 && (p->decls.data[of].flags & kDeclSpecialization) && p->decls.data[of].target == p->decls.data[owner].target) scope_link(p, scope, other);
+        }
+    }
 }
 
 // "UScriptStruct* TBaseStructure<FColor>::Get() { ... }", with no template head: a member of
@@ -489,7 +532,7 @@ static u32 written_partial_specialization_scope(Parser* p, u32 name_tok, u32 qua
         if (sure) return tried;
         if (first == 0) first = tried;
     }
-    return first;
+    return first != 0 && names_the_template(p, open + 1, close, template_qualifiers) ? 0 : first;
 }
 
 // ---- template heads -------------------------------------------------------------------------
@@ -664,14 +707,17 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
     struct Linked {
         u32 scope;
         bool dependent;
+        bool is_virtual;
     };
     Linked linked[32];  // plain-data-ok: the first `linked_count` are written
     u32 linked_count = 0;
     for (;;) {
+        bool is_virtual = false;
         for (;;) {
             if (skip_attributes(p)) continue;
             Kw k = kw(p);
             if (k != Kw::virtual_ && k != Kw::public_ && k != Kw::protected_ && k != Kw::private_) break;
+            is_virtual |= k == Kw::virtual_;
             bump(p);
         }
         bool known = false;
@@ -699,8 +745,8 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
                 u32 base_scope = qualifier_scope(p, n.decl, &dependent);
                 if (base_scope != 0) {
                     const bool depends = (n.flags & kNameHasTemplateArgs) && tokens_depend(p, name_first, p->pos);
-                    if (linked_count < 32) linked[linked_count++] = Linked{base_scope, depends};
-                    else scope_link(p, class_scope, base_scope, depends);
+                    if (linked_count < 32) linked[linked_count++] = Linked{base_scope, depends, is_virtual};
+                    else scope_link(p, class_scope, base_scope, depends, is_virtual);
                     // With template arguments, a specialization may be what is inherited.
                     known = !(n.flags & kNameHasTemplateArgs);
                 }
@@ -710,7 +756,7 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
         eat(p, Tok::Ellipsis);
         if (!eat(p, Tok::Comma)) break;
     }
-    for (u32 i = 0; i < linked_count; ++i) scope_link(p, class_scope, linked[i].scope, linked[i].dependent);
+    for (u32 i = 0; i < linked_count; ++i) scope_link(p, class_scope, linked[i].scope, linked[i].dependent, linked[i].is_virtual);
     return true;
 }
 
@@ -922,6 +968,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         }
     }
     if (name != 0) declare_hidden(p, DeclKind::Class, name, class_scope, cls);
+    if (c.is_template && !qualified && p->decls.data[cls].parent != 0) link_earlier_specializations(p, p->decls.data[cls].parent, class_scope);
     if ((has_args || c.is_specialization) && found != 0) {
         // Names looked up through the template are also looked for in its specializations.
         bool dependent = false;
@@ -1249,6 +1296,13 @@ static bool at_lone_qualified_name(Parser* p) {
     return parts >= 2 && peek(p, k).kind == Tok::Identifier && peek(p, k + 1).kind == Tok::RParen && peek(p, k + 2).kind == Tok::Semi;
 }
 
+// After "throw": "(static)", a storage class where an exception specification lists types.
+static bool throws_storage_class(Parser* p) {
+    if (!at(p, Tok::LParen) || peek(p).kind != Tok::Identifier) return false;
+    const Kw k = kw_of(peek(p));
+    return k == Kw::static_ || k == Kw::extern_;
+}
+
 // At "decltype(x)::*", a pointer to a member of the class x's type is?
 static bool at_decltype_member_pointer(Parser* p) {
     if (!at_kw(p, Kw::decltype_) || peek(p).kind != Tok::LParen) return false;
@@ -1460,6 +1514,7 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                     }
                 } else if (k == Kw::throw_) {
                     bump(p);
+                    if (throws_storage_class(p)) return fail(p, "expected a type");
                     if (at(p, Tok::LParen) && !skip_balanced(p)) return fail(p, "expected ')'");
                 } else if (at(p, Tok::Arrow)) {
                     bump(p);
@@ -1563,7 +1618,9 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     if (p->explicit_instantiation != 0 && !ds->is_typedef) {
         // "template void f<int>(int a);" declares nothing new, not even a. (It is noted, for
         // semantic analysis to find the instance it defines: no name finds it.)
-        if (d->is_function && d->name != 0) {
+        // (A static data member, "template int X<int>::m;", and a variable template's instance, "template int
+        // vt<int>;", are noted as a function is.)
+        if (d->name != 0 && (d->is_function || d->qualifier_scope != 0 || d->has_template_args)) {
             u32 scope = d->qualifier_scope != 0 ? d->qualifier_scope : declaring_scope(p, d);
             u32 noted = declare_unnamed(p, DeclKind::Function, (d->flags & kNameIsConstructor) ? kNameConstructor : d->name, d->name_tok, scope, kDeclSpecialization);
             DeclSyntax* syntax = syntax_of(p, noted);
@@ -1596,6 +1653,12 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     }
     u32 name = d->name;
     u32 guide_for = 0;
+    // ("int operator+;" and "for (auto operator new : x)": only a function has such a name. One of
+    // a type by a name may be a function, "decltype(f) operator+;".)
+    if ((kind == DeclKind::Var || kind == DeclKind::Field) && ds->type_decl == 0 && ((name >= kNameConversion && name <= kNameOperatorCoAwait) || name >= kNameOperatorTok)) {
+        fail(p, "an operator function's name cannot be the name of a variable");
+        return 0;
+    }
     // (A data member may have its class's name, in a class that declares no constructor:
     // "struct List { Item List[4]; };". That is not a constructor. Nor is a function with a type
     // written, "void f::f()" of "typedef struct { void f(); } f;".)
@@ -1921,15 +1984,23 @@ bool parse_using(Parser* p) {
         NameInfo n = {};
         if (!parse_name(p, &n, kNameNoGuess | kNameWantType)) return false;
         u32 decl = declare_unnamed(p, DeclKind::UsingEnum, n.name, n.name_tok, scope, 0);
-        u32 found = find_tag(p, n.decl, true);
-        if (decl != 0 && found != 0) {
-            p->decls.data[decl].target = found;
-            for (u32 other = lookup_local(p, p->decls.data[found].scope, n.name); other != 0; other = p->decls.data[other].prev_named) {
+        // ("using enum Alias;": the enum it names, where that is known by now.)
+        u32 named = n.decl;
+        for (u32 steps = 0; named != 0 && steps < 32 && p->decls.data[named].kind == DeclKind::Typedef && !(p->decls.data[named].flags & kDeclDependent); ++steps) named = p->decls.data[named].target;
+        u32 found = find_tag(p, named, true);
+        if (found != 0 && p->decls.data[found].own_scope == 0) {
+            // ("enum class E : int;": the definition.)
+            for (u32 other = lookup_local(p, p->decls.data[found].scope, p->decls.data[found].name); other != 0; other = p->decls.data[other].prev_named) {
                 if (p->decls.data[other].kind == DeclKind::Enum && p->decls.data[other].own_scope != 0) {
-                    scope_link(p, scope, p->decls.data[other].own_scope);
+                    found = other;
                     break;
                 }
             }
+        }
+        if (decl != 0) {
+            p->scopes.data[scope].flags |= kScopeUsingEnum;
+            p->decls.data[decl].target = found;
+            if (found != 0 && p->decls.data[found].own_scope != 0) scope_link(p, scope, p->decls.data[found].own_scope);
         }
         return expect(p, Tok::Semi, "expected ';' after using enum");
     }

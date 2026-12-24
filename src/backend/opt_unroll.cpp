@@ -1,6 +1,6 @@
 // Short loops whose number of rounds is known are written out: one copy of the body for each round.
 //
-// opt_unroll runs before opt_turn and opt_rebuild, on code whose variables are still in memory. So a round leaves
+// opt_unroll runs before opt_rebuild, on code whose variables are still in memory. So a round leaves
 // nothing behind in values, the counter is a stack slot, and there are no phis to repair but those where the loop is
 // left. opt_rebuild then sees the counter's value in every copy, and folds what depends on it.
 //

@@ -1,0 +1,13 @@
+// A constraint subsumes a disjunction where it subsumes an operand, and a disjunction does what each of its operands does.
+template <class T> concept Whole = __is_integral(T);
+template <class T> concept Wide = Whole<T> && sizeof(T) >= 4;
+template <class T> concept Number = Whole<T> || __is_floating_point(T);
+template <class T> concept Counted = requires(T t) { t + 1; };
+int first(Number auto) { return 1; }
+int first(Whole auto) { return 2; }
+template <class T> int second(T) { return 1; }
+template <class T> requires Whole<T> || Counted<T> int second(T) { return 2; }
+template <Wide T> int second(T) { return 3; }
+template <class T> requires (Whole<T> || Counted<T>) && Number<T> int third(T) { return 1; }
+template <class T> requires (Wide<T> || Whole<T>) int third(T) { return 2; }
+int run() { return first(1) + 10 * (first(1.5) + 10 * (second('c') + 10 * (second(1) + 10 * (third(1) + 10 * third(1.5))))); }

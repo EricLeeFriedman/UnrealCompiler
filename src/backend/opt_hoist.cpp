@@ -19,7 +19,7 @@ namespace {
 constexpr u32 MOST_WRITES = 32;  // stores of a loop that are told apart
 constexpr u32 MOST_CARRIED = 4;  // values that a loop keeps from one round to the next instead of loading them back
 
-struct Place { Operand base, object; i64 offset; u64 size; };  // somewhere in memory
+struct Place { Operand base, object; i64 offset, ahead; u64 size; };  // somewhere in memory
 struct Carried {
     u32 loop;
     u32 load, store;  // instructions
@@ -159,6 +159,7 @@ Place place_of(const Hoist* h, Operand address, u64 size) {
     Place p = {};
     address_of(h->o->m, h->in.insts, address, &p.base, &p.offset);
     p.object = object_of(h, p.base);
+    p.ahead = bytes_before(h->o->m, h->in.insts, address);
     p.size = size;
     return p;
 }
@@ -171,6 +172,7 @@ bool is_distinct(const Hoist* h, Operand object) {
 bool may_overlap(const Hoist* h, const Place& a, const Place& b) {
     // (The same base is the same address in every round only if it does not change, which that of a load that moves does not.)
     if (a.base == b.base) return b.size > u64{1} << 40 || (a.offset < b.offset + static_cast<i64>(b.size) && b.offset < a.offset + static_cast<i64>(a.size));
+    if (is_further_on(h->o->m, h->in.insts, h->in.extra, a.base, a.offset, a.size, b.ahead) || is_further_on(h->o->m, h->in.insts, h->in.extra, b.base, b.offset, b.size, a.ahead)) return false;
     if (!a.object || !b.object || a.object == b.object) return true;
     return !are_apart(h->o->m, h->in.insts, a.object, b.object);
 }

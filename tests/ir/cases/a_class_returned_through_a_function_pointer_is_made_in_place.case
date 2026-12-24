@@ -1,0 +1,27 @@
+struct C {
+    int k;
+    C() = default;
+    C(const C& o) : k(o.k + 1) {}
+};
+C id(C v) { return v; }
+struct M {
+    C m(C v) { return v; }
+    virtual C vm(C v) { return v; }
+    static C sm(C v) { return v; }
+};
+int run() {
+    C v;
+    v.k = 1;
+    M o;
+    M* po = &o;
+    C (*fp)(C) = &id;
+    auto p = &M::m;
+    auto q = &M::vm;
+    C (*sp)(C) = &M::sm;
+    C a = fp(v);
+    C b = (*fp)(v);
+    C c = (o.*p)(v);
+    C d = (po->*q)(v);
+    C e = sp(v);
+    return a.k + b.k * 10 + c.k * 100 + d.k * 1000 + e.k * 10000;
+}

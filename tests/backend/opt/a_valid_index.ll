@@ -7,7 +7,7 @@
 target triple = "x86_64-pc-windows-msvc"
 @numbers = global [8 x i32] [i32 3, i32 1, i32 4, i32 1, i32 5, i32 9, i32 2, i32 6]
 @wrong = global i32 0
-define internal i32 @sum(ptr %p, i32 %count, i32 %there) noinline {
+define i32 @sum(ptr %p, i32 %count, i32 %there) noinline {
 entry:
   br label %loop
 loop:
@@ -38,7 +38,7 @@ end:
   ret i32 %s1
 }
 ; One that is only asked of an argument keeps both tests, a branch each.
-define internal i32 @ask(i32 %i, i32 %count) noinline {
+define i32 @ask(i32 %i, i32 %count) noinline {
   %low = icmp sge i32 %i, 0
   %high = icmp slt i32 %i, %count
   %a = zext i1 %low to i32
@@ -55,7 +55,7 @@ no:
   ret i32 0
 }
 ; What a byte can be is less than 256, and not below zero.
-define internal i32 @byte(i8 %x) noinline {
+define i32 @byte(i8 %x) noinline {
   %y = zext i8 %x to i32
   %a = icmp slt i32 %y, 256
   %b = icmp sgt i32 %y, -1

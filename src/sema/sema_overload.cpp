@@ -165,7 +165,8 @@ int compare_conv(const Conv& a, const Conv& b) {
     // An identity conversion is a proper subsequence of a qualification conversion, which
     // comes before what the references bind to ([over.ics.rank]/3.2.1): "FSlateBrush*" to
     // "const OtherType&" with OtherType = FSlateBrush* before to "const FSlateBrush*&&".
-    if (a.rank == Rank::Exact && a.qualifies != b.qualifies) return a.qualifies ? 1 : -1;
+    // (And "int*" to "void* const&" before to "const void*&&".)
+    if (a.qualifies != b.qualifies) return a.qualifies ? 1 : -1;
     if (a.is_ref && b.is_ref) {
         // An rvalue reference bound to an rvalue beats an lvalue reference bound to it; an
         // lvalue reference bound to a function beats an rvalue reference bound to it
@@ -178,7 +179,6 @@ int compare_conv(const Conv& a, const Conv& b) {
             if ((a.ref_quals | b.ref_quals) == a.ref_quals) return 1;
         }
     }
-    if (a.qualifies != b.qualifies) return a.qualifies ? 1 : -1;
     // Two qualification conversions of one pointer: the one to the less qualified pointee, if
     // the other's qualifiers include all of its own ([over.ics.rank]/3.2.5): "At<T>*" to
     // "const At<T>*" before to "const volatile At<T>*".
@@ -1946,7 +1946,8 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             const Type at = type_of(s, target);
             if (at.b != 0 && arg.list_count > at.b) return conv_of(Rank::None);
             if (at.b != 0 && (canonical(s, arg.type) & ~kQualMask) == (canonical(s, at.a) & ~kQualMask)) {
-                Conv c = conv_of(Rank::Exact);
+                // (Objects of a class for the elements past the list's are made of "{}": a user-defined conversion.)
+                Conv c = conv_of(arg.list_count < at.b && canonical_type(s, at.a).kind == TypeKind::Record ? Rank::User : Rank::Exact);
                 c.is_ref = is_ref;
                 c.rref = tc.kind == TypeKind::RValueRef;
                 c.list_array_count = static_cast<u8>(min_of<u64>(at.b, 255));
@@ -2056,6 +2057,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 if (c.rank > worst) worst = c.rank;
             }
             if (known) {
+                if (arg.list_count < at.b && type_of(s, element).kind == TypeKind::Record) worst = Rank::User;
                 Conv made = conv_of(worst);
                 made.is_ref = is_ref;
                 made.rref = tc.kind == TypeKind::RValueRef;
@@ -2148,10 +2150,11 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         if (arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).kind == TypeKind::Record) {
             // One initializer of the class itself: the conversion is that initializer's own,
             // [over.ics.list] ("FAssetCategoryPath({Basic})" by the copy constructor, not the
-            // move constructor, Basic being an lvalue). (Of a class derived from it, the same
-            // rule, not followed here.)
+            // move constructor, Basic being an lvalue). Of a class derived from it too.
             const Type et = canonical_type(s, arg.type);
-            if (et.a == rc.a && et.d == rc.d) {
+            bool derived = false;
+            Why why = Why::None;
+            if ((et.a == rc.a && et.d == rc.d) || (is_base_of(s, Entity{rc.a, rc.d}, Entity{et.a, et.d}, &derived, &why, 0) && derived)) {
                 Expr element = expr_of_declared(s, arg.type, false);
                 element.category = arg.list_category;
                 return convert(s, element, to, false, false, 0);

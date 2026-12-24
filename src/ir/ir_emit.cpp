@@ -10918,6 +10918,25 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to) {
     return holder;
 }
 
+// The one element of the list `node` when a reference to `referred` made from the list is bound to
+// that element itself: one of the referred type, or of a class derived from it. 0 otherwise.
+u32 bound_element(Emit* e, u32 node, QualType referred) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (p->nodes.data[node].kind != NodeKind::InitList) return 0;
+    u32 only = p->nodes.data[node].first;
+    if (only == 0 || p->nodes.data[only].next != 0 || p->nodes.data[only].kind == NodeKind::InitList || p->nodes.data[only].kind == NodeKind::Designator) return 0;
+    Expr element = body_expr(&e->typer, only);
+    if (element.type == 0 || is_unresolved(s, element.type)) return 0;
+    if ((canonical(s, element.type) & ~kQualMask) == (canonical(s, referred) & ~kQualMask)) return only;
+    const Type ec = canonical_type(s, element.type);
+    const Type rc = canonical_type(s, referred);
+    bool derived = false;
+    Why why = Why::None;
+    if (ec.kind != TypeKind::Record || rc.kind != TypeKind::Record || !is_base_of(s, Entity{rc.a, rc.d}, Entity{ec.a, ec.d}, &derived, &why, 0)) return 0;
+    return derived ? only : 0;
+}
+
 // Whether the class a member function is called on, as the object expression's type says, is
 // final ("struct X final", "sealed") with no virtual bases: nothing overrides what lookup found
 // in it, so a virtual function is called directly, as MSVC and clang do
@@ -11372,12 +11391,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 // "f({x})" with x of the referred type itself: the reference is bound to x, as
                 // "f(x)" binds it, with no temporary between ([dcl.init.list]/3.9). (Of a number
                 // too: "Bump({N})" for "Bump(int&)" changes N, not a copy of it.)
-                u32 only = p->nodes.data[arg].first;
-                if (only != 0 && p->nodes.data[only].next == 0 && p->nodes.data[only].kind != NodeKind::InitList && p->nodes.data[only].kind != NodeKind::Designator) {
-                    Expr element = body_expr(&e->typer, only);
-                    QualType referred = canonical_type(s, param).a & ~kQualMask;
-                    if (element.type != 0 && !is_unresolved(s, element.type) && (canonical(s, element.type) & ~kQualMask) == (canonical(s, referred) & ~kQualMask)) arg = only;
-                }
+                u32 only = bound_element(e, arg, canonical_type(s, param).a);
+                if (only != 0) arg = only;
             }
             if (is_reference(s, param) && given_here == nullptr && !to_function && p->nodes.data[arg].kind == NodeKind::InitList) {
                 // "f({a, b})" for a reference to a class: a temporary of the class made from the list.
@@ -23800,11 +23815,14 @@ void statement_inner(Emit* e, u32 node) {
             if (is_reference(s, e->result)) {
                 // (A name of the type referred to: the object it names, a constant's too,
                 // "const bool& get() const { return Buffer::sOn; }".)
+                // ("return {x};" binds to x, as "return x;".)
+                u32 listed = bound_element(e, n.first, canonical_type(s, e->result).a);
+                u32 returned = listed != 0 ? listed : n.first;
                 u32 outer_place = e->place_of;
-                u32 named_place = n.first;
+                u32 named_place = returned;
                 while (p->nodes.data[named_place].kind == NodeKind::Paren && p->nodes.data[named_place].first != 0) named_place = p->nodes.data[named_place].first;
                 e->place_of = p->nodes.data[named_place].kind == NodeKind::Name && names_referred_type(e, named_place, canonical_type(s, e->result).a) ? named_place : 0;
-                Val object = with_address(e, expr(e, n.first));
+                Val object = with_address(e, expr(e, returned));
                 e->place_of = outer_place;
                 if (e->why != nullptr) return;
                 // (A function, "F& pick() { return c ? f : g; }": its address, the value its name is.)

@@ -196,6 +196,7 @@ struct FnCg {
 
     Value* values;       // by instruction
     u32* block_of;       // by instruction: its block
+    Reg* passed_in;      // by instruction: the register + 1 a call wants a temporary in, or 0; null when there is none
     Array<Fold> folds;
     Array<Var> vars;     // entry 0: none
     Array<Overaligned> overaligned;
@@ -325,6 +326,7 @@ void analyze(FnCg* c);
 Operand first_operand(FnCg* c, const Inst& inst);
 // Whether the result is made in the register of the first operand: any other costs a move.
 bool made_in_place(FnCg* c, const Inst& inst);
+void find_passed(FnCg* c);  // fills FnCg::passed_in
 // (cg_registers.cpp) Gives registers to the variables that matter most. `exact`: a value has its own
 // only where `uses` say that it is live, and else in every block from its first to its last.
 void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const Loop> loops);

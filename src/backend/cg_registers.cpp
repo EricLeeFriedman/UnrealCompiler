@@ -494,7 +494,54 @@ u32 shared_registers(Registers* r, u32 n, u32 set, const u32* lendable) {
     return set;
 }
 
+// Notes for the temporaries that a call passes in registers which one each is wanted in.
+void want_arguments(FnCg* c, const Inst& inst) {
+    const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
+    if (call->cconv == CC_VECTORCALL) return;
+    const CallArg* args = reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS);
+    const u32 hidden = returns_in_memory(c, inst.type);
+    for (u32 k = 0; k < call->arg_count && k + hidden < 4; k++) {
+        const Operand o = args[k].value;
+        if (!is_value(o)) continue;
+        const Value& v = *value_of(c, o);
+        if (v.cls == C_MEM || v.size > 8 || v.var || (v.flags & (VF_CROSS | VF_FOLDED | VF_LAZY | VF_DEFERRED)) || c->block_of[op_payload(o) - 1] != c->block_of[&inst - c->insts]) continue;
+        const TyInfo ti = type_info(c, args[k].type);
+        if (ti.kind == TY_VECTOR || ti.kind == TY_HALF) continue;
+        if (!c->passed_in) c->passed_in = push_array_zero<Reg>(c->scratch, c->f->inst_count);
+        c->passed_in[op_payload(o) - 1] = static_cast<Reg>((v.cls == C_XMM ? ARG_XMM[k + hidden] : ARG_GPR[k + hidden]) + 1);
+    }
+}
+
 }  // namespace
+
+// What is made for a call is best made where the call wants it, when nothing on the way there names that register; and
+// so is what that is made from, in place.
+void find_passed(FnCg* c) {
+    c->passed_in = nullptr;
+    for (u32 k = 0; k < c->order_count; k++) {
+        const Block& b = c->blocks[c->order[k]];
+        u32 named = ~0u;  // from here to the next call
+        for (u32 i = b.first_inst + b.inst_count; i-- > b.first_inst;) {
+            const Inst& inst = c->insts[i];
+            if (is_plain_call(c, inst)) {
+                want_arguments(c, inst);
+                named = 0;
+                continue;
+            }
+            if (named == ~0u || (c->values[i].flags & (VF_DEAD | VF_FOLDED | VF_LAZY))) continue;
+            if (Reg* wanted = c->passed_in ? &c->passed_in[i] : nullptr; wanted && *wanted) {
+                const Operand first = made_in_place(c, inst) ? first_operand(c, inst) : 0;
+                if (named & reg_bit(static_cast<Reg>(*wanted - 1))) {
+                    *wanted = 0;
+                } else if (is_value(first) && op_payload(first) - 1 >= b.first_inst && op_payload(first) - 1 < i) {
+                    const Value& v = *value_of(c, first);
+                    if (v.uses == 1 && v.cls == c->values[i].cls && !v.var && !(v.flags & (VF_CROSS | VF_FOLDED | VF_LAZY | VF_DEFERRED))) c->passed_in[op_payload(first) - 1] = *wanted;
+                }
+            }
+            named |= registers_named(c, inst);
+        }
+    }
+}
 
 bool take_stretch(Stretches* s, Reg r, u32 first, u32 last) {
     for (u32 k = s->heads[r]; k; k = s->list[k].next) {

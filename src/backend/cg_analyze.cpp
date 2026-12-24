@@ -1094,6 +1094,7 @@ void analyze(FnCg* c) {
     find_live_ranges(&an);
     if (c->vars.count > 1 && !c->returns_twice) choose_registers(c, Slice<const VarUse>{an.var_uses.data, an.var_uses.count}, an.exact, Slice<const Loop>{an.loops.data, an.loops.count});
     place_vars(c);
+    find_passed(c);
 }
 
 }  // namespace uc::be

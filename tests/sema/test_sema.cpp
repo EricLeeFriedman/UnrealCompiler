@@ -93,8 +93,8 @@ void fixture_end(Fixture* f) {
 }
 
 // Parses and analyses `text` as a translation unit in a folder of its own, with /Zp8.
-// `text` as main.cpp, or as main.c and C where `lang_c` says so.
-bool analyse_as(Fixture* f, const char* text, bool lang_c) {
+// `text` as main.cpp, or as main.c and C where `lang_c` says so, with `predefines`.
+bool analyse_as(Fixture* f, const char* text, bool lang_c, Str predefines) {
     u32 n = f->next_folder++;
     char name[5] = {'u', static_cast<char>('0' + n / 100 % 10), static_cast<char>('0' + n / 10 % 10),
                     static_cast<char>('0' + n % 10), 0};
@@ -105,6 +105,7 @@ bool analyse_as(Fixture* f, const char* text, bool lang_c) {
     f->options.cwd = folder;
     f->options.main_file = main_file;
     f->options.lang_c = lang_c;
+    f->options.predefines = predefines;
     f->options.date = str_lit("Jan  1 2026");
     f->options.time = str_lit("00:00:00");
     if (!pp_begin(&f->pp, f->options)) return false;
@@ -115,7 +116,7 @@ bool analyse_as(Fixture* f, const char* text, bool lang_c) {
     return ok;
 }
 
-bool analyse(Fixture* f, const char* text) { return analyse_as(f, text, false); }
+bool analyse(Fixture* f, const char* text) { return analyse_as(f, text, false, Str{}); }
 
 struct Line {
     const char* data;
@@ -325,10 +326,11 @@ TEST(ir_modules_are_the_ones_that_ran_as_clangs_do) {
             fail(__FILE__, __LINE__, path);
             continue;
         }
-        // (A case whose name ends in "_in_c" is C.)
+        // (A case whose name ends in "_in_c" is C, and one in "_in_cpp17" is C++17.)
         u64 name_len = std::strlen(name);
         bool in_c = name_len > 5 && std::memcmp(name + name_len - 5, "_in_c", 5) == 0;
-        bool ok = analyse_as(&f, text.data, in_c);
+        bool in_cpp17 = name_len > 9 && std::memcmp(name + name_len - 9, "_in_cpp17", 9) == 0;
+        bool ok = analyse_as(&f, text.data, in_c, in_cpp17 ? str_lit("#define _MSVC_LANG 201703L\n") : Str{});
         arena_reset(&f.out_arena);
         IrStats stats = {};
         IrOptions options = {};

@@ -1,0 +1,6 @@
+// Braces for a number among an aggregate's initializers
+struct P { int a; unsigned b; int c; }; struct U { int* p; U(int* q) : p(q) {} U(U&& o) : p(o.p) { o.p = nullptr; } ~U() {} };  struct L { U m; unsigned f; }; struct L2 { U m; int f; int g; };
+int v2(const P& p) { return p.a; } int v2(P&& p) { return p.a; } int v(L&& l) { return *l.m.p; } int w(L2&& l) { return *l.m.p; }
+int a1() { return v2({4, {}, {}}); } int a2() { return v2({4, 5, 6}); } int a3() { return v2({4, 5}); } int a4() { return v2({4, 5, {}}); }
+int a5() { int k = 3; return v({U(&k), {}}); } int a6() { int k = 3; return v({U(&k), 5}); } int a7() { int k = 3; return v({&k, {}}); } int a8() { int k = 3; return w({&k, {}, 3}); } int a9() { int k = 3; return w({&k, 4, 3}); }
+int run() { return a1() + a2() + a3() + a4(); }

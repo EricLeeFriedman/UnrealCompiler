@@ -2143,18 +2143,23 @@ bool pp_column(Pp* pp, u32 loc, u32* column) {
     return true;
 }
 
-bool pp_is_c23(const PpOptions& options) {
-    if (!options.lang_c) return false;
+// The number the last "#define NAME " of the predefines, `key`, gives its macro: 0 if there is none.
+static u64 predefined_number(const PpOptions& options, Str key) {
     const Str& text = options.predefines;
-    const Str key = str_lit("#define __STDC_VERSION__ ");
-    bool c23 = false;
+    u64 value = 0;
     for (u64 i = 0; i + key.len < text.len; ++i) {
         if (text.data[i] != '#' || memcmp(text.data + i, key.data, key.len) != 0) continue;
-        u64 value = 0;
+        value = 0;
         for (u64 k = i + key.len; k < text.len && text.data[k] >= '0' && text.data[k] <= '9'; ++k) value = value * 10 + static_cast<u64>(text.data[k] - '0');
-        c23 = value >= 202311;
     }
-    return c23;
+    return value;
+}
+
+bool pp_is_c23(const PpOptions& options) { return options.lang_c && predefined_number(options, str_lit("#define __STDC_VERSION__ ")) >= 202311; }
+
+bool pp_before_cxx20(const PpOptions& options) {
+    const u64 language = options.lang_c ? 0 : predefined_number(options, str_lit("#define _MSVC_LANG "));
+    return language != 0 && language < 202002;
 }
 
 }  // namespace uc

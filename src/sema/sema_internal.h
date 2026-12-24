@@ -265,6 +265,8 @@ inline const TArg* inst_args(const Sema* s, u32 inst) { return s->targs.data + s
 inline u32 pack_first(const TArg& a) { return static_cast<u32>(a.value >> 32); }
 inline u32 pack_count(const TArg& a) { return static_cast<u32>(a.value); }
 bool args_equal(const Sema* s, const TArg* a, u32 na, const TArg* b, u32 nb);
+// args_equal by the types the arguments mean, however each is written.
+bool same_args(Sema* s, const TArg* a, u32 na, const TArg* b, u32 nb);
 bool arg_is_dependent(const Sema* s, const TArg& a);
 
 // ---- classes (sema_layout.cpp) --------------------------------------------------------------

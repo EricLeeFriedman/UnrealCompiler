@@ -29,7 +29,8 @@ A function that is not generated is a failure, except in a case whose name start
 
 A case whose name ends in "_in_c" is C, not C++ (main.c, as clang-cl compiles a .c file), and
 defines `int run(void)`. One whose name ends in "_in_cpp23" is C++23 (main23.cpp), for what
-C++20 does not have: "m[i, j]".
+C++20 does not have: "m[i, j]", and one in "_in_cpp17" is C++17 (main17.cpp), for what C++20 changed:
+no "a == b" is taken as "b == a" there.
 
 Off Windows (a Linux cloud container, say) both programs are built for the host instead: see
 retarget(). The modules ucc-frontend writes are the same on every host, so the files written are too.
@@ -125,12 +126,25 @@ HOST_DRIVER_C = DRIVER_C
 
 
 def cpp_standard(source):
-    """C++23 for a case named "..._in_cpp23" (written as main23.cpp), else C++20."""
-    return "-std=c++23" if source.endswith("23.cpp") else "-std=c++20"
+    """C++23 for a case named "..._in_cpp23" (written as main23.cpp), C++17 for "..._in_cpp17" (main17.cpp), else C++20."""
+    return "-std=c++23" if source.endswith("23.cpp") else "-std=c++17" if source.endswith("17.cpp") else "-std=c++20"
+
+
+def main_file_of(name):
+    """What the source of the case `name` is written as."""
+    for ending, main_file in (("_in_c", "main.c"), ("_in_cpp23", "main23.cpp"), ("_in_cpp17", "main17.cpp")):
+        if name.endswith(ending):
+            return main_file
+    return "main.cpp"
+
+
+def predefines_of(name):
+    """The predefined macros our compiler is given for the case `name`: the one it knows C++17 by."""
+    return "#define _MSVC_LANG 201703L\n" if name.endswith("_in_cpp17") else ""
 
 
 def language(source):
-    """clang's flags for `source`: C for a .c file, else C++20 (C++23 for main23.cpp). (clang++ takes a .c file as C++
+    """clang's flags for `source`: C for a .c file, else C++20 (C++23 for main23.cpp, C++17 for main17.cpp). (clang++ takes a .c file as C++
     unless told; "-x none" after it puts the files that follow back to their own. C89's implicit
     declarations and implicit int, and a "return;" in a function that returns a value, errors in
     clang since 16, stay warnings, as clang-cl has them for a .c file.)"""
@@ -355,8 +369,8 @@ def main():
             folder = os.path.join(work, f"{index:03d}")
             os.makedirs(folder)
             in_c = case["name"].endswith("_in_c")
-            main_file = "main.c" if in_c else "main23.cpp" if case["name"].endswith("_in_cpp23") else "main.cpp"
-            for name, text in ((main_file, case["text"]), ("driver.cpp", DRIVER_C if in_c else DRIVER), ("predefines.h", ""),
+            main_file = main_file_of(case["name"])
+            for name, text in ((main_file, case["text"]), ("driver.cpp", DRIVER_C if in_c else DRIVER), ("predefines.h", predefines_of(case["name"])),
                                ("host_driver.cpp", HOST_DRIVER_C if in_c else HOST_DRIVER), ("host_runtime.cpp", HOST_RUNTIME)):
                 with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
                     f.write(text)

@@ -4626,6 +4626,7 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     for (u32 i = 0; i < count; ++i) {
         if (operands[i].type == 0 || is_unresolved(s, operands[i].type)) return out;
     }
+    if (s->p->before_cxx20) with_reversed = false;
     // Remembered: the same operator meets the same operand types over and over, and each time
     // every operator function of that name in sight is a candidate. The answer depends on the
     // operands and on the namespace the expression is in, which is where lookup starts.

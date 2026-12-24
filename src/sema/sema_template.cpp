@@ -225,9 +225,23 @@ u32 shared_temp_inst(Sema* s, u32 tmpl, u32 parent, const TArg* binds, u32 count
             if (one.tmpl == tmpl && one.parent == parent && one.arg_count == 0 && args_equal(s, s->targs.data + one.first_bind, one.bind_count, binds, count)) return i;
         }
     }
+    // The same list written another way, "F<Item>" where Item is found through a using-directive and where it is the class's own name: one
+    // function, whose lambdas are then of one type in every call of it. (The first instance of such lists, by the types they mean.)
+    u64 meant = hash_u64((u64{tmpl} << 32) ^ parent ^ 0x43414e4f4e494341ull);
+    for (u32 i = 0; i < count; ++i) {
+        TArg a = binds[i];
+        if (a.kind == ArgKind::Type) a.type = canonical(s, a.type);
+        meant = hash_args(s, &a, 1, meant);
+    }
+    if (meant == ~0ull) meant = 0;
+    if (const u32* first = s->inst_hash.find(meant)) {
+        const Inst& one = s->insts.data[*first];
+        if (one.tmpl == tmpl && one.parent == parent && one.arg_count == 0 && same_args(s, s->targs.data + one.first_bind, one.bind_count, binds, count)) return *first;
+    }
     u32 index = temp_inst(s, tmpl, parent, binds, count);
     s->insts.data[index].next = head != nullptr ? *head : 0;
     s->inst_hash.put(key, index);
+    s->inst_hash.put(meant, index);
     return index;
 }
 
@@ -2325,6 +2339,16 @@ static bool deduce_from_list_elements(Deduction* d, QualType element_param, cons
         if (held == 0) return false;
         Expr element = expr_of_declared(s, held, false);
         if (element.type == 0 || !deduce_from_argument(d, element_param, element)) return false;
+    }
+    return true;
+}
+
+// Whether the type of each initializer of `list` is known, and none is a list.
+static bool list_elements_typed(Sema* s, const Expr& list) {
+    if (list.list_elems == 0) return false;
+    for (u32 k = 0; k < list.list_count; ++k) {
+        const QualType held = s->type_lists.data[list.list_elems - 1 + k];
+        if (held == 0 || is_unresolved(s, held)) return false;
     }
     return true;
 }
@@ -5410,6 +5434,21 @@ static int explicit_class_arg(Sema* s, u32 tmpl, u32 parent, u32 param, TArg* bo
     return record != 0 && string_does_not_fit(s, record, in) ? 0 : -1;
 }
 
+// Functions of several types by one name written for a parameter that is a pointer to a function, or is declared as a function: *out the
+// one of that type ("Default<I::Deserialize, I::Free>" of overloaded Frees). 1 if there is one, 0 if none is, -1 if that is not told.
+static int explicit_overloads_arg(Sema* s, u32 tmpl, u32 parent, u32 param, TArg* bound, u32 count, const TArg& in, TArg* out) {
+    const QualType type = value_param_type(s, tmpl, parent, param, bound, count);
+    const Type pt = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (pt.kind != TypeKind::Pointer && pt.kind != TypeKind::MemberPointer && pt.kind != TypeKind::Function) return -1;
+    const QualType target = canonical(s, pt.kind == TypeKind::Function ? type : pt.a) & ~kQualMask;
+    TArg chosen = in;
+    if (!overload_of_type(s, in, target, pt.kind == TypeKind::MemberPointer, &chosen)) {
+        return chosen.kind == ArgKind::Dependent && chosen.reserved != kArgOverloads && static_cast<Why>(chosen.value) == Why::Substitution ? 0 : -1;
+    }
+    *out = chosen;
+    return 1;
+}
+
 int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst_out) {
     const Parser* p = s->p;
     // (kDeduceAddress: the function's address is taken, "&f<A>": nothing is deduced from a call,
@@ -5455,7 +5494,8 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 break;
             }
             for (u32 k = i; k < written_count; ++k) {
-                if (written[k].kind != ArgKind::Type && written[k].kind != ArgKind::Value && written[k].kind != ArgKind::Template) return -1;
+                const bool overloads = written[k].kind == ArgKind::Dependent && written[k].reserved == kArgOverloads && pack_kind == DeclKind::TemplateValueParam;
+                if (written[k].kind != ArgKind::Type && written[k].kind != ArgKind::Value && written[k].kind != ArgKind::Template && !overloads) return -1;
             }
             // (The elements first: making a class's object, "total<\"a\", \"bb\">()", adds to targs too.)
             Temp temp = temp_begin(&s->scratch);
@@ -5464,7 +5504,10 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             for (u32 k = i; k < written_count && fits == 1; ++k) {
                 TArg& element = elements[k - i];
                 element = written[k];
-                if (pack_kind == DeclKind::TemplateValueParam) fits = explicit_class_arg(s, tmpl, parent, d.params[i], d.slots, i, written[k], &element);
+                if (pack_kind == DeclKind::TemplateValueParam) {
+                    fits = written[k].kind == ArgKind::Dependent ? explicit_overloads_arg(s, tmpl, parent, d.params[i], d.slots, i, written[k], &element)
+                                                                 : explicit_class_arg(s, tmpl, parent, d.params[i], d.slots, i, written[k], &element);
+                }
                 keep_auto_type(s, d.params[i], &element);
             }
             TArg pack = {};
@@ -5478,16 +5521,8 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             break;
         }
         if (written[i].kind == ArgKind::Dependent && written[i].reserved == kArgOverloads && p->decls.data[d.params[i]].kind == DeclKind::TemplateValueParam) {
-            // Functions of several types by one name, for a parameter of a pointer to a function:
-            // the one of that type ("Default<I::Deserialize, I::Free>" of overloaded Frees).
-            QualType type = value_param_type(s, tmpl, parent, d.params[i], d.slots, i);
-            const Type pt = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-            if (pt.kind != TypeKind::Pointer && pt.kind != TypeKind::MemberPointer) return -1;
-            TArg chosen = written[i];
-            if (!overload_of_type(s, written[i], canonical(s, pt.a) & ~kQualMask, pt.kind == TypeKind::MemberPointer, &chosen)) {
-                return chosen.kind == ArgKind::Dependent && chosen.reserved != kArgOverloads && static_cast<Why>(chosen.value) == Why::Substitution ? 0 : -1;
-            }
-            d.slots[i] = chosen;
+            const int fits = explicit_overloads_arg(s, tmpl, parent, d.params[i], d.slots, i, written[i], &d.slots[i]);
+            if (fits != 1) return fits;
             continue;
         }
         if (written[i].kind != ArgKind::Type && written[i].kind != ArgKind::Value && written[i].kind != ArgKind::Template) return -1;
@@ -5838,7 +5873,11 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                     if (deduce_from_argument(&d, of, element)) continue;
                 }
                 // (Of several types, each an argument by value: "is_contained({"small", "tiny"}, x)", char pointers all.)
-                if (!actual.list_uniform && actual.list_elems != 0 && deduce_from_list_elements(&d, of, actual)) continue;
+                if (!actual.list_uniform && actual.list_elems != 0) {
+                    if (deduce_from_list_elements(&d, of, actual)) continue;
+                    // (Or of types that make E two things, "{Data, Size}": no E, not this template.)
+                    if (written_count == 0 && canonical_type(s, of).kind == TypeKind::Param && slot_of(&d, canonical_type(s, of).a) >= 0 && list_elements_typed(s, actual)) return 0;
+                }
                 // (Lists in a list, "{{1, 2}, {3}}" for "initializer_list<initializer_list<T>>": T from
                 // the innermost initializers, where they are all of one type.)
                 if (const QualType inner = initializer_list_element(s, of); inner != 0 && actual.list_lists != 0 && actual.list_rows != 0 && !is_unresolved(s, actual.list_rows)) {
@@ -5915,6 +5954,9 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             // given a function's name.)
             // (Not where arguments are written, which may say all there is to deduce: "f<X>(0)".)
             if ((want.kind == TypeKind::MemberPointer || want.kind == TypeKind::Pointer) && written_count == 0 && names_undeduced(&d, param, 0)) {
+                // (Nor from an array for a reference to a pointer, "T* const&" given a "char[8]": an array decays only for a parameter that is
+                // no reference, [temp.deduct.call]/2.)
+                if (want.kind == TypeKind::Pointer && given.kind == TypeKind::Array && pt.kind != want.kind) return 0;
                 const Type wanted_to = canonical_type(s, want.a);
                 const bool simple = want.kind == TypeKind::MemberPointer || wanted_to.kind == TypeKind::Param || wanted_to.kind == TypeKind::Function;
                 if (simple && (given.kind == TypeKind::Builtin || given.kind == TypeKind::Enum)) return 0;
@@ -7123,6 +7165,20 @@ bool args_equal(const Sema* s, const TArg* a, u32 na, const TArg* b, u32 nb) {
             default:
                 if (a[i].value != b[i].value) return false;
                 break;
+        }
+    }
+    return true;
+}
+
+// Whether two lists of template arguments are the same, a type however it was written: the
+// arguments written for a function template keep their spelling, and are a new type each time.
+bool same_args(Sema* s, const TArg* a, u32 na, const TArg* b, u32 nb) {
+    if (na != nb) return false;
+    for (u32 i = 0; i < na; ++i) {
+        if (a[i].kind == ArgKind::Type && b[i].kind == ArgKind::Type && a[i].type != 0 && b[i].type != 0) {
+            if (canonical(s, a[i].type) != canonical(s, b[i].type)) return false;
+        } else if (!args_equal(s, a + i, 1, b + i, 1)) {
+            return false;
         }
     }
     return true;

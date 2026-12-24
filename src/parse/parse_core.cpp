@@ -451,6 +451,7 @@ void parser_begin(Parser* p, Pp* pp) {
     // In C every name a declaration gives linkage has C's linkage, as in extern "C".
     p->lang_c = pp->options.lang_c;
     p->c23 = pp_is_c23(pp->options);
+    p->before_cxx20 = pp_before_cxx20(pp->options);
     p->c_linkage = p->lang_c ? 1 : 0;
 
     p->toks.init(&p->tok_arena, pp->out.count + 1);
@@ -1364,15 +1365,22 @@ u32 lookup_member(Parser* p, u32 scope, u32 name) {
     return lookup_linked(p, scope, name);
 }
 
+// Whether scope `inner` is `outer` or in it.
+static bool scope_is_within(const Parser* p, u32 inner, u32 outer) {
+    while (inner != 0 && inner != outer) inner = p->scopes.data[inner].parent;
+    return inner == outer;
+}
+
 u32 lookup_unqualified(Parser* p, u32 name) {
     ++p->stats.lookups;
     ++p->stamp;
     p->lookup_dependent = false;
     p->lookup_skip_dependent = true;
     u32 written_in = 0;
-    // A using-directive in a block makes the namespace's names as if declared in the namespace
-    // around the function, so after the scopes between: the members of the class a member
-    // function is of come before them.
+    // A using-directive in a block makes the namespace's names as if declared in the nearest
+    // namespace around both the function and that namespace, [basic.lookup.unqual], so after the
+    // scopes between: the members of the class a member function is of come before them, and so do
+    // the names of namespace a::c after "using namespace a::b;" in a function there.
     u32 deferred[16] = {};
     u32 deferred_count = 0;
     bool in_body = false;  // past a block: in a function's body
@@ -1393,10 +1401,15 @@ u32 lookup_unqualified(Parser* p, u32 name) {
         } else {
             if (here->kind == ScopeKind::Namespace && deferred_count != 0) {
                 if (u32 found = lookup_linked(p, scope, name)) return found;
+                u32 kept = 0;
                 for (u32 i = 0; i < deferred_count; ++i) {
+                    if (!scope_is_within(p, deferred[i], scope)) {
+                        deferred[kept++] = deferred[i];
+                        continue;
+                    }
                     if (u32 found = lookup_linked(p, deferred[i], name)) return found;
                 }
-                deferred_count = 0;
+                deferred_count = kept;
             }
             if (u32 found = lookup_linked(p, scope, name)) {
                 // (A member of a base that depends on the template's parameters is not found

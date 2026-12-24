@@ -1507,6 +1507,19 @@ def check(args, seed):
     return verdict, f"{frontend} {backend}: {why}"
 
 
+def prepare(args):
+    """What compare needs, from the command line's `backend`, `objrun`, `work`, `clang` and `ucc_frontend`."""
+    args.backend, args.objrun, args.work = (os.path.abspath(x) for x in (args.backend, args.objrun, args.work))
+    if args.ucc_frontend:
+        args.ucc_frontend = os.path.abspath(args.ucc_frontend)
+        args.predefines = os.path.join(args.work, "predefines.h")
+    args.intrinsics = os.path.join(run(args.clang, "-print-resource-dir").stdout.strip(), "include")
+    os.makedirs(args.work, exist_ok=True)
+    if args.ucc_frontend:
+        with open(os.path.join(CONFORMANCE, "sysroot", "predefines_cxx.h"), encoding="utf-8") as f, open(args.predefines, "w", encoding="utf-8") as g:
+            g.write(f.read() + "".join(f"#define __{x}__ 1\n" for x in ("SSE3", "SSSE3", "SSE4_1", "SSE4_2", "POPCNT", "CRC32")))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("backend")
@@ -1523,17 +1536,9 @@ def main():
     p.add_argument("--reduce-seconds", type=float, default=600)
     p.add_argument("-j", type=int, default=os.cpu_count())
     args = p.parse_args()
-    args.backend, args.objrun, args.work = (os.path.abspath(x) for x in (args.backend, args.objrun, args.work))
     args.backends, args.opt_flags, args.kinds = args.backends.split(","), args.opt_flags.split(), tuple(args.only.split(","))
     args.frontends = ["clang"] + (["ucc"] if args.ucc_frontend else [])
-    if args.ucc_frontend:
-        args.ucc_frontend = os.path.abspath(args.ucc_frontend)
-        args.predefines = os.path.join(args.work, "predefines.h")
-    args.intrinsics = os.path.join(run(args.clang, "-print-resource-dir").stdout.strip(), "include")
-    os.makedirs(args.work, exist_ok=True)
-    if args.ucc_frontend:
-        with open(os.path.join(CONFORMANCE, "sysroot", "predefines_cxx.h"), encoding="utf-8") as f, open(args.predefines, "w", encoding="utf-8") as g:
-            g.write(f.read() + "".join(f"#define __{x}__ 1\n" for x in ("SSE3", "SSSE3", "SSE4_1", "SSE4_2", "POPCNT", "CRC32")))
+    prepare(args)
     first, last = args.seeds
     if args.seconds:
         last = 1 << 60

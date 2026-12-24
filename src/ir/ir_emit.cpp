@@ -9392,6 +9392,24 @@ Val binary_expr(Emit* e, u32 node) {
         }
     }
     if ((op == Tok::EqualEqual || op == Tok::ExclaimEqual) && a.type != 0 && b.type != 0) {
+        // Pointers to members of two classes, one a base of the other, "gd == &B::b" with gd an
+        // "int Derived::*": both as pointers to members of the derived one, [expr.eq]/3.
+        const Type ma = canonical_type(s, a.type);
+        const Type mb = canonical_type(s, b.type);
+        if (ma.kind == TypeKind::MemberPointer && mb.kind == TypeKind::MemberPointer) {
+            const QualType ca = canonical(s, ma.b) & ~kQualMask;
+            const QualType cb = canonical(s, mb.b) & ~kQualMask;
+            u64 offset = 0;
+            bool down = false;
+            if (ca != cb && class_offset(s, ca, cb, &offset, &down)) {
+                if (down) {
+                    a = convert(e, a, b.type & ~kQualMask, false);
+                } else {
+                    b = convert(e, b, a.type & ~kQualMask, false);
+                }
+                if (e->why != nullptr) return Val{};
+            }
+        }
         // A pointer to a data member compared with null: with -1.
         bool a_member = canonical_type(s, a.type).kind == TypeKind::MemberPointer && (a.scalar.kind == kInt || a.scalar.kind == kMember);
         bool b_member = canonical_type(s, b.type).kind == TypeKind::MemberPointer && (b.scalar.kind == kInt || b.scalar.kind == kMember);

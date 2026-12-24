@@ -1702,6 +1702,41 @@ static Type written_function(Sema* s, QualType type, TypeKind kind, const Type& 
     return written;
 }
 
+// What qualifies a member a pointer to a member points to: an array's are its element's.
+u32 member_qualifiers(Sema* s, QualType member) {
+    for (u32 depth = 0; type_of(s, member).kind == TypeKind::Array && depth < 16; ++depth) member = canonical(s, type_of(s, member).a);
+    return qt_quals(member);
+}
+
+// An array pointed to: "AY", how many bounds it has, each bound, the element, with "$$C" and its
+// qualifiers before one that has them. ("A" is not written for a member's: its own letter is.)
+bool put_array_pointed(Mangler* m, QualType array, bool of_member) {
+    Sema* s = m->s;
+    u64 bounds[8] = {};
+    u32 count = 0;
+    QualType element = array;
+    for (;;) {
+        const Type ec = type_of(s, element);
+        if (ec.kind != TypeKind::Array) break;
+        // (Only the first bound can be left out: "T (&)[]", written as a bound of 0.)
+        if (count == 8 || ((ec.flags & kTypeIncomplete) && count != 0)) return false;
+        bounds[count++] = (ec.flags & kTypeIncomplete) ? 0 : ec.b;
+        element = canonical(s, ec.a);
+    }
+    put(m, of_member ? str_lit("Y") : str_lit("AY"));
+    put_number(m, count);
+    for (u32 i = 0; i < count; ++i) put_number(m, static_cast<i64>(bounds[i]));
+    // (An element that is a pointer says its qualifiers in its own letter: "D* const (&)[13]" is
+    // "AEAY0N@QEAUD@@".)
+    const TypeKind element_kind = type_of(s, element).kind;
+    if (element_kind == TypeKind::Pointer || element_kind == TypeKind::MemberPointer) return put_type(m, element, false);
+    if (qt_quals(element) & (kQualConst | kQualVolatile)) {
+        put(m, str_lit("$$C"));
+        put(m, qualifier_code(qt_quals(element)));
+    }
+    return put_type(m, element & ~kQualMask, false);
+}
+
 bool put_type(Mangler* m, QualType type, bool is_parameter) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -1763,33 +1798,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             }
             put(m, 'E');  // a 64-bit pointer
             if (qt_quals(q) & kQualRestrict) put(m, 'I');  // __restrict
-            if (pc.kind == TypeKind::Array) {
-                // An array pointed to: "AY", how many bounds it has, each bound, the element,
-                // with "$$C" and its qualifiers before one that has them.
-                u64 bounds[8] = {};
-                u32 count = 0;
-                QualType element = pointee;
-                for (;;) {
-                    const Type ec = type_of(s, element);
-                    if (ec.kind != TypeKind::Array) break;
-                    // (Only the first bound can be left out: "T (&)[]", written as a bound of 0.)
-                    if (count == 8 || ((ec.flags & kTypeIncomplete) && count != 0)) return false;
-                    bounds[count++] = (ec.flags & kTypeIncomplete) ? 0 : ec.b;
-                    element = canonical(s, ec.a);
-                }
-                put(m, str_lit("AY"));
-                put_number(m, count);
-                for (u32 i = 0; i < count; ++i) put_number(m, static_cast<i64>(bounds[i]));
-                // (An element that is a pointer says its qualifiers in its own letter:
-                // "D* const (&)[13]" is "AEAY0N@QEAUD@@".)
-                const TypeKind element_kind = type_of(s, element).kind;
-                if (element_kind == TypeKind::Pointer || element_kind == TypeKind::MemberPointer) return put_type(m, element, false);
-                if (qt_quals(element) & (kQualConst | kQualVolatile)) {
-                    put(m, str_lit("$$C"));
-                    put(m, qualifier_code(qt_quals(element)));
-                }
-                return put_type(m, element & ~kQualMask, false);
-            }
+            if (pc.kind == TypeKind::Array) return put_array_pointed(m, pointee, false);
             put(m, qualifier_code(qt_quals(pointee)));
             // A pointer pointed to says its own qualifiers again, in its letter.
             // (What it points to as written, with the same qualifiers: see written_function.)
@@ -1814,7 +1823,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 put(m, '8');
             } else {
                 put(m, 'E');
-                u32 mq = qt_quals(member);
+                u32 mq = member_qualifiers(s, member);
                 put(m, static_cast<char>('Q' + ((mq & kQualConst) ? 1 : 0) + ((mq & kQualVolatile) ? 2 : 0)));
             }
             // (The class as a type is named with a letter for its key first, which is not written here.)
@@ -1825,6 +1834,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             char* text = reinterpret_cast<char*>(m->out->base) + at;
             std::memmove(text, text + 1, end - at - 1);
             arena_reset_to(m->out, end - 1);
+            if (mc.kind == TypeKind::Array) return put_array_pointed(m, member, true);
             if (!function) return put_type(m, member & ~kQualMask, false);
             put(m, 'E');
             // (A reference qualifier, "void (C::*)() const&": 'G' for &, 'H' for &&, before how "this" is qualified.)
@@ -3056,7 +3066,7 @@ bool mangle_variable(Mangler* m, u32 var) {
         // A pointer to a member: "E", "Q" (or what qualifies a member object) and the class
         // again, "?mp@@3PEQM@N@@HEQ12@" as clang-cl names it.
         QualType member = canonical(s, c.a);
-        u32 mq = type_of(s, member).kind == TypeKind::Function ? 0 : qt_quals(member);
+        u32 mq = type_of(s, member).kind == TypeKind::Function ? 0 : member_qualifiers(s, member);
         put(m, 'E');
         put(m, static_cast<char>('Q' + ((mq & kQualConst) ? 1 : 0) + ((mq & kQualVolatile) ? 2 : 0)));
         // (The class as a type is named with a letter for its key first, which is not written here.)

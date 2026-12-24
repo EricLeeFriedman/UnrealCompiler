@@ -300,6 +300,8 @@ struct Module {
     HashMap<u64, u32> is_wanted;   // by instance << 32 | declaration
     HashMap<u64, u32> instantiated_names;  // the hash of each function template instance's name that the
                                            //   translation unit instantiates explicitly: 2 if it is exported, else 1
+    HashMap<u64, Str> bound_references;    // the hash of the name of each reference made bound to a constant
+                                           //   address: that address, as a value writes it
     HashMap<u64, u32> declspec_instances;  // the hash of the name of each function template instance an explicit
                                            //   instantiation, extern or not, writes with a __declspec, "extern template
                                            //   ENGINE_API bool FTraceFilter::IsObjectTraceable<true>(const UObject*);":
@@ -1017,6 +1019,19 @@ u32 scalar_align(Scalar sc) {
 bool is_reference(Sema* s, QualType type) {
     TypeKind kind = canonical_type(s, type).kind;
     return kind == TypeKind::LValueRef || kind == TypeKind::RValueRef;
+}
+
+// Whether two arrays are of the same bounds and elements but for the elements' qualifiers, "int[2]" and "const int[2]".
+static bool same_array_elements(Sema* s, QualType from, QualType to) {
+    for (u32 depth = 0; depth < 16; ++depth) {
+        const Type a = canonical_type(s, from);
+        const Type b = canonical_type(s, to);
+        if (a.kind != TypeKind::Array || b.kind != TypeKind::Array) return depth != 0 && (canonical(s, from) & ~kQualMask) == (canonical(s, to) & ~kQualMask);
+        if (a.b != b.b || (a.flags & kTypeIncomplete) != (b.flags & kTypeIncomplete)) return false;
+        from = a.a;
+        to = b.a;
+    }
+    return false;
 }
 
 // How deep a chain of base classes or of members that are classes may be walked (a recursion on the stack: about 100 bytes a level).
@@ -30128,6 +30143,15 @@ static Str constant_address(Emit* e, Str base, u64 offset) {
 // "object.Count": "@\"name\"" on the scratch arena, where it is a constant. A class template
 // instance's is made here as where a function names it. Empty for any other expression, and for
 // another DLL's member, a thread's own, or a reference, which holds an address that is read.
+// What the reference `var` (in `inst`) made bound to a constant address is bound to; empty for any other.
+static Str bound_reference(Emit* e, u32 var, u32 inst) {
+    const u64 at = arena_pos(e->m->scratch);
+    if (!sema_mangle(e->s, var, inst, e->m->scratch)) return Str{};
+    const Str name = Str{reinterpret_cast<const char*>(e->m->scratch->base) + at, arena_pos(e->m->scratch) - at};
+    const Str* bound = e->m->bound_references.find(hash_str(name));
+    return bound != nullptr ? *bound : Str{};
+}
+
 static Str static_member_address(Emit* e, u32 node) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -30138,7 +30162,7 @@ static Str static_member_address(Emit* e, u32 node) {
     if (inst == 0) return variable_address_text(e, member);
     if (is_imported(s, member) || has_specifier(s, member_declaration(s, member, 0), Kw::thread_local_)) return Str{};
     const QualType type = decl_type(s, member, inst);
-    if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) return Str{};
+    if (type == 0 || is_unresolved(s, type)) return Str{};
     const u64 written = arena_pos(e->out);
     const u32 outer_place = e->place_of;
     e->place_of = node;
@@ -30146,9 +30170,10 @@ static Str static_member_address(Emit* e, u32 node) {
     e->place_of = outer_place;
     const bool constant = e->why == nullptr && v.is_lvalue && v.text.len != 0 && v.text.data[0] == '@' && arena_pos(e->out) == written;
     e->why = nullptr;
-    if (constant) return v.text;
+    if (constant && !is_reference(s, type)) return v.text;
     arena_reset_to(e->out, written);
-    return Str{};
+    // (A reference: what it is bound to, known once it is made, which naming it did.)
+    return is_reference(s, type) ? bound_reference(e, member, inst) : Str{};
 }
 
 // What reference `var` of a namespace or a class that is not a template is bound to when the
@@ -30168,11 +30193,18 @@ static u32 reference_binding(Emit* e, u32 var) {
     for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64 && init == 0; x = p->decls.data[x].prev_named, ++steps) {
         if (p->decls.data[x].kind == DeclKind::Var && p->decls.data[x].scope == d.scope) init = p->decls.data[x].init;
     }
+    // (A static member's outside its class, "int& N::r = x;".)
+    const u32 outside = init == 0 && p->scopes.data[d.scope].kind == ScopeKind::Class ? sema_template_member_definition(s, var) : 0;
+    if (outside != 0) init = p->decls.data[outside].init;
     while (init != 0 && (p->nodes.data[init].kind == NodeKind::Paren || p->nodes.data[init].kind == NodeKind::ParenInit || p->nodes.data[init].kind == NodeKind::InitList)) {
         init = p->nodes.data[init].first == p->nodes.data[init].last ? p->nodes.data[init].first : 0;
     }
     if (init == 0 || body_expr(&e->typer, init).category == kPrvalue) return 0;
-    return names_referred_type(e, init, canonical_type(s, type).a) ? init : 0;
+    const QualType referred = canonical_type(s, type).a;
+    if (names_referred_type(e, init, referred)) return init;
+    // (Or an array to a reference to one of more qualified elements, "const int (&r)[2] = y;".)
+    const Expr typed = body_expr(&e->typer, init);
+    return typed.type != 0 && !is_unresolved(s, typed.type) && same_array_elements(s, typed.type, referred) ? init : 0;
 }
 
 // Lvalue `node` as a constant address: a variable of a namespace or a static member, a string
@@ -30228,7 +30260,12 @@ static bool constant_lvalue(Emit* e, u32 node, Str* base, u64* offset, u32 depth
                 u32 var_inst = 0;
                 if (!body_variable_instance(&e->typer, node, &pattern, &var_inst) || pattern == 0 || is_imported(s, pattern)) return false;
                 QualType var_type = decl_type(s, pattern, var_inst);
-                if (var_type == 0 || is_unresolved(s, var_type) || is_reference(s, var_type)) return false;
+                if (var_type == 0 || is_unresolved(s, var_type)) return false;
+                if (is_reference(s, var_type)) {
+                    if (p->decls.data[pattern].init == 0 || !made_at_start(e, pattern, var_inst, var_type)) return false;
+                    *base = bound_reference(e, pattern, var_inst);
+                    return base->len != 0;
+                }
                 // (One of a class with no initializer, "template <class T> inline D vt;", is constructed all the same.)
                 QualType element = var_type;
                 while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
@@ -30846,7 +30883,8 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
             v = 0xFFFFFFFFu;  // (a null pointer constant, "{ 0 }")
         } else if (function_address_to(s, inner, e->typer.env, 0, &given, 0) && given.reserved == kArgMember &&
                    canonical_type(s, given.type).kind == TypeKind::MemberPointer &&
-                   (canonical(s, canonical_type(s, given.type).a) & ~kQualMask) == (canonical(s, tc.a) & ~kQualMask)) {
+                   ((canonical(s, canonical_type(s, given.type).a) & ~kQualMask) == (canonical(s, tc.a) & ~kQualMask) ||
+                    same_but_qualifiers(s, canonical_type(s, given.type).a, tc.a))) {
             // (Of a member of a base, "&MI::b" with b in MI's second base: the offset grows by
             // where that base is.)
             QualType from_class = canonical(s, canonical_type(s, given.type).b) & ~kQualMask;
@@ -32272,7 +32310,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         // (A cast that makes a temporary is bound as a value is: to a variable of the module.)
         // (Not a bit-field, which a const reference takes a copy of.)
         bool binds = typed.type != 0 && typed.category != kPrvalue && !(in.kind != NodeKind::InitList && casts_to_temporary(e, single)) && !names_bit_field(e, single) &&
-                     (from == referred || in_virtual_base(s, from, referred) || (canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, referred).kind == TypeKind::Record &&
+                     (from == referred || same_array_elements(s, from, referred) || in_virtual_base(s, from, referred) || (canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, referred).kind == TypeKind::Record &&
                                            class_offset(s, from, referred, &offset, &down) && !down));
         Str bound = {};
         if (binds && !per_thread && typed.category == kXvalue) {
@@ -32436,6 +32474,9 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             putf(m->out, "@\"%.*s\" = %sconstant ptr %.*s%s, align 8\n\n", S(name), linkage, S(bound), comdat ? ", comdat" : "");
             index = note_used(m, name, var, inst, false);
             m->used.data[index].defined = true;
+            char* kept = static_cast<char*>(arena_push(m->scratch, bound.len, 1));
+            std::memcpy(kept, bound.data, bound.len);
+            m->bound_references.put(hash_str(name), Str{kept, bound.len});
             return;
         }
         if (e->why == nullptr) {
@@ -36218,6 +36259,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->is_wanted.init(scratch, 64);
     m->exported_names.init(scratch, 64);
     m->instantiated_names.init(scratch, 16);
+    m->bound_references.init(scratch, 16);
     m->declspec_instances.init(scratch, 8);
     m->deferred.init(scratch, 16);
     m->strings.init(scratch, 64);

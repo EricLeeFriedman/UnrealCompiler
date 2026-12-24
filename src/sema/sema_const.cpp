@@ -737,6 +737,7 @@ bool function_address_value(const Sema* s, const Value& v) {
     return c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Function;
 }
 
+
 // The value an integer of type `t` would hold: the type's width and sign, then promoted.
 Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
     const Type& c = canonical_type(s, t);
@@ -763,8 +764,12 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         return v;
     }
     if (c.kind == TypeKind::MemberPointer && v.object == 0 && v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, c.a).kind != TypeKind::Function &&
-        (canonical(s, v.type) & ~kQualMask) == (canonical(s, t) & ~kQualMask)) {
-        // A pointer to a data member, of its own type: itself (its offset).
+        ((canonical(s, v.type) & ~kQualMask) == (canonical(s, t) & ~kQualMask) ||
+         (canonical_type(s, v.type).kind == TypeKind::MemberPointer &&
+          (type_of(s, canonical_type(s, v.type).b).canonical & ~kQualMask) == (type_of(s, c.b).canonical & ~kQualMask) &&
+          same_but_qualifiers(s, canonical_type(s, v.type).a, c.a)))) {
+        // A pointer to a data member, of its own type or one that only says more of the member
+        // ("const int (M::*)[2]" for "int (M::*)[2]"): itself (its offset).
         *ok = true;
         return v;
     }
@@ -11641,6 +11646,19 @@ bool floating_arg(Sema* s, QualType type, const TArg& in, TArg* out) {
     out->type = type_of(s, type).canonical & ~kQualMask;
     out->value = floating_value(s, as_double(value_of_arg(s, in)), out->type).bits;
     return true;
+}
+
+// Whether two types differ only in qualifiers, an array's element's too.
+bool same_but_qualifiers(const Sema* s, QualType from, QualType to) {
+    for (u32 depth = 0; depth < 16; ++depth) {
+        const Type x = canonical_type(s, from);
+        const Type y = canonical_type(s, to);
+        if (x.kind != TypeKind::Array || y.kind != TypeKind::Array) return (type_of(s, from).canonical & ~kQualMask) == (type_of(s, to).canonical & ~kQualMask);
+        if (x.b != y.b) return false;
+        from = x.a;
+        to = y.a;
+    }
+    return false;
 }
 
 u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed) {

@@ -270,6 +270,9 @@ at once, which took two registers, and a move and a jump at the end of each roun
 A test of the counter before its step (`n != 1`, then `n - 1`) asks about the step (`n - 1 != 0`), so that the counter before it is not kept. What a round
 makes narrower or wider only for the code after the loop, as the index of the word that `TConstSetBitIterator` stops at, is made there, on each way out.
 
+**One of each constant** (`one_constant`). A module has a constant as often as it was written. `opt_rebuild` uses the first of those that are the same,
+so that what is computed from them twice is found: a quaternion was normalized with two divisions of the same numbers.
+
 **Compared again** (`opt_compare.cpp`). A branch whose condition was computed in another block has a comparison of its own again: the
 processor's flags do not last that long, and a number kept for it takes a register and a test.
 What a round stores and the next one loads from the same place is handed on in a register (`Carried`), when nothing else in the loop

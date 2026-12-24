@@ -311,6 +311,7 @@ struct FnCg {
 
     bool aligned;            // offsets in the body are aligned as they are in memory
     Array<LoopPad> pads;
+    Array<u32> traps;         // where a breakpoint is, in the body: code that is there for what never happens
     Array<Loop> inner_loops;  // of more than one block, with no loop in them
 
     u32 flags_at, flags_size;  // where in the code the flags say if register flags_of, of that size, is zero

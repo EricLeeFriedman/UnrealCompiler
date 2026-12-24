@@ -64,6 +64,9 @@ void valid(Ptr ptr, Explicit ex, Number num, Base base, Derived d, S* sp, int* a
     if constexpr (sizeof(int) == 4) {}
 }
 A made(int n) { return n; }
+struct Moved { Moved(Moved&&); };
+struct Taker { Taker(Moved&&); };
+Taker taken(Moved m) { return m; }
 A same(A a) { return a; }
 V both(float f) { return f; }
 Base slice(Derived d) { return d; }

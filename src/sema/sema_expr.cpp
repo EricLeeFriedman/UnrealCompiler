@@ -5528,7 +5528,7 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
 
 static bool checked_here(Typer* t);
 static bool plain_class(Sema* s, QualType type);
-static void report_class_not_made(Typer* t, QualType to, u32 value_node, const Expr& value);
+static void report_class_not_made(Typer* t, QualType to, u32 value_node, const Expr& value, bool returned);
 static void report_condition(Typer* t, u32 node, bool integral);
 
 Expr member_expr(Typer* t, const Node& n, u32 depth) {
@@ -8923,7 +8923,7 @@ static bool plain_class(Sema* s, QualType type) {
 }
 
 // "v = x;" or "return x;" for a class "v" or result that nothing converts `value` to.
-static void report_class_not_made(Typer* t, QualType to, u32 value_node, const Expr& value) {
+static void report_class_not_made(Typer* t, QualType to, u32 value_node, const Expr& value, bool returned) {
     Sema* s = t->s;
     if (!checked_here(t) || s->p->lang_c || to == 0 || is_unresolved(s, to) || !plain_class(s, to)) return;
     if (value.type == 0 || is_unresolved(s, value.type) || value.is_list) return;
@@ -8938,6 +8938,12 @@ static void report_class_not_made(Typer* t, QualType to, u32 value_node, const E
         return;
     }
     if (expr_converts(s, value, canonical(s, to) & ~kQualMask) != 0) return;
+    // ("return x;" of a local or a parameter is first taken as an rvalue, [class.copy.elision].)
+    if (returned && value.category == kLvalue && s->p->nodes.data[value_node].kind == NodeKind::Name) {
+        Expr moved = value;
+        moved.category = kXvalue;
+        if (expr_converts(s, moved, canonical(s, to) & ~kQualMask) != 0) return;
+    }
     sema_report(s, s->p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::ClassNotMade);
 }
 
@@ -11145,7 +11151,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         bool declares = false;
         bool can_move = false;
         bool templates = false;
-        if (assignment_members(s, self, &declares, &can_move, &templates) && !declares && !templates && !class_uses_base_assignment(s, self)) report_class_not_made(t, self, right_node, operands[1]);
+        if (assignment_members(s, self, &declares, &can_move, &templates) && !declares && !templates && !class_uses_base_assignment(s, self)) report_class_not_made(t, self, right_node, operands[1], false);
     }
     // (The operator's token, where the using-directives of the blocks around it are found: "using
     // namespace UE::MovieScene; Field |= Type;". Typing the operands set it to theirs.)
@@ -20387,7 +20393,7 @@ static void check_return_values(Sema* s, Typer* t, QualType type, u32 node, u32 
             case NodeKind::Return:
                 if (n.first != 0 && p->nodes.data[n.first].next == 0) {
                     if (canonical_type(s, type).kind != TypeKind::Record) report_invalid_conversion(s, t, type, n.first, false, true);
-                    else if (p->nodes.data[n.first].kind != NodeKind::InitList) report_class_not_made(t, type, n.first, type_expr(t, n.first, 0));
+                    else if (p->nodes.data[n.first].kind != NodeKind::InitList) report_class_not_made(t, type, n.first, type_expr(t, n.first, 0), true);
                 }
                 continue;
             case NodeKind::Body: case NodeKind::Compound: case NodeKind::If: case NodeKind::Switch: case NodeKind::While: case NodeKind::Do:

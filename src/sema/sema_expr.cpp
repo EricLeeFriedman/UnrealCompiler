@@ -16415,9 +16415,12 @@ static void put_constructor(Sema* s, QualType cls, const OverloadResult& r, Aren
     put_text(out, str_lit(")"));
 }
 
-// Whether variable `decl` is written with no initializer and defined there, "N n;".
+// Whether variable `decl` is written with no initializer and defined there, "N n;". Not with a
+// linkage written for the one declaration, "extern "C++" N n;", which only declares it as
+// "extern N n;" does ([dcl.link]/7).
 static bool defined_with_nothing(Sema* s, u32 decl) {
     const DeclSyntax* sx = s->p->decls.data[decl].init == 0 ? syntax_or_null(s, decl) : nullptr;
+    if (sx != nullptr && sx->spec_first >= 2 && tok_is(s, sx->spec_first - 1, Tok::StringLiteral) && kw_at(s, sx->spec_first - 2) == Kw::extern_) return false;
     return sx != nullptr && (tok_is(s, sx->decl_end, Tok::Semi) || tok_is(s, sx->decl_end, Tok::Comma)) && !has_specifier(s, decl, Kw::extern_);
 }
 

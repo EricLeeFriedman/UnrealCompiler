@@ -61,3 +61,26 @@ struct FromCopied { FromCopied(); FromCopied(const Copied&); FromCopied(Copied&&
 struct FromCopiedToo { FromCopiedToo(); FromCopiedToo(const Copied&); FromCopiedToo(Copied&&); };
 struct Copied : FromCopied, FromCopiedToo { using FromCopied::FromCopied; using FromCopiedToo::FromCopiedToo; };
 void g(Copied c) { Copied d(static_cast<Copied&&>(c)); Copied e(c); }
+
+// A list of lists makes a class only by a constructor that can take that many: not by a template whose arguments no list
+// tells, nor by a copy constructor in turn, so that only one of these fits ("std::stack<int> s({{1}, {2}})").
+namespace std {
+template <class T> class initializer_list {
+    const T* first;
+    decltype(sizeof(0)) count;
+public:
+    const T* begin() const;
+    const T* end() const;
+};
+}  // namespace std
+struct Item { Item(int); };
+struct Items { Items(std::initializer_list<Item>); Items(const Items&); Items(Items&&); };
+struct Stack {
+    Stack(const Stack&);
+    Stack(Stack&&);
+    explicit Stack(const Items&);
+    explicit Stack(Items&&);
+    template <class I> Stack(I, I);
+    template <class A> Stack(const Items&, const A&);
+};
+void h() { Stack s({{1}, {2}}); Stack t({{1}, {2}, {3}}); }

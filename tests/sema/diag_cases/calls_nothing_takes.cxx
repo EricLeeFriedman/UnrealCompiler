@@ -61,3 +61,9 @@ decltype(f(1, 2)) two;  // error
 template <class T> using In = decltype(f(T()));
 template <class T> concept Calls = requires(T v) { typename In<T>; };
 static_assert(!Calls<Unrelated>);
+struct Numbered { Numbered(int); };
+extern "C++" __declspec(dllimport) Numbered imported;
+extern "C" Numbered declared;
+extern Numbered elsewhere;
+extern "C++" { Numbered defined; }  // error
+namespace inside { extern "C++" Numbered declared_too; }

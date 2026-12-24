@@ -585,7 +585,7 @@ bool eval_number(Sema* s, u32 tok, Value* out) {
     if (microsoft == 32 || microsoft == 64) {
         // Exactly that type, signed however large.
         if (microsoft == 32 && value > 0xFFFFFFFFull) return false;
-        *out = make_value(microsoft == 32 && !is_unsigned ? static_cast<u64>(static_cast<i64>(static_cast<i32>(static_cast<u32>(value)))) : value, microsoft, is_unsigned);
+        *out = make_value(microsoft == 32 && !is_unsigned ? static_cast<u64>(static_cast<i64>(static_cast<i32>(static_cast<u32>(value)))) : value, static_cast<u8>(microsoft), is_unsigned);
         return true;
     }
     if (microsoft != 0) {
@@ -7638,7 +7638,7 @@ static int number_test_builtin_call(Eval* e, Str text, u32 first_arg, Value* out
         if (width == 32) n = static_cast<i32>(n);
         // (The least of its type has no positive one: not a constant.)
         if (static_cast<u64>(n) == (width == 32 ? 0xffffffff80000000ull : 0x8000000000000000ull)) return -1;
-        *out = make_value(static_cast<u64>(n < 0 ? -n : n), width, false);
+        *out = make_value(static_cast<u64>(n < 0 ? -n : n), static_cast<u8>(width), false);
         return 1;
     }
     const Value& v = given[named.test == Classify ? 5 : 0];
@@ -12130,6 +12130,14 @@ bool eval_floating_node(Sema* s, u32 node, Env env, double* out) {
     Eval e = {s, env, Why::None, nullptr, 0};
     Value v = {};
     if (!eval(&e, node, &v, 0) || v.object != 0 || v.width == 0) return false;
+    *out = number_double(s, v);
+    return true;
+}
+
+bool decl_floating(Sema* s, u32 decl, u32 inst, double* out) {
+    Value v = {};
+    Why why = Why::None;
+    if (!decl_value_any(s, decl, inst, &v, &why) || v.object != 0 || v.width == 0) return false;
     *out = number_double(s, v);
     return true;
 }

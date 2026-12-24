@@ -41,7 +41,13 @@ enum : u8 { kWidthPlace = 2 };
 
 // Among Eval::arg_places: the argument names an object whose class has a copy or a move constructor of its
 // own, `bits` its category. A parameter that takes it by value is made by that constructor.
+// `object`, where it is not 0: the block of a copy of the object as it was when the argument was
+// evaluated, which a later one may have changed. That is what a parameter that takes it by value gets.
 enum : u8 { kWidthNamedObject = 4 };
+
+// Among Eval::arg_places: the argument is the lvalue of a number or a pointer that a later argument
+// may change, and where it is is not known: not for a parameter that refers to it.
+enum : u8 { kWidthUnknownPlace = 6 };
 
 // How a marker among what a closure holds says that its variable was captured (above its bits' first 32).
 enum : u64 { kCapturedByCopy = 1 };
@@ -96,6 +102,7 @@ struct Eval {
     // signed overflow. A failure without it is only one this has no answer to.
     bool never;
     const Value* arg_places;  // for a call: a frame's entry for the place each argument has, or nothing (Value{})
+    const Value* made_from_places;  // the same for the constructor `construct` is about to run
     QualType closure;           // inside a lambda's call: the lambda's type
     QualType closure_function;  // ... and of a generic one, the type its function has in this call
     bool by_name;               // the call about to be made names the function's class, "B::f()": that one, though it is virtual
@@ -3053,7 +3060,7 @@ static bool subscript_operator(Sema* s, u32 found, u32 inst, bool reading, u32* 
 bool run_function(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* args, u32 argc, Value this_value, Value* out, u32 depth);
 static bool run_function_impl(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* args, u32 argc, Value this_value, Value* out, u32 depth);
 
-static bool run_operator_at(Eval* e, u32 fn, u32 fn_inst, QualType fn_type, Value* args, const u32* nodes, u32 argc, Value this_value, Value* out, u32 depth);
+static bool run_operator_at(Eval* e, u32 fn, u32 fn_inst, QualType fn_type, Value* args, const u32* nodes, u32 argc, Value this_value, Value* out, u32 depth, const Value* named = nullptr, const QualType* named_types = nullptr);
 
 // The element "r[i]" names for an object of a class with an operator[] that returns a
 // reference: where that function's return statement points, "return data[i];". Null, having
@@ -4597,6 +4604,9 @@ bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32
 static bool construct_base_from(Eval* e, QualType base_type, const Value* args, const Expr* typed, u32 argc, u32 base_slot, u32 depth);
 static bool expanded_args(Eval* e, u32 node, Value* args, Expr* typed, u32* argc, u32 cap, u32 depth, Value* places = nullptr, QualType* place_types = nullptr);
 static Expr constructor_arg(Eval* e, u32 arg, const Value& v, u32 depth);
+static bool eval_argument(Eval* e, u32 node, Value* out, Value* place, QualType* type, u32 depth);
+static bool place_for(Sema* s, QualType param, QualType type, Value* place);
+static void as_evaluated(const Sema* s, const Value& place, Value* v);
 
 // Base `base_type` of the object a constructor makes (`e->this_value`), whose slots begin at
 // `base_slot` of it: made from member initializer `mi` ("Base(args)", "Base{args}"; 0 for
@@ -4605,6 +4615,7 @@ static bool construct_base(Eval* e, QualType base_type, u32 mi, u32 base_slot, u
     Sema* s = e->s;
     const Parser* p = s->p;
     Value args[8] = {};
+    Value places[8] = {};
     Expr typed[8] = {};
     u32 argc = 0;
     u32 first = mi != 0 ? p->nodes.data[mi].first : 0;
@@ -4616,10 +4627,12 @@ static bool construct_base(Eval* e, QualType base_type, u32 mi, u32 base_slot, u
             if (!expanded_args(e, arg, args, typed, &argc, 8, depth)) return fail(e, e->why == Why::None ? Why::Call : e->why);
             continue;
         }
-        if (!eval(e, arg, &args[argc], depth + 1)) return false;
+        QualType named = 0;
+        if (!eval_argument(e, arg, &args[argc], &places[argc], &named, depth)) return false;
         typed[argc] = constructor_arg(e, arg, args[argc], depth);
         ++argc;
     }
+    e->made_from_places = places;
     return construct_base_from(e, base_type, args, typed, argc, base_slot, depth);
 }
 
@@ -5071,6 +5084,7 @@ static bool construct_delegated(Eval* e, QualType record, u32 mi, u32 depth) {
     if (first != 0 && first == in.last && p->nodes.data[first].kind == NodeKind::InitList) first = p->nodes.data[first].first;
     Temp temp = temp_begin(&s->scratch);
     Value* args = push_array<Value>(&s->scratch, kMaxCallArgs);
+    Value* places = push_array_zero<Value>(&s->scratch, kMaxCallArgs);
     Expr* typed = push_array<Expr>(&s->scratch, kMaxCallArgs);
     u32 argc = 0;
     bool ok = true;
@@ -5079,19 +5093,22 @@ static bool construct_delegated(Eval* e, QualType record, u32 mi, u32 depth) {
             ok = expanded_args(e, arg, args, typed, &argc, kMaxCallArgs, depth) || fail(e, Why::Call);
             continue;
         }
-        ok = argc < kMaxCallArgs && p->nodes.data[arg].kind != NodeKind::InitList && eval(e, arg, &args[argc], depth + 1);
+        QualType named = 0;
+        ok = argc < kMaxCallArgs && p->nodes.data[arg].kind != NodeKind::InitList && eval_argument(e, arg, &args[argc], &places[argc], &named, depth);
         if (ok) typed[argc] = constructor_arg(e, arg, args[argc], depth);
         ok = (ok && typed[argc].type != 0) || fail(e, Why::Call);
         ++argc;
     }
     Value made = {};
+    e->made_from_places = places;
     ok = ok && construct(e, record, args, typed, argc, &made, depth + 1);
+    e->made_from_places = nullptr;
     temp_end(temp);
     if (!ok) return false;
     return move_slots(e, record, made, e->this_value) || fail(e, Why::Call);
 }
 
-static bool construct_inner(Eval* e, QualType type, const Value* args, const Expr* typed, u32 argc, Value* out, u32 depth);
+static bool construct_inner(Eval* e, QualType type, const Value* args, const Expr* typed, const Value* places, u32 argc, Value* out, u32 depth);
 
 bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32 argc, Value* out, u32 depth) {
     // (A default argument that makes its own class, "B(int k = X<B().k>::n)", would never end: the
@@ -5101,12 +5118,14 @@ bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32
     for (u32 i = 0; i < s->open_made_count; ++i) same += s->open_made[i] == type;
     if (same >= 3 || s->open_made_count >= 64) return fail(e, Why::Call);
     s->open_made[s->open_made_count++] = type;
-    bool done = construct_inner(e, type, args, typed, argc, out, depth);
+    const Value* places = e->made_from_places;
+    e->made_from_places = nullptr;
+    bool done = construct_inner(e, type, args, typed, places, argc, out, depth);
     --s->open_made_count;
     return done;
 }
 
-static bool construct_inner(Eval* e, QualType type, const Value* args, const Expr* typed, u32 argc, Value* out, u32 depth) {
+static bool construct_inner(Eval* e, QualType type, const Value* args, const Expr* typed, const Value* places, u32 argc, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     QualType record = canonical(s, type) & ~kQualMask;
@@ -5240,6 +5259,7 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
             const BasePlace b = s->bases.data[layout->first_base + i];
             QualType base_type = type_record(s, b.decl, b.inst);
             bool takes = !given && resolve_constructor(s, base_type, typed, argc, false, false).decl == ctor;
+            inner.made_from_places = takes ? places : nullptr;
             if (!construct_base_from(&inner, base_type, takes ? args : nullptr, takes ? typed : nullptr, takes ? argc : 0, base_slot, depth + 1)) {
                 return fail(e, inner.why == Why::None ? Why::Call : inner.why);
             }
@@ -5284,6 +5304,7 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
                 QualType base_type = type_record(s, b.decl, b.inst);
                 if (tag_key(s, b.decl) == tag_key(s, owner)) {
                     Value made = {};
+                    e->made_from_places = places;
                     if (!construct(e, base_type, args, typed, argc, &made, depth + 1)) return false;
                     Value part = *out;
                     part.bits += base_slot;
@@ -5317,7 +5338,16 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
     Eval inner = {s, Env{r.inst, ctor}, Why::None, &frame, e->calls + 1, e->cells};
     inner.this_value = *out;
     frame.making = *out;
-    for (u32 i = 0; filled && i < frame.count; ++i) filled = own_parameter(&inner, decl_type(s, frame.decls[i], r.inst), &frame.values[i], i < argc ? category_of(typed[i]) : u8{kPrvalue}, depth + 1);
+    for (u32 i = 0; filled && i < frame.count; ++i) {
+        const QualType param = decl_type(s, frame.decls[i], r.inst);
+        if (places != nullptr && i < argc && !(p->decls.data[frame.decls[i]].flags & kDeclPack)) {
+            Value place = places[i];
+            filled = place_for(s, param, typed[i].type, &place);
+            if (place.width == kWidthPlace) frame.values[i] = place;
+            as_evaluated(s, place, &frame.values[i]);
+        }
+        filled = filled && own_parameter(&inner, param, &frame.values[i], i < argc ? category_of(typed[i]) : u8{kPrvalue}, depth + 1);
+    }
     Value result = {};
     u32 delegated = delegating_init(s, fd.init, record, inner.env);
     bool made = filled && (delegated != 0 ? construct_delegated(&inner, record, delegated, depth + 1) : init_fields(&inner, record, fd.init, depth + 1));
@@ -5687,11 +5717,144 @@ static Value parameter_place(Eval* e, QualType param, u32 node, const Value& v, 
     return entry.width == kWidthPlace && binds_directly(s, param, scalar_lvalue_type(e, node)) ? entry : Value{};
 }
 
+// Whether evaluating `node` may change a variable: something in it is written, or a function is called.
+static bool may_write(const Parser* p, u32 node, u32 depth) {
+    if (depth > 32) return true;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Name: case NodeKind::Number: case NodeKind::Char: case NodeKind::String: case NodeKind::Bool: case NodeKind::Nullptr: case NodeKind::This:
+        case NodeKind::Sizeof: case NodeKind::SizeofPack: case NodeKind::Alignof: case NodeKind::Noexcept: case NodeKind::TypeTrait: return false;
+        case NodeKind::Paren: case NodeKind::Member: case NodeKind::Subscript: case NodeKind::Conditional: case NodeKind::Comma: case NodeKind::InitList: case NodeKind::Pack: break;
+        case NodeKind::NamedCast: case NodeKind::CStyleCast: return may_write(p, n.last, depth + 1);
+        case NodeKind::Unary:
+            if (static_cast<Tok>(n.op) == Tok::PlusPlus || static_cast<Tok>(n.op) == Tok::MinusMinus) return true;
+            break;
+        case NodeKind::Binary:
+            if (static_cast<Tok>(n.op) == Tok::LessLess || static_cast<Tok>(n.op) == Tok::GreaterGreater) return true;  // (into a stream)
+            break;
+        default: return true;
+    }
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (may_write(p, child, depth + 1)) return true;
+    }
+    return false;
+}
+
+// Whether an argument after `node` may change what that one names.
+static bool written_after(const Parser* p, u32 node) {
+    for (u32 later = p->nodes.data[node].next; later != 0; later = p->nodes.data[later].next) {
+        if (may_write(p, later, 0)) return true;
+    }
+    return false;
+}
+
+// What argument `node`, just evaluated to `v`, names, before the arguments after it change that: *place
+// is where a number or a pointer is, of type *type, or a copy of an object (see kWidthNamedObject).
+static void name_argument(Eval* e, u32 node, const Value& v, Value* place, QualType* type, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (is_record_value(s, v)) {
+        Value copy = {};
+        if (slot_count(s, v.type, 0) == 0 || !copy_object(e, v, &copy)) return;
+        place->width = kWidthNamedObject;
+        place->bits = object_category(e, node, v);
+        place->object = copy.object;
+        return;
+    }
+    if (is_closure_value(s, v)) {
+        // (One that changes what it holds.)
+        const u8 category = object_category(e, node, v);
+        Value copy = v;
+        if (category == kPrvalue || !copy_closure(e, &copy, category)) return;
+        place->width = kWidthNamedObject;
+        place->bits = category;
+        place->object = copy.object;
+        return;
+    }
+    if (v.width <= kWidthPlace) return;
+    while (p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    *type = scalar_lvalue_type(e, node);
+    if (*type == 0) return;
+    // ("++x" and "x += 2" are x.)
+    u32 named = node;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Assign || (n.kind == NodeKind::Unary && (static_cast<Tok>(n.op) == Tok::PlusPlus || static_cast<Tok>(n.op) == Tok::MinusMinus))) named = n.first;
+    if (may_write(p, named, 0)) {
+        place->width = kWidthUnknownPlace;
+        return;
+    }
+    Eval quiet = *e;
+    const Value* at = place_of(&quiet, named, depth + 1);
+    if (at != nullptr && at->width == v.width && at->bits == v.bits && at->object == v.object) place_entry(e, at, place);
+}
+
+// eval of argument `node`. *place and *type are what name_argument gives where an argument after it may
+// change what it names, and where naming it twice would write twice, "*p++"; else *place is nothing.
+static bool eval_argument(Eval* e, u32 node, Value* out, Value* place, QualType* type, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    *place = {};
+    u32 inside = node;
+    while (p->nodes.data[inside].kind == NodeKind::Paren) inside = p->nodes.data[inside].first;
+    const Node& n = p->nodes.data[inside];
+    const bool star = n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star && e->cells != nullptr && may_write(p, n.first, 0);
+    const bool element = n.kind == NodeKind::Subscript && e->cells != nullptr && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Name && may_write(p, inside, 0);
+    const bool of_class = (star || element) && class_operand(e, n.first);
+    if (star ? of_class : element && !of_class) {
+        *type = scalar_lvalue_type(e, inside);
+        if (*type != 0) {
+            const Value* at = place_of(e, inside, depth + 1);
+            if (at == nullptr) return false;
+            *out = *at;
+            if (out->width > kWidthPlace) place_entry(e, at, place);
+            return true;
+        }
+    }
+    if (star && !of_class) {
+        *type = scalar_lvalue_type(e, inside);
+        if (*type != 0) {
+            Value pointer = {};
+            if (!eval(e, n.first, &pointer, depth + 1)) return false;
+            u64 length = 0;
+            Value* slots = !is_record_value(s, pointer) ? block_slots(e, pointer.object, &length) : nullptr;
+            if (slots == nullptr) return fail(e, Why::Constant);
+            if (pointer.bits >= length) return fail(e, Why::Call);
+            *out = slots[pointer.bits];
+            if (out->width > kWidthPlace) place_entry(e, &slots[pointer.bits], place);
+            return true;
+        }
+    }
+    if (!eval(e, node, out, depth + 1)) return false;
+    if (e->cells != nullptr && written_after(p, node)) name_argument(e, node, *out, place, type, depth);
+    return true;
+}
+
+// For a parameter of type `param`, what eval_argument gave as the place of its argument, of type `type`:
+// nothing where it does not bind to that. False where it does, and what that is is not known.
+static bool place_for(Sema* s, QualType param, QualType type, Value* place) {
+    if (place->width == kWidthNamedObject) {
+        const TypeKind kind = is_unresolved(s, param) ? TypeKind::None : canonical_type(s, param).kind;
+        if (kind != TypeKind::Record && kind != TypeKind::Closure) *place = {};
+        return true;
+    }
+    if (place->width == 0 || binds_directly(s, param, type)) return place->width != kWidthUnknownPlace;
+    *place = {};
+    return true;
+}
+
+// `v`, an argument given to a parameter that takes it by value, as it was when it was evaluated.
+static void as_evaluated(const Sema* s, const Value& place, Value* v) {
+    if (place.width != kWidthNamedObject || place.object == 0) return;
+    v->object = place.object;
+    if (is_record_value(s, *v)) v->bits = 0;
+}
+
 static bool run_operator(Eval* e, u32 fn, u32 fn_inst, QualType fn_type, Value* args, u32 argc, const Value& this_value, Value* out, u32 depth);
 
 // run_operator of an operator's function, whose operands `args` (at most two) are at `nodes`. What it writes
-// to a number or a pointer it takes by reference is written where that is.
-static bool run_operator_at(Eval* e, u32 fn, u32 fn_inst, QualType fn_type, Value* args, const u32* nodes, u32 argc, Value this_value, Value* out, u32 depth) {
+// to a number or a pointer it takes by reference is written where that is. `named` and `named_types`, unless
+// null: what name_argument gave for an operand (nothing for one it was not asked of).
+static bool run_operator_at(Eval* e, u32 fn, u32 fn_inst, QualType fn_type, Value* args, const u32* nodes, u32 argc, Value this_value, Value* out, u32 depth, const Value* named, const QualType* named_types) {
     Sema* s = e->s;
     const Type ft = canonical_type(s, fn_type);
     Value places[2] = {};
@@ -5700,7 +5863,13 @@ static bool run_operator_at(Eval* e, u32 fn, u32 fn_inst, QualType fn_type, Valu
     Value** wanted = e->returned_place;  // (of this call: not of those its operands make)
     e->returned_place = nullptr;
     for (u32 i = 0; i < argc && i < 2 && i < ft.c; ++i) {
-        places[i] = parameter_place(e, s->type_lists.data[ft.b + i], nodes[i], args[i], depth);
+        const QualType param = s->type_lists.data[ft.b + i];
+        if (named != nullptr && named[i].width != 0) {
+            places[i] = named[i];
+            if (!place_for(s, param, named_types[i], &places[i])) return fail(e, Why::Call);
+        } else {
+            places[i] = parameter_place(e, param, nodes[i], args[i], depth);
+        }
         given[i] = args[i];
         any_place = any_place || places[i].width != 0;
     }
@@ -5929,6 +6098,8 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
         }
         return object_from(e, init, v, out, depth) || fail(e, Why::Call);
     }
+    // (Of more than one argument: what eval_argument gives as their places.)
+    Value* places = init != 0 && in.first != 0 && p->nodes.data[in.first].next != 0 ? push_array_zero<Value>(&s->scratch, kMaxCallArgs) : nullptr;
     u32 list_nodes[32] = {};  // (each argument's braces taken as an array of numbers, to be tried as a list too)
     for (u32 arg = in.first; init != 0 && arg != 0; arg = p->nodes.data[arg].next) {
         if (p->nodes.data[arg].kind == NodeKind::Pack) {
@@ -5970,7 +6141,8 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
         }
         if (argc >= kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::InitList) return fail(e, Why::Call);
         bool never = e->never;
-        if (!eval(e, arg, &args[argc], depth + 1)) {
+        QualType named = 0;
+        if (!(places != nullptr ? eval_argument(e, arg, &args[argc], &places[argc], &named, depth) : eval(e, arg, &args[argc], depth + 1))) {
             // (Or an array variable whose elements are not known, given whole to a reference to an
             // array, "TConstArrayView<FTestPair> Paths = StaticPaths;": its address.)
             QualType whole = 0;
@@ -5987,6 +6159,7 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
         ++argc;
     }
     bool never = e->never;
+    e->made_from_places = places;
     if (construct(e, type, args, typed, argc, out, depth)) return true;
     // (Braces of numbers taken as an array above that no constructor takes so: each a list the
     // chosen constructor's parameter is made of, "TcFieldData{13, 0, 0, 8}".)
@@ -6008,6 +6181,7 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
     if (!retried) return false;
     e->why = Why::None;
     e->never = never;
+    e->made_from_places = places;
     return construct(e, type, args, typed, argc, out, depth);
 }
 
@@ -6357,8 +6531,11 @@ bool call_lambda(Eval* e, QualType closure, u32 captured, const Value* args, con
             frame.decls[frame.count] = param;
             frame.values[frame.count] = as_param(s, param, ct.d, args[taken]);
             if (holds_own_value(s, types[frame.count])) frame.own[frame.count] = param;
-            if (places[taken].width == kWidthPlace && binds_directly(s, types[frame.count], place_types[taken])) {
+            if (places[taken].width >= kWidthPlace && places[taken].width != kWidthNamedObject && binds_directly(s, types[frame.count], place_types[taken])) {
                 frame.values[frame.count] = places[taken];
+                placed = placed && places[taken].width == kWidthPlace;
+            } else if (holds_own_value(s, types[frame.count]) && (is_record_value(s, args[taken]) || is_closure_value(s, args[taken]))) {
+                as_evaluated(s, places[taken], &frame.values[frame.count]);
             } else if (writes_through(s, types[frame.count]) && !is_record_value(s, args[taken]) && !is_closure_value(s, args[taken])) {
                 placed = placed && canonical_type(s, canonical_type(s, types[frame.count]).a).kind == TypeKind::Array;
             }
@@ -6745,6 +6922,7 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
     u32 converted_args = 0;  // which are objects made here
     for (u32 i = 0; i < argc && i < ft.c; ++i) {
         QualType pt = s->type_lists.data[ft.b + i];
+        if (places != nullptr) as_evaluated(s, places[i], &args[i]);
         if (!is_unresolved(s, pt) && args[i].object != 0 && e->cells != nullptr && is_record_value(s, args[i])) {
             // An object of another class, "query(tracked_t())" for a parameter of class
             // outstanding_work_t: the parameter made from it, by its converting constructor.
@@ -7626,9 +7804,11 @@ static bool call_closure_value(Eval* e, const Value& closure, u32 first_arg, Val
             continue;
         }
         if (argc >= 16) return fail(e, Why::Call);
-        if (!eval(e, arg, &args[argc], depth + 1)) return false;
-        places[argc] = argument_place(e, arg, args[argc], depth);
-        if (places[argc].width == kWidthPlace) place_types[argc] = scalar_lvalue_type(e, arg);
+        if (!eval_argument(e, arg, &args[argc], &places[argc], &place_types[argc], depth)) return false;
+        if (places[argc].width == 0) {
+            places[argc] = argument_place(e, arg, args[argc], depth);
+            if (places[argc].width == kWidthPlace) place_types[argc] = scalar_lvalue_type(e, arg);
+        }
         if (generic) typed[argc] = lambda_arg(e, arg, args[argc], depth);
         ++argc;
     }
@@ -7911,6 +8091,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     u32 expanded = 0;  // which are a pack's elements
     u32 list_args = 0;  // which are braces made an array (list_array)
     u32 unread_args = 0;  // which are arrays of static storage, only referred to (not read)
+    u32 placed = 0;  // whose place eval_argument gave
     for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
         if (p->nodes.data[arg].kind == NodeKind::Pack) {
             // "f(Args...)": an argument for each of the pack's elements.
@@ -7942,7 +8123,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             continue;
         }
         bool never = e->never;
-        if (!eval(e, arg, &args[argc], depth + 1)) {
+        if (!eval_argument(e, arg, &args[argc], &places[argc], &place_types[argc], depth)) {
             // A pointer to member ("&S::m", "P{}"): its type alone, for a function that does
             // not read it (Unreal's TIsMemberPointerToFunction). Reading it fails.
             QualType held = expression_type(e, arg, depth + 1);
@@ -7978,6 +8159,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         // (A slot of an object no one has written, "B x{}; f(x.w[1])": zero, of the type the
         // argument has.)
         if (args[argc].width == 0 && args[argc].object == 0 && args[argc].type == 0) unset_as_zero(e, arg, &args[argc], depth);
+        if (places[argc].width != 0) placed |= 1u << argc;
         ++argc;
     }
     // The template arguments written in the call, if any.
@@ -8419,7 +8601,10 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     for (u32 i = 0; i < argc; ++i) {
         const Type pt = i < ft.c && !is_unresolved(s, s->type_lists.data[ft.b + i]) ? canonical_type(s, s->type_lists.data[ft.b + i]) : Type{};
         const bool is_reference = pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef;
-        if ((pt.kind == TypeKind::Record || pt.kind == TypeKind::Closure) && (is_record_value(s, args[i]) || is_closure_value(s, args[i])) && arg_nodes[i] != 0) {
+        if (placed & (1u << i)) {
+            if (i >= ft.c) places[i] = {};
+            if (!place_for(s, i < ft.c ? s->type_lists.data[ft.b + i] : 0, place_types[i], &places[i]) || (named_object != 0 && places[i].width == kWidthPlace)) return fail(e, Why::Call);
+        } else if ((pt.kind == TypeKind::Record || pt.kind == TypeKind::Closure) && (is_record_value(s, args[i]) || is_closure_value(s, args[i])) && arg_nodes[i] != 0) {
             if (!(expanded & (1u << i))) places[i] = parameter_place(e, s->type_lists.data[ft.b + i], arg_nodes[i], args[i], depth);
         } else if (!is_reference || named_object != 0 || (list_args & (1u << i)) || args[i].width <= kWidthPlace || arg_nodes[i] == 0) {
             places[i] = {};
@@ -8453,7 +8638,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         if (!writes_through(s, s->type_lists.data[ft.b + i]) || is_record_value(s, given[i]) || (list_args & (1u << i))) continue;
         const Value& now = args[i];
         if (now.bits == given[i].bits && now.width == given[i].width && now.object == given[i].object) continue;
-        Value* place = arg_nodes[i] != 0 && !(expanded & (1u << i)) && plain_place(p, arg_nodes[i], 0) ? place_of(e, arg_nodes[i], depth + 1) : nullptr;
+        Value* place = arg_nodes[i] != 0 && !((expanded | placed) & (1u << i)) && plain_place(p, arg_nodes[i], 0) ? place_of(e, arg_nodes[i], depth + 1) : nullptr;
         if (place == nullptr || is_persistent_slot(s, place)) return fail(e, Why::Call);
         *place = now.object != 0 ? now : stored_as(*place, now);
     }
@@ -9390,6 +9575,10 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
             return true;
         }
     }
+    // (What the left operand names, for an operator function, where the right one may change that.)
+    Value left_place = {};
+    QualType left_type = 0;
+    if (!logical && e->cells != nullptr && right != 0 && may_write(s->p, right, 0) && (is_record_value(s, a) || class_operand(e, right))) name_argument(e, n.first, a, &left_place, &left_type, depth);
     Value b = {};
     if (!eval_operand(e, right, op, &b, depth + 1)) {
         note_read(e, right);
@@ -9442,6 +9631,8 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
         }
         Value args[2] = {a, b};
         u32 nodes[2] = {n.first, right};
+        const Value named[2] = {reversed ? Value{} : left_place, reversed ? left_place : Value{}};
+        const QualType named_types[2] = {left_type, left_type};
         if (reversed) {
             args[0] = b;
             args[1] = a;
@@ -9463,7 +9654,7 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
             converts = converts || (held.kind == TypeKind::Record && !is_record_value(s, args[i]));
         }
         if (!converts && !three_way) {
-            bool ran = ft.c == 1 ? run_operator_at(e, fn, fn_inst, fn_type, args + 1, nodes + 1, 1, args[0], out, depth) : run_operator_at(e, fn, fn_inst, fn_type, args, nodes, 2, Value{}, out, depth);
+            bool ran = ft.c == 1 ? run_operator_at(e, fn, fn_inst, fn_type, args + 1, nodes + 1, 1, args[0], out, depth, named + 1, named_types + 1) : run_operator_at(e, fn, fn_inst, fn_type, args, nodes, 2, Value{}, out, depth, named, named_types);
             if (ran && negated) *out = bool_value(s, !is_true(s, *out));
             return ran;
         }
@@ -9487,7 +9678,7 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
             Expr typed = value_expr(s, from);
             ok = construct(e, cls, &from, &typed, 1, &args[i], depth + 1);
         }
-        if (ok) ok = ft.c == 1 ? run_operator_at(e, fn, fn_inst, fn_type, args + 1, nodes + 1, 1, args[0], out, depth) : run_operator_at(e, fn, fn_inst, fn_type, args, nodes, 2, Value{}, out, depth);
+        if (ok) ok = ft.c == 1 ? run_operator_at(e, fn, fn_inst, fn_type, args + 1, nodes + 1, 1, args[0], out, depth, named + 1, named_types + 1) : run_operator_at(e, fn, fn_inst, fn_type, args, nodes, 2, Value{}, out, depth, named, named_types);
         if (ok && negated) *out = bool_value(s, !is_true(s, *out));
         if (ok && three_way) {
             // Which of the category's constants it is: less, equivalent, greater or unordered.

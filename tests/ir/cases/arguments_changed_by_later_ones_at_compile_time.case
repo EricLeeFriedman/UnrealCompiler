@@ -1,0 +1,198 @@
+// What a parameter that is a reference, or an object taken by value, gets where an argument after it
+// changes the variable, in calls made at compile time (clang takes the arguments in order there).
+namespace n0 {
+struct W{int z;constexpr W(int&r):z(1){r=5;}};
+constexpr int f(){int i=1;W w(i);return i*10+w.z;} constinit int v=f();
+}
+namespace n1 {
+struct B{constexpr B(int&r){r+=5;}}; struct D:B{int k;constexpr D(int&r):B(r),k(r){}};
+constexpr int f(){int i=1;D w(i);return i*10+w.k;} constinit int v=f();
+}
+namespace n2 {
+struct D{int k;constexpr D(const int&a,int b):k(a*10+b){} constexpr D(int x):D(x,++x){}};
+constexpr int f(){D w(3);return w.k;} constinit int v=f();
+}
+namespace n3 {
+struct B{int k;constexpr B(const int&a,int b):k(a*10+b){}}; struct D:B{constexpr D(int x):B(x,++x){}};
+constexpr int f(){D w(3);return w.k;} constinit int v=f();
+}
+namespace n4 {
+struct B{int k;constexpr B(const int&a,int b):k(a*10+b){}}; struct D{B b;constexpr D(int x):b(x,++x){}};
+constexpr int f(){D w(3);return w.b.k;} constinit int v=f();
+}
+namespace n5 {
+struct A{int k;}; constexpr int operator+(const A&a,const int&b){return a.k*10+b;}
+constexpr int f(){A a{1};int i=2;return (a+i)+(a+(i+=3));} constinit int v=f();
+}
+namespace n6 {
+struct A{int k;}; constexpr int operator+(const A&a,int b){return a.k*10+b;}
+constexpr int f(){A a{1};return a+(a.k=4);} constinit int v=f();
+}
+namespace n7 {
+struct P{int a;}; constexpr int pa(P p,int k){return p.a*10+k;}
+constexpr int f(){P p{4};return pa(p,++p.a);} constinit int v=f();
+}
+namespace n8 {
+struct P{int a;constexpr P(int x):a(x){} constexpr P(const P&o):a(o.a+1){}}; constexpr int pa(P p,int k){return p.a*10+k;}
+constexpr int f(){P p{4};return pa(p,++p.a);} constinit int v=f();
+}
+namespace n9 {
+constexpr int g(const int&a,const int*p){return a*10+*p;}
+constexpr int f(){int a[3]={1,2,3};int*p=a;return g(*p,++p)+g(p[0],p+=1);} constinit int v=f();
+}
+namespace n10 {
+constexpr void sw(int&a,int&b){int t=a;a=b;b=t;}
+constexpr int f(){int a[4]={1,2,3,4};int i=0;sw(a[i++],a[i++]);int*p=a+2;sw(*p,*++p);return a[0]*1000+a[1]*100+a[2]*10+a[3];} constinit int v=f();
+}
+namespace n11 {
+struct S{int v;constexpr void add(int&r,int k){r+=k;v+=r;}};
+constexpr int f(){S s{1};int i=2;s.add(i,i+=3);s.add(s.v,s.v+=1);return s.v*100+i;} constinit int v=f();
+}
+namespace n12 {
+constexpr long long g(const long long&a,int b){return a*10+b;}
+constexpr int f(){int i=4;return (int)g(i,++i);} constinit int v=f();
+}
+namespace n13 {
+constexpr int g(int&&a,int b){a+=b;return a;}
+constexpr int f(){int i=4;int r=g(static_cast<int&&>(i),++i);return r*100+i;} constinit int v=f();
+}
+namespace n14 {
+template<class T,class U> constexpr T ex(T&o,U&&n){T t=o;o=(T&&)n;return t;}
+constexpr int f(){int i=4;int r=ex(i,i+3);int q=ex(i,++i);return r*1000+q*100+i;} constinit int v=f();
+}
+namespace n15 {
+constexpr int g(const int&a,int b){return a*10+b;}
+constexpr int f(bool c){int i=4,j=6;return g(c?i:j,(++i,++j));} constinit int v=f(true)*1000+f(false);
+}
+namespace n16 {
+constexpr int up(int&r){return ++r;} constexpr int g(const int&a,int b,const int&c){return a*100+b*10+c;}
+constexpr int f(){int i=1;return g(i,up(i),i);} constinit int v=f();
+}
+namespace n17 {
+struct A{int k;constexpr int operator()(int&a,int&b,int c)const{a+=c;b+=a;return a*b+k;}};
+constexpr int f(){int i=1,j=2;A a{1};int r=a(i,j,i+=j);return r*100+i*10+j;} constinit int v=f();
+}
+namespace n18 {
+constexpr int K=7; constexpr int g(const int&a,int b){return a*10+b;}
+constexpr int f(){int i=1;return g(K,++i)+g(5,++i)+g(i+1,++i);} constinit int v=f();
+}
+namespace n19 {
+constexpr int f(){int i=1;auto l=[&i](const int&a,int b){return i*100+a*10+b;};return l(i,++i);} constinit int v=f();
+}
+namespace n20 {
+constexpr double g(const double&a,double b){return a*10+b;}
+constexpr int f(){double d=1.5;return (int)g(d,d+=2);} constinit int v=f();
+}
+namespace n21 {
+constexpr void inc(int&r,int k){r+=k;}
+constexpr int add(const int&r,int k){return r*10+k;}
+constexpr int f1(){int i=4;inc(i,i+=4);return i;} constinit int v1=f1();
+constexpr int f2(){int i=4;return add(i,++i);} constinit int v2=f2();
+constexpr int f3(){int a[3]={1,2,3};int k=0;inc(a[k],++k);return a[0]*100+a[1]*10+a[2];} constinit int v3=f3();
+struct S{int v;constexpr int g(const int&r,int k)const{return r*10+k;} constexpr int operator()(const int&r,int k)const{return r*10+k;}};
+constexpr int f4(){int i=4;S s{1};return s.g(i,++i);} constinit int v4=f4();
+constexpr int f5(){int i=4;S s{1};return s(i,++i);} constinit int v5=f5();
+struct R{const int&r;int k;constexpr R(const int&a,int b):r(a),k(b){}};
+struct Q{int k;constexpr Q(const int&a,int b):k(a*10+b){}};
+constexpr int f6(){int i=4;Q q(i,++i);return q.k;} constinit int v6=f6();
+constexpr int f7(){int i=4;auto l=[](const int&a,int b){return a*10+b;};return l(i,++i);} constinit int v7=f7();
+template<class...T> constexpr int sum(const T&...t){int r=0;((r=r*10+t),...);return r;}
+constexpr int f8(){int i=1;return sum(i,++i,i++,i);} constinit int v8=f8();
+struct P{int a;}; constexpr int pa(const P&p,int k){return p.a*10+k;}
+constexpr int f9(){P p{4};return pa(p,++p.a);} constinit int v9=f9();
+constexpr int f10(){P p{4};P q{7};return p.a*0+pa(p,(p=q,1));} constinit int v10=f10();
+}
+namespace n22 {
+struct A{int k;}; constexpr int operator+(const int&a,const A&b){return a*10+b.k;} constexpr A mk(int&i){i+=3;return A{i};}
+constexpr int f(){int i=2;return i+mk(i);} constinit int v=f();
+}
+namespace n23 {
+struct A{int k;}; constexpr int operator+(A a,const A&b){return a.k*10+b.k;} constexpr A mk(A&i){i.k+=3;return i;}
+constexpr int f(){A i{2};return i+mk(i);} constinit int v=f();
+}
+namespace n24 {
+struct A{int k;constexpr A(int x):k(x){}}; constexpr int operator+(const A&a,const A&b){return a.k*10+b.k;} constexpr A mk(int&i){i+=3;return A{i};}
+constexpr int f(){int i=2;return i+mk(i);} constinit int v=f();
+}
+namespace n25 {
+constexpr void sw(int&a,int&b){int t=a;a=b;b=t;}
+constexpr void rev(int*b,int*e){while(b<e)sw(*b++,*--e);}
+template<class T> constexpr void rot(T*b,T*e){while(e-b>1){T&&x=(T&&)*b++;sw(x,*(e-=1));}}
+constexpr int f(){int a[4]={1,2,3,4};rev(a,a+4);int i=0,j=4;sw(a[i++],a[--j]);rot(a,a+4);return a[0]*1000+a[1]*100+a[2]*10+a[3];} constinit int v=f();
+}
+namespace n26 {
+constexpr unsigned st(unsigned h,char c){return (h^c)*16777619u;} constexpr unsigned st2(unsigned h,const char&c){return (h^c)*31u;}
+constexpr unsigned f(const char*s){unsigned h=1;while(*s){h=st(h,*s++);if(*s)h=st2(h,*s++);}int i=0;h=st(h,"abc"[i++]);h=st2(h,"abc"[i++]);return h;} constinit unsigned v=f("hello world");
+}
+namespace n27 {
+struct It{int*p;constexpr int&operator*()const{return *p;}constexpr It&operator++(){++p;return *this;}constexpr It operator++(int){It t=*this;++p;return t;}};
+constexpr int g(const int&a,int b){return a*10+b;} constexpr void sw(int&a,int&b){int t=a;a=b;b=t;}
+constexpr int f(){int a[4]={1,2,3,4};It i{a};int r=g(*i,*++i);r=r*100+g(*i++,*i);sw(*i,*++i);return r*100+a[2]*10+a[3];} constinit int v=f();
+}
+namespace n28 {
+constexpr void set(int&a,int v){a=v;} constexpr int f(){int a[3]{};int i=0;while(i<3)set(a[i],++i);int n;n=0;set(n,n+5);struct S{int x,y;}s{};set(s.x,s.y+=4);return a[0]*1000+a[1]*100+a[2]*10+n+s.x;} constinit int v=f();
+}
+namespace n29 {
+struct V{int a[3];constexpr int&at(int i){return a[i];}constexpr int&operator[](int i){return a[i];}}; constexpr int g(const int&x,int y){return x*10+y;} constexpr void add(int&x,int y){x+=y;}
+constexpr int f(){V v{{1,2,3}};int r=g(v[1],v[1]+=5);add(v[0],v[0]+=1);add(v[2],++v[1]);return r*1000+v.a[0]*100+v.a[1]*10+v.a[2];} constinit int v=f();
+}
+namespace n30 {
+template<class...T> constexpr int cat(T...t){int r=0;((r=r*10+t),...);return r;} template<class...T> constexpr int fw(T&&...t){return cat(t...,(t+=1)...,t...);}
+constexpr int f(){int i=1,j=2;return fw(i,j);} constinit int v=f();
+}
+namespace n31 {
+struct M{int a,b,c;constexpr M(int&x,int y,const int&z):a(x++),b(y),c(z){}}; constexpr int f(){int i=1;M m(i,i+=2,i);M n{i,++i,i};return (m.a*100+m.b*10+m.c)*1000+n.a*100+n.b*10+n.c;} constinit int v=f();
+}
+namespace n32 {
+struct P{int a;};constexpr P mk(int&i){return P{++i};} constexpr int g(P a,P b,const P&c){return a.a*100+b.a*10+c.a;} constexpr int f(){int i=0;P p{7};return g(mk(i),p,(p=mk(i)))*1000+g(p,mk(p.a),p);} constinit int v=f();
+}
+namespace n33 {
+template<class F> constexpr int tw(F f,int k){return f()*10+k;} constexpr int f(){int n=0;auto l=[n]()mutable{return ++n;};int a=tw(l,l());auto g=[](auto f,int k){return f()*10+k;};return a*10000+g(l,l())*100+l();} constinit int v=f();
+}
+int run() {
+    unsigned r = 0;
+    r = r * 31 + (int)n0::v;
+    r = r * 31 + (int)n1::v;
+    r = r * 31 + (int)n2::v;
+    r = r * 31 + (int)n3::v;
+    r = r * 31 + (int)n4::v;
+    r = r * 31 + (int)n5::v;
+    r = r * 31 + (int)n6::v;
+    r = r * 31 + (int)n7::v;
+    r = r * 31 + (int)n8::v;
+    r = r * 31 + (int)n9::v;
+    r = r * 31 + (int)n10::v;
+    r = r * 31 + (int)n11::v;
+    r = r * 31 + (int)n12::v;
+    r = r * 31 + (int)n13::v;
+    r = r * 31 + (int)n14::v;
+    r = r * 31 + (int)n15::v;
+    r = r * 31 + (int)n16::v;
+    r = r * 31 + (int)n17::v;
+    r = r * 31 + (int)n18::v;
+    r = r * 31 + (int)n19::v;
+    r = r * 31 + (int)n20::v;
+    r = r * 31 + (int)n21::v1;
+    r = r * 31 + (int)n21::v2;
+    r = r * 31 + (int)n21::v3;
+    r = r * 31 + (int)n21::v4;
+    r = r * 31 + (int)n21::v5;
+    r = r * 31 + (int)n21::v6;
+    r = r * 31 + (int)n21::v7;
+    r = r * 31 + (int)n21::v8;
+    r = r * 31 + (int)n21::v9;
+    r = r * 31 + (int)n21::v10;
+    r = r * 31 + (int)n22::v;
+    r = r * 31 + (int)n23::v;
+    r = r * 31 + (int)n24::v;
+    r = r * 31 + (int)n25::v;
+    r = r * 31 + (int)n26::v;
+    r = r * 31 + (int)n27::v;
+    r = r * 31 + (int)n28::v;
+    r = r * 31 + (int)n29::v;
+    r = r * 31 + (int)n30::v;
+    r = r * 31 + (int)n31::v;
+    r = r * 31 + (int)n32::v;
+    r = r * 31 + (int)n33::v;
+    return (int)(r % 1000003);
+}

@@ -4864,6 +4864,7 @@ Val expr(Emit* e, u32 node);
 Val rvalue(Emit* e, u32 node);
 Val lambda_expr(Emit* e, u32 node);
 Val closure_call(Emit* e, u32 node, u32 object_node = 0, const TArg* explicit_types = nullptr, u32 explicit_count = 0);
+Str condition(Emit* e, u32 node);
 Val closure_pointer(Emit* e, u32 node, QualType target, QualType of_type = 0);
 Val arrow_star_object(Emit* e, u32 node);
 i32 generic_lambda_for(Emit* e, u32 index, QualType closure, const Expr* given, u32 given_count, const TArg* explicit_types = nullptr, u32 explicit_count = 0);
@@ -6908,6 +6909,14 @@ Val rvalue_for(Emit* e, u32 node, QualType target, bool direct) {
         canonical_type(s, target).kind == TypeKind::Pointer) {
         // A lambda that captures nothing, where a pointer to a function is wanted.
         return closure_pointer(e, node, target);
+    }
+    if (typed.type != 0 && canonical_type(s, typed.type).kind == TypeKind::Closure && target != 0 && !is_unresolved(s, target) && scalar_of(s, target).kind == kBool) {
+        // (And for a "bool": true, that pointer is not null.)
+        Val made = {};
+        made.text = condition(e, node);
+        made.type = target;
+        made.scalar = scalar_of(s, target);
+        return e->why == nullptr ? made : Val{};
     }
     if (typed.type != 0 && canonical_type(s, typed.type).kind == TypeKind::Record && target != 0 && !is_unresolved(s, target) &&
         canonical_type(s, target).kind != TypeKind::Record) {
@@ -10843,7 +10852,18 @@ static Val changed_place(Emit* e, u32 node) {
 
 Str converted_for_reference(Emit* e, u32 arg, QualType to) {
     Sema* s = e->s;
-    if (canonical_type(s, to).kind != TypeKind::Record) return Str{};
+    if (canonical_type(s, to).kind != TypeKind::Record) {
+        // (A lambda for a "const bool&": a temporary that holds its truth.)
+        const Scalar truth = scalar_of(s, to);
+        if (truth.kind != kBool) return Str{};
+        Expr given = body_expr(&e->typer, arg);
+        if (given.type == 0 || canonical_type(s, given.type).kind != TypeKind::Closure) return Str{};
+        Val made = rvalue_for(e, arg, canonical(s, to) & ~kQualMask);
+        if (e->why != nullptr) return Str{};
+        Str at = temp_slot(e, 1, 1);
+        store(e, made, at);
+        return at;
+    }
     Expr written = body_expr(&e->typer, arg);
     if (written.type == 0) return Str{};
     QualType from = canonical(s, written.type) & ~kQualMask;
@@ -18449,6 +18469,9 @@ Val cast_expr(Emit* e, u32 node) {
         if (operand.type != 0 && canonical_type(s, operand.type).kind == TypeKind::Closure && canonical_type(s, typed.type).kind == TypeKind::Pointer) {
             return closure_pointer(e, operand_node, typed.type);
         }
+        if (operand.type != 0 && canonical_type(s, operand.type).kind == TypeKind::Closure && scalar_of(s, typed.type).kind == kBool && !is_reference(s, typed.type)) {
+            return rvalue_for(e, operand_node, typed.type);
+        }
     }
     if (typed.category == kPrvalue && canonical_type(s, typed.type).kind == TypeKind::Record) {
         // A cast to a class: a temporary of it, made from the operand as "T(x)" makes one.
@@ -19603,10 +19626,10 @@ static Val expr_here(Emit* e, u32 node) {
                     zero.text = zero_text(s, typed.type, scalar);
                     return zero;
                 }
-                if (!packed && scalar.kind == kPointer) {
+                if (!packed && (scalar.kind == kPointer || scalar.kind == kBool)) {
                     // ("ThunkType(Lambda)": the function the lambda converts to.)
                     Expr from = body_expr(&e->typer, operand);
-                    if (from.type != 0 && canonical_type(s, from.type).kind == TypeKind::Closure) return closure_pointer(e, operand, typed.type);
+                    if (from.type != 0 && canonical_type(s, from.type).kind == TypeKind::Closure) return rvalue_for(e, operand, typed.type);
                 }
                 // (Of an object, its conversion function, an explicit one too: "bool(x)".)
                 u32 before = packed ? body_pack_begin(&e->typer, one_pack, 0) : 0;

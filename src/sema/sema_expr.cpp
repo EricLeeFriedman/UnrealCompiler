@@ -7029,6 +7029,11 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
     bool made = ft.kind == TypeKind::Function;
     for (u32 i = 0; i < listed && made; ++i) {
         if (!args[i].is_list || list_nodes[i] == 0) continue;
+        if (i >= ft.c && (ft.flags & kTypeVariadic)) {
+            // (A list for "...": no call, [expr.call].)
+            if (t->judging) t->invalid = true;
+            return !t->judging;
+        }
         QualType param = i < ft.c ? canonical(s, s->type_lists.data[ft.b + i]) : 0;
         Type pc = param != 0 ? type_of(s, param) : Type{};
         if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) {
@@ -8283,7 +8288,14 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         if (whole.kind == Overload::Chosen) {
             const QualType chosen_type = decl_type(s, whole.decl, whole.inst);
             const Type ct = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};
-            for (u32 k = 0; k < set_n && ct.kind == TypeKind::Function && sets[k].at < ct.c; ++k) {
+            for (u32 k = 0; k < set_n && ct.kind == TypeKind::Function; ++k) {
+                if (sets[k].at >= ct.c) {
+                    // (For "...": nothing says which of its functions.)
+                    if (!(ct.flags & kTypeVariadic)) break;
+                    t->invalid = true;
+                    if (can_report) sema_report(s, target->tok, DiagSeverity::Error, DiagCode::OverloadedNameForEllipsis);
+                    break;
+                }
                 const u32 one = function_of_set(s, args[sets[k].at], s->type_lists.data[ct.b + sets[k].at]);
                 if (one == 0) break;
                 settled[k] = true;
@@ -16882,6 +16894,31 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, Arena* scratch) {
     return Str{text + start, scratch->pos - start};
 }
 
+// An argument that "..." takes and that has no type of its own: a list in braces, or the name of an
+// overloaded function ([expr.call], [over.over]).
+static void report_argument_for_ellipsis(Sema* s, u32 call, u32 arg) {
+    const Parser* p = s->p;
+    if (p->lang_c) return;
+    // (After a pack, which argument it is is not told.)
+    for (u32 before = p->nodes.data[p->nodes.data[call].first].next; before != arg; before = p->nodes.data[before].next) {
+        if (p->nodes.data[before].kind == NodeKind::Pack) return;
+    }
+    if (p->nodes.data[arg].kind == NodeKind::InitList) {
+        sema_report(s, p->nodes.data[arg].tok, DiagSeverity::Error, DiagCode::ListForEllipsis);
+        return;
+    }
+    u32 named = arg;
+    while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
+    if (named != 0 && p->nodes.data[named].kind == NodeKind::Unary && p->nodes.data[named].op == static_cast<u32>(Tok::Amp)) named = p->nodes.data[named].first;
+    while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
+    if (named == 0 || p->nodes.data[named].kind != NodeKind::Name || tok_is(s, p->nodes.data[named].tok + 1, Tok::Less)) return;
+    const u32 ref = p->nodes.data[named].ref;
+    if (ref == 0 || p->decls.data[ref].kind != DeclKind::Function) return;
+    u32 fns[8] = {};
+    u32 count = 0;
+    if (function_overloads(s, ref, fns, &count, true) && count > 1) sema_report(s, p->nodes.data[named].tok, DiagSeverity::Error, DiagCode::OverloadedNameForEllipsis);
+}
+
 // (" Call@*" for a call of one of the compiler's built-in functions, which is not compared.)
 // What sema_print_expression_types writes for a call: " Call@(" and, for each argument, the type
 // the chosen function's parameter gives it (what the parameter is, or refers to), then ")";
@@ -16977,7 +17014,10 @@ static Str annotate_call(Sema* s, Typer* t, u32 node, Arena* scratch) {
     if (type == 0 || is_unresolved(s, type)) return str_lit(" Call@?");
     const Type ft = canonical_type(s, type);
     u32 argc = 0;
-    for (u32 arg = p->nodes.data[p->nodes.data[node].first].next; arg != 0; arg = p->nodes.data[arg].next) ++argc;
+    for (u32 arg = p->nodes.data[p->nodes.data[node].first].next; arg != 0; arg = p->nodes.data[arg].next) {
+        if (argc >= ft.c && (ft.flags & kTypeVariadic) && t->body_inst == 0) report_argument_for_ellipsis(s, node, arg);
+        ++argc;
+    }
     u64 start = scratch->pos;
     std::memcpy(arena_push(scratch, 7, 1), " Call@(", 7);
     u64 types_at = scratch->pos;

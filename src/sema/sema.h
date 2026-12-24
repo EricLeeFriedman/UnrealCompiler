@@ -630,6 +630,8 @@ enum class DiagCode : u16 {
     AttributeNeedsExternalName,
     AttributeIndexOutOfBounds,
     AttributeArgumentCount,
+    ListForEllipsis,
+    OverloadedNameForEllipsis,
     Count,
 };
 struct SemaDiag {

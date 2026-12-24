@@ -13,7 +13,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?w@n2@@3QBHB" = internal constant [2 x i32] [i32 1, i32 2], align 4
 
-@"?v@n2@@3AEBHEB" = dso_local constant ptr getelementptr inbounds (i8, ptr @"?w@n2@@3QBHB", i64 4), align 8
+@"?v@n2@@3AEBHEB" = dso_local constant ptr getelementptr (i8, ptr @"?w@n2@@3QBHB", i64 4), align 8
 
 @"?de@n2@@3AEBNEB" = dso_local constant ptr @"?dd@n2@@3NB", align 8
 
@@ -566,6 +566,7 @@ define internal void @"global.init.ordered"() {
 L0:
   call void @"global.init.0"()
   call void @"global.init.1"()
+  call void @"global.init.2"()
   ret void
 }
 
@@ -657,7 +658,13 @@ $"?n@B@n9@@2QEBDEB" = comdat any
 
 @"?n@B@n9@@2QEBDEB" = linkonce_odr dso_local constant <{ ptr }> <{ ptr @.str.16 }>, comdat, align 8
 
-@"?p@n10@@3QEAHEA" = internal constant <{ ptr }> <{ ptr @"?t@n10@@3HA" }>, align 8
+define internal void @"global.init.2"() {
+L0:
+  store ptr @"?t@n10@@3HA", ptr @"?p@n10@@3QEAHEA", align 8
+  ret void
+}
+
+@"?p@n10@@3QEAHEA" = internal global [8 x i8] zeroinitializer, align 8
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

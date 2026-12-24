@@ -19,9 +19,9 @@ L0:
 
 @"?early@@3HA" = dso_local global [4 x i8] zeroinitializer, align 4
 
-@"?r@@3AEAHEA" = dso_local constant ptr getelementptr inbounds (i8, ptr @"?ga@@3PAHA", i64 8), align 8
+@"?r@@3AEAHEA" = dso_local constant ptr getelementptr (i8, ptr @"?ga@@3PAHA", i64 8), align 8
 
-@"?m@@3AEAHEA" = dso_local constant ptr getelementptr inbounds (i8, ptr @"?s@@3US@@A", i64 4), align 8
+@"?m@@3AEAHEA" = dso_local constant ptr getelementptr (i8, ptr @"?s@@3US@@A", i64 4), align 8
 
 define internal void @"global.init.1"() {
 L0:
@@ -63,7 +63,7 @@ L0:
 
 @"?early4@@3HA" = dso_local global [4 x i8] zeroinitializer, align 4
 
-@"?q@@3UQ@@A" = dso_local global <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @"?ga@@3PAHA", i64 4) }>, align 8
+@"?q@@3UQ@@A" = dso_local global <{ ptr }> <{ ptr getelementptr (i8, ptr @"?ga@@3PAHA", i64 4) }>, align 8
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

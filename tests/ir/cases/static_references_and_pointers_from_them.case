@@ -1,0 +1,2 @@
+struct S { int a, b; }; int f() { static S s = {1,2}; static int& r = s.b; static int* p = &r; static S arr[2] = {{1,2},{3,4}}; static S& e = arr[1]; static int* q = &e.a; int l = 5; static int& rl = s.a; int& loc = l; static int* once = &loc; (void)once; return r + *p + *q + rl; } struct B{int x;}; struct C:B{int y;}; struct D : S, C {}; template<class T> int g() { static T t; static C& c = t; static int* py = &c.y; c.y = 4; return t.y + *py; }
+int run() { return f() != 8 || g<D>() != 8; }

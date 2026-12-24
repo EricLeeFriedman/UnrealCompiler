@@ -114,5 +114,5 @@ $"?Zero@?$TMathConst@M@@2MB" = comdat any
 
 $"?NullChar@?$TShared@_W@@2_WB" = comdat any
 
-@"?NullChar@?$TShared@_W@@2_WB" = linkonce_odr dso_local global i16 zeroinitializer, comdat, align 2
+@"?NullChar@?$TShared@_W@@2_WB" = linkonce_odr dso_local constant i16 zeroinitializer, comdat, align 2
 

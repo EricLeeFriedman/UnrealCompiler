@@ -32625,7 +32625,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     size += flexible_extra(s, held, d.init);  // (its flexible array's elements, "struct A a = {1, {2, 3}}")
     align = max_of(align, sema_decl_align(s, var, inst));  // (or as declared, "alignas(16) T x;")
     u64 start = arena_pos(m->out);
-    const u32 order = m->lambda_order.count;  // (the lambdas' functions written since go with what is taken back)
+    u32 order = m->lambda_order.count;  // (the lambdas' functions written since go with what is taken back)
     Emit emit;  // plain-data-ok: emit_clear zeroes all but the stacks, read only below their counts
     emit_clear(&emit);
     Emit* e = &emit;
@@ -32678,6 +32678,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             if (!destroyed) return;
             constant_made = true;
             start = arena_pos(m->out);
+            order = m->lambda_order.count;
             e->fn_start = start;
         }
     }

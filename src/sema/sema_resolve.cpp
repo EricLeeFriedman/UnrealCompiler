@@ -1143,7 +1143,12 @@ Named read_name(Reader* r, bool* single_param) {
                 if (named.kind == DeclKind::Class && (named.flags & kDeclHidden) && named.target != 0 && (s->p->decls.data[named.target].flags & kDeclTemplated)) {
                     tmpl = template_of_class(s, named.target);
                 }
-                if (named.kind == DeclKind::ClassTemplate && tok_is(s, t, Tok::ColonColon)) tmpl = template_key(s, decl);
+                // (Or alone, "void add(State& s)". What may be an argument for a template
+                // template parameter, "Of<State>", stays the template.)
+                if (named.kind == DeclKind::ClassTemplate && t < s->p->toks.count) {
+                    const Tok after = tok_at(s, t).kind;
+                    if (after == Tok::ColonColon || after == Tok::Amp || after == Tok::AmpAmp || after == Tok::Star || after == Tok::Identifier || after == Tok::RParen) tmpl = template_key(s, decl);
+                }
                 QualType base = tmpl != 0 ? inherited_specialization(s, r->env, tmpl) : 0;
                 if (base != 0) cur = named_type(s, base, name_tok);
             }

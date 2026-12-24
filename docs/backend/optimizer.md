@@ -99,7 +99,8 @@ For each function:
    taken in, is not inlined: they would be there for as long as the caller runs. In a caller that handles exceptions, the callee's calls unwind to
    where the call did, and inside a funclet they are given that funclet. Not taken in: `noinline`,
    `optnone` and naked functions, variadic ones that ask for their arguments, those that call `setjmp`, those with another personality,
-   and recursion.
+   and recursion. Before that, an argument of a function that only this module can call (`static`, a lambda), and that every call of it passes the same constant
+   for, is that constant in the function (`note_given`, `use_given` in `opt.cpp`): what a flag that is always `false` guards is not generated.
 2. **Rebuild.** One forward pass over the blocks in reverse postorder writes the function anew. While
    it goes it does, on each instruction as it is written:
    - *stack slots to values*: a slot, or a part of one (a member of a struct), that is only read and
@@ -160,9 +161,7 @@ says that it is optimized out.
 **Later stages use this too.** Each function keeps a list of the functions inlined into it, so a store
 of machine code can key on everything the code was made from.
 
-**Loops and jumps** (`opt_flow.cpp`). Before a function is rebuilt, a loop that tests at its start gets a copy of
-the test at its end (`opt_turn`), if the test is small and calls nothing. That is simple there because the
-variables are still in memory, so no value of the test is used outside it. After the rebuild, a block that holds only
+**Jumps** (`opt_flow.cpp`). After the rebuild, a block that holds only
 phis and a branch on one of them is passed by whoever comes to it with a constant (`opt_jumps`): that is what
 `a && b` leaves behind. Several such blocks may follow each other, and the last ways in take the branch along (`decide_before`): several only when each
 compares something itself, because then the branch takes the comparison as it is. A phi of
@@ -172,10 +171,16 @@ compared and negated to mask something.
 **Ways that are known** (`opt_thread.cpp`). After cleaning, a block of a few instructions that decides where to go on by
 something that is known on the way to it (a phi of constants, a number that says which cleanup it was, a test that was
 made before) is copied to the end of the blocks that know, and each goes where it leads. This is what a `return` or
-`break` inside a loop leaves: a flag, tested in every round and once more after the loop. It also gives a loop that still
-tests at its start its test at the end. A value that then has two definitions goes through a stack slot, and the rebuild
+`break` inside a loop leaves: a flag, tested in every round and once more after the loop. It also gives a loop that
+tests at its start, as `while` and `for` are written, its test at the end, so that a round makes one jump and not two. (Not before the
+first rebuild: while the test is the only way into a round, what it says is known in all of the round, and an array's check of the same index
+falls away.) A value that then has two definitions goes through a stack slot, and the rebuild
 that follows makes it a value again, with phis where they belong. That may show another such way, so it is done up to three
 times. It took `cull` from 1.37 to 1.05 times `-O2`'s time and `hash` from 1.23 to 1.14.
+
+**A number kept twice** (`find_halves` in `opt_clean.cpp`). Two phis that are the same number, one with zeros above it, become one: of 32 and 64 bits the
+narrow one stays, and of a byte (or two) and 32 bits the wide one, whose flags then say that it is a byte (`PHI_BYTE`). A lookup in a hash table with small
+indexes took a copy in each step for it.
 
 **Tests and small ifs** (`opt_clean.cpp`). Two tests of one number that lead to one place are one test when the numbers
 that lead there are one row, going around: `c >= '0' && c <= '9'` is `c - '0' < 10`. An `if` whose sides only make
@@ -338,6 +343,10 @@ of the loop among it, and it stays as it is. Numbers that are narrower than the 
 What a function writes its result to (`sret`) is taken to be none of the memory whose address it is passed, nor a variable, as clang has it with `noalias`: an
 assignment from a call that reads the variable goes through a temporary (`are_apart`, `opt_join.cpp`; all passes ask that).
 
+A member that is some bytes into its object is in no variable that ends within these bytes (`is_further_on`, `opt_fold.cpp`): the object
+would have begun before the variable. So writing `current->count` does not have `current` read again, for a global `current` or a slot whose
+address is known elsewhere. The program says that it stays in one object with `inbounds`, which `bytes_before` adds up.
+
 **Stores joined** (`opt_join.cpp`). Constants written to neighbouring places are written by one store: of up to eight bytes, or sixteen
 when they are zeroes (an empty string or array is a pointer and two counts) or one half is a number that takes a register of its own. Those
 sixteen are loaded from a constant. What is only loaded to be stored next to each other,
@@ -356,7 +365,8 @@ function is finished, because it would only be in the way of copying one into an
 not in a call stack.
 
 **Switches and divisions** (`write_switch`, `write_inst`). A switch whose other numbers all go one way is a compare, or none when a number
-of one bit is left. Cases that lead to the same place with the same answer are one block (`join_same`, `opt_flow.cpp`), so there is one move for all of
+of one bit is left. A way to a block that is never come to (`unreachable`) is not asked for (`is_never`), and what the branch would have said is
+known on the other. Cases that lead to the same place with the same answer are one block (`join_same`, `opt_flow.cpp`), so there is one move for all of
 them. A number that a branch showed not to be negative is divided as one without a sign. A division that leaves nothing (`exact`, the
 distance of two pointers) is a shift and a product with the inverse of the odd part. What a way that never ran did with a slot is forgotten: the function is rebuilt
 once more, and the slot can be values.
@@ -408,6 +418,8 @@ makes them, where it takes a store away and where it makes a phi. Every pass aft
 instruction which one it is a copy of (`Body::from`); at its end `carry_over` goes through both once and takes the notes along. A
 note whose value is gone, or is in the new code several times and not in the note's own block, says that the variable is not
 known from there on. So do the notes of code that is gone, in what comes after it.
+  A loop's test that `opt_thread` copies to its ends leaves the variables' values in slots, so it writes notes of what the slot
+  has (`NOTE_IN_SLOT`), and the `opt_rebuild` after it, which turns the slots into values, writes the value there.
 
 - **No pass may look at a note** to decide anything: the code must be the same with and without debug information, and
   `debug_info_test.py` compares it.

@@ -117,14 +117,16 @@ For each function:
      Lanes chosen with the mask of a comparison (`b ^ (mask & (a ^ b))`, or with `and`, `andnot` and `or`) are a select (`opt_vector.cpp`). An index into structs of a size that is
      no power of two is multiplied by an instruction of its own (`write_index`), so another use of it is not another
      multiplication. The remainder of a division by a constant is made from the quotient, which one of the two often
-     wants next to it (`write_remainder`);
+     wants next to it (`write_remainder`). Where only the bits of a remainder count, as in `1 << (index % 32)` or `index % 32 == 0`,
+     they are those of the index (`use_low_bits`): the sign that `%` gives a negative index would be no number to shift by;
    - *reuse*: an instruction with the same operation and operands as one that dominates it is that
      one. A load is the last value stored or loaded there, when nothing between can have changed it, and two halves
      loaded from beside each other are one load (`load_whole`). What is written to a slot nothing reads is not written;
    - *bits moved around*: shifts and masks that turn a number around, or its bytes, are one instruction
      (`move_bits`): each byte of an `or` is followed to where it came from, so it does not matter in what order it was written;
    - *branches*: what a branch found out answers the compares after it (`answer`): the opposite one, one with its operands
-     the other way around, one of the same number with another constant. A branch on a known condition goes one way, and blocks no longer reached are never
+     the other way around, one of the same number with another constant. A compare of a phi has an answer when it has the same one on
+     every way to it (`answer_on_ways`): a loop over the chain of a hash bucket goes on only with an index that is one, so what was found needs no test. A branch on a known condition goes one way, and blocks no longer reached are never
      visited, so their code costs nothing.
 3. **Clean.** Backward: what nothing uses is dropped, blocks with one way in are joined to the block
    before, empty blocks disappear, and a small `if` that only chooses a value becomes a `select`.
@@ -147,7 +149,8 @@ loops is not planned; the target does not count them.
 
 **What it may assume.** Only what LLVM IR promises. A pass that uses a flag (`nuw`, `inbounds`) or drops
 one says so. Volatile and atomic accesses are never moved, merged or dropped. Memory whose address
-escaped is changed by every call and by any store that could overlap it.
+escaped is changed by every call and by any store that could overlap it. What a parameter points at is
+never one of the function's own variables, which did not exist yet when it was made.
 
 **Debug information.** An inlined instruction keeps its line and gets an entry that says at which call it was inlined
 (`line_here` in `opt_inline.cpp`), and the callee's variables become the caller's, with the same entry. A variable that became values has no place in the frame, and
@@ -254,6 +257,12 @@ not every round takes. Every round means those that go on to another (`Loop::tur
 above as well, for the addresses. `opt_clean` drops the wide phi when it is the narrow one with zeros above on every way (`find_halves`), and `opt_rebuild` makes the lower half of a number from
 the instruction that takes it, if there is one; the generator then has one register for the two (`drop_widening` in `cg_analyze.cpp`).
 
+**Only where it is wanted** (`opt_sink.cpp`). A value whose uses are all behind one block, which only some ways lead to, is computed
+there, before the first of them: arithmetic, and a load over which nothing may write. It is not computed for nothing on the other ways, and does not keep a
+register until then. Not into a loop, and not when it would keep two values in its place. An address a constant distance
+from another (`&Array.Num`) is worked out in each block that needs it, when the other is there anyway. With this and what is said above of remainders
+and hash buckets, the main bodies of the functions of 173 of Unreal's modules have 0.9% more instructions than `-O2`'s; it was 2.2%.
+
 **Compared again** (`opt_compare.cpp`). A branch whose condition was computed in another block has a comparison of its own again: the
 processor's flags do not last that long, and a number kept for it takes a register and a test.
 What a round stores and the next one loads from the same place is handed on in a register (`Carried`), when nothing else in the loop
@@ -324,6 +333,7 @@ The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass ha
 | `h` | what does not change in a loop is computed in every round, and what a round stores is loaded in the next |
 | `c` | a call at the end of a function returns to it |
 | `m` | stores next to each other stay apart |
+| `n` | what only some ways need is computed on all of them |
 | `k` | what a comparison gave is kept for the branches of other blocks that need it |
 | `j` | a jump to a block that only jumps on, or whose branch is decided by where one comes from, stays, and so does a branch on two tests joined by `and` or `or` |
 
@@ -334,7 +344,7 @@ without our code generator, and a fault can be placed on one side or the other. 
 checked that every value is made before it is used on every way there (`--opt-check` for `compile`).
 
 The files: `opt.cpp` (the order, what is known of functions, what is dropped), `opt_inline.cpp`, `opt_rebuild.cpp`,
-`opt_fold.cpp`, `opt_vector.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_address.cpp`, `opt_compare.cpp`, `opt_clean.cpp`, `opt_join.cpp`, `opt_tail.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
+`opt_fold.cpp`, `opt_vector.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_sink.cpp`, `opt_address.cpp`, `opt_compare.cpp`, `opt_clean.cpp`, `opt_join.cpp`, `opt_tail.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
 modules made for each pass, with each pass off and with several limits.
 
 ## Variables for the debugger

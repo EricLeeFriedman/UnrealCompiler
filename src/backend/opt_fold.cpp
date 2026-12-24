@@ -167,8 +167,17 @@ u64 bits_of(const Folder* f, Operand o, TypeId t, u32 depth) {
         case OP_OR: case OP_XOR: return bits_of(f, x->a, t, depth + 1) | bits_of(f, x->b, t, depth + 1);
         case OP_SHL: return by_known() ? (bits_of(f, x->a, t, depth + 1) << v) & all : all;
         case OP_LSHR: return by_known() ? bits_of(f, x->a, t, depth + 1) >> v : all;
-        case OP_CALL: return callee_flags(f->o, call_words(f->b->extra.data, *x)) & SYM_COUNTS ? mask_of(static_cast<u32>(std::bit_width(bits))) : all;
-        case OP_PHI: return x->flags & PHI_NOT_NEGATIVE ? all >> 1 : all;
+        case OP_CALL: {
+            const CallWords* call = call_words(f->b->extra.data, *x);
+            if (!(callee_flags(f->o, call) & SYM_COUNTS)) return all;
+            // (All of them, if there may be no bit that is set, or not to count.)
+            const CallArg* args = reinterpret_cast<const CallArg*>(call + 1);
+            const bool never_all = call->arg_count == 2 && int_value(f->m, args[1].value, T_I1, &v) && v != 0;
+            return mask_of(static_cast<u32>(std::bit_width(never_all ? bits - 1 : bits)));
+        }
+        case OP_PHI:
+            if (const u32 known = x->flags >> PHI_MOST_SHIFT & PHI_MOST_MASK) return mask_of(static_cast<u32>(std::bit_width(known - 1)));
+            return x->flags & PHI_NOT_NEGATIVE ? all >> 1 : all;
         default: return all;
     }
 }
@@ -394,6 +403,13 @@ Operand fold_int(Folder* f) {
             default: return 0;
         }
     }
+    // Nothing moved or divided is nothing.
+    if (has_a && a == 0 && inst->op >= OP_UDIV && inst->op <= OP_ASHR) return op_imm(0);
+    if (has_a && inst->op == OP_SUB && a > 0 && is_pow2(static_cast<u64>(a) + 1) && (bits_of(f, inst->b, t, 0) & ~static_cast<u64>(a)) == 0) {
+        // "63 - n" of an n that is no more than that: nothing is borrowed.
+        *inst = make_inst(OP_XOR, t, inst->b, inst->a);
+        return fold_int(f);
+    }
     if (!has_b) {
         // "all & ~some" is "all ^ some" when `all` has every bit that `some` has.
         for (u32 swap = 0; swap < 2 && inst->op == OP_AND; swap++) {
@@ -412,6 +428,8 @@ Operand fold_int(Folder* f) {
             if (x && y && x->op == OP_PTRTOINT && y->op == OP_PTRTOINT && t == T_I64) return fold_distance(f, x, y);
             if (x && x->op == OP_ADD && (x->a == inst->b || x->b == inst->b)) return x->a == inst->b ? x->b : x->a;
             if (y && y->op == OP_SUB && y->a == inst->a) return y->b;
+            // (Without some of its bits.)
+            if (y && y->op == OP_AND && y->a == inst->a && int_value(m, y->b, t, &b)) *inst = make_inst(OP_AND, t, inst->a, int_operand(m, t, extend(~static_cast<u64>(b), bits)));
             return 0;
         }
         if (inst->op == OP_ADD) {

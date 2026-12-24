@@ -880,9 +880,10 @@ void optimize_function(Driver* d, u32 index) {
             opt_jumps(o, &rebuilt);
             chose = opt_clean(o, body_view(&rebuilt, o), &bodies[2]);
         }
-        Body wide = {}, addressed = {}, split = {}, compared = {};
+        Body wide = {}, addressed = {}, sunk = {}, split = {}, compared = {};
         Body* last = opt_widen(o, &bodies[2], &wide) ? &wide : &bodies[2];
         if (opt_hoist(o, body_view(last, o), &bodies[4])) last = &bodies[4];
+        if (opt_sink(o, last, &sunk)) last = &sunk;
         if (opt_address(o, last, &addressed)) last = &addressed;
         if (opt_split(o, body_view(last, o), &split)) last = &split;
         if (opt_compare(o, last, &compared)) last = &compared;
@@ -1067,7 +1068,7 @@ u32 math_symbol(Opt* o, TypeId type, bool root) {
 }
 
 bool opt_passes(const char* letters, u32* off) {
-    static constexpr char names[] = "ipfrlbudtjhwsacmk";
+    static constexpr char names[] = "ipfrlbudtjhwsacmkn";
     for (; *letters; letters++) {
         const char* at = strchr(names, *letters);
         if (!at) return false;

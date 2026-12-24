@@ -172,6 +172,11 @@ bool may_overlap(const Hoist* h, const Place& a, const Place& b) {
     // (The same base is the same address in every round only if it does not change, which that of a load that moves does not.)
     if (a.base == b.base) return b.size > u64{1} << 40 || (a.offset < b.offset + static_cast<i64>(b.size) && b.offset < a.offset + static_cast<i64>(a.size));
     if (!a.object || !b.object || a.object == b.object) return true;
+    // (What the function was given an address of was there before its own variables.)
+    if (is_value(a.object) && is_value(b.object)) {
+        const u8 x = h->in.insts[op_payload(a.object) - 1].op, y = h->in.insts[op_payload(b.object) - 1].op;
+        if ((x == OP_ARG && y == OP_ALLOCA) || (x == OP_ALLOCA && y == OP_ARG)) return false;
+    }
     return !(is_distinct(h, a.object) && is_distinct(h, b.object));
 }
 

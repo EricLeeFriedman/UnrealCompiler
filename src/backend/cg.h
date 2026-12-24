@@ -762,6 +762,7 @@ void load_loop_consts(FnCg* c);   // those of a loop the current block goes to
 
 // Fills Codegen::intrinsics: which symbols are functions named llvm.*, and which each one is.
 void find_intrinsics(const Module* m, Codegen* cg);
+bool turned_back(FnCg* c, u32 i);  // `i` is ctlz and the next instruction makes the number of the highest bit of it, which is there already
 u8 intrinsic_lane_kind(u32 which);  // the LaneKind (or Opcode) it does to each element, or LN_NONE
 // Of a call: the intrinsic it calls, or 0.
 inline u32 called_intrinsic(const FnCg* c, const CallWords* call) {

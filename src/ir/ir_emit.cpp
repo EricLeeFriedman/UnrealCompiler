@@ -32690,6 +32690,7 @@ static void emit_deleter(Module* m, QualType type) {
     u32 delete_inst = 0;
     u32 frees = 0;       // the operator delete called, 0 for the global one
     bool frees_sized = false;
+    bool frees_aligned = false;
     // A destroying one, if there is any, is the one called: of those the form told the alignment
     // where the type needs it, and then the one not told the size.
     u32 destroying = 0;
@@ -32701,7 +32702,6 @@ static void emit_deleter(Module* m, QualType type) {
         const Parser* p = s->p;
         u32 scope = p->decls.data[own_delete].scope;
         const u32* latest = p->names.find((u64{scope} << 32) | kNameOperatorDelete);
-        u32 sized = 0;
         for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
             const Decl& d = p->decls.data[x];
             if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
@@ -32720,15 +32720,19 @@ static void emit_deleter(Module* m, QualType type) {
                 }
                 continue;
             }
-            if (ft.c == 1) frees = x;
-            Scalar second = ft.c == 2 ? scalar_of(s, s->type_lists.data[ft.b + 1]) : Scalar{};
-            if (ft.c == 2 && second.kind == kInt && second.bits == 64 && !second.is_signed) sized = x;
         }
-        if (frees == 0 && sized != 0) {
-            frees = sized;
-            frees_sized = true;
+        // (Else the form "delete" calls: the one told the alignment where the type needs it.)
+        Entity by = {};
+        if (destroying != 0) {
+            frees = destroying;
+        } else if (matching_delete(s, type, false, false, align > 16, 0, 0, &by) == 1) {
+            frees = by.decl;
+            const QualType bt = decl_type(s, by.decl, by.inst);
+            const Type ft = canonical_type(s, bt);
+            const bool aligned = ft.c > 1 && canonical_type(s, s->type_lists.data[ft.b + ft.c - 1]).kind == TypeKind::Enum;
+            frees_sized = ft.c - (aligned ? 1 : 0) == 2;
+            frees_aligned = aligned;
         }
-        if (destroying != 0) frees = destroying;
     }
     if (has_own != Found::No && frees == 0) {
         // (The table still names it: declared, so that the module is whole.)
@@ -32774,7 +32778,10 @@ static void emit_deleter(Module* m, QualType type) {
         u32 which = kCallDelete;
         if (frees != 0) {
             which = kCallFirstDelete + m->given_back_by.push(Entity{frees, delete_inst});
-            call = frees_sized ? kept_text(e, "(ptr %.*s, i64 %u)", S(whole), size) : kept_text(e, "(ptr %.*s)", S(whole));
+            call = kept_text(e, "(ptr %.*s", S(whole));
+            if (frees_sized) call = kept_text(e, "%.*s, i64 %u", S(call), size);
+            if (frees_aligned) call = kept_text(e, "%.*s, i64 %u", S(call), align);
+            call = kept_text(e, "%.*s)", S(call));
         } else if (align > 16) {
             call = kept_text(e, "@\"??3@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr %.*s, i64 %u, i64 %u)", S(whole), size, align);
             m->uses_delete_aligned = true;
@@ -32834,11 +32841,10 @@ static void emit_deleter(Module* m, QualType type) {
             if (destroying_aligned) putf(m->out, ", i64 %u", align);
             putf(m->out, ")\n  ret ptr %s\n}\n\n", self);
         } else {
-            if (frees_sized) {
-                putf(m->out, "  call void @\"%.*s\"(ptr %s, i64 %u)\n", S(free_name), self, size);
-            } else {
-                putf(m->out, "  call void @\"%.*s\"(ptr %s)\n", S(free_name), self);
-            }
+            putf(m->out, "  call void @\"%.*s\"(ptr %s", S(free_name), self);
+            if (frees_sized) putf(m->out, ", i64 %u", size);
+            if (frees_aligned) putf(m->out, ", i64 %u", align);
+            put(m->out, str_lit(")\n"));
             putf(m->out, "  br label %%L2\nL2:\n  ret ptr %s\n}\n\n", self);
         }
     } else if (align > 16) {

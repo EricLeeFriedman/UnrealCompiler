@@ -736,6 +736,20 @@ bool only_reads(Opt* o, const Function& f) {
     return static_cast<u32>(std::popcount(returns)) == f.block_count;
 }
 
+// Whether each of a function's pads is a clean-up that calls `terminate` and nothing else: the function is `noexcept`.
+bool only_ends(const Module* m, const Function& f) {
+    const u32* extra = function_extra(m, &f);
+    for (u32 b = 0; b < f.block_count; b++) {
+        const Block& block = m->blocks.data[f.first_block + b];
+        const Inst* inst = &m->insts.data[f.first_inst + block.first_inst];
+        if (!op_is_pad(inst->op)) continue;
+        if (inst->op != OP_CLEANUPPAD || block.inst_count != 3 || inst[1].op != OP_CALL || inst[2].op != OP_UNREACHABLE) return false;
+        const Operand callee = call_words(extra, inst[1])->callee;
+        if (op_kind(callee) != OPK_GLOBAL || !str_eq(symbol_name(m, op_payload(callee)), str_lit("__std_terminate"))) return false;
+    }
+    return true;
+}
+
 // After a function's last pass: what its callers may know of it.
 constexpr u32 MOST_PURE_BLOCKS = 32;  // of a function that is looked at for whether all it does is to make its result
 void learn(Driver* d, u32 index) {
@@ -787,6 +801,7 @@ void learn(Driver* d, u32 index) {
         }
         if (inst.op == OP_UNREACHABLE || inst.op == OP_ALLOCA || inst.op == OP_CATCHSWITCH || inst.op == OP_CLEANUPPAD) memory = true;
     }
+    info->only_ends = info->has_pads && !info->inner_unwind && !edge_out && only_ends(m, f);
     info->size = size;
     info->straight = f.block_count == 1;
     info->slots = slots < 0xFFFFFFFF ? static_cast<u32>(slots) : 0xFFFFFFFF;

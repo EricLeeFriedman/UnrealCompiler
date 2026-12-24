@@ -203,7 +203,9 @@ and gives those that never are one place in the frame. Three calls that make a s
 a slot's end is not stored.
 
 **Addresses in clean-ups** (`find_addresses`, `opt_clean.cpp`). The clean-ups of an object that is half made get each member's address from the
-object's, rather than from a place in the frame where it was stored as the member was made.
+object's, rather than from a place in the frame where it was stored as the member was made. Small destructors are copied into
+clean-ups too: an object whose address no call is given can be in registers. The body of one that is `noexcept` loses its pads there, as what a
+clean-up throws ends the program anyway (the C++ runtime sees to it).
 
 **Zeroes.** What `memset` filled with zeroes is remembered (a `Known` of type `T_VOID`, any number of bytes; what is written into it leaves the
 parts before and after). A load there is a zero, and a zero is not stored there again (`zero_there`): `T x{}` fills an object, and its

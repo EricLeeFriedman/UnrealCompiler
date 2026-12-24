@@ -1,0 +1,53 @@
+// f({d}) for Base&, Base&& and const Base&: the reference is bound to d, whose const counts.
+namespace n0 {
+struct B{int b; virtual int f();}; struct D:B{int d;}; struct E{operator B&();}; extern D gD; extern B gB; extern const D gcD; extern E gE; extern int gi; 
+int a(B&){return 1;} int a(...){return 2;}
+int b(B&&){return 1;} int b(B&){return 2;}
+int c(const B&){return 1;} int c(B&){return 2;}
+int d(D&){return 1;} int d(B&){return 2;}
+int e(int&){return 1;} int e(long){return 2;}
+static int t1(){return a({gD});}
+static int t2(){return b({gD});}
+static int t3(){return c({gD});}
+static int t4(){return c({gcD});}
+static int t5(){return d({gD});}
+static int t6(){return e({gi});}
+static int t8(){return b({D()});}
+static int t9(){return a(gE);}
+int D_dummy; int B::f(){return b;} E::operator B&(){return gB;} D gD; B gB; const D gcD=D(); E gE; int gi;
+}
+namespace n1 {
+struct D{int d;}; extern const D gcD; extern const int gi; volatile D gv;
+int c(const D&){return 1;} int c(D&){return 2;}
+int e(const int&){return 1;} int e(int&){return 2;}
+static int t1(){return c({gcD});}
+static int t2(){return e({gi});}
+extern const D gcD={1}; extern const int gi=5;
+struct F:D{}; extern const F gcF=F(); F gF; struct M{ int m()const{return e({v})*10+c({d});} int m(){return e({v})*10+c({d});} int v; D d;}; const M gm={1,{1}}; M gn={1,{1}};
+struct K{int k; K(const D&):k(1){} K(D&):k(2){}}; int h(K x){return x.k;} int j(const D&&){return 3;} int j(D&&){return 4;} const D mk(){return gcD;}
+static int t3(){return c({gcF})*10+c({gF});}
+static int t4(){return gm.m()*100+gn.m();}
+static int t5(){return h({gcD});}
+static int t6(){return j({mk()})*10+j({D()});}
+static int t7(){return h({gF});}
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    h = add(h, n0::t6());
+    h = add(h, n0::t8());
+    h = add(h, n0::t9());
+    h = add(h, n1::t1());
+    h = add(h, n1::t2());
+    h = add(h, n1::t3());
+    h = add(h, n1::t4());
+    h = add(h, n1::t5());
+    h = add(h, n1::t6());
+    h = add(h, n1::t7());
+    return static_cast<int>(h & 0x7fffffffu);
+}

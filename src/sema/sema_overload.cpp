@@ -67,6 +67,7 @@ struct Conv {
     // Rank User through the one conversion function that can do it (`user_fn`, else 0): the
     // standard conversion after it, which tells two such conversions apart ([over.ics.rank]).
     u32 user_fn;
+    bool from_closure;  // Rank User by a lambda's conversion to a pointer to its function: one conversion function too
     Rank second_rank;
     bool second_qualifies;
     bool second_to_bool;
@@ -106,7 +107,9 @@ void note_user_function(Conv* c, u32 fn, const Conv& after) {
 // one, so that alike (compare_conv 0) they are certainly neither better: by different functions,
 // or by one conversion function template made for different types, FVariant's "template <class T>
 // operator T()" to a "const FName&" and to a "const FString&" ([over.ics.rank]/3.3).
-static bool told_user(const Conv& a, const Conv& b) { return a.rank == Rank::User && b.rank == Rank::User && a.user_fn != 0 && b.user_fn != 0; }
+static bool told_user(const Conv& a, const Conv& b) {
+    return a.rank == Rank::User && b.rank == Rank::User && (a.user_fn != 0 || a.from_closure) && (b.user_fn != 0 || b.from_closure);
+}
 
 // -1 if `a` is the better conversion, 1 if `b` is, 0 if neither.
 int compare_conv(const Conv& a, const Conv& b) {
@@ -128,7 +131,7 @@ int compare_conv(const Conv& a, const Conv& b) {
     // (Unless one is through one of several conversion functions: an ambiguous conversion sequence is
     // indistinguishable from any other user-defined one, [over.best.ics]/10.)
     if (a.rank == Rank::User && b.rank == Rank::User && (a.user_several || b.user_several) && !(a.user_fn != 0 && a.user_fn == b.user_fn)) return 0;
-    const bool one_function = a.rank == Rank::User && a.user_fn != 0 && a.user_fn == b.user_fn;
+    const bool one_function = a.rank == Rank::User && b.rank == Rank::User && ((a.user_fn != 0 && a.user_fn == b.user_fn) || (a.from_closure && b.from_closure));
     if (a.rank == Rank::User && a.is_ref && b.is_ref && a.rref != b.rref && !(one_function && a.second_rank != b.second_rank)) return a.rref ? -1 : 1;
     if (one_function) {
         // (One conversion function for both: the conversion after it, "operator void*()" to a
@@ -174,7 +177,9 @@ int compare_conv(const Conv& a, const Conv& b) {
         // (Neither's the implicit object parameter of a member with no ref-qualifier, [over.ics.rank]/3.2.3.)
         if (a.rref != b.rref && !a.implicit_object && !b.implicit_object) return a.rref != (a.function && b.function) ? -1 : 1;
         // (Of references to one type but for these: an array itself and the pointer it becomes are not.)
-        if (a.depth == b.depth && a.ref_quals != b.ref_quals && (a.rank != Rank::Exact || a.ref_made == b.ref_made)) {
+        // (Nor an array and something else that one list makes.)
+        const bool alike = (a.rank != Rank::Exact || a.ref_made == b.ref_made) && (a.list_array_count != 0) == (b.list_array_count != 0);
+        if (a.depth == b.depth && a.ref_quals != b.ref_quals && alike) {
             if ((a.ref_quals | b.ref_quals) == b.ref_quals) return -1;  // the less qualified
             if ((a.ref_quals | b.ref_quals) == a.ref_quals) return 1;
         }
@@ -945,6 +950,7 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
                 Conv c = conv_of(Rank::User);
                 c.second_rank = Rank::Conversion;
                 c.second_to_bool = true;
+                c.from_closure = true;
                 return c;
             }
         }
@@ -956,6 +962,8 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             if (fn != 0) {
                 if (canonical(s, fn) == canonical(s, t.a)) {
                     Conv c = conv_of(Rank::User);
+                    c.second_rank = Rank::Exact;
+                    c.from_closure = true;
                     return c;
                 }
                 // (Another function type: one that differs in its parameters or result is not
@@ -968,6 +976,7 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             // To "void*", from the pointer to its function.
             Conv c = conv_of(Rank::User);
             c.second_rank = Rank::Conversion;
+            c.from_closure = true;
             return c;
         }
         Conv c = conv_of(may ? Rank::Unknown : Rank::None);
@@ -1348,7 +1357,13 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         }
         const u32 one = function_of_set(s, arg, to);
         if (one == 0) return conv_of(Rank::None);
-        if (refers && canonical_type(s, tc.a).kind == TypeKind::Function) return conv_of(Rank::Exact);
+        if (refers && canonical_type(s, tc.a).kind == TypeKind::Function) {
+            // (Bound to the function itself: an lvalue reference before an rvalue one.)
+            Expr function = {};
+            function.type = canonical_type(s, s->type_lists.data[arg.address_inst + one]).a;
+            function.category = kLvalue;
+            return convert(s, function, to, false, false, depth);
+        }
         Expr pointer = {};
         pointer.type = s->type_lists.data[arg.address_inst + one];
         return convert(s, pointer, to, false, false, depth);
@@ -1775,6 +1790,15 @@ QualType std_list_element(Sema* s, QualType type) {
 
 namespace {
 
+// The one initializer of a list, "{x}", as an argument itself.
+static Expr list_element(Sema* s, const Expr& list) {
+    Expr element = expr_of_declared(s, list.type, false);
+    element.category = list.list_category;
+    // (A number's prvalue has none.)
+    if (list.list_category != kPrvalue || canonical_type(s, list.type).kind == TypeKind::Record) element.type |= list.list_quals;
+    return element;
+}
+
 Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
     if (arg.is_list) {
         // A list in braces: an object of the parameter's class, made by a constructor or
@@ -1786,9 +1810,17 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         QualType target = is_ref ? canonical(s, tc.a) : canonical(s, to);
         // (One initializer of the type a reference is to: the reference is bound to it, as to that
         // initializer itself, [dcl.init.list]/3.10. "Wait({Task})" for "Wait(FTask&)".
-        if (is_ref && arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type) && (canonical(s, arg.type) & ~kQualMask) == (target & ~kQualMask)) {
-            Expr element = expr_of_declared(s, arg.type, false);
-            element.category = arg.list_category;
+        // Or of a class derived from it: "f({d})" for a "Base&".)
+        bool related = is_ref && arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type);
+        if (related && (canonical(s, arg.type) & ~kQualMask) != (target & ~kQualMask)) {
+            const Type et = canonical_type(s, arg.type);
+            const Type rt = type_of(s, target);
+            bool derived = false;
+            Why why = Why::None;
+            related = et.kind == TypeKind::Record && rt.kind == TypeKind::Record && is_base_of(s, Entity{rt.a, rt.d}, Entity{et.a, et.d}, &derived, &why, 0) && derived;
+        }
+        if (related) {
+            Expr element = list_element(s, arg);
             return convert(s, element, to, false, false, 0);
         }
         // (To an array of unknown bound, "int (&&)[]": the list's own count of elements the array has, [dcl.init.list]/4.)
@@ -1856,8 +1888,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             // One number, or an enumerator, for a number: its own conversion, or the reference binds
             // to it, [over.ics.list]/9 and /10. (That it narrows is no part of the conversion: the
             // function is chosen, and the call is then an error.)
-            Expr element = expr_of_declared(s, arg.type, false);
-            element.category = arg.list_category;
+            Expr element = list_element(s, arg);
             element.is_null = arg.list_zero;
             return convert(s, element, to, false, false, 0);
         }
@@ -2076,8 +2107,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             u32 fn_inst = 0;
             if (ft.kind == TypeKind::Record && scalar_conversion(s, from, false, kConvertAny, &fn, &fn_inst) == 0) return conv_of(Rank::None);
             if (ft.kind == TypeKind::Builtin || ft.kind == TypeKind::Enum || ft.kind == TypeKind::Pointer || ft.kind == TypeKind::MemberPointer) {
-                Expr element = expr_of_declared(s, arg.type, false);
-                element.category = arg.list_category;
+                Expr element = list_element(s, arg);
                 element.is_null = arg.list_zero;
                 Conv c = convert(s, element, target & ~kQualMask, false, false, 0);
                 if (c.to_bool) return conv_of(Rank::Unknown);
@@ -2155,8 +2185,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             bool derived = false;
             Why why = Why::None;
             if ((et.a == rc.a && et.d == rc.d) || (is_base_of(s, Entity{rc.a, rc.d}, Entity{et.a, et.d}, &derived, &why, 0) && derived)) {
-                Expr element = expr_of_declared(s, arg.type, false);
-                element.category = arg.list_category;
+                Expr element = list_element(s, arg);
                 return convert(s, element, to, false, false, 0);
             }
         }
@@ -2363,7 +2392,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         return c;
     }
     Conv c = convert(s, arg, to, true, false, 0);
-    if (c.user_fn != 0) return c;  // (what tells it from another is more than is kept)
+    if (c.user_fn != 0 || c.from_closure) return c;  // (what tells it from another is more than is kept)
     u64 bits = static_cast<u64>(c.rank) | (u64{c.ref_quals} << 8) | (u64{c.depth} << 16) | (u64{c.perfect} << 24) | (u64{c.is_ref} << 25) |
                (u64{c.rref} << 26) | (u64{c.qualifies} << 27) | (u64{c.to_bool} << 28) | (u64{c.to_void} << 29) | (u64{c.user_at_best} << 30) |
                (u64{c.function} << 31) | (u64{c.pointee_told} << 32) | (u64{c.pointee_quals} << 43) | (u64{c.promotes_to_underlying} << 40) | (u64{c.deleted_copy} << 41) | (u64{c.user_several} << 42) | (u64{c.ref_made} << 60);
@@ -2828,7 +2857,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
             // (A list's shape too: "const C (&)[N]" given "{a, b}" and then "{a, b, c}" deduces
             // another N from the same element type.)
             if (args[i].is_list) {
-                key = hash_u64(key ^ (u64{1} << 63) ^ (u64{args[i].list_count} << 8) ^ (u64{args[i].list_uniform} << 16) ^ (u64{args[i].list_category} << 17) ^
+                key = hash_u64(key ^ (u64{1} << 63) ^ (u64{args[i].list_count} << 8) ^ (u64{args[i].list_uniform} << 16) ^ (u64{args[i].list_category} << 17) ^ (u64{args[i].list_quals} << 19) ^
                                (u64{args[i].list_nested} << 24) ^ (u64{args[i].list_lists} << 32) ^ (u64{args[i].list_inner} << 40) ^ (u64{args[i].list_widest} << 56));
                 key = hash_u64(key ^ args[i].list_rows);
                 if (args[i].list_mixed[1] != 0) key = hash_u64(key ^ args[i].list_mixed[0] ^ (u64{args[i].list_mixed[1]} << 32));
@@ -4244,7 +4273,7 @@ OverloadResult choose(Set* set) {
             if (c.is_template || c.tmpl != 0 || c.reversed || c.implicit != kImplicitNone || c.inherited || c.decl == 0) out.surely_ambiguous = false;
             for (u32 i = 0; i < c.conv_count; ++i) {
                 Rank rank = c.conv[i].rank;
-                bool user_told = rank == Rank::User && (c.conv[i].user_fn != 0 || made_alike >= 2 || c.conv[i].user_several);
+                bool user_told = rank == Rank::User && (c.conv[i].user_fn != 0 || c.conv[i].from_closure || made_alike >= 2 || c.conv[i].user_several);
                 if (c.conv[i].list_not_judged || (rank != Rank::Exact && rank != Rank::Promotion && rank != Rank::Conversion && !user_told)) out.surely_ambiguous = false;
             }
         }

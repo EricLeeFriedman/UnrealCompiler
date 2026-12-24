@@ -483,6 +483,7 @@ struct Expr {
     bool list_whole;    // it is a variable's whole initializer, "T x{a, b}", for a constructor from a std::initializer_list alone
     bool list_uniform;  // they all have `type`, the first one's, as far as that was looked into
     u8 list_category;   // the first initializer's category, as `category` is
+    u8 list_quals;      // and its qualifiers, which `type` leaves out
     u8 list_nulls;      // bit i set: the i-th initializer of `list_elems` is the literal 0 or nullptr, whose type there is int or nullptr_t
     bool list_zero;     // its only initializer is the literal 0 of a number's type: it fits any number, so it never narrows
     bool list_literal;  // its only initializer is an integer literal, "{1}": it fits any integer type, so it never narrows to one

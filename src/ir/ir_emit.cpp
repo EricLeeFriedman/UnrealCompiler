@@ -23845,7 +23845,9 @@ void statement_inner(Emit* e, u32 node) {
                 u32 named_place = returned;
                 while (p->nodes.data[named_place].kind == NodeKind::Paren && p->nodes.data[named_place].first != 0) named_place = p->nodes.data[named_place].first;
                 e->place_of = p->nodes.data[named_place].kind == NodeKind::Name && names_referred_type(e, named_place, canonical_type(s, e->result).a) ? named_place : 0;
-                Val object = with_address(e, expr(e, returned));
+                // (A list made a number or a pointer of another type: that value.)
+                const bool made_of_list = p->nodes.data[returned].kind == NodeKind::InitList && scalar_of(s, canonical_type(s, e->result).a).kind != kNone;
+                Val object = made_of_list ? rvalue_for(e, returned, canonical_type(s, e->result).a & ~kQualMask) : with_address(e, expr(e, returned));
                 e->place_of = outer_place;
                 if (e->why != nullptr) return;
                 // (A function, "F& pick() { return c ? f : g; }": its address, the value its name is.)

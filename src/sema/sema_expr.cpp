@@ -6820,6 +6820,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         if (items++ == 0) {
             if (type != 0) list.type = type;
             list.list_category = one.category;
+            list.list_quals = type != 0 ? static_cast<u8>(qt_quals(canonical(s, one.type))) : u8{0};
             list.list_zero = one.is_null && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin;
             list.list_literal = p->nodes.data[item].kind == NodeKind::Number && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin &&
                                 builtin_is_integer(canonical_type(s, type).builtin) && canonical_type(s, type).builtin != Builtin::Bool;
@@ -8447,7 +8448,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         // where it is only judged) and sema looked at every candidate. (Not for "(f)(x)": the functions a
         // using-declaration in the block brings in are not among the candidates of a call written so.)
         if (r.why == kWhyNoCandidate && !p->lang_c && callee.kind != NodeKind::Paren && !t->judging && !t->in_template && (s->unevaluated == 0 || (t->body_inst == 0 && t->auto_count == 0 && t->auto_pack == 0)) && instance_plain &&
-            (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0)) && set_n == 0 && templates_at == ~0u && (!any_list || (!list_unsure && !r.template_seen)) && !written_dependent) {
+            (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0)) && set_n == 0 && templates_at == ~0u && (!any_list || !list_unsure) && !written_dependent) {
             // (Lists: only where no candidate is a template, which deduction from a list may leave out.)
             sema_report(s, target->tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
         }

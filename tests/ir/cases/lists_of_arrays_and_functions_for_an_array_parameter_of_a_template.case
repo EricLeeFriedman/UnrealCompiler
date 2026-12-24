@@ -1,0 +1,20 @@
+// The elements of a list are arguments by value: arrays and functions in it are pointers.
+namespace n0 {
+template<class T,int N> int ag(const T(&a)[N]){ return N*10+sizeof(T); }  template<class T> int ah(const T(&a)[2]){ return sizeof(T); } int fn(int); extern int ar[3];
+int ar[3]; int fn(int){return 1;}
+static int t1(){ return ag({ar,ar,ar})*100+ah({ar,ar}); }
+static int t2(){ return ag({"ab","cd"}); }
+static int t3(){ return ag({"ab","cde"}); }
+static int t4(){ return ag({fn,fn}); }
+static int t5(){ return ag({fn}); }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    return static_cast<int>(h & 0x7fffffffu);
+}

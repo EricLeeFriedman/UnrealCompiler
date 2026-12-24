@@ -1,0 +1,38 @@
+// The conversions of a lambda through its pointer to a function are compared; a list makes an array or a number, neither better.
+namespace n0 {
+int h(const double(&&)[4]) { return 2; } int h(const double&) { return 3; }
+static int t2() { return h({1.5}); }
+int o(const int(&)[4]) { return 2; } int o(int&&) { return 3; }
+static int t7() { return o({1}); }
+int f(void*){return 1;} int f(void(*)()){return 2;}
+static int t8(){ return f([]{}); }
+int q(const void*){return 1;} int q(int(*)()){return 2;}
+static int t9(){ return q([]{})*10+q([]{return 1;}); }
+int r(bool){return 1;} int r(int(*)()){return 2;}
+static int t10(){ return r([]{})*10+r([]{return 1;}); }
+int u(bool){return 1;} int u(void*){return 2;}
+static int t11(){ return u([]{}); }
+int x(int(*const&)(int)){return 1;} int x(int(*&&)(int)){return 2;}
+static int t13(){ return x([](int a){return a;}); }
+int y(int(*const&)(int)){return 1;} int y(void*){return 2;}
+static int t14(){ return y([](int a){return a;}); }
+int fh(int a){return a+1;} int fh(char){return 9;} int fr(int(&f)(int)){return f(1);} int fr(int(&&f)(char),int=1){return f('a');}
+static int t15(){ return fr(fh); }
+template<class T0> int m2(const T0(&)[4]) { return 2; } int m2(const double&) { return 3; }
+static int t16() { return m2({1.5}); }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t2());
+    h = add(h, n0::t7());
+    h = add(h, n0::t8());
+    h = add(h, n0::t9());
+    h = add(h, n0::t10());
+    h = add(h, n0::t11());
+    h = add(h, n0::t13());
+    h = add(h, n0::t14());
+    h = add(h, n0::t15());
+    h = add(h, n0::t16());
+    return static_cast<int>(h & 0x7fffffffu);
+}

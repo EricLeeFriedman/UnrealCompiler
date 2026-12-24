@@ -1921,10 +1921,15 @@ static int deduce_array_from_list(Deduction* d, QualType param, const Expr& list
             // converted to it and only N comes from how many there are: not their own
             // type, which may be a function's.)
             QualType spelled = canonical(s, rt.a);
-            QualType element = !is_unresolved(s, spelled) ? spelled : (canonical(s, list.type) & ~kQualMask) | qt_quals(spelled);
+            const Type element_type = type_of(s, spelled);
+            QualType held = canonical(s, list.type) & ~kQualMask;
+            // (Each is an argument by value, unless the list is a class's whole initializer: an array or a function is a pointer, "{"a", "b"}" for "const T (&)[N]".)
+            const Type held_type = type_of(s, held);
+            if (element_type.kind == TypeKind::Param && !list.list_whole && held_type.kind == TypeKind::Array) held = type_pointer(s, canonical(s, held_type.a) | qt_quals(canonical(s, list.type)));
+            if (element_type.kind == TypeKind::Param && !list.list_whole && held_type.kind == TypeKind::Function) held = type_pointer(s, held);
+            QualType element = !is_unresolved(s, spelled) ? spelled : held | qt_quals(spelled);
             // (Where the element is a parameter already given a type, "f<wchar_t>({..})",
             // each initializer is converted to that type.)
-            const Type element_type = type_of(s, spelled);
             if (element_type.kind == TypeKind::Param) {
                 int element_slot = slot_of(d, element_type.a);
                 if (element_slot >= 0 && d->slots[element_slot].kind == ArgKind::Type) element = (canonical(s, d->slots[element_slot].type) & ~kQualMask) | qt_quals(spelled);
@@ -1947,6 +1952,11 @@ static int deduce_array_from_list(Deduction* d, QualType param, const Expr& list
         const Type et = rt.kind == TypeKind::DependentArray ? type_of(s, canonical(s, rt.a)) : Type{};
         int slot = et.kind == TypeKind::Param ? slot_of(d, et.a) : -1;
         QualType known = slot >= 0 && d->slots[slot].kind == ArgKind::Type ? d->slots[slot].type : 0;
+        // (Or that each initializer deduces alike, "{"ab", "cde"}".)
+        if (slot >= 0 && d->slots[slot].kind == ArgKind::None && !list.list_whole) {
+            if (deduce_from_list_elements(d, canonical(s, rt.a) & ~kQualMask, list) && d->slots[slot].kind == ArgKind::Type) known = d->slots[slot].type;
+            else d->slots[slot] = TArg{};
+        }
         // (Or one that names no parameter, "P (&&)[N]".)
         if (rt.kind == TypeKind::DependentArray && slot < 0 && !is_unresolved(s, rt.a) && et.kind != TypeKind::Param) known = rt.a;
         if (known != 0) {
@@ -4928,9 +4938,15 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             const Expr& arg = args[declared + skip + k];
             // (A list in braces deduces no element of a pack, [temp.deduct.call]/1: not this
             // template, "zip_view(R&&...)" for "zip_view{a, b}" taken first as one list.)
+            // (Unless each is a std::initializer_list or an array, "std::initializer_list<Ts>... Lists": not followed here.)
             if (arg.is_list) {
                 temp_end(temp);
-                return 0;
+                const Type row = type_of(s, pattern);
+                const u32 of = row.kind == TypeKind::Record && row.d != 0 ? s->insts.data[row.d].tmpl : 0;
+                const u32 name = of != 0 ? p->decls.data[of].name : 0;
+                const bool takes_lists = row.kind == TypeKind::Array || row.kind == TypeKind::DependentArray ||
+                                         (name != 0 && name < kNameSpecial && str_eq(ident_text(s, name), str_lit("initializer_list")));
+                return takes_lists ? -1 : 0;
             }
             if (arg.type == 0 || arg.address_set == kFunctionSet) {
                 typed = false;

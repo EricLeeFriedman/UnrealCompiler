@@ -2,13 +2,13 @@ name: Backend optimizer passes
 
 # The backend's suites with each of our optimizer's passes switched off by itself
 # (docs/backend/optimizer.md, gate 1). A pass that only works because another cleans up after it shows
-# here. Too long for every pull request, so it runs on what was merged into `backend`: one run at a
+# here. Too long for every pull request, so it runs on what was merged into `main` that changes the backend: one run at a
 # time, and of the merges made meanwhile only the newest runs next. Two jobs at once, to leave the
 # runners to pull requests.
 on:
   push:
-    branches: [backend]
-    paths: ["src/**", "tests/**", "tools/backend/**", "build.py", ".github/workflows/backend-passes.yml"]
+    branches: [main]
+    paths: ["src/backend/**", "tests/backend/**", ".github/workflows/backend-passes.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -28,7 +28,7 @@ jobs:
       max-parallel: 2
       matrix:
         # The letters of docs/backend/optimizer.md, "Switching passes off".
-        pass: [i, p, f, r, l, b, u, d, t, w, h, j]
+        pass: [i, p, f, r, l, b, u, d, t, w, h, j, s, a, c, m]
     env:
       LLVM_VERSION: "20.1.8"
       UCC_OPT_FLAGS: "--opt-check --no-pass=${{ matrix.pass }}"

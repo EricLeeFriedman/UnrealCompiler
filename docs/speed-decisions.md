@@ -223,10 +223,9 @@ same bytes with and without them; run that check before suspecting them.
 - **Measured:** about 358 of 10,254 CPU seconds on one clean editor build
   ([full-build.md](full-build.md)).
 
-## Our own backend (branch `backend`)
+## Our own backend
 
-Entries are added on the `backend` branch as each choice lands, and arrive here with the cutover.
-Expected ones, none built yet: each unique function compiled once per build, machine code stored
+Expected entries, none built yet: each unique function compiled once per build, machine code stored
 with the shared PCH image, cold code compiled without optimization, a fast path for UHT-generated
 files, per-module optimization tiers from UBT's settings, and functions of one module compiled on
 several threads.

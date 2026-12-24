@@ -35,14 +35,9 @@ source file goes in build.py's COMPONENTS or PROGRAMS). The tests include `lint.
 which reject most violations of the above. After changing `src/base`, check that
 `tools/mutation/mutate_base.py` has no stale entries.
 
-## The `backend` branch
+## The backend
 
-Work on our own backend lives on the long-lived branch `backend`: its pull requests target
-`backend`, never `main`, and the branch merges to `main` once, when it is complete.
-
-Keep `backend` current with `main`, so it has the latest frontend and test-suite fixes: merge
-`main` into `backend` at least daily while backend work is under way, and before starting each
-series of backend pull requests. Do it as a pull request into `backend` that is merged with a
-merge commit (not squashed, and never a rebase), so the next merge from `main` stays clean. If
-`main` and `backend` both changed a file, keep both sides' changes; in `.github/workflows/ci.yml`
-keep every job name in the `needs` of "CI passed".
+`src/backend` makes the code of Development and Debug builds, so a wrong instruction there is a wrong program. A change to it
+comes with a test in `tests/backend`, and with a run of the random programs that reach it (`tools/backend/fuzz.py`,
+`tests/backend/*_fuzz.py`; [docs/backend-testing.md](docs/backend-testing.md)) when it changes an optimizer pass or register
+allocation. A new CI job goes in the `needs` of "CI passed" in `.github/workflows/ci.yml`.

@@ -345,7 +345,7 @@ static u32 gnu_attribute_in(Sema* s, u32 first, u32 end, Str word) {
 }
 
 bool sema_writes_gnu_attribute(Sema* s, Str word) {
-    static const char* const kWords[] = {"weak", "internal_linkage", "section", "sysv_abi", "naked", "mode"};
+    static const char* const kWords[] = {"weak", "internal_linkage", "section", "sysv_abi", "naked", "mode", "noinline", "always_inline"};
     constexpr u32 kCount = sizeof(kWords) / sizeof(kWords[0]);
     u32 at = 0;
     while (at < kCount && !str_eq(word, str_from_cstr(kWords[at]))) ++at;

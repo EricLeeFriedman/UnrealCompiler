@@ -27132,6 +27132,9 @@ static void put_inlining(Emit* e, u32 fn) {
             if (str_eq(named, str_lit("always_inline")) || str_eq(named, str_lit("__always_inline__"))) forced = true;
         }
     }
+    // (After the declarator: "int f(int) __attribute__((noinline));".)
+    never = never || gnu_attribute(s, fn, str_lit("noinline"));
+    forced = forced || gnu_attribute(s, fn, str_lit("always_inline"));
     if (never) {
         put(e->out, str_lit(" noinline"));
     } else if (forced) {

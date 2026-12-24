@@ -1,0 +1,34 @@
+# A trial, not for main: which build of our compiler compiles our own sources fastest on Windows.
+name: Compiler trial
+on:
+  push:
+    branches: [claude/project-thread-tqu97m]
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      LLVM_VERSION: "20.1.8"
+    steps:
+      - uses: actions/checkout@v4
+      - name: MSVC environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV } }
+      - uses: actions/cache/restore@v4
+        id: llvm
+        with:
+          path: llvm
+          key: llvm-${{ env.LLVM_VERSION }}-win64
+      - name: Fetch LLVM
+        if: steps.llvm.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://github.com/llvm/llvm-project/releases/download/llvmorg-$($env:LLVM_VERSION)/LLVM-$($env:LLVM_VERSION)-win64.exe" -OutFile llvm-setup.exe
+          7z x llvm-setup.exe -ollvm -y | Out-Null
+      - name: Trial
+        shell: pwsh
+        run: python trial.py

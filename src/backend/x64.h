@@ -23,7 +23,8 @@ constexpr bool is_xmm(Reg r) { return r >= XMM0 && r <= XMM15; }
 constexpr u32 reg_bit(Reg r) { return 1u << r; }
 
 enum MemKind : u8 {
-    MEM_BASE = 0,   // [base + index << scale + disp]; base or index may be NO_REG
+    MEM_BASE = 0,   // [base + index << scale + disp]; base or index may be NO_REG. With a `ref`, that variable's place in
+                    // the thread's block is added, by a relocation
     MEM_REF,        // [rip + ref + disp], with a relocation (REF_*)
     MEM_BLOCK,      // [rip + the start of block `ref`]: only lea takes one
     MEM_INCOMING,   // [the caller's stack arguments + disp]: the frame's size is added at the end
@@ -42,6 +43,7 @@ UC_ASSERT_PLAIN_DATA(Mem);
 constexpr Mem mem_base(Reg base, i32 disp) { return Mem{MEM_BASE, base, NO_REG, 0, 0, {}, disp, 0}; }
 constexpr Mem mem_index(Reg base, Reg index, u8 scale, i32 disp) { return Mem{MEM_BASE, base, index, scale, 0, {}, disp, 0}; }
 constexpr Mem mem_ref(u32 ref, i32 disp) { return Mem{MEM_REF, NO_REG, NO_REG, 0, 0, {}, disp, ref}; }
+constexpr bool is_one_register(const Mem& m) { return m.kind == MEM_BASE && m.index == NO_REG && !m.ref; }  // (and disp)
 constexpr Mem mem_plus(Mem m, i32 more) { m.disp += more; return m; }
 
 enum Cond : u8 { CC_O = 0, CC_NO, CC_B, CC_AE, CC_E, CC_NE, CC_BE, CC_A, CC_S, CC_NS, CC_P, CC_NP, CC_L, CC_GE, CC_LE, CC_G };
@@ -113,6 +115,7 @@ constexpr Enc
     X_PSRAW = E_66 | E_0F | 0xE1, X_PSRAD = E_66 | E_0F | 0xE2;
 // Those only a function with the feature may use (FA_SSSE3, FA_SSE41, FA_SSE42).
 constexpr Enc
+    X_MOVDDUP = E_F2 | E_0F | 0x12,  // (SSE3)
     X_PSHUFB = E_66 | E_0F38 | 0x00, X_PABSB = E_66 | E_0F38 | 0x1C, X_PABSW = E_66 | E_0F38 | 0x1D, X_PABSD = E_66 | E_0F38 | 0x1E,
     X_PCMPEQQ = E_66 | E_0F38 | 0x29, X_PCMPGTQ = E_66 | E_0F38 | 0x37,  // (the second: SSE4.2)
     X_PMINSB = E_66 | E_0F38 | 0x38, X_PMINSD = E_66 | E_0F38 | 0x39, X_PMINUW = E_66 | E_0F38 | 0x3A, X_PMINUD = E_66 | E_0F38 | 0x3B,

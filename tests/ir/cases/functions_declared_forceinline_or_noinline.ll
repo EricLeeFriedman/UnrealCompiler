@@ -30,20 +30,29 @@ L0:
   ret i32 %t1
 }
 
+define dso_local i32 @"?E@@YAHH@Z"(i32 %a0) noinline {
+L0:
+  %v27 = alloca i32, align 4
+  store i32 %a0, ptr %v27, align 4
+  %t0 = load i32, ptr %v27, align 4
+  %t1 = sub nsw i32 %t0, 4
+  ret i32 %t1
+}
+
 define dso_local i32 @"?D@@YAHH@Z"(i32 %a0) noinline "target-features"="+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+sse4.1" {
 L0:
-  %v25 = alloca i32, align 4
-  store i32 %a0, ptr %v25, align 4
-  %t0 = load i32, ptr %v25, align 4
+  %v29 = alloca i32, align 4
+  store i32 %a0, ptr %v29, align 4
+  %t0 = load i32, ptr %v29, align 4
   %t1 = mul nsw i32 %t0, 5
   ret i32 %t1
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %v28 = alloca [1 x i8], align 1
-  %t0 = call i32 @"?Cold@S@@QEAAHH@Z"(ptr %v28, i32 1)
-  %t1 = call i32 @"?Hot@S@@QEAAHH@Z"(ptr %v28, i32 2)
+  %v32 = alloca [1 x i8], align 1
+  %t0 = call i32 @"?Cold@S@@QEAAHH@Z"(ptr %v32, i32 1)
+  %t1 = call i32 @"?Hot@S@@QEAAHH@Z"(ptr %v32, i32 2)
   %t2 = mul nsw i32 %t1, 10
   %t3 = add nsw i32 %t0, %t2
   %t4 = call i32 @"?A@@YAHH@Z"(i32 3)
@@ -57,7 +66,9 @@ L0:
   %t12 = add nsw i32 %t9, %t11
   %t13 = call i32 @"?D@@YAHH@Z"(i32 1)
   %t14 = add nsw i32 %t12, %t13
-  ret i32 %t14
+  %t15 = call i32 @"?E@@YAHH@Z"(i32 5)
+  %t16 = add nsw i32 %t14, %t15
+  ret i32 %t16
 }
 
 define linkonce_odr dso_local i32 @"?Hot@S@@QEAAHH@Z"(ptr %this, i32 %a0) alwaysinline comdat {

@@ -449,6 +449,7 @@ void peek_to(FnCg* c, Reg to, Operand o, TypeId t) {
     }
     i64 value = 0;
     if (const_int(c, o, t, &value)) {
+        if (ti.bits == 1) value &= 1;
         if (value == 0 && c->flags_free) alu_rr(a, ALU_XOR, 4, to, to);
         else mov_ri(a, to, ti.size == 4 ? static_cast<u32>(value) : static_cast<u64>(value));
     } else if (op_kind(o) == OPK_GLOBAL) {
@@ -704,7 +705,7 @@ void write_phi(FnCg* c, u32 i, Operand o, TypeId t, bool shadow, const Mem* from
         return;
     }
     if (i64 bits = 0; !from && !shadow && ti.cls == C_GPR && const_int(c, o, t, &bits) && bits == static_cast<i32>(bits) && (bits >= 0 || v->size == ti.size)) {
-        mov_mi(&c->a, v->size, frame_mem(c, v->slot), static_cast<i32>(bits));
+        mov_mi(&c->a, v->size, frame_mem(c, v->slot), static_cast<i32>(ti.bits == 1 ? bits & 1 : bits));
         return;
     }
     if (from) {

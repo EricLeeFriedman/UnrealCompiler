@@ -1,0 +1,4 @@
+struct W { int a, b; constexpr W(int x) : a(x), b(x * 2) {} };
+template<W w> int f() { return w.a + w.b; }
+template<W... w> int g() { return (w.b + ... + 0); }
+int run() { return f<5>() * 10000 + f<W(2)>() * 100 + g<3, 4>(); }

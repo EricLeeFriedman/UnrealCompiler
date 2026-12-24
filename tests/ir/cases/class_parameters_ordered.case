@@ -1,0 +1,8 @@
+struct V { int a; constexpr int operator<=>(const V& o) const { return a - o.a; } };
+template<V v, V w> int g() { return 3; }
+template<V v, V w> requires (v > w) int g() { return 2; }
+template<V v, V w> requires (v < w) int h() { return 1; }
+template<V v, V w> constexpr bool less = v < w;
+template<V v> struct S { static int f() { return 1; } };
+template<V v> requires less<v, V{3}> struct S<v> { static int f() { return 2; } };
+int run() { return g<V{1}, V{2}>() * 10000 + g<V{2}, V{1}>() * 1000 + h<V{1}, V{2}>() * 100 + S<V{1}>::f() * 10 + S<V{4}>::f(); }

@@ -916,9 +916,10 @@ void optimize_function(Driver* d, u32 index) {
         Body wide = {}, addressed = {}, sunk = {}, split = {}, compared = {}, halved = {};
         Body* last = opt_widen(o, &bodies[2], &wide) ? &wide : &bodies[2];
         if (opt_hoist(o, body_view(last, o), &bodies[4])) last = &bodies[4];
+        // (So that what only one way out of a loop needs has a place there.)
+        if (opt_split(o, body_view(last, o), &split)) last = &split;
         if (opt_sink(o, last, &sunk)) last = &sunk;
         if (opt_address(o, last, &addressed)) last = &addressed;
-        if (opt_split(o, body_view(last, o), &split)) last = &split;
         if (opt_compare(o, last, &compared)) last = &compared;
         if (opt_lanes(o, last, &halved)) last = &halved;
         store_body(o, f, last);

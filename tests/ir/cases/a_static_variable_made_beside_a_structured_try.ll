@@ -30,8 +30,8 @@ L0:
   br i1 %t3, label %L3, label %L5
 L3:
   invoke void @_Init_thread_header(ptr @"static.22.0.guard")
-          to label %L7 unwind label %L1
-L7:
+          to label %L13 unwind label %L1
+L13:
   %t4 = load atomic i32, ptr @"static.22.0.guard" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L4, label %L5
@@ -39,43 +39,43 @@ L4:
   %v22 = getelementptr inbounds i8, ptr @"static.22.0", i64 0
   %t6 = load i32, ptr %v20, align 4
   %t7 = invoke i32 @"?makes@@YAHH@Z"(i32 %t6)
-          to label %L8 unwind label %L6
-L8:
+          to label %L14 unwind label %L6
+L14:
   store i32 %t7, ptr %v22, align 4
   invoke void @_Init_thread_footer(ptr @"static.22.0.guard")
-          to label %L9 unwind label %L1
-L9:
+          to label %L15 unwind label %L1
+L15:
   br label %L5
 L5:
   %t8 = load i32, ptr @"static.22.0", align 4
   ret i32 %t8
 L1:
-  %cs1 = catchswitch within none [label %L10] unwind to caller
-L10:
-  %cp10 = catchpad within %cs1 [ptr null]
-  catchret from %cp10 to label %L11
-L11:
+  %cs1 = catchswitch within none [label %L7] unwind to caller
+L7:
+  %cp7 = catchpad within %cs1 [ptr null]
+  catchret from %cp7 to label %L8
+L8:
   %t9 = load atomic i32, ptr @"static.23.1.guard" unordered, align 4
   %t10 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t11 = load i32, ptr %t10, align 4
   %t12 = icmp sgt i32 %t9, %t11
-  br i1 %t12, label %L12, label %L14
-L12:
+  br i1 %t12, label %L9, label %L11
+L9:
   call void @_Init_thread_header(ptr @"static.23.1.guard")
   %t13 = load atomic i32, ptr @"static.23.1.guard" unordered, align 4
   %t14 = icmp eq i32 %t13, -1
-  br i1 %t14, label %L13, label %L14
-L13:
+  br i1 %t14, label %L10, label %L11
+L10:
   %v23 = getelementptr inbounds i8, ptr @"static.23.1", i64 0
   %t15 = load i32, ptr %v20, align 4
   %t16 = add nsw i32 %t15, 20
   %t17 = invoke i32 @"?makes@@YAHH@Z"(i32 %t16)
-          to label %L16 unwind label %L15
+          to label %L16 unwind label %L12
 L16:
   store i32 %t17, ptr %v23, align 4
   call void @_Init_thread_footer(ptr @"static.23.1.guard")
-  br label %L14
-L14:
+  br label %L11
+L11:
   %t18 = load i32, ptr @"static.23.1", align 4
   %t19 = mul nsw i32 %t18, 100
   ret i32 %t19
@@ -83,12 +83,14 @@ L2:
   unreachable
 L6:
   %cl6 = cleanuppad within none []
-  call void @_Init_thread_abort(ptr @"static.22.0.guard") [ "funclet"(token %cl6) ]
+  invoke void @_Init_thread_abort(ptr @"static.22.0.guard") [ "funclet"(token %cl6) ]
+          to label %L17 unwind label %L1
+L17:
   cleanupret from %cl6 unwind label %L1
-L15:
-  %cl15 = cleanuppad within none []
-  call void @_Init_thread_abort(ptr @"static.23.1.guard") [ "funclet"(token %cl15) ]
-  cleanupret from %cl15 unwind to caller
+L12:
+  %cl12 = cleanuppad within none []
+  call void @_Init_thread_abort(ptr @"static.23.1.guard") [ "funclet"(token %cl12) ]
+  cleanupret from %cl12 unwind to caller
 }
 
 define dso_local i32 @"?beside_the_try@@YAHH@Z"(i32 %a0) personality ptr @__C_specific_handler {
@@ -110,8 +112,8 @@ L2:
   %v26 = getelementptr inbounds i8, ptr @"static.26.2", i64 0
   %t6 = load i32, ptr %v24, align 4
   %t7 = invoke i32 @"?makes@@YAHH@Z"(i32 %t6)
-          to label %L10 unwind label %L4
-L10:
+          to label %L9 unwind label %L4
+L9:
   store i32 %t7, ptr %v26, align 4
   call void @_Init_thread_footer(ptr @"static.26.2.guard")
   br label %L3
@@ -120,18 +122,18 @@ L3:
   store i32 %t8, ptr %v27, align 4
   %t9 = load i32, ptr %v24, align 4
   %t10 = invoke i32 @"?makes@@YAHH@Z"(i32 %t9)
-          to label %L7 unwind label %L5
-L7:
+          to label %L10 unwind label %L5
+L10:
   %t11 = load i32, ptr %v27, align 4
   %t12 = add nsw i32 %t11, %t10
   store i32 %t12, ptr %v27, align 4
   br label %L6
 L5:
-  %cs5 = catchswitch within none [label %L8] unwind to caller
+  %cs5 = catchswitch within none [label %L7] unwind to caller
+L7:
+  %cp7 = catchpad within %cs5 [ptr null]
+  catchret from %cp7 to label %L8
 L8:
-  %cp8 = catchpad within %cs5 [ptr null]
-  catchret from %cp8 to label %L9
-L9:
   %t13 = sub nsw i32 0, 1
   store i32 %t13, ptr %v27, align 4
   br label %L6
@@ -154,23 +156,23 @@ L0:
   %t0 = call ptr @"??0Counted@@QEAA@H@Z"(ptr %v30, i32 1)
   store i32 0, ptr %v31, align 4
   %t1 = invoke ptr @"??0Counted@@QEAA@H@Z"(ptr %v32, i32 2)
-          to label %L5 unwind label %L2
-L5:
+          to label %L7 unwind label %L2
+L7:
   %t2 = load i32, ptr %v28, align 4
   %t3 = invoke i32 @"?makes@@YAHH@Z"(i32 %t2)
-          to label %L6 unwind label %L4
-L6:
+          to label %L8 unwind label %L4
+L8:
   store i32 %t3, ptr %v31, align 4
   invoke void @"??1Counted@@QEAA@XZ"(ptr %v32)
-          to label %L7 unwind label %L4
-L7:
+          to label %L9 unwind label %L2
+L9:
   br label %L3
 L2:
-  %cs2 = catchswitch within none [label %L8] unwind label %L1
-L8:
-  %cp8 = catchpad within %cs2 [ptr null]
-  catchret from %cp8 to label %L9
-L9:
+  %cs2 = catchswitch within none [label %L5] unwind label %L1
+L5:
+  %cp5 = catchpad within %cs2 [ptr null]
+  catchret from %cp5 to label %L6
+L6:
   store i32 40, ptr %v31, align 4
   br label %L3
 L3:
@@ -185,7 +187,9 @@ L1:
   cleanupret from %cl1 unwind to caller
 L4:
   %cl4 = cleanuppad within none []
-  call void @"??1Counted@@QEAA@XZ"(ptr %v32) [ "funclet"(token %cl4) ]
+  invoke void @"??1Counted@@QEAA@XZ"(ptr %v32) [ "funclet"(token %cl4) ]
+          to label %L10 unwind label %L2
+L10:
   cleanupret from %cl4 unwind label %L2
 }
 

@@ -348,6 +348,11 @@ bool parse_statement(Parser* p) {
     u32 first = p->pos;
     switch (kw_of(t)) {
         case Kw::extension:
+            // (A throw is an expression "__extension__" does not take.)
+            if (peek(p).kind == Tok::Identifier && kw_of(peek(p)) == Kw::throw_) {
+                bump(p);
+                return fail(p, "expected an expression");
+            }
             // GNU's "__extension__ union { ... } u = ...;" in a block: the declaration (or the
             // expression) after it.
             if (peek(p).kind != Tok::Identifier) return parse_declaration_or_expression_statement(p);

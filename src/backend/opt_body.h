@@ -62,6 +62,7 @@ struct FnInfo {
     u8 has_pads;      // it handles exceptions
     u8 pad_calls;     // a handler or cleanup of its own makes a plain call that may throw
     u8 inner_unwind;  // one of its handlers or cleanups unwinds to another
+    u8 only_ends;     // all it does with an exception is to end the program
     u8 straight;      // it is one block: all of it runs when it is called
     u8 only_once;     // nothing but one call refers to it
     u8 skip;          // it is left as it is
@@ -201,6 +202,7 @@ bool fixed_alloca(Opt* o, const Inst& inst, u64* size);
 // Each reads `in` and writes `out`, but for one. False: there was nothing to do, and `out` was not touched.
 bool opt_inline(Opt* o, const View& in, Body* out, Operand* personality);
 bool opt_unroll(Opt* o, const View& in, Body* out);
+bool opt_unroll_turned(Opt* o, const View& in, Body* out);  // (of what opt_clean or opt_thread wrote)
 bool opt_turn(Opt* o, const View& in, Body* out);
 // The last one: a branch on two tests joined by "and" or "or" becomes two, and what a way out of a loop gives the phis it
 // goes to is given in a block of its own.
@@ -226,6 +228,10 @@ void opt_tail(Opt* o, const Function& f, const View& v);
 bool int_value(const Module* m, Operand o, TypeId t, i64* out);
 // Among the flags of a phi of integers: none of its values is below zero, as of what counts up from nothing.
 constexpr u16 PHI_NOT_NEGATIVE = 1 << 14;
+// And of one that chooses between small numbers, the largest, plus one, in these six bits. (0: not known.)
+constexpr u32 PHI_MOST_SHIFT = 8, PHI_MOST_MASK = 63;
+// The largest an integer may be, as an unsigned number, by how it was made.
+u64 most_of(Opt* o, Body* b, Operand value, TypeId t);
 bool is_not_negative(Opt* o, Body* b, Operand value, TypeId t);
 Operand int_operand(Module* m, TypeId t, i64 value);
 // The answer of an integer compare (P_*) of constants as int_value gives them.

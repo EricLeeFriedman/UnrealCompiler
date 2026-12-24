@@ -332,6 +332,8 @@ What this says:
 `tools/backend/data_bench_linux.py` runs `data` as each backend makes it under the object runner, on any
 Linux machine, in under a minute, and with `--program vector` the other. On 2026-12-23 our unoptimized code took 5.9 times as long as LLVM `-O2`'s
 on the counted kernels. [optimizer.md](optimizer.md#where-the-time-goes) has the table and what it says.
+With `--ucc-frontend` our backend gets the module that our own frontend writes. Use it before a change is called measured: the two
+modules differ, and what a build runs is ours.
 
 On `vector` our optimized code took 1.25 times as long as LLVM `-O2`'s on 2026-12-23, and 1.03 on 2026-12-24 once
 shuffles, blends, casts and the registers of vectors were gone over (a 4-core cloud machine; geometric mean).

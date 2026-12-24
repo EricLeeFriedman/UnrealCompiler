@@ -22,7 +22,9 @@ struct Join {
     View v;
     Array<Piece> pieces;
     u32* uses;     // by instruction, once somebody asked
-    Operand zero;  // sixteen bytes of zeroes made in this block, with no call since
+    // Sixteen bytes made in this block, with no call since: zeroes, and the numbers that were wanted last.
+    Operand zero, number;
+    i64 low, high;
 };
 
 Place place_of(const Join* j, Operand address, TypeId t) {
@@ -123,6 +125,16 @@ void drop(Join* j, u32 i) {
     }
 }
 
+// Whether an instruction that stores eight bytes has room for a number.
+bool fits_store(i64 value) { return value == static_cast<i32>(value); }
+
+Operand pair_of(Module* m, TypeId type, i64 low, i64 high) {
+    const i64 both[2] = {low, high};
+    u8 bytes[16] = {};
+    memcpy(bytes, both, sizeof bytes);
+    return number_of_bytes(m, type, bytes);
+}
+
 // Makes `p`, the later store, write what `q` does too, if one instruction can.
 bool join(Join* j, const Piece& q, Piece* p) {
     Module* m = j->o->m;
@@ -135,11 +147,11 @@ bool join(Join* j, const Piece& q, Piece* p) {
     if (p->copies) {
         if (!loads_meet(j, low, high)) return false;
     } else if (size == 16) {
-        if (low.value || high.value) return false;
+        // (Two stores of a number that fits in one, or one load and one store. A number that does not fit takes two of its own.)
+        if ((low.value || high.value) && fits_store(low.value) && fits_store(high.value)) return false;
     } else {
         const u64 bits = (static_cast<u64>(low.value) & mask_of(8 * half)) | static_cast<u64>(high.value) << (8 * half);
         value = static_cast<i64>(bits << (64 - 8 * size)) >> (64 - 8 * size);
-        if (value != static_cast<i32>(value)) return false;  // (which an instruction of eight bytes has no room for)
     }
     if (!opt_may(j->o, OPT_JOIN)) return false;
     const TypeId type = size == 16 ? type_vector(m, T_I64, 2) : size == 8 ? T_I64 : size == 4 ? T_I32 : T_I16;
@@ -157,13 +169,21 @@ bool join(Join* j, const Piece& q, Piece* p) {
         p->source = low.source;
         p->source.size = size;
     } else {
-        store.a = size == 16 ? j->zero : int_operand(m, type, value);
+        store.a = size < 16 ? int_operand(m, type, value) : low.value || high.value ? (j->number && j->low == low.value && j->high == high.value ? j->number : 0) : j->zero;
     }
     drop(j, q.store);
     if (!store.a) {
-        // (A register is cleared once for all of them.)
-        j->insts[q.store] = make_inst(OP_FREEZE, type, op_const(C_ZERO), 0);
-        store.a = j->zero = op_value(q.store + 1);
+        // (A register is cleared once for all of them, and loaded once for the same numbers one after the other.)
+        const bool zero = !low.value && !high.value;
+        j->insts[q.store] = make_inst(OP_FREEZE, type, zero ? op_const(C_ZERO) : pair_of(m, type, low.value, high.value), 0);
+        store.a = op_value(q.store + 1);
+        if (zero) {
+            j->zero = store.a;
+        } else {
+            j->number = store.a;
+            j->low = low.value;
+            j->high = high.value;
+        }
     }
     j->insts[p->store] = store;
     p->to.from = low.to.from;
@@ -199,11 +219,11 @@ void opt_join(Opt* o, const Function& f, const View& v) {
     for (u32 b = 0; b < v.block_count; b++) {
         const Block& block = v.blocks[b];
         j->pieces.clear();
-        j->zero = 0;
+        j->zero = j->number = 0;
         for (u32 i = max_of(block.first_inst, v.arg_count); i < block.first_inst + block.inst_count; i++) {
             const Inst& inst = j->insts[i];
             if (inst.op != OP_LOAD && inst.op != OP_STORE) {
-                if (is_call(inst)) j->zero = 0;
+                if (is_call(inst)) j->zero = j->number = 0;
                 if (j->pieces.count && (is_call(inst) ? !(callee_flags(o, call_words(v.extra, inst)) & SYM_NOMEM) : !is_removable(o, v, inst))) j->pieces.clear();
                 continue;
             }
@@ -213,6 +233,10 @@ void opt_join(Opt* o, const Function& f, const View& v) {
             }
             if (inst.op == OP_LOAD) {
                 if (j->pieces.count) forget(j, place_of(j, inst.a, inst.type));
+                continue;
+            }
+            if (inst.sub) {
+                if (j->pieces.count) forget(j, place_of(j, inst.b, inst.type));
                 continue;
             }
             Piece p = {};

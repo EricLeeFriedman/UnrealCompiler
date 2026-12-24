@@ -38,6 +38,7 @@ void tables_begin(Module* m) {
     m->debug_globals.init(&m->arenas[next++]);
     m->metadata.init(&m->arenas[next++]);
     m->compile_unit = 0;
+    m->more_features = 0;
     UC_CHECK(next == sizeof(m->arenas) / sizeof(m->arenas[0]));
     m->comdats.init(&m->misc);
     m->param_attrs.init(&m->misc);
@@ -68,7 +69,7 @@ void tables_begin(Module* m) {
     m->variables.push(Variable{});
     m->comdats.push(Comdat{});
     m->param_attrs.push(ParamAttr{});
-    m->fn_attrs.push(FnAttr{});
+    m->fn_attrs.push(FnAttr{{}, FA_BUILD_FEATURES});
     static const Const fixed_consts[C_FIXED_COUNT] = {{CK_NONE, {}, 0, 0}, {CK_ZERO, {}, 0, 0}, {CK_UNDEF, {}, 0, 0}, {CK_POISON, {}, 0, 0}, {CK_NONE_TOKEN, {}, 0, 0}};
     m->consts.append(fixed_consts, C_FIXED_COUNT);
     m->addrs.push(ConstAddr{});

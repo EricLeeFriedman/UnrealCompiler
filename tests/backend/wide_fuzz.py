@@ -20,7 +20,7 @@ made of:
     atomic    interlocked operations and volatile variables
     loop      arrays on the stack, summed, filled, copied and searched, with counters of every width, up and down,
               with pointers that walk, a loop in a loop, and loops made of goto: some with two ways in, state machines,
-              switches into a loop, variables that change places each round
+              switches into a loop, variables that change places each round; memory of any size from the stack
 
 `--only int,float` leaves the other kinds out. Every program is defined behaviour in LLVM IR: a signed operation that
 could overflow (the generator keeps the range of every expression) is done on unsigned numbers, indices are masked,
@@ -159,7 +159,7 @@ class Program:
         if not self.kinds & {"int", "float", "vector"}:
             self.kinds.add(r.choice([k for k in ("int", "float", "vector") if k in kinds] or ["int"]))
         self.names = 0
-        self.indexing = False
+        self.indexing = self.handler = False
         self.structs = []
         self.functions = []  # (name, result type, parameter types)
         self.scalars = list(INTS) if "int" in self.kinds else r.sample(sorted(INTS), 3)
@@ -669,7 +669,7 @@ class Program:
         if "atomic" in kinds:
             choices += ["atomics"] * 3
         if "loop" in kinds:
-            choices += ["array"] * 2 + (["loops"] * 5 if level < 4 else [])
+            choices += ["array"] * 2 + ["frame"] + (["loops"] * 5 if level < 4 else [])
         if "vector" in kinds:
             choices += ["store"] * 4
         if "throw" in kinds:
@@ -882,8 +882,15 @@ class Program:
         return [f"auto {n} = [{how}]({type} {x}) -> {result} {{"] + body + ["};", f"h({n}({self.value(type, 2)}));", f"h({n}({self.value(type, 2)}));"]
 
     def s_try(self, level, loop, inner):
-        r = self.r
-        out = ["try {"] + inner() + [f"  raise({self.value('u32', 2)});"] + (inner() if r.random() < .5 else []) + ["}"]
+        r, body, handler = self.r, inner, self.handler
+
+        def inner():
+            self.handler = True
+            made = body()
+            self.handler = handler
+            return made
+
+        out = ["try {"] + body() + [f"  raise({self.value('u32', 2)});"] + (body() if r.random() < .5 else []) + ["}"]
         for type, use in r.sample((("i32", "{}"), ("f64", "{}"), ("Watch&", "{}.v"), ("Watch", "{}.v"), ("u16", "{}")), r.randint(0, 3)):
             e = self.name("e")
             if type == "Watch" and any("Watch&" in l for l in out):
@@ -926,6 +933,22 @@ class Program:
         some = ", ".join(self.value(type, 1) if r.random() < .3 else self.constant(type) for _ in range(r.randint(0, count)))
         self.scope.append((n, ("[", type, count)))
         return [f"{r.choice(('', '', 'alignas(16) '))}{type} {n}[{count}] = {{{some}}};"]
+
+    def s_frame(self, level, loop, inner):
+        """Memory of a size that is not known, or more of it than a page, from the stack."""
+        r, n, j = self.r, self.name("b"), self.name("j")
+        type, count = r.choice(self.types), r.choice((2, 4, 8, 16))
+        self.fixed.add(j)
+        self.scope.append((j, "i32"))
+        fill = f"for (i32 {j} = 0; {j} < {count}; {j}++) {n}[{j}] = {self.value(type, 1)};"
+        self.scope.pop()
+        size = f"({count} + ({self.integer(1).text} & 63))"
+        self.scope.append((n, ("[", type, count)))
+        if r.random() < .3 or self.handler:  # (a handler can't have memory of an unknown size)
+            at = r.choice((0, 300, 1000))
+            # (Elements far into a large array, by the name the rest of the program has for them.)
+            return [f"{type} large{n}[{at + count}]; {type}* {n} = large{n} + {at};", fill, f"h({n}[{r.randrange(count)}]);"]
+        return [f"{type}* {n} = ({type}*)__builtin_alloca({size} * sizeof({type}));", fill]
 
     def s_loops(self, level, loop, inner):
         r = self.r
@@ -1188,6 +1211,12 @@ def compare(args, folder, text, backends, frontends):
         if why:
             return "not made", why, frontend, ""
         expected = result(args, [reference])
+        # (LLVM's handlers don't find their way back when something is thrown in one and the function has an alloca of an
+        # unknown size: what it takes from the stack for a call there is not in the unwind information. Then our own code
+        # without the optimizer is what the others are compared with.)
+        by_llvm = expected[0] == 0 or "__builtin_alloca" not in text or build(args, "ours", module, reference) != ""
+        if not by_llvm:
+            expected = result(args, [reference])
         if expected[0] != 0:
             return "not made", f"the reference ends with {expected[0]}: {expected[2][:300]}", frontend, ""
         for backend in backends:
@@ -1200,7 +1229,7 @@ def compare(args, folder, text, backends, frontends):
             if got[:2] == expected[:2]:
                 continue
             build(args, "llvm-O2", module, os.path.join(folder, "llvm-O2.obj"))
-            if result(args, [os.path.join(folder, "llvm-O2.obj")])[:2] != expected[:2]:
+            if by_llvm and result(args, [os.path.join(folder, "llvm-O2.obj")])[:2] != expected[:2]:
                 same = result(args, [os.path.join(folder, "llvm-O2.obj")])[:2] == got[:2]
                 return "disputed", "LLVM -O2 differs from -O0 too" + (" and agrees with us" if same else ""), frontend, backend
             lines = [(a, b) for a, b in zip(expected[1].splitlines(), got[1].splitlines()) if a != b]

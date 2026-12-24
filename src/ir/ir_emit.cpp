@@ -34842,12 +34842,23 @@ void ir_look_over_prefix(Parser* p, Sema* s, Arena* out, Arena* scratch) {
     const Slice<u32> noted = noted_decls(s);
     p->look_noted.init(&p->arena, static_cast<u32>(noted.count));
     for (u32 decl : noted) p->look_noted.push(decl);
+    p->look_directives.init(&p->arena);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        if (p->decls.data[decl].kind == DeclKind::UsingDirective) p->look_directives.push(decl);
+    }
+    lambda_spans_fill(s);
+    const u32 gnu_words = gnu_words_written(s);
     IrStats stats = {};
     IrOptions options = {};
     options.no_debug_info = true;
     options.look_over = p;
     ir_emit_module(s, out, scratch, &stats, options);
     p->looked_over = p->decls.count;
+    p->look_lambdas.init(&p->arena, s->lambda_spans.count);
+    p->look_lambdas.append(s->lambda_spans.data, s->lambda_spans.count);
+    p->looked_nodes = p->nodes.count;
+    p->look_gnu_words = gnu_words;
+    p->looked_tokens = p->toks.count - 1;  // (the last, the end of the file, gives way to the tokens after the prefix)
 }
 
 }  // namespace uc

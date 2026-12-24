@@ -2557,6 +2557,7 @@ u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap) {
     u32 count = 0;
     if (cap == 0) return 0;
     out[count++] = decl;
+    if (s->declared_once.data[decl] != 0) return count;
     bool is_function = d.kind == DeclKind::Function;
     QualType type = is_function ? decl_type(s, decl, 0) : 0;
     if (is_function && (type == 0 || is_unresolved(s, type))) return count;
@@ -2604,6 +2605,7 @@ u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap) {
         QualType want = canonical(s, type);
         u32 start = *at - 1;
         u32 listed = s->overload_list.data[start];
+        bool all_known = true;
         for (u32 i = 0; i < listed && count < cap; ++i) {
             u32 x = s->overload_list.data[start + 1 + 2 * i];
             if (x == decl) continue;
@@ -2611,17 +2613,24 @@ u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap) {
             if (other == 0) {
                 // (Not known when listed, perhaps being read then: asked again.)
                 QualType now = decl_type(s, x, 0);
-                if (now == 0 || is_unresolved(s, now)) continue;
+                if (now == 0 || is_unresolved(s, now)) {
+                    all_known = false;
+                    continue;
+                }
                 other = canonical(s, now);
             }
             if (other != want) continue;
             if (d.name == kNameConversion) {
                 QualType a = conversion_target(s, decl, 0);
                 QualType b = conversion_target(s, x, 0);
-                if (a == 0 || b == 0 || canonical(s, a) != canonical(s, b)) continue;
+                if (a == 0 || b == 0 || canonical(s, a) != canonical(s, b)) {
+                    all_known = all_known && a != 0 && b != 0;
+                    continue;
+                }
             }
             out[count++] = x;
         }
+        if (count == 1 && all_known) s->declared_once.data[decl] = 1;
         return count;
     }
     u32 steps = 0;

@@ -231,6 +231,10 @@ their class, specializations, explicit instantiations, exported classes) share o
 So no pass goes over every declaration (or, for the lambdas of `decltype`s, every `decltype`)
 again for each specialization of a member template or each lambda named.
 
+The image has three more such lists, for what sema looks for in the whole translation unit: the
+using-directives, the lambdas (each with the tokens its body is between), and which of the words
+`sema_writes_gnu_attribute` is asked about are written in an `__attribute__`.
+
 With debug information the generator still goes over all of the prefix: what that makes is described.
 
 With `--pch-obj` (and `--ir`) on both steps, the prefix's exported functions are defined once,

@@ -695,46 +695,85 @@ Slice<u32> noted_decls(Sema* s) {
     return Slice<u32>{s->noted.data, s->noted.count};
 }
 
-bool sema_name_is_declared(Sema* s, u32 ident) {
+// Whether `d` is a variable or parameter of a block or function.
+static bool declared_in_block(const Parser* p, const Decl& d) {
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param) || d.scope == 0) return false;
+    const ScopeKind kind = p->scopes.data[d.scope].kind;
+    return kind == ScopeKind::Block || kind == ScopeKind::Function;
+}
+
+// What the declarations of `ident` that a lookup finds in the first scopes it is declared in tell: 0 if there are
+// none, 2 if they are all variables and parameters of blocks and functions, else 1, as in Sema::declared_names, which
+// holds every declaration and need not be made where this is enough. `*before`: whether one is at `tok` or before.
+static u32 declared_at_sight(const Parser* p, u32 ident, u32 tok, bool* before) {
+    *before = false;
+    if (ident >= p->name_scopes.count) return 0;
+    const NameScopes& in = p->name_scopes.data[ident];
+    u32 seen = 0;
+    for (u32 i = 0; i < in.count && i < 3; ++i) {
+        const u32* at = p->names.find((u64{in.scopes[i]} << 32) | ident);
+        if (at == nullptr || *at == 0) continue;
+        const Decl& d = p->decls.data[*at];
+        if (d.name != ident) continue;
+        *before = *before || d.tok <= tok;
+        if (declared_in_block(p, d)) seen = seen == 0 ? 2 : seen;
+        else seen = 1;
+    }
+    return seen;
+}
+
+// Fills Sema::declared_names and declared_first, from every declaration.
+static void name_tables_begin(Sema* s) {
+    if (s->declared_names_built) return;
     const Parser* p = s->p;
-    if (!s->declared_names_built) {
-        s->declared_names_built = true;
-        s->declared_names.init(&s->arena, 1 << 12);
-        s->declared_first.init(&s->arena, 1 << 12);
-        for (u32 d = 1; d < p->decls.count; ++d) {
-            const Decl& decl = p->decls.data[d];
-            if (decl.name == 0) continue;
-            const u32* first = s->declared_first.find(decl.name);
-            if (first == nullptr || decl.tok < *first) s->declared_first.put(decl.name, decl.tok);
-            // 2: only variables and parameters of blocks and functions so far; 1: anything else.
-            const bool local = (decl.kind == DeclKind::Var || decl.kind == DeclKind::Param) && decl.scope != 0 &&
-                               (p->scopes.data[decl.scope].kind == ScopeKind::Block || p->scopes.data[decl.scope].kind == ScopeKind::Function);
-            const u32* have = s->declared_names.find(decl.name);
-            if (have == nullptr || (!local && *have == 2)) s->declared_names.put(decl.name, local ? 2 : 1);
-        }
-        // (What an __if_exists that was stepped over may declare.)
-        for (u32 i = 0; i < p->skipped_groups.count; ++i) {
-            u32 depth = 0;
-            for (u32 t = p->skipped_groups.data[i]; t < p->toks.count; ++t) {
-                const PpToken& tok = p->toks.data[t];
-                depth += tok.kind == Tok::LBrace;
-                if (tok.kind == Tok::RBrace && --depth == 0) break;
-                if (tok.kind == Tok::Identifier && tok.reserved == 0) s->declared_names.put(tok.ident, 1);
-            }
+    s->declared_names_built = true;
+    s->declared_names.init(&s->arena, 1 << 12);
+    s->declared_first.init(&s->arena, 1 << 12);
+    for (u32 d = 1; d < p->decls.count; ++d) {
+        const Decl& decl = p->decls.data[d];
+        if (decl.name == 0) continue;
+        const u32* first = s->declared_first.find(decl.name);
+        if (first == nullptr || decl.tok < *first) s->declared_first.put(decl.name, decl.tok);
+        // 2: only variables and parameters of blocks and functions so far; 1: anything else.
+        const bool local = declared_in_block(p, decl);
+        const u32* have = s->declared_names.find(decl.name);
+        if (have == nullptr || (!local && *have == 2)) s->declared_names.put(decl.name, local ? 2 : 1);
+    }
+    // (What an __if_exists that was stepped over may declare.)
+    for (u32 i = 0; i < p->skipped_groups.count; ++i) {
+        u32 depth = 0;
+        for (u32 t = p->skipped_groups.data[i]; t < p->toks.count; ++t) {
+            const PpToken& tok = p->toks.data[t];
+            depth += tok.kind == Tok::LBrace;
+            if (tok.kind == Tok::RBrace && --depth == 0) break;
+            if (tok.kind == Tok::Identifier && tok.reserved == 0) s->declared_names.put(tok.ident, 1);
         }
     }
+}
+
+bool sema_name_is_declared(Sema* s, u32 ident) {
+    const Parser* p = s->p;
+    bool before = false;
+    if (!s->declared_names_built && declared_at_sight(p, ident, 0, &before) != 0) return true;
+    name_tables_begin(s);
     if (p->module_unit != 0) return true;  // (what a module exports is not read: any name may be declared there)
     return s->declared_names.find(ident) != nullptr;
 }
 
 bool sema_name_is_declared_outside_blocks(Sema* s, u32 ident) {
+    bool before = false;
+    if (!s->declared_names_built && declared_at_sight(s->p, ident, 0, &before) == 1) return true;
+    name_tables_begin(s);
     if (!sema_name_is_declared(s, ident)) return false;
     const u32* have = s->declared_names.find(ident);
     return have == nullptr || *have != 2;
 }
 
 bool sema_name_declared_only_after(Sema* s, u32 ident, u32 tok) {
-    if (!sema_name_is_declared(s, ident) || s->p->module_unit != 0) return false;
+    if (s->p->module_unit != 0) return false;
+    bool before = false;
+    if (!s->declared_names_built && declared_at_sight(s->p, ident, tok, &before) != 0 && before) return false;
+    name_tables_begin(s);
     const u32* first = s->declared_first.find(ident);
     return first != nullptr && *first > tok;
 }
@@ -920,9 +959,10 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->const_variable_blocks.init(&s->arena, 1 << 4);
     s->const_calls.init(&s->arena, 1 << 6);
     s->const_call_list.init(&s->arena);
-    s->lambda_nodes.init(&s->arena);
     s->lambda_spans.init(&s->arena);
     s->lambdas_around_lambdas.init(&s->arena);
+    s->declared_once.init_zero(&s->arena, p->decls.count);
+    s->param_needs.init_zero(&s->arena, p->decls.count);
     s->local_numbers.init(&s->arena);
     s->class_words.init(&s->arena, 1 << 10);
     s->destroyed.init(&s->arena, 1 << 10);

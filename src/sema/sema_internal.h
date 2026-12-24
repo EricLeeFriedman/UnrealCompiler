@@ -775,6 +775,10 @@ bool declares_comma_operator(Sema* s);
 // Whether the requires-clause after function `fn`'s declarator holds in `inst`: 1 (also if it
 // has none), 0, or -1 if it is not evaluated.
 bool has_trailing_requires(const Sema* s, u32 fn);
+// Fills Sema::lambda_spans with the lambdas of the nodes made since it was last asked to.
+void lambda_spans_fill(Sema* s);
+// Which of the words sema_writes_gnu_attribute knows the program writes in an "__attribute__" (Sema::gnu_words).
+u32 gnu_words_written(Sema* s);
 // Whether functions `a_fn` and `b_fn` have the same requires-clause after their declarators, written
 // alike, or neither has one: two declarations of one function, as far as that tells.
 bool same_trailing_clause(Sema* s, u32 a_fn, u32 b_fn);

@@ -76,6 +76,8 @@ same bytes with and without them; run that check before suspecting them.
   being there (a variable it defines, a function other object files can call, an exported class). A
   compile that starts from the image goes over the listed ones, and those its own source adds to,
   not over all: 6,400 of 395,000 for the largest shared PCH.
+  The image also lists the header's using-directives and lambdas, and which of a few
+  `__attribute__` words it writes, which sema otherwise looks for in every token and expression.
 - **When it is on:** in every compile without debug information that uses a precompiled header image. (With
   it, a declaration gone over may make a template's instance that is then described, so all are.)
 - **Turn it off:** with the image: `pch_image = 0` in `ucc.cfg`, or `UCC_NO_PCH_IMAGE=1`.

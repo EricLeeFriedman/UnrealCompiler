@@ -344,32 +344,39 @@ static u32 gnu_attribute_in(Sema* s, u32 first, u32 end, Str word) {
     return end;
 }
 
-bool sema_writes_gnu_attribute(Sema* s, Str word) {
-    static const char* const kWords[] = {"weak", "internal_linkage", "section", "sysv_abi", "naked", "mode"};
-    constexpr u32 kCount = sizeof(kWords) / sizeof(kWords[0]);
-    u32 at = 0;
-    while (at < kCount && !str_eq(word, str_from_cstr(kWords[at]))) ++at;
-    if (at == kCount) return true;
-    if (!s->gnu_words_built) {
-        s->gnu_words_built = true;
-        u32 count = s->p->toks.count;
-        for (u32 tok = 0; tok < count; ++tok) {
-            if (kw_at(s, tok) != Kw::attribute) continue;
-            u32 depth = 0;
-            for (u32 i = tok + 1; i < count; ++i) {
-                const PpToken& t = tok_at(s, i);
-                if (t.kind == Tok::LParen) ++depth;
-                else if (depth == 0 || (t.kind == Tok::RParen && --depth == 0)) break;
-                else if (depth == 2 && t.kind == Tok::Identifier) {
-                    Str name = ident_text(s, t.ident);
-                    for (u32 k = 0; k < kCount; ++k) {
-                        if (attribute_spells(name, str_from_cstr(kWords[k]))) s->gnu_words |= 1u << k;
-                    }
+// The words sema_writes_gnu_attribute answers for by looking, a bit each in Sema::gnu_words.
+static const char* const kGnuWords[] = {"weak", "internal_linkage", "section", "sysv_abi", "naked", "mode"};
+constexpr u32 kGnuWordCount = sizeof(kGnuWords) / sizeof(kGnuWords[0]);
+
+u32 gnu_words_written(Sema* s) {
+    if (s->gnu_words_built) return s->gnu_words;
+    s->gnu_words_built = true;
+    // (The prefix was looked through when its image was made.)
+    s->gnu_words = s->p->look_gnu_words;
+    const u32 count = s->p->toks.count;
+    for (u32 tok = s->p->looked_tokens; tok < count; ++tok) {
+        if (kw_at(s, tok) != Kw::attribute) continue;
+        u32 depth = 0;
+        for (u32 i = tok + 1; i < count; ++i) {
+            const PpToken& t = tok_at(s, i);
+            if (t.kind == Tok::LParen) ++depth;
+            else if (depth == 0 || (t.kind == Tok::RParen && --depth == 0)) break;
+            else if (depth == 2 && t.kind == Tok::Identifier) {
+                Str name = ident_text(s, t.ident);
+                for (u32 k = 0; k < kGnuWordCount; ++k) {
+                    if (attribute_spells(name, str_from_cstr(kGnuWords[k]))) s->gnu_words |= 1u << k;
                 }
             }
         }
     }
-    return (s->gnu_words & (1u << at)) != 0;
+    return s->gnu_words;
+}
+
+bool sema_writes_gnu_attribute(Sema* s, Str word) {
+    u32 at = 0;
+    while (at < kGnuWordCount && !str_eq(word, str_from_cstr(kGnuWords[at]))) ++at;
+    if (at == kGnuWordCount) return true;
+    return (gnu_words_written(s) & (1u << at)) != 0;
 }
 
 // GNU's "__attribute__((mode(DI)))" between `first` and `end`, on the integer type `type`: the

@@ -200,7 +200,16 @@ void drop_widening(FnCg* c) {
 bool is_whole_register(FnCg* c, Operand o) {
     if (!is_value(o)) return false;
     const Inst& inst = inst_at(c, op_payload(o) - 1);
-    return (inst.type == T_FLOAT || inst.type == T_DOUBLE) && inst.op >= OP_FADD && inst.op <= OP_FDIV;
+    if (inst.type != T_FLOAT && inst.type != T_DOUBLE) return false;
+    if (inst.op != OP_ARG) return inst.op >= OP_FADD && inst.op <= OP_FDIV;
+    // An argument is passed in one too, if it is among the first four, of which a result in memory may have one.
+    const u32 last = op_payload(o) - 1;
+    bool first = last < 3;
+    for (u32 k = 0; k < last && first; k++) {
+        const Type& t = c->m->types.data[inst_at(c, k).type];
+        first = t.kind == TY_PTR || t.kind == TY_FLOAT || t.kind == TY_DOUBLE || (t.kind == TY_INT && t.count <= 64);
+    }
+    return first;
 }
 
 // Whether vector constant `o` is zeroes, but for elements that may be anything.

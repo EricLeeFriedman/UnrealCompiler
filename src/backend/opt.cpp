@@ -838,6 +838,37 @@ void store_body(Opt* o, Function* f, const Body* b) {
     m->debug_notes.append(b->notes.data, b->notes.count);
 }
 
+// What is known of a function outside its code, which follows it from here on; and back, when its code is stored.
+void follow(Opt* o, const Function& f) {
+    const Module* m = o->m;
+    o->followed.init(o->scratch, f.debug_var_count + 1);
+    o->followed.push(f.coro_frame);
+    o->vars.init(o->scratch, f.debug_var_count);
+    o->vars.append(m->debug_vars.data + f.first_debug_var, f.debug_var_count);
+    for (const DebugVar& var : o->vars) o->followed.push(var.slot & DEBUG_VAR_IN_CORO ? 0 : op_value(var.slot + 1));
+}
+void store_followed(Opt* o, Function* f) {
+    Module* m = o->m;
+    f->coro_frame = o->followed.data[0];
+    u32 first_var = m->debug_vars.count;
+    for (u32 i = 0; i < o->vars.count; i++) {
+        DebugVar var = o->vars.data[i];
+        Operand slot = o->followed.data[i + 1];
+        if (!(var.slot & DEBUG_VAR_IN_CORO)) {
+            bool there = is_value(slot) && m->insts.data[f->first_inst + op_payload(slot) - 1].op == OP_ALLOCA;
+            var.slot = there ? op_payload(slot) - 1 : DEBUG_VAR_NO_SLOT;
+        }
+        m->debug_vars.push(var);
+    }
+    // (A slot that is left, but what was stored there is not, has nothing to show.)
+    for (u32 n = 0; n < f->debug_note_count; n++) {
+        const DebugNote& note = m->debug_notes.data[f->first_debug_note + n];
+        if (!(note.flags & NOTE_JOIN)) m->debug_vars.data[first_var + note.var].slot = DEBUG_VAR_NO_SLOT;
+    }
+    f->first_debug_var = first_var;
+    f->debug_var_count = o->vars.count;
+}
+
 constexpr u32 MOST_THREADED = 3;  // times that ways through a function are sought, as one found may show another
 
 void optimize_function(Driver* d, u32 index) {
@@ -849,11 +880,7 @@ void optimize_function(Driver* d, u32 index) {
         o->function = index;
         o->slots.init(o->scratch, 64);
         o->block_slots.init(o->scratch, 64);
-        o->followed.init(o->scratch, f->debug_var_count + 1);
-        o->followed.push(f->coro_frame);
-        o->vars.init(o->scratch, f->debug_var_count);
-        o->vars.append(m->debug_vars.data + f->first_debug_var, f->debug_var_count);
-        for (const DebugVar& var : o->vars) o->followed.push(var.slot & DEBUG_VAR_IN_CORO ? 0 : op_value(var.slot + 1));
+        follow(o, *f);
         View v = function_view(m, *f);
         Body bodies[6] = {}, unrolled[3] = {};
         if (opt_inline(o, v, &bodies[0], &f->personality)) v = body_view(&bodies[0], o);
@@ -888,30 +915,28 @@ void optimize_function(Driver* d, u32 index) {
         if (opt_compare(o, last, &compared)) last = &compared;
         if (opt_lanes(o, last, &halved)) last = &halved;
         store_body(o, f, last);
-        f->coro_frame = o->followed.data[0];
-        u32 first_var = m->debug_vars.count;
-        for (u32 i = 0; i < o->vars.count; i++) {
-            DebugVar var = o->vars.data[i];
-            Operand slot = o->followed.data[i + 1];
-            if (!(var.slot & DEBUG_VAR_IN_CORO)) {
-                bool there = is_value(slot) && m->insts.data[f->first_inst + op_payload(slot) - 1].op == OP_ALLOCA;
-                var.slot = there ? op_payload(slot) - 1 : DEBUG_VAR_NO_SLOT;
-            }
-            m->debug_vars.push(var);
-        }
-        // (A slot that is left, but what was stored there is not, has nothing to show.)
-        for (u32 n = 0; n < f->debug_note_count; n++) {
-            const DebugNote& note = m->debug_notes.data[f->first_debug_note + n];
-            if (!(note.flags & NOTE_JOIN)) m->debug_vars.data[first_var + note.var].slot = DEBUG_VAR_NO_SLOT;
-        }
-        f->first_debug_var = first_var;
-        f->debug_var_count = o->vars.count;
+        store_followed(o, f);
         temp_end(temp);
         // (These were in what was just given back.)
         o->slots.init(o->scratch);
         o->block_slots.init(o->scratch);
     }
     learn(d, index);
+}
+
+void pack_function(Opt* o, u32 index) {
+    Function* f = &o->m->functions.data[index];
+    Temp temp = temp_begin(o->scratch);
+    const Array<Operand*> slots = o->slots;
+    o->function = index;
+    follow(o, *f);
+    Body packed = {};
+    if (opt_pack(o, function_view(o->m, *f), &packed)) {
+        store_body(o, f, &packed);
+        store_followed(o, f);
+    }
+    o->slots = slots;
+    temp_end(temp);
 }
 
 bool may_drop(const Symbol& s) {
@@ -1068,7 +1093,7 @@ u32 math_symbol(Opt* o, TypeId type, bool root) {
 }
 
 bool opt_passes(const char* letters, u32* off) {
-    static constexpr char names[] = "ipfrlbudtjhwsacmkv";
+    static constexpr char names[] = "ipfrlbudtjhwsacmkvq";
     for (; *letters; letters++) {
         const char* at = strchr(names, *letters);
         if (!at) return false;
@@ -1099,6 +1124,7 @@ void opt_module(Module* m, const OptOptions& options, Arena* scratch, OptStats* 
     d->opt.slots.init(scratch, 256);
     for (u32 i = 1; i < m->functions.count; i++) {
         if (d->opt.info[i].skip) continue;
+        pack_function(&d->opt, i);
         opt_join(&d->opt, m->functions.data[i], function_view(m, m->functions.data[i]));
         if (!d->opt.info[i].has_pads) opt_tail(&d->opt, m->functions.data[i], function_view(m, m->functions.data[i]));
     }

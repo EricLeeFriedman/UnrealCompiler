@@ -285,6 +285,19 @@ transform multiplication over two arrays took half the time, and `hash` went fro
 When a vector of doubles is loaded, and a shuffle takes one half of it twice while something else wants it whole, as the product of two
 quaternions does, it is loaded a second time for these shuffles, and each of them reads memory itself. Nothing may write memory in between.
 
+**Numbers packed** (`opt_pack.cpp`). What is done alike to two doubles or four floats that lie next to each other is done to all of them at
+once, as `-O2` does: X and Y of a vector of three doubles are loaded, scaled, added and stored in one register, and Z by itself. It starts from
+stores to neighbouring places, those that follow each other most closely first, and from sums of two products, and goes from there to what the
+values are made of, as long as that is the same operation, loads of neighbouring places, constants, or one value for all. Anything else is put
+together from single numbers. A number that something else wants as well is taken out again. The instructions are counted with and without this, copies of
+registers and loads that are part of an operation included, and it is done when there are fewer. The sum in `x - n * (x | n)` costs more by itself, but it
+is made of the loads that the product needs too, so what costs little waits for another start in the same block that pays for it.
+Nothing between the first and the last of the loads or stores that become one may write or read the same memory. This is done when every function is
+finished, as in a function that is copied into another single members are easier to follow. A debugger is not told of a number that is in the middle of a vector.
+
+What a function writes its result to (`sret`) is taken to be none of the memory whose address it is passed, nor a variable, as clang has it with `noalias`: an
+assignment from a call that reads the variable goes through a temporary (`are_apart`, `opt_join.cpp`; all passes ask that).
+
 **Stores joined** (`opt_join.cpp`). Constants written to neighbouring places are written by one store: of up to eight bytes, or sixteen
 when they are zeroes (an empty string or array is a pointer and two counts) or one half is a number that takes a register of its own. Those
 sixteen are loaded from a constant. What is only loaded to be stored next to each other,
@@ -330,6 +343,7 @@ The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass ha
 | `m` | stores next to each other stay apart |
 | `k` | what a comparison gave is kept for the branches of other blocks that need it |
 | `v` | half of a vector that is wanted twice over is taken from the register that has the vector |
+| `q` | what is done alike to numbers next to each other is done to one after the other |
 | `j` | a jump to a block that only jumps on, or whose branch is decided by where one comes from, stays, and so does a branch on two tests joined by `and` or `or` |
 
 Changes the passes make count against `--opt-limit=N`. With a limit the optimizer stops changing things after
@@ -339,7 +353,7 @@ without our code generator, and a fault can be placed on one side or the other. 
 checked that every value is made before it is used on every way there (`--opt-check` for `compile`).
 
 The files: `opt.cpp` (the order, what is known of functions, what is dropped), `opt_inline.cpp`, `opt_rebuild.cpp`,
-`opt_fold.cpp`, `opt_vector.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_address.cpp`, `opt_compare.cpp`, `opt_lanes.cpp`, `opt_clean.cpp`, `opt_join.cpp`, `opt_tail.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
+`opt_fold.cpp`, `opt_vector.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_address.cpp`, `opt_compare.cpp`, `opt_lanes.cpp`, `opt_pack.cpp`, `opt_clean.cpp`, `opt_join.cpp`, `opt_tail.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
 modules made for each pass, with each pass off and with several limits.
 
 ## Variables for the debugger

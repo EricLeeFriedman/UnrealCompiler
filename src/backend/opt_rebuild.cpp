@@ -1326,14 +1326,6 @@ void find_loop_ends(Rebuild* r) {
         if (end) b = end - 1;
     }
 }
-// An object of its own: two of them are never the same memory.
-bool is_distinct(const Rebuild* r, Operand object) {
-    if (is_value(object)) return r->out->insts.data[op_payload(object) - 1].op == OP_ALLOCA;
-    if (op_kind(object) != OPK_GLOBAL) return false;
-    const Symbol& s = r->m->symbols.data[op_payload(object)];
-    return s.kind == SYM_VARIABLE && s.linkage != L_EXTERN_WEAK;
-}
-
 struct Where { Operand base, object; i64 offset; u64 size; };
 Where where_is(const Rebuild* r, Operand address, u64 size) {
     Where w = {};
@@ -1347,7 +1339,7 @@ bool may_overlap(const Rebuild* r, const Known& k, const Where& w) {
     if (k.base == w.base) return w.size > u64{1} << 40 || (k.offset < w.offset + static_cast<i64>(w.size) && w.offset < k.offset + static_cast<i64>(k.size));
     if (!k.object || !w.object || k.object == w.object) return true;
     if (is_local(r, k.object) || is_local(r, w.object)) return false;
-    return !(is_distinct(r, k.object) && is_distinct(r, w.object));
+    return !are_apart(r->m, r->out->insts.data, k.object, w.object);
 }
 void forget(Rebuild* r, const Where& w) {
     u32 kept = 0;

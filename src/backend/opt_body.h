@@ -197,6 +197,18 @@ u32 math_symbol(Opt* o, TypeId type, bool root);  // LLVM's own for the square r
 // The size of what is allocated, or false when it is not known here or not in the entry block.
 bool fixed_alloca(Opt* o, const Inst& inst, u64* size);
 
+// ---- what is in memory (opt_join.cpp) ---------------------------------------------------------------
+
+// What a load or store reaches: `size` bytes, `from` bytes behind `base`, which is in `object`.
+struct Place { Operand base, object; i64 from; u64 size; };
+UC_ASSERT_PLAIN_DATA(Place);
+Place place_of(Module* m, const Inst* insts, Operand address, TypeId t);
+bool may_overlap(const Module* m, const View& v, const Place& a, const Place& b);
+// Whether two objects, what addresses start from, are never the same memory: slots, variables, what is passed to the function.
+bool are_apart(const Module* m, const Inst* insts, Operand a, Operand b);
+inline bool is_plain(const Inst& inst) { return !(inst.flags & (MEM_VOLATILE | MEM_ORDER | MEM_GS | MEM_FS)); }  // (a load or store)
+u32 align_of(Module* m, const Inst& inst);  // of a load or store, as in its flags
+
 // ---- the passes -----------------------------------------------------------------------------------
 
 // Each reads `in` and writes `out`, but for one. False: there was nothing to do, and `out` was not touched.
@@ -219,7 +231,9 @@ bool opt_hoist(Opt* o, const View& in, Body* out);  // of what opt_clean wrote
 bool opt_address(Opt* o, Body* b, Body* out);  // of what the others wrote, as the last but three
 bool opt_compare(Opt* o, Body* b, Body* out);  // of that
 bool opt_lanes(Opt* o, Body* b, Body* out);  // of that, as the last
-// (These two in place, on the module, when all functions are done.)
+// These when all functions are done, as one that is copied into another is better copied as it was. The first is of what
+// store_body wrote, the others are in place, on the module.
+bool opt_pack(Opt* o, const View& in, Body* out);
 void opt_join(Opt* o, const Function& f, const View& v);
 void opt_tail(Opt* o, const Function& f, const View& v);
 

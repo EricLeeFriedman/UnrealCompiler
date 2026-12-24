@@ -3,7 +3,7 @@
 (docs/backend-testing.md).
 
     python3 tests/backend/wide_fuzz.py <ucc-backend> <ucc-objrun> --work <dir> [--clang <clang>] [--ucc-frontend <exe>]
-        [--seeds FROM TO | --seconds N] [--backends ours-opt,ours,ours-on-O2] [--only <kinds>] [--reduce] [-j N]
+        [--seeds FROM TO | --seconds N] [--backends ours-opt,ours,ours-on-O2,mixed] [--only <kinds>] [--reduce] [-j N]
 
 A program is made from its seed. It has a few structs, global arrays and functions, and what it computes goes into a
 checksum that each function prints as it goes on, so the first line that differs says where to look. What it is
@@ -43,6 +43,7 @@ import time
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "tools", "backend"))
 import backends  # noqa: E402
+import split_module  # noqa: E402
 CONFORMANCE = os.path.join(REPO, "tests", "conformance")
 SYSROOT = os.path.join(CONFORMANCE, "sysroot", "include")
 TARGET = "--target=x86_64-pc-windows-msvc"
@@ -1156,6 +1157,20 @@ def build(args, backend, module, obj):
     return "" if r.returncode == 0 else f"{backend} did not compile it ({r.returncode}): {(r.stdout + r.stderr)[:500]}"
 
 
+def build_mixed(args, module, obj):
+    """Half of the functions by us, with our optimizer, and the others by LLVM."""
+    with open(module, encoding="utf-8") as f:
+        whole = split_module.Module(f.read())
+    parts = whole.split(split_module.half(whole, 1))
+    for text, backend, to in zip(parts, ("llvm-O2", "ours-opt"), (obj + ".rest.obj", obj)):
+        with open(to + ".ll", "w", encoding="utf-8") as f:
+            f.write(text)
+        why = build(args, backend, to + ".ll", to)
+        if why:
+            return "mixed: " + why
+    return ""
+
+
 def result(args, objects):
     r = run(args.objrun, *objects, timeout=20)
     return r.returncode, r.stdout, r.stderr
@@ -1177,10 +1192,11 @@ def compare(args, folder, text, backends, frontends):
             return "not made", f"the reference ends with {expected[0]}: {expected[2][:300]}", frontend, ""
         for backend in backends:
             obj = os.path.join(folder, f"{backend}.obj")
-            why = build(args, backend, module, obj)
+            mixed = backend == "mixed"
+            why = build_mixed(args, module, obj) if mixed else build(args, backend, module, obj)
             if why:
-                return "not compiled", why, frontend, backend
-            got = result(args, [obj])
+                return "not made" if why.startswith("mixed: llvm") else "not compiled", why, frontend, backend
+            got = result(args, [obj, obj + ".rest.obj"] if mixed else [obj])
             if got[:2] == expected[:2]:
                 continue
             build(args, "llvm-O2", module, os.path.join(folder, "llvm-O2.obj"))
@@ -1295,7 +1311,7 @@ def main():
     p.add_argument("--work", required=True)
     p.add_argument("--clang", default="clang")
     p.add_argument("--ucc-frontend", help="also compile each program with our frontend")
-    p.add_argument("--backends", default="ours-opt", help="of ours-opt, ours and ours-on-O2, with commas (default ours-opt)")
+    p.add_argument("--backends", default="ours-opt", help="of ours-opt, ours, ours-on-O2 and mixed (half the functions ours-opt, the others LLVM -O2), with commas (default ours-opt)")
     p.add_argument("--opt-flags", default="", help="for ours-opt, as in --opt-flags=--no-pass=ir")
     p.add_argument("--only", default=",".join(KINDS), help="the kinds of code, with commas")
     p.add_argument("--seeds", nargs=2, type=int, default=(1, 101), metavar=("FROM", "TO"))

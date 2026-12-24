@@ -565,6 +565,8 @@ struct Expr {
                         // or a null pointer constant: where their types start in Sema::type_lists,
                         // + 1, each a reference for one that is not a prvalue (an lvalue's "T&", an
                         // xvalue's "T&&"), 0 for "{}"; 0 if not recorded
+    u32 list_deep_elems; // where some initializers are lists that hold something and some are none, "{*k, {0, 0}}", and list_elems
+                        // is 0: the types as there, 0 for a list, then as many numbers, how many each list has; 0 if not recorded
     u32 list_row_elems; // where every initializer is a list, "{{1, s}, {2, s}}": the types of what the first
                         // list_row_count of them hold, list_row_size each, as list_elems has them; 0 if
                         // not recorded

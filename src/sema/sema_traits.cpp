@@ -420,9 +420,11 @@ static bool befriends(Sema* s, u32 base, u32 key, u32 derived) {
         if (kw_at(s, t) != Kw::friend_) continue;
         Kw k = kw_at(s, t + 1);
         if (k != Kw::class_ && k != Kw::struct_) continue;
-        u32 name = t + 2;
+        u32 name = tok_is(s, t + 2, Tok::ColonColon) ? t + 3 : t + 2;
         while (name + 2 < sx->decl_end && tok_is(s, name + 1, Tok::ColonColon)) name += 2;
         u32 named = name < p->tok_ref.count ? p->tok_ref.data[name] : 0;
+        // (A class this declaration is the first to name: the one it declares, kept at "class".)
+        if (named == 0 && t + 1 < p->tok_ref.count) named = p->tok_ref.data[t + 1];
         if (named != 0 && p->decls.data[named].kind == DeclKind::Class && tag_key(s, named) == key) return true;
         // ("template <class A, class B> friend struct pair;": every instance of that template, which the parser has no
         // declaration for: by its name.)

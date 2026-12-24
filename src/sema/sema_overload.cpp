@@ -2410,19 +2410,24 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             for (u32 i = 0; i < arg.list_count; ++i) rows[i] = list_row(s, arg, i);
             if (constructors_in(s, target & ~kQualMask, rows, arg.list_count, true, true, true, false).kind == Overload::None) return conv_of(Rank::None);
         }
-        if (arg.list_count > 1 && arg.list_elems != 0) {
+        const u32 told_elems = arg.list_elems != 0 ? arg.list_elems : arg.list_deep_elems;
+        if (arg.list_count > 1 && told_elems != 0) {
             // (Initializers whose types are known, of a class none of whose constructors can take
             // them: "Add({Key, Value})" is not "Add(const FString&)", whose class has no
             // constructor from an FString and a pointer.)
             Expr elems[8] = {};
             for (u32 i = 0; i < arg.list_count; ++i) {
-                QualType held = s->type_lists.data[arg.list_elems - 1 + i];
+                QualType held = s->type_lists.data[told_elems - 1 + i];
                 if (held != 0) {
                     elems[i] = expr_of_declared(s, held, false);
                     elems[i].is_null = ((arg.list_nulls >> i) & 1u) != 0;
                 } else {
                     elems[i] = expr_of_declared(s, type_builtin(s, Builtin::Void), false);
                     elems[i].is_list = true;
+                    if (arg.list_elems == 0) {
+                        const u32 length = s->type_lists.data[told_elems - 1 + arg.list_count + i];
+                        elems[i].list_count = static_cast<u8>(length < 255 ? length : 255);
+                    }
                 }
             }
             OverloadResult made = constructors_in(s, target & ~kQualMask, elems, arg.list_count, true, true, true, false);

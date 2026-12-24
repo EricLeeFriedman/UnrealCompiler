@@ -28,7 +28,7 @@ L0:
 
 define internal <4 x float> @"lambda.2"(ptr %closure, <4 x float> %a0) {
 L0:
-  %v22 = alloca <4 x float>, align 1
+  %v22 = alloca <4 x float>, align 16
   store <4 x float> %a0, ptr %v22, align 1
   %t0 = load <4 x float>, ptr %v22, align 1
   ret <4 x float> %t0
@@ -48,7 +48,7 @@ L0:
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [1 x i8], align 1
-  %v24 = alloca <4 x float>, align 1
+  %v24 = alloca <4 x float>, align 16
   %v26 = alloca ptr, align 8
   store <4 x float> zeroinitializer, ptr %v24, align 1
   %t0 = sitofp i32 1 to float

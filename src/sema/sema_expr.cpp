@@ -22731,6 +22731,43 @@ static void check_static_assert(Sema* s, const StaticAssertNote& note) {
     if (!p->lang_c && names_something(p, note.node, 0) && plainly_valued(s, note.node, t.env, 0) && eval_number_node(s, note.node, t.env, &v, &why) && v.object == 0 && v.bits == 0) sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::StaticAssertFailed);
 }
 
+// "T<n> t;": an argument written in a declaration's specifiers for a template's number or enumeration parameter that is certainly no
+// constant. (Of a reference or pointer parameter the name of a variable is the argument itself.)
+static void check_template_numbers(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    for (u32 less = sx != nullptr ? sx->spec_first + 1 : 0; sx != nullptr && less < sx->spec_end; ++less) {
+        if (!tok_is(s, less, Tok::Less) || tok_at(s, less - 1).kind != Tok::Identifier || less - 1 >= p->tok_ref.count) continue;
+        const u32 named = p->tok_ref.data[less - 1];
+        if (named == 0 || (p->decls.data[named].kind != DeclKind::ClassTemplate && p->decls.data[named].kind != DeclKind::AliasTemplate)) continue;
+        const u32 end = template_args_end(s, less);
+        u32 params[16] = {};
+        const u32 count = template_params(s, named, params, 16);
+        u32 first = less + 1;
+        for (u32 i = 0, tok = less + 1; end > less && tok <= end && i < count; ++tok) {
+            const Tok kind = tok < end ? tok_at(s, tok).kind : Tok::Comma;
+            if (kind == Tok::LParen || kind == Tok::LSquare || kind == Tok::LBrace) {
+                tok = skip_group(s, tok, end) - 1;
+            } else if (kind == Tok::Less) {
+                const u32 after = skip_template_args(s, tok);
+                if (after > tok && after <= end) tok = after - 1;
+            } else if (kind == Tok::Comma) {
+                const Decl& param = p->decls.data[params[i]];
+                if (param.flags & kDeclPack) break;
+                const u32* node = param.kind == DeclKind::TemplateValueParam ? p->targ_nodes.find(first) : nullptr;
+                const QualType type = node != nullptr && *node != 0 ? decl_type(s, params[i], 0) : 0;
+                const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+                const bool number = c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin));
+                if (number && never_constant_node(s, *node, Env{0, decl}) == kNeverConstant) {
+                    sema_report(s, first, DiagSeverity::Error, DiagCode::NotConstantExpression);
+                }
+                ++i;
+                first = tok + 1;
+            }
+        }
+    }
+}
+
 // The bound of an array that may not have a variable length (at namespace or class scope, or of static storage) and an enumerator's
 // value and a bit-field's width, outside templates: an error where one is certainly no constant.
 static void check_constant_operands(Sema* s, u32 decl) {
@@ -22751,6 +22788,7 @@ static void check_constant_operands(Sema* s, u32 decl) {
         }
     }
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Typedef) return;
+    if (!decl_is_dependent(s, decl)) check_template_numbers(s, decl);
     // (A block's own array may have a variable length, as an extension, unless it is static or extern.)
     ScopeKind in = p->scopes.data[d.scope].kind;
     if (in != ScopeKind::Namespace && in != ScopeKind::Class && !(d.kind == DeclKind::Var && (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_)))) return;

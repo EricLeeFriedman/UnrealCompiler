@@ -344,6 +344,7 @@ struct Function {
     u32 cconv;
     u32 subprogram;                // the metadata node that describes it, plus one (Module::metadata)
     u32 first_debug_var, debug_var_count;  // in Module::debug_vars
+    u32 first_debug_note, debug_note_count;  // in Module::debug_notes
     Operand coro_frame;            // of a part of a coroutine: the value that is the address of the coroutine's frame
 };
 UC_ASSERT_PLAIN_DATA(Function);
@@ -390,21 +391,43 @@ enum Intrinsic : u8 { I_NOT = 0, I_OTHER, I_MEMCPY, I_MEMMOVE, I_MEMSET, I_DBG, 
 
 // ---- debug information ----------------------------------------------------------------------------
 
-// Where an instruction comes from (a DILocation). In a function that was inlined, the call it was
-// inlined at.
+// Where an instruction comes from (a DILocation).
 struct DebugLoc {
     u32 line;   // 0: none
     u32 scope;  // the metadata node of the function or block it is in, plus one
+    u32 site;   // where that function was inlined: in Module::debug_sites; 0: it was not
 };
 UC_ASSERT_PLAIN_DATA(DebugLoc);
+
+// A call that was replaced by the body of what it calls.
+struct DebugSite {
+    u32 function;  // that function: the metadata node that describes it, plus one
+    u32 loc;       // the call's line, in Module::debug_locs. It may be in a function that was inlined too.
+};
+UC_ASSERT_PLAIN_DATA(DebugSite);
 
 // A variable of the program that is in a stack slot (llvm.dbg.declare).
 struct DebugVar {
     u32 slot;  // the alloca: its instruction in the function; or with DEBUG_VAR_IN_CORO where it is in the coroutine's
                // frame (Function::coro_frame); or DEBUG_VAR_NO_SLOT
     u32 node;  // what describes it: a metadata node plus one; with DEBUG_VAR_POINTER when the slot has its address
+    u32 site;  // of a function that was inlined, where: in Module::debug_sites; else 0
 };
 UC_ASSERT_PLAIN_DATA(DebugVar);
+// From just before an instruction on, some bytes of a variable are a value: what the optimizer leaves of a variable whose
+// stack slot is gone (it writes these, nothing reads them from a file). No code depends on them.
+struct DebugNote {
+    u32 at;        // the instruction, in its function
+    u32 var;       // of the function's variables
+    Operand value; // 0: not known
+    u32 offset, size;
+    u32 flags;     // NOTE_*
+};
+UC_ASSERT_PLAIN_DATA(DebugNote);
+enum : u32 {
+    NOTE_JOIN = 1,  // the variable has not changed: here ways meet by which it came to have different values
+    NOTE_PART = 2,  // the variable has more bytes than these
+};
 constexpr u32 DEBUG_VAR_POINTER = 0x80000000, DEBUG_VAR_IN_CORO = 0x80000000, DEBUG_VAR_NO_SLOT = 0xFFFFFFFF;
 
 // A variable the module defines that a node describes (`!dbg`).
@@ -424,7 +447,7 @@ UC_ASSERT_PLAIN_DATA(ModuleDesc);
 
 struct Module {
     // Each table has an arena of its own, so each grows in place.
-    Arena arenas[25];
+    Arena arenas[27];
     Arena misc;  // small things read once: names, the hash indexes
     StringTable strings;  // symbol names, sections, attribute texts, comdat and type names
 
@@ -457,10 +480,12 @@ struct Module {
     Array<u32> attr_of_text;        // by StrId value: (the ParamAttr or FnAttr) or 0
     Array<Str> attr_groups;         // by group number: the text between the braces (data null: no such group)
     Array<Str> passthrough;         // module-level lines kept as they were and printed back: metadata, module asm
-    // Debug information, all five empty when the module has none that the object should have.
+    // Debug information, all six empty when the module has none that the object should have.
     Array<u32> inst_locs;           // beside insts: an entry of debug_locs (0: none)
     Array<DebugLoc> debug_locs;
+    Array<DebugSite> debug_sites;
     Array<DebugVar> debug_vars;     // of each function, in the order it declares them
+    Array<DebugNote> debug_notes;   // of each function, by instruction
     Array<DebugGlobal> debug_globals;
     Array<Str> metadata;            // by number: the node's whole line (data null: no such node). metadata.h reads it
     u32 compile_unit;               // the node of the first one, plus one

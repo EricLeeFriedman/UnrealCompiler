@@ -25,7 +25,8 @@ in ours (counted: the variable it reads is in a register, or its branch goes to 
 which block it is in (ours has a block once in the function and once in each funclet that has code of it; LLVM gives the
 variables of a block whose code is in several places to the block around it), and calls behind a branch on a
 constant that is never taken, which LLVM keeps at -O0 (counted too). What ours does not have: constants without storage, the variables of coroutines, the command line. LLVM's
-records for inlined calls and jump tables are passed over.
+records for jump tables are passed over. Of a module that has calls inlined already (from clang -O1 -g), so are those calls the same: which,
+their lines, their variables, and which are in which.
 
 Exit status 0 when nothing differs, 1 when something does, 2 when a file is not read.
 """
@@ -43,11 +44,11 @@ import compare_objects
 from compare_objects import BadObject
 
 SECTION, SECREL, REL32 = 10, 11, 4
-SYMBOLS, LINES, STRINGS, FILES = 0xF1, 0xF2, 0xF3, 0xF4
+SYMBOLS, LINES, STRINGS, FILES, INLINED = 0xF1, 0xF2, 0xF3, 0xF4, 0xF6
 S_FRAMEPROC, S_OBJNAME, S_THUNK32, S_COMPILE3, S_LPROC32_ID, S_GPROC32_ID, S_PROC_ID_END = 0x1012, 0x1101, 0x1102, 0x113C, 0x1146, 0x1147, 0x114F
-S_UDT, S_LOCAL, S_BUILDINFO, S_BLOCK32, S_END = 0x1108, 0x113E, 0x114C, 0x1103, 0x6
+S_UDT, S_LOCAL, S_BUILDINFO, S_BLOCK32, S_END, S_INLINESITE, S_INLINESITE_END = 0x1108, 0x113E, 0x114C, 0x1103, 0x6, 0x114D, 0x114E
 # Where a variable is, by the size of what comes before the stretch of code: in a register, in the frame, near a register.
-PLACES = {0x1141: 4, 0x1142: 4, 0x1145: 8}
+PLACES = {0x1141: 4, 0x1142: 4, 0x1143: 8, 0x1145: 8}
 S_GLOBALS = {0x110C: "data of this module", 0x110D: "data", 0x1112: "thread data of this module", 0x1113: "thread data"}
 S_PLACES = range(0x113F, 0x1146)
 IS_PARAMETER, IS_OPTIMIZED_OUT = 1, 0x100
@@ -58,7 +59,55 @@ HAS_FRAME_POINTER = 1
 
 
 class Function:
-    __slots__ = ("symbol", "kind", "name", "size", "flags", "frame", "lines", "section", "start", "code", "type", "locals", "named", "statics", "blocks")
+    __slots__ = ("symbol", "kind", "name", "size", "flags", "frame", "lines", "section", "start", "code", "type", "locals", "places", "named", "statics", "blocks", "sites")
+
+
+class Site:
+    """A call that was inlined: what was, its variables, the calls inlined into it, and its code: [(offset, size, file, line)]."""
+    __slots__ = ("function", "code", "locals", "places", "sites", "steps")
+
+
+def packed_numbers(data):
+    """The numbers in the bytes that say which code an inlined call became, up to the zeros that fill the record."""
+    numbers, at = [], 0
+    while at < len(data):
+        size = 1 if data[at] < 0x80 else 2 if data[at] < 0xC0 else 4
+        numbers.append(int.from_bytes(data[at:at + size], "big") & (1 << (7, 14, 0, 29)[size - 1]) - 1)
+        at += size
+    return numbers
+
+
+def site_code(steps, file, line):
+    """The code of an inlined call, from the numbers of its record and the place of the function."""
+    code, at, size, k = [], 0, None, 0
+
+    def begin(distance):
+        nonlocal at
+        if code and code[-1][1] is None:   # (it goes on with another line)
+            code[-1][1] = distance
+        at += distance
+        code.append([at, None, file, line])
+
+    while k < len(steps) and steps[k]:
+        what, value = steps[k], steps[k + 1]
+        k += 2
+        if what == 3:
+            begin(value)
+        elif what == 4:
+            code[-1][1] = value
+            at += value
+        elif what == 5:
+            file = value
+        elif what in (6, 11):
+            step = value >> 4 if what == 11 else value
+            line += -(step >> 1) if step & 1 else step >> 1
+            if what == 11:
+                begin(value & 15)
+        else:
+            raise BadObject("an inlined call with a step of kind %d" % what)
+    if any(steps[k:]) or any(size is None for _, size, _, _ in code):
+        raise BadObject("an inlined call whose code does not end")
+    return [tuple(c) for c in code]
 
 
 class DebugInfo:
@@ -69,6 +118,7 @@ class DebugInfo:
         self.strict = strict
         self.compiler = None
         self.functions = {}
+        self.inlined = {}    # by the number of a function that was inlined somewhere: its file and line
         self.files = {}      # by offset in the table of files
         self.strings = b""
         self.placeless = 0   # variables that are said to be optimized out
@@ -84,6 +134,8 @@ class DebugInfo:
         for at, (string, kind, checksum) in self.files.items():
             files[at] = (self.strings[string:self.strings.index(b"\0", string)].decode("utf-8", "surrogateescape"), kind, checksum)
         self.files = files
+        for f in self.functions.values():
+            self.finish_sites(f, f.sites)
         for symbol, size, runs in tables:
             f = self.functions.get(symbol)
             if f is None:
@@ -94,6 +146,22 @@ class DebugInfo:
             offsets = [at for at, _, _ in f.lines]
             if offsets != sorted(offsets) or (strict and len(set(offsets)) != len(offsets)) or (offsets and offsets[-1] >= size):
                 raise BadObject("the lines of %s are not in order, or outside it" % symbol)
+
+    def finish_sites(self, f, sites, around=None):
+        """Finds where the code of inlined calls is, now that it is known where the functions are written."""
+        for site in sites:
+            if site.function not in self.inlined:
+                raise BadObject("%s: a function that was inlined is nowhere" % f.symbol)
+            code = site_code(site.steps, *self.inlined[site.function])
+            site.code = [(at, size, self.files[file][0], line) for at, size, file, line in code]
+            if self.strict:
+                ends = [at + size for at, size, _, _ in site.code]
+                if not code or any(size <= 0 for _, size, _, _ in code) or ends[-1] > f.size or any(end > c[0] for end, c in zip(ends, site.code[1:])):
+                    raise BadObject("%s: the code of an inlined call is not in order, or outside it" % f.symbol)
+                covered = {b for at, size, _, _ in site.code for b in range(at, at + size)}
+                if around is not None and not covered <= around:
+                    raise BadObject("%s: an inlined call is outside the one it is in" % f.symbol)
+            self.finish_sites(f, site.sites, covered if self.strict else None)
 
     def read_types(self):
         self.types, self.hashes = [], []
@@ -178,6 +246,11 @@ class DebugInfo:
                     string, length, checksum = struct.unpack_from("<IBB", data, p)
                     self.files[p - start] = (string, checksum, data[p + 6:p + 6 + length])
                     p += (6 + length + 3) & ~3
+            elif kind == INLINED:
+                if struct.unpack_from("<I", data, start)[0] or (size - 4) % 12:
+                    raise BadObject("a list of inlined functions of another form")
+                for function, file, line in struct.iter_unpack("<III", data[start + 4:end]):
+                    self.inlined[self.type_number(function)] = (file, line)
             elif kind == STRINGS:
                 self.strings = data[start:end]
             elif self.strict:
@@ -189,7 +262,7 @@ class DebugInfo:
             raise BadObject("a relocation in .debug$S that is not a function's address")
 
     def read_symbols(self, s, data, at, end, place):
-        inside, placed, around = None, True, []   # (around: the blocks at hand, innermost last, each its start, its end, and what is in it)
+        inside, placed, around, sites = None, True, [], []   # (around: the blocks at hand, innermost last, each its start, its end, and what is in it; sites: inlined calls)
         while at < end:
             length, kind = struct.unpack_from("<HH", data, at)
             p, following = at + 4, at + 2 + length
@@ -204,7 +277,8 @@ class DebugInfo:
 
             if kind in (S_GPROC32_ID, S_LPROC32_ID, S_THUNK32):
                 f = inside = Function()
-                f.kind, f.lines, f.frame, f.flags, f.type, f.locals, f.named, f.statics = kind, [], None, 0, 0, [], set(), []
+                f.kind, f.lines, f.frame, f.flags, f.type, f.locals, f.places, f.named, f.statics = kind, [], None, 0, 0, [], [], set(), []
+                f.sites = []
                 f.blocks = []   # what is in each block: names of variables, and lists for the blocks in it
                 if kind == S_THUNK32:
                     symbol, offset = place(p + 12)
@@ -231,6 +305,17 @@ class DebugInfo:
             elif kind == S_FRAMEPROC:
                 values = struct.unpack_from("<IIIIIHI", data, p)
                 inside.frame = values[6]
+            elif kind == S_INLINESITE:
+                site = Site()
+                site.function, = struct.unpack_from("<I", data, p + 8)
+                site.steps, site.locals, site.places, site.sites = packed_numbers(data[p + 12:following]), [], [], []
+                (sites[-1] if sites else inside).sites.append(site)
+                sites.append(site)
+                self.type_number(site.function)
+            elif kind == S_INLINESITE_END:
+                if not sites:
+                    raise BadObject("the end of no inlined call")
+                sites.pop()
             elif kind == S_BLOCK32:
                 symbol, start = place(p + 12)
                 block = (start, start + struct.unpack_from("<I", data, p + 8)[0], [])
@@ -248,13 +333,22 @@ class DebugInfo:
                 number, flags = struct.unpack_from("<IH", data, p)
                 if around:
                     around[-1][2].append(text(p + 6))
-                inside.locals.append((text(p + 6), self.type_number(number), flags & IS_PARAMETER))
+                (sites[-1] if sites else inside).places.append([])
+                (sites[-1] if sites else inside).locals.append((text(p + 6), self.type_number(number), flags & IS_PARAMETER))
                 placed = bool(flags & IS_OPTIMIZED_OUT)
                 self.placeless += placed
             elif kind in S_PLACES and (self.strict or kind in PLACES):
                 start = p + PLACES[kind]
                 symbol, offset = place(start)
                 size, = struct.unpack_from("<H", data, start + 6)
+                pieces, begins = [], 0
+                for gap in range(start + 8, following - 3, 4):   # (the record may end with two bytes that fill it)
+                    skipped, length = struct.unpack_from("<HH", data, gap)
+                    if self.strict and (skipped <= begins and skipped or not length or skipped + length >= size):
+                        raise BadObject("%s: a variable has gaps that are not in order" % inside.symbol)
+                    pieces.append((begins, skipped))
+                    begins = skipped + length
+                (sites[-1] if sites else inside).places[-1] += [(kind, bytes(data[p:start]), offset + a, offset + b) for a, b in (*pieces, (begins, size))]
                 low, high = around[-1][:2] if around else (0, inside.size)
                 if self.strict and (symbol.name != inside.symbol or offset < low or offset + size > high):
                     raise BadObject("%s: a variable is outside its function or block" % inside.symbol)
@@ -276,8 +370,8 @@ class DebugInfo:
             elif kind == S_BUILDINFO:
                 self.build = self.type_number(struct.unpack_from("<I", data, p)[0])
             elif kind == S_PROC_ID_END:
-                if inside is None or around:
-                    raise BadObject("the end of no function, or of one with a block that has no end")
+                if inside is None or around or sites:
+                    raise BadObject("the end of no function, or of one with a block or an inlined call that has no end")
                 inside = None
             elif kind == S_COMPILE3:
                 flags, machine, f0, f1, f2, f3, *_ = struct.unpack_from("<IH8H", data, p)
@@ -331,6 +425,20 @@ def module_lines(text):
         lines[scope].add(int(line))
     return {(quoted or bare): lines[int(node)]
             for quoted, bare, node in re.findall(r'^define [^@]*@(?:"([^"]*)"|([\w.$]+))\(.*!dbg !(\d+) .*\{$', text, re.M)}
+
+
+def sites_of(info, sites):
+    """What was inlined, with its variables, and what was inlined into that."""
+    return sorted(((info.type_key(s.function), sorted({(name, str(info.type_key(number)), p) for name, number, p in s.locals}), sites_of(info, s.sites))
+                   for s in sites), key=str)
+
+
+def site_lines(info, sites, found):
+    """By function that was inlined: the lines its code is on."""
+    for s in sites:
+        found[info.type_key(s.function)].update(c[2:] for c in s.code)
+        site_lines(info, s.sites, found)
+    return found
 
 
 def same_type(ours, theirs):
@@ -411,10 +519,15 @@ def compare(ours, theirs, text=""):
             variables = [(name, info.type_key(number), parameter) for name, number, parameter in f.locals]
             described.append((("type", info.type_key(f.type)), ("types", {(name, info.type_key(number)) for name, number in f.named}),
                               ("parameters", [v for v in variables if v[2]]), ("variables", {v for v in variables if not v[2]}),
+                              ("inlined calls", sites_of(info, f.sites)),
                               ("static variables", {(v[0], info.type_key(v[1])) + v[2:5] for v in f.statics})))
         for (what, x), (_, y) in zip(*described):
             if x != y:
                 out.append("%s: its %s: %s, not %s" % (symbol, what, x, y))
+        x, y = (site_lines(info, f.sites, collections.defaultdict(set)) for info, f in ((ours, a), (theirs, b)))
+        wrong = {function: sorted(found - y[function]) for function, found in x.items() if found - y[function]}
+        if wrong:
+            out.append("%s: lines of inlined calls LLVM does not have: %s" % (symbol, wrong))
         x, y = ours.calls(a), theirs.calls(b)
         count_x, count_y = collections.Counter(), collections.Counter()
         for count, calls in ((count_x, x), (count_y, y)):

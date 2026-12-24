@@ -20,7 +20,7 @@ parts are, what is not generated yet, and how it is tested.
 | `cg_asm.cpp`, `asm_text.cpp` | Inline assembly: its operands and registers; the assembler for its text |
 | `x64.h`, `x64.cpp` | The encoder: a function for each shape of instruction |
 | `coff.h`, `coff.cpp` | The object writer: sections, COMDATs, symbols, relocations, `.pdata` and `.xdata` |
-| `codeview.h`, `codeview.cpp`, `codeview_types.h`, `codeview_types.cpp`, `blake3.h`, `blake3.cpp`, `metadata.h`, `metadata.cpp` | [Debug information](#debug-information): the symbols, the types, the hash of a type, and reading the metadata nodes they come from |
+| `cg_debug.cpp`, `codeview.h`, `codeview.cpp`, `codeview_types.h`, `codeview_types.cpp`, `blake3.h`, `blake3.cpp`, `metadata.h`, `metadata.cpp` | [Debug information](#debug-information): the symbols, the types, the hash of a type, and reading the metadata nodes they come from |
 | `coro.h`, `coro.cpp` | Before all of it: coroutines made into ordinary functions ([coroutines.md](coroutines.md)) |
 | `compile.h`, `compile.cpp` | The steps in a row, as `ucc.exe` calls them with `UCC_BACKEND=ours` ([the switch](../self-host.md#the-switch)); and the command: many modules in one run, each `module.ll -o object.obj` |
 
@@ -172,11 +172,22 @@ everything else in the object are the same with and without them.
   register between the first and the last block that use it (`write_var_places`). A funclet finds
   those in the frame through `rbp`. A coroutine's are at an offset from its own frame, whose
   address is in a callee-saved register.
+- **Variables of optimized code.** The optimizer makes most variables into values and notes which one a variable, or a
+  member of it, is from which instruction on (`Module::debug_notes`, [optimizer.md](optimizer.md#variables-for-the-debugger)). `cg_debug.cpp`
+  carries that from block to block: where a block starts, a variable is what it is by every way there, or the phi of
+  those. While the code is generated it looks up where each such value is, a register or the frame, and writes from
+  where to where (`Codegen::var_ranges`, `S_DEFRANGE_*`; what is in one place several times is one record with gaps). A value is
+  gone when nothing needs it any more, and its variable is then "optimized out" until it changes. Nothing here has any
+  influence on the code.
 - **Blocks.** A variable declared in a block inside the function (a loop, an `if`, a handler) is in a record of
   that block (`S_BLOCK32`), so a debugger shows it only there and two loops can each have an `i`. The frontend describes the blocks
   that declare something, and each instruction's line says which block it is in. A block's code is from its first instruction to its
   last (`read_scopes`); one that has code in funclets too, as of a destructor or a handler in it, has a record for each part of
   the function. A block that has no code is not there.
+- **Inlined calls.** Each copied instruction keeps its own line and says at which call its function was inlined
+  (`DebugLoc::site`, `Module::debug_sites`; from our optimizer or from the module's maker). A call has a record (`S_INLINESITE`) with the
+  code it became and the lines of it, the function's variables, and the calls inlined into it in turn; a list says where each such function
+  is written. So a call stack shows the inlined functions, and one can step into them. The function's own line table has the line of the outermost call there.
 - **Types** (`codeview_types.cpp`) are the records LLVM writes, in its order, so that a class
   described by an object of either backend is the same class to the linker.
 - **Hashes** (`.debug$H`), when the module has the `CodeViewGHash` flag: of each type, by which
@@ -189,8 +200,8 @@ everything else in the object are the same with and without them.
 - In a coroutine, a handler does not find the variables that outlive a suspension, nor does a part so short that it
   keeps the address of the frame in no register (`.destroy`): only a record that LLVM's linker drops could say where they are.
 - Constants that have no storage, which our frontend does not describe either.
-- Columns, the command line in the build record, which calls were inlined into a function by the
-  module's maker (the line is that of the outermost call), annotations, heap allocation sites and
+- Columns, the command line in the build record, the blocks inside an inlined function (its variables are all the function's,
+  as LLVM has it), annotations, heap allocation sites and
   jump table records.
 
 **What differs from LLVM's on purpose.** LLVM gives the variables of a block whose code is in several places to the block
@@ -224,8 +235,11 @@ python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good l
   code with LLVM's object: data bytes, relocations, sections, COMDATs, symbols.
 - **Debug information.** `compare_debug_info.py` compares it with LLVM's for the same module: the
   functions, their names and flags, the source files, the first line of each function, the line of
-  every call, every type and its hash, each function's variables and their types, and the global variables. `debug_info_test.py`, one of the repository's tests, checks on every recorded module that it is well formed and
-  changes nothing else in the object. `debugger_test.py` runs a program in the Windows debugger, steps through it and reads its variables, the global ones too.
+  every call, every type and its hash, each function's variables and their types, and the global variables, and of a module with calls
+  that were inlined already, which those are, their lines and their variables. `debug_info_test.py`, one of the repository's tests, checks on every recorded module that it is well formed and
+  changes nothing else in the object, optimized or not; given a folder, on the C and C++ files in it too. `variable_test.py` makes C++ programs that stop in many places, reads each variable
+  of the optimized program from the registers and the stack by its records, and compares it with what the program without
+  optimization says it is: a variable may be missing, never wrong. `debugger_test.py` runs a program in the Windows debugger, steps through it and reads its variables, the global ones too.
 - **`__vectorcall`.** `vectorcall_test.py` makes C functions with random parameters and results, and
   has our objects call LLVM's and LLVM's call ours.
 - **Vectors.** `vector_test.py` makes functions of one random vector operation each, and loops with more

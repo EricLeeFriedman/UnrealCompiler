@@ -15,8 +15,14 @@ struct View {
     const Block* blocks;
     const u32* locs;  // beside insts, or null
     u32 inst_count, block_count, arg_count;
+    Slice<const DebugNote> notes;  // by instruction; `var` is an entry of Opt::vars
+    bool noted;                    // what is written from this has notes too
 };
 UC_ASSERT_PLAIN_DATA(View);
+
+// Before instruction `at` of what a pass writes the code goes through where `from` was, of which nothing is left.
+struct Passed { u32 at, from; };
+UC_ASSERT_PLAIN_DATA(Passed);
 
 // A function's code as a pass writes it. Everything is in the scratch arena, and may move while it grows:
 // a place in it that is filled in later is remembered by its word (word_of).
@@ -26,6 +32,10 @@ struct Body {
     Array<Block> blocks;
     Array<u32> locs;  // beside insts, when the module has line numbers
     u32 arg_count;
+    // When the function has variables of the program (Opt::vars). No pass may decide anything by these.
+    Array<DebugNote> notes;
+    Array<u32> from;  // beside insts: the instruction that body_copy copied, plus one, or 0
+    Array<Passed> passed;  // in the order of `at`
 };
 UC_ASSERT_PLAIN_DATA(Body);
 
@@ -65,6 +75,7 @@ struct Opt {
     u32 function;        // the one being rewritten
     // Values outside the code that follow it: the coroutine's frame, then the slot of each variable a debugger knows.
     Array<Operand> followed;
+    Array<DebugVar> vars;     // those variables, with the ones of what was inlined; `slot` is as it was before
     Operand* replaced;        // by instruction opt_rebuild wrote: the value to use instead, or 0
     Array<Operand*> slots;    // of the instruction at hand
     Array<u32*> block_slots;
@@ -97,7 +108,23 @@ inline Inst make_inst(u8 op, TypeId type, Operand a, Operand b) {
 }
 inline u32 body_put(Body* b, const Inst& inst, u32 loc) {
     if (b->locs.arena) b->locs.push(loc);
+    if (b->from.arena) b->from.push(0);
     return b->insts.push(inst);
+}
+// As it, of one that stands for instruction `from` of what the pass reads, at the same place.
+inline u32 body_put_for(Body* b, const Inst& inst, u32 loc, u32 from) {
+    const u32 at = body_put(b, inst, loc);
+    if (b->from.arena) b->from.data[at] = from + 1;
+    return at;
+}
+// Instruction `from`, the end of a block, is not written: what follows goes on where it went. (The notes before it are kept so.)
+inline void body_pass(Body* b, u32 from) {
+    if (b->from.arena) b->passed.push(Passed{b->insts.count, from});
+}
+inline void body_truncate(Body* b, u32 insts) {
+    b->insts.truncate(insts);
+    if (b->locs.arena) b->locs.truncate(insts);
+    if (b->from.arena) b->from.truncate(insts);
 }
 inline void body_open(Body* b) { b->blocks.push(Block{b->insts.count, 0}); }
 inline void body_close(Body* b) {
@@ -106,6 +133,15 @@ inline void body_close(Body* b) {
 }
 // Copies an instruction with its extra words. Its operands and blocks are still those of `from`.
 u32 body_copy(Opt* o, Body* b, const View& from, u32 inst, u32 loc);
+
+// At the end of a pass that wrote `out` with body_copy: what is outside the code follows it. `map`: by instruction of `in`,
+// its value in `out`, or 0; null: the same. `aside` (or null): by block of `in`, whether its code now runs on other ways too.
+//
+// A note goes with the instruction it is before, or the next one of its block that is left. When its value is not in
+// `out`, or there are several and none in the block the note goes to, the variable is not known from there on.
+void carry_over(Opt* o, const View& in, Body* out, const Operand* map, const u8* aside);
+// (For a pass that changes `b` in place.) What goes to `to` no longer goes through `block`, whose notes are lost.
+void forget_notes(Opt* o, Body* b, u32 block, u32 to);
 
 // A 32-bit word of a body: of an instruction, or with WORD_EXTRA an extra word.
 constexpr u32 WORD_EXTRA = 0x80000000;

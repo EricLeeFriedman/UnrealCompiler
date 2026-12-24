@@ -5,7 +5,8 @@
 // way back from a use stops at a block that was reached before, so a variable costs as many steps as
 // there are blocks it is live in. What the program changes itself (an alloca) has its register for
 // whole blocks, from the first that uses it to the last: what a debugger is told, and what a load
-// that is still to be used may read.
+// that is still to be used may read. In code that nobody optimized it keeps it to the function's end, where a debugger may
+// still ask for it.
 //
 // Two values may share a register although one is made where the other ends: at an instruction that
 // reads everything before it writes its result, and where a phi is given that very value. Each value
@@ -25,11 +26,6 @@ constexpr u32 LENT_XMMS = reg_bit(XMM0) | reg_bit(XMM1) | reg_bit(XMM2) | reg_bi
 constexpr u32 LENT = LENT_GPRS | LENT_XMMS;
 constexpr u32 MOST_VARS = 512;  // past the few hundred that matter most, no register is looked for
 
-// Instructions of one block, both ends included, that a register is taken for.
-struct Piece {
-    u32 first, last, var, next;
-    u32 way;  // for a phi that is only written there, on the way to its block: that block's position + 1
-};
 // Instructions of the block at `position` where the variable at hand is live.
 struct Part { u32 position, first, last, way; };
 
@@ -40,7 +36,7 @@ struct Registers {
     u32* first_pred;         // by position: where its predecessors start in `preds`, one more at the end
     u32* preds;              // positions
     Stretches stretches;     // whole blocks a register is taken for
-    Array<Piece> pieces;
+    Array<VarPiece> pieces;
     u32* piece_heads;        // by position
     u32* busy;               // by position: registers with a piece there
     // Of the variable at hand.
@@ -58,21 +54,12 @@ struct Registers {
     u32 kept;                // of these, those of arguments that have no variable, or may end up without, and stay there until they are used
 };
 
-constexpr Reg ARG_GPR[4] = {RCX, RDX, R8, R9}, ARG_XMM[4] = {XMM0, XMM1, XMM2, XMM3};
-
 // Where the function's arguments are when it starts.
 void find_arguments(Registers* r) {
     FnCg* c = r->c;
     r->full = r->kept = LENT & ~reg_bit(RAX) & ~reg_bit(R10);  // (when it is not as simple as that)
     r->argument_count = 0;
-    if (c->f->cconv == CC_VECTORCALL) return;
-    const Symbol& symbol = c->m->symbols[c->f->symbol];
-    if (returns_in_memory(c, c->m->type_members[c->m->types[symbol.type].elem])) return;  // (its address is the first)
-    for (u32 k = 0; k < c->f->arg_count; k++) {
-        const TyInfo ti = type_info(c, c->insts[k].type);
-        if (ti.kind != TY_INT && ti.kind != TY_PTR && ti.kind != TY_FLOAT && ti.kind != TY_DOUBLE) return;
-        if (ti.cls == C_MEM) return;
-    }
+    if (!arguments_are_simple(c)) return;
     r->full = r->kept = 0;
     for (u32 k = 0; k < c->f->arg_count && k < 4; k++) {
         const Value& v = c->values[k];
@@ -244,7 +231,7 @@ u32 taken_registers(Registers* r, u32 n, u32 set) {
     for (const Part& part : r->parts) {
         if (!(r->busy[part.position] & set & ~taken)) continue;
         for (u32 k = r->piece_heads[part.position]; k; k = r->pieces[k].next) {
-            const Piece& piece = r->pieces[k];
+            const VarPiece& piece = r->pieces[k];
             u32 bit = reg_bit(c->vars[piece.var].reg);
             if (!(bit & set) || (bit & taken)) continue;
             u32 first = max_of(part.first, piece.first), last = min_of(part.last, piece.last);
@@ -486,6 +473,18 @@ u32 shared_registers(Registers* r, u32 n, u32 set, const u32* lendable) {
 
 }  // namespace
 
+bool arguments_are_simple(FnCg* c) {
+    if (c->f->cconv == CC_VECTORCALL) return false;
+    const Symbol& symbol = c->m->symbols[c->f->symbol];
+    if (returns_in_memory(c, c->m->type_members[c->m->types[symbol.type].elem])) return false;  // (its address is the first)
+    for (u32 k = 0; k < c->f->arg_count; k++) {
+        const TyInfo ti = type_info(c, c->insts[k].type);
+        if (ti.kind != TY_INT && ti.kind != TY_PTR && ti.kind != TY_FLOAT && ti.kind != TY_DOUBLE) return false;
+        if (ti.cls == C_MEM) return false;
+    }
+    return true;
+}
+
 bool take_stretch(Stretches* s, Reg r, u32 first, u32 last) {
     for (u32 k = s->heads[r]; k; k = s->list[k].next) {
         if (s->list[k].first <= last && first <= s->list[k].last) return false;
@@ -521,7 +520,7 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         sort_uses(r, uses);
         find_preds(r);
         r->pieces.init(c->scratch);
-        r->pieces.push(Piece{});
+        r->pieces.push(VarPiece{});
         r->piece_heads = push_array_zero<u32>(c->scratch, c->order_count);
         r->busy = push_array_zero<u32>(c->scratch, c->order_count);
         r->seen = push_array_zero<u32>(c->scratch, c->order_count);
@@ -534,6 +533,7 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
     for (u32 k = 0; k < count; k++) {
         const u32 var = ranked[k].var;
         Var* v = &c->vars[var];
+        if (v->is_alloca && c->cg->keep_variables) v->last = max_of(v->last, (c->parts.count ? c->parts[0].last : c->order_count) - 1);
         // (Those that are only wanted come last. Without its phi's register such a value is no variable.)
         if (v->only_wanted) c->values[v->inst].var = 0;
         if (k >= MOST_VARS && !v->only_wanted) continue;
@@ -601,7 +601,7 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         v->first = ~0u;
         v->last = 0;
         for (const Part& p : r->parts) {
-            r->piece_heads[p.position] = r->pieces.push(Piece{p.first, p.last, var, r->piece_heads[p.position], p.way});
+            r->piece_heads[p.position] = r->pieces.push(VarPiece{p.first, p.last, var, r->piece_heads[p.position], p.way});
             r->busy[p.position] |= reg_bit(v->reg);
             v->first = min_of(v->first, p.position);
             v->last = max_of(v->last, p.position);
@@ -613,6 +613,10 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
             if (reg_bit(v->reg) & LENT) v->gaps |= r->first_call[p.position] != r->first_call[p.position + 1];
         }
         lent |= reg_bit(v->reg) & LENT;
+    }
+    if (exact) {
+        c->pieces = r->pieces.data;
+        c->piece_heads = r->piece_heads;
     }
     if (lent) {
         c->lent = r->busy;

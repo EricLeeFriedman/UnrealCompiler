@@ -825,6 +825,11 @@ jobs:
           python3 tests/ir/debug_info_test.py build/bin/ucc-frontend debug-info-work > /dev/null
           ls debug-info-work/*.debug.ll > debug-modules.txt
           python3 tools/backend/compare_debug_info.py -j 4 --backend build/bin/ucc-backend --clang "$PWD/llvm/bin/clang" --work debug-compare-work @debug-modules.txt
+      - name: "The same code with and without debug information, on GCC torture too; variables of optimized code"
+        if: always()
+        run: |
+          python3 tests/backend/debug_info_test.py build/bin/ucc-frontend build/bin/ucc-backend debug-same-work ~/conformance-cache/llvm-test-suite/SingleSource/Regression/C/gcc-c-torture/execute
+          python3 tests/backend/variable_test.py build/bin/ucc-frontend build/bin/ucc-backend build/bin/ucc-objrun variables-work --programs 2000
       - name: "The C++ programs of llvm-test-suite, clang's modules and our frontend's"
         if: always()
         run: |

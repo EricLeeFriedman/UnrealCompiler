@@ -141,8 +141,8 @@ loops is not planned; the target does not count them.
 one says so. Volatile and atomic accesses are never moved, merged or dropped. Memory whose address
 escaped is changed by every call and by any store that could overlap it.
 
-**Debug information.** The line of an inlined instruction is the line of the outermost call, as the
-module's own inlined code already has it. A variable that became values has no place in the frame, and
+**Debug information.** An inlined instruction keeps its line and gets an entry that says at which call it was inlined
+(`line_here` in `opt_inline.cpp`), and the callee's variables become the caller's, with the same entry. A variable that became values has no place in the frame, and
 says that it is optimized out.
 
 **Later stages use this too.** Each function keeps a list of the functions inlined into it, so a store
@@ -253,6 +253,24 @@ checked that every value is made before it is used on every way there (`--opt-ch
 The files: `opt.cpp` (the order, what is known of functions, what is dropped), `opt_inline.cpp`, `opt_rebuild.cpp`,
 `opt_fold.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_address.cpp`, `opt_clean.cpp`, `opt_tail.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
 modules made for each pass, with each pass off and with several limits.
+
+## Variables for the debugger
+
+A variable that becomes a value has no slot a debugger could read. So where the module has debug information, a function's code has
+notes beside it (`DebugNote`): from this instruction on, this variable, or these bytes of it, is that value. `opt_rebuild`
+makes them, where it takes a store away and where it makes a phi. Every pass after it writes new code by copying, and says of each
+instruction which one it is a copy of (`Body::from`); at its end `carry_over` goes through both once and takes the notes along. A
+note whose value is gone, or is in the new code several times and not in the note's own block, says that the variable is not
+known from there on. So do the notes of code that is gone, in what comes after it.
+
+- **No pass may look at a note** to decide anything: the code must be the same with and without debug information, and
+  `debug_info_test.py` compares it.
+- **A pass that copies code calls `carry_over`**, with the map from old values to new ones. One that changes a value in
+  place, so that it is another number, makes it a new one or forgets its notes (`forget_notes`).
+- When in doubt a variable is not known. `variable_test.py` finds what is shown and wrong.
+
+Of the variables in 50 of our own source files 77% have a place somewhere; of LLVM's at `-O2`, 69%. It takes 40%
+more time to optimize and generate the code, 28% more for all of the backend, and makes objects a third larger.
 
 ## The code generator
 

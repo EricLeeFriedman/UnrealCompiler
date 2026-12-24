@@ -774,7 +774,7 @@ void find_live_ranges(Analysis* an) {
         var.slot = NO_SLOT;
         var.first = var.last = position;
         var.type = inst_result_type(c->m, c->f, &inst_at(c, i));
-        var.part = NO_PART;
+        var.part = i < c->f->arg_count ? 0 : NO_PART;  // (an argument arrives in the function itself, wherever it is used)
         var.only_wanted = only_wanted;
         v->var = c->vars.push(var);
     };

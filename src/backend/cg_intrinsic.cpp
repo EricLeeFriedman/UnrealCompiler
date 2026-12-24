@@ -179,7 +179,20 @@ void gen_lane_call(FnCg* c, u32 i, const Inst& inst, u32 op, const CallWords* ca
             operands[k] = args[k].value;
             types[k] = args[k].type;
         }
-        if (gen_sse_lanes(c, i, op, operands, args[0].type, count)) return;
+        u32 wide = op;
+        if (is_mask(type_info(c, args[0].type))) {
+            // (Numbers of one bit, 0 and -1, in lanes of more: where a wider number would leave the two, it stays here.)
+            if (op == LN_ABS) {
+                Reg x = use_reg(c, operands[0], types[0]);
+                consume(c, operands[0]);
+                move_x(c, def_reg(c, i, x), x);
+                def_done(c, i);
+                return;
+            }
+            if (op == LN_SADD_SAT) wide = OP_OR;
+            if (op == LN_SSUB_SAT) wide = LN_USUB_SAT;
+        }
+        if (gen_sse_lanes(c, i, wide, operands, args[0].type, count)) return;
         gen_lanes(c, i, op, 0, operands, types, count);
         return;
     }

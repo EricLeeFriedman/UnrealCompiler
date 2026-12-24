@@ -76,7 +76,7 @@ COMPONENTS = {
     "cc": (["src/server/cc_compile.cpp", "src/server/cc_share.cpp"], ["server_core", "sema", "ir", "backend"]),
     # Our own backend (docs/backend.md): the IR, its reader, printer and verifier.
     "backend": (["src/backend/" + f for f in ("ir.cpp", "ir_print.cpp", "ir_read.cpp", "ir_verify.cpp", "interp.cpp", "coff.cpp", "codeview.cpp", "codeview_types.cpp", "blake3.cpp", "metadata.cpp", "coro.cpp",
-                                              "compile.cpp", "x64.cpp", "codegen.cpp", "cg_analyze.cpp", "cg_registers.cpp", "cg_asm.cpp", "cg_call.cpp", "cg_eh.cpp", "cg_intrinsic.cpp",
+                                              "compile.cpp", "x64.cpp", "codegen.cpp", "cg_analyze.cpp", "cg_registers.cpp", "cg_asm.cpp", "cg_call.cpp", "cg_debug.cpp", "cg_eh.cpp", "cg_intrinsic.cpp",
                                               "asm_text.cpp", "cg_lane.cpp", "cg_memory.cpp", "cg_scalar.cpp", "cg_vector.cpp", "cg_vector_cast.cpp", "cg_loop_const.cpp", "cg_shuffle.cpp", "cg_wide.cpp", "cg_x86.cpp",
                                               "opt.cpp", "opt_address.cpp", "opt_clean.cpp", "opt_flow.cpp", "opt_fold.cpp", "opt_hoist.cpp", "opt_inline.cpp", "opt_rebuild.cpp", "opt_tail.cpp", "opt_thread.cpp", "opt_unroll.cpp", "opt_widen.cpp")], ["base"]),
     "exec_core": (["src/exec/" + f for f in ("cmdline.cpp", "graph.cpp", "history.cpp", "json.cpp", "pch_images.cpp",
@@ -543,6 +543,8 @@ def tests(bin_dir, info, out):
     t["backend.divide"] = ([py, str(REPO / "tests/backend/divide_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_divide")], {"skip": "SKIPPED:"})
     t["backend.range"] = ([py, str(REPO / "tests/backend/range_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_range")], {"skip": "SKIPPED:"})
     t["backend.slots"] = ([py, str(REPO / "tests/backend/slot_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_slots")], {"skip": "SKIPPED:"})
+    t["backend.variables"] = ([py, str(REPO / "tests/backend/variable_test.py"), b("ucc-frontend"), b("ucc-backend"), b("ucc-objrun"),
+                               str(out / "tests" / "backend_variables")], {"skip": "SKIPPED:"})
     t["backend.loops"] = ([py, str(REPO / "tests/backend/loop_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_loops")], {"skip": "SKIPPED:"})
     t["backend.vectors"] = ([py, str(REPO / "tests/backend/vector_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_vectors")],
                             {"skip": "SKIPPED:"})

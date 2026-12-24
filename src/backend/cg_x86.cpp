@@ -25,6 +25,7 @@ enum X86Shape : u8 {
     XI_LDMXCSR,
     XI_CLFLUSH,
     XI_CRC,
+    XI_CRC16,  // the same, of 16 bits: with one more prefix
     XI_PS2PH,
     XI_BYTES,  // an instruction without operands: its bytes, first one highest
     XI_UMONITOR,
@@ -92,6 +93,10 @@ constexpr X86Entry X86_ENTRIES[] = {
     {"sse42.crc32.32.8", XI_CRC, E_F2 | E_0F38 | 0xF0 | E_BRM}, {"sse42.crc32.32.32", XI_CRC, E_F2 | E_0F38 | 0xF1},
     {"sse42.crc32.64.64", XI_CRC, E_F2 | E_0F38 | 0xF1 | E_W}, {"sse.sfence", XI_BYTES, 0x0FAEF8}, {"sse2.lfence", XI_BYTES, 0x0FAEE8},
     {"sse2.mfence", XI_BYTES, 0x0FAEF0}, {"sse2.pause", XI_BYTES, 0xF390}, {"sse2.clflush", XI_CLFLUSH, 0}, {"vcvtps2ph.128", XI_PS2PH, 0},
+    {"sse42.crc32.32.16", XI_CRC16, E_F2 | E_0F38 | 0xF1}, {"sse41.phminposuw", XI_ONE, E_66 | E_0F38 | 0x41},
+    {"sse2.cvtsd2ss", XI_TWO, E_F2 | E_0F | 0x5A}, {"sse3.addsub.ps", XI_TWO, E_F2 | E_0F | 0xD0}, {"sse3.addsub.pd", XI_TWO, E_66 | E_0F | 0xD0},
+    {"sse3.hadd.ps", XI_TWO, E_F2 | E_0F | 0x7C}, {"sse3.hadd.pd", XI_TWO, E_66 | E_0F | 0x7C}, {"sse3.hsub.ps", XI_TWO, E_F2 | E_0F | 0x7D},
+    {"sse3.hsub.pd", XI_TWO, E_66 | E_0F | 0x7D},
 };
 
 }  // namespace
@@ -252,9 +257,11 @@ bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, 
         case XI_STMXCSR: store_mxcsr(3); return true;
         case XI_LDMXCSR: store_mxcsr(2); return true;
         case XI_CLFLUSH: store_mxcsr(7); return true;
-        case XI_CRC: {
+        case XI_CRC: case XI_CRC16: {
             Reg sum = take_g(c), y = use_reg(c, args[1].value, args[1].type);
             load_to(c, sum, args[0].value, args[0].type);
+            static constexpr u8 of_16_bits = 0x66;
+            if (e->shape == XI_CRC16) x_bytes(a, &of_16_bits, 1);
             x_rr(a, e->code, sum, y);
             consume_all();
             def_from(c, i, sum);

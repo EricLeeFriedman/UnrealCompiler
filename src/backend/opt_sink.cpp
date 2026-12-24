@@ -7,6 +7,8 @@
 // What it is made from is kept longer instead. So a value made from two others moves only when one of them is wanted down
 // there anyway. A load moves only over what does not write memory.
 //
+// In a loop, the step of what it counts with goes behind the last use of the count before it.
+//
 // An address a constant distance from another is worked out in each block that needs it, if the other is there anyway
 // ("&Array.Num" next to "Array"): that is one instruction, as it would be to fetch it from where it was kept.
 //
@@ -233,6 +235,33 @@ bool moves_down(Sink* s, u32 i) {
     return true;
 }
 
+// The step of a loop's counter or pointer goes behind the last use of the one it steps from: "x = *p++" has the step first, and then
+// both are wanted at once, which takes two registers and a move at the end of each round.
+bool steps_late(Sink* s, u32 i) {
+    const Inst& inst = s->in.insts[i];
+    const u32 home = s->block_of[i];
+    i64 by = 0;
+    if ((inst.op != OP_ADD && inst.op != OP_PTRADD) || !is_value(inst.a) || !int_value(s->o->m, inst.b, inst.type, &by)) return false;
+    const u32 from = op_payload(inst.a) - 1, end = s->in.blocks[s->g.order.data[home]].first_inst + s->in.blocks[s->g.order.data[home]].inst_count;
+    if (s->in.insts[from].op != OP_PHI) return false;
+    u32 last = 0;
+    for (u32 k = s->first_use[from]; k < s->first_use[from + 1]; k++) {
+        const u32 use = s->uses[k];
+        if (s->block_of[use] == home && s->in.insts[use].op != OP_PHI) last = max_of(last, use);
+    }
+    if (last <= i || last + 1 >= end) return false;
+    bool goes_round = false;
+    for (u32 k = s->first_use[i]; k < s->first_use[i + 1]; k++) {
+        const u32 use = s->uses[k];
+        if (s->in.insts[use].op == OP_PHI) goes_round |= use == from;
+        else if (s->block_of[use] == home && use <= last) return false;
+    }
+    if (!goes_round || !opt_may(s->o, OPT_SINK)) return false;
+    s->before[i] = last + 1;
+    write_before(s, last + 1, i, home);
+    return true;
+}
+
 // A variable that is one value from its one note on is that from where the value is made now.
 void note_again(const View& in, Body* out, const Operand* moved, u32 var_count, Arena* scratch) {
     if (!in.notes.count) return;
@@ -286,7 +315,7 @@ bool opt_sink(Opt* o, Body* b, Body* out) {
     for (u32 p = g.n; p-- > 0;) {
         const Block& block = in.blocks[g.order.data[p]];
         for (u32 i = block.first_inst + block.inst_count; i-- > block.first_inst;) {
-            if (!moves_down(s, i)) write_in_each(s, i);
+            if (!moves_down(s, i) && !steps_late(s, i)) write_in_each(s, i);
         }
     }
     if (!s->written.count) return false;

@@ -32,7 +32,8 @@ enum : u32 {
     OPT_LANES = 131072, // v: half of a vector that is wanted twice over is loaded for that
     OPT_PACK = 262144,  // q: the same work on numbers next to each other is done at once
     OPT_SINK = 524288,  // n: a value that only some ways need is computed there
-    OPT_ALL = 1048575,
+    OPT_LOOPS = 1048576, // e: a loop does the same to several elements at once
+    OPT_ALL = 2097151,
 };
 struct OptOptions {
     u32 off;     // OPT_* not to do

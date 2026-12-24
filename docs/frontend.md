@@ -2892,10 +2892,14 @@ which UBT gives every module of an editor build) an exception also destroys what
 call made while locals, temporaries, finished parts of an object or array being made, or a
 constructor's finished bases and members have destructors to run is an invoke whose cleanup pad destroys them, newest first, and goes on to
 the try's `catchswitch` or the caller (`eh_mark`, `eh_end`). Calls of destructors, of functions
-declared `noexcept` and, as `/EHsc` allows, of C functions are plain calls. `__try`/`__except`/`__leave` use `__C_specific_handler`.
+declared `noexcept` and, as `/EHsc` allows, of C functions are plain calls. `__try`/`__except`/`__finally`/`__leave` use `__C_specific_handler`,
+and any call in a `__try` is an invoke. A `__finally` block is a function of its own, as in clang (`emit_seh_helper`): called at the block's
+end, on each other way out of the `__try` (as the destructors are, `destroy_down_to`), and in a cleanup pad. It and a filter's function
+find the variables of the function they are in through `llvm.localescape` and `llvm.localrecover`. Not yet: a `return` in a `__finally`
+block, and one that names a parameter pack or the variable the function's result is made in.
 When the constructor in a `new` throws, the memory goes back through the matching `operator delete`,
 and a static local variable whose initializer throws is made again by the next call.
-Not yet: cleanups for a class's virtual bases when something made after them throws, and for a function with both objects to destroy and a `__try` (which clang-cl refuses too); a destructor's
+Not yet: cleanups for a class's virtual bases when something made after them throws; a destructor's
 function-try-block.
 
 A virtual destructor has one slot in the class's table, and what is there is not the

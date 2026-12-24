@@ -1,0 +1,5 @@
+template<class T> struct A { static int v; static int w[3]; static inline int i = 3; static int& ref; };
+extern int* late; extern int& lref; extern int* larr; struct Early { int bad; Early() : bad(late == nullptr || *late != 4 || larr == nullptr) {} } early;
+template<class T> int A<T>::v = 4; template<class T> int A<T>::w[3] = {7,8,9}; int other = 11; template<class T> int& A<T>::ref = other;
+int* late = &A<int>::v; int& lref = A<int>::w[2]; int* larr = A<int>::w + 1; int* pr = &A<int>::ref; A<int> obj; int* via = &obj.i; int& r2 = obj.w[1]; int& r3 = lref;
+int run() { if (early.bad) return 1; if (lref != 9 || *larr != 8 || *pr != 11 || pr != &other || *via != 3 || &r2 != larr) return 2; return &r3 != A<int>::w + 2; }

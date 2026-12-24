@@ -116,19 +116,19 @@ declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 
 $"??$GetElementByIndex@$00@@3U?$GetByIndex@$00@@B" = comdat any
 
-@"??$GetElementByIndex@$00@@3U?$GetByIndex@$00@@B" = linkonce_odr dso_local global [1 x i8] zeroinitializer, comdat, align 1
+@"??$GetElementByIndex@$00@@3U?$GetByIndex@$00@@B" = linkonce_odr dso_local constant [1 x i8] zeroinitializer, comdat, align 1
 
 $"??$GetElementByIndex@$0A@@@3U?$GetByIndex@$0A@@@B" = comdat any
 
-@"??$GetElementByIndex@$0A@@@3U?$GetByIndex@$0A@@@B" = linkonce_odr dso_local global [1 x i8] zeroinitializer, comdat, align 1
+@"??$GetElementByIndex@$0A@@@3U?$GetByIndex@$0A@@@B" = linkonce_odr dso_local constant [1 x i8] zeroinitializer, comdat, align 1
 
 $"??$GetIt@$00@@3U?$Getter@$00@@B" = comdat any
 
-@"??$GetIt@$00@@3U?$Getter@$00@@B" = linkonce_odr dso_local global [1 x i8] zeroinitializer, comdat, align 1
+@"??$GetIt@$00@@3U?$Getter@$00@@B" = linkonce_odr dso_local constant [1 x i8] zeroinitializer, comdat, align 1
 
 $"??$GetIt2@$01@@3U?$Getter2@$01@@B" = comdat any
 
-@"??$GetIt2@$01@@3U?$Getter2@$01@@B" = linkonce_odr dso_local global [1 x i8] zeroinitializer, comdat, align 1
+@"??$GetIt2@$01@@3U?$Getter2@$01@@B" = linkonce_odr dso_local constant [1 x i8] zeroinitializer, comdat, align 1
 
 $"??$Plain@$04@@3HA" = comdat any
 

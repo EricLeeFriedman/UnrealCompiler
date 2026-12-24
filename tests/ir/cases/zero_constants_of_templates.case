@@ -1,0 +1,2 @@
+template<class T> struct A { static constexpr int z = 0; static constexpr float f = 0; static constexpr const char* n = nullptr; static inline const int q = 0; }; const int* a = &A<int>::z; const float* b = &A<int>::f; const char* const* c = &A<int>::n; const int* d = &A<char>::q; const int gz = 0; const int& rgz = gz; const int* prgz = &rgz;
+int run() { return *a + (int)*b + (*c != nullptr) + *d + rgz + *prgz; }

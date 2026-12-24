@@ -4328,7 +4328,14 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
                     continue;
                 }
                 Value v = {};
-                if (!eval(e, init, &v, depth + 1)) return Flow::Fail;
+                const TypeKind held = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type).kind : TypeKind::Unresolved;
+                if (in.kind == NodeKind::InitList && in.first == 0 && (held == TypeKind::Builtin || held == TypeKind::Enum || held == TypeKind::Pointer)) {
+                    // A number, an enum or a pointer from empty braces, "long long t{};": zero.
+                    v = make_value(0, 64, false);
+                    if (held == TypeKind::Pointer) v.type = type;
+                } else if (!eval(e, init, &v, depth + 1)) {
+                    return Flow::Fail;
+                }
                 if (reference == Tok::Amp && v.object == 0 && !is_closure_value(s, v) && !declares_const(s, decl)) {
                     // (What it refers to is not known: not a copy.)
                     fail(e, Why::Call);

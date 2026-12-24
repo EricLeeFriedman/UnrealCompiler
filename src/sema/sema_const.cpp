@@ -7889,16 +7889,22 @@ static bool class_unary(Eval* e, u32 node, const Value& object, Value* out, u32 
     return unary_operator(e, fn, fn_inst, object, out, depth);
 }
 
-// Whether `v` is a value of an enumeration, which an operator function may take.
-static bool is_enum_value(const Sema* s, const Value& v) {
-    return v.object == 0 && v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Enum;
+// Whether `v` is a value of an enumeration, which an operator function may take. (Not of the one whose enumerator is
+// being given its value: that one is of its underlying type up to its closing brace, [dcl.enum]/5.)
+static bool is_enum_value(const Eval* e, const Value& v) {
+    Sema* s = e->s;
+    if (v.object != 0 || v.type == 0 || is_unresolved(s, v.type)) return false;
+    const Type c = canonical_type(s, v.type);
+    if (c.kind != TypeKind::Enum) return false;
+    const Decl& of = s->p->decls.data[e->env.of];
+    return of.kind != DeclKind::Enumerator || of.parent == 0 || tag_key(s, of.parent) != tag_key(s, c.a);
 }
 
 // The operator function that "a op b", or "op a" where `b` is null, calls for a value of an enumeration, "A | B" by the
 // program's "constexpr E operator|(E, E)": false where none is and the operator is the language's own.
 static bool enum_operator(Eval* e, u32 node, Tok op, const Value& a, const Value* b, u32* fn, u32* inst, bool* reversed) {
     Sema* s = e->s;
-    if (!is_enum_value(s, a) && (b == nullptr || !is_enum_value(s, *b))) return false;
+    if (!is_enum_value(e, a) && (b == nullptr || !is_enum_value(e, *b))) return false;
     const Expr operands[2] = {value_expr(s, a), b != nullptr ? value_expr(s, *b) : Expr{}};
     const u32 count = b != nullptr ? 2 : 1;
     // (Rewritten, C++20: "a != b" by operator==, "a < b" by operator<=>.)

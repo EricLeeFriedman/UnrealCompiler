@@ -1,0 +1,72 @@
+name: Crash probe
+on:
+  push:
+    branches: [claude/project-thread-yt0nkt]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      LLVM_VERSION: "20.1.8"
+    steps:
+      - uses: actions/checkout@v4
+      - name: MSVC environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV } }
+      - uses: actions/cache@v4
+        id: llvm
+        with:
+          path: llvm
+          key: llvm-${{ env.LLVM_VERSION }}-win64
+      - name: Fetch LLVM ${{ env.LLVM_VERSION }}
+        if: steps.llvm.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $base = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$($env:LLVM_VERSION)"
+          Invoke-WebRequest "$base/LLVM-$($env:LLVM_VERSION)-win64.exe" -OutFile llvm-setup.exe
+          7z x llvm-setup.exe -ollvm -y | Out-Null
+      - name: Build ucc.exe
+        shell: pwsh
+        run: python build.py --compiler "$PWD\llvm\bin\clang-cl.exe" --config release --out build
+      - name: Fetch the MSVC STL's tests
+        run: python tests/conformance/conformance.py fetch-stl --cache stl-cache
+      - name: Probe
+        shell: pwsh
+        run: |
+          $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+          $root = $PWD
+          $env:UCC_REAL_COMPILER = "$root\llvm\bin\clang-cl.exe"
+          $env:UCC_CLANG = "$root\llvm\bin\clang.exe"
+          $env:UCC_DISABLE = "1"
+          $env:UCC_KEEP_IR = "1"
+          foreach ($n in "VSO_0000000_nullptr_stream_out", "VSO_0000000_vector_algorithms", "GH_001059_hyperbolic_truncation") {
+            mkdir C:\p\$n | Out-Null
+            Push-Location C:\p\$n
+            $env:UCC_CACHE_DIR = "C:\p\$n\cache"
+            $env:UCC_FRONTEND_LOG = "C:\p\$n\log.txt"
+            $flags = "/nologo", "/c", "/Od", "/EHsc", "/MD", "/std:c++20", "/w", "/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH", "/I", "$root\stl-cache\msvc-stl\tests\std\include", "$root\stl-cache\msvc-stl\tests\std\tests\$n\test.cpp", "/Fotest.obj"
+            Write-Output "=== $n"
+            $env:UCC_BACKEND = "ours-only"
+            & "$root\build\bin\ucc-shim.exe" @flags
+            Write-Output "exit $LASTEXITCODE"
+            Get-Content log.txt
+            & $cdb -o -g -G -c "sxd *;g;.lastevent;r;kb 40;q" "$root\build\bin\ucc-shim.exe" @flags | Select-Object -Last 90
+            Remove-Item *.ll, test.obj -ErrorAction Ignore
+            $env:UCC_BACKEND = "llvm"
+            & "$root\build\bin\ucc-shim.exe" @flags
+            Get-ChildItem | Format-Table Name, Length
+            $ll = (Get-ChildItem *.ll | Select-Object -First 1).FullName
+            if ($ll) {
+              & "$root\build\bin\ucc-backend.exe" compile $ll -o out.obj
+              Write-Output "backend exit $LASTEXITCODE"
+              if ($n -eq "VSO_0000000_nullptr_stream_out") {
+                python -c "import lzma,base64,sys; d=base64.b64encode(lzma.compress(open(sys.argv[1],'rb').read(),preset=9)).decode(); print(len(d)); [print('B64 '+d[i:i+4000]) for i in range(0,len(d),4000)]" $ll
+              }
+            }
+            Pop-Location
+          }
+          exit 0

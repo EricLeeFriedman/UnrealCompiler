@@ -108,7 +108,8 @@ static Numbers sums(int limit) {
 
 static int nested(int n) {
     int sum = 0;
-    for (int i = 0; i < n; i++) sum += leaf(i);
+    for (int i = 0; i < n; i++)
+        sum += leaf(i);       // nested-first
     for (int i = 10; i < 12; i++) {
         int sum = leaf(i);
         noted(sum);           // nested-inner
@@ -387,6 +388,7 @@ STOPS = (
     ("coroutine", "sums-yield", {"limit": "7", "i": "1", "running.total": "0"}),
     ("resumed", "sums-add", {"limit": "7", "i": "1", "running.total": "0"}),
     ("resumed-again", "sums-add", {"limit": "7", "i": "2", "running.total": "1"}),
+    ("condition", "nested-first?i == 2", {"n": "3", "i": "2", "sum": "2"}),  # (Visual Studio reads some registers wrong for this)
     ("in-blocks", "nested-inner", {"n": "3", "i": "10", "sum": "20"}),
 )
 
@@ -409,7 +411,8 @@ INLINED_STACK = "stop < [Inline Frame] Holder::inner < [Inline Frame] outer < ma
 def visual_studio(folders, all_stops, out, stack=""):
     """What is wrong with what Visual Studio shows of each program; each call stack is to start with `stack`."""
     script = pathlib.Path(__file__).with_name("visual_studio.ps1")
-    stops = ";".join(f"{name}:{LINE[line]}:{'|'.join(values)}" for name, line, values in all_stops)
+    # (A line, and the condition to stop there after a "?".)
+    stops = ";".join(f"{name}:{LINE[line.split('?')[0]]}{line[len(line.split('?')[0]):]}:{'|'.join(values)}" for name, line, values in all_stops)
     command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Folders", ",".join(map(str, folders)), "-Stops", stops, "-Out", str(out)]
     said = ""
     try:

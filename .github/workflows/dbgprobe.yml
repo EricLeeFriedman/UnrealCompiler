@@ -1,0 +1,33 @@
+name: Debugger probe
+on:
+  push:
+    branches: [claude/project-thread-yt0nkt]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: MSVC environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV } }
+      - name: Probe
+        shell: pwsh
+        run: |
+          $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+          foreach ($n in "reg", "part", "msvc") {
+            mkdir C:\dbg\$n | Out-Null
+            Copy-Item tools\dbgprobe\prog.cpp C:\dbg\$n
+            Push-Location C:\dbg\$n
+            if ($n -eq "msvc") { cl /nologo /c /O2 /Ob2 /Z7 /Zo /MD prog.cpp /Foprog.obj } else { Copy-Item "$env:GITHUB_WORKSPACE\tools\dbgprobe\$n.bin" prog.obj }
+            link /nologo /debug /incremental:no /opt:noref /subsystem:console /out:prog.exe /pdb:prog.pdb prog.obj msvcrt.lib ucrt.lib vcruntime.lib legacy_stdio_definitions.lib
+            "bp prog!stop","g","g","k 5",".frame 2","dv","dt holder","?? holder.kept","dv /V","kd","q" | Set-Content s.txt
+            Write-Output "=== $n"
+            & $cdb -lines -y . -srcpath . -cf s.txt prog.exe | Select-Object -Last 60
+            Pop-Location
+          }
+          exit 0

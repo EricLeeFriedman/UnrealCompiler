@@ -1564,6 +1564,13 @@ bool goes_to(const FnCg* c, u32 target, u32 label) {
     return next != end && next->offset == at + 1 && next->target == (label | JUMP_BIT);
 }
 
+// Whether a call that a handler may be for returns to `offset`.
+bool returns_at(const FnCg* c, u32 offset) {
+    const EhCall *begin = c->eh_calls.data, *end = begin + c->eh_calls.count;
+    const EhCall* call = std::lower_bound(begin, end, offset, [](const EhCall& x, u32 at) { return x.end < at; });
+    return call != end && call->end == offset;
+}
+
 // Jumps are written with a distance of four bytes, since most go to code that is not there yet. Now that
 // all of it is, those that go less than 128 bytes get the form with one, and everything after them moves up. The code
 // goes `after` a prologue of that many bytes, so where a loop starts at a multiple of LOOP_ALIGN is known only now.
@@ -1604,8 +1611,8 @@ void shorten_jumps(FnCg* c, u32 after) {
         while (edits[k].is_pad) k++;
         Edit* e = &edits[k++];
         u32 to = fixup_place(c, fix.target), n = edits_before(to);
-        // One to what comes next is left out. (Not where handlers go by the address a call returns to.)
-        if (e->size == 5 && to == e->end && !c->eh) {
+        // One to what comes next is left out. (Not after a call that may throw: handlers go by the address it returns to.)
+        if (e->size == 5 && to == e->end && !returns_at(c, e->end - e->size)) {
             fix.offset = NO_FIELD;
             e->new_size = 0;
             any = true;

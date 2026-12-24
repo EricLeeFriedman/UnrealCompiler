@@ -43,7 +43,8 @@ parts are, what is not generated yet, and how it is tested.
 - **Loops with a branch in them** (`turn_loops` in `cg_layout.cpp`): the last block, which goes back to the start, is moved before
   the first when something in the loop jumps to it. Each time around then takes one jump instead of two, and a processor
   gets past one taken jump in a cycle at most. What is done only on a way out of the loop, and is jumped over otherwise, goes to the end of the function. Only innermost
-  loops of up to 1024 bytes, in functions without exceptions.
+  loops of up to 1024 bytes, of the function itself and not of its funclets, and none in a function with structured exceptions.
+  The code of a check that fails, which has a breakpoint in it, goes to the end of the function too and jumps back from there.
   A block that returns from the middle of a loop comes last in the function (`returns_from` in `order_blocks`), so the loop goes on into what follows it.
 - **Two loops that start with the same block**, one in the other, are told apart by a phi that stays as it is on the inner one's
   way back (`inner_end` in `cg_analyze.cpp`), so what the inner one uses counts for more and it is the one that is turned.

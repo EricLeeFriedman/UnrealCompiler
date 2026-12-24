@@ -160,6 +160,8 @@ void gen_bool_vector_store(FnCg* c, const Inst& inst) {
 }
 
 void gen_bitcast(FnCg* c, u32 i, const Inst& inst) {
+    check_whole_bytes(c, inst.type);
+    check_whole_bytes(c, inst.b);
     const TyInfo to_type = type_info(c, inst.type), from_type = type_info(c, inst.b);
     const bool from_mask = is_mask(from_type), to_mask = is_mask(to_type);
     const bool from_bools = !from_mask && is_vector(c, inst.b) && vec_info(c, inst.b).bits == 1, to_bools = !to_mask && is_vector(c, inst.type) && vec_info(c, inst.type).bits == 1;

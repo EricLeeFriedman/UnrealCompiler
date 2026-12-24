@@ -316,7 +316,7 @@ bool same_place(const VarRange& x, const VarRange& y) {
 
 // Where a variable is that the optimizer made into values. All the times its bytes are in one place are one record, which
 // says where they are not in between.
-void put_var_ranges(Writer* w, u32 symbol, Slice<const VarRange> ranges, const Stretch* in) {
+void put_var_ranges(Writer* w, u32 symbol, Slice<const VarRange> ranges, const Stretch* in, bool has_parts) {
     constexpr u32 LONGEST = 0xF000, MOST_GAPS = 1000;
     for (u32 k = 0; k < ranges.count;) {
         const VarRange& range = ranges[k];
@@ -327,7 +327,7 @@ void put_var_ranges(Writer* w, u32 symbol, Slice<const VarRange> ranges, const S
         if (start >= end || at != range.at) continue;
         const bool in_frame = range.reg == VAR_IN_FRAME;
         while (start < end) {
-            const u32 kind = in_frame ? S_DEFRANGE_REGISTER_REL : range.is_part ? S_DEFRANGE_SUBFIELD_REGISTER : S_DEFRANGE_REGISTER;
+            const u32 kind = in_frame ? S_DEFRANGE_REGISTER_REL : range.is_part || has_parts ? S_DEFRANGE_SUBFIELD_REGISTER : S_DEFRANGE_REGISTER;
             const u32 record = begin_record(w, static_cast<u16>(kind));
             if (in_frame) {
                 constexpr u16 REGISTER_RSP = 335, REGISTER_RBP = 334, IS_PART = 1;
@@ -337,7 +337,7 @@ void put_var_ranges(Writer* w, u32 symbol, Slice<const VarRange> ranges, const S
             } else {
                 put16(w, register_name(range.reg, range.size));
                 put16(w, 0);
-                if (range.is_part) put32(w, at);
+                if (range.is_part || has_parts) put32(w, at);
             }
             put_place(w, symbol, start);
             const u32 size_at = w->out->bytes.count;
@@ -398,7 +398,7 @@ void put_variable(Writer* w, const FunctionCode& code, u32 symbol, const VarPlac
     end_record(w, record);
     if (nowhere) return;
     if (ranges.count) {
-        put_var_ranges(w, symbol, ranges, in);
+        put_var_ranges(w, symbol, ranges, in, types_has_parts(&w->types, local.type));
         return;
     }
     if (place.is_near) {

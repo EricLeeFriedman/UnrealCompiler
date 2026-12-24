@@ -187,8 +187,8 @@ struct Codegen {
     Array<EscapedSlot> escaped, recovers;
     SiteBlocks* site_blocks;         // by entry of Module::debug_sites, when the module has notes of values
     Array<BlockLabel> taken_blocks;  // whose address something in the module is (offset: not used)
-    // Set by the caller, for code nobody optimized: a variable of the program keeps its place after its last use, for the
-    // debugger. (With and without debug information: the code is the same.)
+    // Set by the caller, for a module nobody optimized: a variable of the program keeps its place after its last use, for the
+    // debugger. (With and without debug information: the code is the same.) An `optnone` function's do in any module.
     u8 keep_variables;
 };
 UC_ASSERT_PLAIN_DATA(Codegen);

@@ -4,7 +4,7 @@
     variable_test.py <ucc-frontend> <ucc-backend> <ucc-objrun> <work folder> [--seed N] [--programs N]
 
 Makes C++ programs that change variables in blocks, loops and inlined functions, with a call of `stop(n)` in many places.
-In one build, not optimized, a stop also prints what the variables are. In two others, one of them optimized,
+In one build, not optimized, a stop also prints what the variables are. In three others, one of them optimized and one told not to be,
 it prints the registers and the top of the stack, and here each variable that the debug information has a place for is read
 from there, as a debugger does. In the optimized one a variable may have no place,
 or be said to be a constant. One that is shown with another value is an error.
@@ -208,16 +208,19 @@ def check(job):
     try:
         truth, _ = build(tools, work, f"t{seed}", HEAD + PRINT_STOP + "#define STOP(n, ...) { printf(\"T %d\", n); __VA_ARGS__ printf(\"\\n\"); }\n" + source, [])
         stopping = HEAD + PRINT_STOP + "#define STOP(n, ...) stop(n);\n" + source
-        wrong, looked, placed = compare(seed, maker, truth, *build(tools, work, f"d{seed}", stopping, []))
-        if wrong or looked != placed:
-            return f"not optimized, {wrong or f'program {seed}: {looked - placed} values have no place'}", 0, 0
+        # (Told not to be, code is not optimized in an optimized module either: UE_DISABLE_OPTIMIZATION. A __forceinline function still is.)
+        plain = "#pragma clang optimize off\n" + stopping.replace("__forceinline", "__declspec(noinline)")
+        for how, name, program, flags in (("not optimized", "d", stopping, []), ("told not to be optimized", "n", plain, ["--opt"])):
+            wrong, looked, placed = compare(seed, maker, truth, *build(tools, work, f"{name}{seed}", program, flags))
+            if wrong or looked != placed:
+                return f"{how}, {wrong or f'program {seed}: {looked - placed} values have no place'}", 0, 0
         return compare(seed, maker, truth, *build(tools, work, f"o{seed}", stopping, ["--opt"]))
     except (RuntimeError, subprocess.SubprocessError) as error:
         return f"program {seed}: {error}", 0, 0
 
 
 def compare(seed, maker, truth, lines, made):
-    """As check's, of one of the two builds that stop."""
+    """As check's, of one of the builds that stop."""
     if truth[-1] != lines[-1]:
         return f"program {seed}: it prints {lines[-1]}, else {truth[-1]}", 0, 0
     info = compare_debug_info.DebugInfo(made.read_bytes(), True)

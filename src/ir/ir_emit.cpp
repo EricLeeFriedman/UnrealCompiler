@@ -7091,10 +7091,28 @@ Val function_bound(Emit* e, u32 init, QualType referred) {
     while (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first != 0 && p->nodes.data[p->nodes.data[init].first].next == 0) {
         init = p->nodes.data[init].first;
     }
-    // (An object of a class is converted by its own conversion function, "F& r = s;" with "operator F&()".)
+    const QualType function_type = canonical(e->s, referred) & ~kQualMask;
     const Expr given = body_expr(&e->typer, init);
-    if (given.type != 0 && !is_unresolved(e->s, given.type) && canonical_type(e->s, given.type).kind == TypeKind::Record) return with_address(e, expr(e, init));
-    return rvalue_for(e, init, type_pointer(e->s, canonical(e->s, referred) & ~kQualMask), false);
+    if (given.type != 0 && !is_unresolved(e->s, given.type) && canonical_type(e->s, given.type).kind == TypeKind::Record) {
+        // (An object of a class: what its conversion function to a reference to the function
+        // returns, "F& r = v;" of "operator F&() const".)
+        Val object = expr(e, init);
+        if (e->why != nullptr) return Val{};
+        u32 inst = 0;
+        u32 fn = class_conversion_to(e->s, object_type(e->s, object), function_type, &inst, false);
+        const QualType returned = fn != 0 ? conversion_target(e->s, fn, inst) : 0;
+        if (returned == 0 || is_unresolved(e->s, returned) || !is_reference(e->s, returned) ||
+            (canonical(e->s, canonical_type(e->s, returned).a) & ~kQualMask) != function_type) {
+            return fail(e, "a reference to a function bound to an object of a class");
+        }
+        Val made = call_given(e, 0, fn, inst, returned, &object, 1, Str{});
+        if (e->why != nullptr) return Val{};
+        made.is_lvalue = false;
+        made.type = type_pointer(e->s, function_type);
+        made.scalar = scalar_of(e->s, made.type);
+        return made;
+    }
+    return rvalue_for(e, init, type_pointer(e->s, function_type), false);
 }
 
 Val rvalue_for(Emit* e, u32 node, QualType target, bool direct) {

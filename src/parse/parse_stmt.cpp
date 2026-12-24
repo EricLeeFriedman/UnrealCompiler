@@ -210,10 +210,36 @@ bool parse_compound_statement(Parser* p) {
     scope_push(p, ScopeKind::Block, 0);
     u32 block_scope = p->scope;
     bool ok = true;
-    while (ok && !at(p, Tok::RBrace)) {
+    u32 groups = 0;  // of "__if_exists (x) {" whose condition holds: their statements are this block's
+    while (ok && (groups != 0 || !at(p, Tok::RBrace))) {
         if (at(p, Tok::Eof)) {
             ok = fail(p, "expected '}' to end the block");
             break;
+        }
+        if (groups != 0 && at(p, Tok::RBrace)) {
+            bump(p);
+            --groups;
+            continue;
+        }
+        if (at_kw(p, Kw::if_exists) || at_kw(p, Kw::if_not_exists)) {
+            const u32 keyword = p->pos;
+            const NameExists wanted = at_kw(p, Kw::if_exists) ? NameExists::Yes : NameExists::No;
+            bump(p);
+            NameExists exists = NameExists::NotKnown;
+            ok = parse_exists_condition(p, &exists);
+            if (!ok) break;
+            if (exists == wanted && eat(p, Tok::LBrace)) {
+                // (No warning says that a variable named in the group is unused.)
+                for (u32 i = p->pos, depth = 1; i < p->toks.count && depth != 0 && p->toks.data[i].kind != Tok::Eof; ++i) {
+                    const PpToken& word = p->toks.data[i];
+                    if (word.kind == Tok::LBrace) ++depth;
+                    if (word.kind == Tok::RBrace) --depth;
+                    if (word.kind == Tok::Identifier) p->pragma_unused.push(word.ident);
+                }
+                ++groups;
+                continue;
+            }
+            p->pos = keyword;
         }
         ok = parse_statement(p);
         if (ok) {

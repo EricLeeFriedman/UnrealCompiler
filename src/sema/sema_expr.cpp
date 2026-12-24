@@ -4366,7 +4366,13 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                 // (Unevaluated, a member may be named with no object, "decltype(S::Arr[0])",
                 // [expr.prim.id]/3: an lvalue of its type.)
                 if (t->cls == 0 && !local && s->unevaluated != 0) return field_expr(s, decl, inst, 0);
-                if (t->cls == 0 && !local) return unknown();
+                if (t->cls == 0 && !local) {
+                    // (A static member function has no "this". "&S::a" and "decltype(S::a)" name the member without one.)
+                    if (t->free_function && t->use_tok != 0 && !t->judging && !t->in_template && t->body_inst == 0 && !p->lang_c && !tok_is(s, t->use_tok - 1, Tok::ColonColon)) {
+                        sema_report(s, t->use_tok, DiagSeverity::Error, DiagCode::FieldWithoutObject);
+                    }
+                    return unknown();
+                }
                 Expr e = field_expr(s, decl, inst, !local && this_is_const(t) ? u32{kQualConst} : 0u);
                 // clang does not promote a bit-field by its width inside a template: the width
                 // is only settled for it when the template is instantiated.
@@ -5950,7 +5956,13 @@ static bool report_destructor_access(Typer* t, u32 tok, QualType type) {
     Sema* s = t->s;
     type = objects_in(s, type);
     if (!as_written(t) || type == 0 || is_unresolved(s, type)) return false;
-    return report_function_access(t, tok, only_own_function(s, type, kNameDestructor), type);
+    const u32 destructor = only_own_function(s, type, kNameDestructor);
+    const DeclSyntax* x = destructor != 0 ? syntax_or_null(s, destructor) : nullptr;
+    if (x != nullptr && (x->extra & kSyntaxDeleted)) {
+        sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+        return true;
+    }
+    return report_function_access(t, tok, destructor, type);
 }
 
 // Whether a pointer to class `derived` may be made one to its base `base` by the code `c`, [class.access.base]/4. Yes where that is
@@ -11017,6 +11029,13 @@ static void report_deleted_constructor(Sema* s, Typer* t, u32 tok, const Overloa
             (param.kind == TypeKind::Pointer && canonical_type(s, param.a).kind == TypeKind::Function)) return;
     }
     sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+}
+
+// "S s;": an error where the default constructor is deleted, one written "= delete" or an implicit one that cannot make a part.
+static void report_made_by_deleted(Sema* s, Typer* t, u32 tok, QualType type, const OverloadResult& r) {
+    if (r.kind != Overload::Chosen || s->p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    if (r.implicit == kImplicitNone) return report_deleted_constructor(s, t, tok, r);
+    if (implicit_default_deleted(s, type)) sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
 }
 
 // A variable made by a constructor that is private, from outside its class: an error, where the constructor chosen is one
@@ -18223,6 +18242,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
             report_deleted_constructor(s, t, d.tok, r);
         }
         if (d.init == 0 || p->nodes.data[d.init].kind == NodeKind::ParenInit) report_private_constructor(s, t, d.tok, type, r);
+        if (d.init == 0 && defined_with_nothing(s, decl)) report_made_by_deleted(s, t, d.tok, type, r);
         if (r.kind == Overload::None || (r.kind == Overload::Chosen && r.implicit == kImplicitAggregate)) {
             put_text(scratch, str_lit("-"));
         } else if (r.kind == Overload::Chosen) {
@@ -22059,7 +22079,11 @@ static void check_global_initializer(Sema* s, u32 decl) {
         typer_begin(s, &t, decl);
         if (t.in_template) return;
         if (!known) return (void)deduced_class_variable(&t, decl, 0);
-        if (made) report_no_constructor(s, &t, d.tok, constructor_for(&t, element, 0, true, 0));
+        if (made) {
+            const OverloadResult r = constructor_for(&t, element, 0, true, 0);
+            report_no_constructor(s, &t, d.tok, r);
+            report_made_by_deleted(s, &t, d.tok, element, r);
+        }
         if (object) {
             report_private_constructor(s, &t, d.tok, type, constructor_for(&t, type, 0, false, 0));
             report_destructor_access(&t, d.tok, type);

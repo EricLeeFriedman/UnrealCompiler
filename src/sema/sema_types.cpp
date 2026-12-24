@@ -815,6 +815,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UsingNamespaceDeclaration: return "a using-declaration that names a namespace";
         case DiagCode::BaseNotAccessible: return "a conversion to or from a private or protected base where it is not accessible";
         case DiagCode::ValueReturnedFromVoid: return "a value is returned from a function that returns none";
+        case DiagCode::FieldWithoutObject: return "a member that is not static is named where there is no object";
         case DiagCode::NoValueReturned: return "\"return;\" in a function that returns a value";
         case DiagCode::CaseRepeated: return "a case of this value is in the switch already";
         case DiagCode::CaseNotConstant: return "the value of a case is not a constant";

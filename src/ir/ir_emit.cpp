@@ -33165,8 +33165,9 @@ static void eh_end(Emit* e) {
             ++next;
         }
     }
-    if (next == first_new && e->eh_count == 1 && e->eh_terminate == 1) {
-        // (Declared not to throw, and nothing in it may: no pad, as clang-cl has none.)
+    if (next == first_new && e->eh_count == 1 && e->eh_terminate == 1 && !e->m->eh_pool.data[e->eh_first].needed) {
+        // (Declared not to throw, and nothing in it may: no pad, as clang-cl has none. A try in it, though
+        // nothing in that may throw either, has a catchswitch that names the pad.)
         for (u64 at = 0; at < text.len;) {
             const char* line = text.data + at;
             const char* nl = static_cast<const char*>(std::memchr(line, '\n', text.len - at));

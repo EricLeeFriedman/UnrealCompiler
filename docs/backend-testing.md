@@ -48,7 +48,8 @@ Options:
 `check` compares a run with `tests/conformance/baseline/<suite>.<ir>.<candidate>.txt`, the tests
 that passed when it was last updated, and fails if any of them no longer passes. `check --update`
 records the ones that pass now. CI runs all seven combinations on every pull request (the "Backend
-suites" job).
+suites" job), except on one labelled `errors-only`: it only adds errors or warnings, and the backend's jobs run on
+`main` after it.
 
 One module by hand:
 

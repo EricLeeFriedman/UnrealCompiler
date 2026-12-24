@@ -1,0 +1,28 @@
+// A defaulted comparison is a function: its address, a virtual one, one called by its name.
+struct A {
+    int a;
+    bool operator==(const A&) const = default;
+    bool operator!=(const A&) const = default;
+};
+
+struct V {
+    int a;
+    virtual bool operator==(const V&) const = default;
+};
+
+struct L {
+    int a;
+    bool operator<(const L& o) const { return a < o.a; }
+};
+
+int run() {
+    A x = {1}, y = {2};
+    bool (A::*eq)(const A&) const = &A::operator==;
+    bool (A::*ne)(const A&) const = &A::operator!=;
+    V v;
+    v.a = 4;
+    bool (V::*veq)(const V&) const = &V::operator==;
+    L l = {1}, m = {2};
+    bool (L::*lt)(const L&) const = &L::operator<;
+    return (x.*eq)(x) * 1 + (x.*ne)(y) * 2 + x.operator==(y) * 4 + (v.*veq)(v) * 8 + (v == v) * 16 + (l.*lt)(m) * 32;
+}

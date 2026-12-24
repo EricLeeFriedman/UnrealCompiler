@@ -24,6 +24,9 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       build: ${{ steps.diff.outputs.build }}
+      # The backend's own jobs. A pull request labelled "errors-only" (it adds errors or warnings and leaves the
+      # code we generate as it is) goes in without them: they run on `main` after it.
+      backend: ${{ steps.diff.outputs.build == 'true' && !(github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'errors-only')) }}
       package: ${{ steps.diff.outputs.package }}
     steps:
       - uses: actions/checkout@v4
@@ -343,7 +346,7 @@ jobs:
   backend:
     name: Backend suites
     needs: changes
-    if: needs.changes.outputs.build == 'true'
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -554,7 +557,7 @@ jobs:
   backend-fuzz:
     name: Backend bisector and fuzz
     needs: changes
-    if: needs.changes.outputs.build == 'true'
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -605,7 +608,7 @@ jobs:
   backend-mixed:
     name: Backend mixed objects
     needs: changes
-    if: needs.changes.outputs.build == 'true'
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -685,7 +688,7 @@ jobs:
   backend-interp:
     name: Backend interpreter
     needs: changes
-    if: needs.changes.outputs.build == 'true'
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -750,7 +753,7 @@ jobs:
   backend-ours:
     name: Backend code generator
     needs: changes
-    if: needs.changes.outputs.build == 'true'
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -875,7 +878,7 @@ jobs:
   backend-optimized-ir:
     name: Backend on optimized modules
     needs: changes
-    if: needs.changes.outputs.build == 'true'
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -998,7 +1001,7 @@ jobs:
   backend-self-host:
     name: Backend self-host
     needs: changes
-    if: needs.changes.outputs.build == 'true'
+    if: needs.changes.outputs.backend == 'true'
     runs-on: windows-latest
     timeout-minutes: 40
     env:
@@ -1044,7 +1047,7 @@ jobs:
   backend-cxx-windows:
     name: Backend C++ programs (Windows)
     needs: changes
-    if: needs.changes.outputs.build == 'true'
+    if: needs.changes.outputs.backend == 'true'
     runs-on: windows-latest
     timeout-minutes: 40
     env:
@@ -1108,7 +1111,7 @@ jobs:
   backend-c-windows:
     name: Backend C programs (Windows)
     needs: changes
-    if: needs.changes.outputs.build == 'true'
+    if: needs.changes.outputs.backend == 'true'
     runs-on: windows-latest
     timeout-minutes: 40
     env:
@@ -1188,7 +1191,7 @@ jobs:
       matrix:
         shard: ["0/2", "1/2"]
     needs: changes
-    if: needs.changes.outputs.build == 'true'
+    if: needs.changes.outputs.backend == 'true'
     runs-on: windows-latest
     timeout-minutes: 75
     env:

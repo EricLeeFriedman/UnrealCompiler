@@ -33,34 +33,9 @@ $"?greater@strong_ordering@std@@2V12@B" = comdat any
 
 @"?greater@strong_ordering@std@@2V12@B" = linkonce_odr dso_local constant [1 x i8] c"\01", comdat, align 1
 
-define internal void @"global.init.0"() {
-L0:
-  call void @llvm.memset.p0.i64(ptr align 8 @"?minus_one@@3Usigned128@@B", i8 0, i64 16, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 @"?minus_one@@3Usigned128@@B", i8 0, i64 16, i1 false)
-  %t0 = xor i64 0, -1
-  store i64 %t0, ptr @"?minus_one@@3Usigned128@@B", align 8
-  %t1 = getelementptr inbounds i8, ptr @"?minus_one@@3Usigned128@@B", i64 8
-  %t2 = sub nsw i32 0, 1
-  %t3 = sext i32 %t2 to i64
-  store i64 %t3, ptr %t1, align 8
-  ret void
-}
+@"?minus_one@@3Usigned128@@B" = internal constant [16 x i8] c"\FF\FF\FF\FF\FF\FF\FF\FF\FF\FF\FF\FF\FF\FF\FF\FF", align 8
 
-@"?minus_one@@3Usigned128@@B" = internal global [16 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.1"() {
-L0:
-  call void @llvm.memset.p0.i64(ptr align 8 @"?zero@@3Usigned128@@B", i8 0, i64 16, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 @"?zero@@3Usigned128@@B", i8 0, i64 16, i1 false)
-  %t0 = sext i32 0 to i64
-  store i64 %t0, ptr @"?zero@@3Usigned128@@B", align 8
-  %t1 = getelementptr inbounds i8, ptr @"?zero@@3Usigned128@@B", i64 8
-  %t2 = sext i32 0 to i64
-  store i64 %t2, ptr %t1, align 8
-  ret void
-}
-
-@"?zero@@3Usigned128@@B" = internal global [16 x i8] zeroinitializer, align 8
+@"?zero@@3Usigned128@@B" = internal constant [16 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 8
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
@@ -254,15 +229,6 @@ L1:
 }
 
 $"??8std@@YA_NVstrong_ordering@0@0@Z" = comdat any
-
-define internal void @"global.init.ordered"() {
-L0:
-  call void @"global.init.0"()
-  call void @"global.init.1"()
-  ret void
-}
-
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

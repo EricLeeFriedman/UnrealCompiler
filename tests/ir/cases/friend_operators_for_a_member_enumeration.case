@@ -1,0 +1,43 @@
+// The friend operators of a class template are found for an operand of its member enumeration.
+namespace n0 {
+#define OPS(F) friend constexpr F operator|(F p,F q){ return F(int(p)*10+int(q)); }
+struct A2{ enum class F{ x=1,y=2 }; OPS(F) int m(){ constexpr F c=F::x|F::y; return int(c); } };
+template<class T> struct B{ enum class F{ x=1,y=2 }; OPS(F) };
+template<class T> struct C{ enum class F{ x=1,y=2 }; OPS(F) int m(){ constexpr F c=F::x|F::y; return int(c); } int r(){ return int(F::x|F::y); } };
+template<class T> struct C<T*>{ enum class F{ x=3,y=4 }; OPS(F) int m(){ constexpr F c=F::x|F::y; return int(c); } int r(){ return int(F::x|F::y); } };
+template<> struct C<char>{ enum class F{ x=5,y=4 }; OPS(F) int r(){ return int(F::x|F::y); } };
+template<class T> struct N{ struct In{ enum class F{ x=6,y=4 }; OPS(F) }; enum G{ g=9 }; friend int operator+(G, G){ return 77; } friend int use(G){ return 5; } };
+template<int K> struct I{ static constexpr int n=K; };
+struct Bs { template<class E> friend int seen(E, int){ return 1; } };
+template<class E> int seen(E, long){ return 2; }
+static int t1(){ return A2().m(); }
+static int t2(){ return I<int(B<int>::F::x|B<int>::F::y)>::n; }
+static int t3(){ return C<int>().m()*100+C<int>().r(); }
+static int t4(){ return C<int*>().m()*100+C<int*>().r(); }
+static int t5(){ return C<char>().r(); }
+static int t6(){ return int(B<int>::F::x|B<int>::F::y); }
+static int t7(){ return int(N<int>::In::F::x|N<int>::In::F::y); }
+static int t8(){ return (N<int>::g + N<int>::g)*10 + use(N<char>::g); }
+static int t9(){ return int(C<B<int> >().r()); }
+struct Ab { int n; Ab(int k) : n(k) {} friend int operator->*(Ab a, Ab b) { return a.n * 10 + b.n; } };
+struct Bb : Ab { Bb() : Ab(3) {} enum E { e = 4 }; };
+template<class T> struct Bt : Ab { Bt() : Ab(5) {} enum E { e = 6 }; };
+static int t10() { return (Bb::e ->* Bb()) * 100 + (Bb() ->* Bb::e); }
+static int t11() { return (Bt<int>::e ->* Bt<int>()) * 100 + (Bt<int>() ->* Bt<int>::e); }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    h = add(h, n0::t6());
+    h = add(h, n0::t7());
+    h = add(h, n0::t8());
+    h = add(h, n0::t9());
+    h = add(h, n0::t10());
+    h = add(h, n0::t11());
+    return static_cast<int>(h & 0x7fffffffu);
+}

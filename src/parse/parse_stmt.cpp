@@ -575,7 +575,12 @@ bool parse_statement(Parser* p) {
                 if (!parse_exists_condition(p, &exists)) return false;
                 const bool nothing = exists != wanted && exists != NameExists::NotKnown;
                 p->node = node_new(p, nothing ? NodeKind::Null : NodeKind::MsIfExists, first);
-                return skip_exists_group(p, condition, nothing);
+                if (!skip_exists_group(p, condition, nothing)) return false;
+                // (The names in a group that is not read may be uses: no warning says one of them is unused.)
+                for (u32 i = condition; !nothing && i < p->pos; ++i) {
+                    if (p->toks.data[i].kind == Tok::Identifier) p->pragma_unused.push(p->toks.data[i].ident);
+                }
+                return true;
             }
         case Kw::label:
             p->node = node_new(p, NodeKind::Null, first);

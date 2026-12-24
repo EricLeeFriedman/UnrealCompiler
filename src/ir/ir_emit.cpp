@@ -28768,8 +28768,11 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                 u32 closure_bytes = 0;
                 u32 closure_align = 0;
                 const QualType given = s->type_lists.data[ft.b + count];
-                if (given != 0 && !is_unresolved(s, given) && canonical_type(s, given).kind == TypeKind::Closure && !closure_size(e, given, &closure_bytes, &closure_align)) break;
-                passed[count] = param_passing(e->m, s, s->type_lists.data[ft.b + count]);
+                passed[count] = param_passing(e->m, s, given);
+                if (passed[count].how == kPassBad && given != 0 && !is_unresolved(s, given) && canonical_type(s, given).kind == TypeKind::Closure) {
+                    if (!closure_size(e, given, &closure_bytes, &closure_align)) break;
+                    passed[count] = param_passing(e->m, s, given);
+                }
                 put(e->out, str_lit(", "));
                 if (passed[count].how == kPassBad) {
                     fail(e, "a parameter of this type");

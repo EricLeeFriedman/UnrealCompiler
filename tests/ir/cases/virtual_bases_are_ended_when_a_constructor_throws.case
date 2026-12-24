@@ -1,0 +1,74 @@
+// A constructor that throws ends the virtual bases it made, if it makes the whole object, after what else it made.
+#define _CPPUNWIND 1
+namespace n0 {
+int lg;
+void add(int k) { lg = lg * 10 + k; }
+struct V { int v; V(int a = 1) : v(a) { add(1); } ~V() { add(2); } };
+struct T { T(int k) { add(3); if (k) throw 1; } ~T() { add(4); } };
+struct A : virtual V { T t; A(int k) : t(k) { add(5); } ~A() { add(6); } };
+struct B : A { T u; B(int k, int j) : A(k), u(j) { add(7); } ~B() { add(8); } };
+struct C : virtual V { C(int k) { add(5); if (k) throw 2; } ~C() { add(6); } };
+struct W { W() { add(9); } ~W() { add(9); } };
+struct D : virtual V, virtual W, T { D(int k) : T(k) {} };
+struct E1 : virtual V { T t = T(1); };
+static int t1() { lg = 0; try { A a(0); } catch (int) { add(0); } return lg; }
+static int t2() { lg = 0; try { A a(1); } catch (int) { add(0); } return lg; }
+static int t3() { lg = 0; try { B a(0, 1); } catch (int) { add(0); } return lg; }
+static int t4() { lg = 0; try { C a(1); } catch (int) { add(0); } return lg; }
+static int t5() { lg = 0; try { D a(1); } catch (int) { add(0); } return lg; }
+static int t6() { lg = 0; try { E1 a; } catch (int) { add(0); } return lg; }
+static int t7() { lg = 0; try { B a(1, 0); } catch (int) { add(0); } return lg; }
+static int t8() { lg = 0; try { B* a = new B(0, 1); delete a; } catch (int) { add(0); } return lg; }
+static int t9() { lg = 0; try { A a[2] = {A(0), A(1)}; } catch (int) { add(0); } return lg; }
+}
+namespace n1 {
+int lg;
+void add(int k) { lg = lg * 10 + k; }
+struct V { int v; V(int a = 1) : v(a) { add(1); } V(const V& o) : v(o.v) { add(1); } ~V() { add(2); } };
+struct W { W() {} W(const W&) { add(9); } W(int) { add(9); } ~W() { add(8); } };
+struct T { int k; T(int k = 0) : k(k) { add(3); if (k == 1) throw 1; } T(const T& o) : k(o.k) { add(3); if (o.k == 2) throw 1; } ~T() { add(4); } };
+struct A : virtual V { W w; A() {} A(const A&) = default; ~A() { add(6); } };
+struct B : A { T t; B(int k) : t(k) {} B(const B&) = default; };
+struct DV : virtual V { T t; DV(int k) : t(k) { add(5); } DV() : DV(0) { add(7); throw 1; } DV(char) : DV(1) { add(7); } ~DV() { add(6); } };
+struct I : A { using A::A; T t = T(1); };
+struct Q : V { T t; Q(int k) : V(k), t(k) {} };
+struct M : virtual Q { M() : Q(1) {} };
+struct N : virtual Q, virtual W { T u; N(int a, int b) : Q(a), W(1), u(b) {} };
+struct FT : virtual V { T t; FT(int k) try : t(k) { add(5); } catch (int) { add(7); } };
+struct AB : virtual V { T t; AB(int k) : t(k) {} virtual int f() = 0; };
+struct AC : AB { AC(int k) : AB(k) {} int f() { return 1; } };
+struct IB : virtual V { IB(int k) { add(5); } ~IB() { add(6); } };
+struct IC : IB { using IB::IB; T t = T(1); };
+static int t1() { lg = 0; try { B a(0); lg = 0; a.t.k = 2; B b(a); } catch (int) { add(0); } return lg; }
+static int t2() { lg = 0; try { DV a; } catch (int) { add(0); } return lg; }
+static int t3() { lg = 0; try { DV a('a'); } catch (int) { add(0); } return lg; }
+static int t6() { lg = 0; try { I a; } catch (int) { add(0); } return lg; }
+static int t7() { lg = 0; try { M a; } catch (int) { add(0); } return lg; }
+static int t8() { lg = 0; try { N a(0, 1); } catch (int) { add(0); } return lg; }
+static int t9() { lg = 0; try { N a(1, 0); } catch (int) { add(0); } return lg; }
+static int t10() { lg = 0; try { FT a(1); } catch (int) { add(0); } return lg; }
+static int t11() { lg = 0; try { AC a(1); } catch (int) { add(0); } return lg; }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    h = add(h, n0::t6());
+    h = add(h, n0::t7());
+    h = add(h, n0::t8());
+    h = add(h, n0::t9());
+    h = add(h, n1::t1());
+    h = add(h, n1::t2());
+    h = add(h, n1::t3());
+    h = add(h, n1::t6());
+    h = add(h, n1::t7());
+    h = add(h, n1::t8());
+    h = add(h, n1::t9());
+    h = add(h, n1::t10());
+    h = add(h, n1::t11());
+    return static_cast<int>(h & 0x7fffffffu);
+}

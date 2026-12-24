@@ -252,7 +252,7 @@ struct EhNode {
     u32 pad;
     u32 next;
     u32 label;
-    u8 part;         // kPartElements: `flag` is the slot that says how many of them are made
+    u8 part;         // kPart...; kPartElements: `flag` is the slot that says how many of them are made
     u8 needed;       // something goes to it: it is written
 };
 UC_ASSERT_PLAIN_DATA(EhNode);
@@ -369,7 +369,10 @@ enum : u32 { kMaxTemps = 2048 };
 // EmitStacks::temp_part. (kPartElements: the elements of an array made so far, as many as the slot `temp_flag` says, `temp_type` the
 // type of one.)
 // kPartCall: a call to make as an exception passes, `temp_type` which function (kCall...), `temp_at` what is after "call void ".
-enum : u8 { kPartNone = 0, kPartObject = 1, kPartElements = 2, kPartCall = 3 };
+// In a constructor of a class with virtual bases: a base that has virtual bases of its own, which is ended without them;
+// a virtual base, `held` bytes into the object (as text), which is there if the constructor makes the whole object; and the object as
+// another of its constructors made it, with its virtual bases or not.
+enum : u8 { kPartNone = 0, kPartObject = 1, kPartElements = 2, kPartCall = 3, kPartBase = 4, kPartVirtual = 5, kPartDelegated = 6 };
 enum : u32 {
     kCallDelete = 1,
     kCallDeleteAligned = 2,
@@ -603,6 +606,8 @@ struct Emit {
     u32 part_eh_out[kMaxParts];
     Str part_at[kMaxParts];           // in a constructor: the bases and members made so far that have
     QualType part_type[kMaxParts];      //   destructors, which an exception that leaves it destroys
+    u8 part_kind[kMaxParts];            //   (kPartNone, or kPartBase and on,
+    Str part_held[kMaxParts];           //   for kPartVirtual with its offset)
     u32 part_region[kMaxParts];         //   (each with the region it was made in,
     u32 part_clean[kMaxParts];          //   and how many of clean_at were alive: its parameters)
     u32 part_count;
@@ -629,7 +634,7 @@ void emit_clear(Emit* e) { std::memset(static_cast<void*>(e), 0, offsetof(Emit, 
 static bool eh_throw_info(Emit* e, QualType thrown, QualType* made_out, u64* size_out, u32* align_out, Str* ti_out);  // (below, with throw)
 
 void eh_mark(Emit* e);  // (with the try statements, below)
-void eh_part(Emit* e, Str at, QualType type);
+void eh_part(Emit* e, Str at, QualType type, u8 kind = kPartNone, u64 offset = 0);
 static void eh_begin(Emit* e);
 static void eh_end(Emit* e);
 static bool put_personality(Emit* e, bool seh);
@@ -3492,7 +3497,8 @@ u64 this_shift(Sema* s, u32 fn, u32 inst) {
 // assignment, which leaves the object's table as it is: the object may be of a derived class.
 // A copy that makes an object gives it its class's own table.
 void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 depth);
-static void made_part(Emit* e, Str to, u64 offset, QualType type, Str made = Str{});
+static void made_part(Emit* e, Str to, u64 offset, QualType type, Str made = Str{}, u8 kind = kPartObject);
+static void made_base(Emit* e, Str to, u64 offset, QualType type, bool has_virtual_bases);
 static u32 parts_done(Emit* e, u32 first, u32 end = ~0u);
 void copy_closure(Emit* e, Str to, Str from, QualType type);
 bool closure_size(Emit* e, QualType type, u32* size, u32* align);
@@ -4383,9 +4389,9 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
             e->part = true;
             e->copy_nonconst = nonconst;
             const QualType base_type = layout_type(s, bl);
-            const bool whole = bl->vbase_count == 0;  // (one with virtual bases of its own is ended without them: not followed here)
+            const bool has_virtual = bl->vbase_count != 0;
             copy_object(e, a, b, base_type, assign, depth + 1);
-            if (!assign && whole) made_part(e, a, 0, base_type);
+            if (!assign) made_base(e, a, 0, base_type, has_virtual);
         }
     }
     if (!assign) store_table(e, to, plain_layout(s, type));
@@ -4658,7 +4664,7 @@ static void remove_temp(Emit* e, u32 i) {
 // A part of an object that is being made, `offset` into what is at `to`, has been made: an exception from here on destroys it. It is
 // listed with the temporaries, the newest last, until the object is whole (parts_done). With `made`, a slot, the part is the
 // elements of an array of `type`s of which that says how many are made.
-static void made_part(Emit* e, Str to, u64 offset, QualType type, Str made) {
+static void made_part(Emit* e, Str to, u64 offset, QualType type, Str made, u8 kind) {
     if (!e->m->unwind || e->eh_region_count == 0 || e->why != nullptr) return;
     if (!needs_destruction(e->s, type, 0) && closure_with_objects(e->m, e->s, type) == nullptr) return;
     if (e->temp_count == kMaxTemps) return (void)fail(e, "this many members with destructors");
@@ -4668,9 +4674,14 @@ static void made_part(Emit* e, Str to, u64 offset, QualType type, Str made) {
     e->stacks.temp_type[i] = type;
     e->stacks.temp_flag[i] = made;
     e->stacks.temp_held[i] = Str{};
-    e->stacks.temp_part[i] = made.len != 0 ? kPartElements : kPartObject;
+    e->stacks.temp_part[i] = made.len != 0 ? u8{kPartElements} : kind;
     e->stacks.temp_eh_key[i] = nullptr;
     eh_mark(e);
+}
+
+// The same of a base, which is ended without its virtual bases if it has any: they are the whole object's.
+static void made_base(Emit* e, Str to, u64 offset, QualType type, bool has_virtual_bases) {
+    made_part(e, to, offset, type, Str{}, has_virtual_bases ? kPartBase : kPartObject);
 }
 
 // An exception from here on makes the call `call` of the function `which` says (kCall...), until parts_done.
@@ -17223,10 +17234,10 @@ void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth) {
         }
         const u64 offset = base.offset;
         const QualType made = layout_type(s, bl);
-        const bool whole = bl->vbase_count == 0;  // (one with virtual bases of its own is ended without them: not followed here)
+        const bool has_virtual = bl->vbase_count != 0;
         e->part = true;
         construct_into(e, made, 0, true, offset_address(e, to, offset));
-        if (whole) made_part(e, to, offset, made);
+        made_base(e, to, offset, made, has_virtual);
         layout = plain_layout(s, type);  // (making the base may have laid out more classes)
     }
     store_table(e, to, layout);
@@ -17255,13 +17266,13 @@ static void make_bases(Emit* e, QualType type, u32 first, u32 end, Str to) {
         if (ol == nullptr) return (void)fail(e, "a base whose layout is not known");
         const u64 offset = other.offset;
         const QualType made = layout_type(s, ol);
-        const bool whole = ol->vbase_count == 0;  // (one with virtual bases of its own is ended without them: not followed here)
+        const bool has_virtual = ol->vbase_count != 0;
         const u32 floor = e->temp_floor;
         e->temp_floor = e->temp_count;
         construct_into(e, made, 0, true, offset_address(e, to, offset));
         flush_temps(e);
         e->temp_floor = floor;
-        if (whole) made_part(e, to, offset, made);
+        made_base(e, to, offset, made, has_virtual);
     }
 }
 
@@ -17790,9 +17801,9 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             call.depth = depth;
             e->inherited = &call;
             e->args_in_order = braced;
-            const bool whole = plain_layout(s, at)->vbase_count == 0;
+            const bool has_virtual = plain_layout(s, at)->vbase_count != 0;
             emit_call(e, 0, r.decl, r.inst, 0, false, args, argc, false, offset_address(e, to, offset));
-            if (whole) made_part(e, to, offset, at);
+            made_base(e, to, offset, at, has_virtual);
             while (depth != 0 && e->why == nullptr) {
                 --depth;
                 const InheritedStep step = call.steps[depth];
@@ -25337,7 +25348,9 @@ void member_initializers(Emit* e, u32 fn) {
         e->delegate = layout->vbase_count != 0;
         construct_into(e, e->this_class & ~kQualMask, list_of(child), true, self);
         flush_temps(e);
-        if (layout->vbase_count == 0) eh_part(e, self, e->this_class & ~kQualMask);  // (made whole: the body's exception ends it)
+        // (Made: the body's exception ends it.)
+        layout = plain_layout(s, e->this_class);
+        eh_part(e, self, e->this_class & ~kQualMask, layout->vbase_count != 0 ? kPartDelegated : kPartNone);
         return;
     }
     u32 used = 0;
@@ -25367,8 +25380,10 @@ void member_initializers(Emit* e, u32 fn) {
             if (mi != 0) ++used;
             if (abstract) continue;
             e->part = true;
-            construct_into(e, layout_type(s, order[k]), list_of(mi), true, offset_address(e, self, base->offset));
+            const u64 offset = base->offset;
+            construct_into(e, layout_type(s, order[k]), list_of(mi), true, offset_address(e, self, offset));
             flush_temps(e);
+            eh_part(e, self, layout_type(s, order[k]), kPartVirtual, offset);
             layout = plain_layout(s, e->this_class);
         }
         if (!abstract && e->why == nullptr) {
@@ -25450,8 +25465,7 @@ void member_initializers(Emit* e, u32 fn) {
         Str base_at = offset_address(e, self, base.offset);
         construct_into(e, layout_type(s, bl), list_of(mi), true, base_at);
         flush_temps(e);
-        // (One with virtual bases of its own is ended without them: not followed here.)
-        if (bl->vbase_count == 0) eh_part(e, base_at, layout_type(s, bl));
+        eh_part(e, base_at, layout_type(s, bl), bl->vbase_count != 0 ? kPartBase : kPartNone);
         if (one_of_many) body_pack_end(&e->typer, use, pack_before);
         layout = plain_layout(s, e->this_class);
     }
@@ -32024,6 +32038,11 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
          destructor ? "void" : "ptr", S(name), shift != 0 ? ".in" : "", takes_other ? ", ptr %other" : "", flagged ? ", i32 %is_most_derived" : "", strong ? "" : "comdat ");
     if (shift != 0) putf(m->out, "  %%this = getelementptr inbounds i8, ptr %%this.in, i64 -%llu\n", static_cast<unsigned long long>(shift));
     e->slots_at = arena_pos(e->out);
+    if (!destructor) {
+        // (An exception from a member or base being made or copied destroys those already made.)
+        e->eh_nothrow = decl != 0 && noexcept_in(s, decl, decl_inst) == 1;
+        eh_begin(e);
+    }
     put(e->out, str_lit("  %this.addr = alloca ptr, align 8\n  store ptr %this, ptr %this.addr, align 8\n"));
     if (layout == nullptr) fail(e, "a special member of a class that is not plain");
     e->moving = kind == kSpecialMove || kind == kSpecialMoveAssign;
@@ -32051,6 +32070,7 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
             } else {
                 copy_object(e, at, virtual_base_address(e, str_lit("%other"), whole.vbptr_offset, slot), layout_type(s, order[k]), false, 0);
             }
+            eh_part(e, str_lit("%this"), layout_type(s, order[k]), kPartVirtual, offset);
         }
         if (e->why == nullptr) {
             ensure_block(e);
@@ -32085,6 +32105,7 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
     if (e->why == nullptr) {
         ensure_block(e);
         put(e->out, destructor ? str_lit("  ret void\n") : str_lit("  ret ptr %this\n"));
+        eh_end(e);
     }
     if (e->why == nullptr && e->slot_count != 0) {
         u64 mark = arena_pos(e->scratch);
@@ -32098,6 +32119,7 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
         std::memmove(e->out->base + e->slots_at + len, e->out->base + e->slots_at, tail);
         std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
     }
+    if (e->eh_begun) m->eh_pool_used = e->eh_first;
     if (e->why != nullptr) {
         arena_reset_to(m->out, start);
         putf(m->out, "; not generated: %.*s: %s\n\n", S(name), e->why);
@@ -33024,7 +33046,7 @@ static u32 eh_target_now(Emit* e) {
         if (part < e->part_count && (e->part_clean[part] <= i || i >= e->clean_count)) {
             if (e->part_eh_out[part] == 0 || e->part_eh_in[part] != code) {
                 e->part_eh_in[part] = code;
-                e->part_eh_out[part] = eh_node(e, e->part_at[part], Str{}, Str{}, e->part_type[part], r.pad, code);
+                e->part_eh_out[part] = eh_node(e, e->part_at[part], Str{}, e->part_held[part], e->part_type[part], r.pad, code, e->part_kind[part]);
             }
             code = e->part_eh_out[part++];
             continue;
@@ -33061,8 +33083,8 @@ void eh_mark(Emit* e) {
 }
 
 // In a constructor: a base or a member at `at` has been made, which an exception that leaves the
-// constructor destroys.
-void eh_part(Emit* e, Str at, QualType type) {
+// constructor destroys. (`kind` kPartVirtual: `offset` into the object at `at`.)
+void eh_part(Emit* e, Str at, QualType type, u8 kind, u64 offset) {
     if (!e->m->unwind || e->eh_region_count == 0 || e->why != nullptr || !needs_destruction(e->s, type, 0)) return;
     if (e->part_count == kMaxParts) {
         fail(e, "this many members with destructors");
@@ -33070,6 +33092,8 @@ void eh_part(Emit* e, Str at, QualType type) {
     }
     e->part_at[e->part_count] = at;
     e->part_type[e->part_count] = type;
+    e->part_kind[e->part_count] = kind;
+    e->part_held[e->part_count] = kind == kPartVirtual ? kept_text(e, "%llu", static_cast<unsigned long long>(offset)) : Str{};
     e->part_clean[e->part_count] = e->clean_count;
     e->part_region[e->part_count++] = e->eh_region_count - 1;
     eh_mark(e);
@@ -33305,6 +33329,30 @@ static void eh_end(Emit* e) {
                 putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(at), S(n.held));
             }
         }
+        if (n.part == kPartVirtual || n.part == kPartDelegated) {
+            // (Whether the constructor makes the whole object is its last parameter.)
+            const Str whole = temp_name(e);
+            const u32 yes = e->labels++;
+            const u32 no = e->labels++;
+            done = n.part == kPartVirtual ? no : e->labels++;
+            putf(e->out, "  %.*s = icmp ne i32 %%is_most_derived, 0\n", S(whole));
+            branch_if(e, whole, yes, no);
+            if (n.part == kPartDelegated) {
+                begin_block(e, no);
+                e->part = true;
+                destroy_object(e, at, n.type, 0);
+                if (e->why != nullptr) return;
+                ensure_block(e);
+                branch(e, done);
+            }
+            begin_block(e, yes);
+            if (n.part == kPartVirtual) {
+                at = temp_name(e);
+                putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(at), S(n.at), S(n.held));
+                e->part = true;
+            }
+        }
+        if (n.part == kPartBase) e->part = true;
         if (n.part == kPartElements) {
             destroy_counted(e, at, n.type, n.flag, 0);
         } else if (n.part != kPartCall) {

@@ -500,6 +500,8 @@ bool intrinsic_leaves_zeroes(FnCg* c, const CallWords* call, u32 which) {
 
 bool intrinsic_blends(u32 which) { return which >= X86_FIRST && which != NOT_KNOWN && x86_blends(which - X86_FIRST); }
 
+bool intrinsic_takes_signs(u32 which) { return which >= X86_FIRST && which != NOT_KNOWN && x86_takes_signs(which - X86_FIRST); }
+
 bool intrinsic_calls(FnCg* c, const CallWords* call, u32 which) {
     const Entry e = entry_of(which);
     switch (e.special) {

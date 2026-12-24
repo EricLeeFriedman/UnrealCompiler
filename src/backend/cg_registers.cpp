@@ -300,6 +300,21 @@ u32 wanted_registers(const Registers* r, u32 n) {
     return wanted;
 }
 
+// Whether variable `n` is only made for a narrower or wider value that has no register of its own. That is another name
+// for the register of `n` then, for longer than `n` is known to be live (see only_for_it).
+bool loses_its_name(const Registers* r, u32 n) {
+    const FnCg* c = r->c;
+    const u32 made = c->vars[n].inst;
+    if (c->values[made].uses != 1) return false;
+    for (u32 k = r->first_use[n]; k < r->first_use[n + 1]; k++) {
+        const Inst& user = c->insts[r->uses[k].at];
+        if ((user.op != OP_TRUNC && user.op != OP_ZEXT) || !is_value(user.a) || op_payload(user.a) - 1 != made) continue;
+        const u32 name = c->values[r->uses[k].at].var;
+        return !name || c->vars[name].reg == NO_REG;
+    }
+    return false;
+}
+
 // The register in which the function returns variable `n`, if it does.
 u32 returned_registers(const Registers* r, u32 n) {
     const FnCg* c = r->c;
@@ -621,7 +636,7 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         }
         const bool pieces = exact && !v->is_alloca;
         if (pieces) {
-            if (v->only_wanted) set &= wanted_registers(r, var);
+            if (v->only_wanted) set &= loses_its_name(r, var) ? 0 : wanted_registers(r, var);
             if (!set) continue;
             set = free_registers(r, var, set, lendable);
         } else {

@@ -14,6 +14,7 @@ parts are, what is not generated yet, and how it is tested.
 | `cg_scalar.cpp`, `cg_memory.cpp`, `cg_call.cpp` | Integers and floats; loads, stores, atomics and block copies; calls, returns and variable arguments |
 | `cg_vector.cpp`, `cg_vector_cast.cpp`, `cg_shuffle.cpp` | [Vectors](#vectors): arithmetic, compares and selects; conversions and masks; shuffles, inserts and extracts |
 | `cg_loop_const.cpp` | Which constants an innermost loop keeps in registers |
+| `cg_layout.cpp` | After the pass: the last block of a loop goes before its first |
 | `cg_wide.cpp`, `cg_lane.cpp` | Integers over 64 bits and aggregates; everything else, a lane at a time |
 | `cg_intrinsic.cpp`, `cg_x86.cpp` | `llvm.*` and `llvm.x86.*` |
 | `cg_eh.cpp` | Exceptions: funclets, the states of calls, and the tables Windows unwinds by ([below](#exceptions)) |
@@ -33,6 +34,13 @@ parts are, what is not generated yet, and how it is tested.
   (`shorten_jumps` in `codegen.cpp`). One to what comes next is left out. The no-ops that put a loop at a multiple of 16 are counted anew there, from the
   start of the prologue, so none are run on the way in. A function with inline assembly keeps the long ones.
   A jump to an epilogue of at most 10 bytes becomes that epilogue. A branch to a block with nothing in it goes to the block after (`pass_block`).
+- **Loops with a branch in them** (`turn_loops` in `cg_layout.cpp`): the last block, which goes back to the start, is moved before
+  the first when something in the loop jumps to it. Each time around then takes one jump instead of two, and a processor
+  gets past one taken jump in a cycle at most. Only innermost loops of up to 1024 bytes, in functions without exceptions.
+- **Names for registers**: the low bits of a value are its own register under another name. A value made only for such a name
+  gets a register of its own only when the name has one too (`loses_its_name`), or it would be given away too early.
+- **Where arguments of a call are made** (`find_passed`): a value that is passed in a register is made in that register if it is
+  free, and so is what it is made from in place.
 - **Loads and bit tests.** A load with one use is part of the instruction that uses it (`add`, `cmp`, `mulsd` and the like
   can read memory, and so can a widening with the sign), when nothing between the two writes memory (`used_from_memory` in `cg_analyze.cpp`). An `and` that is only
   compared with zero is a `test` (`only_tested`). A vector is read by the instruction too when its load says that the
@@ -71,6 +79,12 @@ writes over one of its operands makes its result there, also when what follows i
 **Shuffles** are matched to one instruction, then to two or three on each half or source, and with
 SSSE3 to `pshufb`. What nothing matches is made a lane at a time (`cg_lane.cpp`), as are operations
 SSE has no instruction for: division of integers, shifts by amounts that differ, `ctlz` and such.
+
+**Zeroes.** Bytes widened with a vector of zeroes by two unpacks are one `pmovzx` (`widen_at_once`). Where a register of zeroes is
+needed, for the upper half or for `pshufb`'s unused lanes, an innermost loop keeps one if there is a register left (`kept_zero`).
+
+**Out of vectors.** The first element of an integer vector is stored from the vector's register (`store_element`). The signs of
+`x | (y & 0x20)`, which is how text is tested for ASCII, are those of `x`, and taken from it (`take_signs_early`).
 
 ## What is not generated yet
 

@@ -246,6 +246,36 @@ void store_element(FnCg* c, Inst* store) {
     store->type = store->type == T_I32 ? T_FLOAT : T_DOUBLE;
 }
 
+// Whether the highest bits of the lanes of `o`, each of `bits`, are zero.
+bool has_no_signs(FnCg* c, Operand o, u32 bits) {
+    if (!is_value(o)) return false;
+    const Inst& inst = inst_at(c, op_payload(o) - 1);
+    if (inst.op != OP_AND || !is_vector(c, inst.type) || type_info(c, inst.type).cls != C_XMM || is_mask(type_info(c, inst.type))) return false;
+    const VecInfo v = vec_info(c, inst.type);
+    i64 mask = 0;
+    if (v.kind != TY_INT || v.bits < bits || !same_constant(c, inst.b, v.elem, v.count, &mask)) return false;
+    for (u32 at = bits - 1; at < v.bits; at += bits) {
+        if (static_cast<u64>(mask) >> at & 1) return false;
+    }
+    return true;
+}
+
+// The highest bits of "x | (y & 0x20)" are x's, which is there sooner.
+void take_signs_early(FnCg* c, const Inst& inst) {
+    const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
+    const u32 which = called_intrinsic(c, call);
+    if (!which || !intrinsic_takes_signs(which)) return;
+    CallArg* arg = reinterpret_cast<CallArg*>(c->extra + inst.a + CALL_WORDS);
+    const u32 bits = vec_info(c, arg->type).bits;
+    while (is_value(arg->value)) {
+        const Inst& made = inst_at(c, op_payload(arg->value) - 1);
+        if ((made.op != OP_OR && made.op != OP_XOR) || !is_vector(c, made.type)) return;
+        const Operand from = has_no_signs(c, made.b, bits) ? made.a : has_no_signs(c, made.a, bits) ? made.b : 0;
+        if (!is_value(from)) return;
+        arg->value = from;
+    }
+}
+
 // The shuffle that `o` is when its second operand is zero, both are vectors in registers, and its result has as many lanes.
 const Inst* shuffle_with_zeroes(FnCg* c, Operand o) {
     if (!is_value(o)) return nullptr;
@@ -326,6 +356,7 @@ void drop_names(FnCg* c) {
     }
     u8* uses = nullptr;  // by instruction: how many things use it, up to 2
     for (u32 i = c->f->arg_count; i < n; i++) {
+        if (c->insts[i].op == OP_CALL) take_signs_early(c, c->insts[i]);
         if (c->insts[i].op == OP_STORE) store_element(c, const_cast<Inst*>(&c->insts[i]));
         if (c->insts[i].op != OP_SHUFFLEVECTOR || !has_feature(c, FA_SSE41)) continue;
         const Inst* second = shuffle_with_zeroes(c, op_value(i + 1));
@@ -460,13 +491,16 @@ void find_loop_depths(Analysis* an) {
     }
     for (u32 k = 1; k < c->order_count; k++) c->loop_depth[k] += c->loop_depth[k - 1];
     if (c->m->fn_attrs[c->m->symbols[c->f->symbol].attrs].flags & FA_OPTNONE) return;
+    c->inner_loops.reserve(an->loops.count);  // (no more memory for it while there is temporary memory)
     // The last loop to start before a place is the innermost there, if it has not ended.
     Temp temp = temp_begin(c->scratch);
     u32* starts = push_array_zero<u32>(c->scratch, u64{c->order_count} + 1);  // by position: how many loops start before it
     for (const Loop& loop : an->loops) starts[loop.first + 1] = 1;
     for (u32 k = 1; k <= c->order_count; k++) starts[k] += starts[k - 1];
     for (const Loop& loop : an->loops) {
-        if (starts[loop.last + 1] == starts[loop.first + 1]) c->block_flags[c->order[loop.first]] |= BF_LOOP;
+        if (starts[loop.last + 1] != starts[loop.first + 1]) continue;
+        c->block_flags[c->order[loop.first]] |= BF_LOOP;
+        if (loop.first != loop.last) c->inner_loops.push(loop);
     }
     temp_end(temp);
 }

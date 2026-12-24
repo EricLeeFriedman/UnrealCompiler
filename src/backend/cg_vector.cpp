@@ -366,7 +366,9 @@ bool gen_sse_lanes(FnCg* c, u32 i, u32 op, const Operand* operands, TypeId t, u3
         Reg spare = take_x(c);
         for (u32 n = 0; n < count; n++) consume(c, operands[n]);
         // (x's register is written before the others are done with.)
-        const bool again = count > 1 && (r[0] == r[1] || r[0] == r[2]);
+        const Reg home = home_reg(c, &c->values[i]);
+        if (op == OP_MUL && home == r[1]) std::swap(r[0], r[1]);
+        const bool again = count > 1 && (r[0] == r[1] || r[0] == r[2] || (home != NO_REG && (home == r[1] || home == r[2])));
         Reg to = again ? take_x(c) : def_reg(c, i, r[0]);
         // (Those that read one register and write another need no copy.)
         const bool rounds = op >= LN_FP && sse_rounding(op) && has_feature(c, FA_SSE41);
@@ -450,9 +452,6 @@ bool gen_sse_reduce(FnCg* c, u32 i, u32 op, Operand o, TypeId t, bool ordered, O
 
 // ---- binary operations ----------------------------------------------------------------------------
 
-namespace {
-
-// The one amount every element of a constant is.
 bool same_constant(FnCg* c, Operand o, TypeId elem, u32 count, i64* out) {
     if (op_kind(o) != OPK_CONST) return false;
     const Const k = c->m->consts[op_payload(o)];
@@ -469,6 +468,8 @@ bool same_constant(FnCg* c, Operand o, TypeId elem, u32 count, i64* out) {
     }
     return true;
 }
+
+namespace {
 
 // `r` shifted by the same constant in every lane.
 void shift_lanes(FnCg* c, u32 op, const VecInfo& v, Reg r, Reg spare, u8 by) {

@@ -1502,7 +1502,10 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     // (Inline assembly may count on where its bytes are. Loops are at a multiple of LOOP_ALIGN in the body then.)
     if (c->has_asm && c->aligned) pad_nops(&prologue, (0u - prologue_size) & (LOOP_ALIGN - 1));
     u32 shift = asm_at(&prologue);
-    if (!c->has_asm) shorten_jumps(c, shift);
+    if (!c->has_asm) {
+        turn_loops(c);
+        shorten_jumps(c, shift);
+    }
     // Tables go after the code, four bytes for each value: how far its block is from the table.
     u32 body_size = asm_at(a);
     u32 own_size = c->parts.count ? c->parts[0].end : body_size;
@@ -1690,6 +1693,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     c.recovers.init(c.scratch);
     c.lines.init(c.scratch);
     c.pads.init(c.scratch);
+    c.inner_loops.init(c.scratch);
     if (c.f->subprogram && m->inst_locs.count) c.locs = m->inst_locs.data + c.f->first_inst;
     c.passed.init(c.scratch);
     c.last_call = ~0u;

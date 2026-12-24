@@ -132,6 +132,11 @@ u32 x86_registers(u32 entry) {
 
 bool x86_blends(u32 entry) { return X86_ENTRIES[entry].shape == XI_BLEND; }
 
+bool x86_takes_signs(u32 entry) {
+    const X86Entry& e = X86_ENTRIES[entry];
+    return e.shape == XI_TO_GENERAL && (e.code == (E_0F | 0x50) || e.code == (E_66 | E_0F | 0x50) || e.code == (E_66 | E_0F | 0xD7));
+}
+
 bool x86_gives_number(u32 entry) { return X86_ENTRIES[entry].shape == XI_TO_GENERAL; }
 
 bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, u32 entry) {

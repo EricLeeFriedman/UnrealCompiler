@@ -273,6 +273,7 @@ struct FnCg {
 
     bool aligned;            // offsets in the body are aligned as they are in memory
     Array<LoopPad> pads;
+    Array<Loop> inner_loops;  // of more than one block, with no loop in them
 
     u32 flags_at, flags_size;  // where in the code the flags say if register flags_of, of that size, is zero
     Reg flags_of;
@@ -538,6 +539,7 @@ void x_ro(FnCg* c, Enc op, Reg to, const XmmOrMem& y);
 // Result `i` = x op y, of numbers or of vectors in registers. `imm`: the instruction's constant byte, if it has one.
 void gen_two(FnCg* c, u32 i, Enc op, Operand x, Operand y, TypeId t, bool commutes, i32 imm = -1);
 XmmOrMem pool_value(FnCg* c, u32 entry);  // a constant of the pool, in the register the loop keeps it in when it does
+bool same_constant(FnCg* c, Operand o, TypeId elem, u32 count, i64* out);  // the one number every element of a constant is
 Reg kept_zero(const FnCg* c);              // the register the loop keeps zero in, or NO_REG
 XmmOrMem splat(FnCg* c, u64 bits);        // 16 bytes of the pool: these eight, twice
 void move_x(FnCg* c, Reg to, Reg from);
@@ -633,6 +635,7 @@ bool is_simple_return(const FnCg* c, const Inst& inst);  // of a constant, or of
 
 // ---- constants kept in registers (cg_loop_const.cpp) ----------------------------------------------
 
+void turn_loops(FnCg* c);  // the last block of a loop before its first, where that takes fewer jumps
 void choose_loop_consts(FnCg* c, Slice<const Loop> loops, Stretches* taken);  // after the variables have their registers
 void enter_loop_consts(FnCg* c);  // at the start of a block: which are in registers there
 void load_loop_consts(FnCg* c);   // those of a loop the current block goes to
@@ -658,6 +661,8 @@ bool intrinsic_leaves_zeroes(FnCg* c, const CallWords* call, u32 which);
 bool x86_gives_number(u32 entry);  // (one of the x86 ones that does)
 bool intrinsic_blends(u32 which);  // one that writes over its first argument, with the third in xmm0
 bool x86_blends(u32 entry);
+bool intrinsic_takes_signs(u32 which);  // one that gives the highest bits of a vector's lanes as a number
+bool x86_takes_signs(u32 entry);
 // True for one that does nothing with its arguments, which are then not uses.
 bool intrinsic_ignores_arguments(u32 which);
 

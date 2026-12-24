@@ -1712,11 +1712,13 @@ bool counts_up(Rebuild* r, u32 b, u32 i) {
 
 // Whether phi `k` of a block all of whose edges are written is given the same computation on each, of what is there before:
 // the instruction that it is, as put on one of the edges, or 0. As where both sides of a branch take one object's address.
+// (Not in a handler's or a clean-up's block: nothing but phis may come before its pad.)
 u32 one_computation(const Rebuild* r, u32 b, u32 k) {
     const u32 width = 1 + r->phi_count[b];
     const Operand* edge = r->incoming + r->first_incoming[b];
     const Inst* insts = r->out->insts.data;
     if (r->arrived[b] < 2 || !is_value(edge[1 + k])) return 0;
+    if (op_is_pad(r->in.insts[r->in.blocks[r->g.order.data[b]].first_inst + r->in_phis[b]].op)) return 0;
     const Inst made = insts[op_payload(edge[1 + k]) - 1];
     if (!((made.op >= OP_ADD && made.op <= OP_BITCAST) || made.op == OP_PTRADD) || !is_there(r, made.a, b)) return 0;
     const bool one = made.op >= OP_TRUNC && made.op <= OP_BITCAST;  // (`b` is a type)

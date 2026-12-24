@@ -6600,17 +6600,15 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
 // The address of function `decl` of instance `fn_inst`, whose type is `fn_type`, as a value.
 Val function_address(Emit* e, u32 decl, u32 fn_inst, QualType fn_type) {
     Sema* s = e->s;
-    const Parser* p = s->p;
     Str name = mangled(e, decl, fn_inst);
     if (name.len == 0) return fail(e, "a function with no mangled name yet, named as a value");
     note_used(e->m, name, decl, fn_inst, true);
     {
         // A function only this module can define is generated if it is used: now it is.
         u32 definition = definition_of(s, decl, fn_inst);
-        const Decl& dd = p->decls.data[definition];
         bool comdat = false;
-        bool has_body = dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body;
-        if (has_body && on_demand(s, definition, fn_inst, &comdat)) {
+        bool defined_here = has_body(s, definition);
+        if (defined_here && on_demand(s, definition, fn_inst, &comdat)) {
             bool added = false;
             e->m->is_wanted.find_or_add((u64{fn_inst} << 32) | definition, 1, &added);
             if (added) e->m->wanted.push(Entity{definition, fn_inst});
@@ -7085,7 +7083,9 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
         return fail(e, "a pointer to a member function that is not named");
     }
     // (Or found as a function that is not a template beside it, "&C::f<A>" beside "C::f()".)
-    if (p->decls.data[decl].kind == DeclKind::FunctionTemplate || tok_is(s, p->nodes.data[named].tok + 1, Tok::Less)) {
+    // (The "<" of "&C::operator<" is the operator's name.)
+    const u32 name_tok = p->nodes.data[named].tok;
+    if (p->decls.data[decl].kind == DeclKind::FunctionTemplate || tok_is(s, name_tok + (kw_at(s, name_tok) == Kw::operator_ ? 2 : 1), Tok::Less)) {
         // "&C::f<A>": the specialization semantic analysis chose for it.
         if (!body_callee(&e->typer, named, &decl, &inst)) return fail(e, "a pointer to a member function template's specialization not chosen");
     }
@@ -27988,9 +27988,8 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
             u32 index = note_used(m, name, fn, 0, true);
             m->used.data[index].by_address = true;
             u32 definition = definition_of(s, fn, 0);
-            const Decl& dd = p->decls.data[definition];
             bool comdat = false;
-            if (dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body && on_demand(s, definition, 0, &comdat)) {
+            if (has_body(s, definition) && on_demand(s, definition, 0, &comdat)) {
                 bool added = false;
                 m->is_wanted.find_or_add(u64{definition}, 1, &added);
                 if (added) m->wanted.push(Entity{definition, 0});
@@ -31509,10 +31508,9 @@ static void emit_table(Module* m, QualType type) {
             u32 index = note_used(m, name, slot.decl, slot.inst, true);
             m->used.data[index].by_address = true;
             u32 definition = definition_of(s, slot.decl, slot.inst);
-            const Decl& dd = p->decls.data[definition];
             bool comdat = false;
-            bool has_body = dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body;
-            if (has_body && on_demand(s, definition, slot.inst, &comdat)) {
+            bool defined_here = has_body(s, definition);
+            if (defined_here && on_demand(s, definition, slot.inst, &comdat)) {
                 bool added = false;
                 m->is_wanted.find_or_add((u64{slot.inst} << 32) | definition, 1, &added);
                 if (added) m->wanted.push(Entity{definition, slot.inst});
@@ -32004,7 +32002,6 @@ static void put_rva(Arena* out, Str name) {
 static Str eh_special(Emit* e, QualType type, u32 kind) {
     Sema* s = e->s;
     Module* m = e->m;
-    const Parser* p = s->p;
     Why why = Why::None;
     const RecordLayout* found = sema_type_layout(s, type, &why);
     if (found == nullptr) {
@@ -32025,10 +32022,9 @@ static Str eh_special(Emit* e, QualType type, u32 kind) {
         u32 index = note_used(m, name, own, layout.inst, true);
         m->used.data[index].by_address = true;
         u32 definition = definition_of(s, own, layout.inst);
-        const Decl& dd = p->decls.data[definition];
         bool comdat = false;
-        bool has_body = dd.init != 0 && p->nodes.data[dd.init].kind == NodeKind::Body;
-        if (has_body && on_demand(s, definition, layout.inst, &comdat)) {
+        bool defined_here = has_body(s, definition);
+        if (defined_here && on_demand(s, definition, layout.inst, &comdat)) {
             bool added = false;
             m->is_wanted.find_or_add((u64{layout.inst} << 32) | definition, 1, &added);
             if (added) m->wanted.push(Entity{definition, layout.inst});
@@ -34847,10 +34843,9 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
                 // template's instance: every call of one asks for it to be generated. One
                 // that was never asked for would be missing when the program is linked.)
                 u32 definition = definition_of(s, used.decl, used.inst);
-                const Decl& dd = s->p->decls.data[definition];
                 bool comdat = false;
-                bool has_body = dd.init != 0 && s->p->nodes.data[dd.init].kind == NodeKind::Body;
-                if (has_body && on_demand(s, definition, used.inst, &comdat) &&
+                bool defined_here = has_body(s, definition);
+                if (defined_here && on_demand(s, definition, used.inst, &comdat) &&
                     m->is_wanted.find((u64{used.inst} << 32) | definition) == nullptr) {
                     ++stats->functions;
                     putf(m->out, "; not generated: %.*s: a function that is called and was never asked for%c%c", S(used.name), 10, 10);

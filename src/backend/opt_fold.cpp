@@ -260,6 +260,17 @@ Operand fold_int(Folder* f) {
         }
     }
     if (!has_b) {
+        // "all & ~some" is "all ^ some" when `all` has every bit that `some` has.
+        for (u32 swap = 0; swap < 2 && inst->op == OP_AND; swap++) {
+            const Operand all = swap ? inst->b : inst->a;
+            const Inst* opposite = made_by(f, swap ? inst->a : inst->b);
+            if (!opposite || opposite->op != OP_XOR || !int_value(m, opposite->b, t, &b) || b != (bits == 1 ? 1 : -1)) continue;
+            const Inst *wide = made_by(f, all), *some = made_by(f, opposite->a);
+            const auto has = [&](Operand o) { return is_value(o) && (o == all || (wide && wide->op == OP_OR && (wide->a == o || wide->b == o))); };
+            if (!has(opposite->a) && (!some || some->op != OP_AND || (!has(some->a) && !has(some->b)))) continue;
+            *inst = make_inst(OP_XOR, t, all, opposite->a);
+            return 0;
+        }
         // Two parts of one number put together again.
         const Inst *x = made_by(f, inst->a), *y = made_by(f, inst->b);
         if (inst->op != OP_OR || !y || y->op != OP_AND || !int_value(m, y->b, t, &b)) return 0;

@@ -442,8 +442,8 @@ u32* find_lendable(Registers* r) {
             else set &= ~registers_named(c, c->insts[i]);
         }
         // (One more than the temporaries want, for the result of the instruction at hand.)
-        const u32 wanted = c->temporaries[k];
-        set = lend_fewer(set, r->full, LENT_GPRS, max_of(wanted & 0xFFFF, 1u) + failed);
+        const u32 wanted = c->temporaries[k], shifts = (c->block_flags[c->order[k]] & BF_SHIFTS) != 0;  // (rcx is only for these then)
+        set = lend_fewer(set, r->full, LENT_GPRS, max_of(wanted & 0xFFFF, 1u) + failed + shifts);
         set = lend_fewer(set, r->full, LENT_XMMS, max_of(wanted >> 16, 1u) + failed);
         lendable[k] = set;
     }

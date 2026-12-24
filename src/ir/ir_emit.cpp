@@ -26244,7 +26244,9 @@ void list_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) ++square;
         if (kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare) --square;
         if (square != 0 || kind != Tok::Identifier || p->tok_ref.data[tok] == 0) continue;
-        bool starts = tok == n.tok + 1 || tok_is(s, tok - 1, Tok::Comma) || (tok_is(s, tok - 1, Tok::Amp) && (tok == n.tok + 2 || tok_is(s, tok - 2, Tok::Comma)));
+        // (An init-capture pack, "...xs = args" or "&...xs = args", begins before its "...".)
+        const u32 begins = tok_is(s, tok - 1, Tok::Ellipsis) ? tok - 1 : tok;
+        bool starts = begins == n.tok + 1 || tok_is(s, begins - 1, Tok::Comma) || (tok_is(s, begins - 1, Tok::Amp) && (begins == n.tok + 2 || tok_is(s, begins - 2, Tok::Comma)));
         if (starts) capture_decl(e, lambda, p->tok_ref.data[tok], first, depth);
     }
 }
@@ -26361,10 +26363,13 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
             }
             return;
         }
-        if (!is_init && d.kind == DeclKind::Param && (d.flags & kDeclPack)) {
+        if (!is_init && (d.kind == DeclKind::Param || d.kind == DeclKind::Var) && (d.flags & kDeclPack)) {
             // The enclosing function's parameter pack, "[&Args...]": each element, as a
             // variable of its own.
             // (Or, laid out away from that function, the pack as the call bound it.)
+            // (A lambda inside one whose capture pack is empty, "[&xs...]": nothing.)
+            u32 elements = 0;
+            if (d.kind == DeclKind::Var && param_pack_count(s, init_capture_source(p, decl), e->typer.env.inst, &elements) && elements == 0) return;
             bool bound = decl != e->pack_param && decl == e->typer.auto_pack;
             if (decl != e->pack_param && !bound) {
                 fail(e, "a lambda that captures a parameter pack whose elements are not known");

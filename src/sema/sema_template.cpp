@@ -7708,6 +7708,18 @@ Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u3
         *member_inst = env;
         return Found::Yes;
     }
+    if (p->scopes.data[scope].flags & kScopeUsingEnum) {
+        // "using enum E;": E's enumerators are members.
+        for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
+            const u32 e = p->decls.data[c].kind == DeclKind::UsingEnum ? p->decls.data[c].target : 0;
+            if (e == 0 || p->decls.data[e].own_scope == 0 || (p->scopes.data[p->decls.data[e].scope].flags & kScopeTemplated)) continue;
+            const u32* one = p->names.find((u64{p->decls.data[e].own_scope} << 32) | name);
+            if (one == nullptr || *one == 0) continue;
+            *decl = *one;
+            *member_inst = 0;
+            return Found::Yes;
+        }
+    }
     const BaseSpec* bases = nullptr;
     u32 count = 0;
     if (!class_bases(s, def, env, &bases, &count, why)) return Found::Unknown;

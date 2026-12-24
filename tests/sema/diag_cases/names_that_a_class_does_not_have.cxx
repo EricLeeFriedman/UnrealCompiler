@@ -20,6 +20,18 @@ struct C : B {
 template<class T> struct D : T { static int z; int h() { return D::s + D::e; } };
 namespace n { typedef B Alias; }
 template<class T> int in_a_template() { return T::nothing; }
+enum { P, Q };
+struct Alias { using E = decltype(P); using enum E; };
+struct OfAlias : Alias {};
+int enumerators(OfAlias o) { return Alias::P + OfAlias::Q + o.Q; }
+
+enum class Scoped { a = 3, b };
+struct Named { typedef Scoped Other; };
+using Again = Named::Other;
+typedef enum { Unnamed = 7 } NoName;
+struct ByAlias { using enum Again; using enum NoName; };
+struct FromIt : ByAlias {};
+static_assert((int)ByAlias::b == 4 && ByAlias::Unnamed == 7 && (int)FromIt::a == 3);
 
 int valid() {
     int C::*p = &C::u;
@@ -35,3 +47,4 @@ auto pointer = &A::e; // error
 int call() { return A::s(); } // error
 int of_a_derived_class() { return C::x; } // error
 int by_another_name() { return n::Alias::x; } // error
+int not_an_enumerator() { return FromIt::c; } // error

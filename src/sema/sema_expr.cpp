@@ -5012,6 +5012,26 @@ static bool name_is_undeclared(Typer* t, const Node& n) {
     return sema_name_declared_only_after(s, word.ident, n.tok);
 }
 
+// Whether `cls` or a base of it has "using enum E;", or might, of an E the parser did not know ("using E = decltype(A);"): the
+// enumerators are its members, which lookup does not find.
+static bool may_have_using_enum(Sema* s, Entity cls, u32 depth) {
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (depth > 64 || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return depth != 0;  // (0: of a class never defined, no)
+    const bool has = (s->p->scopes.data[s->p->decls.data[def].own_scope].flags & kScopeUsingEnum) != 0;
+    for (u32 c = has ? s->p->decls.data[def].first_child : 0; c != 0; c = s->p->decls.data[c].next) {
+        if (s->p->decls.data[c].kind == DeclKind::UsingEnum && s->p->decls.data[c].target == 0) return true;
+    }
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return true;
+    for (u32 i = 0; i < count; ++i) {
+        if (may_have_using_enum(s, Entity{bases[i].decl, bases[i].inst}, depth + 1)) return true;
+    }
+    return false;
+}
+
 // Whether `type` is a class, no specialization of a template, that has no member `name`, nor has a base of it.
 static bool class_has_no_member(Sema* s, QualType type, u32 name) {
     if (type == 0 || is_unresolved(s, type)) return false;
@@ -5020,7 +5040,7 @@ static bool class_has_no_member(Sema* s, QualType type, u32 name) {
     u32 found = 0;
     u32 found_inst = 0;
     Why why = Why::None;
-    return lookup_in_class(s, c.a, c.d, name, &found, &found_inst, &why, 0) == Found::No;
+    return lookup_in_class(s, c.a, c.d, name, &found, &found_inst, &why, 0) == Found::No && !may_have_using_enum(s, Entity{c.a, c.d}, 0);
 }
 
 // "N::f" where N is a namespace and the parser found no declaration of that name in it (nor in
@@ -6238,9 +6258,7 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         // A name that no member of the object's class (or a base) has: an error, where it is typed
         // as written (not in a template, not where it is only judged).
         bool plain_name = name.kind == Tok::Identifier && !(n.tok > 0 && tok_is(s, n.tok - 1, Tok::Tilde));  // (not a destructor's name, "p->AB::~AB()")
-        // (Not of a class that has "using enum E;": the enumerators are its members, which lookup does not follow.)
-        bool using_enum = false;
-        for (u32 c = s->p->decls.data[cls.decl].first_child; c != 0 && !using_enum; c = s->p->decls.data[c].next) using_enum = s->p->decls.data[c].kind == DeclKind::UsingEnum;
+        const bool using_enum = may_have_using_enum(s, cls, 0);
         // (In a template too, where the object is of a class that is not a template's or in one, with nothing dependent: no base
         // could bring the member in at instantiation.)
         // (One never defined is left alone: clang takes "f()->x" of a member function there.)

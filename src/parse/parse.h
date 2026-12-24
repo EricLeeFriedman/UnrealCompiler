@@ -250,6 +250,7 @@ enum : u8 {
     kScopeComplete = 1 << 2,
     kScopeVirtualBase = 1 << 3,    // a class with a virtual base, itself or through its bases
     kScopeSeveralBases = 1 << 4,   // a class with more than one base, itself or through its bases
+    kScopeUsingEnum = 1 << 5,      // "using enum E;" is written in it
     // A class's scope: the access its next member is declared with, a kDeclAccess value << 2.
     kScopeAccessMask = 3 << 6,
 };

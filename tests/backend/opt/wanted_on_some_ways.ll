@@ -6,11 +6,11 @@
 ; want: @size.*\nb0:\n.*load ptr(?:.*\n)*?b1:\n(?:.*\n)*?.*getelementptr .*i64 8\n.*call i32 @grow
 target triple = "x86_64-pc-windows-msvc"
 @list = internal global { ptr, i32, i32 } { ptr null, i32 0, i32 7 }, align 8
-define internal void @write(ptr %p) noinline {
+define void @write(ptr %p) noinline {
   store volatile i32 5, ptr %p
   ret void
 }
-define internal i32 @sum(ptr %p, i32 %a) noinline {
+define i32 @sum(ptr %p, i32 %a) noinline {
   %x = mul i32 %a, 5
   %y = add i32 %x, 3
   %none = icmp eq ptr %p, null
@@ -22,7 +22,7 @@ some:
 end:
   ret i32 0
 }
-define internal i32 @kept(ptr %p, i32 %a) noinline {
+define i32 @kept(ptr %p, i32 %a) noinline {
   %v = load i32, ptr %p
   call void @write(ptr %p)
   %none = icmp eq i32 %a, 0
@@ -32,7 +32,7 @@ some:
 end:
   ret i32 0
 }
-define internal i32 @turns(i32 %a, i32 %n) noinline {
+define i32 @turns(i32 %a, i32 %n) noinline {
   %x = mul i32 %a, %a
   %any = icmp sgt i32 %n, 0
   br i1 %any, label %loop, label %end
@@ -48,12 +48,12 @@ end:
   %r = phi i32 [ 0, %0 ], [ %t, %loop ]
   ret i32 %r
 }
-define internal i32 @grow(ptr %n) noinline {
+define i32 @grow(ptr %n) noinline {
   store volatile i32 9, ptr %n
   %r = load volatile i32, ptr %n
   ret i32 %r
 }
-define internal i32 @size(ptr %l) noinline {
+define i32 @size(ptr %l) noinline {
   %n = getelementptr i8, ptr %l, i64 8
   %d = load ptr, ptr %l
   %none = icmp eq ptr %d, null

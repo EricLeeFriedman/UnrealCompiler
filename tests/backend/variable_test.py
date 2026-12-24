@@ -277,7 +277,7 @@ def main():
     parser.add_argument("objrun")
     parser.add_argument("work")
     parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--programs", type=int, default=60)
+    parser.add_argument("--programs", type=int, default=100)
     args = parser.parse_args()
     if platform.system() != "Linux" or platform.machine().lower() not in ("x86_64", "amd64"):
         print("SKIPPED: ucc-objrun runs on Linux x86-64 only")

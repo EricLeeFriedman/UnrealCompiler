@@ -13388,6 +13388,20 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
         if (fa != 0 && fb != 0 && canonical(s, fa) == canonical(s, fb)) return prvalue(type_pointer(s, canonical(s, fa) & ~kQualMask));
         return unknown();
     }
+    if ((ca.kind == TypeKind::Closure) != (cb.kind == TypeKind::Closure) && ca.kind != TypeKind::Record && cb.kind != TypeKind::Record) {
+        // A lambda that captures nothing beside a pointer to its function's type, that function, or a
+        // null pointer constant: the pointer, "c ? [](int a) { return a; } : nullptr".
+        const bool first = ca.kind == TypeKind::Closure;
+        const Expr& other = first ? b : a;
+        const Type co = first ? cb : ca;
+        const QualType fn = closure_function_type(s, first ? ta : tb);
+        if (fn == 0) return unknown();
+        if (other.is_null || (co.kind == TypeKind::Builtin && co.builtin == Builtin::NullPtr)) return prvalue(type_pointer(s, canonical(s, fn) & ~kQualMask));
+        const QualType pointer = canonical(s, decayed(s, other)) & ~kQualMask;
+        const Type pc = type_of(s, pointer);
+        if (pc.kind == TypeKind::Pointer && (canonical(s, pc.a) & ~kQualMask) == (canonical(s, fn) & ~kQualMask)) return prvalue(pointer);
+        return unknown();
+    }
     if (ca.kind == TypeKind::Record || cb.kind == TypeKind::Record) {
         // The same class, and not two glvalues of one kind: a value of it, with the
         // qualifiers of the more qualified of the two.

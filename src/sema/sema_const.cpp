@@ -506,6 +506,7 @@ static bool floating_of_text(Sema* s, Str text, Value* out) {
 }
 
 // (A floating value is false at zero, -0.0 too.)
+bool is_closure_value(const Sema* s, const Value& v);
 bool is_record_value(const Sema* s, const Value& v);
 
 // A pointer to a data member: its `bits` are the member's offset, and all ones where it is null, whatever its class makes of
@@ -530,6 +531,8 @@ static bool null_constant(const Sema* s, const Value& v) {
 bool is_true(const Sema* s, Value v) {
     if (data_member_value(s, v)) return v.bits != kNullDataMember;
     if (v.object != 0 && !is_record_value(s, v)) return true;
+    // (A lambda's closure: true, as the pointer to its function it converts to is.)
+    if (is_closure_value(s, v)) return true;
     return is_floating(s, v) ? as_double(v) != 0 : v.bits != 0;
 }
 
@@ -797,6 +800,14 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         *ok = c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool;
         if (!*ok) return v;
         Value r = int_value(is_true(s, v) ? 1 : 0);
+        r.type = type_of(s, t).canonical;
+        return r;
+    }
+    if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool && is_closure_value(s, v)) {
+        // A lambda's closure to bool, "bool b = [] {};": true, as the pointer to its function it
+        // converts to is.
+        *ok = true;
+        Value r = int_value(1);
         r.type = type_of(s, t).canonical;
         return r;
     }
@@ -10260,6 +10271,8 @@ static bool cast_number(Eval* e, const Value& v, QualType type, Value* out) {
         *out = v;
         return true;
     }
+    // (A lambda converted to a pointer to its function: that function's address has no value here.)
+    if (canonical_type(s, to).kind == TypeKind::Pointer && is_closure_value(s, v)) return fail(e, Why::Constant);
     if (canonical_type(s, to).kind == TypeKind::Pointer && (v.object != 0 || v.bits == 0)) {
         // (A pointer into an array, or the null pointer, "T*(nullptr)": itself.)
         *out = v.object != 0 ? v : make_value(0, 64, true);

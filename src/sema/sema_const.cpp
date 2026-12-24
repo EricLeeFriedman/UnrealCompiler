@@ -5515,6 +5515,11 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
         }
         return fail(e, Why::Call);
     }
+    // (Of nothing, "union { char c; char* at = &c; } u = {};": the member with an initializer of its own is made, whose
+    // slots the first member's are not.)
+    for (u32 i = 1; is_union && *item == 0 && i < layout->field_count; ++i) {
+        if (holds_default_init(s, layout, s->field_decls.data[layout->first_field + i], 0)) return fail(e, Why::Call);
+    }
     u32 offset = 0;
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace b = s->bases.data[layout->first_base + i];

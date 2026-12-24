@@ -74,6 +74,12 @@ void gen_shift(FnCg* c, u32 i, const Inst& inst) {
         consume(c, inst.a);
         Reg to = def_reg(c, i, x);
         const u8 count = static_cast<u8>(by & (ti.size * 8 - 1));
+        if (op == SH_SHL && to != x && count && count <= 3) {
+            // (Without a copy first.)
+            x_rm(a, ti.size == 8 ? X_LEA : 0x8D, to, count == 1 ? mem_index(x, x, 0, 0) : mem_index(NO_REG, x, count, 0));
+            def_done(c, i, ti.bits == 32 ? VF_ZX : u8{0});
+            return;
+        }
         if (to != x || (!count && ti.bits == 32)) mov_rr(a, ti.size, to, x);  // (for the zeroes above 32 bits, when nothing else makes them)
         if (count) shift_ri(a, op, ti.size, to, count);
         def_done(c, i, inst.op == OP_LSHR || ti.bits == 32 ? VF_ZX : u8{0});

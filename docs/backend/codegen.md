@@ -28,6 +28,9 @@ parts are, what is not generated yet, and how it is tested.
 
 ## Smaller and faster forms
 
+- **A `switch` whose cases go to few places** (`gen_cases_in_bits` in `codegen.cpp`) asks for one bit of a constant for each
+  place, when the values are less than 64 apart: the characters that a string of JSON escapes are one `cmp` and one `bt`. Other
+  switches are jump tables when their values are dense, and halves otherwise, which are cut where such a row begins or ends.
 - **Division by a constant** (`gen_divide_constant` in `cg_scalar.cpp`) multiplies by a number that takes the
   place of the reciprocal, or shifts, at every width, signed and unsigned, for the quotient and the remainder.
 - **Jumps** are written with a distance of four bytes, because the code they go to is mostly not there yet. When all

@@ -476,6 +476,14 @@ Operand fold_int(Folder* f) {
         *inst = make_inst(OP_XOR, t, inst->b, inst->a);
         return fold_int(f);
     }
+    if (has_a && inst->op == OP_SUB && a == (bits == 1 ? 1 : -1)) {
+        *inst = make_inst(OP_XOR, t, inst->b, inst->a);  // "-1 - n"
+        return fold_int(f);
+    }
+    if (const Inst* y = has_a && a == 0 && inst->op == OP_SUB ? made_by(f, inst->b) : nullptr; y && y->op == OP_XOR && bits > 1 && int_value(m, y->b, t, &b) && b == -1) {
+        *inst = make_inst(OP_ADD, t, y->a, int_operand(m, t, 1));  // "-~n"
+        return fold_int(f);
+    }
     if (!has_b) {
         // "all & ~some" is "all ^ some" when `all` has every bit that `some` has.
         for (u32 swap = 0; swap < 2 && inst->op == OP_AND; swap++) {

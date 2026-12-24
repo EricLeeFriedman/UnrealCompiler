@@ -1130,9 +1130,67 @@ void compare_with(FnCg* c, Reg r, u32 size, u64 value) {
     }
 }
 
-// Cases sorted[lo, hi) of a switch on `r`: a jump table when they are dense, else by halves.
+constexpr u32 MOST_ASKED = 3;  // places that one row of cases goes to when bits say which
+
+// The end of the longest row of cases from sorted[lo] on that bits can tell apart: the values are less than 64 apart, and there are
+// enough of them for each place they go to that this takes fewer instructions than a compare for each. `lo` when there is none.
+u32 cases_in_bits(const Case* cases, u32 lo, u32 hi) {
+    u32 targets[MOST_ASKED] = {}, count = 0, end = lo;
+    for (u32 k = lo; k < hi && cases[k].value - cases[lo].value < 64; k++) {
+        u32 t = 0;
+        while (t < count && targets[t] != cases[k].target) t++;
+        if (t == MOST_ASKED) break;
+        if (t == count) targets[count++] = cases[k].target;
+        if (k + 1 - lo >= 2 * count + 1) end = k + 1;
+    }
+    return end;
+}
+
+// Goes where cases sorted[lo, hi) do, which are less than 64 apart: a bit of a constant for each value says so. Other numbers go to
+// `otherwise`, or, when `falls`, on to what comes next, which may be as well what `otherwise` is.
+void gen_cases_in_bits(FnCg* c, Reg r, Reg spare, u32 size, u32 otherwise, const Case* cases, u32 lo, u32 hi, bool falls) {
+    Asm* a = &c->a;
+    // (Of small numbers the bits are those of the numbers themselves.)
+    const u64 lowest = cases[hi - 1].value < 64 ? 0 : cases[lo].value;
+    const u64 range = cases[hi - 1].value - lowest;
+    Reg from = r;
+    if (lowest) {
+        from = spare;
+        if (static_cast<i64>(lowest) == static_cast<i32>(lowest) && lowest != static_cast<u64>(INT32_MIN)) {
+            x_rm(a, size == 8 ? X_LEA : 0x8D, spare, mem_base(r, -static_cast<i32>(lowest)));
+        } else {
+            mov_ri(a, spare, u64{0} - lowest);
+            alu_rr(a, ALU_ADD, size, spare, r);
+        }
+    }
+    alu_ri(a, ALU_CMP, size, from, static_cast<i32>(range));
+    jcc_to(a, CC_A, otherwise);
+    u64 asked = 0;
+    for (u32 k = lo; k < hi; k++) {
+        if (asked >> (cases[k].value - lowest) & 1) continue;
+        u64 mask = 0;
+        for (u32 n = k; n < hi; n++) {
+            if (cases[n].target == cases[k].target) mask |= u64{1} << (cases[n].value - lowest);
+        }
+        asked |= mask;
+        mov_ri(a, SCRATCH, mask);
+        x_rr(a, x_size(E_0F | 0xA3, range >= 32 ? 8 : 4), from, SCRATCH);  // bt (which of 32 bits would be asked of 32 as well)
+        jcc_to(a, CC_B, cases[k].target);
+    }
+    if (!falls) jmp_to(a, otherwise);
+}
+
+// Cases sorted[lo, hi) of a switch on `r`: by bits when they go to few places, a jump table when they are dense, else by halves.
 void gen_cases(FnCg* c, Reg r, Reg spare, u32 size, u32 otherwise, const Case* cases, u32 lo, u32 hi, Array<Table>* tables) {
     Asm* a = &c->a;
+    if (const u32 end = cases_in_bits(cases, lo, hi); end > lo && end == hi) {
+        return gen_cases_in_bits(c, r, spare, size, otherwise, cases, lo, hi, false);
+    } else if (end > lo && hi - end <= 3) {
+        const u32 rest = asm_label(a);
+        gen_cases_in_bits(c, r, spare, size, rest, cases, lo, end, true);
+        asm_bind(a, rest);
+        lo = end;
+    }
     if (hi - lo <= 3) {
         for (u32 k = lo; k < hi; k++) {
             compare_with(c, r, size, cases[k].value);
@@ -1163,7 +1221,13 @@ void gen_cases(FnCg* c, Reg r, Reg spare, u32 size, u32 otherwise, const Case* c
         tables->push(table);
         return;
     }
+    // (A row that bits tell apart stays together.)
     u32 middle = lo + (hi - lo) / 2;
+    for (u32 k = lo, end = lo; k < middle; k = end) {
+        end = cases_in_bits(cases, k, hi);
+        if (end == k) end++;
+        if (end > middle) middle = end == hi || (k > lo && middle - k < end - middle) ? k : end;
+    }
     u32 upper = asm_label(a);
     compare_with(c, r, size, cases[middle].value);
     jcc_to(a, CC_AE, upper);

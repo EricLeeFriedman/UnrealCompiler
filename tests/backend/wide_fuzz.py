@@ -53,6 +53,7 @@ INTS = {"i8": (8, True), "u8": (8, False), "i16": (16, True), "u16": (16, False)
 FLOATS = ("f32", "f64")
 VECTORS = ("v4f", "v2d", "vi")
 
+DEBUG_MARK = "// with debug information"
 HEAD = '''#include <stdio.h>
 #include <string.h>
 #include <stdarg.h>
@@ -186,7 +187,8 @@ class Program:
         for f in range(r.randint(2, 5)):
             out.append(self.function(f))
         out.append(self.main())
-        self.text = "\n".join(out) + "\n"
+        # (Some are compiled with debug information, which must not change what a program does.)
+        self.text = "\n".join(([DEBUG_MARK] if r.random() < .25 else []) + out) + "\n"
 
     def name(self, prefix):
         self.names += 1
@@ -1109,8 +1111,13 @@ def run(*command, timeout=60, cwd=None):
         return subprocess.CompletedProcess(command, "timeout", "", "")
 
 
+def has_debug_mark(source):
+    with open(source, encoding="utf-8") as f:
+        return f.readline().strip() == DEBUG_MARK
+
+
 def clang_module(args, source, module):
-    r = run(args.clang, TARGET, "-nostdinc", "-isystem", SYSROOT, "-isystem", args.intrinsics, "-ffreestanding", *FEATURES, "-Wno-everything", "-Werror=return-type", "-Werror=uninitialized", "-O2", "-Xclang", "-disable-llvm-passes",
+    r = run(args.clang, *(["-g", "-gcodeview"] if has_debug_mark(source) else []), TARGET, "-nostdinc", "-isystem", SYSROOT, "-isystem", args.intrinsics, "-ffreestanding", *FEATURES, "-Wno-everything", "-Werror=return-type", "-Werror=uninitialized", "-O2", "-Xclang", "-disable-llvm-passes",
             "-S", "-emit-llvm", "-std=c++20", "-fexceptions", "-fcxx-exceptions", "-fms-extensions", source, "-o", module)
     return "" if r.returncode == 0 else "clang: " + r.stderr[:800]
 
@@ -1126,7 +1133,7 @@ def frontend_module(args, source, module):
         f.write(f"cwd {folder}\nmain {source}\nS {SYSROOT}\nS {args.intrinsics}\npredefines {folder}/predefines.h\nlang c++\n")
     with open(os.path.join(folder, "t.list"), "w", encoding="utf-8") as f:
         f.write(f"{folder}/t.job\t{folder}/ucc\n")
-    r = run(args.ucc_frontend, "--jobs", "t.list", "--ir", "--no-debug-info", cwd=folder)
+    r = run(args.ucc_frontend, "--jobs", "t.list", "--ir", "" if has_debug_mark(source) else "--no-debug-info", cwd=folder)
     counts = re.search(r"functions (\d+) generated (\d+)", r.stdout)
     if r.returncode != 0 or counts is None or counts.group(1) != counts.group(2):
         return "our frontend: " + (r.stdout + r.stderr)[-800:]

@@ -123,6 +123,16 @@ void drop(Join* j, u32 i) {
     }
 }
 
+// Whether an instruction that stores eight bytes has room for a number.
+bool fits_store(i64 value) { return value == static_cast<i32>(value); }
+
+Operand pair_of(Module* m, TypeId type, i64 low, i64 high) {
+    const i64 both[2] = {low, high};
+    u8 bytes[16] = {};
+    memcpy(bytes, both, sizeof bytes);
+    return number_of_bytes(m, type, bytes);
+}
+
 // Makes `p`, the later store, write what `q` does too, if one instruction can.
 bool join(Join* j, const Piece& q, Piece* p) {
     Module* m = j->o->m;
@@ -135,11 +145,11 @@ bool join(Join* j, const Piece& q, Piece* p) {
     if (p->copies) {
         if (!loads_meet(j, low, high)) return false;
     } else if (size == 16) {
-        if (low.value || high.value) return false;
+        // (Two stores of a number that fits in one, or one load and one store. A number that does not fit takes two of its own.)
+        if ((low.value || high.value) && fits_store(low.value) && fits_store(high.value)) return false;
     } else {
         const u64 bits = (static_cast<u64>(low.value) & mask_of(8 * half)) | static_cast<u64>(high.value) << (8 * half);
         value = static_cast<i64>(bits << (64 - 8 * size)) >> (64 - 8 * size);
-        if (value != static_cast<i32>(value)) return false;  // (which an instruction of eight bytes has no room for)
     }
     if (!opt_may(j->o, OPT_JOIN)) return false;
     const TypeId type = size == 16 ? type_vector(m, T_I64, 2) : size == 8 ? T_I64 : size == 4 ? T_I32 : T_I16;
@@ -157,7 +167,7 @@ bool join(Join* j, const Piece& q, Piece* p) {
         p->source = low.source;
         p->source.size = size;
     } else {
-        store.a = size == 16 ? j->zero : int_operand(m, type, value);
+        store.a = size < 16 ? int_operand(m, type, value) : low.value || high.value ? pair_of(m, type, low.value, high.value) : j->zero;
     }
     drop(j, q.store);
     if (!store.a) {

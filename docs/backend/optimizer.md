@@ -196,6 +196,9 @@ clang-cl, which does not keep the `errno` of a negative number either; the root 
 `wcslen` of a string written in the program, or of one of two, are numbers (`length_of`). `sin`, `pow`, `floor` and the like only
 compute (`library_flags`): what is known of memory is known after them, and one that is not used is not called.
 
+**Answers known on the way** also hold for what a phi is given: a pointer that is one thing or null by where the program came from is not
+tested for null after that, when a branch before told that it is not.
+
 **Slots that share a place** (`cg_slots.cpp`). The slots of a function that is copied in are used in its copy alone. The inliner marks where
 that begins and ends (`SlotMark`): a store of an undefined value all over the slot, so every pass treats it as what it is, a write, and moves
 nothing across it that reads or writes the slot. The code generator makes nothing of a mark, follows which slots are in use at the same time,
@@ -271,8 +274,9 @@ with no call between them. So does the address of a `thread_local` variable, whi
 one that is named for a single load or store stays where it is, because the instruction can add the variable's place itself. The value is a `freeze` of the variable, which nothing looks through, so only the splitting of branches comes after it. A
 transform multiplication over two arrays took half the time, and `hash` went from 1.14 to 1.01 times `-O2`'s.
 
-**Stores joined** (`opt_join.cpp`). Constants written to neighbouring places are written by one store of up to eight bytes, or sixteen
-when they are zeroes: an empty string or array is a pointer and two counts. What is only loaded to be stored next to each other,
+**Stores joined** (`opt_join.cpp`). Constants written to neighbouring places are written by one store: of up to eight bytes, or sixteen
+when they are zeroes (an empty string or array is a pointer and two counts) or one half is a number that takes a register of its own. Those
+sixteen are loaded from a constant. What is only loaded to be stored next to each other,
 as when such a thing is moved, is loaded and stored at once too. Nothing between the first and the last of them may read or write memory that
 could be the same. Like the calls at the end this is done when every function is finished: what a part of a wide store wrote would be harder
 to follow in a function that this one is copied into.

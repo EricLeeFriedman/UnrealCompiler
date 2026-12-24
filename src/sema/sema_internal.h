@@ -20,9 +20,14 @@ QualType type_builtin(Sema* s, Builtin b);
 QualType type_pointer(Sema* s, QualType pointee);
 QualType type_reference(Sema* s, QualType referee, bool rvalue);
 QualType type_member_pointer(Sema* s, QualType pointee, QualType cls);
+bool same_but_qualifiers(const Sema* s, QualType from, QualType to);  // (but for qualifiers, an array element's too)
 // The inheritance model of a class for its member pointers (MicrosoftCXXABI): 0 single,
 // 1 multiple, 2 virtual, 3 unspecified (a class that is only declared); false if the class cannot be laid out.
 bool inheritance_model(Sema* s, QualType cls, u32* model);
+// Whether the null of `type`, a pointer to a data member that is its offset alone (model 0 or 1), is 0. It is -1, as 0 is a first
+// member's offset, but not where the class has a table of virtual functions, whose place that is (MicrosoftCXXABI).
+bool null_data_member_is_zero(Sema* s, QualType type);
+inline constexpr u64 kNullDataMember = ~u64{0};  // the evaluator's null of one, and a template argument's
 QualType type_array(Sema* s, QualType element, u64 bound, bool incomplete);
 QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count, u16 flags, u32 d = 0);
 QualType type_without_noexcept(Sema* s, QualType type);  // the canonical function type with its noexcept dropped; any other type canonical
@@ -65,6 +70,9 @@ QualType decl_type_written(Sema* s, u32 decl);
 u32 tag_key(Sema* s, u32 decl);
 // The definition of the class or enum `key` names, or 0.
 u32 tag_definition(Sema* s, u32 decl);
+// The definition of enumeration `decl` as instance `inst` of the class template it is a member of has it: one the
+// program writes for that instance alone ("template <> enum class A<char>::E : int { a };"), else the general one.
+u32 enum_definition_in(Sema* s, u32 decl, u32 inst);
 // Inside a template: what is declared there depends on its parameters.
 bool decl_is_dependent(const Sema* s, u32 decl);
 // Whether two explicit specializations of one class template have the same arguments (false if not certain).
@@ -128,6 +136,9 @@ bool find_whole_binding(Sema* s, u32 inst, u32 param, TArg* out);
 // template. *outside is set if the declaration is inside a template that none of them
 // instantiates: it has to be found again, in the instance.
 u32 owner_inst(Sema* s, u32 decl, u32 inst, bool* outside);
+// The instance of a generic lambda's body, inside `inst`, for the call whose types pack_subs has bound, made if it is
+// not there; `decl` is something the body declares. 0 if no generic lambda is around it.
+u32 lambda_call_instance(Sema* s, u32 decl, u32 inst);
 // The arguments between "<" at `less` and its ">", as written and read in `env`, appended to
 // `out`: a pack expansion of a known pack is expanded. False with *why if they cannot be read.
 bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why);
@@ -235,6 +246,11 @@ bool using_member_function(Sema* s, u32* decl, u32* inst);
 bool using_base_function(Sema* s, u32* decl, u32* inst);
 // A name that the classes around `env.of` inherit: looked for in their bases, as they are in `env.inst`.
 Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, Why* why);
+// "__super::name" in a member of a class: what each of the class's own bases has of that name, at most `cap`, in `found`. As MSVC has
+// it, overload resolution chooses among the functions of them all.
+constexpr u32 kMostSuperBases = 16;
+bool super_bases(Sema* s, Env env, const BaseSpec** bases, u32* count, Why* why);  // those bases
+Found lookup_super(Sema* s, Env env, u32 name, Entity* found, u32 cap, u32* count, Why* why);
 // Whether `decl` is a member of an explicit specialization of a class template, and the declaration `of` is not in that one.
 // The parser looks in every specialization of the template that a class inherits from, "struct D : A<char> { type x; };", so
 // that a name it found there may be another specialization's: it is to be looked up again in the bases as they are.
@@ -301,10 +317,18 @@ u32 inherited_constructor_path(Sema* s, QualType type, u32 home, u32 inst, QualT
 // Whether an object of class `derived` certainly has more than one subobject of class `base` (a virtual base is one
 // however often it is named): no conversion to it is unambiguous, [conv.ptr]/3.
 bool base_is_repeated(Sema* s, Entity derived, Entity base);
+// Whether class `def` takes a base's constructors with a using-declaration.
+bool class_inherits_constructors(Sema* s, u32 def);
 // Whether `base` is among the bases class `derived` itself names.
 bool is_direct_base(Sema* s, Entity derived, Entity base);
+// Whether a class is certainly not converted to its base `base` from outside the classes.
+bool base_conversion_barred(Sema* s, Entity derived, Entity base);
 // Whether `base` is `derived` or one of its bases. False with *why set if it cannot be told.
 bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth);
+// How many subobjects of class `base` an object of `derived` has, and whether one is reached through a virtual base. False where that is not known.
+bool base_subobjects(Sema* s, Entity base, Entity derived, u32* count, bool* virtual_seen);
+// Whether `base` is a virtual base of `derived`. False where the bases are not known, with `why` said.
+bool is_virtual_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth);
 
 // ---- constants (sema_const.cpp) -------------------------------------------------------------
 
@@ -515,6 +539,13 @@ constexpr u32 kUnsettledSet = 0xFFFFFFFFu;
 // address_set of an argument that names overloaded functions: Sema::type_lists holds at `address_inst` how many, then the pointer to each.
 constexpr u32 kFunctionSet = 0xFFFFFFFEu;
 
+// Where the stack is: the frame's own address (a local's may be elsewhere, where AddressSanitizer keeps it).
+#if defined(_MSC_VER) && !defined(__clang__)
+#define UC_STACK_HERE() static_cast<u64>(reinterpret_cast<uintptr_t>(_AddressOfReturnAddress()))
+#else
+#define UC_STACK_HERE() static_cast<u64>(reinterpret_cast<uintptr_t>(__builtin_frame_address(0)))
+#endif
+
 // The most types Expr::list_row_elems holds.
 constexpr u32 kMaxListRowElems = 64;
 
@@ -543,6 +574,9 @@ struct Expr {
     QualType list_mixed[2]; // the two types they are of where they are of two and list_rows is 0, "{{1, 2.5}, {3, 4}}"
     QualType list_rows; // every initializer of those inner lists is of this one type; 0 if not so, or not
                         // looked into (more than 16 of them, or an inner list that is not flat)
+    QualType list_deep; // lists three or more deep, "{{{1, 2}, {3}}, {{4}}}": the one type of every innermost
+    u8 list_depth;      // initializer, and how many braces are around each; 0 if not so
+    u8 list_deep_widest;  // and how many the longest of the innermost lists has
     u32 list_elems;     // of a list of a few initializers none of which is a list but "{}", a pack
                         // or a null pointer constant: where their types start in Sema::type_lists,
                         // + 1, each a reference for one that is not a prvalue (an lvalue's "T&", an
@@ -615,6 +649,7 @@ struct Typer {
     u32 auto_pack;         // such a lambda's "auto&&... Values": the parameter, where its elements' types
     u32 auto_pack_types;   //   are in Sema::type_lists for this call, and how many
     u32 auto_pack_count;
+    u32 outer_packs;       // 1 + those of the lambdas around that one in Sema::outer_packs, or 0
     u32 own_values[4];     // and its template parameters of values, "[]<uint32... I>(TSeq<uint32, I...>)",
     TArg own_value_args[4];  //   with what this call's types make them (a pack for a pack)
     u32 own_value_count;
@@ -637,6 +672,14 @@ void body_typer_begin(Sema* s, Typer* t, u32 function);
 // nothing is. (An unnamed class's members in a class are numbered, "<unnamed-type-$S1>".)
 Str unnamed_type_name(Sema* s, u32 cls, u32 inst);
 Str unnamed_enum_variable_name(Sema* s, u32 cls);
+
+// Whether `decl` is the "auto" pack of a lambda `t` is in: where its elements' types are in
+// Sema::type_lists, and how many.
+// Whether the lambda at `node` names a pack that an expansion around it would step.
+bool lambda_names_unexpanded_pack(Sema* s, u32 node);
+// The pack an init-capture pack "[...x = a]" or "[...x = a * 2]" steps with; else `decl`.
+u32 made_pack_source(Sema* s, u32 decl);
+bool lambda_pack(const Typer* t, u32 decl, u32* types, u32* count);
 
 enum class LiteralForm : u8;
 // Starts on the body of `function`, typed in `inst` or, with 0, as it is written.
@@ -1077,9 +1120,9 @@ struct BindingOf {
 UC_ASSERT_PLAIN_DATA(BindingOf);
 // False if the binding is not one that is followed.
 bool binding_of(Typer* t, u32 binding, BindingOf* out);
-// The operator-> of an object of class type `cls` ("p->m" calls it for the pointer), with its
-// instance in *inst; 0 if the class has none or which one is not certain. `rvalue`: the object is one.
-u32 body_arrow_function(Sema* s, QualType cls, bool rvalue, u32* inst);
+// The operator-> of an object of class type `object` ("p->m" calls it for the pointer), or an rvalue
+// reference to one for an rvalue, with its instance in *inst; 0 if the class has none or which one is not certain.
+u32 body_arrow_function(Sema* s, QualType object, u32* inst);
 // Lambdas. How the lambda at Node `lambda` captures the variable named `name`, by its capture
 // list: 0 not at all, 1 by copy, 2 by reference. What calling it returns, worked out with `t`
 // the typer where it is written; 0 if that is not known. Whether `decl` is a variable a
@@ -1148,6 +1191,9 @@ u32 member_declaration(Sema* s, u32 fn, u32 inst);
 // class the definition is written for, if it is for one ("template <> void C<int>::f() {}",
 // or the class named by a typedef of one); 0 for a definition of the template's own member.
 u32 specialized_member_inst(Sema* s, u32 fn);
+// For the function or variable of a member template of a class template's instance that is defined for that instance
+// alone, "template <> template <class U> U S<char *>::v = 9;": the instance of the class. 0 for any other.
+u32 member_template_specialization_inst(Sema* s, u32 function);
 // The declaration of function `fn` that has its body, if `fn` itself has none: the one of that
 // name in the same scope whose type, read in `inst`, is `fn`'s. `fn` if there is none here.
 u32 definition_of(Sema* s, u32 fn, u32 inst);
@@ -1260,6 +1306,11 @@ struct OverloadResult {
     bool list_inner;  // with list_element, of "T{{a, b}}": the inner list fills it, not one element made
                       // of it ([over.match.list]: its elements make no E, so T's constructors are
                       // given {a, b} itself)
+    bool tied;        // ... the constructors alone, for one object of another class that a conversion function takes as well as they do
+    bool weighed;     // by resolve_constructor for one object of another class: the conversion functions of that class
+                      // that make this one were candidates too
+    u32 converter;    // ... and this one of them is the best, made or found in `converter_inst`; the rest is the
+    u32 converter_inst;  // constructor that would take what it makes, which is not called (Unknown if none can)
 };
 UC_ASSERT_PLAIN_DATA(OverloadResult);
 
@@ -1267,10 +1318,10 @@ UC_ASSERT_PLAIN_DATA(OverloadResult);
 // standard conversions only (as in the second step of a conversion, [over.best.ics]/4).
 OverloadResult constructors_by_standard(Sema* s, QualType cls, const Expr& arg);
 
-// The constructors a class has without declaring them. kImplicitAggregate is no constructor at
+// The constructors a class has without declaring them. kImplicitConversion: see OverloadResult::converter. kImplicitAggregate is no constructor at
 // all: "T(a, b)" of an aggregate makes its members from the arguments in order, as "T{a, b}"
 // would (C++20), where no constructor takes them.
-enum : u8 { kImplicitNone, kImplicitDefault, kImplicitCopy, kImplicitMove, kImplicitAggregate };
+enum : u8 { kImplicitNone, kImplicitDefault, kImplicitCopy, kImplicitMove, kImplicitAggregate, kImplicitConversion };
 
 // Why overload resolution chose no function.
 enum : u8 {
@@ -1429,6 +1480,7 @@ struct OperandWanted {
     bool member;       // a pointer to a member: the right operand of "p->*m"
     bool place;        // what can be changed, by a function that gives a reference to it: "++x", "x += 1"
     Entity by;         // this conversion function, whatever the others say; 0 where it is not chosen yet
+    bool integer;      // an integer or an enumeration alone: the condition of a "switch"
 };
 UC_ASSERT_PLAIN_DATA(OperandWanted);
 // Which of the built-in operators `op` ([over.built]) takes `operands`, one of them an object of a class that has several conversion
@@ -1462,12 +1514,18 @@ bool conversion_binds_better(Sema* s, QualType cls, u32 a, u32 a_inst, u32 b, u3
 // instance it is a member in and `*holder`, the class it is a member of; 0 if there is none, -1 if that is not decided here. `to` a
 // reference: the one it is bound by, [over.match.ref], one that gives an lvalue it can refer to first where it is to an lvalue.
 int value_conversion(Sema* s, QualType from, QualType to, bool direct, u32* fn, u32* inst, QualType* holder);
+// Whether `object`, of a class whose conversion functions are all known, is converted to `to`, a number, an enumeration or a pointer, by none.
+bool class_converts_to_no(Sema* s, const Expr& object, QualType to, bool direct);
 // Of the conversion functions to the type `found` gives in its class, "a.operator T()": the one an object with qualifiers `quals`,
 // an rvalue or not, calls. `found` itself where that is not decided here.
 u32 conversion_named(Sema* s, u32 found, u32 inst, u32 quals, bool rvalue);
 // The one conversion function of class `cls` to a pointer that is not explicit, with the instance
 // it is a member in ("Ref == nullptr" beside its operator bool); 0 if none or several.
 u32 class_pointer_function(Sema* s, QualType cls, u32* inst);
+// The conversion function to a pointer or reference to function whose function takes these arguments, a surrogate call
+// function ([over.call.object]), ranked among all of the class's and its bases' as overload resolution ranks. 0 where
+// there is none or it is not told.
+u32 surrogate_function(Sema* s, const Expr& object, const Expr* args, u32 argc, u32* inst);
 // The same of those to what converts to a number (a scoped enumeration does not): for a cast to
 // a number.
 u32 class_number_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
@@ -1475,6 +1533,15 @@ u32 class_number_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
 // `explicit_too`, as direct-initialization takes it) that gives an object of class `to`, with
 // the instance it is in; 0 if there is none.
 u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too);
+// What an object of a class is made for, by class_converter.
+enum class Bound : u8 {
+    Value,  // another object
+    LRef,   // a "const T&"
+    RRef,   // a "T&&"
+};
+// class_conversion_to for an object of an unrelated class `to` (`from`: a reference to it, or its class where it is an lvalue),
+// but 0 where a constructor of `to` is better than each conversion function.
+u32 class_converter(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too, Bound bound);
 bool class_conversion_ambiguous(Sema* s, QualType from, QualType to);
 // Whether an object of a class is certainly converted to `to`, a number, an enumeration, a pointer or an lvalue reference to
 // one, by no best conversion function: two are equally good, or the best is of a base that the class has twice.

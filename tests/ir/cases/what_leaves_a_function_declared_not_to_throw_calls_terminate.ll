@@ -62,24 +62,37 @@ define dso_local i32 @"?run@@YAHXZ"() personality ptr @__CxxFrameHandler3 {
 L0:
   %v28 = alloca [1 x i8], align 1
   %v29 = alloca [1 x i8], align 1
-  call void @"??1Holds@@QEAA@XZ"(ptr %v29)
+  invoke void @"??1Holds@@QEAA@XZ"(ptr %v29)
+          to label %L3 unwind label %L1
+L3:
   call void @"??1Logs@@QEAA@XZ"(ptr %v28)
   %t0 = call i32 @"?caught_inside@@YAHXZ"()
   %t1 = call i32 @"?plain@@YAHXZ"()
   %t2 = add nsw i32 %t0, %t1
   ret i32 %t2
+L1:
+  %cl1 = cleanuppad within none []
+  call void @"??1Logs@@QEAA@XZ"(ptr %v28) [ "funclet"(token %cl1) ]
+  cleanupret from %cl1 unwind to caller
 }
 
-define linkonce_odr dso_local void @"??1Holds@@QEAA@XZ"(ptr %this) comdat {
+define linkonce_odr dso_local void @"??1Holds@@QEAA@XZ"(ptr %this) comdat personality ptr @__CxxFrameHandler3 {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  call void @"?may_throw@@YAXH@Z"(i32 4)
+  %t0 = load ptr, ptr %this.addr, align 8
+  invoke void @"?may_throw@@YAXH@Z"(i32 4)
+          to label %L3 unwind label %L2
+L3:
   br label %L1
 L1:
-  %t0 = load ptr, ptr %this.addr, align 8
-  call void @"??1Throws@@QEAA@XZ"(ptr %t0)
+  %t1 = load ptr, ptr %this.addr, align 8
+  call void @"??1Throws@@QEAA@XZ"(ptr %t1)
   ret void
+L2:
+  %cl2 = cleanuppad within none []
+  call void @"??1Throws@@QEAA@XZ"(ptr %t0) [ "funclet"(token %cl2) ]
+  cleanupret from %cl2 unwind to caller
 }
 
 $"??1Holds@@QEAA@XZ" = comdat any

@@ -1,0 +1,6 @@
+struct R { int a; const int& r; }; extern R x; extern R arr[2]; int early = x.r + arr[1].r * 10; R x = {1, 42}; R arr[2] = {{1, 2}, {3, 4}};
+struct S { const char (&s)[3]; const int (&a)[2]; const long& l; int&& rr; }; extern S s; int early2 = s.s[1] + s.a[1] * 2 + (int)s.l * 3 + s.rr * 5; S s = {"ab", {5, 6}, 7, 8};
+struct C { int v; constexpr C(int v) : v(v) {} }; struct T { const C& c; const C& d; }; extern T t; int early3 = t.c.v * 10 + t.d.v; T t = {C(1), 2};
+struct P { int a, b; }; struct Q { const P& p; const P (&ps)[2]; }; extern Q q; int early4 = q.p.b + q.ps[1].a * 10; Q q = {{1, 2}, {{3, 4}, {5, 6}}};
+struct N { const R& r; int k; }; extern N nn; int early5 = nn.r.r * nn.k; N nn = {{9, 11}, 3};
+int run(){ x.r; return early + early2 * 100 + early3 * 10000 + early4 * 100000 + early5 * 1000000 + q.p.a + q.ps[0].b + nn.r.a; }

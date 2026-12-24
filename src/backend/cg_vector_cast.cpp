@@ -119,14 +119,16 @@ void store_mask(FnCg* c, const Mem& m, Reg from, u32 count) {
 
 namespace {
 
-// A packed vector of i2, i7, i12 or the like, 64 bits at most, to whole bytes for each element, and back.
+// A packed vector of i2, i7, i12 or the like, of which none is in two words of 64 bits, to whole bytes for each element, and back.
 void unpack_lanes(FnCg* c, const Mem& to, const Mem& from, const VecInfo& v) {
     Asm* a = &c->a;
     const Mem whole = frame_mem(c, temp_slot(c, 16));
-    copy_mem(c, whole, from, (v.count * v.bits + 7) / 8);
+    const u32 bytes = (v.count * v.bits + 7) / 8, each = 64 / v.bits;
     for (u32 k = 0; k < v.count; k++) {
+        const u32 at = k / each * 8;
+        if (k % each == 0) copy_mem(c, whole, mem_plus(from, static_cast<i32>(at)), min_of(bytes - at, 8u));
         mov_rm(a, 8, SCRATCH, whole);
-        if (const u32 above = 64 - (k + 1) * v.bits) shift_ri(a, SH_SHL, 8, SCRATCH, static_cast<u8>(above));
+        if (const u32 above = 64 - (k % each + 1) * v.bits) shift_ri(a, SH_SHL, 8, SCRATCH, static_cast<u8>(above));
         shift_ri(a, SH_SHR, 8, SCRATCH, static_cast<u8>(64 - v.bits));
         mov_mr(a, v.stride, mem_plus(to, static_cast<i32>(k * v.stride)), SCRATCH);
     }
@@ -134,9 +136,10 @@ void unpack_lanes(FnCg* c, const Mem& to, const Mem& from, const VecInfo& v) {
 void pack_lanes(FnCg* c, const Mem& to, const Mem& from, const VecInfo& v) {
     Asm* a = &c->a;
     const Mem whole = frame_mem(c, temp_slot(c, 16));
+    const u32 bytes = (v.count * v.bits + 7) / 8, each = 64 / v.bits;
     Reg sum = take_g(c);
-    alu_rr(a, ALU_XOR, 4, sum, sum);
     for (u32 k = v.count; k-- > 0;) {
+        if (k == v.count - 1 || k % each == each - 1) alu_rr(a, ALU_XOR, 4, sum, sum);
         const Mem lane = mem_plus(from, static_cast<i32>(k * v.stride));
         if (v.stride < 4) x_rm(a, v.stride == 1 ? X_MOVZX8 : X_MOVZX16, SCRATCH, lane);
         else mov_rm(a, v.stride, SCRATCH, lane);
@@ -144,9 +147,11 @@ void pack_lanes(FnCg* c, const Mem& to, const Mem& from, const VecInfo& v) {
         shift_ri(a, SH_SHR, 8, SCRATCH, static_cast<u8>(64 - v.bits));
         shift_ri(a, SH_SHL, 8, sum, static_cast<u8>(v.bits));
         alu_rr(a, ALU_OR, 8, sum, SCRATCH);
+        if (k % each) continue;
+        const u32 at = k / each * 8;
+        mov_mr(a, 8, whole, sum);
+        copy_mem(c, mem_plus(to, static_cast<i32>(at)), whole, min_of(bytes - at, 8u));
     }
-    mov_mr(a, 8, whole, sum);
-    copy_mem(c, to, whole, (v.count * v.bits + 7) / 8);
 }
 
 // Eight or fewer bits of a packed vector of i1 to a byte for each, and back.

@@ -120,12 +120,12 @@ L17:
   br label %L2
 L2:
   call void @"??1Box@@QEAA@XZ"(ptr %m2)
-  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %coro.allocated = icmp ne ptr %coro.free, null
-  br i1 %coro.allocated, label %L19, label %L20
+  %t25 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t26 = icmp ne ptr %t25, null
+  br i1 %t26, label %L19, label %L20
 L19:
-  %coro.freed.size = call i64 @llvm.coro.size.i64()
-  call void @"??3@YAXPEAX_K@Z"(ptr %coro.free, i64 %coro.freed.size)
+  %t27 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t25, i64 %t27)
   br label %L20
 L20:
   br label %L3
@@ -136,8 +136,8 @@ L21:
   call void @"??1Box@@QEAA@XZ"(ptr %a0)
   br label %L22
 L22:
-  %t25 = load i64, ptr %m0, align 8
-  ret i64 %t25
+  %t28 = load i64, ptr %m0, align 8
+  ret i64 %t28
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {

@@ -1,0 +1,16 @@
+// A deleted operator= that overload resolution chooses assigns nothing, though another could take the value; "bool b(nullptr)" is made.
+struct No { template<class T> No& operator=(const T&) = delete; No& operator=(int) { return *this; } };
+struct Gone { void operator=(double) = delete; void operator=(int); };
+struct Own { Own& operator=(const Own&) = delete; void operator=(int); Own(double); };
+struct NP { NP(int*); NP& operator=(int*); NP& operator=(decltype(nullptr)) = delete; };
+struct EB { explicit EB(bool); };
+int run() {
+    using N = decltype(nullptr);
+    int r = 0;
+    r = r * 2 + __is_assignable(No&, double); r = r * 2 + __is_assignable(No&, int);
+    r = r * 2 + __is_assignable(Gone&, double); r = r * 2 + __is_assignable(Gone&, int); r = r * 2 + __is_assignable(Gone&, char);
+    r = r * 2 + __is_assignable(Gone&, long long); r = r * 2 + __is_assignable(Own&, int); r = r * 2 + __is_assignable(Own&, double);
+    r = r * 2 + __is_assignable(NP&, int*); r = r * 2 + __is_assignable(NP&, N);
+    r = r * 2 + __is_constructible(bool, N); r = r * 2 + __is_convertible_to(N, bool); r = r * 2 + __is_constructible(EB, N); r = r * 2 + __is_assignable(bool&, N);
+    return r;
+}

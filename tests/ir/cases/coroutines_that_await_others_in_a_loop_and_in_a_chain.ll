@@ -82,12 +82,12 @@ L10:
   call void @"?await_resume@Final@promise_type@?$Task@H@@QEAAXXZ"(ptr %m4)
   br label %L2
 L2:
-  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %coro.allocated = icmp ne ptr %coro.free, null
-  br i1 %coro.allocated, label %L12, label %L13
+  %t14 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t15 = icmp ne ptr %t14, null
+  br i1 %t15, label %L12, label %L13
 L12:
-  %coro.freed.size = call i64 @llvm.coro.size.i64()
-  call void @"??3@YAXPEAX_K@Z"(ptr %coro.free, i64 %coro.freed.size)
+  %t16 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t14, i64 %t16)
   br label %L13
 L13:
   br label %L3
@@ -215,12 +215,12 @@ L13:
   call void @"?await_resume@Final@promise_type@?$Task@UVec@@@@QEAAXXZ"(ptr %m10)
   br label %L2
 L2:
-  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %coro.allocated = icmp ne ptr %coro.free, null
-  br i1 %coro.allocated, label %L15, label %L16
+  %t31 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t32 = icmp ne ptr %t31, null
+  br i1 %t32, label %L15, label %L16
 L15:
-  %coro.freed.size = call i64 @llvm.coro.size.i64()
-  call void @"??3@YAXPEAX_K@Z"(ptr %coro.free, i64 %coro.freed.size)
+  %t33 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t31, i64 %t33)
   br label %L16
 L16:
   br label %L3
@@ -352,12 +352,12 @@ L17:
   call void @"?await_resume@Final@promise_type@?$Task@_J@@QEAAXXZ"(ptr %m8)
   br label %L2
 L2:
-  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %coro.allocated = icmp ne ptr %coro.free, null
-  br i1 %coro.allocated, label %L19, label %L20
+  %t30 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t31 = icmp ne ptr %t30, null
+  br i1 %t31, label %L19, label %L20
 L19:
-  %coro.freed.size = call i64 @llvm.coro.size.i64()
-  call void @"??3@YAXPEAX_K@Z"(ptr %coro.free, i64 %coro.freed.size)
+  %t32 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t30, i64 %t32)
   br label %L20
 L20:
   br label %L3
@@ -485,12 +485,12 @@ L15:
   call void @"?await_resume@Final@promise_type@?$Task@H@@QEAAXXZ"(ptr %m8)
   br label %L2
 L2:
-  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %coro.allocated = icmp ne ptr %coro.free, null
-  br i1 %coro.allocated, label %L17, label %L18
+  %t30 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t31 = icmp ne ptr %t30, null
+  br i1 %t31, label %L17, label %L18
 L17:
-  %coro.freed.size = call i64 @llvm.coro.size.i64()
-  call void @"??3@YAXPEAX_K@Z"(ptr %coro.free, i64 %coro.freed.size)
+  %t32 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t30, i64 %t32)
   br label %L18
 L18:
   br label %L3
@@ -509,7 +509,7 @@ L0:
   %m5 = alloca [8 x i8], align 8
   %m6 = alloca [8 x i8], align 8
   %m7 = alloca [8 x i8], align 8
-  %m8 = alloca [24 x i8], align 8
+  %m8 = alloca [8 x i8], align 8
   %m9 = alloca [8 x i8], align 8
   %m10 = alloca [8 x i8], align 8
   %m11 = alloca [8 x i8], align 8
@@ -517,11 +517,10 @@ L0:
   %m13 = alloca [8 x i8], align 8
   %m14 = alloca [8 x i8], align 8
   %m15 = alloca [8 x i8], align 8
-  %m16 = alloca [8 x i8], align 8
-  %m17 = alloca [1 x i8], align 1
+  %m16 = alloca [1 x i8], align 1
+  %m17 = alloca [8 x i8], align 8
   %m18 = alloca [8 x i8], align 8
   %m19 = alloca [8 x i8], align 8
-  %m20 = alloca [8 x i8], align 8
   %v148 = alloca i32, align 4
   %v150 = alloca [24 x i8], align 8
   %v151 = alloca i64, align 8
@@ -582,20 +581,19 @@ L11:
   call void @"??1?$Task@UVec@@@@QEAA@XZ"(ptr %m4)
   br label %L2
 L10:
-  call void @"?await_resume@?$Task@UVec@@@@QEAA?AUVec@@XZ"(ptr %m4, ptr sret([24 x i8]) align 8 %m8)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v150, ptr align 8 %m8, i64 24, i1 false)
+  call void @"?await_resume@?$Task@UVec@@@@QEAA?AUVec@@XZ"(ptr %m4, ptr sret([24 x i8]) align 8 %v150)
   call void @"??1?$Task@UVec@@@@QEAA@XZ"(ptr %m4)
-  call void @"?loop@@YA?AU?$Task@_J@@H@Z"(ptr sret([8 x i8]) align 8 %m9, i32 100)
-  %t14 = call zeroext i1 @"?await_ready@?$Task@_J@@QEAA_NXZ"(ptr %m9)
+  call void @"?loop@@YA?AU?$Task@_J@@H@Z"(ptr sret([8 x i8]) align 8 %m8, i32 100)
+  %t14 = call zeroext i1 @"?await_ready@?$Task@_J@@QEAA_NXZ"(ptr %m8)
   br i1 %t14, label %L13, label %L12
 L12:
   %t15 = call token @llvm.coro.save(ptr null)
   %t16 = call i64 @"?from_address@?$coroutine_handle@X@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
-  store i64 %t16, ptr %m10, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m12, ptr align 8 %m10, i64 8, i1 false)
-  %t17 = load i64, ptr %m12, align 8
-  call void @"?await_suspend@?$Task@_J@@QEAA?AU?$coroutine_handle@X@std@@U23@@Z"(ptr %m9, ptr sret([8 x i8]) align 8 %m11, i64 %t17)
-  %t18 = call ptr @"?address@?$coroutine_handle@X@std@@QEBAPEAXXZ"(ptr %m11)
+  store i64 %t16, ptr %m9, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m11, ptr align 8 %m9, i64 8, i1 false)
+  %t17 = load i64, ptr %m11, align 8
+  call void @"?await_suspend@?$Task@_J@@QEAA?AU?$coroutine_handle@X@std@@U23@@Z"(ptr %m8, ptr sret([8 x i8]) align 8 %m10, i64 %t17)
+  %t18 = call ptr @"?address@?$coroutine_handle@X@std@@QEBAPEAXXZ"(ptr %m10)
   call void @llvm.coro.resume(ptr %t18)
   %t19 = call i8 @llvm.coro.suspend(token %t15, i1 false)
   switch i8 %t19, label %L3 [
@@ -603,21 +601,21 @@ L12:
     i8 1, label %L14
   ]
 L14:
-  call void @"??1?$Task@_J@@QEAA@XZ"(ptr %m9)
+  call void @"??1?$Task@_J@@QEAA@XZ"(ptr %m8)
   br label %L2
 L13:
-  %t20 = call i64 @"?await_resume@?$Task@_J@@QEAA_JXZ"(ptr %m9)
-  call void @"?deep@@YA?AU?$Task@H@@H@Z"(ptr sret([8 x i8]) align 8 %m13, i32 20)
-  %t21 = call zeroext i1 @"?await_ready@?$Task@H@@QEAA_NXZ"(ptr %m13)
+  %t20 = call i64 @"?await_resume@?$Task@_J@@QEAA_JXZ"(ptr %m8)
+  call void @"?deep@@YA?AU?$Task@H@@H@Z"(ptr sret([8 x i8]) align 8 %m12, i32 20)
+  %t21 = call zeroext i1 @"?await_ready@?$Task@H@@QEAA_NXZ"(ptr %m12)
   br i1 %t21, label %L16, label %L15
 L15:
   %t22 = call token @llvm.coro.save(ptr null)
   %t23 = call i64 @"?from_address@?$coroutine_handle@X@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
-  store i64 %t23, ptr %m14, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m16, ptr align 8 %m14, i64 8, i1 false)
-  %t24 = load i64, ptr %m16, align 8
-  call void @"?await_suspend@?$Task@H@@QEAA?AU?$coroutine_handle@X@std@@U23@@Z"(ptr %m13, ptr sret([8 x i8]) align 8 %m15, i64 %t24)
-  %t25 = call ptr @"?address@?$coroutine_handle@X@std@@QEBAPEAXXZ"(ptr %m15)
+  store i64 %t23, ptr %m13, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m15, ptr align 8 %m13, i64 8, i1 false)
+  %t24 = load i64, ptr %m15, align 8
+  call void @"?await_suspend@?$Task@H@@QEAA?AU?$coroutine_handle@X@std@@U23@@Z"(ptr %m12, ptr sret([8 x i8]) align 8 %m14, i64 %t24)
+  %t25 = call ptr @"?address@?$coroutine_handle@X@std@@QEBAPEAXXZ"(ptr %m14)
   call void @llvm.coro.resume(ptr %t25)
   %t26 = call i8 @llvm.coro.suspend(token %t22, i1 false)
   switch i8 %t26, label %L3 [
@@ -625,16 +623,16 @@ L15:
     i8 1, label %L17
   ]
 L17:
-  call void @"??1?$Task@H@@QEAA@XZ"(ptr %m13)
-  call void @"??1?$Task@_J@@QEAA@XZ"(ptr %m9)
+  call void @"??1?$Task@H@@QEAA@XZ"(ptr %m12)
+  call void @"??1?$Task@_J@@QEAA@XZ"(ptr %m8)
   br label %L2
 L16:
-  %t27 = call i32 @"?await_resume@?$Task@H@@QEAAHXZ"(ptr %m13)
+  %t27 = call i32 @"?await_resume@?$Task@H@@QEAAHXZ"(ptr %m12)
   %t28 = sext i32 %t27 to i64
   %t29 = add nsw i64 %t20, %t28
   store i64 %t29, ptr %v151, align 8
-  call void @"??1?$Task@H@@QEAA@XZ"(ptr %m13)
-  call void @"??1?$Task@_J@@QEAA@XZ"(ptr %m9)
+  call void @"??1?$Task@H@@QEAA@XZ"(ptr %m12)
+  call void @"??1?$Task@_J@@QEAA@XZ"(ptr %m8)
   %t30 = load double, ptr %v150, align 8
   %t31 = getelementptr inbounds i8, ptr %v150, i64 8
   %t32 = load double, ptr %t31, align 8
@@ -649,17 +647,17 @@ L16:
   call void @"?return_value@promise_type@?$Task@H@@QEAAXH@Z"(ptr %m0, i32 %t40)
   br label %L1
 L1:
-  call void @"?final_suspend@promise_type@?$Task@H@@QEAA?AUFinal@12@XZ"(ptr %m0, ptr sret([1 x i8]) align 1 %m17)
-  %t41 = call zeroext i1 @"?await_ready@Final@promise_type@?$Task@H@@QEAA_NXZ"(ptr %m17)
+  call void @"?final_suspend@promise_type@?$Task@H@@QEAA?AUFinal@12@XZ"(ptr %m0, ptr sret([1 x i8]) align 1 %m16)
+  %t41 = call zeroext i1 @"?await_ready@Final@promise_type@?$Task@H@@QEAA_NXZ"(ptr %m16)
   br i1 %t41, label %L19, label %L18
 L18:
   %t42 = call token @llvm.coro.save(ptr null)
   %t43 = call i64 @"?from_address@?$coroutine_handle@Upromise_type@?$Task@H@@@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
-  store i64 %t43, ptr %m18, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m20, ptr align 8 %m18, i64 8, i1 false)
-  %t44 = load i64, ptr %m20, align 8
-  call void @"?await_suspend@Final@promise_type@?$Task@H@@QEAA?AU?$coroutine_handle@X@std@@U?$coroutine_handle@Upromise_type@?$Task@H@@@5@@Z"(ptr %m17, ptr sret([8 x i8]) align 8 %m19, i64 %t44)
-  %t45 = call ptr @"?address@?$coroutine_handle@X@std@@QEBAPEAXXZ"(ptr %m19)
+  store i64 %t43, ptr %m17, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m19, ptr align 8 %m17, i64 8, i1 false)
+  %t44 = load i64, ptr %m19, align 8
+  call void @"?await_suspend@Final@promise_type@?$Task@H@@QEAA?AU?$coroutine_handle@X@std@@U?$coroutine_handle@Upromise_type@?$Task@H@@@5@@Z"(ptr %m16, ptr sret([8 x i8]) align 8 %m18, i64 %t44)
+  %t45 = call ptr @"?address@?$coroutine_handle@X@std@@QEBAPEAXXZ"(ptr %m18)
   call void @llvm.coro.resume(ptr %t45)
   %t46 = call i8 @llvm.coro.suspend(token %t42, i1 true)
   switch i8 %t46, label %L3 [
@@ -669,15 +667,15 @@ L18:
 L20:
   br label %L2
 L19:
-  call void @"?await_resume@Final@promise_type@?$Task@H@@QEAAXXZ"(ptr %m17)
+  call void @"?await_resume@Final@promise_type@?$Task@H@@QEAAXXZ"(ptr %m16)
   br label %L2
 L2:
-  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %coro.allocated = icmp ne ptr %coro.free, null
-  br i1 %coro.allocated, label %L21, label %L22
+  %t47 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t48 = icmp ne ptr %t47, null
+  br i1 %t48, label %L21, label %L22
 L21:
-  %coro.freed.size = call i64 @llvm.coro.size.i64()
-  call void @"??3@YAXPEAX_K@Z"(ptr %coro.free, i64 %coro.freed.size)
+  %t49 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t47, i64 %t49)
   br label %L22
 L22:
   br label %L3

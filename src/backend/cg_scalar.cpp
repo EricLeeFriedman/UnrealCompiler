@@ -74,6 +74,12 @@ void gen_shift(FnCg* c, u32 i, const Inst& inst) {
         consume(c, inst.a);
         Reg to = def_reg(c, i, x);
         const u8 count = static_cast<u8>(by & (ti.size * 8 - 1));
+        if (op == SH_SHL && to != x && count && count <= 3) {
+            // (Without a copy first.)
+            x_rm(a, ti.size == 8 ? X_LEA : 0x8D, to, count == 1 ? mem_index(x, x, 0, 0) : mem_index(NO_REG, x, count, 0));
+            def_done(c, i, ti.bits == 32 ? VF_ZX : u8{0});
+            return;
+        }
         if (to != x || (!count && ti.bits == 32)) mov_rr(a, ti.size, to, x);  // (for the zeroes above 32 bits, when nothing else makes them)
         if (count) shift_ri(a, op, ti.size, to, count);
         def_done(c, i, inst.op == OP_LSHR || ti.bits == 32 ? VF_ZX : u8{0});
@@ -571,20 +577,6 @@ void gen_freeze(FnCg* c, u32 i, const Inst& inst) {
 
 namespace {
 
-constexpr Cond int_cond(u8 predicate) {
-    switch (predicate) {
-        case P_EQ: return CC_E;
-        case P_NE: return CC_NE;
-        case P_UGT: return CC_A;
-        case P_UGE: return CC_AE;
-        case P_ULT: return CC_B;
-        case P_ULE: return CC_BE;
-        case P_SGT: return CC_G;
-        case P_SGE: return CC_GE;
-        case P_SLT: return CC_L;
-        default: return CC_LE;
-    }
-}
 constexpr u8 swapped(u8 predicate) {
     switch (predicate) {
         case P_UGT: return P_ULT;
@@ -776,6 +768,10 @@ Flags gen_condition(FnCg* c, Operand o) {
             return made.op == OP_EXTRACTVALUE ? one(CC_E) : gen_compare(c, made);  // (what the cmpxchg before it left in the flags)
         }
     }
+    if (is_value(o) && c->asked == op_payload(o) && c->asked_at == asm_at(&c->a) && c->block_of[c->asked - 1] == c->block) {
+        consume(c, o);
+        return one(c->asked_if);
+    }
     Reg r = use_reg(c, o, T_I1);
     test_ri(&c->a, 1, r, 1);
     consume(c, o);
@@ -819,6 +815,10 @@ void gen_cmp(FnCg* c, u32 i, const Inst& inst) {
     Reg to = def_reg(c, i);
     flags_to_reg(c, fl, to);
     def_done(c, i, VF_ZX);
+    // (Neither that nor a store to the frame changes the flags.)
+    c->asked = fl.mode == FL_ONE ? i + 1 : 0;
+    c->asked_at = asm_at(&c->a);
+    c->asked_if = fl.a;
 }
 
 // ---- casts ----------------------------------------------------------------------------------------
@@ -868,6 +868,14 @@ static bool fits(FnCg* c, Operand o, u32 bits) {
     return made.op == OP_AND ? by >> bits == 0 : type_info(c, made.type).bits <= bits + static_cast<u64>(by);
 }
 
+// Whether a value is a phi that gets what it is next at the end of a block.
+static bool changes_here(FnCg* c, u32 value, u32 block) {
+    if (c->insts[value].op != OP_PHI) return false;
+    bool changes = false;
+    visit_successors(c, terminator(c, block), [&](u32 to) { changes |= to == c->block_of[value]; });
+    return changes;
+}
+
 void gen_cast(FnCg* c, u32 i, const Inst& inst) {
     Asm* a = &c->a;
     const TyInfo to_type = type_info(c, inst.type), from_type = type_info(c, inst.b);
@@ -885,14 +893,14 @@ void gen_cast(FnCg* c, u32 i, const Inst& inst) {
                 def_done(c, i, to_type.bits == 32 ? VF_ZX : u8{0});
                 return;
             }
-            // The same bits as a value that stays in its register: another name for it. (A phi's changes
-            // at the end of a block, where this may still be wanted.)
+            // The same bits as a value that stays in its register: another name for it. (A phi's changes at the end
+            // of a block that goes to the phi's, where this may still be wanted.)
             const bool cut = inst.op == OP_TRUNC && c->values[i].size > to_type.size;  // (wanted with zeroes above it)
             const bool address = (inst.op == OP_PTRTOINT || inst.op == OP_INTTOPTR) && to_type.size == 8 && from_type.size == 8;
             if (is_value(inst.a) && !cut && !(c->values[i].flags & VF_CROSS) && (inst.op == OP_TRUNC || inst.op == OP_ZEXT || address)) {
                 const Value from = *value_of(c, inst.a);
                 if (from.reg == NO_REG && home_reg(c, &from) != NO_REG && !(from.flags & VF_ALIAS) && !c->vars[from.var].is_alloca && !c->vars[from.var].doubled &&
-                    c->insts[op_payload(inst.a) - 1].op != OP_PHI && (inst.op == OP_TRUNC || address || (from.flags & VF_ZX))) {
+                    !changes_here(c, op_payload(inst.a) - 1, c->block_of[i]) && (inst.op == OP_TRUNC || address || (from.flags & VF_ZX))) {
                     c->values[i].flags |= VF_ALIAS | (inst.op == OP_ZEXT ? VF_ZX : 0);
                     c->values[i].var = from.var;
                     consume(c, inst.a);

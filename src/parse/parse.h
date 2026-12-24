@@ -249,6 +249,8 @@ enum : u8 {
     kScopeTemplated = 1 << 1,      // inside a template: names may be dependent
     kScopeComplete = 1 << 2,
     kScopeVirtualBase = 1 << 3,    // a class with a virtual base, itself or through its bases
+    kScopeSeveralBases = 1 << 4,   // a class with more than one base, itself or through its bases
+    kScopeUsingEnum = 1 << 5,      // "using enum E;" is written in it
     // A class's scope: the access its next member is declared with, a kDeclAccess value << 2.
     kScopeAccessMask = 3 << 6,
 };
@@ -299,6 +301,7 @@ UC_ASSERT_PLAIN_DATA(StaticAssertNote);
 
 // A name that lookup finds in two namespaces that using-directives make visible together: what it was taken to name
 // (`decl`), what it names in that one's namespace and in the other. Kept for semantic analysis, which tells whether they are one entity ([namespace.udir]/6).
+// Or a member of a base (`decl`) of the class `one`, which more than one of its bases declares: `other` is 0.
 struct NameRival {
     u32 tok;
     u32 decl;
@@ -329,14 +332,15 @@ enum : u32 {
     kDeferredBody = 0,      // a member function's body
     kDeferredNoexcept = 1,  // a member function's "noexcept(condition)": tok is the condition's first
     kDeferredInit = 2,      // a data member's initializer, already parsed once: again where it names what the class declares after it
+    kDeferredLambda = 3,    // a data member's initializer with a lambda in it, passed over: parsed once, then
 };
 
 struct DeferredParse {
     u32 tok;     // where it starts
     u32 scope;   // the scope to parse it in
     u32 parent;  // the declaration its declarations are written inside
-    u32 kind;    // kDeferredBody, kDeferredNoexcept or kDeferredInit
-    u32 end;     // of a kDeferredInit: the token past it
+    u32 kind;    // one of the above
+    u32 end;     // of a kDeferredInit or kDeferredLambda: the token past it
 };
 UC_ASSERT_PLAIN_DATA(DeferredParse);
 
@@ -385,6 +389,7 @@ enum : u32 {
     kSyntaxPure = 1 << 1,      // "= 0"
     kSyntaxOverride = 1 << 2,  // override
     kSyntaxFinal = 1 << 6,     // final, sealed
+    kSyntaxHandler = 1 << 8,   // Var: a handler's, "catch (int a[3])", whose type is adjusted as a parameter's is
     kSyntaxImplicitC = 1 << 7, // Function: declared by a call: in C of a name never declared, "int f()",
                                // or of "__builtin_<f>", with c_library_signature(extra >> 8 - 1)
     kSyntaxStatic = 1 << 3,

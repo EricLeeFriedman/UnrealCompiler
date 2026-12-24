@@ -7,7 +7,7 @@ L0:
   %v24 = alloca [2048 x i8], align 8
   %v25 = alloca i32, align 4
   %v26 = alloca i32, align 4
-  %v27 = alloca <128 x i8>, align 1
+  %v27 = alloca <128 x i8>, align 128
   store i32 0, ptr %v25, align 4
   br label %L1
 L1:

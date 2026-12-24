@@ -1,0 +1,65 @@
+namespace std { template<class E> class initializer_list { const E* b; const E* e; public: constexpr unsigned long long size() const { return e - b; } constexpr const E* begin() const { return b; } constexpr const E* end() const { return e; } }; }
+extern "C" int printf(const char*, ...);
+struct P { int a, b; };
+namespace b1_case {
+template<class... O> static int outer(O... o) {
+  return [=](auto... a) {
+    int x[] = {(o + (int)sizeof...(a))..., (a + (int)sizeof...(o))..., 9};
+    int y[] = {(a * (int)sizeof...(a))..., 1};
+    int s = 0; for (int v : x) s = s * 11 + v; for (int v : y) s = s * 5 + v;
+    return s + (int)(sizeof x + sizeof y);
+  }(1, 2, 3);
+}
+static int go() {
+  printf("%d %d\n", outer(), outer(4, 5));
+ return 0; }
+}
+namespace b2_case {
+static int go() {
+  auto h = [](auto... a) { return [=](auto... b) { return [=](auto... c) {
+     int x[] = {(c + (int)sizeof...(b))..., (b + (int)sizeof...(c))..., 0};
+     int s = 0; for (int v : x) s = s * 10 + v; return s; }; }; };
+  printf("%d\n", h(1, 2, 3)(1, 2)(5));
+ return 0; }
+}
+namespace b3_case {
+static int go() {
+  auto h2 = [](auto... a) { return [=](auto... b) {
+     int x[] = {a..., b..., (int)sizeof...(a), (int)sizeof...(b)}; const char c[] = {(char)a..., (char)b...};
+     int s = 0; for (int v : x) s = s * 10 + v; return s + (int)sizeof c; }; };
+  printf("%d\n", h2(1, 2, 3)(4, 5));
+ return 0; }
+}
+namespace b4_case {
+static int go() {
+  auto h3 = [](auto... a) { P p[] = {{a, 1}..., {7, 8}}; int z[][2] = {{a, a}...}; int s = 0; for (auto& q : p) s = s * 10 + q.a + q.b; return s + (int)sizeof z; };
+  printf("%d\n", h3(1, 2));
+ return 0; }
+}
+namespace b5_case {
+static int go() {
+  auto h4 = [](auto... a) { return ([=](auto b) { int x[] = {(a + b)...}; int s = 0; for (int v : x) s = s * 10 + v; return s; }(a) + ...); };
+  printf("%d\n", h4(1, 2, 3));
+ return 0; }
+}
+namespace c1_case {
+static int go(){ auto f=[](auto...a){ return [...x=a](auto...b){ return (x+...+0)*10+(b+...+0)+(int)sizeof...(x);};}; printf("%d\n", f(1,2,3)(4));  return 0; }
+}
+namespace c2_case {
+template<class...T> static int g(T...t){ return [=](auto...a){ return [=](auto b){ return (t+...+0)*100;}(5);}(1,2);}
+static int go(){ printf("%d\n", g()+g(1));  return 0; }
+}
+namespace c3_case {
+static int go(){ auto h=[](auto...a){ return ([=](auto b){ return ((a+b)+...); }(a)+...); }; printf("%d\n", h(1,2,3));  return 0; }
+}
+int run() {
+    b1_case::go();
+    b2_case::go();
+    b3_case::go();
+    b4_case::go();
+    b5_case::go();
+    c1_case::go();
+    c2_case::go();
+    c3_case::go();
+    return 0;
+}

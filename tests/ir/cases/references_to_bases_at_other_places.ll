@@ -66,20 +66,13 @@ L0:
 
 @"?vp@@3PEAUV@@EA" = dso_local global [8 x i8] zeroinitializer, align 8
 
+@"?mix@@3UMix@@A" = dso_local global <{ ptr, [16 x i8] }> <{ ptr @"??_7Mix@@6B@", [16 x i8] c"\05\00\00\00\00\00\00\00\00\00\00\00\06\00\00\00" }>, align 8
+
 define internal void @"global.init.6"() {
 L0:
-  %t0 = getelementptr inbounds i8, ptr @"?mix@@3UMix@@A", i64 16
-  store ptr @"??_7Poly@@6B@", ptr @"?mix@@3UMix@@A", align 8
-  %t1 = getelementptr inbounds i8, ptr @"?mix@@3UMix@@A", i64 8
-  store i32 5, ptr %t1, align 4
-  store ptr @"??_7Mix@@6B@", ptr @"?mix@@3UMix@@A", align 8
-  %t2 = getelementptr inbounds i8, ptr @"?mix@@3UMix@@A", i64 20
-  store i32 6, ptr %t2, align 4
-  %t3 = call i32 @atexit(ptr @"static.end.0")
+  %t0 = call i32 @atexit(ptr @"static.end.0")
   ret void
 }
-
-@"?mix@@3UMix@@A" = dso_local global [24 x i8] zeroinitializer, align 8
 
 @"?mp@@3AEAUPoly@@EA" = dso_local constant ptr @"?mix@@3UMix@@A", align 8
 
@@ -242,27 +235,13 @@ L1:
 
 $"??1Poly@@UEAA@XZ" = comdat any
 
-@"??_7Poly@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"??_GPoly@@UEAAPEAXI@Z"], comdat, align 8
-
-$"??_7Poly@@6B@" = comdat any
-
 @"??_7Mix@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"??_GMix@@UEAAPEAXI@Z"], comdat, align 8
 
 $"??_7Mix@@6B@" = comdat any
 
-define linkonce_odr dso_local ptr @"??_GPoly@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
-L0:
-  call void @"??1Poly@@UEAA@XZ"(ptr %this)
-  %keep = icmp eq i32 %flags, 0
-  br i1 %keep, label %L2, label %L1
-L1:
-  call void @"??3@YAXPEAX_K@Z"(ptr %this, i64 16)
-  br label %L2
-L2:
-  ret ptr %this
-}
+@"??_7Poly@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"??_GPoly@@UEAAPEAXI@Z"], comdat, align 8
 
-$"??_GPoly@@UEAAPEAXI@Z" = comdat any
+$"??_7Poly@@6B@" = comdat any
 
 define linkonce_odr dso_local ptr @"??_GMix@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
@@ -278,6 +257,20 @@ L2:
 }
 
 $"??_GMix@@UEAAPEAXI@Z" = comdat any
+
+define linkonce_odr dso_local ptr @"??_GPoly@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
+L0:
+  call void @"??1Poly@@UEAA@XZ"(ptr %this)
+  %keep = icmp eq i32 %flags, 0
+  br i1 %keep, label %L2, label %L1
+L1:
+  call void @"??3@YAXPEAX_K@Z"(ptr %this, i64 16)
+  br label %L2
+L2:
+  ret ptr %this
+}
+
+$"??_GPoly@@UEAAPEAXI@Z" = comdat any
 
 define internal void @"global.init.ordered"() {
 L0:

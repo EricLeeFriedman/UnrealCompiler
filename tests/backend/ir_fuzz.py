@@ -612,8 +612,8 @@ def check(args, seed):
                 if run(args.clang, TARGET, "-S", "-emit-llvm", "-O2", "-msse4.2", "-w", "-x", "ir", module, "-o", source)[0]:
                     continue
             status, out, errors = run(args.backend, "compile", *(o for o in options if o[0] == "-"), source, "-o", obj)
-            if status and options[0:1] == ["on LLVM -O2's"] and any(w in out + errors for w in ("read as its bits", "vector of elements of")):
-                continue  # (LLVM reads a number as a vector of i2, or shifts a vector of i128, which no program of ours has)
+            if status and options[0:1] == ["on LLVM -O2's"] and "vector of elements of" in out + errors:
+                continue  # (LLVM shifts a vector of i128, which no program of ours has)
             if status:
                 return "refused", " ".join(options + [(out + errors)[:400]])
             got = run(args.objrun, obj)

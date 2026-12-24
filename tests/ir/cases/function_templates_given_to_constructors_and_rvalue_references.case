@@ -1,0 +1,44 @@
+namespace std {
+template <class E> struct initializer_list {
+  const E* b;
+  unsigned long long n;
+  const E* begin() const { return b; }
+  const E* end() const { return b + n; }
+};
+}
+
+using F = int(int);
+
+int plus_two(int x) noexcept { return x + 2; }
+int same(int x) { return x; }
+template <class T> T plus_ten(T x) noexcept { return x + 10; }
+
+struct ByPointer {
+  F* r;
+  ByPointer(F* x) : r(x) {}
+};
+struct ByReference {
+  F& r;
+  ByReference(F& x) : r(x) {}
+};
+struct Holder {
+  ByPointer u;
+  Holder() : u(plus_ten) {}
+};
+
+int both(F&& x, F& y = plus_two) { return x(1) * 10 + y(1); }
+F&& cast() { return static_cast<F&&>(same); }
+
+int pick(std::initializer_list<std::initializer_list<int>>) { return 1; }
+int pick(std::initializer_list<std::initializer_list<std::initializer_list<int>>>) { return 2; }
+
+int run() {
+  ByPointer a(plus_ten);
+  ByReference b(plus_ten);
+  ByPointer c{&plus_ten};
+  Holder h;
+  int total = a.r(1) + b.r(2) * 10 + c.r(3) * 100 + h.u.r(4) * 1000;
+  total += both(plus_ten) + static_cast<F&&>(plus_two)(1) + static_cast<F&>(plus_two)(2) + cast()(5);
+  total += pick({{{1, 2, 3}, {4}}, {{5}}}) * 10000 + pick({{1, 2, 3}, {4}}) * 100000;
+  return total;
+}

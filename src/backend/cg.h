@@ -207,6 +207,18 @@ struct ValueRange {
 UC_ASSERT_PLAIN_DATA(ValueRange);
 struct NotedValues;     // what cg_debug.cpp knows of the values variables of the program are
 
+// A question that a function asks first and returns after, when the answer is `if_true` (cg_early.cpp).
+struct EarlyWay {
+    Inst branch;           // what asks, as it was
+    u32 at, ret;           // where that is, and what returns
+    Operand value;         // what is returned
+    bool if_true;
+    u32 jump, after;       // where the jump is, and what comes after it, from the start of the function
+    u32 start;             // what it goes to, in the body
+};
+UC_ASSERT_PLAIN_DATA(EarlyWay);
+constexpr u32 MOST_EARLY = 4;
+
 struct FnCg {
     Codegen* cg;
     Module* m;
@@ -316,10 +328,14 @@ struct FnCg {
 
     u32 flags_at, flags_size;  // where in the code the flags say if register flags_of, of that size, is zero
     Reg flags_of;
+    u32 asked_at, asked;  // where in the code the flags say `asked_if` when compare `asked` (instruction plus one) is true
+    Cond asked_if;
     bool flags_free;         // nobody reads the flags as they are now: zero is made by xor
     u32 epilogue;            // the label of the code that returns
     bool epilogue_used;
     Array<EpilogueField> epilogue_fields;
+    EarlyWay early[MOST_EARLY];
+    u32 early_count;
 };
 UC_ASSERT_PLAIN_DATA(FnCg);
 
@@ -372,6 +388,10 @@ void find_passed(FnCg* c);  // fills FnCg::passed_in
 constexpr u16 INSERT_ALONE = 1u << 14;
 constexpr u16 INSERT_BOTH = 1u << 13;   // a double put in the first lane of a new vector is put in the second as well
 constexpr u16 MUL_HIGH = 1u << 14, MUL_HIGH_SIGNED = 1u << 15;
+// Whether the function is as it was written, for the debugger (Codegen::keep_variables).
+inline bool keeps_variables(const FnCg* c) { return c->cg->keep_variables || (c->m->fn_attrs[c->m->symbols[c->f->symbol].attrs].flags & FA_OPTNONE); }
+// (cg_registers.cpp) Whether the instruction has read its operands when it writes its result, if that goes to a register.
+bool reads_first(FnCg* c, u32 i);
 // (cg_registers.cpp) Gives registers to the variables that matter most. `exact`: a value has its own
 // only where `uses` say that it is live, and else in every block from its first to its last.
 void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const Loop> loops);
@@ -480,6 +500,8 @@ bool has_free_xmm(const FnCg* c);
 inline Reg take_x(FnCg* c) { return take_reg(c, C_XMM); }
 // This very register, its value (if any is still needed) moved elsewhere.
 void claim(FnCg* c, Reg r);
+// The same where variables may have that register in this block, but the one that has it now is what is wanted there, or none has.
+void vacate(FnCg* c, Reg r);
 
 // The register that holds operand `o` of type `t` (loaded, or made, if it was not in one), locked.
 // It must not be written: other uses may follow.
@@ -732,11 +754,13 @@ void gen_extractelement(FnCg* c, u32 i, const Inst& inst);
 void gen_insertelement(FnCg* c, u32 i, const Inst& inst);
 // Whether a load of a vector says that its address is a multiple of 16, as other instructions than a load need it.
 bool is_aligned_16(FnCg* c, const Inst& load);
+// What a ptradd or getelementptr with at most one index that is not constant adds to its base (cg_analyze.cpp).
+bool address_parts(FnCg* c, const Inst& inst, Operand* base, Operand* index, u64* scale, i64* disp);
 // The vector of which `inst` can read the lanes it wants from memory, if that is what a load is of; or 0.
 Operand lanes_read(FnCg* c, const Inst& inst);
 void gen_shuffle(FnCg* c, u32 i, const Inst& inst);
 bool is_packed_vector(FnCg* c, TypeId t);  // of i1, i2 or the like: in memory bits without gaps, in the frame whole bytes for each
-void check_whole_bytes(FnCg* c, TypeId t);  // (one of more than 64 bits, but for those of i1, is refused)
+void check_whole_bytes(FnCg* c, TypeId t);  // (one of more than 64 bits is refused when an element would be in two words)
 void gen_packed_vector_load(FnCg* c, u32 i, const Inst& inst);   // (of those that are not masks)
 void gen_packed_vector_store(FnCg* c, const Inst& inst);
 void load_mask(FnCg* c, Reg to, const Mem& m, u32 count);        // between a mask and its bits in memory
@@ -765,6 +789,17 @@ bool is_simple_return(const FnCg* c, const Inst& inst);  // of a constant, or of
 // ---- constants kept in registers (cg_loop_const.cpp) ----------------------------------------------
 
 void turn_loops(FnCg* c);  // the last block of a loop before its first, where that takes fewer jumps
+
+// ---- returning at once (cg_early.cpp) -------------------------------------------------------------
+
+// Finds what the function's first blocks ask before they return, for FnCg::early. They ask it no more in the instructions
+// from then until restore_early_ways.
+void find_early_ways(FnCg* c);
+void restore_early_ways(FnCg* c);
+// Asks that before the prologue. `near`: the returns are close enough for short jumps.
+void write_early_tests(FnCg* c, Asm* a, bool near);
+// Writes the returns after the body in `a`, which comes `shift` bytes after the start of `tests`, and has the tests jump there.
+void write_early_ways(FnCg* c, Asm* a, u8* tests, u32 shift);
 void choose_loop_consts(FnCg* c, Slice<const Loop> loops, Stretches* taken);  // after the variables have their registers
 void enter_loop_consts(FnCg* c);  // at the start of a block: which are in registers there
 void load_loop_consts(FnCg* c);   // those of a loop the current block goes to
@@ -789,6 +824,7 @@ bool intrinsic_calls(FnCg* c, const CallWords* call, u32 which);
 u32 copied_in_place(FnCg* c, const CallWords* call, u32 which);
 // True for one that gives a number of 32 bits in a register with zeroes above it.
 bool intrinsic_leaves_zeroes(FnCg* c, const CallWords* call, u32 which);
+bool is_breakpoint(u32 which);  // llvm.debugtrap
 bool x86_gives_number(u32 entry);  // (one of the x86 ones that does)
 bool intrinsic_in_place(u32 which);  // one that writes over its first argument
 bool x86_in_place(u32 entry);
@@ -879,6 +915,21 @@ void visit_successors(FnCg* c, const Inst& t, Visit visit) {
             if (t.b != NO_BLOCK) visit(t.b);
             break;
         default: break;
+    }
+}
+// The flags for which an integer compare is true.
+constexpr Cond int_cond(u8 predicate) {
+    switch (predicate) {
+        case P_EQ: return CC_E;
+        case P_NE: return CC_NE;
+        case P_UGT: return CC_A;
+        case P_UGE: return CC_AE;
+        case P_ULT: return CC_B;
+        case P_ULE: return CC_BE;
+        case P_SGT: return CC_G;
+        case P_SGE: return CC_GE;
+        case P_SLT: return CC_L;
+        default: return CC_LE;
     }
 }
 inline const Inst& terminator(const FnCg* c, u32 block) { return c->insts[c->blocks[block].first_inst + c->blocks[block].inst_count - 1]; }

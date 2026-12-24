@@ -35,9 +35,13 @@ int needs_llvm() { __asm__ volatile("vzeroall"); return 2; }
 '''
 
 
-# (LLVM passes this in a register of 256 bits where the compile allows AVX, in memory where it does not. Our backend has only the second.)
+# (cl.exe returns this in a register of 256 bits whatever /arch says, so the frontend gives the function AVX, and our backend
+# has no such register. One that only takes it is passed it in memory without AVX.)
 WIDE = '''typedef float Wide __attribute__((vector_size(32)));
 Wide half(Wide x) { return x; }
+'''
+WIDE_TAKEN = '''typedef float Wide __attribute__((vector_size(32)));
+float first(Wide x) { return x[0]; }
 '''
 
 
@@ -132,9 +136,10 @@ class Test:
         self.check(code == FAILURE and obj is None and "UCC_BACKEND_OPT" in err, "a value that means nothing is an error: %d %r" % (code, err))
 
         print("- /arch", flush=True)
-        for flags, want in ((["/O2"], ours), (["/arch:SSE4.2"], ours), (["/arch:AVX"], llvm), (["/arch:AVX2"], llvm), (["-mavx2"], llvm)):
-            code, err, obj, log = self.compile("wide", WIDE, *flags, backend="ours")
-            self.check(code == 0 and want(obj), "%s: %d %s %s" % (flags, code, err, log))
+        for name, source, flags, want in (("wide", WIDE, ["/O2"], llvm), ("wide", WIDE, ["/arch:AVX2"], llvm), ("taken", WIDE_TAKEN, ["/O2"], ours),
+                                          ("taken", WIDE_TAKEN, ["/arch:SSE4.2"], ours), ("taken", WIDE_TAKEN, ["/arch:AVX"], llvm), ("taken", WIDE_TAKEN, ["-mavx2"], llvm)):
+            code, err, obj, log = self.compile(name, source, *flags, backend="ours")
+            self.check(code == 0 and want(obj), "%s %s: %d %s %s" % (name, flags, code, err, log))
 
         print("- auto", flush=True)
         shipping = GOOD.replace("int main", "#ifndef UE_BUILD_SHIPPING\n#define UE_BUILD_SHIPPING 0\n#endif\nint main")

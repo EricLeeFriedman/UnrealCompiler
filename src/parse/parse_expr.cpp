@@ -685,7 +685,7 @@ bool peek_name(Parser* p, NameInfo* out, u32 mode, u32* end_pos) {
     return ok;
 }
 
-bool parse_exists_condition(Parser* p, NameExists* exists) {
+bool parse_exists_condition(Parser* p, NameExists* exists, bool* dependent) {
     *exists = NameExists::NotKnown;
     if (!at(p, Tok::LParen)) return fail(p, "expected '('");
     Mark mark = look_begin(p);
@@ -695,6 +695,10 @@ bool parse_exists_condition(Parser* p, NameExists* exists) {
     look_end(p, mark);
     if (!skip_balanced(p)) return fail(p, "expected ')'");
     if (!at(p, Tok::LBrace)) return fail(p, "expected '{'");
+    if (dependent != nullptr) {
+        *dependent = named && (name.flags & kNameQualified) && !(name.flags & (kNameIsOperator | kNameIsConversion | kNameIsConstructor | kNameIsDestructor)) &&
+                     (name.kind == NameKind::Dependent || name.dependent_scope || (name.scope != 0 && scope_is_templated(p, name.scope)));
+    }
     // (Operators, constructors and the like are not asked about here, nor members of a template's instance, which may be another's.)
     if (!named || (name.flags & (kNameIsOperator | kNameIsConversion | kNameIsConstructor | kNameIsDestructor)) || name.kind == NameKind::Dependent || name.dependent_scope || name.template_qualifiers != 0) return true;
     if (name.flags & kNameQualified) {

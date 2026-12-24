@@ -70,15 +70,27 @@ HOST_DIFFERENCES = {
     "initializer_lists_held_by_thread_local_variables_are_each_thread_s": "linker directives for link.exe",
     "inline_variables_made_when_the_program_starts": "start-up order differs on ELF",
     "throw_the_object_made_here_and_the_tables_that_say_what_may_catch_it": "throwing needs the Windows runtime",
+    "handlers_of_pointers_to_functions_and_of_arrays": "catching needs the Windows runtime",
+    "handlers_of_references_to_arrays_take_no_const_pointer": "catching needs the Windows runtime",
     "try_and_catch_by_type_reference_value_and_anything": "catching needs the Windows runtime",
     "a_try_in_a_handler_and_a_try_in_a_try_block": "catching needs the Windows runtime",
     "thrown_class_pointers_virtual_bases_and_function_try_blocks": "catching needs the Windows runtime",
+    "a_binding_copies_an_array_of_objects_with_destructors": "catching needs the Windows runtime",
+    "a_thrown_enum_is_named_as_msvc_names_it": "catching needs the Windows runtime",
+    "a_destructor_that_may_throw_destroys_the_rest": "catching needs the Windows runtime",
+    "a_function_try_block_of_a_destructor": "catching needs the Windows runtime",
+    "a_constructor_that_throws_frees_with_the_size": "catching needs the Windows runtime",
+    "a_template_placement_delete_frees_when_a_constructor_throws": "catching needs the Windows runtime",
+    "destructors_nobody_wrote_and_virtual_bases_when_one_throws": "catching needs the Windows runtime",
     "destructors_run_as_an_exception_passes": "catching needs the Windows runtime",
     "a_static_variable_made_beside_a_structured_try": "structured exceptions are Windows'",
     "finally_blocks_and_the_exception_code": "structured exceptions are Windows'",
     "finally_blocks_in_lambdas_nests_and_templates": "structured exceptions are Windows'",
     "what_leaves_a_function_declared_not_to_throw_calls_terminate": "catching needs the Windows runtime",
+    "a_base_that_is_ambiguous_or_not_public_catches_nothing": "catching needs the Windows runtime",
     "an_exception_out_of_a_coroutines_body_goes_to_its_promise": "catching needs the Windows runtime",
+    "a_coroutine_that_throws_before_its_body_destroys_what_it_made": "catching needs the Windows runtime",
+    "a_throwing_aggregate_destroys_its_lists_elements_and_members_in_order": "catching needs the Windows runtime",
     "an_exception_while_a_constructor_is_inherited_destroys_what_is_made": "catching needs the Windows runtime",
     "jumps_on_a_condition_out_of_handlers": "catching needs the Windows runtime",
     "what_is_partly_made_is_destroyed_when_a_constructor_throws": "catching needs the Windows runtime",
@@ -203,7 +215,7 @@ DEFINE = re.compile(r'^define\s+(.*?)@"?([^"(]+)"?\((.*)\)[^)]*\{\s*$')
 MACHINE_TYPE = re.compile(r"(?:hva$)|^(ptr|void|float|double|i\d+)$")
 
 
-HVA = re.compile(r"%(?:struct|class|union)\.[\w.:]+(?= inreg| @|\s*$)|\[\d+ x (?:float|double|<[^>]+>)\](?= inreg| @|\s*$)")
+HVA = re.compile(r"%(?:struct|class|union)\.[\w.:]+(?= inreg| @|\s*$)|\{ (?:float|double|<[^>]+>)(?:, (?:float|double|<[^>]+>))* \}(?= inreg| @|\s*$)")
 
 
 def symbol(name):
@@ -222,7 +234,7 @@ def signatures(text):
             continue
         before, name, params = m.groups()
         if "x86_vectorcallcc" in before:
-            # (A homogeneous aggregate is clang's struct and our array of its members, one and the same to the backend.)
+            # (A homogeneous aggregate is a struct, clang's named and ours not. An array is no such thing to the backend.)
             before = HVA.sub("hva", before)
             params = HVA.sub("hva", params)
         result = [word for word in before.split() if MACHINE_TYPE.match(word)]
@@ -411,7 +423,7 @@ def main():
             our_links, their_links = linkages(case["expected"]), linkages(their_ir)
             for name, kind in their_links.items():
                 # (A reference or a pointer to an array of const: "...EA" is cl's name for it and ours, "...EB" clang's.)
-                mine = our_links.get(name) or our_links.get(re.sub(r"(@@[0-3][A-T]E[A-D]Y.*\$\$C[B-D].*E)[B-D]$", r"\1A", name))
+                mine = our_links.get(name) or our_links.get(re.sub(r"(@@[0-3][A-T]E[A-D]Y.*(?:\$\$C[B-D]|[QRS]E).*E)[B-D]$", r"\1A", name))
                 if name.startswith("llvm.") or case["name"].startswith("not_generated") or (mine == "shared" and kind == "internal") or (mine == "internal" and kind == "shared"):
                     continue
                 if mine is None and (kind.startswith("strong") or kind.endswith("dllexport")):

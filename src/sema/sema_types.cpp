@@ -421,6 +421,18 @@ bool inheritance_model(Sema* s, QualType cls, u32* model) {
     return true;
 }
 
+bool null_data_member_is_zero(Sema* s, QualType type) {
+    const Type& c = canonical_type(s, type);
+    if (c.kind != TypeKind::MemberPointer || canonical_type(s, c.a).kind == TypeKind::Function || canonical_type(s, c.b).kind != TypeKind::Record) return false;
+    const QualType cls = c.b;
+    u32 model = 0;
+    if (!inheritance_model(s, cls, &model) || model > 1) return false;
+    const Type& of = canonical_type(s, cls);
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, of.a, of.d, &why);
+    return layout != nullptr && (layout->flags & kLayoutPolymorphic) != 0;
+}
+
 u32 sema_decl_align(Sema* s, u32 var, u32 inst) {
     if (decl_type(s, var, inst) == 0) return 0;  // (which reads the attributes among its specifiers)
     u32 align = info_of(s, var, inst)->align;
@@ -548,7 +560,7 @@ static bool size_align_unqualified(Sema* s, QualType t, u64* size, u32* align, W
                 *why = Why::Dependent;
                 return false;
             }
-            u32 def = tag_definition(s, decl);
+            u32 def = enum_definition_in(s, decl, inst);
             QualType under = decl_type(s, def != 0 ? def : decl, inst);
             if (under == 0) {
                 *why = Why::Incomplete;
@@ -694,8 +706,9 @@ static bool is_noted(Sema* s, u32 decl) {
         case DeclKind::FunctionTemplate:
         case DeclKind::ClassTemplate:
         case DeclKind::Var: return outside;
+        case DeclKind::Enum: return outside && scope.kind == ScopeKind::Class;
         case DeclKind::Class:
-            if ((d.flags & kDeclSpecialization) || (d.reserved & (kClassInstantiation | kClassForInstance))) return true;
+            if ((d.flags & kDeclSpecialization) || (d.reserved & (kClassInstantiation | kClassForInstance)) || (outside && scope.kind == ScopeKind::Class)) return true;
             return class_has_declspec(s, decl, str_lit("dllexport")) || (!(d.flags & (kDeclTemplated | kDeclLocal)) && sema_declspec(s, decl, str_lit("dllexport")));
         default: return false;
     }
@@ -833,7 +846,9 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::OperatorAsParameterName: return "an operator used as the name of a parameter";
         case DiagCode::UsingNamespaceDeclaration: return "a using-declaration that names a namespace";
         case DiagCode::BaseNotAccessible: return "a conversion to or from a private or protected base where it is not accessible";
-        case DiagCode::NonConstOnConst: return "a member function that is not const is called on a const object";
+        case DiagCode::AutoWithoutInitializer: return "a variable declared 'auto' has no initializer to deduce its type from";
+        case DiagCode::NotCaptured: return "a local variable is used in a lambda that does not capture it";
+        case DiagCode::ObjectNotAllowed: return "the member function's const, volatile, '&' or '&&' qualifiers do not allow this object";
         case DiagCode::ValueReturnedFromVoid: return "a value is returned from a function that returns none";
         case DiagCode::FieldWithoutObject: return "a member that is not static is named where there is no object";
         case DiagCode::NoValueReturned: return "\"return;\" in a function that returns a value";
@@ -1016,6 +1031,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->pack_subs.init(&s->arena);
     s->closure_binds.init(&s->arena, 1 << 4);
     s->closure_bind_list.init(&s->arena);
+    s->outer_packs.init(&s->arena);
     s->call_params.init(&s->arena);
     s->const_cells.init(&s->arena);
     s->const_blocks.init(&s->arena, 1 << 8);
@@ -1058,6 +1074,9 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->using_directives.init(&s->arena);
     s->outside_defs.init(&s->arena, 1 << 8);
     s->outside_list.init(&s->arena, 64);
+    s->member_class_next.init(&s->arena, 1 << 4);
+    s->member_class_next_all.init(&s->arena, 1 << 4);
+    s->member_class_insts.init(&s->arena, 1 << 4);
     s->exported_bases.init(&s->arena, 16);
     s->instantiated_here.init(&s->arena, 16);
     s->imported_members.init(&s->arena, 4);

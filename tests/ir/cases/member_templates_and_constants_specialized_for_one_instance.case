@@ -1,0 +1,22 @@
+// A member template and a constant static member defined for one instance of a class template,
+// through a partial specialization or not.
+template <class T> struct S { static const int k; };
+template <class T> struct S<T*> {
+  static const int k;
+  template <class U> int t(U) { return 2; }
+  template <class U> static int q() { return 1; }
+};
+template <class T> const int S<T*>::k = 2;
+template <> const int S<char*>::k = 7;
+template <> template <class U> int S<char*>::t(U) { return 7; }
+template <> template <class U> int S<char*>::q() { return 4; }
+
+template <class T> struct P { static const int k; };
+template <class T> const int P<T>::k = 3;
+template <> const int P<char>::k = 8;
+
+int run() {
+  S<char*> a;
+  S<int*> b;
+  return a.t(1) + b.t(1) * 10 + S<char*>::q<int>() * 100 + S<int*>::q<int>() * 1000 + S<char*>::k * 10000 + S<int*>::k * 100000 + P<char>::k * 1000000 + P<int>::k * 10000000;
+}

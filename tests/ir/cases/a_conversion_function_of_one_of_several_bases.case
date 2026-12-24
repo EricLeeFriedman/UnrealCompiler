@@ -1,0 +1,25 @@
+// Which conversion function of a class with several bases converts it: one that takes a const object where another does not, and not one of a virtual base that a class on another path hides.
+namespace n0 {
+struct Big { int v; }; enum E { e0 };
+struct A { operator int() const { return 1; } operator Big() const { return Big{2}; } };
+struct B : virtual A { };
+struct C : virtual A, virtual B { operator Big() const { return Big{4}; } };
+struct D : virtual B { operator char() { return 5; } operator Big() { return Big{6}; } };
+struct F : virtual D, C { operator char() const { return 7; } };
+int t1(const F& o) { return static_cast<Big>(o).v; }
+int t2(const F& o) { Big b = o; return b.v; }
+int t3(F& o) { Big b = o; return b.v; }
+int t4(const F& o) { const Big& b = o; return b.v; }
+struct G : A { operator int() const { return 8; } operator Big() const { return Big{9}; } };
+struct H : virtual A, virtual G { };
+int t5(const H& o) { switch (o) { case 1: return 10; case 8: return 11; } return 12; }
+int t6(const H& o) { int x = o; return x; }
+int t7(const H& o) { return o + 1; }
+int t8(const H& o) { Big b = o; return b.v; }
+int t9(const H& o) { int a[20] = {}; a[8] = 13; return a[(int)o] + (o ? 1 : 2); }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    return static_cast<int>(h & 0x7fffffffu);
+}

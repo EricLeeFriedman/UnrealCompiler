@@ -1,0 +1,11 @@
+int x = 4; int y[2] = {5, 6};
+struct N { static int& r; static const int (&a)[2]; }; int& N::r = x; const int (&N::a)[2] = y;
+template <class T> struct S { static int& r; static const int (&a)[2]; static inline int& i = x; }; template <class T> int& S<T>::r = x; template <class T> const int (&S<T>::a)[2] = y;
+template <class T> int& v = x;
+extern int* const p; int early = *p; int* const p = &S<int>::r;
+int* p0 = &N::r; const int (*p1)[2] = &N::a; const int* p2 = &S<char>::a[1]; int* p3 = &S<char>::i; int* p4 = &v<int>;
+struct H { int* a; int& b; }; H h = {&S<long>::r, S<long>::i};
+struct M { int a[2]; int b[3][2]; }; int (M::*mp)[2] = &M::a; static const int (M::*cmp)[3][2] = &M::b; int f(int (M::*q)[2]) { M m = {{7, 8}, {}}; return (m.*q)[1]; }
+auto&& held = [k = 6] { return k; }; const auto& held_too = [&r = x] { return r; };
+int run() { x = 9; M m = {{1, 2}, {{3, 4}, {5, 6}, {7, 8}}};
+  return early + *p0 + (*p1)[1] * 10 + *p2 * 100 + *p3 + *p4 + *h.a + h.b + (m.*mp)[1] * 1000 + (m.*cmp)[2][1] * 10000 + f(&M::a) * 100000 + held() + held_too(); }

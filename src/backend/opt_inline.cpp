@@ -243,6 +243,7 @@ bool wanted(Opt* o, const View& v, const Inst& inst, bool cold, u32 caller_size,
     i32 size = static_cast<i32>(to.size) - call_size;
     i32 most = cold ? SIZE_COLD : to.only_once ? SIZE_ONLY_ONCE : to.hint ? SIZE_HINT : SIZE_PLAIN;
     if (to.straight) most += most / 2;
+    if (to.of_vectors) most += to.of_vectors * most / 2;
     if (is_value(call->funclet) && v.insts[op_payload(call->funclet) - 1].op == OP_CLEANUPPAD) most = SIZE_CLEAN_UP;
     if (caller_size > SIZE_CALLER) most = SIZE_COLD;
     if (size > most && most && size <= most * static_cast<i32>(LOOKED_AT) && call->arg_count) {

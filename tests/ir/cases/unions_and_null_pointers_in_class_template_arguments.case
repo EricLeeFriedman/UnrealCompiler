@@ -1,0 +1,14 @@
+// Class template arguments that hold a union, or a pointer that is null.
+union V { int i; float f; };
+union Y { const char* s; int i; };
+struct H { V v; int k; };
+struct P { int a; double d; const char* s; bool b; int* p; void (*fp)(); };
+
+template <V v> int u() { static int n; return ++n * 100 + v.i; }
+template <Y v> int y() { static int n; return ++n; }
+template <H v> int h() { static int n; return ++n * 10 + v.k; }
+template <P p> int q() { static int n; return ++n * 10 + (p.s == nullptr) + (p.fp == nullptr) * 2 + p.a; }
+
+int run() {
+  return u<V{}>() + u<V{0}>() + u<V{3}>() * 7 + y<Y{}>() + h<H{}>() + h<H{{2}, 3}>() * 11 + q<P{}>() * 13 + q<P{0, 0.0, nullptr}>() * 17 + q<P{1}>() * 19;
+}

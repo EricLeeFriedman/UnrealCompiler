@@ -126,7 +126,7 @@ L0:
   store i32 7, ptr %t2, align 4
   %t3 = icmp eq i32 0, -1
   %t4 = add i32 0, 8
-  %t5 = select i1 %t3, i32 -1, i32 %t4
+  %t5 = select i1 %t3, i32 0, i32 %t4
   store i32 %t5, ptr %v58, align 4
   %t6 = call i64 @"?sizes@@YA_KXZ"()
   %t7 = call i64 @"?inside@@YA_KXZ"()

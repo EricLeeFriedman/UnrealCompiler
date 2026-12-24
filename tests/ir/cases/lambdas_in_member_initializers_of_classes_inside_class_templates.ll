@@ -10,18 +10,18 @@ L0:
 
 define internal zeroext i1 @"lambda.0"(ptr %closure, i32 %a0) {
 L0:
-  %v28 = alloca i32, align 4
-  store i32 %a0, ptr %v28, align 4
-  %t0 = load i32, ptr %v28, align 4
+  %v31 = alloca i32, align 4
+  store i32 %a0, ptr %v31, align 4
+  %t0 = load i32, ptr %v31, align 4
   %t1 = icmp sgt i32 %t0, 0
   ret i1 %t1
 }
 
 define internal i32 @"lambda.1"(ptr %closure, i32 %a0) {
 L0:
-  %v31 = alloca i32, align 4
-  store i32 %a0, ptr %v31, align 4
-  %t0 = load i32, ptr %v31, align 4
+  %v32 = alloca i32, align 4
+  store i32 %a0, ptr %v32, align 4
+  %t0 = load i32, ptr %v32, align 4
   %t1 = add nsw i32 %t0, 1
   ret i32 %t1
 }

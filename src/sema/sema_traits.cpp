@@ -1100,28 +1100,6 @@ static Answer defaulted_equality(Sema* s, QualType type, u32 depth) {
 }
 
 // A trait of a class's special members: `needs_complete` ones are of the element type.
-// Whether `base` is a virtual base of `derived`: named virtual somewhere on the way down to it.
-// False where the bases are not known, with `why` said.
-bool is_virtual_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth) {
-    *result = false;
-    if (depth > 64) return false;
-    u32 def = 0;
-    u32 env = 0;
-    if (!class_pattern(s, derived.decl, derived.inst, &def, &env, why)) return false;
-    const BaseSpec* bases = nullptr;
-    u32 count = 0;
-    if (!class_bases(s, def, env, &bases, &count, why)) return false;
-    for (u32 i = 0; i < count; ++i) {
-        if (bases[i].is_virtual && bases[i].decl == base.decl && bases[i].inst == base.inst) {
-            *result = true;
-            return true;
-        }
-        if (!is_virtual_base_of(s, base, Entity{bases[i].decl, bases[i].inst}, result, why, depth + 1)) return false;
-        if (*result) return true;
-    }
-    return true;
-}
-
 Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
     u32 quals = 0;
     const Type whole = canonical_type(s, type);
@@ -1358,17 +1336,31 @@ static bool base_subobjects(Sema* s, Entity derived, Entity base, u32 depth, u32
     return true;
 }
 
+}  // namespace
+
 // Whether a class is certainly not converted to its base `base` from outside the classes: the base
-// is not public, or `derived` has more than one subobject of it.
-static bool base_conversion_barred(Sema* s, Entity derived, Entity base) {
+// is not public, or `derived` has more than one subobject of it and names none of them itself.
+bool base_conversion_barred(Sema* s, Entity derived, Entity base) {
     u32 count = 0;
     bool hidden = false;
     Entity seen[32] = {};
     u32 seen_count = 0;
     if (!base_subobjects(s, derived, base, 0, &count, &hidden, seen, &seen_count, false)) return false;
-    return count > 1 || (count == 1 && hidden);
+    if (count < 2) return count == 1 && hidden;
+    // (One the class itself names is taken before those further away, as cl does and clang when it is compatible with cl.)
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!class_pattern(s, derived.decl, derived.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why)) return true;
+    for (u32 i = 0; i < base_count; ++i) {
+        if (bases[i].decl == base.decl && bases[i].inst == base.inst) return bases[i].access != kBaseSpecPublic;
+    }
+    return true;
 }
 
+namespace {
 static bool chosen_deleted(Sema* s, u32 fn);
 static Answer converts(Sema* s, QualType from, QualType to, Why* why);
 
@@ -1685,6 +1677,10 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
                 if (noexcept_narrows(s, a, b)) return Answer::Yes;
                 // (The other way, a function that may throw to one that does not: no conversion.)
                 if (type_without_noexcept(s, a & ~kQualMask) == type_without_noexcept(s, b & ~kQualMask)) return Answer::No;
+                // (Qualifiers further in, "int (S::*)[3]" to "const int (S::*)[3]": as an argument is judged.)
+                const Expr value = expr_of_declared(s, from, false);
+                const int judged = value.type != 0 ? expr_converts(s, value, ct) : -1;
+                return judged < 0 ? Answer::Unknown : answer(judged == 1);
             }
             return Answer::Unknown;
         case TypeKind::Closure: {
@@ -1740,10 +1736,14 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalu
     bool unknown = false;
     bool templates = false;
     bool foreign = false;  // an operator= that takes something that is not an object of the class
+    bool taken_by_one = false;
+    bool any_deleted = false;  // (then only what overload resolution chooses tells: "operator=(double) = delete; operator=(int);")
     const u32* assigns = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
     for (u32 x = assigns != nullptr ? *assigns : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
+        // (The copy or the move deleted alone is told below, by what the class is.)
+        if (d.kind == DeclKind::FunctionTemplate ? chosen_deleted(s, d.target) || chosen_deleted(s, x) : chosen_deleted(s, x)) any_deleted = true;
         if (d.kind == DeclKind::FunctionTemplate || rvalue || quals != 0) {
             templates = true;
             continue;
@@ -1772,9 +1772,11 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalu
         }
         foreign = true;
         Answer fits = converts(s, source, taken & ~kQualMask, why);
-        if (fits == Answer::Yes) return Answer::Yes;
+        if (fits == Answer::Yes) taken_by_one = true;
         if (fits == Answer::Unknown) unknown = true;
     }
+    if (taken_by_one && !any_deleted) return Answer::Yes;
+    if (any_deleted && foreign) templates = true;
     if (templates) {
         // (An operator= template, "template <class T> requires C<T> void operator=(T&&) const",
         // or any operator= of an xvalue, whose "&" may rule it out: whether overload resolution
@@ -1782,6 +1784,7 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalu
         Expr operands[2] = {expr_of_declared(s, type_reference(s, cls | quals, rvalue), false), expr_of_declared(s, source, false)};
         OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
         if (r.kind == Overload::Chosen) return r.decl != 0 && chosen_deleted(s, r.decl) ? Answer::No : Answer::Yes;
+        if (r.why == kWhyAmbiguous && r.surely_ambiguous) return Answer::No;
         if (r.kind != Overload::None) unknown = true;
         // (None of the templates takes it, "optional<int> = int" where the scalar one is left out: where the class declares
         // no copy or move assignment, the ones it is given take an object made from the value, by a constructor that is not
@@ -2338,6 +2341,77 @@ bool class_deletes_without_virtual_destructor(Sema* s, u32 decl, u32 inst) {
     Why why = Why::None;
     if (!class_facts(s, decl, inst, &facts, &why, 0) || (facts & (kClassUnknown | kClassVirtualDtor | kClassFinal))) return false;
     return (facts & kClassPolymorphic) != 0;
+}
+
+// Whether `base` is a virtual base of `derived`: named virtual somewhere on the way down to it.
+// False where the bases are not known, with `why` said.
+bool is_virtual_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth) {
+    *result = false;
+    if (depth > 64) return false;
+    u32 def = 0;
+    u32 env = 0;
+    if (!class_pattern(s, derived.decl, derived.inst, &def, &env, why)) return false;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, why)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        if (bases[i].is_virtual && bases[i].decl == base.decl && bases[i].inst == base.inst) {
+            *result = true;
+            return true;
+        }
+        if (!is_virtual_base_of(s, base, Entity{bases[i].decl, bases[i].inst}, result, why, depth + 1)) return false;
+        if (*result) return true;
+    }
+    return true;
+}
+
+// How many base class subobjects of class `base` an object of class `derived` has, counting a
+// virtual base once however many ways it is reached; false if that is not known. `virtual_seen`: one of
+// those ways has a virtual base in it. `walked` holds the virtual bases that have been looked into.
+struct BaseCount {
+    Entity walked[64];
+    u32 walked_count;
+    u32 count;
+    bool virtual_seen;
+};
+
+UC_ASSERT_PLAIN_DATA(BaseCount);
+
+static bool count_base_subobjects(Sema* s, Entity base, Entity derived, BaseCount* c, u32 depth) {
+    if (base.decl == derived.decl && base.inst == derived.inst) {
+        ++c->count;
+        return true;
+    }
+    if (depth > 1000) return false;
+    Why why = Why::None;
+    u32 def = 0;
+    u32 env = 0;
+    const BaseSpec* bases = nullptr;
+    u32 n = 0;
+    if (!class_pattern(s, derived.decl, derived.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &n, &why)) return false;
+    for (u32 i = 0; i < n; ++i) {
+        if (bases[i].decl == 0) return false;
+        const Entity b = {bases[i].decl, bases[i].inst};
+        if (bases[i].is_virtual) {
+            bool again = false;
+            for (u32 k = 0; k < c->walked_count && !again; ++k) again = c->walked[k].decl == b.decl && c->walked[k].inst == b.inst;
+            if (again) continue;  // (one object, with all that is in it)
+            if (c->walked_count == 64) return false;
+            c->walked[c->walked_count++] = b;
+        }
+        const u32 before = c->count;
+        if (!count_base_subobjects(s, base, b, c, depth + 1)) return false;
+        if (bases[i].is_virtual && c->count > before) c->virtual_seen = true;
+    }
+    return true;
+}
+
+bool base_subobjects(Sema* s, Entity base, Entity derived, u32* count, bool* virtual_seen) {
+    BaseCount c = {};
+    if (!count_base_subobjects(s, base, derived, &c, 0)) return false;
+    *count = c.count;
+    *virtual_seen = c.virtual_seen;
+    return true;
 }
 
 bool is_direct_base(Sema* s, Entity derived, Entity base) {
@@ -3387,6 +3461,40 @@ int constructing_throws(Sema* s, const QualType* types, u32 count) {
     return v.bits != 0 ? 0 : 1;
 }
 
+// Whether an aggregate with base classes is made from values of the types `given` in parentheses (C++20, [dcl.init.general]/17.6.2.2):
+// each base and then each member copy-initialized from one. Unknown for any other class, and for a value of the class itself.
+static Answer based_aggregate_from(Sema* s, QualType type, const QualType* given, u32 count) {
+    const Type c = canonical_type(s, type);
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+    if (layout == nullptr || layout->base_count == 0 || layout->vbase_count != 0) return Answer::Unknown;
+    const QualType self = canonical(s, type) & ~kQualMask;
+    const Type first = canonical_type(s, given[0]);
+    const QualType value = first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef ? canonical(s, first.a) : canonical(s, given[0]);
+    if (count == 1 && (value & ~kQualMask) == self) return Answer::Unknown;
+    Value aggregate = {};
+    if (!trait_value(s, Trait::IsAggregate, &self, 1, &aggregate, &why) || aggregate.bits == 0) return Answer::Unknown;
+    u32 def = 0;
+    u32 env = 0;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why)) return Answer::Unknown;
+    if (count > base_count + layout->field_count) return Answer::No;
+    Answer all = Answer::Yes;
+    for (u32 i = 0; i < count; ++i) {
+        QualType part = 0;
+        if (i < base_count) {
+            if (bases[i].decl != 0) part = type_record(s, tag_key(s, bases[i].decl), bases[i].inst);
+        } else {
+            part = decl_type(s, s->field_decls.data[layout->first_field + i - base_count], layout->inst);
+        }
+        const Answer each = part != 0 && !is_unresolved(s, part) ? converts(s, given[i], part, &why) : Answer::Unknown;
+        if (each == Answer::No) return Answer::No;
+        if (each == Answer::Unknown) all = Answer::Unknown;
+    }
+    return all;
+}
+
 bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* out, Why* why) {
     const Parser* p = s->p;
     QualType t0 = canonical(s, types[0]);
@@ -3777,6 +3885,9 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 Answer implicit = converts(s, types[1], types[0], why);
                 if (implicit == Answer::Yes) {
                     result = Answer::Yes;
+                } else if (!is_ref && c0.kind == TypeKind::Builtin && c0.builtin == Builtin::Bool && plain.kind == TypeKind::Builtin && plain.builtin == Builtin::NullPtr) {
+                    // ("bool b(nullptr)" is false, which "bool b = nullptr" is not, [dcl.init.general]/17.8.)
+                    result = Answer::Yes;
                 } else if (implicit == Answer::No && !is_ref && !(c0.kind == TypeKind::Enum || plain.kind == TypeKind::Enum || c0.kind == TypeKind::Pointer)) {
                     result = Answer::No;
                 } else if (implicit == Answer::No && (c0.kind == TypeKind::Enum || c0.kind == TypeKind::Builtin) &&
@@ -3814,6 +3925,14 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     if (!by_conversion_function && is_base_of(s, Entity{c0.a, c0.d}, Entity{given_plain.a, given_plain.d}, &derived, &base_why, 0) && derived) {
                         by_conversion_function = true;
                     }
+                }
+            }
+            if (count >= 2 && c0.kind == TypeKind::Record && !is_ref && (trait == Trait::IsConstructible || trait == Trait::IsNothrowConstructible) && !by_conversion_function) {
+                // (One with bases: they are made from the first values, its members from those after.)
+                const Answer made = based_aggregate_from(s, t0, types + 1, count - 1);
+                if (made == Answer::No || (made == Answer::Yes && trait == Trait::IsConstructible)) {
+                    result = made;
+                    break;
                 }
             }
             if (count >= 2 && c0.kind == TypeKind::Record && !is_ref && (trait == Trait::IsConstructible || trait == Trait::IsNothrowConstructible) &&
@@ -4612,7 +4731,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
             Why layout_why = Why::None;
             const RecordLayout* layout = layout_of(s, whole.a, whole.d, &layout_why);
             if (layout == nullptr || !class_pattern(s, whole.a, whole.d, &def, &env, why) || !class_bases(s, def, env, &bases, &base_count, why)) break;
-            bool hidden = false;
+            bool hidden = base_count != 0 && class_inherits_constructors(s, def);
             for (u32 i = 0; i < base_count; ++i) hidden = hidden || bases[i].is_virtual || bases[i].access != kBaseSpecPublic;
             for (u32 i = 0; i < layout->field_count; ++i) {
                 u8 access = s->p->decls.data[s->field_decls.data[layout->first_field + i]].reserved & kDeclAccessMask;
@@ -4911,7 +5030,18 @@ bool class_is_aggregate(Sema* s, QualType type) {
     const QualType self = canonical(s, type) & ~kQualMask;
     Value aggregate = {};
     Why why = Why::None;
-    return trait_value(s, Trait::IsAggregate, &self, 1, &aggregate, &why) && aggregate.bits != 0;
+    if (!trait_value(s, Trait::IsAggregate, &self, 1, &aggregate, &why)) return false;
+    if (aggregate.bits != 0) return true;
+    // (One that takes its bases' constructors is filled as an aggregate is: the base by its constructor, the members by theirs.)
+    const Type c = canonical_type(s, self);
+    u32 facts = 0;
+    u32 def = 0;
+    u32 env = 0;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (c.kind != TypeKind::Record || !class_facts(s, c.a, c.d, &facts, &why, 0) || (facts & (kClassUnknown | kClassUserCtor | kClassPolymorphic | kClassVirtualBases))) return false;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why) || !class_inherits_constructors(s, def) || !class_bases(s, def, env, &bases, &count, &why)) return false;
+    return count == 1 && bases[0].access == kBaseSpecPublic;
 }
 
 bool copies_trivially(Sema* s, QualType type) {

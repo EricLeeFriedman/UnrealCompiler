@@ -506,12 +506,33 @@ static bool floating_of_text(Sema* s, Str text, Value* out) {
 }
 
 // (A floating value is false at zero, -0.0 too.)
+bool is_closure_value(const Sema* s, const Value& v);
 bool is_record_value(const Sema* s, const Value& v);
+
+// A pointer to a data member: its `bits` are the member's offset, and all ones where it is null, whatever its class makes of
+// null in memory (see null_data_member_is_zero).
+bool data_member_value(const Sema* s, const Value& v) {
+    if (v.object != 0 || v.type == 0 || is_unresolved(s, v.type)) return false;
+    const Type& c = canonical_type(s, v.type);
+    return c.kind == TypeKind::MemberPointer && canonical_type(s, c.a).kind != TypeKind::Function;
+}
+
+// A null pointer constant, "nullptr" or 0.
+static bool null_constant(const Sema* s, const Value& v) {
+    if (v.object != 0 || v.bits != 0 || v.width == 0 || is_floating(s, v)) return false;
+    if (v.type == 0) return true;
+    if (is_unresolved(s, v.type)) return false;
+    const Type& c = canonical_type(s, v.type);
+    return c.kind == TypeKind::Builtin && (c.builtin == Builtin::NullPtr || builtin_is_integer(c.builtin));
+}
 
 // (A pointer into an array is never null, at its first element too: "if (InString)" of a
 // string literal's characters, whose `bits` are the index 0.)
 bool is_true(const Sema* s, Value v) {
+    if (data_member_value(s, v)) return v.bits != kNullDataMember;
     if (v.object != 0 && !is_record_value(s, v)) return true;
+    // (A lambda's closure: true, as the pointer to its function it converts to is.)
+    if (is_closure_value(s, v)) return true;
     return is_floating(s, v) ? as_double(v) != 0 : v.bits != 0;
 }
 
@@ -737,6 +758,7 @@ bool function_address_value(const Sema* s, const Value& v) {
     return c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Function;
 }
 
+
 // The value an integer of type `t` would hold: the type's width and sign, then promoted.
 Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
     const Type& c = canonical_type(s, t);
@@ -762,11 +784,37 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         v.type = type_of(s, t).canonical;
         return v;
     }
-    if (c.kind == TypeKind::MemberPointer && v.object == 0 && v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, c.a).kind != TypeKind::Function &&
-        (canonical(s, v.type) & ~kQualMask) == (canonical(s, t) & ~kQualMask)) {
-        // A pointer to a data member, of its own type: itself (its offset).
+    if (c.kind == TypeKind::MemberPointer && v.object == 0 && v.type != 0 && !is_unresolved(s, v.type) &&
+        ((canonical(s, v.type) & ~kQualMask) == (canonical(s, t) & ~kQualMask) ||
+         (canonical_type(s, c.a).kind != TypeKind::Function && canonical_type(s, v.type).kind == TypeKind::MemberPointer &&
+          (type_of(s, canonical_type(s, v.type).b).canonical & ~kQualMask) == (type_of(s, c.b).canonical & ~kQualMask) &&
+          same_but_qualifiers(s, canonical_type(s, v.type).a, c.a)))) {
+        // A pointer to a member, of its own type, or a data member's that only says more of the member ("const int (M::*)[2]"
+        // for "int (M::*)[2]"): itself (a data member's offset, or a null one).
         *ok = true;
         return v;
+    }
+    if (c.kind == TypeKind::MemberPointer && null_constant(s, v)) {
+        *ok = true;
+        Value null = make_value(canonical_type(s, c.a).kind == TypeKind::Function ? 0 : kNullDataMember, 64, false);
+        null.type = type_of(s, t).canonical;
+        return null;
+    }
+    if (data_member_value(s, v)) {
+        // (To bool, or to nothing else but its own type.)
+        *ok = c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool;
+        if (!*ok) return v;
+        Value r = int_value(is_true(s, v) ? 1 : 0);
+        r.type = type_of(s, t).canonical;
+        return r;
+    }
+    if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool && is_closure_value(s, v)) {
+        // A lambda's closure to bool, "bool b = [] {};": true, as the pointer to its function it
+        // converts to is.
+        *ok = true;
+        Value r = int_value(1);
+        r.type = type_of(s, t).canonical;
+        return r;
     }
     if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool && v.object != 0 && !is_record_value(s, v)) {
         // A pointer into an array, to bool: true, at its first element too ("bool b = Str;").
@@ -774,6 +822,11 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         Value r = int_value(1);
         r.type = type_of(s, t).canonical;
         return r;
+    }
+    if (v.object != 0 && (c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin)))) {
+        // (An address as a number, "(size_t)&Items[1]": known when the program is linked, not here.)
+        *ok = false;
+        return v;
     }
     if (c.kind == TypeKind::Builtin) {
         b = c.builtin;
@@ -875,6 +928,10 @@ Value value_of_arg(const Sema* s, const TArg& arg) {
     }
     Value v = make_value(arg.value, 64, false);
     if (arg.type == 0) return v;
+    if (const Type& c = canonical_type(s, arg.type); c.kind == TypeKind::MemberPointer && canonical_type(s, c.a).kind != TypeKind::Function) {
+        v.type = canonical(s, arg.type) & ~kQualMask;  // (see data_member_value)
+        return v;
+    }
     if (arg.reserved == kArgFloating) {
         v.type = arg.type;
         return v;
@@ -1132,6 +1189,13 @@ bool apply_binary(Sema* s, Tok op, Value a, Value b, Value* out) {
 
 static bool apply_binary_numbers(Sema* s, Tok op, Value a, Value b, Value* out) {
     if (is_floating(s, a) || is_floating(s, b)) return floating_binary(s, op, a, b, out);
+    if (data_member_value(s, a) || data_member_value(s, b)) {
+        if (op != Tok::EqualEqual && op != Tok::ExclaimEqual) return false;
+        const u64 x = null_constant(s, a) ? kNullDataMember : a.bits;
+        const u64 y = null_constant(s, b) ? kNullDataMember : b.bits;
+        *out = bool_value(s, (x == y) == (op == Tok::EqualEqual));
+        return true;
+    }
     if (op == Tok::LessLess || op == Tok::GreaterGreater) {
         u64 shift = b.bits;
         if (shift >= a.width) return false;
@@ -1240,7 +1304,7 @@ bool resolve_name(Eval* e, const Node& n, u32* out_decl, u32* out_inst) {
                     resolved = true;
                 }
             } else if (ct.kind == TypeKind::Enum) {
-                u32 def = tag_definition(s, ct.a);
+                u32 def = enum_definition_in(s, ct.a, ct.d);
                 u32 scope = def != 0 ? p->decls.data[def].own_scope : 0;
                 const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | name.ident) : nullptr;
                 if (found == nullptr || *found == 0) return fail(e, def == 0 ? Why::Incomplete : Why::Substitution);
@@ -1456,7 +1520,7 @@ int requirement_holds(Eval* e, const Node& r) {
     if (r.op == 3) {
         Value v = {};
         Why why = Why::None;
-        if (!eval_node(s, r.first, e->env, &v, &why)) {
+        if (!eval_constraint(s, r.first, e->env, &v, &why, 0)) {
             if (why == Why::Substitution) return 0;
             fail(e, why == Why::None ? Why::Constraint : why);
             return -1;
@@ -2287,7 +2351,9 @@ u32 persist_block(Sema* s, QualType type, const Value* slots, u32 length) {
     // (Found by a hash of what is compared: no two of these blocks are the same.)
     u64 key = hash_u64((u64{type} << 32) | length);
     for (u32 i = 0; i < length; ++i) {
-        key = hash_u64(key ^ slots[i].bits) ^ hash_u64((u64{slots[i].object} << 32 | u64{slots[i].type}) ^ (u64{slots[i].width} << 56));
+        // (A zero's type and width are left out: one never written has neither.)
+        const bool zero = slots[i].bits == 0 && slots[i].object == 0;
+        key = hash_u64(key ^ slots[i].bits) ^ hash_u64(zero ? 0 : (u64{slots[i].object} << 32 | u64{slots[i].type}) ^ (u64{slots[i].width} << 56));
     }
     if (key == ~0ull) key = 0;
     u32* head_of = s->const_blocks.find(key);
@@ -2297,9 +2363,16 @@ u32 persist_block(Sema* s, QualType type, const Value* slots, u32 length) {
         bool same = true;
         for (u32 i = 0; i < length && same; ++i) {
             const Value& a = cells.data[at + 1 + i];
-            same = a.bits == slots[i].bits && a.object == slots[i].object && a.width == slots[i].width && a.type == slots[i].type;
+            // (A member zero-filled, never written, is the same as one written zero: "P{}" and "P{0, 0}".)
+            const bool unwritten = a.bits == 0 && a.object == 0 && ((a.width == 0 && a.type == 0) || (slots[i].width == 0 && slots[i].type == 0));
+            same = a.bits == slots[i].bits && a.object == slots[i].object && ((a.width == slots[i].width && a.type == slots[i].type) || unwritten);
         }
-        if (same) return (at + 1) | kValuePersist;
+        if (same) {
+            for (u32 i = 0; i < length; ++i) {
+                if (cells.data[at + 1 + i].width == 0 && cells.data[at + 1 + i].type == 0) cells.data[at + 1 + i] = slots[i];
+            }
+            return (at + 1) | kValuePersist;
+        }
     }
     u32 base = cells.count;
     Value head = make_value(length, 64, true);
@@ -3077,6 +3150,8 @@ bool pointer_binary(Eval* e, Tok op, Value a, Value b, Value* out) {
     }
     if (a.object != 0 && b.object != 0 && a.object == b.object) {
         if (op == Tok::Minus) {
+            // ("&ga[4] - &ga[1]" of a variable whose contents are not known: the offsets are in bytes, the difference in elements.)
+            if (opaque_variable_block(s, a.object)) return fail(e, Why::Constant);
             *out = make_value(a.bits - b.bits, 64, false);
             return true;
         }
@@ -3431,9 +3506,11 @@ bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
         Value after = {};
         if (before.width == kWidthUnknown) return fail(e, Why::Call);
         if (before.object != 0) {
-            // A pointer into an array: the next element, or the one before.
+            // A pointer into an array: the next element, or the one before. (Not into a variable whose contents are not known:
+            // its offset is in bytes.)
+            if (opaque_variable_block(s, before.object)) return fail(e, Why::Call);
             QualType element = 0;
-            u64 stride = opaque_variable_block(s, before.object) ? 0 : class_stride(e, n.first, &element, nullptr, depth);
+            u64 stride = class_stride(e, n.first, &element, nullptr, depth);
             if (stride == 0) stride = 1;
             if (op != Tok::PlusPlus && before.bits < stride) return fail(e, Why::Call);
             // (Objects of a class: no further than the end of their array.)
@@ -5522,6 +5599,11 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
         }
         return fail(e, Why::Call);
     }
+    // (Of nothing, "union { char c; char* at = &c; } u = {};": the member with an initializer of its own is made, whose
+    // slots the first member's are not.)
+    for (u32 i = 1; is_union && *item == 0 && i < layout->field_count; ++i) {
+        if (holds_default_init(s, layout, s->field_decls.data[layout->first_field + i], 0)) return fail(e, Why::Call);
+    }
     u32 offset = 0;
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace b = s->bases.data[layout->first_base + i];
@@ -6149,6 +6231,8 @@ static bool lists_array(Eval* e, QualType element, u32 node, Value* out, u32 dep
     return true;
 }
 
+static bool opaque_array_offset(Eval* e, u32 node, Value* out);
+
 static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 depth, Value* args, Expr* typed) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -6262,12 +6346,14 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
             // (Or an array variable whose elements are not known, given whole to a reference to an
             // array, "TConstArrayView<FTestPair> Paths = StaticPaths;": its address.)
             QualType whole = 0;
-            if (!opaque_array_name(e, arg, &args[argc], &whole)) return false;
+            const bool named_whole = opaque_array_name(e, arg, &args[argc], &whole);
+            // (Or "ga + 2": a pointer into one.)
+            if (!named_whole && !opaque_array_offset(e, arg, &args[argc])) return false;
             e->why = Why::None;
             e->never = never;
             typed[argc] = {};
-            typed[argc].type = whole;
-            typed[argc].category = kLvalue;
+            typed[argc].type = named_whole ? whole : args[argc].type;
+            typed[argc].category = named_whole ? kLvalue : kPrvalue;
             ++argc;
             continue;
         }
@@ -7009,12 +7095,7 @@ bool run_function(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* a
 
 static bool run_function_impl(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* args, u32 argc, Value this_value, Value* out, u32 depth) {
     Sema* s = e->s;
-    // (The frame's own address: a local's may be elsewhere, where AddressSanitizer keeps it.)
-#if defined(_MSC_VER) && !defined(__clang__)
-    u64 here = static_cast<u64>(reinterpret_cast<uintptr_t>(_AddressOfReturnAddress()));
-#else
-    u64 here = static_cast<u64>(reinterpret_cast<uintptr_t>(__builtin_frame_address(0)));
-#endif
+    const u64 here = UC_STACK_HERE();
     if (s->eval_stack == 0) {
         s->eval_stack = here;
         bool ok = run_function_body(e, chosen, body_inst, fn_type, args, argc, this_value, out, depth);
@@ -7376,7 +7457,7 @@ static bool types_compatible(Sema* s, QualType a, QualType b, u32 depth) {
         const Type& en = ca.kind == TypeKind::Enum ? ca : cb;
         const Type& other = ca.kind == TypeKind::Enum ? cb : ca;
         if (other.kind != TypeKind::Builtin) return false;
-        u32 def = tag_definition(s, en.a);
+        u32 def = enum_definition_in(s, en.a, en.d);
         QualType under = expr_decl_type(s, def != 0 ? def : en.a, en.d);
         return under != 0 && !is_unresolved(s, under) && canonical_type(s, under).kind == TypeKind::Builtin && canonical_type(s, under).builtin == other.builtin;
     }
@@ -8439,7 +8520,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         arg_nodes[argc] = arg;
         if (const Node an = p->nodes.data[arg]; an.kind == NodeKind::Unary && static_cast<Tok>(an.op) == Tok::Amp) {
             QualType held = expression_type(e, arg, depth + 1);
-            if (held != 0 && !is_unresolved(s, held) && canonical_type(s, held).kind == TypeKind::MemberPointer) {
+            if (held != 0 && !is_unresolved(s, held) && canonical_type(s, held).kind == TypeKind::MemberPointer &&
+                canonical_type(s, canonical_type(s, held).a).kind == TypeKind::Function) {
                 args[argc] = {};
                 args[argc].type = canonical(s, held) & ~kQualMask;
                 ++argc;
@@ -8789,6 +8871,13 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             }
             if (args[i].width == 0) {
                 viable = ct.kind == TypeKind::MemberPointer || ct.kind == TypeKind::Param;
+                continue;
+            }
+            if (ct.kind == TypeKind::MemberPointer && null_constant(s, args[i])) continue;
+            if (args[i].type != 0 && !is_unresolved(s, args[i].type) && canonical_type(s, args[i].type).kind == TypeKind::MemberPointer) {
+                const bool same = ct.kind == TypeKind::MemberPointer && (canonical(s, pt) & ~kQualMask) == (canonical(s, args[i].type) & ~kQualMask);
+                viable = same || ct.kind == TypeKind::Param || (ct.kind == TypeKind::Builtin && ct.builtin == Builtin::Bool);
+                if (same) ++exact;
                 continue;
             }
             // (An integer for a parameter of an integer type, a floating value for one of a
@@ -10196,6 +10285,8 @@ static bool cast_number(Eval* e, const Value& v, QualType type, Value* out) {
         *out = v;
         return true;
     }
+    // (A lambda converted to a pointer to its function: that function's address has no value here.)
+    if (canonical_type(s, to).kind == TypeKind::Pointer && is_closure_value(s, v)) return fail(e, Why::Constant);
     if (canonical_type(s, to).kind == TypeKind::Pointer && (v.object != 0 || v.bits == 0)) {
         // (A pointer into an array, or the null pointer, "T*(nullptr)": itself.)
         *out = v.object != 0 ? v : make_value(0, 64, true);
@@ -10208,7 +10299,7 @@ static bool cast_number(Eval* e, const Value& v, QualType type, Value* out) {
     const Type tc = canonical_type(s, to);
     if (tc.kind == TypeKind::Enum && v.object == 0 && !function_address_value(s, v)) {
         // To an enumeration: to its underlying type first, "(C)300" of an "enum class C : unsigned char" is 44.
-        const u32 def = tag_definition(s, tc.a);
+        const u32 def = enum_definition_in(s, tc.a, tc.d);
         const QualType held = decl_type(s, def != 0 ? def : tc.a, tc.d);
         if (held != 0 && !is_unresolved(s, held)) {
             const Value number = convert_to(s, v, held, &ok);
@@ -10349,9 +10440,22 @@ static bool opaque_array_offset(Eval* e, u32 node, Value* out) {
         return true;
     }
     Tok op = static_cast<Tok>(n.op);
-    if (n.kind != NodeKind::Binary || (op != Tok::Plus && op != Tok::Minus) || n.first == 0) return false;
-    u32 right = p->nodes.data[n.first].next;
-    if (right == 0 || !opaque_array_offset(e, n.first, out)) return false;
+    u32 left = 0;
+    u32 right = 0;
+    if (n.kind == NodeKind::Binary && (op == Tok::Plus || op == Tok::Minus) && n.first != 0) {
+        left = n.first;
+        right = p->nodes.data[left].next;
+    } else if (n.kind == NodeKind::Unary && op == Tok::Amp && n.first != 0) {
+        // ("&ga[1]": "ga + 1".)
+        u32 element = n.first;
+        while (p->nodes.data[element].kind == NodeKind::Paren && p->nodes.data[element].first != 0) element = p->nodes.data[element].first;
+        if (p->nodes.data[element].kind != NodeKind::Subscript) return false;
+        left = p->nodes.data[element].first;
+        right = left != 0 ? p->nodes.data[left].next : 0;
+        if (right != 0 && p->nodes.data[right].next != 0) return false;
+        op = Tok::Plus;
+    }
+    if (right == 0 || !opaque_array_offset(e, left, out)) return false;
     Value count = {};
     Eval probe = *e;
     if (!eval(&probe, right, &count, 1) || count.object != 0 || count.width == 0 || count.width == kWidthUnknown) return false;
@@ -10666,6 +10770,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             if (static_cast<Tok>(n.op) == Tok::Amp && scalar_address(e, n.first, out, depth)) return true;
             if (static_cast<Tok>(n.op) == Tok::Amp && object_address(e, node, out, depth)) return true;
             if (static_cast<Tok>(n.op) == Tok::Amp && function_value(e, node, out)) return true;
+            if (static_cast<Tok>(n.op) == Tok::Amp && opaque_array_offset(e, node, out)) return true;
             if (static_cast<Tok>(n.op) == Tok::Amp && variable_address(e, n.first, out)) return true;
             if (static_cast<Tok>(n.op) == Tok::Amp && s->p->nodes.data[n.first].kind == NodeKind::Name) {
                 // "&C::m" of a data member: its offset, a pointer to a member of that class.
@@ -10943,12 +11048,12 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             u32 name_tok = n.tok + 3;
             u32 decl = name_tok < s->p->toks.count && tok_is(s, n.tok + 1, Tok::Ellipsis) ? s->p->tok_ref.data[name_tok] : 0;
             // (Of a lambda's capture pack: as long as the pack it is made from.)
-            decl = init_capture_source(s->p, decl);
+            if (decl != 0) decl = made_pack_source(s, decl);
             if (decl != 0 && s->p->decls.data[decl].kind == DeclKind::Param && (s->p->decls.data[decl].flags & kDeclPack)) {
                 // (A lambda's "auto&&... Values", bound for one call: how many it is given.)
                 for (u32 i = s->pack_subs.count; i-- > 0;) {
                     if (s->pack_subs.data[i].param != decl) continue;
-                    if (s->pack_subs.data[i].arg.kind != ArgKind::Pack) break;
+                    if (s->pack_subs.data[i].arg.kind != ArgKind::Pack) continue;  // (an element, inside its expansion)
                     *out = make_value(pack_count(s->pack_subs.data[i].arg), 64, true);
                     return true;
                 }
@@ -11392,6 +11497,8 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 // (A floating value is kept as the bits of its double: those again, not an
                 // integer of those bits converted, "constexpr double N = -1.5;" read twice.)
                 out->type = info->value_type;
+            } else if (data_member_value(s, as_address)) {
+                *out = as_address;  // (an offset, 0 too, or null: see data_member_value)
             } else if (function_address_value(s, as_address)) {
                 *out = as_address;  // (a function's address: see function_address_value)
             } else if (info->value_type != 0) {
@@ -11410,6 +11517,25 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
         }
     }
     const Decl d = p->decls.data[decl];
+    if (inst != 0 && d.kind == DeclKind::Var && d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == p->scopes.data[d.scope].owner) {
+        // (One the program defines for this instance alone, "template <> const int S<char *>::k = 7;": that value, not
+        // the template's. For a member of a partial specialization it is filed with the template's own.)
+        const Decl& owner = p->decls.data[d.parent];
+        u32 scopes[2] = {d.scope, 0};
+        if ((owner.flags & kDeclSpecialization) && owner.target != 0 && !is_explicit_specialization(s, d.parent)) {
+            const u32 primary = p->decls.data[owner.target].target;
+            scopes[1] = primary != 0 ? p->decls.data[primary].own_scope : 0;
+        }
+        outside_definitions(s);
+        for (u32 i = 0; i < 2; ++i) {
+            const u32* head = scopes[i] != 0 ? s->outside_defs.find((u64{scopes[i]} << 32) | d.name) : nullptr;
+            for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+                const u32 x = s->outside_list.data[at - 1].decl;
+                const Decl& o = p->decls.data[x];
+                if (x != decl && o.kind == DeclKind::Var && o.init != 0 && specialized_member_inst(s, x) == inst) return variable_value(s, x, inst, out, why);
+            }
+        }
+    }
     if (d.init == 0 && d.kind == DeclKind::Var) {
         // A static data member declared in its class and defined with its value outside,
         // "static const SIZE_T N;" then "const SIZE_T C::N = 12;": the definition's value.
@@ -11421,7 +11547,7 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
             for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
                 u32 x = s->outside_list.data[at - 1].decl;
                 const Decl& o = p->decls.data[x];
-                if (o.kind == DeclKind::Var && o.init != 0 && !(o.flags & kDeclTemplated)) return variable_value(s, x, inst, out, why);
+                if (o.kind == DeclKind::Var && o.init != 0 && !(o.flags & kDeclTemplated) && specialized_member_inst(s, x) == 0) return variable_value(s, x, inst, out, why);
             }
         }
     }
@@ -11561,7 +11687,7 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                     v.object = at;
                 }
                 reason = ok ? Why::None : e.why == Why::None ? Why::Constant : e.why;
-            } else if (in.kind == NodeKind::InitList && in.first == 0 && (kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer)) {
+            } else if (in.kind == NodeKind::InitList && in.first == 0 && (kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer || kind == TypeKind::MemberPointer)) {
                 // A number, an enum or a pointer from empty braces, "const char zero{};": zero.
                 v = make_value(0, 64, false);
                 ok = true;
@@ -11718,7 +11844,8 @@ TArg arg_of_value(Sema* s, const Value& v) {
         arg.reserved2 = static_cast<u16>((v.width == 64 ? 3 : 1) + (v.is_unsigned ? 1 : 0));
     } else if (!is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::MemberPointer &&
                canonical_type(s, canonical_type(s, v.type).a).kind != TypeKind::Function) {
-        arg.reserved = kArgMember;  // (a pointer to a data member, "mptr" of "constexpr int X::* mptr = &X::y;")
+        // (A pointer to a data member, "mptr" of "constexpr int X::* mptr = &X::y;". A null one is as "nullptr" gives it.)
+        if (is_true(s, v)) arg.reserved = kArgMember;
         arg.type = canonical(s, v.type);
     }
     return arg;
@@ -11730,6 +11857,19 @@ bool floating_arg(Sema* s, QualType type, const TArg& in, TArg* out) {
     out->type = type_of(s, type).canonical & ~kQualMask;
     out->value = floating_value(s, as_double(value_of_arg(s, in)), out->type).bits;
     return true;
+}
+
+// Whether two types differ only in qualifiers, an array's element's too.
+bool same_but_qualifiers(const Sema* s, QualType from, QualType to) {
+    for (u32 depth = 0; depth < 16; ++depth) {
+        const Type x = canonical_type(s, from);
+        const Type y = canonical_type(s, to);
+        if (x.kind != TypeKind::Array || y.kind != TypeKind::Array) return (type_of(s, from).canonical & ~kQualMask) == (type_of(s, to).canonical & ~kQualMask);
+        if (x.b != y.b) return false;
+        from = x.a;
+        to = y.a;
+    }
+    return false;
 }
 
 u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed) {

@@ -1,0 +1,39 @@
+// Class template argument deduction for a member template of a class template: named through the class,
+// "O<long>::I j(3)", and by the deduction guides written beside it, [over.match.class.deduct].
+template <class T>
+struct c_o {
+    template <class U>
+    struct I {
+        U u;
+        template <class V> I(V* p) : u(*p) {}
+        template <class V> I(V v, T) : u(v) {}
+    };
+    template <class V> I(V*) -> I<V>;
+    template <class V> I(V, T) -> I<V>;
+    int f() {
+        int x = 4;
+        I i(&x);
+        I j('a', T(1));
+        return i.u * 10 + int(sizeof(j.u));
+    }
+};
+template <class T>
+struct c_p {
+    template <class U>
+    struct I {
+        U u;
+        I(U a) : u(a) {}
+    };
+};
+template <class T>
+int c_dependent() {
+    typename c_p<T>::I j(3);
+    return j.u + int(sizeof(j.u));
+}
+
+int run() {
+    c_p<long long>::I a(2);
+    int x = 7;
+    c_o<short>::I b(&x);
+    return c_o<int>().f() + c_dependent<char>() * 100 + (a.u + int(sizeof(a.u))) * 10000 + b.u * 1000000;
+}

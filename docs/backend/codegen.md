@@ -16,6 +16,7 @@ parts are, what is not generated yet, and how it is tested.
 | `cg_vector.cpp`, `cg_vector_cast.cpp`, `cg_shuffle.cpp` | [Vectors](#vectors): arithmetic, compares and selects; conversions and masks; shuffles, inserts and extracts |
 | `cg_loop_const.cpp` | Which constants an innermost loop keeps in registers |
 | `cg_layout.cpp` | After the pass: where the parts of a loop go |
+| `cg_early.cpp` | What a function asks before its prologue, to return at once |
 | `cg_wide.cpp`, `cg_lane.cpp` | Integers over 64 bits and aggregates; everything else, a lane at a time |
 | `cg_intrinsic.cpp`, `cg_x86.cpp` | `llvm.*` and `llvm.x86.*` |
 | `cg_eh.cpp` | Exceptions: funclets, the states of calls, and the tables Windows unwinds by ([below](#exceptions)) |
@@ -28,6 +29,11 @@ parts are, what is not generated yet, and how it is tested.
 
 ## Smaller and faster forms
 
+- **A compare that is jumped on right after** but wanted later too leaves its flags for the jump (`FnCg::asked`), which does not
+  test the 0 or 1 that was made of them.
+- **A `switch` whose cases go to few places** (`gen_cases_in_bits` in `codegen.cpp`) asks for one bit of a constant for each
+  place, when the values are less than 64 apart: the characters that a string of JSON escapes are one `cmp` and one `bt`. Other
+  switches are jump tables when their values are dense, and halves otherwise, which are cut where such a row begins or ends.
 - **Division by a constant** (`gen_divide_constant` in `cg_scalar.cpp`) multiplies by a number that takes the
   place of the reciprocal, or shifts, at every width, signed and unsigned, for the quotient and the remainder.
 - **Jumps** are written with a distance of four bytes, because the code they go to is mostly not there yet. When all
@@ -35,15 +41,19 @@ parts are, what is not generated yet, and how it is tested.
   (`shorten_jumps` in `codegen.cpp`). One to what comes next is left out. The no-ops that put a loop at a multiple of 16 are counted anew there, from the
   start of the prologue, so none are run on the way in. A function with inline assembly keeps the long ones.
   A jump to an epilogue of at most 10 bytes becomes that epilogue. A branch to a block with nothing in it goes to the block after (`pass_block`).
+  A jump to another jump goes to where that one does (`follow_jumps`), but not in code nobody optimized, where a breakpoint on a `break;` is on such a jump.
   When the phis on one way out of a branch get no more than two constants, addresses or copies, they are written before the jump, unless the other way
-  still reads what is in their registers (`sets_before_jump`): that saves a jump around them.
+  still reads what is in their registers (`sets_before_jump`): that saves a jump around them. A register that the other way's first instruction
+  writes is not one that it still reads, so `x = n ? *p : ""` is the constant, one jump and the load.
 - **Going on to a virtual function** (`gen_steps` in `codegen.cpp`): what a pointer to a virtual member function points to loads the
   function through its first argument and jumps there with everything as it came. That is three instructions with rax alone, and nothing is
   stored; any other function that passes `...` on keeps its argument registers in memory meanwhile.
 - **Loops with a branch in them** (`turn_loops` in `cg_layout.cpp`): the last block, which goes back to the start, is moved before
   the first when something in the loop jumps to it. Each time around then takes one jump instead of two, and a processor
-  gets past one taken jump in a cycle at most. What is done only on a way out of the loop, and is jumped over otherwise, goes to the end of the function. Only innermost
-  loops of up to 1024 bytes, in functions without exceptions.
+  gets past one taken jump in a cycle at most. One whose last block only jumps back starts after a jump out of the loop
+  (`find_split`), as when a loop over a `TArray` first checks that the array is as it was, and then asks whether that was all. What is done only on a way out of the loop, and is jumped over otherwise, goes to the end of the function. Only innermost
+  loops of up to 1024 bytes, of the function itself and not of its funclets, and none in a function with structured exceptions.
+  The code of a check that fails, which has a breakpoint in it, goes to the end of the function too and jumps back from there.
   A block that returns from the middle of a loop comes last in the function (`returns_from` in `order_blocks`), so the loop goes on into what follows it.
 - **Two loops that start with the same block**, one in the other, are told apart by a phi that stays as it is on the inner one's
   way back (`inner_end` in `cg_analyze.cpp`), so what the inner one uses counts for more and it is the one that is turned.
@@ -51,6 +61,13 @@ parts are, what is not generated yet, and how it is tested.
   gets a register of its own only when the name has one too (`loses_its_name`), or it would be given away too early.
 - **What a later block passes to a call** is made in the call's register too (`passed_registers`), as in `if (p) Free(p)`: also in one that
   an argument of the function is in, from where that ends (`left_by_arguments`, `FnCg::leaving`).
+- **Returning at once** (`cg_early.cpp`): what the first blocks of a function ask of its arguments before they return, as in `if (!p) return;`,
+  is asked in the registers the arguments come in, before the prologue. Such a call saves nothing and has no frame. The function's unwind entry
+  starts at its prologue, and Windows takes code without an entry for that of a function that has not moved the stack pointer. The line of the
+  function's `{` is at its first byte and that of the question at the jump, so breakpoints on both are hit by every call. Not in code nobody
+  optimized, nor with inline assembly, exceptions, `setjmp`, variable arguments or a result returned in memory.
+- **What a call returns** stays in rax when it is used up before the variable that has rax in that block starts
+  (`is_free_until_used`). The same goes for any value that is best made in a register that variables have at other times.
 - **Where arguments of a call are made** (`find_passed`): a value that is passed in a register is made in that register if it is
   free, and so is what it is made from in place.
 - **Loads and bit tests.** A load with one use is part of the instruction that uses it (`add`, `cmp`, `mulsd` and the like
@@ -133,8 +150,8 @@ written.
 - **Calling conventions that are not Windows ones** (`swiftcall`, `preserve_none`, `sysv_abi`, `__regcall`).
 - **Rare forms:** `inalloca`, `preallocated` and `nest` arguments, `getelementptr` with a vector of
   pointers or indices, assembly at the top of a module, the difference of two blocks' addresses
-  outside a variable, more than 4 GB of initialized data, vectors of more than 64 bits made of `i2` or the like in memory
-  or as an integer (smaller ones are packed and unpacked: `pack_lanes`). No module of our frontend or of clang's
+  outside a variable, more than 4 GB of initialized data, vectors of more than 64 bits made of `i7` or the like in memory
+  or as an integer (smaller ones, and those of `i2` and `i4`, are packed and unpacked: `pack_lanes`). No module of our frontend or of clang's
   tests for x64 Windows has the `getelementptr`.
 
 **Wider vectors.** The census of Unreal's modules ([ir-census.md](ir-census.md)) has no vector over
@@ -170,7 +187,7 @@ in four steps, and a function in which nothing is caught or cleaned up skips the
 so a phi, its next value and what it started from are usually one register. Two may meet at an instruction that reads
 all its operands before it writes its result (`reads_first`), and where a phi is given that value. Those
 that are used most choose first: a use counts for as often as its block is thought to run (`guess_runs`), eight times as often
-in a loop, half as often on each of two ways, and hardly ever on one that unwinds or ends the program. The first
+in a loop (and a loop at least as often as the function itself, however many questions come before it), half as often on each of two ways, and hardly ever on one that unwinds or ends the program. The first
 of them to choose takes a register that is free for the others too, when there is one (`shared_registers`). Variables may also
 have the registers calls change, `rax`, `rcx`, `rdx`, `r8` to `r10` and `xmm0` to `xmm4`, in blocks where no instruction
 names them (`registers_named`: a division names `rax` and `rdx`, a shift by a variable `rcx`, a compare-and-swap `rax`, a select of lanes `xmm0`, a copy of a few bytes nothing; a
@@ -187,6 +204,9 @@ widened with zeroes is read from the narrow one's register or slot, kept in 64 b
 or one move before a loop sees to that (`drop_widening`), so a loop's counter that also indexes something has one register.
 A value that one block makes and needs after a call competes for a callee-saved register like those of several blocks do
 (`past_a_call`): it would be written to the frame before the call and read again after it.
+A register that is not saved yet is saved for values that are read or written at least twice on a usual way through the function
+(`WORTH_SAVING`), as saving and restoring it are two accesses themselves. The code for a check that failed is not on the usual way
+(`find_failed_checks`): a block with a breakpoint, and one that only calls what reports the failure and says whether to stop.
 Only a function with an `indirectbr` keeps the older rule: a register from the first to the last block that uses the value.
 
 **Functions in several parts.** Where a value is live is followed through the funclets, but it takes its register only in the
@@ -211,7 +231,13 @@ cuts a shift's distance to 0 to 31, or to 63, is left out: the processor does th
 several loads or stores want it, that happens once (`under_index`).
 
 **Loaded with their sign.** A number that is loaded and used with its sign in more bits as well, as a count is that is compared and
-then indexes something, is loaded with `movsx` or `movsxd` and kept once (`widen_loads`).
+then indexes something, is loaded with `movsx` or `movsxd` and kept once (`widen_loads`). A byte or two are
+loaded with zeroes above them as it is, so what widens them so is dropped: a step of a lookup in a hash table with small indexes takes 5 instructions,
+and 6 in LLVM's code.
+
+**What a compare-exchange finds.** The instruction wants what it expects in `rax` and leaves there what it found. In a loop that tries until nobody
+else has changed the number in between, as each new owner of a shared pointer does, that is one variable, and it has `rax` (`is_exchanged`), also though
+the block has an instruction that names it.
 
 **Registers of temporaries.** What a block makes for itself is in whatever caller-saved register is free. What the next call is passed is made in that argument's
 register, also where a variable has it in this block, if none has before the call (`is_free_to_call`). When none is,

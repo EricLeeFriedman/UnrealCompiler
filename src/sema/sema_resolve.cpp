@@ -1031,11 +1031,22 @@ Named read_name(Reader* r, bool* single_param) {
     u32 t = r->pos;
     *single_param = false;
     if (t < r->end && tok_is(s, t, Tok::ColonColon)) ++t;
+    Named super = {};
     if (t < r->end && kw_at(s, t) == Kw::super) {
-        // __super::name: a name from some base class.
+        // __super::name: a member of the class's own bases.
         ++t;
         if (t < r->end && tok_is(s, t, Tok::ColonColon)) ++t;
-        while (t < r->end) {
+        if (t < r->end && is_name_token(tok_at(s, t))) {
+            const u32 name_tok = t;
+            Entity found[kMostSuperBases] = {};
+            u32 count = 0;
+            Why why = Why::None;
+            const Found any = lookup_super(s, r->env, tok_at(s, t).ident, found, kMostSuperBases, &count, &why);
+            // (Of several bases, the first: a type two of them name is an error, unless it is one type.)
+            if (any == Found::Yes) super = resolve_decl(s, found[0].decl, found[0].inst, name_tok, t + 1 < r->end && tok_is(s, t + 1, Tok::Less));
+            if (super.late) super = Named{};
+        }
+        while (super.kind == NamedKind::None && t < r->end) {
             if (!is_name_at(s, t)) break;
             ++t;
             if (t < r->end && tok_is(s, t, Tok::Less)) {
@@ -1049,8 +1060,10 @@ Named read_name(Reader* r, bool* single_param) {
             }
             break;
         }
-        r->pos = t;
-        return named_none(s, Why::Dependent, first);
+        if (super.kind == NamedKind::None) {
+            r->pos = t;
+            return named_none(s, Why::Dependent, first);
+        }
     }
     Named cur = {};
     bool have = false;
@@ -1098,7 +1111,9 @@ Named read_name(Reader* r, bool* single_param) {
         }
         ++components;
         bool failed = false;
-        if (!have) {
+        if (super.kind != NamedKind::None && components == 1) {
+            cur = super;
+        } else if (!have) {
             u32 decl = s->p->tok_ref.data[name_tok];
             if (decl != 0) cur = resolve_decl(s, decl, r->env.inst, name_tok, less != 0);
             if (u32 partial = decl != 0 && is_name_token(tok_at(s, name_tok)) ? partial_instance_for(s, r->env, decl) : 0; partial != 0) {
@@ -1612,7 +1627,7 @@ QualType read_specifiers(Reader* r) {
                     } else {
                         const Type& ct = canonical_type(s, operand);
                         if (ct.kind == TypeKind::Enum) {
-                            u32 def = tag_definition(s, ct.a);
+                            u32 def = enum_definition_in(s, ct.a, ct.d);
                             QualType under = decl_type(s, def != 0 ? def : ct.a, ct.d);
                             // Printed as it is written, with the operand's type in it.
                             named = under != 0 ? type_written(s, canonical(s, under), t, close, r->env.inst) : type_unresolved(s, Why::Incomplete, t);
@@ -2831,8 +2846,10 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                     QualType defined = outside != 0 && p->decls.data[outside].init != 0 ? decl_type(s, outside, inst) : 0;
                     if (defined != 0 && !is_unresolved(s, defined) && canonical_type(s, defined).kind == TypeKind::Array && !(canonical_type(s, defined).flags & kTypeIncomplete)) result = defined;
                 }
+                // ("decltype(auto) a = (n);" too, whose initializer gives the type.)
+                const bool decltype_auto = syntax->spec_end >= syntax->spec_first + 4 && kw_at(s, syntax->spec_end - 4) == Kw::decltype_ && kw_at(s, syntax->spec_end - 2) == Kw::auto_;
                 if (d.init != 0 && !as_written && result != 0 && is_unresolved(s, result) &&
-                    (unresolved_why(s, result) == Why::Auto || unresolved_why(s, result) == Why::Template) &&
+                    (unresolved_why(s, result) == Why::Auto || unresolved_why(s, result) == Why::Template || decltype_auto) &&
                     !(d.flags & (kDeclLocal | kDeclTemplated)) &&
                     (p->scopes.data[d.scope].kind == ScopeKind::Namespace ||
                      (p->scopes.data[d.scope].kind == ScopeKind::Class && inst == 0 && p->scopes.data[d.scope].owner != 0 &&
@@ -2844,7 +2861,7 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                     // template's, "constexpr static auto ShouldChooseDefault = [](...) {...};".
                     Typer t = {};
                     body_begin_variable(s, &t, decl);
-                    QualType deduced = unresolved_why(s, result) == Why::Auto ? body_auto_type(&t, decl) : deduced_class_variable(&t, decl, 0);
+                    QualType deduced = unresolved_why(s, result) == Why::Auto || decltype_auto ? body_auto_type(&t, decl) : deduced_class_variable(&t, decl, 0);
                     if (deduced != 0 && !is_unresolved(s, deduced)) {
                         bool is_const = is_constexpr;
                         for (u32 tok = syntax->spec_first; tok < syntax->spec_end && !is_const; ++tok) is_const = kw_at(s, tok) == Kw::const_;
@@ -2870,7 +2887,7 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                     }
                 }
                 if (d.init != 0 && !as_written && inst != 0 && result != 0 && is_unresolved(s, result) &&
-                    (unresolved_why(s, result) == Why::Auto || unresolved_why(s, result) == Why::Template) &&
+                    (unresolved_why(s, result) == Why::Auto || unresolved_why(s, result) == Why::Template || decltype_auto) &&
                     d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Namespace && !(d.flags & kDeclLocal) && s->insts.data[inst].tmpl != 0 &&
                     p->decls.data[s->insts.data[inst].tmpl].kind == DeclKind::VarTemplate) {
                     // A variable template's specialization declared "auto": what its initializer makes
@@ -2978,6 +2995,16 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     s->pack_subs.truncate(s->pack_subs.count - call_subs);
     if (as_written || bound) return result;
     if (aside_packs) packs_aside_end(s, aside);
+    // (A handler of an array or a function is one of a pointer, [except.handle]/2.)
+    if (s->p->decls.data[decl].kind == DeclKind::Var && result != 0 && !is_unresolved(s, result)) {
+        const DeclSyntax* handler = syntax_or_null(s, decl);
+        if (handler != nullptr && (handler->extra & kSyntaxHandler)) {
+            // (Not a const one, as the name of a function shows an array parameter: "catch (int a[]) { ++a; }".)
+            const bool is_array = canonical_type(s, result).kind == TypeKind::Array;
+            result = adjust_parameter(s, result);
+            if (is_array) result &= ~kQualMask;
+        }
+    }
     info = info_of(s, decl, inst);
     info->type = result;
     info->align = max_of(info->align, align);

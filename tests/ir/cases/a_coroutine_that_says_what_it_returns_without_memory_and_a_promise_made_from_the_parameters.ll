@@ -83,12 +83,12 @@ L12:
   call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m4)
   br label %L2
 L2:
-  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %coro.allocated = icmp ne ptr %coro.free, null
-  br i1 %coro.allocated, label %L14, label %L15
+  %t15 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t16 = icmp ne ptr %t15, null
+  br i1 %t16, label %L14, label %L15
 L14:
-  %coro.freed.size = call i64 @llvm.coro.size.i64()
-  call void @"??3promise_type@T@@SAXPEAX@Z"(ptr %coro.free)
+  %t17 = call i64 @llvm.coro.size.i64()
+  call void @"??3promise_type@T@@SAXPEAX@Z"(ptr %t15)
   br label %L15
 L15:
   br label %L3
@@ -208,38 +208,34 @@ L16:
   call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m12)
   br label %L2
 L2:
-  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %coro.allocated = icmp ne ptr %coro.free, null
-  br i1 %coro.allocated, label %L18, label %L19
+  %t21 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t22 = icmp ne ptr %t21, null
+  br i1 %t22, label %L18, label %L19
 L18:
-  %coro.freed.size = call i64 @llvm.coro.size.i64()
-  call void @"??3@YAXPEAX_K@Z"(ptr %coro.free, i64 %coro.freed.size)
+  %t23 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t21, i64 %t23)
   br label %L19
 L19:
   br label %L3
 L3:
   %coro.end = call i1 @llvm.coro.end(ptr null, i1 false, token none)
-  %t21 = load i64, ptr %m0, align 8
-  ret i64 %t21
+  %t24 = load i64, ptr %m0, align 8
+  ret i64 %t24
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [16 x i8], align 8
-  %m1 = alloca [16 x i8], align 8
   %v109 = alloca [16 x i8], align 8
   %v110 = alloca [16 x i8], align 8
   %v111 = alloca [8 x i8], align 8
   %v112 = alloca i32, align 4
   %t0 = load atomic volatile ptr, ptr @"?call@@3R6A?AUT@@HH@ZEA" acquire, align 8
-  call void %t0(ptr sret([16 x i8]) align 8 %m0, i32 3, i32 4)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v109, ptr align 8 %m0, i64 16, i1 false)
+  call void %t0(ptr sret([16 x i8]) align 8 %v109, i32 3, i32 4)
   %t1 = getelementptr inbounds i8, ptr %v109, i64 8
   call void @"?destroy@?$coroutine_handle@X@std@@QEBAXXZ"(ptr %t1)
   store i32 1, ptr @"?refuse@@3HA", align 4
   %t2 = load atomic volatile ptr, ptr @"?call@@3R6A?AUT@@HH@ZEA" acquire, align 8
-  call void %t2(ptr sret([16 x i8]) align 8 %m1, i32 1, i32 2)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v110, ptr align 8 %m1, i64 16, i1 false)
+  call void %t2(ptr sret([16 x i8]) align 8 %v110, i32 1, i32 2)
   %t3 = call i64 @"?g@@YA?AUGen@@XZ"()
   store i64 %t3, ptr %v111, align 8
   %t4 = call i32 @"?next@Gen@@QEAAHXZ"(ptr %v111)

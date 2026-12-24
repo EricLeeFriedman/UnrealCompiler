@@ -1,0 +1,4 @@
+extern "C" int printf(const char*, ...);
+struct D { int v; ~D() { printf("~D %d\n", v); } }; struct U { const D& d; int n; const D& e; }; U u = {D{3}, 1, {4}}; U us[2] = {{D{5}, 6, D{7}}, {{8}, 9, {10}}};
+struct M { const D (&a)[2]; }; M m = {{{11}, {12}}};
+int run(){ return u.d.v + u.e.v * 10 + us[1].d.v * 100 + us[0].e.v * 1000 + m.a[1].v * 10000 + u.n + us[1].n; }

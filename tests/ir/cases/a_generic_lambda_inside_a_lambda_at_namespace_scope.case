@@ -1,0 +1,7 @@
+extern "C" int printf(const char*, ...);
+auto foo = [](int a) { auto k = [](auto x) { return x; }; return k(a); };
+auto bar = [](auto a) { return [=]() { auto k = [=](auto) { return a; }; return k(1); }; };
+auto baz = [](int a) { auto k = [&](auto b) { return a + b; }; auto j = [=](auto x) { auto i = [=](auto y) { static int n; return ++n + y + x + a; }; return i(1) + i(2.5); }; return k(1) + (int)j(3); };
+template<class T> auto tv = [](T a) { return [=]() { auto k = [=](auto) { return a; }; return k(1); }; };
+struct S { static inline auto m = [](int a) { auto k = [=](auto x) { return x + a; }; return k(2); }; };
+int run() { return foo(3) + bar(4)() * 10 + baz(2) * 100 + baz(3) * 1000 + tv<int>(5)() * 100000 + S::m(6) * 1000000; }

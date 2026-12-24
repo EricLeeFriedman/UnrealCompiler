@@ -1074,6 +1074,7 @@ void scope_link(Parser* p, u32 from, u32 to, bool dependent, bool is_virtual) {
     }
     ScopeLink link = {to, p->scopes.data[from].first_link, p->pos, dependent ? 1u : 0u, is_virtual ? 1u : 0u};
     p->scopes.data[from].first_link = p->links.push(link);
+    if (p->scopes.data[from].kind == ScopeKind::Class && (link.next != 0 || (p->scopes.data[to].flags & kScopeSeveralBases))) p->scopes.data[from].flags |= kScopeSeveralBases;
     if (p->scopes.data[from].kind == ScopeKind::Class && (is_virtual || (p->scopes.data[to].flags & kScopeVirtualBase))) p->scopes.data[from].flags |= kScopeVirtualBase;
 }
 
@@ -1566,9 +1567,42 @@ static u32 shown_name(Parser* p, u32 scope, u32 name, NameFilter filter) {
     return latest;
 }
 
+// The member `name` was found to be `found`, of a base (scope `holder`) of the class whose scope is `qualifier`, or of one around
+// the current scope: kept if that class's bases declare more than one.
+static void note_member_rivals(Parser* p, u32 name, u32 tok, u32 found, u32 holder, u32 qualifier, NameFilter filter) {
+    const NameScopes& in = p->name_scopes.data[name];
+    if (in.count < 2 || qualifier == holder) return;
+    for (u32 scope = qualifier != 0 ? qualifier : p->scope; scope != 0; scope = p->scopes.data[scope].parent) {
+        const Scope& s = p->scopes.data[scope];
+        if (scope == holder || s.kind == ScopeKind::Namespace) return;
+        if (s.kind == ScopeKind::Class && (s.flags & kScopeSeveralBases) && s.owner != 0) {
+            VirtualHit hits[16] = {};
+            u32 count = 0;
+            bool taken = false;
+            bool all_types = true;
+            const bool dependent = p->lookup_dependent;
+            ++p->stamp;
+            collect_members(p, scope, name, true, hits, &count, 0);
+            p->lookup_dependent = dependent;
+            for (u32 i = 0; i < count; ++i) {
+                const NameKind kind = classify(p, hits[i].decl);
+                taken = taken || hits[i].scope == holder;
+                all_types = all_types && (kind == NameKind::Type || kind == NameKind::ClassTemplate);
+            }
+            if (taken) {
+                // (Before "::" only a type counts, which another base's function or variable does not hide.)
+                if (count > 1 && (all_types || filter == NameFilter::None)) p->rivals.push(NameRival{tok, found, s.owner, 0});
+                return;
+            }
+        }
+        if (qualifier != 0) return;
+    }
+}
+
 void note_name_rivals(Parser* p, u32 name, u32 tok, u32 found, u32 qualifier, NameFilter filter) {
     if (p->lang_c || found == 0 || name >= p->name_scopes.count) return;
     const u32 holder = p->decls.data[found].scope;
+    if (p->scopes.data[holder].kind == ScopeKind::Class) return note_member_rivals(p, name, tok, found, holder, qualifier, filter);
     if (p->scopes.data[holder].kind != ScopeKind::Namespace) return;
     // Most names are declared in one namespace.
     const NameScopes& in = p->name_scopes.data[name];

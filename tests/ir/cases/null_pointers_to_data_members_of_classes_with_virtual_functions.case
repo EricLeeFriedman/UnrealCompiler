@@ -1,0 +1,47 @@
+struct A {
+  int a;
+  int b;
+};
+struct D : A {
+  int c;
+};
+struct S {
+  virtual void v() {}
+  int k;
+};
+struct T : A, S {};
+struct V : virtual A {
+  int z;
+};
+struct H {
+  int A::*p;
+  int S::*s;
+  int V::*v;
+  int q;
+};
+int S::*global;
+int S::*list[3] = {&S::k};
+int V::*rows[2][3];
+int A::*many[2][200];
+H first;
+H second = {&A::b};
+int S::*none() { return nullptr; }
+int T::*wider(int S::*m) { return m; }
+int S::*narrower(int T::*m) { return static_cast<int S::*>(m); }
+int run() {
+  static H kept;
+  H local{};
+  int S::*zero = 0;
+  int T::*t = wider(nullptr);
+  int r = 0;
+  for (int i = 0; i < 2; ++i) {
+    for (int k = 0; k < 3; ++k) r += rows[i][k] != nullptr;
+    for (int k = 0; k < 200; ++k) r += many[i][k] != nullptr;
+  }
+  r += !global + 2 * (list[0] != nullptr) + 4 * !list[2] + 8 * (none() == zero) + 16 * (t == nullptr);
+  r += 32 * (narrower(t) == nullptr) + 64 * (narrower(wider(&S::k)) == &S::k);
+  r += 100 * !first.p + 200 * !first.s + 400 * !first.v + 800 * (second.p != nullptr) + 1600 * !second.s;
+  r += 10000 * !kept.p + 20000 * !kept.s + 40000 * !kept.v;
+  r += 100000 * !local.p + 200000 * !local.s + 400000 * !local.v;
+  return r;
+}

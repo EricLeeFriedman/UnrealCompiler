@@ -1,0 +1,16 @@
+// An object called through its conversion function to a reference to a function.
+using F = int(int);
+int inc(int x) { return x + 1; }
+int dbl(int x) { return x * 2; }
+
+struct C { operator F&() const { return inc; } operator int() const { return 9; } };
+struct Rv { operator F&() && { return dbl; } };
+struct D : C {};
+struct S { C c; int go() { return c(7); } };
+
+int run() {
+  C c;
+  D d;
+  S s;
+  return c(3) + Rv{}(5) * 10 + d(10) * 100 + s.go() * 1000 + c * 10000;
+}

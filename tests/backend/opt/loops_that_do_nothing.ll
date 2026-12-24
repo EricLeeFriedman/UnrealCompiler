@@ -5,7 +5,7 @@
 ; count 0: = phi i64
 target triple = "x86_64-pc-windows-msvc"
 @number = global i32 7
-define internal void @down(ptr %p, i32 %n) noinline {
+define void @down(ptr %p, i32 %n) noinline {
   %any = icmp ne i32 %n, 0
   br i1 %any, label %loop, label %end
 loop:
@@ -16,7 +16,7 @@ loop:
 end:
   ret void
 }
-define internal i32 @up(ptr %p, i64 %n) noinline {
+define i32 @up(ptr %p, i64 %n) noinline {
 entry:
   br label %loop
 loop:
@@ -31,7 +31,7 @@ end:
   ret i32 %r
 }
 ; i <= 255 of 8 bits, for a limit that is not known.
-define internal i32 @maybe(i8 %limit) noinline {
+define i32 @maybe(i8 %limit) noinline {
 entry:
   br label %loop
 loop:
@@ -42,7 +42,7 @@ loop:
 end:
   ret i32 5
 }
-define internal i32 @last(i32 %n) noinline {
+define i32 @last(i32 %n) noinline {
 entry:
   br label %loop
 loop:
@@ -55,7 +55,7 @@ end:
   ret i32 %next
 }
 ; (Its first phi is the same number in every round, and is used after it.)
-define internal i32 @same(i32 %x) noinline {
+define i32 @same(i32 %x) noinline {
 entry:
   br label %loop
 loop:

@@ -1,23 +1,11 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-define internal void @"global.init.0"() {
-L0:
-  store ptr @"??_7Channel@@6B@", ptr @"?FooObject@@3UChannel@@A", align 8
-  ret void
-}
-
-@"?FooObject@@3UChannel@@A" = dso_local global [24 x i8] zeroinitializer, align 8
+@"?FooObject@@3UChannel@@A" = dso_local global <{ ptr, [16 x i8] }> <{ ptr @"??_7Channel@@6B@", [16 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 8
 
 @"?Foo@@3AEAUChannel@@EA" = dso_local constant ptr @"?FooObject@@3UChannel@@A", align 8
 
-define internal void @"global.init.1"() {
-L0:
-  store i32 3, ptr @"?H@@3UHalf@@A", align 4
-  ret void
-}
-
-@"?H@@3UHalf@@A" = dso_local global [8 x i8] zeroinitializer, align 4
+@"?H@@3UHalf@@A" = dso_local global [8 x i8] c"\03\00\00\00\00\00\00\00", align 4
 
 @"?W@@3UWhole@@A" = dso_local global <{ ptr, [8 x i8] }> <{ ptr @"??_7Whole@@6B@", [8 x i8] c"\04\00\00\00\00\00\00\00" }>, align 8
 
@@ -120,13 +108,4 @@ L0:
 }
 
 $"?f@Whole@@UEAAHXZ" = comdat any
-
-define internal void @"global.init.ordered"() {
-L0:
-  call void @"global.init.0"()
-  call void @"global.init.1"()
-  ret void
-}
-
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 

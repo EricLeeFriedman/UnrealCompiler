@@ -174,6 +174,7 @@ bool parse_handlers(Parser* p, u32 parent) {
                     syntax->spec_end = ds.end_tok;
                     syntax->decl_first = d.first_tok;
                     syntax->decl_end = d.end_tok;
+                    syntax->extra |= kSyntaxHandler;
                 }
                 node_add(p, made, node_decls(p, tok, first));
             }
@@ -215,6 +216,31 @@ bool parse_labelled(Parser* p, u32 made) {
     return ok;
 }
 
+// "__if_exists (T::x) { ... }" in a template, at the "{": an "if constexpr (requires { T::x; })"
+// of the group, which each instance takes or not ("requires" asks whether the class has the
+// member, a type one included).
+static bool exists_in_instance(Parser* p, u32 first, u32 condition, NameExists wanted) {
+    const u32 group = p->pos;
+    u32 made = node_new(p, NodeKind::If, first);
+    u32 whole = node_new(p, NodeKind::Requires, condition);
+    u32 requirement = node_new(p, NodeKind::Requirement, condition);
+    p->pos = condition + 1;
+    if (!parse_expression(p)) return false;
+    node_add(p, requirement, p->node);
+    node_add(p, whole, requirement);
+    node_add(p, made, whole);
+    p->pos = group;
+    if (wanted == NameExists::No) node_add(p, made, node_new(p, NodeKind::Null, group));
+    if (!parse_compound_statement(p)) return false;
+    node_add(p, made, p->node);
+    if (made != 0) {
+        p->nodes.data[made].op = 1;
+        p->nodes.data[made].reserved = wanted == NameExists::No ? 2 : 0;
+    }
+    p->node = made;
+    return true;
+}
+
 }  // namespace
 
 bool parse_compound_statement(Parser* p) {
@@ -228,10 +254,36 @@ bool parse_compound_statement(Parser* p) {
     scope_push(p, ScopeKind::Block, 0);
     u32 block_scope = p->scope;
     bool ok = true;
-    while (ok && !at(p, Tok::RBrace)) {
+    u32 groups = 0;  // of "__if_exists (x) {" whose condition holds: their statements are this block's
+    while (ok && (groups != 0 || !at(p, Tok::RBrace))) {
         if (at(p, Tok::Eof)) {
             ok = fail(p, "expected '}' to end the block");
             break;
+        }
+        if (groups != 0 && at(p, Tok::RBrace)) {
+            bump(p);
+            --groups;
+            continue;
+        }
+        if (at_kw(p, Kw::if_exists) || at_kw(p, Kw::if_not_exists)) {
+            const u32 keyword = p->pos;
+            const NameExists wanted = at_kw(p, Kw::if_exists) ? NameExists::Yes : NameExists::No;
+            bump(p);
+            NameExists exists = NameExists::NotKnown;
+            ok = parse_exists_condition(p, &exists);
+            if (!ok) break;
+            if (exists == wanted && eat(p, Tok::LBrace)) {
+                // (No warning says that a variable named in the group is unused.)
+                for (u32 i = p->pos, depth = 1; i < p->toks.count && depth != 0 && p->toks.data[i].kind != Tok::Eof; ++i) {
+                    const PpToken& word = p->toks.data[i];
+                    if (word.kind == Tok::LBrace) ++depth;
+                    if (word.kind == Tok::RBrace) --depth;
+                    if (word.kind == Tok::Identifier) p->pragma_unused.push(word.ident);
+                }
+                ++groups;
+                continue;
+            }
+            p->pos = keyword;
         }
         ok = parse_statement(p);
         if (ok) {
@@ -610,7 +662,11 @@ bool parse_statement(Parser* p) {
                 bump(p);
                 const u32 condition = p->pos;
                 NameExists exists = NameExists::NotKnown;
-                if (!parse_exists_condition(p, &exists)) return false;
+                bool dependent = false;
+                if (!parse_exists_condition(p, &exists, &dependent)) return false;
+                if (dependent && p->tentative == 0) return exists_in_instance(p, first, condition, wanted);
+                // (A group that is the only statement of an "if" or a loop is a block there.)
+                if (exists == wanted) return parse_compound_statement(p);
                 const bool nothing = exists != wanted && exists != NameExists::NotKnown;
                 p->node = node_new(p, nothing ? NodeKind::Null : NodeKind::MsIfExists, first);
                 if (!skip_exists_group(p, condition, nothing)) return false;

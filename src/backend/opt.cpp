@@ -1,6 +1,8 @@
 // The optimizer's driver: which functions, in which order, and what is left of the module after.
 #include "backend/opt_body.h"
 
+#include <cstdio>
+
 namespace uc::be {
 
 // ---- bodies ---------------------------------------------------------------------------------------
@@ -280,7 +282,7 @@ void find_symbols(Driver* d) {
     Module* m = d->opt.m;
     u32 n = m->symbols.count;
     d->opt.sym_count = n;
-    d->opt.sym = push_array_zero<u8>(d->keep, n);
+    d->opt.sym = push_array_zero<u8>(d->keep, u64{n} + MOST_MADE_SYMBOLS);
     d->block_taken = push_array_zero<u8>(d->keep, n);
     d->uses = push_array_zero<u32>(d->keep, n);
     d->called_only = push_array<u8>(d->keep, n);
@@ -646,6 +648,22 @@ void drop_functions(Driver* d) {
 }
 
 }  // namespace
+
+u32 intrinsic_symbol(Opt* o, const char* name, TypeId type, u32 count) {
+    Module* m = o->m;
+    char text[48] = {};
+    const int len = snprintf(text, sizeof(text), "llvm.%s.i%u", name, static_cast<u32>(m->types.data[type].count));
+    const u32 found = symbol_named(m, Str{text, static_cast<u64>(len)});
+    Symbol* s = &m->symbols.data[found];
+    if (s->kind != SYM_NONE) return found;
+    TypeId types[4] = {type, type, type, type};
+    UC_CHECK(count < 4 && found == o->sym_count);
+    s->kind = SYM_FUNCTION;
+    s->intrinsic = I_OTHER;
+    s->type = type_function(m, types, count + 1, false);
+    o->sym[o->sym_count++] = intrinsic_flags(Str{text + 5, static_cast<u64>(len) - 5});
+    return found;
+}
 
 bool opt_passes(const char* letters, u32* off) {
     static constexpr char names[] = "ipfrlbudtjhwsa";

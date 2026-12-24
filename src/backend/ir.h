@@ -489,6 +489,8 @@ TypeId type_int(Module* m, u32 bits);
 TypeId type_ptr(Module* m, u32 address_space);
 TypeId type_vector(Module* m, TypeId elem, u64 count);
 TypeId type_array(Module* m, TypeId elem, u64 count);
+// The symbol of that name: one of kind SYM_NONE when there was none.
+u32 symbol_named(Module* m, Str name);
 // `members` are copied. A function's are the return type, then the parameters.
 TypeId type_struct(Module* m, const TypeId* members, u32 count, bool packed);
 TypeId type_function(Module* m, const TypeId* members, u32 count, bool vararg);

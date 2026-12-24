@@ -215,6 +215,17 @@ void gen_lane_call(FnCg* c, u32 i, const Inst& inst, u32 op, const CallWords* ca
         def_done(c, i, ti.bits == 32 ? VF_ZX : u8{0});
         return;
     }
+    if (op == LN_BSWAP && (ti.bits == 16 || ti.bits == 32 || ti.bits == 64)) {
+        const u32 size = ti.bits == 64 ? 8 : 4;
+        Reg x = use_reg(c, args[0].value, args[0].type);
+        consume_args(c, call, args);
+        Reg to = def_reg(c, i, x);
+        if (to != x) mov_rr(a, size, to, x);
+        bswap_r(a, size, to);
+        if (ti.bits == 16) shift_ri(a, SH_SHR, 4, to, 16);
+        def_done(c, i, ti.bits == 64 ? u8{0} : VF_ZX);
+        return;
+    }
     i64 poison = 0;
     const bool population = op == LN_CTPOP && has_feature(c, FA_POPCNT);
     const bool counts = (op == LN_CTTZ || op == LN_CTLZ) && const_int(c, args[1].value, args[1].type, &poison) && poison;

@@ -778,13 +778,161 @@ bool mask_first(Rebuild* r, u32 at) {
     return true;
 }
 
+bool named(const Module* m, u32 symbol, const char* prefix) {
+    Str name = symbol_name(m, symbol);
+    u64 n = strlen(prefix);
+    return name.len >= n && memcmp(name.data, prefix, n) == 0;
+}
+
+// Which bytes of a number the bytes of another are, as far as shifts and masks tell.
+struct Bytes {
+    Operand from;
+    TypeId type;   // of `from`
+    u32 count;
+    u8 at[8];      // from the lowest: which byte of `from`, or NO_BYTE for a zero
+};
+constexpr u8 NO_BYTE = 0xFF;
+constexpr u32 MOST_BYTE_STEPS = 128;  // values looked at for one number
+
+bool same_bytes(const Module* m, TypeId t) { return m->types.data[t].kind == TY_INT && m->types.data[t].count <= 64 && m->types.data[t].count % 8 == 0; }
+
+Bytes find_bytes(const Rebuild* r, Operand o, TypeId t, u32* steps) {
+    const Module* m = r->m;
+    const u32 count = m->types.data[t].count / 8;
+    Bytes own = {o, t, count, {}};
+    for (u32 k = 0; k < count; k++) own.at[k] = static_cast<u8>(k);
+    if (!is_value(o) || *steps == 0) return own;
+    --*steps;
+    const Inst& inst = r->out->insts.data[op_payload(o) - 1];
+    i64 by = 0;
+    Bytes b = {};
+    // Bytes `down` further down, with zeroes from above; or up.
+    auto moved = [&](const Bytes& x, i64 down) {
+        Bytes y = x;
+        y.count = count;
+        for (u32 k = 0; k < count; k++) {
+            const i64 from = k + down;
+            y.at[k] = from >= 0 && from < x.count ? x.at[from] : NO_BYTE;
+        }
+        return y;
+    };
+    switch (inst.op) {
+        case OP_SHL: case OP_LSHR:
+            if (!int_value(m, inst.b, t, &by) || by < 0 || by % 8 || by >= count * 8) return own;
+            return moved(find_bytes(r, inst.a, t, steps), inst.op == OP_SHL ? -by / 8 : by / 8);
+        case OP_ASHR:
+            if (!int_value(m, inst.b, t, &by) || by < 0 || by % 8 || by >= count * 8) return own;
+            b = find_bytes(r, inst.a, t, steps);
+            return b.at[count - 1] == NO_BYTE ? moved(b, by / 8) : own;
+        case OP_ZEXT: case OP_TRUNC:
+            return same_bytes(m, inst.b) ? moved(find_bytes(r, inst.a, inst.b, steps), 0) : own;
+        case OP_AND:
+            if (!int_value(m, inst.b, t, &by)) return own;
+            for (u32 k = 0; k < count; k++) {
+                const u8 mask = static_cast<u8>(static_cast<u64>(by) >> (8 * k));
+                if (mask != 0 && mask != 0xFF) return own;
+            }
+            b = find_bytes(r, inst.a, t, steps);
+            for (u32 k = 0; k < count; k++) {
+                if (!(static_cast<u64>(by) >> (8 * k) & 0xFF)) b.at[k] = NO_BYTE;
+            }
+            return b;
+        case OP_OR: {
+            // (The second is one byte, as a rule, and says whether the rest is worth a look.)
+            if (!is_value(inst.a) || !is_value(inst.b)) return own;
+            b = find_bytes(r, inst.b, t, steps);
+            const Bytes a = find_bytes(r, inst.a, t, steps);
+            if (a.from != b.from) return own;
+            for (u32 k = 0; k < count; k++) {
+                if (a.at[k] != NO_BYTE && b.at[k] != NO_BYTE) return own;
+                if (b.at[k] == NO_BYTE) b.at[k] = a.at[k];
+            }
+            return b;
+        }
+        case OP_CALL: {
+            // (A rotation, by which two bytes at a time are moved.)
+            const CallWords* call = call_words(r->out->extra.data, inst);
+            const CallArg* args = call_args(r->out->extra.data, inst);
+            if (!(callee_flags(r->o, call) & SYM_INTRINSIC) || !named(m, op_payload(call->callee), "llvm.fshl.") || args[0].value != args[1].value || !int_value(m, args[2].value, t, &by) || by < 0 || by % 8) return own;
+            b = find_bytes(r, args[0].value, t, steps);
+            const Bytes x = b;
+            for (u32 k = 0; k < count; k++) b.at[(k + static_cast<u32>(by) / 8) % count] = x.at[k];
+            return b;
+        }
+        default: return own;
+    }
+}
+
+// Whether bytes are those of a number from the last to the first, or a part of them and nothing else.
+bool goes_backwards(const Bytes& b, bool all) {
+    for (u32 k = 0; k < b.count; k++) {
+        if (b.at[k] == NO_BYTE ? all : b.at[k] != b.count - 1 - k) return false;
+    }
+    return true;
+}
+
+// Bits that are moved around as the last instruction puts them together, as hashes and ciphers do it and readers of
+// files from other machines: one instruction of the processor's. The call of LLVM's function for it takes its place.
+bool move_bits(Rebuild* r, u32 at) {
+    Body* out = r->out;
+    Module* m = r->m;
+    const Inst inst = out->insts.data[at];
+    const u32 bits = m->types.data[inst.type].kind == TY_INT ? m->types.data[inst.type].count : 0;
+    Operand x = 0, by = 0;
+    if (inst.op == OP_TRUNC) {
+        if (bits != 16 || !is_value(inst.a) || out->insts.data[op_payload(inst.a) - 1].op != OP_OR || !same_bytes(m, inst.b)) return false;
+    } else if ((bits != 16 && bits != 32 && bits != 64) || !is_value(inst.a) || !is_value(inst.b)) {
+        return false;
+    } else if (bits != 16) {
+        Inst up = out->insts.data[op_payload(inst.a) - 1], down = out->insts.data[op_payload(inst.b) - 1];
+        if (up.op == OP_LSHR) {
+            const Inst first = up;
+            up = down;
+            down = first;
+        }
+        i64 k = 0, l = 0;
+        if (up.op == OP_SHL && down.op == OP_LSHR && up.a == down.a && int_value(m, up.b, inst.type, &k) && int_value(m, down.b, inst.type, &l) && k > 0 && l > 0 && k + l == bits) {
+            x = up.a;
+            by = up.b;
+        }
+    }
+    TypeId from = inst.type;
+    // (Two bytes at a time that change places may be the last step of a number turned around.)
+    if (!x || by == op_imm(16)) {
+        u32 steps = MOST_BYTE_STEPS;
+        if ((inst.op == OP_OR && goes_backwards(find_bytes(r, inst.b, inst.type, &steps), false)) || inst.op == OP_TRUNC) {
+            const Bytes b = find_bytes(r, op_value(at + 1), inst.type, &steps);
+            if (goes_backwards(b, true) && m->types.data[b.type].count >= bits) {
+                x = b.from;
+                from = b.type;
+                by = 0;
+            }
+        }
+        if (!x) return false;
+    }
+    if (!opt_may(r->o, OPT_FOLD)) return false;
+    out->insts.truncate(at);
+    if (out->locs.arena) out->locs.truncate(at);
+    r->sides.truncate(at);
+    if (from != inst.type) x = make(r, OP_TRUNC, inst.type, x, from);
+    CallWords words = {};
+    words.callee = op_global(intrinsic_symbol(r->o, by ? "fshl" : "bswap", inst.type, by ? 3 : 1));
+    words.arg_count = by ? 3 : 1;
+    const u32 first = out->extra.count;
+    out->extra.append(reinterpret_cast<const u32*>(&words), CALL_WORDS);
+    const CallArg args[3] = {{x, inst.type, 0}, {x, inst.type, 0}, {by, inst.type, 0}};
+    out->extra.append(reinterpret_cast<const u32*>(args), words.arg_count * CALL_ARG_WORDS);
+    put(r, make_inst(OP_CALL, inst.type, first, 0));
+    return true;
+}
+
 // The value of the instruction just written: folded, or one there is, or itself.
 Operand settle(Rebuild* r, u32 at, u32 extra_before) {
     Body* out = r->out;
     Operand value = 0;
     const u8 op = out->insts.data[at].op;
     if (opt_on(r->o, OPT_FOLD)) {
-        if ((op == OP_ICMP && compare_in_place(r, at)) || (op == OP_AND && mask_first(r, at))) at = out->insts.count - 1;
+        if (((op == OP_OR || op == OP_ADD || op == OP_XOR || op == OP_TRUNC) && move_bits(r, at)) || (op == OP_ICMP && compare_in_place(r, at)) || (op == OP_AND && mask_first(r, at))) at = out->insts.count - 1;
         for (u32 tries = 0; tries < 4 && !value; tries++) {
             Inst before = out->insts.data[at];
             value = fold_inst(r->o, out, &out->insts.data[at]);
@@ -1449,10 +1597,42 @@ bool write_copy(Rebuild* r, u32 i) {
     return true;
 }
 
-bool named(const Module* m, u32 symbol, const char* prefix) {
-    Str name = symbol_name(m, symbol);
-    u64 n = strlen(prefix);
-    return name.len >= n && memcmp(name.data, prefix, n) == 0;
+// What one of LLVM's functions on the bits of a number makes of constants, or 0.
+Operand count_bits(const Rebuild* r, const Inst& inst, u32 symbol) {
+    const Module* m = r->m;
+    const CallWords* call = call_words(r->in.extra, inst);
+    const CallArg* args = call_args(r->in.extra, inst);
+    if (m->types.data[inst.type].kind != TY_INT || call->arg_count == 0 || call->arg_count > 3) return 0;
+    const u32 bits = static_cast<u32>(m->types.data[inst.type].count);
+    i64 x[3] = {};
+    for (u32 k = 0; k < call->arg_count; k++) {
+        if (!int_value(m, get(r, args[k].value), args[k].type, &x[k])) return 0;
+    }
+    if (args[0].type != inst.type || (bits != 8 && bits != 16 && bits != 32 && bits != 64)) return 0;
+    const u64 all = ~u64{0} >> (64 - bits), a = static_cast<u64>(x[0]) & all, b = static_cast<u64>(x[1]) & all;
+    u64 value = 0;
+    if (named(m, symbol, "llvm.bswap.")) {
+        for (u32 k = 0; k < bits; k += 8) value = value << 8 | (a >> k & 0xFF);
+    } else if (named(m, symbol, "llvm.ctpop.")) {
+        value = static_cast<u64>(std::popcount(a));
+    } else if (named(m, symbol, "llvm.ctlz.") || named(m, symbol, "llvm.cttz.")) {
+        if (a == 0 && x[1]) return 0;
+        value = named(m, symbol, "llvm.ctlz.") ? static_cast<u64>(std::countl_zero(a)) - (64 - bits) : min_of(static_cast<u64>(std::countr_zero(a)), u64{bits});
+    } else if (named(m, symbol, "llvm.fshl.") || named(m, symbol, "llvm.fshr.")) {
+        const u64 by = static_cast<u64>(x[2]) % bits, up = named(m, symbol, "llvm.fshl.") ? by : bits - by;
+        value = up == 0 ? a : up == bits ? b : a << up | b >> (bits - up);
+    } else if (named(m, symbol, "llvm.umin.")) {
+        value = min_of(a, b);
+    } else if (named(m, symbol, "llvm.umax.")) {
+        value = max_of(a, b);
+    } else if (named(m, symbol, "llvm.smin.")) {
+        value = static_cast<u64>(min_of(x[0], x[1]));
+    } else if (named(m, symbol, "llvm.smax.")) {
+        value = static_cast<u64>(max_of(x[0], x[1]));
+    } else {
+        return 0;
+    }
+    return int_operand(r->m, inst.type, static_cast<i64>(value));
 }
 
 void write_call(Rebuild* r, u32 i) {
@@ -1475,6 +1655,13 @@ void write_call(Rebuild* r, u32 i) {
             const Operand product = make(r, OP_FMUL, inst.type, get(r, args[0].value), get(r, args[1].value));
             r->map[i] = make(r, OP_FADD, inst.type, product, get(r, args[2].value));
             return;
+        }
+        if (intrinsic == I_OTHER && (flags & SYM_PURE) && opt_on(r->o, OPT_FOLD)) {
+            if (const Operand known = count_bits(r, inst, symbol)) {
+                r->o->stats->changes++;
+                r->map[i] = known;
+                return;
+            }
         }
         if (intrinsic == I_OTHER && named(m, symbol, "llvm.is.constant.") && !is_value(get(r, args[0].value))) {
             r->map[i] = op_imm(1);

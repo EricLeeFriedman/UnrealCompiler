@@ -614,21 +614,8 @@ TypeId parse_type(Reader* r) {
 // ---- symbols --------------------------------------------------------------------------------------
 
 u32 symbol_for(Reader* r, Str name) {
-    Module* m = r->m;
-    StrId id = strtab_intern(&m->strings, name);
-    if (id.value >= m->symbol_of_name.count) {
-        u32 old = m->symbol_of_name.count;
-        u32 grown = max_of(id.value + 1, old * 2);
-        memset(m->symbol_of_name.push_n(grown - old), 0, u64{grown - old} * sizeof(u32));
-    }
-    u32 symbol = m->symbol_of_name.data[id.value];
-    if (symbol == 0) [[unlikely]] {
-        Symbol s = {};
-        s.name = id;
-        symbol = m->symbols.push(s);
-        m->symbol_of_name.data[id.value] = symbol;
-        if (symbol > OP_PAYLOAD) fail(r, "too many symbols");
-    }
+    const u32 symbol = symbol_named(r->m, name);
+    if (symbol > OP_PAYLOAD) [[unlikely]] fail(r, "too many symbols");
     return symbol;
 }
 

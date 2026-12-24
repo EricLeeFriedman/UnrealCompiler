@@ -359,6 +359,7 @@ u32 registers_named(FnCg* c, const Inst& inst) {
             }
             if (ti.kind != TY_INT || ti.cls != C_GPR) return LENT;
             if ((ti.bits == 32 || ti.bits == 64) && kind == LN_CTPOP && has_feature(c, FA_POPCNT)) return 0;
+            if (kind == LN_BSWAP && (ti.bits == 16 || ti.bits == 32 || ti.bits == 64)) return 0;
             i64 poison = 0, by = 0;
             if ((ti.bits == 32 || ti.bits == 64) && (kind == LN_FSHL || kind == LN_FSHR) && args[0].value == args[1].value && const_int(c, args[2].value, args[2].type, &by)) return 0;
             if ((ti.bits == 32 || ti.bits == 64) && (kind == LN_CTTZ || kind == LN_CTLZ) && const_int(c, args[1].value, args[1].type, &poison) && poison) return 0;

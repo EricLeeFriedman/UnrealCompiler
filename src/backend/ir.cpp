@@ -575,4 +575,16 @@ u32* inst_extra_field(const Module* m, const u32* extra, Inst* inst, u32* count)
     }
 }
 
+u32 symbol_named(Module* m, Str name) {
+    const StrId id = strtab_intern(&m->strings, name);
+    if (id.value >= m->symbol_of_name.count) {
+        const u32 old = m->symbol_of_name.count, grown = max_of(id.value + 1, old * 2);
+        memset(m->symbol_of_name.push_n(grown - old), 0, u64{grown - old} * sizeof(u32));
+    }
+    if (const u32 symbol = m->symbol_of_name.data[id.value]) return symbol;
+    Symbol s = {};
+    s.name = id;
+    return m->symbol_of_name.data[id.value] = m->symbols.push(s);
+}
+
 }  // namespace uc::be

@@ -60,7 +60,7 @@ struct Opt {
     OptOptions options;
     OptStats* stats;
     u8* sym;             // by symbol: SYM_*
-    u32 sym_count;
+    u32 sym_count;       // there is room for MOST_MADE_SYMBOLS more
     FnInfo* info;        // by function
     u32 function;        // the one being rewritten
     // Values outside the code that follow it: the coroutine's frame, then the slot of each variable a debugger knows.
@@ -145,6 +145,9 @@ inline u8 callee_flags(const Opt* o, const CallWords* call) {
 bool call_unwinds(const Opt* o, const CallWords* call);
 // Whether an instruction may go when nothing uses its value.
 bool is_removable(const Opt* o, const View& v, const Inst& inst);
+constexpr u32 MOST_MADE_SYMBOLS = 8;
+// The symbol of one of LLVM's own functions on a number of type `type`, which takes `count` of them: llvm.bswap.i32, say.
+u32 intrinsic_symbol(Opt* o, const char* name, TypeId type, u32 count);
 // The size of what is allocated, or false when it is not known here or not in the entry block.
 bool fixed_alloca(Opt* o, const Inst& inst, u64* size);
 

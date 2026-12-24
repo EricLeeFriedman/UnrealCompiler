@@ -20,13 +20,13 @@ L0:
 
 @"?Ref@@3AEBUHolder@@EB" = dso_local constant ptr @"?Value@Private@@3UHolder@@A", align 8
 
-$"?Marker@@3AEAY04$$CBDEB" = comdat any
+$"?Marker@@3AEAY04$$CBDEA" = comdat any
 
-@"?Marker@@3AEAY04$$CBDEB" = linkonce_odr dso_local constant ptr @.str.0, comdat, align 8
+@"?Marker@@3AEAY04$$CBDEA" = linkonce_odr dso_local constant ptr @.str.0, comdat, align 8
 
-$"?Nums@@3AEAY02$$CBHEB" = comdat any
+$"?Nums@@3AEAY02$$CBHEA" = comdat any
 
-@"?Nums@@3AEAY02$$CBHEB" = linkonce_odr dso_local constant ptr @"?Numbers@Private@@3QBHB", comdat, align 8
+@"?Nums@@3AEAY02$$CBHEA" = linkonce_odr dso_local constant ptr @"?Numbers@Private@@3QBHB", comdat, align 8
 
 @"?Member@S@@2AEBUHolder@@EB" = dso_local constant ptr @"?Value@Private@@3UHolder@@A", align 8
 
@@ -40,7 +40,7 @@ L0:
   %t5 = load i8, ptr %t4, align 1
   %t6 = sext i8 %t5 to i32
   %t7 = add nsw i32 %t2, %t6
-  %t8 = load ptr, ptr @"?Nums@@3AEAY02$$CBHEB", align 8
+  %t8 = load ptr, ptr @"?Nums@@3AEAY02$$CBHEA", align 8
   %t9 = sext i32 2 to i64
   %t10 = mul i64 %t9, 4
   %t11 = getelementptr inbounds i8, ptr %t8, i64 %t10

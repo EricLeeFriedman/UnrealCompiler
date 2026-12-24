@@ -742,7 +742,7 @@ Operand known_now(const Rebuild* r, Operand o) {
     return truth ? op_imm(truth - 1) : o;
 }
 Operand get(const Rebuild* r, Operand o) {
-    if (!is_value(o)) return o;
+    if (!is_value(o)) return op_kind(o) == OPK_CONST ? one_constant(r->o, o) : o;
     Operand v = r->map[op_payload(o) - 1];
     UC_CHECK(v != 0);
     return known_now(r, v);

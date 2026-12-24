@@ -204,6 +204,40 @@ void write_in_each(Sink* s, u32 i) {
     }
 }
 
+// What a loop computes in each round from what it has anyway, and only the code after it wants ("return Index" of a counter that is
+// wider than the index): in each block after the loop that uses it, or that brings it to a phi.
+bool leaves_loop(Sink* s, u32 i) {
+    const Inst& inst = s->in.insts[i];
+    const u32 home = s->block_of[i], loop = s->loop_of[home], first = s->first_use[i], end = s->first_use[i + 1];
+    if ((inst.op != OP_TRUNC && inst.op != OP_SEXT && inst.op != OP_ZEXT) || loop == OPT_NONE || first == end || end - first > MOST_USES || !is_value(inst.a)) return false;
+    u32 places[MOST_PLACES] = {};
+    u32 count = 0;
+    for (u32 k = first; k < end; k++) {
+        const u32 place = used_in(s, s->uses[k], op_value(i + 1));
+        if (place == OPT_NONE || s->pad[place]) return false;
+        u32 at = 0;
+        while (at < count && places[at] != place) at++;
+        if (at < count) continue;
+        // (Not in it, nor in one that is in it: a loop around it starts with a block that all ways here go through.)
+        if (count == MOST_PLACES || (s->loop_of[place] != OPT_NONE && (s->loop_of[place] == loop || !dominates(&s->g, s->loop_of[place], loop)))) return false;
+        places[count++] = place;
+    }
+    // (Something else in the loop has to want what it is made from, or that would be kept instead.)
+    bool wanted = false;
+    const u32 from = op_payload(inst.a) - 1;
+    for (u32 k = s->first_use[from]; k < s->first_use[from + 1] && !wanted; k++) {
+        const u32 use = s->uses[k];
+        wanted = use != i && s->block_of[use] != OPT_NONE && s->loop_of[s->block_of[use]] == loop;
+    }
+    if (!wanted || !opt_may(s->o, OPT_SINK)) return false;
+    for (u32 k = 0; k < count; k++) {
+        const u32 w = write_before(s, first_user(s, i, places[k]), i, places[k]);
+        s->written.data[w].other = s->others[i];
+        s->others[i] = w + 1;
+    }
+    return true;
+}
+
 // Whether `i` now goes where only some of the ways lead.
 bool moves_down(Sink* s, u32 i) {
     const Inst& inst = s->in.insts[i];
@@ -235,6 +269,42 @@ bool moves_down(Sink* s, u32 i) {
     return true;
 }
 
+// "n != 1" of a counter that then goes down by one is "n - 1 != 0": one of the two is enough, and the step says itself whether it made a
+// zero. True if a test was changed, so that `first_use` has to be found again. Where the step comes after the test, the test moves
+// behind it, which only a branch at the end of the block may use. (`before` says so.)
+bool test_steps(Sink* s, Body* b) {
+    bool any = false;
+    for (u32 i = s->in.arg_count; i < s->in.inst_count; i++) {
+        Inst* test = &b->insts.data[i];
+        i64 by = 0, with = 0;
+        if (test->op != OP_ICMP || (test->sub != P_EQ && test->sub != P_NE) || s->block_of[i] == OPT_NONE || !is_value(test->a) || !int_bits(s->o->m, test->type) ||
+            int_bits(s->o->m, test->type) > 64 || !int_value(s->o->m, test->b, test->type, &with)) continue;
+        const u32 phi = op_payload(test->a) - 1, home = s->block_of[i];
+        if (s->in.insts[phi].op != OP_PHI) continue;
+        const Block& block = s->in.blocks[s->g.order.data[home]];
+        for (u32 k = s->first_use[phi]; k < s->first_use[phi + 1]; k++) {
+            const u32 step = s->uses[k];
+            const Inst& sum = s->in.insts[step];
+            if (s->block_of[step] != home || sum.op != OP_ADD || sum.a != test->a || !int_value(s->o->m, sum.b, sum.type, &by)) continue;
+            bool goes_round = false;
+            for (u32 n = s->first_use[step]; n < s->first_use[step + 1]; n++) goes_round |= s->uses[n] == phi;
+            const u32 last = block.first_inst + block.inst_count - 1;
+            if (!goes_round || (step > i && (s->first_use[i + 1] - s->first_use[i] != 1 || s->uses[s->first_use[i]] != last)) || !opt_may(s->o, OPT_SINK)) break;
+            test->a = op_value(step + 1);
+            test->b = int_operand(s->o->m, test->type, static_cast<i64>(static_cast<u64>(with) + static_cast<u64>(by)));
+            // (The step may be cut off where it was not before anything asked about it.)
+            b->insts.data[step].flags = 0;
+            if (step > i) {
+                s->before[i] = last;
+                write_before(s, last, i, home);
+            }
+            any = true;
+            break;
+        }
+    }
+    return any;
+}
+
 // The step of a loop's counter or pointer goes behind the last use of the one it steps from: "x = *p++" has the step first, and then
 // both are wanted at once, which takes two registers and a move at the end of each round.
 bool steps_late(Sink* s, u32 i) {
@@ -254,7 +324,7 @@ bool steps_late(Sink* s, u32 i) {
     for (u32 k = s->first_use[i]; k < s->first_use[i + 1]; k++) {
         const u32 use = s->uses[k];
         if (s->in.insts[use].op == OP_PHI) goes_round |= use == from;
-        else if (s->block_of[use] == home && use <= last) return false;
+        else if (s->block_of[use] == home && (s->before[use] == OPT_NONE ? use : s->before[use]) <= last) return false;
     }
     if (!goes_round || !opt_may(s->o, OPT_SINK)) return false;
     s->before[i] = last + 1;
@@ -306,19 +376,22 @@ bool opt_sink(Opt* o, Body* b, Body* out) {
     }
     s->now_in = push_array<u32>(o->scratch, in.inst_count);
     memcpy(s->now_in, s->block_of, u64{in.inst_count} * 4);
-    find_uses(s, b);
-    find_loops(s);
-    // What uses a value comes before it, so that all that makes a value can go where it goes.
     s->first_at = push_array_zero<u32>(o->scratch, in.inst_count);
     s->others = push_array_zero<u32>(o->scratch, in.inst_count);
     s->written.init(o->scratch, 32);
+    find_uses(s, b);
+    const bool tests = test_steps(s, b);
+    if (tests) find_uses(s, b);
+    find_loops(s);
+    // What uses a value comes before it, so that all that makes a value can go where it goes.
     for (u32 p = g.n; p-- > 0;) {
         const Block& block = in.blocks[g.order.data[p]];
         for (u32 i = block.first_inst + block.inst_count; i-- > block.first_inst;) {
-            if (!moves_down(s, i) && !steps_late(s, i)) write_in_each(s, i);
+            if (s->before[i] != OPT_NONE) continue;  // (a test that has moved)
+            if (!moves_down(s, i) && !steps_late(s, i) && !leaves_loop(s, i)) write_in_each(s, i);
         }
     }
-    if (!s->written.count) return false;
+    if (!s->written.count) return false;  // (a test that was changed in place is changed)
 
     // The code again. (`map` is for what is outside the code: there a value that moved is not known until it is made.)
     Operand* map = push_array_zero<Operand>(o->scratch, in.inst_count);
@@ -349,12 +422,15 @@ bool opt_sink(Opt* o, Body* b, Body* out) {
         for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
             o->slots.clear();
             inst_operand_slots(o->m, out->extra.data, &out->insts.data[i], &o->slots);
+            const bool phi = out->insts.data[i].op == OP_PHI;
             for (Operand* slot : o->slots) {
                 if (!is_value(*slot)) continue;
                 const u32 made = op_payload(*slot) - 1;
                 *slot = moved[made] ? moved[made] : map[made];
+                // (A phi uses it at the end of the way that brings it, which is the word after it.)
+                const u32 place = g.place[phi ? slot[1] : at];
                 for (u32 k = s->others[made]; k; k = s->written.data[k - 1].other) {
-                    if (s->written.data[k - 1].place == g.place[at]) *slot = s->written.data[k - 1].value;
+                    if (s->written.data[k - 1].place == place) *slot = s->written.data[k - 1].value;
                 }
             }
         }

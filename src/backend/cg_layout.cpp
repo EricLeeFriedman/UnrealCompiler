@@ -25,6 +25,8 @@
 //     mov eax, r10d; jmp done      more: ..
 //     more: ..                     (after the function) out: mov eax, r10d; jmp done
 //
+// So does what comes back but has a breakpoint in it, as a check that fails does: it is there for what never happens.
+//
 // Nothing in the blocks changes, and only bytes are moved here.
 
 #include "backend/cg.h"
@@ -50,6 +52,7 @@ struct Cut {
     u32 jump;
     u32 from, to;
     u32 label;  // LABEL_BIT | the label of where it is now
+    bool returns;  // it goes on to what follows it
 };
 UC_ASSERT_PLAIN_DATA(Cut);
 
@@ -69,6 +72,13 @@ bool is_jcc(const Asm& a, const Fixup& fix) { return is_jump(fix) && a.start[fix
 
 u32 first_fixup(const Fixup* fixups, u32 count, u32 offset) {
     return static_cast<u32>(std::lower_bound(fixups, fixups + count, offset, [](const Fixup& fix, u32 at) { return fix.offset < at; }) - fixups);
+}
+
+bool has_trap(const FnCg* c, u32 from, u32 to) {
+    for (u32 at : c->traps) {
+        if (at >= from && at < to) return true;
+    }
+    return false;
 }
 
 // Finds what is to gain in the loop, if anything.
@@ -104,7 +114,13 @@ bool find_turn(FnCg* c, const Loop& loop, Turn* t, Array<Cut>* cuts) {
             const Fixup& out = a.fixups[ends];
             const u32 goes = place(out);
             if (ends != n && (ends < t->back || !t->back) && is_jump(out) && !is_jcc(a, out) && out.offset + 4 == to && (goes < t->head || goes >= end)) {
-                cuts->push(Cut{n, from, to, 0});
+                cuts->push(Cut{n, from, to, 0, false});
+                next = ends + 1;
+                continue;
+            }
+            // (Not where the jump back is in it, or where it goes on into the last block, which may move.)
+            if (ends < (t->back ? t->back : end_fix) && to != t->last && has_trap(c, from, to)) {
+                cuts->push(Cut{n, from, to, 0, true});
                 next = ends + 1;
                 continue;
             }
@@ -216,6 +232,7 @@ void turn_loops(FnCg* c) {
     for (Cut& cut : cuts) {
         asm_bind(a, cut.label);
         move(cut.from, cut.to);
+        if (cut.returns) jmp_to(a, fixups[cut.jump].target & ~JUMP_BIT);
     }
     std::sort(pieces, pieces + piece_count, [](const Piece& x, const Piece& y) { return x.start != y.start ? x.start < y.start : x.now < y.now; });
 

@@ -52,7 +52,7 @@ L0:
 
 @"?prv@@3PEAHEA" = dso_local global [8 x i8] zeroinitializer, align 8
 
-@"?str@@3AEAY03$$CBDEB" = dso_local constant ptr @.str.0, align 8
+@"?str@@3AEAY03$$CBDEA" = dso_local constant ptr @.str.0, align 8
 
 @"?ps@@3PEBDEB" = dso_local global <{ ptr }> <{ ptr @.str.0 }>, align 8
 

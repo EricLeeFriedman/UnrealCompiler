@@ -12,8 +12,6 @@ L0:
 
 @"?first@@3HA" = dso_local global [4 x i8] zeroinitializer, align 4
 
-@"?second@@3HB" = internal constant i32 735, align 4
-
 define dso_local i32 @"??__K_n@@YAH_K@Z"(i64 %a0) {
 L0:
   %v12 = alloca i64, align 8

@@ -414,13 +414,8 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
 bool put_scope(Mangler* m, u32 decl, u32 inst) { return put_scopes(m, m->s->p->decls.data[decl].scope, inst); }
 
 // 1 to 10 are the digits 0 to 9; other numbers are hexadecimal in the letters A to P, then
-// "@". A negative one has "?" before it.
-void put_number(Mangler* m, i64 value) {
-    u64 n = static_cast<u64>(value);
-    if (value < 0) {
-        put(m, '?');
-        n = 0 - n;
-    }
+// "@". (This writes one with no sign: a floating number's bits.)
+static void put_bits(Mangler* m, u64 n) {
     if (n >= 1 && n <= 10) {
         put(m, static_cast<char>('0' + (n - 1)));
         return;
@@ -431,6 +426,31 @@ void put_number(Mangler* m, i64 value) {
     if (count == 0) digits[count++] = 'A';  // zero
     while (count != 0) put(m, digits[--count]);
     put(m, '@');
+}
+
+// A negative number has "?" before it.
+void put_number(Mangler* m, i64 value) {
+    u64 n = static_cast<u64>(value);
+    if (value < 0) {
+        put(m, '?');
+        n = 0 - n;
+    }
+    put_bits(m, n);
+}
+
+// A floating number, `bits` as the evaluator holds it, a double: "A" and a float's bits, "B" and a double's, each as a number
+// (-0.0 is not 0.0).
+static void put_floating(Mangler* m, Builtin b, u64 bits) {
+    if (b == Builtin::Float) {
+        double wide = 0;
+        std::memcpy(&wide, &bits, sizeof(wide));
+        const float narrow = static_cast<float>(wide);
+        u32 low = 0;
+        std::memcpy(&low, &narrow, sizeof(low));
+        bits = low;
+    }
+    put(m, b == Builtin::Float ? 'A' : 'B');
+    put_bits(m, bits);
 }
 
 const char* builtin_code(Builtin b) {
@@ -452,6 +472,8 @@ const char* builtin_code(Builtin b) {
         case Builtin::ULong: return "K";
         case Builtin::LongLong: return "_J";
         case Builtin::ULongLong: return "_K";
+        case Builtin::Int128: return "_L";
+        case Builtin::UInt128: return "_M";
         case Builtin::Float: return "M";
         case Builtin::Double: return "N";
         case Builtin::LongDouble: return "O";
@@ -728,6 +750,11 @@ bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length,
             const Value v = slots[(*at)++];
             if (v.object != 0) return false;
             bool is_bool = c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool;
+            if (c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble)) {
+                if (with_type && !put_type(m, canonical(s, type) & ~kQualMask, false)) return false;
+                put_floating(m, c.builtin, v.bits);
+                return true;
+            }
             if (c.kind == TypeKind::Builtin && !is_bool && !builtin_is_integer(c.builtin)) return false;
             if (with_type && !put_type(m, canonical(s, type) & ~kQualMask, false)) return false;
             put(m, '0');
@@ -897,7 +924,7 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 }
                 u32 var_inst = static_cast<u32>(arg.value >> 32);
                 u64 at = m->out->pos;
-                if (!sema_mangle(s, var, var_inst, m->out)) return false;
+                if (!(var_inst == 0 ? sema_mangle_constant(s, var, m->out) : sema_mangle(s, var, var_inst, m->out))) return false;
                 if (var_inst == 0 && own_namespace_variable(s, var)) {
                     // (One that is this object file's alone, "static int Count;": marked so after its name.)
                     char* text = reinterpret_cast<char*>(m->out->base);
@@ -950,9 +977,8 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 }
                 return mangle_function_part(m, fn, fn_inst);
             }
-            if (m->auto_value && (vt.kind == TypeKind::Builtin || vt.kind == TypeKind::Enum || arg.type == 0) &&
-                !(vt.kind == TypeKind::Builtin && (vt.builtin == Builtin::NullPtr || vt.builtin == Builtin::Float || vt.builtin == Builtin::Double))) {
-                // A number for a parameter declared "auto": "$M", its type, "0" and the number.
+            if (m->auto_value && (vt.kind == TypeKind::Builtin || vt.kind == TypeKind::Enum || arg.type == 0) && arg.reserved != kArgFloating) {
+                // A number, or nullptr, for a parameter declared "auto": "$M", its type, "0" and the number.
                 put(m, str_lit("$M"));
                 if (arg.type == 0) {
                     put(m, arg.reserved2 == 2 ? str_lit("I") : arg.reserved2 == 3 ? str_lit("_J") : arg.reserved2 == 4 ? str_lit("_K") : str_lit("H"));
@@ -961,6 +987,13 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 }
                 put(m, '0');
                 put_number(m, static_cast<i64>(arg.value));
+                return true;
+            }
+            if (arg.reserved == kArgFloating) {
+                // A floating number: "$" and its bits, for a parameter declared "auto" "$M" and its type first.
+                put(m, m->auto_value ? str_lit("$M") : str_lit("$"));
+                if (m->auto_value && !put_type(m, canonical(s, arg.type) & ~kQualMask, false)) return false;
+                put_floating(m, vt.builtin, arg.value);
                 return true;
             }
             if (arg.reserved == kArgLambda) {
@@ -2843,6 +2876,43 @@ bool variable_is_extern(Sema* s, u32 var) {
 
 namespace {
 
+// Whether the initializer of `var`, a const number, pointer or pointer to a member (`c`) of a namespace, is computed when the program
+// starts: not a number the evaluator works out, nor an address written as one. What reads `var` cannot compute it again: "const double
+// Start = Now();".
+bool computed_at_start(Sema* s, u32 var, const Type& c, u32 inst) {
+    const Parser* p = s->p;
+    const bool floating = c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble ||
+                                                          c.builtin == Builtin::Float16 || c.builtin == Builtin::Float128 || c.builtin == Builtin::BFloat16);
+    const bool pointer = c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer;
+    if (!floating && !pointer && c.kind != TypeKind::Enum && (c.kind != TypeKind::Builtin || c.builtin == Builtin::Void || c.builtin == Builtin::NullPtr)) return false;
+    if (has_specifier(s, var, Kw::constexpr_)) return false;
+    u32 init = p->decls.data[var].init;
+    while (p->nodes.data[init].kind == NodeKind::ParenInit || p->nodes.data[init].kind == NodeKind::InitList || p->nodes.data[init].kind == NodeKind::Paren) {
+        init = p->nodes.data[init].first;
+        if (init == 0 || p->nodes.data[init].next != 0) return true;  // ("const float Zero{};")
+    }
+    if (floating) {
+        double number = 0;
+        return !eval_floating_node(s, init, Env{inst, 0}, &number);
+    }
+    // (A literal, through casts too, or "&x": read as what it is.)
+    for (u32 inner = init, steps = 0; pointer && steps < 8 && inner != 0; ++steps) {
+        const Node& n = p->nodes.data[inner];
+        if (n.kind == NodeKind::String || n.kind == NodeKind::Nullptr || n.kind == NodeKind::Lambda) return false;
+        if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Name) return false;
+        if (n.kind == NodeKind::Paren) {
+            inner = n.first;
+        } else if ((n.kind == NodeKind::CStyleCast || n.kind == NodeKind::NamedCast) && n.first != 0) {
+            inner = p->nodes.data[n.first].next;
+        } else {
+            break;
+        }
+    }
+    Value value = {};
+    Why why = Why::None;
+    return !eval_node(s, init, Env{inst, 0}, &value, &why) || (pointer && value.object != 0);
+}
+
 bool mangle_variable(Mangler* m, u32 var) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -2857,7 +2927,7 @@ bool mangle_variable(Mangler* m, u32 var) {
     // A const variable of a namespace is the translation unit's own: its name is not mangled
     // for anyone else, and is not written here.
     // (Unless it is declared extern, here or before: "extern const int n;".)
-    bool own_const = c.kind == TypeKind::Pointer ? (qt_quals(q) & kQualConst) != 0 : (qt_quals(q) & kQualConst) != 0;
+    const bool own_const = (qt_quals(q) & (kQualConst | kQualVolatile)) == kQualConst;
     // (An inline one is the program's, and an object of a class has a name, its own, that the
     // module defines it by.)
     bool inline_var = false;
@@ -2868,23 +2938,15 @@ bool mangle_variable(Mangler* m, u32 var) {
     bool of_var_template = m->inst != 0 && s->insts.data[m->inst].tmpl != 0 && p->decls.data[s->insts.data[m->inst].tmpl].kind == DeclKind::VarTemplate;
     if (p->scopes.data[d.scope].kind != ScopeKind::Class && own_const && !variable_is_extern(s, var) && !inline_var && c.kind != TypeKind::Record &&
         c.kind != TypeKind::Closure && c.kind != TypeKind::Vector && !of_var_template && !binding_object) {
-        // (But one whose value is computed when the program starts, "const int32 Id =
-        // Register(...)", is a variable the module defines, named as any other.)
-        Value value = {};
-        Why why = Why::None;
-        // (A number or an enum: what the evaluator follows. A floating number or a pointer it
-        // may not, and those are computed where they are read, with no variable.)
-        bool counted = c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Float && c.builtin != Builtin::Double &&
-                                                     c.builtin != Builtin::LongDouble && c.builtin != Builtin::Float16 && c.builtin != Builtin::Float128 &&
-                                                     c.builtin != Builtin::BFloat16 && c.builtin != Builtin::Void && c.builtin != Builtin::NullPtr);
-        bool computed = counted && d.init != 0 && p->nodes.data[d.init].kind != NodeKind::ParenInit && p->nodes.data[d.init].kind != NodeKind::InitList &&
-                        (d.flags & kDeclTemplated) == 0 && !eval_node(s, d.init, Env{m->inst, 0}, &value, &why);
+        // (But one whose value is computed when the program starts, "const int32 Id = Register(...)", is a variable the module
+        // defines, named as any other.)
+        bool computed = d.init != 0 && (d.flags & kDeclTemplated) == 0 && computed_at_start(s, var, c, m->inst);
         // (Or a vector made by a call, "static const __m128i c_bias_16 = _mm_set1_epi16(...)".)
         if (c.kind == TypeKind::Vector && d.init != 0 && p->nodes.data[d.init].kind != NodeKind::ParenInit && p->nodes.data[d.init].kind != NodeKind::InitList &&
             (d.flags & kDeclTemplated) == 0) {
             computed = true;
         }
-        if (!computed) return false;
+        if (!computed && !s->names_constants) return false;
     }
     put(m, '?');
     const Inst* in = m->inst != 0 ? &s->insts.data[m->inst] : nullptr;
@@ -2893,8 +2955,10 @@ bool mangle_variable(Mangler* m, u32 var) {
         // template's is; its scopes are read in the instance around it.
         u32 around = in->parent;
         if (!put_template_name(m, d.name, m->inst, true)) return false;
-        // (One declared static is this object file's, though the generator makes it as any other.)
-        if (shared_namespace(p, p->decls.data[in->tmpl].scope) && sema_static_template(s, var, m->inst)) put_own_mark(m);
+        // (One declared static is this object file's, though the generator makes it as any other. An
+        // explicit specialization has linkage of its own: "static" on the template is not on it.)
+        const bool specialized = (d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated);
+        if (!specialized && shared_namespace(p, p->decls.data[in->tmpl].scope) && sema_static_template(s, var, m->inst)) put_own_mark(m);
         if (!put_scope(m, var, around)) return false;
     } else {
         if (binding_object) {
@@ -3456,6 +3520,14 @@ bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out) {
     s->mangled_text.append(reinterpret_cast<const char*>(out->base) + start, len);
     s->mangled.put(key, (u64{len} << 32) | at);
     return true;
+}
+
+bool sema_mangle_constant(Sema* s, u32 decl, Arena* out) {
+    const bool before = s->names_constants;
+    s->names_constants = true;
+    const bool ok = sema_mangle(s, decl, 0, out);
+    s->names_constants = before;
+    return ok;
 }
 
 bool sema_mangle_thunk(Sema* s, u32 fn, u32 inst, u32 sig, u32 sig_inst, Str access, Arena* out) {

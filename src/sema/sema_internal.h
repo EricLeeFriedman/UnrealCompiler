@@ -283,6 +283,8 @@ QualType conversion_target(Sema* s, u32 fn, u32 inst);
 u8 function_facts(Sema* s, u32 fn, u32 inst, bool* unknown);
 // Whether member function `fn` is static: it says so, or it is an allocation or deallocation function.
 bool is_static_member(Sema* s, u32 fn);
+// The functions named `name` that class definition `cls` declares itself: the first in Sema::member_fn_list, + 1, or 0.
+u32 member_functions(Sema* s, u32 cls, u32 name);
 // Adds to `out` the functions of the bases of class definition `cls` (in `inst`) that `fn` overrides.
 void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, bool* unknown, u32 depth);
 // Reports what is wrong with each declaration whatever it is used for (sema_members.cpp).
@@ -365,13 +367,19 @@ bool constant_node_image(Sema* s, u32 node, Env env, QualType type, u8* out, u64
 // The value of a constant expression. False with *why if it cannot be evaluated: Dependent if
 // that is because a template parameter has no argument.
 bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+// The same for a template's argument, which may be a floating number too; `v` as the argument it is; and argument `in`, a
+// floating number, as a parameter of type `type` holds it (false if either is no floating one).
+bool eval_arg_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+TArg arg_of_value(Sema* s, const Value& v);
+bool floating_arg(Sema* s, QualType type, const TArg& in, TArg* out);
+bool floating_type(const Sema* s, QualType t);
 // What never_constant_node found: a variable read, a call or a division by zero; or only signed
 // overflow or a shift too far, which Microsoft's mode folds in an unscoped enumeration.
 constexpr u8 kNeverConstant = 1;
 constexpr u8 kNeverArithmetic = 2;
 // Whether the expression at `node` is certainly not a constant one; false where it is one and
 // where this has no answer.
-u8 never_constant_node(Sema* s, u32 node, Env env);
+u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed = 0);
 // Whether the expression at `node` is written with numbers alone.
 bool number_expression(Sema* s, u32 node);
 // The same where a number is wanted, an array's bound or a bit-field's width: of an object of a class, what its conversion
@@ -692,6 +700,8 @@ struct PackUse {
 };
 UC_ASSERT_PLAIN_DATA(PackUse);
 // False if the node is not such an argument, or its packs have no arguments here.
+// The packs that the initializer of an init-capture pack names, "[...xs = f(args)]".
+bool body_capture_pack(Typer* t, u32 init, PackUse* out);
 bool body_pack_use(Typer* t, u32 pack_node, PackUse* out);
 // "throw x", in parentheses or not.
 bool is_throw_operand(const Parser* p, u32 node);
@@ -901,6 +911,32 @@ struct RangeFor {
 UC_ASSERT_PLAIN_DATA(RangeFor);
 // False if the statement at `node` is not one that is followed.
 bool body_range_for(Typer* t, u32 node, RangeFor* out);
+
+// __declspec(property(get=..., put=...)): an expression "o.p", "p" or "o.p[i][j]" that names one
+// calls its accessors, the indexes being their first arguments and the value put's last.
+enum : u32 { kMaxPropertyIndexes = 4 };
+struct PropertyUse {
+    u32 decl;     // the property
+    u32 inst;
+    u32 named;    // the Member or Name node that names it
+    u32 tok;      // its name, for diagnostics
+    u32 indexes[kMaxPropertyIndexes];
+    u32 index_count;
+    Expr object;  // what it is a property of: an lvalue of that class, with its qualifiers
+};
+UC_ASSERT_PLAIN_DATA(PropertyUse);
+struct PropertyCall {
+    u32 fn;
+    u32 inst;
+    Expr result;           // what the call gives
+    QualType value_type;   // put's last parameter
+};
+UC_ASSERT_PLAIN_DATA(PropertyCall);
+// Whether `node` names a property (with subscripts).
+bool body_property(Typer* t, u32 node, PropertyUse* out);
+// The accessor the use calls, chosen by overload resolution: get for the indexes, or put for the
+// indexes and then `value`. False if the property has none or none takes them.
+bool property_accessor(Typer* t, const PropertyUse& use, const Expr* value, PropertyCall* out);
 bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth);
 
 // A function called on an object: the function and the instance it is in.
@@ -1023,6 +1059,7 @@ u32 body_capture_mode(Sema* s, u32 lambda, u32 name);
 bool body_variable_instance(Typer* t, u32 node, u32* pattern, u32* inst);
 QualType body_closure_result(Typer* t, u32 lambda);
 bool body_is_init_capture(Sema* s, u32 decl);
+bool init_capture_by_reference(Sema* s, u32 decl);
 // Whether a lambda's parameters end in a C ellipsis, "[X](...) { ... }".
 bool lambda_c_variadic(Sema* s, u32 lambda);
 bool lambda_is_consteval(Sema* s, u32 lambda);
@@ -1082,6 +1119,8 @@ u32 definition_of(Sema* s, u32 fn, u32 inst);
 // "template <> UEnum* StaticEnum<EColor>() { ... }": the instance of the template it is, in
 // *inst, and the template's function; 0 if that is not known.
 u32 specialized_template(Sema* s, u32 spec, u32* inst);
+// The instance of its variable template that "template <> int v<char> = 2;" (`spec`) is, or 0.
+u32 specialized_variable(Sema* s, u32 spec);
 // The same for a member template's specialization in instance `owner` of its class template,
 // "template <> template <> int C<int>::f<int>(int)".
 u32 specialized_member_template(Sema* s, u32 spec, u32 owner, u32* inst);
@@ -1299,6 +1338,8 @@ int converts_by_function(Sema* s, QualType cls, QualType to);
 bool plain_aggregate(Sema* s, QualType record);
 int constructor_is_explicit(Sema* s, u32 fn, u32 inst);
 int const_default_inits(Sema* s, QualType type, u32 depth);
+// Whether the implicit default constructor of the class `type` is certainly deleted.
+bool implicit_default_deleted(Sema* s, QualType type);
 // The type "decltype(operand)" names, for the "decltype" at token `tok` read in `env`: from the
 // expression typer, where it is written inside a function and its operand has a type there.
 // 0 if not. *invalid if it is a function template's trailing return type and the operand is

@@ -421,6 +421,7 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
     u32 lambdas[kMaxLambdas] = {};  // the lambdas whose bodies the current node is inside
     u32 lambda_count = 0;           // may be more than are kept
     u32 callee = 0;                 // what the last call calls, "a.f" of "a.f(1)": judged with the call
+    u32 accessed = 0;               // in a program with properties, what is assigned to or subscripted, "a.p" of "a.p = 1": judged with that
     while (stack.count != 0) {
         u32 id = stack.pop();
         if (id == kLambdaEnd) {
@@ -466,8 +467,15 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
             default: break;
         }
         if (n.kind == NodeKind::Call || (n.kind == NodeKind::Paren && id == callee)) callee = n.first;
-        if (annotator.annotate != nullptr && (is_expression_word(n.kind) || n.kind == NodeKind::Call || ((n.kind == NodeKind::Member || n.kind == NodeKind::Subscript) && id != callee) || n.kind == NodeKind::Name || n.kind == NodeKind::DeclStmt ||
-                                             n.kind == NodeKind::Construct || n.kind == NodeKind::Lambda)) {
+        // (What is assigned to a property and what is in the brackets after it are arguments of its functions, so the property is
+        // no value of its own there.)
+        const bool for_property = id == accessed;
+        if (p->has_properties && (n.kind == NodeKind::Assign || n.kind == NodeKind::Subscript || (n.kind == NodeKind::Paren && for_property))) accessed = n.first;
+        const bool accessor = n.kind == NodeKind::Member || n.kind == NodeKind::Subscript;
+        const bool judged_with_another = (accessor && id == callee) || (for_property && (accessor || n.kind == NodeKind::Name || n.kind == NodeKind::Paren));
+        if (annotator.annotate != nullptr && !judged_with_another &&
+            (is_expression_word(n.kind) || accessor || n.kind == NodeKind::Call || n.kind == NodeKind::Name || n.kind == NodeKind::DeclStmt || n.kind == NodeKind::Construct ||
+             n.kind == NodeKind::Lambda)) {
             Temp note = temp_begin(out->scratch);
             put(out, annotator.annotate(annotator.context, id, annotator.function, lambdas, min_of<u32>(lambda_count, kMaxLambdas), out->scratch));
             temp_end(note);

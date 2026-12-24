@@ -1,0 +1,44 @@
+namespace v1 {
+struct B { constexpr virtual int f() const { return 1; } }; struct D : B { int k = 5; constexpr int f() const override { return k; } }; constexpr int call(const B* b) { return b->f(); } constexpr int f() { D d; const B* b = &d; return b->f() * 10 + call(&d) + (b == &d); } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace b1 {
+struct B { int q = 2; constexpr virtual int f() const { return 1; } }; struct D : B { int k = 5; constexpr int f() const override { return k; } }; constexpr int f() { D d; const B* b = &d; return b->f() + b->q * 10; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace b2 {
+struct B { int q = 2; constexpr virtual int f() const { return 1; } }; struct D : B { int k = 5; constexpr int f() const override { return k; } }; constexpr int f() { D d; const B& b = d; return b.f() + b.q * 10; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace c1 {
+struct B { int q = 2; constexpr virtual int f() const; }; constexpr int B::f() const { return 1; } struct D : B { int k = 5; constexpr int f() const override; }; constexpr int D::f() const { return k; } constexpr int f() { D d; const B& b = d; return b.f() + b.q * 10; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace c2 {
+struct B { int seen = 0; constexpr B() { seen = f(); } constexpr virtual int f() const { return 1; } constexpr int g() const { return f(); } }; struct D : B { int k = 5; constexpr D() { k = f() + seen * 10; } constexpr int f() const override { return 7; } constexpr int h() const { return B::f() * 100; } }; constexpr int f() { D d; return d.k + d.g() * 20 + d.h(); } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace c3 {
+struct I { constexpr virtual int f() const = 0; }; struct D : I { int k = 5; constexpr int f() const override { return k; } }; constexpr int use(const I& i) { return i.f(); } constexpr int f() { D d; return use(d); } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace c4 {
+struct A { constexpr virtual int f() const { return 1; } int a = 1; }; struct B { constexpr virtual int g() const { return 2; } int b = 2; }; struct C : A, B { constexpr int f() const override { return 3 + b; } constexpr int g() const override { return 6 + a; } }; struct D : C { constexpr int g() const override { return 8; } }; constexpr int call(const A& a, const B& b) { return a.f() * 10 + b.g(); } constexpr int f() { C c; D d; return call(c, c) + call(d, d) * 2; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace c5 {
+struct B { constexpr virtual int f() const { return 1; } }; struct D : B { constexpr int f() const override { return 2; } }; struct H { int x = 0; D d; B b[2]; }; constexpr int f() { H h; const B& r = h.d; const B* p = &h.b[1]; return r.f() * 10 + p->f(); } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace c6 {
+template <class T> struct B { constexpr virtual T f(T x) const { return x; } constexpr bool operator==(const B& o) const { return f(1) == o.f(1); } }; template <class T> struct D : B<T> { constexpr T f(T x) const override { return x + 4; } }; constexpr int f() { D<int> d; B<int> b; const B<int>& r = d; return r.f(3) * 10 + (r == b) + (r == d) * 2; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+namespace h16 {
+struct B { constexpr virtual int f() const { return 1; } constexpr int two() const { return f() * 2; } int q = 3; }; struct D : B { constexpr int f() const override { return B::f() + 4; } }; struct E : D { constexpr int f() const final { return D::f() * 3; } }; constexpr int f() { E e; D d; B b; const B* v[3] = {&e, &d, &b}; int s = 0; for (int i = 0; i < 3; ++i) s = s * 20 + v[i]->two(); return s; } int a_[f()]; int run() { return sizeof(a_) / 4; }
+}
+int run() {
+    unsigned r = 0;
+    r = r * 31 + static_cast<unsigned>(v1::run());
+    r = r * 31 + static_cast<unsigned>(b1::run());
+    r = r * 31 + static_cast<unsigned>(b2::run());
+    r = r * 31 + static_cast<unsigned>(c1::run());
+    r = r * 31 + static_cast<unsigned>(c2::run());
+    r = r * 31 + static_cast<unsigned>(c3::run());
+    r = r * 31 + static_cast<unsigned>(c4::run());
+    r = r * 31 + static_cast<unsigned>(c5::run());
+    r = r * 31 + static_cast<unsigned>(c6::run());
+    r = r * 31 + static_cast<unsigned>(h16::run());
+    return static_cast<int>(r);
+}

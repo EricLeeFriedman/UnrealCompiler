@@ -1,0 +1,9 @@
+// "[...xs = std::forward<A>(args)]" and "[&...xs = args]": capture packs made from the parameter pack.
+template <class T> T&& fwd(T& t) { return static_cast<T&&>(t); }
+template <class T> struct rr { using type = T; }; template <class T> struct rr<T&> { using type = T; }; template <class T> struct rr<T&&> { using type = T; };
+int g;
+struct C { int v; C(int v) : v(v) {} C(const C& o) : v(o.v) { g += 1; } C(C&& o) : v(o.v) { g += 100; o.v = 0; } ~C() { g += 10000; } };
+template <class... A> auto byfwd(A&&... a) { return [...b = fwd<A>(a)] { return (0 + ... + b.v); }; }
+template <class... A> auto bymove(A... a) { return [...b = static_cast<A&&>(a)] { return (0 + ... + b.v); }; }
+template <class... A> int byref(A&... a) { auto f = [&...b = a] { ((b.v += 1), ...); return (0 + ... + b.v); }; return f(); }
+int run() { int out = 0; { C x(1), y(2); auto k = byfwd(x, C(5)); out = k() * 1000 + x.v; auto m = bymove(x, y); out = out * 7 + m() + x.v; out = out * 7 + byref(x, y); auto n = byfwd(); out += n(); } return out * 10 + g % 100000; }

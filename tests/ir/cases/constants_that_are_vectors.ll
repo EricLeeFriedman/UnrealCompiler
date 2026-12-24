@@ -66,7 +66,6 @@ L0:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [16 x i8], align 16
   %v38 = alloca <4 x float>, align 16
   %v39 = alloca <4 x float>, align 16
   %v40 = alloca <4 x float>, align 16
@@ -199,17 +198,15 @@ L0:
   %t107 = load i32, ptr %t106, align 4
   %t108 = mul nsw i32 %t107, 1000
   %t109 = add nsw i32 %t103, %t108
-  %t110 = call <4 x float> @"?make@@YA?AT__m128@@MMMM@Z"(float 0x3FF0000000000000, float 0x4000000000000000, float 0x4008000000000000, float 0x4010000000000000)
-  store <4 x float> %t110, ptr %m0, align 1
-  %t111 = call float @"?through_reference@@YAMAEBT__m128@@@Z"(ptr %m0)
-  %t112 = fptosi float %t111 to i32
-  %t113 = mul nsw i32 %t112, 5000
-  %t114 = add nsw i32 %t109, %t113
-  %t115 = sitofp i32 4 to float
-  %t116 = fmul float 0x3FE0000000000000, %t115
-  %t117 = fptosi float %t116 to i32
-  %t118 = add nsw i32 %t114, %t117
-  ret i32 %t118
+  %t110 = call float @"?through_reference@@YAMAEBT__m128@@@Z"(ptr @"?Ramp@Constants@@3T__m128@@B")
+  %t111 = fptosi float %t110 to i32
+  %t112 = mul nsw i32 %t111, 5000
+  %t113 = add nsw i32 %t109, %t112
+  %t114 = sitofp i32 4 to float
+  %t115 = fmul float 0x3FE0000000000000, %t114
+  %t116 = fptosi float %t115 to i32
+  %t117 = add nsw i32 %t113, %t116
+  ret i32 %t117
 }
 
 define linkonce_odr dso_local <4 x float> @"?make@@YA?AT__m128@@MMMM@Z"(float %a0, float %a1, float %a2, float %a3) comdat {

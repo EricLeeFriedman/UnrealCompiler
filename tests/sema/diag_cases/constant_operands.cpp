@@ -43,3 +43,19 @@ void generic() {
     auto t = []<class T> { static_assert(sizeof(int) == 5); };
     auto v = [](auto... x) { static int a[sizeof...(x) - 1]; enum { k = sizeof...(x) - 9 }; static_assert(false); };
 }
+
+// A constant is read only where its own value is one.
+extern const int none;
+int i[none];                        // error
+const int from_plain = plain;
+int j[from_plain];                  // error
+const int from_call = not_constexpr();
+static_assert(from_call == 1);      // error
+const int chain = three;
+int k[chain];
+extern const int later;
+const int later = 2;
+int l[later];
+struct Width { constexpr operator int() const { return 3; } };
+constexpr Width width = {};
+struct Wide { int m : width; };

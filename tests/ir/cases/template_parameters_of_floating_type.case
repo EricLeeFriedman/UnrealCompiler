@@ -1,0 +1,38 @@
+// Template parameters of floating type: the number is part of the type and its name ("$A" and a float's bits, "$B" and a
+// double's), -0.0 is not 0.0, and one declared "auto" tells 1.0, 1.0f and 1 apart.
+// run: 6
+template <float F> struct S { static constexpr float v = F; float twice() { return F * 2; } };
+template <double D> double twice() { return D * 2; }
+template <double D> struct Zero { static int count; };
+template <double D> int Zero<D>::count = 0;
+template <auto V> struct Any { static int count; auto get() { return V; } };
+template <auto V> int Any<V>::count = 0;
+template <> struct S<8.0f> { static constexpr float v = 1; };
+template <class T> struct Of { static constexpr int v = 0; };
+template <float F> struct Of<S<F>> { static constexpr int v = static_cast<int>(F); };
+template <float F> float given(S<F>) { return F; }
+template <class T, T V = T(3)> T value() { return V; }
+template <double... D> double sum() { return (D + ... + 0.0); }
+struct Metres { double d; constexpr Metres(double a) : d(a) {} };
+template <Metres M> double metres() { return M.d; }
+constexpr float kHalf = 0.5f;
+template <float F> int above_one() { if constexpr (F > 1.0f) return 1; else return 2; }
+
+int run() {
+    int right = 0;
+    right += S<1.5f>::v == 1.5f && S<-2.5f>{}.twice() == -5 && twice<2.5>() == 5;
+    Zero<0.0>::count = 1;
+    Zero<-0.0>::count = 2;
+    Zero<0.0 * 1>::count += 5;
+    right += Zero<0.0>::count == 6 && Zero<-0.0>::count == 2;
+    Any<1.0>::count = 1;
+    Any<1.0f>::count = 2;
+    Any<1>::count = 3;
+    Any<0>::count = 4;
+    Any<0.0>::count = 5;
+    right += Any<1.0>::count == 1 && Any<1.0f>::count == 2 && Any<1>::count == 3 && Any<0>::count == 4 && sizeof(Any<1.0f>{}.get()) == 4;
+    right += S<4.0f + 4.0f>::v == 1 && Of<S<7.5f>>::v == 7 && given(S<3.5f>{}) == 3.5f && value<double>() == 3 && value<float, 0.25f>() == 0.25f;
+    right += sum<1.5, 2.5, 3.0>() == 7 && metres<2.5>() == 2.5;
+    right += above_one<1.5f>() == 1 && above_one<kHalf>() == 2;
+    return right;
+}

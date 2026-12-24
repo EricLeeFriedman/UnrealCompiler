@@ -46,37 +46,36 @@ L5:
 L6:
   %t19 = phi i32 [ 2, %L4 ], [ 0, %L5 ]
   %t20 = add nsw i32 %t14, %t19
-  %t21 = sitofp i64 1152921573326323713 to float
-  %t22 = load float, ptr %v21, align 4
-  %t23 = fcmp oeq float %t21, %t22
-  br i1 %t23, label %L7, label %L8
+  %t21 = load float, ptr %v21, align 4
+  %t22 = fcmp oeq float 0x43B0000020000000, %t21
+  br i1 %t22, label %L7, label %L8
 L7:
   br label %L9
 L8:
   br label %L9
 L9:
-  %t24 = phi i32 [ 4, %L7 ], [ 0, %L8 ]
-  %t25 = add nsw i32 %t20, %t24
+  %t23 = phi i32 [ 4, %L7 ], [ 0, %L8 ]
+  %t24 = add nsw i32 %t20, %t23
   br i1 true, label %L10, label %L11
 L10:
   br label %L12
 L11:
   br label %L12
 L12:
-  %t26 = phi i32 [ 8, %L10 ], [ 0, %L11 ]
-  %t27 = add nsw i32 %t25, %t26
-  %t28 = sitofp i64 1152921573326323713 to float
-  %t29 = fmul float %t28, 0x3FF0000000000000
-  %t30 = load float, ptr %v21, align 4
-  %t31 = fcmp oeq float %t29, %t30
-  br i1 %t31, label %L13, label %L14
+  %t25 = phi i32 [ 8, %L10 ], [ 0, %L11 ]
+  %t26 = add nsw i32 %t24, %t25
+  %t27 = sitofp i64 1152921573326323713 to float
+  %t28 = fmul float %t27, 0x3FF0000000000000
+  %t29 = load float, ptr %v21, align 4
+  %t30 = fcmp oeq float %t28, %t29
+  br i1 %t30, label %L13, label %L14
 L13:
   br label %L15
 L14:
   br label %L15
 L15:
-  %t32 = phi i32 [ 16, %L13 ], [ 0, %L14 ]
-  %t33 = add nsw i32 %t27, %t32
-  ret i32 %t33
+  %t31 = phi i32 [ 16, %L13 ], [ 0, %L14 ]
+  %t32 = add nsw i32 %t26, %t31
+  ret i32 %t32
 }
 

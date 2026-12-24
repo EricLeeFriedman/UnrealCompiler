@@ -858,6 +858,9 @@ def run_verify_test(args, relative):
             if expected or elsewhere or not compiles_nothing(text, skipped) or not expected_diagnostics(text, prefixes)[0]:
                 checked = True
             warn_flags = ["-Wformat", "-Wignored-attributes", "-Wunused-value", "-Wdeprecated-declarations", "-Wtautological-compare", "-Winaccessible-base", "-Wunused-result", "-Wunused-comparison"] + re.findall(r"\s(-W[\w+-]+)", run)  # (-Wformat is on in clang unless a flag turns it off)
+            # (A test run without -fms-compatibility wants the standard's errors.)
+            if "-fms-compatibility" not in run:
+                warn_flags.append("--strict")
             rc, out = run_frontend(args.ucc_frontend, folder, ir=False, check=True, warn_flags=warn_flags)
             if rc is None:
                 return "crash", out[-800:]
@@ -1112,6 +1115,8 @@ def gxx_plan(text, want, relative=""):
         return None, "dg-do " + kind
     if want == "compile" and kind not in ("compile", "assemble", "link"):
         return None, "dg-do " + kind
+    if std == 98 and need != 0:
+        return None, "asks for C++98 and needs a later one"  # (g++'s runner does not compile it either)
     std = max(std or GXX_DIR_STD.get(relative.split("/")[0], GXX_DEFAULT_STD), need)
     if std < 11:
         return None, "C++98"
@@ -1660,6 +1665,7 @@ LIBCXX_NOT_COUNTED = (
     ("pairs.pair/assign_pair_cxx03.pass.cpp", "tests the C++03 emulation mode, which the harness does not model"),
     ("charconv.msvc/test.pass.cpp", "bit_cast<double>(uint64_t) needs sizeof(uint64_t) == 8, but the machine's C library says unsigned long for uint64_t and the data model here is Windows's (long is 4 bytes); clang rejects that mix too"),
     ("numerics/bit/bit.cast/bit_cast.pass.cpp", "bit_cast<double>(std::int64_t) needs sizeof(std::int64_t) == 8, but the machine's C library says long for it and the data model here is Windows's (long is 4 bytes); clang rejects that mix too"),
+    ("localization/codecvt_unicode.pass.cpp", "the machine's headers give wchar_t 2 bytes and libc++, told it is not Windows, takes it for 4: 0x110000 in a list of wchar_t narrows, which clang rejects too"),
     ("time/time.duration/time.duration.cons/convert_overflow.pass.cpp", "std::exa needs an intmax_t of 8 bytes, but the machine's C library says long for it and the data model here is Windows's (long is 4 bytes): 10^18 is cut off, and both overloads fit"),
 )
 # What the harness makes of the machine: not Windows, as libc++'s own configuration reads it.
@@ -1804,7 +1810,15 @@ def program_tests(cache):
     return sorted(found)
 
 
+PROGRAMS_NOT_COUNTED = (
+    ("tools/lldb-server/register-reading/main.cpp", "64-bit values in a list of uint64_t, which the machine's C library says is unsigned long, 4 bytes in Windows's data model: they narrow, which clang for our target rejects too"),
+)
+
+
 def run_program_test(args, relative):
+    for tail, reason in PROGRAMS_NOT_COUNTED:
+        if relative.endswith(tail):
+            return "not-counted", reason
     path = os.path.join(args.cache, "llvm-project", relative)
     text = open(path, encoding="utf-8", errors="replace").read()
     if PROGRAM_SKIP.search("/" + relative) or PROGRAM_SKIP.search(text) or OTHER_HOST.search(text):

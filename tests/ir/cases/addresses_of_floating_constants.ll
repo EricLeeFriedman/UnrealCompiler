@@ -25,10 +25,10 @@ L0:
   %v20 = alloca float, align 4
   store float 0x3FD3333340000000, ptr %v19, align 4
   store float 0x3FE6666660000000, ptr %v20, align 4
-  %t0 = call float @"?rf@@YAMPEBM@Z"(ptr @.str.0)
+  %t0 = call float @"?rf@@YAMPEBM@Z"(ptr @"?KF@@3MB")
   %t1 = load atomic volatile float, ptr %v19 acquire, align 4
   %t2 = fcmp oeq float %t0, %t1
-  %t3 = call double @"?rd@@YANPEBN@Z"(ptr @.str.1)
+  %t3 = call double @"?rd@@YANPEBN@Z"(ptr @"?KG@@3NB")
   %t4 = load atomic volatile float, ptr %v20 acquire, align 4
   %t5 = fpext float %t4 to double
   %t6 = fcmp oeq double %t3, %t5
@@ -36,7 +36,7 @@ L0:
   %t8 = mul nsw i32 %t7, 2
   %t9 = zext i1 %t2 to i32
   %t10 = add nsw i32 %t9, %t8
-  %t11 = call double @"?rd@@YANPEBN@Z"(ptr @.str.2)
+  %t11 = call double @"?rd@@YANPEBN@Z"(ptr @"?KH@@3NB")
   %t12 = fcmp oeq double %t11, 0x4000000000000000
   %t13 = zext i1 %t12 to i32
   %t14 = mul nsw i32 %t13, 4
@@ -44,9 +44,9 @@ L0:
   ret i32 %t15
 }
 
-@.str.0 = private unnamed_addr constant [4 x i8] c"\9A\99\99>", align 4
+@"?KF@@3MB" = internal constant [4 x i8] c"\9A\99\99>", align 4
 
-@.str.1 = private unnamed_addr constant [8 x i8] c"\00\00\00`ff\E6?", align 8
+@"?KG@@3NB" = internal constant [8 x i8] c"\00\00\00`ff\E6?", align 8
 
-@.str.2 = private unnamed_addr constant [8 x i8] c"\00\00\00\00\00\00\00@", align 8
+@"?KH@@3NB" = internal constant [8 x i8] c"\00\00\00\00\00\00\00@", align 8
 

@@ -1,0 +1,10 @@
+// A specialization in an unnamed namespace is this object file's own, const or not.
+namespace {
+template <class T> int a = 1;
+template <> int a<int> = 2;
+template <class T> const int c = 3;
+template <> const int c<int> = 4;
+}
+template <class T> const int d = 5;
+template <> const int d<int> = 6;
+int run() { return a<int> * 100 + c<int> * 10 + d<int>; }

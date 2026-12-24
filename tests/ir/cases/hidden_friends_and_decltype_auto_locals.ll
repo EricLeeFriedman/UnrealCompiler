@@ -30,7 +30,7 @@ L0:
   %t7 = load i32, ptr %v63, align 4
   %t8 = add nsw i32 %t7, 200
   store i32 %t8, ptr %v63, align 4
-  %t9 = icmp eq ptr @.str.0, @.str.0
+  %t9 = icmp eq ptr @"?nothing@@3QEAUincomplete@@EA", @"?nothing@@3QEAUincomplete@@EA"
   %t10 = zext i1 %t9 to i32
   %t11 = mul nsw i32 %t10, 1000
   %t12 = load i32, ptr %v63, align 4
@@ -119,7 +119,7 @@ L0:
 
 $"?bumped@counter@@QEAA@XZ" = comdat any
 
-@.str.0 = private unnamed_addr constant [8 x i8] c"\00\00\00\00\00\00\00\00", align 8
+@"?nothing@@3QEAUincomplete@@EA" = internal constant [8 x i8] c"\00\00\00\00\00\00\00\00", align 8
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

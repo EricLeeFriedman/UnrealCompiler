@@ -518,7 +518,7 @@ def tests(bin_dir, info, out):
                              "--ucc-server", b("ucc-server")], {})
     t["exec.workers"] = ([py, str(REPO / "tests/exec/worker_test.py"), "--ucc-build", b("ucc-build"), "--shim", b("ucc-shim"),
                           "--compiler", b("ucc_fake_compiler")], {})
-    t["objrun"] = ([py, str(REPO / "tests/objrun/objrun_test.py"), b("ucc-objrun"), "--backend", b("ucc-backend")], {"skip": "SKIPPED:"})
+    t["objrun"] = ([py, str(REPO / "tests/objrun/objrun_test.py"), b("ucc-objrun"), "--backend", b("ucc-backend")], {"skip": "SKIPPED:", "timeout": 300})
     t["bench.data"] = ([py, str(REPO / "tests/bench/data_bench_test.py"), b("data_bench"), "--objrun", b("ucc-objrun"), "--backend", b("ucc-backend")], {"timeout": 600})
     t["bench.vector"] = ([py, str(REPO / "tests/bench/data_bench_test.py"), b("vector_bench"), "--program", "vector", "--objrun", b("ucc-objrun"),
                           "--backend", b("ucc-backend")],

@@ -34,6 +34,11 @@ declare void @exit(i32)
 
 PASSES = "ipfrlbudtjhwsacmk"  # (docs/backend/optimizer.md)
 WIDTHS = [1, 1, 2, 3, 5, 7, 8, 8, 9, 13, 16, 16, 17, 24, 25, 31, 32, 32, 32, 32, 33, 40, 45, 48, 57, 63, 64, 64, 64, 64, 65, 100, 128]
+X86 = {"<16 x i8>": [("sse2.packuswb.128", "<8 x i16>", "<8 x i16>"), ("ssse3.pshuf.b.128", "<16 x i8>", "<16 x i8>"), ("sse41.pblendvb", *["<16 x i8>"] * 3)],
+       "<8 x i16>": [("sse2.pmulhu.w", "<8 x i16>", "<8 x i16>"), ("sse2.packssdw.128", "<4 x i32>", "<4 x i32>"), ("sse2.psrai.w", "<8 x i16>", "i32")],
+       "<4 x i32>": [("sse2.pmadd.wd", "<8 x i16>", "<8 x i16>"), ("ssse3.phadd.d.128", "<4 x i32>", "<4 x i32>"), ("sse2.pslli.d", "<4 x i32>", "i32")],
+       "<4 x float>": [("sse.min.ps", "<4 x float>", "<4 x float>"), ("sse.max.ps", "<4 x float>", "<4 x float>"), ("sse.min.ss", "<4 x float>", "<4 x float>")],
+       "<2 x double>": [("sse2.min.pd", "<2 x double>", "<2 x double>"), ("sse2.max.pd", "<2 x double>", "<2 x double>"), ("sse3.hadd.pd", "<2 x double>", "<2 x double>")]}
 VECTORS = {"<16 x i8>": (16, "i8"), "<8 x i16>": (8, "i16"), "<4 x i32>": (4, "i32"), "<2 x i64>": (2, "i64"), "<4 x float>": (4, "float"), "<2 x double>": (2, "double")}
 MASKS = {f"<{n} x i1>": n for n in (2, 4, 8, 16)}
 FLOATS = {"float": 32, "double": 64}
@@ -211,8 +216,18 @@ class Module:
         self.declared.add(f"declare {type} @llvm.{name}.{suffix}({types})")
         return self.add(f"call {type} @llvm.{name}.{suffix}({', '.join(operands)})", type)
 
+    def processor(self, type):
+        """An instruction of the processor by its own name, most of which write over their first operand."""
+        name, *types = self.r.choice(X86[type])
+        self.declared.add(f"declare {type} @llvm.x86.{name}({', '.join(types)})")
+        values = ", ".join(f"{t} {self.value(t, .1)}" if t in VECTORS else f"{t} {self.r.randrange(8)}" for t in types)
+        return self.add(f"call {type} @llvm.x86.{name}({values})", type)
+
     def arithmetic(self, type):
         r = self.r
+        if type in X86 and r.random() < .15:
+            self.processor(type)
+            return
         if type in VECTORS or type in FLOATS:
             count, element = VECTORS.get(type, (0, type))
             if element in FLOATS:
@@ -282,13 +297,41 @@ class Module:
             self.count += 1
             place = f"%p{self.count}"
             self.lines.append(f"  {place} = getelementptr inbounds i8, ptr @memory, i64 {index}")
-        if r.random() < .5:
+        if type in VECTORS and r.random() < .4:
+            self.half(type, place)
+        elif r.random() < .5:
             self.add(f"load {type}, ptr {place}, align 1", type)
         else:
             v = self.value(type)
             if self.is_float(type):
                 v = self.bits(v, type)
             self.lines.append(f"  store {type} {v}, ptr {place}, align 1")
+
+    def half(self, type, place):
+        """Half a vector loaded, with zeroes or half of another put beside it, or half of one stored (or some other lanes)."""
+        r = self.r
+        count, element = VECTORS[type]
+        few = count // 2
+        short = f"<{few} x {element}>"
+        lanes = lambda numbers: "<" + ", ".join("i32 " + str(n) for n in numbers) + ">"
+        if r.random() < .5:
+            v = self.value(type, .05)
+            if self.is_float(type):
+                v = self.bits(v, type)
+            first = r.choice((0, few))
+            order = [r.randrange(count) for _ in range(few)] if r.random() < .25 else range(first, first + few)
+            part = self.add(f"shufflevector {type} {v}, {type} poison, <{few} x i32> {lanes(order)}")
+            self.lines.append(f"  store {short} {part}, ptr {place}, align 1")
+            return
+        part = self.add(f"load {short}, ptr {place}, align 1")
+        wide = self.add(f"shufflevector {short} {part}, {short} poison, <{count} x i32> {lanes([*range(few)] + ['poison'] * few)}")
+        for _ in range(r.choice((1, 1, 2))):
+            other = f"<{', '.join([element + ' poison'] * few + [element + ' ' + ('0.0' if element in FLOATS else '0')] * few)}>" if r.random() < .5 else self.value(type, .2)
+            if r.random() < .6:
+                self.add(f"shufflevector {type} {wide}, {type} {other}, <{count} x i32> {lanes([*range(few), *range(count + few, 2 * count)])}", type)
+            else:
+                other = self.value(type, .2)
+                self.add(f"shufflevector {type} {other}, {type} {wide}, <{count} x i32> {lanes([*range(few), *range(count, count + few)])}", type)
 
     def pointer(self):
         """Where 64 bytes are that a function may use: known, or read from memory."""

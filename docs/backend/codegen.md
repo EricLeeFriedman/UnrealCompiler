@@ -40,6 +40,8 @@ parts are, what is not generated yet, and how it is tested.
   the first when something in the loop jumps to it. Each time around then takes one jump instead of two, and a processor
   gets past one taken jump in a cycle at most. What is done only on a way out of the loop, and is jumped over otherwise, goes to the end of the function. Only innermost
   loops of up to 1024 bytes, in functions without exceptions.
+- **Two loops that start with the same block**, one in the other, are told apart by a phi that stays as it is on the inner one's
+  way back (`inner_end` in `cg_analyze.cpp`), so what the inner one uses counts for more and it is the one that is turned.
 - **Names for registers**: the low bits of a value are its own register under another name. A value made only for such a name
   gets a register of its own only when the name has one too (`loses_its_name`), or it would be given away too early.
 - **What a later block passes to a call** is made in the call's register too (`passed_registers`), as in `if (p) Free(p)`: also in one that
@@ -86,6 +88,7 @@ reads them is part of the conversion (`casts_part`).
 
 **A select** is one `blendvps`, `blendvpd` or `pblendvb` with SSE4.1, which reads its mask in `xmm0`. An instruction that
 writes over one of its operands makes its result there, also when what follows in another block wants it (`made_in_place`).
+So a loop's running minimum, whose old value ends there, takes one register (`intrinsic_in_place`).
 
 **Shuffles** are matched to one instruction, then to two or three on each half or source, and with
 SSSE3 to `pshufb`. What nothing matches is made a lane at a time (`cg_lane.cpp`), as are operations
@@ -96,6 +99,10 @@ needed, for the upper half or for `pshufb`'s unused lanes, an innermost loop kee
 
 **Out of vectors.** The first element of an integer vector is stored from the vector's register (`store_element`). The signs of
 `x | (y & 0x20)`, which is how text is tested for ASCII, are those of `x`, and taken from it (`take_signs_early`).
+
+**Halves.** 8 bytes loaded into the lower half of a vector are one `movsd`, which reads memory itself and leaves zeroes above,
+so a shuffle that puts zeroes there is dropped (`widens_half`, `zeroes_above`). Half of a vector is stored from its register, by `movsd`
+or `movhps` (`store_part`). A vector of 8 bytes in the frame is read as 8: 16 would wait for the store that put it there (`is_half`).
 
 ## What is not generated yet
 
@@ -114,7 +121,8 @@ written.
 - **Calling conventions that are not Windows ones** (`swiftcall`, `preserve_none`, `sysv_abi`, `__regcall`).
 - **Rare forms:** `inalloca`, `preallocated` and `nest` arguments, `getelementptr` with a vector of
   pointers or indices, assembly at the top of a module, the difference of two blocks' addresses
-  outside a variable, more than 4 GB of initialized data. No module of our frontend or of clang's
+  outside a variable, more than 4 GB of initialized data, vectors of more than 64 bits made of `i2` or the like in memory
+  or as an integer (smaller ones are packed and unpacked: `pack_lanes`). No module of our frontend or of clang's
   tests for x64 Windows has the `getelementptr`.
 
 **Wider vectors.** The census of Unreal's modules ([ir-census.md](ir-census.md)) has no vector over

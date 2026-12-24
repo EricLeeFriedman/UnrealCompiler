@@ -119,8 +119,40 @@ void store_mask(FnCg* c, const Mem& m, Reg from, u32 count) {
 
 namespace {
 
+// A packed vector of i2, i7, i12 or the like, 64 bits at most, to whole bytes for each element, and back.
+void unpack_lanes(FnCg* c, const Mem& to, const Mem& from, const VecInfo& v) {
+    Asm* a = &c->a;
+    const Mem whole = frame_mem(c, temp_slot(c, 16));
+    copy_mem(c, whole, from, (v.count * v.bits + 7) / 8);
+    for (u32 k = 0; k < v.count; k++) {
+        mov_rm(a, 8, SCRATCH, whole);
+        if (const u32 above = 64 - (k + 1) * v.bits) shift_ri(a, SH_SHL, 8, SCRATCH, static_cast<u8>(above));
+        shift_ri(a, SH_SHR, 8, SCRATCH, static_cast<u8>(64 - v.bits));
+        mov_mr(a, v.stride, mem_plus(to, static_cast<i32>(k * v.stride)), SCRATCH);
+    }
+}
+void pack_lanes(FnCg* c, const Mem& to, const Mem& from, const VecInfo& v) {
+    Asm* a = &c->a;
+    const Mem whole = frame_mem(c, temp_slot(c, 16));
+    Reg sum = take_g(c);
+    alu_rr(a, ALU_XOR, 4, sum, sum);
+    for (u32 k = v.count; k-- > 0;) {
+        const Mem lane = mem_plus(from, static_cast<i32>(k * v.stride));
+        if (v.stride < 4) x_rm(a, v.stride == 1 ? X_MOVZX8 : X_MOVZX16, SCRATCH, lane);
+        else mov_rm(a, v.stride, SCRATCH, lane);
+        shift_ri(a, SH_SHL, 8, SCRATCH, static_cast<u8>(64 - v.bits));
+        shift_ri(a, SH_SHR, 8, SCRATCH, static_cast<u8>(64 - v.bits));
+        shift_ri(a, SH_SHL, 8, sum, static_cast<u8>(v.bits));
+        alu_rr(a, ALU_OR, 8, sum, SCRATCH);
+    }
+    mov_mr(a, 8, whole, sum);
+    copy_mem(c, to, whole, (v.count * v.bits + 7) / 8);
+}
+
 // Eight or fewer bits of a packed vector of i1 to a byte for each, and back.
-void unpack_bools(FnCg* c, const Mem& to, const Mem& from, u32 count) {
+void unpack_vector(FnCg* c, const Mem& to, const Mem& from, const VecInfo& v) {
+    if (v.bits != 1) return unpack_lanes(c, to, from, v);
+    const u32 count = v.count;
     Asm* a = &c->a;
     for (u32 k = 0; k < count; k++) {
         x_rm(a, X_MOVZX8, SCRATCH, mem_plus(from, static_cast<i32>(k / 8)));
@@ -129,7 +161,9 @@ void unpack_bools(FnCg* c, const Mem& to, const Mem& from, u32 count) {
         mov_mr(a, 1, mem_plus(to, static_cast<i32>(k)), SCRATCH);
     }
 }
-void pack_bools(FnCg* c, const Mem& to, const Mem& from, u32 count) {
+void pack_vector(FnCg* c, const Mem& to, const Mem& from, const VecInfo& v) {
+    if (v.bits != 1) return pack_lanes(c, to, from, v);
+    const u32 count = v.count;
     Asm* a = &c->a;
     Reg sum = take_g(c);
     for (u32 k = 0; k < count; k += 8) {
@@ -146,15 +180,15 @@ void pack_bools(FnCg* c, const Mem& to, const Mem& from, u32 count) {
 
 }  // namespace
 
-void gen_bool_vector_load(FnCg* c, u32 i, const Inst& inst) {
+void gen_packed_vector_load(FnCg* c, u32 i, const Inst& inst) {
     Mem from = use_address(c, inst.a);
-    unpack_bools(c, def_mem(c, i), from, vec_info(c, inst.type).count);
+    unpack_vector(c, def_mem(c, i), from, vec_info(c, inst.type));
     consume_address(c, inst.a);
 }
 
-void gen_bool_vector_store(FnCg* c, const Inst& inst) {
+void gen_packed_vector_store(FnCg* c, const Inst& inst) {
     Mem to = use_address(c, inst.b);
-    pack_bools(c, to, use_mem(c, inst.a, inst.type), vec_info(c, inst.type).count);
+    pack_vector(c, to, use_mem(c, inst.a, inst.type), vec_info(c, inst.type));
     consume(c, inst.a);
     consume_address(c, inst.b);
 }
@@ -164,7 +198,7 @@ void gen_bitcast(FnCg* c, u32 i, const Inst& inst) {
     check_whole_bytes(c, inst.b);
     const TyInfo to_type = type_info(c, inst.type), from_type = type_info(c, inst.b);
     const bool from_mask = is_mask(from_type), to_mask = is_mask(to_type);
-    const bool from_bools = !from_mask && is_vector(c, inst.b) && vec_info(c, inst.b).bits == 1, to_bools = !to_mask && is_vector(c, inst.type) && vec_info(c, inst.type).bits == 1;
+    const bool from_bools = is_packed_vector(c, inst.b), to_bools = is_packed_vector(c, inst.type);
     if (from_mask && to_type.cls == C_GPR) {
         Reg mask = use_last(c, inst.a, inst.b);
         Reg to = def_reg(c, i);
@@ -196,11 +230,11 @@ void gen_bitcast(FnCg* c, u32 i, const Inst& inst) {
     }
     if (from_bools) {
         Mem packed = frame_mem(c, temp_slot(c, max_of(from_type.store + 8, 16u)));
-        pack_bools(c, packed, from, vec_info(c, inst.b).count);
+        pack_vector(c, packed, from, vec_info(c, inst.b));
         from = packed;
     }
     if (to_bools) {
-        unpack_bools(c, def_mem(c, i), from, vec_info(c, inst.type).count);
+        unpack_vector(c, def_mem(c, i), from, vec_info(c, inst.type));
     } else if (to_type.cls == C_MEM) {
         copy_mem(c, def_mem(c, i), from, to_type.store);
     } else {

@@ -1383,14 +1383,26 @@ u32 store_unwind(Codegen* cg, const Unwind& u) {
 
 namespace {
 
-// Whether no other block starts between those from position `first` to `last`, wherever they went.
-bool are_together(const FnCg* c, u32 first, u32 last, u32 start, u32 end) {
-    if (!c->is_turned) return true;
-    for (u32 k = 0; k < c->order_count; k++) {
-        const u32 at = c->block_start[c->order[k]];
-        if ((k < first || k > last) && at >= start && at < end) return false;
+struct Span { u32 start, end; };
+UC_ASSERT_PLAIN_DATA(Span);
+
+// Where the code of the blocks from position `first` to `last` is, now that loops were turned and blocks went to the end of
+// the function: `spans`, with room for each block, in the order of the code. How many there are.
+u32 spans_of(const FnCg* c, const u32* starts, u32 first, u32 last, Span* spans) {
+    u32 count = 0;
+    for (u32 k = first; k <= last; k++) {
+        const u32 start = c->block_start[c->order[k]];
+        const u32 next = *std::upper_bound(starts, starts + c->order_count + 1, start);
+        const u32 end = start < c->body_end ? min_of(next, c->body_end) : next;
+        if (start < end) spans[count++] = Span{start, end};
     }
-    return start < end;
+    std::sort(spans, spans + count, [](const Span& x, const Span& y) { return x.start < y.start; });
+    u32 kept = 0;
+    for (u32 k = 0; k < count; k++) {
+        if (kept && spans[k].start <= spans[kept - 1].end) spans[kept - 1].end = max_of(spans[kept - 1].end, spans[k].end);
+        else spans[kept++] = spans[k];
+    }
+    return kept;
 }
 
 void patch32(Asm* a, u32 offset, u32 value) { memcpy(a->start + offset, &value, 4); }
@@ -1398,6 +1410,15 @@ void patch32(Asm* a, u32 offset, u32 value) { memcpy(a->start + offset, &value, 
 // Where each variable of the program is, now that every block has its place. `shift`: the size of the prologue.
 void write_var_places(FnCg* c, u32 shift) {
     const DebugVar* vars = c->m->debug_vars.data + c->f->first_debug_var;
+    u32* starts = nullptr;  // of the blocks, in the order of the code, and where it ends
+    Span* spans = nullptr;
+    if (c->is_turned && c->f->debug_var_count) {
+        starts = push_array<u32>(c->scratch, u64{c->order_count} + 1);
+        spans = push_array<Span>(c->scratch, c->order_count);
+        for (u32 k = 0; k < c->order_count; k++) starts[k] = c->block_start[c->order[k]];
+        starts[c->order_count] = asm_at(&c->a);
+        std::sort(starts, starts + c->order_count);
+    }
     for (u32 i = 0; i < c->f->debug_var_count; i++) {
         VarPlace place = {};
         place.node = vars[i].node;
@@ -1418,14 +1439,37 @@ void write_var_places(FnCg* c, u32 shift) {
             const Var& var = c->vars[v.var];
             slot = var.slot;
             const bool in_register = var.reg != NO_REG && !var.gaps && var.first <= var.last;
-            const u32 next = var.last + 1, start = in_register ? c->block_start[c->order[var.first]] : 0;
-            const u32 end = in_register && next < (c->parts.count ? c->parts[0].last : c->order_count) ? c->block_start[c->order[next]] : c->body_end;
-            if (in_register && are_together(c, var.first, var.last, start, end)) {
+            u32 count = in_register;
+            Span only = {};
+            if (in_register && c->is_turned) {
+                count = spans_of(c, starts, var.first, var.last, spans);
+                if (count) only = spans[0];
+            } else if (in_register) {
+                const u32 next = var.last + 1;
+                only.start = c->block_start[c->order[var.first]];
+                only.end = next < (c->parts.count ? c->parts[0].last : c->order_count) ? c->block_start[c->order[next]] : c->body_end;
+            }
+            if (count) {
                 place.reg = var.reg;
                 place.size = static_cast<u8>(type_info(c, var.type).store);
                 place.is_float = var.cls == C_XMM;
-                place.start = shift + start;
-                place.end = shift + end;
+                place.start = shift + only.start;
+                place.end = shift + only.end;
+            }
+            if (count > 1 && !near) {
+                place.reg = VAR_IN_RANGES;
+                place.first_range = c->cg->var_ranges.count;
+                place.range_count = count;
+                for (u32 k = 0; k < count; k++) {
+                    VarRange range = {};
+                    range.var = i;
+                    range.start = shift + spans[k].start;
+                    range.end = shift + spans[k].end;
+                    range.size = place.size;
+                    range.reg = var.reg;
+                    range.is_float = place.is_float;
+                    c->cg->var_ranges.push(range);
+                }
             }
         }
         if (near) {

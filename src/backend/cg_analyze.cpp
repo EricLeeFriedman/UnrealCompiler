@@ -203,6 +203,32 @@ bool is_whole_register(FnCg* c, Operand o) {
     return (inst.type == T_FLOAT || inst.type == T_DOUBLE) && inst.op >= OP_FADD && inst.op <= OP_FDIV;
 }
 
+// Whether vector constant `o` is zeroes, but for elements that may be anything.
+bool is_zero_or_any(FnCg* c, Operand o, u32 count) {
+    if (op_kind(o) != OPK_CONST || c->m->consts[op_payload(o)].kind != CK_AGG) return false;
+    const Operand* elements = c->m->const_elems.data + c->m->consts[op_payload(o)].bits;
+    for (u32 k = 0; k < count; k++) {
+        if (op_kind(elements[k]) == OPK_IMM ? op_imm_value(elements[k]) != 0 : op_kind(elements[k]) != OPK_CONST) return false;
+        if (op_kind(elements[k]) == OPK_IMM) continue;
+        const Const& e = c->m->consts[op_payload(elements[k])];
+        if (e.kind != CK_ZERO && e.kind != CK_UNDEF && e.kind != CK_POISON && ((e.kind != CK_INT && e.kind != CK_FP) || e.bits != 0)) return false;
+    }
+    return true;
+}
+
+// Whether shuffle `inst` puts zeroes above 8 bytes that were loaded with zeroes above.
+bool zeroes_above(FnCg* c, const Inst& inst) {
+    const u32* x = c->extra + inst.a;
+    if (!is_value(x[0]) || inst.type != x[2] || op_kind(x[1]) != OPK_CONST || c->m->consts[op_payload(x[1])].kind != CK_ZERO) return false;
+    const Inst& low = inst_at(c, op_payload(x[0]) - 1);
+    if (low.op != OP_SHUFFLEVECTOR || !widens_half(c, low)) return false;
+    const u32 count = static_cast<u32>(c->m->types.data[inst.type].count);
+    for (u32 k = 0; k < count; k++) {
+        if (x[3 + k] != ~0u && (k < count / 2 ? x[3 + k] != k : x[3 + k] < count / 2)) return false;
+    }
+    return true;
+}
+
 // What `inst` is another name for: the vector whose bytes it gives another type, or whose lowest element, a
 // floating-point number, it is. An xmm register holds all of them alike. 0: it is a value of its own.
 Operand other_name_of(FnCg* c, const Inst& inst) {
@@ -211,6 +237,7 @@ Operand other_name_of(FnCg* c, const Inst& inst) {
         i64 at = 0;
         return is_undef(c, x[0]) && type_info(c, inst.type).cls == C_XMM && const_int(c, x[2], x[3], &at) && at == 0 && is_whole_register(c, x[1]) ? x[1] : 0;
     }
+    if (inst.op == OP_SHUFFLEVECTOR) return zeroes_above(c, inst) ? c->extra[inst.a] : 0;
     if (!is_value(inst.a)) return 0;
     if (inst.op == OP_BITCAST) {
         const TyInfo to = type_info(c, inst.type), from = type_info(c, inst.b);
@@ -498,6 +525,14 @@ void drop_names(FnCg* c) {
         if (inst.op == OP_SHUFFLEVECTOR) {
             u32* x = c->extra + inst.a;
             const u32 count = static_cast<u32>(c->m->types.data[inst.type].count), from = static_cast<u32>(c->m->types.data[x[2]].count);
+            for (u32 s = 0; s < 2; s++) {
+                if (is_zero_or_any(c, x[s], from)) x[s] = op_const(C_ZERO);
+            }
+            if (const Operand of = other_name_of(c, inst)) {
+                if (!names) names = push_array_zero<u32>(c->scratch, n);
+                names[i] = of;
+                continue;
+            }
             if (type_info(c, x[2]).cls != C_XMM || type_info(c, inst.type).cls != C_XMM || from > 32) continue;
             u32 lanes[2] = {};
             for (u32 k = 0; k < count; k++) {
@@ -511,6 +546,7 @@ void drop_names(FnCg* c) {
             continue;
         }
         if (inst.op != OP_BITCAST && inst.op != OP_EXTRACTELEMENT && inst.op != OP_INSERTELEMENT) continue;
+        if (inst.op == OP_INSERTELEMENT && is_zero_or_any(c, c->extra[inst.a], static_cast<u32>(c->m->types.data[inst.type].count))) c->extra[inst.a] = op_const(C_ZERO);
         const Operand of = other_name_of(c, inst);
         if (inst.op == OP_INSERTELEMENT && of) c->values[op_payload(of) - 1].size = 16;
         if (!of) continue;
@@ -633,6 +669,25 @@ struct Analysis {
     u32* access_type;   // by alloca: the type it is loaded and stored as; ~0: not only loaded and stored whole
 };
 
+// The end of a loop inside `loop` that has the same start, as two loops have when the outer one's own start is left out: a
+// phi that is itself on some of the ways back, all of them before the others, is what only the outer loop changes. Or `loop.last`.
+u32 inner_end(FnCg* c, const Loop& loop) {
+    const Block& head = c->blocks[c->order[loop.first]];
+    for (u32 i = head.first_inst; c->insts[i].op == OP_PHI; i++) {
+        const Inst& phi = c->insts[i];
+        u32 same = 0, other = NO_BLOCK;  // the last way back on which it stays, and the first on which it does not
+        for (u32 k = 0; k < phi.b; k++) {
+            const u32 from = c->position[c->extra[phi.a + 2 * k + 1]];
+            if (from == ~0u || from < loop.first) continue;
+            if (c->extra[phi.a + 2 * k] == op_value(i + 1)) same = max_of(same, from);
+            else other = min_of(other, from);
+        }
+        if (same >= loop.first && other != NO_BLOCK && same < other) return same;
+    }
+    return loop.last;
+}
+
+// (A loop comes right after one in it that has the same start.)
 void find_loops(Analysis* an) {
     FnCg* c = an->c;
     an->loops.init(c->scratch);
@@ -648,6 +703,15 @@ void find_loops(Analysis* an) {
             }
             an->loops.push(Loop{head, k});
         });
+    }
+    for (u32 n = 0; n < an->loops.count; n++) {
+        const Loop loop = an->loops[n];
+        const u32 last = inner_end(c, loop);
+        if (last == loop.last) continue;
+        an->loops[n].last = last;
+        an->loops.push(loop);
+        for (u32 k = an->loops.count - 1; k > n + 1; k--) std::swap(an->loops[k], an->loops[k - 1]);
+        n++;
     }
 }
 
@@ -718,8 +782,9 @@ void find_loop_depths(Analysis* an) {
     u32* starts = push_array_zero<u32>(c->scratch, u64{c->order_count} + 1);  // by position: how many loops start before it
     for (const Loop& loop : an->loops) starts[loop.first + 1] = 1;
     for (u32 k = 1; k <= c->order_count; k++) starts[k] += starts[k - 1];
-    for (const Loop& loop : an->loops) {
-        if (starts[loop.last + 1] != starts[loop.first + 1]) continue;
+    for (u32 n = 0; n < an->loops.count; n++) {
+        const Loop loop = an->loops[n];
+        if (starts[loop.last + 1] != starts[loop.first + 1] || (n && an->loops[n - 1].first == loop.first)) continue;
         c->block_flags[c->order[loop.first]] |= BF_LOOP;
         if (loop.first != loop.last) c->inner_loops.push(loop);
     }
@@ -879,6 +944,13 @@ bool lanes_from_memory(const Analysis* an, u32 i, u32 written) {
            (is_value(load.a) ? inst_at(c, op_payload(load.a) - 1).op != OP_ALLOCA : op_kind(load.a) == OPK_GLOBAL && symbol_is_plain(c, op_payload(load.a)));
 }
 
+// Whether `store` can take what it stores from the vector a shuffle takes it from.
+bool stores_part(FnCg* c, const Inst& store) {
+    if (store.op != OP_STORE || (store.flags & (MEM_VOLATILE | MEM_ORDER)) || (is_value(store.b) && inst_at(c, op_payload(store.b) - 1).op == OP_ALLOCA)) return false;
+    const TyInfo ti = type_info(c, store.type);
+    return ti.cls == C_MEM && (ti.store == 4 || ti.store == 8) && !is_mask(ti);
+}
+
 // Whether load `i` can be part of the instruction that uses its value: one with a form that reads memory,
 // not far, with nothing before it that writes any.
 bool used_from_memory(const Analysis* an, u32 i, u32 written) {
@@ -888,6 +960,7 @@ bool used_from_memory(const Analysis* an, u32 i, u32 written) {
     if (at > written || at - i > FAR || (load.flags & (MEM_VOLATILE | MEM_ORDER)) || (is_value(load.a) && inst_at(c, op_payload(load.a) - 1).op == OP_ALLOCA)) return false;
     const Inst& user = inst_at(c, by);
     const TyInfo& ti = type_info(c, load.type);
+    if (user.op == OP_SHUFFLEVECTOR && widens_half(c, user)) return c->extra[user.a] == op_value(i + 1);
     if ((ti.cls != C_GPR && ti.cls != C_XMM) || is_mask(ti)) return false;
     if (c->values[i].size != ti.size) return false;  // (wanted wider than it is in memory)
     if (ti.kind == TY_VECTOR) return is_aligned_16(c, load) && reads_vector(c, user, op_value(i + 1));
@@ -1006,7 +1079,8 @@ void fold_addresses(Analysis* an) {
             if (inst.op == OP_SHUFFLEVECTOR && v->uses == 1 && an->only_user[i] != ~0u && !(v->flags & VF_CROSS)) {
                 VectorPart part = {};
                 const u32 by = an->only_user[i];
-                if (by - i <= FAR_FOR_LANES && casts_part(c, inst_at(c, by)) && part_of_vector(c, inst, &part)) v->flags |= VF_DEFERRED;
+                const Inst& user = inst_at(c, by);
+                if (by - i <= FAR_FOR_LANES && (casts_part(c, user) || stores_part(c, user)) && part_of_vector(c, inst, &part)) v->flags |= VF_DEFERRED;
                 continue;
             }
             if ((inst.op == OP_ICMP || inst.op == OP_FCMP) && v->uses == 1 && an->only_user[i] != ~0u && !(v->flags & VF_CROSS) && !is_vector(c, inst.type)) {
@@ -1423,7 +1497,7 @@ Operand first_operand(FnCg* c, const Inst& inst) {
     if (inst.op == OP_CALL) {
         const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
         const u32 which = called_intrinsic(c, call);
-        return which && intrinsic_blends(which) ? reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS)->value : 0;
+        return which && intrinsic_in_place(which) ? reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS)->value : 0;
     }
     // (Of two that may change places, not the one that is there for longer: "mask & (n + 1)".)
     const bool swaps = inst.op == OP_ADD || inst.op == OP_MUL || inst.op == OP_AND || inst.op == OP_OR || inst.op == OP_XOR || inst.op == OP_FADD || inst.op == OP_FMUL;

@@ -135,7 +135,10 @@ u32 x86_registers(u32 entry) {
     }
 }
 
-bool x86_blends(u32 entry) { return X86_ENTRIES[entry].shape == XI_BLEND; }
+bool x86_in_place(u32 entry) {
+    const u8 shape = X86_ENTRIES[entry].shape;
+    return shape == XI_BLEND || shape == XI_TWO || shape == XI_TWO_BYTE || shape == XI_ONE || shape == XI_ONE_BYTE;
+}
 
 bool x86_takes_signs(u32 entry) {
     const X86Entry& e = X86_ENTRIES[entry];

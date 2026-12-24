@@ -541,15 +541,19 @@ Mem data_address(FnCg* c, Operand o, u16 flags) {
     return m;
 }
 
-// A vector of i1 that is a byte for each in the frame.
-bool is_bool_vector(FnCg* c, TypeId t) { return is_vector(c, t) && type_info(c, t).cls == C_MEM && vec_info(c, t).bits == 1; }
-
 }  // namespace
+
+bool is_packed_vector(FnCg* c, TypeId t) {
+    if (!is_vector(c, t) || type_info(c, t).cls != C_MEM) return false;
+    const VecInfo v = vec_info(c, t);
+    return v.kind == TY_INT && v.bits % 8;
+}
 
 void check_whole_bytes(FnCg* c, TypeId t) {
     if (!is_vector(c, t)) return;
     const VecInfo v = vec_info(c, t);
-    if (v.kind == TY_INT && v.bits % 8 && v.bits != 1) cg_fail(c, "a vector of i%u read as its bits, or in memory", v.bits);
+    const bool fits = v.bits == 1 || (v.count * v.bits <= 64 && std::has_single_bit(v.stride) && v.stride <= 8);
+    if (v.kind == TY_INT && v.bits % 8 && !fits) cg_fail(c, "a vector of i%u read as its bits, or in memory", v.bits);
 }
 
 void gen_load(FnCg* c, u32 i, const Inst& inst) {
@@ -574,8 +578,8 @@ void gen_load(FnCg* c, u32 i, const Inst& inst) {
         return;
     }
     check_whole_bytes(c, inst.type);
-    if (is_bool_vector(c, inst.type)) {
-        gen_bool_vector_load(c, i, inst);
+    if (is_packed_vector(c, inst.type)) {
+        gen_packed_vector_load(c, i, inst);
         return;
     }
     Mem m = data_address(c, inst.a, inst.flags);
@@ -625,6 +629,25 @@ void gen_update(FnCg* c, const Inst& store, const Inst& made) {
 
 }  // namespace
 
+void store_part(FnCg* c, const Inst& store) {
+    VectorPart part = {};
+    part_of_vector(c, c->insts[op_payload(store.a) - 1], &part);
+    const u32 size = type_info(c, store.type).store;
+    const Mem m = data_address(c, store.b, store.flags);
+    Reg from = use_reg(c, part.vector, part.type);
+    bool high = size == 8;
+    for (u32 k = 0; k < 8; k++) high &= part.bytes[k] == 0xFF || part.bytes[k] == k + 8;
+    if (!part.low && !high) {
+        const Reg own = take_x(c);
+        shuffle_bytes(c, own, from, from, part.bytes, false);
+        from = own;
+    }
+    if (!part.low && high) x_rm(&c->a, X_MOVHPS_ST, from, m);
+    else x_store(&c->a, size, m, from);
+    consume(c, store.a);
+    consume_address(c, store.b);
+}
+
 void gen_store(FnCg* c, u32 i, const Inst& inst) {
     (void)i;
     if (inst.sub) return;
@@ -653,10 +676,11 @@ void gen_store(FnCg* c, u32 i, const Inst& inst) {
         consume_address(c, inst.b);
         return;
     }
+    if (is_deferred(c, inst.a, OP_SHUFFLEVECTOR)) return store_part(c, inst);
     if (is_value(inst.a) && (value_of(c, inst.a)->flags & VF_DEFERRED)) return gen_update(c, inst, c->insts[op_payload(inst.a) - 1]);
     check_whole_bytes(c, inst.type);
-    if (is_bool_vector(c, inst.type)) {
-        gen_bool_vector_store(c, inst);
+    if (is_packed_vector(c, inst.type)) {
+        gen_packed_vector_store(c, inst);
         return;
     }
     Mem m = data_address(c, inst.b, inst.flags);

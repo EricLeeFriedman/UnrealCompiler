@@ -1,0 +1,13 @@
+struct N { char name[8]; char tag[3]; int len; };
+template<class T> struct G { int k; G(T, int) : k(sizeof(T)) {} };
+G(char, int) -> G<int>;
+template<class T> struct H { int k; H(T, int) : k(sizeof(T)) {} };
+template<class T> H(T, int) -> H<T>;
+H(char, int) -> H<int>;
+int run() {
+  N n{.name = "abc", .tag = "x"};
+  G a('x', 1);
+  G b(1.0, 2);
+  H c('y', 3);
+  return n.name[2] + n.tag[0] * 1000 + n.name[7] + a.k * 100000 + b.k * 1000000 + c.k * 10000000;
+}

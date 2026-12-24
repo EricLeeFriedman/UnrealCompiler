@@ -1,0 +1,8 @@
+template<class T> struct One { T a; int b; };
+template<class T, class U = long> struct Two { T a; U b; };
+template<class T> struct Skips { int skip = 7; T v; };
+int variables() { One p{.a = 2.5, .b = 4}; One q{.a = 'x'}; return (int)(p.a * 10) + p.b * 100 + q.a + q.b; }
+int defaulted() { Two p{.a = 'y'}; Two q{.a = 1, .b = 'c'}; return (int)sizeof(p.b) * 100 + p.a + q.b; }
+int temporaries() { auto v = Two{.a = 3, .b = 2.5}; auto* q = new One{.a = 'z', .b = 7}; int r = v.a * 1000 + (int)(v.b * 10) + q->a + q->b; delete q; return r; }
+int skipped() { Skips p{.v = 3.5}; return (int)(p.v * 10) + p.skip; }
+int run() { return variables() + defaulted() * 3 + temporaries() * 5 + skipped() * 7; }

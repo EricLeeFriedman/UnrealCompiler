@@ -1,0 +1,4 @@
+typedef unsigned long long size_t_;
+template<int N> struct Str { char d[N] = {}; constexpr Str(const char (&s)[N]) { for (int i = 0; i < N; ++i) d[i] = s[i]; } constexpr int size() const { return N - 1; } constexpr char operator[](int i) const { return d[i]; } constexpr bool operator==(const Str&) const = default; };
+template<Str... S> int total() { return (S.size() + ... + 0); }
+int run() { return total<"a", "bbb", "cc">() * 10 + total<>(); }

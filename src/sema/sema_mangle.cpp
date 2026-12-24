@@ -474,6 +474,14 @@ const char* builtin_code(Builtin b) {
 // "A" for no qualifiers, "B" const, "C" volatile, "D" both.
 char qualifier_code(u32 quals) { return static_cast<char>('A' + ((quals & kQualConst) ? 1 : 0) + ((quals & kQualVolatile) ? 2 : 0)); }
 
+// The qualifiers of what a pointer or a reference to `pointee` points to: an array's are its
+// elements' ("const char (&)[4]").
+static u32 pointed_quals(Sema* s, QualType pointee) {
+    u32 quals = qt_quals(canonical(s, pointee));
+    for (Type c = canonical_type(s, pointee); c.kind == TypeKind::Array; c = canonical_type(s, c.a)) quals |= qt_quals(canonical(s, c.a));
+    return quals;
+}
+
 bool put_type(Mangler* m, QualType type, bool is_parameter);
 bool put_function(Mangler* m, const Type& ft, bool special, u32 fn = 0, bool templated = false, bool in_type = false);
 bool mangle_function(Mangler* m, u32 fn);
@@ -932,6 +940,8 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 const u32 head = static_cast<u32>(arg.value);
                 const u32 count = s->targs.data[head].reserved2;
                 const TArg* steps = s->targs.data + head + 3;
+                // (Past an object, "&om.x + 1": "5E" and the variable's name alone, as clang writes it.)
+                const bool past = count != 0 && steps[count - 1].reserved2 == 3;
                 if (m->auto_value) {
                     put(m, str_lit("$M"));
                     // (A parameter declared "auto&": the reference's type.)
@@ -941,6 +951,12 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                     put(m, str_lit("$"));
                 }
                 const u64 var = s->targs.data[head].value;
+                if (past) {
+                    put(m, str_lit("5E"));
+                    if (!put_variable_name(m, static_cast<u32>(var), static_cast<u32>(var >> 32))) return false;
+                    put(m, '@');
+                    return true;
+                }
                 for (u32 i = count; i-- > 0;) put(m, steps[i].reserved2 == 0 ? 'C' : '6');
                 put(m, '1');
                 if (!put_variable_name(m, static_cast<u32>(var), static_cast<u32>(var >> 32))) return false;
@@ -2309,6 +2325,7 @@ const char* operator_code(u32 name) {
     if (name == kNameOperatorDelete) return "3";
     if (name == kNameOperatorNewArray) return "_U";
     if (name == kNameOperatorDeleteArray) return "_V";
+    if (name == kNameOperatorCoAwait) return "__L";
     if (name == kNameOperatorCall) return "R";
     if (name == kNameOperatorSubscript) return "A";
     if (name == kNameConversion) return "B";  // the type it converts to is its return type
@@ -2894,6 +2911,9 @@ bool variable_is_extern(Sema* s, u32 var) {
             if (kw_at(s, tok) == Kw::extern_) return true;
         }
     }
+    // ("__declspec(dllimport) int n;" declares, as cl has it: the variable is the DLL's.)
+    const Decl& named = p->decls.data[var];
+    if (named.init == 0 && p->scopes.data[named.scope].kind == ScopeKind::Namespace && sema_declspec(s, var, str_lit("dllimport"))) return true;
     return false;
 }
 
@@ -3061,7 +3081,7 @@ bool mangle_variable(Mangler* m, u32 var) {
     // of what it points to; for anything else, the variable's own.
     bool pointer = c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef;
     if (pointer) put(m, 'E');
-    put(m, qualifier_code(pointer ? qt_quals(canonical(s, c.a)) : qt_quals(q)));
+    put(m, qualifier_code(pointer ? pointed_quals(s, c.a) : qt_quals(q)));
     return true;
 }
 
@@ -3237,7 +3257,7 @@ bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type,
             ok = c.kind != TypeKind::Function && put_type(&m, q, false);
             bool pointer = c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef;
             if (ok && pointer) put(&m, 'E');
-            if (ok) put(&m, qualifier_code(pointer ? qt_quals(canonical(s, c.a)) : qt_quals(q)));
+            if (ok) put(&m, qualifier_code(pointer ? pointed_quals(s, c.a) : qt_quals(q)));
         }
     }
     if (!ok) out->pos = start;

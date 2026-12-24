@@ -1135,8 +1135,13 @@ names, since what a module exports is not read.
 parser's as `error <file>(<line>): <text>` (or `warning`). They are counted in the `errors` figure
 of its job line. The clang `-verify` conformance run uses it.
 
-Warnings are off by default, so an engine build prints none. clang-cl style flags turn them on,
-in a compile through `ucc.exe` and in `ucc-frontend` alike: `-W<name>`, `-Wno-<name>`, and the
+**A compile through `ucc.exe` does not report any of them, nor sema's errors.** It generates code without
+running these checks and prints no sema diagnostic, so `-W` flags print nothing there, and a program that
+only sema rejects (a `static_assert` that is false, an assignment to a `const` object, a private member used
+from outside) compiles. It stops only where our frontend cannot make the module and clang-cl compiles the
+file instead. The checks run in `ucc-frontend --check`.
+
+Warnings are off by default. In `ucc-frontend --check`, clang-cl style flags turn them on: `-W<name>`, `-Wno-<name>`, and the
 groups `-Wall` (unused variables (set ones too), labels and results, printf formats, self-comparisons), `-Wextra` (those,
 unused parameters and signed/unsigned comparisons), `-Wunused` (unused variables, labels, values and results) and `-Weverything`. `/W0` to `/W4`
 change nothing yet. A header found in a system directory (`-isystem`, `/imsvc`, `/external:I`, the
@@ -1147,6 +1152,10 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   to what is named) that is never used
   (lambdas, member functions and local classes included; not in templates). Not the variable of an `if`,
   `while`, `for` or `switch` condition; a range-for's is warned of.
+- **`-Wdelete-non-virtual-dtor`** (also under `-Wall`): `delete` of a pointer to a class that has
+  virtual functions, is not `final` and has no virtual destructor. The abstract-class part
+  (`-Wdelete-abstract-non-virtual-dtor`) is on by default in clang, and the clang-verify harness
+  passes it. Not in templates or lambdas, nor `delete[]`.
 - **`-Wshadow`** (also under `-Weverything`): a local variable or parameter with the name of one of an
   enclosing block or function, of a member of the class its function is a member of, or of a variable of
   the namespace around it. Not a constructor's parameter, not a handler's variable, not what a lambda's

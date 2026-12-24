@@ -564,6 +564,70 @@ NOINLINE static void narrow_run(Bench* b) {
 }
 static u64 narrow_check(Bench* b) { return fold_f32s(0, b->out[0], b->n * 12); }
 
+// ---- moves: characters that fall and slide, on vectors of three doubles that are worked on by member, as most game code is ----
+
+struct Vector3 {
+    f64 x, y, z;
+};
+INLINE Vector3 make3(f64 x, f64 y, f64 z) {
+    Vector3 r = {};
+    r.x = x;
+    r.y = y;
+    r.z = z;
+    return r;
+}
+INLINE Vector3 operator+(const Vector3& a, const Vector3& b) { return make3(a.x + b.x, a.y + b.y, a.z + b.z); }
+INLINE Vector3 operator-(const Vector3& a, const Vector3& b) { return make3(a.x - b.x, a.y - b.y, a.z - b.z); }
+INLINE Vector3 operator*(const Vector3& a, f64 s) { return make3(a.x * s, a.y * s, a.z * s); }
+INLINE f64 dot(const Vector3& a, const Vector3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+INLINE Vector3 cross(const Vector3& a, const Vector3& b) { return make3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }
+
+struct Character {
+    Vector3 location, velocity, acceleration, floor;
+    f64 friction, longest;
+};
+
+static void moves_setup(Bench* b) {
+    b->n = 64;
+    b->steps = passes(b, 520000);
+    b->din[0] = random_f64s(b, b->n * 14, -1, 1);
+    b->dout[0] = PUSH(&b->arena, f64, b->n * 14);
+    b->dout[1] = PUSH(&b->arena, f64, 8);
+}
+NOINLINE static Vector3 slide(const Vector3& delta, const Vector3& normal, f64 left) { return (delta - normal * dot(delta, normal)) * left; }
+NOINLINE static void move(Character* c, const Vector3& gravity, f64 seconds) {
+    const Vector3 old = c->velocity;
+    Vector3 velocity = old - old * (c->friction * seconds) + (c->acceleration + gravity) * seconds;
+    const f64 squared = dot(velocity, velocity);
+    if (squared > c->longest) velocity = velocity * (c->longest / squared);
+    Vector3 delta = (old + velocity) * (0.5 * seconds);
+    if (dot(delta, c->floor) < 0) {
+        delta = slide(delta, c->floor, 0.75);
+        velocity = velocity - c->floor * dot(velocity, c->floor);
+    }
+    c->velocity = velocity;
+    c->location = c->location + delta;
+}
+NOINLINE static void moves_run(Bench* b) {
+    const Vector3 gravity = make3(0, 0, -0.98);
+    Character* all = (Character*)b->dout[0];
+    memcpy(all, b->din[0], b->n * sizeof(Character));
+    for (u32 s = 0; s < b->steps; s++) {
+        Vector3 middle = make3(0, 0, 0), turned = make3(0, 0, 0);
+        for (u32 i = 0; i < b->n; i++) {
+            move(&all[i], gravity, 0.0166);
+            middle = middle + all[i].location;
+            turned = turned + cross(all[i].velocity, all[i].floor);
+        }
+        middle = middle * (1.0 / b->n);
+        *(Vector3*)b->dout[1] = middle;
+        *(Vector3*)(b->dout[1] + 3) = turned;
+        // (Those that went far come back.)
+        for (u32 i = 0; i < b->n; i++) all[i].location = all[i].location - middle * 0.01 - all[i].location * 0.001;
+    }
+}
+static u64 moves_check(Bench* b) { return fold_f64s(fold_f64s(0, b->dout[0], b->n * 14), b->dout[1], 6); }
+
 // ---- The kernels ----
 
 static const Kernel KERNELS[] = {
@@ -579,6 +643,7 @@ static const Kernel KERNELS[] = {
     {"groups", 0x200A, 4, 1, groups_setup, groups_run, groups_check},
     {"halves", 0x200B, 4, 1, halves_setup, halves_run, halves_check},
     {"narrow", 0x200C, 4, 1, narrow_setup, narrow_run, narrow_check},
+    {"moves", 0x200D, 4, 1, moves_setup, moves_run, moves_check},
 };
 static const u32 KERNEL_COUNT = sizeof(KERNELS) / sizeof(KERNELS[0]);
 

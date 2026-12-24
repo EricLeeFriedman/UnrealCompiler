@@ -216,6 +216,10 @@ then indexes something, is loaded with `movsx` or `movsxd` and kept once (`widen
 loaded with zeroes above them as it is, so what widens them so is dropped: a step of a lookup in a hash table with small indexes takes 5 instructions,
 and 6 in LLVM's code.
 
+**What a compare-exchange finds.** The instruction wants what it expects in `rax` and leaves there what it found. In a loop that tries until nobody
+else has changed the number in between, as each new owner of a shared pointer does, that is one variable, and it has `rax` (`is_exchanged`), also though
+the block has an instruction that names it.
+
 **Registers of temporaries.** What a block makes for itself is in whatever caller-saved register is free. What the next call is passed is made in that argument's
 register, also where a variable has it in this block, if none has before the call (`is_free_to_call`). When none is,
 the value goes to memory that is not used for the longest time (`used_last`, up to 48 instructions ahead). For vectors

@@ -48,6 +48,7 @@ struct Registers {
     Array<Part> parts;
     Array<u32> calls;        // instructions: those that change every lendable register, but only once they have read their operands
     u32* first_call;         // by position: where its calls start in `calls`, one more at the end
+    u32* exchanges;   // by position: the only instruction in the block that names rax, if that is a compare-exchange
     // What is in registers when the function starts.
     u32 arguments[4];        // the variables of the first four arguments, or 0
     u32 argument_count;
@@ -448,16 +449,25 @@ u32* find_lendable(Registers* r) {
     r->calls.init(c->scratch);
     r->first_call = push_array<u32>(c->scratch, c->order_count + 1);
     u32* lendable = push_array<u32>(c->scratch, c->order_count);
+    r->exchanges = push_array_zero<u32>(c->scratch, c->order_count);
     for (u32 k = 0; k < c->order_count; k++) {
         const Block& b = c->blocks[c->order[k]];
         u32 failed = 0;  // how often there were too few left for the temporaries of this block: one more is kept back then, or all
         for (u32 n = 0; n < c->lend.full_count; n++) failed += c->lend.full[n] == k;
         u32 set = failed < 2 ? c->lend.registers : 0;
         r->first_call[k] = r->calls.count;
+        u32 exchange = 0, wants_rax = 0;
         for (u32 i = b.first_inst; i < b.first_inst + b.inst_count && set; i++) {
             if (is_plain_call(c, c->insts[i])) r->calls.push(i);
-            else set &= ~registers_named(c, c->insts[i]);
+            else {
+                const u32 named = registers_named(c, c->insts[i]);
+                set &= ~named;
+                if (!(named & reg_bit(RAX))) continue;
+                wants_rax++;
+                if (c->insts[i].op == OP_CMPXCHG && named == reg_bit(RAX)) exchange = i;
+            }
         }
+        if (set && wants_rax == 1 && !failed) r->exchanges[k] = exchange;
         // (One more than the temporaries want, for the result of the instruction at hand.)
         const u32 wanted = c->temporaries[k], shifts = (c->block_flags[c->order[k]] & BF_SHIFTS) != 0;  // (rcx is only for these then)
         set = lend_fewer(set, r->full, LENT_GPRS, max_of(wanted & 0xFFFF, 1u) + failed + shifts);
@@ -490,6 +500,16 @@ u32 left_by_arguments(const Registers* r, u32 n, const Part& part) {
     return left & r->kept;
 }
 
+// rax, if a compare-exchange expects variable `n`.
+u32 exchanged_register(const Registers* r, u32 n) {
+    const FnCg* c = r->c;
+    for (u32 k = r->first_use[n]; k < r->first_use[n + 1]; k++) {
+        const VarUse& use = r->uses[k];
+        if (r->exchanges[use.position] == use.at && c->insts[use.at].op == OP_CMPXCHG && c->extra[c->insts[use.at].a + 1] == op_value(c->vars[n].inst + 1)) return reg_bit(RAX);
+    }
+    return 0;
+}
+
 // Fills FnCg::leaving, when all have chosen.
 void find_leaving(Registers* r) {
     FnCg* c = r->c;
@@ -511,12 +531,20 @@ void find_leaving(Registers* r) {
     }
 }
 
+// Whether variable `n` may have rax in `p` although a compare-exchange there needs it: when it is what that expects to find, or
+// comes to be after it. So a loop that tries until nobody else has changed what it changes keeps in rax what it found.
+bool is_exchanged(const Registers* r, u32 n, const Part& p) {
+    const FnCg* c = r->c;
+    const u32 at = r->exchanges[p.position];
+    return at && (p.first > at || (p.last <= at && c->extra[c->insts[at].a + 1] == op_value(c->vars[n].inst + 1)));
+}
+
 // The registers of `set` that are free wherever variable `n` is live, which is in `parts` then.
 u32 free_registers(Registers* r, u32 n, u32 set, const u32* lendable) {
     find_parts_of(r, n);
     for (const Part& p : r->parts) {
         if (!(set & LENT)) break;
-        u32 lent = lendable && !lives_through_call(r, n, p) ? lendable[p.position] : 0;
+        u32 lent = lendable && !lives_through_call(r, n, p) ? lendable[p.position] | (is_exchanged(r, n, p) ? reg_bit(RAX) : 0) : 0;
         // (Where the function starts an argument stays where it is or goes where none is: they are moved one by one.)
         if (p.position == 0) lent &= r->c->vars[n].inst >= r->c->f->arg_count ? ~r->kept | left_by_arguments(r, n, p) : ~r->full | (arrives_in(r, n) != NO_REG ? reg_bit(arrives_in(r, n)) : 0);
         set &= ~LENT | lent;
@@ -782,7 +810,9 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
             set &= ~taken_registers(r, v->first, last, set);
         }
         if (!set) continue;
-        if (u32 wanted = pieces ? wanted_registers(r, var) & set : 0) {
+        if (const u32 exchanged = lendable && pieces ? exchanged_register(r, var) & set : 0) {
+            set = exchanged;
+        } else if (const u32 wanted = pieces ? wanted_registers(r, var) & set : 0) {
             set = wanted;
         } else if (const u32 before = pieces ? wanted_before(r, var) & set : 0) {
             set = before;

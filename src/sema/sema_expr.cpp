@@ -7169,8 +7169,7 @@ static void add_call_candidates(Sema* s, Entity cls, u32 depth, CallCandidates* 
         // (The class its qualifier names; of a pack, "using Ts::operator()...;", or where that is not read, every base.)
         bool pack = false;
         for (u32 look = d.tok + 1; !pack && look < d.tok + 8 && !tok_is(s, look, Tok::Semi) && !tok_is(s, look, Tok::Comma); ++look) pack = tok_is(s, look, Tok::Ellipsis);
-        u32 head = d.tok;
-        for (u32 back = 0; head > 0 && back < 64 && kw_at(s, head - 1) != Kw::using_; ++back) --head;
+        const u32 head = using_qualifier_start(s, d.tok);
         QualType named = 0;
         bool is_namespace = false;
         if (pack || head >= d.tok || !tok_is(s, d.tok - 1, Tok::ColonColon) || !read_qualifier(s, head, d.tok - 1, Env{env, x}, &named, &is_namespace, &why) || named == 0 ||
@@ -7184,17 +7183,24 @@ static void add_call_candidates(Sema* s, Entity cls, u32 depth, CallCandidates* 
             set->unsure = true;
             return;
         }
-        for (u32 i = 0; i < base_count; ++i) {
+        // (Asked again: reading the qualifier may have moved them.)
+        if (!class_bases(s, def, env, &bases, &base_count, &why)) {
+            set->unsure = true;
+            return;
+        }
+        for (u32 i = 0; i < base_count && followed_count < 8; ++i) {
             if (bases[i].decl != 0 && (canonical(s, type_record(s, bases[i].decl, bases[i].inst)) & ~kQualMask) == (canonical(s, named) & ~kQualMask)) followed[followed_count++] = i + 1;
         }
     }
     if (!any && base_count == 1) all_bases = true;
-    for (u32 i = 0; i < base_count && all_bases; ++i) {
-        if (bases[i].decl != 0) add_call_candidates(s, Entity{bases[i].decl, bases[i].inst}, depth + 1, set);
-    }
-    for (u32 i = 0; i < followed_count && !all_bases; ++i) {
-        const BaseSpec base = bases[followed[i] - 1];
-        add_call_candidates(s, Entity{base.decl, base.inst}, depth + 1, set);
+    for (u32 i = 0; i < (all_bases ? base_count : followed_count); ++i) {
+        // (Asked again each time: looking into a base may move them.)
+        if (!class_bases(s, def, env, &bases, &base_count, &why)) {
+            set->unsure = true;
+            return;
+        }
+        const BaseSpec base = bases[all_bases ? i : followed[i] - 1];
+        if (base.decl != 0) add_call_candidates(s, Entity{base.decl, base.inst}, depth + 1, set);
     }
 }
 

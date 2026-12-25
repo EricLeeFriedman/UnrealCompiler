@@ -23,6 +23,22 @@ constexpr u8 kConvertPointers = 1;
 constexpr u8 kConvertNumbers = 2;
 constexpr u8 kConvertIntegers = 3;
 static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 only, u32* fn, u32* inst, bool* by_closure = nullptr);
+// Where the qualifier of a using-declaration's name at `tok` begins, "Base<int>::" of "using typename A::f, Base<int>::g;": after the
+// "using", a "typename" or the comma before it. `tok` itself where that is not found.
+u32 using_qualifier_start(const Sema* s, u32 tok) {
+    u32 nested = 0;  // closing brackets passed, of template arguments or decltype(...)
+    for (u32 first = tok; first > 0 && tok - first < 4096; --first) {
+        const Kw word = kw_at(s, first - 1);
+        const Tok kind = tok_at(s, first - 1).kind;
+        if (word == Kw::using_ || word == Kw::typename_ || (kind == Tok::Comma && nested == 0)) return first;
+        if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) return tok;
+        if (kind == Tok::Greater || kind == Tok::RParen) ++nested;
+        if (kind == Tok::GreaterGreater) nested += 2;
+        if ((kind == Tok::Less || kind == Tok::LParen) && nested > 0) --nested;
+    }
+    return tok;
+}
+
 namespace {
 struct Conv;
 }
@@ -377,22 +393,6 @@ u32 required_params(Sema* s, u32 fn, u32* count, bool* pack) {
 }
 
 // Whether `arg` can be made into class `to` (a Record type) by one of its constructors.
-// Where the qualifier of a using-declaration's name at `tok` begins, "Base<int>::" of "using typename A::f, Base<int>::g;": after the
-// "using", a "typename" or the comma before it. `tok` itself where that is not found.
-static u32 using_qualifier_start(const Sema* s, u32 tok) {
-    u32 nested = 0;  // closing brackets passed, of template arguments or decltype(...)
-    for (u32 first = tok; first > 0 && tok - first < 4096; --first) {
-        const Kw word = kw_at(s, first - 1);
-        const Tok kind = tok_at(s, first - 1).kind;
-        if (word == Kw::using_ || word == Kw::typename_ || (kind == Tok::Comma && nested == 0)) return first;
-        if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) return tok;
-        if (kind == Tok::Greater || kind == Tok::RParen) ++nested;
-        if (kind == Tok::GreaterGreater) nested += 2;
-        if ((kind == Tok::Less || kind == Tok::LParen) && nested > 0) --nested;
-    }
-    return tok;
-}
-
 // Whether class definition `def` has a using-declaration that inherits a base's constructors:
 // "using Base::Base;", or through a typedef of the base, "using Super::Super;".
 // the first of them after its member `after` (0: of all its members), or 0.

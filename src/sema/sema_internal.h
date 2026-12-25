@@ -244,6 +244,7 @@ bool using_member_function(Sema* s, u32* decl, u32* inst);
 // The same, whichever of the base's functions of that name it finds first (for the set of them
 // a pointer is chosen from): false if the base declares no function of that name.
 bool using_base_function(Sema* s, u32* decl, u32* inst);
+u32 using_qualifier_start(const Sema* s, u32 tok);  // where the qualifier of a using-declaration's name at `tok` begins, or `tok`
 // A name that the classes around `env.of` inherit: looked for in their bases, as they are in `env.inst`.
 Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, Why* why);
 // "__super::name" in a member of a class: what each of the class's own bases has of that name, at most `cap`, in `found`. As MSVC has

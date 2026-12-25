@@ -72,4 +72,55 @@ int in_a_plain_function() {
         return in_a_branch('a');
     }
 }
+
+// Nor does what a template's own body calls, or a generic lambda's, until there is an instance of it. (A constexpr function, or one
+// whose return type is deduced, may be needed to read the template.)
+template <class T> void only_in_a_template() {
+    static_assert(sizeof(T) == 0, "no use of it");
+}
+template <class T> struct FromAny {
+    template <class U> FromAny(U) {
+        static_assert(sizeof(U) == 0, "no use of it");
+    }
+};
+template <class T> int with_no_instance(T t) {
+    only_in_a_template<int>();
+    void (*pointer)() = only_in_a_template<long>;
+    FromAny<int> made(1);
+    delete new FromAny<int>(1);
+    int sum = t != []() -> decltype(auto) {
+        using U = char;
+        if constexpr (sizeof(U) == 1) {
+            return 'a';
+        } else {
+            only_in_a_template<char>();
+            return 'b';
+        }
+    }();
+    return sum;
+}
+template <class T> struct WithNoInstance {
+    void member() { only_in_a_template<short>(); }
+    template <class U> void member_template() { only_in_a_template<short>(); }
+    friend void a_friend(WithNoInstance) { only_in_a_template<short>(); }
+};
+auto generic = [](auto x) { only_in_a_template<short>(); };
+template <class T> constexpr int needed() {
+    static_assert(sizeof(T) == 1, "needed"); // error
+    return 1;
+}
+template <class T> auto needed_too() {
+    static_assert(sizeof(T) == 1, "needed"); // error
+    return 1;
+}
+template <class T> void with_no_instance_either(T t) {
+    if (t + needed<int>() + needed_too<int>()) {
+        only_in_a_template<short>();
+    }
+}
+template <class T> void instance(T) {
+    static_assert(sizeof(T) == 0, "its instance is used"); // error
+}
+template <class T> void with_an_instance(T) { instance(1); }
+void uses_it() { with_an_instance(1); }
 int main() { return 0; }

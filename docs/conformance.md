@@ -92,7 +92,9 @@ each compiled by `ucc-frontend --check` against libc++'s headers (`tests/conform
 `__config_site` and assertion handler cmake would write): it passes when we report no error. The test's
 `REQUIRES`, `UNSUPPORTED` and `ADDITIONAL_COMPILE_FLAGS` lines pick the newest standard it allows (one needing
 a feature the runner does not model is not counted; the experimental library is on, as libc++'s lit configuration has it). The machine is read as Linux, with its C library's
-headers and clang's own, because libc++ is the library for that target. Not run: the `.verify.cpp`,
+headers and clang's own, because libc++ is the library for that target. The data model and the ABI stay Windows's
+(a long of 4 bytes), and 57 tests that cannot hold with those headers (clang refuses them at the same lines) are not
+counted: `LIBCXX_NOT_COUNTED_LIKE` in `conformance.py` says why for each. Not run: the `.verify.cpp`,
 `.fail.cpp` and `.sh.cpp` tests, and the module tests.
 
 **Test programs of other LLVM projects** (`programs`). The C and C++ test programs of lldb (`test/API`),

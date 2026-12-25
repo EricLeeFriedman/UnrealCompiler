@@ -1,0 +1,132 @@
+template <class T>
+T&& dv() noexcept;
+template <class T, bool, bool, bool, bool>
+struct C;
+struct A0 {
+    A0();
+    A0(const A0&) {}
+    int k;
+};
+struct A1 {
+    A1& operator=(const A1&) { return *this; }
+};
+struct A2 {
+    A2& operator=(A2&);
+    A2& operator=(const A2&) noexcept;
+};
+template <class T, bool a, bool b>
+struct N {
+    N() = default;
+    N(const N&) = default;
+    template <bool p, bool q, bool r, bool s>
+    operator C<T, p, q, r, s>()
+        requires(b);
+    template <bool p, bool q, bool r, bool s>
+    operator C<T, p, q, r, s>() const
+        requires(a);
+};
+template <class T, bool a, bool b, bool c, bool d>
+struct C {
+    C() = default;
+    C(const C&) = default;
+    template <bool p, bool q>
+    C(const N<T, p, q>&)
+        requires(a);
+    template <bool p, bool q>
+    C(N<T, p, q>&&)
+        requires(b);
+    template <bool p, bool q>
+    C& operator=(const N<T, p, q>&)
+        requires(c);
+    template <bool p, bool q>
+    C& operator=(N<T, p, q>&&)
+        requires(d);
+};
+template <class A, class B>
+inline constexpr int cv = __is_constructible(B, const A&) + 2 * __is_constructible(B, A) + 4 * __is_convertible(const A&, B) + 8 * __is_convertible(A, B) +
+                          16 * __is_assignable(B&, const A&) + 32 * __is_assignable(B&, A);
+struct Y;
+struct X {
+    operator Y() const;
+};
+struct Y {
+    Y(const X&);
+    Y(const Y&);
+};
+struct Y2;
+struct X2 {
+    operator Y2();
+};
+struct Y2 {
+    Y2(X2&&);
+    Y2(const Y2&);
+};
+struct Y3;
+struct X3 {
+    operator Y3();
+};
+struct Y3 {
+    Y3(const X3&);
+    Y3(const Y3&);
+};
+template <class T>
+struct M {
+    T a;
+    M();
+    M(const M&) = default;
+    M& operator=(const M&) = default;
+    M& operator=(M&&) = default;
+};
+template <class T>
+struct M2 {
+    T a;
+    M2& operator=(const M2&) = default;
+};
+template <class T>
+struct M3 {
+    T a;
+    M3& operator=(M3&) = default;
+};
+struct M4 {
+    A0 a;
+    M4& operator=(const M4&) = default;
+};
+template <class T>
+struct M5 {
+    T a;
+};
+template <class T>
+struct M6 {
+    T a;
+    M6& operator=(const M6&) noexcept(false) = default;
+};
+template <class T>
+inline constexpr int nx = noexcept(dv<T&>() = dv<T&>()) + 2 * noexcept(dv<T&>() = dv<const T&>()) + 4 * noexcept(dv<T&>() = dv<T>()) +
+                          8 * __is_nothrow_assignable(T&, T&) + 16 * __is_nothrow_assignable(T&, T);
+template <class T>
+inline constexpr int nc = noexcept(T(dv<T&>())) + 2 * noexcept(T(dv<const T&>())) + 4 * noexcept(T(dv<T>()));
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(nx<M<A0>>);
+    told(nx<M<int>>);
+    told(nx<M2<A0>>);
+    told(nx<M5<A0>>);
+    told(nx<M5<A1>>);
+    told(nx<M5<A2>>);
+    told(nx<M4>);
+    told(nx<M6<int>>);
+    told(nx<A0>);
+    told(nx<A1>);
+    told(nx<A2>);
+    told(nc<M<A0>>);
+    told(nc<M<A1>>);
+    told(nc<M<int>>);
+    told(nc<M5<A0>>);
+    told(nc<M5<A1>>);
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

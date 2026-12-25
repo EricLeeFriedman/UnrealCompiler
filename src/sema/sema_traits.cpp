@@ -1665,6 +1665,11 @@ static Answer converts_unchecked(Sema* s, QualType from, QualType to, Why* why) 
                 Expr value = expr_of_declared(s, from, false);
                 int judged = value.type != 0 ? expr_converts(s, value, ct) : -1;
                 if (judged == 1 && converted_object_not_copied(s, plain_to, from, false, why)) return Answer::No;
+                if (judged == 1) {
+                    // (A constructor and a conversion function that take it alike: neither is chosen.)
+                    const OverloadResult r = resolve_constructor(s, plain_to, &value, 1, true, false);
+                    if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous) return Answer::No;
+                }
                 return judged < 0 ? Answer::Unknown : answer(judged == 1);
             }
         }
@@ -3769,6 +3774,22 @@ int constructing_throws(Sema* s, const QualType* types, u32 count) {
     --s->access_inside;
     if (!known) return -1;
     return v.bits != 0 ? 0 : 1;
+}
+
+int assigning_throws(Sema* s, const Expr& to, const Expr& from) {
+    if (to.type == 0 || from.type == 0 || is_unresolved(s, to.type) || is_unresolved(s, from.type) || to.is_list || from.is_list) return -1;
+    if (canonical_type(s, to.type).kind != TypeKind::Record || (canonical(s, to.type) & ~kQualMask) != (canonical(s, from.type) & ~kQualMask)) return -1;
+    const QualType types[2] = {type_reference(s, canonical(s, to.type), to.category != kLvalue), type_reference(s, canonical(s, from.type), from.category != kLvalue)};
+    Value quiet = {};
+    Why why = Why::None;
+    ++s->access_inside;
+    const bool told = trait_value(s, Trait::IsNothrowAssignable, types, 2, &quiet, &why);
+    --s->access_inside;
+    if (!told) return -1;
+    if (quiet.bits != 0) return 0;
+    // (Or it cannot be assigned at all, as far as is told from outside its class.)
+    Value possible = {};
+    return trait_value(s, Trait::IsAssignable, types, 2, &possible, &why) && possible.bits != 0 ? 1 : -1;
 }
 
 // Whether an aggregate with base classes is made from values of the types `given` in parentheses (C++20, [dcl.init.general]/17.6.2.2):

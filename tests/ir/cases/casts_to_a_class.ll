@@ -105,15 +105,13 @@ $"??0?$V3@N@@QEAA@NNN@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0F3@@QEAA@AEBU?$V3@N@@@Z"(ptr %this, ptr %a0) comdat {
 L0:
-  %m0 = alloca [12 x i8], align 4
   %this.addr = alloca ptr, align 8
   %v29 = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v29, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %v29, align 8
-  %t2 = call ptr @"??$?0N@?$V3@M@@QEAA@AEBU?$V3@N@@@Z"(ptr %m0, ptr %t1)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t0, ptr align 4 %m0, i64 12, i1 false)
+  %t2 = call ptr @"??$?0N@?$V3@M@@QEAA@AEBU?$V3@N@@@Z"(ptr %t0, ptr %t1)
   %t3 = load ptr, ptr %this.addr, align 8
   %t4 = load ptr, ptr %this.addr, align 8
   ret ptr %t4
@@ -149,7 +147,6 @@ $"??0?$V3@M@@QEAA@MMM@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0F3@@QEAA@AEBU?$V3@M@@H@Z"(ptr %this, ptr %a0, i32 %a1) comdat {
 L0:
-  %m0 = alloca [12 x i8], align 4
   %this.addr = alloca ptr, align 8
   %v31 = alloca ptr, align 8
   %v32 = alloca i32, align 4
@@ -158,8 +155,7 @@ L0:
   store i32 %a1, ptr %v32, align 4
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %v31, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %t1, i64 12, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t0, ptr align 4 %m0, i64 12, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t0, ptr align 4 %t1, i64 12, i1 false)
   %t2 = load ptr, ptr %this.addr, align 8
   %t3 = load ptr, ptr %this.addr, align 8
   ret ptr %t3

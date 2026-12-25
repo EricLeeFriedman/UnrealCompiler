@@ -91,7 +91,6 @@ L0:
   %m29 = alloca [4 x i8], align 4
   %m30 = alloca [4 x i8], align 4
   %m31 = alloca [4 x i8], align 4
-  %m32 = alloca [4 x i8], align 4
   %v82 = alloca [1 x i8], align 1
   %v83 = alloca [1 x i8], align 1
   %v84 = alloca [8 x i8], align 1
@@ -885,8 +884,7 @@ L14:
   store i32 %t513, ptr %t518, align 4
   call void @"??BC@@QEGAA?AUV@@XZ"(ptr %v86, ptr sret([4 x i8]) align 4 %v114)
   call void @"??BC@@QEGBA?AUV@@XZ"(ptr %v87, ptr sret([4 x i8]) align 4 %v115)
-  call void @"??BC@@QEGAA?AUV@@XZ"(ptr %v86, ptr sret([4 x i8]) align 4 %m29)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v116, ptr align 4 %m29, i64 4, i1 false)
+  call void @"??BC@@QEGAA?AUV@@XZ"(ptr %v86, ptr sret([4 x i8]) align 4 %v116)
   %t519 = load i32, ptr %v114, align 4
   %t520 = load i32, ptr @"?count@@3HA", align 4
   %t521 = add nsw i32 %t520, 1
@@ -911,8 +909,8 @@ L14:
   %t535 = mul i64 %t534, 4
   %t536 = getelementptr inbounds i8, ptr @"?seen@@3PAHA", i64 %t535
   store i32 %t531, ptr %t536, align 4
-  call void @"??BC@@QEGBA?AUV@@XZ"(ptr %v87, ptr sret([4 x i8]) align 4 %m30)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v110, ptr align 4 %m30, i64 4, i1 false)
+  call void @"??BC@@QEGBA?AUV@@XZ"(ptr %v87, ptr sret([4 x i8]) align 4 %m29)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v110, ptr align 4 %m29, i64 4, i1 false)
   %t537 = load i32, ptr %v110, align 4
   %t538 = load i32, ptr @"?count@@3HA", align 4
   %t539 = add nsw i32 %t538, 1
@@ -921,8 +919,8 @@ L14:
   %t541 = mul i64 %t540, 4
   %t542 = getelementptr inbounds i8, ptr @"?seen@@3PAHA", i64 %t541
   store i32 %t537, ptr %t542, align 4
-  call void @"??BC@@QEGAA?AUV@@XZ"(ptr %v86, ptr sret([4 x i8]) align 4 %m31)
-  %t543 = load i32, ptr %m31, align 4
+  call void @"??BC@@QEGAA?AUV@@XZ"(ptr %v86, ptr sret([4 x i8]) align 4 %m30)
+  %t543 = load i32, ptr %m30, align 4
   %t544 = load i32, ptr @"?count@@3HA", align 4
   %t545 = add nsw i32 %t544, 1
   store i32 %t545, ptr @"?count@@3HA", align 4
@@ -930,8 +928,8 @@ L14:
   %t547 = mul i64 %t546, 4
   %t548 = getelementptr inbounds i8, ptr @"?seen@@3PAHA", i64 %t547
   store i32 %t543, ptr %t548, align 4
-  call void @"??BC@@QEGBA?AUV@@XZ"(ptr %v87, ptr sret([4 x i8]) align 4 %m32)
-  %t549 = load i32, ptr %m32, align 4
+  call void @"??BC@@QEGBA?AUV@@XZ"(ptr %v87, ptr sret([4 x i8]) align 4 %m31)
+  %t549 = load i32, ptr %m31, align 4
   %t550 = load i32, ptr @"?count@@3HA", align 4
   %t551 = add nsw i32 %t550, 1
   store i32 %t551, ptr @"?count@@3HA", align 4

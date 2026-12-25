@@ -19277,6 +19277,34 @@ static bool class_or_derived(Sema* s, QualType given, QualType wanted) {
     return (class_offset(s, given, wanted, &offset, &down) && !down) || in_virtual_base(s, given, wanted);
 }
 
+// Through parentheses and casts to the class itself that are given a prvalue of it,
+// "static_cast<T>(T(a))", "T((f(), T(b)))", "(T)make()": the casts make nothing, and the
+// object is the one what they are given makes ([dcl.init.general]).
+static u32 through_casts_of_prvalues(Emit* e, u32 node, QualType type) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const QualType bare = canonical(s, type) & ~kQualMask;
+    for (;;) {
+        u32 at = node;
+        while (at != 0 && p->nodes.data[at].kind == NodeKind::Paren && p->nodes.data[at].first != 0 && p->nodes.data[p->nodes.data[at].first].next == 0) {
+            at = p->nodes.data[at].first;
+        }
+        if (at == 0) return node;
+        const Node& n = p->nodes.data[at];
+        const bool functional = n.kind == NodeKind::Construct && p->toks.data[n.tok].kind == Tok::LParen;
+        if (!functional && n.kind != NodeKind::CStyleCast && n.kind != NodeKind::NamedCast) return node;
+        const u32 operand = n.first != 0 ? p->nodes.data[n.first].next : 0;
+        if (operand == 0 || p->nodes.data[operand].next != 0 || p->nodes.data[operand].kind == NodeKind::InitList || p->nodes.data[operand].kind == NodeKind::Pack) return node;
+        const Expr made = body_expr(&e->typer, at);
+        const Expr given = body_expr(&e->typer, operand);
+        if (made.type == 0 || made.category != kPrvalue || (canonical(s, made.type) & ~kQualMask) != bare || given.type == 0 || given.category != kPrvalue ||
+            (canonical(s, given.type) & ~kQualMask) != bare) {
+            return node;
+        }
+        node = operand;
+    }
+}
+
 void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -19291,6 +19319,24 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     if (plain_layout(s, type) == nullptr) {
         fail(e, "an object of a class that is not plain");
         return;
+    }
+    if (init != 0) {
+        u32 source = through_casts_of_prvalues(e, init, type);
+        // ("new T(static_cast<T>(x()))", "m(T((a, T(1))))": the one thing in the parentheses.)
+        const Node& list = p->nodes.data[init];
+        if ((list.kind == NodeKind::ParenInit || list.kind == NodeKind::MemInit) && list.first != 0 && list.first == list.last) {
+            u32 only = through_casts_of_prvalues(e, list.first, type);
+            // (A cast to the class of something else, "new T(static_cast<T>(x))": a prvalue
+            // too, which is the object.)
+            while (p->nodes.data[only].kind == NodeKind::Paren && p->nodes.data[only].first != 0) only = p->nodes.data[only].first;
+            const NodeKind kind = p->nodes.data[only].kind;
+            const Expr made = kind == NodeKind::NamedCast || kind == NodeKind::CStyleCast ? body_expr(&e->typer, only) : Expr{};
+            if (only != list.first || (made.type != 0 && made.category == kPrvalue && (canonical(s, made.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask))) source = only;
+        }
+        if (source != init) {
+            init = source;
+            direct = false;
+        }
     }
     // ("return (T(a));": the parentheses change nothing.)
     while (init != 0 && p->nodes.data[init].kind == NodeKind::Paren && p->nodes.data[init].first != 0 && p->nodes.data[p->nodes.data[init].first].next == 0) {
@@ -20080,6 +20126,7 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         fail(e, "an object of a class that is not plain");
         return;
     }
+    node = through_casts_of_prvalues(e, node, type);
     while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::Conditional) {
@@ -20156,6 +20203,14 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
             return;
         }
     }
+    if (n.kind == NodeKind::CStyleCast || n.kind == NodeKind::NamedCast) {
+        // ("static_cast<T>(x)" is made from x here, not in a temporary that is then moved.)
+        const Expr typed = body_expr(&e->typer, node);
+        if (typed.type != 0 && typed.category == kPrvalue && canonical(s, typed.type & ~kQualMask) == canonical(s, type & ~kQualMask)) {
+            construct_into(e, type, node, false, to);
+            return;
+        }
+    }
     if (n.kind == NodeKind::Construct) {
         // "T{...}" and "T()": the type, then the list or the arguments.
         Expr typed = body_expr(&e->typer, node);
@@ -20171,7 +20226,8 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         } else {
             // "T(x)": x, where it is of the class; else, and "T(a, b)", by its constructor.
             Expr only = p->nodes.data[after].next == 0 && p->nodes.data[after].kind != NodeKind::Pack ? body_expr(&e->typer, after) : Expr{};
-            if (only.type != 0 && canonical(s, only.type & ~kQualMask) == canonical(s, type & ~kQualMask)) {
+            // (An xvalue of it is moved from, by the constructor chosen for it.)
+            if (only.type != 0 && only.category != kXvalue && canonical(s, only.type & ~kQualMask) == canonical(s, type & ~kQualMask)) {
                 value_into(e, after, to, type);
             } else if (body_constructor(&e->typer, type, node, false).kind != Overload::None) {
                 construct_into(e, type, node, false, to);

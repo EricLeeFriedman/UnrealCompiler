@@ -16546,7 +16546,14 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             if (e.type != 0) return 1;
             Expr object = type_expr(t, n.first, 0);
             Type oc = object.type != 0 ? canonical_type(s, object.type) : Type{};
-            if (n.op == static_cast<u16>(Tok::Arrow) && oc.kind == TypeKind::Pointer) oc = canonical_type(s, oc.a);
+            if (oc.kind == TypeKind::LValueRef || oc.kind == TypeKind::RValueRef) oc = canonical_type(s, oc.a);
+            const bool arrow = n.op == static_cast<u16>(Tok::Arrow);
+            if (arrow && (oc.kind == TypeKind::Pointer || oc.kind == TypeKind::Array)) {
+                oc = canonical_type(s, oc.a);
+            } else if (!arrow && (oc.kind == TypeKind::Builtin || oc.kind == TypeKind::Enum || oc.kind == TypeKind::Pointer || oc.kind == TypeKind::MemberPointer ||
+                                  oc.kind == TypeKind::Array || oc.kind == TypeKind::Function)) {
+                return 0;  // (No class, so nothing to have a member.)
+            }
             return no_such_member(s, oc, n.tok) ? 0 : -1;
         }
         case NodeKind::Unary: case NodeKind::Postfix: case NodeKind::Binary: case NodeKind::Assign:
@@ -16692,6 +16699,18 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                                       op == Tok::PlusPlus || op == Tok::MinusMinus || op == Tok::Tilde || op == Tok::Amp || op == Tok::Pipe ||
                                       op == Tok::Caret || op == Tok::LessLess || op == Tok::GreaterGreater;
                     bool plain_right = !two || (rc.kind != TypeKind::Record && rc.kind != TypeKind::Enum);
+                    // (Nor are two pointers added, or arrays, which decay to them.)
+                    if (e.type == 0 && op == Tok::Plus && two && (lc.kind == TypeKind::Pointer || lc.kind == TypeKind::Array) &&
+                        (rc.kind == TypeKind::Pointer || rc.kind == TypeKind::Array)) {
+                        return 0;
+                    }
+                    // (Nor a pointer to member's, but in a comparison.)
+                    const bool member_left = lc.kind == TypeKind::MemberPointer;
+                    const bool member_right = two && rc.kind == TypeKind::MemberPointer;
+                    if (e.type == 0 && arithmetic && plain_right && lc.kind != TypeKind::Record && lc.kind != TypeKind::Enum && (member_left || member_right) &&
+                        !(n.kind == NodeKind::Unary && op == Tok::Amp)) {
+                        return 0;
+                    }
                     if (e.type == 0 && arithmetic && plain_right && lc.kind != TypeKind::Record && lc.kind != TypeKind::Enum && (null_left || null_right) &&
                         !(n.kind == NodeKind::Unary && op == Tok::Amp)) {
                         return 0;

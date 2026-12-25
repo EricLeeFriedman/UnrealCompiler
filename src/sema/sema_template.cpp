@@ -3049,9 +3049,13 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             // (Only where a constructor of the class it makes takes the arguments: a constructor
             // template whose default template argument rules it out, std::tuple's
             // "tuple(_Tag, _This2&&, _Rest2&&...)" for an _Exact_args_t, is no guide.)
-            if (implicit != 0 && (canonical(s, implicit) & ~kQualMask) != guided && ctor_written.kind == TypeKind::Function &&
-                guide_order(s, ctor_written, guided_written, argc) > 0 && resolve_constructor(s, implicit, args, argc, false, false).kind == Overload::Chosen) {
-                return implicit;
+            // (How the arguments bind comes first: "S(T)" is better than a guide "S(const T*)" for an int*.)
+            if (implicit != 0 && (canonical(s, implicit) & ~kQualMask) != guided && ctor_written.kind == TypeKind::Function) {
+                const OverloadResult r = resolve_constructor(s, implicit, args, argc, false, false);
+                const QualType type = r.kind == Overload::Chosen && r.decl != 0 ? decl_type(s, r.decl, r.inst) : 0;
+                const Type ct = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+                const int binds = ct.kind == TypeKind::Function && guided_deduced.kind == TypeKind::Function ? binding_order(s, ct, guided_deduced, args, argc) : 0;
+                if (r.kind == Overload::Chosen && (binds > 0 || (binds == 0 && guide_order(s, ctor_written, guided_written, argc) > 0))) return implicit;
             }
         }
         if (guided != 0 && guided_guide == 0 && guided_written.kind != TypeKind::Function && guided_deduced.kind == TypeKind::Function) {
@@ -6291,6 +6295,12 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 const bool points = given_kind == wanted_kind || (wanted_kind == TypeKind::Pointer && (given_kind == TypeKind::Array || given_kind == TypeKind::Function));
                 const bool taken_elsewhere = given_kind == TypeKind::Record || given_kind == TypeKind::Closure || given_kind == TypeKind::LValueRef || given_kind == TypeKind::RValueRef;
                 if (!points && !taken_elsewhere && actual.type != 0 && !is_unresolved(s, actual.type)) return 0;
+                // (Or a pointer to a function from one to a function that is certainly another: "W<U, U> (*)(T)" given an
+                // "int (*)(char)".)
+                if (wanted_kind == TypeKind::Pointer && given_kind == TypeKind::Pointer && canonical_type(s, type_of(s, wanted).a).kind == TypeKind::Function &&
+                    canonical_type(s, canonical_type(s, actual.type).a).kind == TypeKind::Function && certainly_differs(s, type_of(s, wanted).a, canonical_type(s, actual.type).a, 0)) {
+                    return 0;
+                }
                 // (Or what points to a class from a pointer to what is none: "W<int, T>*" given an "int**".)
                 if (wanted_kind == TypeKind::Pointer && (given_kind == TypeKind::Pointer || given_kind == TypeKind::Array) && type_of(s, canonical(s, type_of(s, wanted).a)).kind == TypeKind::Record) {
                     const TypeKind to = canonical_type(s, canonical_type(s, actual.type).a).kind;

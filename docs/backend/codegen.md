@@ -80,6 +80,10 @@ parts are, what is not generated yet, and how it is tested.
   writes memory (`find_update` in `cg_analyze.cpp`, `gen_update` in `cg_memory.cpp`).
 - **Division of 64 bits** by a number that is not a constant looks first whether both fit in 32, which takes many
   processors a fraction of the time.
+- **What an update leaves.** `dec dword [m]` leaves the zero flag, so `if (--P->Used == 0)` is that and a jump (`find_update`). A comparison of
+  what a number was before a constant was added to it (`Old == 1`) becomes one of the sum with zero first (`ask_for_zero`).
+- **Addresses and numbers.** A pointer and the 64-bit number it is cast to are one value with one register (`drop_address_casts`), and an address
+  less a number is one subtraction. A copy of a register right after the copy the other way is not made (`mov_rr`).
 - **Compare-and-swap.** When all that is used of a `cmpxchg` is taken from it by the `extractvalue`s right after it, they
   are made with it (`takers_of` in `cg_memory.cpp`), and its result is never in memory. When only the jump after it asks whether it was done, the processor's flag answers that (`asked_by_jump`). An `atomicrmw` whose old value
   nobody uses is one instruction with `lock`.
@@ -260,11 +264,25 @@ Whatever two parts use is in the frame. If the function itself makes it, once, i
 (`doubled`): it is written to the frame when it is made, and only the funclets read it from there. So is a variable of the program that only a funclet uses, as it
 may hold something from the last time the funclet ran.
 
+**A number made in place.** What an instruction makes of a variable that ends there is made in the variable's own register, if no
+variable has that register until the new number is used last (`is_free_until_used`). Without that, a loop like
+`h = (h ^ w[i]) * k` would copy `h` out of its register and back in every round.
+
 **A value leaves its register to another.** Registers go to the variables with the most uses first, each for all of its life. When all
 have had their turn, `make_room` looks at those that got none. If one is live where a value sits in a register that is made once and
 hardly used there, or in what comes after (`away`), then that value is written to the frame when it is made, is read from there in
 those blocks, and its register goes to the other. A table that the first loops of a function use and the last ones only pass by is
 such a value.
+
+**A register on some of the ways.** What a loop hands on from round to round may have a way through the loop where it has nothing to do and
+where calls and inner loops want every register. When it got none, and none can be made free either, it takes one that is free where the
+loop starts and wherever the value is written, and that others have only elsewhere (`take_some`). It is written to the frame each time as
+well. Where something else has the register, and from there on until it is written again, it is read from the frame (`Var::away`); a value that goes
+around unchanged from there is loaded on the way (`comes_back`). A register that calls change is taken so only while one more than
+usual is left for temporaries, and when a block still has too few, the function is generated again without any of these.
+
+**Copies and fills of memory** that are calls of `memcpy`, `memmove` or `memset` pass their arguments as any call does, all at once
+(`move_at_once`), so what they take is made in its register, and a variable that ends there may be in one that they change.
 
 **Return addresses.** The unwinder looks up where a call returns to, which is the start of whatever
 comes next. In a function with handlers there is a `nop` where that would be another call or the

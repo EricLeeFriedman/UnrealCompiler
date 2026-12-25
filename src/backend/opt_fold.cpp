@@ -482,6 +482,11 @@ Operand fold_int(Folder* f) {
     if (m->types.data[t].kind != TY_INT) return 0;
     u32 bits = int_bits(m, t);
     if (bits > 64) return 0;
+    if (inst->op == OP_AND || inst->op == OP_OR || inst->op == OP_XOR) {
+        // (Bits nobody has set yet, as where the first field is stored among others, are zeroes.)
+        if (is_undef(m, inst->a)) inst->a = int_operand(m, t, 0);
+        if (is_undef(m, inst->b)) inst->b = int_operand(m, t, 0);
+    }
     i64 a = 0, b = 0;
     bool has_a = int_value(m, inst->a, t, &a), has_b = int_value(m, inst->b, t, &b);
     if (has_a && has_b) {
@@ -1378,9 +1383,13 @@ Operand fold_select(Folder* f) {
         const u32 *p = f->b->extra.data + way->b, *q = f->b->extra.data + found->b;
         if (from && from->op == OP_CMPXCHG && p[1] == 1 && p[2] == 1 && q[1] == 1 && q[2] == 0 && f->b->extra.data[from->a + 1] == x[0]) return x[1];
     }
-    // "a == b ? a : b" is b.
-    if (way && way->op == OP_ICMP && way->type == inst->type && inst->type != T_PTR && (way->sub == P_EQ || way->sub == P_NE) &&
-        ((way->a == x[0] && way->b == x[1]) || (way->a == x[1] && way->b == x[0]))) return way->sub == P_EQ ? x[1] : x[0];
+    // "a == b ? a : b" is b. (Of two addresses that are the same number each may still be for something else, unless a is null.)
+    if (way && way->op == OP_ICMP && way->type == inst->type && (way->sub == P_EQ || way->sub == P_NE) &&
+        ((way->a == x[0] && way->b == x[1]) || (way->a == x[1] && way->b == x[0]))) {
+        const Operand same = way->sub == P_EQ ? x[0] : x[1];
+        i64 address = 0;
+        if (inst->type != T_PTR || (int_value(m, same, T_PTR, &address) && address == 0)) return way->sub == P_EQ ? x[1] : x[0];
+    }
     i64 yes = 0, no = 0;
     if (inst->type == T_I1 && int_value(m, x[0], T_I1, &yes) && int_value(m, x[1], T_I1, &no)) {
         if (yes && !no) return inst->a;

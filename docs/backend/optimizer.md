@@ -263,6 +263,10 @@ way back to its start. An address that is only computed in the loop is known by 
 and else may be anywhere. A block from which no way comes back, as one with a check that fails and ends the program, is not asked. More than 64 writes, and nothing is known.
 The table of a hash map is found once for a lookup and what is done with the element.
 
+**Loaded again after a call** (`pass_call`, `opt_rebuild.cpp`). A number of floating point or a vector that memory is known to hold is loaded again
+when a call lies between, though the call does not write it: a register that calls keep has to be saved and restored whole, which is two more trips to
+memory than the load. This is so for a call that writes nothing, like `sin`, too. When a loop is entered in between, the value stays in its register, as it is saved once for all rounds.
+
 **The same on both ways** (`one_computation`, `opt_rebuild.cpp`). What each way into a block computes from the same operands is computed
 once, where they meet, and needs no phi. When it was the address of a member of a slot, the slot may become values then, so the
 function is rebuilt once more. A block that starts with the pad of a handler or a clean-up keeps its phi: nothing else may come before the pad.
@@ -348,7 +352,7 @@ quaternions does, it is loaded a second time for these shuffles, and each of the
 **Numbers packed** (`opt_pack.cpp`). What is done alike to two doubles or four floats that lie next to each other is done to all of them at
 once, as `-O2` does: X and Y of a vector of three doubles are loaded, scaled, added and stored in one register, and Z by itself. It starts from
 stores to neighbouring places, those that follow each other most closely first, and from sums of two products (where a block has both, each is tried first,
-and the better one is done: the products may be lanes of what is stored), and goes from there to what the
+and the better one is done: the products may be lanes of what is stored, and may be worth packing only together with it), and goes from there to what the
 values are made of, as long as that is the same operation, loads of neighbouring places, constants, or one value for all. Anything else is put
 together from single numbers. A number that something else wants as well is taken out again. The instructions are counted with and without this, copies of
 registers and loads that are part of an operation included, and it is done when there are fewer. The sum in `x - n * (x | n)` costs more by itself, but it

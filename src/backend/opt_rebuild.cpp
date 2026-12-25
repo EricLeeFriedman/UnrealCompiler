@@ -61,7 +61,9 @@ struct Copy {
 // home: the place it is in; slot: of an alloca, plus one; truth: 1 false, 2 true, here; half: the last instruction that takes
 // the lower 32 of its 64 bits, plus one.
 struct Side { u32 home, slot; u8 truth; u32 half; };
-struct Known { Operand base, object, value; TypeId type; i64 offset, ahead; u64 size; };  // what is in memory. Of type T_VOID: zeroes, any number of them
+struct Known { Operand base, object, value; TypeId type; i64 offset, ahead; u64 size; u32 kept; };  // what is in memory. Of type T_VOID: zeroes, any number of them
+// Known::kept, of a value that was loaded: a call came since; or it is known where a loop starts that it was loaded before.
+enum : u32 { KEPT_OVER_CALL = 1, KEPT_OVER_LOOP = 2 };
 struct Snapshot { const Known* known; u32 count; };
 struct Undo { u32 what; u32 old; };
 struct HeaderPhi { u32 inst, place, index; };
@@ -1711,6 +1713,17 @@ Operand load_either(Rebuild* r, TypeId type, Operand address, u16 flags) {
     return settle(r, put(r, make_inst(OP_SELECT, type, known_now(r, choice.a), before)), before);
 }
 
+// A call is written. A float or a vector that was loaded is loaded again after it: a register that calls keep for it would be saved and
+// restored, which is more. (Not in a loop that it was loaded before.)
+void pass_call(Rebuild* r) {
+    const Module* m = r->m;
+    for (u32 k = 0; k < r->known_count; k++) {
+        Known& known = r->known[k];
+        if (known.kept || !is_value(known.value) || r->out->insts.data[op_payload(known.value) - 1].op != OP_LOAD) continue;
+        if (known.type == T_FLOAT || known.type == T_DOUBLE || m->types.data[known.type].kind == TY_VECTOR) known.kept = KEPT_OVER_CALL;
+    }
+}
+
 Operand load(Rebuild* r, TypeId type, Operand address, u16 flags) {
     Module* m = r->m;
     if (flags & MEM_SPECIAL) {
@@ -1727,6 +1740,13 @@ Operand load(Rebuild* r, TypeId type, Operand address, u16 flags) {
             const Known known = r->known[k];
             if (known.type == T_VOID || known.base != w.base || known.offset != w.offset || known.size != w.size) continue;
             if (known.type != type && (!is_plain(m, known.type) || !is_plain(m, type)) && !(known.type == T_I1 && type == T_I8) && !(known.type == T_I8 && type == T_I1)) continue;
+            if (known.kept == KEPT_OVER_CALL && known.type == type) {
+                const u32 at = put(r, make_inst(OP_LOAD, type, address, 0));
+                r->out->insts.data[at].flags = flags;
+                r->known[k].value = op_value(at + 1);
+                r->known[k].kept = 0;
+                return op_value(at + 1);
+            }
             r->o->stats->changes++;
             return known_now(r, convert(r, known.value, known.type, type));
         }
@@ -2321,7 +2341,7 @@ void enter_memory(Rebuild* r, u32 b, bool header, bool irregular) {
     const Operand* edge = r->incoming + r->first_incoming[b];
     Snapshot first = r->snapshots[edge[0]];
     for (u32 k = 0; k < first.count; k++) {
-        const Known& known = first.known[k];
+        Known known = first.known[k];
         bool everywhere = true;
         for (u32 e = 1; e < edges && everywhere; e++) {
             const Snapshot& other = r->snapshots[edge[u64{e} * width]];
@@ -2329,6 +2349,7 @@ void enter_memory(Rebuild* r, u32 b, bool header, bool irregular) {
             for (u32 j = 0; j < other.count && !everywhere; j++) {
                 const Known& x = other.known[j];
                 everywhere = x.base == known.base && x.offset == known.offset && x.size == known.size && x.type == known.type && x.value == known.value;
+                if (everywhere) known.kept |= x.kept;
             }
         }
         if (everywhere) {
@@ -2339,6 +2360,7 @@ void enter_memory(Rebuild* r, u32 b, bool header, bool irregular) {
             made++;
         }
     }
+    for (u32 k = 0; k < r->known_count && header; k++) r->known[k].kept = KEPT_OVER_LOOP;
     if (header && r->known_count) keep_over_loop(r, b);
 }
 
@@ -2716,6 +2738,7 @@ void write_call(Rebuild* r, u32 i) {
                         int_value(m, args[3].value, T_I1, &is_volatile) && !is_volatile;
     if (zeroes && zero_there(r, where_is(r, get(r, args[0].value), static_cast<u64>(bytes))) && opt_may(r->o, OPT_FORWARD)) return;
     u32 before = r->out->extra.count, at = copy(r, i);
+    if (!(flags & SYM_INTRINSIC)) pass_call(r);
     if (flags & SYM_NOMEM) {
         r->map[i] = flags & SYM_PURE ? settle(r, at, before) : op_value(at + 1);
         return;

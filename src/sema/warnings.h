@@ -37,6 +37,8 @@ enum : u32 {
     kWarnDeleteAbstractNonVirtualDtor = 1u << 23,  // -Wdelete-abstract-non-virtual-dtor (on in clang)
     kWarnUndef = 1u << 24,  // -Wundef: a name that is no macro in "#if", which is then 0 (the preprocessor's)
     kWarnShadow = 1u << 21,  // -Wshadow: a local or parameter that hides another variable or a member
+    // What clang has on with no flag, of these.
+    kWarnClangDefault = kWarnDeprecatedDeclarations | kWarnDeleteAbstractNonVirtualDtor | kWarnInaccessibleBase | kWarnReturnType | kWarnUnusedResult | kWarnUnusedComparison | kWarnTautologicalCompare | kWarnFormat | kWarnUnusedValue | kWarnIgnoredAttributes,
     kWarnAll = kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor | kWarnUnusedComparison | kWarnUnusedButSetVariable | kWarnUnusedResult | kWarnUnusedVariable | kWarnFormat | kWarnTautologicalCompare | kWarnInaccessibleBase,  // (-Wall, -Wextra)
     kWarnEverything = kWarnUndef | kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor | kWarnShadow | kWarnUnusedComparison | kWarnUnusedButSetVariable | kWarnUnusedButSetParameter | kWarnUnusedResult | kWarnUnusedVariable | kWarnImplicitFallthrough | kWarnDeprecated | kWarnFormat | kWarnIgnoredAttributes | kWarnUnusedValue | kWarnReturnType | kWarnUnusedLabel | kWarnUnusedParameter | kWarnSignCompare | kWarnTautologicalCompare | kWarnInaccessibleBase,
 };

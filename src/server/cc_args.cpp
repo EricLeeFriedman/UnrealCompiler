@@ -206,6 +206,7 @@ static Str join(Arena* arena, Str a, const char* b) {
 
 CcCompile cc_read(Arena* arena, Slice<Str> args) {
     CcCompile cc = {};
+    cc.warnings = kWarnClangDefault;
     bool compile_only = false;
     bool creates_pch = false;
     Str pch = {};
@@ -300,6 +301,11 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
             cc.pack = number ? n : 1;
         }
         if (a.len > 2 && a.data[0] == '-' && a.data[1] == 'W') cc.warnings = sema_apply_warning_flag(cc.warnings, a);
+        // (clang-cl's levels: /W1 to /W3 are -Wall, /W4 adds -Wextra, /Wall is -Weverything.)
+        if (is(a, "/W1") || is(a, "-W1") || is(a, "/W2") || is(a, "-W2") || is(a, "/W3") || is(a, "-W3")) cc.warnings = sema_apply_warning_flag(cc.warnings, str_lit("-Wall"));
+        if (is(a, "/W4") || is(a, "-W4")) cc.warnings = sema_apply_warning_flag(sema_apply_warning_flag(cc.warnings, str_lit("-Wall")), str_lit("-Wextra"));
+        if (is(a, "/Wall")) cc.warnings = sema_apply_warning_flag(cc.warnings, str_lit("-Weverything"));
+        if (is(a, "/W0") || is(a, "-W0") || is(a, "/w") || is(a, "-w")) cc.warnings = 0;
         if (a.len < 2 || (a.data[0] != '/' && a.data[0] != '-')) continue;
         Str flag = after(a, 1);
         if (is(flag, "Zl")) no_default_libs = true;

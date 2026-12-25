@@ -5522,6 +5522,7 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address);
 static void keep_temp_bound_into(Emit* e, u32 from, Str bound, bool elided);
 Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type, bool within);
 void closure_into(Emit* e, u32 init, Str address, QualType type, bool part = false);
+Val closure_copied(Emit* e, u32 source, QualType closure);
 void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth);
 void make_elements(Emit* e, QualType element, Str array, u64 count, u64 element_size);
 void array_into(Emit* e, u32 list, Str to, QualType type);
@@ -18886,7 +18887,7 @@ static Val closure_made(Emit* e, u32 node, Str to) {
         }
     }
     const NodeKind kind = p->nodes.data[node].kind;
-    if (kind == NodeKind::Lambda || kind == NodeKind::Call || kind == NodeKind::Conditional || kind == NodeKind::Construct) {
+    if (kind == NodeKind::Lambda || kind == NodeKind::Call || kind == NodeKind::Conditional || kind == NodeKind::Construct || kind == NodeKind::CStyleCast || kind == NodeKind::NamedCast) {
         const Expr typed = body_expr(&e->typer, node);
         // (A lambda is laid out first, which says whether it holds any.)
         if (kind == NodeKind::Lambda && lambda_info(e, node) < 0) return Val{};
@@ -18900,6 +18901,26 @@ static Val closure_made(Emit* e, u32 node, Str to) {
     Val made = expr(e, node);
     e->into = Str{};
     return made;
+}
+
+// "L(l)", "(L)l" and "static_cast<L>(l)" of the closure `source`: another of its type, copied,
+// or moved from one that is about to end. Made in its place where it has one, "c ? l : L(l)".
+Val closure_copied(Emit* e, u32 source, QualType closure) {
+    const Str into = e->into;
+    e->into = Str{};
+    u32 size = 0;
+    u32 align = 1;
+    if (!closure_size(e, closure, &size, &align)) return Val{};
+    const LambdaInfo* held = closure_with_objects(e->m, e->s, closure);
+    Val v = {};
+    v.text = into.len != 0 ? into : temp_slot(e, held != nullptr ? held->size : size, align);
+    v.type = closure;
+    v.is_lvalue = true;
+    closure_into(e, source, v.text, closure);
+    if (e->why != nullptr) return Val{};
+    // (Looked up again: making it may have laid out more closures.)
+    if (into.len == 0 && closure_with_objects(e->m, e->s, closure) != nullptr) push_temp(e, v.text, closure);
+    return v;
 }
 
 // A member that is a lambda's closure, at `address`, a copy of the closure `init` names
@@ -20963,6 +20984,10 @@ Val cast_expr(Emit* e, u32 node) {
         if (operand.type != 0 && canonical_type(s, operand.type).kind == TypeKind::Closure && scalar_of(s, typed.type).kind == kBool && !is_reference(s, typed.type)) {
             return rvalue_for(e, operand_node, typed.type);
         }
+        if (operand.type != 0 && typed.category == kPrvalue && canonical_type(s, typed.type).kind == TypeKind::Closure &&
+            canonical(s, operand.type & ~kQualMask) == canonical(s, typed.type & ~kQualMask)) {
+            return closure_copied(e, operand_node, typed.type & ~kQualMask);
+        }
     }
     if (typed.category == kPrvalue && canonical_type(s, typed.type).kind == TypeKind::Record) {
         // A cast to a class: a temporary of it, made from the operand as "T(x)" makes one.
@@ -22411,23 +22436,7 @@ static Val expr_here(Emit* e, u32 node) {
                 const QualType closure = typed.type & ~kQualMask;
                 const Node& list = p->nodes.data[given_first];
                 const u32 source = list.kind == NodeKind::InitList && list.first == list.last ? list.first : given_first;
-                if (canonical(s, body_expr(&e->typer, source).type & ~kQualMask) == canonical(s, closure)) {
-                    u32 size = 0;
-                    u32 align = 1;
-                    if (!closure_size(e, closure, &size, &align)) return Val{};
-                    const LambdaInfo* held = closure_with_objects(e->m, s, closure);
-                    Val v = {};
-                    // (Made in its place where it has one, "c ? l : decltype(l)(l)".)
-                    const Str into = e->into;
-                    e->into = Str{};
-                    v.text = into.len != 0 ? into : temp_slot(e, held != nullptr ? held->size : size, align);
-                    v.type = typed.type;
-                    v.is_lvalue = true;
-                    closure_into(e, source, v.text, closure);
-                    if (e->why != nullptr) return Val{};
-                    if (into.len == 0 && closure_with_objects(e->m, s, closure) != nullptr) push_temp(e, v.text, closure);
-                    return v;
-                }
+                if (canonical(s, body_expr(&e->typer, source).type & ~kQualMask) == canonical(s, closure)) return closure_copied(e, source, closure);
             }
             if (canonical_type(s, typed.type).kind == TypeKind::Closure && given_first == 0) {
                 // "L()" of a closure that captures nothing, "using L = decltype([] { ... });": an

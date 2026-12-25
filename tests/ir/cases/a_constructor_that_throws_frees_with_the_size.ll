@@ -103,23 +103,22 @@ L3:
   catchret from %cp3 to label %L2
 L2:
   %t2 = sext i32 3 to i64
-  %t3 = mul i64 %t2, 4
-  %t4 = invoke noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t3)
+  %t3 = invoke noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 12)
           to label %L21 unwind label %L4
 L21:
   store i64 0, ptr %m0, align 8
   br label %L6
 L6:
-  %t5 = load i64, ptr %m0, align 8
-  %t6 = icmp ult i64 %t5, %t2
-  br i1 %t6, label %L7, label %L8
+  %t4 = load i64, ptr %m0, align 8
+  %t5 = icmp ult i64 %t4, 3
+  br i1 %t5, label %L7, label %L8
 L7:
-  %t7 = getelementptr inbounds [4 x i8], ptr %t4, i64 %t5
-  %t8 = invoke ptr @"??0Tr@@QEAA@XZ"(ptr %t7)
+  %t6 = getelementptr inbounds [4 x i8], ptr %t3, i64 %t4
+  %t7 = invoke ptr @"??0Tr@@QEAA@XZ"(ptr %t6)
           to label %L22 unwind label %L4
 L22:
-  %t9 = add i64 %t5, 1
-  store i64 %t9, ptr %m0, align 8
+  %t8 = add i64 %t4, 1
+  store i64 %t8, ptr %m0, align 8
   br label %L6
 L8:
   br label %L5
@@ -129,10 +128,10 @@ L9:
   %cp9 = catchpad within %cs4 [ptr @"??_R0H@8", i32 0, ptr null]
   catchret from %cp9 to label %L5
 L5:
-  %t10 = invoke noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64 8)
+  %t9 = invoke noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64 8)
           to label %L23 unwind label %L10
 L23:
-  %t11 = invoke ptr @"??0Nt@@QEAA@XZ"(ptr %t10)
+  %t10 = invoke ptr @"??0Nt@@QEAA@XZ"(ptr %t9)
           to label %L24 unwind label %L10
 L24:
   br label %L11
@@ -142,27 +141,25 @@ L12:
   %cp12 = catchpad within %cs10 [ptr @"??_R0H@8", i32 0, ptr null]
   catchret from %cp12 to label %L11
 L11:
-  %t12 = sext i32 3 to i64
-  %t13 = mul i64 %t12, 8
-  %t14 = add i64 %t13, 8
-  %t15 = invoke noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t14)
+  %t11 = sext i32 3 to i64
+  %t12 = invoke noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 32)
           to label %L25 unwind label %L13
 L25:
-  store i64 %t12, ptr %t15, align 8
-  %t16 = getelementptr inbounds i8, ptr %t15, i64 8
+  %t13 = getelementptr inbounds i8, ptr %t12, i64 8
+  store i64 3, ptr %t12, align 8
   store i64 0, ptr %m1, align 8
   br label %L15
 L15:
-  %t17 = load i64, ptr %m1, align 8
-  %t18 = icmp ult i64 %t17, %t12
-  br i1 %t18, label %L16, label %L17
+  %t14 = load i64, ptr %m1, align 8
+  %t15 = icmp ult i64 %t14, 3
+  br i1 %t15, label %L16, label %L17
 L16:
-  %t19 = getelementptr inbounds [8 x i8], ptr %t16, i64 %t17
-  %t20 = invoke ptr @"??0Nt@@QEAA@XZ"(ptr %t19)
+  %t16 = getelementptr inbounds [8 x i8], ptr %t13, i64 %t14
+  %t17 = invoke ptr @"??0Nt@@QEAA@XZ"(ptr %t16)
           to label %L26 unwind label %L13
 L26:
-  %t21 = add i64 %t17, 1
-  store i64 %t21, ptr %m1, align 8
+  %t18 = add i64 %t14, 1
+  store i64 %t18, ptr %m1, align 8
   br label %L15
 L17:
   br label %L14
@@ -172,8 +169,8 @@ L18:
   %cp18 = catchpad within %cs13 [ptr @"??_R0H@8", i32 0, ptr null]
   catchret from %cp18 to label %L14
 L14:
-  %t22 = load i32, ptr @"?seen@@3HA", align 4
-  ret i32 %t22
+  %t19 = load i32, ptr @"?seen@@3HA", align 4
+  ret i32 %t19
 }
 
 define linkonce_odr dso_local ptr @"??0Tr@@QEAA@XZ"(ptr %this) comdat {

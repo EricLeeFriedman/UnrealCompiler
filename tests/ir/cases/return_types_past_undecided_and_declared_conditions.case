@@ -1,0 +1,115 @@
+template <class T>
+constexpr int a7 = 5;
+struct G {
+    constexpr unsigned long long size() const { return 1; }
+};
+template <class T>
+struct rv {
+    T* p;
+    constexpr auto size() const { return p->size(); }
+};
+template <class T>
+concept sz = requires(T& t) { t.size(); };
+template <sz T>
+constexpr int a7<T> = 6;
+template <class T>
+constexpr int a7<rv<T>> = 30;
+template <class R>
+constexpr auto A() {
+    if constexpr (a7<R> != 30)
+        return (char)1;
+    else
+        return 1LL;
+}
+template <class R>
+constexpr auto B() {
+    constexpr bool b = sizeof(R) > 4;
+    if constexpr (b)
+        return (char)1;
+    else
+        return 1LL;
+}
+template <class R>
+constexpr auto C(R r) {
+    if constexpr (constexpr int k = sizeof(r); k > 4)
+        return (char)1;
+    else
+        return 1LL;
+}
+template <class R>
+constexpr auto D() {
+    if constexpr (constexpr int k = sizeof(R) - 4)
+        return (char)1;
+    else
+        return 1LL;
+}
+template <class R>
+constexpr auto E1() {
+    if constexpr (constexpr int k = sizeof(R) - 4) return 1LL;
+    return 2LL;
+}
+template <class R>
+constexpr auto F() {
+    if constexpr (constexpr bool k = sizeof(R) == 4)
+        return 1;
+    else if constexpr (sizeof(R) == 8)
+        return 1LL;
+    else
+        return 'c';
+}
+template <class R>
+auto H(R x) {
+    auto l = [](auto y) {
+        constexpr auto q = sizeof(y);
+        if constexpr (q == 4)
+            return (char)1;
+        else
+            return 1LL;
+    };
+    return sizeof(l(x));
+}
+template <class R>
+auto I(R x) {
+    auto l = [&](auto y) {
+        if constexpr (constexpr auto q = sizeof(y) - 4)
+            return (char)1;
+        else
+            return 1LL;
+    };
+    return sizeof(l(x));
+}
+template <class R>
+auto J(R x) {
+    if constexpr (constexpr auto q = sizeof(x) - 4)
+        return;
+    else
+        return;
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(sizeof(A<rv<G>>()));
+    told(sizeof(A<G>()));
+    told(sizeof(A<int>()));
+    told(sizeof(B<int>()));
+    told(sizeof(B<G*>()));
+    told(sizeof(C(1)));
+    told(sizeof(C(1LL)));
+    told(sizeof(D<int>()));
+    told(sizeof(D<long long>()));
+    told(sizeof(E1<int>()));
+    told(sizeof(F<int>()));
+    told(sizeof(F<long long>()));
+    told(sizeof(F<char>()));
+    told(H(1));
+    told(H(1LL));
+    told(I(1));
+    told(I(1LL));
+    told(__is_same(decltype(J(1)), void));
+    told(__is_same(decltype(J(1LL)), void));
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

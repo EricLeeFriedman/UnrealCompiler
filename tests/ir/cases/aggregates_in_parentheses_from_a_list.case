@@ -1,0 +1,20 @@
+// "T({4, 5})" of an aggregate: a T made from "{4, 5}" and moved, unless none can be made from it: then the list is what the
+// first base or member is made from.
+struct X { int v; X() : v(1) {} X(int x) : v(x) {} X(int x, int y) : v(x * y) {} ~X() {} };
+struct D : X { int* m{}; };
+struct F { X x; int* m{}; };
+struct G { X x; int m = 3; };
+int run() {
+    D* d = new D({4, 5});
+    F* f = new F({4, 5});
+    D a({4, 5});
+    F b({6, 7});
+    G g({4, 5});
+    G h({4, 5}, 6);
+    X x[2]({4, 5}, {6, 7});
+    D e[2]({{4, 5}}, D({6, 7}));
+    int r = d->v + f->x.v * 2 + D({2, 9}).v * 3 + F({2, 8}).x.v * 5 + a.v * 7 + b.x.v * 11;
+    delete d;
+    delete f;
+    return r + (g.x.v * 100 + g.m) * 13 + (h.x.v * 100 + h.m) * 17 + x[1].v * 19 + e[0].v * 23 + e[1].v * 29;
+}

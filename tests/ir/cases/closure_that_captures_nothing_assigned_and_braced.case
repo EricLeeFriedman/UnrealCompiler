@@ -1,0 +1,11 @@
+// A lambda's closure that captures nothing: assigned, "m = l", and made of empty braces, "decltype(l) m{};".
+int run() {
+    auto l = [](int x) { return x + 1; };
+    decltype(l) a;
+    decltype(l) b{};
+    decltype(l) c;
+    a = l;
+    c = decltype(l){};
+    (c = a) = b;
+    return a(2) * 1000 + b(3) * 100 + c(4) * 10 + decltype(l){}(5);
+}

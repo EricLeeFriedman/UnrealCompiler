@@ -1,0 +1,260 @@
+template <class T>
+T&& dv();
+template <class...>
+using vt = void;
+namespace std {
+using size_t = decltype(sizeof 0);
+template <class E>
+class initializer_list {
+    const E* b;
+    const E* e;
+
+   public:
+    initializer_list();
+    size_t size() const;
+    const E* begin() const;
+    const E* end() const;
+};
+}  // namespace std
+struct A0 {
+    A0(int, ...);
+};
+struct A1 {
+    template <class U>
+    A1(U&&, int);
+};
+struct A2 {
+    template <class U>
+    A2(int, U);
+};
+struct A3 {
+    A3(int, std::initializer_list<int>);
+};
+struct A4 {
+    int a;
+    int b;
+};
+struct A5 {
+    int a;
+    struct {
+        int x;
+    } b;
+};
+struct A6 {
+    explicit A6(int, A4);
+};
+struct N {
+    explicit N(int);
+    N(int, int);
+};
+struct A7 {
+    A7(int, N);
+};
+struct A8 {
+    A8(int*, A4 = {});
+    A8(const A8&, A4);
+};
+struct A9 {
+    A9(int, int&);
+};
+struct B0 {
+    B0(int, const int&, int = 0);
+};
+struct B1 {
+   private:
+    B1(int, int);
+};
+struct B2 {
+    B2(int, int) = delete;
+    B2(int, int*);
+};
+struct B3 {
+    B3(int, int[2]);
+};
+struct B4 : A4 {};
+struct B5 {
+    B5(A4, A4);
+};
+struct B6 {
+    template <class... U>
+    B6(int, U...);
+};
+struct Ab {
+    Ab(int, int);
+    virtual void f() = 0;
+};
+struct B7 {
+    using I = int;
+    B7(I, std::initializer_list<N>);
+};
+struct Cv {
+    operator int();
+};
+struct Cx {
+    explicit operator int();
+};
+template <class V, class T, class A>
+constexpr bool e_ = false;
+template <class T, class A>
+constexpr bool e_<vt<decltype(T(dv<A>(), {}))>, T, A> = true;
+template <class T, class A>
+constexpr bool e = e_<void, T, A>;
+template <class V, class T, class A>
+constexpr bool o_ = false;
+template <class T, class A>
+constexpr bool o_<vt<decltype(T(dv<A>(), {1}))>, T, A> = true;
+template <class T, class A>
+constexpr bool o = o_<void, T, A>;
+template <class V, class T, class A>
+constexpr bool w_ = false;
+template <class T, class A>
+constexpr bool w_<vt<decltype(T(dv<A>(), {1, 2}))>, T, A> = true;
+template <class T, class A>
+constexpr bool w = w_<void, T, A>;
+template <class V, class T, class A>
+constexpr bool n_ = false;
+template <class T, class A>
+constexpr bool n_<vt<decltype(new T(dv<A>(), {}))>, T, A> = true;
+template <class T, class A>
+constexpr bool n = n_<void, T, A>;
+template <class V, class T, class A>
+constexpr bool f_ = false;
+template <class T, class A>
+constexpr bool f_<vt<decltype(T({}, dv<A>()))>, T, A> = true;
+template <class T, class A>
+constexpr bool f = f_<void, T, A>;
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told((e<A0, int>));
+    told((e<A0, int*>));
+    told((e<A0, Cv>));
+    told((e<A0, Cx>));
+    told((e<A0, A4>));
+    told((e<A0, const A8&>));
+    told((e<A1, int>));
+    told((e<A1, int*>));
+    told((e<A1, Cv>));
+    told((e<A1, Cx>));
+    told((e<A1, A4>));
+    told((e<A1, const A8&>));
+    told((e<A2, int>));
+    told((e<A2, int*>));
+    told((e<A2, Cv>));
+    told((e<A2, Cx>));
+    told((e<A2, A4>));
+    told((e<A2, const A8&>));
+    told((e<A3, int>));
+    told((e<A3, int*>));
+    told((e<A3, Cv>));
+    told((e<A3, Cx>));
+    told((e<A3, A4>));
+    told((e<A3, const A8&>));
+    told((e<A4, int>));
+    told((e<A4, int*>));
+    told((e<A4, Cv>));
+    told((e<A4, Cx>));
+    told((e<A4, A4>));
+    told((e<A4, const A8&>));
+    told((e<A5, int>));
+    told((e<A5, int*>));
+    told((e<A5, Cv>));
+    told((e<A5, Cx>));
+    told((e<A5, A4>));
+    told((e<A5, const A8&>));
+    told((e<A6, int>));
+    told((e<A6, int*>));
+    told((e<A6, Cv>));
+    told((e<A6, Cx>));
+}
+static void part1() {
+    told((e<A6, A4>));
+    told((e<A6, const A8&>));
+    told((e<A7, int>));
+    told((e<A7, int*>));
+    told((e<A7, Cv>));
+    told((e<A7, Cx>));
+    told((e<A7, A4>));
+    told((e<A7, const A8&>));
+    told((e<A8, int>));
+    told((e<A8, int*>));
+    told((e<A8, Cv>));
+    told((e<A8, Cx>));
+    told((e<A8, A4>));
+    told((e<A8, const A8&>));
+    told((e<A9, int>));
+    told((e<A9, int*>));
+    told((e<A9, Cv>));
+    told((e<A9, Cx>));
+    told((e<A9, A4>));
+    told((e<A9, const A8&>));
+    told((e<B0, int>));
+    told((e<B0, int*>));
+    told((e<B0, Cv>));
+    told((e<B0, Cx>));
+    told((e<B0, A4>));
+    told((e<B0, const A8&>));
+    told((e<B1, int>));
+    told((e<B1, int*>));
+    told((e<B1, Cv>));
+    told((e<B1, Cx>));
+    told((e<B1, A4>));
+    told((e<B1, const A8&>));
+    told((e<B2, int>));
+    told((e<B2, int*>));
+    told((e<B2, Cv>));
+    told((e<B2, Cx>));
+    told((e<B2, A4>));
+    told((e<B2, const A8&>));
+    told((e<B3, int>));
+    told((e<B3, int*>));
+}
+static void part2() {
+    told((e<B3, Cv>));
+    told((e<B3, Cx>));
+    told((e<B3, A4>));
+    told((e<B3, const A8&>));
+    told((e<B4, int>));
+    told((e<B4, int*>));
+    told((e<B4, Cv>));
+    told((e<B4, Cx>));
+    told((e<B4, A4>));
+    told((e<B4, const A8&>));
+    told((e<B5, int>));
+    told((e<B5, int*>));
+    told((e<B5, Cv>));
+    told((e<B5, Cx>));
+    told((e<B5, A4>));
+    told((e<B5, const A8&>));
+    told((e<B6, int>));
+    told((e<B6, int*>));
+    told((e<B6, Cv>));
+    told((e<B6, Cx>));
+    told((e<B6, A4>));
+    told((e<B6, const A8&>));
+    told((e<Ab, int>));
+    told((e<Ab, int*>));
+    told((e<Ab, Cv>));
+    told((e<Ab, Cx>));
+    told((e<Ab, A4>));
+    told((e<Ab, const A8&>));
+    told((e<B7, int>));
+    told((e<B7, int*>));
+    told((e<B7, Cv>));
+    told((e<B7, Cx>));
+    told((e<B7, A4>));
+    told((e<B7, const A8&>));
+    told((e<N, int>));
+    told((e<N, int*>));
+    told((e<N, Cv>));
+    told((e<N, Cx>));
+    told((e<N, A4>));
+    told((e<N, const A8&>));
+}
+int run() {
+    part0();
+    part1();
+    part2();
+    return static_cast<int>(answers);
+}

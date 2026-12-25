@@ -1,0 +1,25 @@
+// return, break, continue and goto out of a catch handler: what the handler declared ends, then the exception object, then
+// what was alive before the try.
+int h;
+void log(int a) { h = h * 31 + a; }
+struct T { int v; T(int x) : v(x) {} ~T() { log(v); } };
+struct X { int n; X(int n) : n(n) {} X(const X& o) : n(o.n) { log(90); } ~X() { log(n + 40); } };
+void by_return() { T x(1); try { T y(2); throw X(3); } catch (const X& e) { log(50); return; } }
+void by_break() { for (int i = 0; i < 2; ++i) { T x(4); try { throw X(5); } catch (X e) { T z(6); log(51); break; } } }
+void by_continue() { for (int i = 0; i < 2; ++i) { T x(7); try { throw X(8); } catch (X& e) { log(52); continue; } } }
+void by_goto() { { T x(9); try { throw X(10); } catch (X& e) { log(53); goto out; } } out: log(54); }
+void in_switch() { switch (T x(11); 1) { case 1: { try { throw X(12); } catch (X& e) { if (e.n) return; } } break; } }
+void nested() { T x(13); try { try { throw X(14); } catch (X& e) { T w(15); try { throw X(16); } catch (X& f) { if (f.n > 0) return; } } } catch (...) {} }
+int value() { T x(17); try { throw X(18); } catch (X& e) { T y(19); return e.n; } return 0; }
+T object(int k) { T x(20); for (int i = 0; i < 2; ++i) { try { throw X(21); } catch (X& e) { T y(22); if (k) return T(e.n); if (i) return x; } } return T(23); }
+int run() {
+    by_return(); log(60);
+    by_break(); log(61);
+    by_continue(); log(62);
+    by_goto(); log(63);
+    in_switch(); log(64);
+    nested(); log(65);
+    log(value()); log(66);
+    log(object(1).v); log(object(0).v);
+    return h;
+}

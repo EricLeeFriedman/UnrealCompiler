@@ -1,0 +1,36 @@
+// An operator taken with its operands swapped is weighed by its conversions, and "using B::f" beside an own f that differs in a ref-qualifier
+namespace ra {
+struct A { int v; operator int() const { return 100; } friend bool operator==(const A& a, int b) { return true; } };
+struct B { int v; operator int() const { return 100; } bool operator==(int b) const { return true; } };
+struct C { int v; template<class T> operator T() const { return T(100); } friend bool operator==(const C& a, int b) { return true; } };
+struct D { int v; operator int() const { return 100; } }; bool operator==(const D& a, int b) { return true; }
+struct E { int v; operator int() const volatile { return 100; } friend bool operator==(const E& a, int b) { return true; } };
+struct F { int v; F(int) {} operator int() const { return 100; } friend bool operator==(const F& a, int b) { return true; } };
+struct G { int v; template<class T> G(T) {} operator int() const { return 100; } friend bool operator==(const G& a, int b) { return true; } };
+struct H { int v; operator int() const { return 100; } friend int operator<=>(const H& a, int b) { return 1; } };
+int t1() { A x{3}; const A k{3}; return (3 == x) + 2 * (3 != x) + 4 * (3 == k) + 8 * (3 != k) + 16 * (x == 3) + 32 * (x != 3); }
+int t2() { B x{3}; const B k{3}; return (3 == x) + 2 * (3 != x) + 4 * (3 == k) + 8 * (3 != k) + 16 * (x == 3) + 32 * (x != 3); }
+int t3() { C x{3}; const C k{3}; return (3 == x) + 2 * (3 != x) + 4 * (3 == k) + 8 * (3 != k) + 16 * (x == 3) + 32 * (x != 3); }
+int t4() { D x{3}; const D k{3}; return (3 == x) + 2 * (3 != x) + 4 * (3 == k) + 8 * (3 != k) + 16 * (x == 3) + 32 * (x != 3); }
+int t5() { E x{3}; const E k{3}; return (3 == x) + 2 * (3 != x) + 4 * (3 == k) + 8 * (3 != k) + 16 * (x == 3) + 32 * (x != 3); }
+int t6() { F x{3}; const F k{3}; return (3 == x) + 2 * (3 != x) + 4 * (3 == k) + 8 * (3 != k) + 16 * (x == 3) + 32 * (x != 3); }
+int t7() { G x{3}; const G k{3}; return (3 == x) + 2 * (3 != x) + 4 * (3 == k) + 8 * (3 != k) + 16 * (x == 3) + 32 * (x != 3); }
+int t8() { H x{3}; return (3 < x) + 2 * (3 > x) + 4 * (x < 3) + 8 * (x > 3); }
+}
+namespace rd {
+struct U1 { int f() & { return 11; } int g() const { return 3; } int h() { return 4; } };
+struct U2 : U1 { using U1::f; using U1::g; using U1::h; int f() { return 1; } int g() { return 5; } int h() const { return 6; } };
+int t7() { U2 a; const U2 b{}; return a.f() + a.g() * 100 + b.g() * 1000 + a.h() * 10000 + b.h() * 100000; }
+}
+int run() {
+    if (ra::t1() != 21) return 1;
+    if (ra::t2() != 21) return 2;
+    if (ra::t3() != 21) return 3;
+    if (ra::t4() != 21) return 4;
+    if (ra::t5() != 21) return 5;
+    if (ra::t6() != 21) return 6;
+    if (ra::t7() != 21) return 7;
+    if (ra::t8() != 9) return 8;
+    if (rd::t7() != 643501) return 9;
+    return 0;
+}

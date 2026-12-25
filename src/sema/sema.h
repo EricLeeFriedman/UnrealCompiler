@@ -588,8 +588,17 @@ enum class DiagCode : u16 {
     ValueReturnedFromVoid,
     ObjectNotAllowed,
     NotCaptured,
+    NoRange,
+    BindingCount,
+    TemplateArguments,
+    BadCapture,
+    StaticOverride,
+    StaticOutsideClass,
     AutoWithoutInitializer,
     ReturnTypesDiffer,
+    DeducedFromBraces,
+    AutoDeducedDiffers,
+    MissingNoexcept,
     MemberNotCalled,
     NoValueReturned,
     FieldWithoutObject,
@@ -882,13 +891,15 @@ struct Sema {
     HashMap<u64, u32> overload_index;   // a scope << 32 | a name to its functions in overload_list, + 1, for
     Array<u32> overload_list;           //   sema_redeclarations: how many, then for each its declaration
                                         //   and canonical type (0 where not known when listed)
-    HashMap<u64, u64> conversions[3];  // by value category: argument type << 32 | parameter type to the
+    HashMap<u64, u64> conversions[4];  // by value category, and string literals: argument type << 32 | parameter type to the
                                        //   implicit conversion sequence between them (sema_overload.cpp)
     HashMap<u64, u32> operator_results;  // a hash of an operator's name, the namespace it is used in and
                                          //   its operands' types, to where resolve_operator's answer is kept
     Array<u64> operator_result_words;    // those answers, each in as many words as it takes
     HashMap<u64, u32> constructor_results;  // the same of resolve_constructor's, for those chosen: a hash of the class, of how it
                                             // is made and of each argument, in operator_result_words too
+    HashMap<u32, u32> early_models;    // by tag_key of a class named in Parser::early_members: 2 if its members' pointers are the general
+                                       //   ones, 1 if they are as its definition says (or while that is asked)
     HashMap<u64, u64> models;           // a hash of a concept class and template arguments to what
                                         //   requires_member_models said of them, + 1
     u32 lookup_block_using;             // for the next resolve_call: the using-declaration inside the calling function
@@ -913,6 +924,10 @@ struct Sema {
     u8 local_operator_usings;           // whether any using-declaration of an operator is written in a block: 0 not known yet,
                                         // 1 none, 2 some
     u8 local_directives;                // whether any using-directive is written in a block: 0 not known yet,
+    // The last unqualified name of a function typed in a body: the function and the name's token, for what the
+    // using-directives of its blocks bring beside the name (namespace_overload_heads). 0: none, or a qualified name.
+    u32 name_from;
+    u32 name_before;
                                         //   1 none, 2 some
     bool outside_templates_built;
     Array<u32> outside_templates;       // the class templates defined outside the class they are members of, in order
@@ -1005,6 +1020,7 @@ struct Sema {
     SemaStats stats;
     Array<SemaDiag> diags;        // what sema_report was given: empty unless the program is wrong
     u32 error_count;              // the errors among them
+    HashMap<u32, u32> bad_template_ids; // names of class template-ids, by token, whose arguments the template cannot take
     HashMap<u32, u32> declared_free;   // the names declared somewhere that is no class (built with declared_names)
     HashMap<u32, u32> declared_first;  // the first token any declaration of a name is at (built with declared_names)
     HashMap<u32, u32> declared_names;  // every name some declaration has, by identifier: built the first time a name is

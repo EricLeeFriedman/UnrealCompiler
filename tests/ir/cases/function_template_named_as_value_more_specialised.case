@@ -1,0 +1,15 @@
+namespace c_names {
+template <class T> int Foo(T* const&) { return 1; }
+}
+using namespace c_names;
+template <class T> int Foo(const T&) { return 2; }
+
+template <class T> int c_take() {
+    int (*op)(const T&) = Foo;
+    T x = T();
+    return op(x);
+}
+
+int run() {
+    return c_take<int*>() * 10 + c_take<int>();
+}

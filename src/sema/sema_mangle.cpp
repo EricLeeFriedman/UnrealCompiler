@@ -390,6 +390,8 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
                 const u32 tmpl = s->insts.data[i].tmpl;
                 if (tmpl != 0 && p->decls.data[tmpl].kind == DeclKind::ClassTemplate && p->decls.data[tmpl].target == scope.owner) cls_inst = i;
             }
+            // (A member of a class in an explicit specialization, "int A<int>::N::v = 1;", is asked for in no instance.)
+            if (cls_inst == 0 && is_explicit_specialization(s, scope.owner)) cls_inst = specialization_inst(s, scope.owner);
             if (cls_inst == 0) return false;
             const Inst& in = s->insts.data[cls_inst];
             if (in.tmpl == 0 || p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate || in.arg_count == 0) return false;
@@ -1004,11 +1006,15 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 if (m->auto_value) {
                     put(m, str_lit("$M"));
                     if (!put_type(m, canonical(s, arg.type), false)) return false;
-                    put(m, '0');
                 } else {
-                    put(m, str_lit("$0"));
+                    put(m, '$');
                 }
+                // (In the unspecified inheritance model "G", and the pointer's other fields, both zero.)
+                u32 model = 0;
+                const bool unspecified = vt.kind == TypeKind::MemberPointer && inheritance_model(s, vt.b, &model) && model == 3;
+                put(m, unspecified ? 'G' : '0');
                 put_number(m, static_cast<i64>(arg.value));
+                if (unspecified) put(m, str_lit("A@A@"));
                 return true;
             }
             if (arg.reserved == kArgUuid) {
@@ -1194,7 +1200,15 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 // (Of a class with the multiple or the virtual inheritance model "$HA@" and "$IA@A@".)
                 u32 model = 0;
                 const bool function = type_of(s, canonical(s, vt.a)).kind == TypeKind::Function;
-                if (function && !m->auto_value && inheritance_model(s, vt.b, &model) && (model == 1 || model == 2)) {
+                const bool told = inheritance_model(s, vt.b, &model);
+                if (told && model == 3) {
+                    // (Of the unspecified one: every field, the last of them -1.)
+                    put(m, m->auto_value ? str_lit("$M") : str_lit("$"));
+                    if (m->auto_value && !put_type(m, canonical(s, arg.type) & ~kQualMask, false)) return false;
+                    put(m, function ? str_lit("JA@A@?0") : str_lit("GA@A@?0"));
+                    return true;
+                }
+                if (function && !m->auto_value && told && (model == 1 || model == 2)) {
                     put(m, model == 1 ? str_lit("$HA@") : str_lit("$IA@A@"));
                     return true;
                 }
@@ -3535,7 +3549,9 @@ static u32 partial_member_declaration(Sema* s, u32 fn, u32 inst) {
     for (u32 i = inst, depth = 0; i != 0 && depth < 4; i = s->insts.data[i].parent, ++depth) {
         u32 pattern = s->insts.data[i].pattern;
         if (pattern == 0 || p->decls.data[pattern].kind != DeclKind::Class || !(p->decls.data[pattern].flags & kDeclSpecialization) || is_explicit_specialization(s, pattern)) continue;
-        u32 own = p->decls.data[pattern].own_scope;
+        // (Of a class in it, "template <> template <class U> int A<int*>::O::f(U)": its own O.)
+        const u32 within = scope_lent_by(s, scope.owner) == 0 ? specialized_member_class(s, scope.owner, i) : 0;
+        u32 own = p->decls.data[within != 0 ? within : pattern].own_scope;
         const u32* members = own != 0 ? p->names.find((u64{own} << 32) | pd.name) : nullptr;
         for (u32 y = members != nullptr ? *members : 0, count = 0; y != 0 && count < 64; y = p->decls.data[y].prev_named, ++count) {
             const Decl& yd = p->decls.data[y];

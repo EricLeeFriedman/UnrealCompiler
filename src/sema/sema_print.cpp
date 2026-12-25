@@ -407,6 +407,16 @@ void put_value(Sema* s, Buf* out, const TArg& arg, u8 brief) {
             return;
         }
     }
+    if (arg.reserved == kArgVariable) {
+        // "&N" for a pointer's, the variable's name for a reference's.
+        const u32 var = static_cast<u32>(arg.value);
+        const u32 name = p->decls.data[var].name;
+        if (name != 0 && name < kNameSpecial) {
+            if (c.kind == TypeKind::Pointer) put(out, "&");
+            put_qualified(s, out, var, static_cast<u32>(arg.value >> 32), false, false);
+            return;
+        }
+    }
     if (arg.reserved == kArgFloating) {
         // The fewest digits that say it, with a point or an exponent: "1.5F", "100.0".
         double value = 0;
@@ -1654,6 +1664,74 @@ u32 sema_print_type_cxx(Sema* s, QualType t, char* out, u32 cap) {
     Buf b = buf_new(s);
     put_type(s, &b, t, Str{}, 2);
     u32 len = b.len < cap ? b.len : cap;
+    std::memcpy(out, b.data, len);
+    temp_end(temp);
+    return len;
+}
+
+// A value or a type of a template argument as clang writes it in "__PRETTY_FUNCTION__": an integer of another type than int with
+// its suffix or cast ("7U", "-9LL", "(short)3", "u8'a'"), a null pointer "nullptr". False if it would not be read back right.
+static bool put_pretty_argument(Sema* s, Buf* out, const TArg& arg) {
+    bool first = true;
+    if (arg.kind != ArgKind::Value || arg.type == 0 || arg.reserved == kArgFunction || arg.reserved == kArgVariable) {
+        put_arg(s, out, arg, 2, &first);
+        return true;
+    }
+    const Type c = canonical_type(s, arg.type);
+    if (c.kind == TypeKind::Enum) {
+        put_value(s, out, arg, 2);
+        return true;
+    }
+    if (arg.reserved == 0 && (c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer || (c.kind == TypeKind::Builtin && c.builtin == Builtin::NullPtr))) {
+        put(out, "nullptr");
+        return true;
+    }
+    if (c.kind != TypeKind::Builtin) return false;
+    const char* suffix = nullptr;
+    const char* prefix = nullptr;
+    bool character = false;
+    switch (c.builtin) {
+        case Builtin::UInt: suffix = "U"; break;
+        case Builtin::Long: suffix = "L"; break;
+        case Builtin::ULong: suffix = "UL"; break;
+        case Builtin::LongLong: suffix = "LL"; break;
+        case Builtin::ULongLong: suffix = "ULL"; break;
+        case Builtin::Short: prefix = "(short)"; break;
+        case Builtin::UShort: prefix = "(unsigned short)"; break;
+        case Builtin::SChar: prefix = "(signed char)", character = true; break;
+        case Builtin::UChar: prefix = "(unsigned char)", character = true; break;
+        case Builtin::WChar: prefix = "L", character = true; break;
+        case Builtin::Char8: prefix = "u8", character = true; break;
+        case Builtin::Char16: prefix = "u", character = true; break;
+        case Builtin::Char32: prefix = "U", character = true; break;
+        default: break;
+    }
+    if (prefix != nullptr) put(out, prefix);
+    TArg written = arg;
+    if (character) {
+        if (arg.value >= 128) return false;
+        written.type = type_builtin(s, Builtin::Char);
+    }
+    put_value(s, out, written, 2);
+    if (suffix != nullptr) put(out, suffix);
+    return true;
+}
+
+u32 sema_print_template_argument_cxx(Sema* s, const TArg& arg, char* out, u32 cap) {
+    Temp temp = temp_begin(&s->scratch);
+    Buf b = buf_new(s);
+    bool ok = true;
+    if (arg.kind == ArgKind::Pack) {
+        put(&b, str_lit("<"));
+        for (u32 i = 0; i < pack_count(arg) && ok; ++i) {
+            if (i != 0) put(&b, str_lit(", "));
+            ok = put_pretty_argument(s, &b, s->targs.data[pack_first(arg) + i]);
+        }
+        put(&b, str_lit(">"));
+    } else {
+        ok = put_pretty_argument(s, &b, arg);
+    }
+    u32 len = ok ? (b.len < cap ? b.len : cap) : 0;
     std::memcpy(out, b.data, len);
     temp_end(temp);
     return len;

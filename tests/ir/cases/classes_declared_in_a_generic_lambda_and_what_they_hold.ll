@@ -1791,41 +1791,40 @@ L0:
   store i32 %t1, ptr %t0, align 4
   store ptr %t0, ptr %v341, align 8
   %t2 = sext i32 3 to i64
-  %t3 = mul i64 %t2, 4
-  %t4 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t3)
-  call void @llvm.memset.p0.i64(ptr align 1 %t4, i8 0, i64 %t3, i1 false)
-  store ptr %t4, ptr %v342, align 8
-  %t5 = load i32, ptr %v337, align 4
-  %t6 = load ptr, ptr %v342, align 8
-  %t7 = sext i32 1 to i64
-  %t8 = mul i64 %t7, 4
-  %t9 = getelementptr inbounds i8, ptr %t6, i64 %t8
-  store i32 %t5, ptr %t9, align 4
-  %t10 = load ptr, ptr %v341, align 8
-  %t11 = load i32, ptr %t10, align 4
-  %t12 = load ptr, ptr %v342, align 8
-  %t13 = sext i32 1 to i64
-  %t14 = mul i64 %t13, 4
-  %t15 = getelementptr inbounds i8, ptr %t12, i64 %t14
-  %t16 = load i32, ptr %t15, align 4
-  %t17 = add nsw i32 %t11, %t16
-  store i32 %t17, ptr %v343, align 4
-  %t18 = load ptr, ptr %v341, align 8
-  %t19 = icmp ne ptr %t18, null
-  br i1 %t19, label %L1, label %L2
+  %t3 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 12)
+  call void @llvm.memset.p0.i64(ptr align 1 %t3, i8 0, i64 12, i1 false)
+  store ptr %t3, ptr %v342, align 8
+  %t4 = load i32, ptr %v337, align 4
+  %t5 = load ptr, ptr %v342, align 8
+  %t6 = sext i32 1 to i64
+  %t7 = mul i64 %t6, 4
+  %t8 = getelementptr inbounds i8, ptr %t5, i64 %t7
+  store i32 %t4, ptr %t8, align 4
+  %t9 = load ptr, ptr %v341, align 8
+  %t10 = load i32, ptr %t9, align 4
+  %t11 = load ptr, ptr %v342, align 8
+  %t12 = sext i32 1 to i64
+  %t13 = mul i64 %t12, 4
+  %t14 = getelementptr inbounds i8, ptr %t11, i64 %t13
+  %t15 = load i32, ptr %t14, align 4
+  %t16 = add nsw i32 %t10, %t15
+  store i32 %t16, ptr %v343, align 4
+  %t17 = load ptr, ptr %v341, align 8
+  %t18 = icmp ne ptr %t17, null
+  br i1 %t18, label %L1, label %L2
 L1:
-  call void @"??3@YAXPEAX_K@Z"(ptr %t18, i64 4)
+  call void @"??3@YAXPEAX_K@Z"(ptr %t17, i64 4)
   br label %L2
 L2:
-  %t20 = load ptr, ptr %v342, align 8
-  %t21 = icmp ne ptr %t20, null
-  br i1 %t21, label %L3, label %L4
+  %t19 = load ptr, ptr %v342, align 8
+  %t20 = icmp ne ptr %t19, null
+  br i1 %t20, label %L3, label %L4
 L3:
-  call void @"??_V@YAXPEAX@Z"(ptr %t20)
+  call void @"??_V@YAXPEAX@Z"(ptr %t19)
   br label %L4
 L4:
-  %t22 = load i32, ptr %v343, align 4
-  ret i32 %t22
+  %t21 = load i32, ptr %v343, align 4
+  ret i32 %t21
 }
 
 define internal i32 @"lambda.99"(ptr %closure, i8 %a0) {
@@ -1841,41 +1840,40 @@ L0:
   store i8 %t1, ptr %t0, align 1
   store ptr %t0, ptr %v341, align 8
   %t2 = sext i32 3 to i64
-  %t3 = mul i64 %t2, 1
-  %t4 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t3)
-  call void @llvm.memset.p0.i64(ptr align 1 %t4, i8 0, i64 %t3, i1 false)
-  store ptr %t4, ptr %v342, align 8
-  %t5 = load i8, ptr %v337, align 1
-  %t6 = load ptr, ptr %v342, align 8
-  %t7 = sext i32 1 to i64
-  %t8 = getelementptr inbounds i8, ptr %t6, i64 %t7
-  store i8 %t5, ptr %t8, align 1
-  %t9 = load ptr, ptr %v341, align 8
-  %t10 = load i8, ptr %t9, align 1
-  %t11 = sext i8 %t10 to i32
-  %t12 = load ptr, ptr %v342, align 8
-  %t13 = sext i32 1 to i64
-  %t14 = getelementptr inbounds i8, ptr %t12, i64 %t13
-  %t15 = load i8, ptr %t14, align 1
-  %t16 = sext i8 %t15 to i32
-  %t17 = add nsw i32 %t11, %t16
-  store i32 %t17, ptr %v343, align 4
-  %t18 = load ptr, ptr %v341, align 8
-  %t19 = icmp ne ptr %t18, null
-  br i1 %t19, label %L1, label %L2
+  %t3 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 3)
+  call void @llvm.memset.p0.i64(ptr align 1 %t3, i8 0, i64 3, i1 false)
+  store ptr %t3, ptr %v342, align 8
+  %t4 = load i8, ptr %v337, align 1
+  %t5 = load ptr, ptr %v342, align 8
+  %t6 = sext i32 1 to i64
+  %t7 = getelementptr inbounds i8, ptr %t5, i64 %t6
+  store i8 %t4, ptr %t7, align 1
+  %t8 = load ptr, ptr %v341, align 8
+  %t9 = load i8, ptr %t8, align 1
+  %t10 = sext i8 %t9 to i32
+  %t11 = load ptr, ptr %v342, align 8
+  %t12 = sext i32 1 to i64
+  %t13 = getelementptr inbounds i8, ptr %t11, i64 %t12
+  %t14 = load i8, ptr %t13, align 1
+  %t15 = sext i8 %t14 to i32
+  %t16 = add nsw i32 %t10, %t15
+  store i32 %t16, ptr %v343, align 4
+  %t17 = load ptr, ptr %v341, align 8
+  %t18 = icmp ne ptr %t17, null
+  br i1 %t18, label %L1, label %L2
 L1:
-  call void @"??3@YAXPEAX_K@Z"(ptr %t18, i64 1)
+  call void @"??3@YAXPEAX_K@Z"(ptr %t17, i64 1)
   br label %L2
 L2:
-  %t20 = load ptr, ptr %v342, align 8
-  %t21 = icmp ne ptr %t20, null
-  br i1 %t21, label %L3, label %L4
+  %t19 = load ptr, ptr %v342, align 8
+  %t20 = icmp ne ptr %t19, null
+  br i1 %t20, label %L3, label %L4
 L3:
-  call void @"??_V@YAXPEAX@Z"(ptr %t20)
+  call void @"??_V@YAXPEAX@Z"(ptr %t19)
   br label %L4
 L4:
-  %t22 = load i32, ptr %v343, align 4
-  ret i32 %t22
+  %t21 = load i32, ptr %v343, align 4
+  ret i32 %t21
 }
 
 define internal i32 @"?t12@n1@@YAHXZ"() {

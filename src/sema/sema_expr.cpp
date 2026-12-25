@@ -26106,8 +26106,11 @@ static void check_types_accessible(Sema* s, u32 decl) {
             if (ref == 0 || at < 2) continue;
             const Decl& named = p->decls.data[ref];
             if ((named.kind != DeclKind::Typedef && named.kind != DeclKind::Class && named.kind != DeclKind::Enum) || !(declared_access(named) == MemberAccess::Private || declared_access(named) == MemberAccess::Protected)) continue;
-            // Only one named by its class, which is no template and no other name of it.
-            const u32 cls = tok_is(s, at - 1, Tok::ColonColon) && tok_at(s, at - 2).kind == Tok::Identifier ? p->tok_ref.data[at - 2] : 0;
+            // One named by its class, or a private one named alone, found in a base; the class no
+            // template and no other name of it.
+            const bool qualified = tok_is(s, at - 1, Tok::ColonColon);
+            if (!qualified && (ref == decl || declared_access(named) != MemberAccess::Private || p->scopes.data[named.scope].kind != ScopeKind::Class || tok_is(s, at - 1, Tok::Period) || tok_is(s, at - 1, Tok::Arrow))) continue;
+            const u32 cls = !qualified ? p->scopes.data[named.scope].owner : tok_at(s, at - 2).kind == Tok::Identifier ? p->tok_ref.data[at - 2] : 0;
             if (cls == 0 || p->decls.data[cls].kind != DeclKind::Class || (p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, cls)) continue;
             Typer t = {};
             t.function = decl;

@@ -5405,7 +5405,7 @@ void converted_into(Emit* e, u32 node, const Expr& source, QualType from, QualTy
 void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to);
 bool default_does_nothing(Emit* e, QualType type, u32 depth);
 void bind_member(Emit* e, QualType field_type, u32 init, Str address);
-Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type);
+Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type, bool within);
 void closure_into(Emit* e, u32 init, Str address, QualType type);
 void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth);
 void make_elements(Emit* e, QualType element, Str array, u64 count, u64 element_size);
@@ -18835,6 +18835,17 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
             return;
         }
     }
+    // (In a static variable's initializer, "R{T(1).m}": the temporary the member is part of
+    // lasts as long as the variable too.)
+    if (e->variable_members && e->static_members.len != 0 && canonical_type(s, canonical_type(s, field_type).a).kind != TypeKind::Function) {
+        const Str part = static_member_of_temporary(e, init, canonical_type(s, field_type).a, true);
+        if (e->why != nullptr) return;
+        if (part.len != 0) {
+            ensure_block(e);
+            putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(part), S(address));
+            return;
+        }
+    }
     // (A name is wanted as its object, "Index(InvalidIndex)" of a constant static member, when
     // it is of the type the reference refers to.)
     const u32 named = place_root(p, init);
@@ -24524,7 +24535,11 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             Why why = Why::None;
             if (given.type != 0 && given.category == kPrvalue && (canonical(s, given.type) & ~kQualMask) == referred && sema_size_align(s, referred, &size, &align, &why)) {
                 Str held_at = static_member_temporary(e, size, align);
+                // (What a reference member of it is bound to by braces lasts as long as it does.)
+                const bool members_were = e->variable_members;
+                e->variable_members = true;
                 construct_into(e, referred, init, false, held_at);
+                e->variable_members = members_were;
                 if (e->why != nullptr) return;
                 ensure_block(e);
                 putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(held_at), S(address));
@@ -24534,7 +24549,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             }
         }
         if (e->static_members.len != 0) {
-            Str bound = static_member_of_temporary(e, init, canonical_type(s, type).a);
+            Str bound = static_member_of_temporary(e, init, canonical_type(s, type).a, false);
             if (e->why != nullptr) return;
             if (bound.len != 0) {
                 ensure_block(e);
@@ -24676,7 +24691,9 @@ static u32 reference_cast_of_temporary(Emit* e, u32 node) {
 // not a slot of the function that made it, and ended when the program ends. The part is taken
 // through members, elements, casts and commas, as extended_operand walks them. The address of
 // the part, converted to `referred_type`; empty if `init` is not such a part.
-Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type) {
+// `within`: the reference is a member of an object still being made, so the temporaries made
+// on the way last to the end of its full-expression, not of this.
+Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type, bool within) {
     Sema* s = e->s;
     const Parser* p = s->p;
     QualType referred = canonical(s, referred_type) & ~kQualMask;
@@ -24738,7 +24755,7 @@ Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type) {
         if (inner.type == 0 || is_unresolved(s, inner.type)) return Str{};
         for (u32 i = 0; i < lefts && e->why == nullptr; ++i) expr(e, left[i]);
         Val part = {};
-        part.text = static_member_of_temporary(e, base, inner.type);
+        part.text = static_member_of_temporary(e, base, inner.type, within);
         if (e->why != nullptr || part.text.len == 0) return Str{};
         part.type = canonical(s, inner.type) & ~kQualMask;
         part.is_lvalue = true;
@@ -24781,13 +24798,17 @@ Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type) {
     }
     for (u32 i = 0; i < lefts && e->why == nullptr; ++i) expr(e, left[i]);
     Str held_at = static_member_temporary(e, size, align);
+    // (What a reference member of it is bound to by braces lasts as long as it does.)
+    const bool members_were = e->variable_members;
+    e->variable_members = true;
     if (elements != 0) {
         array_into(e, elements, held_at, whole_type);
     } else {
         construct_into(e, whole_type, base, false, held_at);
     }
+    e->variable_members = members_were;
     if (e->why != nullptr) return Str{};
-    flush_temps(e);
+    if (!within) flush_temps(e);
     end_static_member_temporary(e, held_at, whole_type);
     Val object = {};
     object.text = held_at;
@@ -34543,7 +34564,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             e->static_members = place;
             e->static_thread = per_thread;
             e->static_member_count = 0;
-            bound = static_member_of_temporary(e, single, referred);
+            bound = static_member_of_temporary(e, single, referred, false);
             e->static_members = Str{};
         }
         Str constant = {};

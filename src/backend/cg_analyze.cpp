@@ -1634,12 +1634,19 @@ void find_clean_flags(FnCg* c) {
 }  // namespace
 
 // "n - 1 == 0" is asked of the difference, which that instruction answers, not as "n == 1", where the difference is made before it.
+// (Not what is asked before the prologue: there is no difference yet.)
 void ask_for_zero(FnCg* c) {
     constexpr u32 FAR_BACK = 8;
+    auto asked_early = [&](u32 i) {
+        for (u32 k = 0; k < c->early_count; k++) {
+            if (c->early[k].branch.a == op_value(i + 1)) return true;
+        }
+        return false;
+    };
     for (u32 i = c->f->arg_count; i < c->f->inst_count; i++) {
         Inst& compare = const_cast<Inst&>(c->insts[i]);
         i64 is = 0, added = 0;
-        if (compare.op != OP_ICMP || (compare.sub != P_EQ && compare.sub != P_NE) || !is_value(compare.a) || is_vector(c, compare.type) || !const_int(c, compare.b, compare.type, &is) || is == 0) continue;
+        if (compare.op != OP_ICMP || (compare.sub != P_EQ && compare.sub != P_NE) || !is_value(compare.a) || is_vector(c, compare.type) || !const_int(c, compare.b, compare.type, &is) || is == 0 || asked_early(i)) continue;
         const u32 bits = type_info(c, compare.type).bits, first = max_of(c->blocks[c->block_of[i]].first_inst, i > FAR_BACK ? i - FAR_BACK : 0);
         for (u32 k = i; k-- > first;) {
             const Inst& sum = c->insts[k];

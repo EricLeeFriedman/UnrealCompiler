@@ -6,7 +6,8 @@
 ; What an update in memory leaves is asked by its flags: "--P->Used == 0" is a dec and a jump, also where the comparison was with one before
 ; the subtraction. (Not when something is stored in between, or when the jump asks something else.) An address and the number that it
 ; is have one register, an address less a number is one subtraction, and the thread's own block is read from its constant address.
-; A question to an argument with some of its bits left out comes before the prologue.
+; A question to an argument with some of its bits left out comes before the prologue. What is asked there stays a question about the
+; argument, also when the number less that constant is made right before it.
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc19.44.35220"
 
@@ -110,6 +111,20 @@ some:
 end:
   ret i64 0
 }
+define i32 @all_but_one(i32 %n) noinline {
+entry:
+  %left = add i32 %n, -1
+  %one = icmp eq i32 %n, 1
+  br i1 %one, label %end, label %loop
+loop:
+  %i = phi i32 [ %left, %entry ], [ %i.n, %loop ]
+  call void @seen(i32 1)
+  %i.n = add i32 %i, -1
+  %done = icmp eq i32 %i.n, 0
+  br i1 %done, label %end, label %loop
+end:
+  ret i32 0
+}
 define i32 @main() {
   store volatile i32 2, ptr @word, align 4
   %a = call i32 @release(ptr @word)
@@ -131,6 +146,8 @@ define i32 @main() {
   %k = call i64 @segment(ptr inttoptr (i64 8388612 to ptr), i64 -8388607)
   %jk = add i64 %j, %k
   %jk32 = trunc i64 %jk to i32
+  %l = call i32 @all_but_one(i32 1)
+  %m = call i32 @all_but_one(i32 4)
   %n = load volatile i32, ptr @count, align 4
   %b1 = mul i32 %b, 2
   %c1 = mul i32 %c, 4
@@ -142,11 +159,11 @@ define i32 @main() {
   %s2 = or i32 %s1, %d1
   %s3 = or i32 %s2, %e1
   %s4 = or i32 %s3, %h1
-; (2, 4, 16 and 32: 54. drain: ((1*3+2)*3+1)*3+2 = 50. 112, 1, and five times seen.)
+; (2, 4, 16 and 32: 54. drain: ((1*3+2)*3+1)*3+2 = 50. 112, 1, and eight times seen.)
   %t1 = add i32 %s4, %f
   %t2 = add i32 %t1, %i32
   %t3 = add i32 %t2, %jk32
   %t4 = add i32 %t3, %n
-  %r = sub i32 %t4, 222
+  %r = sub i32 %t4, 225
   ret i32 %r
 }

@@ -20958,9 +20958,22 @@ static void co_intrinsics(Emit* e) {
     use_intrinsic(e, "void @llvm.coro.resume(ptr)");
 }
 
+// The call co_made makes, a class's object made at `into`. An argument that is written is passed as
+// any call's is: "co_return {a, b};" and "co_yield T(a);" make the parameter itself.
+static Val co_called(Emit* e, u32 node, CoCall c, QualType type, const Val* operands, u32 count, u32 written, Str into) {
+    if (written == 0) return call_given(e, node, c.fn, c.inst, type, operands, count, into);
+    const bool takes_object = !has_specifier(e->s, member_declaration(e->s, c.fn, c.inst), Kw::static_);
+    e->call_type = type;
+    e->call_given = takes_object ? operands : nullptr;
+    e->call_given_count = takes_object ? 1 : 0;
+    e->object_given_alone = takes_object;
+    e->into = into;
+    return emit_call(e, 0, c.fn, c.inst, 0, false, &written, 1, false, Str{});
+}
+
 // A call of the member `c` the coroutine makes, giving `result`: an object of a class it returns
-// is made in a temporary, an lvalue.
-static Val co_made(Emit* e, u32 node, CoCall c, Expr result, const Val* operands, u32 count) {
+// is made in a temporary, an lvalue. (`written`: the expression or the list that is its one argument.)
+static Val co_made(Emit* e, u32 node, CoCall c, Expr result, const Val* operands, u32 count, u32 written = 0) {
     Sema* s = e->s;
     QualType type = result.type;
     if (result.category == kPrvalue && canonical_type(s, type).kind == TypeKind::Record) {
@@ -20970,7 +20983,7 @@ static Val co_made(Emit* e, u32 node, CoCall c, Expr result, const Val* operands
             return Val{};
         }
         Str slot = temp_slot(e, layout->size, layout->align);
-        call_given(e, node, c.fn, c.inst, type, operands, count, slot);
+        co_called(e, node, c, type, operands, count, written, slot);
         if (e->why != nullptr) return Val{};
         push_temp(e, slot, type & ~kQualMask);
         Val made = {};
@@ -20979,7 +20992,7 @@ static Val co_made(Emit* e, u32 node, CoCall c, Expr result, const Val* operands
         made.is_lvalue = true;
         return made;
     }
-    return call_given(e, node, c.fn, c.inst, type, operands, count, Str{});
+    return co_called(e, node, c, type, operands, count, written, Str{});
 }
 
 static Val co_promise(Emit* e) {
@@ -21036,13 +21049,14 @@ static void co_ramp_over(Emit* e, const CoRamp* ramp) {
 
 // What await_resume gives is made at `into`, where that is given and it is an object. With
 // `ramp`, this is the initial await: what leaves it before await_resume leaves the call, and
-// await_resume is in the coroutine's try ([dcl.fct.def.coroutine]/5).
-static Val co_await_value(Emit* e, u32 node, const CoAwait& a, Val operand, bool final, Str into = Str{}, const CoRamp* ramp = nullptr) {
+// await_resume is in the coroutine's try ([dcl.fct.def.coroutine]/5). `written`: what is awaited is
+// what the promise makes of this expression or list, not worked out yet.
+static Val co_await_value(Emit* e, u32 node, const CoAwait& a, Val operand, bool final, Str into = Str{}, const CoRamp* ramp = nullptr, u32 written = 0) {
     Sema* s = e->s;
     Val awaiter = operand;
     if (a.transform.fn != 0) {
         const Val given[2] = {co_promise(e), operand};
-        awaiter = co_made(e, node, a.transform, a.transformed, given, 2);
+        awaiter = co_made(e, node, a.transform, a.transformed, given, written != 0 ? 1 : 2, written);
     }
     if (a.operator_co_await.fn != 0 && e->why == nullptr) awaiter = co_made(e, node, a.operator_co_await, a.awaiter, &awaiter, 1);
     if (e->why != nullptr) return Val{};
@@ -21105,35 +21119,6 @@ static Val co_await_value(Emit* e, u32 node, const CoAwait& a, Val operand, bool
     return co_made(e, node, a.resume, a.result, &awaiter, 1);
 }
 
-// "co_yield {a, b};" and "co_return {a, b};": the object the promise's member takes (or refers
-// to), made from the list.
-static Val co_listed(Emit* e, u32 given, const CoCall& call) {
-    Sema* s = e->s;
-    QualType fn_type = call.fn != 0 ? decl_type(s, call.fn, call.inst) : 0;
-    const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
-    if (ft.kind != TypeKind::Function || ft.c != 1) return fail(e, "a list given to a coroutine's promise whose member is not followed");
-    QualType taken = s->type_lists.data[ft.b];
-    if (is_reference(s, taken)) taken = canonical_type(s, taken).a;
-    taken = canonical(s, taken) & ~kQualMask;
-    Val made = {};
-    made.type = taken;
-    made.is_lvalue = true;
-    if (canonical_type(s, taken).kind == TypeKind::Record) {
-        const RecordLayout* layout = plain_layout(s, taken);
-        if (layout == nullptr) return fail(e, "a list given to a coroutine's promise, of a class that is not plain");
-        made.text = temp_slot(e, layout->size, layout->align);
-        construct_into(e, taken, given, false, made.text);
-        push_temp(e, made.text, taken);
-    } else {
-        Scalar sc = scalar_of(s, taken);
-        if (sc.kind == kNone || sc.kind == kVoid) return fail(e, "a list given to a coroutine's promise, of this type");
-        made.scalar = sc;
-        made.text = temp_slot(e, scalar_size(sc), variable_align(sc));
-        store(e, convert(e, rvalue_for(e, given, taken), taken, false), made.text);
-    }
-    return made;
-}
-
 static Val co_await_expr(Emit* e, u32 node) {
     CoAwait a = {};
     if (!e->coroutine || !body_co_await(&e->typer, node, &a)) return fail(e, "a co_await or co_yield whose awaiter is not followed");
@@ -21141,13 +21126,20 @@ static Val co_await_expr(Emit* e, u32 node) {
     u32 given = s->p->nodes.data[node].first;
     const Str into = e->into;
     e->into = Str{};
-    if (s->p->nodes.data[given].kind == NodeKind::InitList) {
-        Val made = co_listed(e, given, a.transform);
-        return co_await_value(e, node, a, made, false, into);
-    }
+    if (a.transform.fn != 0) return co_await_value(e, node, a, Val{}, false, into, nullptr, given);
     Val operand = expr(e, given);
     if (e->why != nullptr) return Val{};
     return co_await_value(e, node, a, operand, false, into);
+}
+
+// Whether the member `call` takes its one argument, the expression `node` of a class, as an object of that class.
+static bool co_takes_itself(Emit* e, const CoCall& call, u32 node) {
+    Sema* s = e->s;
+    const QualType fn_type = decl_type(s, call.fn, call.inst);
+    const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c == 0) return false;
+    const QualType taken = canonical(s, s->type_lists.data[ft.b]) & ~kQualMask;
+    return canonical_type(s, taken).kind == TypeKind::Record && taken == (canonical(s, body_expr(&e->typer, node).type) & ~kQualMask);
 }
 
 // "co_return x;": the promise's return_value given x (or x evaluated, and return_void), what
@@ -21156,7 +21148,8 @@ void co_return_statement(Emit* e, u32 node) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
     CoCall returning = {};
-    if (!e->coroutine || !body_co_return(&e->typer, node, &returning)) {
+    bool moved = false;
+    if (!e->coroutine || !body_co_return(&e->typer, node, &returning, &moved)) {
         fail(e, "a co_return whose promise is not followed");
         return;
     }
@@ -21167,12 +21160,18 @@ void co_return_statement(Emit* e, u32 node) {
     }
     if (e->why != nullptr) return;
     Val given[2] = {co_promise(e), Val{}};
-    if (is_value) {
-        const bool listed = s->p->nodes.data[n.first].kind == NodeKind::InitList;
-        given[1] = listed ? co_listed(e, n.first, returning) : expr(e, n.first);
+    if (moved && co_takes_itself(e, returning, n.first)) {
+        given[1] = expr(e, n.first);
+        given[1].rvalue = true;
         if (e->why != nullptr) return;
+        co_made(e, node, returning, co_prvalue(type_builtin(s, Builtin::Void)), given, 2);
+    } else {
+        u32 named = moved ? n.first : 0;
+        while (named != 0 && s->p->nodes.data[named].kind == NodeKind::Paren) named = s->p->nodes.data[named].first;
+        e->typer.returned = named;
+        co_made(e, node, returning, co_prvalue(type_builtin(s, Builtin::Void)), given, 1, is_value ? n.first : 0);
+        e->typer.returned = 0;
     }
-    co_made(e, node, returning, co_prvalue(type_builtin(s, Builtin::Void)), given, is_value ? 2 : 1);
     flush_temps(e);
     destroy_down_to(e, e->co_body_clean);
     branch(e, e->co_final);

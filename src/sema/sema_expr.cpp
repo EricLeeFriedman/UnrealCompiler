@@ -15764,18 +15764,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 const u64* chosen_fn = s->callees.find(node_key(t, node));
                 bool chosen = chosen_fn != nullptr;
                 const u32 chosen_decl = chosen && (*chosen_fn >> 32) < 0xFFFFFFF0u ? static_cast<u32>(*chosen_fn) : 0;
-                // (The instance whose member it is: that of the object's class, or none for a member of a base that is no
-                // template. A class template base's member is of an instance not known here: nothing is said of it.)
-                u32 member_inst = 0;
-                bool member_known = true;
-                if (chosen_decl != 0) {
-                    const Scope& of = p->scopes.data[p->decls.data[chosen_decl].scope];
-                    if (of.owner == oc.a) member_inst = oc.d;
-                    else if (of.flags & kScopeTemplated) member_known = false;
-                }
+                const u32 member_inst = chosen_decl != 0 ? static_cast<u32>(*chosen_fn >> 32) : 0;  // (of the class, or a base, it is a member of)
                 // (An object that function may not be called on, a const one, is what its conversion function to a pointer gives.)
                 Expr pointed = {};
-                if (quick.type != 0 && chosen_decl != 0 && member_known && index.type != 0 && qt_quals(canonical(s, object.type)) != 0 &&
+                if (quick.type != 0 && chosen_decl != 0 && index.type != 0 && qt_quals(canonical(s, object.type)) != 0 &&
                     object_refused(s, chosen_decl, member_inst, qt_quals(canonical(s, object.type)), object.category) &&
                     class_operand_conversion(s, object, false, &pointed, OperandWanted{0, true, false}) == 1) {
                     s->callees.remove(node_key(t, node));
@@ -15786,7 +15778,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 }
                 if (quick.type != 0 && chosen) {
                     judge_chosen(t, chosen_decl);
-                    if (member_known) report_object_call(t, n.tok, chosen_decl, member_inst, qt_quals(canonical(s, object.type)), object.category);
+                    report_object_call(t, n.tok, chosen_decl, member_inst, qt_quals(canonical(s, object.type)), object.category);
                 }
                 if ((quick.type != 0 && chosen) || index.type == 0) return quick;
                 u32 own = 0;
@@ -21752,10 +21744,11 @@ bool body_co_await(Typer* t, u32 node, CoAwait* out) {
     return coroutine_await(t, co, operand, n.kind == NodeKind::CoYield ? 1 : 0, out);
 }
 
-bool body_co_return(Typer* t, u32 node, CoCall* out) {
+bool body_co_return(Typer* t, u32 node, CoCall* out, bool* moved) {
     Sema* s = t->s;
     const Node& n = s->p->nodes.data[node];
     *out = {};
+    *moved = false;
     if (n.kind != NodeKind::CoReturn) return false;
     Coroutine co = {};
     if (!body_coroutine(t, &co)) return false;
@@ -21769,6 +21762,13 @@ bool body_co_return(Typer* t, u32 node, CoCall* out) {
         return out->fn != 0;
     }
     Expr ignored = {};
+    // ("co_return x;" takes x as an rvalue first, as "return x;" does, [class.copy.elision]/3.)
+    if (!listed && moved_when_returned(t, n.first, operand, 0)) {
+        Expr ending = operand;
+        ending.category = kXvalue;
+        *moved = co_member_call(s, t->function, lvalue(co.promise), str_lit("return_value"), 0, &ending, 1, out, &ignored);
+        if (*moved) return true;
+    }
     return co_member_call(s, t->function, lvalue(co.promise), str_lit("return_value"), 0, &operand, 1, out, &ignored);
 }
 
@@ -25776,7 +25776,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
         a.undecided = false;
         parse_print_body(s->p, arena, body.decl, annotate_expression, &a, annotate_branch);
     }
-    check_class_asserts(s, here);
+    check_class_asserts(s, checked.here);
     check_names_declared(s);  // (last: what a check above says about a name says more)
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }

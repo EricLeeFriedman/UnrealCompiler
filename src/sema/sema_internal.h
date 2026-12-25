@@ -1114,8 +1114,8 @@ u32 body_closure_bind(Typer* t, u32 node);
 // "co_await x" or "co_yield x" at `node`.
 bool body_co_await(Typer* t, u32 node, CoAwait* out);
 // "co_return x;" at `node`: the promise's return_value given x, or return_void for none or one of
-// type void.
-bool body_co_return(Typer* t, u32 node, CoCall* out);
+// type void. *moved is set where x is a variable about to end, taken as an rvalue.
+bool body_co_return(Typer* t, u32 node, CoCall* out, bool* moved);
 // The type of the variable `decl` declared with auto ("auto x = init;", "const auto& x = init;"),
 // a reference type for a reference; 0 if it is not one of the forms followed.
 QualType body_auto_type(Typer* t, u32 decl);

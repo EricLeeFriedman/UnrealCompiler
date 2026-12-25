@@ -69,7 +69,7 @@ Place find_place(const FnCg* c, Operand value, u32 i) {
     else if (v.reg != NO_REG && c->owner[v.reg] == at + 1) place.reg = v.reg;
     if (place.reg != VAR_NOWHERE) {
         place.is_float = v.cls == C_XMM;
-    } else if (home == NO_REG && (v.flags & VF_IN_MEM) && v.slot != NO_SLOT) {
+    } else if (home == NO_REG && (v.flags & VF_IN_MEM) && v.slot != NO_SLOT && !is_loaded_again(v.slot)) {
         place.reg = VAR_IN_FRAME;
         place.offset = v.slot;
         place.base = frame_base(c);

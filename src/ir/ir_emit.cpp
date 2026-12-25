@@ -9586,7 +9586,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                     // (A lambda, or an object one made, "constexpr int (*F)(int) = L;".)
                     made = rvalue_for(e, number_init, declared & ~kQualMask);
                 } else if (number) {
-                    made = convert(e, rvalue(e, number_init), declared & ~kQualMask, false);
+                    // (Of several functions, "constexpr FP a = f;", the one of the variable's type.)
+                    const bool several = sc.kind == kPointer && body_expr(&e->typer, number_init).type == 0;
+                    made = convert(e, several ? rvalue_for(e, number_init, declared & ~kQualMask) : rvalue(e, number_init), declared & ~kQualMask, false);
                 } else {
                     // An object: made in a temporary slot, as "T(init)" would be.
                     made.text = temp_slot(e, layout->size, layout->align);
@@ -32267,22 +32269,38 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
         // (A function, "&F" or "F", for an array of pointers to functions: its address.)
         u32 fn_node = n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp ? n.first : node;
         const Node& fn_named = p->nodes.data[fn_node];
-        u32 fn = fn_named.kind == NodeKind::Name ? fn_named.ref : 0;
+        const u32 declared = fn_named.kind == NodeKind::Name ? fn_named.ref : 0;
+        u32 fn = declared;
         // (Or named through "using ::malloc;" in namespace std, "std::malloc": the function.)
         for (u32 hops = 0; hops < 8 && fn != 0 && p->decls.data[fn].kind == DeclKind::UsingDecl; ++hops) fn = p->decls.data[fn].target;
         const Type pc = canonical_type(s, pointer);
         if (fn != 0 && p->decls.data[fn].kind == DeclKind::Function && pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Function &&
             p->scopes.data[p->decls.data[fn].scope].kind == ScopeKind::Namespace && !(p->decls.data[fn].flags & kDeclTemplated)) {
-            // (Only one of that name: which of several the type picks is not followed here.)
-            const u32* latest = p->names.find((u64{p->decls.data[fn].scope} << 32) | p->decls.data[fn].name);
-            QualType fn_type = decl_type(s, fn, 0);
+            // (Of several by the name, an inline namespace's or a using-declaration's among them: the one of the pointer's type.)
+            const QualType wanted = type_without_noexcept(s, canonical(s, pc.a) & ~kQualMask);
+            u32 heads[kMostNamespaces] = {};
+            const u32 head_count = function_chains(s, declared, qualified_tok(fn_named), heads);
+            u32 matching = 0;
+            u32 steps = 0;
+            QualType only = 0;  // the type of all of them, where they have one: "(Fn*)f" takes a function of another type
             bool one = true;
-            for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64 && one; x = p->decls.data[x].prev_named, ++steps) {
-                if (p->decls.data[x].scope != p->decls.data[fn].scope || x == fn) continue;
-                QualType other = p->decls.data[x].kind == DeclKind::Function ? decl_type(s, x, 0) : 0;
-                if (p->decls.data[x].kind == DeclKind::FunctionTemplate || (other != 0 && fn_type != 0 && type_without_noexcept(s, other) != type_without_noexcept(s, fn_type))) one = false;
+            for (u32 h = 0; h < head_count && matching == 0; ++h) {
+                const u32 scope = p->decls.data[heads[h]].scope;
+                for (u32 x = heads[h]; x != 0 && steps < 4096 && matching == 0; x = p->decls.data[x].prev_named, ++steps) {
+                    const Decl& other = p->decls.data[x];
+                    if (other.scope == scope && other.kind == DeclKind::FunctionTemplate) one = false;
+                    if (other.scope != scope || other.kind != DeclKind::Function || (other.flags & kDeclTemplated)) continue;
+                    const QualType type = decl_type(s, x, 0);
+                    if (type == 0 || is_unresolved(s, type)) continue;
+                    const QualType has = type_without_noexcept(s, canonical(s, type) & ~kQualMask);
+                    if (has == wanted) matching = x;
+                    one = one && (only == 0 || only == has);
+                    only = has;
+                }
             }
-            if (!one || fn_type == 0 || is_unresolved(s, fn_type)) return Str{};
+            if (matching == 0 && one && only != 0) matching = fn;
+            if (matching == 0) return Str{};
+            fn = matching;
             // (Not another DLL's: its address is read from the import table when the program
             // starts, as clang-cl reads it. The name alone would be the import thunk's address,
             // and for a variable no address the linker can give.)

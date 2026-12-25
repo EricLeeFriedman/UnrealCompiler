@@ -5952,6 +5952,36 @@ u32 qualified_functions(Sema* s, u32 name_tok, u32 name, u32 first, u32* out) {
     return 0;
 }
 
+u32 function_chains(Sema* s, u32 decl, u32 name_tok, u32* heads) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (decl == 0 || d.name == 0 || d.scope == 0) return 0;
+    const ScopeKind kind = p->scopes.data[d.scope].kind;
+    if (kind != ScopeKind::Namespace && kind != ScopeKind::Class) return 0;
+    u32 count = 0;
+    if (kind == ScopeKind::Namespace) {
+        count = name_tok != 0 ? qualified_functions(s, name_tok, d.name, decl, heads) : 0;
+        if (count == 0) count = namespace_overload_heads(s, d.scope, d.name, heads, kMostNamespaces);
+    }
+    if (count == 0) {
+        const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+        if (latest != nullptr && *latest != 0) heads[count++] = *latest;
+    }
+    for (u32 i = 0; i < count; ++i) {
+        const u32 scope = p->decls.data[heads[i]].scope;
+        for (u32 x = heads[i], steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& u = p->decls.data[x];
+            if (u.scope != scope || u.kind != DeclKind::UsingDecl || u.target == 0 || p->decls.data[u.target].name != d.name) continue;
+            const u32 from = p->decls.data[u.target].scope;
+            bool have = false;
+            for (u32 k = 0; k < count && !have; ++k) have = p->decls.data[heads[k]].scope == from;
+            const u32* latest = p->names.find((u64{from} << 32) | d.name);
+            if (!have && count < kMostNamespaces && latest != nullptr && *latest != 0) heads[count++] = *latest;
+        }
+    }
+    return count;
+}
+
 OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst, const Expr* object, const Expr* args, u32 argc,
                             bool unqualified, const TArg* written, u32 written_count) {
     OverloadResult out = {};

@@ -281,6 +281,12 @@ Found lookup_super(Sema* s, Env env, u32 name, Entity* found, u32 cap, u32* coun
 // not among them.
 constexpr u32 kMostNamespaces = 32;
 u32 qualified_functions(Sema* s, u32 name_tok, u32 name, u32 first, u32* out);
+// The chains of declarations that make up what a function's name stands for, `decl` what was found and `name_tok` the name's
+// token where it is qualified (else 0): a head for each scope, the ones using-declarations name among them. Walk a head by
+// prev_named, taking the declarations of its scope. How many, 0 where `decl` is no member of a namespace or a class.
+u32 function_chains(Sema* s, u32 decl, u32 name_tok, u32* heads);
+// The name token of `n` where it is qualified, "A::f", else 0.
+inline u32 qualified_tok(const Node& n) { return n.extra != 0 && n.extra != n.tok ? n.tok : 0; }
 // Whether `decl` is a member of an explicit specialization of a class template, and the declaration `of` is not in that one.
 // The parser looks in every specialization of the template that a class inherits from, "struct D : A<char> { type x; };", so
 // that a name it found there may be another specialization's: it is to be looked up again in the bases as they are.
@@ -1689,7 +1695,7 @@ u32 class_conversion_to_rvalue_part(Sema* s, QualType from, QualType to, bool fr
 int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out);
 // Of the function templates named as function template `found` is (in instance `found_inst`),
 // the one instance whose function is of type `wanted`, the address given to a pointer to it.
-bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, u32* decl, u32* inst);
+bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, u32* decl, u32* inst, u32 name_tok = 0);
 
 // ---- type traits (sema_traits.cpp) ----------------------------------------------------------
 

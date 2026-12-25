@@ -2374,7 +2374,7 @@ bool simple_declarator(Sema* s, u32 decl, Tok* op) {
     return false;
 }
 
-static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count, bool skip_templates = false);
+static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count, bool skip_templates = false, u32 name_tok = 0);
 
 // "auto (*q)(int) = f;" where several functions are f: the type of the one whose parameters are those
 // written, [dcl.type.auto.deduct] with [over.over]. 0 type if it is not one such name, or not one function.
@@ -2409,7 +2409,7 @@ static Expr function_by_parameters(Sema* s, u32 decl, u32 params_at) {
     }
     u32 fns[8] = {};
     u32 count = 0;
-    if (!function_overloads(s, p->nodes.data[named].ref, fns, &count, true)) return Expr{};
+    if (!function_overloads(s, p->nodes.data[named].ref, fns, &count, true, qualified_tok(p->nodes.data[named]))) return Expr{};
     Expr found = {};
     u32 matched = 0;
     for (u32 i = 0; i < count; ++i) {
@@ -5997,6 +5997,34 @@ static void report_deprecated_use(Typer* t, u32 tok, u32 decl) {
 }
 
 
+// Whether a using-declaration, or the namespaces qualified lookup goes on to, give the name of `decl` functions of types other
+// than its own, "Brought::f": several functions, which have no type until one is wanted.
+static bool brought_functions_differ(Sema* s, u32 decl, u32 name_tok) {
+    const Parser* p = s->p;
+    if (p->decls.data[decl].kind != DeclKind::Function && p->decls.data[decl].kind != DeclKind::UsingDecl) return false;
+    u32 heads[kMostNamespaces] = {};
+    const u32 count = function_chains(s, decl, name_tok, heads);
+    bool brought = false;  // one from elsewhere than what was found
+    bool differ = false;
+    QualType first = 0;
+    for (u32 h = 0; h < count; ++h) {
+        const u32 scope = p->decls.data[heads[h]].scope;
+        brought = brought || scope != p->decls.data[decl].scope;
+        for (u32 x = heads[h], steps = 0; x != 0 && steps < 4096 && !(brought && differ); x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& d = p->decls.data[x];
+            if (d.scope != scope) continue;
+            brought = brought || d.kind == DeclKind::UsingDecl;
+            if (d.kind == DeclKind::FunctionTemplate) differ = true;
+            if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
+            const QualType type = expr_decl_type(s, x, 0);
+            if (type == 0 || is_unresolved(s, type)) return false;
+            differ = differ || (first != 0 && type_without_noexcept(s, type) != first);
+            first = type_without_noexcept(s, type);
+        }
+    }
+    return brought && differ;
+}
+
 Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     u32 decl = 0;
     u32 inst = 0;
@@ -6055,6 +6083,7 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     t->use_tok = n.tok;
     Expr named = decl_expr(t, decl, inst, depth);
     t->use_tok = 0;
+    if (named.type != 0 && brought_functions_differ(t->s, decl, qualified_tok(n))) return unknown();
     // (An unqualified function's name that using-directives bring functions of other types beside, "Foo(float)" here and a
     // used namespace's "Foo(int)": several functions, which have no type until one is wanted.)
     const Parser* p = t->s->p;
@@ -8610,22 +8639,22 @@ static bool functions_alone(Sema* s, const u32* fns, u32 count) {
 // the function templates of that name are left out, and one plain function beside them is a set:
 // "Baz(Foo, 1.0f)" with "template <class T> T Foo(int);" and "int Foo();". The parameter the set is
 // given to then picks the plain function, a non-template being preferred, [over.over].)
-static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count, bool skip_templates) {
+static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count, bool skip_templates, u32 name_tok) {
     const Parser* p = s->p;
     *count = 0;
-    if (decl == 0 || p->decls.data[decl].kind != DeclKind::Function || p->decls.data[decl].name == 0) return false;
+    if (decl == 0 || (p->decls.data[decl].kind != DeclKind::Function && p->decls.data[decl].kind != DeclKind::UsingDecl) || p->decls.data[decl].name == 0) return false;
     u32 scope = p->decls.data[decl].scope;
     if (p->scopes.data[scope].kind != ScopeKind::Namespace) return false;
-    // (And those a using-directive brings beside them.)
-    u32 heads[8] = {};
-    u32 head_count = namespace_overload_heads(s, scope, p->decls.data[decl].name, heads, 8);
+    // (And those a using-directive or a using-declaration brings beside them.)
+    u32 heads[kMostNamespaces] = {};
+    u32 head_count = function_chains(s, decl, name_tok, heads);
     QualType types[8] = {};
     u32 steps = 0;
     bool skipped = false;
     for (u32 h = 0; h < head_count; ++h) {
         for (u32 x = heads[h]; x != 0; x = p->decls.data[x].prev_named) {
             const Decl& d = p->decls.data[x];
-            if (d.scope != p->decls.data[heads[h]].scope) continue;
+            if (d.scope != p->decls.data[heads[h]].scope || d.kind == DeclKind::UsingDecl) continue;
             if (skip_templates && ++steps <= 64 && (d.kind == DeclKind::FunctionTemplate || (d.kind == DeclKind::Function && (d.flags & kDeclTemplated)))) {
                 skipped = true;
                 continue;
@@ -8667,20 +8696,23 @@ static bool member_overloads(Sema* s, u32 decl, u32 inst, u32* fns, QualType* po
     bool same = named != 0 && p->decls.data[named].name == p->decls.data[sc.owner].name && p->decls.data[named].scope == p->decls.data[sc.owner].scope;
     u32 record = same ? named : tag_key(s, sc.owner);
     QualType cls = canonical(s, type_record(s, record, inst)) & ~kQualMask;
-    const u32* latest = p->names.find((u64{scope} << 32) | p->decls.data[decl].name);
+    // (And a base's that "using Base::f;" brings in, the class's own first, which hides one of the same type.)
+    u32 heads[kMostNamespaces] = {};
+    const u32 head_count = function_chains(s, decl, 0, heads);
     u32 steps = 0;
-    for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
+    for (u32 h = 0, x = head_count != 0 ? heads[0] : 0; x != 0; x = p->decls.data[x].prev_named != 0 ? p->decls.data[x].prev_named : ++h < head_count ? heads[h] : 0) {
         const Decl& d = p->decls.data[x];
-        if (d.scope != scope) continue;
+        if (d.scope != p->decls.data[heads[h]].scope || (d.kind == DeclKind::UsingDecl && head_count > 1)) continue;
+        const u32 of_inst = d.scope == scope ? inst : 0;
         if (beside != nullptr && d.kind == DeclKind::FunctionTemplate) {
             *beside = true;
             continue;
         }
         if (++steps > 64 || d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend))) return false;
-        QualType type = decl_type(s, x, inst);
+        QualType type = decl_type(s, x, of_inst);
         if (type == 0 || is_unresolved(s, type)) return false;
         type = canonical(s, type) & ~kQualMask;
-        const DeclSyntax* sx = syntax_or_null(s, member_declaration(s, x, inst));
+        const DeclSyntax* sx = syntax_or_null(s, member_declaration(s, x, of_inst));
         if (sx == nullptr) return false;
         QualType pointer = (sx->extra & kSyntaxStatic) != 0 ? type_pointer(s, type) : type_member_pointer(s, type, cls);
         bool again = false;
@@ -10070,7 +10102,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         u32 fns[8] = {};
         u32 count = 0;
         if (named == 0 || p->nodes.data[named].kind != NodeKind::Name) return false;
-        if (function_overloads(s, p->nodes.data[named].ref, fns, &count, true)) return true;
+        if (function_overloads(s, p->nodes.data[named].ref, fns, &count, true, qualified_tok(p->nodes.data[named]))) return true;
         {
             // (Or "&C::f" of several member functions of C, "TAttribute(this, &S::GetTooltip)".)
             const Node& nn = p->nodes.data[named];
@@ -10382,7 +10414,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
                 u32 fns[8] = {};
                 u32 fn_count = 0;
-                if (named == 0 || p->nodes.data[named].kind != NodeKind::Name || !function_overloads(s, p->nodes.data[named].ref, fns, &fn_count) || fn_count > 8) return unknown();
+                if (named == 0 || p->nodes.data[named].kind != NodeKind::Name || !function_overloads(s, p->nodes.data[named].ref, fns, &fn_count, false, qualified_tok(p->nodes.data[named])) || fn_count > 8) return unknown();
                 QualType types[8] = {};
                 for (u32 k = 0; k < fn_count; ++k) {
                     if (p->decls.data[fns[k]].kind != DeclKind::Function || (p->decls.data[fns[k]].flags & kDeclTemplated)) return unknown();
@@ -10791,7 +10823,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             templates_name = named;
             continue;
         }
-        if (function_overloads(s, p->nodes.data[named].ref, set_fns, &set_count, true)) {
+        if (function_overloads(s, p->nodes.data[named].ref, set_fns, &set_count, true, qualified_tok(p->nodes.data[named]))) {
             for (u32 i = 0; i < set_count; ++i) {
                 QualType fn_type = decl_type(s, set_fns[i], 0);
                 if (fn_type == 0 || is_unresolved(s, fn_type)) return by_count;
@@ -12401,7 +12433,18 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
             // (A member a using-declaration names, "&FProxy::GetPickerMenu" of "using
             // FPicker::GetPickerMenu;": a pointer to the base's member, [namespace.udecl]/1.)
             through_using(s, &decl, &inst);
+            // (And a function a namespace's using-declaration names, "&Only::f": that one, where no other goes by the name.)
+            if (p->decls.data[decl].kind == DeclKind::UsingDecl && p->decls.data[decl].target != 0 && p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Namespace) {
+                const u32 target = p->decls.data[decl].target;
+                if (p->decls.data[target].kind == DeclKind::Function) {
+                    if (brought_functions_differ(s, decl, operand.tok)) return unknown();
+                    decl = target;
+                    inst = 0;
+                }
+            }
             if (!using_member_function(s, &decl, &inst)) return unknown();
+            // ("&D::f" of D's own f beside a base's brought in: which is meant only a type says.)
+            if (p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Class && !tok_is(s, operand.tok + 1, Tok::Less) && brought_functions_differ(s, decl, 0)) return unknown();
             const Decl& d = p->decls.data[decl];
             // (Of a member function template, "&C::f<A>": its specialization the name chooses.
             // The name may be found as a function that is not a template beside it,
@@ -22469,7 +22512,7 @@ static void report_argument_for_ellipsis(Sema* s, u32 call, u32 arg) {
     if (ref == 0 || p->decls.data[ref].kind != DeclKind::Function) return;
     u32 fns[8] = {};
     u32 count = 0;
-    if (function_overloads(s, ref, fns, &count, true) && count > 1) sema_report(s, p->nodes.data[named].tok, DiagSeverity::Error, DiagCode::OverloadedNameForEllipsis);
+    if (function_overloads(s, ref, fns, &count, true, qualified_tok(p->nodes.data[named])) && count > 1) sema_report(s, p->nodes.data[named].tok, DiagSeverity::Error, DiagCode::OverloadedNameForEllipsis);
 }
 
 // (" Call@*" for a call of one of the compiler's built-in functions, which is not compared.)
@@ -25617,17 +25660,12 @@ bool body_name(Typer* t, u32 node, u32* decl, u32* inst) { return resolve_name(t
 
 // "&f" naming function templates (no arguments written), given for a pointer to a function of
 // type `wanted`: the instance whose arguments that type deduces, where one template gives it.
-bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, u32* decl, u32* inst) {
+bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, u32* decl, u32* inst, u32 name_tok) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[found];
-    // (A namespace's name: with those a using-directive brings beside it.)
-    u32 heads[8] = {};
-    u32 head_count = 0;
-    if (s->name_from != 0 && p->scopes.data[d.scope].kind == ScopeKind::Namespace) head_count = namespace_overload_heads(s, d.scope, d.name, heads, 8);
-    if (head_count == 0) {
-        const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
-        if (latest != nullptr && *latest != 0) heads[head_count++] = *latest;
-    }
+    // (Those a using-directive or a using-declaration brings beside them too.)
+    u32 heads[kMostNamespaces] = {};
+    const u32 head_count = function_chains(s, found, name_tok, heads);
     Expr to = {};
     to.type = wanted;
     // A function that is no template, of that very type, is chosen before any template's
@@ -25696,7 +25734,8 @@ bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst
         found = n.ref;
         found_inst = 0;
     }
-    // ("using std::endl;": what the declaration names.)
+    // ("using std::endl;": what the declaration names, and what goes by the name beside it.)
+    const u32 declared = found;
     for (u32 steps = 0; steps < 4 && found != 0 && p->decls.data[found].kind == DeclKind::UsingDecl && p->decls.data[found].target != 0; ++steps) found = p->decls.data[found].target;
     // (The name may be found as a template of that name: the functions beside it are looked at.)
     if (found == 0 || (p->decls.data[found].kind != DeclKind::Function && p->decls.data[found].kind != DeclKind::FunctionTemplate)) return false;
@@ -25745,20 +25784,23 @@ bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst
         }
         return matched == 1;
     }
-    const Decl& d = p->decls.data[found];
-    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    u32 heads[kMostNamespaces] = {};
+    const u32 head_count = function_chains(s, declared, qualified_tok(n), heads);
     // (Through many: a shader parameter struct declares a zzAppendMemberGetPrev for each of its
     // members, seventy in Niagara's FNiagaraSpriteUniformParameters.)
-    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
-        const Decl& other = p->decls.data[x];
-        if (other.scope != d.scope || other.kind != DeclKind::Function || (other.flags & kDeclTemplated)) continue;
-        QualType type = expr_decl_type(s, x, found_inst);
-        if (type == 0 || is_unresolved(s, type) || type_without_noexcept(s, canonical(s, type) & ~kQualMask) != type_without_noexcept(s, wanted)) continue;
-        *decl = x;
-        *inst = found_inst;
-        return true;
+    for (u32 h = 0; h < head_count; ++h) {
+        const u32 scope = p->decls.data[heads[h]].scope;
+        for (u32 x = heads[h], steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& other = p->decls.data[x];
+            if (other.scope != scope || other.kind != DeclKind::Function || (other.flags & kDeclTemplated)) continue;
+            QualType type = expr_decl_type(s, x, found_inst);
+            if (type == 0 || is_unresolved(s, type) || type_without_noexcept(s, canonical(s, type) & ~kQualMask) != type_without_noexcept(s, wanted)) continue;
+            *decl = x;
+            *inst = found_inst;
+            return true;
+        }
     }
-    return template_function_for(s, found, found_inst, wanted, decl, inst);
+    return template_function_for(s, declared, found_inst, wanted, decl, inst, qualified_tok(n));
 }
 
 // "&C::f" where several member functions of C are f, given for a pointer to a member of type
@@ -25779,7 +25821,24 @@ bool body_member_function_for(Typer* t, u32 node, QualType target, u32* decl, u3
     u32 fns[8] = {};
     QualType pointers[8] = {};
     u32 count = 0;
-    if (!resolve_name(t, n, &found, &found_inst) || !using_base_function(s, &found, &found_inst)) return false;
+    if (!resolve_name(t, n, &found, &found_inst)) return false;
+    // (With a base's functions brought in by "using Base::f;": the one of that type, the class's own first, which hides a base's.)
+    u32 heads[kMostNamespaces] = {};
+    const u32 head_count = function_chains(s, found, 0, heads);
+    for (u32 h = 0; head_count > 1 && h < head_count; ++h) {
+        const u32 scope = p->decls.data[heads[h]].scope;
+        for (u32 x = heads[h], steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& other = p->decls.data[x];
+            if (other.scope != scope || other.kind != DeclKind::Function || (other.flags & kDeclTemplated)) continue;
+            const u32 other_inst = scope == p->decls.data[found].scope ? found_inst : 0;
+            const QualType type = expr_decl_type(s, x, other_inst);
+            if (type == 0 || is_unresolved(s, type) || canonical(s, type) != canonical(s, tc.a)) continue;
+            *decl = x;
+            *inst = other_inst;
+            return true;
+        }
+    }
+    if (!using_base_function(s, &found, &found_inst)) return false;
     bool beside = false;
     if (!member_overloads(s, found, found_inst, fns, pointers, &count, &beside)) {
         // ("&C::f" of member function templates: the instance the pointer's type deduces.)

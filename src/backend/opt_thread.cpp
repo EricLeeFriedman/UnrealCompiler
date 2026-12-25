@@ -542,11 +542,12 @@ void note_what_leaves(Thread* t) {
     }
     if (!more.count) return;
     // (All notes are in the order of the instructions, and these come before what else is said there.)
-    const u32 there = t->out->notes.count;
-    more.append(t->out->notes.data, there);
-    std::stable_sort(more.begin(), more.end(), [](const DebugNote& x, const DebugNote& y) { return x.at < y.at; });
+    more.append(t->out->notes.data, t->out->notes.count);
+    u64* order = push_array<u64>(t->o->scratch, more.count);  // the instruction, and the place among the notes before this
+    for (u32 k = 0; k < more.count; k++) order[k] = u64{more[k].at} << 32 | k;
+    std::sort(order, order + more.count);
     t->out->notes.clear();
-    t->out->notes.append(more.data, more.count);
+    for (u32 k = 0; k < more.count; k++) t->out->notes.push(more[static_cast<u32>(order[k])]);
 }
 
 }  // namespace

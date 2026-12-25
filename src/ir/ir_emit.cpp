@@ -12151,7 +12151,14 @@ Val conditional_made(Emit* e, u32 node, Str into) {
                 const Type operand_class = canonical_type(s, operand_type.type);
                 const Type to = canonical_type(s, typed.type);
                 if (to.kind != TypeKind::Record || !is_base_of(s, Entity{to.a, to.d}, Entity{operand_class.a, operand_class.d}, &derived, &why, 0) || !derived) {
-                    return fail(e, "a conditional of lvalues of two classes, one converted by a conversion function");
+                    // (An operand of another class, "c ? proxy : value": what its conversion function returns a reference to.)
+                    values[i] = converted_for_reference(e, operands[i], typed.type, typed.category == kXvalue, false);
+                    if (e->why != nullptr) return Val{};
+                    if (values[i].len == 0) return fail(e, "a conditional of lvalues of two classes, one converted by a conversion function");
+                    ensure_block(e);
+                    from[i] = e->block;
+                    branch(e, end);
+                    continue;
                 }
             }
             Val v = with_address(e, expr(e, operands[i]));

@@ -11167,16 +11167,21 @@ static OverloadResult typed_operator(Typer* t, u32 name, const Expr* operands, u
     return resolve_operator(t->s, t->function, name, operands, count, with_reversed);
 }
 
-// "a != b" by an operator!= that takes some operand only through a constructor, beside an
-// operator== that takes each of those as it is: the rewritten one is the better
-// ([over.match.oper]/3, its candidates are weighed together). That operator== when it is, or
-// none (Overload::None).
+// "a != b" by an operator!= that takes some operand only through a constructor or by a worse conversion, "!=(B, long)" of an int, beside
+// an operator== that takes each of those as it is: the rewritten one is the better ([over.match.oper]/3, its candidates are weighed
+// together). That operator== when it is, or none (Overload::None).
 static OverloadResult equal_beats_unequal(Typer* t, const OverloadResult& unequal, const Expr* operands, u32 count) {
     OverloadResult none = {};
     none.kind = Overload::None;
-    if (unequal.kind != Overload::Chosen || unequal.user_operands == 0 || t->s->p->before_cxx20) return none;
+    if (unequal.kind == Overload::None || unequal.kind == Overload::Unknown || t->s->p->before_cxx20) return none;
     OverloadResult other = typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::EqualEqual), operands, count, true);
-    if (other.kind == Overload::Chosen && (other.user_operands & ~unequal.user_operands) == 0 && other.user_operands != unequal.user_operands) {
+    if (other.kind != Overload::Chosen) return none;
+    if (unequal.kind == Overload::Chosen && (other.user_operands & ~unequal.user_operands) == 0 && other.user_operands != unequal.user_operands) {
+        return other;
+    }
+    BestOperator best = {};
+    if (other.decl != 0 && operator_fits(t->s, t->function, Tok::ExclaimEqual, kNameOperatorTok + static_cast<u32>(Tok::ExclaimEqual), operands, count, &best) == 1 &&
+        best.rewritten && best.decl == other.decl) {
         return other;
     }
     return none;
@@ -11467,6 +11472,14 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                        (op == Tok::Minus && c0.kind != TypeKind::Pointer);
         if (mixed && no_pair) t->invalid = true;
     }
+    if (!any_class && builtin.type == 0 && t->judging && !s->p->lang_c && count == 2) {
+        // (Judged, two numbers, enumerations, pointers or null pointers that no built-in operator takes, and none is of a type that has operator functions.)
+        const auto plain_type = [&](const Expr& x) {
+            const Type c = canonical_type(s, x.type);
+            return (c.kind == TypeKind::Builtin && !is_unresolved(s, x.type)) || c.kind == TypeKind::Pointer;
+        };
+        if (plain_type(operands[0]) && plain_type(operands[1])) t->invalid = true;
+    }
     if (!any_class && !any_enum && t->judging && count == 1 && op != Tok::Amp) {
         // (Judged, an operand of type void: no operator takes it, "!f()" of a function that returns void is no expression.)
         const Type c0 = canonical_type(s, operands[0].type);
@@ -11522,6 +11535,13 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
         return builtin;
     }
     OverloadResult r = typed_operator(t, name, operands, count, op == Tok::EqualEqual || op == Tok::Spaceship);
+    // (Judged: whether one of all the candidates is the best. Not asked where a function takes each operand as it is, which no built-in operator
+    // does for a class; but one of "==" may do so with its operands swapped as well.)
+    const bool surely_best = any_class && r.kind == Overload::Chosen && r.worst == 1 && op != Tok::EqualEqual && op != Tok::ExclaimEqual;
+    if (t->judging && !postfix && !surely_best && operator_fits(s, t->function, op, name, operands, count, nullptr) == 0) {
+        t->invalid = true;
+        return unknown();
+    }
     // (Unreal's template operator== of UEOps.h for "SharedPtr != nullptr", beside a friend
     // operator!= of another class.)
     if (op == Tok::ExclaimEqual && rewritten != 0) {
@@ -11537,6 +11557,15 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
         if (other.kind == Overload::Unknown) {
             note_operator(t, 0, 0, other.why);
             return unknown();
+        }
+        // (Unless it needs a conversion that is worse than the built-in operator's, "c != 1.5" of a class that converts to bool beside an
+        // operator==(A&&, const long&).)
+        if (other.kind == Overload::Chosen && possible == 1 && any_class && other.user_operands != 0) {
+            BestOperator best = {};
+            if (operator_fits(s, t->function, op, name, operands, count, &best) == 1 && best.built_in) {
+                note_operator(t, 0, 0, kWhyNone);
+                return builtin;
+            }
         }
         if (other.kind == Overload::Chosen) judge_result(t, other);
         // "a != b" by operator==, or "a == b" by the operator== of b: that function is called.
@@ -11700,6 +11729,17 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                     return r.value;
                 }
                 if (better < 0) return builtin;
+            }
+            if (possible == 1 && any_class && !postfix) {
+                BestOperator best = {};
+                if (operator_fits(s, t->function, op, name, operands, count, &best) == 1) {
+                    if (best.built_in) return builtin;
+                    if (!best.rewritten && best.decl == r.decl && best.inst == r.inst) {
+                        want_body(s, r.decl, r.inst);
+                        note_operator(t, r.decl, r.inst, kWhyNone, r.reversed);
+                        return r.value;
+                    }
+                }
             }
             note_operator(t, 0, 0, kWhyConversion);  // the function or the built-in operator: not decided
             return same_result(s, r.value, builtin) ? r.value : unknown();
@@ -16014,6 +16054,13 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             Expr index = comma_index.type != 0 ? comma_index : type_expr(t, index_node, depth + 1);
             if (object.type == 0) return unknown();
             const Type oc = canonical_type(s, object.type);
+            if (t->judging && index.type != 0 && !p->lang_c && (oc.kind == TypeKind::Record || canonical_type(s, index.type).kind == TypeKind::Record)) {
+                const Expr operands[2] = {object, index};
+                if (operator_fits(s, t->function, Tok::LSquare, kNameOperatorSubscript, operands, 2, nullptr) == 0) {
+                    t->invalid = true;
+                    return unknown();
+                }
+            }
             if (oc.kind == TypeKind::Pointer) require_complete(t, canonical(s, oc.a), n.tok, DiagCode::IncompletePointee);
             // ("n[0]" of two numbers: neither is a pointer or an array.)
             if (checked_here(t) && index.type != 0 && !is_unresolved(s, object.type) && !is_unresolved(s, index.type)) {

@@ -254,11 +254,10 @@ bool may_meet(FnCg* c, u32 n, u32 m, u32 position, u32 at) {
     return reads_first(c, at) || (made_in_place(c, inst) && is_vector(c, inst.type) && first_operand(c, inst) == op_value(ends + 1));
 }
 
-// The registers of `set` that something else is in where variable `n`, the one at hand, is live in `part`.
+// The registers of `set` that something else is in where variable `n`, the one at hand, is live in `part`. (None if none is busy there.)
 u32 taken_in(Registers* r, u32 n, const Part& part, u32 set) {
     FnCg* c = r->c;
     u32 taken = 0;
-    if (!(r->busy[part.position] & set)) return 0;
     for (u32 k = r->piece_heads[part.position]; k; k = r->pieces[k].next) {
         const VarPiece& piece = r->pieces[k];
         u32 bit = reg_bit(c->vars[piece.var].reg);
@@ -290,11 +289,26 @@ u32 taken_for_blocks(const Registers* r, u32 position, u32 set) {
     return taken;
 }
 
+// Those that are taken for whole blocks anywhere.
+u32 with_stretches(const Registers* r, u32 set) {
+    u32 with = 0;
+    for (u32 left = set; left; left &= left - 1) {
+        const u32 reg = static_cast<u32>(std::countr_zero(left));
+        if (r->stretches.heads[reg]) with |= 1u << reg;
+    }
+    return with;
+}
+
 // The registers of `set` that something else is in where the variable at hand is live.
 u32 taken_registers(Registers* r, u32 n, u32 set) {
     u32 taken = 0;
-    for (const Part& part : r->parts) taken |= taken_in(r, n, part, set & ~taken);
-    for (const Part& part : r->parts) taken |= taken_for_blocks(r, part.position, set & ~taken);
+    for (const Part& part : r->parts) {
+        if (r->busy[part.position] & set & ~taken) taken |= taken_in(r, n, part, set & ~taken);
+    }
+    const u32 whole = with_stretches(r, set & ~taken);
+    for (const Part& part : r->parts) {
+        if (whole & ~taken) taken |= taken_for_blocks(r, part.position, whole & ~taken);
+    }
     return taken;
 }
 u32 taken_registers(Registers* r, u32 first, u32 last, u32 set) {
@@ -745,11 +759,21 @@ void put_back(Registers* r, u32 n, const Array<u32>& out) {
 
 // The blocks in which variable `m`, which has a register, would be only in the frame if the variable whose parts are at hand had that
 // register: from the first in which both are live on, wherever that leads. Returns what that costs, or all ones when it cannot be or
-// costs `most` or more.
-u64 leave(Registers* r, u32 m, u64 most, u32* away, u32 words) {
+// costs `most` or more. `both`: the blocks with those parts and `m`.
+u64 leave(Registers* r, u32 m, u64 most, const u32* both, u32* away, u32 words) {
     FnCg* c = r->c;
     const u32 home = c->position[c->block_of[c->vars[m].inst]];
-    memset(away, 0, words * sizeof(u32));
+    auto cost_in = [&](const u32* blocks) {
+        u64 sum = c->block_runs[home];
+        for (u32 k = r->first_use[m]; k < r->first_use[m + 1] && sum < most; k++) {
+            const u32 p = r->uses[k].position;
+            if (blocks[p / 32] >> (p % 32) & 1) sum += c->block_runs[p];
+        }
+        return sum < most ? sum : ~u64{0};
+    };
+    // (Most are used right there.)
+    if ((both[home / 32] >> (home % 32) & 1) || cost_in(both) == ~u64{0}) return ~u64{0};
+    memcpy(away, both, words * sizeof(u32));
     r->work.clear();
     auto piece_at = [&](u32 p) {
         u32 k = r->piece_heads[p];
@@ -761,19 +785,9 @@ u64 leave(Registers* r, u32 m, u64 most, u32* away, u32 words) {
         away[p / 32] |= 1u << (p % 32);
         r->work.push(p);
     };
-    for (const Part& part : r->parts) {
-        if (piece_at(part.position)) leaves(part.position);
+    for (u32 w = 0; w < words; w++) {
+        for (u32 left = both[w]; left; left &= left - 1) r->work.push(w * 32 + static_cast<u32>(std::countr_zero(left)));
     }
-    auto cost = [&] {
-        u64 sum = c->block_runs[home];
-        for (u32 k = r->first_use[m]; k < r->first_use[m + 1]; k++) {
-            const u32 p = r->uses[k].position;
-            if (away[p / 32] >> (p % 32) & 1) sum += c->block_runs[p];
-        }
-        return sum < most ? sum : ~u64{0};
-    };
-    // (Most are used right there.)
-    if ((away[home / 32] >> (home % 32) & 1) || cost() == ~u64{0}) return ~u64{0};
     while (r->work.count) {
         const u32 p = r->work.pop();
         visit_successors(c, terminator(c, c->order[p]), [&](u32 to) {
@@ -781,7 +795,7 @@ u64 leave(Registers* r, u32 m, u64 most, u32* away, u32 words) {
             if (k && next != home && r->pieces[k].first == first_of(c, next)) leaves(next);
         });
     }
-    return cost();
+    return cost_in(away);
 }
 
 // Looks for a variable that can leave its register to variable `n`, which has none: a value that is made once and hardly used where `n`
@@ -793,22 +807,31 @@ void make_room(Registers* r, u32 n) {
     Var* v = &c->vars[n];
     find_parts_of(r, n);
     u32 others[MOST] = {}, count = 0;
+    const u32 words = c->order_count / 32 + 1;
+    u32 *away = push_array<u32>(c->scratch, words), *both = push_array_zero<u32>(c->scratch, u64{words} * MOST);  // (for each of them)
+    u8* known = push_array_zero<u8>(c->scratch, c->vars.count);  // by variable: which of them, plus one, or that it is none
+    constexpr u8 NONE = 0xFF;
     for (const Part& part : r->parts) {
-        for (u32 k = r->piece_heads[part.position]; k && count < MOST; k = r->pieces[k].next) {
+        for (u32 k = r->piece_heads[part.position]; k; k = r->pieces[k].next) {
             const u32 m = r->pieces[k].var;
+            if (known[m] == NONE) continue;
+            if (known[m]) {
+                both[(known[m] - 1u) * words + part.position / 32] |= 1u << (part.position % 32);
+                continue;
+            }
+            known[m] = NONE;
+            if (count == MOST) continue;
             const Var& other = c->vars[m];
             if (other.cls != v->cls || (reg_bit(other.reg) & LENT) || other.is_alloca || other.doubled || c->insts[other.inst].op == OP_PHI) continue;
             if (other.inst < c->f->arg_count && arrives_in(r, m) == NO_REG) continue;
-            bool known = false;
-            for (u32 o = 0; o < count; o++) known |= others[o] == m;
-            if (!known) others[count++] = m;
+            both[count * words + part.position / 32] |= 1u << (part.position % 32);
+            others[count++] = m;
+            known[m] = static_cast<u8>(count);
         }
     }
-    const u32 words = c->order_count / 32 + 1;
-    u32* away = push_array<u32>(c->scratch, words);
     const u64 most = v->weight - ONE_RUN + 1;  // (not for next to nothing)
     u64 costs[MOST] = {};
-    for (u32 o = 0; o < count; o++) costs[o] = leave(r, others[o], most, away, words);
+    for (u32 o = 0; o < count; o++) costs[o] = leave(r, others[o], most, both + o * words, away, words);
     Array<u32> out = {};
     out.init(c->scratch);
     for (u32 tries = 0; tries < count; tries++) {
@@ -817,7 +840,7 @@ void make_room(Registers* r, u32 n) {
         if (costs[least] == ~u64{0}) return;
         costs[least] = ~u64{0};
         Var* other = &c->vars[others[least]];
-        leave(r, others[least], most, away, words);
+        leave(r, others[least], most, both + least * words, away, words);
         out.clear();
         take_out(r, others[least], away, &out);
         if (taken_registers(r, n, reg_bit(other->reg))) {
@@ -853,11 +876,16 @@ bool take_some(Registers* r, u32 n, u32 set, const u32* lendable) {
     }
     auto is_written = [&](const Part& p) { return p.position == home || (phi && p.first == end_of(c, p.position)); };
     u32* taken = push_array<u32>(c->scratch, r->parts.count);
-    for (u32 k = 0; k < r->parts.count; k++) {
-        const Part p = r->parts[k];
-        taken[k] = (set & LENT ? set & LENT & ~lent_in(r, n, p, lendable, 1) : 0) | taken_in(r, n, p, set) | taken_for_blocks(r, p.position, set);
-        if (is_written(p)) set &= ~taken[k];
+    const u32 whole = with_stretches(r, set);
+    // (First where it has to be free, which mostly settles it.)
+    for (u32 k = 0; k < 2 * r->parts.count && set; k++) {
+        const u32 at = k % r->parts.count;
+        const Part p = r->parts[at];
+        if (is_written(p) != (k < r->parts.count)) continue;
+        taken[at] = (set & LENT ? set & LENT & ~lent_in(r, n, p, lendable, 1) : 0) | (r->busy[p.position] & set ? taken_in(r, n, p, set) : 0) | taken_for_blocks(r, p.position, whole);
+        if (is_written(p)) set &= ~taken[at];
     }
+    if (!set) return false;
     const u32 words = c->order_count / 32 + 1;
     u32 *away = push_array<u32>(c->scratch, words), *best = push_array<u32>(c->scratch, words);
     auto is_away = [&](u32 p) { return (away[p / 32] >> (p % 32) & 1) != 0; };

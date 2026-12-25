@@ -1,5 +1,7 @@
 // Where control goes: blocks that only decide what was decided before. opt_jumps runs after opt_rebuild and changes the body
 // in place.
+#include <bit>
+
 #include "backend/opt_body.h"
 
 namespace uc::be {
@@ -386,6 +388,222 @@ void join_same(Jumps* j) {
     }
 }
 
+// Blocks that do the same and go on to the same become one, so what branches choose between them for may fall away. A programmer writes such
+// a branch to have something said about one of the ways, or a macro does; and what is copied into a caller is smaller.
+struct SameBlocks {
+    Jumps* j;
+    u32* block_of;  // by instruction
+    u32* pair;      // by instruction of the first of two blocks: the one in the other's place, plus one
+    u8* outside;    // by instruction: used in another block, but for what its own block gives to a phi
+    u32* now;       // by block: the one it became
+};
+
+bool is_same_value(SameBlocks* s, Operand x, Operand y, u32 first, u32 second) {
+    x = resolved(s->j->o, x);
+    y = resolved(s->j->o, y);
+    if (is_value(x) && s->block_of[op_payload(x) - 1] == first) return is_value(y) && s->block_of[op_payload(y) - 1] == second && s->pair[op_payload(x) - 1] == op_payload(y);
+    return x == y;
+}
+
+// Whether two instructions do the same, in blocks that have done the same so far.
+bool does_same(SameBlocks* s, u32 x, u32 y, u32 first, u32 second) {
+    Opt* o = s->j->o;
+    Body* b = s->j->b;
+    Inst p = b->insts.data[x], q = b->insts.data[y];
+    if (p.op != q.op || p.type != q.type || p.sub != q.sub || p.flags != q.flags) return false;
+    u32 count[2] = {};
+    const u32* p_field = inst_extra_field(o->m, b->extra.data, &p, &count[0]);
+    const u32* q_field = inst_extra_field(o->m, b->extra.data, &q, &count[1]);
+    if (count[0] != count[1]) return false;
+    const u32 *p_words = p_field ? b->extra.data + *p_field : nullptr, *q_words = q_field ? b->extra.data + *q_field : nullptr;
+    // (Every word that is no operand is the same; an operand that is not may still be the same value.)
+    o->slots.clear();
+    inst_operand_slots(o->m, b->extra.data, &p, &o->slots);
+    auto is_operand = [&](const u32* word) {
+        for (const Operand* slot : o->slots) {
+            if (slot == word) return true;
+        }
+        return false;
+    };
+    auto same = [&](const u32* v, const u32* w) { return is_operand(v) ? is_same_value(s, *v, *w, first, second) : *v == *w; };
+    if (&p.a != p_field && !same(&p.a, &q.a)) return false;
+    if (&p.b != p_field && !same(&p.b, &q.b)) return false;
+    for (u32 k = 0; k < count[0]; k++) {
+        if (!same(p_words + k, q_words + k)) return false;
+    }
+    return true;
+}
+
+// Whether nothing is left of an instruction but a name for another value.
+bool is_gone(const Jumps* j, u32 i) {
+    const u8 op = j->b->insts.data[i].op;
+    return j->o->replaced[i] && op != OP_CALL && op != OP_STORE;
+}
+
+bool is_same_block(SameBlocks* s, u32 first, u32 second) {
+    Body* b = s->j->b;
+    const Block &x = b->blocks.data[first], &y = b->blocks.data[second];
+    const Inst &x_end = *end_of(b, first), &y_end = *end_of(b, second);
+    if (x_end.op != y_end.op) return false;
+    const u32 x_last = x.first_inst + x.inst_count - 1, y_last = y.first_inst + y.inst_count - 1;
+    for (u32 p = x.first_inst, q = y.first_inst;; p++, q++) {
+        while (p < x_last && is_gone(s->j, p)) p++;
+        while (q < y_last && is_gone(s->j, q)) q++;
+        if ((p == x_last) != (q == y_last)) return false;
+        if (p == x_last) break;
+        if (!does_same(s, p, q, first, second)) return false;
+        s->pair[p] = q + 1;
+    }
+    if (x_end.op == OP_UNREACHABLE) return true;
+    const bool branch = x_end.op == OP_CONDBR;
+    const u32 ways[2][2] = {{s->now[branch ? x_end.b : x_end.a], branch ? s->now[x_end.type] : OPT_NONE}, {s->now[branch ? y_end.b : y_end.a], branch ? s->now[y_end.type] : OPT_NONE}};
+    if (ways[0][0] != ways[1][0] || ways[0][1] != ways[1][1] || ways[0][0] == ways[0][1]) return false;
+    if (branch && !is_same_value(s, x_end.a, y_end.a, first, second)) return false;
+    for (const u32 to : ways[0]) {
+        if (to == OPT_NONE) continue;
+        const u32 start = b->blocks.data[to].first_inst;
+        for (u32 i = start; b->insts.data[i].op == OP_PHI; i++) {
+            if (s->j->o->replaced[i]) continue;
+            const Inst& phi = b->insts.data[i];
+            const u32 e = entry_from(b, phi, first), f = entry_from(b, phi, second);
+            if (e == OPT_NONE || f == OPT_NONE || !is_same_value(s, b->extra.data[phi.a + 2 * e], b->extra.data[phi.a + 2 * f], first, second)) return false;
+        }
+    }
+    return true;
+}
+
+// Whether a block has something in it but not much, and only goes on further down. (join_same sees to those with nothing but their end.)
+bool is_short(Body* b, u32 k) {
+    constexpr u32 LONGEST = 32;
+    const Inst& end = *end_of(b, k);
+    if (b->blocks.data[k].inst_count < 2 || b->blocks.data[k].inst_count > LONGEST || b->insts.data[b->blocks.data[k].first_inst].op == OP_PHI) return false;
+    return end.op == OP_UNREACHABLE || (end.op == OP_BR && end.a > k) || (end.op == OP_CONDBR && end.b > k && end.type > k);
+}
+
+// Whether a short block may be one of two: nothing it makes is used elsewhere, and it is not where a debugger is to stop.
+bool may_be_same(const SameBlocks* s, u32 k) {
+    const Opt* o = s->j->o;
+    const Body* b = s->j->b;
+    const Block& block = b->blocks.data[k];
+    const u32 last = block.first_inst + block.inst_count - 1;
+    for (u32 i = block.first_inst; i < last; i++) {
+        const Inst& inst = b->insts.data[i];
+        if (inst.op == OP_PHI || inst.op == OP_ALLOCA || s->outside[i]) return false;
+        if (inst.op != OP_CALL) continue;
+        const Operand callee = reinterpret_cast<const CallWords*>(b->extra.data + inst.a)->callee;
+        if (is_value(callee)) continue;
+        if (op_kind(callee) != OPK_GLOBAL || (o->sym[op_payload(callee)] & SYM_BREAKPOINT)) return false;
+    }
+    return true;
+}
+
+bool join_equal(Jumps* j) {
+    constexpr u32 MOST = 8;  // that one is compared with
+    Opt* o = j->o;
+    Body* b = j->b;
+    const u32 n = b->blocks.count;
+    if (n < 4) return false;
+    // (Mostly no two do as much as the same operations.)
+    u32* hashes = push_array<u32>(o->scratch, n);
+    const u32 mask = std::bit_ceil(2 * n) - 1;
+    u32* alike = push_array_zero<u32>(o->scratch, u64{mask} + 1);
+    bool some = false;
+    for (u32 k = 1; k < n; k++) {
+        if (!is_short(b, k)) continue;
+        const Block& block = b->blocks.data[k];
+        u32 hash = 0;
+        for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
+            if (!is_gone(j, i)) hash = (hash ^ b->insts.data[i].op) * 0x01000193u ^ hash >> 15;
+        }
+        hashes[k] = hash;
+        u32 at = hash & mask;
+        while (alike[at] && hashes[alike[at]] != hash) at = (at + 1) & mask;
+        some |= alike[at] != 0;
+        alike[at] = k;
+    }
+    if (!some) return false;
+    for (u32 k = 0; k < n; k++) {
+        const u8 end = end_of(b, k)->op;
+        if (end == OP_INVOKE || end == OP_CLEANUPRET || end == OP_CATCHSWITCH || end == OP_INDIRECTBR) return false;
+    }
+    SameBlocks same = {};
+    SameBlocks* s = &same;
+    s->j = j;
+    s->block_of = push_array<u32>(o->scratch, b->insts.count);
+    s->pair = push_array_zero<u32>(o->scratch, b->insts.count);
+    s->outside = push_array_zero<u8>(o->scratch, b->insts.count);
+    s->now = push_array<u32>(o->scratch, n);
+    memset(s->block_of, 0xFF, u64{b->insts.count} * 4);
+    for (u32 k = 0; k < n; k++) {
+        s->now[k] = k;
+        const Block& block = b->blocks.data[k];
+        for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) s->block_of[i] = k;
+    }
+    for (u32 k = 0; k < n; k++) {
+        const Block& block = b->blocks.data[k];
+        for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
+            if (is_gone(j, i)) continue;
+            Inst* inst = &b->insts.data[i];
+            if (inst->op == OP_PHI) {
+                for (u32 e = 0; e < inst->b; e++) {
+                    const Operand v = resolved(o, b->extra.data[inst->a + 2 * e]);
+                    if (is_value(v) && s->block_of[op_payload(v) - 1] != b->extra.data[inst->a + 2 * e + 1]) s->outside[op_payload(v) - 1] = 1;
+                }
+                continue;
+            }
+            o->slots.clear();
+            inst_operand_slots(o->m, b->extra.data, inst, &o->slots);
+            for (const Operand* slot : o->slots) {
+                if (const Operand v = resolved(o, *slot); is_value(v) && s->block_of[op_payload(v) - 1] != k) s->outside[op_payload(v) - 1] = 1;
+            }
+        }
+    }
+    if (o->followed.count && is_value(o->followed.data[0])) s->outside[op_payload(o->followed.data[0]) - 1] = 1;
+    // By where they go, those that come later first: what goes to two blocks that became one goes to the same.
+    u32* last = push_array<u32>(o->scratch, u64{n} + 1);    // by block (or `n`: nowhere): the last one kept that goes there first
+    u32* before = push_array<u32>(o->scratch, n);           // and by that one: the one before it
+    memset(last, 0xFF, (u64{n} + 1) * 4);
+    bool any = false;
+    for (u32 k = n; k-- > 1;) {
+        if (!is_short(b, k) || !may_be_same(s, k)) continue;
+        const Inst& end = *end_of(b, k);
+        const u32 to = end.op == OP_UNREACHABLE ? n : s->now[end.op == OP_CONDBR ? end.b : end.a];
+        u32 other = last[to];
+        for (u32 looked = 0; other != OPT_NONE && (looked == MOST || !is_same_block(s, other, k)); looked++) other = looked == MOST ? OPT_NONE : before[other];
+        if (other == OPT_NONE || !opt_may(o, OPT_JUMP)) {
+            before[k] = last[to];
+            last[to] = k;
+            continue;
+        }
+        s->now[k] = other;
+        any = true;
+        const u32 ways[] = {end.op == OP_UNREACHABLE ? OPT_NONE : to, end.op == OP_CONDBR ? s->now[end.type] : OPT_NONE};
+        for (const u32 way : ways) {
+            if (way == OPT_NONE) continue;
+            for (u32 i = b->blocks.data[way].first_inst; b->insts.data[i].op == OP_PHI; i++) {
+                Inst* phi = &b->insts.data[i];
+                u32* pairs = b->extra.data + phi->a;
+                const u32 e = entry_from(b, *phi, k);
+                if (e == OPT_NONE) continue;
+                phi->b--;
+                for (u32 x = 2 * e; x < 2 * phi->b; x++) pairs[x] = pairs[x + 2];
+            }
+        }
+        // (What a debugger is told in one of them does not hold in the other.)
+        const Block& kept = b->blocks.data[other];
+        for (DebugNote& note : b->notes) {
+            if (note.at >= kept.first_inst && note.at < kept.first_inst + kept.inst_count && !(note.flags & NOTE_JOIN)) note.value = 0;
+        }
+        forget_notes(o, b, k, other);
+    }
+    for (u32 k = 0; k < n && any; k++) {
+        o->block_slots.clear();
+        inst_successor_slots(b->extra.data, end_of(b, k), &o->block_slots);
+        for (u32* slot : o->block_slots) *slot = s->now[*slot];
+    }
+    return any;
+}
+
 // A block that only goes on to one with phis goes, where a branch in one other block leads to it and that block does not
 // lead to those phis already.
 void skip_empty(Jumps* j) {
@@ -423,7 +641,7 @@ void skip_empty(Jumps* j) {
 
 }  // namespace
 
-void opt_jumps(Opt* o, Body* b) {
+void opt_jumps(Opt* o, Body* b, bool join) {
     if (!opt_on(o, OPT_JUMP)) return;
     Jumps jumps = {};
     Jumps* j = &jumps;
@@ -431,6 +649,7 @@ void opt_jumps(Opt* o, Body* b) {
     j->b = b;
     const u32 n = b->blocks.count;
     drop_loops(j);
+    if (join) join_equal(j);
     // Blocks that only go on to one without phis.
     u32* forward = push_array<u32>(o->scratch, n);
     bool any = false, decides = false, constants = false;
@@ -454,11 +673,13 @@ void opt_jumps(Opt* o, Body* b) {
             for (u32 steps = 0; forward[to] != to && steps < 17; steps++) to = forward[to];
             forget_notes(o, b, k, to);
         }
-        Inst* end = end_of(b, k);
-        if (end->op == OP_CONDBR && end->b == end->type && count_phis(b, end->b) == 0) *end = make_inst(OP_BR, T_VOID, end->b, 0);
     }
     join_same(j);
     skip_empty(j);
+    for (u32 k = 0; k < n; k++) {
+        Inst* end = end_of(b, k);
+        if (end->op == OP_CONDBR && end->b == end->type && count_phis(b, end->b) == 0) *end = make_inst(OP_BR, T_VOID, end->b, 0);
+    }
     if (!decides && !constants) return;
     j->uses = push_array_zero<u32>(o->scratch, b->insts.count);
     u32* user = push_array<u32>(o->scratch, b->insts.count);  // the last of them

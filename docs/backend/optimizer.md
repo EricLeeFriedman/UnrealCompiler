@@ -85,7 +85,8 @@ tables. A function is rewritten by appending a new version of its three ranges a
 mutually recursive functions at a time. When a function is reached, everything it could inline has
 already been made small, so the size that decides inlining is the size that is copied, and no pass
 runs on the same code at two levels. Functions at the same height do not depend on each other and
-can be done at once.
+can be done at once. In a group, those that say `__forceinline` come first, and who is done later takes them in: Unreal's allocator is such a
+group, as what it reports to allocates.
 
 For each function:
 
@@ -167,6 +168,12 @@ phis and a branch on one of them is passed by whoever comes to it with a constan
 compares something itself, because then the branch takes the comparison as it is. A phi of
 constants whose one use makes another number of it is a phi of those numbers (`compute_before`): a flag that is widened,
 compared and negated to mask something.
+
+**Blocks that do the same** (`join_equal` in `opt_flow.cpp`). Two short blocks whose instructions do the same with the same values, and that go on to the
+same, become one; a branch that chose between them falls away. A program writes such blocks to say something about one of them (a branch hint on
+the way an array grows), and they come out of what is copied into a function twice. It takes 2% of the code out of our own compiler's
+largest file. It is done once for each function, in the first round after ways were copied, because each time costs a look at all its values. A block
+that stops for a debugger stays as it is.
 
 **Ways that are known** (`opt_thread.cpp`). After cleaning, a block of a few instructions that decides where to go on by
 something that is known on the way to it (a phi of constants, a number that says which cleanup it was, a test that was
@@ -328,6 +335,9 @@ with no call between them. So does the address of a `thread_local` variable, whi
 one that is named for a single load or store stays where it is, because the instruction can add the variable's place itself. The value is a `freeze` of the variable, which nothing looks through, so only passes that never ask what an address is of come after it. A
 constant distance that an index is added to counts as such an address (`Tables[2][i]`), so the tables of a CRC are read through one register. A
 transform multiplication over two arrays took half the time, and `hash` went from 1.14 to 1.01 times `-O2`'s.
+
+**Far from zero** (`ask_distance` in `opt_lanes.cpp`). `x < -c | x > c` on vectors is `|x| > c`: the sign is taken off with one `and`, and
+one comparison is left. So is `x >= -c & x <= c`. It took `integrate.simd` from 1.05 to 0.95 times `-O2`'s time on the cloud machine.
 
 **Halves wanted twice** (`opt_lanes.cpp`). `movddup` puts 8 bytes from memory in both halves of a register and is no more than a load.
 When a vector of doubles is loaded, and a shuffle takes one half of it twice while something else wants it whole, as the product of two

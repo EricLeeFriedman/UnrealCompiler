@@ -51,6 +51,7 @@ enum : u16 {
     SYM_MATH = 64,      // its sqrt or fabs, or that of a float
     SYM_LENGTH = 128,   // its strlen or wcslen
     SYM_READS = 256,    // writes nothing its caller can see, and comes back
+    SYM_BREAKPOINT = 512,  // llvm.debugtrap
 };
 // What callers need to know of a function, by its entry in Module::functions.
 struct FnInfo {
@@ -68,6 +69,7 @@ struct FnInfo {
     u8 of_vectors;    // 1: more than a tenth of it is about vectors, 2: more than half: there is much for it to compute, and what is passed in memory is to be in registers
     u8 only_once;     // nothing but one call refers to it
     u8 skip;          // it is left as it is
+    u8 done;          // it has been through its own optimization
 };
 UC_ASSERT_PLAIN_DATA(FnInfo);
 
@@ -226,7 +228,7 @@ bool opt_unroll_turned(Opt* o, const View& in, Body* out);  // (of what opt_clea
 bool opt_split(Opt* o, const View& in, Body* out);
 // Writes `out` always. True: with what it found out, more slots can be made into values another time.
 bool opt_rebuild(Opt* o, const View& in, Body* out);
-void opt_jumps(Opt* o, Body* b);  // (in place)
+void opt_jumps(Opt* o, Body* b, bool join);  // (in place; `join`: also makes blocks that do the same one)
 // Writes `out` always. True: an address is chosen from two now, so that opt_rebuild may find something, or a side of a
 // branch only makes numbers now.
 bool opt_clean(Opt* o, const View& in, Body* out);
@@ -280,6 +282,8 @@ bool one_row(const u64* first, const u64* count, u64 mask, u64* start, u64* toge
 // is or ends with the most, or has one or all but one. Otherwise the start has to be taken away first.
 bool row_question(u64 start, u64 together, u64 mask, u8* predicate, u64* with);
 bool float_value(const Module* m, Operand o, TypeId t, u64* bits);
+bool float_everywhere(const Module* m, Operand vector, TypeId t, u64* bits);  // (in every element of it)
+Operand number_everywhere(Module* m, TypeId t, i64 number);
 Operand float_operand(Module* m, TypeId t, u64 bits);
 inline bool is_undef(const Module* m, Operand o) {
     return op_kind(o) == OPK_CONST && (m->consts.data[op_payload(o)].kind == CK_UNDEF || m->consts.data[op_payload(o)].kind == CK_POISON);

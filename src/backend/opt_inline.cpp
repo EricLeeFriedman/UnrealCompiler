@@ -220,7 +220,7 @@ bool wanted(Opt* o, const View& v, const Inst& inst, bool cold, u32 caller_size,
     if (call->fn_attrs && (m->fn_attrs.data[call->fn_attrs].flags & FA_NOINLINE)) return false;
     const FnInfo& to = o->info[s.body];
     const Function& body = m->functions.data[s.body];
-    if (!to.inlinable || to.group == o->info[o->function].group || body.arg_count > call->arg_count) return false;
+    if (!to.inlinable || (to.group == o->info[o->function].group && !to.done) || body.arg_count > call->arg_count) return false;
     // (What a body leaves alone of `...` is not needed: one that asks for it is not inlinable.)
     if (body.arg_count < call->arg_count && !(m->types.data[s.type].flags & TYF_VARARG)) return false;
     // (C lets a function be called as another type than its own.)

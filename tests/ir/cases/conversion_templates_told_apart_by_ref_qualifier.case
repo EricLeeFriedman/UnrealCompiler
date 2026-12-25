@@ -1,0 +1,20 @@
+// "operator M<T>() const&" beside "operator M<T>() &&", both templates: by what the object is.
+template <class T> struct M { int k; explicit M(int k) : k(k) {} template <class F> M(const M<F>& o, typename F::up* = nullptr) : k(o.k + 1000) {} };
+struct A {
+    int k;
+    template <class T> operator M<T>() && { return M<T>(k + 2); }
+    template <class T> operator M<T>() const& { return M<T>(k + 1); }
+};
+struct B {
+    int k;
+    template <class T> operator M<T>() const& { return M<T>(k + 3); }
+    template <class T> operator M<T>() && { return M<T>(k + 4); }
+};
+template <class X> int named(X& a) { const X& c = a; return M<int>(a).k + M<int>(c).k * 10 + M<int>(static_cast<X&&>(a)).k * 100; }
+int run() {
+    A a{0};
+    B b{0};
+    M<char> m = a;
+    M<char> n = static_cast<B&&>(b);
+    return named(a) + named(b) * 1000 + m.k + n.k * 10;
+}

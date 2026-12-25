@@ -209,7 +209,8 @@ bool gives(const FnCg* c, u32 n, u32 from, u32 to) {
     return false;
 }
 
-// Whether the instruction has read its operands when it writes its result, if that goes to a register.
+}  // namespace
+
 bool reads_first(FnCg* c, u32 i) {
     const Inst& inst = c->insts[i];
     if (inst.op >= OP_ADD && inst.op <= OP_BITCAST && (is_vector(c, inst.type) || (inst.op >= OP_TRUNC && is_vector(c, inst.b)))) {
@@ -225,6 +226,8 @@ bool reads_first(FnCg* c, u32 i) {
         default: return inst.op >= OP_ADD && inst.op <= OP_BITCAST;
     }
 }
+
+namespace {
 
 // Whether phi `phi` is given the value `value` at `at`, the end of the block at `position`.
 bool is_given(const FnCg* c, u32 phi, u32 value, u32 position, u32 at) {
@@ -376,6 +379,7 @@ u32 registers_named(FnCg* c, const Inst& inst) {
         case OP_RET: return is_simple_return(c, inst) ? 0 : reg_bit(RAX) | reg_bit(XMM0);
         case OP_ALLOCA: return c->dynamic_stack ? LENT : 0;
         case OP_FENCE: return 0;
+        case OP_FREEZE: return type_info(c, inst.type).kind == TY_HALF ? LENT : 0;
         case OP_CMPXCHG: return type_info(c, inst.type).cls == C_GPR ? reg_bit(RAX) : LENT;
         case OP_ATOMICRMW: {
             const TyInfo ti = type_info(c, inst.type);
@@ -647,6 +651,148 @@ void want_arguments(FnCg* c, const Inst& inst) {
     if (Reg* wanted = &c->passed_in[op_payload(table) - 1]; !*wanted) *wanted = static_cast<Reg>(RAX + 1);
 }
 
+// Gives variable `n`, whose parts are at hand, its register in them.
+void take_parts(Registers* r, u32 n) {
+    FnCg* c = r->c;
+    Var* v = &c->vars[n];
+    v->first = ~0u;
+    v->last = 0;
+    for (const Part& p : r->parts) {
+        r->piece_heads[p.position] = r->pieces.push(VarPiece{p.first, p.last, n, r->piece_heads[p.position], p.way});
+        r->busy[p.position] |= reg_bit(v->reg);
+        // (What the block's first instruction makes is not there yet.)
+        if (p.first == first_of(c, p.position) && (v->inst != p.first || c->insts[v->inst].op == OP_PHI)) c->arriving[p.position] |= reg_bit(v->reg);
+        v->first = min_of(v->first, p.position);
+        v->last = max_of(v->last, p.position);
+    }
+    // (Each block it is live in is there once, but for one a phi is both live in and written at the end of.)
+    v->gaps = v->last - v->first + 1 > r->parts.count;
+    // (Nor is it there after a call in its last block. A debugger is not told of a place that may have something else in it.)
+    for (const Part& p : r->parts) {
+        if (reg_bit(v->reg) & LENT) v->gaps |= r->first_call[p.position] != r->first_call[p.position + 1];
+    }
+}
+
+// Takes the pieces of variable `n` in the blocks of `away` out, which `out` then has, or puts them back.
+void take_out(Registers* r, u32 n, const u32* away, Array<u32>* out) {
+    FnCg* c = r->c;
+    const u32 bit = reg_bit(c->vars[n].reg);
+    for (u32 p = 0; p < c->order_count; p++) {
+        if (!(away[p / 32] >> (p % 32) & 1)) continue;
+        u32* at = &r->piece_heads[p];
+        while (r->pieces[*at].var != n) at = &r->pieces[*at].next;  // (what is made once has one in a block)
+        out->push(p);
+        out->push(*at);
+        *at = r->pieces[*at].next;
+        u32 busy = 0;
+        for (u32 k = r->piece_heads[p]; k; k = r->pieces[k].next) busy |= reg_bit(c->vars[r->pieces[k].var].reg);
+        r->busy[p] = busy;
+        c->arriving[p] &= ~bit;
+    }
+}
+void put_back(Registers* r, u32 n, const Array<u32>& out) {
+    FnCg* c = r->c;
+    const u32 bit = reg_bit(c->vars[n].reg);
+    for (u32 k = 0; k < out.count; k += 2) {
+        const u32 p = out[k], piece = out[k + 1];
+        r->pieces[piece].next = r->piece_heads[p];
+        r->piece_heads[p] = piece;
+        r->busy[p] |= bit;
+        c->arriving[p] |= bit;
+    }
+}
+
+// The blocks in which variable `m`, which has a register, would be only in the frame if the variable whose parts are at hand had that
+// register: from the first in which both are live on, wherever that leads. Returns what that costs, or all ones when it cannot be or
+// costs `most` or more.
+u64 leave(Registers* r, u32 m, u64 most, u32* away, u32 words) {
+    FnCg* c = r->c;
+    const u32 home = c->position[c->block_of[c->vars[m].inst]];
+    memset(away, 0, words * sizeof(u32));
+    r->work.clear();
+    auto piece_at = [&](u32 p) {
+        u32 k = r->piece_heads[p];
+        while (k && r->pieces[k].var != m) k = r->pieces[k].next;
+        return k;
+    };
+    auto leaves = [&](u32 p) {
+        if (away[p / 32] >> (p % 32) & 1) return;
+        away[p / 32] |= 1u << (p % 32);
+        r->work.push(p);
+    };
+    for (const Part& part : r->parts) {
+        if (piece_at(part.position)) leaves(part.position);
+    }
+    auto cost = [&] {
+        u64 sum = c->block_runs[home];
+        for (u32 k = r->first_use[m]; k < r->first_use[m + 1]; k++) {
+            const u32 p = r->uses[k].position;
+            if (away[p / 32] >> (p % 32) & 1) sum += c->block_runs[p];
+        }
+        return sum < most ? sum : ~u64{0};
+    };
+    // (Most are used right there.)
+    if ((away[home / 32] >> (home % 32) & 1) || cost() == ~u64{0}) return ~u64{0};
+    while (r->work.count) {
+        const u32 p = r->work.pop();
+        visit_successors(c, terminator(c, c->order[p]), [&](u32 to) {
+            const u32 next = c->position[to], k = piece_at(next);
+            if (k && next != home && r->pieces[k].first == first_of(c, next)) leaves(next);
+        });
+    }
+    return cost();
+}
+
+// Looks for a variable that can leave its register to variable `n`, which has none: a value that is made once and hardly used where `n`
+// is live and after that, as what a function needs again only after its loops. It is written to the frame where it is made, and read
+// from there in those blocks.
+void make_room(Registers* r, u32 n) {
+    constexpr u32 MOST = 16;  // that are looked at
+    FnCg* c = r->c;
+    Var* v = &c->vars[n];
+    find_parts_of(r, n);
+    u32 others[MOST] = {}, count = 0;
+    for (const Part& part : r->parts) {
+        for (u32 k = r->piece_heads[part.position]; k && count < MOST; k = r->pieces[k].next) {
+            const u32 m = r->pieces[k].var;
+            const Var& other = c->vars[m];
+            if (other.cls != v->cls || (reg_bit(other.reg) & LENT) || other.is_alloca || other.doubled || c->insts[other.inst].op == OP_PHI) continue;
+            if (other.inst < c->f->arg_count && arrives_in(r, m) == NO_REG) continue;
+            bool known = false;
+            for (u32 o = 0; o < count; o++) known |= others[o] == m;
+            if (!known) others[count++] = m;
+        }
+    }
+    const u32 words = c->order_count / 32 + 1;
+    u32* away = push_array<u32>(c->scratch, words);
+    const u64 most = v->weight - ONE_RUN + 1;  // (not for next to nothing)
+    u64 costs[MOST] = {};
+    for (u32 o = 0; o < count; o++) costs[o] = leave(r, others[o], most, away, words);
+    Array<u32> out = {};
+    out.init(c->scratch);
+    for (u32 tries = 0; tries < count; tries++) {
+        u32 least = 0;
+        for (u32 o = 1; o < count; o++) least = costs[o] < costs[least] ? o : least;
+        if (costs[least] == ~u64{0}) return;
+        costs[least] = ~u64{0};
+        Var* other = &c->vars[others[least]];
+        leave(r, others[least], most, away, words);
+        out.clear();
+        take_out(r, others[least], away, &out);
+        if (taken_registers(r, n, reg_bit(other->reg))) {
+            put_back(r, others[least], out);
+            continue;
+        }
+        other->doubled = other->gaps = true;
+        if (!c->away.count) c->away.push(0);
+        other->away = c->away.count;
+        c->away.append(away, words);
+        v->reg = other->reg;
+        take_parts(r, n);
+        return;
+    }
+}
+
 }  // namespace
 
 bool is_plain_call(FnCg* c, const Inst& inst) {
@@ -744,7 +890,7 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         if (c->lend.registers) lendable = find_lendable(r);
     }
     // For a debugger a variable keeps its place after its last use, in code that nobody optimized.
-    const bool keep = c->cg->keep_variables || (c->m->fn_attrs[c->m->symbols[c->f->symbol].attrs].flags & FA_OPTNONE);
+    const bool keep = keeps_variables(c);
     // Visual Studio reads another register for a breakpoint's condition on a number of 32 bits or less in one of these, and none
     // right for a floating-point number in any. (MSVC's own programs have that too. The variables window is right.)
     constexpr u32 MISREAD = reg_bit(RBX) | reg_bit(R12) | reg_bit(R13);
@@ -846,22 +992,12 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
             for (u32 p = v->first; p <= last && c->arriving; p++) c->arriving[p] |= reg_bit(v->reg);
             continue;
         }
-        v->first = ~0u;
-        v->last = 0;
-        for (const Part& p : r->parts) {
-            r->piece_heads[p.position] = r->pieces.push(VarPiece{p.first, p.last, var, r->piece_heads[p.position], p.way});
-            r->busy[p.position] |= reg_bit(v->reg);
-            if (p.first == first_of(c, p.position)) c->arriving[p.position] |= reg_bit(v->reg);
-            v->first = min_of(v->first, p.position);
-            v->last = max_of(v->last, p.position);
-        }
-        // (Each block it is live in is there once, but for one a phi is both live in and written at the end of.)
-        v->gaps = v->last - v->first + 1 > r->parts.count;
-        // (Nor is it there after a call in its last block. A debugger is not told of a place that may have something else in it.)
-        for (const Part& p : r->parts) {
-            if (reg_bit(v->reg) & LENT) v->gaps |= r->first_call[p.position] != r->first_call[p.position + 1];
-        }
+        take_parts(r, var);
         lent |= reg_bit(v->reg) & LENT;
+    }
+    for (u32 k = 0; exact && !keep && !c->parts.count && k < min_of(count, MOST_VARS); k++) {
+        const Var& v = c->vars[ranked[k].var];
+        if (v.reg == NO_REG && !v.is_alloca && !v.only_wanted && v.weight > WORTH_SAVING) make_room(r, ranked[k].var);
     }
     if (exact) {
         c->pieces = r->pieces.data;

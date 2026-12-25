@@ -1,0 +1,17 @@
+// A function template beside a plain function of its name, given to a constructor, and an
+// aggregate's array member deduced from a list in braces.
+int plain(int x) { return x + 1; }
+double plain(double, double) { return 0; }
+template <class T> T plain(T, char) { return 0; }
+struct U { int (*p)(int); U(int (*f)(int)) : p(f) {} };
+
+template <class T, int N> struct Array { T t[N]; int k; };
+template <class T, int N> struct Two { T t[N]; int k[2]; };
+
+int run() {
+  U v(plain);
+  U w{&plain};
+  Array a{{1, 2, 3}, 9};
+  Two b{{1, 2, 3, 4}, {5, 6}};
+  return v.p(1) + w.p(2) * 10 + (int)sizeof(a) * 100 + a.k * 10000 + b.t[3] * 100000 + b.k[1] * 1000000 + (int)sizeof(b) * 10000000;
+}

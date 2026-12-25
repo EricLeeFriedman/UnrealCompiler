@@ -6,7 +6,7 @@ L0:
   %m0 = alloca [1 x i8], align 1
   %v32 = alloca i8, align 1
   %v33 = alloca ptr, align 8
-  %v35 = alloca <4 x float>, align 1
+  %v35 = alloca <4 x float>, align 16
   %t0 = zext i1 %a0 to i8
   store i8 %t0, ptr %v32, align 1
   store ptr %a1, ptr %v33, align 8
@@ -85,7 +85,7 @@ L0:
 define linkonce_odr dso_local <4 x float> @"?get@W@@QEBA?AT__m128@@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %v27 = alloca <4 x float>, align 1
+  %v27 = alloca <4 x float>, align 16
   store ptr %this, ptr %this.addr, align 8
   store <4 x float> zeroinitializer, ptr %v27, align 1
   %t0 = sitofp i32 1 to float
@@ -117,7 +117,7 @@ $"?ident@@YA?AUIdent@@XZ" = comdat any
 define linkonce_odr dso_local <4 x float> @"??BIdent@@QEBA?AT__m128@@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %v21 = alloca <4 x float>, align 1
+  %v21 = alloca <4 x float>, align 16
   store ptr %this, ptr %this.addr, align 8
   store <4 x float> zeroinitializer, ptr %v21, align 1
   %t0 = sitofp i32 0 to float

@@ -117,7 +117,7 @@ $"??0P@@QEAA@M@Z" = comdat any
 
 define internal i32 @"?Take@@YAHT__m128i@@@Z"(<2 x i64> %a0) {
 L0:
-  %v25 = alloca <2 x i64>, align 1
+  %v25 = alloca <2 x i64>, align 16
   store <2 x i64> %a0, ptr %v25, align 1
   ret i32 10
 }

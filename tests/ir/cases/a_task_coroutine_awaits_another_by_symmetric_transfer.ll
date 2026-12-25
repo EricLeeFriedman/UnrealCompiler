@@ -113,12 +113,12 @@ L15:
   call void @"?await_resume@Awaiter@?1??final_suspend@Promise@Task@@QEAA@XZ@QEAAXXZ"(ptr %m8)
   br label %L2
 L2:
-  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %coro.allocated = icmp ne ptr %coro.free, null
-  br i1 %coro.allocated, label %L17, label %L18
+  %t26 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t27 = icmp ne ptr %t26, null
+  br i1 %t27, label %L17, label %L18
 L17:
-  %coro.freed.size = call i64 @llvm.coro.size.i64()
-  call void @"??3@YAXPEAX_K@Z"(ptr %coro.free, i64 %coro.freed.size)
+  %t28 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t26, i64 %t28)
   br label %L18
 L18:
   br label %L3

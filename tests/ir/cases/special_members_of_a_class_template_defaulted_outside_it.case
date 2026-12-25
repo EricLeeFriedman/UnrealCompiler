@@ -1,0 +1,6 @@
+// Special members of a class template defaulted outside it, used and in an explicit instantiation.
+struct S{ int q; S():q(1){} S(const S&o):q(o.q+1){} S(S&&o):q(o.q+10){} S& operator=(const S&)=default; };
+template<class T> struct AT { int v; S s; AT(); AT(const AT&); AT(AT&&); ~AT(); AT& operator=(const AT&); }; template<class T> AT<T>::AT() = default; template<class T> AT<T>::AT(const AT&) = default;
+template<class T> AT<T>::AT(AT&&) = default; template<class T> AT<T>::~AT() = default; template<class T> AT<T>& AT<T>::operator=(const AT&) = default;
+template struct AT<char>;
+int run(){ AT<int> a; a.v=3; AT<int> b(a); AT<int> c(static_cast<AT<int>&&>(b)); a = c; return a.v+a.s.q*10; }

@@ -1,0 +1,7 @@
+// E e = r[1] of an operator[] that returns an object: made in e, ended once.
+int made, moved, ended;
+struct E { int v; E(int x) : v(x) { ++made; } E(E&& o) : v(o.v) { ++moved; } ~E() { ++ended; } };
+struct R { E operator[](unsigned n) { return (int)n; } };
+int one() { R r; E e = r[1]; return e.v; }
+int two() { R r; return r[2].v; }
+int run() { int a = one(); int b = two(); return a * 10000 + b * 1000 + made * 100 + moved * 10 + ended; }

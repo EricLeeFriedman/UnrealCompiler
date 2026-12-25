@@ -1,0 +1,15 @@
+// A data member's initializer is read in the whole class: a name declared after it in the class is
+// the class's, not one from outside.
+int later = 9;
+struct Later { int t = later; static const int later = 1; Later(); int get() { return t; } };
+Later::Later() {}
+struct Calls { int t = twice(2) + z; static int twice(int n) { return 2 * n; } int z = 5; Calls() {} };
+template <class T> struct Of { T t = later; static const int later = 3; Of() {} };
+struct Outer { struct Inner { int a = seven; Inner() {} }; static constexpr int seven = 7; };
+struct Wide { int t; unsigned long long m = kNone; static const unsigned long long kNone = -1; Wide() : t(0) {} };
+struct Listed { int t = kListed; enum { kListed = 4 }; Listed() {} };
+int run() {
+    Calls* made = nullptr;
+    (void)made;
+    return Later().get() + 10 * Of<int>().t + 100 * Outer::Inner().a + 1000 * (Wide().m == ~0ull) + 10000 * Listed().t;
+}

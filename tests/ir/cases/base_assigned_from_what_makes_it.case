@@ -1,0 +1,30 @@
+// "Base::operator=(x)" with an x that the base is made from: a temporary, then the implicit assignment.
+struct Alloc { int x = 0; };
+struct Held : Alloc {
+    int q = 0;
+    Held() = default;
+    Held(Alloc&& a) : Alloc(a), q(1) {}
+    Held(const Alloc& a) : Alloc(a), q(2) {}
+};
+struct User : Held {
+    void move(Alloc&& m) { Held::operator=(static_cast<Alloc&&>(m)); }
+    void copy(const Alloc& m) { Held::operator=(m); }
+    void same(const Held& o) { Held::operator=(o); }
+};
+template <class A> struct Part : A { Part() = default; Part(A&& a) : A(a) {} A& get() { return *this; } };
+template <class A = Alloc> struct Pointer : Part<A> {
+    using Traits = Part<A>;
+    Pointer& operator=(Pointer&& r) { Traits::operator=(static_cast<A&&>(r.get())); return *this; }
+};
+int run() {
+    Alloc a;
+    a.x = 5;
+    User u, v, w;
+    u.move(static_cast<Alloc&&>(a));
+    v.copy(a);
+    w.same(v);
+    Pointer<> p, q;
+    q.x = 7;
+    p = static_cast<Pointer<>&&>(q);
+    return u.x + 10 * u.q + 100 * v.q + 1000 * w.q + 10000 * p.x;
+}

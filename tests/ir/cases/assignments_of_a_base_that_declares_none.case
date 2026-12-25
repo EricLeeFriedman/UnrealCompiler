@@ -1,0 +1,6 @@
+// "using Base::operator=;" of a base that declares no assignment, and "T t{};" of numbers in constants.
+struct Low { int v = 0; };
+struct Mid : Low { using Low::operator=; Mid& operator=(int* p) { v = *p; return *this; } };
+constexpr int zeros() { int a{}; unsigned long long b{}; const char* c{}; return a + static_cast<int>(b) + (c == nullptr); }
+static_assert(zeros() == 1);
+int run() { Mid m, n; int k = 7; m = &k; n = m; Low low; low.v = 3; m = low; return m.v + n.v * 10 + zeros() * 100; }

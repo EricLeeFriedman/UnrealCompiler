@@ -65,6 +65,7 @@ struct FnInfo {
     u8 inner_unwind;  // one of its handlers or cleanups unwinds to another
     u8 only_ends;     // all it does with an exception is to end the program
     u8 straight;      // it is one block: all of it runs when it is called
+    u8 of_vectors;    // 1: more than a tenth of it is about vectors, 2: more than half: there is much for it to compute, and what is passed in memory is to be in registers
     u8 only_once;     // nothing but one call refers to it
     u8 skip;          // it is left as it is
 };
@@ -197,6 +198,7 @@ constexpr u32 MOST_MADE_SYMBOLS = 16;
 u32 intrinsic_symbol(Opt* o, const char* name, TypeId type, u32 count);
 // LLVM's own memcpy, memmove or memset, for that of the C library.
 u32 copying_symbol(Opt* o, u32 library);
+u32 zeroes_symbol(Opt* o, TypeId type);  // LLVM's own for how many bits are zero below the lowest that is one
 u32 math_symbol(Opt* o, TypeId type, bool root);  // LLVM's own for the square root, or for the number without its sign
 // The size of what is allocated, or false when it is not known here or not in the entry block.
 bool fixed_alloca(Opt* o, const Inst& inst, u64* size);
@@ -274,6 +276,9 @@ inline u32 width_of(const Module* m, TypeId t) { return static_cast<u32>(m->type
 void numbers_of(u8 predicate, u64 k, u32 bits, bool wanted, u64* first, u64* count);
 // Whether two such rows of numbers are one together, and not all there are: that one.
 bool one_row(const u64* first, const u64* count, u64 mask, u64* start, u64* together);
+// The question whether a number is in such a row, when it is one of the number as it is: a row that starts with the least number there
+// is or ends with the most, or has one or all but one. Otherwise the start has to be taken away first.
+bool row_question(u64 start, u64 together, u64 mask, u8* predicate, u64* with);
 bool float_value(const Module* m, Operand o, TypeId t, u64* bits);
 Operand float_operand(Module* m, TypeId t, u64 bits);
 inline bool is_undef(const Module* m, Operand o) {

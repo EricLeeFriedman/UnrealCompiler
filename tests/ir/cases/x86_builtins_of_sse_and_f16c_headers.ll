@@ -3,20 +3,20 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %v30 = alloca <4 x float>, align 1
-  %v31 = alloca <8 x i16>, align 1
-  %v32 = alloca <4 x float>, align 1
-  %v33 = alloca <8 x i16>, align 1
-  %v34 = alloca <8 x i16>, align 1
-  %v35 = alloca <4 x i32>, align 1
-  %v36 = alloca <8 x i16>, align 1
-  %v37 = alloca <8 x i16>, align 1
-  %v38 = alloca <2 x i64>, align 1
-  %v39 = alloca <2 x i64>, align 1
-  %v40 = alloca <2 x i64>, align 1
-  %v41 = alloca <16 x i8>, align 1
-  %v42 = alloca <16 x i8>, align 1
-  %v43 = alloca <4 x i32>, align 1
+  %v30 = alloca <4 x float>, align 16
+  %v31 = alloca <8 x i16>, align 16
+  %v32 = alloca <4 x float>, align 16
+  %v33 = alloca <8 x i16>, align 16
+  %v34 = alloca <8 x i16>, align 16
+  %v35 = alloca <4 x i32>, align 16
+  %v36 = alloca <8 x i16>, align 16
+  %v37 = alloca <8 x i16>, align 16
+  %v38 = alloca <2 x i64>, align 16
+  %v39 = alloca <2 x i64>, align 16
+  %v40 = alloca <2 x i64>, align 16
+  %v41 = alloca <16 x i8>, align 16
+  %v42 = alloca <16 x i8>, align 16
+  %v43 = alloca <4 x i32>, align 16
   %v44 = alloca i32, align 4
   store <4 x float> zeroinitializer, ptr %v30, align 1
   store float 0x3FF8000000000000, ptr %v30, align 4
@@ -211,7 +211,7 @@ L0:
 
 define internal <8 x i16> @"?cvtps@@YA?AT?$__vector@F$07@__clang@@T__m128@@@Z"(<4 x float> %a0) "target-features"="+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+f16c" {
 L0:
-  %v18 = alloca <4 x float>, align 1
+  %v18 = alloca <4 x float>, align 16
   store <4 x float> %a0, ptr %v18, align 1
   %t0 = load <4 x float>, ptr %v18, align 1
   %t1 = call <8 x i16> @llvm.x86.vcvtps2ph.128(<4 x float> %t0, i32 0)
@@ -220,7 +220,7 @@ L0:
 
 define internal <4 x float> @"?cvtph@@YA?AT__m128@@T?$__vector@F$07@__clang@@@Z"(<8 x i16> %a0) "target-features"="+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+f16c" {
 L0:
-  %v16 = alloca <8 x i16>, align 1
+  %v16 = alloca <8 x i16>, align 16
   store <8 x i16> %a0, ptr %v16, align 1
   %t0 = load <8 x i16>, ptr %v16, align 1
   %t1 = shufflevector <8 x i16> %t0, <8 x i16> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
@@ -231,8 +231,8 @@ L0:
 
 define internal <4 x i32> @"?sha@@YA?AT?$__vector@H$03@__clang@@T12@0@Z"(<4 x i32> %a0, <4 x i32> %a1) "target-features"="+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+sha" {
 L0:
-  %v26 = alloca <4 x i32>, align 1
-  %v27 = alloca <4 x i32>, align 1
+  %v26 = alloca <4 x i32>, align 16
+  %v27 = alloca <4 x i32>, align 16
   store <4 x i32> %a0, ptr %v26, align 1
   store <4 x i32> %a1, ptr %v27, align 1
   %t0 = load <4 x i32>, ptr %v26, align 1
@@ -243,8 +243,8 @@ L0:
 
 define internal i32 @"?cmpc@@YAHT?$__vector@D$0BA@@__clang@@0@Z"(<16 x i8> %a0, <16 x i8> %a1) "target-features"="+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+sse4.2" {
 L0:
-  %v20 = alloca <16 x i8>, align 1
-  %v21 = alloca <16 x i8>, align 1
+  %v20 = alloca <16 x i8>, align 16
+  %v21 = alloca <16 x i8>, align 16
   store <16 x i8> %a0, ptr %v20, align 1
   store <16 x i8> %a1, ptr %v21, align 1
   %t0 = load <16 x i8>, ptr %v20, align 1
@@ -255,8 +255,8 @@ L0:
 
 define internal i32 @"?testz@@YAHT__m128i@@0@Z"(<2 x i64> %a0, <2 x i64> %a1) "target-features"="+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popcnt,+sse,+sse2,+sse3,+sse4.1,+sse4.2,+ssse3,+x87,+sse4.1" {
 L0:
-  %v23 = alloca <2 x i64>, align 1
-  %v24 = alloca <2 x i64>, align 1
+  %v23 = alloca <2 x i64>, align 16
+  %v24 = alloca <2 x i64>, align 16
   store <2 x i64> %a0, ptr %v23, align 1
   store <2 x i64> %a1, ptr %v24, align 1
   %t0 = load <2 x i64>, ptr %v23, align 1

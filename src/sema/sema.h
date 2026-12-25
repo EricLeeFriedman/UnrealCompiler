@@ -852,6 +852,8 @@ struct Sema {
     u32 deducing_fn;                    // the function whose result is being worked out from its body, its
     u32 deducing_inst;                  //   instance, and its type with that result not known yet: its
     QualType deducing_type;             //   parameters' types are there
+    // Set around a class's deduction for "S x = e": no explicit guide is one then, [over.match.copy]. Taken by the deduction.
+    bool deducing_copy;
     u32 deducing_depth;                 // how many such are being worked out, one inside another
                                         //   whole, as for a call in a template's instance
     bool list_whole;                    // braces being given whole, as one list, to a class's constructors

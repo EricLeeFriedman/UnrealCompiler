@@ -18,6 +18,15 @@
 //
 // A processor goes on past one taken jump in a cycle at most, so that is a cycle of a short loop.
 //
+// Where the last block only jumps back, as after a head that asks two things of which the second leaves the loop, the loop starts
+// after that second question:
+//
+//     head: ..; jne rare                 jmp head
+//           ..; je after           more: ..
+//           ..; jmp head           head: ..; jne rare
+//     after:                             ..; jne more
+//                                  after:
+//
 // What is done only on a way out of the loop is written where the way starts, and everything else jumps over it. It goes
 // to the end of the function:
 //
@@ -39,7 +48,7 @@ namespace uc::be {
 namespace {
 
 constexpr u32 LARGEST_LOOP = 1024;  // bytes: the jump saved is nothing beside more than that
-constexpr u32 JCC_SIZE = 6;
+constexpr u32 JCC_SIZE = 6, JMP_SIZE = 5;
 
 // Code that stays together: from `start` to where the next piece starts, in the order it was generated in.
 struct Piece {
@@ -62,9 +71,11 @@ struct Turn {
     u32 pad;               // in FnCg::pads
     u32 head, last, after;
     u32 back;              // the jump back, in Asm::fixups, or 0: the last block stays where it is
-    u32 last_block;
+    u32 head_block, last_block;
+    u32 split, leaves;     // where the loop is to start, after the jump `leaves`, or 0
     u32 first_cut, end_cut;
     bool falls;            // what is before `last` goes on into it
+    u32 ends;              // the jump out of the loop right before `last`, or 0: it goes on to `last` instead, when the loop goes on
 };
 UC_ASSERT_PLAIN_DATA(Turn);
 
@@ -82,10 +93,36 @@ bool has_trap(const FnCg* c, u32 from, u32 to) {
     return false;
 }
 
+u32 place_of(const FnCg* c, const Fixup& fix) {
+    const u32 to = fix.target & ~JUMP_BIT;
+    return (to & LABEL_BIT) ? c->a.labels[to & ~LABEL_BIT] : c->block_start[to];
+}
+
+// Where the loop, up to `end`, is to start when it ends with a jump to its head: after a jump out of it, best after one to what follows it.
+void find_split(const FnCg* c, u32 head, u32 end, u32 first_fix, u32 end_fix, const Array<Cut>& cuts, Turn* t) {
+    const Asm& a = c->a;
+    if (end_fix == first_fix) return;
+    const Fixup& back = a.fixups[end_fix - 1];
+    if (back.target != (head | JUMP_BIT) || is_jcc(a, back) || back.offset + 4 != end) return;
+    bool to_next = false;
+    for (u32 n = first_fix, cut = t->first_cut; n + 1 < end_fix && !to_next; n++) {
+        const Fixup& jump = a.fixups[n];
+        while (cut < t->end_cut && cuts[cut].to <= jump.offset) cut++;
+        if (!is_jcc(a, jump) || (cut < t->end_cut && (cuts[cut].jump == n || cuts[cut].from <= jump.offset))) continue;
+        const u32 to = place_of(c, jump);
+        if (to >= t->head && to < end) continue;
+        to_next = to == end;
+        if (t->split && !to_next) continue;
+        t->split = jump.offset + 4;
+        t->leaves = n;
+    }
+}
+
 // Finds what is to gain in the loop, if anything.
 bool find_turn(FnCg* c, const Loop& loop, u32 own_blocks, Turn* t, Array<Cut>* cuts) {
     const Asm& a = c->a;
     const u32 head = c->order[loop.first], last = c->order[loop.last];
+    t->head_block = head;
     t->last_block = last;
     t->head = c->block_start[head];
     t->last = c->block_start[last];
@@ -98,22 +135,18 @@ bool find_turn(FnCg* c, const Loop& loop, u32 own_blocks, Turn* t, Array<Cut>* c
     for (; end_fix < a.fixups.count && a.fixups[end_fix].offset < end; end_fix++) {
         if (a.fixups[end_fix].target == (head | JUMP_BIT) && is_jcc(a, a.fixups[end_fix])) t->back = end_fix;
     }
-    auto place = [&](const Fixup& fix) {
-        const u32 to = fix.target & ~JUMP_BIT;
-        return (to & LABEL_BIT) ? a.labels[to & ~LABEL_BIT] : c->block_start[to];
-    };
     t->first_cut = cuts->count;
     bool jumped_to = false;
     for (u32 n = first_fix, next = first_fix; n < (t->back ? t->back : end_fix); n = next) {
         next = n + 1;
         const Fixup& jump = a.fixups[n];
         if (!is_jump(jump)) continue;
-        const u32 from = jump.offset + 4, to = place(jump);
+        const u32 from = jump.offset + 4, to = place_of(c, jump);
         if (is_jcc(a, jump) && to > from && to < end && (from >= t->last || to <= t->last)) {
             u32 ends = n;
             while (ends + 1 < end_fix && a.fixups[ends + 1].offset < to) ends++;
             const Fixup& out = a.fixups[ends];
-            const u32 goes = place(out);
+            const u32 goes = place_of(c, out);
             if (ends != n && (ends < t->back || !t->back) && is_jump(out) && !is_jcc(a, out) && out.offset + 4 == to && (goes < t->head || goes >= end)) {
                 cuts->push(Cut{n, from, to, 0, false});
                 next = ends + 1;
@@ -133,6 +166,7 @@ bool find_turn(FnCg* c, const Loop& loop, u32 own_blocks, Turn* t, Array<Cut>* c
         t->after = a.fixups[t->back].offset + 4;
         const Fixup* before = last_fix > first_fix ? &a.fixups[last_fix - 1] : nullptr;
         t->falls = !(before && is_jump(*before) && before->offset + 4 == t->last && !is_jcc(a, *before));
+        if (t->falls && before && is_jcc(a, *before) && before->offset + 4 == t->last && (place_of(c, *before) < t->head || place_of(c, *before) >= t->after)) t->ends = last_fix - 1;
         // (The jump over what comes right before the last block goes straight there now.)
         u32 kept = t->first_cut;
         for (u32 n = t->first_cut; n < t->end_cut; n++) {
@@ -142,8 +176,9 @@ bool find_turn(FnCg* c, const Loop& loop, u32 own_blocks, Turn* t, Array<Cut>* c
         cuts->truncate(kept);
     } else {
         t->back = 0;
+        find_split(c, head, end, first_fix, end_fix, *cuts, t);
     }
-    return t->back || t->end_cut > t->first_cut;
+    return t->back || t->split || t->end_cut > t->first_cut;
 }
 
 }  // namespace
@@ -213,6 +248,22 @@ void turn_loops(FnCg* c) {
     for (u32 n = 0; n < count; n++) {
         const Turn& t = turns[n];
         LoopPad* before = &c->pads[t.pad];
+        if (t.split) {
+            move(done, before->offset);
+            if (before->size) pieces[piece_count++] = Piece{before->offset, asm_at(a)};
+            jmp_to(a, t.head_block);
+            before->offset = asm_at(a);
+            pad_nops(a, before->size);
+            const u32 more = asm_label(a);
+            asm_bind(a, more);
+            move_without_cuts(t, t.split, t.after - JMP_SIZE);
+            move_without_cuts(t, t.head, t.split - JCC_SIZE);
+            jcc_to(a, opposite(t.leaves), more);
+            const u32 out = fixups[t.leaves].target & ~JUMP_BIT;
+            if ((out & LABEL_BIT) || c->block_start[out] != t.after) jmp_to(a, out);
+            done = t.after;
+            continue;
+        }
         if (!t.back) {
             move(done, t.head);
             move_without_cuts(t, t.head, t.after);
@@ -228,8 +279,13 @@ void turn_loops(FnCg* c) {
         pad_nops(a, before->size);
         move_without_cuts(t, t.last, t.after - JCC_SIZE);
         jcc_to(a, opposite(t.back), after);
-        move_without_cuts(t, t.head, t.last);
-        if (t.falls) jmp_to(a, t.last_block);
+        move_without_cuts(t, t.head, t.ends ? t.last - JCC_SIZE : t.last);
+        if (t.ends) {
+            jcc_to(a, opposite(t.ends), t.last_block);
+            const u32 out = fixups[t.ends].target & ~JUMP_BIT;
+            if ((out & LABEL_BIT) || c->block_start[out] != t.after) jmp_to(a, out);
+        }
+        else if (t.falls) jmp_to(a, t.last_block);
         asm_bind(a, after);
         done = t.after;
     }
@@ -248,7 +304,7 @@ void turn_loops(FnCg* c) {
         return offset - p.start + p.now;
     };
     for (u32 n = 0, turned = 0; n < c->pads.count; n++) {
-        while (turned < count && (turns[turned].pad < n || !turns[turned].back)) turned++;
+        while (turned < count && (turns[turned].pad < n || !(turns[turned].back || turns[turned].split))) turned++;
         if (turned == count || turns[turned].pad != n) c->pads[n].offset = moved(c->pads[n].offset);
     }
     for (u32 b = 0; b < c->f->block_count; b++) c->block_start[b] = moved(c->block_start[b]);

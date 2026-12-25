@@ -1,0 +1,8 @@
+extern "C" int printf(const char*, ...);
+typedef int (__vectorcall *VF)(int, double);
+int use(VF q) { return q(1, 2.0); }
+char pick(VF); int pick(int (*)(int));
+static_assert(__is_convertible(decltype([](int, double d) { return (int)d; }), VF));
+static_assert(!__is_convertible(decltype([](int) { return 1; }), VF));
+static_assert(sizeof(pick([](int, double) { return 1; })) == 1);
+int run() { auto l = [](int, double d) { return (int)d; }; VF p = nullptr; p = l; VF q = l; return use([](int, double d) { return (int)d * 1000; }) + use(l) + p(1, 3) + q(1, 4); }

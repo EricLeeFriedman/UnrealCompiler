@@ -1,0 +1,11 @@
+// The bit reversals, and the bit builtins where a constant is needed.
+template <int N> struct Num { static const int value = N; };
+constexpr unsigned kTurned = __builtin_bitreverse32(1u);
+static_assert(__builtin_bitreverse8(1) == 0x80 && __builtin_bitreverse16(2) == 0x4000 && __builtin_bitreverse64(1) == 1ull << 63);
+unsigned turn(unsigned char a, unsigned short b, unsigned c, unsigned long long d) {
+    return __builtin_bitreverse8(a) + __builtin_bitreverse16(b) + (__builtin_bitreverse32(c) >> 8) + static_cast<unsigned>(__builtin_bitreverse64(d) >> 40);
+}
+int run() {
+    int sum = Num<__builtin_popcount(7)>::value + Num<__builtin_clz(7)>::value + Num<__builtin_ctzll(8)>::value + Num<(__builtin_bswap32(0x01000000) & 0xFF)>::value;
+    return sum + static_cast<int>(kTurned >> 24) + static_cast<int>(turn(3, 5, 9, 77) & 0xFFFFFF);
+}

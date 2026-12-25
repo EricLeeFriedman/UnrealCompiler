@@ -19,7 +19,7 @@ $"?Twice@Constants@@3T__m128@@B" = comdat any
 
 define dso_local <4 x float> @"?add_one@@YA?AT__m128@@T1@@Z"(<4 x float> %a0) {
 L0:
-  %v29 = alloca <4 x float>, align 1
+  %v29 = alloca <4 x float>, align 16
   store <4 x float> %a0, ptr %v29, align 1
   %t0 = load <4 x float>, ptr %v29, align 1
   %t1 = call <4 x float> @"?make@@YA?AT__m128@@MMMM@Z"(float 0x3FF0000000000000, float 0x3FF0000000000000, float 0x3FF0000000000000, float 0x3FF0000000000000)
@@ -29,7 +29,7 @@ L0:
 
 define dso_local <4 x float> @"?scaled@@YA?AT__m128@@T1@@Z"(<4 x float> %a0) {
 L0:
-  %v31 = alloca <4 x float>, align 1
+  %v31 = alloca <4 x float>, align 16
   store <4 x float> %a0, ptr %v31, align 1
   %t0 = load <4 x float>, ptr %v31, align 1
   %t1 = call <4 x float> @"?make@@YA?AT__m128@@MMMM@Z"(float 0x3FF0000000000000, float 0x4000000000000000, float 0x4008000000000000, float 0x4010000000000000)
@@ -42,7 +42,7 @@ L0:
 
 define dso_local <4 x i32> @"?masked@@YA?AT?$__vector@H$03@__clang@@T12@@Z"(<4 x i32> %a0) {
 L0:
-  %v33 = alloca <4 x i32>, align 1
+  %v33 = alloca <4 x i32>, align 16
   store <4 x i32> %a0, ptr %v33, align 1
   %t0 = load <4 x i32>, ptr %v33, align 1
   %t1 = xor i32 0, -1

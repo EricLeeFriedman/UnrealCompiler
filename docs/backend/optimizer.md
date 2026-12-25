@@ -93,7 +93,7 @@ For each function:
 1. **Inline.** The function is copied with the bodies of the calls it takes in spliced into place. The
    callee must be defined in the module. `__forceinline` is always taken; otherwise the callee's size
    after its own optimization, less what the call itself costs, must be small: 45 instructions, 65 when the
-   programmer wrote `inline`, and half as many again when it is one block, as LLVM has it. The size is counted for this call (`size_here`): what
+   programmer wrote `inline`, and half as many again when it is one block, and when more than a tenth of it is about vectors, or twice that when more than half is, as LLVM has it. The size is counted for this call (`size_here`): what
    a constant that is passed decides, and loads and stores through a pointer to one of the caller's own slots, are likely to go. A callee's fixed stack
    slots move to the caller's entry, and one with more than 4 KB of them, or that brings the caller past 4 KB
    taken in, is not inlined: they would be there for as long as the caller runs. In a caller that handles exceptions, the callee's calls unwind to
@@ -113,8 +113,8 @@ For each function:
      two addresses, when both are of slots or were just read, is one of the two values (`load_either`): "the smaller of
      two" takes and gives addresses, and would keep both on the stack;
    - *folding*: constants, identities (`x + 0`), casts of casts and of numbers known to be small (sums and products too), shifts and masks of numbers put together from others (`bits_of`, `only_for`), address arithmetic added up, compares
-     and selects with a known answer, distances and comparisons of two addresses made from one (`places_of`: the length of
-     a list written in the code is a constant), whether a compare-and-exchange did it (its own answer, `ask_exchange`), conversions and shuffles of constant vectors. A shuffle of shuffles is one, when one instruction can do it.
+     and selects with a known answer, the distance of a number from itself with a constant added (`Num - (Num - 1)`, so that taking the last element off an array moves nothing), distances and comparisons of two addresses made from one (`places_of`: the length of
+     a list written in the code is a constant), whether a compare-and-exchange did it (its own answer, `ask_exchange`), conversions and shuffles of constant vectors. A shuffle of shuffles is one, when one instruction can do it, which for two lanes is always so (`shuffle_two`).
      Lanes chosen with the mask of a comparison (`b ^ (mask & (a ^ b))`, or with `and`, `andnot` and `or`) are a select (`opt_vector.cpp`). A vector times numbers that are 1 or -1, by one bit of each, has its signs turned instead (`find_sign_choice`). An index into structs of a size that is
      no power of two is multiplied by an instruction of its own (`write_index`), so another use of it is not another
      multiplication. The remainder of a division by a constant is made from the quotient, which one of the two often
@@ -125,7 +125,8 @@ For each function:
      way to its block left there (`left_there`: the size of an array that had to grow first). Two halves
      loaded from beside each other are one load (`load_whole`). What is written to a slot nothing reads is not written;
    - *bits moved around*: shifts and masks that turn a number around, or its bytes, are one instruction
-     (`move_bits`): each byte of an `or` is followed to where it came from, so it does not matter in what order it was written;
+     (`move_bits`): each byte of an `or` is followed to where it came from, so it does not matter in what order it was written. So is the well-known sum
+     of masks and shifts that counts the ones of a number where the processor may be asked (`count_ones`);
    - *branches*: what a branch found out answers the compares after it (`answer`): the opposite one, one with its operands
      the other way around, one of the same number with another constant. A compare of a phi has an answer when it has the same one on
      every way to it (`answer_on_ways`): a loop over the chain of a hash bucket goes on only with an index that is one, so what was found needs no test. A branch on a known condition goes one way, and blocks no longer reached are never
@@ -196,7 +197,16 @@ each one test (`join_tests`), and `a != 0 || b != 0` is one test of `a | b`. A l
 **Bit-fields.** What a bit-field is compared with is moved to where the field is, rather than the field down (`compare_in_place`,
 `opt_rebuild.cpp`), and `(x | some) & others` masks first, so that the constants of fields written one after another come
 together. A store that another one in its block writes over goes, when nothing between them can read what it wrote (`find_overwritten`,
-`opt_clean.cpp`; switched off with `l`). So does a `memset` or a copy of known size: a struct is often filled with zeroes and then set member by member.
+`opt_clean.cpp`; switched off with `l`), and so does one that is written over at the start of the block its own always goes on to: an array
+that grows says how many it has, and then one more. So does a `memset` or a copy of known size: a struct is often filled with zeroes and then set member by member.
+
+**Comparisons with a constant.** A signed comparison of a number with a constant added is one of the number itself, when the addition says that
+it does not go over the end (`nsw`): that the last index of an array, `n - 1`, is not negative is `n > 0`. Not for a loop's counter, which would be needed
+as it was and as it is next. Two comparisons of one number that make a row of numbers together are one, and need no subtraction if the
+row starts with the least number or ends with the most (`row_question`, `opt_fold.cpp`).
+
+**Vectors.** One that is put together from all lanes of another in their order is that one (`put_together`), and a shuffle that only takes lanes
+with constants in them is a constant (`constant_lane`). Where `opt_pack` makes a vector of what another was made of, it looks at both again (`fold_vectors`).
 
 **Copies by the C library.** `memcpy`, `memmove` and `memset` with a size that is known, up to 128 bytes (32 for `memmove`), are LLVM's
 own from then on (`write_library`, `opt_rebuild.cpp`): those of 1, 2, 4, 8 and 16 bytes become a load and a store, a slot that is copied through
@@ -205,10 +215,12 @@ goes away, and the code generator writes the others without a call. A longer one
 **Other functions of the C library** (`library_flags`, `opt.cpp`). `sqrt`, `fabs` and those of a float are the processor's instruction (`write_math`), as with
 clang-cl, which does not keep the `errno` of a negative number either; the root of a float worked out as a double's is a float's. `strlen` and
 `wcslen` of a string written in the program, or of one of two, are numbers (`length_of`). `sin`, `pow`, `floor` and the like only
-compute (`library_flags`): what is known of memory is known after them, and one that is not used is not called.
+compute (`library_flags`): what is known of memory is known after them, and one that is not used is not called. `memcmp`, `strcmp`, `strlen`,
+`strchr` and the like read memory but write none, so what is known of it is known after them too.
 
 **Answers known on the way** also hold for what a phi is given: a pointer that is one thing or null by where the program came from is not
-tested for null after that, when a branch before told that it is not.
+tested for null after that, when a branch before told that it is not. And what is known of a number is known of it with a constant added:
+what is 1 is "1 or 2", which is asked as `x - 1 < 2` (`follows`).
 
 **Slots that share a place** (`cg_slots.cpp`). The slots of a function that is copied in are used in its copy alone. The inliner marks where
 that begins and ends (`SlotMark`): a store of an undefined value all over the slot, so every pass treats it as what it is, a write, and moves
@@ -237,6 +249,12 @@ of the two has an answer, and members at one place of two objects are the same w
 past an atomic instruction on another object. A block all of whose ways leave the function by an exception, or end the program
 (`find_leaving`, `opt_rebuild.cpp`), may give the slot's address out without its being known to the rest of the function.
 
+**Known over a loop** (`keep_over_loop`, `opt_rebuild.cpp`). What is known of memory before a loop is so in each round, but for what something in the
+loop may write. The rounds are not written yet then, so `find_writes` lists what writes beforehand, by block, and the loop's blocks are those with a
+way back to its start. An address that is only computed in the loop is known by the object it is in, if that was there before,
+and else may be anywhere. A block from which no way comes back, as one with a check that fails and ends the program, is not asked. More than 64 writes, and nothing is known.
+The table of a hash map is found once for a lookup and what is done with the element.
+
 **The same on both ways** (`one_computation`, `opt_rebuild.cpp`). What each way into a block computes from the same operands is computed
 once, where they meet, and needs no phi. When it was the address of a member of a slot, the slot may become values then, so the
 function is rebuilt once more. A block that starts with the pad of a handler or a clean-up keeps its phi: nothing else may come before the pad.
@@ -254,6 +272,8 @@ are phis, so each copy gets those, given what the copy before leaves.
 address has 64 bits. A counter that may not overflow (`nsw`) is counted in 64 bits instead, with what is a constant or unchanging
 distance from it and the compare that ends the loop. What still wants 32 bits takes the lower half, which costs nothing but
 where another phi is given it: a counter stays as it is when that would cost as much as it saves.
+Where loops inside each other count on one number, as the two in a quicksort do, there is a phi for each place where ways meet.
+All of them are widened together, unless one is also given a number from elsewhere, such as from memory.
 
 **What a loop need not repeat** (`opt_hoist.cpp`). Last, on the cleaned code, what gives the same in every round is
 computed before the loop, from the innermost loop out. A load moves only when a round cannot end without it (or its
@@ -345,7 +365,8 @@ assignment from a call that reads the variable goes through a temporary (`are_ap
 
 A member that is some bytes into its object is in no variable that ends within these bytes (`is_further_on`, `opt_fold.cpp`): the object
 would have begun before the variable. So writing `current->count` does not have `current` read again, for a global `current` or a slot whose
-address is known elsewhere. The program says that it stays in one object with `inbounds`, which `bytes_before` adds up.
+address is known elsewhere. The program says that it stays in one object with `inbounds`, which `bytes_before` adds up. For the same reason the address of a member that is
+not the first is never null (`never_null`): every loop over a `TArray` asked that of the array's count.
 
 **Stores joined** (`opt_join.cpp`). Constants written to neighbouring places are written by one store: of up to eight bytes, or sixteen
 when they are zeroes (an empty string or array is a pointer and two counts) or one half is a number that takes a register of its own. Those

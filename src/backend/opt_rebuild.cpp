@@ -87,6 +87,11 @@ struct Rebuild {
     Array<u32> slot_of; // by part, when var_in is there: its slot
     u32 *first_part_phi, *part_phis;  // by place: the parts that have a phi there
     u8* leaves;         // by place: all ways from it leave the function by an exception, or end the program
+    Array<u32> writes;    // the instructions that write where their operands say, in the order of the places
+    u32* first_write;     // by place, and one more: where its own start in `writes`; null when there are no loops
+    u32* first_unknown;   // and how many before it write anything that others know the address of
+    u32* in_loop;         // by place: the last loop, by its start plus one, that it was found to be in
+    u32* loop_blocks;     // room for the places of a loop
     u32* loop_end;      // by place that something later in the order may come back to: the last place of all such, plus one
     // The walk.
     u32 here;           // the block being written, and the instruction of `in`
@@ -930,11 +935,10 @@ bool join_tests(Rebuild* r, u32 at) {
         test.b = op_imm(0);
     } else {
         if (bit) test.a = make(r, OP_AND, t, test.a, number(~bit));
-        if (together == 1 || together == mask) {
-            test.sub = together == 1 ? P_EQ : P_NE;
-            test.b = number(together == 1 ? start : start - 1);
+        if (u64 with = 0; row_question(start, together, mask, &test.sub, &with)) {
+            test.b = number(with);
         } else {
-            if (start) test.a = make(r, OP_ADD, t, test.a, number(0 - start));
+            test.a = make(r, OP_ADD, t, test.a, number(0 - start));
             test.sub = P_ULT;
             test.b = number(together);
         }
@@ -1142,6 +1146,76 @@ bool move_bits(Rebuild* r, u32 at) {
     return true;
 }
 
+// The last step, a shift, of how a program counts the bits of a number that are one without the instruction for it: the ones of each two bits, of
+// each four and of each eight, and a product that adds those up. It is that instruction; and where the number is the bits below the lowest that is
+// one, `(x & -x) - 1`, what finds that bit.
+bool count_ones(Rebuild* r, u32 at) {
+    Body* out = r->out;
+    Module* m = r->m;
+    const Inst inst = out->insts.data[at];
+    const TypeId t = inst.type;
+    i64 k = 0;
+    if ((t != T_I32 && t != T_I64) || !int_value(m, inst.b, t, &k) || k != (t == T_I64 ? 56 : 24)) return false;
+    const auto made = [&](Operand o, u8 op) -> const Inst* {
+        const Inst* x = is_value(o) ? &out->insts.data[op_payload(o) - 1] : nullptr;
+        return x && x->op == op && x->type == t ? x : nullptr;
+    };
+    // (The byte in each byte of the number.)
+    const auto each = [&](Operand o, u32 byte) {
+        i64 v = 0;
+        return int_value(m, o, t, &v) && (static_cast<u64>(v) & (t == T_I64 ? ~u64{0} : 0xFFFFFFFF)) == u64{byte} * (t == T_I64 ? 0x0101010101010101u : 0x01010101u);
+    };
+    // What `x >> by & mask` is of, or `x & mask` when `by` is 0; without a mask when that is 0.
+    const auto part = [&](Operand o, u32 byte, i64 by) -> Operand {
+        if (byte) {
+            const Inst* masked = made(o, OP_AND);
+            if (!masked || !each(masked->b, byte)) return 0;
+            o = masked->a;
+        }
+        if (!by) return o;
+        const Inst* down = made(o, OP_LSHR);
+        i64 v = 0;
+        return down && int_value(m, down->b, t, &v) && v == by ? down->a : 0;
+    };
+    const Inst* product = made(inst.a, OP_MUL);
+    if (!product || !each(product->b, 0x01)) return false;
+    const Operand eight = part(product->a, 0x0F, 0);
+    const Inst* sum = eight ? made(eight, OP_ADD) : nullptr;
+    if (!sum) return false;
+    const Operand four = part(sum->b, 0, 4) == sum->a ? sum->a : part(sum->a, 0, 4) == sum->b ? sum->b : 0;
+    sum = four ? made(four, OP_ADD) : nullptr;
+    if (!sum) return false;
+    Operand two = part(sum->a, 0x33, 0);
+    if (!two || part(sum->b, 0x33, 2) != two) two = part(sum->b, 0x33, 0);
+    if (!two || (part(sum->a, 0x33, 2) != two && part(sum->b, 0x33, 2) != two)) return false;
+    const Inst* less = made(two, OP_SUB);
+    Operand x = less && part(less->b, 0x55, 1) == less->a ? less->a : 0;
+    if (!x) return false;
+    const u32 attrs = m->symbols.data[m->functions.data[r->o->function].symbol].attrs;
+    if (!((attrs ? m->fn_attrs.data[attrs].flags : u32{FA_BUILD_FEATURES}) & FA_POPCNT) || !opt_may(r->o, OPT_FOLD)) return false;
+    bool lowest = false;
+    if (const Inst* below = made(x, OP_ADD); below && int_value(m, below->b, t, &k) && k == -1) {
+        const Inst* bit = made(below->a, OP_AND);
+        for (u32 side = 0; bit && side < 2 && !lowest; side++) {
+            const Operand of = side ? bit->b : bit->a;
+            const Inst* minus = made(side ? bit->a : bit->b, OP_SUB);
+            lowest = minus && minus->b == of && int_value(m, minus->a, t, &k) && k == 0;
+            if (lowest) x = of;
+        }
+    }
+    body_truncate(out, at);
+    r->sides.truncate(at);
+    CallWords words = {};
+    words.callee = op_global(lowest ? zeroes_symbol(r->o, t) : intrinsic_symbol(r->o, "ctpop", t, 1));
+    words.arg_count = lowest ? 2 : 1;
+    const u32 first = out->extra.count;
+    out->extra.append(reinterpret_cast<const u32*>(&words), CALL_WORDS);
+    const CallArg args[2] = {{x, t, 0}, {op_imm(0), T_I1, 0}};
+    out->extra.append(reinterpret_cast<const u32*>(args), words.arg_count * CALL_ARG_WORDS);
+    put(r, make_inst(OP_CALL, t, first, 0));
+    return true;
+}
+
 // What a compare says of its two numbers: less, the same and more, a bit each.
 u32 ways_of(u8 predicate) {
     constexpr u32 LESS = 1, SAME = 2, MORE = 4;
@@ -1155,13 +1229,14 @@ u32 ways_of(u8 predicate) {
     }
 }
 
-// Whether a compare is true (2) or false (1) wherever another one is `truth`; 0 when that does not say.
-u32 follows(const Rebuild* r, const Inst& test, const Inst& known, bool truth) {
+// Whether a compare is true (2) or false (1) wherever another one is `truth`; 0 when that does not say. With `more` the compare is
+// of its first number and that many more, with a constant.
+u32 follows(const Rebuild* r, const Inst& test, const Inst& known, bool truth, u64 more = 0) {
     if (known.op != OP_ICMP || known.type != test.type) return 0;
     u8 predicate = truth ? known.sub : opposite(known.sub);
     const bool turned = known.a != test.a && known.a == test.b && known.b == test.a;
     if (turned) predicate = swapped(predicate);
-    if (turned || (known.a == test.a && known.b == test.b)) {
+    if (!more && (turned || (known.a == test.a && known.b == test.b))) {
         const auto either = [](u8 p) { return p == P_EQ || p == P_NE; };
         if (either(predicate) || either(test.sub) || (predicate >= P_SGT) == (test.sub >= P_SGT)) {
             const u32 is = ways_of(predicate), asked = ways_of(test.sub);
@@ -1180,7 +1255,7 @@ u32 follows(const Rebuild* r, const Inst& test, const Inst& known, bool truth) {
         u64 start = 0, among = 0;
         numbers_of(test.sub, static_cast<u64>(l) & mask, bits, yes != 0, &start, &among);
         if (among == 0 || among > mask) return 0;
-        const u64 after = (first - start) & mask;
+        const u64 after = (first + more - start) & mask;
         if (after < among && count <= among - after) return 1 + yes;
     }
     return 0;
@@ -1191,11 +1266,19 @@ Operand answer(const Rebuild* r, const Inst& test) {
     if (test.op != OP_ICMP || !is_value(test.a) || !int_bits(r->m, test.type)) return 0;
     constexpr u32 MOST = 24;
     const u32 count = r->undo_truths.count;
+    // (Of a number and some more, as "is it 1 or 2?" is asked in one, what is known of the number says it too.)
+    Inst of = test;
+    const Inst& sum = r->out->insts.data[op_payload(test.a) - 1];
+    i64 more = 0;
+    if (sum.op == OP_ADD && is_value(sum.a) && int_value(r->m, sum.b, test.type, &more)) of.a = sum.a;
+    else more = 0;
     for (u32 k = count; k > 0 && count - k < MOST; k--) {
         const u32 at = r->undo_truths.data[k - 1].what;
         const u8 truth = r->sides.data[at].truth;
         if (truth == 0) continue;
         if (const u32 is = follows(r, test, r->out->insts.data[at], truth == 2)) return op_imm(is - 1);
+        if (!more) continue;
+        if (const u32 is = follows(r, of, r->out->insts.data[at], truth == 2, static_cast<u64>(more))) return op_imm(is - 1);
     }
     // (Of a number without a sign, what is known of it as one with a sign.)
     i64 with = 0;
@@ -1268,7 +1351,7 @@ Operand settle(Rebuild* r, u32 at, u32 extra_before) {
     Operand value = 0;
     const u8 op = out->insts.data[at].op;
     if (opt_on(r->o, OPT_FOLD)) {
-        if (((op == OP_AND || op == OP_OR || op == OP_XOR) && join_bits(r, at)) || ((op == OP_OR || op == OP_ADD || op == OP_XOR || op == OP_TRUNC) && move_bits(r, at)) || (op == OP_ICMP && (compare_in_place(r, at) || use_low_bits(r, at))) || (op >= OP_SHL && op <= OP_ASHR && use_low_bits(r, at)) || (op == OP_AND && mask_first(r, at)) || (op == OP_ZEXT && widen_mask(r, at)) || ((op == OP_AND || op == OP_OR) && join_tests(r, at))) at = out->insts.count - 1;
+        if (((op == OP_AND || op == OP_OR || op == OP_XOR) && join_bits(r, at)) || ((op == OP_OR || op == OP_ADD || op == OP_XOR || op == OP_TRUNC) && move_bits(r, at)) || (op == OP_ICMP && (compare_in_place(r, at) || use_low_bits(r, at))) || (op == OP_LSHR && count_ones(r, at)) || (op >= OP_SHL && op <= OP_ASHR && use_low_bits(r, at)) || (op == OP_AND && mask_first(r, at)) || (op == OP_ZEXT && widen_mask(r, at)) || ((op == OP_AND || op == OP_OR) && join_tests(r, at))) at = out->insts.count - 1;
         for (u32 tries = 0; tries < 4 && !value; tries++) {
             Inst before = out->insts.data[at];
             value = fold_inst(r->o, out, &out->insts.data[at]);
@@ -2073,11 +2156,136 @@ Operand left_there(Rebuild* r, u32 b, const Known& known) {
     return op_value(at + 1);
 }
 
+// What is written to a slot that nothing ever reads is not.
+bool is_never_read(const Rebuild* r, Operand address) {
+    const u32 root = is_value(address) ? r->root[op_payload(address) - 1] : 0;
+    if (!root) return false;
+    const Slot& s = r->slots.data[root - 1];
+    return !s.read && !s.escaped && !s.split && opt_may(r->o, OPT_PROMOTE);
+}
+
+// What writes to memory, for `keep_over_loop`. What leaves the function for good is not asked for: no loop goes on after it.
+void find_writes(Rebuild* r) {
+    const u32 n = r->g.n;
+    bool loops = false;
+    for (u32 b = 0; b < n && !loops; b++) loops = r->loop_end[b] != 0;
+    if (!loops || !opt_on(r->o, OPT_FORWARD)) return;
+    r->writes.init(r->scratch, 64);
+    r->first_write = push_array<u32>(r->scratch, u64{n} + 1);
+    r->first_unknown = push_array<u32>(r->scratch, u64{n} + 1);
+    r->in_loop = push_array_zero<u32>(r->scratch, n);
+    r->loop_blocks = push_array<u32>(r->scratch, n);
+    u32 unknown = 0;
+    for (u32 b = 0; b < n; b++) {
+        r->first_write[b] = r->writes.count;
+        r->first_unknown[b] = unknown;
+        if (r->leaves[b] || !r->loop_end[b]) continue;
+        const Block& block = r->in.blocks[r->g.order.data[b]];
+        for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
+            const Inst& inst = r->in.insts[i];
+            switch (inst.op) {
+                case OP_LOAD: unknown += (inst.flags & MEM_ORDER) != 0; break;
+                case OP_STORE:
+                    unknown += (inst.flags & (MEM_ORDER | MEM_GS | MEM_FS)) != 0;
+                    r->writes.push(i);
+                    break;
+                case OP_CALL: {
+                    const CallWords* call = call_words(r->in.extra, inst);
+                    const u32 flags = callee_flags(r->o, call);
+                    const u8 intrinsic = flags & SYM_INTRINSIC ? r->m->symbols.data[op_payload(call->callee)].intrinsic : u8{I_NOT};
+                    if ((flags & (SYM_NOMEM | SYM_READS)) || intrinsic == I_LIFETIME) break;
+                    if (intrinsic == I_MEMCPY || intrinsic == I_MEMMOVE || intrinsic == I_MEMSET) r->writes.push(i);
+                    else unknown++;
+                    break;
+                }
+                case OP_ATOMICRMW: case OP_CMPXCHG: case OP_VA_ARG:
+                    r->writes.push(i);
+                    unknown++;
+                    break;
+                case OP_INVOKE: case OP_FENCE: case OP_CATCHPAD: case OP_CLEANUPPAD: unknown++; break;
+                default: break;
+            }
+        }
+    }
+    r->first_write[n] = r->writes.count;
+    r->first_unknown[n] = unknown;
+}
+
+// Where an instruction of `in` writes that comes after the block being opened: the address has been written if it is from
+// before that, and else it is anywhere. Of no size when it is a slot that will not be in memory.
+Where will_write(const Rebuild* r, const Inst& inst) {
+    Operand address = inst.op == OP_STORE ? inst.b : inst.a;
+    u64 size = type_store_size(r->m, inst.type);
+    if (inst.op == OP_CMPXCHG) {
+        address = r->in.extra[inst.a];
+    } else if (inst.op == OP_CALL) {
+        const CallArg* args = call_args(r->in.extra, inst);
+        i64 bytes = 0;
+        address = args[0].value;
+        size = int_value(r->m, args[2].value, args[2].type, &bytes) && bytes >= 0 ? static_cast<u64>(bytes) : ~u64{0};
+    }
+    if (const u32 root = is_value(address) ? r->root[op_payload(address) - 1] : 0; (root && r->slots.data[root - 1].split) || is_never_read(r, address)) return {};
+    const Operand anywhere = op_const(C_UNDEF);
+    Operand from = 0;
+    i64 offset = 0;
+    address_of(r->m, r->in.insts, address, &from, &offset);
+    const i64 ahead = bytes_before(r->m, r->in.insts, address);
+    const Operand base = is_value(from) ? r->map[op_payload(from) - 1] : from;
+    if (base) {
+        Where w = where_is(r, base, size);
+        w.offset += offset;
+        w.ahead = max_of(w.ahead, ahead);
+        return w;
+    }
+    // (What it is an element of may be known.)
+    while (is_value(from)) {
+        const Inst& step = r->in.insts[op_payload(from) - 1];
+        if (step.op != OP_PTRADD && step.op != OP_GEP) break;
+        from = step.op == OP_GEP ? r->in.extra[step.a] : step.a;
+    }
+    const Operand object = is_value(from) ? r->map[op_payload(from) - 1] : from;
+    return Where{anywhere, object ? object_of(r, object) : anywhere, 0, ahead, ~u64{0}};
+}
+
+// What is known before a loop is so at the start of each round, unless something in the loop may write there.
+void keep_over_loop(Rebuild* r, u32 b) {
+    constexpr u32 MOST_WRITES = 64;
+    // Its blocks are those from which there is a way back to its start. (Others may be between them in the order.)
+    u32 count = 0, writes = 0;
+    bool unknown = false;
+    r->in_loop[b] = b + 1;
+    for (u32 n = 0; n <= count; n++) {
+        const u32 k = n ? r->loop_blocks[n - 1] : b;
+        unknown |= r->first_unknown[k] != r->first_unknown[k + 1];
+        writes += r->first_write[k + 1] - r->first_write[k];
+        for (u32 e = r->g.first_pred[k]; e < r->g.first_pred[k + 1]; e++) {
+            const u32 from = r->g.preds[e];
+            if (from < b || r->in_loop[from] == b + 1) continue;
+            r->in_loop[from] = b + 1;
+            r->loop_blocks[count++] = from;
+        }
+    }
+    if (writes > MOST_WRITES) {
+        r->known_count = 0;
+        return;
+    }
+    if (unknown) forget_shared(r);
+    for (u32 n = 0; n <= count && writes; n++) {
+        const u32 k = n ? r->loop_blocks[n - 1] : b;
+        for (u32 w = r->first_write[k]; w < r->first_write[k + 1]; w++) {
+            const Inst& inst = r->in.insts[r->writes.data[w]];
+            const Where to = inst.op == OP_VA_ARG ? Where{} : will_write(r, inst);
+            if (inst.op == OP_VA_ARG) r->known_count = 0;
+            else if (to.size) forget(r, to);
+        }
+    }
+}
+
 // What is known of memory where a block starts: what is known at the end of each block it is come to from.
-void enter_memory(Rebuild* r, u32 b, bool header) {
+void enter_memory(Rebuild* r, u32 b, bool header, bool irregular) {
     r->known_count = 0;
     u32 edges = r->arrived[b];
-    if (header || edges == 0 || edges > MOST_LEFT_BY) return;
+    if (irregular || (header && !r->first_write) || edges == 0 || edges > MOST_LEFT_BY) return;
     u32 made = 0, width = 1 + r->phi_count[b];
     const Operand* edge = r->incoming + r->first_incoming[b];
     Snapshot first = r->snapshots[edge[0]];
@@ -2094,12 +2302,13 @@ void enter_memory(Rebuild* r, u32 b, bool header) {
         }
         if (everywhere) {
             r->known[r->known_count++] = known;
-        } else if (const Operand value = edges > 1 && made < MOST_LEFT && opt_on(r->o, OPT_FORWARD) ? left_there(r, b, known) : 0) {
+        } else if (const Operand value = edges > 1 && !header && made < MOST_LEFT && opt_on(r->o, OPT_FORWARD) ? left_there(r, b, known) : 0) {
             r->known[r->known_count] = known;
             r->known[r->known_count++].value = value;
             made++;
         }
     }
+    if (header && r->known_count) keep_over_loop(r, b);
 }
 
 // The edge from this block to `s` is written: the values its phis have by it.
@@ -2143,14 +2352,6 @@ u16 align_flags(const Module* m, u32 attrs, u64 distance) {
     u64 align = attrs && m->param_attrs.data[attrs].align ? m->param_attrs.data[attrs].align : 1;
     if (distance) align = min_of<u64>(align, distance & (0 - distance));
     return static_cast<u16>(std::countr_zero(align) + 1);
-}
-
-// What is written to a slot that nothing ever reads is not.
-bool is_never_read(const Rebuild* r, Operand address) {
-    const u32 root = is_value(address) ? r->root[op_payload(address) - 1] : 0;
-    if (!root) return false;
-    const Slot& s = r->slots.data[root - 1];
-    return !s.read && !s.escaped && !s.split && opt_may(r->o, OPT_PROMOTE);
 }
 
 // A copy of what is known is as many stores of it: read whole where it was just written in parts, the processor would wait until the parts
@@ -2814,7 +3015,7 @@ Operand in_slot_at(const Rebuild* r, u32 b, Operand slot) {
     return known && !is_undef(r->m, r->current[part]) ? r->current[part] : 0;
 }
 
-void write_block(Rebuild* r, u32 b, bool header) {
+void write_block(Rebuild* r, u32 b, bool header, bool irregular) {
     r->here = b;
     if (b != 0) body_open(r->out);
     r->out_block[b] = r->out->blocks.count - 1;
@@ -2824,7 +3025,7 @@ void write_block(Rebuild* r, u32 b, bool header) {
     }
     write_phis(r, b, header);
     for (u32 k = r->first_part_phi[b]; r->var_in && k < r->first_part_phi[b + 1]; k++) note_part(r, r->part_phis[k], NOTE_JOIN);
-    enter_memory(r, b, header);
+    enter_memory(r, b, header, irregular);
     const Block& block = r->in.blocks[r->g.order.data[b]];
     const Slice<const DebugNote> notes = r->in.notes;
     const DebugNote* note = std::lower_bound(notes.begin(), notes.end(), block.first_inst, [](const DebugNote& x, u32 i) { return x.at < i; });
@@ -2860,7 +3061,7 @@ void walk(Rebuild* r) {
         loop_edges(r, b, &header, &irregular);
         if (b != 0 && !r->arrived[b] && !(irregular && r->out_block[r->g.idom[b]] != OPT_NONE)) continue;
         levels.push(Level{b, r->undo_parts.count, r->undo_truths.count});
-        write_block(r, b, header);
+        write_block(r, b, header, irregular);
     }
 }
 
@@ -3024,6 +3225,7 @@ bool opt_rebuild(Opt* o, const View& in, Body* out) {
     find_leaving(r);
     find_uses(r);
     find_loop_ends(r);
+    find_writes(r);
     find_vars(r);
     settle_parts(r);
     place_phis(r);

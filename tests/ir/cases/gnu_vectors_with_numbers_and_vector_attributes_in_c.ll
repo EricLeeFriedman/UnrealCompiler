@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local <4 x i32> @"scale"(<4 x i32> %a0, i32 %a1) {
 L0:
-  %v13 = alloca <4 x i32>, align 1
+  %v13 = alloca <4 x i32>, align 16
   %v14 = alloca i32, align 4
   store <4 x i32> %a0, ptr %v13, align 1
   store i32 %a1, ptr %v14, align 4
@@ -20,7 +20,7 @@ L0:
 
 define dso_local <4 x i32> @"shift_left"(<4 x i32> %a0) {
 L0:
-  %v16 = alloca <4 x i32>, align 1
+  %v16 = alloca <4 x i32>, align 16
   store <4 x i32> %a0, ptr %v16, align 1
   %t0 = load <4 x i32>, ptr %v16, align 1
   %t1 = insertelement <4 x i32> poison, i32 1, i64 0
@@ -31,7 +31,7 @@ L0:
 
 define dso_local i64 @"as_number"(<2 x i32> %a0) {
 L0:
-  %v18 = alloca <2 x i32>, align 1
+  %v18 = alloca <2 x i32>, align 8
   store <2 x i32> %a0, ptr %v18, align 1
   %t0 = load <2 x i32>, ptr %v18, align 1
   %t1 = bitcast <2 x i32> %t0 to i64
@@ -41,11 +41,11 @@ L0:
 define dso_local i32 @"run"() {
 L0:
   %v21 = alloca i32, align 4
-  %v22 = alloca <4 x i32>, align 1
-  %v23 = alloca <4 x i32>, align 1
-  %v24 = alloca <4 x i32>, align 1
-  %v25 = alloca <2 x float>, align 1
-  %v26 = alloca <2 x i32>, align 1
+  %v22 = alloca <4 x i32>, align 16
+  %v23 = alloca <4 x i32>, align 16
+  %v24 = alloca <4 x i32>, align 16
+  %v25 = alloca <2 x float>, align 8
+  %v26 = alloca <2 x i32>, align 8
   %v27 = alloca i64, align 8
   %v28 = alloca i32, align 4
   store i32 1, ptr %v21, align 4

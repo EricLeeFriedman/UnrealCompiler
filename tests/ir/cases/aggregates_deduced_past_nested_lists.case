@@ -1,0 +1,14 @@
+// A list in braces for a member that is a class deduces nothing from it, so the others do.
+template <class T> struct In { T a; T b; };
+template <class T> struct Out { In<T> in; T c; };
+template <class T = short> struct Only { T a; };
+struct Q { int x, y; };
+template <class T> struct With { Q q; T t; };
+
+int run() {
+  Out p{{'a', 'b'}, 'c'};
+  Out q{{1, 2}, 3L};
+  Out r{{}, 3};
+  With w{{4, 5}, 'd'};
+  return (int)(sizeof(p) * 100 + sizeof(q) + sizeof(w) * 10000) + p.in.a + q.in.b * 7 + r.in.a + r.c + w.q.y;
+}

@@ -1,0 +1,12 @@
+// Static local variables whose constant values hold their own address.
+struct L{ L* n; int v; };
+int several(){ static void* x=&x; static L a={&a,3}; static L* q[2]={&a,&a}; return x==&x && a.n->n->v==3 && q[1]==&a; }
+void k(){ static void*x=&x; static const void* const y=&y; static L l={&l}; }
+template<class T> T t(){ static L z={&z,sizeof(T)}; return z.n->v; } int m(){ return t<int>()+t<char>(); }
+auto g=[]{ static L z={&z,4}; return z.n->n->v; };
+struct Fn{ int(*f)(int); }; int rec(){ static Fn W={[](int k)->int{ return k? k+W.f(k-1):0; }}; return W.f(4); }
+struct M{ int*p; int a[3]; M*q; }; inline int in(){ static M mm={&mm.a[1],{1,2,3},&mm}; mm.a[1]+=1; return *mm.q->p; }
+struct Ds{ ~Ds(){} Ds* me; }; int ds(){ static Ds d={.me=&d}; return d.me==&d; }
+struct Ct{ Ct* me; Ct():me(this){} constexpr Ct(Ct*c):me(c){} }; int ct(){ static Ct a; static Ct b(&b); static Ct c{&c}; return (a.me==&a)+(b.me==&b)*2+(c.me==&c)*4; }
+int tl(){ thread_local void* x=&x; return x==&x; }
+int run(){ return several()+m()*10+g()*1000+rec()*10000+in()*1000000+ds()*10000000+ct()*20000000+tl()*3; }

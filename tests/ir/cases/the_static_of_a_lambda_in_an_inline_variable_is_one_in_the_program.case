@@ -1,0 +1,7 @@
+inline auto next_one = [] { static int n; return ++n; };
+struct C { static inline auto next = [] { static int n; return ++n; }; };
+template <class T> inline auto next_of = [] { static int n; return ++n; };
+auto own = [](int k = 0) { static int n; return ++n + k; };
+int run() {
+  return next_one() * 1000 + next_one() * 100 + C::next() * 10 + next_of<int>() + own() + own(2);
+}

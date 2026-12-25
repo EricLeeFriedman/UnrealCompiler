@@ -12,7 +12,7 @@ L0:
   %m0 = alloca [16 x i8], align 8
   %m1 = alloca [16 x i8], align 8
   %v41 = alloca i32, align 4
-  %v42 = alloca <4 x float>, align 1
+  %v42 = alloca <4 x float>, align 16
   %v45 = alloca i32, align 4
   %v46 = alloca i32, align 4
   %v47 = alloca ptr, align 8

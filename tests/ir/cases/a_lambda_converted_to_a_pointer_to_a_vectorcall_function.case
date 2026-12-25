@@ -1,0 +1,5 @@
+typedef float __m128 __attribute__((__vector_size__(16), __may_alias__));
+int (__vectorcall *vr)(int) = [](int i) { return i + 1; };
+float (__vectorcall *vf)(float, float) = [](float a, float b) { return a - b; };
+__m128 (__vectorcall *vm)(__m128) = [](__m128 i) { return i; };
+int run() { __m128 v = {1, 2}; int (__vectorcall *local)(int) = [](int i) { return i * 2; }; return vr(3) + (int)vf(9, 2) * 10 + (int)vm(v)[1] * 1000 + local(5) * 10000; }

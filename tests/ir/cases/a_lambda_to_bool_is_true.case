@@ -1,0 +1,3 @@
+extern "C" int printf(const char*, ...);
+bool k = [](int x) { return x; }; const bool k2 = [] {}; constexpr bool k3 = [] {}; struct S { bool b = [] {}; } s; bool arr[] = {false, false, true}; bool par([]{}); static_assert([]{} ? true : false); constexpr bool nk = ![] {}; static_assert(!nk); int ss = static_cast<bool>([]{});
+int run() { bool l = [] {}; static bool sl = [] {}; int n = 0; if ([] {}) n += 1; while ([] {}) { n += 2; break; } return k + k2 * 2 + k3 * 4 + s.b * 8 + l * 16 + ([] {} ? 32 : 0) + (![] {} ? 0 : 64) + sl * 128 + n * 256 + par * 65536 + ss * 131072 + ([] {} && k) * 524288; }

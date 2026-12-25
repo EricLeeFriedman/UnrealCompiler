@@ -521,10 +521,19 @@ u16 library_flags(const Module* m, u32 s) {
         for (u64 k = 0; k < type.count && alike; k++) alike = types[k] == t;
         if (alike) return SYM_NOUNWIND | SYM_NOMEM | SYM_PURE;
     }
+    // What compares or looks through strings: what it returns, the pointers it is given, and whether a number comes last.
+    struct Reading { const char* name; TypeId result; u8 pointers, others; TypeId other; };
+    static constexpr Reading reading[] = {{"memcmp", T_I32, 2, 1, T_I64}, {"strcmp", T_I32, 2, 0, 0}, {"strncmp", T_I32, 2, 1, T_I64}, {"wcscmp", T_I32, 2, 0, 0},
+                                          {"wcsncmp", T_I32, 2, 1, T_I64}, {"strchr", T_PTR, 1, 1, T_I32}, {"strrchr", T_PTR, 1, 1, T_I32}, {"strstr", T_PTR, 2, 0, 0}};
+    for (const Reading& r : reading) {
+        if (name.len != strlen(r.name) || memcmp(name.data, r.name, name.len) != 0) continue;
+        if (type.count != 1u + r.pointers + r.others || types[0] != r.result || types[1] != T_PTR || types[2] != (r.pointers == 2 ? TypeId{T_PTR} : r.other)) return 0;
+        return r.pointers + r.others < 3 || types[3] == r.other ? SYM_NOUNWIND | SYM_READS : 0;
+    }
     if (type.count != 2) return 0;
     if (str_eq(name, str_lit("sqrt")) || str_eq(name, str_lit("fabs"))) return types[0] == T_DOUBLE && types[1] == T_DOUBLE ? SYM_NOUNWIND | SYM_MATH : 0;
     if (str_eq(name, str_lit("sqrtf")) || str_eq(name, str_lit("fabsf"))) return types[0] == T_FLOAT && types[1] == T_FLOAT ? SYM_NOUNWIND | SYM_MATH : 0;
-    if (str_eq(name, str_lit("strlen")) || str_eq(name, str_lit("wcslen"))) return types[0] == T_I64 && types[1] == T_PTR ? SYM_NOUNWIND | SYM_LENGTH : 0;
+    if (str_eq(name, str_lit("strlen")) || str_eq(name, str_lit("wcslen"))) return types[0] == T_I64 && types[1] == T_PTR ? SYM_NOUNWIND | SYM_LENGTH | SYM_READS : 0;
     return 0;
 }
 
@@ -823,11 +832,13 @@ void learn(Driver* d, u32 index) {
     FnInfo* info = &o->info[index];
     bool unwinds = false, edge_out = false;
     bool memory = f.block_count > MOST_PURE_BLOCKS, traps = false;  // it may do something with memory; it may divide
-    u32 size = 0;
+    u32 size = 0, vectors = 0;
     u64 slots = 0;
     for (u32 i = f.arg_count; i < f.inst_count; i++) {
         const Inst& inst = m->insts.data[f.first_inst + i];
-        size += inst_size(o, extra, inst);
+        const u32 own = inst_size(o, extra, inst);
+        size += own;
+        if (inst.op != OP_CONDBR && m->types.data[inst.type].kind == TY_VECTOR) vectors += own;  // (a jump has a block there)
         switch (inst.op) {
             case OP_ALLOCA: {
                 u64 bytes = 0;
@@ -867,6 +878,7 @@ void learn(Driver* d, u32 index) {
     info->only_ends = info->has_pads && !info->inner_unwind && !edge_out && only_ends(m, f);
     info->size = size;
     info->straight = f.block_count == 1;
+    info->of_vectors = vectors * 2 > size ? 2 : vectors * 10 > size ? 1 : 0;
     info->slots = slots < 0xFFFFFFFF ? static_cast<u32>(slots) : 0xFFFFFFFF;
     const Symbol& s = m->symbols.data[f.symbol];
     if (!unwinds && !edge_out && opt_on(o, OPT_UNWIND) && body_is_known(s)) o->sym[f.symbol] |= SYM_NOUNWIND;
@@ -1134,6 +1146,20 @@ u32 intrinsic_symbol(Opt* o, const char* name, TypeId type, u32 count) {
     s->intrinsic = I_OTHER;
     s->type = type_function(m, types, count + 1, false);
     o->sym[o->sym_count++] = intrinsic_flags(Str{text + 5, static_cast<u64>(len) - 5});
+    return found;
+}
+
+u32 zeroes_symbol(Opt* o, TypeId type) {
+    Module* m = o->m;
+    const u32 found = symbol_named(m, str_from_cstr(type == T_I64 ? "llvm.cttz.i64" : "llvm.cttz.i32"));
+    Symbol* s = &m->symbols.data[found];
+    if (s->kind != SYM_NONE) return found;
+    TypeId types[3] = {type, type, T_I1};
+    UC_CHECK(found == o->sym_count);
+    s->kind = SYM_FUNCTION;
+    s->intrinsic = I_OTHER;
+    s->type = type_function(m, types, 3, false);
+    o->sym[o->sym_count++] = intrinsic_flags(str_lit("cttz."));
     return found;
 }
 

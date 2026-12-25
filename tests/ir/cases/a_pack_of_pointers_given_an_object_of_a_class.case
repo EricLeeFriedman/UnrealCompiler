@@ -1,0 +1,13 @@
+// A function template that takes a pack of pointers is no candidate for an object of a class.
+namespace std { template<bool B,class T=void> struct enable_if{}; template<class T> struct enable_if<true,T>{using type=T;}; template<bool B,class T=void> using enable_if_t=typename enable_if<B,T>::type;
+template<class A,class B> struct is_base_of { static constexpr bool value=__is_base_of(A,B); }; template<class...> struct conjunction{static constexpr bool value=true;}; template<class T> struct conjunction<T>:T{}; template<class T,class...R> struct conjunction<T,R...>{static constexpr bool value=T::value&&conjunction<R...>::value;}; }
+template <class T, class... Ts> using are_base_of = std::conjunction<std::is_base_of<T, Ts>...>;
+struct Constant { int v; }; struct CI : Constant {};
+template<class T> struct ArrayRef { const T* p; int n; ArrayRef():p(0),n(0){} ArrayRef(const T&x):p(&x),n(1){} template<unsigned N> ArrayRef(const T(&a)[N]):p(a),n(N){} template<class U> ArrayRef(const U& v, std::enable_if_t<__is_convertible(decltype(v.d), const T*)>* =nullptr):p(v.d),n(v.n){} };
+template<class T,unsigned N> struct SV { T d0[N]; T* d; int n; SV():d(d0),n(0){} void push(T x){d[n++]=x;} };
+struct ST {};
+struct CS { static Constant* get(ST* t, ArrayRef<Constant*> V) { return V.p[V.n-1]; }
+ template <typename... Csts> static std::enable_if_t<are_base_of<Constant, Csts...>::value, Constant *> get(ST*t, Csts *...Vs) { return nullptr; } };
+int f() { ST st; Constant a{3}, b{4}; SV<Constant*,8> v; v.push(&a); v.push(&b); return CS::get(&st, v)->v; }
+
+int run(){return f();}

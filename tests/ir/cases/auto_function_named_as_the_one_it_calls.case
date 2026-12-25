@@ -1,0 +1,14 @@
+// "inline auto make() { return make(One()); }": inside it the overload whose return type is being
+// worked out cannot take the arguments, so it is no candidate; in conditions too.
+struct One { int n = 1; bool match(int v) { return v == n; } };
+template <class L, class R> struct Either { L l; R r; bool match(int v) { return l.match(v) || r.match(v - 1); } };
+template <class L, class R> Either<L, R> either(const L& l, const R& r) { return {l, r}; }
+inline auto either() { return either(One(), One()); }
+template <class P> bool match(int v, const P& p) { return const_cast<P&>(p).match(v); }
+inline auto count(int n) { return n + 1; }
+inline auto count() { return count(4); }
+int choose(bool d, int v) {
+    if (d ? !match(v, either()) : !match(v + 1, either())) return 1;
+    return 2;
+}
+int run() { return choose(true, 1) + 10 * choose(true, 5) + 100 * choose(false, 1) + 1000 * choose(false, 7) + 10000 * count(); }

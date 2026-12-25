@@ -9585,6 +9585,18 @@ static void report_ambiguous_argument(Typer* t, u32 tok, u32 fn, u32 at, const E
     }
 }
 
+// An argument of a class made the parameter of a member of a class template's instance: a base the code has no access to
+// (or has twice) is an error there too, "V<B> v; v.Add(D());" with "class D : private B".
+static void report_instance_argument_base(Typer* t, u32 tok, u32 fn, u32 inst, u32 at, const Expr& arg) {
+    Sema* s = t->s;
+    const Decl& d = s->p->decls.data[fn];
+    if (inst == 0 || arg.type == 0 || arg.is_list || is_unresolved(s, arg.type) || d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) return;
+    const QualType made = decl_type(s, fn, inst);
+    if (made == 0 || is_unresolved(s, made)) return;
+    const Type ft = canonical_type(s, made);
+    if (ft.kind == TypeKind::Function && at < ft.c) report_ambiguous_base(t, tok, arg, s->type_lists.data[ft.b + at], false, false);
+}
+
 // Whether an object of these qualifiers and this category is one `function`, a member that is no template (of the class
 // template's instance `inst`, 0 for none), may not be called on.
 static bool object_refused(Sema* s, u32 function, u32 inst, u32 quals, u8 category) {
@@ -10316,6 +10328,9 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                     report_deleted_copy_argument(t, target->tok, fn, 0, i, arg_type(i));
                 }
             }
+            if (inst != 0 && listed == argc && !qualified_member) {
+                for (u32 i = 0; i < argc; ++i) report_instance_argument_base(t, target->tok, fn, inst, i, arg_type(i));
+            }
             judge_chosen(t, fn);
             report_member_access(t, *target, fn, depth);
             report_deprecated_use(t, target->tok, fn);
@@ -10731,6 +10746,9 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             report_ambiguous_argument(t, target->tok, r.decl, i, args[i]);
             report_deleted_copy_argument(t, target->tok, r.decl, 0, i, args[i]);
         }
+    }
+    if (r.kind == Overload::Chosen && r.inst != 0 && !any_list && templates_at == ~0u) {
+        for (u32 i = 0; i < argc; ++i) report_instance_argument_base(t, target->tok, r.decl, r.inst, i, args[i]);
     }
     if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous && t->judging) {
         // (Where it is judged whether the call is well-formed, a call no candidate is certainly

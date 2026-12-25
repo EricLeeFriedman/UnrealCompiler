@@ -1686,8 +1686,9 @@ bool class_made_two_ways(Sema* s, const Expr& object, QualType to);
 bool class_given(Sema* s, const Expr& object, QualType to);
 // The conversion function of `from` that gives an object of a class derived from `to` where class_converter finds none: by reference, or
 // by value.
-u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst, bool explicit_too, Bound bound);
-u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, u32* inst, bool explicit_too, Bound bound);
+u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst, bool explicit_too, Bound bound);
+u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst, bool explicit_too, Bound bound);
+u32 class_conversion_to_part(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst);
 // "template <class T> operator Box<T>() const;": conversion function template `tmpl`, a member
 // in `parent`, with its arguments deduced from the class `to` that is wanted. 1 with the
 // instance, 0 if it does not convert to that, -1 if that is not decided.

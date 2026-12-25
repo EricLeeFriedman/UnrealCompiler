@@ -1048,6 +1048,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::BaseNotAccessible: return "a conversion to or from a private or protected base where it is not accessible";
         case DiagCode::AutoWithoutInitializer: return "a variable declared 'auto' has no initializer to deduce its type from";
         case DiagCode::MissingNoexcept: return "the declaration says \"noexcept\" and this definition does not";
+        case DiagCode::IncompleteArgument: return "an argument is passed by value as an object of a class that is never defined";
         case DiagCode::DeducedFromBraces: return "no return type is deduced from a braced list";
         case DiagCode::AutoDeducedDiffers: return "\"auto\" stands for another type here than in the declarator before";
         case DiagCode::ReturnTypesDiffer: return "this 'return' deduces another type than an earlier one does";

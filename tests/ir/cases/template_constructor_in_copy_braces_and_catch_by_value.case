@@ -1,0 +1,26 @@
+// "E y = {x}" copies as "E y = x" does, no explicit "template <class T> E(T&)" among the candidates; a catch by value of
+// an E takes what a thrown lvalue picks, which is that template.
+int n = 0;
+struct E {
+    int v = 1;
+    E() {}
+    E(const E& o) : v(o.v) { n = n * 10 + 1; }
+    template <class T> explicit E(T&) : v(9) { n = n * 10 + 2; }
+};
+int c_take(E e) { return e.v; }
+E c_give(E& x) { return {x}; }
+
+int run() {
+    E x;
+    E y = {x};
+    E arr[2] = {x, {x}};
+    int r = y.v + c_take({x}) * 3 + c_give(x).v * 5 + arr[0].v * 7 + arr[1].v * 11;
+    E direct{x};
+    r = r * 31 + direct.v;
+    try {
+        throw E();
+    } catch (E e) {
+        r = r * 31 + e.v;
+    }
+    return r * 1000 + n % 1000;
+}

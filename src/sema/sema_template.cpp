@@ -6035,6 +6035,26 @@ static int explicit_overloads_arg(Sema* s, u32 tmpl, u32 parent, u32 param, TArg
     return 1;
 }
 
+// Whether "template <class T> X(T)" as `made` would be "X(X)", with any further parameters defaulted: no member template is
+// ever that constructor, [class.copy.ctor]/5, so a class is not copied by one, its own or inherited.
+static bool copies_by_value(Sema* s, u32 fn, u32 parent, QualType made) {
+    const u32 scope = s->p->decls.data[fn].scope;
+    if (s->p->decls.data[fn].name != kNameConstructor || s->p->scopes.data[scope].kind != ScopeKind::Class) return false;
+    const Type ft = canonical_type(s, made);
+    if (ft.kind != TypeKind::Function || ft.c == 0) return false;
+    const QualType first = canonical(s, s->type_lists.data[ft.b]);
+    const Type pc = type_of(s, first);
+    if (pc.kind != TypeKind::Record) return false;
+    // (Each parameter after the first has a default argument.)
+    u32 index = 0;
+    for (u32 c = s->p->decls.data[fn].first_child; c != 0; c = s->p->decls.data[c].next) {
+        const Decl& pd = s->p->decls.data[c];
+        if (pd.kind != DeclKind::Param || s->p->scopes.data[pd.scope].owner != fn) continue;
+        if (index++ != 0 && pd.init == 0) return false;
+    }
+    return pc.d == parent && tag_key(s, pc.a) == tag_key(s, s->p->scopes.data[scope].owner);
+}
+
 int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst_out) {
     const Parser* p = s->p;
     // (kDeduceAddress: the function's address is taken, "&f<A>": nothing is deduced from a call,
@@ -6931,6 +6951,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         }
         if (!params_known) return unresolved_why(s, made) == Why::Substitution ? 0 : -1;
     }
+    if (copies_by_value(s, fn, parent, made)) return 0;
     *inst_out = inst;
     return 1;
 }

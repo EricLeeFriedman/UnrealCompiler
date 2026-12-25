@@ -10861,15 +10861,22 @@ void note_operator(Typer* t, u32 fn, u32 inst, u8 why, bool reversed = false) {
     if (fn != 0 && reversed) t->s->callees.put(reversed_key(t->op_key), 1);  // (kept beside it, under a key of its own)
 }
 
+// resolve_operator for the operator being typed, which finds what is declared before it.
+static OverloadResult typed_operator(Typer* t, u32 name, const Expr* operands, u32 count, bool with_reversed) {
+    t->s->operator_tok = t->op_tok;
+    t->s->operator_adl_all = t->body_inst != 0 || t->env.inst != 0 || t->judging;
+    return resolve_operator(t->s, t->function, name, operands, count, with_reversed);
+}
+
 // "a != b" by an operator!= that takes some operand only through a constructor, beside an
 // operator== that takes each of those as it is: the rewritten one is the better
 // ([over.match.oper]/3, its candidates are weighed together). That operator== when it is, or
 // none (Overload::None).
-static OverloadResult equal_beats_unequal(Sema* s, u32 function, const OverloadResult& unequal, const Expr* operands, u32 count) {
+static OverloadResult equal_beats_unequal(Typer* t, const OverloadResult& unequal, const Expr* operands, u32 count) {
     OverloadResult none = {};
     none.kind = Overload::None;
-    if (unequal.kind != Overload::Chosen || unequal.user_operands == 0 || s->p->before_cxx20) return none;
-    OverloadResult other = resolve_operator(s, function, kNameOperatorTok + static_cast<u32>(Tok::EqualEqual), operands, count, true);
+    if (unequal.kind != Overload::Chosen || unequal.user_operands == 0 || t->s->p->before_cxx20) return none;
+    OverloadResult other = typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::EqualEqual), operands, count, true);
     if (other.kind == Overload::Chosen && (other.user_operands & ~unequal.user_operands) == 0 && other.user_operands != unequal.user_operands) {
         return other;
     }
@@ -11207,12 +11214,11 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
         report_scalar_operands(t, op, operands, count);
         return builtin;
     }
-    s->operator_tok = t->op_tok;
-    OverloadResult r = resolve_operator(s, t->function, name, operands, count, op == Tok::EqualEqual || op == Tok::Spaceship);
+    OverloadResult r = typed_operator(t, name, operands, count, op == Tok::EqualEqual || op == Tok::Spaceship);
     // (Unreal's template operator== of UEOps.h for "SharedPtr != nullptr", beside a friend
     // operator!= of another class.)
     if (op == Tok::ExclaimEqual && rewritten != 0) {
-        OverloadResult other = equal_beats_unequal(s, t->function, r, operands, count);
+        OverloadResult other = equal_beats_unequal(t, r, operands, count);
         if (other.kind == Overload::Chosen) {
             judge_result(t, other);
             note_operator(t, other.decl, other.inst, kWhyNone, other.reversed);
@@ -11220,7 +11226,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
         }
     }
     if (r.kind == Overload::None && rewritten != 0) {
-        OverloadResult other = resolve_operator(s, t->function, rewritten, operands, count, true);
+        OverloadResult other = typed_operator(t, rewritten, operands, count, true);
         if (other.kind == Overload::Unknown) {
             note_operator(t, 0, 0, other.why);
             return unknown();
@@ -11234,7 +11240,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     if (r.kind == Overload::None && any_class && (op == Tok::EqualEqual || op == Tok::ExclaimEqual)) {
         // A class whose operator<=> is defaulted is given an operator== of its own, defaulted
         // too ([class.compare.default]): "a == b" and "a != b" by that one.
-        OverloadResult three = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Spaceship), operands, count, true);
+        OverloadResult three = typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Spaceship), operands, count, true);
         if (three.kind == Overload::Unknown) {
             // (Not decided, "auto operator<=>(const S&) const = default;" whose result is not known here.)
             note_operator(t, 0, 0, three.why);
@@ -11262,7 +11268,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     // (An assignment has the ones a class is given among its candidates, which are not looked at here; and where another
     // operator is a candidate as well, "a != b" by "a == b", that one may decide it.)
     if (op != Tok::Equal && possible == 0 && operators_tied(t, r) &&
-        (rewritten == 0 || resolve_operator(s, t->function, rewritten, operands, count, true).kind == Overload::None)) sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
+        (rewritten == 0 || typed_operator(t, rewritten, operands, count, true).kind == Overload::None)) sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
     switch (r.kind) {
         case Overload::None:
             // The built-in "!", "&&" or "||", which takes a class as a bool. (Not where the class has an operator of its own, the
@@ -11296,7 +11302,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             // "_Signed128 > 0", the 0 made a _Signed128 for either): the rewritten one takes no
             // operand worse and some better.
             if (rewritten != 0 && r.worst > 1) {
-                OverloadResult other = resolve_operator(s, t->function, rewritten, operands, count, true);
+                OverloadResult other = typed_operator(t, rewritten, operands, count, true);
                 bool better = false;
                 bool worse = false;
                 for (u32 i = 0; i < count && i < 4; ++i) {
@@ -11766,7 +11772,7 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
         wanted.member = true;
         Expr member = {};
         if (k1 == TypeKind::Record && class_operand_conversion(s, operands[1], false, &member, wanted) == 1 &&
-            resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(op), operands, 2, false).kind == Overload::None) {
+            typed_operator(t, kNameOperatorTok + static_cast<u32>(op), operands, 2, false).kind == Overload::None) {
             operands[1] = member;
             user_member_op = false;
         }
@@ -13792,7 +13798,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         if (!list.is_list) return unknown();
         Expr pair[2] = {operands[0], list};
         // (Where the class declares none that takes it, the assignment it is given, below.)
-        OverloadResult r = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Equal), pair, 2, false);
+        OverloadResult r = typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Equal), pair, 2, false);
         // (A base's operator= is hidden by the one the class is given: only the class's own.)
         u32 home = r.kind == Overload::Chosen ? s->p->scopes.data[s->p->decls.data[r.decl].scope].owner : 0;
         u32 own_def = 0;
@@ -13822,7 +13828,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         // TTuple's operator=(TTuple&&).)
         if (r.kind == Overload::Unknown && r.why == kWhyConversion && only_self_assignments(s, self)) {
             Expr made[2] = {operands[0], prvalue(self)};
-            OverloadResult by_object = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Equal), made, 2, false);
+            OverloadResult by_object = typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Equal), made, 2, false);
             if (by_object.kind == Overload::Chosen && !(s->p->decls.data[by_object.decl].flags & kDeclTemplated)) {
                 judge_result(t, by_object);
                 want_body(s, by_object.decl, by_object.inst);
@@ -13868,7 +13874,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                 only_templates = false;
                 if (quick.type == 0 && operands[1].type != 0 && !is_unresolved(s, operands[1].type) &&
                     (canonical(s, operands[1].type) & ~kQualMask) != whole && assignment_members(s, whole, &only_declares, &only_move, &only_templates) &&
-                    !only_declares && only_templates && resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false).kind == Overload::None) {
+                    !only_declares && only_templates && typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false).kind == Overload::None) {
                     OverloadResult made = resolve_constructor(s, whole, &operands[1], 1, true, false);
                     if (made.kind == Overload::Chosen) {
                         if (t->op_key != 0) s->callees.put(t->op_key, (u64{only_move ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(whole));
@@ -13954,7 +13960,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                             if (temporary) note = (u64{can_move ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(self);
                         }
                     } else {
-                        OverloadResult r = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
+                        OverloadResult r = typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
                         // (A class that declares its copy or move assignment is given no
                         // other: what it declares is all there is to choose from, and the one
                         // chosen need not take the value exactly, "ObjectPtr = DerivedPointer".)
@@ -14025,7 +14031,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         Expr list = list_argument(t, right_node, depth + 1);
         if (!list.is_list) return unknown();
         Expr pair[2] = {operands[0], list};
-        OverloadResult r = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(op), pair, 2, false);
+        OverloadResult r = typed_operator(t, kNameOperatorTok + static_cast<u32>(op), pair, 2, false);
         if (r.kind == Overload::Chosen && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
             judge_result(t, r);
             want_body(s, r.decl, r.inst);
@@ -15488,7 +15494,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                             if (p->nodes.data[lead_node].next != n.last) return unknown();
                             Expr operands[2] = {type_expr(t, lead_node, depth + 1), type_expr(t, n.last, depth + 1)};
                             if (operands[1].type == 0) return unknown();
-                            OverloadResult r = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Comma), operands, 2, false);
+                            OverloadResult r = typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Comma), operands, 2, false);
                             if (r.kind == Overload::Chosen) {
                                 judge_result(t, r);
                                 note_callee(s, node_key(t, node), r.decl, r.inst);
@@ -15551,7 +15557,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 Expr list = list_argument(t, index_node, depth + 1);
                 if (!list.is_list) return unknown();
                 Expr operands[2] = {object, list};
-                OverloadResult r = resolve_operator(s, t->function, kNameOperatorSubscript, operands, 2, false);
+                OverloadResult r = typed_operator(t, kNameOperatorSubscript, operands, 2, false);
                 if (r.kind != Overload::Chosen) return unknown();
                 note_callee(s, node_key(t, node), r.decl, r.inst);
                 return r.value;
@@ -15587,7 +15593,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 Found has_own = pointed.type != 0 ? Found::No : lookup_in_class(s, oc.a, oc.d, kNameOperatorSubscript, &own, &own_inst, &why, 0);
                 if (has_own != Found::No) {
                     Expr operands[2] = {object, index};
-                    OverloadResult r = resolve_operator(s, t->function, kNameOperatorSubscript, operands, 2, false);
+                    OverloadResult r = typed_operator(t, kNameOperatorSubscript, operands, 2, false);
                     if (r.kind != Overload::Chosen) {
                         // (A static operator[] (C++23) takes no object: called with the index alone.)
                         OverloadResult as_member = resolve_call(s, t->function, own, kNameOperatorSubscript, own_inst, &object, &index, 1, false, nullptr, 0);
@@ -15739,8 +15745,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             // (What is chosen is kept, as for any other operator: an operator, of a class, or
             // the built-in one.)
             t->op_key = node_key(t, node);
+            t->op_tok = n.tok;
             Expr e = operator_expr(t, Tok::Comma, kNameOperatorTok + static_cast<u32>(Tok::Comma), operands, 2, 0);
             t->op_key = 0;
+            t->op_tok = 0;
             return e;
         }
         case NodeKind::Assign: {
@@ -21177,7 +21185,7 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
     OverloadResult differ = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::ExclaimEqual), operands, 2, false);
     // (Or by operator== where it beats an operator!= that takes one through a constructor: the
     // iterator of a vector of a class whose operator!= takes the class, made from anything.)
-    OverloadResult equal = equal_beats_unequal(s, t->function, differ, operands, 2);
+    OverloadResult equal = equal_beats_unequal(t, differ, operands, 2);
     if (equal.kind == Overload::Chosen) {
         differ = equal;
         out->differ_negated = true;

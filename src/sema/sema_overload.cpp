@@ -2819,6 +2819,8 @@ struct Set {
     bool shifted;      // the explicit object function being added is given its object as its first argument
     u8 phase;          // which declarations are added now: 0 all, 1 those before `before`, 2 those from it on
     bool adl_all;      // the arguments' namespaces are looked in whole, whatever `before` is
+    u32 latest;        // while `before` is 0: OverloadResult::latest
+    u32 latest_far;    //   and latest_far of what is added
     bool overflow;     // more candidates than are looked at: nothing is decided
     bool copy_init;    // constructors for "T x = a": one that is explicit is not a candidate
     bool no_class;     // an operator none of whose operands is of a class (takes_enumeration)
@@ -4075,6 +4077,18 @@ static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 name, Str su
     return count;
 }
 
+// Notes how late the candidates from `first` on are declared (Set::latest). `far`: in a namespace that is none of the arguments'.
+static void note_latest(Set* set, u32 first, bool far) {
+    const Parser* p = set->s->p;
+    for (u32 i = first; i < set->list.count; ++i) {
+        const Candidate& c = set->list.data[i];
+        const u32 decl = c.tmpl != 0 ? c.tmpl : c.decl;
+        const u32 tok = decl != 0 ? p->decls.data[decl].tok : 0;
+        if (tok > set->latest) set->latest = tok;
+        if (far && tok > set->latest_far) set->latest_far = tok;
+    }
+}
+
 void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u32 argc, bool reversed) {
     Sema* s = set->s;
     const Parser* p = s->p;
@@ -4130,15 +4144,30 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
             if (around == sc) linked_scopes(p, local[i], level, &level_count, 32, false);
         }
         bool any = false;
+        u32 earliest = 0;
         for (u32 i = 0; i < level_count; ++i) {
             const u32* found = p->names.find((u64{level[i]} << 32) | name);
             if (found == nullptr || *found == 0) continue;
             u32 before = set->declared;
+            const u32 added = set->list.count;
             add_scope_candidates(set, *found, 0, nullptr, args, argc, reversed, false, assoc.defs, assoc.class_count);
             if (set->declared != before) any = true;
             if (seen_count < 96) seen[seen_count++] = level[i];
+            if (set->before != 0) continue;
+            bool far = true;
+            for (u32 k = 0; k < assoc.scope_count && far; ++k) far = assoc.scopes[k] != level[i];
+            note_latest(set, added, far);
+            for (u32 x = set->declared != before && p->scopes.data[sc].parent != 0 ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+                const Decl& d = p->decls.data[x];
+                if (d.scope == level[i] && !(d.flags & kDeclFriend) && (earliest == 0 || d.tok < earliest)) earliest = d.tok;
+            }
         }
-        if (any) break;
+        if (any) {
+            // (Before the first of these, lookup goes on to the namespaces around this one.)
+            if (earliest > set->latest) set->latest = earliest;
+            if (earliest > set->latest_far) set->latest_far = earliest;
+            break;
+        }
     }
     // The arguments' namespaces: for a call in a template's instance, all that is declared in
     // them, since the instance is made after the template is written.
@@ -4150,7 +4179,9 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
         set->phase = done ? 2 : set->before != 0 && !set->adl_all ? 1 : 0;
         const u32* found = p->names.find((u64{assoc.scopes[i]} << 32) | name);
         if (found == nullptr || *found == 0) continue;
+        const u32 added = set->list.count;
         add_scope_candidates(set, *found, 0, nullptr, args, argc, reversed, false, assoc.defs, assoc.class_count);
+        if (set->before == 0) note_latest(set, added, false);
         if (!done && seen_count < 96) seen[seen_count++] = assoc.scopes[i];
     }
     set->phase = 0;
@@ -4953,9 +4984,9 @@ u32 surrogate_function(Sema* s, const Expr& object, const Expr* args, u32 argc, 
     return found;
 }
 
-OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed) {
-    u32 operator_at = s->operator_tok;
-    s->operator_tok = 0;
+// resolve_operator's answer for an operator at token `operator_at` (0: not known), of what is declared before `before` where that is
+// not 0. `adl_all`: and of all the operands' namespaces declare.
+static OverloadResult operator_result(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed, u32 operator_at, u32 before, bool adl_all) {
     OverloadResult out = {};
     out.kind = Overload::Unknown;
     out.why = kWhyArgument;
@@ -4971,6 +5002,7 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     u32 scope = function != 0 ? p->decls.data[function].scope : 0;
     while (scope != 0 && p->scopes.data[scope].kind != ScopeKind::Namespace) scope = p->scopes.data[scope].parent;
     u64 key = hash_u64((u64{name} << 32) | scope) ^ (with_reversed ? 0x9E3779B97F4A7C15ull : 0);
+    if (before != 0) key = hash_u64(key ^ (u64{before} << 1) ^ (adl_all ? 1 : 0) ^ 0xB5297A4D3F84D5B5ull);
     // (And on the using-directives of the blocks around it: gtest's "using namespace
     // ::testing::internal2; *os << value;".)
     u32 local[16] = {};
@@ -4998,6 +5030,8 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     set.s = s;
     set.list.init(&s->scratch, 32);
     set.directives_at = local_count != 0 || using_count != 0 ? operator_at : 0;
+    set.before = before;
+    set.adl_all = adl_all;
     bool members_only = name == kNameOperatorCall || name == kNameOperatorSubscript || name == kNameOperatorTok + static_cast<u32>(Tok::Equal) ||
                         name == kNameOperatorTok + static_cast<u32>(Tok::Arrow);
     bool any_class = false;
@@ -5012,6 +5046,8 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     }
     if (!any_class) keep_enum_operators(&set, operands, count);
     out = choose(&set);
+    out.latest = set.latest;
+    out.latest_far = set.latest_far;
     temp_end(temp);
     // Not an answer that is unknown inside a concept's question, where depth can cut one short.
     // Nor one for which a candidate was left out because its own concept was being asked about
@@ -5024,6 +5060,18 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
         s->operator_results.put(key, at);
     }
     return out;
+}
+
+OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed) {
+    const u32 operator_at = s->operator_tok;
+    const bool adl_all = s->operator_adl_all;
+    s->operator_tok = 0;
+    s->operator_adl_all = false;
+    // (The answer all declarations give is the one remembered for every place. Only where a later one took part in it are
+    // those declared before the operator asked by themselves.)
+    const OverloadResult all = operator_result(s, function, name, operands, count, with_reversed, operator_at, 0, false);
+    if (operator_at == 0 || operator_at >= (adl_all ? all.latest_far : all.latest)) return all;
+    return operator_result(s, function, name, operands, count, with_reversed, operator_at, operator_at, adl_all);
 }
 
 static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr* args, u32 argc, u32 base_depth);

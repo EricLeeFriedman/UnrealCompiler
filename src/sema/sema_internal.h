@@ -1323,6 +1323,9 @@ struct OverloadResult {
                       // that make this one were candidates too
     u32 converter;    // ... and this one of them is the best, made or found in `converter_inst`; the rest is the
     u32 converter_inst;  // constructor that would take what it makes, which is not called (Unknown if none can)
+    u32 latest;       // by resolve_operator, of a look at every declaration wherever it is: an operator written after this token is
+                      // given the same answer by those declared before it
+    u32 latest_far;   // ... and one for which the operands' namespaces are looked in whole is after this token
 };
 UC_ASSERT_PLAIN_DATA(OverloadResult);
 

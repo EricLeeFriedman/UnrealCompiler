@@ -866,6 +866,7 @@ struct Sema {
     bool through_virtual;                       // the member lookup_in_class found was reached through a virtual base
     u32 operator_tok;                   // for the next resolve_operator: the operator's token, for the
                                         //   using-directives of the blocks open there. 0: none counted
+    bool operator_adl_all;              // with operator_tok: the operands' namespaces are looked in whole, as in a template's instance
     bool lookup_adl_all;                // with lookup_before: the arguments' namespaces are looked in
     QualType adl_extra[8];              // for the next unqualified call's lookup: more types whose namespaces are looked in too (the
     u32 adl_extra_count;                //   function types of an overloaded name given as an argument), taken and cleared by it

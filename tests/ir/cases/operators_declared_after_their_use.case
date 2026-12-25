@@ -1,0 +1,57 @@
+struct A { int v; A(int x) : v(x) {} };
+struct C { int v; C(const A& a) : v(a.v) {} };
+int operator+(A, long) { return 1; }
+int operator<<(A, long) { return 1; }
+bool operator==(A, long) { return true; }
+A& operator+=(A& a, long) { a.v += 1; return a; }
+int operator,(A, long) { return 1; }
+int operator-(const C&) { return 1; }
+namespace N {
+struct B { int v; };
+int operator+(B, long) { return 1; }
+}
+int operator*(N::B, long) { return 1; }
+namespace Outer {
+int operator/(A, int) { return 3; }
+namespace In {
+int near(A a) { return a / 1; }
+int operator/(A, long) { return 4; }  // (hides the outer one from here on)
+int after(A a) { return a / 1; }
+}
+}
+template <class T> int late(T t) { return t + 1; }
+struct K { A a{1}; int f() { return a + 1; } int g = a + 1; };
+struct M { int v; friend int operator+(M, long) { return 1; } int f() { return *this + 1; } friend int operator+(M, int) { return 2; } };
+enum E { e1 = 1, e2 = 2 };
+int either() { return e1 | e2; }
+int run() {
+    A a{1};
+    N::B b{1};
+    int bad = 0;
+    if (a + 1 != 1 || (a << 1) != 1 || !(a == 1) || (a, 1) != 1 || -a != 1) bad |= 1;
+    a += 1;
+    if (a.v != 2) bad |= 2;
+    if (b + 1 != 1 || b * 1 != 1) bad |= 4;
+    auto by = [&](auto x) { return a + x; };
+    if (by(1) != 1) bad |= 8;
+    K k;
+    if (k.f() != 1 || k.g != 1) bad |= 16;
+    M m{1};
+    if (m.f() != 2) bad |= 32;  // (its class's friends are all declared where its members are defined)
+    if (late(a) != 2 || late(b) != 2) bad |= 64;  // (a template's instance finds those declared before it is used too)
+    if (Outer::In::near(a) != 3 || Outer::In::after(a) != 4) bad |= 128;
+    if (either() != 3) bad |= 256;
+    return bad;
+}
+int operator+(A, int) { return 2; }
+int operator<<(A, int) { return 2; }
+bool operator==(A, int) { return false; }
+A& operator+=(A& a, int) { a.v += 2; return a; }
+int operator,(A, int) { return 2; }
+int operator-(const A&) { return 2; }
+namespace N {
+int operator+(B, int) { return 2; }
+int operator*(B, int) { return 2; }
+}
+E operator|(E, E) { return e1; }
+int later() { return A{1} + 1 + (N::B{1} * 1); }

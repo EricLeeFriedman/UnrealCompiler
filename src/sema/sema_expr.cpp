@@ -5036,7 +5036,6 @@ static bool super_member(Typer* t, u32 ident, u32* decl, u32* inst) {
     return true;
 }
 
-static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* inst, bool* none = nullptr);
 bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
     Sema* s = t->s;
     // A qualified name is looked up in what its qualifier names, whether or not the parser
@@ -5110,7 +5109,7 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
                     return false;
                 }
                 // ("&A::operator T": the conversion function to T, of several.)
-                if (conversion && conversion_named(t, end, Entity{c.a, c.d}, decl, inst)) return true;
+                if (conversion && conversion_written(s, t->env, end, Entity{c.a, c.d}, decl, inst)) return true;
                 Found found = lookup_in_class(s, c.a, c.d, ident, decl, inst, &why, 0);
                 if (found == Found::No) {
                     t->invalid = true;
@@ -6204,10 +6203,11 @@ QualType context_type_named(Typer* t, u32 ident) {
     return 0;
 }
 
+}  // namespace
+
 // The conversion function "operator T" written at `op_tok` names, of class `cls` or of a base:
 // the one to the type written. *none is set where the class and its bases certainly have none to it.
-static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* inst, bool* none) {
-    Sema* s = t->s;
+bool conversion_written(Sema* s, Env env, u32 op_tok, Entity cls, u32* decl, u32* inst, bool* none) {
     const Parser* p = s->p;
     u32 end = op_tok + 1;
     u32 limit = p->toks.count;
@@ -6222,7 +6222,7 @@ static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* i
         end = after != 0 ? after : end + 1;
         if (end > op_tok + 64) return false;
     }
-    QualType target = end < limit ? read_type_id(s, op_tok + 1, end, t->env) : 0;
+    QualType target = end < limit ? read_type_id(s, op_tok + 1, end, env) : 0;
     if (target == 0 || is_unresolved(s, target)) return false;
     bool all_told = true;
     Entity stack[32] = {};
@@ -6235,9 +6235,9 @@ static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* i
         stack[count++] = cls;
         for (u32 next = 0; next < count; ++next) {
             u32 def = 0;
-            u32 env = 0;
+            u32 pattern_env = 0;
             Why why = Why::None;
-            if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &env, &why)) return false;
+            if (!class_pattern(s, stack[next].decl, stack[next].inst, &def, &pattern_env, &why)) return false;
             u32 scope = p->decls.data[def].own_scope;
             const u32* found = scope != 0 && of_bases == (next != 0) ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
             for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
@@ -6246,7 +6246,7 @@ static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* i
                 if (d.kind == DeclKind::FunctionTemplate) {
                     // "a.operator int()" of "template <class T> operator T()": its instance for it.
                     u32 made = 0;
-                    if (d.target != 0 && deduce_conversion(s, x, env, target, &made) == 1) {
+                    if (d.target != 0 && deduce_conversion(s, x, pattern_env, target, &made) == 1) {
                         *decl = d.target;
                         *inst = made;
                         return true;
@@ -6258,17 +6258,17 @@ static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* i
                     all_told = false;
                     continue;
                 }
-                QualType converts_to = conversion_target(s, x, env);
+                QualType converts_to = conversion_target(s, x, pattern_env);
                 if (converts_to == 0 || is_unresolved(s, converts_to)) all_told = false;
                 if (converts_to == 0 || is_unresolved(s, converts_to) || canonical(s, converts_to) != canonical(s, target)) continue;
                 *decl = x;
-                *inst = env;
+                *inst = pattern_env;
                 return true;
             }
             if (!of_bases) break;
             const BaseSpec* bases = nullptr;
             u32 base_count = 0;
-            if (!class_bases(s, def, env, &bases, &base_count, &why)) return false;
+            if (!class_bases(s, def, pattern_env, &bases, &base_count, &why)) return false;
             if (count + base_count > 32) all_told = false;
             for (u32 i = 0; i < base_count && count < 32; ++i) stack[count++] = Entity{bases[i].decl, bases[i].inst};
         }
@@ -6276,6 +6276,8 @@ static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* i
     if (none != nullptr) *none = all_told;
     return false;
 }
+
+namespace {
 
 // Whether class `cls` has the class with tag key `key` among its bases, or cannot be told (a base that is not known).
 static bool derives_or_unknown(Sema* s, u32 cls, u32 key) {
@@ -6943,7 +6945,7 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         Entity cls = {};
         if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), &cls, quals, category, depth)) return false;
         bool none = false;
-        if (conversion_named(t, n.tok, cls, decl, inst, &none)) return true;
+        if (conversion_written(s, t->env, n.tok, cls, decl, inst, &none)) return true;
         const bool instance_known = t->body_inst == 0 || !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw));
         if (none && instance_known && !t->in_template && !t->judging && s->unevaluated == 0 && class_defined(s, cls.decl, cls.inst) &&
             (cls.inst == 0 || !(s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw))) && !in_pack_expansion(s, n.tok)) {
@@ -9701,7 +9703,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             }
             u32 fn = 0;
             u32 fn_inst = 0;
-            if (own.kind != TypeKind::Record || !conversion_named(t, target->tok, Entity{own.a, own.d}, &fn, &fn_inst)) return unknown();
+            if (own.kind != TypeKind::Record || !conversion_written(s, t->env, target->tok, Entity{own.a, own.d}, &fn, &fn_inst)) return unknown();
             QualType converts_to = conversion_target(s, fn, fn_inst);
             if (converts_to == 0 || is_unresolved(s, converts_to)) return unknown();
             judge_chosen(t, fn);

@@ -308,6 +308,9 @@ bool class_bases(Sema* s, u32 def, u32 inst, const BaseSpec** out, u32* count, W
 // The type conversion function `fn` converts to, read in `inst`: what is written after
 // "operator". 0 if `fn` is not written that way.
 QualType conversion_target(Sema* s, u32 fn, u32 inst);
+// The conversion function "operator T" written at `op_tok` names, of class `cls` or of a base:
+// the one to the type written. *none is set where the class and its bases certainly have none to it.
+bool conversion_written(Sema* s, Env env, u32 op_tok, Entity cls, u32* decl, u32* inst, bool* none = nullptr);
 // kFactVirtual and kFactOverrides of member function `fn`, as declared in its class, in the
 // class's instance: virtual if it says so or if it overrides a virtual function of a base.
 // *unknown is set if a base or a signature that could decide it is not known.

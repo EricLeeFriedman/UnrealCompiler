@@ -804,11 +804,38 @@ static bool subobject_variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, con
     return convert_arg(s, tmpl, parent, param, bound, count, arg_of_value(s, v), out, why);
 }
 
+// A constant that is a pointer to a member function, "constexpr void (C::*F)() = &C::f;", given by
+// name: the function its initializer names, which the evaluator does not hold.
+static bool member_function_variable_arg(Sema* s, const TArg& in, TArg* out) {
+    const Parser* p = s->p;
+    const Type held = canonical_type(s, in.type);
+    const QualType value = held.kind == TypeKind::LValueRef ? held.a : in.type;
+    const Type member = canonical_type(s, value);
+    if (member.kind != TypeKind::MemberPointer || !(qt_quals(canonical(s, value)) & kQualConst) || canonical_type(s, member.a).kind != TypeKind::Function) return false;
+    const u32 var = static_cast<u32>(in.value);
+    const Decl& d = p->decls.data[var];
+    if (d.kind != DeclKind::Var || d.init == 0) return false;
+    u32 init = d.init;
+    const Node& n = p->nodes.data[init];
+    if (n.kind == NodeKind::InitList && n.first != 0 && p->nodes.data[n.first].next == 0) init = n.first;
+    if (!function_address_to(s, init, Env{static_cast<u32>(in.value >> 32), var}, canonical(s, member.a) & ~kQualMask, out, 0) || out->kind != ArgKind::Value ||
+        out->reserved != kArgFunction) {
+        return false;
+    }
+    // (The variable's type: "int (D::*F)() const = &B::g" holds B's function as a pointer into D.)
+    out->type = canonical(s, value) & ~kQualMask;
+    return true;
+}
+
 // A variable given to template value parameter `param` of type `type` (a kArgVariable): itself
 // for a reference or a pointer ("template <int* P>" given an array, "&a[0]"); for anything else
 // its value, as the expression that names it has.
 static bool variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, QualType type, const TArg& in, TArg* out, Why* why) {
     *out = in;
+    TArg function = {};
+    if (!declared_reference(s, param, type) && member_function_variable_arg(s, in, &function)) {
+        return convert_arg(s, tmpl, parent, param, bound, count, function, out, why);
+    }
     bool pointer = canonical_type(s, in.type).kind == TypeKind::Pointer;
     if (declared_reference(s, param, type)) {
         if (pointer) *out = dependent_arg(Why::Constant);  // (a reference to a pointer: not held)

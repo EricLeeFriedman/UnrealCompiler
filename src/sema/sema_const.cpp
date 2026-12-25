@@ -12188,6 +12188,37 @@ bool overload_of_type(Sema* s, TArg set, QualType target, bool member, TArg* out
     return true;
 }
 
+// "&C::operator+", "&C::operator int": the member function of class C the name is of.
+static bool operator_member_named(Sema* s, const Node& n, Env env, u32* decl, u32* inst, bool* conversion) {
+    if (n.extra == 0 || n.extra == n.tok) return false;
+    u32 end = n.tok;
+    while (end > n.extra && !tok_is(s, end - 1, Tok::ColonColon)) --end;
+    if (end <= n.extra + 1) return false;
+    const u32 ident = operator_name_at(s, n.tok);
+    *conversion = ident == 0 && kw_at(s, end) == Kw::operator_ && n.tok >= end && n.tok - end <= 8 && operator_name_at(s, end) == 0;
+    if (ident == 0 && !*conversion) return false;
+    QualType type = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, n.extra, end - 1, env, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record) return false;
+    if (*conversion) return conversion_written(s, env, end, Entity{c.a, c.d}, decl, inst);
+    return lookup_in_class(s, c.a, c.d, ident, decl, inst, &why, 0) == Found::Yes;
+}
+
+// A pointer to the conversion function `decl`, whose type has no result of its own: it gives what
+// the function converts to.
+static bool conversion_member_arg(Sema* s, u32 decl, u32 inst, TArg* out) {
+    if (s->p->decls.data[decl].kind != DeclKind::Function || !member_function_arg(s, decl, inst, out)) return false;
+    const QualType to = conversion_target(s, decl, inst);
+    const Type pointer = canonical_type(s, out->type);
+    const Type function = canonical_type(s, pointer.a);
+    if (to == 0 || is_unresolved(s, to) || function.kind != TypeKind::Function) return false;
+    out->type = type_member_pointer(s, type_function(s, to, nullptr, 0, function.flags), pointer.b);
+    return true;
+}
+
 bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth) { return function_address_to(s, node, env, 0, out, depth); }
 
 bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out, u32 depth) {
@@ -12206,7 +12237,11 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
     Eval e = {s, env, Why::None, nullptr, 0};
     u32 decl = 0;
     u32 inst = 0;
-    if (!resolve_name(&e, n, &decl, &inst) || decl == 0) {
+    bool conversion = false;
+    if (address_of && operator_member_named(s, n, env, &decl, &inst, &conversion)) {
+        // ("&C::operator T" names one function of its several.)
+        if (conversion) return conversion_member_arg(s, decl, inst, out);
+    } else if (!resolve_name(&e, n, &decl, &inst) || decl == 0) {
         // (A member of a class that is no template, named in that class's own body before it
         // is complete, "&UStruct::SuperStruct": the one the parser found.)
         u32 found = n.ref;

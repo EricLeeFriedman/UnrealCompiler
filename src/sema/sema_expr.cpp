@@ -8687,13 +8687,14 @@ static u32 printf_format_index(Sema* s, u32 fn) {
     return ~0u;
 }
 
-// Whether what the call at `node` returns may be a literal it was given: its function is marked "format_arg".
+// Whether what the call at `node` returns may be a literal: its function is constexpr, or marked "format_arg".
 static bool gives_a_format(Typer* t, u32 node) {
     Sema* s = t->s;
     const Parser* p = s->p;
     u32 decl = 0;
     u32 inst = 0;
     if (!body_callee(t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count) return false;
+    if (function_is_constexpr(s, decl)) return true;
     const DeclSyntax* x = syntax_or_null(s, decl);
     if (x == nullptr) return false;
     for (u32 k = x->spec_first; k < x->decl_end && k < p->toks.count; ++k) {
@@ -27753,6 +27754,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl : checked.decls) check_parts_made(s, decl);
     for (u32 decl : checked.decls) check_statement_mistakes(s, decl);
     for (u32 decl : checked.decls) check_hidden_virtual(s, decl);
+    for (u32 decl : checked.decls) check_initializer_moves(s, decl);
     for (u32 decl : checked.decls) check_const_variable_given_value(s, decl);
     for (u32 decl : checked.decls) check_constexpr_call(s, decl);
     for (u32 decl : checked.decls) check_returns(s, decl);

@@ -786,40 +786,124 @@ void check_move(BugWalk* w, u32 value, QualType type, bool returned) {
     }
 }
 
-// check_move where an object of `type` is made of what stands in "(...)" or "{...}", or of a value as it is.
-void check_move_into(BugWalk* w, u32 value, QualType type) {
+// Whether one of the expressions from `first` on, linked as arguments are, is "std::move(x)".
+bool any_moved(BugWalk* w, u32 first) {
     const Parser* p = w->s->p;
-    const Node& n = p->nodes.data[value];
-    if (n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList) {
-        if (n.first == 0 || n.first != n.last) return;
-        value = n.first;
+    for (u32 arg = first; arg != 0; arg = p->nodes.data[arg].next) {
+        if (std_move_argument(w, unparenthesized(p, arg)) != 0) return true;
     }
-    check_move(w, value, type, false);
+    return false;
 }
 
-// An argument "std::move(f())" of a parameter that is the object's type or an rvalue reference to it.
-void check_moved_arguments(BugWalk* w, u32 node) {
+// "std::move(f())" given for a parameter of function `decl` that is the object's type or an rvalue reference to it: the
+// expressions from `first` on are what it is given, from its parameter `at` on.
+void check_moved_parameters(BugWalk* w, u32 decl, u32 inst, u32 first, u32 at) {
     Sema* s = w->s;
     const Parser* p = s->p;
-    if (!(s->options.warnings & kWarnPessimizingMove)) return;
-    const u32 callee = p->nodes.data[node].first;
-    bool moves = false;
-    for (u32 arg = p->nodes.data[callee].next; arg != 0; arg = p->nodes.data[arg].next) moves = moves || std_move_argument(w, arg) != 0;
-    u32 decl = 0;
-    u32 inst = 0;
-    if (!moves || !body_callee(w->t, node, &decl, &inst) || inst != 0 || decl == 0 || decl >= p->decls.count || (p->decls.data[decl].flags & kDeclTemplated)) return;
-    const QualType made = decl_type(s, decl, 0);
+    if (decl == 0 || decl >= p->decls.count) return;
+    const QualType made = decl_type(s, decl, inst);
     if (made == 0 || is_unresolved(s, made)) return;
     const Type function = canonical_type(s, made);
     if (function.kind != TypeKind::Function) return;
-    u32 i = 0;
-    for (u32 arg = p->nodes.data[callee].next; arg != 0 && i < function.c; arg = p->nodes.data[arg].next, ++i) {
-        QualType param = s->type_lists.data[function.b + i];
+    for (u32 arg = first; arg != 0 && at < function.c; arg = p->nodes.data[arg].next, ++at) {
+        QualType param = s->type_lists.data[function.b + at];
         if (param == 0 || is_unresolved(s, param)) continue;
         const Type type = canonical_type(s, param);
         if (type.kind == TypeKind::LValueRef) continue;
         if (type.kind == TypeKind::RValueRef) param = type.a;
         check_move(w, arg, param, false);
+    }
+}
+
+void check_moved_arguments(BugWalk* w, u32 node) {
+    const Parser* p = w->s->p;
+    const u32 callee = p->nodes.data[node].first;
+    u32 decl = 0;
+    u32 inst = 0;
+    if (!(w->s->options.warnings & kWarnPessimizingMove) || callee == 0 || !any_moved(w, p->nodes.data[callee].next) || !body_callee(w->t, node, &decl, &inst)) return;
+    check_moved_parameters(w, decl, inst, p->nodes.data[callee].next, 0);
+}
+
+// An operand "std::move(f())" of an operator that is a function: "a += std::move(f())".
+void check_moved_operand(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    u32 decl = 0;
+    u32 inst = 0;
+    if (!(s->options.warnings & kWarnPessimizingMove) || n.first == 0 || n.last == 0 || n.first == n.last || std_move_argument(w, unparenthesized(p, n.last)) == 0) return;
+    if (!body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count || body_operator_reversed(w->t, node)) return;
+    const u32 scope = p->decls.data[decl].scope;
+    const bool member = p->scopes.data[scope].kind == ScopeKind::Class && !(p->decls.data[decl].flags & kDeclFriend);
+    check_moved_parameters(w, decl, inst, n.last, member ? 0 : 1);
+}
+
+// "std::move(f())" where an object of `type` is made of what stands in "(...)" or "{...}", or of a value as it is.
+void check_move_into(BugWalk* w, u32 value, QualType type) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings & (kWarnPessimizingMove | kWarnRedundantMove)) || value == 0 || type == 0 || is_unresolved(s, type)) return;
+    const Node& n = p->nodes.data[value];
+    if (n.kind != NodeKind::ParenInit && n.kind != NodeKind::InitList) {
+        check_move(w, value, type, false);
+        return;
+    }
+    if (!any_moved(w, n.first)) return;
+    const Type object = canonical_type(s, type);
+    if (object.kind == TypeKind::Array) {
+        if (n.kind == NodeKind::InitList) {
+            for (u32 item = n.first; item != 0; item = p->nodes.data[item].next) check_move(w, item, object.a, false);
+        }
+        return;
+    }
+    if (object.kind != TypeKind::Record) return;
+    if (n.first == n.last) check_move(w, n.first, type, false);
+    const OverloadResult how = constructor_for(w->t, canonical(s, type) & ~kQualMask, value, true, 0);
+    if (how.kind == Overload::Chosen) {
+        check_moved_parameters(w, how.decl, how.inst, n.first, 0);
+    } else if (n.kind == NodeKind::InitList && object.a != 0 && object.d == 0) {
+        // (An aggregate: an item that a member of its type is made of.)
+        for (u32 item = n.first; item != 0; item = p->nodes.data[item].next) {
+            const u32 arg = std_move_argument(w, unparenthesized(p, item));
+            if (arg == 0) continue;
+            const Expr given = body_expr(w->t, arg);
+            if (given.type == 0 || is_unresolved(s, given.type)) continue;
+            for (u32 field = p->decls.data[object.a].first_child; field != 0; field = p->decls.data[field].next) {
+                if (p->decls.data[field].kind != DeclKind::Field) continue;
+                const QualType member = decl_type(s, field, 0);
+                if (member != 0 && !is_unresolved(s, member) && (canonical(s, member) & ~kQualMask) == (canonical(s, given.type) & ~kQualMask)) {
+                    check_move(w, item, member, false);
+                    break;
+                }
+            }
+        }
+    }
+}
+
+// "std::move(f())" where the type is whatever it gives: "throw", and a lambda's "[x = ...]".
+void check_moved_temporary(BugWalk* w, u32 value) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings & kWarnPessimizingMove) || value == 0) return;
+    const u32 arg = std_move_argument(w, unparenthesized(p, value));
+    if (arg != 0) check_move(w, value, body_expr(w->t, arg).type, false);
+}
+
+// A lambda's "[x = std::move(f())]": its variables are those the names up to the "]" declare.
+void check_moved_captures(BugWalk* w, const Node& lambda) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings & kWarnPessimizingMove) || !tok_is(s, lambda.tok, Tok::LSquare)) return;
+    u32 depth = 0;
+    for (u32 tok = lambda.tok; tok < p->toks.count && tok < lambda.tok + 256; ++tok) {
+        if (tok_is(s, tok, Tok::LSquare)) ++depth;
+        else if (tok_is(s, tok, Tok::RSquare) && --depth == 0) return;
+        const u32 ref = depth == 1 && p->toks.data[tok].kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
+        if (ref == 0 || ref >= p->decls.count || p->decls.data[ref].tok != tok || p->decls.data[ref].kind != DeclKind::Var || p->decls.data[ref].init == 0) continue;
+        u32 value = p->decls.data[ref].init;
+        const Node& init = p->nodes.data[value];
+        if ((init.kind == NodeKind::ParenInit || init.kind == NodeKind::InitList) && init.first != 0 && init.first == init.last) value = init.first;
+        check_moved_temporary(w, value);
     }
 }
 
@@ -893,7 +977,11 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
     switch (n.kind) {
         case NodeKind::Sizeof: check_sizeof_argument(w, n); return;
         case NodeKind::Alignof: case NodeKind::Noexcept: case NodeKind::Typeid: case NodeKind::TypeTrait: case NodeKind::Requires: case NodeKind::Type: return;
-        case NodeKind::Lambda: check_lambda_end(w, n); return;
+        case NodeKind::Lambda:
+            check_moved_captures(w, n);
+            check_lambda_end(w, n);
+            return;
+        case NodeKind::Throw: check_moved_temporary(w, n.first); break;
         case NodeKind::DeclStmt:
             for (u32 x = n.ref; x < n.extra && x < p->decls.count; ++x) {
                 const Decl& v = p->decls.data[x];
@@ -941,9 +1029,10 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
             break;
         case NodeKind::Unary: case NodeKind::Subscript: check_bool_and_char(w, n); break;
         case NodeKind::Compound: check_unreachable(w, n); break;
-        case NodeKind::Binary: check_arithmetic(w, n, guarded); check_operators(w, n); break;
+        case NodeKind::Binary: check_arithmetic(w, n, guarded); check_operators(w, n); check_moved_operand(w, node); break;
         case NodeKind::Assign: check_arithmetic(w, n, guarded); check_self_assignment(w, n); check_self_move(w, n);
             if (tok_is(s, n.tok, Tok::Equal) && (s->options.warnings & kWarnPessimizingMove) && n.first != 0 && std_move_argument(w, n.last) != 0) check_move(w, n.last, body_expr(w->t, n.first).type, false);
+            check_moved_operand(w, node);
             break;
         default: break;
     }
@@ -1067,6 +1156,25 @@ void check_statement_mistakes(Sema* s, u32 decl) {
     if (w.gives_value && (s->options.warnings & kWarnReturnType) && !p->lang_c && surely_completes(&t, d.init, 0) && !is_entry_point(p, d.name) && !is_coroutine(s, d.init)) {
         sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::FallsOffEnd);
     }
+}
+
+// The moves clang names in the initializer of a variable that no function holds.
+void check_initializer_moves(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (!(s->options.warnings & kWarnPessimizingMove) || p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field) || d.init == 0) return;
+    if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
+    const ScopeKind home = p->scopes.data[d.scope].kind;
+    if (home != ScopeKind::Namespace && home != ScopeKind::Class) return;
+    Typer t = {};
+    BugWalk w = {};
+    w.s = s;
+    w.t = &t;
+    const Node& n = p->nodes.data[d.init];
+    const bool wrapped = n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList;
+    if (wrapped ? !any_moved(&w, n.first) : std_move_argument(&w, unparenthesized(p, d.init)) == 0) return;
+    body_begin_variable(s, &t, decl);
+    check_move_into(&w, d.init, decl_type(s, decl, 0));
 }
 
 // -Woverloaded-virtual: a member function that hides a virtual function of a base.

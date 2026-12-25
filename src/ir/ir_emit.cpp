@@ -18149,9 +18149,16 @@ Val operator_call(Emit* e, u32 node) {
     }
     if (negated) {
         bool member = home_scope(p, callee).kind == ScopeKind::Class && !has_specifier(s, member_declaration(s, callee, callee_inst), Kw::static_);
+        // (Called for what it gives, which may be an int; the expression, "!" of that, is a bool.)
+        const QualType fn_type = expr_decl_type(s, callee, callee_inst);
+        const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
+        if (ft.kind != TypeKind::Function || ft.a == 0 || is_unresolved(s, ft.a)) return fail(e, "an operator== of a type not known, turned around");
+        e->call_type = ft.a;
         Val equal = member ? emit_call(e, node, callee, callee_inst, operands[0], false, operands + 1, 1, false) : emit_call(e, node, callee, callee_inst, 0, false, operands, 2, false);
         if (e->why != nullptr) return Val{};
-        if (equal.scalar.kind != kBool) return fail(e, "an operator== that does not give a bool, turned around");
+        if (equal.scalar.kind != kBool && equal.scalar.kind != kInt) return fail(e, "an operator== that gives no number, turned around");
+        equal = convert(e, equal, type_builtin(s, Builtin::Bool), false);
+        if (e->why != nullptr) return Val{};
         ensure_block(e);
         Val differs = equal;
         differs.text = temp_name(e);

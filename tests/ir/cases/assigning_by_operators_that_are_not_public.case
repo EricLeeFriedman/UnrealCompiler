@@ -1,0 +1,39 @@
+// Whether a class can be assigned something by an operator= that is private or protected: a trait asks from outside; a requires-expression
+// where it is written.
+
+namespace part1 {
+struct Fr { Fr(int); private: Fr& operator=(int); };
+int run() { return __is_assignable(Fr&, int) + 2 * __is_assignable(Fr&, const Fr&) + 4 * __is_assignable(Fr&, char); }
+}
+
+namespace part2 {
+struct Fr { friend struct U; private: Fr& operator=(int); }; struct U { static constexpr bool b = __is_assignable(Fr&, int); static bool f() { return __is_assignable(Fr&, int); } };
+int run() { return U::b + 2 * U::f(); }
+}
+
+namespace part3 {
+struct Fr { protected: template <class T> Fr& operator=(T); }; struct G { int operator=(const char*); private: void operator=(int); };
+int run() { return __is_assignable(Fr&, int) + 2 * __is_assignable(G&, int) + 4 * __is_assignable(G&, const char*); }
+}
+
+namespace part4 {
+struct V { operator int() const; }; struct Q { private: Q& operator=(int); public: Q& operator=(double); }; struct W { W(int); }; struct Y { private: Y& operator=(W); }; struct Pr { protected: Pr& operator=(const V&); }; struct Bs { Bs& operator=(int); }; struct Dv : private Bs { }; struct Dp : private Bs { using Bs::operator=; }; struct K { const K& operator=(int) const; private: K& operator=(const char*) ; };
+int run() { return __is_assignable(Q&, int) + 2 * __is_assignable(Q&, double) + 4 * __is_assignable(Q&, V) + 8 * __is_assignable(Y&, int) + 16 * __is_assignable(Y&, W) + 32 * __is_assignable(Pr&, V) + 64 * __is_assignable(Dv&, int) + 128 * __is_assignable(Dp&, int) + 256 * __is_assignable(const K&, int) + 512 * __is_assignable(K&, const char*) + 1024 * __is_assignable(Q, int) + 2048 * __is_assignable(Q&&, double) + 4096 * __is_nothrow_assignable(Q&, int); }
+}
+
+namespace part5 {
+template <class T, class U> concept As = requires(T t, U u) { t = u; }; class P { P& operator=(int); friend struct F; template <class X> friend int fr(X); public: template <class U> static int in(P& p, U u) { if constexpr (requires { p = u; }) return 1; else return 0; } }; P& P::operator=(int) { return *this; }
+struct F { template <class U> static int in(P& p, U u) { if constexpr (requires { p = u; }) return 1; else return 0; } }; struct G { template <class U> static int in(P& p, U u) { if constexpr (requires { p = u; }) return 1; else return 0; } };
+template <class X> int fr(X x) { P p; if constexpr (requires { p = x; }) { p = x; return 1; } return 0; }
+int run() { P p; return As<P&, int> + 2 * P::in(p, 1) + 4 * F::in(p, 1) + 8 * G::in(p, 1) + 16 * P::in(p, "") + 32 * fr(1); }
+}
+
+int run() {
+    unsigned all = 0;
+    all = all * 31 + part1::run();
+    all = all * 31 + part2::run();
+    all = all * 31 + part3::run();
+    all = all * 31 + part4::run();
+    all = all * 31 + part5::run();
+    return (int)all;
+}

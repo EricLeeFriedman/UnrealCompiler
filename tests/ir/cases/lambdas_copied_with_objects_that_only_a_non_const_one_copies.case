@@ -1,0 +1,49 @@
+// A lambda's closure copied where what it captured is copied only from an object that is not const, with a constructor template beside
+// that: by T(T&), and what stands beside it too.
+
+unsigned h = 7;
+void log(int x) { h = h * 31 + x; }
+
+struct L {
+    L() {}
+    L(L&) { log(110); }
+    template <class T> L(T&&) { log(77 + __is_lvalue_reference(T)); }
+};
+struct O {
+    O() {}
+    O(O&) { log(1); }
+    O(const O&) { log(2); }
+    O(O&&) { log(3); }
+};
+struct H {
+    O o;
+    L l;
+};
+
+int run() {
+    L a;
+    O o;
+    O arr[2];
+    const O co;
+    H hh;
+    auto several = [a, o, arr, co] { return 1; };
+    h = 7;
+    auto several2 = several;
+    int r = h;
+    h = 7;
+    auto nested = [several, o]() mutable { return 1; };
+    r += h * 3;
+    h = 7;
+    auto nested2 = nested;
+    r += h * 7;
+    h = 7;
+    auto plain = [o, arr] {};
+    auto plain2 = plain;  // (by its const copy)
+    r += h * 5;
+    h = 7;
+    auto holds_plain = [plain, o] {};
+    auto holds_plain2 = holds_plain;
+    auto member = [hh, o] {};
+    auto member2 = member;
+    return (r + h * 11) & 0xffffff;
+}

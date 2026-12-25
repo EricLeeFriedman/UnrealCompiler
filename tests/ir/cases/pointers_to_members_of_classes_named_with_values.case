@@ -1,0 +1,66 @@
+// Pointers to members of a class named with template arguments that are values: "int D<2>::*".
+
+namespace part1 {
+template <int N> struct D { int d = N; }; int run() { D<2> d; int D<2>::*q = &D<2>::d; return d.*q; }
+}
+
+namespace part2 {
+template <class A, int N> struct D { int d = N; }; int run() { D<int, 2> d; int D<int, 2>::*q = &D<int, 2>::d; return d.*q; }
+}
+
+namespace part3 {
+template <bool N> struct D { int d = N; }; int run() { D<true> d; int D<true>::*q = &D<true>::d; return d.*q; }
+}
+
+namespace part4 {
+template <int N> struct D { int d = N; int f(int x) { return x + d; } }; int run() { D<2> d; int (D<2>::*q)(int) = &D<2>::f; return (d.*q)(5); }
+}
+
+namespace part5 {
+template <int N> struct D { int d = N; }; int g(int D<2>::*q) { D<2> d; return d.*q; } int run() { return g(&D<2>::d); }
+}
+
+namespace part6 {
+struct Z { int z = 3; }; template <int N> struct D : D<N - 1> { int d = N; }; template <> struct D<0> : Z {}; int run() { D<2> d; int D<2>::*q = &D<2>::d; return d.*q; }
+}
+
+namespace part7 {
+struct Z { int z = 3; }; template <int N> struct D : Z { int d = N; }; int D<2>::*q = &D<2>::z; int run() { D<2> d; return d.*q; }
+}
+
+namespace part8 {
+template <class T, int N> struct A { int g() { return N; } }; int A<int, 4>::*gp[2] = {}; int run() { int (A<int, 4>::*l[2])() = {&A<int, 4>::g}; return (gp[0] == nullptr) + (A<int, 4>().*l[0])(); }
+}
+
+namespace part9 {
+template <class T, int N> struct A { template <int K> struct In { int w = K; int f() { return w * 3; } }; }; int run() { A<int, 2>::In<1> i; int A<int, 2>::In<1>::*q = &A<int, 2>::In<1>::w; int (A<int, 2>::template In<1>::*r)() = &A<int, 2>::In<1>::f; return i.*q + (i.*r)(); }
+}
+
+namespace part10 {
+template <class T, int N> struct A { int g() { return N; } }; template <int N> using MP = int (A<int, N>::*)(); int run() { MP<5> q = &A<int, 5>::g; A<int, 5> b; return (b.*q)(); }
+}
+
+namespace part11 {
+template <class T, int N> struct A { int w = N; }; struct C { int A<int, 2>::*m = &A<int, 2>::w; int A<int, (3 > 2)>::*n; }; int run() { A<int, 2> a; C c{}; return a.*C().m + a.*c.m + (c.n == nullptr); }
+}
+
+namespace part12 {
+template <class T, int N> struct A { int w = N; }; int run() { auto l = [](int A<int, 2>::*x, A<int, 2>& o) { return o.*x; }; A<int, 2> a; return l(&A<int, 2>::w, a); }
+}
+
+int run() {
+    unsigned all = 0;
+    all = all * 31 + part1::run();
+    all = all * 31 + part2::run();
+    all = all * 31 + part3::run();
+    all = all * 31 + part4::run();
+    all = all * 31 + part5::run();
+    all = all * 31 + part6::run();
+    all = all * 31 + part7::run();
+    all = all * 31 + part8::run();
+    all = all * 31 + part9::run();
+    all = all * 31 + part10::run();
+    all = all * 31 + part11::run();
+    all = all * 31 + part12::run();
+    return (int)all;
+}

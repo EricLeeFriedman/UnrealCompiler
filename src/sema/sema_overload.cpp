@@ -2807,6 +2807,7 @@ struct Set {
     Sema* s;
     Array<Candidate> list;
     u32 declared;      // how many declarations were looked at, whether or not they can take the arguments
+    u32 visible;       // and how many of those are not friends found through their class alone: what unqualified lookup stops at
     const TArg* written;  // the template arguments the call writes, "f<int>(x)"
     u32 written_count;
     Str suffix;        // for a literal operator: the suffix it must be declared with
@@ -2819,6 +2820,8 @@ struct Set {
     bool shifted;      // the explicit object function being added is given its object as its first argument
     u8 phase;          // which declarations are added now: 0 all, 1 those before `before`, 2 those from it on
     bool adl_all;      // the arguments' namespaces are looked in whole, whatever `before` is
+    bool no_adl;       // a name in parentheses, "(f)(x)": the arguments' namespaces are not looked in
+    u32 block_using;   // the using-declaration in the function's body that unqualified lookup stops at, 0 for none
     bool overflow;     // more candidates than are looked at: nothing is decided
     bool copy_init;    // constructors for "T x = a": one that is explicit is not a candidate
     bool no_class;     // an operator none of whose operands is of a class (takes_enumeration)
@@ -3464,8 +3467,6 @@ static bool friend_class_encloses(Sema* s, u32 decl, u32 tok) {
 // the same type, and its default arguments may be on either declaration, so the one with the
 // fewest required parameters is kept.
 // `friend_defs` are the definitions of the classes whose friends are found.
-static u32 qualifier_scope(Sema* s, u32 name_tok);
-static void add_reached_candidates(Set* set, u32 qualifier, u32 done, u32 name, const Expr* args, u32 argc);
 
 // Whether base `base` of a class is one of those that "using Q::f...;" names, Q being the tokens [first, end): not one that is
 // written beside the pack, "struct A : B, Ts... { using Ts::operator()...; };". True too where the pack cannot be read here.
@@ -3591,6 +3592,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
             if (again) continue;
         }
         ++set->declared;
+        if (!is_friend || friends_too) ++set->visible;
         if (d.kind == DeclKind::UsingDecl && set->using_depth < 64) {
             // "using Base::f;" in a class: the base's functions of that name are candidates
             // here, called on this class's object. The first base that has the name is taken
@@ -3646,7 +3648,8 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                         continue;
                     }
                 }
-            } else if (d.target != 0 && !decl_is_dependent(s, x)) {
+            } else if (d.target != 0 && (p->scopes.data[p->decls.data[d.target].scope].kind == ScopeKind::Namespace || !decl_is_dependent(s, x))) {
+                // (One in a function template's body too, of a namespace's function.)
                 found = d.target;
                 follow = true;
             }
@@ -3677,12 +3680,16 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 // (What a using-declaration in a namespace names is found as it would be
                 // there: a function declared only as a friend, still through its class alone.)
                 bool in_class = p->scopes.data[scope].kind == ScopeKind::Class;
-                add_scope_candidates(set, found, found_inst, object, args, argc, reversed, in_class || friends_too, in_class ? nullptr : friend_defs,
-                                     in_class ? 0 : friend_def_count);
-                // ("using foo::f;" names the functions of that name that "foo" reaches too.)
-                if (!in_class && d.target != 0 && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Namespace) {
-                    u32 qualifier = qualifier_scope(s, d.tok);
-                    if (qualifier != 0) add_reached_candidates(set, qualifier, p->decls.data[found].scope, d.name, args, argc);
+                // (What it names in a namespace is all that "foo::f" finds there.)
+                u32 all[kMostNamespaces] = {};
+                const bool of_namespace = !in_class && d.target != 0 && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Namespace;
+                const u32 all_count = of_namespace ? qualified_functions(s, d.tok, d.name, found, all) : 0;
+                for (u32 i = 0; i < all_count; ++i) {
+                    add_scope_candidates(set, all[i], 0, object, args, argc, reversed, friends_too, friend_defs, friend_def_count);
+                }
+                if (all_count == 0) {
+                    add_scope_candidates(set, found, found_inst, object, args, argc, reversed, in_class || friends_too, in_class ? nullptr : friend_defs,
+                                         in_class ? 0 : friend_def_count);
                 }
                 --set->using_depth;
                 if (p->scopes.data[scope].kind == ScopeKind::Class) {
@@ -3739,7 +3746,8 @@ void linked_scopes(const Parser* p, u32 scope, u32* out, u32* count, u32 cap, bo
         u32 linked = p->links.data[l].scope;
         if (p->scopes.data[linked].kind != ScopeKind::Namespace) continue;
         u32 owner = p->scopes.data[linked].owner;
-        if (inline_only && (owner == 0 || !(p->decls.data[owner].flags & kDeclInline))) continue;
+        // (Its own: one that a using-directive names, "using namespace std::literals;", is not.)
+        if (inline_only && (p->scopes.data[linked].parent != scope || owner == 0 || !(p->decls.data[owner].flags & kDeclInline))) continue;
         linked_scopes(p, linked, out, count, cap, inline_only);
     }
 }
@@ -3754,19 +3762,40 @@ static u32 qualifier_scope(Sema* s, u32 name_tok) {
     return d != 0 && p->decls.data[d].kind == DeclKind::Namespace ? p->decls.data[d].own_scope : 0;
 }
 
-// The functions named `name` in the namespaces that the namespace at `qualifier` reaches by
-// using-directives and inline namespaces, beside those in the scope `done`: qualified lookup
-// follows them ([namespace.qual]/2), so "foo::f" finds the functions of "using namespace foo1;"
-// and "using foo::f;" brings them in too.
-static void add_reached_candidates(Set* set, u32 qualifier, u32 done, u32 name, const Expr* args, u32 argc) {
-    const Parser* p = set->s->p;
-    u32 level[32] = {};
-    u32 level_count = 0;
-    linked_scopes(p, qualifier, level, &level_count, 32, false);
-    for (u32 i = 0; i < level_count; ++i) {
-        if (level[i] == done) continue;
-        const u32* found = p->names.find((u64{level[i]} << 32) | name);
-        if (found != nullptr && *found != 0) add_scope_candidates(set, *found, 0, nullptr, args, argc, false, false, nullptr, 0);
+// The latest declaration of `name` in namespace scope `scope` that is written before token `before` and is not a function
+// declared only as a friend, 0 if there is none.
+static u32 declared_there(const Parser* p, u32 scope, u32 name, u32 before) {
+    const u32* found = p->names.find((u64{scope} << 32) | name);
+    for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.tok >= before) continue;
+        if ((d.flags & kDeclFriend) && (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate)) continue;
+        return x;
+    }
+    return 0;
+}
+
+// Qualified lookup of `name` in the namespace of scope `scope`, [namespace.qual]/2: the latest declaration in each namespace that
+// has one, of the namespace and its inline namespaces, and only where none of them has, of those their using-directives name, each
+// looked in the same way. Appended to `out`; `visited` are the namespaces looked in.
+static void lookup_in_namespace(const Parser* p, u32 scope, u32 name, u32 before, u32* visited, u32* visited_count, u32* out, u32* count) {
+    for (u32 i = 0; i < *visited_count; ++i) {
+        if (visited[i] == scope) return;
+    }
+    const u32 from = *visited_count;
+    linked_scopes(p, scope, visited, visited_count, kMostNamespaces, true);
+    const u32 to = *visited_count;
+    const u32 had = *count;
+    for (u32 i = from; i < to && *count < kMostNamespaces; ++i) {
+        if (u32 found = declared_there(p, visited[i], name, before)) out[(*count)++] = found;
+    }
+    if (*count != had) return;
+    for (u32 i = from; i < to; ++i) {
+        for (u32 l = p->scopes.data[visited[i]].first_link; l != 0; l = p->links.data[l].next) {
+            const u32 linked = p->links.data[l].scope;
+            if (p->scopes.data[linked].kind != ScopeKind::Namespace || p->links.data[l].tok >= before) continue;
+            lookup_in_namespace(p, linked, name, before, visited, visited_count, out, count);
+        }
     }
 }
 
@@ -4085,9 +4114,9 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     assoc.class_count = 0;
     assoc.scope_count = 0;
     assoc.unknown = false;
-    for (u32 i = 0; i < argc; ++i) associate_type(s, &assoc, args[i].type, 0);
+    for (u32 i = 0; i < argc && !set->no_adl; ++i) associate_type(s, &assoc, args[i].type, 0);
     // (An overloaded name given as an argument brings in the namespaces of every function it names.)
-    for (u32 i = 0; i < s->adl_extra_count; ++i) associate_type(s, &assoc, s->adl_extra[i], 0);
+    for (u32 i = 0; i < s->adl_extra_count && !set->no_adl; ++i) associate_type(s, &assoc, s->adl_extra[i], 0);
     s->adl_extra_count = 0;
     if (assoc.unknown) set->overflow = true;
     set->friend_classes = assoc.classes;
@@ -4105,6 +4134,10 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     // names in the block and goes no further, so the namespaces' own declarations are hidden.
     u32 named[8] = {};
     u32 named_count = block_operator_usings(s, from, set->before != 0 ? set->before : set->directives_at, name, set->suffix, named, 8);
+    // (Or of a function called by its name: all those of that block.)
+    if (named_count == 0 && set->block_using != 0) {
+        add_scope_candidates(set, set->block_using, 0, nullptr, args, argc, reversed, false, assoc.defs, assoc.class_count);
+    }
     for (u32 i = 0; i < named_count; ++i) {
         if (p->decls.data[named[i]].kind == DeclKind::UsingDecl) continue;
         add_scope_candidates(set, named[i], 0, nullptr, args, argc, reversed, false, assoc.defs, assoc.class_count);
@@ -4112,7 +4145,7 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     // (From a namespace itself, for what is written in it outside every function, a static_assert's condition: its own scope.)
     const bool in_namespace = from != 0 && (from == p->global_decl || p->decls.data[from].kind == DeclKind::Namespace);
     const u32 innermost = in_namespace ? p->decls.data[from].own_scope : from != 0 ? p->decls.data[from].scope : 0;
-    for (u32 sc = named_count == 0 ? innermost : 0; sc != 0; sc = p->scopes.data[sc].parent) {
+    for (u32 sc = named_count == 0 && set->block_using == 0 ? innermost : 0; sc != 0; sc = p->scopes.data[sc].parent) {
         if (p->scopes.data[sc].kind != ScopeKind::Namespace) continue;
         u32 level[32] = {};
         u32 level_count = 0;
@@ -4133,9 +4166,9 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
         for (u32 i = 0; i < level_count; ++i) {
             const u32* found = p->names.find((u64{level[i]} << 32) | name);
             if (found == nullptr || *found == 0) continue;
-            u32 before = set->declared;
+            u32 before = set->visible;
             add_scope_candidates(set, *found, 0, nullptr, args, argc, reversed, false, assoc.defs, assoc.class_count);
-            if (set->declared != before) any = true;
+            if (set->visible != before) any = true;
             if (seen_count < 96) seen[seen_count++] = level[i];
         }
         if (any) break;
@@ -5028,6 +5061,25 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
 
 static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr* args, u32 argc, u32 base_depth);
 
+u32 qualified_functions(Sema* s, u32 name_tok, u32 name, u32 first, u32* out) {
+    const u32 qualifier = qualifier_scope(s, name_tok);
+    if (qualifier == 0) return 0;
+    u32 visited[kMostNamespaces] = {};
+    u32 visited_count = 0;
+    u32 count = 0;
+    lookup_in_namespace(s->p, qualifier, name, name_tok, visited, &visited_count, out, &count);
+    // (Where what the parser found is none of them, or what a using-declaration among them names: nothing known here.)
+    for (u32 i = 0; i < count; ++i) {
+        u32 named = out[i];
+        for (u32 steps = 0; steps < 8 && named != 0; ++steps) {
+            const Decl& d = s->p->decls.data[named];
+            if (d.scope == s->p->decls.data[first].scope) return count;
+            named = d.kind == DeclKind::UsingDecl ? d.target : 0;
+        }
+    }
+    return 0;
+}
+
 OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst, const Expr* object, const Expr* args, u32 argc,
                             bool unqualified, const TArg* written, u32 written_count) {
     OverloadResult out = {};
@@ -5051,7 +5103,11 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
     set.before = s->lookup_before;
     set.adl_all = s->lookup_adl_all;
     set.contrived = contrived;
+    set.block_using = s->lookup_block_using;
+    set.no_adl = s->lookup_no_adl;
+    s->lookup_no_adl = false;
     s->lookup_before = 0;
+    s->lookup_block_using = 0;
     if (unqualified) {
         // The name is looked up again from the function the call is in: the parser's lookup
         // takes a function declared only as a friend for visible, which it is not, and stops
@@ -5065,32 +5121,8 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
             ScopeKind where = p->scopes.data[p->decls.data[named].scope].kind;
             named = where == ScopeKind::Block || where == ScopeKind::Function ? p->decls.data[named].target : 0;
         }
-        bool also = s->lookup_also != 0 && s->lookup_also == named;
-        s->lookup_also = 0;
-        if ((set.declared == 0 || also) && !set.overflow && named != 0 && p->scopes.data[p->decls.data[named].scope].kind == ScopeKind::Namespace) {
+        if (set.declared == 0 && !set.overflow && named != 0 && p->scopes.data[p->decls.data[named].scope].kind == ScopeKind::Namespace) {
             add_scope_candidates(&set, named, 0, nullptr, args, argc, false, false, nullptr, 0);
-        }
-        // (A using-declaration in the function, "using bar::f;", names what "bar" reaches too.)
-        u32 using_tok = s->lookup_name_tok;
-        s->lookup_name_tok = 0;
-        if (using_tok != 0 && named != 0 && p->scopes.data[p->decls.data[named].scope].kind == ScopeKind::Namespace) {
-            u32 qualifier = qualifier_scope(s, using_tok);
-            if (qualifier != 0) add_reached_candidates(&set, qualifier, p->decls.data[named].scope, name, args, argc);
-        }
-        // ("using std::swap; using impl::swap;" in one block: what each names, [namespace.udecl]/10.)
-        const u32 using_decl = s->lookup_using;
-        s->lookup_using = 0;
-        for (u32 x = using_decl != 0 ? p->decls.data[using_decl].prev_named : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
-            if (p->decls.data[x].scope != p->decls.data[using_decl].scope || p->decls.data[x].kind != DeclKind::UsingDecl) continue;
-            u32 other = p->decls.data[x].target;
-            for (u32 hops = 0; hops < 8 && other != 0 && p->decls.data[other].kind == DeclKind::UsingDecl && p->decls.data[other].target != 0; ++hops) other = p->decls.data[other].target;
-            if (other == 0 || p->scopes.data[p->decls.data[other].scope].kind != ScopeKind::Namespace) continue;
-            bool added = named != 0 && p->decls.data[other].scope == p->decls.data[named].scope;
-            for (u32 i = 0; i < set.list.count && !added; ++i) added = p->decls.data[set.list.data[i].decl].scope == p->decls.data[other].scope;
-            if (added) continue;
-            add_scope_candidates(&set, other, 0, nullptr, args, argc, false, false, nullptr, 0);
-            const u32 qualifier = qualifier_scope(s, p->decls.data[x].tok);
-            if (qualifier != 0) add_reached_candidates(&set, qualifier, p->decls.data[other].scope, name, args, argc);
         }
     } else {
         // A member, or a qualified name: the declarations where lookup found it. A friend
@@ -5100,7 +5132,13 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
         if (name == kNameLiteralOperator && s->lookup_name_tok != 0) set.suffix = named_suffix(s, s->lookup_name_tok);
         const Env super_env = {s->lookup_super_inst, s->lookup_super_of};
         s->lookup_super_of = 0;
-        add_scope_candidates(&set, first, inst, object, args, argc, false, is_member, nullptr, 0);
+        // (Of a namespace: all that qualified lookup finds, in its inline namespaces or through its using-directives.)
+        u32 all[kMostNamespaces] = {};
+        const bool of_namespace = first != 0 && !is_member && s->lookup_name_tok != 0 && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Namespace;
+        const u32 all_count = of_namespace ? qualified_functions(s, s->lookup_name_tok, p->decls.data[first].name, first, all) : 0;
+        s->lookup_name_tok = 0;
+        for (u32 i = 0; i < all_count; ++i) add_scope_candidates(&set, all[i], 0, object, args, argc, false, false, nullptr, 0);
+        if (all_count == 0) add_scope_candidates(&set, first, inst, object, args, argc, false, is_member, nullptr, 0);
         // (A call of an object: its surrogate call functions are in the one set with its operator(), [over.call.object].)
         if (name == kNameOperatorCall && object != nullptr && object->type != 0) {
             const Type oc = canonical_type(s, object->type);
@@ -5115,11 +5153,7 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
                 if (others[i].decl != first || others[i].inst != inst) add_scope_candidates(&set, others[i].decl, others[i].inst, object, args, argc, false, is_member, nullptr, 0);
             }
         }
-        u32 qualifier = s->lookup_name_tok != 0 ? qualifier_scope(s, s->lookup_name_tok) : 0;
-        s->lookup_name_tok = 0;
-        if (first != 0 && !is_member && qualifier != 0 && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Namespace) {
-            add_reached_candidates(&set, qualifier, p->decls.data[first].scope, p->decls.data[first].name, args, argc);
-        } else if (first != 0 && !is_member && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Namespace) {
+        if (all_count == 0 && first != 0 && !is_member && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Namespace) {
             // The functions of that name in the namespace's inline namespaces are its own too:
             // "std::hypot" with "hypot(double, double, double)" declared in std and the
             // two-argument ones in the inline namespace that "using ::hypot;" is in.

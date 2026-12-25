@@ -767,24 +767,37 @@ void push_or_pop_macro(Pp* pp, bool push, Str name) {
 enum { kPragmaPass, kPragmaPassUnexpanded, kPragmaDone };
 
 // "#pragma clang diagnostic push | pop | ignored "-W..." | warning "-W..."" (also GCC), for the preprocessor's
-// warnings. `tokens` start at the "clang" or "GCC".
+// warnings; "error "-Wundef"" too. `tokens` start at the "clang" or "GCC".
 void pragma_warnings(Pp* pp, const PpToken* tokens, u32 count, u32 loc_add) {
     if (count < 3 || tokens[1].kind != Tok::Identifier || tokens[2].kind != Tok::Identifier) return;
     const PpSession* session = pp->session;
     if (!str_eq(strtab_get(&session->idents, StrId{tokens[1].ident}), str_lit("diagnostic"))) return;
     const Str verb = strtab_get(&session->idents, StrId{tokens[2].ident});
     if (str_eq(verb, str_lit("push"))) {
-        if (pp->warnings_off_depth < 64) pp->warnings_off_stack[pp->warnings_off_depth++] = static_cast<u8>(pp->warnings_off);
+        // (Deeper than 32 the state is not kept, and a "pop" there leaves it as it is.)
+        const u32 shift = 2 * pp->undef_depth;
+        if (pp->undef_depth < 32) pp->undef_stack = (pp->undef_stack & ~(3ull << shift)) | (static_cast<u64>(pp->undef_says) << shift);
+        if (pp->undef_depth < 32) pp->warnings_off_stack[pp->undef_depth] = static_cast<u8>(pp->warnings_off);
+        ++pp->undef_depth;
     } else if (str_eq(verb, str_lit("pop"))) {
-        if (pp->warnings_off_depth != 0) pp->warnings_off = pp->warnings_off_stack[--pp->warnings_off_depth];
+        if (pp->undef_depth == 0) return;
+        --pp->undef_depth;
+        if (pp->undef_depth < 32) {
+            pp->undef_says = static_cast<u8>((pp->undef_stack >> (2 * pp->undef_depth)) & 3);
+            pp->warnings_off = pp->warnings_off_stack[pp->undef_depth];
+        }
     } else if (count > 3 && tokens[3].kind == Tok::StringLiteral) {
         const Str flag = string_content(pp, tokens[3], loc_add);
-        u32 which = 0;
-        if (str_eq(flag, str_lit("-Wundef"))) which = kPpWarnUndef;
-        if (str_eq(flag, str_lit("-Wmacro-redefined"))) which = kPpWarnMacroRedefined;
-        if (str_eq(flag, str_lit("-Wextra-tokens"))) which = kPpWarnExtraTokens;
-        if (str_eq(flag, str_lit("-Weverything"))) which = kPpWarnUndef | kPpWarnMacroRedefined | kPpWarnExtraTokens;
-        pp->warnings_off = str_eq(verb, str_lit("ignored")) ? pp->warnings_off | which : pp->warnings_off & ~which;
+        const bool all = str_eq(flag, str_lit("-Weverything"));
+        u32 others = all ? kPpWarnMacroRedefined | kPpWarnExtraTokens : 0u;
+        if (str_eq(flag, str_lit("-Wmacro-redefined"))) others = kPpWarnMacroRedefined;
+        if (str_eq(flag, str_lit("-Wextra-tokens"))) others = kPpWarnExtraTokens;
+        pp->warnings_off = str_eq(verb, str_lit("ignored")) ? pp->warnings_off | others : pp->warnings_off & ~others;
+        if (!all && !str_eq(flag, str_lit("-Wundef"))) return;
+        if (str_eq(verb, str_lit("ignored"))) pp->undef_says = kPpUndefIgnored;
+        // (Turned on for everything, it stays as the command line has it: our other warnings do not read such a pragma.)
+        if (str_eq(verb, str_lit("warning"))) pp->undef_says = all ? kPpUndefAsAsked : kPpUndefWarning;
+        if (str_eq(verb, str_lit("error"))) pp->undef_says = all ? kPpUndefAsAsked : kPpUndefError;
     }
 }
 
@@ -1831,7 +1844,18 @@ void pp_warn(Pp* pp, u32 loc, u32 which, const char* before, Str name, const cha
 }
 
 void pp_warn_undef(Pp* pp, u32 ident) {
-    pp_warn(pp, pp->condition_loc, kPpWarnUndef, "'", strtab_get(&pp->session->idents, StrId{ident}), "' is not defined, evaluates to 0");
+    if (pp->undef_says == kPpUndefIgnored || (pp->undef_says == kPpUndefAsAsked && !(pp->options.warnings & kPpWarnUndef)) || pp_in_system_header(pp, pp->condition_loc)) return;
+    ++pp->warning_count;
+    if (pp->warnings.count >= 64) return;
+    const Str name = strtab_get(&pp->session->idents, StrId{ident});
+    const Str tail = str_lit("' is not defined, evaluates to 0");
+    char* text = push_array<char>(&pp->misc, name.len + tail.len + 2);
+    text[0] = '\'';
+    std::memcpy(text + 1, name.data, name.len);
+    std::memcpy(text + 1 + name.len, tail.data, tail.len);
+    text[1 + name.len + tail.len] = 0;
+    if (pp->undef_says == kPpUndefError) pp->warnings_as_errors |= 1ull << pp->warnings.count;
+    pp->warnings.push(PpDiag{pp->condition_loc, Str{text, name.len + tail.len + 1}});
 }
 
 void pp_error(Pp* pp, u32 loc, const char* message, Str detail) {
@@ -2079,7 +2103,10 @@ bool pp_begin(Pp* pp, const PpOptions& options) {
     pp->warnings.init(&pp->misc, 64);
     pp->warning_count = 0;
     pp->warnings_off = 0;
-    pp->warnings_off_depth = 0;
+    pp->warnings_as_errors = 0;
+    pp->undef_says = kPpUndefAsAsked;
+    pp->undef_depth = 0;
+    pp->undef_stack = 0;
     pp->unknown_queries.init(&pp->misc, 16);
     pp->context_count = 0;
     pp->counter = 0;

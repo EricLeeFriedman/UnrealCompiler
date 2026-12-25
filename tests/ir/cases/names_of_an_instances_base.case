@@ -1,0 +1,163 @@
+// A name written in a class whose base is an instance that derives from its argument, "struct D : Mix<Base>": Base's member, where the namespace has one of that name too.
+namespace n0 {
+struct Base { struct X { char c[3]; }; static int g() { return 1; } int h(int) { return 3; } int m = 5; enum { E = 7 }; static constexpr int k = 9; template<class T> struct W { char c[4]; }; template<class T> static int tf() { return 21; } };
+template<class T> struct Mix : T {};
+struct X { char c[30]; }; int g() { return 2; } int h(int) { return 4; } int m = 6; enum { E = 8 }; constexpr int k = 10; template<class T> struct W { char c[40]; }; template<class T> int tf() { return 22; }
+struct D : Mix<Base> {
+  int f1() { return sizeof(X); }
+  int f2() { return g(); }
+  int f3() { return h(1); }
+  int f4() { return m; }
+  int f5() { return E; }
+  int f6() { return k; }
+  int f7() { return sizeof(W<int>); }
+  int f8() { return tf<int>(); }
+  int f9() { X x; return sizeof x; }
+  int f10() { char a[k]; return sizeof a; }
+  int f11() { auto l = [this] { return g() + m; }; return l(); }
+};
+template<class T> struct D2 : Mix<Base> { int f(T) { return g() * 100 + m * 10 + sizeof(X); } };
+struct Dep : D { int f() { return g() + m + E + k; } };
+static int t1() { return D{}.f1(); }
+static int t2() { return D{}.f2(); }
+static int t3() { return D{}.f3(); }
+static int t4() { return D{}.f4(); }
+static int t5() { return D{}.f5(); }
+static int t6() { return D{}.f6(); }
+static int t7() { return D{}.f7(); }
+static int t8() { return D{}.f8(); }
+static int t9() { return D{}.f9(); }
+static int t10() { return D{}.f10(); }
+static int t11() { return D{}.f11(); }
+static int t12() { return D2<int>{}.f(1); }
+static int t13() { return Dep{}.f(); }
+}
+namespace n1 {
+template<class Q> struct Base { struct X { char c[3]; }; typedef short Y; int g() { return 1; } virtual int v() { return 11; } int m = 5; enum class EC { A = 6 }; static int s; protected: int prot = 12; };
+template<class Q> int Base<Q>::s = 13;
+template<class T> struct Mix : T { using T::T; };
+struct Wrap { using Type = Base<char>; };
+template<class T> struct Mix2 : T::Type {};
+struct X { char c[30]; }; typedef char Y; int g() { return 2; } int v() { return 3; } int m = 6; enum class EC { A = 7 }; int s = 8; int prot = 9;
+struct D : Mix<Base<int>> {
+  X f; Y y = 0;
+  int arr[sizeof(X)];
+  int init = g() + m;
+  D() : f{}, y(static_cast<Y>(m)) {}
+  X make(X a = X()) { return a; }
+  auto trail() -> decltype(g()) { return v() + s + prot; }
+  int out(); int out2(X&);
+  struct N { X x; static int sf() { return s; } int k() { return sizeof(X) + s; } };
+  int e() { return (int)EC::A; }
+  int addr() { int* p = &m; int Base<int>::* q = nullptr; (void)q; return *p; }
+  int lam() { return [&](auto z) { return g() + z + m; }(1); }
+  template<class U> int tm(U u) { return u + g() + m + sizeof(X); }
+  int asg() { m = 40; ++m; int r = m; { int m = 1; r += m; } return r; }
+  operator X() const { return f; }
+  int v() override { return 50 + g(); }
+};
+int D::out() { X x; return sizeof x + m; }
+int D::out2(X&) { return g() * 7 + sizeof(Y); }
+struct D3 : Mix2<Wrap> { int f() { return g() * 10 + sizeof(X); } int h() { return m; } };
+struct D4 : Wrap::Type { int f() { return g() * 10 + sizeof(X); } };
+template<class T> struct D5 : Mix<Base<int>>, Mix<T> { int f() { return g() * 10 + m; } };
+template<class T> struct D6 : Mix<Base<int>> { X x; T t; int f(); };
+template<class T> int D6<T>::f() { return g() * 10 + m + sizeof(x); }
+struct Other {};
+struct Far : D { int f() { return m + sizeof(X); } };
+int use(X*) { return 1; }
+static int t1() { D d; return sizeof(d.f) * 100 + sizeof(d.y) * 10 + sizeof(d.arr) / 4; }
+static int t2() { D d; return d.init * 10 + d.y; }
+static int t3() { D d; return sizeof(d.make()) * 100 + d.trail(); }
+static int t4() { D d; D::X x; return d.out() * 100 + d.out2(x); }
+static int t5() { D::N n; return n.k() * 100 + n.sf(); }
+static int t6() { D d; return d.e() * 100 + d.addr() * 10 + d.lam(); }
+static int t7() { D d; return d.tm(2) * 100 + d.asg(); }
+static int t8() { D d; Mix<Base<int>>& b = d; return b.v(); }
+static int t9() { D3 d; return d.f() * 10 + d.h(); }
+static int t10() { D4 d; return d.f(); }
+static int t11() { D5<Other> d; return d.f(); }
+static int t12() { D6<int> d; return d.f(); }
+static int t13() { Far d; return d.f(); }
+}
+namespace n2 {
+struct P { static constexpr int v = 1; };
+namespace A { struct P { static constexpr int v = 2; }; }
+template<class T> struct K1 : T { };
+struct K2 : K1<A::P> { static int u1() { return (int)P::v; } static int u2() { return sizeof(P); } static int u3() { P p; return p.v; } };
+static int t1() { return K2::u1(); }
+static int t2() { return K2::u3(); }
+struct K3 : A::P { static int u1() { return (int)P::v; } };
+static int t3() { return K3::u1(); }
+struct Q { struct R { typedef char T; static int f() { return 3; } enum { E = 4 }; }; };
+template<class T> struct W { typedef char T2; static constexpr int k = 8; };
+struct B2 { struct Q { struct R { typedef short T; static int f() { return 5; } enum { E = 6 }; }; }; template<class T> struct W { typedef int T2; static constexpr int k = 9; }; };
+struct K5 : K1<B2> { Q::R::T m; W<int>::T2 n; int f() { return Q::R::f() * 1000 + Q::R::E * 100 + sizeof(m) * 10 + sizeof(Q::R::T); } int g() { return W<int>::k * 100 + sizeof(n) * 10 + sizeof(W<char>::T2); } };
+static int t4() { K5 k; return k.f(); }
+static int t5() { K5 k; return k.g(); }
+}
+namespace n3 {
+template<class T> struct Mx : T {};
+namespace n28 {
+constexpr int h(double) { return 382; }
+namespace B { constexpr int h(int*) { return 391; } }
+using namespace B;
+struct SB {};
+struct K0 {
+constexpr int h(SB) { return 394; }
+template<class T> static constexpr int h(T) { return 395; }
+};
+struct K1 : virtual Mx<K0> { int u0() { return h(1); } };
+struct K2 : Mx<K0> { int u0() { return h(1); } };
+}
+namespace n29 {
+constexpr int h(double) { return 382; }
+struct K0 { template<class T> static constexpr int h(T) { return 395; } };
+struct K1 : virtual Mx<K0> { int u0() { return h(1); } };
+struct K3 : virtual K0 { int u0() { return h(1); } };
+}
+static int t1() { return n28::K1{}.u0(); }
+static int t2() { return n28::K2{}.u0(); }
+static int t3() { return n29::K1{}.u0(); }
+static int t4() { return n29::K3{}.u0(); }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    h = add(h, n0::t6());
+    h = add(h, n0::t7());
+    h = add(h, n0::t8());
+    h = add(h, n0::t9());
+    h = add(h, n0::t10());
+    h = add(h, n0::t11());
+    h = add(h, n0::t12());
+    h = add(h, n0::t13());
+    h = add(h, n1::t1());
+    h = add(h, n1::t2());
+    h = add(h, n1::t3());
+    h = add(h, n1::t4());
+    h = add(h, n1::t5());
+    h = add(h, n1::t6());
+    h = add(h, n1::t7());
+    h = add(h, n1::t8());
+    h = add(h, n1::t9());
+    h = add(h, n1::t10());
+    h = add(h, n1::t11());
+    h = add(h, n1::t12());
+    h = add(h, n1::t13());
+    h = add(h, n2::t1());
+    h = add(h, n2::t2());
+    h = add(h, n2::t3());
+    h = add(h, n2::t4());
+    h = add(h, n2::t5());
+    h = add(h, n3::t1());
+    h = add(h, n3::t2());
+    h = add(h, n3::t3());
+    h = add(h, n3::t4());
+    return static_cast<int>(h & 0x7fffffffu);
+}

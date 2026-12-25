@@ -344,7 +344,7 @@ u32 local_of(BugWalk* w, u32 node, u32 depth) {
 void check_returned_address(BugWalk* w, u32 value) {
     Sema* s = w->s;
     const Parser* p = s->p;
-    if ((w->result == 0 && !w->deduces) || value == 0) return;
+    if (!(s->options.warnings & kWarnReturnStackAddress) || (w->result == 0 && !w->deduces) || value == 0) return;
     // (What "auto" deduces from "&x" or an array is a pointer.)
     const TypeKind kind = w->result != 0 ? canonical_type(s, w->result).kind : TypeKind::Pointer;
     u32 node = unparenthesized(p, value);
@@ -359,7 +359,16 @@ void check_returned_address(BugWalk* w, u32 value) {
             if (made != TypeKind::LValueRef && made != TypeKind::RValueRef) return;
             node = unparenthesized(p, cast.last);
         }
-        if (local_of(w, node, 0) != 0) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, DiagCode::ReturnStackAddress);
+        if (local_of(w, node, 0) == 0) return;
+        // (An object of another class is converted, and its conversion function may give a reference to what lives on.)
+        const Type given = value_type(w, node);
+        const Type wanted = canonical_type(s, canonical_type(s, w->result).a);
+        if (given.kind == TypeKind::Record && (wanted.kind != TypeKind::Record || given.a != wanted.a || given.d != wanted.d)) {
+            bool derived = false;
+            Why why = Why::None;
+            if (wanted.kind != TypeKind::Record || !is_base_of(s, Entity{wanted.a, wanted.d}, Entity{given.a, given.d}, &derived, &why, 0) || !derived) return;
+        }
+        sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, DiagCode::ReturnStackAddress);
     } else if (kind == TypeKind::Pointer) {
         const Node& n = p->nodes.data[node];
         const bool address = n.kind == NodeKind::Unary && tok_is(s, n.tok, Tok::Amp) && local_of(w, n.first, 0) != 0;
@@ -400,7 +409,7 @@ void check_memory_call(BugWalk* w, const Node& call) {
         if (type.kind == TypeKind::Array) continue;
         if (type.kind != TypeKind::Pointer) continue;
         Expr given = body_expr(w->t, args[i]);
-        if (measured != 0 && (canonical(s, measured) & ~kQualMask) == (canonical(s, given.type) & ~kQualMask)) {
+        if ((s->options.warnings & kWarnSizeofPointerMemaccess) && measured != 0 && (canonical(s, measured) & ~kQualMask) == (canonical(s, given.type) & ~kQualMask)) {
             sema_report(s, size.tok, DiagSeverity::Warning, DiagCode::SizeofPointerMemaccess);
             return;
         }
@@ -674,7 +683,7 @@ void check_operators(BugWalk* w, const Node& n) {
         const Node& left = p->nodes.data[n.first];
         if ((s->options.warnings & kWarnLogicalNotParentheses) && left.kind == NodeKind::Unary && tok_is(s, left.tok, Tok::Exclaim) && written_here(p, left.tok)) {
             const Type right = value_type(w, n.last);
-            if (is_integer(right) && !(right.kind == TypeKind::Builtin && right.builtin == Builtin::Bool) && is_integer(value_type(w, left.first)) && !is_truth_value(w, left.first, 0)) {
+            if (is_integer(right) && !is_truth_value(w, n.last, 0) && is_integer(value_type(w, left.first)) && !is_truth_value(w, left.first, 0)) {
                 sema_report(s, left.tok, DiagSeverity::Warning, DiagCode::LogicalNotParentheses);
             }
         }
@@ -730,20 +739,109 @@ void check_sizeof_argument(BugWalk* w, const Node& n) {
     if (tok_is(s, p->decls.data[of.ref].tok + 1, Tok::LSquare)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::SizeofArrayArgument);
 }
 
+// The argument of "std::move(x)" at `node`; 0 if it is not that.
+u32 std_move_argument(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const Node& call = p->nodes.data[node];
+    if (call.kind != NodeKind::Call || call.first == 0) return 0;
+    const Node& callee = p->nodes.data[call.first];
+    if (callee.kind != NodeKind::Name || p->toks.data[callee.tok].kind != Tok::Identifier || !str_eq(ident_text(s, p->toks.data[callee.tok].ident), str_lit("move"))) return 0;
+    const u32 std_tok = callee.tok >= 2 ? callee.tok - 2 : 0;
+    if (std_tok == 0 || p->toks.data[std_tok].kind != Tok::Identifier || !str_eq(ident_text(s, p->toks.data[std_tok].ident), str_lit("std"))) return 0;
+    const u32 arg = p->nodes.data[call.first].next;
+    return arg != 0 && p->nodes.data[arg].next == 0 ? arg : 0;
+}
+
 // "x = std::move(x)".
 void check_self_move(BugWalk* w, const Node& n) {
     Sema* s = w->s;
     const Parser* p = s->p;
     if (!(s->options.warnings & kWarnSelfMove) || !tok_is(s, n.tok, Tok::Equal) || !written_here(p, n.tok)) return;
     const Node& left = p->nodes.data[n.first];
-    const Node& call = p->nodes.data[n.last];
-    if (left.kind != NodeKind::Name || left.ref == 0 || call.kind != NodeKind::Call || call.first == 0) return;
-    const Node& callee = p->nodes.data[call.first];
-    if (callee.kind != NodeKind::Name || p->toks.data[callee.tok].kind != Tok::Identifier || !str_eq(ident_text(s, p->toks.data[callee.tok].ident), str_lit("move"))) return;
-    const u32 std_tok = callee.tok >= 2 ? callee.tok - 2 : 0;
-    if (std_tok == 0 || p->toks.data[std_tok].kind != Tok::Identifier || !str_eq(ident_text(s, p->toks.data[std_tok].ident), str_lit("std"))) return;
-    const u32 arg = p->nodes.data[call.first].next;
-    if (arg != 0 && p->nodes.data[arg].next == 0 && p->nodes.data[arg].kind == NodeKind::Name && p->nodes.data[arg].ref == left.ref) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::SelfMove);
+    if (left.kind != NodeKind::Name || left.ref == 0) return;
+    const u32 arg = std_move_argument(w, n.last);
+    if (arg != 0 && p->nodes.data[arg].kind == NodeKind::Name && p->nodes.data[arg].ref == left.ref) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::SelfMove);
+}
+
+// "std::move" around what would be moved, or built in place, without it: `value` initialises an object of `type`.
+// `returned`: it is what the function returns.
+void check_move(BugWalk* w, u32 value, QualType type, bool returned) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings & (kWarnPessimizingMove | kWarnRedundantMove)) || value == 0 || type == 0 || is_unresolved(s, type)) return;
+    if (canonical_type(s, type).kind != TypeKind::Record) return;
+    const u32 call = unparenthesized(p, value);
+    const u32 arg = std_move_argument(w, call);
+    if (arg == 0 || !written_here(p, p->nodes.data[call].tok)) return;
+    const Expr given = body_expr(w->t, arg);
+    if (given.type == 0 || is_unresolved(s, given.type) || (canonical(s, given.type) & kQualVolatile)) return;
+    if ((canonical(s, given.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask)) return;
+    const u32 at = p->nodes.data[p->nodes.data[call].first].tok;
+    if (given.category == kPrvalue) {
+        sema_report(s, at, DiagSeverity::Warning, DiagCode::PessimizingMove);
+    } else if (returned && !(canonical(s, given.type) & kQualConst) && p->nodes.data[arg].kind == NodeKind::Name && local_of(w, arg, 0) != 0) {
+        const bool parameter = p->decls.data[p->nodes.data[arg].ref].kind == DeclKind::Param;
+        sema_report(s, at, DiagSeverity::Warning, parameter ? DiagCode::RedundantMove : DiagCode::PessimizingMove);
+    }
+}
+
+// check_move where an object of `type` is made of what stands in "(...)" or "{...}", or of a value as it is.
+void check_move_into(BugWalk* w, u32 value, QualType type) {
+    const Parser* p = w->s->p;
+    const Node& n = p->nodes.data[value];
+    if (n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList) {
+        if (n.first == 0 || n.first != n.last) return;
+        value = n.first;
+    }
+    check_move(w, value, type, false);
+}
+
+// An argument "std::move(f())" of a parameter that is the object's type or an rvalue reference to it.
+void check_moved_arguments(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings & kWarnPessimizingMove)) return;
+    const u32 callee = p->nodes.data[node].first;
+    bool moves = false;
+    for (u32 arg = p->nodes.data[callee].next; arg != 0; arg = p->nodes.data[arg].next) moves = moves || std_move_argument(w, arg) != 0;
+    u32 decl = 0;
+    u32 inst = 0;
+    if (!moves || !body_callee(w->t, node, &decl, &inst) || inst != 0 || decl == 0 || decl >= p->decls.count || (p->decls.data[decl].flags & kDeclTemplated)) return;
+    const QualType made = decl_type(s, decl, 0);
+    if (made == 0 || is_unresolved(s, made)) return;
+    const Type function = canonical_type(s, made);
+    if (function.kind != TypeKind::Function) return;
+    u32 i = 0;
+    for (u32 arg = p->nodes.data[callee].next; arg != 0 && i < function.c; arg = p->nodes.data[arg].next, ++i) {
+        QualType param = s->type_lists.data[function.b + i];
+        if (param == 0 || is_unresolved(s, param)) continue;
+        const Type type = canonical_type(s, param);
+        if (type.kind == TypeKind::LValueRef) continue;
+        if (type.kind == TypeKind::RValueRef) param = type.a;
+        check_move(w, arg, param, false);
+    }
+}
+
+// "~b" of a bool, and "a[c]" with a plain "char" for the index.
+void check_bool_and_char(BugWalk* w, const Node& n) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (n.kind == NodeKind::Unary) {
+        if (!(s->options.warnings & kWarnBoolOperation) || !tok_is(s, n.tok, Tok::Tilde) || !written_here(p, n.tok) || n.first == 0) return;
+        const Type type = value_type(w, n.first);
+        if (type.kind == TypeKind::Builtin && type.builtin == Builtin::Bool) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::BoolNegatedBitwise);
+    } else {
+        if (!(s->options.warnings & kWarnCharSubscripts) || n.first == 0 || n.last == 0 || n.first == n.last) return;
+        const Type base = value_type(w, n.first);
+        const Type index = value_type(w, n.last);
+        if ((base.kind != TypeKind::Pointer && base.kind != TypeKind::Array) || index.kind != TypeKind::Builtin || index.builtin != Builtin::Char || !written_here(p, n.tok)) return;
+        // (A constant that is not negative is a fine index.)
+        Value value = {};
+        Why why = Why::None;
+        if (eval_node(s, n.last, w->t->env, &value, &why) && static_cast<signed char>(value.bits) >= 0) return;
+        sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::CharSubscript);
+    }
 }
 
 // "for (const T x : range)" where each x is a copy of an element that a reference would name.
@@ -799,7 +897,10 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::DeclStmt:
             for (u32 x = n.ref; x < n.extra && x < p->decls.count; ++x) {
                 const Decl& v = p->decls.data[x];
-                if (v.kind == DeclKind::Var && v.parent == n.last && v.init != 0) bug_walk(w, v.init, guarded, depth + 1);
+                if (v.kind == DeclKind::Var && v.parent == n.last && v.init != 0) {
+                    check_move_into(w, v.init, decl_type(s, x, 0));
+                    bug_walk(w, v.init, guarded, depth + 1);
+                }
             }
             return;
         case NodeKind::If:
@@ -823,12 +924,27 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
             break;
         }
         case NodeKind::RangeFor: check_range_copy(w, node); break;
-        case NodeKind::Return: check_returned_address(w, n.first); break;
-        case NodeKind::Call: check_memory_call(w, n); break;
-        case NodeKind::Delete: if (s->options.warnings & kWarnMismatchedNewDelete) check_delete(w, n); break;
+        case NodeKind::Return: check_returned_address(w, n.first); check_move(w, n.first, w->result, true); break;
+        case NodeKind::Call: check_memory_call(w, n); check_moved_arguments(w, node); break;
+        case NodeKind::MemInit:
+            if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && n.first == n.last) check_move_into(w, n.first, decl_type(s, n.ref, 0));
+            break;
+        case NodeKind::Delete:
+            if (s->options.warnings & kWarnMismatchedNewDelete) check_delete(w, n);
+            if ((s->options.warnings & kWarnDeleteIncomplete) && written_here(p, n.tok) && n.first != 0) {
+                const Type type = value_type(w, n.first);
+                if (type.kind == TypeKind::Pointer && type.a != 0 && !is_unresolved(s, type.a)) {
+                    const Type pointee = canonical_type(s, type.a);
+                    if ((pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void) || never_defined_class(s, type.a)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::DeleteIncomplete);
+                }
+            }
+            break;
+        case NodeKind::Unary: case NodeKind::Subscript: check_bool_and_char(w, n); break;
         case NodeKind::Compound: check_unreachable(w, n); break;
         case NodeKind::Binary: check_arithmetic(w, n, guarded); check_operators(w, n); break;
-        case NodeKind::Assign: check_arithmetic(w, n, guarded); check_self_assignment(w, n); check_self_move(w, n); break;
+        case NodeKind::Assign: check_arithmetic(w, n, guarded); check_self_assignment(w, n); check_self_move(w, n);
+            if (tok_is(s, n.tok, Tok::Equal) && (s->options.warnings & kWarnPessimizingMove) && n.first != 0 && std_move_argument(w, n.last) != 0) check_move(w, n.last, body_expr(w->t, n.first).type, false);
+            break;
         default: break;
     }
     // Under "?:", "&&", "||", "if" and the loops, what is after the first child may not be reached.

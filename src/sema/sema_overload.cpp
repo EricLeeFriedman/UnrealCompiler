@@ -4114,8 +4114,8 @@ static u32 block_directives(Sema* s, u32 from, u32 before, u32* out, u32 cap) {
     return count;
 }
 
-// Whether block-scope function declaration `fn` declares a function a namespace around it has declared already.
-static bool redeclares_namespace_function(Sema* s, u32 fn) {
+// Whether block-scope function declaration `fn` declares a function a namespace around it declares, before token `limit` unless that is 0.
+static bool redeclares_namespace_function(Sema* s, u32 fn, u32 limit) {
     const Parser* p = s->p;
     const QualType type = decl_type(s, fn, 0);
     u32 scope = p->decls.data[fn].scope;
@@ -4123,7 +4123,7 @@ static bool redeclares_namespace_function(Sema* s, u32 fn) {
         if (p->scopes.data[scope].kind == ScopeKind::Namespace) {
             const u32* found = p->names.find((u64{scope} << 32) | p->decls.data[fn].name);
             for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
-                if (x == fn || p->decls.data[x].kind != DeclKind::Function || p->decls.data[x].scope != scope) continue;
+                if (x == fn || p->decls.data[x].kind != DeclKind::Function || p->decls.data[x].scope != scope || (limit != 0 && p->decls.data[x].tok >= limit)) continue;
                 const QualType other = decl_type(s, x, 0);
                 if (type != 0 && other != 0 && canonical(s, other) == canonical(s, type)) return true;
             }
@@ -4135,8 +4135,8 @@ static bool redeclares_namespace_function(Sema* s, u32 fn) {
 
 // The declarations named by the using-declarations of operator `name` written in function `from`'s
 // body before token `before`, in a block still open there ("using N::operator<<; os << value;"),
-// appended to `out`: how many.
-static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 name, Str suffix, u32* out, u32 cap) {
+// appended to `out`: how many. (`limit`: the namespaces' declarations looked at are those before it, all if it is 0.)
+static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 limit, u32 name, Str suffix, u32* out, u32 cap) {
     const Parser* p = s->p;
     if (s->local_operator_usings == 0) {
         s->local_operator_usings = 1;
@@ -4158,7 +4158,7 @@ static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 name, Str su
         if (!using_reaches(s, &s->operator_usings.data[i], before)) continue;
         if (d.kind != DeclKind::Function) {
             out[count++] = d.target;
-        } else if (!redeclares_namespace_function(s, s->operator_usings.data[i].decl)) {
+        } else if (!redeclares_namespace_function(s, s->operator_usings.data[i].decl, limit)) {
             out[count++] = s->operator_usings.data[i].decl;
         }
     }
@@ -4206,7 +4206,7 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     // A using-declaration of the operator in the function's body: unqualified lookup finds what it
     // names in the block and goes no further, so the namespaces' own declarations are hidden.
     u32 named[8] = {};
-    u32 named_count = block_operator_usings(s, from, set->before != 0 ? set->before : set->directives_at, name, set->suffix, named, 8);
+    u32 named_count = block_operator_usings(s, from, set->before != 0 ? set->before : set->directives_at, set->before, name, set->suffix, named, 8);
     // (Or of a function called by its name: all those of that block.)
     if (named_count == 0 && set->block_using != 0) {
         add_scope_candidates(set, set->block_using, 0, nullptr, args, argc, reversed, false, assoc.defs, assoc.class_count);
@@ -5104,7 +5104,7 @@ static OverloadResult operator_result(Sema* s, u32 function, u32 name, const Exp
     u32 local_count = block_directives(s, function, operator_at, local, 16);
     for (u32 i = 0; i < local_count; ++i) key = hash_u64(key ^ (u64{local[i]} << 24) ^ 0xD6E8FEB86659FD93ull);
     u32 using_named[8] = {};
-    u32 using_count = block_operator_usings(s, function, operator_at, name, Str{}, using_named, 8);
+    u32 using_count = block_operator_usings(s, function, operator_at, before, name, Str{}, using_named, 8);
     for (u32 i = 0; i < using_count; ++i) key = hash_u64(key ^ (u64{using_named[i]} << 20) ^ 0x7C0F3A5B91D2E864ull);
     for (u32 i = 0; i < count; ++i) {
         u64 operand = (u64{canonical(s, operands[i].type)} << 16) | (u64{operands[i].bit_width} << 4) | (u64{operands[i].category} << 1) | u64{operands[i].is_null};

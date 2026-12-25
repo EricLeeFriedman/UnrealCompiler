@@ -262,7 +262,8 @@ describing them, which takes most of the cost away: [frontend.md](frontend.md), 
 route's paragraph under the precompiled prefix's debug information). Environment:
 `UCC_FRONTEND=0` turns the route off for one build, `UCC_KEEP_IR=1` leaves each module beside its
 object (`<object>.ucc.ll`), an incomplete one too, and `UCC_VERBOSE=1` prints each compile's times
-and, for an incomplete module, its `; not generated` lines: each function left out and why.
+and, for an incomplete module, its `; not generated` lines: each function left out and why. For a file with errors or
+warnings it lists the first 20 our front end found, with file and line.
 
 ### Precompiled headers on the frontend route
 

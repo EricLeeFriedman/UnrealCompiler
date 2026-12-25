@@ -900,6 +900,10 @@ struct Sema {
     u8 local_operator_usings;           // whether any using-declaration of an operator is written in a block: 0 not known yet,
                                         // 1 none, 2 some
     u8 local_directives;                // whether any using-directive is written in a block: 0 not known yet,
+    // The last unqualified name of a function typed in a body: the function and the name's token, for what the
+    // using-directives of its blocks bring beside the name (namespace_overload_heads). 0: none, or a qualified name.
+    u32 name_from;
+    u32 name_before;
                                         //   1 none, 2 some
     bool outside_templates_built;
     Array<u32> outside_templates;       // the class templates defined outside the class they are members of, in order

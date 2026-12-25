@@ -5939,6 +5939,26 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     t->use_tok = n.tok;
     Expr named = decl_expr(t, decl, inst, depth);
     t->use_tok = 0;
+    // (An unqualified function's name that using-directives bring functions of other types beside, "Foo(float)" here and a
+    // used namespace's "Foo(int)": several functions, which have no type until one is wanted.)
+    const Parser* p = t->s->p;
+    const Decl& fd = p->decls.data[decl];
+    if (named_kind != DeclKind::Function && named_kind != DeclKind::FunctionTemplate) return named;
+    const bool unqualified = n.extra == 0 || n.extra == n.tok;
+    t->s->name_from = unqualified && t->function != 0 && p->scopes.data[fd.scope].kind == ScopeKind::Namespace ? t->function : 0;
+    t->s->name_before = n.tok;
+    if (named.type != 0 && named_kind == DeclKind::Function && t->s->name_from != 0) {
+        u32 heads[8] = {};
+        const u32 count = namespace_overload_heads(t->s, fd.scope, fd.name, heads, 8);
+        for (u32 i = 0; i < count && count > 1; ++i) {
+            const Decl& other = p->decls.data[heads[i]];
+            if (other.scope == fd.scope) continue;
+            if (other.kind == DeclKind::FunctionTemplate) return unknown();
+            if (other.kind != DeclKind::Function) continue;
+            const QualType type = expr_decl_type(t->s, heads[i], 0);
+            if (type != 0 && !is_unresolved(t->s, type) && type_without_noexcept(t->s, type) != type_without_noexcept(t->s, named.type)) return unknown();
+        }
+    }
     return named;
 }
 
@@ -8448,27 +8468,31 @@ static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count, bool ski
     if (decl == 0 || p->decls.data[decl].kind != DeclKind::Function || p->decls.data[decl].name == 0) return false;
     u32 scope = p->decls.data[decl].scope;
     if (p->scopes.data[scope].kind != ScopeKind::Namespace) return false;
-    const u32* latest = p->names.find((u64{scope} << 32) | p->decls.data[decl].name);
+    // (And those a using-directive brings beside them.)
+    u32 heads[8] = {};
+    u32 head_count = namespace_overload_heads(s, scope, p->decls.data[decl].name, heads, 8);
     QualType types[8] = {};
     u32 steps = 0;
     bool skipped = false;
-    for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
-        const Decl& d = p->decls.data[x];
-        if (d.scope != scope) continue;
-        if (skip_templates && ++steps <= 64 && (d.kind == DeclKind::FunctionTemplate || (d.kind == DeclKind::Function && (d.flags & kDeclTemplated)))) {
-            skipped = true;
-            continue;
+    for (u32 h = 0; h < head_count; ++h) {
+        for (u32 x = heads[h]; x != 0; x = p->decls.data[x].prev_named) {
+            const Decl& d = p->decls.data[x];
+            if (d.scope != p->decls.data[heads[h]].scope) continue;
+            if (skip_templates && ++steps <= 64 && (d.kind == DeclKind::FunctionTemplate || (d.kind == DeclKind::Function && (d.flags & kDeclTemplated)))) {
+                skipped = true;
+                continue;
+            }
+            if (++steps > 64 || d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization))) return false;
+            QualType type = decl_type(s, x, 0);
+            if (type == 0 || is_unresolved(s, type)) return false;
+            type = canonical(s, type) & ~kQualMask;
+            bool again = false;
+            for (u32 i = 0; i < *count; ++i) again = again || types[i] == type;
+            if (again) continue;
+            if (*count == 8) return false;
+            types[*count] = type;
+            fns[(*count)++] = x;
         }
-        if (++steps > 64 || d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization))) return false;
-        QualType type = decl_type(s, x, 0);
-        if (type == 0 || is_unresolved(s, type)) return false;
-        type = canonical(s, type) & ~kQualMask;
-        bool again = false;
-        for (u32 i = 0; i < *count; ++i) again = again || types[i] == type;
-        if (again) continue;
-        if (*count == 8) return false;
-        types[*count] = type;
-        fns[(*count)++] = x;
     }
     return *count > 1 || (skipped && *count == 1);
 }
@@ -23677,7 +23701,7 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, Arena* arena) {
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }
 
-Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena) {
+static Str written_pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena) {
     const Parser* p = s->p;
     if (fn != 0 && inst == 0) return plain_pretty_function_text(s, fn, arena);
     if (fn == 0 || inst == 0) return Str{};
@@ -23819,6 +23843,197 @@ Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena) {
         }
     }
     put(str_lit("]"));
+    return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
+}
+
+// In what was printed at `from`, each use of class template `tmpl`'s name with no arguments is given its parameters' names.
+static void name_injected_class(Sema* s, u32 tmpl, u64 from, Arena* arena) {
+    const Parser* p = s->p;
+    const u32 name_id = p->decls.data[tmpl].name;
+    if (name_id == 0 || name_id >= kNameSpecial) return;
+    const Str name = ident_text(s, name_id);
+    u32 params[32];  // plain-data-ok: template_params fills `count`
+    const u32 count = template_params(s, tmpl, params, 32);
+    char list[256];  // plain-data-ok: filled up to `len`
+    u64 len = 0;
+    for (u32 i = 0; i < count; ++i) {
+        const Decl& pd = p->decls.data[params[i]];
+        const Str one = pd.name != 0 && pd.name < kNameSpecial ? ident_text(s, pd.name) : Str{};
+        if (one.len == 0 || len + one.len + 4 > sizeof(list)) return;
+        list[len++] = i == 0 ? '<' : ',';
+        if (i != 0) list[len++] = ' ';
+        std::memcpy(list + len, one.data, one.len);
+        len += one.len;
+    }
+    if (count == 0) return;
+    list[len++] = '>';
+    auto word = [](char c) { return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+    for (u64 at = from; at + name.len <= arena->pos; ++at) {
+        char* text = reinterpret_cast<char*>(arena->base);
+        const u64 end = at + name.len;
+        if (std::memcmp(text + at, name.data, name.len) != 0 || (at > from && (word(text[at - 1]) || text[at - 1] == ':')) ||
+            (end < arena->pos && (word(text[end]) || text[end] == '<'))) {
+            continue;
+        }
+        const u64 rest = arena->pos - end;
+        arena_push(arena, len, 1);
+        std::memmove(text + end + len, text + end, rest);
+        std::memcpy(text + end, list, len);
+        at = end + len - 1;
+    }
+}
+
+// In instance `inst` of a template, as clang-cl writes it: the declaration with the template's own parameters' names,
+// "void ns::S<int *>::m(const T &) const [T = int *]".
+Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena) {
+    const Parser* p = s->p;
+    if (fn != 0 && inst == 0) return plain_pretty_function_text(s, fn, arena);
+    if (fn == 0 || inst == 0) return Str{};
+    // (One with no parameters, its result's words as written: what type names are read from.)
+    if (const Str written = written_pretty_function_text(s, fn, inst, arena); written.len != 0) return written;
+    const Decl& d = p->decls.data[fn];
+    const char* operator_text = d.name >= kNameSpecial ? operator_name_text(d.name) : nullptr;
+    if (d.kind != DeclKind::Function || (d.flags & (kDeclSpecialization | kDeclLambda | kDeclLocal)) || d.name == 0 ||
+        (d.name >= kNameSpecial && operator_text == nullptr && d.name != kNameConstructor && d.name != kNameDestructor)) {
+        return Str{};
+    }
+    // The instances the function is in, the innermost first.
+    u32 chain[8] = {};
+    u32 depth = 0;
+    for (u32 at = inst; at != 0; at = s->insts.data[at].parent) {
+        if (depth == 8 || (s->insts.data[at].flags & (kInstDependent | kInstRaw)) || s->insts.data[at].tmpl == 0) return Str{};
+        chain[depth++] = at;
+    }
+    const bool member = d.scope > 1 && p->scopes.data[d.scope].kind == ScopeKind::Class;
+    const bool structor = d.name == kNameConstructor || d.name == kNameDestructor;
+    const QualType type = decl_type_written(s, fn);
+    const Type ft = type != 0 ? type_of(s, type_of(s, type).canonical) : Type{};
+    if (ft.kind != TypeKind::Function || (ft.flags & (kTypeVariadic | kTypeVolatile | kTypeRefLValue | kTypeRefRValue)) || (!structor && ft.a == 0)) return Str{};
+    u64 start = arena->pos;
+    auto put = [&](Str text) { std::memcpy(arena_push(arena, text.len, 1), text.data, text.len); };
+    bool ok = true;
+    auto put_printed = [&](const char* printed, u32 len) {
+        bool good = len != 0 && len < 512;
+        for (u32 c = 0; c < len && good; ++c) good = printed[c] != '?' && printed[c] != '`';
+        if (good) put(Str{printed, len});
+        ok = ok && good;
+    };
+    auto put_type = [&](QualType t) {
+        char printed[512];  // plain-data-ok: filled up to `len`
+        put_printed(printed, sema_print_type_cxx(s, t, printed, sizeof(printed)));
+    };
+    // (In a member or a friend of a class template, the class's name alone, "S &", is written with its parameters, "S<T, N> &".)
+    auto put_written_type = [&](QualType t) {
+        const u64 from = arena->pos;
+        put_type(t);
+        for (u32 c = 0; c < depth && ok; ++c) {
+            const u32 tmpl = s->insts.data[chain[c]].tmpl;
+            if (p->decls.data[tmpl].kind == DeclKind::ClassTemplate) name_injected_class(s, tmpl, from, arena);
+        }
+    };
+    const u32 declared = member ? member_declaration(s, fn, inst) : fn;
+    if (declared == 0) return Str{};
+    if (member && has_specifier(s, declared, Kw::static_)) put(str_lit("static "));
+    if (member && has_specifier(s, declared, Kw::virtual_)) put(str_lit("virtual "));
+    // The result type, with what is written after the name: "int (*f(char) [T = int])(int)".
+    char after[256];  // plain-data-ok: filled up to `after_len`
+    u32 after_len = 0;
+    if (!structor) {
+        const u64 from = arena->pos;
+        put_written_type(ft.a);
+        const Str result = {reinterpret_cast<const char*>(arena->base) + from, arena->pos - from};
+        u64 inside = 0;
+        for (u64 i = 0; i + 2 < result.len && inside == 0; ++i) {
+            if (result.data[i] == '(' && (result.data[i + 1] == '*' || result.data[i + 1] == '&')) {
+                inside = i + 2;
+                while (inside < result.len && result.data[inside] != ')') ++inside;
+            }
+        }
+        if (inside != 0 && inside < result.len && result.len - inside <= sizeof(after)) {
+            after_len = static_cast<u32>(result.len - inside);
+            std::memcpy(after, result.data + inside, after_len);
+            arena_reset_to(arena, from + inside);
+        } else if (result.len == 8 && std::memcmp(result.data, "decltype", 8) == 0) {
+            put(str_lit("(auto) "));
+        } else if (result.len != 0 && result.data[result.len - 1] != '*' && result.data[result.len - 1] != '&') {
+            put(str_lit(" "));
+        }
+    }
+    Str class_name = {};
+    if (member) {
+        // The class as its instance is written, "ns::S<int *>".
+        const u32 owner = p->scopes.data[d.scope].owner;
+        const bool member_template = p->decls.data[s->insts.data[inst].tmpl].kind == DeclKind::FunctionTemplate;
+        const u32 class_inst = member_template ? s->insts.data[inst].parent : inst;
+        put_type(type_record(s, tag_key(s, owner), class_inst));
+        put(str_lit("::"));
+        class_name = p->decls.data[owner].name != 0 && p->decls.data[owner].name < kNameSpecial ? ident_text(s, p->decls.data[owner].name) : Str{};
+    } else {
+        u32 spaces[16] = {};
+        u32 count = 0;
+        for (u32 sc = d.scope; sc > 1; sc = p->scopes.data[sc].parent) {
+            const u32 owner = p->scopes.data[sc].owner;
+            if (p->scopes.data[sc].kind != ScopeKind::Namespace || owner == 0 || count == 16 || (p->decls.data[owner].flags & kDeclInline)) {
+                arena_reset_to(arena, start);
+                return Str{};
+            }
+            spaces[count++] = owner;
+        }
+        for (u32 i = count; i-- > 0;) {
+            const Decl& scope = p->decls.data[spaces[i]];
+            put(scope.name == 0 || scope.name == kNameAnonNamespace ? str_lit("(anonymous namespace)") : ident_text(s, scope.name));
+            put(str_lit("::"));
+        }
+    }
+    if (structor) {
+        ok = ok && class_name.len != 0;
+        if (d.name == kNameDestructor) put(str_lit("~"));
+        put(class_name);
+    } else if (operator_text != nullptr) {
+        put(str_lit("operator"));
+        put(str_from_cstr(operator_text));
+    } else {
+        put(ident_text(s, d.name));
+    }
+    put(str_lit("("));
+    for (u32 i = 0; i < ft.c; ++i) {
+        if (i != 0) put(str_lit(", "));
+        put_written_type(s->type_lists.data[ft.b + i]);
+    }
+    put(str_lit(")"));
+    if (ft.flags & kTypeConst) put(str_lit(" const"));
+    // " [T = int, N = 3]": every parameter around it, the outermost first. (One with no name is left out.)
+    // (A friend defined in a class template is written with none.)
+    bool any = false;
+    const bool friend_of_template = !member && has_specifier(s, declared, Kw::friend_);
+    for (u32 c = friend_of_template ? 0 : depth; c-- > 0 && ok;) {
+        const Inst in = s->insts.data[chain[c]];
+        u32 params[32];  // plain-data-ok: template_params fills `count`
+        const u32 count = template_params(s, in.tmpl, params, 32);
+        ok = count == in.bind_count;
+        for (u32 i = 0; i < count && ok; ++i) {
+            const Decl& pd = p->decls.data[params[i]];
+            if (pd.name == 0 || pd.name >= kNameSpecial) continue;
+            put(any ? str_lit(", ") : str_lit(" ["));
+            any = true;
+            put(ident_text(s, pd.name));
+            put(str_lit(" = "));
+            char printed[512];  // plain-data-ok: filled up to `len`
+            TArg arg = s->targs.data[in.first_bind + i];
+            // (A value kept with no type is of its parameter's: "7U" of "template <unsigned u>".)
+            if (arg.kind == ArgKind::Value && arg.type == 0 && pd.kind == DeclKind::TemplateValueParam) {
+                const QualType own = decl_type(s, params[i], chain[c]);
+                if (own != 0 && !is_unresolved(s, own)) arg.type = own;
+            }
+            put_printed(printed, sema_print_template_argument_cxx(s, arg, printed, sizeof(printed)));
+        }
+    }
+    if (any) put(str_lit("]"));
+    put(Str{after, after_len});
+    if (!ok) {
+        arena_reset_to(arena, start);
+        return Str{};
+    }
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }
 
@@ -24261,20 +24476,29 @@ bool body_name(Typer* t, u32 node, u32* decl, u32* inst) { return resolve_name(t
 bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, u32* decl, u32* inst) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[found];
-    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    // (A namespace's name: with those a using-directive brings beside it.)
+    u32 heads[8] = {};
+    u32 head_count = 0;
+    if (s->name_from != 0 && p->scopes.data[d.scope].kind == ScopeKind::Namespace) head_count = namespace_overload_heads(s, d.scope, d.name, heads, 8);
+    if (head_count == 0) {
+        const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+        if (latest != nullptr && *latest != 0) heads[head_count++] = *latest;
+    }
     Expr to = {};
     to.type = wanted;
     // A function that is no template, of that very type, is chosen before any template's
     // instance, [over.over]/5: "&H::Send" of "void Send(a, b, c)" beside "template <class T> void
     // Send(a, b, c, const T&)", given to a delegate's "TMemFunPtrType<...>::Type".
     u32 plain = 0;
-    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
-        const Decl& other = p->decls.data[x];
-        if (other.scope != d.scope || other.kind != DeclKind::Function || (other.flags & kDeclTemplated)) continue;
-        QualType type = expr_decl_type(s, x, found_inst);
-        // (Declared again, in its class and where it is defined: one function, of one type. The
-        // first declaration stands for it.)
-        if (type != 0 && !is_unresolved(s, type) && type_without_noexcept(s, canonical(s, type) & ~kQualMask) == type_without_noexcept(s, wanted)) plain = x;
+    for (u32 h = 0; h < head_count; ++h) {
+        for (u32 x = heads[h], steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& other = p->decls.data[x];
+            if (other.scope != p->decls.data[heads[h]].scope || other.kind != DeclKind::Function || (other.flags & kDeclTemplated)) continue;
+            QualType type = expr_decl_type(s, x, found_inst);
+            // (Declared again, in its class and where it is defined: one function, of one type. The
+            // first declaration stands for it.)
+            if (type != 0 && !is_unresolved(s, type) && type_without_noexcept(s, canonical(s, type) & ~kQualMask) == type_without_noexcept(s, wanted)) plain = x;
+        }
     }
     if (plain != 0) {
         *decl = plain;
@@ -24282,18 +24506,28 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
         return true;
     }
     u32 matched = 0;
-    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
-        const Decl& other = p->decls.data[x];
-        if (other.scope != d.scope || other.kind != DeclKind::FunctionTemplate || other.target == 0) continue;
-        u32 made = 0;
-        if (deduce_call(s, x, found_inst, nullptr, 0, &to, kDeduceAddress, &made) != 1 || made == 0) continue;
-        QualType type = expr_decl_type(s, other.target, made);
-        if (type == 0 || is_unresolved(s, type) || type_without_noexcept(s, canonical(s, type) & ~kQualMask) != type_without_noexcept(s, wanted)) continue;
-        // (One declared again is the same function.)
-        if (matched != 0 && (*decl == other.target || *inst == made)) continue;
-        ++matched;
-        *decl = other.target;
-        *inst = made;
+    u32 best = 0;
+    for (u32 h = 0; h < head_count; ++h) {
+        for (u32 x = heads[h], steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& other = p->decls.data[x];
+            if (other.scope != p->decls.data[heads[h]].scope || other.kind != DeclKind::FunctionTemplate || other.target == 0) continue;
+            u32 made = 0;
+            if (deduce_call(s, x, found_inst, nullptr, 0, &to, kDeduceAddress, &made) != 1 || made == 0) continue;
+            QualType type = expr_decl_type(s, other.target, made);
+            if (type == 0 || is_unresolved(s, type) || type_without_noexcept(s, canonical(s, type) & ~kQualMask) != type_without_noexcept(s, wanted)) continue;
+            // (One declared again is the same function.)
+            if (matched != 0 && (*decl == other.target || *inst == made)) continue;
+            // (Of two templates of namespaces, the more specialized, [over.over]/5: "f(T* const&)" of "f(const T&)".)
+            if (matched == 1 && p->scopes.data[d.scope].kind == ScopeKind::Namespace) {
+                const int order = function_template_order(s, best, x, type_of(s, type_of(s, wanted).canonical).c);
+                if (order < 0) continue;
+                if (order > 0) matched = 0;
+            }
+            ++matched;
+            best = x;
+            *decl = other.target;
+            *inst = made;
+        }
     }
     return matched == 1;
 }

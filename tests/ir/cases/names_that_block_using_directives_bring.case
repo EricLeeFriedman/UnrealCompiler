@@ -1,0 +1,52 @@
+// A function's name as a value, in a body with using-directives of its own: what they bring is found beside what the namespaces
+// around have, for functions and templates, and a qualified name looks in its own namespace first.
+namespace c_V {
+inline namespace w {
+int c_g(int) { return 1; }
+}
+int c_g(long) { return 2; }
+}
+namespace c_X {
+int c_g(double) { return 3; }
+}
+template <class T> int c_m(const T&) { return 4; }
+template <class T> int c_m(T* const&) { return 5; }
+namespace c_Y {
+template <class T> int c_m(T** const&) { return 6; }
+}
+int c_q(float) { return 7; }
+namespace c_U {
+int c_q(int) { return 8; }
+}
+namespace c_N {
+using namespace c_U;
+int c_q(float) { return 9; }
+}
+
+int c_functions() {
+    using namespace c_V;
+    using namespace c_X;
+    int (*a)(int) = c_g;
+    int (*b)(long) = c_g;
+    int (*c)(double) = c_g;
+    return a(1) * 100 + b(1) * 10 + c(1);
+}
+
+int c_templates() {
+    using namespace c_Y;
+    int (*a)(int** const&) = c_m;
+    int (*b)(int* const&) = c_m;
+    int (*c)(const int&) = c_m;
+    int** x = nullptr;
+    int* y = nullptr;
+    return a(x) * 100 + b(y) * 10 + c(1);
+}
+
+int c_qualified() {
+    int (*p)(float) = c_N::c_q;
+    return p(1);
+}
+
+int run() {
+    return c_functions() * 10000 + c_templates() * 10 + c_qualified();
+}

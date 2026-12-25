@@ -448,6 +448,7 @@ bool assigns_by_operator(Sema* s, QualType type);  // the same of assigning one,
 // Whether a const object of class `type` is copied, not only one that is not: false of "T(T&)".
 bool copies_from_const(Sema* s, QualType type);
 // Whether class `type` is an aggregate, as __is_aggregate says. False where not told.
+bool class_not_aggregate(Sema* s, QualType type);  // (certainly none)
 bool class_is_aggregate(Sema* s, QualType type);
 // A template argument that is the address of a function template's instance, "&f<A>", of a
 // member function, "&C::f", or a constant holding one: *out a Value with kArgFunction. False if the node is neither.
@@ -1553,6 +1554,7 @@ bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst);
 // Whether a value of type `source` can be assigned to `target` (a reference type for an lvalue),
 // as __is_assignable says: 1, 0, or -1 where that is not decided.
 int assignable_types(Sema* s, QualType target, QualType source);
+bool class_may_use(Sema* s, Entity cls, u32 user);
 int constructing_throws(Sema* s, const QualType* types, u32 count);
 // Whether `type` is trivial (__is_trivial): 1, 0, or -1 where that is not decided.
 int type_is_trivial(Sema* s, QualType type);

@@ -5350,6 +5350,33 @@ static int add_conversions(Set* set, const Expr& arg, QualType self, bool copy_i
 // resolve_constructor, but with `sure`, None only where the class's constructors were all seen
 // and none can take the arguments (not for an aggregate made member by member from braces).
 // (`standard_only`: for "T x = a", see converts_itself.)
+// Whether an object of class `cls`, which has no constructor of its own, is certainly not made by "T(x)" from the elements in the
+// parentheses: it is no aggregate, has none, or x does not convert to the first, its first base or member.
+static bool no_element_takes(Sema* s, Entity cls, const Expr& x) {
+    const Parser* p = s->p;
+    if (cls.inst != 0 && (s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw))) return false;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (x.is_list || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
+    // (Nor from any, where it is no aggregate.)
+    if (class_not_aggregate(s, type_record(s, cls.decl, cls.inst))) return true;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return false;
+    QualType element = count != 0 ? type_record(s, bases[0].decl, bases[0].inst) : 0;
+    for (u32 c = p->decls.data[def].first_child; c != 0 && element == 0; c = p->decls.data[c].next) {
+        const Decl& d = p->decls.data[c];
+        if (d.kind == DeclKind::Class && (d.reserved & kClassAnonymousMember)) return false;
+        if (d.kind != DeclKind::Field || d.name == 0) continue;
+        element = decl_type(s, c, env);
+        if (element == 0) return false;
+    }
+    if (element == 0) return true;
+    const Type first = is_unresolved(s, element) ? Type{} : canonical_type(s, element);
+    return first.kind != TypeKind::None && first.kind != TypeKind::Array && expr_converts(s, x, element) == 0;
+}
+
 static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure, bool standard_only, Weighed weighed) {
     OverloadResult out = {};
     out.kind = Overload::Unknown;
@@ -5674,7 +5701,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                     // (Nor its default constructor where the class is given its own.)
                     if (needed == 0 && argc == 0 && !any_declared) continue;
                 }
-                if (ft.kind == TypeKind::Function && ft.c == 0 && !any_declared) continue;
+                if (ft.kind == TypeKind::Function && ft.c == 0 && !any_declared && (argc == 0 || !(ft.flags & kTypeVariadic))) continue;
                 // (Hidden by one with the same parameters of the class, or of a base it is inherited through. Two
                 // bases side by side each give theirs.)
                 for (u32 i = 0; i < set.list.count; ++i) {
@@ -5892,7 +5919,8 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     u32 explicit_inst = 0;
     const bool explicitly = out.kind == Overload::None && argc == 1 && !args[0].is_list && args[0].type != 0 && canonical_type(s, args[0].type).kind == TypeKind::Record &&
                             class_conversion_to(s, args[0].type, self, &explicit_inst, true) != 0;
-    if (out.kind == Overload::None && !explicitly && !any_declared && !inherits && !braces && !copy_init && argc != 0) {
+    const bool no_element = out.kind == Overload::None && !explicitly && !any_declared && !inherits && !braces && !copy_init && argc == 1 && no_element_takes(s, Entity{c.a, c.d}, args[0]);
+    if (out.kind == Overload::None && !explicitly && !any_declared && !inherits && !braces && !copy_init && argc != 0 && !no_element) {
         // "T(a, b)" of a class with no constructor of its own that none of the ones it is given
         // takes: an aggregate's members made from the arguments.
         out.kind = Overload::Chosen;
@@ -5909,7 +5937,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             const Type given = canonical_type(s, args[i].type);
             class_argument = given.kind == TypeKind::Record && !never_converts(s, Entity{given.a, given.d});
         }
-        out.surely_none = any_declared && !inherits && !copy_init && !class_argument && !(braces && (takes_list || template_lists || std_list_element(s, self) != 0));
+        out.surely_none = (any_declared || inherits || no_element) && !copy_init && !class_argument && !(braces && (takes_list || template_lists || std_list_element(s, self) != 0));
     }
     if (out.kind == Overload::None && !sure) out.kind = Overload::Unknown;  // some constructor is meant: one this did not see
     temp_end(temp);

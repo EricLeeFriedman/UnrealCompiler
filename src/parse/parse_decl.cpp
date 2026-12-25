@@ -368,7 +368,7 @@ static bool names_the_template(Parser* p, u32 first, u32 close, u32 template_qua
 // one partial specialization of E, which links to the others: the class It declared in the
 // specialization whose arguments are written with these tokens, and the scope it is in. 0 if
 // none is (or the name is not written so).
-static u32 declared_in_written_specialization(Parser* p, const NameInfo& n, u32* scope) {
+static u32 declared_in_written_specialization(Parser* p, const NameInfo& n, bool of_enum, u32* scope) {
     u32 t = n.name_tok;
     if (t < 3 || p->toks.data[t - 1].kind != Tok::ColonColon || p->toks.data[t - 2].kind != Tok::Greater) return 0;
     u32 close = t - 2;
@@ -403,7 +403,7 @@ static u32 declared_in_written_specialization(Parser* p, const NameInfo& n, u32*
         bool sure = false;
         if (end >= p->toks.count || !written_so(p, spec, end, open + 1, close, n.template_qualifiers, &sure)) continue;
         if (!sure && (first != 0 || names_the_template(p, open + 1, close, n.template_qualifiers))) continue;
-        const u32 found = find_tag(p, lookup_local(p, candidates[i], n.name), false);
+        const u32 found = find_tag(p, lookup_local(p, candidates[i], n.name), of_enum);
         if (found != 0) {
             first = found;
             *scope = candidates[i];
@@ -431,6 +431,23 @@ static void link_specialization(Parser* p, u32 primary, u32 made) {
     p->scopes.data[primary].first_link = before;
     p->links.data[link].next = p->links.data[last_base].next;
     p->links.data[last_base].next = link;
+}
+
+// For a class scope in an explicit or partial specialization, "R<int>" or its "R<int>::In": the scope of member class `name` of the
+// template's own, "R<T>::In::name". 0 if there is none.
+static u32 general_member_class_scope(Parser* p, u32 scope, u32 name) {
+    const Decl& owner = p->decls.data[p->scopes.data[scope].owner];
+    u32 general = 0;
+    if (owner.flags & kDeclSpecialization) {
+        bool dependent = false;
+        general = owner.target != 0 ? qualifier_scope(p, owner.target, &dependent) : 0;
+        if (general == scope) general = 0;
+    } else if (owner.name != 0 && p->scopes.data[owner.scope].kind == ScopeKind::Class) {
+        general = general_member_class_scope(p, owner.scope, owner.name);
+    }
+    if (general == 0) return 0;
+    const u32 member = find_tag(p, lookup_local(p, general, name), false);
+    return member != 0 ? class_scope_of(p, member) : 0;
 }
 
 // The scopes of the specializations written before class template `tmpl` was defined, where it was only declared, linked from
@@ -556,15 +573,24 @@ static bool written_args_of(Parser* p, u32 last, u32 scope, WrittenArgs* out) {
 // "template <> class R<int>::In { ... }; int R<int>::In::f() { ... }": the scope of the In of that instance alone, where `qualifier_scope`
 // is the template's In's and `outer_last` the last token of what is written before "::In::". 0 if there is none.
 static u32 instance_class_scope(Parser* p, u32 outer_last, u32 qualifier_scope) {
-    WrittenArgs mine = {};
     for (u32 l = p->scopes.data[qualifier_scope].first_link; l != 0; l = p->links.data[l].next) {
         const u32 scope = p->links.data[l].scope;
         const u32 cls = p->scopes.data[scope].kind == ScopeKind::Class ? p->scopes.data[scope].owner : 0;
         if (cls == 0 || !(p->decls.data[cls].reserved & (kClassForInstance | kClassTemplateForInstance))) continue;
         const u32 tok = p->decls.data[cls].tok;
+        if (tok < 2 || p->toks.data[tok - 1].kind != Tok::ColonColon) continue;
+        // (Past the member classes between, the "::N" of "R<int>::N::In".)
+        u32 their_last = tok - 2;
+        u32 my_last = outer_last;
+        while (their_last >= 2 && my_last >= 2 && p->toks.data[their_last].kind == Tok::Identifier && p->toks.data[my_last].kind == Tok::Identifier &&
+               p->toks.data[their_last].ident == p->toks.data[my_last].ident && p->toks.data[their_last - 1].kind == Tok::ColonColon &&
+               p->toks.data[my_last - 1].kind == Tok::ColonColon) {
+            their_last -= 2;
+            my_last -= 2;
+        }
         WrittenArgs theirs = {};
-        if (tok < 2 || p->toks.data[tok - 1].kind != Tok::ColonColon || !written_args_of(p, tok - 2, p->decls.data[cls].scope, &theirs)) continue;
-        if (mine.close == 0 && !written_args_of(p, outer_last, p->scope, &mine)) return 0;
+        WrittenArgs mine = {};
+        if (!written_args_of(p, their_last, p->decls.data[cls].scope, &theirs) || !written_args_of(p, my_last, p->scope, &mine)) continue;
         const u32 saved = p->scope;
         p->scope = mine.scope;  // (where an argument that is an alias's name is looked up)
         const bool same = same_arguments(p, theirs.first, theirs.close, theirs.scope, mine.first, mine.close, mine.scope, false);
@@ -640,6 +666,14 @@ static u32 written_partial_specialization_scope(Parser* p, u32 name_tok, u32 qua
         // "template <> template <class U> int R<int>::In<U>::f()": in the template In of that instance alone.
         const u32 in = instance_class_scope(p, open - 3, qualifier_scope);
         if (in != 0) return in;
+        // "template <class U> int R<int>::In<U>::f()" of a specialization R<int>: in its own template In.
+        const u32 outer = scope_around_nested(p, qualifier_scope);
+        const u32 spec = outer != 0 ? written_specialization_scope(p, open - 1, outer) : 0;
+        if (spec != 0 && spec != outer) {
+            const u32 found = find_tag(p, lookup_local(p, spec, p->toks.data[open - 1].ident), false);
+            const u32 own = found != 0 ? class_scope_of(p, found) : 0;
+            if (own != 0 && own != qualifier_scope) return own;
+        }
     }
     // (Where only specializations define the template, the qualifier leads to the first of them, which links to the others.)
     u32 first = 0;
@@ -670,6 +704,15 @@ static u32 written_partial_specialization_scope(Parser* p, u32 name_tok, u32 qua
         if (first == 0) first = tried;
     }
     return first != 0 && names_the_template(p, open + 1, close, template_qualifiers) ? 0 : first;
+}
+
+// The scope of the specialization that a member defined outside it under a template head is of, as written_partial_specialization_scope has
+// it. *whole where it is a member template of a specialization for one instance, "template <> int R<int>::f(char)" or "template <class U>
+// int R<int>::In::f(U)": that needs no head of its own.
+static u32 specialization_member_scope(Parser* p, u32 name_tok, u32 name, u32 qualifier_scope, u32 template_qualifiers, u32 fixed_qualifiers, bool* whole) {
+    const u32 written = fixed_qualifiers == template_qualifiers ? written_specialization_scope(p, name_tok, qualifier_scope) : 0;
+    for (u32 x = written != 0 ? lookup_local(p, written, name) : 0; x != 0 && !*whole; x = p->decls.data[x].prev_named) *whole = p->decls.data[x].kind == DeclKind::FunctionTemplate;
+    return *whole ? written : written_partial_specialization_scope(p, name_tok, qualifier_scope, template_qualifiers);
 }
 
 // ---- template heads -------------------------------------------------------------------------
@@ -1058,7 +1101,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         u32 inside = n.scope;
         if (!has_args && n.template_qualifiers != 0) {
             u32 declared_in = 0;
-            u32 declared = declared_in_written_specialization(p, n, &declared_in);
+            u32 declared = declared_in_written_specialization(p, n, false, &declared_in);
             if (declared != 0) {
                 found = declared;
                 inside = declared_in;
@@ -1069,7 +1112,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         Scope* r = &p->scopes.data[redirect];
         r->parent = inside;
         r->lexical = outer_scope;
-        if (p->scopes.data[n.scope].flags & kScopeTemplated) r->flags |= kScopeTemplated;
+        if (p->scopes.data[inside].flags & kScopeTemplated) r->flags |= kScopeTemplated;
     }
     p->parent = outer.parent;
     p->orphans = outer.orphans;
@@ -1131,6 +1174,11 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
             if (before == 0 || replaces) p->decls.data[declared].own_scope = class_scope;
             if (replaces) link_specialization(p, class_scope, before);
         }
+    }
+    if (!qualified && name != 0 && p->scopes.data[scope].kind == ScopeKind::Class) {
+        // In a specialization, whose template has a member class of that name too: "R<int>::In::f" is looked up in the template's first.
+        const u32 general = general_member_class_scope(p, scope, name);
+        if (general != 0 && general != class_scope) link_specialization(p, general, class_scope);
     }
     if (name != 0) declare_hidden(p, DeclKind::Class, name, class_scope, cls);
     if (c.is_template && !qualified && p->decls.data[cls].parent != 0) link_earlier_specializations(p, p->decls.data[cls].parent, class_scope);
@@ -1245,7 +1293,19 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
     u32 name = named ? n.name : 0;
     u32 found = find_tag(p, n.decl, true);
     u32 scope = c_tag_scope(p, scope_for_declaration(p, p->scope));
-    if (qualified && n.scope != 0) scope = n.scope;
+    if (qualified && n.scope != 0) {
+        scope = n.scope;
+        if (n.template_qualifiers != 0) {
+            // (Of a partial specialization's, "template <class T> enum A<T*>::E : int { a };": its enumerators are declared in it.)
+            u32 declared_in = 0;
+            if (const u32 declared = declared_in_written_specialization(p, n, true, &declared_in); declared != 0) {
+                found = declared;
+                scope = declared_in;
+            } else if (found != 0 && p->decls.data[found].kind == DeclKind::Enum && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class) {
+                scope = p->decls.data[found].scope;
+            }
+        }
+    }
     ChildList* my_orphans = p->orphans;
     u32 my_parent = p->parent;
     u16 flags = scoped ? kDeclScoped : 0;
@@ -1624,7 +1684,8 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                     u32 specialization = written_specialization_scope(p, n.name_tok, n.scope);
                     if (specialization != 0) p->scopes.data[redirect].parent = specialization;
                 } else if (p->head_count != 0 && n.template_qualifiers != 0 && !d->has_template_args) {
-                    u32 specialization = written_partial_specialization_scope(p, n.name_tok, n.scope, n.template_qualifiers);
+                    bool of_whole = false;
+                    const u32 specialization = specialization_member_scope(p, n.name_tok, n.name, n.scope, n.template_qualifiers, n.fixed_qualifiers, &of_whole);
                     if (specialization != 0) p->scopes.data[redirect].parent = specialization;
                 } else if (p->head_count == 1 && n.template_qualifiers == 0 && !d->has_template_args) {
                     // ("using RI = R<int>; template <class T> int RI::f(T)": a member template of a specialization, its head its own.)
@@ -1871,8 +1932,13 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
         } else if (p->head_count != 0 && d->template_qualifiers != 0 && !d->has_template_args) {
             // (A member of the partial specialization written so is declared in it, beside
             // its declaration in the class.)
-            u32 spec_scope = written_partial_specialization_scope(p, d->name_tok, scope, d->template_qualifiers);
+            bool of_whole = false;
+            const u32 spec_scope = specialization_member_scope(p, d->name_tok, d->name, scope, d->template_qualifiers, d->fixed_qualifiers, &of_whole);
             if (spec_scope != 0) scope = spec_scope;
+            if (of_whole && p->heads.data[p->head_first + p->head_count - 1].empty != 0) {
+                --d->template_qualifiers;
+                --d->fixed_qualifiers;
+            }
         } else if (p->head_count == 1 && d->template_qualifiers == 0 && !d->has_template_args) {
             u32 spec_scope = written_specialization_scope(p, d->name_tok, scope);
             if (spec_scope != 0) scope = spec_scope;

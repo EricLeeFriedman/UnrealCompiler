@@ -1,0 +1,596 @@
+// Members of class templates, partial and explicit specializations and of classes and templates in them, defined outside for one instance or for all.
+namespace fa {
+template<class T> struct A { int f(); static int v; template<class U> int m(U); template<class U> static int w; struct N { int g(); static int nv; template<class U> int h(U); }; template<class U> struct K { int k(); static int kv; }; };
+template<class T> int A<T>::f() { return 1; }
+template<class T> int A<T>::v = 2;
+template<class T> template<class U> int A<T>::m(U) { return 3; }
+template<class T> template<class U> int A<T>::w = 4;
+template<class T> int A<T>::N::g() { return 5; }
+template<class T> int A<T>::N::nv = 6;
+template<class T> template<class U> int A<T>::N::h(U) { return 7; }
+template<class T> template<class U> int A<T>::K<U>::k() { return 8; }
+template<class T> template<class U> int A<T>::K<U>::kv = 9;
+template<> int A<int>::f() { return 11; }
+template<> int A<int>::v = 12;
+template<> template<class U> int A<int>::m(U) { return 13; }
+template<> template<> int A<int>::m(char) { return 113; }
+template<> template<class U> int A<int>::w = 14;
+template<> template<> int A<int>::w<char> = 114;
+template<> int A<int>::N::g() { return 15; }
+template<> int A<int>::N::nv = 16;
+template<> template<class U> int A<int>::N::h(U) { return 17; }
+template<> template<> int A<int>::N::h(char) { return 117; }
+template<> template<> int A<int>::K<char>::k() { return 118; }
+template<> template<> int A<int>::K<char>::kv = 119;
+template<> template<> struct A<int>::K<long> { int k() { return 200; } static int kv; };
+int A<int>::K<long>::kv = 201;
+template<> template<class U> struct A<int>::K<U*> { int k() { return 300; } static inline int kv = 301; };
+int t10() { return (A<int>().f()); }
+int t11() { return (A<int>::v); }
+int t12() { return (A<int>().m(1)); }
+int t13() { return (A<int>().m('c')); }
+int t14() { return (A<int>::w<int>); }
+int t15() { return (A<int>::w<char>); }
+int t16() { return (A<int>::N().g()); }
+int t17() { return (A<int>::N::nv); }
+int t18() { return (A<int>::N().h(1)); }
+int t19() { return (A<int>::N().h('c')); }
+int t20() { return (A<char>().f()); }
+int t21() { return (A<char>::v); }
+int t22() { return (A<char>().m(1)); }
+int t23() { return (A<char>().m('c')); }
+int t24() { return (A<char>::w<int>); }
+int t25() { return (A<char>::w<char>); }
+int t26() { return (A<char>::N().g()); }
+int t27() { return (A<char>::N::nv); }
+int t28() { return (A<char>::N().h(1)); }
+int t29() { return (A<char>::N().h('c')); }
+int t30() { return (A<int>::K<int>().k()); }
+int t31() { return (A<int>::K<char>().k()); }
+int t32() { return (A<int>::K<long>().k()); }
+int t33() { return (A<int>::K<int*>().k()); }
+int t34() { return (A<int>::K<int>::kv); }
+int t35() { return (A<int>::K<char>::kv); }
+int t36() { return (A<int>::K<long>::kv); }
+int t37() { return (A<int>::K<int*>::kv); }
+int t40() { return (A<char>::K<int>().k()); }
+int t41() { return (A<char>::K<char>().k()); }
+int t42() { return (A<char>::K<long>().k()); }
+int t43() { return (A<char>::K<int*>().k()); }
+int t44() { return (A<char>::K<int>::kv); }
+int t45() { return (A<char>::K<char>::kv); }
+int t46() { return (A<char>::K<long>::kv); }
+int t47() { return (A<char>::K<int*>::kv); }
+}
+namespace fb {
+
+template<class T> struct A { int f() { return 1; } struct N { int g() { return 2; } }; };
+template<class T> struct A<T*> { int f(); static int v; template<class U> int m(U); struct N; struct Q { int g(); static int nv; }; template<class U> struct K { int k(); }; enum E : int; int e(); int n(); };
+template<> struct A<int*>::N { int g() { return 30; } char c[3]; };
+template<class T> struct A<T*>::N { int g(); char c[5]; };
+template<class T> int A<T*>::N::g() { return 31; }
+template<> enum A<int*>::E : int { a = 40, b };
+template<class T> enum A<T*>::E : int { b = 50, a };
+template<class T> int A<T*>::e() { return a * 100 + b; }
+template<class T> int A<T*>::n() { return N().g() * 10 + sizeof(N); }
+template<class T> int A<T*>::f() { return 3; }
+template<class T> int A<T*>::v = 4;
+template<class T> template<class U> int A<T*>::m(U) { return 5; }
+template<class T> int A<T*>::Q::g() { return 6; }
+template<class T> int A<T*>::Q::nv = 7;
+template<class T> template<class U> int A<T*>::K<U>::k() { return 8; }
+template<> int A<int*>::f() { return 13; }
+template<> int A<int*>::v = 14;
+template<> template<class U> int A<int*>::m(U) { return 15; }
+template<> template<> int A<int*>::m(char) { return 115; }
+template<> int A<int*>::Q::g() { return 16; }
+template<> int A<int*>::Q::nv = 17;
+template<> template<class U> struct A<char*>::K { int k(); };
+template<> template<class U> int A<char*>::K<U>::k() { return 18; }
+template<> template<> int A<int*>::K<char>::k() { return 118; }
+int t10() { return (A<int*>().f()); }
+int t11() { return (A<int*>::v); }
+int t12() { return (A<int*>().m(1)); }
+int t13() { return (A<int*>().m('c')); }
+int t14() { return (A<int*>().e()); }
+int t15() { return (A<int*>().n()); }
+int t16() { return (A<int*>::Q().g()); }
+int t17() { return (A<int*>::Q::nv); }
+int t18() { return (A<int*>::K<int>().k()); }
+int t19() { return (A<int*>::K<char>().k()); }
+int t20() { return (A<char*>().f()); }
+int t21() { return (A<char*>::v); }
+int t22() { return (A<char*>().m(1)); }
+int t23() { return (A<char*>().m('c')); }
+int t24() { return (A<char*>().e()); }
+int t25() { return (A<char*>().n()); }
+int t26() { return (A<char*>::Q().g()); }
+int t27() { return (A<char*>::Q::nv); }
+int t28() { return (A<char*>::K<int>().k()); }
+int t29() { return (A<char*>::K<char>().k()); }
+int t30() { return (A<long*>().f()); }
+int t31() { return (A<long*>::v); }
+int t32() { return (A<long*>().m(1)); }
+int t33() { return (A<long*>().m('c')); }
+int t34() { return (A<long*>().e()); }
+int t35() { return (A<long*>().n()); }
+int t36() { return (A<long*>::Q().g()); }
+int t37() { return (A<long*>::Q::nv); }
+int t38() { return (A<long*>::K<int>().k()); }
+int t39() { return (A<long*>::K<char>().k()); }
+}
+namespace fc {
+template<class T> struct A { int f() { return 1; } };
+template<class T> struct A<T*> { enum E : int; int e(); };
+template<class T> enum A<T*>::E : int { b = 50, a };
+template<class T> int A<T*>::e() { return a * 100 + b; }
+int t1() { return A<int*>().e() ; }
+int t2() { return A<int*>::a ; }
+}
+namespace fd {
+
+template<class T> struct A { template<class U> struct B { int f(); static int v; struct N { int g(); static int nv; template<class V> int h(V); }; template<class V> int m(V); enum class E : int; int e(); }; };
+template<class T> template<class U> int A<T>::B<U>::f() { return 1; }
+template<class T> template<class U> int A<T>::B<U>::v = 2;
+template<class T> template<class U> int A<T>::B<U>::N::g() { return 3; }
+template<class T> template<class U> int A<T>::B<U>::N::nv = 4;
+template<class T> template<class U> template<class V> int A<T>::B<U>::N::h(V) { return 5; }
+template<class T> template<class U> template<class V> int A<T>::B<U>::m(V) { return 6; }
+template<> template<> enum class A<int>::B<int>::E : int { a = 70 };
+template<class T> template<class U> enum class A<T>::B<U>::E : int { a = 7 };
+template<class T> template<class U> int A<T>::B<U>::e() { return (int)E::a; }
+template<> template<> int A<int>::B<int>::f() { return 10; }
+template<> template<> int A<int>::B<int>::v = 20;
+template<> template<> int A<int>::B<int>::N::g() { return 30; }
+template<> template<> int A<int>::B<int>::N::nv = 40;
+template<> template<> template<class V> int A<int>::B<int>::N::h(V) { return 50; }
+template<> template<> template<> int A<int>::B<int>::N::h(char) { return 51; }
+template<> template<> template<class V> int A<int>::B<int>::m(V) { return 60; }
+template<> template<> template<> int A<int>::B<int>::m(char) { return 61; }
+int t10() { return (A<int>::B<int>().f()); }
+int t11() { return (A<int>::B<int>::v); }
+int t12() { return (A<int>::B<int>().m(1)); }
+int t13() { return (A<int>::B<int>().m('c')); }
+int t14() { return (A<int>::B<int>().e()); }
+int t15() { return (A<int>::B<int>::N().g()); }
+int t16() { return (A<int>::B<int>::N().h(1)); }
+int t17() { return (A<int>::B<int>::N().h('c')); }
+int t18() { return (A<int>::B<int>::N::nv); }
+int t20() { return (A<int>::B<char>().f()); }
+int t21() { return (A<int>::B<char>::v); }
+int t22() { return (A<int>::B<char>().m(1)); }
+int t23() { return (A<int>::B<char>().m('c')); }
+int t24() { return (A<int>::B<char>().e()); }
+int t25() { return (A<int>::B<char>::N().g()); }
+int t26() { return (A<int>::B<char>::N().h(1)); }
+int t27() { return (A<int>::B<char>::N().h('c')); }
+int t28() { return (A<int>::B<char>::N::nv); }
+int t30() { return (A<char>::B<int>().f()); }
+int t31() { return (A<char>::B<int>::v); }
+int t32() { return (A<char>::B<int>().m(1)); }
+int t33() { return (A<char>::B<int>().m('c')); }
+int t34() { return (A<char>::B<int>().e()); }
+int t35() { return (A<char>::B<int>::N().g()); }
+int t36() { return (A<char>::B<int>::N().h(1)); }
+int t37() { return (A<char>::B<int>::N().h('c')); }
+int t38() { return (A<char>::B<int>::N::nv); }
+int t40() { return (A<char>::B<char>().f()); }
+int t41() { return (A<char>::B<char>::v); }
+int t42() { return (A<char>::B<char>().m(1)); }
+int t43() { return (A<char>::B<char>().m('c')); }
+int t44() { return (A<char>::B<char>().e()); }
+int t45() { return (A<char>::B<char>::N().g()); }
+int t46() { return (A<char>::B<char>::N().h(1)); }
+int t47() { return (A<char>::B<char>::N().h('c')); }
+int t48() { return (A<char>::B<char>::N::nv); }
+}
+namespace fe {
+template<class T> struct A { template<class U> struct B { int f() { return 1; } }; template<class U> struct B<U*> { int f(); static int v; }; template<class U> static const int w = 1; template<class U> static const int w<U*> = 2; struct N { template<class U> struct K { int k(); }; template<class U> static const int nw = 3; }; };
+template<class T> template<class U> int A<T>::B<U*>::f() { return 2; }
+template<class T> template<class U> int A<T>::B<U*>::v = 3;
+template<> template<> int A<int>::B<char*>::f() { return 12; }
+template<> template<> int A<int>::B<char*>::v = 13;
+template<> template<> struct A<int>::B<long*> { int f(); static int v; };
+int A<int>::B<long*>::f() { return 14; }
+int A<int>::B<long*>::v = 15;
+template<> template<> struct A<int>::B<long> { int f() { return 16; } };
+template<> template<> const int A<int>::w<char> = 17;
+template<> template<class U> const int A<int>::w<U*> = 18;
+template<> template<> const int A<int>::w<long*> = 19;
+template<class T> template<class U> int A<T>::N::K<U>::k() { return 20; }
+template<> template<> int A<int>::N::K<char>::k() { return 21; }
+template<> template<> struct A<int>::N::K<long> { int k() { return 22; } };
+template<> template<> const int A<int>::N::nw<char> = 23;
+template<> template<class U> struct A<short>::N::K { int k(); };
+template<> template<class U> int A<short>::N::K<U>::k() { return 24; }
+template<> template<> int A<short>::N::K<char>::k() { return 25; }
+template<> struct A<double> { struct N { template<class U> struct K { int k(); }; template<class U> int m(U); }; template<class U> struct B { int f(); }; };
+template<class U> int A<double>::N::K<U>::k() { return 30; }
+template<> int A<double>::N::K<char>::k() { return 31; }
+template<class U> int A<double>::N::m(U) { return 32; }
+template<> int A<double>::N::m(char) { return 33; }
+template<class U> int A<double>::B<U>::f() { return 34; }
+template<> int A<double>::B<char>::f() { return 35; }
+int t10() { return (A<int>::B<int>().f()); }
+int t11() { return (A<int>::B<int*>().f()); }
+int t12() { return (A<int>::B<char*>().f()); }
+int t13() { return (A<int>::B<long*>().f()); }
+int t14() { return (A<int>::B<long>().f()); }
+int t15() { return (A<int>::B<int*>::v); }
+int t16() { return (A<int>::B<char*>::v); }
+int t17() { return (A<int>::B<long*>::v); }
+int t20() { return (A<char>::B<int>().f()); }
+int t21() { return (A<char>::B<int*>().f()); }
+int t22() { return (A<char>::B<char*>().f()); }
+int t23() { return (A<char>::B<long*>().f()); }
+int t24() { return (A<char>::B<long>().f()); }
+int t25() { return (A<char>::B<int*>::v); }
+int t26() { return (A<char>::B<char*>::v); }
+int t27() { return (A<char>::B<long*>::v); }
+int t30() { return (A<int>::w<int>); }
+int t31() { return (A<int>::w<char>); }
+int t32() { return (A<int>::w<int*>); }
+int t33() { return (A<int>::w<long*>); }
+int t34() { return (A<int>::N::nw<int>); }
+int t35() { return (A<int>::N::nw<char>); }
+int t40() { return (A<char>::w<int>); }
+int t41() { return (A<char>::w<char>); }
+int t42() { return (A<char>::w<int*>); }
+int t43() { return (A<char>::w<long*>); }
+int t44() { return (A<char>::N::nw<int>); }
+int t45() { return (A<char>::N::nw<char>); }
+int t50() { return (A<int>::N::K<int>().k()); }
+int t51() { return (A<int>::N::K<char>().k()); }
+int t52() { return (A<int>::N::K<long>().k()); }
+int t60() { return (A<char>::N::K<int>().k()); }
+int t61() { return (A<char>::N::K<char>().k()); }
+int t62() { return (A<char>::N::K<long>().k()); }
+int t70() { return (A<short>::N::K<int>().k()); }
+int t71() { return (A<short>::N::K<char>().k()); }
+int t72() { return (A<short>::N::K<long>().k()); }
+int t80() { return (A<double>::N::K<int>().k()); }
+int t81() { return (A<double>::N::K<char>().k()); }
+int t82() { return (A<double>::N::K<long>().k()); }
+int t1() { return (A<double>::N().m(1)); }
+int t2() { return (A<double>::N().m('c')); }
+int t3() { return (A<double>::B<int>().f()); }
+int t4() { return (A<double>::B<char>().f()); }
+}
+namespace fj {
+template<class T> struct A { struct N { static int v; }; };
+template<> struct A<double> { struct N { static int v; static const int c = 5; static inline int w = 6; int q(); struct O { static int x; int r(); template<class U> int m(U); template<class U> static int y; }; template<class U> int m(U) { return 7; } }; static int z; template<class U> static int y; };
+int A<double>::N::v = 37;
+int A<double>::N::O::x = 38;
+int A<double>::z = 39;
+template<class U> int A<double>::y = 40;
+template<> int A<double>::y<char> = 41;
+template<class U> int A<double>::N::O::y = 42;
+template<> int A<double>::N::O::y<char> = 43;
+template<class U> int A<double>::N::O::m(U) { return 44; }
+template<> int A<double>::N::O::m<char>(char) { return 45; }
+int A<double>::N::O::r() { return 46 + x; }
+int A<double>::N::q() { return 1 + v; }
+int t1() { return (A<double>::N::v); }
+int t2() { return (A<double>::N::w); }
+int t3() { return (A<double>::N().q()); }
+int t4() { return (A<double>::N().m(1)); }
+int t5() { return (A<double>::N::O::x); }
+int t6() { return (A<double>::z); }
+int t7() { return (A<double>::y<int>); }
+int t8() { return (A<double>::y<char>); }
+int t9() { return (A<double>::N::O::y<int>); }
+int t10() { return (A<double>::N::O::y<char>); }
+int t11() { return (A<double>::N::O().m(1)); }
+int t12() { return (A<double>::N::O().m('c')); }
+int t13() { return (A<double>::N::O().r()); }
+int t14() { return (A<double>::N::c); }
+}
+namespace fl {
+template<class T> struct A { enum class E : int; };
+template<class T> struct A<T*> { enum class E : int; int e(); };
+template<class T> enum class A<T*>::E : int { a = 33, b };
+template<class T> enum class A<T>::E : int { a = 17, b };
+template<> enum class A<char*>::E : int { a = 50, b };
+template<> enum class A<char>::E : int { a = 60, b };
+template<class T> int A<T*>::e() { return (int)E::a; }
+int t1() { return (int)A<int>::E::a; }
+int t2() { return (int)A<int*>::E::a; }
+int t3() { return (int)A<char*>::E::a; }
+int t4() { return (int)A<char>::E::a; }
+int t5() { return A<char*>().e(); }
+int t6() { return A<int*>().e(); }
+}
+namespace fn {
+template<class T> struct A { struct N; struct O { struct Q { int q(); }; }; template<class U> struct K; };
+template<class T> struct A<T*> { struct N; struct O { struct Q { int q(); static int qv; }; }; template<class U> struct K; };
+template<class T> int A<T*>::O::Q::q() { return 3; }
+template<class T> int A<T*>::O::Q::qv = 5;
+template<> int A<int*>::O::Q::q() { return 4; }
+template<> int A<int*>::O::Q::qv = 6;
+int t1() { return A<char*>::O::Q().q(); }
+int t2() { return A<int*>::O::Q().q(); }
+int t3() { return A<char*>::O::Q::qv; }
+int t4() { return A<int*>::O::Q::qv; }
+}
+namespace fo {
+template<class T> struct A { struct N; template<class U> struct K; };
+template<class T> struct A<T*> { struct N; template<class U> struct K; };
+template<class T> struct A<T>::N { char c[2]; int g(); };
+template<class T> struct A<T*>::N { char c[3]; int g(); static int nv; template<class U> int h(U); };
+template<> struct A<int*>::N { char c[4]; int g(); static int nv; template<class U> int h(U); };
+int A<int*>::N::g() { return 10 + sizeof(N); }
+int A<int*>::N::nv = 7;
+template<class U> int A<int*>::N::h(U) { return 20 + sizeof(c); }
+template<class T> int A<T*>::N::g() { return 30 + sizeof(N); }
+template<class T> int A<T*>::N::nv = 8;
+template<class T> template<class U> int A<T*>::N::h(U) { return 40 + sizeof(c); }
+int t1() { return A<char*>::N().g(); }
+int t2() { return A<int*>::N().g(); }
+int t3() { return A<char*>::N::nv; }
+int t4() { return A<int*>::N::nv; }
+int t5() { return A<char*>::N().h(1); }
+int t6() { return A<int*>::N().h(1); }
+}
+namespace fp {
+template<class T> struct A { struct N; template<class U> struct K; };
+template<class T> struct A<T*> { struct N; template<class U> struct K; };
+template<class T> template<class U> struct A<T>::K { char c[2]; int k(); static int kv; };
+template<class T> template<class U> struct A<T*>::K { char c[3]; int k(); static int kv; };
+template<> template<class U> struct A<int*>::K { char c[4]; int k(); static int kv; };
+template<> template<class U> int A<int*>::K<U>::k() { return 10 + sizeof(c); }
+template<> template<class U> int A<int*>::K<U>::kv = 7;
+template<class T> template<class U> int A<T*>::K<U>::k() { return 30 + sizeof(c); }
+template<class T> template<class U> int A<T*>::K<U>::kv = 8;
+int t1() { return A<char*>::K<int>().k(); }
+int t2() { return A<int*>::K<int>().k(); }
+int t3() { return A<char*>::K<int>::kv; }
+int t4() { return A<int*>::K<int>::kv; }
+}
+namespace fv {
+template<class T> struct A { struct N; };
+template<class T> struct A<T*> { struct N; };
+template<class T> struct A<T>::N { char c[2]; int g(); };
+template<> struct A<int*>::N { char c[4]; int g(); int g2(); int g3(); int g4() { return sizeof(N); } };
+int A<int*>::N::g() { return 10 + sizeof(N); }
+int A<int*>::N::g2() { return 10 + sizeof(*this); }
+int A<int*>::N::g3() { return 10 + sizeof(A<int*>::N); }
+int t1() { return A<int*>::N().g(); }
+int t2() { return A<int*>::N().g2(); }
+int t3() { return A<int*>::N().g3(); }
+int t4() { return A<int*>::N().g4(); }
+template<class T> struct B { struct N; static int take(N* p); };
+template<class T> struct B<T*> { struct N; static int take(N* p); static N* make(); };
+template<class T> struct B<T>::N { char c[2]; };
+template<> struct B<int*>::N { char c[4]; N* self() { return this; } N& ref() { return *this; } static N copy(const N& o) { return o; } int z; };
+template<class T> int B<T*>::take(N* p) { return p->c[1] + 5; }
+template<class T, class U> constexpr bool same = false; template<class T> constexpr bool same<T, T> = true;
+int t6() { B<int*>::N n{}; return same<decltype(n.self()), decltype(&n)> + 2 * same<decltype(B<int*>::N::copy(n)), B<int*>::N>; }
+}
+namespace fr {
+template<class T> struct A { struct N; int s(); };
+template<> struct A<double> { struct N; int s(); enum class E : int; };
+struct A<double>::N { char c[4]; int g(); static int nv; template<class U> int h(U); };
+int A<double>::N::g() { return 10 + sizeof(N); }
+int A<double>::N::nv = 7;
+template<class U> int A<double>::N::h(U) { return 20 + sizeof(c); }
+int A<double>::s() { return sizeof(N); }
+enum class A<double>::E : int { a = 9 };
+int t2() { return A<double>::N().g(); }
+int t4() { return A<double>::N::nv; }
+int t6() { return A<double>::N().h(1); }
+int t7() { return A<double>().s(); }
+int t8() { return (int)A<double>::E::a; }
+template<> struct A<float> { struct N; int s(); };
+struct A<float>::N { char c[6]; int g(); static int nv; template<class U> int h(U); };
+int A<float>::N::g() { return 10 + sizeof(N); }
+int A<float>::N::nv = 8;
+template<class U> int A<float>::N::h(U) { return 20 + sizeof(c); }
+int A<float>::s() { return sizeof(N); }
+template<class T> struct A<T*> { struct N; int s(); };
+template<class T> struct A<T*>::N { char c[7]; int g(); static int nv; template<class U> int h(U); };
+template<class T> int A<T*>::N::g() { return 10 + sizeof(N); }
+template<class T> int A<T*>::N::nv = 9;
+template<class T> template<class U> int A<T*>::N::h(U) { return 20 + sizeof(c); }
+template<class T> int A<T*>::s() { return sizeof(N); }
+int t20() { return A<float>::N().g() + A<float>::N::nv * 100 + A<float>::N().h(1) * 1000 + A<float>().s() * 100000; }
+int t21() { return A<int*>::N().g() + A<int*>::N::nv * 100 + A<int*>::N().h(1) * 1000 + A<int*>().s() * 100000; }
+int t22() { return A<double>::N().g() + A<double>::N::nv * 100 + A<double>::N().h(1) * 1000 + A<double>().s() * 100000; }
+}
+int run() {
+    if (fa::t10() != 11) return 1;
+    if (fa::t11() != 12) return 2;
+    if (fa::t12() != 13) return 3;
+    if (fa::t13() != 113) return 4;
+    if (fa::t14() != 14) return 5;
+    if (fa::t15() != 114) return 6;
+    if (fa::t16() != 15) return 7;
+    if (fa::t17() != 16) return 8;
+    if (fa::t18() != 17) return 9;
+    if (fa::t19() != 117) return 10;
+    if (fa::t20() != 1) return 11;
+    if (fa::t21() != 2) return 12;
+    if (fa::t22() != 3) return 13;
+    if (fa::t23() != 3) return 14;
+    if (fa::t24() != 4) return 15;
+    if (fa::t25() != 4) return 16;
+    if (fa::t26() != 5) return 17;
+    if (fa::t27() != 6) return 18;
+    if (fa::t28() != 7) return 19;
+    if (fa::t29() != 7) return 20;
+    if (fa::t30() != 8) return 21;
+    if (fa::t31() != 118) return 22;
+    if (fa::t32() != 200) return 23;
+    if (fa::t33() != 300) return 24;
+    if (fa::t34() != 9) return 25;
+    if (fa::t35() != 119) return 26;
+    if (fa::t36() != 201) return 27;
+    if (fa::t37() != 301) return 28;
+    if (fa::t40() != 8) return 29;
+    if (fa::t41() != 8) return 30;
+    if (fa::t42() != 8) return 31;
+    if (fa::t43() != 8) return 32;
+    if (fa::t44() != 9) return 33;
+    if (fa::t45() != 9) return 34;
+    if (fa::t46() != 9) return 35;
+    if (fa::t47() != 9) return 36;
+    if (fb::t10() != 13) return 37;
+    if (fb::t11() != 14) return 38;
+    if (fb::t12() != 15) return 39;
+    if (fb::t13() != 115) return 40;
+    if (fb::t14() != 4041) return 41;
+    if (fb::t15() != 303) return 42;
+    if (fb::t16() != 16) return 43;
+    if (fb::t17() != 17) return 44;
+    if (fb::t18() != 8) return 45;
+    if (fb::t19() != 118) return 46;
+    if (fb::t20() != 3) return 47;
+    if (fb::t21() != 4) return 48;
+    if (fb::t22() != 5) return 49;
+    if (fb::t23() != 5) return 50;
+    if (fb::t24() != 5150) return 51;
+    if (fb::t25() != 315) return 52;
+    if (fb::t26() != 6) return 53;
+    if (fb::t27() != 7) return 54;
+    if (fb::t28() != 18) return 55;
+    if (fb::t29() != 18) return 56;
+    if (fb::t30() != 3) return 57;
+    if (fb::t31() != 4) return 58;
+    if (fb::t32() != 5) return 59;
+    if (fb::t33() != 5) return 60;
+    if (fb::t34() != 5150) return 61;
+    if (fb::t35() != 315) return 62;
+    if (fb::t36() != 6) return 63;
+    if (fb::t37() != 7) return 64;
+    if (fb::t38() != 8) return 65;
+    if (fb::t39() != 8) return 66;
+    if (fc::t1() != 5150) return 67;
+    if (fc::t2() != 51) return 68;
+    if (fd::t10() != 10) return 69;
+    if (fd::t11() != 20) return 70;
+    if (fd::t12() != 60) return 71;
+    if (fd::t13() != 61) return 72;
+    if (fd::t14() != 70) return 73;
+    if (fd::t15() != 30) return 74;
+    if (fd::t16() != 50) return 75;
+    if (fd::t17() != 51) return 76;
+    if (fd::t18() != 40) return 77;
+    if (fd::t20() != 1) return 78;
+    if (fd::t21() != 2) return 79;
+    if (fd::t22() != 6) return 80;
+    if (fd::t23() != 6) return 81;
+    if (fd::t24() != 7) return 82;
+    if (fd::t25() != 3) return 83;
+    if (fd::t26() != 5) return 84;
+    if (fd::t27() != 5) return 85;
+    if (fd::t28() != 4) return 86;
+    if (fd::t30() != 1) return 87;
+    if (fd::t31() != 2) return 88;
+    if (fd::t32() != 6) return 89;
+    if (fd::t33() != 6) return 90;
+    if (fd::t34() != 7) return 91;
+    if (fd::t35() != 3) return 92;
+    if (fd::t36() != 5) return 93;
+    if (fd::t37() != 5) return 94;
+    if (fd::t38() != 4) return 95;
+    if (fd::t40() != 1) return 96;
+    if (fd::t41() != 2) return 97;
+    if (fd::t42() != 6) return 98;
+    if (fd::t43() != 6) return 99;
+    if (fd::t44() != 7) return 100;
+    if (fd::t45() != 3) return 101;
+    if (fd::t46() != 5) return 102;
+    if (fd::t47() != 5) return 103;
+    if (fd::t48() != 4) return 104;
+    if (fe::t10() != 1) return 105;
+    if (fe::t11() != 2) return 106;
+    if (fe::t12() != 12) return 107;
+    if (fe::t13() != 14) return 108;
+    if (fe::t14() != 16) return 109;
+    if (fe::t15() != 3) return 110;
+    if (fe::t16() != 13) return 111;
+    if (fe::t17() != 15) return 112;
+    if (fe::t20() != 1) return 113;
+    if (fe::t21() != 2) return 114;
+    if (fe::t22() != 2) return 115;
+    if (fe::t23() != 2) return 116;
+    if (fe::t24() != 1) return 117;
+    if (fe::t25() != 3) return 118;
+    if (fe::t26() != 3) return 119;
+    if (fe::t27() != 3) return 120;
+    if (fe::t30() != 1) return 121;
+    if (fe::t31() != 17) return 122;
+    if (fe::t32() != 18) return 123;
+    if (fe::t33() != 19) return 124;
+    if (fe::t34() != 3) return 125;
+    if (fe::t35() != 23) return 126;
+    if (fe::t40() != 1) return 127;
+    if (fe::t41() != 1) return 128;
+    if (fe::t42() != 2) return 129;
+    if (fe::t43() != 2) return 130;
+    if (fe::t44() != 3) return 131;
+    if (fe::t45() != 3) return 132;
+    if (fe::t50() != 20) return 133;
+    if (fe::t51() != 21) return 134;
+    if (fe::t52() != 22) return 135;
+    if (fe::t60() != 20) return 136;
+    if (fe::t61() != 20) return 137;
+    if (fe::t62() != 20) return 138;
+    if (fe::t70() != 24) return 139;
+    if (fe::t71() != 25) return 140;
+    if (fe::t72() != 24) return 141;
+    if (fe::t80() != 30) return 142;
+    if (fe::t81() != 31) return 143;
+    if (fe::t82() != 30) return 144;
+    if (fe::t1() != 32) return 145;
+    if (fe::t2() != 33) return 146;
+    if (fe::t3() != 34) return 147;
+    if (fe::t4() != 35) return 148;
+    if (fj::t1() != 37) return 149;
+    if (fj::t2() != 6) return 150;
+    if (fj::t3() != 38) return 151;
+    if (fj::t4() != 7) return 152;
+    if (fj::t5() != 38) return 153;
+    if (fj::t6() != 39) return 154;
+    if (fj::t7() != 40) return 155;
+    if (fj::t8() != 41) return 156;
+    if (fj::t9() != 42) return 157;
+    if (fj::t10() != 43) return 158;
+    if (fj::t11() != 44) return 159;
+    if (fj::t12() != 45) return 160;
+    if (fj::t13() != 84) return 161;
+    if (fj::t14() != 5) return 162;
+    if (fl::t1() != 17) return 163;
+    if (fl::t2() != 33) return 164;
+    if (fl::t3() != 50) return 165;
+    if (fl::t4() != 60) return 166;
+    if (fl::t5() != 50) return 167;
+    if (fl::t6() != 33) return 168;
+    if (fn::t1() != 3) return 169;
+    if (fn::t2() != 4) return 170;
+    if (fn::t3() != 5) return 171;
+    if (fn::t4() != 6) return 172;
+    if (fo::t1() != 33) return 173;
+    if (fo::t2() != 14) return 174;
+    if (fo::t3() != 8) return 175;
+    if (fo::t4() != 7) return 176;
+    if (fo::t5() != 43) return 177;
+    if (fo::t6() != 24) return 178;
+    if (fp::t1() != 33) return 179;
+    if (fp::t2() != 14) return 180;
+    if (fp::t3() != 8) return 181;
+    if (fp::t4() != 7) return 182;
+    if (fv::t1() != 14) return 183;
+    if (fv::t2() != 14) return 184;
+    if (fv::t3() != 14) return 185;
+    if (fv::t4() != 4) return 186;
+    if (fv::t6() != 3) return 187;
+    if (fr::t2() != 14) return 188;
+    if (fr::t4() != 7) return 189;
+    if (fr::t6() != 24) return 190;
+    if (fr::t7() != 4) return 191;
+    if (fr::t8() != 9) return 192;
+    if (fr::t20() != 626816) return 193;
+    if (fr::t21() != 727917) return 194;
+    if (fr::t22() != 424714) return 195;
+    return 0;
+}

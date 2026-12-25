@@ -469,12 +469,18 @@ u32 own_member_template_inst(Sema* s, u32 function);
 
 }  // namespace
 
+static bool args_before(Sema* s, u32 tok, u32* first, u32* end);
+
 // The template arguments of the qualifier of a member defined outside its class, "C<A, B>::f":
 // the token after its '<' and its '>'. False if the qualifier has none.
 bool qualifier_args(Sema* s, u32 member, u32* first, u32* end) {
     u32 tok = s->p->decls.data[member].tok;
     // (A destructor's name is after its "~": "LeafNode<bool, Log2Dim>::~LeafNode()".)
     if (tok > 0 && tok_is(s, tok - 1, Tok::Tilde)) --tok;
+    return args_before(s, tok, first, end);
+}
+
+static bool args_before(Sema* s, u32 tok, u32* first, u32* end) {
     if (tok < 3 || !tok_is(s, tok - 1, Tok::ColonColon) || !tok_is(s, tok - 2, Tok::Greater)) return false;
     u32 depth = 0;
     for (u32 t = tok - 2, steps = 0; t > 0 && steps < 512; --t, ++steps) {
@@ -488,6 +494,13 @@ bool qualifier_args(Sema* s, u32 member, u32* first, u32* end) {
         }
     }
     return false;
+}
+
+// The template arguments of the class around the member class that qualifies a member, "int" of "C<int>::N::f".
+static bool args_before_member_class(Sema* s, u32 member, u32* first, u32* end) {
+    u32 tok = s->p->decls.data[member].tok;
+    while (tok >= 3 && tok_is(s, tok - 1, Tok::ColonColon) && tok_at(s, tok - 2).kind == Tok::Identifier) tok -= 2;
+    return tok != s->p->decls.data[member].tok && args_before(s, tok, first, end);
 }
 
 // Whether a member defined outside its class is of the class template itself, "C<T, N>::f",
@@ -552,6 +565,13 @@ static bool qualifier_is_spec(Sema* s, u32 member, u32 spec) {
 
 static u32 template_scope_of_partial(Sema* s, u32 cls);
 
+// Whether `cls` is a class template's class, or a member class of one.
+static bool in_a_class_template(Sema* s, u32 cls) {
+    if (cls == 0) return false;
+    const u32 flags = s->p->decls.data[cls].flags;
+    return (flags & kDeclTemplated) != 0 || (!(flags & (kDeclSpecialization | kDeclLocal)) && decl_is_dependent(s, cls));
+}
+
 // Whether function template explicit specialization `spec` is the template's instance `inst`:
 // the instance its arguments make has the same ones (kept, by the specialization). True if
 // which instance it is is not known.
@@ -560,7 +580,7 @@ static bool specializes(Sema* s, u32 spec, u32 inst) {
     const Parser* p = s->p;
     const Scope& scope = p->scopes.data[p->decls.data[spec].scope];
     u32 owner = s->insts.data[inst].parent;
-    if (owner != 0 && scope.kind == ScopeKind::Class && scope.owner != 0 && (p->decls.data[scope.owner].flags & kDeclTemplated)) {
+    if (owner != 0 && scope.kind == ScopeKind::Class && in_a_class_template(s, scope.owner)) {
         // Written in a class template, "template <> void SkipItem<FMarshalledText>()" in
         // TSerializer<Version>: an instance of the member template of the class's instance,
         // which is the instance's own.
@@ -698,8 +718,7 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
     // (Or of a class inside a class template, "template <> int C<int>::Inner::f()", or in a partial specialization or a
     // member class defined for one instance, "template <> int S<char *>::N::f()".)
     const u32 member_of = inst != 0 && !is_template && p->scopes.data[pd.scope].kind == ScopeKind::Class ? p->scopes.data[pd.scope].owner : 0;
-    bool in_class_template = member_of != 0 && ((p->decls.data[member_of].flags & kDeclTemplated) != 0 ||
-                                                (!(p->decls.data[member_of].flags & (kDeclSpecialization | kDeclLocal)) && decl_is_dependent(s, member_of)));
+    bool in_class_template = in_a_class_template(s, member_of);
     const u32 primary_scope = member_of != 0 ? template_scope_of_partial(s, member_of) : 0;
     if (in_class_template || primary_scope != 0) {
         // A member of a class template's instance that the program defines for that instance
@@ -723,9 +742,10 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         // not made here from the template's body.)
         if (declared != 0) return declared;
     }
-    bool in_class_template_instance = is_template && inst != 0 && s->insts.data[inst].parent != 0 && p->scopes.data[pd.scope].kind == ScopeKind::Class &&
-                                      p->scopes.data[pd.scope].owner != 0 &&
-                                      ((p->decls.data[p->scopes.data[pd.scope].owner].flags & kDeclTemplated) != 0 || template_scope_of_partial(s, p->scopes.data[pd.scope].owner) != 0);
+    // (Or of a class inside one, "template <> template <class U> int A<int>::N::f(U)".)
+    const u32 template_of = is_template && inst != 0 && s->insts.data[inst].parent != 0 && p->scopes.data[pd.scope].kind == ScopeKind::Class ? p->scopes.data[pd.scope].owner : 0;
+    const bool in_class_template_instance = in_a_class_template(s, template_of) || template_scope_of_partial(s, template_of) != 0;
+    const bool in_member_class = in_class_template_instance && !(p->decls.data[template_of].flags & (kDeclTemplated | kDeclSpecialization));
     if (in_class_template_instance) {
         // A member template of a class template's instance that the program specializes for
         // that instance ("template <> template <int N> int TA<S>::init() { ... }"): that
@@ -815,6 +835,7 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
         // (So is a member template's written for a partial specialization: "template <class C>
         // auto B<O, void>::Then(C&&)" is not B<O, L>'s "Then".)
         if (is_template && !in_class_template && class_templated && !qualifier_is_primary(s, xd.kind == DeclKind::FunctionTemplate ? xd.target : x)) continue;
+        if (in_member_class && xd.kind == DeclKind::FunctionTemplate && xd.target != 0 && own_member_template_inst(s, xd.target) != 0) continue;
         // (A partial specialization whose scope "A<T>::" names, the template being only
         // declared, holds what is written for its fellow specializations too: its own are
         // those written with its arguments.)
@@ -16195,6 +16216,33 @@ void typer_begin(Sema* s, Typer* t, u32 function) {
     }
 }
 
+// Class `cls` of a class template, the template's own or one in it ("S<T>::N"), as `in` has it, an instance that a partial specialization
+// makes: the specialization, or its own class of that name. 0 if it has none.
+static u32 class_as_specialized(Sema* s, u32 cls, const Inst& in) {
+    const Parser* p = s->p;
+    if (tag_key(s, p->decls.data[in.tmpl].target) == tag_key(s, cls)) return in.pattern;
+    const Decl& named = p->decls.data[cls];
+    const Scope& around = p->scopes.data[named.scope];
+    if (around.kind != ScopeKind::Class || around.owner == 0 || named.name == 0) return 0;
+    const u32 outer = class_as_specialized(s, around.owner, in);
+    const u32 own_scope = outer != 0 ? p->decls.data[outer].own_scope : 0;
+    const u32* member = own_scope != 0 ? p->names.find((u64{own_scope} << 32) | named.name) : nullptr;
+    return member != nullptr && p->decls.data[*member].kind == DeclKind::Class ? *member : 0;
+}
+
+// The type of class `cls`, written inside a class template, in its instance `inst`. (Of one defined for an instance of a partial
+// specialization, "template <> struct C<int*>::N", which is placed among the template's own: the specialization's N.)
+static QualType member_class_record(Sema* s, u32 cls, u32 inst) {
+    const Parser* p = s->p;
+    const u32 key = tag_key(s, cls);
+    const Inst in = s->insts.data[inst];
+    if (in.tmpl != 0 && in.pattern != 0 && p->decls.data[in.tmpl].kind == DeclKind::ClassTemplate && (p->decls.data[in.pattern].flags & kDeclSpecialization) &&
+        (p->decls.data[cls].reserved & kClassForInstance)) {
+        if (const u32 own = class_as_specialized(s, key, in); own != 0) return type_record(s, tag_key(s, own), inst);
+    }
+    return type_record(s, key, inst);
+}
+
 // The typer for the body of `function` in instance `inst`: a function template's instance, or
 // the instance of the class template the function is a member of.
 void typer_begin_inst(Sema* s, Typer* t, u32 function, u32 inst) {
@@ -16220,24 +16268,11 @@ void typer_begin_inst(Sema* s, Typer* t, u32 function, u32 inst) {
                 continue;
             }
             if (p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate) continue;
-            u32 made_from = in.pattern;
-            if (tag_key(s, p->decls.data[in.tmpl].target) != tag_key(s, primary_cls)) {
-                // (Or a class in the template, "template <> int S<char *>::N::f()": the partial specialization's own
-                // class of that name.)
-                const Decl& named = p->decls.data[primary_cls];
-                const Scope& around = p->scopes.data[named.scope];
-                const u32 own_scope = p->decls.data[in.pattern].own_scope;
-                if (around.kind != ScopeKind::Class || around.owner == 0 || own_scope == 0 || named.name == 0 ||
-                    tag_key(s, p->decls.data[in.tmpl].target) != tag_key(s, around.owner)) {
-                    continue;
-                }
-                const u32* member = p->names.find((u64{own_scope} << 32) | named.name);
-                if (member == nullptr || p->decls.data[*member].kind != DeclKind::Class) continue;
-                made_from = *member;
-            }
+            const u32 made_from = class_as_specialized(s, primary_cls, in);
+            if (made_from == 0) continue;
             partial_inst = i;
             t->cls = made_from;
-                    t->partial_member = true;
+            t->partial_member = true;
         }
     }
     // The class's own instance: the one, among `inst` and those around it, the class is the
@@ -16286,7 +16321,7 @@ void typer_begin_inst(Sema* s, Typer* t, u32 function, u32 inst) {
         for (u32 k = 0; k < in->arg_count && arguments_known; ++k) arguments_known = !arg_is_dependent(s, s->targs.data[in->first_arg + k]);
         if (arguments_known) {
             t->this_known = true;
-            t->this_type = type_record(s, tag_key(s, t->cls), cls_inst);
+            t->this_type = member_class_record(s, t->cls, cls_inst);
         }
     }
 }
@@ -16305,12 +16340,16 @@ u32 own_member_template_inst(Sema* s, u32 function) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[function];
     const DeclKind template_kind = d.parent != 0 ? p->decls.data[d.parent].kind : DeclKind::None;
-    if ((template_kind != DeclKind::FunctionTemplate && template_kind != DeclKind::VarTemplate) || qualifier_is_primary(s, function)) return 0;
+    if (template_kind != DeclKind::FunctionTemplate && template_kind != DeclKind::VarTemplate) return 0;
     // (Its qualifier's arguments name none of the template parameters: not a partial
     // specialization's, "template <class T> template <int N> int TA<T*>::init()".)
     u32 first = 0;
     u32 end = 0;
-    if (!qualifier_args(s, function, &first, &end)) return 0;
+    if (qualifier_args(s, function, &first, &end)) {
+        if (qualifier_is_primary(s, function)) return 0;
+    } else if (!args_before_member_class(s, function, &first, &end)) {
+        return 0;
+    }
     for (u32 t = first; t < end; ++t) {
         u32 ref = tok_at(s, t).kind == Tok::Identifier ? p->tok_ref.data[t] : 0;
         DeclKind kind = ref != 0 ? p->decls.data[ref].kind : DeclKind::None;
@@ -22972,7 +23011,10 @@ u32 specialized_member_template(Sema* s, u32 spec, u32 owner, u32* inst) {
     if (owner != 0) {
         u32 pattern = s->insts.data[owner].pattern;
         // (Or in a partial specialization's.)
-        if (pattern != 0 && p->decls.data[pattern].kind == DeclKind::Class && p->decls.data[pattern].own_scope != 0 &&
+        // (One of a member class of it, "template <> void A<char>::N::f(int)", is written in that class.)
+        bool inside = false;
+        for (u32 sc = d.scope; sc != 0 && !inside && p->scopes.data[sc].kind == ScopeKind::Class; sc = p->decls.data[p->scopes.data[sc].owner].scope) inside = p->scopes.data[sc].owner == pattern;
+        if (pattern != 0 && !inside && p->decls.data[pattern].kind == DeclKind::Class && p->decls.data[pattern].own_scope != 0 &&
             (is_explicit_specialization(s, pattern) || template_scope_of_partial(s, pattern) != 0)) {
             home = p->decls.data[pattern].own_scope;
         }
@@ -23012,6 +23054,7 @@ u32 specialized_member_template(Sema* s, u32 spec, u32 owner, u32* inst) {
 }
 Expr expr_operator_builtin(Sema* s, Tok op, const Expr* operands) { return builtin_binary(s, op, operands[0], operands[1]); }
 u32 specialized_member_inst(Sema* s, u32 fn) { return member_specialization_inst(s, fn); }
+QualType member_class_type(Sema* s, u32 cls, u32 inst) { return member_class_record(s, cls, inst); }
 u32 member_template_specialization_inst(Sema* s, u32 function) { return own_member_template_inst(s, function); }
 
 OverloadResult body_constructor(Typer* t, QualType type, u32 init, bool direct) { return constructor_for(t, type, init, direct, 0); }

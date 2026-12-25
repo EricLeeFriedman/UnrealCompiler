@@ -3918,6 +3918,7 @@ void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assi
 }
 
 static bool member_of_explicit_specialization(Sema* s, u32 decl, u32 inst = 0);
+static bool has_template_parameters(const Parser* p, u32 var);
 static bool gnu_attribute(Sema* s, u32 decl, Str word);
 const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat);
 // Whether the function `definition`, in `inst`, is generated only where it is used: one that
@@ -27795,6 +27796,8 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
 // one, "bool M<float, 3>::Saved::needed() {...}".
 static bool member_of_explicit_specialization(Sema* s, u32 decl, u32 inst) {
     const Parser* p = s->p;
+    // (A variable template's instance is made wherever it is used, whatever class the template is a member of.)
+    if (inst != 0 && s->insts.data[inst].tmpl != 0 && p->decls.data[s->insts.data[inst].tmpl].kind == DeclKind::VarTemplate) return false;
     const Decl& d = p->decls.data[decl];
     u32 scope = d.scope;
     if (inst != 0 && p->scopes.data[scope].kind == ScopeKind::Class && p->scopes.data[scope].owner != 0) {
@@ -27816,7 +27819,11 @@ static bool member_of_explicit_specialization(Sema* s, u32 decl, u32 inst) {
         if (owner == 0) return false;
         if (p->decls.data[owner].reserved & kClassForInstance) return true;  // "template <> class R<int>::In { ... };"
         if (p->decls.data[owner].flags & (kDeclSpecialization | kDeclTemplated)) {
-            return !(p->decls.data[owner].flags & kDeclTemplated) && is_explicit_specialization(s, owner);
+            const Decl& od = p->decls.data[owner];
+            if (od.flags & kDeclTemplated) return false;
+            // (Or of a member template's, "template <> template <> struct A<int>::K<long> { ... };".)
+            const bool outside = p->scopes.data[od.scope].kind == ScopeKind::Class && od.parent != p->scopes.data[od.scope].owner;
+            return is_explicit_specialization(s, owner) || (outside && !has_template_parameters(p, owner));
         }
         scope = p->decls.data[owner].scope;
     }

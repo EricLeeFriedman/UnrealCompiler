@@ -116,7 +116,13 @@ u32 param_depth(Sema* s, u32 param) {
     }
     // A member template defined outside a class the program specializes itself,
     // "template <class U> void A<int>::f(U)": that class is a level too, which no head names.
-    for (u32 sc = home; !through_home && sc > 1 && p->scopes.data[sc].kind == ScopeKind::Class; sc = p->scopes.data[sc].parent) {
+    // (A plain class in it, the N of "template <class U> void A<int>::N::f(U)", is none.)
+    u32 level = home;
+    while (!through_home && level > 1 && p->scopes.data[level].kind == ScopeKind::Class && p->scopes.data[level].owner != 0 &&
+           !(p->decls.data[p->scopes.data[level].owner].flags & (kDeclSpecialization | kDeclTemplated))) {
+        level = p->decls.data[p->scopes.data[level].owner].scope;
+    }
+    for (u32 sc = level; !through_home && sc > 1 && p->scopes.data[sc].kind == ScopeKind::Class; sc = p->scopes.data[sc].parent) {
         u32 cls = p->scopes.data[sc].owner;
         // (Not one whose scope only stands in for a template that is never defined, reached by
         // a partial specialization's member, "template <class... T, int... I> template <class
@@ -8207,7 +8213,9 @@ static u32 member_class_template_specialization(Sema* s, u32 tmpl, u32 parent) {
     gather_outside_templates(s);
     for (u32 x : s->outside_templates) {
         const Decl& xd = p->decls.data[x];
-        if (x == tmpl || xd.kind != DeclKind::ClassTemplate || xd.name != primary.name || xd.scope != primary.scope) continue;
+        if (x == tmpl || xd.kind != DeclKind::ClassTemplate || xd.name != primary.name) continue;
+        // (A partial specialization's, "template <> template <class U> struct A<int*>::B { ... };", is filed with the template's own.)
+        if (xd.scope != primary.scope && p->decls.data[p->scopes.data[xd.scope].owner].name != p->decls.data[p->scopes.data[primary.scope].owner].name) continue;
         if (declared_for_instance(s, x, parent)) return x;
     }
     return 0;

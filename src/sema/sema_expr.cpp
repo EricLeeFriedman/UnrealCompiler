@@ -16834,7 +16834,6 @@ bool no_such_member(Sema* s, const Type& oc, u32 tok) {
 
 static int deduced_class_made(Typer* t, u32 node, u32 first, bool braces) {
     const Expr made = type_expr(t, node, 0);
-    if (t->invalid) return 0;
     return made.type != 0 && made.category == kPrvalue ? deduced_type_made(t, made.type, first, braces) : -1;
 }
 
@@ -17360,6 +17359,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     }
                     if (all <= 0) return all;
                     if (type_expr(t, node, 0).type != 0) return deduced_class_made(t, node, operand, false) == 0 ? 0 : 1;
+                    if (t->invalid) return 0;
                     return deduced_class_fails(t, n.first, operand) ? 0 : -1;
                 }
                 if (target == 0 && operand != 0 && p->nodes.data[operand].next == 0 && p->nodes.data[operand].kind == NodeKind::InitList &&
@@ -17376,6 +17376,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     }
                     if (all <= 0) return all;
                     if (type_expr(t, node, 0).type != 0) return deduced_class_made(t, node, p->nodes.data[operand].first, true) == 0 ? 0 : 1;
+                    if (t->invalid) return 0;
                     // (No guide nor constructor takes them: "ref_view{std::move(v)}" of an
                     // rvalue, which ref_view's guide takes only as an lvalue.)
                     return deduced_class_fails(t, n.first, p->nodes.data[operand].first) ? 0 : -1;

@@ -524,8 +524,6 @@ bool template_takes_better(Sema* s, u32 function, const Expr* operands, QualType
 bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, bool* templates);
 // Whether std::is_constructible<cls, the type of `arg`> holds, as arg is an expression: 1 or 0, -1 if not decided.
 int class_constructible_from(Sema* s, QualType cls, const Expr& arg);
-// __is_trivially_copyable(cls); false where that is not known.
-bool class_trivially_copyable(Sema* s, QualType cls);
 // std::strong_ordering and its kin, by name: the class <compare> declares, or 0.
 QualType std_ordering(Sema* s, Str name);
 // The value of the expression at `node` as a double, where it is a number the evaluator works out:

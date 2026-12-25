@@ -28144,7 +28144,8 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
 
 // What a base, or the whole object of a constructor that hands it to another, is given in a constructor's initializer `init` when that
 // is a value of the class itself, "B(make())" or "B(B(1))", or what an object of another class converts to by a conversion function:
-// the expression. 0: something else, or a class that is copied as its bytes, where no one can tell.
+// the expression, where the class has virtual bases. 0: something else, or a class that has none: the value is made in place
+// ([dcl.init.general]; clang moves an object of its own there).
 static u32 whole_value_given(Emit* e, QualType type, u32 init) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -28154,7 +28155,7 @@ static u32 whole_value_given(Emit* e, QualType type, u32 init) {
     const NodeKind only = p->nodes.data[n.first].kind;
     if (only == NodeKind::InitList || only == NodeKind::Pack) return 0;
     const RecordLayout* layout = plain_layout(s, type);
-    if (layout == nullptr || (layout->vbase_count == 0 && class_trivially_copyable(s, type))) return 0;
+    if (layout == nullptr || layout->vbase_count == 0) return 0;
     const Expr given = body_expr(&e->typer, n.first);
     if (given.type == 0 || is_unresolved(s, given.type) || canonical_type(s, given.type).kind != TypeKind::Record) return 0;
     const bool same = (canonical(s, given.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask);
@@ -28185,18 +28186,17 @@ static u32 whole_value_given(Emit* e, QualType type, u32 init) {
 }
 
 // A base at `to`, or the whole object where `delegate`, made from `value` (whole_value_given): an object of its own that is moved
-// there, as clang has it. What makes a whole object writes its virtual bases and its tables, which are not the base's to write.
+// there, as clang has it. What makes a whole object writes its virtual bases too, which are not where the base alone would have them.
 static void part_from_value(Emit* e, QualType type, u32 value, bool delegate, Str to) {
     Sema* s = e->s;
     const RecordLayout* layout = plain_layout(s, type);
-    const bool vbases = layout->vbase_count != 0;
     const Str made = temp_slot(e, layout->size, layout->align);
     construct_into(e, type, value, false, made);
     if (e->why != nullptr) return;
     push_temp(e, made, type);
     const bool moving = e->moving;
     e->moving = true;
-    if (delegate && vbases) {
+    if (delegate) {
         // (Its virtual bases are made only where the object is a whole one.)
         ensure_block(e);
         const Str whole = temp_name(e);
@@ -28216,7 +28216,7 @@ static void part_from_value(Emit* e, QualType type, u32 value, bool delegate, St
         branch(e, done);
         begin_block(e, done);
     } else {
-        e->part = !delegate;
+        e->part = true;
         e->copy_nonconst = true;
         copy_object(e, to, made, type, false, 0);
     }

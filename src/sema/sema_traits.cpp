@@ -3650,12 +3650,6 @@ int class_constructible_from(Sema* s, QualType cls, const Expr& arg) {
     return value.bits != 0 ? 1 : 0;
 }
 
-bool class_trivially_copyable(Sema* s, QualType cls) {
-    Value value = {};
-    Why why = Why::None;
-    return trait_value(s, Trait::IsTriviallyCopyable, &cls, 1, &value, &why) && value.bits != 0;
-}
-
 bool trait_is_a_number(Sema* s, u32 tok) {
     Trait trait = trait_of(s, tok_at(s, tok).ident);
     return trait == Trait::ArrayRank || trait == Trait::ArrayExtent;

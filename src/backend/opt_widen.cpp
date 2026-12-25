@@ -375,7 +375,8 @@ bool scale_counter(Widen* w, u32 phi, i64 by, u32* chain) {
         for (Operand v = given[2 * e]; op_payload(v) - 1 != phi; v = insts[op_payload(v) - 1].a) chain[op_payload(v) - 1] = mark;
     }
     if (!fits || !rounds) return false;
-    auto is_count = [&](Operand v) { return is_value(v) && (op_payload(v) - 1 == phi || chain[op_payload(v) - 1] == mark); };
+    // (An inner counter that was shifted starts at a value that was added, which is numbered after the others.)
+    auto is_count = [&](Operand v) { return is_value(v) && op_payload(v) <= n && (op_payload(v) - 1 == phi || chain[op_payload(v) - 1] == mark); };
     auto is_wanted_shift = [&](const Inst& inst) {
         i64 shift = 0;
         return inst.op == OP_SHL && inst.type == type && is_count(inst.a) && int_value(o->m, inst.b, type, &shift) && shift == by;

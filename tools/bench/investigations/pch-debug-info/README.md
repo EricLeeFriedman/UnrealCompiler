@@ -1,6 +1,6 @@
 # PCH debug info: where the numbers came from
 
-Scripts behind the "PCH debug info" section of [docs/compile-server.md](../../../../docs/compile-server.md).
+Scripts behind the "PCH debug info" section of [docs/driver.md](../../../../docs/driver.md).
 Run them with the engine's Python on the benchmark machine, after `bench.bat quick` has captured
 the `ucc` toolchain. They are investigation tools, not part of the benchmark.
 

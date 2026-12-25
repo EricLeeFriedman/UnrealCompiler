@@ -66,8 +66,8 @@ folded.
 ## Sampling
 
 - **Linux:** `perf record -F 999 -g` with the build as its command, which follows every process the
-  build starts. A compile server that was already running is not one of them: add
-  `--system-wide` (perf's `-a`, which needs the right to profile the whole machine). The
+  build starts. For the rest of the machine too, add
+  `--system-wide` (perf's `-a`, which needs the right to profile it). The
   stacks are only as deep as the frame pointers in the binaries allow.
 - **Windows:** `wpr -start CPU -filemode` runs before the build and `wpr -stop <out>\trace.etl`
   after it. WPR ships with Windows 10 and later and needs an elevated prompt.
@@ -145,7 +145,7 @@ In ucc-build's report, an action with records has `"object"` (its first output) 
   `share_apply`, `llvm`), plus these, derived from the actions' times:
   - `frontend_other`: the frontend process's time outside its phases.
   - `shim`: an action's wall time that neither the frontend nor clang-cl accounts for: process
-    starts, the shim, the compile server.
+    starts, the shim.
   - `clang_cl_fallback`: clang-cl compiling a file our frontend tried and gave up on.
   - `clang_cl`: compiles our frontend did not take, and compiles without records.
   - `link`, `other`: the rest of the build's actions.

@@ -351,15 +351,13 @@ def _filetimes(call: Callable[..., int], *head: Any, count: int) -> Optional[Lis
 CREATE_SUSPENDED = 0x4
 
 
-def start_in_job(command: str, cwd: Optional[str], env: Dict[str, str],
-                 output: int = subprocess.PIPE) -> Tuple["subprocess.Popen[Any]", Optional[int]]:
+def start_in_job(command: str, cwd: Optional[str], env: Dict[str, str]) -> Tuple["subprocess.Popen[Any]", Optional[int]]:
     """Start a process inside its own job object so the CPU time of the processes it starts is
     counted too. clang-cl compiles a PCH in a child process, and a wrapper may run the compiler.
     The process starts suspended and is resumed once it is in the job, so no child escapes.
-    stdout and stderr both go to `output`."""
-    err = subprocess.STDOUT if output == subprocess.PIPE else output
+    stdout and stderr both go to one pipe."""
     if os.name != "nt":
-        return subprocess.Popen(command, cwd=cwd, env=env, stdout=output, stderr=err), None
+        return subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT), None
     import ctypes
     from ctypes import wintypes
     k32 = ctypes.WinDLL("kernel32")
@@ -368,7 +366,7 @@ def start_in_job(command: str, cwd: Optional[str], env: Dict[str, str],
     k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
     ntdll = ctypes.WinDLL("ntdll")
     ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
-    proc = subprocess.Popen(command, cwd=cwd, env=env, stdout=output, stderr=err,
+    proc = subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             creationflags=CREATE_SUSPENDED)
     handle = int(proc._handle)  # type: ignore[attr-defined]
     job = k32.CreateJobObjectW(None, None)
@@ -391,13 +389,6 @@ def close_job(job: Optional[int]) -> None:
 
 def job_cpu_seconds(job: Optional[int]) -> Optional[float]:
     """User + kernel CPU seconds of every process that ran in the job, then closes the job."""
-    total = job_cpu_total(job)
-    close_job(job)
-    return total
-
-
-def job_cpu_total(job: Optional[int]) -> Optional[float]:
-    """User + kernel CPU seconds of every process that has run in the job so far."""
     if job is None:
         return None
     import ctypes
@@ -414,57 +405,13 @@ def job_cpu_total(job: Optional[int]) -> Optional[float]:
                                               wintypes.DWORD, ctypes.c_void_p]
     info = Accounting()
     ok = k32.QueryInformationJobObject(job, 1, ctypes.byref(info), ctypes.sizeof(info), None)
-    return (info.user + info.kernel) / 1e7 if ok else None
-
-
-# --------------------------------------------------------------------------- compile server
-
-Server = Tuple["subprocess.Popen[Any]", Optional[int]]
-
-
-def _wait_until(done: Callable[[], bool], seconds: float) -> bool:
-    deadline = time.monotonic() + seconds
-    while not done():
-        if time.monotonic() > deadline:
-            return False
-        time.sleep(0.1)
-    return True
-
-
-def _answers(command: List[str]) -> bool:
-    return subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30).returncode == 0
-
-
-def start_server(run: List[str], ping: List[str], stop: List[str], env: Dict[str, str]) -> Server:
-    """Start a compile server inside a job object of its own. The compilers it runs are its
-    children, outside the job of the driver process started for each action, so their CPU time
-    is read from this job instead. A server that is already running is stopped first: it would
-    be outside the job and may not have this process's processor affinity."""
-    if _answers(ping):
-        subprocess.run(stop, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
-        if not _wait_until(lambda: not _answers(ping), 30):
-            raise QuickError(f"a compile server is running and did not stop: {subprocess.list2cmdline(stop)}")
-    proc, job = start_in_job(subprocess.list2cmdline(run), None, env, output=subprocess.DEVNULL)
-    if not _wait_until(lambda: proc.poll() is not None or _answers(ping), 30) or proc.poll() is not None:
-        proc.kill()
-        close_job(job)
-        raise QuickError(f"the compile server did not start: {subprocess.list2cmdline(run)}")
-    return proc, job
-
-
-def stop_server(server: Server, stop: List[str]) -> None:
-    proc, job = server
-    subprocess.run(stop, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
-    try:
-        proc.wait(timeout=30)
-    except subprocess.TimeoutExpired:
-        proc.kill()
     close_job(job)
+    return (info.user + info.kernel) / 1e7 if ok else None
 
 
 def machine_busy_seconds() -> Optional[float]:
     """CPU seconds the whole machine has spent not idle. The difference across a run includes
-    work done outside the processes we started (a compile server, or background noise)."""
+    work done outside the processes we started (background noise)."""
     if os.name != "nt":
         return None
     import ctypes
@@ -489,26 +436,18 @@ def run_action(action: Dict[str, Any], env: Dict[str, str]) -> Dict[str, Any]:
             "output": out.decode("utf-8", errors="replace")}
 
 
-def run_batch(actions: List[Dict[str, Any]], env: Dict[str, str], jobs: int,
-              server: Optional[Server] = None) -> Dict[str, Any]:
-    """Run actions `jobs` at a time, started in list order. Returns totals and per-action rows.
-    With a compile server (from start_server), its CPU time during the batch is part of cpu_s."""
+def run_batch(actions: List[Dict[str, Any]], env: Dict[str, str], jobs: int) -> Dict[str, Any]:
+    """Run actions `jobs` at a time, started in list order. Returns totals and per-action rows."""
     busy0 = machine_busy_seconds()
-    server0 = job_cpu_total(server[1]) if server else None
     start = time.perf_counter()
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         results = list(pool.map(lambda a: run_action(a, env), actions))
     wall = time.perf_counter() - start
-    server1 = job_cpu_total(server[1]) if server else None
     busy1 = machine_busy_seconds()
     cpus = [r["cpu_s"] for r in results]
-    server_cpu = None if server0 is None or server1 is None else server1 - server0
-    if server:
-        cpus.append(server_cpu)
     return {
         "wall_s": round(wall, 3),
         "cpu_s": None if any(c is None for c in cpus) else round(sum(cpus), 3),
-        "server_cpu_s": None if server_cpu is None else round(server_cpu, 3),
         "machine_cpu_s": None if busy0 is None or busy1 is None else round(busy1 - busy0, 3),
         "actions": len(actions),
         "failed": sum(1 for r in results if r["exit_code"] != 0),
@@ -516,15 +455,14 @@ def run_batch(actions: List[Dict[str, Any]], env: Dict[str, str], jobs: int,
     }
 
 
-def run_setup(capture: Dict[str, Any], env: Dict[str, str], jobs: int,
-              server: Optional[Server] = None) -> Dict[str, Any]:
+def run_setup(capture: Dict[str, Any], env: Dict[str, str], jobs: int) -> Dict[str, Any]:
     """Build what the sample depends on, one dependency level at a time."""
     total: Dict[str, Any] = {"wall_s": 0.0, "cpu_s": 0.0, "machine_cpu_s": 0.0, "actions": 0,
                              "failed": 0, "results": [], "ran": []}
     levels = sorted({a["level"] for a in capture["setup"]})
     for level in levels:
         batch = [a for a in capture["setup"] if a["level"] == level]
-        res = run_batch(batch, env, jobs, server)
+        res = run_batch(batch, env, jobs)
         for key in ("wall_s", "cpu_s", "machine_cpu_s"):
             total[key] = None if total[key] is None or res[key] is None else round(total[key] + res[key], 3)
         total["actions"] += res["actions"]
@@ -581,7 +519,7 @@ def spread(values: List[float]) -> Dict[str, Any]:
 
 def mark_noisy(rows: List[Dict[str, Any]], extra_cores: float) -> None:
     """Set other_cores and noisy on every row. other_cores is how many cores' worth of work the
-    machine did outside the compilers we started: its normal background, a compile server, or
+    machine did outside the compilers we started: its normal background, or
     someone else's build. A measured repetition is noisy when that is more than extra_cores above
     the quietest repetition of the same toolchain, which means something else was competing."""
     for r in rows:

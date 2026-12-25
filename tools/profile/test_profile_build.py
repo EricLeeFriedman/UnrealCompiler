@@ -280,16 +280,10 @@ class EndToEndTests(unittest.TestCase):
             (out / "a.cpp.obj.ucc.prof").write_text('{"v":1,"stage":"whole","exit":0,"total_us":999999999,"llvm_us":999999999}\n')
             actions_file = root / "actions.json"
             actions_file.write_text(json.dumps({"Actions": actions}), encoding="utf-8")
-            env_before = os.environ.copy()
-            os.environ.update(UCC_DISABLE="1")
-            try:
-                buf = io.StringIO()
-                with redirect_stdout(buf):
-                    code = pb.main(["run", "--out", str(root / "prof"), "--", os.environ["UCC_TEST_BUILD"], "run", "--jobs", "2",
-                                    str(actions_file)])
-            finally:
-                os.environ.clear()
-                os.environ.update(env_before)
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = pb.main(["run", "--out", str(root / "prof"), "--", os.environ["UCC_TEST_BUILD"], "run", "--jobs", "2",
+                                str(actions_file)])
             self.assertEqual(code, 1, buf.getvalue())  # bad.cpp fails in clang-cl too
             self.assertFalse(list(out.glob("*.ucc.prof")), "ucc-build deletes the records it gathered")
             report = json.loads((root / "prof" / "ucc-build-report.json").read_text())

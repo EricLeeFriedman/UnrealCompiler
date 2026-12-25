@@ -1,4 +1,4 @@
-// What ucc-build needs from the operating system beyond the compile server's layer
+// What ucc-build needs from the operating system beyond the driver's layer
 // (server/os.h): whole files, a lock, and child processes whose output is captured.
 //
 // Paths and command lines are UTF-8 here and converted at the call. Windows is the product; the
@@ -186,25 +186,5 @@ bool worker_start(Spawner* spawner, Arena* arena, const SpawnDesc& desc, WorkerP
 bool worker_run(WorkerProcess* worker, Arena* arena, ucc::Bytes request, SpawnResult* result);
 // Ends the worker, which has no compile, and waits for it.
 void worker_stop(WorkerProcess* worker);
-
-// ---------------------------------------------------------------- the compile server
-
-// The compile server (docs/compile-server.md) as ucc-build uses it: actions with Route::Server
-// are sent to it instead of being started here. All-zero is "no server".
-struct CompileServer {
-    ucc::OsStr endpoint;    // the pipe; the same one the driver shim uses
-    ucc::OsStr server_exe;  // started when nothing listens on `endpoint`; empty: never start one
-    u32 start_attempted;    // atomic: only one worker starts it
-    u32 unavailable;        // atomic: it could not be reached, so stop trying
-    u32 routed;             // atomic: actions the server ran
-    u32 fallbacks;          // atomic: actions run here because the server could not take them
-};
-UC_ASSERT_PLAIN_DATA(CompileServer);
-
-// Runs the command in `desc` through the server and waits, capturing its output as
-// spawn_and_wait does, with the CPU time the server measured. When the server cannot take it, `*ran` is
-// false and the result is empty: start the command directly instead. Windows only; elsewhere
-// `*ran` is always false.
-SpawnResult compile_server_run(CompileServer* server, Arena* arena, const SpawnDesc& desc, bool* ran);
 
 }  // namespace uc::exec

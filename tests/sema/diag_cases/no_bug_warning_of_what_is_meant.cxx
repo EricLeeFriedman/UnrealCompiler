@@ -170,3 +170,11 @@ int by_a_constant_one(int x) { const int z = 1; return x / z; }
 int behind_its_own_test(int x) { const int z = 0; return z ? x / z : 0; }
 int dead_after_a_return(int x) { const int z = 0; if (sizeof(int) == 4) return x; return x / z; }
 void bracketed_pair() { int* p = (new int[3]); delete[] p; }
+
+// A reference to what a handle's conversion function gives, not to the handle.
+struct Held { int v; };
+struct Handle { Held* p; operator Held&() const { return *p; } operator const int&() const { return p->v; } };
+Held& held(Handle h) { return h; }
+const Held& held_const(Handle h) { return h; }
+const Held& held_cast(Handle h) { return static_cast<const Held&>(h); }
+const int& number(Handle h) { return h; }

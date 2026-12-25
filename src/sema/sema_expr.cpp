@@ -26090,6 +26090,19 @@ static void check_c_function_bodies(Sema* s, u32 decl) {
     type_c_statements(s, &t, d.init, 0, returns_value);
 }
 
+// Whether the token before a name lets that name be a type: punctuation other than a pointer's or a
+// reference's, or a specifier. After a type, "int T;", "In* T", it is what is declared.
+static bool type_may_start_after(Sema* s, u32 tok) {
+    switch (tok_at(s, tok).kind) {
+        case Tok::Star: case Tok::Amp: case Tok::AmpAmp: case Tok::Greater: case Tok::GreaterGreater: return false;
+        case Tok::Identifier: break;
+        default: return true;
+    }
+    const Kw kw = kw_at(s, tok);
+    return kw == Kw::const_ || kw == Kw::static_ || kw == Kw::mutable_ || kw == Kw::virtual_ || kw == Kw::inline_ || kw == Kw::constexpr_ || kw == Kw::typedef_ ||
+           kw == Kw::friend_ || kw == Kw::volatile_ || kw == Kw::new_;
+}
+
 // A type, a class or an enumeration that is a private or protected member of a class, named in a declaration where the class's
 // members may not be used, "Class::Type x;".
 static void check_types_accessible(Sema* s, u32 decl) {
@@ -26116,6 +26129,10 @@ static void check_types_accessible(Sema* s, u32 decl) {
             // template and no other name of it.
             const bool qualified = tok_is(s, at - 1, Tok::ColonColon);
             if (!qualified && (ref == decl || at == d.tok || declared_access(named) != MemberAccess::Private || p->scopes.data[named.scope].kind != ScopeKind::Class || tok_is(s, at - 1, Tok::Period) || tok_is(s, at - 1, Tok::Arrow))) continue;
+            // (Alone, the token may instead be a name that is being declared, which lookup also filed
+            // with the base's: a type is taken to be used only where one starts a declaration.)
+            if (!qualified && !type_may_start_after(s, at - 1)) continue;
+            if (!qualified && (tok_is(s, at + 1, Tok::LBrace) || tok_is(s, at + 1, Tok::Colon))) continue;
             const u32 cls = !qualified ? p->scopes.data[named.scope].owner : tok_at(s, at - 2).kind == Tok::Identifier ? p->tok_ref.data[at - 2] : 0;
             if (cls == 0 || p->decls.data[cls].kind != DeclKind::Class || (p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, cls)) continue;
             // (Named alone inside the class, or a class nested in it, it is a member of that code's own.)

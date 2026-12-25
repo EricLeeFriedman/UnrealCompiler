@@ -68,3 +68,15 @@ class CNest {
     struct FFrame { FTimer* Timers; FTimer One; void F() { FTimer T; } };
     struct FOuter { struct FDeep { FTimer T; }; };
 };
+struct FSameBase { struct FData { int v; }; public: int x; };
+class CHidden {
+    struct FData { int v; };
+    typedef int FDone;
+public:
+    int y;
+};
+struct FSameName : CHidden {
+    mutable struct FData { int v; } Data;
+    int FDone;
+    void F(int Value) { int Local = FDone + Value; }
+};

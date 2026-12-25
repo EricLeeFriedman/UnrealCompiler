@@ -1,0 +1,11 @@
+// operator""min beside a macro min, as <windows.h> and <chrono> have it.
+#define min(a, b) (((a) < (b)) ? (a) : (b))
+#define ms 7
+struct M {
+    unsigned long long v;
+};
+constexpr M operator""min(unsigned long long v) { return M{v}; }
+constexpr M operator""ms(unsigned long long v) { return M{v}; }
+constexpr M operator""if(unsigned long long v) { return M{v}; }
+constexpr int operator""i(const char *, unsigned long long n) { return int(n); }
+int run() { return int((5min).v) + min(3, 4) + int((6ms).v) + int((7if).v) + ms + "abc"i; }

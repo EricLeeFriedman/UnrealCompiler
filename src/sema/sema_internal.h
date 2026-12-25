@@ -1188,6 +1188,7 @@ QualType body_named_class(Typer* t, u32 node);
 u32 member_qualifier_start(Sema* s, u32 after);
 QualType class_or_base_named(Sema* s, Entity cls, u32 ident);
 bool body_name(Typer* t, u32 node, u32* decl, u32* inst);  // the declaration a Name node names
+Found used_base_member(Sema* s, u32 decl, u32 inst, u32* found, u32* found_inst);  // what a class's using-declaration names in a base
 // A member found as a using-declaration alone in its class, "using Base::m;": *decl and *inst made the base's.
 void base_members_of_using(Sema* s, u32* decl, u32* inst);
 // The declaration of member function `fn` inside its class: itself, or for a definition

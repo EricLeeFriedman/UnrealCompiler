@@ -4749,6 +4749,12 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                     QualType made = deduced_class_variable(t, decl, depth);
                     if (made != 0) return captured(t, decl, of_declared(s, made, true), 0);
                 }
+                // ("int sizes[] = {f(a), f(rest)...};" in a template, whose packs have no elements yet: the bound is not known. A local
+                // variable with an initializer has no other array type without one.)
+                if (type != 0 && t->body_inst == 0 && d.init != 0 && (d.flags & kDeclLocal) != 0 && decl_is_dependent(s, decl)) {
+                    const Type c = canonical_type(s, type);
+                    if (c.kind == TypeKind::Array && (c.flags & kTypeIncomplete)) return unknown();
+                }
                 return captured(t, decl, of_declared(s, type, true), 0);
             }
             case DeclKind::Binding: {
@@ -5877,12 +5883,13 @@ void base_members_of_using(Sema* s, u32* decl, u32* inst) {
         u32 count = 0;
         Why why = Why::None;
         if (!class_bases(s, p->scopes.data[d.scope].owner, *inst, &bases, &count, &why)) return;
+        // ("using Ts::operator()...;": the functions of every base, which only overload resolution follows.)
+        bool pack = false;
+        for (u32 look = d.tok + 1; !pack && look < d.tok + 8 && !tok_is(s, look, Tok::Semi) && !tok_is(s, look, Tok::Comma); ++look) pack = tok_is(s, look, Tok::Ellipsis);
+        if (pack && count > 1) return;
         u32 found = 0;
         u32 found_inst = 0;
-        Found in_base = Found::No;
-        for (u32 i = 0; i < count && in_base == Found::No; ++i) {
-            in_base = lookup_in_class(s, bases[i].decl, bases[i].inst, d.name, &found, &found_inst, &why, 0);
-        }
+        const Found in_base = used_base_member(s, *decl, *inst, &found, &found_inst);
         if (in_base != Found::Yes) return;
         *decl = found;
         *inst = found_inst;
@@ -12349,7 +12356,9 @@ static void report_invalid_list(Sema* s, Typer* t, QualType type, u32 list, u32 
             continue;
         }
         if (pc.kind == TypeKind::Array) {
-            if (kind != NodeKind::String) return;
+            // (A string fills an array of characters. The first of the initializers of an array of anything else has no braces around them.)
+            const Type element = canonical_type(s, pc.a);
+            if (kind != NodeKind::String || element.kind != TypeKind::Builtin || !builtin_is_integer(element.builtin)) return;
             continue;
         }
         if (pc.kind == TypeKind::Record) {
@@ -17656,8 +17665,16 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                         // converts it, as it throws. A conversion function giving the class by value
                         // makes the parameter itself ("hasher(const string_view)" given a string,
                         // by basic_string's "operator basic_string_view() const noexcept"); a
-                        // converting constructor makes it from the argument. (Not a base, or a
+                        // converting constructor makes it from the argument. (Not a
                         // conversion by a reference, or where both would: not followed.)
+                        // (A reference bound to the object's own base makes nothing.)
+                        bool derived = false;
+                        Why base_why = Why::None;
+                        if (by_reference && pc.kind == TypeKind::Record && gc.kind == TypeKind::Record &&
+                            is_base_of(s, Entity{pc.a, pc.d}, Entity{gc.a, gc.d}, &derived, &base_why, 0) && derived) {
+                            child(arg);
+                            return true;
+                        }
                         if (by_reference || pc.kind != TypeKind::Record || gc.kind != TypeKind::Record) return false;
                         QualType made_type = canonical(s, param) & ~kQualMask;
                         u32 conv_inst = 0;
@@ -24809,6 +24826,17 @@ static void check_member_initializers(Sema* s, u32 decl) {
         if (word.kind != Tok::Identifier || word.reserved != 0) continue;
         Str text = ident_text(s, word.ident);
         if (text.len == 0 || text.data[0] == '_') continue;
+        // (A base with a member of an enclosing class of its name, "struct D* D;" beside "struct L : D { L() : D() {} };".)
+        const QualType meant = read_type_id(s, n.tok, n.extra, Env{0, decl});
+        if (meant != 0 && !is_unresolved(s, meant) && canonical_type(s, meant).kind == TypeKind::Record) {
+            const BaseSpec* bases = nullptr;
+            u32 base_count = 0;
+            Why why = Why::None;
+            if (!class_bases(s, p->scopes.data[d.scope].owner, 0, &bases, &base_count, &why)) continue;
+            bool base = false;
+            for (u32 i = 0; i < base_count && !base; ++i) base = bases[i].decl != 0 && ((canonical(s, type_record(s, bases[i].decl, bases[i].inst)) ^ canonical(s, meant)) & ~kQualMask) == 0;
+            if (base) continue;
+        }
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberInitializerName);
     }
 }

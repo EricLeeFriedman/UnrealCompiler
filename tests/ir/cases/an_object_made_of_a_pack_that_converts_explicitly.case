@@ -1,0 +1,24 @@
+// T(a...) returned, copied and used, by an explicit conversion function.
+struct Str {
+    int n;
+    int m;
+    Str(int a, int b) : n(a), m(b) {}
+    Str(const Str &o) : n(o.n + 100), m(o.m) {}
+    Str(Str &&o) : n(o.n + 10), m(o.m) {}
+    ~Str() {}
+};
+struct Small {
+    int a;
+    explicit operator Str() const { return Str(a, 2); }
+};
+template <class T, class A> int c3(A &a) { return T(a).n; }
+template <class T, class... A> int c4(A &...a) { return T(a...).n; }
+template <class T, class... A> T c5(A &...a) { return T(a...); }
+template <class T, class... A> int c6(A &...a) {
+    T t = T(a...);
+    return t.n;
+}
+int run() {
+    Small s{3};
+    return c3<Str>(s) + c4<Str>(s) * 10 + c5<Str>(s).n * 100 + c6<Str>(s) * 1000;
+}

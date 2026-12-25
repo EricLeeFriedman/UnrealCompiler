@@ -1,0 +1,65 @@
+// Operators an enumeration does not have, enumerator values, and private names used from outside.
+enum class EMode { Off, On };
+enum ELegacy { LegacyOff };
+enum class EFlags { A = 1 };
+EFlags operator~(EFlags);
+EFlags operator-(EFlags);
+EFlags& operator++(EFlags&);
+void Operators() {
+    EMode M = EMode::Off;
+    ++M; // error
+    --M; // error
+    auto A = -EMode::Off; // error
+    auto B = ~EMode::Off; // error
+    auto C = +EMode::Off; // error
+    ELegacy L = LegacyOff;
+    ++L; // error
+    int D = -LegacyOff + ~LegacyOff + +LegacyOff;
+    bool E = !LegacyOff;
+    EFlags F = EFlags::A;
+    ++F;
+    F = ~F;
+    F = -F;
+}
+enum class EFloat { a = 1.5 }; // error
+enum class EByte : unsigned char { a = 300 }; // error
+enum class EByteFits : unsigned char { a = 0, b = 255 };
+enum EPlain { Big = 0x7FFFFFFF, Negative = -1 };
+
+class COwner {
+    struct FHidden { int v; };
+    typedef int HiddenInt;
+public:
+    struct FShown { int v; };
+    typedef int ShownInt;
+    FHidden Get();
+    void Use(HiddenInt Value) { FHidden H; HiddenInt I = Value; }
+    COwner();
+private:
+    COwner(const COwner&);
+    void Copy(COwner& Other) { COwner Mine = Other; }
+};
+struct FDerived : COwner {
+    FHidden Member; // error
+    HiddenInt Count; // error
+    FShown Shown;
+    ShownInt Number;
+    void F() {
+        FHidden H; // error
+        FShown S;
+        ShownInt N = 0;
+    }
+};
+template<class T> struct TDerived : COwner {
+    FShown Shown;
+    void F() { FShown S; ShownInt N = 0; }
+};
+template struct TDerived<int>;
+template<class T> struct TUnused : COwner {
+    ShownInt Number;
+};
+void Copies() {
+    COwner A;
+    COwner B = A; // error
+    COwner& R = A;
+}

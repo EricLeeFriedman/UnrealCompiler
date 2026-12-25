@@ -29,6 +29,18 @@ using D::k;
 int (*gl[])(int) = {g, B::g, C::g, A::g, E1::k};
 int (*gc[])(char) = {g, B::g};
 int ci(int (*p)(int)) { return p(0) * 2; }
+static int with1() {
+    int (*p)(int) = g;
+    return p(0);
+}
+static int with2() {
+    int (*p)(char) = B::g;
+    return p(0);
+}
+static int with3() {
+    int (*p)(long) = C::g;
+    return p(0);
+}
 
 static unsigned answers = 0;
 static void told(int answer) { answers = answers * 31 + answer; }
@@ -44,18 +56,9 @@ static void part0() {
     told(ci(B::g));
     told(ci(C::g));
     told(ci(E1::k));
-    told({
-        int (*p)(int) = g;
-        p(0);
-    });
-    told({
-        int (*p)(char) = B::g;
-        p(0);
-    });
-    told({
-        int (*p)(long) = C::g;
-        p(0);
-    });
+    told(with1());
+    told(with2());
+    told(with3());
     told(g(1));
     told(B::g('a'));
     told(C::g(1));

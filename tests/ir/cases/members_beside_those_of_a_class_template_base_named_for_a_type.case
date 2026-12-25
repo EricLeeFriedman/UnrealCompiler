@@ -20,25 +20,33 @@ struct NB : TB<int> {
 TD<int> td;
 NB nb;
 int ci(int (*p)(int)) { return p(0) * 2; }
-int (TD<int>::*gm)(int) = &TD<int>::m;
-int (*gs)(int) = TD<int>::s;
-int (NB::*gn)(int) = &NB::m;
+static int with1() {
+    int (TD<int>::*p)(int) = &TD<int>::m;
+    return (td.*p)(0);
+}
+static int with2() {
+    int (NB::*p)(int) = &NB::m;
+    return (nb.*p)(0);
+}
+static int with3() {
+    int (NB::*p)(char) = &NB::m;
+    return (nb.*p)(0);
+}
+static int with4() {
+    int (TD<int>::*p)(int*) = &TD<int>::m;
+    return (td.*p)(0);
+}
+static int with5() {
+    int (TD<int>::*p)(int) = &TD<int>::k;
+    return (td.*p)(0);
+}
 
 static unsigned answers = 0;
 static void told(int answer) { answers = answers * 31 + answer; }
 static void part0() {
-    told({
-        int (NB::*p)(char) = &NB::m;
-        (nb.*p)(0);
-    });
-    told({
-        int (TD<int>::*p)(int*) = &TD<int>::m;
-        (td.*p)(0);
-    });
-    told({
-        int (TD<int>::*p)(int) = &TD<int>::k;
-        (td.*p)(0);
-    });
+    told(with3());
+    told(with4());
+    told(with5());
 }
 int run() {
     part0();

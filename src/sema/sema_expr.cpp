@@ -9922,7 +9922,7 @@ static bool object_refused(Sema* s, u32 function, u32 inst, u32 quals, u8 catego
 // as written. (The function chosen is the one for such an object where there is one.)
 static void report_object_call(Typer* t, u32 tok, u32 function, u32 inst, u32 quals, u8 category) {
     Sema* s = t->s;
-    if (s->p->lang_c || t->judging || t->in_template || t->body_inst != 0 || s->unevaluated != 0 || !object_refused(s, function, inst, quals, category)) return;
+    if (s->p->lang_c || t->judging || t->in_template || s->unevaluated != 0 || (t->body_inst != 0 && (s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw))) || !object_refused(s, function, inst, quals, category)) return;
     sema_report(s, tok, DiagSeverity::Error, DiagCode::ObjectNotAllowed);
 }
 
@@ -12086,7 +12086,9 @@ static void report_not_an_lvalue(Typer* t, const Node& n, const Expr& e) {
     Sema* s = t->s;
     const u32 tok = n.tok;
     const Tok op = static_cast<Tok>(n.op);
-    if (t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0 || e.type == 0 || is_unresolved(s, e.type)) return;
+    if (t->in_template || t->judging || s->unevaluated != 0 || e.type == 0 || is_unresolved(s, e.type)) return;
+    // (In an instance only what is const is said: the rest may be a template argument's doing.)
+    if (t->body_inst != 0 && (op == Tok::Amp || e.category != kLvalue || !(qt_quals(canonical(s, e.type)) & kQualConst) || (s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)))) return;
     const Type c = canonical_type(s, e.type);
     const bool number = c.kind == TypeKind::Builtin && (builtin_is_integer(c.builtin) || c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble || c.builtin == Builtin::NullPtr);
     if (c.kind == TypeKind::Array && op != Tok::Amp) {

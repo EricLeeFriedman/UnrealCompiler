@@ -13170,6 +13170,19 @@ static bool returned_as_rvalue(const Parser* p, u32 node, const Expr& value) {
     return d.kind == DeclKind::Param || (d.kind == DeclKind::Var && (d.flags & kDeclLocal));
 }
 
+// Whether the declaration `x` may be a function of type `wanted`, which `target` has too: it is, a template makes one, or its type is not known.
+static bool may_be_function_of_type(Typer* t, u32 x, QualType wanted, const Expr* target) {
+    Sema* s = t->s;
+    const Decl& d = s->p->decls.data[x];
+    if (d.kind == DeclKind::FunctionTemplate) {
+        u32 made = 0;
+        return s->p->scopes.data[d.scope].kind == ScopeKind::Class || deduce_call(s, x, 0, nullptr, 0, target, kDeduceAddress, &made) != 0;
+    }
+    if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) return false;  // (its template is looked at, or a class template's member)
+    const QualType of = expr_decl_type(s, x, 0);
+    return of == 0 || is_unresolved(s, of) || type_without_noexcept(s, canonical(s, of) & ~kQualMask) == wanted;
+}
+
 // "int (*p)(int) = N::Bar;": a function's name, "&" and parentheses around it, for a pointer or a reference to a function whose
 // type no function and no function template of that name anywhere has. (Anywhere, not only where lookup finds it, so that one a
 // using-directive or an inline namespace brings is not missed.) False wherever a type is not known.
@@ -13195,21 +13208,15 @@ static bool no_function_fits(Typer* t, QualType type, u32 node) {
     if (found == 0 || found_inst != 0 || (p->decls.data[found].kind != DeclKind::Function && p->decls.data[found].kind != DeclKind::FunctionTemplate)) return false;
     Expr target = {};
     target.type = canonical(s, to.a) & ~kQualMask;
-    // (The one found fits nearly always: then the others are not looked at.)
-    const QualType first = p->decls.data[found].kind == DeclKind::Function && !(p->decls.data[found].flags & kDeclTemplated) ? expr_decl_type(s, found, 0) : 0;
-    if (first != 0 && !is_unresolved(s, first) && type_without_noexcept(s, canonical(s, first) & ~kQualMask) == wanted) return false;
+    // (One in the scope of the one found fits nearly always. The walk over every declaration costs milliseconds in a large program.)
     const u32 name = p->decls.data[found].name;
+    if (may_be_function_of_type(t, found, wanted, &target)) return false;
+    const u32* latest = p->names.find((u64{p->decls.data[found].scope} << 32) | name);
+    for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
+        if (x != found && may_be_function_of_type(t, x, wanted, &target)) return false;
+    }
     for (u32 x = 1; x < p->decls.count; ++x) {
-        const Decl& d = p->decls.data[x];
-        if (d.name != name || (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate)) continue;
-        if (d.kind == DeclKind::FunctionTemplate) {
-            u32 made = 0;
-            if (p->scopes.data[d.scope].kind == ScopeKind::Class || deduce_call(s, x, 0, nullptr, 0, &target, kDeduceAddress, &made) != 0) return false;
-            continue;
-        }
-        if (d.flags & kDeclTemplated) continue;  // (its template is looked at, or a class template's member)
-        const QualType of = expr_decl_type(s, x, 0);
-        if (of == 0 || is_unresolved(s, of) || type_without_noexcept(s, canonical(s, of) & ~kQualMask) == wanted) return false;
+        if (p->decls.data[x].name == name && may_be_function_of_type(t, x, wanted, &target)) return false;
     }
     return true;
 }

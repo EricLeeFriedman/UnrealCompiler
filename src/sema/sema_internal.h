@@ -1634,7 +1634,7 @@ bool class_gives_no(Sema* s, const Expr& object, QualType to);
 // Whether the field `decl` is a "__declspec(property(...))".
 bool field_is_property(Sema* s, u32 decl);
 // Whether "T x = object;" of a class T is ambiguous: a constructor of T and a conversion function of the object's class make it, and
-// neither is better.
+// neither is better. The same of "const T& x = object;" and "T&& x = object;".
 bool class_made_two_ways(Sema* s, const Expr& object, QualType to);
 u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst);
 u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, u32* inst);

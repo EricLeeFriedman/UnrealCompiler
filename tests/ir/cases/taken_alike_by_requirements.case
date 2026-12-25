@@ -1,0 +1,74 @@
+// What a constructor of the class wanted and a conversion function of the object's class take alike is ill-formed: an argument, an operand of "=", a reference.
+namespace ka {
+struct Y; struct Q { operator Y() const; };
+struct Y { Y(); Y(const Y&); Y(const Q&); };
+struct Y1; struct Q1 { operator Y1() const; };
+struct Y1 { Y1(); Y1(const Y1&); explicit Y1(const Q1&); };
+struct Y2; struct Q2 { operator Y2(); };
+struct Y2 { Y2(); Y2(const Y2&); Y2(const Q2&); };
+template <class B> void tk(B);
+template <class A, class B> concept K3 = requires(B& b, A&& a) { b = (A&&)a; };
+template <class A, class B> concept K5 = requires(A&& a) { tk<B>((A&&)a); };
+void f(Y);
+template <class A> concept K7 = requires(A&& a) { f((A&&)a); };
+template <class A, class B> concept K8 = requires(A&& a, B (&g)(B)) { g((A&&)a); };
+template <class A, class B> concept K9 = requires(A&& a) { new B((A&&)a); };
+template <class A, class B> concept K2 = __is_convertible_to(A, B);
+template <class A, class B> constexpr int w = K3<A, B> + 2 * K5<A, B> + 4 * K8<A, B> + 8 * K9<A, B> + 16 * K2<A, B>;
+int t0() { return w<Q, Y>; }
+int t1() { return w<Q&, Y>; }
+int t2() { return w<const Q&, Y>; }
+int t3() { return w<Q1, Y1>; }
+int t4() { return w<Q2, Y2>; }
+int t5() { return w<Q2&, Y2>; }
+int t6() { return K7<Q> + 2 * K7<Q&> + 4 * K7<const Q>; }
+}
+namespace kb {
+struct Y; struct Q { operator Y() const; };
+struct Y { Y(); Y(const Y&); Y(const Q&); };
+struct Z; struct R { operator Z() const; };
+struct Z { Z(); Z(const Z&); Z(const R&); Z& operator=(const Z&); };
+struct U; struct S { operator U() const; };
+struct U { U(); U(const U&); U(U&&); U(const S&); U& operator=(const U&); U& operator=(U&&); };
+struct V; struct T { operator V() const; };
+struct V { V(); V(const V&); V(const T&); V& operator=(V); };
+struct W; struct X { operator W&() const; };
+struct W { W(); W(const W&); W(const X&); W& operator=(const W&); };
+struct C; struct D { operator C(); };
+struct C { C(); C(const C&); C(const D&); C& operator=(const C&); };
+template <class A, class B> concept K3 = requires(B& b, A&& a) { b = (A&&)a; };
+template <class A, class B> concept Kc = requires(A&& a, void (&g)(const B&)) { g((A&&)a); };
+template <class A, class B> concept Kr = requires(A&& a, void (&g)(B&&)) { g((A&&)a); };
+template <class A, class B> concept Kv = requires(A&& a, void (&g)(B)) { g((A&&)a); };
+template <class A, class B> concept Ks = requires(A&& a) { static_cast<const B&>((A&&)a); };
+template <class A, class B> constexpr int w = K3<A, B> + 2 * Kc<A, B> + 4 * Kr<A, B> + 8 * Kv<A, B> + 16 * Ks<A, B> + 32 * __is_assignable(B&, A) + 64 * __is_convertible_to(A, const B&);
+template <class A, class B> constexpr int q = w<A, B> + 128 * w<A&, B> + 16384 * w<const A, B>;
+int t0() { return q<Q, Y>; }
+int t1() { return q<R, Z>; }
+int t2() { return q<S, U>; }
+int t3() { return q<T, V>; }
+int t4() { return q<X, W>; }
+int t5() { return q<D, C>; }
+struct B1 { operator Y() const; };
+struct E1 : Q {};
+int t6() { return q<B1, Y>; }
+int t7() { return q<E1, Y>; }
+}
+int run() {
+    if (ka::t0() != 8) return 1;
+    if (ka::t1() != 8) return 2;
+    if (ka::t2() != 8) return 3;
+    if (ka::t3() != 31) return 4;
+    if (ka::t4() != 31) return 5;
+    if (ka::t5() != 31) return 6;
+    if (ka::t6() != 0) return 7;
+    if (kb::t0() != 0) return 8;
+    if (kb::t1() != 0) return 9;
+    if (kb::t2() != 0) return 10;
+    if (kb::t3() != 0) return 11;
+    if (kb::t4() != 1965047) return 12;
+    if (kb::t5() != 2097151) return 13;
+    if (kb::t6() != 2097151) return 14;
+    if (kb::t7() != 2097151) return 15;
+    return 0;
+}

@@ -7997,7 +7997,12 @@ bool class_made_two_ways(Sema* s, const Expr& object, QualType to) {
     const Parser* p = s->p;
     if (object.type == 0 || object.is_list || is_unresolved(s, object.type)) return false;
     const Type from = canonical_type(s, object.type);
-    const Type made = canonical_type(s, to);
+    const Type wanted = canonical_type(s, to);
+    // (A reference is bound to an object made alike, unless a conversion function returns what it can refer to.)
+    const bool binds = wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef;
+    if (binds) to = canonical(s, wanted.a);
+    if (wanted.kind == TypeKind::LValueRef && (qt_quals(to) & (kQualConst | kQualVolatile)) != kQualConst) return false;
+    const Type made = binds ? type_of(s, to) : wanted;
     const u32 quals = qt_quals(canonical(s, object.type));
     if (from.kind != TypeKind::Record || made.kind != TypeKind::Record || (quals & kQualVolatile)) return false;
     if (from.a == made.a && from.d == made.d) return false;
@@ -8015,6 +8020,10 @@ bool class_made_two_ways(Sema* s, const Expr& object, QualType to) {
         if (given.type == 0) return false;
         const Type gt = canonical_type(s, given.type);
         if (gt.kind != TypeKind::Record) continue;
+        if (binds && canonical_type(s, found[i].target).kind == TypeKind::LValueRef) {
+            if (wanted.kind == TypeKind::RValueRef) continue;
+            return false;
+        }
         if (gt.a != made.a || gt.d != made.d || only != nullptr || found[i].repeated) return false;
         only = &found[i];
     }
@@ -8231,10 +8240,26 @@ int reference_from_temporary(Sema* s, const Expr& value, QualType to, bool expli
     return result;
 }
 
-u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst) { return conversion_to_base(s, from, to, from_const, false, inst); }
+// Whether an object of class `from` has a part of class `to` or is one: a reference to `to` is bound to that, [dcl.init.ref]/5.1, and
+// never by a conversion function ("const FInfo& i = *this;" in FImage's own "operator FView()", both derived from FInfo).
+static bool holds_part(Sema* s, QualType from, QualType to) {
+    const Type fc = canonical_type(s, from);
+    const Type tc = canonical_type(s, to);
+    if (fc.kind != TypeKind::Record || tc.kind != TypeKind::Record) return false;
+    if (tag_key(s, fc.a) == tag_key(s, tc.a) && fc.d == tc.d) return true;
+    bool derived = false;
+    Why why = Why::None;
+    return is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &derived, &why, 0) && derived;
+}
+
+u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst) {
+    return holds_part(s, from, to) ? 0 : conversion_to_base(s, from, to, from_const, false, inst);
+}
 
 // The conversion function of `from` that returns an object of a class derived from `to`, by value.
-u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, u32* inst) { return conversion_to_base(s, from, to, from_const, true, inst); }
+u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, u32* inst) {
+    return holds_part(s, from, to) ? 0 : conversion_to_base(s, from, to, from_const, true, inst);
+}
 
 QualType conversion_target(Sema* s, u32 fn, u32 inst) {
     u32 tok = s->p->decls.data[fn].tok;

@@ -2916,7 +2916,9 @@ Val given_converted(Emit* e, Val given, QualType to) {
     return convert(e, made.is_lvalue ? load(e, made) : made, wanted, false);
 }
 
-Str reference_to(Emit* e, Val object, QualType referred) {
+// `to_lvalue`: the reference is an lvalue one, which is bound to what a conversion function gives as an lvalue where one
+// does, before one that gives an rvalue ([dcl.init.ref]/5).
+Str reference_to(Emit* e, Val object, QualType referred, bool to_lvalue = false) {
     Sema* s = e->s;
     if (e->why != nullptr) return Str{};
     QualType from = canonical(s, object.type) & ~kQualMask;
@@ -2957,7 +2959,8 @@ Str reference_to(Emit* e, Val object, QualType referred) {
             Str place = virtual_base_part(e, object.text, from, to);
             if (place.len != 0 || e->why != nullptr) return place;
             // (Or a reference to one of a class derived from this one: its part of that.)
-            converter = class_conversion_to_base(s, from, to, (canonical(s, object.type) & kQualConst) != 0, &converter_inst);
+            converter = to_lvalue ? class_conversion_to_lvalue_base(s, from, to, (canonical(s, object.type) & kQualConst) != 0, object.rvalue || !object.is_lvalue, &converter_inst) : 0;
+            if (converter == 0) converter = class_conversion_to_base(s, from, to, (canonical(s, object.type) & kQualConst) != 0, object.rvalue || !object.is_lvalue, &converter_inst);
             target = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
             if (target != 0) {
                 Val made = call_given(e, 0, converter, converter_inst, target, &object, 1, Str{});
@@ -2971,7 +2974,7 @@ Str reference_to(Emit* e, Val object, QualType referred) {
         if (object.is_lvalue) {
             // (Or a conversion function that returns an object of a class derived from this one:
             // the part of the temporary it makes, "const A& r = x" for "operator B()".)
-            converter = class_conversion_to_derived_value(s, from, to, (canonical(s, object.type) & kQualConst) != 0, &converter_inst);
+            converter = class_conversion_to_derived_value(s, from, to, (canonical(s, object.type) & kQualConst) != 0, object.rvalue || !object.is_lvalue, &converter_inst);
             target = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
             if (target != 0) {
                 Val made = call_given(e, 0, converter, converter_inst, target, &object, 1, Str{});
@@ -10009,7 +10012,7 @@ static CastTo cast_refers_to(Emit* e, u32 node, u32 given, const Expr& typed) {
         } else {
             fn = class_conversion_to(s, object, to, &inst, true);
         }
-        if (fn == 0 && to_object) fn = class_conversion_to_base(s, from, to, (canonical(s, operand.type) & kQualConst) != 0, &inst);
+        if (fn == 0 && to_object) fn = class_conversion_to_base(s, from, to, (canonical(s, operand.type) & kQualConst) != 0, operand.category != kLvalue, &inst);
         const Type returned = fn != 0 ? canonical_type(s, conversion_target(s, fn, inst)) : Type{};
         if (returned.kind == TypeKind::LValueRef || returned.kind == TypeKind::RValueRef) {
             // (Not one to a const object for a reference to one that is not, nor one of the other kind.)
@@ -12536,8 +12539,8 @@ static u32 conversion_to_derived_object(Emit* e, const Expr& given, QualType ref
         return 0;
     }
     u32 fn = class_converter(s, referred_by(s, given), to, inst, direct, bound);
-    if (fn == 0) fn = class_conversion_to_derived_value(s, from, to, (canonical(s, given.type) & kQualConst) != 0, inst);
-    if (fn == 0 && referred_too) fn = class_conversion_to_base(s, from, to, (canonical(s, given.type) & kQualConst) != 0, inst);
+    if (fn == 0) fn = class_conversion_to_derived_value(s, from, to, (canonical(s, given.type) & kQualConst) != 0, given.category != kLvalue, inst);
+    if (fn == 0 && referred_too) fn = class_conversion_to_base(s, from, to, (canonical(s, given.type) & kQualConst) != 0, given.category != kLvalue, inst);
     QualType returned = fn != 0 ? conversion_target(s, fn, *inst) : 0;
     if (returned == 0 || is_unresolved(s, returned)) return 0;
     // (`referred_too`: also one that returns an rvalue reference, for an object to move from it.)
@@ -12572,7 +12575,7 @@ static bool conversion_to_derived_reference(Emit* e, const Expr& given, QualType
     }
     u32 inst = 0;
     u32 fn = class_converter(s, referred_by(s, given), to, &inst, direct, rvalue ? Bound::RRef : Bound::LRef);
-    if (fn == 0) fn = class_conversion_to_base(s, from, to, (canonical(s, given.type) & kQualConst) != 0, &inst);
+    if (fn == 0) fn = class_conversion_to_base(s, from, to, (canonical(s, given.type) & kQualConst) != 0, given.category != kLvalue, &inst);
     const QualType returned = fn != 0 ? conversion_target(s, fn, inst) : 0;
     if (returned == 0 || is_unresolved(s, returned) || !is_reference(s, returned)) return false;
     const Type reference = canonical_type(s, returned);
@@ -12646,7 +12649,7 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to, bool rvalue, bool cas
         // [dcl.init.ref]/5.1.2)
         // (A "B2&&" is not bound to what one that returns an lvalue reference gives; and one to a B2 itself is judged above.)
         if (converter == 0) {
-            const u32 to_derived = class_conversion_to_base(s, from, target, (canonical(s, written.type) & kQualConst) != 0, &converter_inst);
+            const u32 to_derived = class_conversion_to_base(s, from, target, (canonical(s, written.type) & kQualConst) != 0, written.category != kLvalue, &converter_inst);
             const Type gives = to_derived != 0 ? canonical_type(s, conversion_target(s, to_derived, converter_inst)) : Type{};
             if (to_derived != 0 && !(rvalue && gives.kind == TypeKind::LValueRef) && (canonical(s, gives.a) & ~kQualMask) != target) return Str{};
         }
@@ -13255,7 +13258,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     store(e, made, holder);
                     referred.text = holder;
                 } else {
-                    referred.text = reference_to(e, referred, canonical_type(s, param).a);
+                    referred.text = reference_to(e, referred, canonical_type(s, param).a, canonical_type(s, param).kind == TypeKind::LValueRef);
                     if (e->why != nullptr) return Val{};
                 }
                 referred.is_lvalue = false;
@@ -19347,7 +19350,7 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
         fail(e, "a member that is a reference bound to a temporary");
         return;
     }
-    Str bound = reference_to(e, object, canonical_type(s, field_type).a);
+    Str bound = reference_to(e, object, canonical_type(s, field_type).a, canonical_type(s, field_type).kind == TypeKind::LValueRef);
     if (e->why != nullptr) return;
     ensure_block(e);
     putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(bound), S(address));
@@ -20805,7 +20808,7 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         // this one: a copy of its part, moved where the reference is an rvalue one.)
         if (from != 0 && from != (canonical(s, type) & ~kQualMask) && conversion_to_derived_reference(e, source, type, false, false)) {
             u32 part_inst = 0;
-            const u32 to_part = class_conversion_to_base(s, from, canonical(s, type) & ~kQualMask, (canonical(s, source.type) & kQualConst) != 0, &part_inst);
+            const u32 to_part = class_conversion_to_base(s, from, canonical(s, type) & ~kQualMask, (canonical(s, source.type) & kQualConst) != 0, source.category != kLvalue, &part_inst);
             const QualType gives = to_part != 0 ? conversion_target(s, to_part, part_inst) : 0;
             const Val whole = with_address(e, expr(e, node));
             if (e->why != nullptr) return;
@@ -21259,7 +21262,7 @@ Val cast_expr(Emit* e, u32 node) {
                     // the class or one derived from it: what it returns, "static_cast<T&>(wrapper)" by "operator T&()".
                     u32 converter_inst = 0;
                     u32 converter = class_conversion_to(s, object_type(s, object), to, &converter_inst, true);
-                    if (converter == 0) converter = class_conversion_to_base(s, from, to, (canonical(s, object.type) & kQualConst) != 0, &converter_inst);
+                    if (converter == 0) converter = class_conversion_to_base(s, from, to, (canonical(s, object.type) & kQualConst) != 0, object.rvalue || !object.is_lvalue, &converter_inst);
                     QualType target = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
                     if (target == 0 || !is_reference(s, target)) return fail(e, "a cast to a reference to a class that is not a base");
                     Val made = call_given(e, 0, converter, converter_inst, target, &object, 1, Str{});
@@ -25211,7 +25214,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
                 // one, "operator B()" for "const A& r = x": the A part of that temporary.)
                 // (Not from braces, "const A& r = {x}": an A made of it.)
                 u32 derived_inst = 0;
-                if (written != NodeKind::InitList && class_conversion_to_derived_value(s, from, referred, (canonical(s, given.type) & kQualConst) != 0, &derived_inst) != 0) virtual_base = true;
+                if (written != NodeKind::InitList && class_conversion_to_derived_value(s, from, referred, (canonical(s, given.type) & kQualConst) != 0, given.category != kLvalue, &derived_inst) != 0) virtual_base = true;
             }
             if (from_class && written != NodeKind::InitList && conversion_to_derived_reference(e, given, referred, rt.kind == TypeKind::RValueRef, direct)) virtual_base = true;
             if (from_class && from != referred && canonical_type(s, referred).kind == TypeKind::Record) {
@@ -25341,7 +25344,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             fail(e, "a reference bound to a temporary");
             return;
         }
-        Str bound = reference_to(e, object, canonical_type(s, type).a);
+        Str bound = reference_to(e, object, canonical_type(s, type).a, canonical_type(s, type).kind == TypeKind::LValueRef);
         if (e->why != nullptr) return;
         ensure_block(e);
         putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(bound), S(address));
@@ -27409,7 +27412,7 @@ void statement_inner(Emit* e, u32 node) {
                     fail(e, "a reference returned to a temporary");
                     return;
                 } else {
-                    bound = reference_to(e, object, canonical_type(s, e->result).a);
+                    bound = reference_to(e, object, canonical_type(s, e->result).a, canonical_type(s, e->result).kind == TypeKind::LValueRef);
                 }
                 if (e->why != nullptr) return;
                 leave(e);
@@ -37100,25 +37103,45 @@ static Str eh_special(Emit* e, QualType type, u32 kind, Str complete, bool even_
         return Str{};
     }
     const RecordLayout layout = *found;
-    if (kind == kSpecialDestructor ? !needs_destruction(s, type, 0) : !even_trivial && special_trivial(s, &layout, kind, 0)) return Str{};
+    // (A catch by value copies the thrown object, which is no const one, by the constructor an lvalue of it picks: a
+    // template "T(U&)" before "T(const T&)", as clang records.)
+    u32 better = 0;
+    u32 better_inst = 0;
+    if (kind == kSpecialCopy && complete.len == 0 && !even_trivial && layout.vbase_count == 0) {
+        Expr thrown = {};
+        thrown.type = canonical(s, type) & ~kQualMask;
+        thrown.category = kLvalue;
+        const OverloadResult r = resolve_constructor(s, thrown.type, &thrown, 1, false, false);
+        if (r.kind == Overload::Chosen && r.converter == 0 && r.implicit == 0 && r.decl != 0 && r.decl != declared_specials(s, &layout).decl[kind]) {
+            const QualType chosen = decl_type(s, r.decl, r.inst);
+            const Type ct = chosen != 0 && !is_unresolved(s, chosen) ? canonical_type(s, chosen) : Type{};
+            const Type taken = ct.kind == TypeKind::Function && ct.c == 1 ? canonical_type(s, s->type_lists.data[ct.b]) : Type{};
+            if (taken.kind == TypeKind::LValueRef && (canonical(s, taken.a) & ~kQualMask) == thrown.type) {
+                better = r.decl;
+                better_inst = r.inst;
+            }
+        }
+    }
+    if (better == 0 && (kind == kSpecialDestructor ? !needs_destruction(s, type, 0) : !even_trivial && special_trivial(s, &layout, kind, 0))) return Str{};
     DeclaredSpecials declared = declared_specials(s, &layout);
-    u32 own = declared.decl[kind];
-    if (own != 0 && !declared.defaulted[kind] && complete.len == 0) {
+    u32 own = better != 0 ? better : declared.decl[kind];
+    const u32 own_inst = better != 0 ? better_inst : layout.inst;
+    if (own != 0 && (better != 0 || !declared.defaulted[kind]) && complete.len == 0) {
         u64 at = arena_pos(m->scratch);
-        if (!sema_mangle(s, own, layout.inst, m->scratch)) {
+        if (!sema_mangle(s, own, own_inst, m->scratch)) {
             fail(e, "a thrown object whose copy or destructor has no mangled name yet");
             return Str{};
         }
         Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
-        u32 index = note_used(m, name, own, layout.inst, true);
+        u32 index = note_used(m, name, own, own_inst, true);
         m->used.data[index].by_address = true;
-        u32 definition = definition_of(s, own, layout.inst);
+        u32 definition = definition_of(s, own, own_inst);
         bool comdat = false;
         bool defined_here = has_body(s, definition);
-        if (defined_here && on_demand(s, definition, layout.inst, &comdat)) {
+        if (defined_here && on_demand(s, definition, own_inst, &comdat)) {
             bool added = false;
-            m->is_wanted.find_or_add((u64{layout.inst} << 32) | definition, 1, &added);
-            if (added) m->wanted.push(Entity{definition, layout.inst});
+            m->is_wanted.find_or_add((u64{own_inst} << 32) | definition, 1, &added);
+            if (added) m->wanted.push(Entity{definition, own_inst});
         }
         return name;
     }

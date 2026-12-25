@@ -9386,8 +9386,8 @@ static bool implicit_assignment_call(Typer* t, u32 node, const Node& callee, con
     if (!derived && fc.kind == TypeKind::Record) {
         u32 inst = 0;
         const bool from_const = (qt_quals(canonical(s, from.type)) & kQualConst) != 0;
-        u32 converter = class_conversion_to_base(s, canonical(s, from.type) & ~kQualMask, self, from_const, &inst);
-        if (converter == 0) converter = class_conversion_to_derived_value(s, canonical(s, from.type) & ~kQualMask, self, from_const, &inst);
+        u32 converter = class_conversion_to_base(s, canonical(s, from.type) & ~kQualMask, self, from_const, from.category != kLvalue, &inst);
+        if (converter == 0) converter = class_conversion_to_derived_value(s, canonical(s, from.type) & ~kQualMask, self, from_const, from.category != kLvalue, &inst);
         gives = converter != 0 ? conversion_target(s, converter, inst) : 0;
         if (gives != 0 && is_unresolved(s, gives)) gives = 0;
     }
@@ -15074,8 +15074,8 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                             u32 part_inst = 0;
                             const QualType from = canonical(s, operands[1].type) & ~kQualMask;
                             const bool from_const = (qt_quals(canonical(s, operands[1].type)) & kQualConst) != 0;
-                            u32 part = is_class ? class_conversion_to_base(s, from, self, from_const, &part_inst) : 0;
-                            if (part == 0 && is_class) part = class_conversion_to_derived_value(s, from, self, from_const, &part_inst);
+                            u32 part = is_class ? class_conversion_to_base(s, from, self, from_const, operands[1].category != kLvalue, &part_inst) : 0;
+                            if (part == 0 && is_class) part = class_conversion_to_derived_value(s, from, self, from_const, operands[1].category != kLvalue, &part_inst);
                             const QualType gives = part != 0 ? conversion_target(s, part, part_inst) : 0;
                             OverloadResult made = gives != 0 ? OverloadResult{} : resolve_constructor(s, self, &operands[1], 1, true, false);
                             bool temporary = gives != 0 && !is_unresolved(s, gives) && canonical_type(s, gives).kind != TypeKind::LValueRef;
@@ -15115,8 +15115,8 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                             const QualType from = canonical(s, operands[1].type) & ~kQualMask;
                             const bool from_const = (qt_quals(canonical(s, operands[1].type)) & kQualConst) != 0;
                             u32 part_inst = 0;
-                            u32 converter = from != self ? class_conversion_to_base(s, from, self, from_const, &part_inst) : 0;
-                            if (converter == 0 && from != self) converter = class_conversion_to_derived_value(s, from, self, from_const, &part_inst);
+                            u32 converter = from != self ? class_conversion_to_base(s, from, self, from_const, operands[1].category != kLvalue, &part_inst) : 0;
+                            if (converter == 0 && from != self) converter = class_conversion_to_derived_value(s, from, self, from_const, operands[1].category != kLvalue, &part_inst);
                             const QualType gives = converter != 0 ? conversion_target(s, converter, part_inst) : 0;
                             if (gives != 0 && !is_unresolved(s, gives)) {
                                 part = true;
@@ -15593,7 +15593,7 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
             if (a.category == kLvalue || b.category == kLvalue) {
                 auto gives_lvalue_of = [&](const Expr& from, QualType to) {
                     u32 found_inst = 0;
-                    u32 fn = class_conversion_to_base(s, from.type, to & ~kQualMask, (qt_quals(canonical(s, from.type)) & kQualConst) != 0, &found_inst);
+                    u32 fn = class_conversion_to_base(s, from.type, to & ~kQualMask, (qt_quals(canonical(s, from.type)) & kQualConst) != 0, from.category != kLvalue, &found_inst);
                     if (fn == 0) return false;
                     QualType target = conversion_target(s, fn, found_inst);
                     if (target == 0 || is_unresolved(s, target)) return false;
@@ -21541,6 +21541,14 @@ static bool names_functions(const Parser* p, u32 node) {
     return node != 0 && p->nodes.data[node].kind == NodeKind::Name;
 }
 
+// Whether the braces that open at `tok` are copy-list-initialization by where they stand: after "=", "return", or inside
+// parentheses or braces, not after a declared name or a type.
+static bool copy_listed(Sema* s, u32 tok) {
+    if (tok < 2) return false;
+    return tok_is(s, tok - 1, Tok::Equal) || kw_at(s, tok - 1) == Kw::return_ || tok_is(s, tok - 1, Tok::LParen) || tok_is(s, tok - 1, Tok::Comma) ||
+           tok_is(s, tok - 1, Tok::LBrace);
+}
+
 OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -21564,6 +21572,18 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             // (A constructor's "m(a, b)": the arguments are the initializer's children.)
             braces = n.kind == NodeKind::InitList;
             first_arg = n.first;
+            // ("E y = {x}" of an x of the class: copied, as "E y = x" is, no explicit constructor among the candidates.)
+            if (braces && first_arg != 0 && first_arg == n.last && copy_listed(s, n.tok)) {
+                const Expr only = type_expr(t, first_arg, depth + 1);
+                if (only.type != 0 && !is_unresolved(s, only.type) && canonical_type(s, only.type).kind == TypeKind::Record) {
+                    const Type from = canonical_type(s, only.type);
+                    const Type to = canonical_type(s, self);
+                    bool derived = (canonical(s, only.type) & ~kQualMask) == self;
+                    Why why = Why::None;
+                    if (!derived && to.kind == TypeKind::Record && !is_base_of(s, Entity{to.a, to.d}, Entity{from.a, from.d}, &derived, &why, 0)) derived = false;
+                    copy_init = derived;
+                }
+            }
         } else if (n.kind == NodeKind::Construct && !direct && construct_has_list(p, init) && constructs_self(t, init, self, depth)) {
             // "T(a, {b, c})": the arguments are the Construct's own children after the type,
             // a list among them; made as "T x(a, {b, c})" is. (Not "View v = Array({b});",

@@ -398,7 +398,7 @@ int main(int argc, char** argv) {
                 Str file = str_lit("?");
                 u32 line = 0;
                 pp_presumed(&pp, pp.warnings.data[i].loc, &file, &line);
-                printf("  warning %.*s(%u): %.*s\n", static_cast<int>(file.len), file.data, line, static_cast<int>(pp.warnings.data[i].message.len), pp.warnings.data[i].message.data);
+                printf("  %s %.*s(%u): %.*s\n", (pp.warnings_as_errors >> i) & 1 ? "error" : "warning", static_cast<int>(file.len), file.data, line, static_cast<int>(pp.warnings.data[i].message.len), pp.warnings.data[i].message.data);
             }
             for (u32 i = 0; i < sema.diags.count; ++i) {
                 Str file = {};

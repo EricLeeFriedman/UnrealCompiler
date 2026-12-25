@@ -207,6 +207,8 @@ bool pp_is_c23(const PpOptions& options);
 // __cplusplus, which is 199711 in every C++ unless /Zc:__cplusplus is given. With neither it is C++20.)
 bool pp_before_cxx20(const PpOptions& options);
 
+enum : u8 { kPpUndefAsAsked, kPpUndefIgnored, kPpUndefWarning, kPpUndefError };  // (the first: by PpOptions::warn_undef)
+
 struct PpDiag {
     u32 loc;
     Str message;
@@ -347,9 +349,10 @@ struct Pp {
     Array<PpDiag> warnings;   // -Wundef's, the first 64
     u32 warning_count;
     u32 condition_loc;        // of the "#if" or "#elif" being evaluated
-    u32 undef_off;            // not 0 while "#pragma clang diagnostic ignored" has -Wundef off
-    u32 undef_off_depth;      // its "push"es
-    u64 undef_off_stack;      // undef_off at each of them, a bit each
+    u64 warnings_as_errors;   // a bit for each of `warnings` that "#pragma clang diagnostic error" makes an error
+    u64 undef_stack;          // undef_says at each "push" of "#pragma clang diagnostic", two bits each
+    u32 undef_depth;          // the "push"es
+    u8 undef_says;            // kPpUndef...: what those pragmas say of -Wundef here
     Array<PpUnknownQuery> unknown_queries;
     PpFile predefines;
 

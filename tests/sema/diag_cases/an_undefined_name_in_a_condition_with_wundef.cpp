@@ -27,3 +27,13 @@ QUIET
 LOUD
 #if ON_AGAIN // error
 #endif
+#pragma clang diagnostic push
+#pragma clang diagnostic error "-Wundef"
+#if AN_ERROR // error
+#endif
+#pragma clang diagnostic ignored "-Weverything"
+#if OFF_WITH_ALL
+#endif
+#pragma clang diagnostic pop
+#if ON_ONCE_MORE // error
+#endif

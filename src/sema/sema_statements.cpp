@@ -203,13 +203,19 @@ bool surely_completes(const Parser* p, u32 node, u32 depth) {
     switch (n.kind) {
         case NodeKind::Null: case NodeKind::DeclStmt: case NodeKind::Assign: case NodeKind::Postfix: case NodeKind::RangeFor: return true;
         case NodeKind::Body: return n.op == 0 && surely_completes(p, n.last, depth + 1);
-        case NodeKind::Compound:
-            if (n.first == 0) return true;
-            for (u32 child = n.first; child != n.last; child = p->nodes.data[child].next) {
+        case NodeKind::Compound: {
+            // The last that does something: a ";" after a switch or a return, a macro's leftover, changes nothing.
+            u32 last = 0;
+            for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                if (p->nodes.data[child].kind != NodeKind::Null) last = child;
+            }
+            if (last == 0) return true;
+            for (u32 child = n.first; child != last; child = p->nodes.data[child].next) {
                 const NodeKind kind = p->nodes.data[child].kind;
                 if (kind == NodeKind::Return || kind == NodeKind::Throw || kind == NodeKind::Goto || kind == NodeKind::Label) return false;
             }
-            return surely_completes(p, n.last, depth + 1);
+            return surely_completes(p, last, depth + 1);
+        }
         case NodeKind::If: {
             if (n.op != 0) return false;
             u32 condition = n.first;

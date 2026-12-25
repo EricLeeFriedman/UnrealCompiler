@@ -508,6 +508,40 @@ bool decl_is_dependent(const Sema* s, u32 decl) {
     return false;
 }
 
+// Whether the expression or Type `node` is told not to depend on a template's parameters.
+bool surely_independent(Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    if (depth > 16) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Number: case NodeKind::Char: case NodeKind::String: case NodeKind::Bool: case NodeKind::Nullptr: return true;
+        case NodeKind::Name: {
+            if (n.ref == 0) return false;
+            const Decl& d = p->decls.data[n.ref];
+            if (d.kind == DeclKind::Enumerator || d.kind == DeclKind::Function || d.kind == DeclKind::Var) return !decl_is_dependent(s, n.ref);
+            return false;
+        }
+        case NodeKind::Type:
+            // (Fundamental types and classes, enums and typedefs of no template.)
+            for (u32 tok = n.tok; tok < n.extra; ++tok) {
+                if (p->toks.data[tok].kind != Tok::Identifier || kw_at(s, tok) != Kw::none) continue;
+                const u32 decl = p->tok_ref.data[tok];
+                if (decl == 0) return false;
+                const DeclKind kind = p->decls.data[decl].kind;
+                if (kind != DeclKind::Class && kind != DeclKind::Enum && kind != DeclKind::Typedef && kind != DeclKind::Namespace) return false;
+                if (decl_is_dependent(s, decl)) return false;
+            }
+            return true;
+        case NodeKind::Paren: case NodeKind::Unary: case NodeKind::Postfix: case NodeKind::Binary: case NodeKind::Assign: case NodeKind::Conditional: case NodeKind::Construct:
+        case NodeKind::CStyleCast: case NodeKind::NamedCast: case NodeKind::Call: case NodeKind::InitList: case NodeKind::Subscript:
+            for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
+                if (!surely_independent(s, c, depth + 1)) return false;
+            }
+            return true;
+        default: return false;
+    }
+}
+
 u32 tag_key(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];

@@ -10076,6 +10076,24 @@ static void report_object_call(Typer* t, u32 tok, u32 function, u32 inst, u32 qu
     sema_report(s, tok, DiagSeverity::Error, DiagCode::ObjectNotAllowed);
 }
 
+// Whether no argument of the call `n`, written in a template, depends on its parameters: the call is then settled where it is written,
+// [temp.nondep], and what is declared after it is not found through the arguments' namespaces either. False where that is not told.
+static bool arguments_surely_independent(Sema* s, const Node& n) {
+    const Parser* p = s->p;
+    for (u32 c = n.first != 0 ? p->nodes.data[n.first].next : 0; c != 0; c = p->nodes.data[c].next) {
+        if (!surely_independent(s, c, 0)) return false;
+    }
+    return true;
+}
+
+// For the next resolve_call, of the call `n`: whether what is declared after it counts in its arguments' namespaces.
+static void look_in_argument_namespaces(const Typer* t, const Node& n) {
+    Sema* s = t->s;
+    const bool in_instance = t->body_inst != 0 || t->judging;
+    s->lookup_settled = in_instance && arguments_surely_independent(s, n);
+    s->lookup_adl_all = in_instance && !s->lookup_settled;
+}
+
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -10461,7 +10479,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                     for (u32 m = 0; m < fn_count; ++m) s->adl_extra[m] = types[m];
                     s->adl_extra_count = fn_count;
                     s->lookup_before = target->tok;
-                    s->lookup_adl_all = t->body_inst != 0 || t->judging;
+                    look_in_argument_namespaces(t, n);
                     OverloadResult one = resolve_call(s, t->function, 0, name.ident, 0, nullptr, adl_args, argc, true, nullptr, 0);
                     s->adl_extra_count = 0;
                     if (one.kind == Overload::Chosen) {
@@ -10472,7 +10490,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 if (chosen_count != 1) return unknown();
             }
             s->lookup_before = target->tok;
-            s->lookup_adl_all = t->body_inst != 0 || t->judging;
+            look_in_argument_namespaces(t, n);
             if (overloaded_arg != ~0u) {
                 // (r is the one call chosen above.)
             } else if (written_less != 0) {
@@ -10941,7 +10959,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                     if (arg_is_dependent(s, written.data[w])) written_dependent = true;
                 }
                 s->lookup_before = with_adl ? target->tok : 0;
-                s->lookup_adl_all = t->body_inst != 0 || t->judging;
+                look_in_argument_namespaces(t, n);
                 s->lookup_block_using = with_adl ? block_using : 0;
                 s->lookup_no_adl = with_adl && callee.kind == NodeKind::Paren;
                 s->contrived_object = qualified_member;
@@ -10952,7 +10970,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             temp_end(temp);
         } else {
             s->lookup_before = with_adl ? target->tok : 0;
-            s->lookup_adl_all = t->body_inst != 0 || t->judging;
+            look_in_argument_namespaces(t, n);
             s->lookup_block_using = with_adl ? block_using : 0;
             s->lookup_no_adl = with_adl && callee.kind == NodeKind::Paren;
             s->contrived_object = qualified_member;
@@ -11619,6 +11637,7 @@ void note_operator(Typer* t, u32 fn, u32 inst, u8 why, bool reversed = false) {
 static OverloadResult typed_operator(Typer* t, u32 name, const Expr* operands, u32 count, bool with_reversed) {
     t->s->operator_tok = t->op_tok;
     t->s->operator_adl_all = t->body_inst != 0 || t->env.inst != 0 || t->judging;
+    t->s->operator_node = t->op_node != 0 && t->s->p->nodes.data[t->op_node].tok == t->op_tok ? t->op_node : 0;
     return resolve_operator(t->s, t->function, name, operands, count, with_reversed);
 }
 
@@ -17215,6 +17234,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             }
             t->op_key = node_key(t, node);
             t->op_tok = n.tok;
+            t->op_node = node;
             Expr e = unary_expr(t, n, depth);
             t->op_key = 0;
             t->op_tok = 0;
@@ -17239,6 +17259,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             Tok op = static_cast<Tok>(n.op);
             t->op_key = node_key(t, node);
             t->op_tok = n.tok;
+            t->op_node = node;
             Expr e = operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, 0);
             t->op_key = 0;
             t->op_tok = 0;
@@ -17247,6 +17268,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         case NodeKind::Binary: {
             t->op_key = node_key(t, node);
             t->op_tok = n.tok;
+            t->op_node = node;
             Expr e = binary_expr(t, n, depth);
             t->op_key = 0;
             t->op_tok = 0;
@@ -17272,6 +17294,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             // the built-in one.)
             t->op_key = node_key(t, node);
             t->op_tok = n.tok;
+            t->op_node = node;
             Expr e = operator_expr(t, Tok::Comma, kNameOperatorTok + static_cast<u32>(Tok::Comma), operands, 2, 0);
             t->op_key = 0;
             t->op_tok = 0;

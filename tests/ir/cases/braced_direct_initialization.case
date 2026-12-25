@@ -23,6 +23,16 @@ struct D : B {
     using B::B;
 };
 
+struct E : C {};
+static int made = 0;
+struct M {
+    int v;
+    M(int x) : v(x) {}
+    M(const M& o) : v(o.v) { made = made * 10 + 1; }
+    M(M&& o) : v(o.v) { made = made * 10 + 2; }
+    ~M() { made = made * 10 + 3; }
+};
+
 int run() {
     C a({});
     C b({1, 2});
@@ -31,5 +41,14 @@ int run() {
     D y{3};
     D z({1, 2, 3});
     int r = a.v * 100 + a.copies * 10 + b.v + b.copies * 1000;
+    E e;
+    C from_derived({e});
+    b = {e};
+    {
+        M one({M(4)});
+        M other({one});
+        r += one.v + other.v;
+    }
+    r += from_derived.copies * 7 + b.copies * 11 + made * 100;
     return r * 1000 + x.v * 100 + x.w + y.v + y.w * 10 + z.v;
 }

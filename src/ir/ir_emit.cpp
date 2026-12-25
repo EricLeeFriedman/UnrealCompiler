@@ -11010,8 +11010,11 @@ Val assign_expr(Emit* e, u32 node) {
                 // ("x = {y}" of an object of its class, lvalue, taken by "const T&": y itself is what is assigned from.)
                 const u32 only = p->nodes.data[n.last].first;
                 Expr one = only != 0 && p->nodes.data[only].next == 0 && p->nodes.data[only].kind != NodeKind::InitList ? body_expr(&e->typer, only) : Expr{};
-                const bool itself = one.type != 0 && one.category == kLvalue && canonical(s, one.type & ~kQualMask) == canonical(s, to.type & ~kQualMask) && !body_assignment_moves(&e->typer, node);
-                Str made = itself ? expr(e, only).text : temp_slot(e, layout->size, layout->align);
+                u64 at_base = 0;
+                bool down = false;
+                const bool itself = one.type != 0 && one.category == kLvalue && canonical_type(s, one.type).kind == TypeKind::Record &&
+                                    class_offset(s, canonical(s, one.type) & ~kQualMask, canonical(s, to.type) & ~kQualMask, &at_base, &down) && !down && !body_assignment_moves(&e->typer, node);
+                Str made = itself ? offset_address(e, expr(e, only).text, at_base) : temp_slot(e, layout->size, layout->align);
                 if (e->why != nullptr) return Val{};
                 if (!itself) {
                     construct_into(e, to.type & ~kQualMask, n.last, true, made);
@@ -19892,8 +19895,18 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     // ("T x({a, b})" where a copy or move constructor is chosen for the braces: x is made from them, with no temporary and no copy.)
     if (argc == 1 && r.list_element == 0 && !part && !delegate && p->nodes.data[args[0]].kind == NodeKind::InitList && (init == 0 || p->nodes.data[init].kind != NodeKind::InitList) &&
         takes_own_class(s, r.decl, r.inst, type)) {
-        construct_into(e, type, args[0], false, to);
-        return;
+        // ("T x({y})" of an object of the class or of one derived from it: the parameter binds to y. One that the braces make,
+        // "T x({T(1)})", is moved from. Anything else makes x itself from the braces.)
+        const u32 only = p->nodes.data[args[0]].first;
+        const Expr one = only != 0 && p->nodes.data[only].next == 0 && p->nodes.data[only].kind != NodeKind::InitList ? body_expr(&e->typer, only) : Expr{};
+        u64 at_base = 0;
+        bool down = false;
+        const bool related = one.type != 0 && canonical_type(s, one.type).kind == TypeKind::Record && class_offset(s, canonical(s, one.type) & ~kQualMask, canonical(s, type) & ~kQualMask, &at_base, &down) && !down;
+        if (!related) {
+            construct_into(e, type, args[0], false, to);
+            return;
+        }
+        if (one.category != kPrvalue) args[0] = only;
     }
     u32* list_items = nullptr;  // what the braces hold, for a constructor from a std::initializer_list
     u32 list_count = 0;

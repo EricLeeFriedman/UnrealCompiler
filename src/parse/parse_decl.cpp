@@ -560,7 +560,7 @@ static u32 instance_class_scope(Parser* p, u32 outer_last, u32 qualifier_scope) 
     for (u32 l = p->scopes.data[qualifier_scope].first_link; l != 0; l = p->links.data[l].next) {
         const u32 scope = p->links.data[l].scope;
         const u32 cls = p->scopes.data[scope].kind == ScopeKind::Class ? p->scopes.data[scope].owner : 0;
-        if (cls == 0 || !(p->decls.data[cls].reserved & kClassForInstance)) continue;
+        if (cls == 0 || !(p->decls.data[cls].reserved & (kClassForInstance | kClassTemplateForInstance))) continue;
         const u32 tok = p->decls.data[cls].tok;
         WrittenArgs theirs = {};
         if (tok < 2 || p->toks.data[tok - 1].kind != Tok::ColonColon || !written_args_of(p, tok - 2, p->decls.data[cls].scope, &theirs)) continue;
@@ -636,6 +636,11 @@ static u32 written_partial_specialization_scope(Parser* p, u32 name_tok, u32 qua
         if (kind == Tok::Less && --depth == 0) break;
         if (open == 0) return 0;
     }
+    if (open > 4 && p->toks.data[open - 2].kind == Tok::ColonColon) {
+        // "template <> template <class U> int R<int>::In<U>::f()": in the template In of that instance alone.
+        const u32 in = instance_class_scope(p, open - 3, qualifier_scope);
+        if (in != 0) return in;
+    }
     // (Where only specializations define the template, the qualifier leads to the first of them, which links to the others.)
     u32 first = 0;
     u32 link = p->scopes.data[qualifier_scope].first_link;
@@ -703,7 +708,10 @@ Claim claim_heads(Parser* p, u32 template_qualifiers, u32 fixed_qualifiers, bool
     // ("template <> void A<int>::f()", a member of that instance), or none when the class is one
     // the program specializes itself: then a last head with parameters is the declaration's own,
     // "template <class U> void A<int>::f(U)".
-    bool own = c.count > template_qualifiers || (!heads[c.count - 1].empty && c.count > template_qualifiers - fixed_qualifiers);
+    // (In "template <> template <class U> void A<int>::B<U>::f()" both are the qualifiers'.)
+    u32 with_parameters = 0;
+    for (u32 i = 0; i < c.count; ++i) with_parameters += heads[i].empty ? 0 : 1;
+    bool own = c.count > template_qualifiers || (!heads[c.count - 1].empty && with_parameters > template_qualifiers - fixed_qualifiers);
     c.own_count = own ? 1 : 0;
     for (u32 i = 0; i + c.own_count < c.count; ++i) append_list(p, &c.quals, &heads[i].params);
     if (c.own_count != 0) {
@@ -1072,6 +1080,8 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     const bool for_instance = qualified && !has_args && c.count != 0 && !c.is_template && (c.is_specialization || n.fixed_qualifiers == n.template_qualifiers) && found != 0 &&
                               p->decls.data[found].kind == DeclKind::Class;
     if (for_instance) c.is_specialization = false;
+    // ("template <> template <class U> struct A<int>::B { ... };": the template B of that instance alone.)
+    const bool template_for_instance = qualified && !has_args && c.is_template && c.count > 1 && c.quals.first == 0 && found != 0 && p->decls.data[found].kind == DeclKind::ClassTemplate;
     u32 cls = 0;
     u32 name = named ? n.name : 0;
     if (c.is_template) {
@@ -1101,6 +1111,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         p->decls.data[cls].reserved |= kClassForInstance;
         p->decls.data[cls].target = found;
     }
+    if (template_for_instance) p->decls.data[cls].reserved |= kClassTemplateForInstance;
     claim_set_owner(p, c, cls);
     ds->tag_decl = cls;
     ds->type_decl = cls;
@@ -1112,13 +1123,18 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     if (qualified && found != 0 && !has_args && !c.is_specialization) {
         // "struct A::B { ... };": the B declared inside A is this one.
         u32 declared = p->decls.data[found].kind == DeclKind::ClassTemplate ? p->decls.data[found].target : found;
-        if (declared != 0 && p->decls.data[declared].kind == DeclKind::Class && p->decls.data[declared].own_scope == 0) {
-            p->decls.data[declared].own_scope = class_scope;
+        if (declared != 0 && p->decls.data[declared].kind == DeclKind::Class) {
+            // (Where one instance's was defined first, "template <> struct A<int>::B { ... };", its scope stood in for this one.)
+            const u32 before = p->decls.data[declared].own_scope;
+            const bool replaces = before != 0 && !for_instance && !template_for_instance &&
+                                  (p->decls.data[p->scopes.data[before].owner].reserved & (kClassForInstance | kClassTemplateForInstance)) != 0;
+            if (before == 0 || replaces) p->decls.data[declared].own_scope = class_scope;
+            if (replaces) link_specialization(p, class_scope, before);
         }
     }
     if (name != 0) declare_hidden(p, DeclKind::Class, name, class_scope, cls);
     if (c.is_template && !qualified && p->decls.data[cls].parent != 0) link_earlier_specializations(p, p->decls.data[cls].parent, class_scope);
-    if ((has_args || c.is_specialization || for_instance) && found != 0) {
+    if ((has_args || c.is_specialization || for_instance || template_for_instance) && found != 0) {
         // Names looked up through the template are also looked for in its specializations.
         bool dependent = false;
         u32 primary = qualifier_scope(p, found, &dependent);

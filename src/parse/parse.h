@@ -433,6 +433,8 @@ inline constexpr u8 kClassInstantiation = 1 << 7;
 // ... a member class defined for one instance of the class template around it, "template <>
 // struct A<int>::B { ... };": the B of that instance alone. Decl::target is the template's B.
 inline constexpr u8 kClassForInstance = 1 << 3;
+// ... the class of a member template defined for one instance, "template <> template <class U> struct A<int>::B { ... };".
+inline constexpr u8 kClassTemplateForInstance = 1 << 6;
 
 // Decl::reserved of a ClassTemplate: a specialization of it, explicit or partial, is declared,
 // which may declare members the template does not.

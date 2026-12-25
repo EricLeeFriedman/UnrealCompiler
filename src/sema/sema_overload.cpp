@@ -5378,13 +5378,71 @@ static void add_operand_type(OperandTypes* out, QualType type) {
     out->types[out->count++] = type;
 }
 
+// The conversion function templates of class `cls` and its bases: how many are written "operator T()" of any type, into `*to_any`, and
+// "operator T*()", into `*to_pointer`. False where one is written another way or has more than its one plain parameter. An explicit one
+// is left out, or with `contextual` not told.
+static bool conversion_templates(Sema* s, Entity cls, bool contextual, u32* to_any, u32* to_pointer, u32 depth) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (depth > 64 || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
+    const u32 scope = p->decls.data[def].own_scope;
+    const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
+    for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.kind != DeclKind::FunctionTemplate) continue;
+        if (d.target == 0 || p->decls.data[d.target].kind != DeclKind::Function || has_trailing_requires(s, d.target)) return false;
+        const int is_explicit = explicit_in(s, d.target, env);
+        if (is_explicit < 0 || (is_explicit == 1 && contextual)) return false;
+        if (is_explicit == 1) continue;
+        const DeclSyntax* syntax = syntax_or_null(s, d.target);
+        if (syntax == nullptr || (syntax->extra & kSyntaxDeleted)) return false;
+        const QualType target = conversion_target(s, d.target, env);
+        if (target == 0) return false;
+        Type written = canonical_type(s, target);
+        if (written.kind == TypeKind::LValueRef || written.kind == TypeKind::RValueRef) written = canonical_type(s, written.a);
+        const bool pointer = written.kind == TypeKind::Pointer;
+        if (pointer) written = canonical_type(s, written.a);
+        if (written.kind != TypeKind::Param) return false;
+        // ("<class T>": no other parameter, no default argument and no constraint.)
+        const u32 named = p->decls.data[written.a].tok;
+        if (named < 2 || !tok_is(s, named - 2, Tok::Less) || !tok_is(s, named + 1, Tok::Greater) || kw_at(s, named + 2) == Kw::requires_) return false;
+        if (kw_at(s, named - 1) != Kw::class_ && kw_at(s, named - 1) != Kw::typename_) return false;
+        ++*(pointer ? to_pointer : to_any);
+    }
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!class_bases(s, def, env, &bases, &base_count, &why)) return false;
+    for (u32 i = 0; i < base_count; ++i) {
+        const Entity base = {bases[i].decl, bases[i].inst};
+        if (base.decl == 0 || !conversion_templates(s, base, contextual, to_any, to_pointer, depth + 1)) return false;
+    }
+    return true;
+}
+
+bool may_convert_by_template(Sema* s, QualType type) {
+    const Type c = canonical_type(s, type);
+    u32 to_any = 0;
+    u32 to_pointer = 0;
+    return c.kind == TypeKind::Record && (!conversion_templates(s, Entity{c.a, c.d}, false, &to_any, &to_pointer, 0) || to_any + to_pointer != 0);
+}
+
 // False where they are not all known.
 static bool operand_types(Sema* s, const Expr& operand, OperandTypes* out) {
     const Type c = canonical_type(s, operand.type);
     ConversionFound found[kConversionsKept] = {};
     u32 count = 0;
     if (c.kind == TypeKind::Record) {
-        if (!all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count)) return false;
+        u32 to_any = 0;
+        u32 to_pointer = 0;
+        if (!conversion_templates(s, Entity{c.a, c.d}, false, &to_any, &to_pointer, 0) || to_any + to_pointer > 1) return false;
+        if (!all_conversion_functions(s, Entity{c.a, c.d}, to_any + to_pointer != 0, found, &count)) return false;
+        // (One to any type gives each number alike, for which two stand. The pointers and enumerations it is asked for are the other operand's.)
+        if (to_any != 0) {
+            add_operand_type(out, canonical(s, type_builtin(s, Builtin::Int)));
+            add_operand_type(out, canonical(s, type_builtin(s, Builtin::Long)));
+        }
     } else if (c.kind == TypeKind::Closure) {
         // (A lambda: a pointer to its function. None of one that captures something, nor of a generic one, whose conversion function is a template.)
         if (!tok_is(s, s->p->nodes.data[c.a].tok + 1, Tok::RSquare)) return true;
@@ -5451,6 +5509,47 @@ static void add_built_in(Set* set, const Expr* operands, QualType a, QualType b,
     else set->list.push(made);
 }
 
+// The operator that "op=" assigns the result of, or None for another operator.
+static Tok assigned_operator(Tok op) {
+    switch (op) {
+        case Tok::PlusEqual: return Tok::Plus;
+        case Tok::MinusEqual: return Tok::Minus;
+        case Tok::StarEqual: return Tok::Star;
+        case Tok::SlashEqual: return Tok::Slash;
+        case Tok::PercentEqual: return Tok::Percent;
+        case Tok::AmpEqual: return Tok::Amp;
+        case Tok::PipeEqual: return Tok::Pipe;
+        case Tok::CaretEqual: return Tok::Caret;
+        case Tok::LessLessEqual: return Tok::LessLess;
+        case Tok::GreaterGreaterEqual: return Tok::GreaterGreater;
+        default: return Tok::None;
+    }
+}
+
+// The types the built-in "op=" and "++" may assign to: the operand's own, or those its class converts to an lvalue of. Not a const one.
+// False where they are not all known.
+static bool assigned_types(Sema* s, const Expr& operand, OperandTypes* out) {
+    const Type c = canonical_type(s, operand.type);
+    if (c.kind == TypeKind::Closure) return true;
+    ConversionFound found[kConversionsKept] = {};
+    u32 count = 0;
+    if (c.kind == TypeKind::Record) {
+        if (!all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count)) return false;
+    } else if (operand.category == kLvalue) {
+        found[count++].target = type_reference(s, canonical(s, operand.type), false);
+    }
+    for (u32 i = 0; i < count; ++i) {
+        const Type t = canonical_type(s, found[i].target);
+        if (found[i].is_explicit || t.kind != TypeKind::LValueRef) continue;
+        const QualType type = canonical(s, t.a);
+        if (qt_quals(type) & kQualConst) continue;
+        const Type to = canonical_type(s, type);
+        if (to.kind == TypeKind::Builtin || to.kind == TypeKind::Pointer) add_operand_type(out, type);
+        else if (to.kind == TypeKind::Unresolved || to.kind == TypeKind::Vector || to.kind == TypeKind::Complex) return false;
+    }
+    return true;
+}
+
 // The built-in operators `op` that may take the operands, [over.built], of each kind those that no other of the kind beats: they take a
 // number as it is promoted, and a class as what one of its conversion functions gives. False where they are not all known.
 static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
@@ -5463,8 +5562,11 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
             // (An explicit conversion function counts here only if it gives a bool, [over.match.conv]/1.)
             ConversionFound found[kConversionsKept] = {};
             u32 found_count = 0;
-            if (!all_conversion_functions(s, Entity{c.a, c.d}, false, found, &found_count)) return false;
-            bool usable = false;
+            u32 to_any = 0;
+            u32 to_pointer = 0;
+            if (!conversion_templates(s, Entity{c.a, c.d}, true, &to_any, &to_pointer, 0) || to_any + to_pointer > 1) return false;
+            if (!all_conversion_functions(s, Entity{c.a, c.d}, to_any != 0 || to_pointer != 0, found, &found_count)) return false;
+            bool usable = to_any != 0;
             for (u32 k = 0; k < found_count; ++k) {
                 const Type to = canonical_type(s, found[k].target);
                 const Type given = to.kind == TypeKind::LValueRef || to.kind == TypeKind::RValueRef ? canonical_type(s, to.a) : to;
@@ -5475,18 +5577,22 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
         add_built_in(set, operands, truth, count == 2 ? truth : 0, true);
         return true;
     }
+    const Tok assigned = count == 2 ? assigned_operator(op) : Tok::None;
+    const bool steps_by_one = count == 1 && (op == Tok::PlusPlus || op == Tok::MinusMinus);
+    const bool assigns = assigned != Tok::None || steps_by_one;
+    if (assigned != Tok::None) op = assigned;
     OperandTypes sides[2] = {};
     for (u32 i = 0; i < count; ++i) {
-        if (!operand_types(s, operands[i], &sides[i])) return false;
+        if (!(i == 0 && assigns ? assigned_types(s, operands[i], &sides[i]) : operand_types(s, operands[i], &sides[i]))) return false;
     }
     const bool equal = op == Tok::EqualEqual || op == Tok::ExclaimEqual;
     const bool compares = equal || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual;
     const bool steps = op == Tok::Plus || op == Tok::Minus || op == Tok::LSquare;
     const bool whole = op == Tok::Percent || op == Tok::Amp || op == Tok::Pipe || op == Tok::Caret || op == Tok::LessLess || op == Tok::GreaterGreater || op == Tok::Tilde;
     const bool floats = compares || op == Tok::Plus || op == Tok::Minus || op == Tok::Star || op == Tok::Slash;
-    if (!whole && !floats && !steps) return false;
+    if (!whole && !floats && !steps && !steps_by_one) return false;
     // (Of a floating type where integers are wanted: converted to each integer type alike, for which two stand.)
-    for (u32 i = 0; i < count && whole; ++i) {
+    for (u32 i = assigns ? 1 : 0; i < count && whole; ++i) {
         const u32 own = sides[i].count;
         for (u32 k = 0; k < own; ++k) {
             const Type t = type_of(s, sides[i].types[k]);
@@ -5506,6 +5612,29 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
         return t.kind == TypeKind::Pointer && to.kind != TypeKind::Function && !(to.kind == TypeKind::Builtin && to.builtin == Builtin::Void);
     };
     const QualType distance = type_builtin(s, Builtin::LongLong);
+    if (assigns) {
+        // (A pointer steps by an integer: what a class gives as a floating type is not converted further, [over.match.oper]/7, nor is a number.)
+        bool integers = false;
+        for (u32 k = 0; k < sides[1].count; ++k) {
+            const Type t = type_of(s, sides[1].types[k]);
+            integers = integers || (t.kind == TypeKind::Builtin && builtin_is_integer(t.builtin));
+        }
+        for (u32 i = 0; i < sides[0].count; ++i) {
+            const QualType type = sides[0].types[i];
+            const QualType object = type_reference(s, type, false);
+            const Type t = type_of(s, type);
+            const bool truth_value = t.kind == TypeKind::Builtin && t.builtin == Builtin::Bool;
+            if (steps_by_one) {
+                if ((number(type) && !truth_value) || objects(type)) add_built_in(set, operands, object, 0, false);
+                continue;
+            }
+            for (u32 k = 0; k < sides[1].count && number(type); ++k) {
+                if (number(sides[1].types[k])) add_built_in(set, operands, object, sides[1].types[k], false);
+            }
+            if (steps && objects(type) && integers) add_built_in(set, operands, object, distance, false);
+        }
+        return true;
+    }
     if (count == 1) {
         for (u32 i = 0; i < sides[0].count; ++i) {
             const QualType type = sides[0].types[i];
@@ -5525,6 +5654,22 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
         if (all.count == sizeof(all.types) / sizeof(all.types[0])) return false;
         add_operand_type(&all, sides[1].types[i]);
     }
+    // (A pointer to "const T" too where one to T is on one side and one to a const type on the other: "const void*" for a "void*" and a class
+    // that gives a "const char*".)
+    u32 pointee_quals = 0;
+    for (u32 i = 0; i < all.count; ++i) {
+        const Type t = type_of(s, all.types[i]);
+        if (t.kind == TypeKind::Pointer) pointee_quals |= qt_quals(canonical(s, t.a));
+    }
+    for (u32 i = 0, own = all.count; i < own && pointee_quals != 0; ++i) {
+        const Type t = type_of(s, all.types[i]);
+        if (t.kind != TypeKind::Pointer || canonical_type(s, t.a).kind == TypeKind::Function) continue;
+        if (all.count == sizeof(all.types) / sizeof(all.types[0])) return false;
+        add_operand_type(&all, canonical(s, type_pointer(s, canonical(s, t.a) | pointee_quals)));
+    }
+    // (No order of a pointer and a std::nullptr_t.)
+    const auto only_null = [&](const OperandTypes& side) { return side.count == 1 && type_of(s, side.types[0]).kind == TypeKind::Builtin && type_of(s, side.types[0]).builtin == Builtin::NullPtr; };
+    const bool no_order = compares && !equal && (only_null(sides[0]) || only_null(sides[1]));
     for (u32 i = 0; i < all.count; ++i) {
         const QualType type = all.types[i];
         const Type t = type_of(s, type);
@@ -5538,10 +5683,10 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
                 const Type own = type_of(s, side.types[k]);
                 functions += own.kind == TypeKind::Pointer && canonical_type(s, own.a).kind == TypeKind::Function;
             }
-            only_functions = only_functions || functions == side.count;
+            only_functions = only_functions || (functions != 0 && functions == side.count);
         }
         if (only_functions && to.kind == TypeKind::Builtin && to.builtin == Builtin::Void) continue;
-        if (compares && (t.kind == TypeKind::Pointer || t.kind == TypeKind::Enum || (equal && (null || t.kind == TypeKind::MemberPointer)))) add_built_in(set, operands, type, type, false);
+        if (compares && !(no_order && t.kind == TypeKind::Pointer) && (t.kind == TypeKind::Pointer || t.kind == TypeKind::Enum || (equal && (null || t.kind == TypeKind::MemberPointer)))) add_built_in(set, operands, type, type, false);
         if (op == Tok::Minus && objects(type)) add_built_in(set, operands, type, type, false);
         if (steps && objects(type)) add_built_in(set, operands, type, distance, false);
         if (steps && op != Tok::Minus && objects(type)) add_built_in(set, operands, distance, type, false);

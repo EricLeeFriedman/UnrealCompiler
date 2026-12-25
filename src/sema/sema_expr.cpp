@@ -11720,6 +11720,15 @@ static void require_complete(Typer* t, QualType type, u32 tok, DiagCode code) {
 
 static QualType base_given_equality(Sema* s, QualType type, u32 depth);
 
+// Whether `op` assigns to its operand: "+=" and the like, "++" and "--", but not "=".
+static bool assigns_result(Tok op) {
+    switch (op) {
+        case Tok::PlusEqual: case Tok::MinusEqual: case Tok::StarEqual: case Tok::SlashEqual: case Tok::PercentEqual: case Tok::AmpEqual: case Tok::PipeEqual:
+        case Tok::CaretEqual: case Tok::LessLessEqual: case Tok::GreaterGreaterEqual: case Tok::PlusPlus: case Tok::MinusMinus: return true;
+        default: return false;
+    }
+}
+
 static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, u32 rewritten) {
     Sema* s = t->s;
     // A comma with an operand of type void, "(f(), Result)": no operator function takes one, so
@@ -11855,6 +11864,17 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
         if (fits == 0) t->invalid = true;
         if (fits == 1 && best.built_in && (compares || to_bool)) return prvalue(truth_type(s));
         return builtin;
+    }
+    // ("b += p" of a bool and a pointer: the sum is a pointer, which becomes a bool.)
+    const Type assigned = canonical_type(s, operands[0].type);
+    const Type added = count == 2 ? canonical_type(s, operands[1].type) : Type{};
+    const Type added_to = added.kind == TypeKind::Pointer ? canonical_type(s, added.a) : Type{};
+    const bool to_truth_value = op == Tok::PlusEqual && assigned.kind == TypeKind::Builtin && assigned.builtin == Builtin::Bool && added.kind == TypeKind::Pointer &&
+                                added_to.kind != TypeKind::Function && !(added_to.kind == TypeKind::Builtin && added_to.builtin == Builtin::Void);
+    if (!any_class && !any_enum && t->judging && !postfix && !s->p->lang_c && assigns_result(op) && !to_truth_value &&
+        operator_fits(s, t->function, op, name, operands, count, nullptr) == 0) {
+        // (Judged, "n += p" of a number and a pointer, "p *= 2" or "++k" of a const one: nothing takes them.)
+        t->invalid = true;
     }
     if (!any_class && !any_enum) {
         const bool steps = op == Tok::PlusPlus || op == Tok::MinusMinus;
@@ -15443,8 +15463,9 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                 const Expr common = conditional_through(s, a, b);
                 if (common.type != 0) return common;
                 // (Neither made from the other, and no common scalar they convert to: ill-formed,
-                // "std::common_type_t<A, B>" of two unrelated classes is no type.)
-                *invalid = true;
+                // "std::common_type_t<A, B>" of two unrelated classes is no type. Not told of
+                // one with "template <class T> operator T*()": to what the other converts to.)
+                if (!may_convert_by_template(s, ta) && !may_convert_by_template(s, tb)) *invalid = true;
             }
         }
         return unknown();

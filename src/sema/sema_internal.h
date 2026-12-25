@@ -1428,6 +1428,8 @@ struct BestOperator {
     bool built_in;
 };
 UC_ASSERT_PLAIN_DATA(BestOperator);
+// Whether a class has a conversion function template that is not explicit, or that is not told.
+bool may_convert_by_template(Sema* s, QualType type);
 // Whether operator `op` (its function's name `name`) takes the operands, one of which is of a class or an enumeration: 1, and then
 // `*chosen` says by which; 0 where none does or several do alike; -1 where that is not known. `chosen` may be null.
 int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands, u32 count, BestOperator* chosen);

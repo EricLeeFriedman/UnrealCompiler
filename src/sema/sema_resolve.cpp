@@ -2845,6 +2845,15 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                     QualType defined = outside != 0 && p->decls.data[outside].init != 0 ? decl_type(s, outside, inst) : 0;
                     if (defined != 0 && !is_unresolved(s, defined) && canonical_type(s, defined).kind == TypeKind::Array && !(canonical_type(s, defined).flags & kTypeIncomplete)) result = defined;
                 }
+                if (d.kind == DeclKind::Var && d.init == 0 && d.prev_named != 0 && result != 0 && !is_unresolved(s, result) &&
+                    p->scopes.data[d.scope].kind != ScopeKind::Class && canonical_type(s, result).kind == TypeKind::Array &&
+                    (canonical_type(s, result).flags & kTypeIncomplete)) {
+                    // A variable declared again, "extern int a[3]; extern int a[];", keeps the bound the declaration before it has.
+                    u32 before = d.prev_named;
+                    while (before != 0 && (p->decls.data[before].kind != DeclKind::Var || p->decls.data[before].scope != d.scope)) before = p->decls.data[before].prev_named;
+                    const QualType had = before != 0 && !((p->decls.data[before].flags ^ d.flags) & (kDeclTemplated | kDeclSpecialization)) ? decl_type(s, before, inst) : 0;
+                    if (had != 0 && !is_unresolved(s, had) && canonical_type(s, had).kind == TypeKind::Array && !(canonical_type(s, had).flags & kTypeIncomplete)) result = had;
+                }
                 // ("decltype(auto) a = (n);" too, whose initializer gives the type.)
                 const bool decltype_auto = syntax->spec_end >= syntax->spec_first + 4 && kw_at(s, syntax->spec_end - 4) == Kw::decltype_ && kw_at(s, syntax->spec_end - 2) == Kw::auto_;
                 if (d.init != 0 && !as_written && result != 0 && is_unresolved(s, result) &&

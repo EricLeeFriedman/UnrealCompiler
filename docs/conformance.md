@@ -57,8 +57,7 @@ C library (POSIX headers, most of them) is not counted.
 `DOE-ProxyApps-C++`, `tramp3d-v4`, and others whose `CMakeLists.txt` lists `.cpp` files). Each file goes through
 `ucc-frontend --ir` against the host's libstdc++ headers (the frontend only has the Windows data model, so
 glibc's headers parse but nothing can be linked), and passes when clang++ accepts it, there is no error and every
-function is generated. They are not run. Parts that need a runtime `dynamic_cast` or the virtual calls of a class
-with virtual bases are not generated yet.
+function is generated. They are not run.
 
 **C++ programs** (`singlesource-cxx`, Windows only). llvm-test-suite's `SingleSource` C++
 programs need a C++ standard library, so they run on a Windows CI runner against its own Visual
@@ -144,21 +143,21 @@ In CI on `main`, on 2026-12-24:
 | GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,441 | 1,441 | 100% |
 | llvm-test-suite `SingleSource`, C | 391 | 238 | 238 | 100% |
 | llvm-test-suite `SingleSource`, C++ (Windows) | 123 | 102 | 102 | 100% |
-| MSVC STL `tests/std` (Windows) | 822 | 801 | 794 | 99.1% |
-| clang `-verify`, C and C++ | 4,963 | 3,504 | 794 | 22.7% |
-| clang, valid code compiled (`clang-accept`) | 4,963 | 591 | 564 | 95.4% |
+| MSVC STL `tests/std` (Windows) | 822 | 802 | 797 | 99.4% |
+| clang `-verify`, C and C++ | 4,963 | 3,504 | 845 | 24.1% |
+| clang, valid code compiled (`clang-accept`) | 4,963 | 591 | 570 | 96.4% |
 | clang, more valid code checked (`clang-valid`) | | 2,100 | 2,094 | 99.7% |
-| lldb, compiler-rt and libc++abi test programs (`programs`) | | 1,959 | 1,959 | 100% |
-| libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,641 | 7,641 | 100% |
-| GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,325 | 417 | 415 | 99.5% |
-| GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,968 | 5,442 | 5,388 | 99.0% |
+| lldb, compiler-rt and libc++abi test programs (`programs`) | | 1,956 | 1,953 | 99.8% |
+| libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,639 | 7,638 | 99.9% |
+| GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,325 | 417 | 416 | 99.8% |
+| GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,968 | 5,439 | 5,399 | 99.3% |
 
 Two STL tests compile but are left out of the baseline because their results vary from run to run.
 GH_002431 passes only some of the time. GH_005315_destructor_tombstones runs 2 of its 23 death tests, picked
 at random, and the `weak_ptr::expired()` one discards a plain load, which optimization removes. That
 death test then exits cleanly, so it fails.
 
-Of clang's `-verify` tests that fail, 1,994 expect an error we do not give and 689 a
+Of clang's `-verify` tests that fail, 1,929 expect an error we do not give and 701 a
 warning. The frontend's errors are being added most common first (#595; warnings are #167 and
 #174). It now reports parse errors on the line clang does and keeps parsing after one, and sema
 reports an undeclared identifier, an unknown type name, a name a namespace or class does not have,

@@ -11843,7 +11843,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             const Expr& other = operands[1 - i];
             const Type oc = canonical_type(s, other.type);
             const bool number = oc.kind == TypeKind::Builtin && (builtin_is_integer(oc.builtin) || oc.builtin == Builtin::Float || oc.builtin == Builtin::Double) && !other.is_null;
-            if (number && class_converts_to_no_number(s, operands[i].type)) possible = 0;
+            if (number && class_converts_to_no_number(s, type_reference(s, operands[i].type, operands[i].category != kLvalue))) possible = 0;
         }
     }
     Expr builtin = unknown();
@@ -13123,6 +13123,47 @@ static bool returned_as_rvalue(const Parser* p, u32 node, const Expr& value) {
     return d.kind == DeclKind::Param || (d.kind == DeclKind::Var && (d.flags & kDeclLocal));
 }
 
+// "int (*p)(int) = N::Bar;": a function's name, "&" and parentheses around it, for a pointer or a reference to a function whose
+// type no function and no function template of that name anywhere has. (Anywhere, not only where lookup finds it, so that one a
+// using-directive or an inline namespace brings is not missed.) False wherever a type is not known.
+static bool no_function_fits(Typer* t, QualType type, u32 node) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Type to = canonical_type(s, type);
+    if (p->lang_c || (to.kind != TypeKind::Pointer && to.kind != TypeKind::LValueRef && to.kind != TypeKind::RValueRef) || is_unresolved(s, type) ||
+        canonical_type(s, to.a).kind != TypeKind::Function) {
+        return false;
+    }
+    const QualType wanted = type_without_noexcept(s, canonical(s, to.a) & ~kQualMask);
+    for (u32 steps = 0; steps < 8; ++steps) {
+        const Node& around = p->nodes.data[node];
+        if (!((around.kind == NodeKind::Paren || (around.kind == NodeKind::Unary && static_cast<Tok>(around.op) == Tok::Amp)) && around.first != 0)) break;
+        node = around.first;
+    }
+    const Node& n = p->nodes.data[node];
+    if (n.kind != NodeKind::Name || tok_is(s, n.tok + 1, Tok::Less)) return false;
+    u32 found = 0;
+    u32 found_inst = 0;
+    if (!resolve_name(t, n, &found, &found_inst)) found = n.ref;
+    if (found == 0 || found_inst != 0 || (p->decls.data[found].kind != DeclKind::Function && p->decls.data[found].kind != DeclKind::FunctionTemplate)) return false;
+    Expr target = {};
+    target.type = canonical(s, to.a) & ~kQualMask;
+    const u32 name = p->decls.data[found].name;
+    for (u32 x = 1; x < p->decls.count; ++x) {
+        const Decl& d = p->decls.data[x];
+        if (d.name != name || (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate)) continue;
+        if (d.kind == DeclKind::FunctionTemplate) {
+            u32 made = 0;
+            if (p->scopes.data[d.scope].kind == ScopeKind::Class || deduce_call(s, x, 0, nullptr, 0, &target, kDeduceAddress, &made) != 0) return false;
+            continue;
+        }
+        if (d.flags & kDeclTemplated) continue;  // (its template is looked at, or a class template's member)
+        const QualType of = expr_decl_type(s, x, 0);
+        if (of == 0 || is_unresolved(s, of) || type_without_noexcept(s, canonical(s, of) & ~kQualMask) == wanted) return false;
+    }
+    return true;
+}
+
 // A value of a number, an enumeration or a pointer type that is made from the expression
 // `value_node` ("T x = e;", "T x(e);", "x = e;") when that has a type of its own that can
 // certainly not be converted to it: an error. Only where sema is sure: not in a template, not
@@ -13132,6 +13173,9 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
     const Parser* p = s->p;
     if (value_node == 0 || t->in_template || t->judging || s->unevaluated != 0) return;
     const Type to = canonical_type(s, type);
+    if (p->nodes.data[value_node].kind != NodeKind::InitList && no_function_fits(t, type, value_node)) {
+        return sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+    }
     // ("{v}" for a number or a pointer is that one value; a longer or a nested list is not looked at.)
     if (p->nodes.data[value_node].kind == NodeKind::InitList) {
         const bool scalar = to.kind == TypeKind::Pointer || (to.kind == TypeKind::Builtin && to.builtin != Builtin::Void);
@@ -15490,7 +15534,9 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                 QualType holder = 0;
                 const QualType wanted = canonical(s, decayed(s, other)) & ~kQualMask;
                 if (value_conversion(s, type_reference(s, object.type, object.category != kLvalue), wanted, false, &fn, &fn_inst, &holder) == 1) {
-                    OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
+                    // (The operand becomes the class only by a constructor that takes it as it is or by a standard conversion,
+                    // [over.best.ics]/4: "c ? 7L : x" of a class made from a class that is made from an int is a long.)
+                    OverloadResult r = constructors_by_standard(s, cls, other);
                     if (r.kind == Overload::None || (r.kind == Overload::Unknown && r.why == kWhyNoCandidate)) return prvalue(wanted);
                 }
             }

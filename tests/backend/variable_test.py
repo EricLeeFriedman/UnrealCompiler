@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The values that a debugger shows for the variables of optimized code: each is what the variable really is.
 
-    variable_test.py <ucc-frontend> <ucc-backend> <ucc-objrun> <work folder> [--seed N] [--programs N]
+    variable_test.py <ucc-frontend> <ucc-backend> <ucc-objrun> <work folder> [--seed N] [--programs N] [--placed PERCENT]
 
 Makes C++ programs that change variables in blocks, loops and inlined functions, with a call of `stop(n)` in many places.
 In one build, not optimized, a stop also prints what the variables are. In three others, one of them optimized and one told not to be,
@@ -297,6 +297,7 @@ def main():
     parser.add_argument("work")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--programs", type=int, default=100)
+    parser.add_argument("--placed", type=int, default=0, help="fail when fewer than this many percent of the values had a place")
     args = parser.parse_args()
     if platform.system() != "Linux" or platform.machine().lower() not in ("x86_64", "amd64"):
         print("SKIPPED: ucc-objrun runs on Linux x86-64 only")
@@ -314,6 +315,9 @@ def main():
         print(w)
     looked, placed = sum(r[1] for r in results), sum(r[2] for r in results)
     print(f"{len(results)} programs, {len(wrong)} wrong; {placed} of {looked} values had a place")
+    if placed * 100 < looked * args.placed:
+        print(f"that is less than {args.placed}%: something that moves values does not say where they are")
+        return 1
     return 1 if wrong or not placed else 0
 
 

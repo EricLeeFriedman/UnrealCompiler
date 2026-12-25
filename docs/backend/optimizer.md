@@ -126,7 +126,8 @@ For each function:
      loaded from beside each other are one load (`load_whole`). What is written to a slot nothing reads is not written;
    - *bits moved around*: shifts and masks that turn a number around, or its bytes, are one instruction
      (`move_bits`): each byte of an `or` is followed to where it came from, so it does not matter in what order it was written. So is the well-known sum
-     of masks and shifts that counts the ones of a number where the processor may be asked (`count_ones`);
+     of masks and shifts that counts the ones of a number where the processor may be asked (`count_ones`), and the ones below the lowest, or a search for
+     the lowest or highest one, of a number that is not zero there (`find_bit`);
    - *branches*: what a branch found out answers the compares after it (`answer`): the opposite one, one with its operands
      the other way around, one of the same number with another constant. A compare of a phi has an answer when it has the same one on
      every way to it (`answer_on_ways`): a loop over the chain of a hash bucket goes on only with an index that is one, so what was found needs no test. A branch on a known condition goes one way, and blocks no longer reached are never
@@ -196,7 +197,7 @@ numbers (two instructions together, no load, division or call) for at most two p
 instruction (`minss`), also when one of them is a constant. A side may compare two floats, so `x < low ? low : x < high ? x : high` of three variables,
 which chooses one of their addresses, chooses one of their numbers and leaves none in memory. What is made on
 a side that was not taken promises nothing, so it loses its `nsw` and `nuw`. Two tests for some
-bits of a number, the sign being one, are one too: `(f & 1) || (f & 4)`. A choice that is all that is left of a side is sought
+bits of a number, the sign being one, are one too: `(f & 1) || (f & 4)`. A choice whose condition a branch has decided is one of its two values on the way out of the block and in other choices (`on_the_way`), so a flag that is set where a loop is left costs nothing in the loop. A choice that is all that is left of a side is sought
 again, so `x < low ? low : x > high ? high : x` has no branch. Two ranges in one condition (`is letter`, either case) are
 each one test (`join_tests`), and `a != 0 || b != 0` is one test of `a | b`. A load that both sides of a branch start with is made once, before it
 (`load_early`): both ways would have made it, so it cannot fault where neither did.
@@ -261,6 +262,10 @@ loop may write. The rounds are not written yet then, so `find_writes` lists what
 way back to its start. An address that is only computed in the loop is known by the object it is in, if that was there before,
 and else may be anywhere. A block from which no way comes back, as one with a check that fails and ends the program, is not asked. More than 64 writes, and nothing is known.
 The table of a hash map is found once for a lookup and what is done with the element.
+
+**Loaded again after a call** (`pass_call`, `opt_rebuild.cpp`). A number of floating point or a vector that memory is known to hold is loaded again
+when a call lies between, though the call does not write it: a register that calls keep has to be saved and restored whole, which is two more trips to
+memory than the load. This is so for a call that writes nothing, like `sin`, too. When a loop is entered in between, the value stays in its register, as it is saved once for all rounds.
 
 **The same on both ways** (`one_computation`, `opt_rebuild.cpp`). What each way into a block computes from the same operands is computed
 once, where they meet, and needs no phi. When it was the address of a member of a slot, the slot may become values then, so the
@@ -327,7 +332,7 @@ its counter is sure to reach its end (`comes_to_an_end`): that is what is left o
 one number to branch on. A loop's counter that starts at no less than zero and is only added to is never negative (`counts_up`), which
 answers the first of them. That is said of a phi when it is written, so where the counter was still in memory and something
 asks for its sign the function is rebuilt once more (`tests_a_counter`). A phi also says the largest it can be when that is a small number: of what it chooses between, or of a counter
-by the test that ends its loop (`PHI_MOST_SHIFT`). So `check(Index >= 0 && Index < 3)` in a vector's operator goes where the index is a choice of 0, 1 and 2. Some bits of a number that was cut off and widened again are taken from the number itself (`widen_mask`).
+by the test that ends its loop (`PHI_MOST_SHIFT`). So `check(Index >= 0 && Index < 3)` in a vector's operator goes where the index is a choice of 0, 1 and 2. Some bits of a number that was cut off and widened again are taken from the number itself (`widen_mask`), and a small number that has a constant added before it is widened is widened first (`widen_first`).
 
 **Addresses worked out once** (`opt_address.cpp`). An instruction can name a variable and a constant distance from it, but
 not with an index as well: that address takes an instruction of its own, and one kind of port. Such an address becomes a value, made
@@ -357,7 +362,7 @@ functions have no such block.
 **Numbers packed** (`opt_pack.cpp`). What is done alike to two doubles or four floats that lie next to each other is done to all of them at
 once, as `-O2` does: X and Y of a vector of three doubles are loaded, scaled, added and stored in one register, and Z by itself. It starts from
 stores to neighbouring places, those that follow each other most closely first, and from sums of two products (where a block has both, each is tried first,
-and the better one is done: the products may be lanes of what is stored), and goes from there to what the
+and the better one is done: the products may be lanes of what is stored, and may be worth packing only together with it), and goes from there to what the
 values are made of, as long as that is the same operation, loads of neighbouring places, constants, or one value for all. Anything else is put
 together from single numbers. A number that something else wants as well is taken out again. The instructions are counted with and without this, copies of
 registers and loads that are part of an operation included, and it is done when there are fewer. The sum in `x - n * (x | n)` costs more by itself, but it
@@ -471,7 +476,7 @@ known from there on. So do the notes of code that is gone, in what comes after i
   `debug_info_test.py` compares it.
 - **A pass that copies code calls `carry_over`**, with the map from old values to new ones. One that changes a value in
   place, so that it is another number, makes it a new one or forgets its notes (`forget_notes`).
-- When in doubt a variable is not known. `variable_test.py` finds what is shown and wrong.
+- When in doubt a variable is not known. `variable_test.py` finds what is shown and wrong, and fails when far fewer are known than now (`--placed`).
 
 Of the variables in 50 of our own source files 77% have a place somewhere; of LLVM's at `-O2`, 69%. It takes 40%
 more time to optimize and generate the code, 28% more for all of the backend, and makes objects a third larger.

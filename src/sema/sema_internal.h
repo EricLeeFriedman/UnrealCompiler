@@ -254,6 +254,11 @@ Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, 
 constexpr u32 kMostSuperBases = 16;
 bool super_bases(Sema* s, Env env, const BaseSpec** bases, u32* count, Why* why);  // those bases
 Found lookup_super(Sema* s, Env env, u32 name, Entity* found, u32 cap, u32* count, Why* why);
+// The functions named `name` that the qualified name at `name_tok`, "foo::f", finds where "foo" is a namespace: the latest
+// declaration in each namespace that has one, to `out`, and how many. 0 if "foo" is none, or if `first`, which the parser found, is
+// not among them.
+constexpr u32 kMostNamespaces = 32;
+u32 qualified_functions(Sema* s, u32 name_tok, u32 name, u32 first, u32* out);
 // Whether `decl` is a member of an explicit specialization of a class template, and the declaration `of` is not in that one.
 // The parser looks in every specialization of the template that a class inherits from, "struct D : A<char> { type x; };", so
 // that a name it found there may be another specialization's: it is to be looked up again in the bases as they are.

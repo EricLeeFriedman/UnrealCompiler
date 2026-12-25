@@ -294,6 +294,7 @@ struct BugWalk {
     u32 function;
     QualType result;  // what the function returns; 0 where that is not told
     bool deduces;     // "auto f()": it returns what is returned
+    u32 lambda;       // the lambda whose body is walked; 0 for the function's own
 };
 UC_ASSERT_PLAIN_DATA(BugWalk);
 
@@ -335,6 +336,8 @@ u32 local_of(BugWalk* w, u32 node, u32 depth) {
     const ScopeKind home = p->scopes.data[d.scope].kind;
     if (home != ScopeKind::Function && home != ScopeKind::Block) return 0;
     if (has_specifier(s, n.ref, Kw::static_) || has_specifier(s, n.ref, Kw::extern_) || has_specifier(s, n.ref, Kw::thread_local_)) return 0;
+    // (In a lambda's body, its parameters and what the body declares: what it captures is not its own.)
+    if (w->lambda != 0 && !(d.kind == DeclKind::Param && d.tok > p->nodes.data[w->lambda].tok) && d.tok <= p->nodes.data[p->nodes.data[w->lambda].last].tok) return 0;
     const QualType type = decl_type(s, n.ref, 0);
     if (type == 0 || is_unresolved(s, type)) return 0;
     const TypeKind kind = canonical_type(s, type).kind;
@@ -968,18 +971,52 @@ void check_lambda_end(BugWalk* w, const Node& lambda) {
     if (surely_completes(w->t, lambda.last, 0) && !is_coroutine(s, lambda.last)) sema_report(s, lambda.tok, DiagSeverity::Warning, DiagCode::FallsOffEnd);
 }
 
+// A lambda's body, with its own result and locals. Not a generic one's, which is a template's.
+void check_lambda_body(BugWalk* w, u32 node, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (n.last == 0 || p->lang_c || w->t->lambda_count >= kMaxLambdaDepth) return;
+    const u32 captures_end = skip_group(s, n.tok, p->toks.count);
+    if (captures_end < p->toks.count && tok_is(s, captures_end, Tok::Less)) return;
+    for (u32 param = n.ref, i = 0; param != 0 && i < n.op; param = p->decls.data[param].next, ++i) {
+        const QualType type = decl_type(s, param, 0);
+        if (type == 0 || is_unresolved(s, type)) return;
+    }
+    const QualType result = body_closure_result(w->t, node);
+    Typer inside = *w->t;
+    inside.lambdas[inside.lambda_count++] = node;
+    BugWalk b = {};
+    b.s = s;
+    b.t = &inside;
+    b.lambda = node;
+    if (result != 0 && !is_unresolved(s, result)) {
+        const Type r = canonical_type(s, result);
+        if (!(r.kind == TypeKind::Builtin && r.builtin == Builtin::Void)) b.result = result;
+    }
+    bug_walk(&b, n.last, false, depth + 1);
+}
+
 // Every node of a function's body. `guarded`: under something that may keep it from being reached.
 void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
     Sema* s = w->s;
     const Parser* p = s->p;
     if (node == 0 || depth > 200) return;
     const Node& n = p->nodes.data[node];
+    // (The walk over a function's statements, which says this of them, does not go into a lambda's.)
+    if (w->lambda != 0 && (n.kind == NodeKind::If || n.kind == NodeKind::While || n.kind == NodeKind::Do || n.kind == NodeKind::For)) {
+        StatementWalk statement = {};
+        statement.s = s;
+        statement.t = w->t;
+        check_parentheses(&statement, n);
+    }
     switch (n.kind) {
         case NodeKind::Sizeof: check_sizeof_argument(w, n); return;
         case NodeKind::Alignof: case NodeKind::Noexcept: case NodeKind::Typeid: case NodeKind::TypeTrait: case NodeKind::Requires: case NodeKind::Type: return;
         case NodeKind::Lambda:
             check_moved_captures(w, n);
             check_lambda_end(w, n);
+            check_lambda_body(w, node, depth);
             return;
         case NodeKind::Throw: check_moved_temporary(w, n.first); break;
         case NodeKind::DeclStmt:

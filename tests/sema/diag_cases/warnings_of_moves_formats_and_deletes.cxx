@@ -29,3 +29,16 @@ const char* made();
 void shown_member(const Format& f) { printf(f.m); }  // error
 void shown_result() { printf(made()); }  // error
 void negative(int* a) { const char k = -1; a[k] = 0; }  // error
+template<class U> void deduced(U&&) {}
+template<class U> void by_value(U) {}
+struct Takes { Takes(S&&); void operator<<(S&&); };
+struct Pair { int a; S s; };
+void given_to_a_template() { deduced(std::move(S())); }  // error
+void given_by_value_to_a_template() { by_value(std::move(S())); }  // error
+void given_to_a_constructor() { Takes t(std::move(S())); }  // error
+void given_to_an_operator(Takes& t) { t << std::move(S()); }  // error
+void item_of_an_aggregate() { Pair p{1, std::move(S())}; }  // error
+void item_of_an_array() { S a[1] = {std::move(S())}; }  // error
+void captured() { auto l = [z = std::move(S())] {}; l(); }  // error
+void thrown() { throw std::move(S()); }  // error
+S global_of_a_moved_temporary = std::move(S());  // error

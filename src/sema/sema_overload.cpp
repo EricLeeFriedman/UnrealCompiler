@@ -2135,6 +2135,17 @@ static bool starts_aggregate(Sema* s, const Expr& item, QualType type) {
     return true;
 }
 
+// Asked of its validity, "f<T>({std::declval<U>()})": whether the constructor that makes the parameter's class from the list's one
+// initializer is deleted, or not there. The list is still converted to it, and the call is then ill-formed.
+static bool list_not_constructed(Sema* s, const Expr& arg, QualType target, bool is_ref) {
+    if (s->unevaluated == 0 || s->copy_probe != 0 || arg.list_count != 1 || arg.list_inner != 0 || arg.designated != 0 || is_ref || arg.type == 0 || is_unresolved(s, arg.type)) return false;
+    if (canonical_type(s, arg.type).builtin == Builtin::Void || canonical_type(s, target).kind != TypeKind::Record) return false;
+    ++s->copy_probe;
+    const bool none = class_constructible_from(s, target & ~kQualMask, list_element(s, arg)) == 0;
+    --s->copy_probe;
+    return none;
+}
+
 Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
     if (arg.is_list) {
         // A list in braces: an object of the parameter's class, made by a constructor or
@@ -2551,7 +2562,9 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             Why why = Why::None;
             if ((et.a == rc.a && et.d == rc.d) || (is_base_of(s, Entity{rc.a, rc.d}, Entity{et.a, et.d}, &derived, &why, 0) && derived)) {
                 Expr element = list_element(s, arg);
-                return convert(s, element, to, false, false, 0);
+                Conv c = convert(s, element, to, false, false, 0);
+                if (c.rank != Rank::None && list_not_constructed(s, arg, target, is_ref)) c.deleted_copy = true;
+                return c;
             }
         }
         if (arg.list_count == 1 && arg.list_lists == 0 && arg.list_nested == 0 && arg.designated == 0 && arg.type != 0 && !is_unresolved(s, arg.type) &&
@@ -2745,6 +2758,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         c.rref = tc.kind == TypeKind::RValueRef;
         // (Lists among its initializers: whether they fit was not looked into past their number.)
         c.list_not_judged = arg.list_count > 1 && arg.list_lists != 0;
+        if (list_not_constructed(s, arg, target, is_ref)) c.deleted_copy = true;
         return c;
     }
     if (arg.type == 0 || to == 0 || arg.is_null || arg.bit_width != 0 || arg.category > kXvalue || arg.address_set != 0) return convert(s, arg, to, true, false, 0);
@@ -7847,6 +7861,43 @@ bool class_conversion_several(Sema* s, const Expr& object) {
         only = plain;
     }
     return only != 0 && class_conversion_tied(s, object, only, false);
+}
+
+// Whether the conversion function of the class itself that converts an `object` to `to`, a type and no reference, is one that is
+// deleted: those of that type compared by how they take the object alone. Not told, false, where one has a ref-qualifier or a requires-clause.
+bool class_conversion_deleted(Sema* s, QualType object, QualType to, bool explicit_too) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, object);
+    const u32 quals = qt_quals(canonical(s, object));
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+    const u32 scope = p->decls.data[def].own_scope;
+    const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
+    bool best_deleted = false;
+    u32 best = 0;
+    u32 best_quals = 0;
+    for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
+        const DeclSyntax* syntax = syntax_or_null(s, x);
+        const QualType type = decl_type(s, x, env);
+        const QualType target = conversion_target(s, x, env);
+        if (syntax == nullptr || type == 0 || target == 0 || is_unresolved(s, type) || is_unresolved(s, target)) return false;
+        const Type given = canonical_type(s, target);
+        const QualType made = given.kind == TypeKind::LValueRef || given.kind == TypeKind::RValueRef ? canonical(s, given.a) : canonical(s, target);
+        if (((made ^ canonical(s, to)) & ~kQualMask) != 0) continue;
+        const u32 flags = canonical_type(s, type).flags;
+        if ((flags & (kTypeRefLValue | kTypeRefRValue)) != 0 || has_trailing_requires(s, x) || has_explicit_object_param(p, x)) return false;
+        if (((quals & kQualConst) && !(flags & kTypeConst)) || ((quals & kQualVolatile) && !(flags & kTypeVolatile))) continue;
+        if (!explicit_too && explicit_in(s, x, env) != 0) continue;
+        if (best != 0 && compare_object(flags, best_quals) >= 0) continue;
+        best = x;
+        best_quals = flags;
+        best_deleted = (syntax->extra & kSyntaxDeleted) != 0;
+    }
+    return best_deleted;
 }
 
 // Whether a class has an explicit and an implicit conversion function to `to` that its object binds alike, so that

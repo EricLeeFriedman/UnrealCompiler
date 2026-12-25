@@ -909,6 +909,12 @@ bool param_pack_count(Sema* s, u32 param, u32 inst, u32* count);  // how many a 
 // Whether the concept a template type parameter is written with, "template <C T>", holds for
 // the type `argument` deduced for it: 1, 0, or -1 if that is not evaluated.
 int param_constraint_holds(Sema* s, u32 param, const TArg& argument, Env env);
+// The same of the type constraint written before token `end`, "C<int>" of "C<int> auto x" with `end` the "auto".
+int constraint_before_holds(Sema* s, u32 end, const TArg& argument, Env env);
+// Whether the requires-clause whose "requires" is token `tok` holds in `env`: 1, 0, -1 if not told.
+int requires_clause_holds(Sema* s, u32 tok, Env env);
+// The token after the constraint-expression of the clause at `req`, or 0 if it is not read so.
+u32 clause_expression_end(const Sema* s, u32 req);
 // What function `fn`, declared to return "auto" or "decltype(auto)" with no type after "->",
 // returns in `inst`: the type of what its body returns first, as auto has it (an array is a
 // pointer, a reference is what it refers to, qualifiers go) or as decltype has it (a reference
@@ -1575,6 +1581,7 @@ enum class Bound : u8 {
 // class_conversion_to for an object of an unrelated class `to` (`from`: a reference to it, or its class where it is an lvalue),
 // but 0 where a constructor of `to` is better than each conversion function.
 u32 class_converter(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too, Bound bound);
+bool class_conversion_deleted(Sema* s, QualType object, QualType to, bool explicit_too);
 bool class_conversion_ambiguous(Sema* s, QualType from, QualType to);
 // Whether an object of a class is certainly converted to `to`, a number, an enumeration, a pointer or an lvalue reference to
 // one, by no best conversion function: two are equally good, or the best is of a base that the class has twice.

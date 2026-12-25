@@ -3782,6 +3782,48 @@ QualType auto_param_type(Sema* s, u32 param, const Expr& arg) {
     }
 }
 
+// What closure_result says for a call whose types do not satisfy the lambda's constraints: no type has this number.
+const QualType kClosureRefused = 0xFFFFFFFFu;
+
+// Whether the constraints of the lambda at Node `lambda` certainly do not hold for a call's types, which are Sema::pack_subs from
+// `first_sub` on: those of its template parameters, "[]<C T>", the clause after them, those of its "C auto" parameters, whose types
+// in the call are `bound`, and the clause after the parameters (at token `clause`, or 0).
+static bool closure_constraints_refuse(Sema* s, u32 lambda, u32 clause, Env env, u64 first_sub, const QualType* bound, u32 bound_count) {
+    const Parser* p = s->p;
+    const Node n = p->nodes.data[lambda];
+    if (p->lang_c || unevaluated_too_deep(s)) return false;
+    for (u64 i = first_sub; i < s->pack_subs.count; ++i) {
+        const PackSub sub = s->pack_subs.data[i];
+        if (p->decls.data[sub.param].kind == DeclKind::TemplateTypeParam && param_constraint_holds(s, sub.param, sub.arg, env) == 0) return true;
+    }
+    const u32 less = skip_group(s, n.tok, p->toks.count);
+    const u32 head_end = less < p->toks.count && tok_is(s, less, Tok::Less) ? skip_template_args(s, less) : 0;
+    if (head_end != 0 && kw_at(s, head_end) == Kw::requires_ && requires_clause_holds(s, head_end, env) == 0) return true;
+    u32 i = 0;
+    for (u32 param = n.ref; param != 0 && i < n.op && i < bound_count; param = p->decls.data[param].next, ++i) {
+        if (p->decls.data[param].flags & kDeclPack) break;
+        const DeclSyntax* sx = syntax_or_null(s, param);
+        u32 at = sx != nullptr ? sx->spec_first : 0;
+        while (at != 0 && at < sx->spec_end && kw_at(s, at) != Kw::auto_) ++at;
+        if (at == 0 || at >= sx->spec_end || at == sx->spec_first || !(tok_at(s, at - 1).kind == Tok::Identifier || tok_is(s, at - 1, Tok::Greater) || tok_is(s, at - 1, Tok::GreaterGreater))) continue;
+        if (tok_at(s, at - 1).kind == Tok::Identifier && kw_at(s, at - 1) != Kw::none) continue;
+        // (What "auto" stands for in "C auto x", "C auto& x" and "C auto&& x"; of any other declarator it is not told.)
+        const Type bt = canonical_type(s, bound[i]);
+        const bool refers = bt.kind == TypeKind::LValueRef || bt.kind == TypeKind::RValueRef;
+        const Tok after = tok_at(s, at + 1).kind;
+        TArg argument = {};
+        argument.kind = ArgKind::Type;
+        if (after == Tok::Amp) argument.type = refers ? canonical(s, bt.a) : 0;
+        else if (after == Tok::AmpAmp) argument.type = bt.kind == TypeKind::LValueRef ? canonical(s, bound[i]) : refers ? canonical(s, bt.a) : 0;
+        else if (after == Tok::Identifier || after == Tok::Comma || after == Tok::RParen) argument.type = canonical(s, bound[i]) & ~kQualMask;
+        for (u32 k = sx->spec_first; k < at; ++k) {
+            if (kw_at(s, k) == Kw::const_) argument.type &= ~static_cast<QualType>(kQualConst);
+        }
+        if (argument.type != 0 && constraint_before_holds(s, at, argument, env) == 0) return true;
+    }
+    return clause != 0 && requires_clause_holds(s, clause, env) == 0;
+}
+
 // What calling the lambda at Node `lambda` returns: the type written after "->", or the type
 // of what its body returns first, as "auto" would have it; void if it returns nothing. Worked
 // out where the lambda is written, with `t` the typer there, and kept. 0 if it is not known.
@@ -3833,6 +3875,11 @@ QualType closure_result(Typer* t, u32 lambda, const QualType* bound = nullptr, u
         u32 after = skip_template_args(s, tok);
         if (after != 0) tok = after;
     }
+    if (tok < limit && kw_at(s, tok) == Kw::requires_) {
+        // ("[]<class T> requires C<T> (T x)".)
+        const u32 after = clause_expression_end(s, tok);
+        if (after != 0) tok = after;
+    }
     if (tok < limit && tok_is(s, tok, Tok::LParen)) tok = skip_group(s, tok, limit);
     u32 arrow = 0;
     u32 body_tok = 0;
@@ -3853,6 +3900,21 @@ QualType closure_result(Typer* t, u32 lambda, const QualType* bound = nullptr, u
     }
     // (The return type stops at the clause: "-> R& requires C<T> {".)
     u32 type_end = clause > arrow && arrow != 0 ? clause : body_tok;
+    if (!generic && bound != nullptr && t->lambda_count < kMaxLambdaDepth) {
+        // (A template whose constraints the call's types do not satisfy: that call has no function.)
+        Typer probe = *t;
+        probe.lambdas[probe.lambda_count++] = lambda;
+        restore_explicit();
+        bind_auto_params(&probe, lambda, bound, variant, bound_count);
+        s->explicit_own_count = 0;
+        u32 pushed = bind_auto_subs(&probe);
+        const bool refused = closure_constraints_refuse(s, lambda, clause, probe.env, s->pack_subs.count - pushed, bound, bound_count);
+        s->pack_subs.truncate(s->pack_subs.count - pushed);
+        if (refused) {
+            s->closure_results.put(key, kClosureRefused);
+            return kClosureRefused;
+        }
+    }
     // "-> auto" is what the body returns, as with nothing written; "-> decltype(auto)" is the
     // type of what it returns as decltype has it, a reference for an lvalue.
     bool arrow_auto = arrow != 0 && kw_at(s, arrow + 1) == Kw::auto_ && arrow + 2 == type_end;
@@ -19230,6 +19292,19 @@ int requirement_expr(Sema* s, u32 node, Env env, QualType* of_expression) {
         const PackSub& sub = s->pack_subs.data[i];
         t.variant = hash_u64(t.variant ^ (u64{sub.param} << 32) ^ sub.arg.value ^ (sub.arg.type != 0 ? canonical(s, sub.arg.type) : 0));
     }
+    // (In the constraints of a generic lambda, "[](auto& a) requires requires { a.f(); }": its parameters are of the types the call bound.)
+    if (s->pack_subs.count != 0) {
+        while (fn != 0 && s->p->decls.data[fn].kind != DeclKind::Function) fn = s->p->decls.data[fn].parent;
+        const u64 before = t.variant;
+        bind_call_types(&t, fn);
+        if (t.variant != before) {
+            const u64 made = hash_u64(before ^ t.variant) | 1;
+            for (u32 i = 0; i < t.auto_count; ++i) {
+                if (t.auto_variants[i] == t.variant) t.auto_variants[i] = made;
+            }
+            t.variant = made;
+        }
+    }
     ++s->unevaluated;
     int holds = expr_valid(&t, node, 0);
     if (holds == 1) {
@@ -22465,6 +22540,10 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
     s->explicit_own_count = explicit_count;
     QualType result = closure_result(&there, c.a, generic ? params : nullptr, count);
     s->explicit_own_count = 0;
+    if (result == kClosureRefused) {
+        if (t->judging) t->invalid = true;
+        return 0;
+    }
     if (result == 0) return 0;
     return type_function(s, result, params, count, 0);
 }

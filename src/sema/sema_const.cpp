@@ -11819,7 +11819,11 @@ int param_constraint_holds(Sema* s, u32 param, const TArg& argument, Env env) {
     // "template <C T>" and "template <C<A> T>": the concept's name is what stands before the
     // parameter's name, or before the arguments written for it.
     // (Or before the "auto" a parameter was invented for, "C auto x".)
-    u32 end = d.name != 0 || kw_at(s, d.tok) == Kw::auto_ ? d.tok : d.tok + 1;
+    return constraint_before_holds(s, d.name != 0 || kw_at(s, d.tok) == Kw::auto_ ? d.tok : d.tok + 1, argument, env);
+}
+
+int constraint_before_holds(Sema* s, u32 end, const TArg& argument, Env env) {
+    const Parser* p = s->p;
     if (end == 0) return -1;
     u32 last = end - 1;
     if (tok_is(s, last, Tok::Ellipsis) && last > 0) --last;

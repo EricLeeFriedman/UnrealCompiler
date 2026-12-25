@@ -1860,7 +1860,11 @@ bool parse_lambda(Parser* p) {
             ok = parse_type_id(p, DeclCtx::TypeOnly);
             p->scope = saved_scope;
         } else if (at_kw(p, Kw::requires_)) {
+            // (It may name the parameters, "[](auto& a) requires requires { a.f(); } {...}".)
+            u32 saved_scope = p->scope;
+            if (d.proto_scope != 0) p->scope = d.proto_scope;
             ok = parse_requires_clause(p);
+            p->scope = saved_scope;
         } else {
             break;
         }

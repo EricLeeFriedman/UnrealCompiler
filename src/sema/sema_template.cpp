@@ -1482,7 +1482,8 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                 }
                 return deduce_type(d, pt.a, at.a, depth + 1);
             }
-            if (at.kind != TypeKind::Array || (at.flags & kTypeIncomplete)) return false;
+            // (An array of no elements, "char[0]", is an extension: a "T[N]" with N 0 is no type where arguments are deduced.)
+            if (at.kind != TypeKind::Array || (at.flags & kTypeIncomplete) || at.b == 0) return false;
             if (!deduce_bound(d, pt.b, at.b)) return false;
             return deduce_type(d, pt.a, at.a, depth + 1);
         }
@@ -3764,6 +3765,7 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
     return true;
 }
 
+int requires_clause_holds(Sema* s, u32 tok, Env env) { return clause_holds(s, tok, env); }
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst) { return clause_holds(s, trailing_requires(s, fn), Env{inst, fn}); }
 bool has_trailing_requires(const Sema* s, u32 fn) { return trailing_requires(s, fn) != 0; }
 
@@ -3786,7 +3788,7 @@ static bool same_tokens(Sema* s, u32 a, u32 b, u32 n) {
 
 // The token after the constraint-expression of the requires-clause at `req`, primaries joined by "&&" and "||", or 0 if it is
 // not read so.
-static u32 clause_expression_end(const Sema* s, u32 req) {
+u32 clause_expression_end(const Sema* s, u32 req) {
     const u32 count = s->p->toks.count;
     u32 tok = req + 1;
     while (tok < count) {

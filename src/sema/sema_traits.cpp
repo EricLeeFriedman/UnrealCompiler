@@ -1528,7 +1528,42 @@ static bool converted_object_not_copied(Sema* s, QualType cls, QualType from, bo
     return (first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && (canonical(s, first.a) & ~kQualMask) == cls;
 }
 
+// Whether an object of type `from` is made a `to` by a conversion function of its class that is deleted or, asked from outside the class,
+// not public: overload resolution takes it, and the conversion is then ill-formed.
+static bool converted_by_unusable(Sema* s, QualType from, QualType to, bool explicit_too) {
+    const Type ft = canonical_type(s, from);
+    const QualType object = ft.kind == TypeKind::LValueRef || ft.kind == TypeKind::RValueRef ? canonical(s, ft.a) : canonical(s, from);
+    const Type oc = type_of(s, object);
+    const Type tt = canonical_type(s, to);
+    const QualType target = tt.kind == TypeKind::LValueRef || tt.kind == TypeKind::RValueRef ? canonical(s, tt.a) : canonical(s, to);
+    const Type tc = type_of(s, target);
+    if (oc.kind != TypeKind::Record || (oc.a == tc.a && oc.d == tc.d && tc.kind == TypeKind::Record)) return false;
+    u32 inst = 0;
+    const QualType given = ft.kind == TypeKind::LValueRef || ft.kind == TypeKind::RValueRef ? canonical(s, from) : type_reference(s, object, true);
+    if (class_conversion_deleted(s, object, target, explicit_too)) return true;
+    u32 converter = 0;
+    if (tc.kind == TypeKind::Record) {
+        bool derived = false;
+        Why why = Why::None;
+        if (!is_base_of(s, Entity{tc.a, tc.d}, Entity{oc.a, oc.d}, &derived, &why, 0) || derived) return false;
+        converter = class_converter(s, given, target & ~kQualMask, &inst, explicit_too, Bound::Value);
+    } else {
+        converter = class_conversion_to(s, given, target & ~kQualMask, &inst, explicit_too);
+        if (converter == 0) converter = class_scalar_function(s, object, false, &inst);
+    }
+    if (converter == 0) return false;
+    const u8 access = s->p->decls.data[converter].reserved & kDeclAccessMask;
+    return chosen_deleted(s, converter) || (s->access_inside == 0 && (access == kDeclPrivate || access == kDeclProtected));
+}
+
+static Answer converts_unchecked(Sema* s, QualType from, QualType to, Why* why);
+
 Answer converts(Sema* s, QualType from, QualType to, Why* why) {
+    const Answer result = converts_unchecked(s, from, to, why);
+    return result == Answer::Yes && converted_by_unusable(s, from, to, false) ? Answer::No : result;
+}
+
+static Answer converts_unchecked(Sema* s, QualType from, QualType to, Why* why) {
     QualType cf = canonical(s, from);
     QualType ct = canonical(s, to);
     const Type ft = type_of(s, cf);
@@ -5361,6 +5396,9 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
         default:
             if (count == 1) result = class_trait(s, trait, types[0], why);
             break;
+    }
+    if ((trait == Trait::IsConstructible || trait == Trait::IsNothrowConstructible) && count == 2 && result != Answer::No && converted_by_unusable(s, types[1], types[0], true)) {
+        result = Answer::No;
     }
     if (trait == Trait::IsNothrowConstructible && result != Answer::No) {
         // (The object made is ended too.)

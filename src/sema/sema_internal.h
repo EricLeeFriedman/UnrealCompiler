@@ -1404,6 +1404,7 @@ enum : u8 {
     kWhyArgument,     // an argument has no type
     kWhyTooMany,      // more candidates, classes or arguments than are looked at, or a lookup that failed
     kWhyTemplate,     // a function template whose arguments are not deduced could take the call
+    kWhyClause,       // a function template whose constraints are not told, its arguments deduced, could take the call
     kWhyConversion,   // a conversion that is not judged decides it
     kWhyAmbiguous,    // no candidate is better than all others by the rules followed
     kWhyNoCandidate,  // nothing found can take the arguments
@@ -1688,7 +1689,7 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why);
 bool trait_is_a_number(Sema* s, u32 tok);
 bool class_copy_deleted_by_members(Sema* s, u32 decl, u32 inst);
 // Whether the function chosen takes a by-value parameter of a class that the lvalue given cannot be copied to.
-bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args, u32 argc);
+bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args, u32 argc, u32 user);
 bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst);
 // Whether a value of type `source` can be assigned to `target` (a reference type for an lvalue),
 // as __is_assignable says: 1, 0, or -1 where that is not decided.

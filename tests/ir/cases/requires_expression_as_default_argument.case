@@ -1,0 +1,26 @@
+// Template parameters whose default is a requires-expression, which is no requires-clause of the template.
+struct Pu { int x; };
+template<class T, bool B = requires(T& t) { t.x; }> constexpr int e1() { return B; }
+template<class T, bool B = requires(T t) { t.x; }> constexpr int e2(int) { return B+1; }
+template<class T, bool B = requires { T().x; }> constexpr int e3() { return B; }
+template<class T, bool B = (requires(T& t) { t.x; })> constexpr int e4() { return B; }
+template<class T, bool B = requires(T& t) { t.x; } && true> constexpr int e5() { return B; }
+template<class T> concept C = requires(T& t) { t.x; };
+template<class T, bool B = C<T>> constexpr int e6() { return B; }
+template<class T, bool B = requires(T& t) { t.x; }> struct S1 { static constexpr int v = B+1; };
+struct F { template<class T, bool B = requires(T& t) { t.x; }> static constexpr int e7() { return B; }  template<class T, bool B = requires { T().x; }> static constexpr int e8() { return B; } };
+int run() {
+    int n = 0;
+    n = n * 3 + e1<Pu>();
+    n = n * 3 + e2<Pu>(1);
+    n = n * 3 + e3<Pu>();
+    n = n * 3 + e4<Pu>();
+    n = n * 3 + e5<Pu>();
+    n = n * 3 + e6<Pu>();
+    n = n * 3 + S1<Pu>::v;
+    n = n * 3 + e1<int>();
+    n = n * 3 + S1<int>::v;
+    n = n * 3 + F::e7<Pu>();
+    n = n * 3 + F::e8<Pu>();
+    return n;
+}

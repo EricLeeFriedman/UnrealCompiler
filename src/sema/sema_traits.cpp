@@ -1973,7 +1973,7 @@ static bool chosen_unusable(Sema* s, u32 fn, QualType cls) {
 // Whether the operator= `r` chose for an object of class `cls` cannot be called with `value`: it is not to be used from here, or it
 // takes an object by value that nothing makes of that one.
 static bool assignment_refused(Sema* s, const OverloadResult& r, const Expr& value, QualType cls) {
-    return chosen_unusable(s, r.decl, cls) || by_value_copy_impossible(s, r, &value, 1);
+    return chosen_unusable(s, r.decl, cls) || by_value_copy_impossible(s, r, &value, 1, 0);
 }
 
 Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, bool object, u32 depth, bool as_base, u32 holder = 0);
@@ -2368,7 +2368,7 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
         }
         const DeclSyntax* fx = syntax_or_null(s, r.decl);
         if (fx != nullptr && (fx->extra & kSyntaxDeleted)) return Answer::No;
-        if (!(fx != nullptr && (fx->extra & kSyntaxDefaulted))) return depth == 0 && by_value_copy_impossible(s, r, &operands[1], 1) ? Answer::No : Answer::Yes;
+        if (!(fx != nullptr && (fx->extra & kSyntaxDefaulted))) return depth == 0 && by_value_copy_impossible(s, r, &operands[1], 1, 0) ? Answer::No : Answer::Yes;
         // ("= default": as the one it would be given, the copy or the move it is.)
         QualType type = decl_type(s, r.decl, r.inst);
         const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
@@ -2546,7 +2546,7 @@ Answer assignable_by_conversion(Sema* s, QualType cls, QualType source) {
     if (access == kDeclPrivate || access == kDeclProtected) return s->access_inside == 0 && alone ? Answer::No : Answer::Unknown;
     const DeclSyntax* fx = syntax_or_null(s, r.decl);
     if (fx != nullptr && (fx->extra & kSyntaxDeleted)) return alone ? Answer::No : Answer::Unknown;
-    if (!(fx != nullptr && (fx->extra & kSyntaxDefaulted))) return by_value_copy_impossible(s, r, &operands[1], 1) ? Answer::No : Answer::Yes;
+    if (!(fx != nullptr && (fx->extra & kSyntaxDefaulted))) return by_value_copy_impossible(s, r, &operands[1], 1, 0) ? Answer::No : Answer::Yes;
     // ("= default": as the copy or the move it is, of an object converted to the class.)
     QualType type = decl_type(s, r.decl, r.inst);
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
@@ -3647,7 +3647,8 @@ static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls, bool from_
 
 // Whether the constructor or function `r` chose takes, by value, an object of its own class that
 // the class's copy cannot make: an lvalue of a move-only class given to a parameter of that class.
-bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args, u32 argc) {
+// From inside `user`, a function or a class (0 for neither), which may be the class's friend.
+bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args, u32 argc, u32 user) {
     if (r.kind != Overload::Chosen || r.decl == 0 || r.implicit != kImplicitNone) return false;
     QualType chosen_type = decl_type(s, r.decl, r.inst);
     if (chosen_type == 0 || is_unresolved(s, chosen_type)) return false;
@@ -3663,13 +3664,17 @@ bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args
         Why base_why = Why::None;
         // (Or of a class derived from it, whose part of that class is copied.)
         if (!of_class && (!is_base_of(s, Entity{pc.a, pc.d}, Entity{ac.a, ac.d}, &of_class, &base_why, 0) || !of_class)) continue;
+        const bool inside = user != 0 && class_may_use(s, Entity{pc.a, pc.d}, user);
+        if (inside) ++s->access_inside;
         // (An xvalue is moved, not copied: the class's constructors say.)
-        if ((args[i].category != kXvalue && class_copy_deleted_by_members(s, pc.a, pc.d)) || class_constructible_from(s, param & ~kQualMask, args[i]) == 0) return true;
+        bool impossible = (args[i].category != kXvalue && class_copy_deleted_by_members(s, pc.a, pc.d)) || class_constructible_from(s, param & ~kQualMask, args[i]) == 0;
         // (A parameter is copy-initialized: not by an explicit copy constructor.)
-        if (args[i].category == kLvalue) {
+        if (!impossible && args[i].category == kLvalue) {
             Why why = Why::None;
-            if (converts(s, type_reference(s, args[i].type, false), param & ~kQualMask, &why) == Answer::No) return true;
+            impossible = converts(s, type_reference(s, args[i].type, false), param & ~kQualMask, &why) == Answer::No;
         }
+        if (inside) --s->access_inside;
+        if (impossible) return true;
     }
     return false;
 }
@@ -4510,7 +4515,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                 Answer usable = chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone ? Answer::Yes : chosen_constructor(s, chosen, s->access_inside == 0);
                 // (Two constructors that take them alike, surely: none is chosen.)
                 if (chosen.kind == Overload::Unknown && chosen.why == kWhyAmbiguous && chosen.surely_ambiguous) usable = Answer::No;
-                if (usable == Answer::Yes && by_value_copy_impossible(s, chosen, given, count - 1)) usable = Answer::No;
+                if (usable == Answer::Yes && by_value_copy_impossible(s, chosen, given, count - 1, 0)) usable = Answer::No;
                 if (usable == Answer::No) result = Answer::No;
                 if (usable == Answer::Yes && trait == Trait::IsConstructible) result = Answer::Yes;
                 if (usable != Answer::Yes) break;
@@ -4579,7 +4584,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                         usable = Answer::No;
                     }
                     // (A by-value parameter of a class given an lvalue of it: the copy the class cannot make.)
-                    if (usable == Answer::Yes && by_value_copy_impossible(s, chosen, &given, 1)) usable = Answer::No;
+                    if (usable == Answer::Yes && by_value_copy_impossible(s, chosen, &given, 1, 0)) usable = Answer::No;
                     // (The implicit copy, from an lvalue of the class, is none where it is deleted.)
                     if (usable == Answer::Yes && chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone && source.kind == TypeKind::LValueRef &&
                         plain.kind == TypeKind::Record && plain.a == c0.a && plain.d == c0.d && implicit_copy_deleted(s, c0.a, c0.d)) {

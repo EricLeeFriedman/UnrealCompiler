@@ -1,0 +1,13 @@
+// "extern int a[3]; extern int a[];": the second declaration has the first one's bound.
+extern int a[3]; extern int a[]; int size_a = sizeof(a);
+int c[5]; extern int c[]; int size_c = sizeof(c);
+namespace n { extern int d[6]; }
+namespace n { extern int d[]; }
+int size_d = sizeof(n::d);
+int g[] = {1, 2}; extern int g[]; int size_g = sizeof(g);
+double q[3];
+template<class T> int in_template() { extern T q; extern double q[]; return sizeof(q); }
+int each() { extern double q[3]; extern double q[]; int n = 0; for (double& x : q) n += sizeof x; return n; }
+int a[3];
+int n::d[6];
+int run() { return size_a == 12 && size_c == 20 && size_d == 24 && size_g == 8 && in_template<double[3]>() == 24 && each() == 24 ? 0 : 1; }

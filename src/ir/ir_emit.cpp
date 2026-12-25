@@ -12228,6 +12228,36 @@ static Val changed_place(Emit* e, u32 node) {
     return object;
 }
 
+// The conversion function that binds a reference to `referred` to `given`, an object of
+// another class, by returning an object of a class derived from the one referred to
+// ("const P& c = w;" by "operator Q()"): the reference is bound to that object's part, and
+// no P is copied from it. 0 if the conversion is not such a one. `made`: what it returns.
+static u32 conversion_to_derived_object(Emit* e, const Expr& given, QualType referred, Bound bound, bool direct, u32* inst, QualType* made) {
+    Sema* s = e->s;
+    const QualType from = given.type != 0 && !is_unresolved(s, given.type) ? canonical(s, given.type) & ~kQualMask : 0;
+    const QualType to = canonical(s, referred) & ~kQualMask;
+    u64 offset = 0;
+    bool down = false;
+    if (from == 0 || canonical_type(s, from).kind != TypeKind::Record || canonical_type(s, to).kind != TypeKind::Record || from == to ||
+        (class_offset(s, from, to, &offset, &down) && !down)) {
+        return 0;
+    }
+    u32 fn = class_converter(s, referred_by(s, given), to, inst, direct, bound);
+    if (fn == 0) fn = class_conversion_to_derived_value(s, from, to, (canonical(s, given.type) & kQualConst) != 0, inst);
+    const QualType returned = fn != 0 ? conversion_target(s, fn, *inst) : 0;
+    if (returned == 0 || is_unresolved(s, returned) || is_reference(s, returned)) return 0;
+    const Type result = canonical_type(s, returned);
+    const Type wanted = canonical_type(s, to);
+    bool derived = false;
+    Why why = Why::None;
+    if (result.kind != TypeKind::Record || (canonical(s, returned) & ~kQualMask) == to ||
+        !is_base_of(s, Entity{wanted.a, wanted.d}, Entity{result.a, result.d}, &derived, &why, 0) || !derived) {
+        return 0;
+    }
+    *made = canonical(s, returned) & ~kQualMask;
+    return fn;
+}
+
 // `rvalue`: the reference is an rvalue one. `cast`: "static_cast<const T&>(x)", which x's explicit conversion functions make too.
 Str converted_for_reference(Emit* e, u32 arg, QualType to, bool rvalue, bool cast) {
     Sema* s = e->s;
@@ -12293,6 +12323,9 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to, bool rvalue, bool cas
             const Type gives = to_derived != 0 ? canonical_type(s, conversion_target(s, to_derived, converter_inst)) : Type{};
             if (to_derived != 0 && !(rvalue && gives.kind == TypeKind::LValueRef) && (canonical(s, gives.a) & ~kQualMask) != target) return Str{};
         }
+        // (By one that returns an object of a derived class: bound to its part, below.)
+        QualType made = 0;
+        if (conversion_to_derived_object(e, written, target, rvalue ? Bound::RRef : Bound::LRef, cast, &converter_inst, &made) != 0) return Str{};
     }
     const RecordLayout* layout = plain_layout(s, target);
     if (layout == nullptr) {
@@ -18970,6 +19003,39 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
                 return;
             }
         }
+        // (By one that returns an object of a derived class: that is made and kept as a
+        // temporary of this class would be, and its part referred to.)
+        QualType whole_made = 0;
+        const u32 part_of = from_other && init_list == 0 ?
+                                conversion_to_derived_object(e, written, target, rt.kind == TypeKind::RValueRef ? Bound::RRef : Bound::LRef, false, &converter_inst, &whole_made) : 0;
+        if (part_of != 0) {
+            u64 size = 0;
+            u32 align = 0;
+            Why why = Why::None;
+            if (!sema_size_align(s, whole_made, &size, &align, &why)) {
+                fail(e, "a reference bound to a temporary of a class whose size is not known");
+                return;
+            }
+            Str held_at = lasting ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);
+            converted_into(e, init, written, from, whole_made, part_of, converter_inst, held_at);
+            if (e->why != nullptr) return;
+            Val held = {};
+            held.text = held_at;
+            held.type = whole_made;
+            held.is_lvalue = true;
+            const Str bound = reference_to(e, held, target);
+            if (e->why != nullptr) return;
+            if (lasting) {
+                end_static_member_temporary(e, held_at, whole_made);
+            } else if (e->variable_members) {
+                push_clean(e, held_at, whole_made);
+            } else {
+                push_temp(e, held_at, whole_made);
+            }
+            ensure_block(e);
+            putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(bound), S(address));
+            return;
+        }
         // (A value of a class derived from it is an object of its own, below, whose base the member refers to.)
         if (written.type != 0 && ((written.category == kPrvalue && from == target) || !binds)) {
             const RecordLayout* layout = plain_layout(s, target);
@@ -20788,6 +20854,7 @@ Val cast_expr(Emit* e, u32 node) {
                 bool named = n.kind == NodeKind::NamedCast;
                 bool down = false;
                 // (A virtual base is where the object's vbtable says.)
+                QualType derived_made = 0;
                 const Str part = !(named && kw_at(s, n.tok) == Kw::reinterpret_cast_) ? virtual_base_part(e, object.text, from, to) : Str{};
                 if (part.len != 0) {
                     v.text = part;
@@ -20798,6 +20865,12 @@ Val cast_expr(Emit* e, u32 node) {
                     ensure_block(e);
                     v.text = temp_name(e);
                     putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 -%llu\n", S(v.text), S(object.text), static_cast<unsigned long long>(offset));
+                } else if (u32 derived_inst = 0; by_static_cast && object.is_lvalue &&
+                           conversion_to_derived_object(e, body_expr(&e->typer, operand_node), to, typed.category == kXvalue ? Bound::RRef : Bound::LRef, true, &derived_inst,
+                                                        &derived_made) != 0) {
+                    // Or an object of a class derived from it, by value: its part of that.
+                    v.text = reference_to(e, object, to);
+                    if (e->why != nullptr) return Val{};
                 } else if (by_static_cast) {
                     // An object of a class with a conversion function that returns a reference to
                     // the class or one derived from it: what it returns, "static_cast<T&>(wrapper)" by "operator T&()".
@@ -24658,6 +24731,41 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
                 flush_temps(e);
                 return;
             }
+            // (By one that returns an object of a derived class, "const P& c = w;" by
+            // "operator Q()": the Q is made here and lasts as long as the reference, which is
+            // bound to its P.)
+            u32 part_inst = 0;
+            QualType whole_made = 0;
+            // (Braces make a P of what is in them first, [dcl.init.list]/3.10.)
+            const u32 part_of = takes_temporary && written != NodeKind::InitList ? conversion_to_derived_object(e, given, referred, rt.kind == TypeKind::RValueRef ? Bound::RRef : Bound::LRef, direct, &part_inst, &whole_made) : 0;
+            if (part_of != 0) {
+                u64 size = 0;
+                u32 align = 0;
+                Why why = Why::None;
+                if (!sema_size_align(s, whole_made, &size, &align, &why)) {
+                    fail(e, "a reference bound to a temporary of a class whose size is not known");
+                    return;
+                }
+                const bool lasting = e->static_members.len != 0;
+                Str held_at = lasting ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);
+                converted_into(e, init, given, from, whole_made, part_of, part_inst, held_at);
+                if (e->why != nullptr) return;
+                Val held = {};
+                held.text = held_at;
+                held.type = whole_made;
+                held.is_lvalue = true;
+                const Str bound = reference_to(e, held, referred);
+                if (e->why != nullptr) return;
+                ensure_block(e);
+                putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(bound), S(address));
+                flush_temps(e);
+                if (lasting) {
+                    end_static_member_temporary(e, held_at, whole_made);
+                } else {
+                    push_clean(e, held_at, whole_made);
+                }
+                return;
+            }
             // (Not one of a class with this one as a virtual base, "const C0& r = C1();": that
             // part of the temporary is what is referred to.)
             bool virtual_base = false;
@@ -24665,7 +24773,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
                 // (Or one whose conversion function returns an object of a class derived from this
                 // one, "operator B()" for "const A& r = x": the A part of that temporary.)
                 u32 derived_inst = 0;
-                if (class_conversion_to_derived_value(s, from, referred, (canonical(s, given.type) & kQualConst) != 0, &derived_inst) != 0) virtual_base = true;
+                if (written != NodeKind::InitList && class_conversion_to_derived_value(s, from, referred, (canonical(s, given.type) & kQualConst) != 0, &derived_inst) != 0) virtual_base = true;
             }
             if (from_class && from != referred && canonical_type(s, referred).kind == TypeKind::Record) {
                 const Type fc = canonical_type(s, from);

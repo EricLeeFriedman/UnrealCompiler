@@ -945,11 +945,35 @@ static bool has_volatile_member_function(Sema* s, const Type& c) {
 
 Answer class_trait(Sema* s, Trait trait, QualType type, Why* why);
 
+// The answers about classes that are asked again and again (Sema::class_answers): classes share members and bases, and walking
+// each as a tree takes time exponential in the depth. One that could not be told is asked again once anything more has been
+// instantiated, and none is kept that was reached inside a question about itself.
+// The questions that are no trait of trait_value's, beside those that are (Trait << 2 | the count of types).
+enum : u32 { kAskUniqueBits = 1u << 16, kAskDefaultByMembers = kAskUniqueBits + 2 };
+
+static u64 class_answer_key(Sema* s, u32 question, QualType a, QualType b) {
+    const u32 parts[4] = {question, a, b, s->access_inside != 0 ? 1u : 0u};
+    return hash_bytes(parts, sizeof(parts));
+}
+
+static const u64* class_answer(Sema* s, u64 key) {
+    const u64* known = s->class_answers.find(key);
+    return known != nullptr && ((*known & 3) != static_cast<u64>(Answer::Unknown) + 1 || (*known >> 2) == s->insts.count) ? known : nullptr;
+}
+
+// (`number`: what a yes comes with.)
+static void keep_class_answer(Sema* s, u64 key, Answer result, u32 cut_before, u64 number = 0) {
+    if (s->models_cut != cut_before) return;
+    s->class_answers.put(key, (static_cast<u64>(result) + 1) | (result == Answer::Unknown ? u64{s->insts.count} : number) << 2);
+}
+
 // How many bits of an object of `type` its value is made of, if every one of its bytes is
 // part of its value and two objects of one value are the same bytes (__has_unique_object_representations):
 // -1 if not, -2 if not known.
 // (With `any_copy`, of a class that need not be trivially copyable, as
 // __is_trivially_equality_comparable asks it.)
+static i64 record_unique_bits(Sema* s, QualType type, const Type& c, Why* why, u32 depth, bool any_copy);
+
 static i64 unique_bits(Sema* s, QualType type, Why* why, u32 depth, bool any_copy = false) {
     if (type == 0 || is_unresolved(s, type) || depth > kClassDepth) return -2;
     const Type c = canonical_type(s, type);
@@ -994,6 +1018,19 @@ static i64 unique_bits(Sema* s, QualType type, Why* why, u32 depth, bool any_cop
         }
         default: return -1;
     }
+    const u64 key = class_answer_key(s, kAskUniqueBits + (any_copy ? 1u : 0u), canonical(s, type) & ~kQualMask, 0);
+    if (const u64* known = class_answer(s, key)) {
+        const Answer kept = static_cast<Answer>((*known & 3) - 1);
+        return kept == Answer::Yes ? static_cast<i64>(*known >> 2) : kept == Answer::No ? -1 : -2;
+    }
+    const u32 cut_before = s->models_cut;
+    const i64 bits = record_unique_bits(s, type, c, why, depth, any_copy);
+    keep_class_answer(s, key, bits == -2 ? Answer::Unknown : answer(bits >= 0), cut_before, bits > 0 ? static_cast<u64>(bits) : 0);
+    return bits;
+}
+
+// The same of a class, `c` being its type.
+static i64 record_unique_bits(Sema* s, QualType type, const Type& c, Why* why, u32 depth, bool any_copy) {
     if (!any_copy) {
         Answer copyable = class_trait(s, Trait::IsTriviallyCopyable, type, why);
         if (copyable == Answer::No) return -1;
@@ -1928,8 +1965,21 @@ static bool tells_const_rvalue(Sema* s, Entity cls, u32 name) {
     return false;
 }
 
+// The key in Sema::moved_members of a question about a class.
+static u64 moved_key(Entity cls, u32 question) { return (u64{cls.decl} << 32) | (u64{cls.inst} << 5) | question; }
+
 // Whether class `cls` is assigned by nothing but "operator=(T&)", declared or, for one of its bases or members, given.
+static bool assigned_from_non_const_alone_walk(Sema* s, Entity cls, bool of_const, u32 depth);
+
 static bool assigned_from_non_const_alone(Sema* s, Entity cls, bool of_const, u32 depth) {
+    const u64 key = moved_key(cls, of_const ? 6u : 5u);
+    if (const u32* known = s->moved_members.find(key)) return *known == 2;
+    const bool result = assigned_from_non_const_alone_walk(s, cls, of_const, depth);
+    s->moved_members.put(key, result ? 2u : 1u);
+    return result;
+}
+
+static bool assigned_from_non_const_alone_walk(Sema* s, Entity cls, bool of_const, u32 depth) {
     const Parser* p = s->p;
     if (depth > kClassDepth) return false;
     const u32 name = kNameOperatorTok + static_cast<u32>(Tok::Equal);
@@ -2490,7 +2540,18 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
 // constructor makes from no arguments; yes where each base and each such field of a class is
 // made from no arguments, and every other field is a number, pointer or enum, or is given an
 // initializer. (Unknown otherwise.)
+static Answer implicit_default_by_members_walk(Sema* s, u32 decl, u32 inst, Why* why);
+
 static Answer implicit_default_by_members(Sema* s, u32 decl, u32 inst, Why* why) {
+    const u64 key = class_answer_key(s, kAskDefaultByMembers, decl, inst);
+    if (const u64* known = class_answer(s, key)) return static_cast<Answer>((*known & 3) - 1);
+    const u32 cut_before = s->models_cut;
+    const Answer result = implicit_default_by_members_walk(s, decl, inst, why);
+    keep_class_answer(s, key, result, cut_before);
+    return result;
+}
+
+static Answer implicit_default_by_members_walk(Sema* s, u32 decl, u32 inst, Why* why) {
     const Parser* p = s->p;
     u32 def = 0;
     u32 env = 0;
@@ -3175,7 +3236,6 @@ static bool moved_fields(const Parser* p, u32 def, bool variant, MovedFields* ou
 
 // (Both remembered in one map by the class and the question: classes share members, as
 // members_assignable's do. One met again while it is being worked out is not one.)
-static u64 moved_key(Entity cls, u32 question) { return (u64{cls.decl} << 32) | (u64{cls.inst} << 5) | question; }
 
 static bool move_restricted(Sema* s, Entity cls, u32 depth) {
     const u64 key = moved_key(cls, 0);
@@ -3518,7 +3578,7 @@ static Answer based_aggregate_from(Sema* s, QualType type, const QualType* given
     return all;
 }
 
-bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* out, Why* why) {
+static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 count, Value* out, Why* why) {
     const Parser* p = s->p;
     QualType t0 = canonical(s, types[0]);
     const Type c0 = type_of(s, t0);
@@ -4997,6 +5057,39 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
     out->width = 32;
     out->type = type_builtin(s, Builtin::Bool);
     return true;
+}
+
+bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* out, Why* why) {
+    bool kept = false;
+    if (count == 1 || count == 2) {
+        switch (trait) {
+            case Trait::IsConstructible: case Trait::IsTriviallyConstructible: case Trait::IsNothrowConstructible:
+            case Trait::IsAssignable: case Trait::IsTriviallyAssignable: case Trait::IsNothrowAssignable: {
+                const Type c = canonical_type(s, types[0]);
+                kept = c.kind == TypeKind::Record || (c.kind == TypeKind::LValueRef && canonical_type(s, c.a).kind == TypeKind::Record);
+                break;
+            }
+            default: break;
+        }
+    }
+    if (!kept) return trait_value_walk(s, trait, types, count, out, why);
+    const u64 key = class_answer_key(s, static_cast<u32>(trait) << 2 | count, canonical(s, types[0]), count == 2 ? canonical(s, types[1]) : 0);
+    if (const u64* known = class_answer(s, key)) {
+        const Answer result = static_cast<Answer>((*known & 3) - 1);
+        if (result == Answer::Unknown) {
+            if (*why == Why::None) *why = Why::Trait;
+            return false;
+        }
+        *out = {};
+        out->bits = result == Answer::Yes ? 1 : 0;
+        out->width = 32;
+        out->type = type_builtin(s, Builtin::Bool);
+        return true;
+    }
+    const u32 cut_before = s->models_cut;
+    const bool told = trait_value_walk(s, trait, types, count, out, why);
+    keep_class_answer(s, key, !told ? Answer::Unknown : answer(out->bits != 0), cut_before);
+    return told;
 }
 
 bool ends_trivially(Sema* s, QualType type) {

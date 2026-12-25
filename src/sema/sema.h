@@ -909,6 +909,8 @@ struct Sema {
                                         //   deduce_call made of them: instance << 2 | its result + 1
     HashMap<u64, u32> assignable_members;  // a class, its instance and how it is assigned (members_assignable) to what its
                                            //   members' assignments answered: Answer + 1, or 4 while it is being worked out
+    HashMap<u64, u64> class_answers;       // a hash of a question about a class and its types (class_answer_key) to Answer + 1, and with
+                                           //   one that is not known << 2 the count of instances then
     HashMap<u64, u32> moved_members;       // a class and a question about moving it (moved_by_members) to the answer
     HashMap<u64, u32> deduction_insts;  // function template << 32 | the instance it is a member of, to an
                                         //   instance with none of the template's own arguments (deduce_call)

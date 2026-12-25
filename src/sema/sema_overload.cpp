@@ -3468,6 +3468,25 @@ static bool friend_class_encloses(Sema* s, u32 decl, u32 tok) {
 static u32 qualifier_scope(Sema* s, u32 name_tok);
 static void add_reached_candidates(Set* set, u32 qualifier, u32 done, u32 name, const Expr* args, u32 argc);
 
+// Whether base `base` of a class is one of those that "using Q::f...;" names, Q being the tokens [first, end): not one that is
+// written beside the pack, "struct A : B, Ts... { using Ts::operator()...; };". True too where the pack cannot be read here.
+static bool pack_names_base(Sema* s, u32 first, u32 end, Env env, const BaseSpec& base) {
+    u32 packs[8] = {};
+    u32 found = 0;
+    u32 elements = 0;
+    if (first >= end || !find_base_packs(s, first, end, env, packs, 8, &found, &elements)) return true;
+    for (u32 i = 0; i < elements; ++i) {
+        pack_begin(s, packs, found, env, i);
+        u32 at = first;
+        const QualType type = read_type_name_at(s, &at, end, env);
+        pack_end(s, found);
+        if (type == 0 || at != end || is_unresolved(s, type)) return true;
+        const Type c = canonical_type(s, type);
+        if (c.kind == TypeKind::Record ? c.a == base.decl && c.d == base.inst : base.decl == 0 && (canonical(s, type) & ~kQualMask) == base.inst) return true;
+    }
+    return false;
+}
+
 void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, const Expr* args, u32 argc, bool reversed, bool friends_too,
                           const u32* friend_defs, u32 friend_def_count) {
     Sema* s = set->s;
@@ -3614,6 +3633,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                         if (set->using_depth == 0) set->using_class = class_as_named(s, p->scopes.data[scope].owner, inst);
                         ++set->using_depth;
                         for (u32 i = 0; i < count; ++i) {
+                            if (!pack_names_base(s, head, d.tok - 1, Env{inst, x}, bases[i])) continue;
                             u32 one = 0;
                             u32 one_inst = 0;
                             if (lookup_in_class(s, bases[i].decl, bases[i].inst, d.name, &one, &one_inst, &why, 0) != Found::Yes) continue;

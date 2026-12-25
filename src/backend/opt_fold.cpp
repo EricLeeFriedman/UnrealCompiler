@@ -482,6 +482,11 @@ Operand fold_int(Folder* f) {
     if (m->types.data[t].kind != TY_INT) return 0;
     u32 bits = int_bits(m, t);
     if (bits > 64) return 0;
+    if (inst->op == OP_AND || inst->op == OP_OR || inst->op == OP_XOR) {
+        // (Bits nobody has set yet, as where the first field is stored among others, are zeroes.)
+        if (is_undef(m, inst->a)) inst->a = int_operand(m, t, 0);
+        if (is_undef(m, inst->b)) inst->b = int_operand(m, t, 0);
+    }
     i64 a = 0, b = 0;
     bool has_a = int_value(m, inst->a, t, &a), has_b = int_value(m, inst->b, t, &b);
     if (has_a && has_b) {

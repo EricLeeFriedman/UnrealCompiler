@@ -1,0 +1,16 @@
+// Two members of a class template that differ only in the types nested in a parameter.
+struct L {
+    int v = 0;
+};
+template <class T> struct X {
+    struct Q1 {};
+    struct Q0 : Q1 {};
+    template <class A> static int in(Q0, A &a) { return 1; }
+    template <class A> static int in(Q1, A &) { return 0; }
+    int tb(L &l) { return in(Q0{}, *this); }
+};
+int run() {
+    X<int> x;
+    L l;
+    return x.tb(l);
+}

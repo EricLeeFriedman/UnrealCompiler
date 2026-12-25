@@ -1,0 +1,26 @@
+// An object converts by a function many bases up, and to a class with "Any(...)" by that where its own functions give no class.
+struct Tag { int v; };
+struct Root {
+    int v = 4;
+    operator int() const { return v; }
+    operator Tag() const { return Tag{v * 2}; }
+};
+template <int N> struct Above : Above<N - 1> {};
+template <> struct Above<0> : Root {};
+struct Number { operator int() const { return 3; } };
+struct Any {
+    int k;
+    Any(...) : k(1) {}
+    Any(const Any& other) : k(other.k + 10) {}
+};
+int taken(Any any) { return any.k; }
+int run() {
+    Above<12> x;
+    Tag tag = x;
+    int number = x;
+    Number n;
+    Any made = n;
+    Any other(n);
+    Any copied = made;
+    return tag.v + number * 10 + made.k * 100 + other.k * 1000 + taken(n) * 10000 + copied.k * 100000;
+}

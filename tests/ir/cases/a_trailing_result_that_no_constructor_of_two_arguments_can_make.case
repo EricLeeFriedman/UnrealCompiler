@@ -1,0 +1,24 @@
+// "-> decltype(T(c, e))" of a class with no constructor that takes them: not this overload.
+struct Options {
+    int depth = 1;
+};
+struct Env {
+    int x;
+};
+struct Context {};
+struct Plain {
+    int k;
+    Plain(Context &) : k(1) {}
+    Plain(Context &, Options) : k(2) {}
+};
+struct Whole {
+    int k;
+    Whole(Context &, Env &e) : k(e.x) {}
+};
+template <class T> auto make(Context &c, Env &e) -> decltype(T(c, e)) { return T(c, e); }
+template <class T> auto make(Context &c, Env &) -> decltype(T(c)) { return T(c); }
+int run() {
+    Context c;
+    Env e{5};
+    return make<Plain>(c, e).k * 10 + make<Whole>(c, e).k;
+}

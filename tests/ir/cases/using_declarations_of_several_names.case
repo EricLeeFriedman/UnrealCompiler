@@ -1,0 +1,20 @@
+// "using A::f, B::f;": each name's own base, whatever commas its template arguments have; and a public or protected member that a
+// private using-declaration names, which cl.exe and clang-cl let code use all the same.
+template <class T, class U> struct Part {
+    int f(T, U) { return sizeof(T) * 10 + sizeof(U); }
+};
+struct None { int f() { return 1; } };
+struct Two { int f(int, int) { return 2; } };
+struct All : None, Two, Part<char, short>, Part<short*, char> {
+    using None::f, Two::f, Part<char, short>::f, Part<short*, char>::f;
+};
+class Hides : public None {
+    using None::f;
+};
+int run() {
+    All a;
+    Hides h;
+    char c = 0;
+    short s = 0;
+    return a.f() + a.f(1, 2) * 10 + a.f(c, s) * 100 + a.f(&s, c) * 10000 + h.f() * 1000000;
+}

@@ -1,0 +1,31 @@
+// The parts of an object that is moved: a class with a copy and "T(U&&)" by the template, [over.match.best]; a const part of one whose
+// copy takes "C&" is const all the same.
+struct Both {
+    int k = 0;
+    Both() {}
+    Both(const Both&) : k(1) {}
+    Both(Both&) : k(2) {}
+};
+struct Greedy {
+    int k = 0;
+    Greedy() {}
+    Greedy(const Greedy&) : k(3) {}
+    template <class U> Greedy(U&&) : k(4) {}
+    Greedy& operator=(const Greedy&) { k = 5; return *this; }
+    template <class U> Greedy& operator=(U&&) { k = 6; return *this; }
+};
+struct Lvalue {
+    Lvalue() {}
+    Lvalue(Lvalue&) {}
+};
+struct Moved { Greedy g; mutable Greedy m; Greedy two[2]; };
+struct Copied { Lvalue l; Both b; const Both c; };
+int run() {
+    Moved a;
+    Moved b = static_cast<Moved&&>(a);
+    int made = b.g.k + b.m.k * 10 + b.two[1].k * 100;
+    b = static_cast<Moved&&>(a);
+    Copied c;
+    Copied d = c;
+    return made + b.g.k * 1000 + b.two[0].k * 10000 + d.b.k * 100000 + d.c.k * 1000000;
+}

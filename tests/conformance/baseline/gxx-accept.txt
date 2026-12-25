@@ -4075,7 +4075,6 @@ template/non-const1.C
 template/non-deducible1.C
 template/non-dependent11.C
 template/non-dependent12.C
-template/non-dependent14.C
 template/non-dependent15.C
 template/non-dependent16.C
 template/non-dependent16a.C

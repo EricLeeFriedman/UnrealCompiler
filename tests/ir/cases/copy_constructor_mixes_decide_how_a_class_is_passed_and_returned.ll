@@ -193,7 +193,6 @@ L0:
   %v150 = alloca ptr, align 8
   store ptr %a0, ptr %v150, align 8
   %t0 = load ptr, ptr %v150, align 8
-  %t1 = call ptr @"??0TNT@@QEAA@AEAU0@@Z"(ptr %ret, ptr %t0)
   ret void
 }
 
@@ -209,7 +208,6 @@ L0:
   %v154 = alloca ptr, align 8
   store ptr %a0, ptr %v154, align 8
   %t0 = load ptr, ptr %v154, align 8
-  %t1 = call ptr @"??0TNT@@QEAA@AEAU0@@Z"(ptr %ret, ptr %t0)
   ret void
 }
 

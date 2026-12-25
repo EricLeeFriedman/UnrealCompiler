@@ -707,8 +707,7 @@ Named resolve_using(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
         // (Or the comma before a later name of one declaration, "using a::h, a::less;", but not
         // one between template arguments, "using B<int, char>::f;".)
         if (k == Kw::using_ || k == Kw::typename_ || (kind == Tok::Comma && nested == 0)) break;
-        if (kind == Tok::Greater || kind == Tok::RParen) ++nested;
-        if (kind == Tok::GreaterGreater) nested += 2;
+        nested += kind == Tok::RParen ? 1 : angles_closed(tok_at(s, first - 1));
         if ((kind == Tok::Less || kind == Tok::LParen) && nested > 0) --nested;
         if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) return named_none(s, Why::Syntax, tok);
         --first;

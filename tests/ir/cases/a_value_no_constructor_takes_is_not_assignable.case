@@ -1,0 +1,35 @@
+// Assignable only by an operator= that takes it.
+struct Al {};
+template <class T> struct IL {
+    const T *a;
+    unsigned long long n;
+};
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> {
+    using type = T;
+};
+struct SV {
+    SV(const char *);
+};
+template <class E> struct Str {
+    Str();
+    Str(const Str &);
+    Str(const E *);
+    explicit Str(const Al &);
+    Str(const E *, unsigned long long, const Al & = Al());
+    template <class V,
+              typename enable_if<__is_convertible_to(const V &, SV) && !__is_convertible_to(const V &, const E *), int>::type = 0>
+    explicit Str(const V &, const Al & = Al());
+    Str &operator=(Str &&);
+    Str &operator=(IL<E>);
+    Str &operator=(const Str &);
+    template <class V,
+              typename enable_if<__is_convertible_to(const V &, SV) && !__is_convertible_to(const V &, const E *), int>::type = 0>
+    Str &operator=(const V &);
+    Str &operator=(const E *p);
+    Str &operator=(E c);
+};
+struct Plain {
+    int k;
+};
+int run() { return __is_assignable(Str<char> &, Plain); }

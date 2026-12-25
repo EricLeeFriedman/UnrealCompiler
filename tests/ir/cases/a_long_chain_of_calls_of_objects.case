@@ -1,0 +1,59 @@
+// An object's operator() called on the result of another, 30 times: each read once.
+struct F {
+    int n;
+    constexpr F operator()(int k) const { return {n + k}; }
+    constexpr F add(int k) const { return {n + k}; }
+    F more(int k) {
+        n += k;
+        return *this;
+    }
+};
+F f{1};
+constexpr F c{2};
+constexpr F d = c(1)(2)(3)(4)(5)(1)(2)(3)(4)(5)(1)(2)(3)(4)(5)(1)(2)(3)(4)(5)(1)(2)(3)(4)(5)(1)(2)(3)(4)(5);
+F g = f(1)(2)(3)(4)(5)(1)(2)(3)(4)(5)(1)(2)(3)(4)(5)(1)(2)(3)(4)(5)(1)(2)(3)(4)(5)(1)(2)(3)(4)(5);
+F h = f.add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1)
+          .add(1);
+constexpr int once() {
+    int calls = 0;
+    auto next = [&](int k) -> F {
+        ++calls;
+        return F{k};
+    };
+    int r = next(1)(2).n;
+    return r * 100 + calls;
+}
+static_assert(once() == 301);
+int run() {
+    F l{3};
+    auto m = l(1)(2)(3)(4)(5)(1)(2)(3)(4)(5)(1)(2)(3)(4)(5)(1)(2)(3)(4)(5)(1)(2)(3)(4)(5)(1)(2)(3)(4)(5);
+    return once() + d.n + g.n * 3 + h.n * 5 + m.n * 7;
+}

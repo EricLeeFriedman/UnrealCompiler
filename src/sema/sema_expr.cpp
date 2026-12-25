@@ -25050,6 +25050,52 @@ static void check_member_value(Sema* s, u32 constructor, const Node& n) {
     report_invalid_conversion(s, &t, type, n.first, true);
 }
 
+// -Wreorder-ctor: the initializers of a constructor run in the order their bases and members are declared, not the
+// one they are written in. Not looked at in a class with a virtual base.
+static void check_initializer_order(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (!(s->options.warnings & kWarnReorder) || d.kind != DeclKind::Function || d.name != kNameConstructor || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body) return;
+    const u32 owner = p->scopes.data[d.scope].owner;
+    if (owner == 0 || decl_is_dependent(s, decl)) return;  // (clang says it of a template only where it is used)
+    // Where each comes: the bases as the class lists them, then the fields, whose declarations are numbered in order.
+    u64 last = 0;
+    bool have_bases = false;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) {
+        const Node& n = p->nodes.data[child];
+        if (n.kind != NodeKind::MemInit) continue;
+        u64 at = 0;
+        if (n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Field) {
+            // (A member of an anonymous union or struct is in another scope: its place is that member's, left out.)
+            if (p->decls.data[n.ref].scope != d.scope) continue;
+            at = (1ull << 32) + n.ref;
+        } else {
+            if (n.extra != n.tok + 1) continue;
+            if (!have_bases) {
+                Why why = Why::None;
+                if (!class_bases(s, owner, 0, &bases, &base_count, &why)) return;
+                for (u32 i = 0; i < base_count; ++i) {
+                    if (bases[i].is_virtual) return;
+                }
+                have_bases = true;
+            }
+            const QualType meant = read_type_id(s, n.tok, n.extra, Env{0, decl});
+            if (meant == 0 || is_unresolved(s, meant) || canonical_type(s, meant).kind != TypeKind::Record) continue;
+            for (u32 i = 0; i < base_count && at == 0; ++i) {
+                if (bases[i].decl != 0 && ((canonical(s, type_record(s, bases[i].decl, bases[i].inst)) ^ canonical(s, meant)) & ~kQualMask) == 0) at = i + 1;
+            }
+            if (at == 0) continue;
+        }
+        if (at < last) {
+            sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::ReorderCtor);
+            return;  // (one per constructor, as clang)
+        }
+        last = at;
+    }
+}
+
 static void check_member_initializers(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -25386,6 +25432,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl : checked.decls) check_constexpr_import(s, decl);
     for (u32 decl : checked.decls) check_function_statements(s, decl);
     for (u32 decl : checked.decls) check_member_initializers(s, decl);
+    for (u32 decl : checked.decls) check_initializer_order(s, decl);
     for (u32 decl : checked.decls) check_union_member_initializers(s, decl);
     for (u32 decl : checked.decls) {
         if (p->decls.data[decl].name == kNameConstructor && !(p->decls.data[decl].flags & kDeclTemplated) && !decl_is_dependent(s, decl)) check_parts_made(s, decl, 0);

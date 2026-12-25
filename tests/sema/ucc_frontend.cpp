@@ -289,7 +289,7 @@ int main(int argc, char** argv) {
                 job_ir_options.share_index = &share_arena;
             }
             PpOptions job_options = job.options;
-            job_options.warn_undef = (warnings & kWarnUndef) != 0;
+            job_options.warnings = sema_pp_warnings(warnings);
             job_ir_options.default_libs = job.default_libs;
             if (pch_in != nullptr && pass == 0 && &job == &jobs.data[0] && image_ok) {
                 bool torn = false;

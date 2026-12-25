@@ -1534,6 +1534,11 @@ static bool class_ends_with_destructor(Sema* s, const RecordLayout copy, u32 dep
     }
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
+        // (A lambda's closure as a base: no class, `inst` its type.)
+        if (base.decl == 0) {
+            if (ends_with_destructor(s, base.inst, depth + 1, sure)) return true;
+            continue;
+        }
         const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
         if (inner == nullptr) *sure = false;
         if (inner != nullptr && ends_with_destructor(s, type_record(s, tag_key(s, inner->name_decl != 0 ? inner->name_decl : inner->decl), inner->inst), depth + 1, sure)) return true;
@@ -4562,12 +4567,13 @@ void destroy_object(Emit* e, Str address, QualType type, u32 depth) {
         }
         for (u32 i = direct; i-- > 0 && e->why == nullptr;) {
             const BasePlace base = s->bases.data[layout.first_base + i];
-            const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
-            if (bl == nullptr) continue;
+            // (A lambda's closure as a base has no class: `inst` is its type.)
+            const RecordLayout* bl = base.decl != 0 ? layout_of(s, base.decl, base.inst, &why) : nullptr;
+            if (base.decl != 0 ? bl == nullptr : !needs_destruction(s, base.inst, 0)) continue;
             const u32 before = e->temp_count;
             if (listing) list_parts_before(e, address, &layout, i, 0);
             e->part = true;
-            destroy_object(e, offset_address(e, address, base.offset), layout_type(s, bl), depth + 1);
+            destroy_object(e, offset_address(e, address, base.offset), bl != nullptr ? layout_type(s, bl) : base.inst & ~kQualMask, depth + 1);
             if (listing) parts_done(e, before);
         }
     }
@@ -4594,6 +4600,10 @@ static void list_parts_before(Emit* e, Str address, const RecordLayout* layout, 
     for (u32 i = 0; i < bases && e->why == nullptr; ++i) {
         const BasePlace base = s->bases.data[layout->first_base + i];
         Why why = Why::None;
+        if (base.decl == 0) {
+            if (needs_destruction(s, base.inst, 0)) made_part(e, address, base.offset, base.inst & ~kQualMask);
+            continue;
+        }
         const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
         if (bl != nullptr) made_base(e, address, base.offset, layout_type(s, bl), bl->vbase_count != 0);
     }
@@ -7769,6 +7779,15 @@ Val rvalue_for(Emit* e, u32 node, QualType target, bool direct) {
         Scalar scalar = scalar_of(s, target);
         // (For a vector they are its elements, "v = {1, 2}".)
         if (scalar.kind == kVector) return vector_from_list(e, target & ~kQualMask, node);
+        // ("decltype(l) m{};": a closure that captures nothing has nothing to make.)
+        if (list.first == 0 && canonical_type(s, target).kind == TypeKind::Closure && closure_is_empty(s, target)) {
+            Val made = {};
+            made.type = target;
+            made.scalar = scalar;
+            made.text = temp_slot(e, 1, 1);
+            made.is_lvalue = true;
+            return made;
+        }
         if (scalar.kind == kNone || scalar.kind == kVoid || list.first != list.last) return fail(e, "a list of initializers");
         if (list.first != 0) return rvalue_for(e, list.first, target, direct);
         Val zero = {};
@@ -10937,6 +10956,16 @@ Val assign_expr(Emit* e, u32 node) {
     }
     Tok op = tok_at(s, n.tok).kind;
     {
+        // A lambda's closure that captures nothing, "m = l": both sides are evaluated, and there are no bytes to copy.
+        const Expr to = body_expr(&e->typer, n.first);
+        if (op == Tok::Equal && to.type != 0 && canonical_type(s, to.type).kind == TypeKind::Closure && closure_is_empty(s, to.type)) {
+            expr(e, n.last);
+            Val left = expr(e, n.first);
+            if (e->why != nullptr) return Val{};
+            return left;
+        }
+    }
+    {
         // An object of a plain class is copied whole.
         Expr to = body_expr(&e->typer, n.first);
         // (Or its part of a base whose operator= it brings in, "using Base::operator=;",
@@ -11601,7 +11630,17 @@ Val fold_expr(Emit* e, u32 node) {
         if (f.first != 0 && !f.left && e->why == nullptr) made = expr(e, f.first);
         return e->why != nullptr ? Val{} : made;
     }
-    if (op == Tok::AmpAmp || op == Tok::PipePipe) return logical_fold(e, f, op == Tok::AmpAmp);
+    if (op == Tok::AmpAmp || op == Tok::PipePipe) {
+        // (A fold of one operand, a unary one over one element or a binary one over none, is that operand, of its own type: no
+        // conversion to bool.)
+        if (f.use.count + (f.first != 0 ? 1 : 0) == 1) {
+            const u32 before = f.first == 0 ? body_pack_begin(&e->typer, f.use, 0) : 0;
+            made = expr(e, f.first == 0 ? f.pattern : f.first);
+            if (f.first == 0) body_pack_end(&e->typer, f.use, before);
+            return e->why != nullptr ? Val{} : made;
+        }
+        return logical_fold(e, f, op == Tok::AmpAmp);
+    }
     if (f.first == 0 && f.use.count == 0) return fail(e, "a fold over no elements");
     // The operands in the order written: the one written alone before the elements, or after them.
     const u32 count = f.use.count + (f.first != 0 ? 1 : 0);
@@ -24391,8 +24430,9 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             fail(e, "a variable of a lambda's type with no lambda");
             return;
         }
-        if (d.init == 0) {
-            // "L l;" of a lambda written in decltype, "using L = decltype([] { ... });": a closure
+        const Node& given = p->nodes.data[d.init];
+        if (d.init == 0 || (given.kind == NodeKind::InitList && given.first == 0)) {
+            // "L l;" or "L l{};" of a lambda written in decltype, "using L = decltype([] { ... });": a closure
             // that captures nothing, made by default, has no bytes to set.
             if (size > 1 || closure_with_objects(e->m, s, type) != nullptr) {
                 fail(e, "a variable of a lambda's type with no lambda");
@@ -28900,6 +28940,12 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
             u32 bound_types = 0;
             u32 bound_count = 0;
             bool bound = decl != e->pack_param && lambda_pack(&e->typer, decl, &bound_types, &bound_count);
+            // (The second of two, "template <class... U> static int f(T... t, U... u)".)
+            if (!bound && decl != e->pack_param && e->pack2_param != 0 && decl == e->pack2_param) {
+                bound = true;
+                bound_types = e->pack2_type_at;
+                bound_count = e->pack2_count;
+            }
             if (decl != e->pack_param && !bound) {
                 fail(e, "a lambda that captures a parameter pack whose elements are not known");
                 return;

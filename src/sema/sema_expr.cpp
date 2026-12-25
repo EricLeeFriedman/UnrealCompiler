@@ -15559,13 +15559,10 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         u32 argc = 0;
         args[argc++] = prvalue(type_builtin(s, Builtin::ULongLong));
         bool typed = true;
+        // ("new (p, args...) T": an argument for each element of the pack.)
         for (u32 arg = s->p->nodes.data[placement].first; arg != 0 && typed; arg = s->p->nodes.data[arg].next) {
-            if (argc == kMaxCallArgs) {
-                typed = false;
-                break;
-            }
-            args[argc] = type_expr(t, arg, depth + 1);
-            typed = args[argc++].type != 0;
+            typed = argc < kMaxCallArgs && typed_arguments(t, arg, args, &argc, depth);
+            for (u32 i = 1; typed && i < argc; ++i) typed = args[i].type != 0;
         }
         TypeKind only = typed && argc == 2 ? canonical_type(s, args[1].type).kind : TypeKind::None;
         // (An operator new of the class's own, or a base's, before any other: every UObject
@@ -22578,6 +22575,23 @@ static u32 closure_param_count(const Typer* t, QualType closure) {
     return written - 1 + count;
 }
 
+// Whether parameter `param` of the lambda at `lambda` names, in its type, a parameter written before it.
+static bool names_earlier_param(Sema* s, u32 lambda, u32 param) {
+    const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    if (sx == nullptr) return false;
+    const Node n = p->nodes.data[lambda];
+    for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
+        const u32 named = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
+        if (named == 0 || p->decls.data[named].kind != DeclKind::Param) continue;
+        u32 i = 0;
+        for (u32 earlier = n.ref; earlier != 0 && earlier != param && i < n.op; earlier = p->decls.data[earlier].next, ++i) {
+            if (earlier == named) return true;
+        }
+    }
+    return false;
+}
+
 QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32 argc) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -22656,10 +22670,28 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
                 generic = true;  // (given to closure_result, which reads none of them so)
             }
         }
+        if ((type == 0 || is_unresolved(s, type)) && count != 0 && names_earlier_param(s, c.a, param)) {
+            // (Of a type that names a parameter before it, "(auto x, decltype(x) y)": read with the types those have here.)
+            const u32 before = there.auto_count;
+            u32 j = 0;
+            for (u32 earlier = n.ref; earlier != 0 && earlier != param && j < count && there.auto_count < kMaxAutoBound; earlier = p->decls.data[earlier].next, ++j) {
+                there.auto_params[there.auto_count] = earlier;
+                there.auto_types[there.auto_count++] = params[j];
+            }
+            u32 pushed = bind_auto_subs(&there);
+            QualType bound = decl_type_fresh(s, param, there.body_inst != 0 ? there.env.inst : 0);
+            s->pack_subs.truncate(s->pack_subs.count - pushed);
+            there.auto_count = before;
+            if (bound != 0 && !is_unresolved(s, bound)) {
+                type = bound;
+                generic = true;
+            }
+        }
         if (type == 0 || is_unresolved(s, type)) {
             generic = true;
             QualType declared = type;
-            type = auto_param_type(s, param, args[count]);
+            // (One left to its default has no argument to deduce from.)
+            type = count < argc ? auto_param_type(s, param, args[count]) : 0;
             if (type == 0) {
                 // Of a type that names template parameters of the lambda's own, "Base<C>&":
                 // those are deduced from the argument, and it is read with them below.

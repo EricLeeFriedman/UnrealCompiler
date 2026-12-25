@@ -49,6 +49,10 @@ void m8(S** d, S* const* s, int n) { memcpy(d, s, n * sizeof(S*)); }
 void m9(void* d, void* s) { memmove(d, s, sizeof(S)); }
 void m10(S* p, S* q) { memcmp(p, q, sizeof(S)); }
 void m11(char* d, S* q) { memcpy(d, &q, sizeof q); }
+void m12(char* at) { char* next; memmove(&next, at, sizeof(char*)); }
+void m13(char* d, int* s) { memcpy(d, s, sizeof(char*)); }
+void m14(void* d) { memset(d, 0, sizeof(d)); }
+void m15(void** d) { memset(d, 0, sizeof(void**)); }
 // dynamic class
 void d1(V* v) { memset((void*)v, 0, sizeof(V)); }
 void d2(V** v) { memset(v, 0, sizeof(V*)); }

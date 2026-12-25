@@ -6601,6 +6601,9 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
                 Type written = pattern != 0 ? canonical_type(s, pattern) : Type{};
                 if (written.kind == TypeKind::LValueRef || written.kind == TypeKind::RValueRef) written = canonical_type(s, written.a);
                 if (written.kind == TypeKind::Record) continue;
+                // ("template <class U> operator U*()": only a pointer type that is wanted by name deduces it, so it gives
+                // no operator or condition a number or a pointer, [temp.deduct.conv].)
+                if (written.kind == TypeKind::Pointer && canonical_type(s, written.a).kind == TypeKind::Param && (explicit_too || only == kConvertNumbers || only == kConvertIntegers)) continue;
                 // (One written to convert to a type of its own, not of the template's parameters,
                 // "template <class = void> operator bool() const": that type is what it converts
                 // to, as a function that is no template does.)

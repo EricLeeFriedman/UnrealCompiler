@@ -16110,9 +16110,9 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     const Type given = index.type != 0 && !is_unresolved(s, index.type) ? canonical_type(s, index.type) : Type{};
                     if (chosen_inst != 0 && checked_here(t) && given.kind == TypeKind::Enum && expr_is_scoped_enum(s, given)) {
                         const QualType made = decl_type(s, chosen_decl, chosen_inst);
-                        const Type ft = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
-                        if (ft.kind == TypeKind::Function && ft.c == 1 && !is_unresolved(s, s->type_lists.data[ft.b]) &&
-                            expr_converts(s, index, canonical(s, s->type_lists.data[ft.b])) == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+                        const Type function = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
+                        if (function.kind == TypeKind::Function && function.c == 1 && !is_unresolved(s, s->type_lists.data[function.b]) &&
+                            expr_converts(s, index, canonical(s, s->type_lists.data[function.b])) == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidConversion);
                     }
                 }
                 if ((quick.type != 0 && chosen) || index.type == 0) return quick;
@@ -16946,7 +16946,6 @@ bool no_such_member(Sema* s, const Type& oc, u32 tok) {
 
 static int deduced_class_made(Typer* t, u32 node, u32 first, bool braces) {
     const Expr made = type_expr(t, node, 0);
-    if (t->invalid) return 0;
     return made.type != 0 && made.category == kPrvalue ? deduced_type_made(t, made.type, first, braces) : -1;
 }
 
@@ -17472,6 +17471,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     }
                     if (all <= 0) return all;
                     if (type_expr(t, node, 0).type != 0) return deduced_class_made(t, node, operand, false) == 0 ? 0 : 1;
+                    if (t->invalid) return 0;
                     return deduced_class_fails(t, n.first, operand) ? 0 : -1;
                 }
                 if (target == 0 && operand != 0 && p->nodes.data[operand].next == 0 && p->nodes.data[operand].kind == NodeKind::InitList &&
@@ -17488,6 +17488,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     }
                     if (all <= 0) return all;
                     if (type_expr(t, node, 0).type != 0) return deduced_class_made(t, node, p->nodes.data[operand].first, true) == 0 ? 0 : 1;
+                    if (t->invalid) return 0;
                     // (No guide nor constructor takes them: "ref_view{std::move(v)}" of an
                     // rvalue, which ref_view's guide takes only as an lvalue.)
                     return deduced_class_fails(t, n.first, p->nodes.data[operand].first) ? 0 : -1;

@@ -737,18 +737,18 @@ bool is_free_to_call(FnCg* c, Reg r) {
     if (call >= end) return false;
     for (u32 k = c->piece_heads[c->at]; k; k = c->pieces[k].next) {
         const VarPiece& piece = c->pieces[k];
-        if (c->vars[piece.var].reg == r && (piece.way || (piece.first < call && piece.last >= c->inst))) return false;
+        if (c->vars[piece.var].reg == r && piece.first < call && piece.last >= c->inst) return false;
     }
     return true;
 }
 
 // Whether variables have `r` in this block, but none from where instruction `i` makes its value to where that is used last: it may be
-// in `r` as long. One that calls keep has to be that of a variable that ends here, as what else may be in it is not looked at.
+// in `r` as long. One that calls keep must have been a variable's just before, in this block: then it is saved, and nothing else has it.
 bool is_free_until_used(FnCg* c, Reg r, u32 i) {
-    if (!c->piece_heads || !c->last_use || (c->values[i].flags & VF_CROSS)) return false;
-    const u32 lent = c->values[i].cls == C_XMM ? TEMP_XMMS : TEMP_GPRS;
-    bool found = c->lent && (c->lent[c->at] & lent & reg_bit(r));
-    if (!found && (c->parts.count || (LENT & reg_bit(r)) || is_xmm(r) != (c->values[i].cls == C_XMM))) return false;
+    const bool xmm = c->values[i].cls == C_XMM;
+    if (!c->last_use || !c->piece_heads || (r >= XMM0) != xmm || (c->values[i].flags & VF_CROSS)) return false;
+    bool ours = c->lent && (c->lent[c->at] & (xmm ? TEMP_XMMS : TEMP_GPRS) & reg_bit(r));
+    if (!ours && !(reg_bit(r) & CALLEE_SAVED)) return false;
     const u32 last = c->last_use[i];
     if (last <= i || i != c->inst) return false;
     for (u32 k = c->piece_heads[c->at]; k; k = c->pieces[k].next) {
@@ -758,9 +758,17 @@ bool is_free_until_used(FnCg* c, Reg r, u32 i) {
         if (piece.first > last) continue;
         const bool starts_later = piece.first == last && c->vars[piece.var].inst == last && reads_first(c, last);
         if (piece.way || !(ended || starts_later)) return false;
-        found |= piece.last == i;
+        ours |= ended;
     }
-    return found;
+    return ours;
+}
+
+// The register of the variable that is made where value `i` is used last, if that is free until then: `i` needs none of its own.
+Reg made_into(FnCg* c, u32 i) {
+    if (!c->last_use || c->last_use[i] <= i) return NO_REG;
+    const Value& v = c->values[c->last_use[i]];
+    const Reg r = v.var && v.cls == c->values[i].cls ? home_reg(c, &v) : NO_REG;
+    return r != NO_REG && !((c->locked | c->taken) & reg_bit(r)) && !c->owner[r] && is_free_until_used(c, r, i) ? r : NO_REG;
 }
 
 Reg def_reg(FnCg* c, u32 i, Reg prefer) {
@@ -775,7 +783,8 @@ Reg def_reg(FnCg* c, u32 i, Reg prefer) {
     if (wanted != NO_REG && !((c->locked | c->taken) & reg_bit(wanted)) && !c->owner[wanted] && ((class_mask(c, v->cls) & reg_bit(wanted)) || is_free_to_call(c, wanted))) {
         r = wanted;
     } else if (!ours) {
-        r = take_reg(c, v->cls);
+        r = made_into(c, i);
+        if (r == NO_REG) r = take_reg(c, v->cls);
     }
     c->taken &= ~reg_bit(r);
     c->locked |= reg_bit(r);
@@ -879,7 +888,7 @@ void write_phi(FnCg* c, u32 i, Operand o, TypeId t, bool shadow, const Mem* from
         else if (!is_undef(c, o)) copy_mem(c, to, use_mem(c, o, t), ti.cell);
         return;
     }
-    Reg home = home_reg(c, v);
+    Reg home = phi_home(c, v);
     Reg via = ti.cls == C_XMM ? XSCRATCH : SCRATCH;
     if (home != NO_REG && !shadow) {
         if (from) x_load(&c->a, ti.size, home, *from);
@@ -913,6 +922,9 @@ void need_shadow(FnCg* c, u32 i) {
     if (var->reg != NO_REG ? var->slot == NO_SLOT : var->slot == v->slot) var->slot = frame_alloc(c, max_of<u32>(v->size, 8), max_of<u32>(v->size, 8));
 }
 
+// Whether a phi that is given itself is only in the frame here, and has a register where it goes.
+bool comes_back(const FnCg* c, const Value& v) { return home_reg(c, &v) != phi_home(c, &v); }
+
 }  // namespace
 
 bool edge_has_moves(FnCg* c, u32 to) {
@@ -920,9 +932,9 @@ bool edge_has_moves(FnCg* c, u32 to) {
     for (u32 i = b.first_inst; i < b.first_inst + b.inst_count && c->insts[i].op == OP_PHI; i++) {
         if (c->values[i].flags & VF_DEAD) continue;
         Operand o = phi_source(c, c->insts[i]);
-        if (is_undef(c, o) || o == op_value(i + 1)) continue;
-        // (What is in the phi's own register already is not moved.)
         const Value* v = &c->values[i];
+        if (is_undef(c, o) || (o == op_value(i + 1) && !comes_back(c, *v))) continue;
+        // (What is in the phi's own register already is not moved.)
         const Reg home = home_reg(c, v);
         if (is_value(o) && home != NO_REG && !c->vars[v->var].doubled && !(value_of(c, o)->flags & VF_DEFERRED) && home_reg(c, value_of(c, o)) == home) continue;
         return true;
@@ -966,7 +978,12 @@ void gen_edge(FnCg* c, u32 to, bool flags_wanted) {
             continue;
         }
         Operand o = phi_source(c, c->insts[i]);
-        if (is_undef(c, o) || (o == op_value(i + 1) && !shadow)) continue;
+        if (o == op_value(i + 1) && !shadow) {
+            const Value* v = &c->values[i];
+            if (comes_back(c, *v)) x_load(&c->a, v->size, phi_home(c, v), frame_mem(c, v->slot));
+            continue;
+        }
+        if (is_undef(c, o)) continue;
         if (shadow) need_shadow(c, i);
         write_phi(c, i, o, c->insts[i].type, shadow, nullptr);
     }
@@ -1009,7 +1026,7 @@ void enter_block(FnCg* c) {
     }
     c->leaving = 0;
     c->temps = (c->temps | LENT) & ~(c->lent ? c->lent[c->at] & LENT : 0);
-    for (u32 left = c->temps | LENT; left; left &= left - 1) {
+    for (u32 left = c->temps | LENT | CALLEE_SAVED; left; left &= left - 1) {
         u32 r = static_cast<u32>(std::countr_zero(left));
         if (!c->owner[r]) continue;
         Value* v = &c->values[c->owner[r] - 1];
@@ -1089,9 +1106,9 @@ bool moves_before_jump(FnCg* c, u32 to, u32 other, u32* written) {
         const Value& v = c->values[i];
         if (v.flags & VF_DEAD) continue;
         if (!v.var || c->vars[v.var].is_alloca) return false;
-        const Reg home = home_reg(c, &v);
-        // (What is there already is not written: a counter that was stepped in its register.)
-        if (const Operand o = phi_source(c, c->insts[i]); home != NO_REG && is_value(o)) {
+        const Reg home = phi_home(c, &v);
+        // (What is there already is not written: a counter that was stepped in its register. But for the frame, if it is there too.)
+        if (const Operand o = phi_source(c, c->insts[i]); home != NO_REG && !c->vars[v.var].doubled && is_value(o)) {
             const Value& from = *value_of(c, o);
             if (!(from.flags & (VF_LAZY | VF_FOLDED | VF_DEFERRED)) && home_reg(c, &from) == home) continue;
         }
@@ -1099,7 +1116,7 @@ bool moves_before_jump(FnCg* c, u32 to, u32 other, u32* written) {
         // (In a register of its own it may be found not to be wanted there. Of what is in memory only from where to where it is used is known.)
         if (home != NO_REG && c->arriving && !c->vars[v.var].doubled) {
             if (c->arriving[away] & reg_bit(home)) return false;
-        } else if (c->parts.count || (c->vars[v.var].first <= away && away <= c->vars[v.var].last)) {
+        } else if (c->parts.count || (home != NO_REG && c->arriving && (c->arriving[away] & reg_bit(home))) || (c->vars[v.var].first <= away && away <= c->vars[v.var].last)) {
             return false;
         }
     }
@@ -1133,7 +1150,7 @@ bool sets_before_jump(FnCg* c, u32 to, u32 other, u32* written) {
         const Value& v = c->values[i];
         const Operand o = phi_source(c, c->insts[i]);
         if ((v.flags & VF_DEAD) || is_undef(c, o)) continue;
-        const Reg home = home_reg(c, &v);
+        const Reg home = phi_home(c, &v);
         if ((v.cls != C_GPR && v.cls != C_XMM) || home == NO_REG || c->vars[v.var].doubled || c->vars[v.var].is_alloca) return false;
         if (is_value(o)) {
             const Value& from = *value_of(c, o);
@@ -1193,7 +1210,7 @@ void gen_condbr(FnCg* c, const Inst& inst) {
     else if (const u32 other = pass_block(c, no); other != no && other != yes) no = other;
     else if (other != no) c->block_flags[no] &= static_cast<u8>(~BF_PASSED);
     // (Nothing is to be done on the way past a block, but what is written before the jump may be needed there.)
-    const bool in_flags = is_deferred(c, inst.a, OP_EXTRACTVALUE);
+    const bool asked = in_flags(c, inst.a);
     const bool yes_moves = yes == ways[1] && edge_has_moves(c, yes), no_moves = no == ways[0] && edge_has_moves(c, no);
     // Back to the start of a loop: one jump, with the moves before it, and before the compare when that
     // does not mind (a processor takes a compare and the jump after it as one).
@@ -1201,7 +1218,7 @@ void gen_condbr(FnCg* c, const Inst& inst) {
         u32 to = when ? yes : no, other = when ? no : yes;
         u32 written = 0;
         if (!(when ? yes_moves : no_moves) || c->position[to] > c->at || !moves_before_jump(c, to, ways[!when], &written)) continue;
-        bool first = !in_flags && reads_no_phi(c, inst.a, to) && !(variables_read(c, inst.a) & written);
+        bool first = !asked && reads_no_phi(c, inst.a, to) && !(variables_read(c, inst.a) & written);
         if (first) gen_edge(c, to);
         Flags fl = gen_condition(c, inst.a);
         if (!first) gen_edge(c, to, true);
@@ -1215,7 +1232,7 @@ void gen_condbr(FnCg* c, const Inst& inst) {
         const u32 to = when ? yes : no, other = when ? no : yes;
         u32 written = 0;
         if (!(when ? yes_moves : no_moves) || to == next || c->position[to] <= c->at || !sets_before_jump(c, to, ways[!when], &written)) continue;
-        const bool first = !in_flags && !(variables_read(c, inst.a) & written);
+        const bool first = !asked && !(variables_read(c, inst.a) & written);
         if (first) gen_edge(c, to);
         const Flags fl = gen_condition(c, inst.a);
         if (!first) gen_edge(c, to, true);
@@ -2251,6 +2268,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     c.outgoing = c.frame_size = outgoing_size(&c);
     // A naked function is its assembly and nothing else, which has a stack frame if it wants one.
     bool naked = m->fn_attrs[m->symbols[c.f->symbol].attrs].flags & FA_NAKED;
+    if (!c.f->personality) drop_address_casts(&c);  // (else once it is known which part of the function each is in)
     if (!naked && !keeps_variables(&c)) find_early_ways(&c);
     analyze(&c);
     const u32 steps = c.forwards_arguments ? count_steps(&c) : 0;
@@ -2320,6 +2338,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
             c.line_from = asm_at(&c.a);  // (a breakpoint on the loop's first line is hit in every round)
         }
         c.block_start[c.block] = asm_at(&c.a);
+        c.a.copied = nullptr;
         if (c.at) enter_block(&c);
         if (c.eh) enter_pad(&c);
         if ((c.block_flags[c.block] & BF_SHADOW) && terminator(&c, c.block).op != OP_CATCHSWITCH) gen_phis_shadow(&c, c.block);
@@ -2377,7 +2396,8 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     restore_early_ways(&c);
     if (c.failed) error->function = index;
     *again = c.out_of_registers && lend->registers != 0;
-    if (*again && lend->full_count < MOST_FULL) lend->full[lend->full_count++] = c.at ? c.at - 1 : 0;  // (the loop had gone on by one)
+    if (*again && c.lent_in_part) lend->not_in_part = 1;  // (first without those)
+    else if (*again && lend->full_count < MOST_FULL) lend->full[lend->full_count++] = c.at ? c.at - 1 : 0;  // (the loop had gone on by one)
     else if (*again) lend->registers = 0;
     return !c.failed;
 }

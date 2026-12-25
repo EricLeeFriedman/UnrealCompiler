@@ -47,20 +47,30 @@ class Compare(unittest.TestCase):
         self.assertAlmostEqual(report["builds"]["llvm-O2"]["sort"]["noise"], 0.04)
         self.assertAlmostEqual(report["builds"]["ours"]["sort"]["ratio"], 1.5)
 
-    def test_the_bar_is_on_the_geometric_mean(self):
+    def test_the_bar_is_on_the_mean_and_on_each_kernel(self):
         builds = {"llvm-O2": [{"sort": 100, "hash": 100}] * 2, "ours": [{"sort": 160, "hash": 90}] * 2}
-        report = self.report(builds, candidate="ours")
+        report = self.report(builds, candidate="ours", bar=1.25)
         self.assertAlmostEqual(report["means"]["ours"], 1.2)
-        self.assertTrue(report["pass"])
-        self.assertFalse(self.report(builds, candidate="ours", bar=1.1)["pass"])
+        self.assertEqual([v["pass"] for v in report["verdicts"]], [True, True, False, True])
+        self.assertEqual(report["verdicts"][2]["kernels"], ["sort"])
+        self.assertTrue(self.report(builds, candidate="ours", bar=1.6)["pass"])
+        self.assertFalse(self.report(builds, candidate="ours", bar=1.1)["verdicts"][1]["pass"])
 
-    def test_no_kernel_may_be_over_the_cap(self):
-        builds = {"llvm-O2": [{"sort": 100, "hash": 100, "bits": 100}] * 2, "ours": [{"sort": 210, "hash": 60, "bits": 100}] * 2}
-        report = self.report(builds, candidate="ours")
-        self.assertLess(report["means"]["ours"], 1.25)
-        self.assertFalse(report["pass"])
+    def test_one_percent_is_the_bar(self):
+        self.assertTrue(self.report({"llvm-O2": [{"sort": 1000}] * 2, "ours": [{"sort": 1009}] * 2}, candidate="ours")["pass"])
+        self.assertFalse(self.report({"llvm-O2": [{"sort": 1000}] * 2, "ours": [{"sort": 1012}] * 2}, candidate="ours")["pass"])
+
+    def test_runs_that_are_too_far_apart_or_too_few_settle_nothing(self):
+        apart = {"llvm-O2": [{"sort": 1000}, {"sort": 1060}], "ours": [{"sort": 1010}, {"sort": 1050}]}
+        report = self.report(apart, candidate="ours")
         self.assertEqual(report["verdicts"][-1]["kernels"], ["sort"])
-        self.assertTrue(self.report(builds, candidate="ours", cap=2.5)["pass"])
+        self.assertFalse(report["pass"])
+        self.assertFalse(self.report({"llvm-O2": [{"sort": 1000}], "ours": [{"sort": 1000}]}, candidate="ours")["pass"])
+        # The same spread over more runs is known better: twice sqrt(2) * 0.5% / sqrt(9).
+        many = {"llvm-O2": [{"sort": 995}, {"sort": 1005}] * 5, "ours": [{"sort": 995}, {"sort": 1005}] * 5}
+        report = self.report(many, candidate="ours")
+        self.assertAlmostEqual(report["builds"]["ours"]["sort"]["within"], 2 * 2 ** 0.5 * 0.005 / 3)
+        self.assertTrue(report["pass"])
 
     def test_a_plain_kernel_with_an_intrinsics_form_is_shown_but_not_counted(self):
         builds = {"llvm-O2": [{"cull": 100, "cull.simd": 100, "sort": 100}] * 2, "ours": [{"cull": 190, "cull.simd": 100, "sort": 100}] * 2}
@@ -89,13 +99,13 @@ class Compare(unittest.TestCase):
         self.assertAlmostEqual(report["means"]["ours"], 1.0)
         self.assertFalse(report["pass"])
         self.assertEqual([v["kernels"] for v in report["verdicts"] if "threads" in v["what"]], [["tasks"]])
-        builds["ours"] = [{"sort": 100, "tasks": 120}] * 2
+        builds["ours"] = [{"sort": 100, "tasks": 100.5}] * 2
         self.assertTrue(self.report(builds, candidate="ours")["pass"])
 
     def test_a_kernel_the_candidate_did_not_run_fails(self):
         report = self.report({"llvm-O2": [{"sort": 100, "hash": 100}] * 2, "ours": [{"sort": 100}] * 2}, candidate="ours")
         self.assertFalse(report["pass"])
-        self.assertIn("not run: hash", report["verdicts"][-1]["what"])
+        self.assertIn("not run: hash", report["verdicts"][-2]["what"])
 
     def test_every_kernel_must_separate_two_levels_by_more_than_its_noise(self):
         builds = {"llvm-O2": [{"sort": 100, "hash": 100}, {"sort": 101, "hash": 103}],
@@ -119,11 +129,11 @@ class Compare(unittest.TestCase):
         builds = {"llvm-O2": [{"cull": 100, "cull.simd": 50, "sort": 100}] * 2, "ours": [{"cull": 300, "cull.simd": 60, "sort": 250}] * 2}
         speed_bench.print_report(self.report(builds, candidate="ours"), out)
         text = out.getvalue()
-        self.assertIn("| (cull) | 100.0 | 3.00x | 0.0% |", text)
-        self.assertIn("| cull.simd | 50.0 | 1.20x | 0.0% |", text)
-        self.assertIn("| Geometric mean |  | 1.73x | |", text)
-        self.assertIn("FAIL: ours is within 1.25x of llvm-O2 over the counted kernels (1.73x)", text)
-        self.assertIn("FAIL: no counted kernel of ours is over 2.00x: sort\n", text)
+        self.assertIn("| (cull) | 100.0 | 3.000x ±0.0% | 0.0% |", text)
+        self.assertIn("| cull.simd | 50.0 | 1.200x ±0.0% | 0.0% |", text)
+        self.assertIn("| Geometric mean |  | 1.732x | |", text)
+        self.assertIn("FAIL: ours is within 1.01x of llvm-O2 over the counted kernels (1.732x)", text)
+        self.assertIn("FAIL: each counted kernel of ours, and each that uses threads, is within 1.01x: not cull.simd, sort\n", text)
 
 
 class Run(unittest.TestCase):
@@ -138,6 +148,8 @@ class Run(unittest.TestCase):
             self.assertEqual(speed_bench.main(["run", "--label", "msvc", "--out", out, "--", sys.executable, program]), 0)
             self.assertEqual(sorted(os.listdir(os.path.join(out, "msvc"))), ["run-1.json", "run-2.json"])
             self.assertEqual(speed_bench.read_results(out)["msvc"][0], {"sort": ("01", 4, False)})
+            self.assertEqual(speed_bench.main(["run", "--label", "msvc", "--out", out, "--add", "--runs", "1", "--", sys.executable, program]), 0)
+            self.assertEqual(sorted(os.listdir(os.path.join(out, "msvc"))), ["run-1.json", "run-2.json", "run-3.json"])
             # A program that records nothing, or fails, is refused, and an earlier run's file does not stand in for it.
             self.assertEqual(speed_bench.main(["run", "--label", "msvc", "--out", out, "--", sys.executable, "-c", "pass"]), 1)
             self.assertFalse(os.path.exists(os.path.join(out, "msvc", "run-1.json")))

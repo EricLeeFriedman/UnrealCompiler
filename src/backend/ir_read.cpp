@@ -260,6 +260,7 @@ struct Reader {
     // Numbered metadata lines, sorted by number when the module has been read.
     Array<MdNode> md_nodes;
     Array<Str> md_named;
+    HashIndex comdat_index;  // of Module::comdats by name
     Array<PendingBlock> pending_blocks;
     Array<const char*> body_text;  // by function (Module::functions): where its body starts in the text
 };
@@ -3229,12 +3230,14 @@ void parse_header_words(Reader* r, Header* h, bool function) {
 u32 comdat_for(Reader* r, Str name) {
     Module* m = r->m;
     StrId id = strtab_intern(&m->strings, name);
-    for (u32 i = 1; i < m->comdats.count; i++) {
-        if (m->comdats.data[i].name == id) return i;
-    }
+    const u64 hash = hash_u64(id.value);
+    const u32 found = r->comdat_index.find(hash, [&](u32 i) { return m->comdats.data[i].name == id; });
+    if (found != HashIndex::kNone) return found;
     Comdat c = {};
     c.name = id;
-    return m->comdats.push(c);
+    const u32 made = m->comdats.push(c);
+    r->comdat_index.add(hash, made);
+    return made;
 }
 
 // `comdat` or `comdat($name)` after its word.
@@ -3934,6 +3937,7 @@ bool ir_read(Module* m, Str text, Arena* scratch_arena, ReadError* error) {
     r->md_named.init(scratch_arena);
     r->pending_blocks.init(scratch_arena);
     r->body_text.init(scratch_arena);
+    r->comdat_index.init(&m->misc);  // (it may grow while what is in scratch is about to be given back)
 
     for (;;) {
         skip(r);

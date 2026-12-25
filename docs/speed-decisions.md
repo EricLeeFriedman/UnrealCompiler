@@ -245,6 +245,16 @@ several threads.
   given back, and a process whose compile did not succeed ends. Behaviour: a file with an error is tried once more. Binary size: none.
 - **Measured:** [build-scheduler.md](build-scheduler.md#workers).
 
+### What the optimizer does not do twice
+- **What it does:** a pass that needs a function's blocks as a graph (what leads where, what dominates what) uses the one that the pass
+  before it made, when that one changed nothing. Functions nothing refers to any more once they are copied into their callers are dropped before the last
+  passes, not after them: three of four functions of the engine's unity files, with a third of the code.
+- **When it is on:** always.
+- **Turn it off:** there is no switch. (`--no-pass=d` drops nothing.)
+- **Effect on the output:** none: objects are byte-identical.
+- **Risks:** correctness: a pass that changed blocks and says it did not would leave the next one a graph of what was there before. `opt_body.h` has the rule.
+- **Measured:** with operands visited in place and COMDATs found by name in a table, 13% less processor time in the backend on 36 of the engine's unity files.
+
 ### Our own backend in place of LLVM
 - **What it does:** our backend ([backend/codegen.md](backend/codegen.md)) makes the object from our
   frontend's module, in the same process and without writing the module to disk. LLVM makes the

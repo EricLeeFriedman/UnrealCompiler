@@ -140,9 +140,7 @@ u32 size_here(Opt* o, const View& v, const Inst& inst, const Function& f) {
             }
             if (op_is_terminator(x.op)) {
                 Inst end = x;
-                o->block_slots.clear();
-                inst_successor_slots(const_cast<u32*>(extra), &end, &o->block_slots);
-                for (const u32* slot : o->block_slots) reached[*slot] = true;
+                each_successor(extra, &end, [&](const u32* slot) { reached[*slot] = true; });
             }
             if (x.op == OP_ICMP) {
                 const Value p = of(x.a, x.type), q = of(x.b, x.type);
@@ -186,11 +184,9 @@ u32 size_here(Opt* o, const View& v, const Inst& inst, const Function& f) {
                 }
             }
             Inst any_inst = x;
-            o->slots.clear();
-            inst_operand_slots(m, const_cast<u32*>(extra), &any_inst, &o->slots);
-            for (const Operand* slot : o->slots) {
+            each_operand(extra, &any_inst, [&](const Operand* slot) {
                 if (is_value(*slot) && values[op_payload(*slot) - 1].kind == SLOT) saved[values[op_payload(*slot) - 1].number] |= LOST;
-            }
+            });
         }
     }
     for (u32 k = 0; k < f.arg_count; k++) {
@@ -282,11 +278,9 @@ u32 copy(Inliner* n, u32 frame, u32 i, u32 loc, bool ends) {
     }
     u32 at = body_copy(o, out, f.v, i, loc);
     Inst* inst = &out->insts.data[at];
-    o->slots.clear();
-    inst_operand_slots(n->m, out->extra.data, inst, &o->slots);
-    for (Operand* slot : o->slots) {
+    each_operand(out->extra.data, inst, [&](Operand* slot) {
         if (is_value(*slot)) *slot = f.map[op_payload(*slot) - 1];
-    }
+    });
     if (ends && inst->op == OP_INVOKE) {
         CallWords* call = reinterpret_cast<CallWords*>(out->extra.data + inst->a);
         inst->op = OP_CALL;
@@ -295,9 +289,7 @@ u32 copy(Inliner* n, u32 frame, u32 i, u32 loc, bool ends) {
         call->fn_attrs = n->m->fn_attrs.push(attrs);
         put_br(n, &f.first_new[call->normal], loc);
     } else if (op_is_terminator(inst->op)) {
-        o->block_slots.clear();
-        inst_successor_slots(out->extra.data, inst, &o->block_slots);
-        for (u32* slot : o->block_slots) n->patches.push(BlockPatch{word_of(out, slot), &f.first_new[*slot]});
+        each_successor(out->extra.data, inst, [&](u32* slot) { n->patches.push(BlockPatch{word_of(out, slot), &f.first_new[*slot]}); });
         body_close(out);
     }
     return at;

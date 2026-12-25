@@ -112,6 +112,10 @@ class Test:
         self.check(left == ["twice.h", "unit.cpp", "unit.d", "unit.obj"], "nothing else is left beside it: %s" % left)
         depfile = (self.root / "ours" / "unit.d").read_text(encoding="utf-8")
         self.check("unit.cpp" in depfile and "twice.h" in depfile, "the dependency file lists what was read: %s" % depfile)
+        (self.root / "ours" / "unit.d").unlink()
+        code, err, obj, log = self.compile("ours", GOOD, "/O2", "-clang:-MD", "-clang:-MTunit.obj", "-clang:-MFunit.d", backend="ours")
+        written = (self.root / "ours" / "unit.d").read_text(encoding="utf-8") if (self.root / "ours" / "unit.d").exists() else ""
+        self.check(code == 0 and written == depfile, "the same dependency file with clang's flags written with a dash: %d %s %s" % (code, err, written))
         code, err, obj, log = self.compile("ours", GOOD, "/O2", "/showIncludes", backend="ours")
         notes = self.stdout.splitlines()
         self.check(code == 0 and ours(obj) and len(notes) == 1 and notes[0].startswith("Note: including file: ") and notes[0].endswith("twice.h"),

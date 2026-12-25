@@ -15661,6 +15661,8 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                 // (A base less qualified than the derived operand: neither is converted to the other, [expr.cond]/6.)
                 if ((qt_quals(from) & ~qt_quals(base) & (kQualConst | kQualVolatile)) != 0) return conditional_through(s, a, b);
                 if (a.category == kLvalue && b.category == kLvalue) return lvalue(base);
+                // (A "const B" lvalue refers to the part of an xvalue too, "c ? base : MoveTemp(derived)": an lvalue, as clang-cl has it.)
+                if ((qt_quals(base) & (kQualConst | kQualVolatile)) == kQualConst && (a_derived ? b : a).category == kLvalue && (a_derived ? a : b).category == kXvalue) return lvalue(base);
                 Expr out = prvalue(base);
                 if (a.category == kXvalue && b.category == kXvalue) out.category = kXvalue;
                 // (A value of the base: the operand of the base itself is copied into it, ill-formed where that copy is deleted.)
@@ -23212,6 +23214,11 @@ u32 std_member(Sema* s, Str name, DeclKind kind) {
 u32 std_class_template(Sema* s, Str name) { return std_member(s, name, DeclKind::ClassTemplate); }
 
 }  // namespace
+
+bool conditional_operand_becomes_const(Sema* s, const Expr& operand, const Expr& other) {
+    if (operand.type == 0 || other.type == 0 || operand.category != kXvalue || other.category != kLvalue) return false;
+    return canonical(s, other.type) == (canonical(s, operand.type) | kQualConst) && canonical(s, other.type) != canonical(s, operand.type);
+}
 
 // The member `name` of the class `cls`: its declaration and the instance it is in.
 bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst) {

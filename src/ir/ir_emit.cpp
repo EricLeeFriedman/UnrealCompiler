@@ -12218,6 +12218,16 @@ Val conditional_made(Emit* e, u32 node, Str into) {
             values[i] = v.text;
         } else if (made.len != 0 && closures) {
             closure_into(e, operands[i], made, typed.type & ~kQualMask);
+        } else if (made.len != 0 && conditional_operand_becomes_const(s, body_expr(&e->typer, operands[i]), body_expr(&e->typer, operands[1 - i]))) {
+            const QualType object = canonical(s, typed.type) & ~kQualMask;
+            const Val given = expr(e, operands[i]);
+            if (e->why != nullptr) return Val{};
+            if (!given.is_lvalue) return fail(e, "a conditional whose operand is not an lvalue");
+            const bool moving = e->moving;
+            e->moving = false;
+            copy_source(e, object | kQualConst, kXvalue);
+            copy_object(e, made, given.text, object, false, 0);
+            e->moving = moving;
         } else if (made.len != 0) {
             object_into(e, operands[i], made, typed.type & ~kQualMask);
         } else if (sc.kind == kPointer && canonical_type(s, body_expr(&e->typer, operands[i]).type).kind == TypeKind::Closure) {

@@ -343,7 +343,8 @@ Nothing between the first and the last of the loads or stores that become one ma
 
 Packs go from block to block. Blocks are looked at from the last to the first: what one puts together from numbers of another, to store them or to
 work on them, is a start in that one, and so are the values it gives to neighbouring phis. Phis are packed when what uses them is, in the hope that each way there makes a pack of
-what it gives them, a loop's way back included, and are single again when one does not. Numbers that are taken from a pack to be put
+what it gives them, a loop's way back included, and are single again when one does not. One operation on numbers that were not together, and
+are not after it, stays four or two: putting them together and taking them apart costs more than it looks. Numbers that are taken from a pack to be put
 together in another order take one shuffle. Y and Z of three doubles are not loaded together where X is wanted too, as in a cross product: X and Y may just
 have been stored together, and the processor makes a load that needs two stores wait until both are in the cache. This is done when every function is
 finished, as in a function that is copied into another single members are easier to follow. A debugger is not told of a number that is in the middle of a vector.

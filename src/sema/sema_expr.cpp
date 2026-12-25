@@ -14300,6 +14300,15 @@ static void check_defined_member(Sema* s, Arena* arena, u32 decl, Slice<u32> che
         if (compared && o.kind == DeclKind::FunctionTemplate) continue;
         found = !compared || o.kind != DeclKind::Function || !signatures_differ(s, type, decl_type(s, before, 0));
     }
+    // (The names of its scope, which the definition itself may not be among.)
+    const u32* latest = !found ? p->names.find((u64{d.scope} << 32) | d.name) : nullptr;
+    for (u32 other = latest != nullptr ? *latest : 0, steps = 0; other != 0 && !found && steps < 4096; other = p->decls.data[other].prev_named, ++steps) {
+        const Decl& o = p->decls.data[other];
+        if (other == decl || o.scope != d.scope) continue;
+        if (o.kind == DeclKind::UsingDecl ? !(d.flags & kDeclSpecialization) : declarator_is_qualified(s, o)) continue;
+        if (compared && (o.kind == DeclKind::FunctionTemplate || (o.flags & kDeclTemplated))) continue;
+        found = !compared || o.kind != DeclKind::Function || !signatures_differ(s, type, decl_type(s, other, 0));
+    }
     if (!found && named->next == nullptr) named_decls_fill(s, arena, checked, named);
     const u32* first = !found ? named->first.find(d.name) : nullptr;
     for (u32 other = first != nullptr ? *first : 0; other != 0 && !found; other = named->next[other]) {

@@ -815,9 +815,12 @@ static void check_defined_again(Sema* s, u32 decl) {
 
 // The names of typedefs whose type a declarator may make wrong, "typedef int& R; R* p;", one byte for each identifier. Reading the type
 // of each declaration of a large header costs more than everything else here, and most are written with none of these.
+// The typedefs of a name are looked at when it is first asked about (odd_name): most are of names no declaration here is written with.
 struct OddNames {
     u8* odd;
     u32 count;
+    u32* first;          // by identifier, the last of Parser::typedefs of that name that is not looked at yet, + 1
+    u32* next;           // by index in Parser::typedefs, the one before it of its name, + 1
     const u8* virtuals;  // and the names of functions written "virtual": a function with another name overrides none
 };
 UC_ASSERT_PLAIN_DATA(OddNames);
@@ -828,10 +831,6 @@ enum : u8 {
     kOddReference = 2,  // wrong where a declarator makes a pointer to it or an array of it
     kOddOther = 4,      // an array, a function, void, or a type not known
 };
-
-void note_odd_name(OddNames* names, u32 name, u8 how) {
-    if (name < names->count) names->odd[name] |= how;
-}
 
 // What is odd of the type that typedef `decl` names; 0 if nothing is.
 u8 odd_type_named(Sema* s, u32 decl) {
@@ -847,6 +846,14 @@ u8 odd_type_named(Sema* s, u32 decl) {
     if (c.d != 0) return 0;
     const u32 def = tag_definition(s, c.a);
     return def == 0 || p->decls.data[def].tok > p->decls.data[decl].tok || d.parent == def ? kOddClass : 0;
+}
+
+// What is odd of the types that the typedefs named `name` name, 0 if nothing is. (Where one is kOddOther, the others are not looked at.)
+u8 odd_name(Sema* s, const OddNames& names, u32 name) {
+    u32 at = names.first[name];
+    names.first[name] = 0;
+    for (; at != 0 && !(names.odd[name] & kOddOther); at = names.next[at - 1]) names.odd[name] |= odd_type_named(s, s->p->typedefs.data[at - 1]);
+    return names.odd[name];
 }
 
 // Whether the name at `t`, which some typedef of its name makes odd, is no trouble in a function's declaration: the typedef it is
@@ -876,7 +883,7 @@ bool plainly_right(Sema* s, const Decl& d, const DeclSyntax& x, const Specifiers
         // (A constructor or destructor with nothing before its name that names a type, and no "static".)
         const u32 allowed = kSpecVirtual | kSpecExplicit | kSpecConstexpr | kSpecConsteval;
         if (!function || !member || (d.name != kNameConstructor && d.name != kNameDestructor) || (spec.words & ~allowed) != 0 || spec.longs != 0) return false;
-    } else if (d.name >= names.count || names.odd[d.name] || (d.name == cls && member)) {
+    } else if (d.name >= names.count || odd_name(s, names, d.name) || (d.name == cls && member)) {
         return false;
     }
     // (Of these none has const, volatile, "&" or "&&" after its parameters.)
@@ -888,7 +895,8 @@ bool plainly_right(Sema* s, const Decl& d, const DeclSyntax& x, const Specifiers
         switch (at.kind) {
             case Tok::Identifier: {
                 if (t == d.tok) break;
-                if (at.ident >= names.count || (names.odd[at.ident] && !(function && harmless_in_function(s, t, names.odd[at.ident], d.name >= kNameSpecial)))) return false;
+                if (at.ident >= names.count) return false;
+                if (const u8 odd = odd_name(s, names, at.ident); odd != 0 && !(function && harmless_in_function(s, t, odd, d.name >= kNameSpecial))) return false;
                 if (at.ident == cls && member && (!function || d.name >= kNameSpecial)) {
                     // (A member of its own class, or a constructor that takes one by value.)
                     const Tok next = tok_at(s, t + 1).kind;
@@ -982,30 +990,23 @@ void check_declared(Sema* s) {
     Temp temp = temp_begin(&s->scratch);
     OddNames names = {};
     names.count = strtab_count(&s->p->pp->session->idents);
-    names.odd = push_array<u8>(&s->scratch, names.count);
-    std::memset(names.odd, 0, names.count);
+    names.odd = push_array_zero<u8>(&s->scratch, names.count);
+    names.first = push_array_zero<u32>(&s->scratch, names.count);
+    names.next = push_array<u32>(&s->scratch, p->typedefs.count);
+    for (u32 i = 0; i < p->typedefs.count; ++i) {
+        const u32 name = p->decls.data[p->typedefs.data[i]].name;
+        if (name >= names.count) continue;
+        names.next[i] = names.first[name];
+        names.first[name] = i + 1;
+    }
     u8* virtuals = push_array_zero<u8>(&s->scratch, names.count);
     for (u32 name : p->virtual_names) {
         if (name < names.count) virtuals[name] = 1;
     }
     names.virtuals = virtuals;
     const u32 begin = checks_begin(s);
-    // (Of a precompiled header's names, those that are written after it.)
-    u8* written = nullptr;
-    if (begin > 1) {
-        written = push_array_zero<u8>(&s->scratch, names.count);
-        for (u32 t = checks_begin_tokens(s); t < p->toks.count; ++t) {
-            const PpToken& tok = p->toks.data[t];
-            if (tok.kind == Tok::Identifier && tok.ident < names.count) written[tok.ident] = 1;
-        }
-    }
-    for (u32 decl : p->typedefs) {
-        const Decl& d = p->decls.data[decl];
-        if (decl < begin && d.name < names.count && !written[d.name]) continue;
-        note_odd_name(&names, d.name, odd_type_named(s, decl));
-    }
     StrId main_name = {};
-    if (strtab_find(&p->pp->session->idents, str_lit("main"), &main_name)) note_odd_name(&names, main_name.value, kOddOther);  // (its form is told by its type)
+    if (strtab_find(&p->pp->session->idents, str_lit("main"), &main_name) && main_name.value < names.count) names.odd[main_name.value] = kOddOther;  // (its form is told by its type)
     // (The compiler's and the system's own headers are taken as right, where not everything is to be checked.)
     u32 near = 0;
     for (u32 decl = begin; decl < p->decls.count; ++decl) {

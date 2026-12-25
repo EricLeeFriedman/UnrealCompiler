@@ -672,11 +672,14 @@ const u32 kBodyCondition = 0x80000000u;
 // (And with this bit for one inside an operand that is not evaluated, "noexcept(f())".)
 const u32 kBodyUnevaluated = 0x40000000u;
 using BodyAnnotation = Str (*)(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch);
-Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullptr, void* context = nullptr, const u8* wanted = nullptr);
 // Which branch of the "if constexpr" at `node` is taken: 1 the first, 2 the other (or none,
 // if it has no else), 0 if that is not known. The branch not taken is written as clang has it
 // in an instance, as an empty "Compound", and the function is asked nothing about what is in it.
+// 3 and 4 are the same two for a function that is no template: both branches are written and asked
+// about, the one not taken as an operand that is not evaluated.
 using BodyBranch = int (*)(void* context, u32 node, u32 function);
+Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullptr, void* context = nullptr, const u8* wanted = nullptr,
+                       BodyBranch branch = nullptr);
 // The same line for one function that has a body, whatever it is inside.
 Str parse_print_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annotate, void* context, BodyBranch branch = nullptr);
 

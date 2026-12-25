@@ -53,4 +53,23 @@ template <class T> struct Never {
 Never<int>* pointer;
 template <class T> bool operand(T t) { return noexcept(in_a_branch(make<T>())) || sizeof(make<T>()) == 1; }
 bool e = operand(1) || noexcept(in_a_branch(make<int>()));
+
+// Nor does a variable that is only declared, or the branch of an "if constexpr" that is not taken, in no template either.
+extern Never<int> elsewhere;
+struct Holds {
+    static Never<int> shared;
+    Never<int> made();
+};
+Holds holds;
+template <class T> int never_here() {
+    static_assert(False<T>, "in no branch taken");
+    return 0;
+}
+int in_a_plain_function() {
+    if constexpr (sizeof(int) == 5) {
+        return never_here<int>();
+    } else {
+        return in_a_branch('a');
+    }
+}
 int main() { return 0; }

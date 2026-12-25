@@ -20633,13 +20633,15 @@ static void annotation_begin(Annotation* a, u32 function) {
 
 // Which branch of an "if constexpr" in an instance's body is taken: its condition's value
 // with the instance's arguments. 0 where that is not a constant here: inside a generic
-// lambda, or a condition this stage cannot evaluate.
+// lambda, or a condition this stage cannot evaluate. In a function that is no template both are
+// read, and the one not taken uses nothing: 3 or 4.
 static int annotate_branch(void* context, u32 node, u32 function) {
     Annotation* a = static_cast<Annotation*>(context);
     Sema* s = a->s;
     const Parser* p = s->p;
-    if (a->inst == 0) return 0;
     annotation_begin(a, function);
+    const bool plain = a->inst == 0;
+    if (plain && a->typer.in_template) return 0;
     const Node& n = p->nodes.data[node];
     u32 condition = n.first;
     if ((n.reserved & 1) && condition != 0) condition = p->nodes.data[condition].next;
@@ -20647,10 +20649,10 @@ static int annotate_branch(void* context, u32 node, u32 function) {
     Value value = {};
     Why why = Why::None;
     if (!eval_truth_node(s, condition, a->typer.env, &value, &why)) {
-        a->undecided = true;
+        if (!plain) a->undecided = true;
         return 0;
     }
-    return value.bits != 0 ? 1 : 2;
+    return (value.bits != 0 ? 1 : 2) + (plain ? 2 : 0);
 }
 
 // A member of the class named alone in a member function, "x++;" for "this->x++;", that is found in two of its bases: an error.
@@ -25164,6 +25166,13 @@ void check_instance_assert(Sema* s, u32 index, Env env) {
     }
 }
 
+// Whether a variable's declaration needs no whole class: "extern" with no initializer, or a static member that is not inline.
+static bool only_declares_variable(Sema* s, u32 decl) {
+    const Decl& d = s->p->decls.data[decl];
+    if (s->p->scopes.data[d.scope].kind == ScopeKind::Class) return !has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_);
+    return d.init == 0 && has_specifier(s, decl, Kw::extern_);
+}
+
 // Lays out the class an object of type `type` is of.
 static void lay_out_class_of(Sema* s, QualType type) {
     if (type == 0 || is_unresolved(s, type)) return;
@@ -25193,7 +25202,7 @@ static void check_class_asserts(Sema* s, const u8* here) {
     }
     // (Where no code was generated, nothing is laid out yet: the classes of variables and of the members that are called.)
     for (u32 decl = 1; first.count != 0 && decl < p->decls.count; ++decl) {
-        if (here[decl] && p->decls.data[decl].kind == DeclKind::Var && !decl_is_dependent(s, decl)) lay_out_class_of(s, decl_type(s, decl, 0));
+        if (here[decl] && p->decls.data[decl].kind == DeclKind::Var && !decl_is_dependent(s, decl) && !only_declares_variable(s, decl)) lay_out_class_of(s, decl_type(s, decl, 0));
     }
     for (u32 i = 0; first.count != 0 && i < s->body_insts.count; ++i) {
         const Entity body = s->body_insts.data[i];
@@ -25720,7 +25729,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     Annotation a = {};
     a.s = s;
     u64 start = arena->pos;
-    parse_print_bodies(s->p, arena, annotate_expression, &a, checked.here);
+    parse_print_bodies(s->p, arena, annotate_expression, &a, checked.here, annotate_branch);
     // The member functions of the classes of a function's body, which are not among the bodies above.
     for (u32 decl : checked.decls) {
         const Decl& d = p->decls.data[decl];
@@ -25729,7 +25738,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
         if (cls == 0 || !(p->decls.data[cls].flags & kDeclLocal)) continue;
         if ((d.flags & (kDeclTemplated | kDeclLambda)) || scope_is_templated(p, d.scope) || p->scopes.data[d.scope].kind != ScopeKind::Class) continue;
         const u64 dropped = arena->pos;
-        parse_print_body(s->p, arena, decl, annotate_expression, &a, nullptr);
+        parse_print_body(s->p, arena, decl, annotate_expression, &a, annotate_branch);
         arena_reset_to(arena, dropped);
     }
     for (u32 decl : checked.decls) check_declared_expressions(s, decl);

@@ -403,6 +403,7 @@ bool is_expression_word(NodeKind kind) {
 // On put_body's stack: the body of a lambda ends here.
 const u32 kLambdaEnd = 0xFFFFFFFFu;
 const u32 kOperandEnd = 0xFFFFFFFDu;     // an operand that is not evaluated ends here
+const u32 kOperandBegin = 0xFFFFFFFCu;   // one begins, where what is before it on the stack is evaluated
 const u32 kEmptyCompound = 0xFFFFFFFEu;  // a branch of an "if constexpr" that is not taken
 
 struct Annotator {
@@ -428,6 +429,10 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
         u32 id = stack.pop();
         if (id == kLambdaEnd) {
             --lambda_count;
+            continue;
+        }
+        if (id == kOperandBegin) {
+            ++operands;
             continue;
         }
         if (id == kOperandEnd) {
@@ -486,6 +491,7 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
             put(out, annotator.annotate(annotator.context, id | (operands != 0 ? kBodyUnevaluated : 0u), annotator.function, lambdas, min_of<u32>(lambda_count, kMaxLambdas), out->scratch));
             temp_end(note);
         }
+        u32 discarded = 0;  // a branch that is read and that uses nothing
         switch (n.kind) {
             case NodeKind::Requires:
             case NodeKind::Type:
@@ -549,6 +555,11 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
                 for (u32 child = n.first; child != 0 && count < 4; child = p->nodes.data[child].next) kids[count++] = child;
                 if (count != (has_init ? 1u : 0u) + 2u + (has_else ? 1u : 0u)) break;
                 u32 then_at = has_init ? 2 : 1;
+                if (taken > 2) {
+                    if (taken == 4) discarded = kids[then_at];
+                    if (taken == 3 && has_else) discarded = kids[then_at + 1];
+                    break;
+                }
                 if (taken == 2) kids[then_at] = kEmptyCompound;
                 if (taken == 1 && has_else) kids[then_at + 1] = kEmptyCompound;
                 while (count-- > 0) stack.push(kids[count]);
@@ -562,7 +573,11 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
         }
         // Children, first on top.
         u64 from = stack.count;
-        for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) stack.push(child);
+        for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+            if (child == discarded) stack.push(kOperandBegin);
+            stack.push(child);
+            if (child == discarded) stack.push(kOperandEnd);
+        }
         for (u64 a = from, b = stack.count; a + 1 < b; ++a, --b) {
             u32 swap = stack.data[a];
             stack.data[a] = stack.data[b - 1];
@@ -616,7 +631,7 @@ Str parse_print_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annot
     return Str{out.data, out.len};
 }
 
-Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate, void* context, const u8* wanted) {
+Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate, void* context, const u8* wanted, BodyBranch branch) {
     Out out = {};
     out.arena = arena;
     out.scratch = &p->arena;
@@ -624,7 +639,7 @@ Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate, void* c
     while (decl != 0) {
         const Decl& d = p->decls.data[decl];
         if (d.kind == DeclKind::Function && d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body && !inside_function(p, d.scope) && (wanted == nullptr || wanted[decl])) {
-            put_function(p, &out, decl, annotate, context, nullptr);
+            put_function(p, &out, decl, annotate, context, branch);
         }
         if (d.first_child != 0) {
             decl = d.first_child;

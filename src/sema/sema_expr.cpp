@@ -15764,11 +15764,11 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 const u64* chosen_fn = s->callees.find(node_key(t, node));
                 bool chosen = chosen_fn != nullptr;
                 const u32 chosen_decl = chosen && (*chosen_fn >> 32) < 0xFFFFFFF0u ? static_cast<u32>(*chosen_fn) : 0;
-                const u32 member_inst = chosen_decl != 0 ? static_cast<u32>(*chosen_fn >> 32) : 0;  // (of the class, or a base, it is a member of)
+                const u32 chosen_inst = chosen_decl != 0 ? static_cast<u32>(*chosen_fn >> 32) : 0;
                 // (An object that function may not be called on, a const one, is what its conversion function to a pointer gives.)
                 Expr pointed = {};
                 if (quick.type != 0 && chosen_decl != 0 && index.type != 0 && qt_quals(canonical(s, object.type)) != 0 &&
-                    object_refused(s, chosen_decl, member_inst, qt_quals(canonical(s, object.type)), object.category) &&
+                    object_refused(s, chosen_decl, chosen_inst, qt_quals(canonical(s, object.type)), object.category) &&
                     class_operand_conversion(s, object, false, &pointed, OperandWanted{0, true, false}) == 1) {
                     s->callees.remove(node_key(t, node));
                     quick = Expr{};
@@ -15778,7 +15778,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 }
                 if (quick.type != 0 && chosen) {
                     judge_chosen(t, chosen_decl);
-                    report_object_call(t, n.tok, chosen_decl, member_inst, qt_quals(canonical(s, object.type)), object.category);
+                    report_object_call(t, n.tok, chosen_decl, chosen_inst, qt_quals(canonical(s, object.type)), object.category);
                 }
                 if ((quick.type != 0 && chosen) || index.type == 0) return quick;
                 u32 own = 0;

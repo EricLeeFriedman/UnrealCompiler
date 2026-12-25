@@ -1,0 +1,16 @@
+// Folds with an assignment or a comparison operator over numbers: "(x += ... += ts)", "(... += ts)", "(ts == ...)".
+template <class... T> int c_add(T... ts) { return (... += ts); }
+template <class... T> int c_add_to(T... ts) { return (ts += ...); }
+template <class X, class... T> int c_into(X x, T... ts) { (x += ... += ts); return int(x); }
+template <class X, class... T> int c_set(X x, T... ts) { int r = (x = ... = ts); return r * 100 + int(x); }
+template <class X, class... T> int c_from(X x, T... ts) { return (ts <<= ... <<= x); }
+template <class... T> int c_less(T... ts) { return (... < ts); }
+template <class... T> int c_same(T... ts) { return (ts == ...); }
+template <class X, class... T> int c_more(X x, T... ts) { return (x > ... > ts); }
+
+int run() {
+    int a = c_add(1, 2, 3, 4) + c_add_to(1, 2, 3) * 100 + c_into(5, 6, 7) * 10000;
+    int b = c_set(1, 2, 3) + c_from(1, 2, 3) * 1000;
+    int c = c_less(3, 2, 1) + c_same(2, 2u, 1L) * 10 + c_more(5, 0, -1.5) * 100 + c_same(4) * 1000;
+    return a + b * 7 + c * 1000000;
+}

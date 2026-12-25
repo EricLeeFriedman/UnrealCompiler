@@ -11355,7 +11355,7 @@ static bool fold_right_first(Emit* e, Tok op, const Expr& left, const Expr& righ
     Expr operands[2] = {left, right};
     if (numbers) {
         *result = expr_operator_builtin(s, op, operands);
-        return false;
+        return is_assignment(op);
     }
     const OverloadResult r = resolve_operator(s, e->typer.function, kNameOperatorTok + static_cast<u32>(op), operands, 2, false);
     if (r.kind != Overload::Chosen || r.decl == 0) return false;
@@ -11406,6 +11406,54 @@ static void fold_step(Emit* e, u32 node, Tok op, Expr* so_far, Val* made, const 
     Expr operands[2] = {left, right};
     OverloadResult r = {};
     if (!numbers) r = resolve_operator(s, e->typer.function, kNameOperatorTok + static_cast<u32>(op), operands, 2, false);
+    const bool compares = op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual;
+    if (numbers && compares) {
+        // "(ts == ...)" of numbers: converted to their common type and compared.
+        Val a = lv.is_lvalue ? load(e, lv) : lv;
+        Val b = rv.is_lvalue ? load(e, rv) : rv;
+        if (e->why != nullptr) return;
+        const Scalar sc = common_scalar(a.scalar, b.scalar);
+        a.text = to_scalar(e, a, sc, false);
+        a.scalar = sc;
+        b.text = to_scalar(e, b, sc, false);
+        b.scalar = sc;
+        ensure_block(e);
+        *made = comparison(e, op, a, b, type_builtin(s, Builtin::Bool));
+        Expr result = {};
+        result.type = type_builtin(s, Builtin::Bool);
+        result.category = kPrvalue;
+        *so_far = result;
+        return;
+    }
+    if (numbers && is_assignment(op)) {
+        // "(ts += ...)" of numbers: the left one is assigned, and is what is made.
+        if (!lv.is_lvalue || lv.scalar.kind == kNone || is_atomic(e, lv)) {
+            fail(e, "a fold that assigns to this");
+            return;
+        }
+        Val value = rv.is_lvalue ? load(e, rv) : rv;
+        if (e->why != nullptr) return;
+        if (op != Tok::Equal) {
+            const Tok inner = compound_operator(op);
+            if (inner == Tok::Eof) {
+                fail(e, "an assignment operator not generated yet");
+                return;
+            }
+            Val current = load(e, lv);
+            ensure_block(e);
+            Scalar sc = {};
+            Val computed = {};
+            computed.text = binary_arithmetic(e, inner, current, value, &sc);
+            computed.scalar = sc;
+            value = computed;
+        }
+        if (e->why != nullptr) return;
+        value = convert(e, value, lv.type & ~kQualMask, false);
+        store_in(e, value, lv);
+        *made = lv;
+        *so_far = left;
+        return;
+    }
     if (arith && (numbers || r.kind == Overload::None)) {
         // Numbers, or objects their conversion functions make numbers of ("(vals * ...)" of
         // proxies of an int): the built-in operator, as "a op b" is.
@@ -12226,6 +12274,8 @@ u32 bound_element(Emit* e, u32 node, QualType referred) {
     if ((canonical(s, element.type) & ~kQualMask) == (canonical(s, referred) & ~kQualMask)) return only;
     const Type ec = canonical_type(s, element.type);
     const Type rc = canonical_type(s, referred);
+    // (An array bound to one of its element type with no bound, "A (&)[]".)
+    if (ec.kind == TypeKind::Array && rc.kind == TypeKind::Array && canonical(s, ec.a) == canonical(s, rc.a)) return only;
     bool derived = false;
     Why why = Why::None;
     if (ec.kind != TypeKind::Record || rc.kind != TypeKind::Record || !is_base_of(s, Entity{rc.a, rc.d}, Entity{ec.a, ec.d}, &derived, &why, 0)) return 0;

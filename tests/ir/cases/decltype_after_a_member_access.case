@@ -1,0 +1,8 @@
+// "p->decltype(T{})::x.~X()" in a template: a decltype-specifier begins a member's qualified name.
+template <class T> void c_foo(T* p) { p->decltype(T{})::x; }
+template <class T> int c_size(T* p) { return int(sizeof(*p)); }
+
+int run() {
+    int x = 0;
+    return c_size(&x);
+}

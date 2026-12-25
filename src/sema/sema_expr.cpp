@@ -9663,7 +9663,7 @@ static QualType static_member_class(Typer* t) {
 // still the one chosen ([over.best.ics]: the conversion is an identity whatever the copy does).
 static void judge_by_value_copies(Typer* t, const OverloadResult& r, const Expr* args, u32 argc) {
     if (!t->judging || t->invalid || r.decl == 0) return;
-    if (by_value_copy_impossible(t->s, r, args, argc)) t->invalid = true;
+    if (by_value_copy_impossible(t->s, r, args, argc, t->function != 0 ? t->function : t->cls)) t->invalid = true;
 }
 
 // Whether the class (`decl`, `inst`) has the class (`target`, `target_inst`) as a base, direct or further up; with
@@ -18330,7 +18330,14 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             if (from.type == 0 || to.type == 0) return -1;
             if ((canonical(s, from.type) & ~kQualMask) == (canonical(s, to.type) & ~kQualMask)) {
                 // (Of a class, another object: not of one that cannot be copied.)
-                return to.category == kPrvalue && from.category != kPrvalue && canonical_type(s, to.type).kind == TypeKind::Record && class_constructible_from(s, canonical(s, to.type) & ~kQualMask, from) == 0 ? 0 : 1;
+                const Type tc = canonical_type(s, to.type);
+                if (to.category != kPrvalue || from.category == kPrvalue || tc.kind != TypeKind::Record) return 1;
+                const u32 user = t->function != 0 ? t->function : t->cls;
+                const bool inside = user != 0 && class_may_use(s, Entity{tc.a, tc.d}, user);
+                if (inside) ++s->access_inside;
+                const int made = class_constructible_from(s, canonical(s, to.type) & ~kQualMask, from);
+                if (inside) --s->access_inside;
+                return made == 0 ? 0 : 1;
             }
             // A static_cast (or a cast written in parentheses) to a type the value converts to
             // implicitly, "static_cast<Base*>(derived)": well-formed.
@@ -18635,7 +18642,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 // (A class with no constructor of its own, one value: its first member made from it, C++20; not where it
                 // has none or the value does not convert: "X(1)" of an empty class.)
                 if (made == Overload::Chosen && made_result.implicit == kImplicitAggregate && class_constructible_from(s, canonical(s, written) & ~kQualMask, from) == 0) return 0;
-                if (constructor_barred(t, made_result) || (made == Overload::Chosen && by_value_copy_impossible(s, made_result, &from, 1))) return 0;
+                if (constructor_barred(t, made_result) || (made == Overload::Chosen && by_value_copy_impossible(s, made_result, &from, 1, t->function != 0 ? t->function : t->cls))) return 0;
                 if (made == Overload::Chosen) return 1;
                 if (made == Overload::None) return 0;
             }

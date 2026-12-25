@@ -2761,7 +2761,10 @@ u32 leading_requires(const Sema* s, u32 decl) {
             // clause: passed over, for the clause's.)
             u32 at = tok > 0 && kw_at(s, tok - 1) == Kw::requires_ ? tok - 1 : tok;
             if (s->p->requires_clauses.find(at) != nullptr) return at;
-            if (first_seen == 0) first_seen = at;
+            // (After "=", "(" or an operator it begins an expression, "template <class T, bool B = requires { T{}; }>", and no clause.)
+            const Tok before = at > 0 ? tok_at(s, at - 1).kind : Tok::None;
+            const bool in_expression = before == Tok::Equal || before == Tok::LParen || before == Tok::AmpAmp || before == Tok::PipePipe || before == Tok::Exclaim || before == Tok::Comma;
+            if (first_seen == 0 && !in_expression) first_seen = at;
             tok = at;
             continue;
         }

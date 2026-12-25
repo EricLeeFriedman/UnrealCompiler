@@ -8,8 +8,6 @@
 // not to be wanted costs its load, so this need not follow every case of the code generator.
 #include "backend/cg.h"
 
-#include <algorithm>
-
 namespace uc::be {
 
 namespace {
@@ -20,6 +18,17 @@ struct Entry {
     u32 outside;  // how many edges from outside have been seen
 };
 constexpr u32 NO_LOOP = 0xFFFFFFFF, NOT_ONE = 0xFFFFFFFF;
+
+// Puts a few of them in order. Those of which neither comes before the other stay as they are.
+template <typename Before>
+void sort_few(LoopConst* consts, u32 count, Before before) {
+    for (u32 k = 1; k < count; k++) {
+        const LoopConst one = consts[k];
+        u32 to = k;
+        for (; to > 0 && before(one, consts[to - 1]); to--) consts[to] = consts[to - 1];
+        consts[to] = one;
+    }
+}
 
 // Constants that cost next to nothing to make are worth no register that another could have: zero, and for integers all ones.
 bool worth_keeping(FnCg* c, Operand o, TypeId t) {
@@ -149,7 +158,7 @@ void choose_loop_consts(FnCg* c, Slice<const Loop> loops, Stretches* taken) {
                 });
             }
         }
-        std::stable_sort(found, found + found_count, [](const LoopConst& x, const LoopConst& y) {
+        sort_few(found, found_count, [](const LoopConst& x, const LoopConst& y) {
             const bool zero = x.pool == POOL_ZERO;
             return zero || y.pool == POOL_ZERO ? !zero : x.uses > y.uses;
         });
@@ -162,7 +171,7 @@ void choose_loop_consts(FnCg* c, Slice<const Loop> loops, Stretches* taken) {
             c->block_flags[c->order[entries[n].from]] |= BF_LOOP_CONSTS;
         }
     }
-    std::stable_sort(c->loop_consts.begin(), c->loop_consts.end(), [](const LoopConst& x, const LoopConst& y) { return x.first < y.first; });
+    sort_few(c->loop_consts.data, c->loop_consts.count, [](const LoopConst& x, const LoopConst& y) { return x.first < y.first; });
 }
 
 void enter_loop_consts(FnCg* c) {

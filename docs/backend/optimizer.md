@@ -215,10 +215,12 @@ goes away, and the code generator writes the others without a call. A longer one
 **Other functions of the C library** (`library_flags`, `opt.cpp`). `sqrt`, `fabs` and those of a float are the processor's instruction (`write_math`), as with
 clang-cl, which does not keep the `errno` of a negative number either; the root of a float worked out as a double's is a float's. `strlen` and
 `wcslen` of a string written in the program, or of one of two, are numbers (`length_of`). `sin`, `pow`, `floor` and the like only
-compute (`library_flags`): what is known of memory is known after them, and one that is not used is not called.
+compute (`library_flags`): what is known of memory is known after them, and one that is not used is not called. `memcmp`, `strcmp`, `strlen`,
+`strchr` and the like read memory but write none, so what is known of it is known after them too.
 
 **Answers known on the way** also hold for what a phi is given: a pointer that is one thing or null by where the program came from is not
-tested for null after that, when a branch before told that it is not.
+tested for null after that, when a branch before told that it is not. And what is known of a number is known of it with a constant added:
+what is 1 is "1 or 2", which is asked as `x - 1 < 2` (`follows`).
 
 **Slots that share a place** (`cg_slots.cpp`). The slots of a function that is copied in are used in its copy alone. The inliner marks where
 that begins and ends (`SlotMark`): a store of an undefined value all over the slot, so every pass treats it as what it is, a write, and moves

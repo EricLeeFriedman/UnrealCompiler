@@ -9331,4 +9331,11 @@ Found lookup_super(Sema* s, Env env, u32 name, Entity* found, u32 cap, u32* coun
     return *count != 0 ? Found::Yes : Found::No;
 }
 
+bool template_args_known(const Sema* s, const TArg* args, u32 count) {
+    for (u32 i = 0; i < count; ++i) {
+        if (args[i].kind == ArgKind::Expansion) return false;
+    }
+    return args_why(s, args, count) == Why::None;
+}
+
 }  // namespace uc

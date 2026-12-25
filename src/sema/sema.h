@@ -588,6 +588,10 @@ enum class DiagCode : u16 {
     ValueReturnedFromVoid,
     ObjectNotAllowed,
     NotCaptured,
+    NoRange,
+    BindingCount,
+    TemplateArguments,
+    BadCapture,
     AutoWithoutInitializer,
     ReturnTypesDiffer,
     MemberNotCalled,
@@ -986,6 +990,7 @@ struct Sema {
     SemaStats stats;
     Array<SemaDiag> diags;        // what sema_report was given: empty unless the program is wrong
     u32 error_count;              // the errors among them
+    HashMap<u32, u32> bad_template_ids; // names of class template-ids, by token, whose arguments the template cannot take
     HashMap<u32, u32> declared_free;   // the names declared somewhere that is no class (built with declared_names)
     HashMap<u32, u32> declared_first;  // the first token any declaration of a name is at (built with declared_names)
     HashMap<u32, u32> declared_names;  // every name some declaration has, by identifier: built the first time a name is

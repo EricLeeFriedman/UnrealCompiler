@@ -48,73 +48,75 @@ L0:
   %t2 = load i32, ptr %v23, align 4
   store i32 %t2, ptr %m0, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v25, ptr align 4 %m0, i64 4, i1 false)
-  %t3 = getelementptr inbounds i8, ptr %v29, i64 0
-  %t4 = call ptr @"??0C@@QEAA@AEBU0@@Z"(ptr %t3, ptr %v24)
-  %t5 = getelementptr inbounds i8, ptr %v29, i64 4
-  %t6 = call ptr @"??0C@@QEAA@AEBU0@@Z"(ptr %t5, ptr %v24)
-  %t7 = getelementptr inbounds i8, ptr %v29, i64 8
-  %t8 = call ptr @"??0C@@QEAA@AEBU0@@Z"(ptr %t7, ptr %v24)
-  %t9 = getelementptr inbounds i8, ptr %v30, i64 0
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t9, ptr align 1 %v25, i64 4, i1 false)
-  %t10 = getelementptr inbounds i8, ptr %v30, i64 4
+  call void @llvm.memset.p0.i64(ptr align 4 %v29, i8 0, i64 12, i1 false)
+  %t3 = call ptr @"??0C@@QEAA@AEBU0@@Z"(ptr %v29, ptr %v24)
+  %t4 = getelementptr inbounds i8, ptr %v29, i64 4
+  %t5 = call ptr @"??0C@@QEAA@AEBU0@@Z"(ptr %t4, ptr %v24)
+  %t6 = getelementptr inbounds i8, ptr %v29, i64 8
+  %t7 = call ptr @"??0C@@QEAA@AEBU0@@Z"(ptr %t6, ptr %v24)
+  call void @llvm.memset.p0.i64(ptr align 4 %v30, i8 0, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v30, ptr align 1 %v25, i64 4, i1 false)
+  %t8 = getelementptr inbounds i8, ptr %v30, i64 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %v25, i64 4, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t10, ptr align 1 %m1, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t8, ptr align 1 %m1, i64 4, i1 false)
   store ptr %v29, ptr %m2, align 8
-  %t11 = getelementptr inbounds i8, ptr %v29, i64 12
-  store ptr %t11, ptr %m3, align 8
+  %t9 = getelementptr inbounds i8, ptr %v29, i64 12
+  store ptr %t9, ptr %m3, align 8
   br label %L1
 L1:
-  %t12 = load ptr, ptr %m2, align 8
-  %t13 = load ptr, ptr %m3, align 8
-  %t14 = icmp ne ptr %t12, %t13
-  br i1 %t14, label %L2, label %L4
+  %t10 = load ptr, ptr %m2, align 8
+  %t11 = load ptr, ptr %m3, align 8
+  %t12 = icmp ne ptr %t10, %t11
+  br i1 %t12, label %L2, label %L4
 L2:
-  %t15 = load ptr, ptr %m2, align 8
-  store ptr %t15, ptr %v31, align 8
-  %t16 = load i32, ptr %v21, align 4
-  %t17 = mul nsw i32 %t16, 10
-  %t18 = load ptr, ptr %v31, align 8
-  %t19 = call i32 @"lambda.0"(ptr %t18)
-  %t20 = add nsw i32 %t17, %t19
-  store i32 %t20, ptr %v21, align 4
+  %t13 = load ptr, ptr %m2, align 8
+  store ptr %t13, ptr %v31, align 8
+  %t14 = load i32, ptr %v21, align 4
+  %t15 = mul nsw i32 %t14, 10
+  %t16 = load ptr, ptr %v31, align 8
+  %t17 = call i32 @"lambda.0"(ptr %t16)
+  %t18 = add nsw i32 %t15, %t17
+  store i32 %t18, ptr %v21, align 4
   br label %L3
 L3:
-  %t21 = load ptr, ptr %m2, align 8
-  %t22 = getelementptr inbounds i8, ptr %t21, i64 4
-  store ptr %t22, ptr %m2, align 8
+  %t19 = load ptr, ptr %m2, align 8
+  %t20 = getelementptr inbounds i8, ptr %t19, i64 4
+  store ptr %t20, ptr %m2, align 8
   br label %L1
 L4:
-  %t23 = load i32, ptr %v21, align 4
-  %t24 = mul nsw i32 %t23, 10
-  %t25 = sext i32 0 to i64
-  %t26 = mul i64 %t25, 4
-  %t27 = getelementptr inbounds i8, ptr %v30, i64 %t26
-  %t28 = call i32 @"lambda.1"(ptr %t27, i32 1)
-  %t29 = add nsw i32 %t24, %t28
-  %t30 = sext i32 1 to i64
-  %t31 = mul i64 %t30, 4
-  %t32 = getelementptr inbounds i8, ptr %v30, i64 %t31
-  %t33 = call i32 @"lambda.1"(ptr %t32, i32 2)
-  %t34 = add nsw i32 %t29, %t33
-  %t35 = trunc i64 8 to i32
+  %t21 = load i32, ptr %v21, align 4
+  %t22 = mul nsw i32 %t21, 10
+  %t23 = sext i32 0 to i64
+  %t24 = mul i64 %t23, 4
+  %t25 = getelementptr inbounds i8, ptr %v30, i64 %t24
+  %t26 = call i32 @"lambda.1"(ptr %t25, i32 1)
+  %t27 = add nsw i32 %t22, %t26
+  %t28 = sext i32 1 to i64
+  %t29 = mul i64 %t28, 4
+  %t30 = getelementptr inbounds i8, ptr %v30, i64 %t29
+  %t31 = call i32 @"lambda.1"(ptr %t30, i32 2)
+  %t32 = add nsw i32 %t27, %t31
+  %t33 = trunc i64 8 to i32
+  %t34 = add nsw i32 %t32, %t33
+  %t35 = trunc i64 4 to i32
   %t36 = add nsw i32 %t34, %t35
-  %t37 = trunc i64 4 to i32
-  %t38 = add nsw i32 %t36, %t37
-  store i32 %t38, ptr %v21, align 4
-  %t39 = load i32, ptr %v21, align 4
-  %t40 = mul nsw i32 %t39, 10
-  %t41 = zext i1 false to i32
-  %t42 = add nsw i32 %t40, %t41
-  %t43 = zext i1 true to i32
-  %t44 = mul nsw i32 %t43, 2
-  %t45 = add nsw i32 %t42, %t44
-  %t46 = zext i1 true to i32
-  %t47 = mul nsw i32 %t46, 4
-  %t48 = add nsw i32 %t45, %t47
-  store i32 %t48, ptr %v21, align 4
-  call void @"??1C@@QEAA@XZ"(ptr %t7)
-  call void @"??1C@@QEAA@XZ"(ptr %t5)
-  call void @"??1C@@QEAA@XZ"(ptr %t3)
+  store i32 %t36, ptr %v21, align 4
+  %t37 = load i32, ptr %v21, align 4
+  %t38 = mul nsw i32 %t37, 10
+  %t39 = zext i1 false to i32
+  %t40 = add nsw i32 %t38, %t39
+  %t41 = zext i1 true to i32
+  %t42 = mul nsw i32 %t41, 2
+  %t43 = add nsw i32 %t40, %t42
+  %t44 = zext i1 true to i32
+  %t45 = mul nsw i32 %t44, 4
+  %t46 = add nsw i32 %t43, %t45
+  store i32 %t46, ptr %v21, align 4
+  %t47 = getelementptr inbounds i8, ptr %v29, i64 8
+  call void @"??1C@@QEAA@XZ"(ptr %t47)
+  %t48 = getelementptr inbounds i8, ptr %v29, i64 4
+  call void @"??1C@@QEAA@XZ"(ptr %t48)
+  call void @"??1C@@QEAA@XZ"(ptr %v29)
   call void @"??1C@@QEAA@XZ"(ptr %v24)
   call void @"??1C@@QEAA@XZ"(ptr %v22)
   %t49 = load i32, ptr %v21, align 4
@@ -180,4 +182,6 @@ L1:
 $"??1C@@QEAA@XZ" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
+
+declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

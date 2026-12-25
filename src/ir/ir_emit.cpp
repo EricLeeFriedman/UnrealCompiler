@@ -4983,6 +4983,12 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
     e->no_explicit = false;
     if (e->why != nullptr) return;
     const Type array = canonical_type(s, type);
+    if (array.kind == TypeKind::Closure) {
+        // (A closure has no assignment of its own, but one that captures nothing.)
+        if (assign && closure_with_objects(e->m, s, type) != nullptr) return (void)fail(e, "an assignment of a closure that holds objects");
+        copy_closure(e, to, from, type);
+        return;
+    }
     if (array.kind == TypeKind::Array && depth <= kMaxObjectNesting) {
         // An array: each element, first to last ("[Shaders]" of an array of TShaderRefs, a
         // lambda's copy of it).
@@ -5213,7 +5219,7 @@ static void copy_members(Emit* e, Str to, Str from, QualType type, const RecordL
                 u64 each = count != 0 ? size / count : 0;
                 // (An array of no elements has nothing to copy.)
                 if (count == 0) continue;
-                if (canonical_type(s, element).kind != TypeKind::Record) {
+                if (canonical_type(s, element).kind != TypeKind::Record && canonical_type(s, element).kind != TypeKind::Closure) {
                     fail(e, "a copy of an array of objects that are not plain bytes");
                     return;
                 }
@@ -7704,7 +7710,8 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
         if (c.kind == TypeKind::Array && !(c.flags & kTypeIncomplete)) {
             QualType element = type;
             while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
-            if (canonical_type(s, element).kind == TypeKind::Record && plain_layout(s, element) != nullptr) plain_array = true;
+            const TypeKind element_kind = canonical_type(s, element).kind;
+            if (element_kind == TypeKind::Closure || (element_kind == TypeKind::Record && plain_layout(s, element) != nullptr)) plain_array = true;
         }
         if ((!closure_later && !sema_size_align(s, type, &size, &align, &why)) || size == 0 || !(number || closure_later || plain_array || (c.kind == TypeKind::Record && plain_layout(s, type) != nullptr))) {
             fail(e, "a static local variable made the first time through, of this type");
@@ -16953,13 +16960,17 @@ static Val new_array(Emit* e, u32 node, const NewParts& parts, NewCheck* check) 
     const Parser* p = s->p;
     u64 per = 0;
     const QualType element = innermost_element(s, parts.row, &per);
+    const bool closure = canonical_type(s, element).kind == TypeKind::Closure;
     const bool is_class = canonical_type(s, element).kind == TypeKind::Record;
     const Scalar sc = scalar_of(s, element);
     u64 size = 0;
     u64 row_size = 0;
     u32 align = 0;
+    u32 closure_bytes = 0;
+    // (A closure is laid out first, which gives it its size.)
+    if (closure && !closure_size(e, element, &closure_bytes, &align)) return Val{};
     Why why = Why::None;
-    if (is_class ? plain_layout(s, element) == nullptr : (sc.kind == kNone || sc.kind == kVoid)) return fail(e, "new of an array of this type");
+    if (is_class ? plain_layout(s, element) == nullptr : !closure && (sc.kind == kNone || sc.kind == kVoid)) return fail(e, "new of an array of this type");
     if (!sema_size_align(s, element, &size, &align, &why) || !sema_size_align(s, parts.row, &row_size, &align, &why) || row_size == 0) return fail(e, "new of an array of this type");
     u32 first = parts.init != 0 ? p->nodes.data[parts.init].first : 0;
     if (first != 0 && p->nodes.data[first].next == 0 && p->nodes.data[first].kind == NodeKind::Pack) {
@@ -17005,7 +17016,7 @@ static Val new_array(Emit* e, u32 node, const NewParts& parts, NewCheck* check) 
         return fail(e, "new of an array of a class with its own operator new[]");
     }
     // (No count where nothing is allocated, [expr.new]/16.)
-    const bool counted = is_class && needs_destruction(s, element, 0) && !memory_given && (parts.placement == 0 || !gives_back_memory_given(s, allocator, allocator_inst));
+    const bool counted = (is_class || closure) && needs_destruction(s, element, 0) && !memory_given && (parts.placement == 0 || !gives_back_memory_given(s, allocator, allocator_inst));
     const u32 cookie = !counted ? 0 : align > 8 ? align : 8;
     ensure_block(e);
     Str total = elements;
@@ -17461,9 +17472,9 @@ Val delete_expr(Emit* e, u32 node) {
     if (is_array && canonical_type(s, held).kind == TypeKind::Array) {
         u64 count = 0;
         QualType element = innermost_element(s, held, &count);
-        if (canonical_type(s, element).kind == TypeKind::Record && is_array_of_objects(s, held)) {
+        if ((canonical_type(s, element).kind == TypeKind::Record || canonical_type(s, element).kind == TypeKind::Closure) && is_array_of_objects(s, held)) {
             held = element;
-            is_class = true;
+            is_class = canonical_type(s, element).kind == TypeKind::Record;
         }
     }
     bool plain_array = canonical_type(s, held).kind == TypeKind::Array && !is_array_of_objects(s, held);
@@ -17534,7 +17545,7 @@ Val delete_expr(Emit* e, u32 node) {
     putf(e->out, "  %.*s = icmp ne ptr %.*s, null\n", S(there), S(pointer.text));
     branch_if(e, there, yes, end);
     begin_block(e, yes);
-    if (is_array && is_class && needs_destruction(s, held, 0)) {
+    if (is_array && (is_class || canonical_type(s, held).kind == TypeKind::Closure) && needs_destruction(s, held, 0)) {
         // Its length is in the 8 bytes before it (or as many as the type aligns to): each
         // object is ended, from the last, and the memory freed from there.
         u32 cookie = align > 8 ? align : 8;
@@ -18718,7 +18729,7 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
         }
         Str address = offset_address(e, to, index * element_size);
         TypeKind kind = canonical_type(s, c.a).kind;
-        if (kind == TypeKind::Record) {
+        if (kind == TypeKind::Record || kind == TypeKind::Closure) {
             object_into(e, item, address, c.a & ~kQualMask);
         } else if (kind == TypeKind::Array) {
             u32 literal_node = item;
@@ -20125,6 +20136,14 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     const bool by_constructor = e->by_constructor;
     e->by_constructor = false;
     if (e->why != nullptr) return;
+    if (canonical_type(s, type).kind == TypeKind::Closure) {
+        u32 bytes = 0;
+        u32 align = 1;
+        // ("new F[n]" of one that captures nothing, made by default: no bytes to set.)
+        if (init == 0 && closure_size(e, type, &bytes, &align) && bytes <= 1 && closure_with_objects(e->m, s, type) == nullptr) return;
+        closure_into(e, init, to, type);
+        return;
+    }
     if (plain_layout(s, type) == nullptr) {
         fail(e, "an object of a class that is not plain");
         return;
@@ -24975,35 +24994,6 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
     push_cleanup_call(e, Str{slot_text, static_cast<u64>(slot_len)}, name);
 }
 
-// "F arr[2] = {f, F(f)};" of closures: every element given.
-static void closure_array(Emit* e, u32 decl, QualType element, u32 count) {
-    Sema* s = e->s;
-    const Parser* p = s->p;
-    const u32 init = p->decls.data[decl].init;
-    u32 size = 0;
-    u32 align = 1;
-    if (!closure_size(e, element, &size, &align)) return;
-    u32 items = 0;
-    bool plain = init != 0 && p->nodes.data[init].kind == NodeKind::InitList;
-    for (u32 item = plain ? p->nodes.data[init].first : 0; item != 0; item = p->nodes.data[item].next, ++items) {
-        plain = plain && p->nodes.data[item].kind != NodeKind::Pack && p->nodes.data[item].kind != NodeKind::Designator;
-    }
-    if (!plain || items != count) {
-        fail(e, "an array of closures not given each of its elements");
-        return;
-    }
-    u32 at = 0;
-    for (u32 item = p->nodes.data[init].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next, ++at) {
-        ensure_block(e);
-        Str address = temp_name(e);
-        putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %%v%u, i64 %llu\n", S(address), decl, static_cast<unsigned long long>(at) * size);
-        closure_into(e, item, address, element & ~kQualMask);
-        if (e->why != nullptr) return;
-        if (closure_with_objects(e->m, s, element) != nullptr) push_clean(e, address, element & ~kQualMask);
-    }
-    flush_temps(e);
-}
-
 void declare_local_inner(Emit* e, u32 decl, bool made_now) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -25233,11 +25223,6 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         e->m->uses_memcpy = true;
         putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %%v%u, ptr align %u %.*s, i64 %u, i1 false)\n", align, decl, align, S(made.text), size);
         flush_temps(e);
-        return;
-    }
-    if (const Type whole = canonical_type(s, type); whole.kind == TypeKind::Array && canonical_type(s, whole.a).kind == TypeKind::Closure) {
-        // An array of closures, each made from its item, and ended with the block in turn.
-        closure_array(e, decl, whole.a, whole.b);
         return;
     }
     if (canonical_type(s, type).kind == TypeKind::Record) {
@@ -26007,7 +25992,20 @@ static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool di
         element = inner.a & ~kQualMask;
         given_element = canonical_type(s, given_element).a;
     }
-    if (canonical_type(s, element).kind == TypeKind::Record && count != 0 && count <= 64) {
+    if (canonical_type(s, element).kind == TypeKind::Closure && count != 0 && count <= 64) {
+        const u64 each = size / count;
+        const u32 parts = e->temp_count;
+        const bool was = e->moving;
+        for (u64 i = 0; i < count && e->why == nullptr; ++i) {
+            if (i != 0) made_part(e, to, each * (i - 1), element, Str{}, kPartObject);
+            Str into = offset_address(e, to, each * i);
+            Str out_of = offset_address(e, from.text, each * i);
+            e->moving = body_expr(&e->typer, init).category != kLvalue;
+            copy_closure(e, into, out_of, element);
+            e->moving = was;
+        }
+        parts_done(e, parts);
+    } else if (canonical_type(s, element).kind == TypeKind::Record && count != 0 && count <= 64) {
         u64 each = size / count;
         // (Each by the constructor its own initialization chooses, [dcl.struct.bind]/1: of "= a" none that is explicit.)
         Expr given = {};
@@ -26582,7 +26580,7 @@ void range_for_statement(Emit* e, u32 node) {
             return;
         }
         Scalar sc = scalar_of(s, element);
-        bool is_class = canonical_type(s, element).kind == TypeKind::Record;
+        bool is_class = canonical_type(s, element).kind == TypeKind::Record || canonical_type(s, element).kind == TypeKind::Closure;
         if (!is_class && (sc.kind == kNone || sc.kind == kVoid)) {
             fail(e, "a range-based for over a list of elements of this type");
             return;
@@ -26942,6 +26940,18 @@ void range_for_statement(Emit* e, u32 node) {
                 }
                 push_clean(e, slot, held & ~kQualMask);
             }
+        } else if (canonical_type(s, held).kind == TypeKind::Closure) {
+            // ("for (F g : fs)": the closure copied, or moved from where "*it" gives an xvalue.)
+            if (!element.is_lvalue || canonical(s, element.type & ~kQualMask) != canonical(s, held & ~kQualMask)) {
+                fail(e, "a range-based for's variable of a lambda's type made from something else");
+                return;
+            }
+            const bool was = e->moving;
+            e->moving = rf.element.category == kXvalue;
+            copy_closure(e, slot, element.text, held & ~kQualMask);
+            e->moving = was;
+            if (e->why != nullptr) return;
+            push_clean(e, slot, held & ~kQualMask);
         } else {
             // (An object where the variable is a number or a pointer: what its conversion
             // function gives, "for (UObject* o : ArrayOfObjectPtrs)".)
@@ -28552,10 +28562,10 @@ void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
                 // A variable that holds a lambda's closure: as large as what it captures.
                 if (!closure_size(e, type, &closure_bytes, &align)) return;
                 putf(e->out, "[%u x i8]", closure_bytes);
-            } else if (const Type whole = canonical_type(s, type); whole.kind == TypeKind::Array && canonical_type(s, whole.a).kind == TypeKind::Closure) {
+            } else if (u64 count = 0; canonical_type(s, type).kind == TypeKind::Array && canonical_type(s, innermost_element(s, type, &count)).kind == TypeKind::Closure) {
                 // "F arr[2] = {f, F(f)};": closures one after another.
-                if (!closure_size(e, whole.a, &closure_bytes, &align)) return;
-                putf(e->out, "[%llu x i8]", static_cast<unsigned long long>(closure_bytes) * whole.b);
+                if (!closure_size(e, innermost_element(s, type, &count), &closure_bytes, &align)) return;
+                putf(e->out, "[%llu x i8]", static_cast<unsigned long long>(closure_bytes) * count);
             } else if (u64 at = arena_pos(e->out); !put_object_type(s, e->out, type, &align)) {
                 // (A class with a member that is a lambda's closure, "TPass<decltype(l)>": the
                 // lambdas of the function laid out first, the class may be laid out then. Its
@@ -30365,7 +30375,12 @@ i32 lambda_info(Emit* e, u32 lambda) {
                 // class that is plain.)
                 QualType innermost = c->type;
                 for (u32 k = 0; k < 8 && canonical_type(s, innermost).kind == TypeKind::Array; ++k) innermost = canonical_type(s, innermost).a;
-                ok = (cc.kind == TypeKind::Array ? plain || plain_layout(s, innermost) != nullptr : plain_layout(s, c->type) != nullptr) &&
+                // (Closures are laid out first, which gives them their size.)
+                const bool closures = cc.kind == TypeKind::Array && canonical_type(s, innermost).kind == TypeKind::Closure;
+                u32 each = 0;
+                if (closures && !closure_size(e, innermost, &each, &align)) return -1;
+                plain = plain && (!closures || closure_with_objects(m, s, innermost) == nullptr);
+                ok = (cc.kind == TypeKind::Array ? plain || closures || plain_layout(s, innermost) != nullptr : plain_layout(s, c->type) != nullptr) &&
                      sema_size_align(s, c->type, &bytes, &align, &why);
                 size = static_cast<u32>(bytes);
                 // (An object that is not plain bytes is copied by its constructor and ended

@@ -340,7 +340,15 @@ bool hides_virtual(Sema* s, u32 cls, u32 method) {
     for (u32 m = s->p->decls.data[cls].first_child; m != 0; m = s->p->decls.data[m].next) {
         if (s->p->decls.data[m].name == name && s->p->decls.data[m].kind != DeclKind::Function) return false;
     }
-    return finds_hidden(s, cls, 0, cls, name, 0);
+    // (One that overrides something itself is meant, as clang takes it.)
+    Temp temp = temp_begin(&s->scratch);
+    Array<Entity> overridden = {};
+    overridden.init(&s->scratch);
+    bool unknown = false;
+    find_overridden(s, cls, 0, Entity{method, 0}, &overridden, &unknown, 0);
+    const bool overrides = overridden.count != 0 || unknown;
+    temp_end(temp);
+    return !overrides && finds_hidden(s, cls, 0, cls, name, 0);
 }
 
 namespace {

@@ -30,3 +30,8 @@ const char* p2() { return "abc" + 3; }  // error
 const char* p3(char c) { return c + "abc"; }  // error
 const char* p8() { return "" + 0; }  // error
 const char* p7() { return "abc" + kE; }  // error
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wself-assign"
+void quiet(int x) { x = x; }
+#pragma clang diagnostic pop
+void loud(int x) { x = x; }  // error

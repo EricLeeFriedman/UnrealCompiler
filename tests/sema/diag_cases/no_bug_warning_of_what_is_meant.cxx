@@ -150,3 +150,7 @@ void k7() { auto l = [](int x) -> int { die(); }; }
 void k8() { auto l = [](int x) -> int { while (true) {} }; }
 void k9() { auto l = [](int x) { if (x) return; }; }
 void k10() { auto l = [](int x) -> int { switch (x) { default: return 1; } }; }
+struct O1 { virtual void d(int*); virtual void d(long*); };
+struct O2 : O1 { void d(int*) override; };
+struct O3 { virtual void g(int); virtual void g(long); };
+struct O4 : O3 { void g(int) override; void g(float);  };  // error

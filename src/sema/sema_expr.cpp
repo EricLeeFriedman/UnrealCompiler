@@ -5750,7 +5750,7 @@ static void report_deprecated_use(Typer* t, u32 tok, u32 decl) {
     if (d.kind != DeclKind::Function && d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Enumerator) return;
     if (!decl_is_deprecated(s, decl)) return;
     if (t->function != 0 && decl_is_deprecated(s, t->function)) return;
-    if (parse_warnings_off_at(s->p, tok) & 1) return;
+    if (parse_warnings_off_at(s->p, tok) & kWarnDeprecatedDeclarations) return;
     sema_report(s, tok, DiagSeverity::Warning, DiagCode::DeprecatedDeclaration);
 }
 
@@ -23720,7 +23720,7 @@ static void check_discarded(Typer* t, u32 node, u32 depth, bool comparisons = tr
                 // Built in, or an operator that returns a value. Not where a macro wrote the operator.
                 Expr compared = type_expr(t, node, 0);
                 if (compared.type != 0 && !is_unresolved(s, compared.type) && compared.category == kPrvalue &&
-                    !pp_in_macro_definition(p->pp, tok_at(s, n.tok).loc) && !(parse_warnings_off_at(p, n.tok) & 1)) {
+                    !pp_in_macro_definition(p->pp, tok_at(s, n.tok).loc) && !(parse_warnings_off_at(p, n.tok) & kWarnUnusedComparison)) {
                     const Type c = canonical_type(s, compared.type);
                     if (!(c.kind == TypeKind::Builtin && c.builtin == Builtin::Void)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::UnusedComparison);
                 }
@@ -23763,7 +23763,7 @@ static void check_discarded(Typer* t, u32 node, u32 depth, bool comparisons = tr
         }
         default: return;
     }
-    if (warn && (s->options.warnings & kWarnUnusedResult) && !(parse_warnings_off_at(s->p, n.tok) & 1)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::UnusedResult);
+    if (warn && (s->options.warnings & kWarnUnusedResult) && !(parse_warnings_off_at(s->p, n.tok) & kWarnUnusedResult)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::UnusedResult);
 }
 
 // Counts in `sets` the variable or parameter that the expression statement `node` only gives a value: "x = 1;",

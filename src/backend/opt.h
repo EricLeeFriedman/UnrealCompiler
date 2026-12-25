@@ -33,7 +33,8 @@ enum : u32 {
     OPT_PACK = 262144,  // q: the same work on numbers next to each other is done at once
     OPT_SINK = 524288,  // n: a value that only some ways need is computed there
     OPT_LOOPS = 1048576, // e: a loop does the same to several elements at once
-    OPT_ALL = 2097151,
+    OPT_ORDER = 2097152, // o: a block is put in an order that keeps fewer vectors at once
+    OPT_ALL = 4194303,
 };
 struct OptOptions {
     u32 off;     // OPT_* not to do

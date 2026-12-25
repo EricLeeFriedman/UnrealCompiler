@@ -6,7 +6,11 @@
 // makes each of these part of the instruction (lanes_from_memory).
 //
 // opt_rebuild makes one of loads that are the same, so this comes after it.
+//
+// And two comparisons that ask how far from zero numbers are become one.
 #include "backend/opt_body.h"
+
+#include <algorithm>
 
 namespace uc::be {
 
@@ -35,10 +39,96 @@ bool may_write(const Inst& inst) {
            (inst.op == OP_LOAD && (inst.flags & (MEM_VOLATILE | MEM_ORDER)));
 }
 
+// One side of a question whether numbers are further from zero than a limit, or no further: `value` against the number `limit`.
+struct Side {
+    Operand value;
+    TypeId type;
+    u64 limit;
+    u8 predicate;  // with the value on the left
+    u32 compare, widened;
+    Operand constant;  // the limit in every element
+};
+
+bool side_of(Module* m, const Body* b, Operand mask, Side* side) {
+    if (!is_value(mask)) return false;
+    side->widened = op_payload(mask) - 1;
+    const Inst& wide = b->insts.data[side->widened];
+    if (wide.op != OP_SEXT || !is_value(wide.a)) return false;
+    side->compare = op_payload(wide.a) - 1;
+    const Inst& inst = b->insts.data[side->compare];
+    if (inst.op != OP_FCMP) return false;
+    side->type = inst.type;
+    side->value = inst.a;
+    side->predicate = inst.sub;
+    side->constant = inst.b;
+    if (float_everywhere(m, inst.b, inst.type, &side->limit)) return is_value(inst.a);
+    if (!float_everywhere(m, inst.a, inst.type, &side->limit)) return false;
+    side->value = inst.b;
+    side->constant = inst.a;
+    switch (inst.sub) {
+        case P_OGT: side->predicate = P_OLT; break;
+        case P_OGE: side->predicate = P_OLE; break;
+        case P_OLT: side->predicate = P_OGT; break;
+        case P_OLE: side->predicate = P_OGE; break;
+        default: return false;
+    }
+    return is_value(inst.b);
+}
+
+// `x < -c | x > c` asks whether the absolute value of `x` is more than `c`, and `x >= -c & x <= c` whether it is no more: one comparison, and
+// the sign taken off. The five instructions there were are the five this takes, so they are written over. (A NaN is neither.)
+void ask_distance(Opt* o, Body* b) {
+    Module* m = o->m;
+    u32* uses = nullptr;
+    for (u32 i = b->arg_count; i < b->insts.count; i++) {
+        const Inst both = b->insts.data[i];
+        Side x = {}, y = {};
+        if ((both.op != OP_OR && both.op != OP_AND) || m->types.data[both.type].kind != TY_VECTOR || !side_of(m, b, both.a, &x) || !side_of(m, b, both.b, &y)) continue;
+        if (x.value != y.value || x.type != y.type || x.compare == y.compare || type_size(m, x.type) != type_size(m, both.type)) continue;
+        const TypeId elem = m->types.data[x.type].elem;
+        const u64 sign = elem == T_FLOAT ? u64{1} << 31 : u64{1} << 63;
+        // (The one with the positive limit says what is asked.)
+        const Side &up = x.limit & sign ? y : x, &down = x.limit & sign ? x : y;
+        if ((up.limit & sign) || down.limit != (up.limit | sign)) continue;
+        const u8 out = both.op == OP_OR ? P_OGT : P_OLT, in = both.op == OP_OR ? P_OLT : P_OGT;
+        if (!(up.predicate == out && down.predicate == in) && !(up.predicate == out + 1 && down.predicate == in + 1)) continue;
+        if (!uses) {
+            uses = push_array_zero<u32>(o->scratch, b->insts.count);
+            for (u32 k = b->arg_count; k < b->insts.count; k++) {
+                each_operand(b->extra.data, &b->insts.data[k], [&](const Operand* slot) {
+                    if (is_value(*slot)) uses[op_payload(*slot) - 1]++;
+                });
+            }
+        }
+        u32 at[4] = {x.compare, x.widened, y.compare, y.widened};
+        std::sort(at, at + 4);
+        // (What is in between is of the same block when no branch is.)
+        bool alone = i - at[0] < FAR;
+        for (const u32 k : at) alone &= uses[k] == 1;
+        for (u32 k = at[0]; alone && k < i; k++) alone = !op_is_terminator(b->insts.data[k].op);
+        if (!alone || !opt_may(o, OPT_LANES)) continue;
+        const TypeId bits = both.type;
+        const Operand limit = up.constant, value = x.value;
+        b->insts.data[at[0]] = make_inst(OP_BITCAST, bits, value, x.type);
+        b->insts.data[at[1]] = make_inst(OP_AND, bits, op_value(at[0] + 1), number_everywhere(m, bits, elem == T_FLOAT ? 0x7FFFFFFF : 0x7FFFFFFFFFFFFFFF));
+        b->insts.data[at[2]] = make_inst(OP_BITCAST, x.type, op_value(at[1] + 1), bits);
+        Inst asked = make_inst(OP_FCMP, x.type, op_value(at[2] + 1), limit);
+        asked.sub = up.predicate;
+        b->insts.data[at[3]] = asked;
+        b->insts.data[i] = make_inst(OP_SEXT, bits, op_value(at[3] + 1), type_vector(m, T_I1, m->types.data[bits].count));
+        for (DebugNote& note : b->notes) {
+            for (const u32 k : at) {
+                if (note.value == op_value(k + 1)) note.value = 0;
+            }
+        }
+    }
+}
+
 }  // namespace
 
 bool opt_lanes(Opt* o, Body* b, Body* out) {
     Module* m = o->m;
+    if (opt_on(o, OPT_LANES)) ask_distance(o, b);
     if (!opt_on(o, OPT_LANES) || !(m->fn_attrs.data[m->symbols.data[m->functions.data[o->function].symbol].attrs].flags & FA_SSSE3)) return false;
     const View in = body_view(b, o);
     u32* halves = nullptr;  // by load: how many shuffles take a half of it twice, before anything writes memory

@@ -10,7 +10,8 @@
 // In a loop, the step of what it counts with goes behind the last use of the count before it.
 //
 // An address a constant distance from another is worked out in each block that needs it, if the other is there anyway
-// ("&Array.Num" next to "Array"): that is one instruction, as it would be to fetch it from where it was kept.
+// ("&Array.Num" next to "Array"): that is one instruction, as it would be to fetch it from where it was kept. And what a branch asks is
+// asked again where something else wants the answer as a number.
 //
 // opt_hoist moves the other way, and opt_rebuild makes one of what is computed on two ways, so this comes after them.
 #include "backend/opt_body.h"
@@ -55,7 +56,12 @@ bool may_write(const Sink* s, const Inst& inst) {
            (op_is_terminator(inst.op) && inst.op != OP_BR && inst.op != OP_CONDBR && inst.op != OP_SWITCH);
 }
 
-bool can_move(const Inst& inst) {
+// (Also the intrinsic that only names a variable of the thread: finding that takes three loads.)
+bool can_move(const Sink* s, const Inst& inst) {
+    if (is_call(inst)) {
+        const CallWords* call = call_words(s->in.extra, inst);
+        return (callee_flags(s->o, call) & SYM_INTRINSIC) && s->o->m->symbols.data[op_payload(call->callee)].intrinsic == I_THREAD_VARIABLE;
+    }
     if (inst.op == OP_LOAD) return !(inst.flags & (MEM_VOLATILE | MEM_ORDER));
     if (inst.op == OP_UDIV || inst.op == OP_SDIV || inst.op == OP_UREM || inst.op == OP_SREM) return false;  // (a remainder goes with its quotient)
     return (inst.op >= OP_ADD && inst.op <= OP_BITCAST) || inst.op == OP_PTRADD || inst.op == OP_GEP || inst.op == OP_SELECT;
@@ -173,13 +179,29 @@ u32 write_before(Sink* s, u32 at, u32 i, u32 place) {
     return k;
 }
 
-// An address a constant distance from another that is wanted in all blocks that use it.
+// Whether `i` is a comparison that the jump right after it depends on, and that something further on wants as a number. For the jump
+// it is in the flags. To have the number as well takes two instructions there, on all ways.
+bool is_asked_at_once(const Sink* s, u32 i) {
+    const Block& block = s->in.blocks[s->g.order.data[s->block_of[i]]];
+    if (s->in.insts[i].op != OP_ICMP || s->o->m->types.data[s->in.insts[i].type].kind == TY_VECTOR) return false;
+    u32 at_home = 0;
+    for (u32 k = s->first_use[i]; k < s->first_use[i + 1]; k++) {
+        if (s->block_of[s->uses[k]] != s->block_of[i]) continue;
+        if (s->uses[k] != block.first_inst + block.inst_count - 1) return false;
+        at_home++;
+    }
+    return at_home == 1 && s->in.insts[block.first_inst + block.inst_count - 1].op == OP_CONDBR;
+}
+
+// In all blocks that use it: an address a constant distance from another that is wanted there, or a comparison whose answer is in the
+// flags where it is.
 void write_in_each(Sink* s, u32 i) {
     const Inst& inst = s->in.insts[i];
     i64 by = 0;
-    if (inst.op != OP_PTRADD || !is_value(inst.a) || !int_value(s->o->m, inst.b, inst.type, &by) || by < INT32_MIN || by > INT32_MAX) return;
-    const u32 home = s->block_of[i], base = op_payload(inst.a) - 1, first = s->first_use[i], end = s->first_use[i + 1];
-    if (s->in.insts[base].op == OP_ALLOCA) return;
+    const bool asked = is_asked_at_once(s, i);
+    if (!asked && (inst.op != OP_PTRADD || !is_value(inst.a) || !int_value(s->o->m, inst.b, inst.type, &by) || by < INT32_MIN || by > INT32_MAX)) return;
+    const u32 home = s->block_of[i], base = asked ? 0 : op_payload(inst.a) - 1, first = s->first_use[i], end = s->first_use[i + 1];
+    if (end - first > MOST_USES || (!asked && s->in.insts[base].op == OP_ALLOCA)) return;
     u32 places[MOST_PLACES] = {};
     u32 count = 0;
     for (u32 k = first; k < end; k++) {
@@ -188,7 +210,7 @@ void write_in_each(Sink* s, u32 i) {
         u32 at = 0;
         while (at < count && places[at] != place) at++;
         if (place == home || at < count) continue;
-        if (count == MOST_PLACES || (s->loop_of[place] != OPT_NONE && !dominates(&s->g, s->loop_of[place], home)) || !is_wanted(s, base, i, place)) return;
+        if (count == MOST_PLACES || (s->loop_of[place] != OPT_NONE && !dominates(&s->g, s->loop_of[place], home)) || s->pad[place] || (!asked && !is_wanted(s, base, i, place))) return;
         places[count++] = place;
     }
     if (!count || !opt_may(s->o, OPT_SINK)) return;
@@ -238,7 +260,7 @@ bool moves_down(Sink* s, u32 i) {
     const Inst& inst = s->in.insts[i];
     const u32 home = s->block_of[i], first = s->first_use[i], end = s->first_use[i + 1];
     const Graph& g = s->g;
-    if (!can_move(inst) || first == end || end - first > MOST_USES) return false;
+    if (!can_move(s, inst) || first == end || end - first > MOST_USES) return false;
     u32 to = OPT_NONE;
     for (u32 k = first; k < end; k++) {
         u32 b = used_in(s, s->uses[k], op_value(i + 1));

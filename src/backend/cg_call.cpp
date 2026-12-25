@@ -367,6 +367,49 @@ void round_to_half(FnCg* c) {
 
 // ---- calls ----------------------------------------------------------------------------------------
 
+// `count` moves from register to register, as if all were made at once. `uses_xscratch`: XSCRATCH is one of them.
+void move_at_once(FnCg* c, RegMove* moves, u32 count, bool uses_xscratch) {
+    Asm* a = &c->a;
+    auto move = [&](Reg to, Reg from) {
+        if (is_xmm(to)) x_rr(a, X_MOVAPS, to, from);
+        else mov_rr(a, 8, to, from);
+    };
+    while (count) {
+        bool found = false;
+        for (u32 k = 0; k < count; k++) {
+            bool read = false;
+            for (u32 j = 0; j < count; j++) read |= j != k && moves[j].from == moves[k].to;
+            if (read) continue;
+            move(moves[k].to, moves[k].from);
+            moves[k] = moves[--count];
+            found = true;
+            break;
+        }
+        if (found) continue;
+        // A ring: one of them steps aside.
+        if (is_xmm(moves[0].from) && uses_xscratch) {
+            // (Where there may be no room for it, two change places: what was in `to` is now in `from`.)
+            Reg to = moves[0].to, from = moves[0].from;
+            x_rr(a, X_XORPS, to, from);
+            x_rr(a, X_XORPS, from, to);
+            x_rr(a, X_XORPS, to, from);
+            moves[0] = moves[--count];
+            for (u32 k = 0; k < count; k++) moves[k].from = moves[k].from == to ? from : moves[k].from == from ? to : moves[k].from;
+            for (u32 k = 0; k < count;) {
+                if (moves[k].from == moves[k].to) moves[k] = moves[--count];
+                else k++;
+            }
+            continue;
+        }
+        Reg aside = is_xmm(moves[0].from) ? XSCRATCH : SCRATCH;
+        move(aside, moves[0].from);
+        Reg was = moves[0].from;
+        for (u32 k = 0; k < count; k++) {
+            if (moves[k].from == was) moves[k].from = aside;
+        }
+    }
+}
+
 void gen_call(FnCg* c, u32 i, const Inst& inst) {
     Asm* a = &c->a;
     Module* m = c->m;
@@ -516,11 +559,10 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
     c->locked = c->taken = 0;
 
     // From register to register, all at once.
-    struct Move { Reg to, from; };
-    Move moves[8] = {};
+    RegMove moves[8] = {};
     u32 move_count = 0;
     auto add_move = [&](Reg to, Reg from) {
-        if (to != from) moves[move_count++] = Move{to, from};
+        if (to != from) moves[move_count++] = RegMove{to, from};
     };
     bool uses_xscratch = false;
     for (u32 n = 0; n < parts.count; n++) {
@@ -549,44 +591,7 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
         add_move(called, callee.mem.base);
         callee.mem.base = called;
     }
-    auto move = [&](Reg to, Reg from) {
-        if (is_xmm(to)) x_rr(a, X_MOVAPS, to, from);
-        else mov_rr(a, 8, to, from);
-    };
-    while (move_count) {
-        bool found = false;
-        for (u32 k = 0; k < move_count; k++) {
-            bool read = false;
-            for (u32 j = 0; j < move_count; j++) read |= j != k && moves[j].from == moves[k].to;
-            if (read) continue;
-            move(moves[k].to, moves[k].from);
-            moves[k] = moves[--move_count];
-            found = true;
-            break;
-        }
-        if (found) continue;
-        // A ring: one of them steps aside.
-        if (is_xmm(moves[0].from) && uses_xscratch) {
-            // (Where there may be no room for it, two change places: what was in `to` is now in `from`.)
-            Reg to = moves[0].to, from = moves[0].from;
-            x_rr(a, X_XORPS, to, from);
-            x_rr(a, X_XORPS, from, to);
-            x_rr(a, X_XORPS, to, from);
-            moves[0] = moves[--move_count];
-            for (u32 k = 0; k < move_count; k++) moves[k].from = moves[k].from == to ? from : moves[k].from == from ? to : moves[k].from;
-            for (u32 k = 0; k < move_count;) {
-                if (moves[k].from == moves[k].to) moves[k] = moves[--move_count];
-                else k++;
-            }
-            continue;
-        }
-        Reg aside = is_xmm(moves[0].from) ? XSCRATCH : SCRATCH;
-        move(aside, moves[0].from);
-        Reg was = moves[0].from;
-        for (u32 k = 0; k < move_count; k++) {
-            if (moves[k].from == was) moves[k].from = aside;
-        }
-    }
+    move_at_once(c, moves, move_count, uses_xscratch);
     // Then what comes from memory or is made here, which needs no register but its own.
     c->flags_free = true;
     for (u32 n = 0; n < parts.count; n++) {

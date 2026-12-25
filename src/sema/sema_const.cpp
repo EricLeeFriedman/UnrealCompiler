@@ -12527,7 +12527,10 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
         // (Or a member function's, "constexpr static void (S::*Function)() = &S::Put;".)
         if ((pt.kind != TypeKind::Pointer && pt.kind != TypeKind::MemberPointer) || canonical_type(s, pt.a).kind != TypeKind::Function) return false;
         if (p->nodes.data[d.init].kind == NodeKind::InitList) return false;
-        return function_address_to(s, d.init, Env{inst, decl}, canonical(s, pt.a) & ~kQualMask, out, depth + 1);
+        if (!function_address_to(s, d.init, Env{inst, decl}, canonical(s, pt.a) & ~kQualMask, out, depth + 1)) return false;
+        // (The variable's type: "int (D::*f)() = &B::g" holds B's function as a pointer into D.)
+        if (pt.kind == TypeKind::MemberPointer && out->kind == ArgKind::Value && out->reserved == kArgFunction) out->type = canonical(s, type) & ~kQualMask;
+        return true;
     }
     return false;
 }

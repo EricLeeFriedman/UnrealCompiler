@@ -300,6 +300,41 @@ static bool same_member_pointer(Sema* s, QualType a, QualType b) {
     return ca.kind == TypeKind::Record && cb.kind == TypeKind::Record && ca.d != 0 && ca.d == cb.d;
 }
 
+// Whether a pointer to a function or to a member function, an argument of type `given`, is certainly none for a parameter of type `to`:
+// it is converted by dropping its "noexcept" alone, [temp.arg.nontype]/2.
+static bool function_does_not_fit(Sema* s, QualType to, QualType given) {
+    if (given == 0 || is_unresolved(s, given)) return false;
+    const Type tt = canonical_type(s, to);
+    const Type gt = canonical_type(s, given);
+    if (tt.kind == TypeKind::MemberPointer) {
+        if (gt.kind != TypeKind::MemberPointer) return (gt.kind == TypeKind::Pointer || gt.kind == TypeKind::Function) && canonical_type(s, tt.a).kind == TypeKind::Function;
+        if ((canonical(s, to) & ~kQualMask) == (canonical(s, given) & ~kQualMask) || same_member_pointer(s, to, given)) return false;
+        const QualType quiet = type_member_pointer(s, type_without_noexcept(s, gt.a), gt.b);
+        return (canonical(s, to) & ~kQualMask) != (canonical(s, quiet) & ~kQualMask) && !same_member_pointer(s, to, quiet);
+    }
+    const bool points = tt.kind == TypeKind::Pointer || tt.kind == TypeKind::LValueRef || tt.kind == TypeKind::RValueRef;
+    const QualType wanted = points ? canonical(s, tt.a) : canonical(s, to);
+    const Type wf = canonical_type(s, wanted);
+    if (wf.kind != TypeKind::Function) return false;
+    if (gt.kind == TypeKind::MemberPointer) return true;
+    const QualType has = gt.kind == TypeKind::Pointer || gt.kind == TypeKind::LValueRef || gt.kind == TypeKind::RValueRef ? canonical(s, gt.a) : canonical(s, given);
+    const Type hf = canonical_type(s, has);
+    if (hf.kind != TypeKind::Function || wanted == has) return false;
+    // (One that may throw, for a parameter that may not.)
+    if (type_without_noexcept(s, wanted) == has) return true;
+    // (Of another type: told where a number or a pointer is another. A class may be named two ways.)
+    if (wf.c != hf.c || ((wf.flags ^ hf.flags) & kTypeVariadic) != 0) return true;
+    for (u32 i = 0; i <= wf.c; ++i) {
+        const QualType a = i == wf.c ? wf.a : s->type_lists.data[wf.b + i];
+        const QualType b = i == wf.c ? hf.a : s->type_lists.data[hf.b + i];
+        if (is_unresolved(s, a) || is_unresolved(s, b)) return false;
+        const Type ta = canonical_type(s, a);
+        const Type tb = canonical_type(s, b);
+        if (ta.kind != tb.kind || (ta.kind == TypeKind::Builtin && canonical(s, a) != canonical(s, b))) return true;
+    }
+    return false;
+}
+
 // A value as a template value parameter of type `param_type` holds it. False if the type is one
 // whose values this stage does not carry (a pointer, a class).
 bool convert_value(Sema* s, QualType param_type, const TArg& in, TArg* out) {
@@ -1054,9 +1089,7 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 *out = ok ? made : dependent_arg(Why::Constant);
                 return true;
             }
-            if (in.reserved == kArgFunction && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::MemberPointer &&
-                (canonical(s, type) & ~kQualMask) != (canonical(s, in.type) & ~kQualMask) && !same_member_pointer(s, type, in.type)) {
-                // A member function of another type than the parameter's pointer to a member.
+            if (in.reserved == kArgFunction && type != 0 && !is_unresolved(s, type) && function_does_not_fit(s, type, in.type)) {
                 *why = Why::Substitution;
                 return false;
             }
@@ -5876,9 +5909,8 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
         }
         if (param_kind == DeclKind::TemplateValueParam && written[i].kind == ArgKind::Value &&
-            (written[i].reserved == kArgLambda || written[i].reserved == kArgMember ||
-             (written[i].reserved == kArgFunction && written[i].type != 0 && !is_unresolved(s, written[i].type) && canonical_type(s, written[i].type).kind == TypeKind::MemberPointer) || (written[i].reserved == kArgObject && canonical_type(s, written[i].type).kind == TypeKind::Closure))) {
-            // A lambda's closure, or the pointer to a function it converts to, and a member's pointer: as the
+            (written[i].reserved == kArgLambda || written[i].reserved == kArgMember || written[i].reserved == kArgFunction || (written[i].reserved == kArgObject && canonical_type(s, written[i].type).kind == TypeKind::Closure))) {
+            // A lambda's closure, or the pointer to a function it converts to, a function's address and a member's: as the
             // parameter's type has it.
             Why why = Why::None;
             if (!convert_arg(s, tmpl, parent, d.params[i], d.slots, i, written[i], &d.slots[i], &why)) return 0;

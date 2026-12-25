@@ -1,0 +1,140 @@
+// A pointer to a member function, or to a function, given for a template's parameter: only its noexcept is dropped, a
+// base's is none for a derived class's, and one that may throw is none for one that may not.
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+template <class... A>
+void show(A... a) {
+    (told(a), ...);
+}
+
+struct A {
+    int f() { return 1; }
+    int g() noexcept { return 2; }
+    int h() const { return 3; }
+    int o() { return 4; }
+    int o(int) { return 5; }
+    static int st() { return 6; }
+    virtual int v() { return 7; }
+    template <class T>
+    int t(T) {
+        return 8;
+    }
+};
+struct D : A {
+    int df() { return 9; }
+    int g2() noexcept { return 10; }
+    using A::o;
+    int o(char) { return 11; }
+};
+template <int (D::*p)()>
+int a(int) {
+    D d;
+    return (d.*p)();
+}
+template <auto p>
+int a(...) {
+    return 99;
+}
+template <int (A::*p)()>
+int b(int) {
+    A d;
+    return (d.*p)();
+}
+template <class T>
+int b(...) {
+    return 98;
+}
+template <auto p>
+int b(long) {
+    return 97;
+}
+template <int (A::*p)(int)>
+int c(int) {
+    return 1;
+}
+template <int (A::*p)()>
+int c(int) {
+    return 2;
+}
+template <int (A::*p)() const>
+int e(int) {
+    return 1;
+}
+template <auto p>
+int e(...) {
+    return 2;
+}
+template <int (A::*p)() noexcept>
+int n(int) {
+    return 1;
+}
+template <auto p>
+int n(...) {
+    return 2;
+}
+template <class T, int (T::*p)()>
+int d(T*) {
+    return 1;
+}
+template <class T, auto p>
+int d(...) {
+    return 2;
+}
+template <class R, class T, R (T::*p)()>
+int q(int) {
+    return 1;
+}
+template <int (*p)()>
+int s(int) {
+    return p();
+}
+template <auto p>
+int s(...) {
+    return 2;
+}
+template <int (*p)() noexcept>
+int sn(int) {
+    return 1;
+}
+template <auto>
+int sn(...) {
+    return 2;
+}
+int fr() { return 20; }
+int frn() noexcept { return 21; }
+template <auto p, class T>
+int w(T t, decltype((t.*p)())* = 0) {
+    return 1;
+}
+template <auto p>
+int w(...) {
+    return 2;
+}
+template <class T, int (T::*)()>
+struct Has {
+    static int v() { return 1; }
+};
+template <class T>
+int hv(Has<T, &T::f>*) {
+    return 1;
+}
+template <class T>
+int hv(...) {
+    return 2;
+}
+void part0() {
+    show(a<&D::df>(1), a<&D::f>(1), a<&D::g2>(1), a<&A::f>(1));
+    show(b<&A::f>(1), b<&A::g>(1), b<&A::v>(1), b<&A::o>(1));
+    show(e<&A::h>(1), e<&A::f>(1), b<&D::f>(1));
+    show(n<&A::f>(1), n<&A::g>(1), b<&A::t<int>>(1));
+    show(d<A, &A::f>((A*)0), d<D, &D::f>((D*)0), q<int, A, &A::f>(1));
+    show(s<&A::st>(1), s<fr>(1), s<&frn>(1), sn<frn>(1), sn<fr>(1));
+    show(w<&A::f>(A()), hv<A>(0), hv<D>(0));
+    constexpr int (D::*cp)() = &A::f;
+    show(a<cp>(1));
+}
+
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

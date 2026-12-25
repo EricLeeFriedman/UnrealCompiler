@@ -857,6 +857,8 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
             bump(p);
         }
         bool known = false;
+        bool seen = false;  // its scope is found
+        const u32 base_first = p->pos;
         if (at_kw(p, Kw::decltype_)) {
             // (The operand kept, for semantic analysis to type: "struct has_load : decltype(test<T>(0)) {}".)
             u32 decltype_tok = p->pos;
@@ -880,6 +882,7 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
                 bool dependent = false;
                 u32 base_scope = qualifier_scope(p, n.decl, &dependent);
                 if (base_scope != 0) {
+                    seen = true;
                     const bool depends = (n.flags & kNameHasTemplateArgs) && tokens_depend(p, name_first, p->pos);
                     // (The explicit specialization these arguments name, where there is one: the scope of the template itself
                     // finds the members of every one, the last declared first.)
@@ -895,6 +898,10 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
             }
         }
         if (!known && class_scope != 0) p->scopes.data[class_scope].flags |= kScopeDependentBase;
+        if (!seen && class_scope != 0) {
+            p->scopes.data[class_scope].reserved |= kScopeUnseenBase;
+            if (!tokens_depend(p, base_first, p->pos)) p->scopes.data[class_scope].reserved |= kScopeUnseenMember;
+        }
         eat(p, Tok::Ellipsis);
         if (!eat(p, Tok::Comma)) break;
     }

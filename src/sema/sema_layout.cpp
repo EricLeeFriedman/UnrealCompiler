@@ -60,15 +60,16 @@ Entity entity_of(const BasePlace& base) { return Entity{base.decl, base.inst}; }
 // ---- bases ----------------------------------------------------------------------------------
 
 // The direct bases of class definition `def` in `inst`, read from its base clause.
-static bool read_bases_bound(Sema* s, u32 def, u32 inst, BaseSpec* out, u32 cap, u32* count, Why* why);
+static bool read_bases_bound(Sema* s, u32 def, u32 inst, BaseSpec* out, u32 cap, u32* count, Why* why, bool known_only);
 bool read_bases(Sema* s, u32 def, u32 inst, BaseSpec* out, u32 cap, u32* count, Why* why) {
     // (Of a class of a generic lambda's body, "struct S : Tag<decltype(x)>... {}": with the types of its call.)
     const u32 call_subs = bind_call_subs(s, inst);
-    const bool read = read_bases_bound(s, def, inst, out, cap, count, why);
+    const bool read = read_bases_bound(s, def, inst, out, cap, count, why, false);
     s->pack_subs.truncate(s->pack_subs.count - call_subs);
     return read;
 }
-static bool read_bases_bound(Sema* s, u32 def, u32 inst, BaseSpec* out, u32 cap, u32* count, Why* why) {
+// With `known_only`, without the bases whose types are not known.
+static bool read_bases_bound(Sema* s, u32 def, u32 inst, BaseSpec* out, u32 cap, u32* count, Why* why, bool known_only) {
     *count = 0;
     const DeclSyntax* sx = syntax_or_null(s, def);
     if (sx == nullptr || sx->spec_end == 0) return fail(why, Why::Syntax);
@@ -136,6 +137,7 @@ static bool read_bases_bound(Sema* s, u32 def, u32 inst, BaseSpec* out, u32 cap,
                 type = read_type_name_at(s, &at, name_end, env);
                 pack_end(s, found);
             }
+            if (known_only && (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record)) continue;
             if (is_unresolved(s, type)) return fail(why, unresolved_why(s, type));
             const Type c = canonical_type(s, type);
             if (c.kind == TypeKind::Closure && !is_virtual) {
@@ -1302,6 +1304,13 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
 }
 
 }  // namespace
+
+u32 independent_bases(Sema* s, u32 def, BaseSpec* out, u32 cap) {
+    u32 count = 0;
+    Why why = Why::None;
+    read_bases_bound(s, def, 0, out, cap, &count, &why, true);
+    return count;
+}
 
 u8 function_facts(Sema* s, u32 fn, u32 inst, bool* unknown) { return method_facts(s, fn, inst, unknown); }
 

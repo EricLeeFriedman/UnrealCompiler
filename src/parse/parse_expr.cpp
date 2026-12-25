@@ -546,6 +546,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
             }
             // Also while looking ahead: a reading that is kept with look_keep is not parsed again.
             p->tok_ref.data[out->name_tok] = decl;
+            if (decl != 0 && !qualified && p->lookup_unseen != 0 && !(mode & (kNameDeclarator | kNameTag))) note_outside_name(p, name, out->name_tok, p->lookup_unseen);
             if (decl != 0 && !(mode & (kNameDeclarator | kNameTag))) {
                 const NameFilter filter = at(p, Tok::ColonColon) ? NameFilter::BeforeScope : (mode & kNameNamespace) ? NameFilter::Namespace : NameFilter::None;
                 note_name_rivals(p, name, out->name_tok, decl, qualified ? ctx : 0, filter);

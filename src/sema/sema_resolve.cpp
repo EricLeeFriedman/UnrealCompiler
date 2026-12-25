@@ -2165,9 +2165,10 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
         if (tok.kind == Tok::Star) {
             ++r->pos;
             // (A pointer to a function with a qualifier, "void() const", or to a reference, "T*" of a T that is one: no type, in a
-            // substitution a failure. The latter not in a pattern a pack is expanded in, as below.)
+            // substitution a failure. The latter not in a pattern a pack is expanded in, as below; outside a substitution it is kept, for
+            // the check of declarations to report.)
             const Type& pointee = canonical_type(s, base);
-            const bool to_ref = (pointee.kind == TypeKind::LValueRef || pointee.kind == TypeKind::RValueRef) && !tok_is(s, r->pos, Tok::Ellipsis);
+            const bool to_ref = (r->env.inst != 0 || s->pack_subs.count != 0) && (pointee.kind == TypeKind::LValueRef || pointee.kind == TypeKind::RValueRef) && !tok_is(s, r->pos, Tok::Ellipsis);
             if (!is_unresolved(s, base) && (to_ref || (pointee.kind == TypeKind::Function && (pointee.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue))))) {
                 base = type_unresolved(s, Why::Substitution, t);
                 read_pointer_quals(r);

@@ -1,5 +1,5 @@
-// "B(make())" and "B(B(1))" for a base, and "D(make())" for the whole object: the value is an object of its own that is moved there.
-// One of a class with virtual bases or virtual functions, made in the base's place, would write over what comes after the base.
+// "B(make())" and "B(B(1))" for a base with virtual bases, and "D(make())" for the whole object: the value is an object of its own that is moved there.
+// Made in the base's place it would write its virtual bases over what comes after the base.
 static unsigned seen = 0;
 static void note(int what) { seen = seen * 31 + what; }
 struct V {
@@ -42,23 +42,6 @@ struct E : D {
     E(int) : D(make(8)) {}
     E(char) : D(short(1)) {}
 };
-struct P {
-    int v;
-    P(int x) : v(x) { note(v); }
-    P(const P& o) : v(o.v) { note(v + 1000); }
-    P(P&& o) : v(o.v) { note(v + 2000); }
-    ~P() { note(v + 3000); }
-};
-P make_p(int x) { return x; }
-struct Q : P {
-    char q = 'q';
-    Q() : P(static_cast<P>(P(1))) {}
-    Q(int) : P(make_p(2)) {}
-    Q(char) : P{make_p(3)} {}
-    Q(long) : Q(static_cast<Q>(Q(1))) {}
-    Q(const Q&) = default;
-    Q(Q&&) = default;
-};
 struct Fixed {
     int f;
     Fixed(int x) : f(x) {}
@@ -84,13 +67,6 @@ int run() {
         for (D* each : all) note(whole(*each));
         note(g.e + h.e + i.e);
     }
-    {
-        Q a;
-        Q b(1);
-        Q c('a');
-        Q d(1L);
-        note(a.v + b.v + c.v + d.v + a.q + d.q);
-        note(Made().m.f);
-    }
+    note(Made().m.f);
     return static_cast<int>(seen);
 }

@@ -514,6 +514,8 @@ static bool floating_of_text(Sema* s, Str text, Value* out) {
 bool is_closure_value(const Sema* s, const Value& v);
 bool is_record_value(const Sema* s, const Value& v);
 
+static bool plain_base_offset(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth);
+
 // A pointer to a data member: its `bits` are the member's offset, and all ones where it is null, whatever its class makes of
 // null in memory (see null_data_member_is_zero).
 bool data_member_value(const Sema* s, const Value& v) {
@@ -798,6 +800,21 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         // for "int (M::*)[2]"): itself (a data member's offset, or a null one).
         *ok = true;
         return v;
+    }
+    if (c.kind == TypeKind::MemberPointer && canonical_type(s, c.a).kind != TypeKind::Function && v.object == 0 && data_member_value(s, v) && is_true(s, v)) {
+        // A base's data member as one of a derived class, "constexpr int D::* m = &B::b;": the offset grows by where the base is.
+        const Type from = canonical_type(s, v.type);
+        Why why = Why::None;
+        Sema* laying = const_cast<Sema*>(s);  // (a class is laid out when first asked for)
+        const RecordLayout* base = sema_type_layout(laying, canonical(s, from.b) & ~kQualMask, &why);
+        const RecordLayout* derived = sema_type_layout(laying, canonical(s, c.b) & ~kQualMask, &why);
+        u64 offset = 0;
+        if (base != nullptr && derived != nullptr && same_but_qualifiers(s, from.a, c.a) && plain_base_offset(laying, derived, base, &offset, 0)) {
+            *ok = true;
+            Value moved = make_value(v.bits + offset, 64, false);
+            moved.type = type_of(s, t).canonical;
+            return moved;
+        }
     }
     if (c.kind == TypeKind::MemberPointer && null_constant(s, v)) {
         *ok = true;
@@ -12002,12 +12019,33 @@ bool eval_node_converted(Sema* s, u32 node, Env env, Value* out, Why* why) {
     return false;
 }
 
+// "&C::operator+", "&C::operator int": the member function of class C the name is of.
+static bool operator_member_named(Sema* s, const Node& n, Env env, u32* decl, u32* inst, bool* conversion) {
+    if (n.extra == 0 || n.extra == n.tok) return false;
+    u32 end = n.tok;
+    while (end > n.extra && !tok_is(s, end - 1, Tok::ColonColon)) --end;
+    if (end <= n.extra + 1) return false;
+    const u32 ident = operator_name_at(s, n.tok);
+    *conversion = ident == 0 && kw_at(s, end) == Kw::operator_ && n.tok >= end && n.tok - end <= 8 && operator_name_at(s, end) == 0;
+    if (ident == 0 && !*conversion) return false;
+    QualType type = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, n.extra, end - 1, env, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record) return false;
+    if (*conversion) return conversion_written(s, env, end, Entity{c.a, c.d}, decl, inst);
+    return lookup_in_class(s, c.a, c.d, ident, decl, inst, &why, 0) == Found::Yes;
+}
+
 bool overloads_arg(Sema* s, u32 node, Env env, TArg* out) {
     const Parser* p = s->p;
+    bool address_of = false;
     for (u32 steps = 0; node != 0 && steps < 4; ++steps) {
         const Node& at = p->nodes.data[node];
         bool around = (at.kind == NodeKind::Paren || (at.kind == NodeKind::Unary && static_cast<Tok>(at.op) == Tok::Amp)) && at.first != 0;
         if (!around) break;
+        if (at.kind == NodeKind::Unary) address_of = true;
         node = at.first;
     }
     if (node == 0 || p->nodes.data[node].kind != NodeKind::Name) return false;
@@ -12016,7 +12054,13 @@ bool overloads_arg(Sema* s, u32 node, Env env, TArg* out) {
     Eval e = {s, env, Why::None, nullptr, 0};
     u32 decl = 0;
     u32 inst = 0;
-    if (!resolve_name(&e, n, &decl, &inst) || decl == 0) return false;
+    bool conversion = false;
+    // ("&C::operator+" of several: no plain name to look up.)
+    if (address_of && operator_member_named(s, n, env, &decl, &inst, &conversion)) {
+        if (conversion) return false;
+    } else if (!resolve_name(&e, n, &decl, &inst) || decl == 0) {
+        return false;
+    }
     if (p->decls.data[decl].kind == DeclKind::FunctionTemplate || (p->decls.data[decl].kind == DeclKind::Function && (p->decls.data[decl].flags & kDeclTemplated))) {
         // (A template among them, "template <A1, A2> static auto Atan2(A1, A2)" beside the
         // float and double ones: one of those that are not templates stands for the set.)
@@ -12191,25 +12235,6 @@ bool overload_of_type(Sema* s, TArg set, QualType target, bool member, TArg* out
     out->type = type_pointer(s, canonical(s, target) & ~kQualMask);
     out->value = (u64{inst} << 32) | matching;
     return true;
-}
-
-// "&C::operator+", "&C::operator int": the member function of class C the name is of.
-static bool operator_member_named(Sema* s, const Node& n, Env env, u32* decl, u32* inst, bool* conversion) {
-    if (n.extra == 0 || n.extra == n.tok) return false;
-    u32 end = n.tok;
-    while (end > n.extra && !tok_is(s, end - 1, Tok::ColonColon)) --end;
-    if (end <= n.extra + 1) return false;
-    const u32 ident = operator_name_at(s, n.tok);
-    *conversion = ident == 0 && kw_at(s, end) == Kw::operator_ && n.tok >= end && n.tok - end <= 8 && operator_name_at(s, end) == 0;
-    if (ident == 0 && !*conversion) return false;
-    QualType type = 0;
-    bool is_namespace = false;
-    Why why = Why::None;
-    if (!read_qualifier(s, n.extra, end - 1, env, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) return false;
-    const Type c = canonical_type(s, type);
-    if (c.kind != TypeKind::Record) return false;
-    if (*conversion) return conversion_written(s, env, end, Entity{c.a, c.d}, decl, inst);
-    return lookup_in_class(s, c.a, c.d, ident, decl, inst, &why, 0) == Found::Yes;
 }
 
 // A pointer to the conversion function `decl`, whose type has no result of its own: it gives what

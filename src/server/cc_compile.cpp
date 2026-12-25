@@ -478,7 +478,7 @@ static bool compile_options(Arena* arena, const CcSettings& settings, const CcCo
     options->system_dirs = copies(arena, cc_system_dirs(arena, cc, resource_include, utf8_of(arena, os_getenv(arena, "INCLUDE")),
                                                         utf8_of(arena, os_getenv(arena, "EXTERNAL_INCLUDE"))));
     options->lang_c = cc.lang_c;
-    options->warn_undef = (cc.warnings & kWarnUndef) != 0;
+    options->warnings = sema_pp_warnings(cc.warnings);
     date_and_time(arena, &options->date, &options->time);
     return true;
 }

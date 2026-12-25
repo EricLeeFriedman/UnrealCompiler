@@ -855,6 +855,9 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UndeclaredLabel: return "goto names a label that is not in the function";
         case DiagCode::MultipleDefaults: return "a switch with more than one default label";
         case DiagCode::LabelRedefined: return "a label of this name is already in the function";
+        case DiagCode::AssignmentAsCondition: return "an assignment used as a condition: \"==\" may have been meant";
+        case DiagCode::DanglingElse: return "an else that can be read as belonging to either of two ifs";
+        case DiagCode::FallsOffEnd: return "a function that returns a value can reach its end without returning one";
         case DiagCode::ReturnWithoutValue: return "a return statement with no value in a function that does not return void";
         case DiagCode::NonStaticMemberTemplate: return "a non-static data member declared as a template";
         case DiagCode::OperatorAsParameterName: return "an operator used as the name of a parameter";
@@ -912,6 +915,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UnusedParameter: return "unused parameter";
         case DiagCode::UnusedButSetVariable: return "a local variable is given values that are never read";
         case DiagCode::UnusedComparison: return "the result of this comparison is thrown away";
+        case DiagCode::ReorderCtor: return "a member or base is initialized after one that is declared later";
         case DiagCode::DeleteNonVirtualDtor: return "deleting a class that has virtual functions but no virtual destructor, which may be a class derived from it";
         case DiagCode::DeleteAbstractNonVirtualDtor: return "deleting an abstract class that has no virtual destructor";
         case DiagCode::ShadowedLocal: return "this declaration hides a local variable or parameter";

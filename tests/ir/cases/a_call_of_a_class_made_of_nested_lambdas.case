@@ -1,0 +1,27 @@
+// operator() of lambdas brought in through more than one level of bases.
+template <class... T> struct O : T... {
+    using T::operator()...;
+};
+template <class... T> O(T...) -> O<T...>;
+template <class H, class T> struct P : H, T {
+    using H::operator();
+    using T::operator();
+};
+template <class A, class B> P(A, B) -> P<A, B>;
+struct Own {
+    int k;
+    int operator()(const char *) const { return k; }
+    int operator()(int, int) const { return k + 1; }
+};
+template <class T> struct W : T {
+    int pad = 3;
+};
+int run() {
+    int a = 5;
+    P p{[a](int i) { return i + a; }, [a](float f) { return int(f * 2) + a; }};
+    P q{[](short *) { return 40; }, p};
+    O r{q, Own{9}, [a](char) { return a * 1000; }};
+    W<decltype(q)> w{q};
+    return p(2.f) + p(2) * 10 + q(2.f) * 100 + q(3) * 7 + q((short *)nullptr) + r("x") * 3 + r(1, 2) * 11 + r('c') + r(2.f) * 13 +
+           w(2.f) * 17 + w(4);
+}

@@ -102,6 +102,8 @@ const CaseFile kCaseFiles[] = {
     {"inc/a.h", "a __BASE_FILE__\n"},
     // feature_answers_as_tokens
     {"main.cpp", "__has_cpp_attribute(nodiscard) __has_cpp_attribute(no_such_attribute_xyz) __has_attribute(noinline) __has_c_attribute(nodiscard)\n#define ASK(x) __has_cpp_attribute(x)\nASK(nodiscard) ASK(deprecated)\n"},
+    // a_comma_from_an_argument_separates_after_one_call
+    {"main.cpp", "#define COMMA ,\n#define SECOND(a, b, ...) b\n#define ONE(x) <x>\n#define SAME(x) x\n#define CALL(args) SAME(SECOND args)\n#define HAS_COMMA(...) CALL((__VA_ARGS__, 1, 0))\n#define TWO(a, b) a | b\n#define PASS(x) ONE(x)\n#define PASTED(x) TWO x\nHAS_COMMA(COMMA) HAS_COMMA(1) HAS_COMMA() HAS_COMMA(a COMMA b)\nPASS(COMMA) SAME(PASTED((COMMA)))\nSAME(PASTED((1 COMMA 2)))\n"},
 };
 
 const Case kCases[] = {
@@ -181,4 +183,6 @@ const Case kCases[] = {
      "pre \"<built-in>\" \"main.cpp\" a \"main.cpp\" a \"renamed.cpp\""},
     {"feature_answers_as_tokens", "", 63, 1,
      "201907L 0 1 __has_c_attribute ( nodiscard ) 201907L 201309L"},
+    {"a_comma_from_an_argument_separates_after_one_call", "", 64, 1,
+     "1 1 b < , > | 1 | 2"},
 };

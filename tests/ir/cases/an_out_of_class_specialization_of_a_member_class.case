@@ -1,0 +1,33 @@
+// The bases of a member class template's specialization.
+struct Str {
+    int n;
+};
+namespace M {
+enum E : unsigned { X = 0xDu, Y = 0x8000001Cu };
+struct one {
+    unsigned cmd, cmdsize;
+    int k;
+};
+struct two {
+    unsigned cmd, cmdsize;
+    int k;
+};
+} // namespace M
+template <M::E L> struct IB;
+template <> struct IB<M::X> : M::one {
+    IB(int t) { k = t; }
+};
+template <> struct IB<M::Y> : M::two {
+    IB(int t) { k = t; }
+};
+template <M::E L> struct Cmd : IB<L> {
+    template <class A> Cmd(A a) : IB<L>(a) {}
+};
+template <> struct Cmd<M::X> : IB<M::X> {
+    Cmd(int t) : IB(t) { cmdsize = 4; }
+    Str Name;
+};
+int run() {
+    Cmd<M::X> c(3);
+    return c.cmdsize + c.k;
+}

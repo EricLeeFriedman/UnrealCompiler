@@ -1,0 +1,88 @@
+// std::is_assignable where no operator= takes the value.
+template <class T> struct rr {
+    using type = T;
+};
+template <class T> struct rr<T &> {
+    using type = T;
+};
+template <class T> struct rr<T &&> {
+    using type = T;
+};
+struct Str {
+    char b[16];
+    int n;
+    Str() : n(0) {}
+    Str(const char *s) : n(0) {
+        while (*s)
+            b[n++] = *s++;
+    }
+    Str(const Str &) = default;
+    Str &operator=(const Str &) = default;
+    Str &operator=(const char *s) {
+        n = 0;
+        while (*s)
+            b[n++] = *s++;
+        n += 100;
+        return *this;
+    }
+};
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> {
+    using type = T;
+};
+template <class T> struct Opt;
+template <class T, class U>
+inline constexpr bool conv_from_opt =
+    __is_constructible(T, Opt<U> &) || __is_constructible(T, const Opt<U> &) || __is_convertible_to(Opt<U> &, T);
+template <class T> struct Opt {
+    T v;
+    bool has;
+    Opt() : v(), has(false) {}
+    Opt(const Opt &) = default;
+    Opt &operator=(const Opt &) = default;
+    template <class U = T, typename enable_if<!__is_same(typename rr<U>::type, Opt) && __is_constructible(T, U), int>::type = 0>
+    Opt(U &&u) : v(static_cast<U &&>(u)), has(true) {}
+    template <class U,
+              typename enable_if<!__is_same(T, U) && __is_constructible(T, const U &) && !conv_from_opt<T, U>, int>::type = 0>
+    Opt(const Opt<U> &u) : v(), has(u.has) {
+        if (has)
+            v = u.v;
+    }
+    template <class U = T,
+              typename enable_if<!__is_same(typename rr<U>::type, Opt) && __is_constructible(T, U) && __is_assignable(T &, U),
+                                 int>::type = 0>
+    Opt &operator=(U &&u) {
+        v = static_cast<U &&>(u);
+        has = true;
+        return *this;
+    }
+    template <class U,
+              typename enable_if<!__is_same(T, U) && !conv_from_opt<T, U> && __is_constructible(T, U) && __is_assignable(T &, U),
+                                 int>::type = 0>
+    Opt &operator=(Opt<U> &&u) {
+        has = u.has;
+        if (has)
+            v = static_cast<U &&>(u.v);
+        return *this;
+    }
+    template <class U, typename enable_if<!__is_same(T, U) && !conv_from_opt<T, U> && __is_constructible(T, const U &) &&
+                                              __is_assignable(T &, const U &),
+                                          int>::type = 0>
+    Opt &operator=(const Opt<U> &u) {
+        has = u.has;
+        if (has)
+            v = u.v;
+        return *this;
+    }
+};
+template <class T> constexpr Opt<__decay(T)> mk(T &&t) { return Opt<__decay(T)>(static_cast<T &&>(t)); }
+struct Arg {
+    const char *getValue(unsigned N = 0) const { return "abcd"; }
+};
+static Opt<Str> O1;
+int run() {
+    Arg a;
+    const Arg *A = &a;
+    O1 = mk(A->getValue());
+    return O1.v.n + O1.has * 1000;
+}

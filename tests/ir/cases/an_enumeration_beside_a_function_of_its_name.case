@@ -1,0 +1,14 @@
+// A function and an enum of one name in one class.
+struct Rec {
+    enum Type { Data = 0, End = 5 };
+    unsigned short Type;
+    int me() { return Type; }
+    struct In {};
+    int In;
+};
+int run() {
+    Rec r{};
+    r.Type = 5;
+    r.In = 4;
+    return r.me() + r.Type + r.In;
+}

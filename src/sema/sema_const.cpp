@@ -861,6 +861,11 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         *ok = true;
         return floating_value(s, number_in(s, v, type_of(s, t).canonical), type_of(s, t).canonical);
     }
+    if (b == Builtin::NullPtr && v.object == 0 && v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Builtin &&
+        canonical_type(s, v.type).builtin == Builtin::NullPtr) {
+        *ok = true;  // ("static_cast<T&&>(t)" of a "T" that is std::nullptr_t, "constexpr auto d = nullptr;")
+        return v;
+    }
     if (!builtin_is_integer(b)) {
         *ok = false;
         return v;
@@ -2418,6 +2423,13 @@ static bool opaque_variable_block(const Sema* s, u32 object) {
     return head.width == kHeadVariable && head.bits == 0;
 }
 
+// Whether `object` is the block of a variable (persist_variable_block), a pointer into which is that variable's address.
+static bool variable_block(const Sema* s, u32 object) {
+    if (!(object & kValuePersist)) return false;
+    const u32 base = (object & ~kValuePersist) - 1;
+    return base < s->const_cells.count && s->const_cells.data[base].width == kHeadVariable;
+}
+
 // Whether array variable `decl` in `inst` has storage of its own a constant may point into: of
 // a namespace or a class's static member, in no template's instance, and not one each thread has.
 static bool addressable_array_var(Sema* s, u32 decl, u32 inst) {
@@ -2887,7 +2899,8 @@ static bool element_address(Eval* e, u32 node, Value* out, u32 depth) {
     Value index = {};
     Eval probe = *e;
     if (!eval(&probe, base_node, &base, depth + 1) || base.object == 0 || is_record_value(s, base) || opaque_variable_block(s, base.object)) return false;
-    if (canonical_type(s, element).kind != TypeKind::Record && ((base.object & kValuePersist) || !note_pointer(e))) return false;
+    // (Of a constant's array of numbers only where the elements are the variable's own, not a copy.)
+    if (canonical_type(s, element).kind != TypeKind::Record && !((base.object & kValuePersist) ? variable_block(s, base.object) : note_pointer(e))) return false;
     if (!eval(e, index_node, &index, depth + 1)) return false;
     if (index.object != 0) return fail(e, Why::Constant);
     base.bits += scaled(index, stride).bits;
@@ -6133,6 +6146,12 @@ static Expr constructor_arg(Eval* e, u32 arg, const Value& v, u32 depth) {
     const Parser* p = s->p;
     Expr x = object_expr(e, arg, v);
     if (x.category != value_expr(s, v).category) return x;
+    if (v.object == 0 && v.bits == 0 && v.width != 0) {
+        // (The literal 0, which a pointer takes too.)
+        u32 literal = arg;
+        while (p->nodes.data[literal].kind == NodeKind::Paren && p->nodes.data[literal].first != 0) literal = p->nodes.data[literal].first;
+        x.is_null = p->nodes.data[literal].kind == NodeKind::Number && !is_floating(s, v);
+    }
     if (x.type == 0 && p->nodes.data[arg].kind == NodeKind::String && v.object != 0) {
         // (A string literal, held as a pointer to its first character: chosen for as the
         // array it is, an lvalue, which "View(const C* s, int len)" given "// " takes as that
@@ -6287,14 +6306,8 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
         if (!is_record_value(s, v) || (canonical(s, v.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask)) {
             // "U p = 1;" or "T t = other;": made of it by a converting constructor.
             if (v.width == 0 && v.object == 0) return fail(e, Why::Call);
-            Expr typed_one = value_expr(s, v);
-            if (typed_one.type == 0 && p->nodes.data[init].kind == NodeKind::String && v.object != 0) {
-                // ("constexpr FLazyName Id = TEXT("Src");": the literal is the array it is, an lvalue.)
-                typed_one.type = string_literal_type(s, init);
-                typed_one.category = kLvalue;
-            }
-            // (An array or an address, "StringTable Names = Storage;": as "(Storage)" would be given.)
-            if (typed_one.type == 0) typed_one = constructor_arg(e, init, v, depth);
+            // (An array, an address, a literal or 0: as given in parentheses.)
+            const Expr typed_one = constructor_arg(e, init, v, depth);
             if (typed_one.type == 0) return fail(e, Why::Call);
             return construct(e, type, &v, &typed_one, 1, out, depth);
         }
@@ -9233,8 +9246,10 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
         }
         Temp temp = temp_begin(&s->scratch);
         Str text = pp_spelling(s->p->pp, &s->scratch, tok);
-        // (Its prefix, "L", "u8", "u" or "U", left off.)
-        for (u32 k = 0; k < 2 && text.len != 0 && text.data[0] != '"'; ++k) {
+        // (Its prefix, "L", "u8", "u" or "U", then "R" for a raw one, left off.)
+        bool raw = false;
+        for (u32 k = 0; k < 3 && text.len != 0 && text.data[0] != '"'; ++k) {
+            raw = text.data[0] == 'R';
             ++text.data;
             --text.len;
         }
@@ -9244,6 +9259,13 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
             while (text.len != 0 && text.data[text.len - 1] != '"') --text.len;
         }
         ok = text.len >= 2 && text.data[0] == '"' && text.data[text.len - 1] == '"';
+        if (ok && raw) {
+            // R"delim( ... )delim": from the "(" to the ")", as the quotes of one that is not raw.
+            u64 open = 1;
+            while (open + 1 < text.len && text.data[open] != '(') ++open;
+            ok = text.len >= 2 * open + 2;
+            if (ok) text = Str{text.data + open, text.len - 2 * open};
+        }
         for (u64 at = 1; ok && at + 1 < text.len;) {
             u8 c = static_cast<u8>(text.data[at++]);
             if (c != '\\' && wide && c >= 0x80) {
@@ -9260,7 +9282,8 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
                 }
                 continue;
             }
-            if (c != '\\') {
+            if (raw && c == '\r' && text.data[at] == '\n') continue;  // (A line's end is '\n', however the file ends its lines.)
+            if (c != '\\' || raw) {
                 ok = (!wide || c < 0x80) && push(c);
                 continue;
             }
@@ -11701,6 +11724,23 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 if (ok && is_record_value(s, v) && !is_auto && (kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer)) {
                     const Value object = v;
                     ok = scalar_value(&e, object, init, type, direct, &v, 1);
+                }
+                u64 have = 0;
+                if (ok && kind == TypeKind::Array && v.object != 0 && v.bits == 0 && addressable_array_var(s, decl, inst)) {
+                    // (An array from a literal, "constexpr char S[] = "ab";": its own storage, not the literal's.)
+                    const Value* slots = block_slots(&e, v.object, &have);
+                    const u64 bound = (array.flags & kTypeIncomplete) ? have : array.b;
+                    if (slots != nullptr && have != 0 && bound <= (1u << 16) && (v.object & kValuePersist)) {
+                        Temp temp = temp_begin(&s->scratch);
+                        Value* own = push_array_zero<Value>(&s->scratch, bound);
+                        for (u64 i = 0; i < bound; ++i) {
+                            own[i] = i < have ? slots[i] : make_value(0, 32, false);
+                            own[i].type = slots[0].type;
+                        }
+                        const u32 at = persist_variable_block(s, decl, type_array(s, array.a, static_cast<u32>(bound), false), own, static_cast<u32>(bound));
+                        temp_end(temp);
+                        if (at != 0) v.object = at;
+                    }
                 }
                 reason = e.why;
             }

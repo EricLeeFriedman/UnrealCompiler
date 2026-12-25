@@ -4796,7 +4796,29 @@ static bool params_written_alike(Sema* s, u32 a_fn, u32 b_fn, const Deduction& d
     if (!tok_is(s, a_open, Tok::LParen) || !tok_is(s, b_open, Tok::LParen)) return untold;
     u32 a_close = skip_group(s, a_open, a_open + 1024);
     u32 b_close = skip_group(s, b_open, b_open + 1024);
-    if (a_close <= a_open || b_close <= b_open || a_close - a_open != b_close - b_open) return untold;
+    if (a_close <= a_open || b_close <= b_open) return untold;
+    if (a_close - a_open != b_close - b_open) {
+        // (A parameter named in one and not in the other, "in(Q0, A& a)" beside "in(Q1, A&)": certainly not alike where one's type
+        // is as many tokens as the other's and not the same ones.)
+        for (u32 ca = p->decls.data[a_fn].first_child, cb = p->decls.data[b_fn].first_child; ca != 0 && cb != 0;) {
+            if (p->decls.data[ca].kind != DeclKind::Param) {
+                ca = p->decls.data[ca].next;
+            } else if (p->decls.data[cb].kind != DeclKind::Param) {
+                cb = p->decls.data[cb].next;
+            } else {
+                const DeclSyntax* x = syntax_or_null(s, ca);
+                const DeclSyntax* y = syntax_or_null(s, cb);
+                if (x == nullptr || y == nullptr) return untold;
+                if (x->spec_end > x->spec_first && x->spec_end - x->spec_first == y->spec_end - y->spec_first &&
+                    !clauses_alike(s, x->spec_first, x->spec_end, da, y->spec_first, y->spec_end, db)) {
+                    return false;
+                }
+                ca = p->decls.data[ca].next;
+                cb = p->decls.data[cb].next;
+            }
+        }
+        return untold;
+    }
     u32 a_names[32] = {};
     u32 b_names[32] = {};
     u32 names = 0;

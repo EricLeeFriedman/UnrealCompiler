@@ -4749,6 +4749,12 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                     QualType made = deduced_class_variable(t, decl, depth);
                     if (made != 0) return captured(t, decl, of_declared(s, made, true), 0);
                 }
+                // ("int sizes[] = {f(a), f(rest)...};" in a template, whose packs have no elements yet: the bound is not known. A local
+                // variable with an initializer has no other array type without one.)
+                if (type != 0 && t->body_inst == 0 && d.init != 0 && (d.flags & kDeclLocal) != 0 && decl_is_dependent(s, decl)) {
+                    const Type c = canonical_type(s, type);
+                    if (c.kind == TypeKind::Array && (c.flags & kTypeIncomplete)) return unknown();
+                }
                 return captured(t, decl, of_declared(s, type, true), 0);
             }
             case DeclKind::Binding: {
@@ -12340,7 +12346,9 @@ static void report_invalid_list(Sema* s, Typer* t, QualType type, u32 list, u32 
             continue;
         }
         if (pc.kind == TypeKind::Array) {
-            if (kind != NodeKind::String) return;
+            // (A string fills an array of characters. The first of the initializers of an array of anything else has no braces around them.)
+            const Type element = canonical_type(s, pc.a);
+            if (kind != NodeKind::String || element.kind != TypeKind::Builtin || !builtin_is_integer(element.builtin)) return;
             continue;
         }
         if (pc.kind == TypeKind::Record) {
@@ -24793,6 +24801,17 @@ static void check_member_initializers(Sema* s, u32 decl) {
         if (word.kind != Tok::Identifier || word.reserved != 0) continue;
         Str text = ident_text(s, word.ident);
         if (text.len == 0 || text.data[0] == '_') continue;
+        // (A base with a member of an enclosing class of its name, "struct D* D;" beside "struct L : D { L() : D() {} };".)
+        const QualType meant = read_type_id(s, n.tok, n.extra, Env{0, decl});
+        if (meant != 0 && !is_unresolved(s, meant) && canonical_type(s, meant).kind == TypeKind::Record) {
+            const BaseSpec* bases = nullptr;
+            u32 base_count = 0;
+            Why why = Why::None;
+            if (!class_bases(s, p->scopes.data[d.scope].owner, 0, &bases, &base_count, &why)) continue;
+            bool base = false;
+            for (u32 i = 0; i < base_count && !base; ++i) base = bases[i].decl != 0 && ((canonical(s, type_record(s, bases[i].decl, bases[i].inst)) ^ canonical(s, meant)) & ~kQualMask) == 0;
+            if (base) continue;
+        }
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberInitializerName);
     }
 }

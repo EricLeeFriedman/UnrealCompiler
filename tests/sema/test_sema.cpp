@@ -947,7 +947,7 @@ TEST(format_warnings_of_printf_calls) {
 }
 
 TEST(warning_flags_turn_warnings_on_and_off_in_order) {
-    u32 w = 0;
+    u64 w = 0;
     CHECK_EQ(sema_apply_warning_flag(w, str_lit("/W4")), 0u);
     CHECK_EQ(sema_apply_warning_flag(w, str_lit("-Wno-such-warning")), 0u);
     w = sema_apply_warning_flag(w, str_lit("-Wall"));
@@ -964,6 +964,10 @@ TEST(warning_flags_turn_warnings_on_and_off_in_order) {
     w = sema_apply_warning_flag(w, str_lit("-Wno-unused-but-set-variable"));
     w = sema_apply_warning_flag(w, str_lit("-Wno-reorder"));
     w = sema_apply_warning_flag(w, str_lit("-Wno-parentheses"));
+    w = sema_apply_warning_flag(w, str_lit("-Wno-infinite-recursion"));
+    w = sema_apply_warning_flag(w, str_lit("-Wno-self-assign"));
+    w = sema_apply_warning_flag(w, str_lit("-Wno-range-loop-construct"));
+    w = sema_apply_warning_flag(w, str_lit("-Wno-overloaded-virtual"));
     CHECK_EQ(w, 0u);
     w = sema_apply_warning_flag(w, str_lit("-Wunused"));
     CHECK((w & kWarnUnusedVariable) != 0);

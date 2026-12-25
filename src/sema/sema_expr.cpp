@@ -13511,7 +13511,7 @@ static void check_deprecated_copy(Sema* s, u32 decl) {
         const DeclSyntax* x = syntax_or_null(s, member);
         if (x == nullptr) continue;
         const bool provided = !(x->extra & (kSyntaxDefaulted | kSyntaxDeleted));
-        const u32 bit = pass == 0 ? (provided ? kWarnDeprecatedCopyProvided : kWarnDeprecatedCopyDeclared) : (provided ? kWarnDeprecatedDtorProvided : kWarnDeprecatedDtorDeclared);
+        const u64 bit = pass == 0 ? (provided ? kWarnDeprecatedCopyProvided : kWarnDeprecatedCopyDeclared) : (provided ? kWarnDeprecatedDtorProvided : kWarnDeprecatedDtorDeclared);
         if (s->options.warnings & bit) sema_report(s, p->decls.data[member].tok, DiagSeverity::Warning, DiagCode::DeprecatedCopy);
     }
 }

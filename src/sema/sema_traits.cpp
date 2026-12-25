@@ -607,7 +607,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                     if (inner & (kClassNonTrivialCopyAssign | kClassMoveNoCopyAssign)) facts |= kClassDeletedCopyAssign;
                 }
                 // So does a member's that is not public.
-                if (inner & (kClassPrivateDtor | kClassProtectedDtor)) facts |= kClassDeletedDtor;
+                if ((inner & (kClassPrivateDtor | kClassProtectedDtor)) && !class_may_use(s, cls, def)) facts |= kClassDeletedDtor;
                 if (inner & kClassNotStandardLayout) facts |= kClassNotStandardLayout;
                 // A member with no usable default constructor takes the class's away.
                 // (Not one given an initializer where it is declared, "W A{TEXTVIEW(...)};": that makes it.)
@@ -2359,10 +2359,11 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
         u8 access = d.reserved & kDeclAccessMask;
         // (A base's protected one is the derived class's to call, as its own operator= does:
         // TDelegate's defaulted move beside TDelegateRegistration's protected one.)
-        // (Asked from outside the class, as a trait asks: none. Of a member or base, whose holder may be a friend: not told.)
+        // (Asked from outside the class, as a trait asks: none. Of a member or base: its holder's to call where it is a friend.)
         if (access == kDeclPrivate || (access == kDeclProtected && !as_base)) {
             if (depth == 0) return s->access_inside == 0 ? Answer::No : Answer::Unknown;
-            return holder != 0 && !class_may_use(s, Entity{c.a, c.d}, holder) ? Answer::No : Answer::Unknown;
+            if (holder == 0) return Answer::Unknown;
+            if (!class_may_use(s, Entity{c.a, c.d}, holder)) return Answer::No;
         }
         const DeclSyntax* fx = syntax_or_null(s, r.decl);
         if (fx != nullptr && (fx->extra & kSyntaxDeleted)) return Answer::No;
@@ -3621,6 +3622,14 @@ static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls, bool from_
             Value one = {};
             if (!trait_value(s, variant ? plain : assign ? Trait::IsAssignable : Trait::IsConstructible, types, 2, &one, &why)) return Answer::Unknown;
             all = one.bits != 0;
+            if (!all && class_may_use(s, held, def)) {
+                // (Asked from outside: the class itself may use what is not public.)
+                ++s->access_inside;
+                const bool told = trait_value(s, variant ? plain : assign ? Trait::IsAssignable : Trait::IsConstructible, types, 2, &one, &why);
+                --s->access_inside;
+                if (!told) return Answer::Unknown;
+                all = one.bits != 0;
+            }
             if (!all && base && !assign && class_is_abstract(s, whole)) {
                 // (An abstract base is made as a part of the class, though no object of its own is: by the constructor that takes it.)
                 const Expr from = expr_of_declared(s, types[1], false);

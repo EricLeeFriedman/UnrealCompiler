@@ -1,0 +1,29 @@
+// Every template argument written: whatever the parameter's type names, the argument is converted to it.
+template <class T> struct V {
+    T t;
+};
+template <class F> struct ref;
+template <class R, class... A> struct ref<R(A...)> {
+    int k;
+    template <class C> ref(C &&c) : k(7) {}
+};
+struct Lat {
+    int n;
+};
+struct An {
+    using Lattice = Lat;
+};
+template <class L> struct St {
+    const L &l;
+};
+template <class T, class D> using CB = ref<V<D>(const int &, const St<typename T::Lattice> &)>;
+template <class T, class D> int q2(CB<T, D> d) { return d.k; }
+template <class D> int q3(ref<V<D>(int)> d) { return d.k; }
+template <class T> int q4(ref<int(const St<typename T::Lattice> &)> d) { return d.k; }
+struct Fun {
+    int operator()(int) { return 1; }
+};
+int run() {
+    auto l = [](const int &, const St<Lat> &) { return V<char>{}; };
+    return q2<An, char>(l) + q3<char>(Fun{}) * 2 + q4<An>(l) * 3;
+}

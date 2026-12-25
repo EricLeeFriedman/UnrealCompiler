@@ -11490,7 +11490,14 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             const Type e0 = canonical_type(s, c0.a);
             const Type e1 = canonical_type(s, c1.a);
             const bool is_void = (e0.kind == TypeKind::Builtin && e0.builtin == Builtin::Void) || (e1.kind == TypeKind::Builtin && e1.builtin == Builtin::Void);
-            if (!is_void && (canonical(s, c0.a) & ~kQualMask) != (canonical(s, c1.a) & ~kQualMask)) t->invalid = true;
+            // (The elements' cv too, "int(*)[3] - const int(*)[3]".)
+            const auto element_plain = [&](QualType type) {
+                const Type c = canonical_type(s, type);
+                return c.kind == TypeKind::Array ? type_array(s, canonical(s, c.a) & ~kQualMask, c.b, (c.flags & kTypeIncomplete) != 0) : canonical(s, type) & ~kQualMask;
+            };
+            if (!is_void && element_plain(c0.a) != element_plain(c1.a)) t->invalid = true;
+            // (Nor of pointers to what has no size.)
+            if ((e0.kind == TypeKind::Record && never_defined_class(s, canonical(s, c0.a))) || (e0.kind == TypeKind::Array && (e0.flags & kTypeIncomplete))) t->invalid = true;
         }
     }
     if (!any_class && !any_enum && t->judging && count == 2 && (op == Tok::Plus || op == Tok::Minus)) {
@@ -12151,8 +12158,7 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
             Why own_why = Why::None;
             if (lookup_in_class(s, oc.a, oc.d, kNameOperatorTok + static_cast<u32>(Tok::ArrowStar), &own, &own_inst, &own_why, 0) != Found::No) {
                 // (None takes these, and the class converts to no pointer: a template that asks is told no.)
-                u32 converted = 0;
-                if (t->judging && class_pointer_function(s, canonical(s, operands[0].type), &converted) == 0 &&
+                if (t->judging && class_converts_to_no_pointer(s, canonical(s, operands[0].type)) &&
                     typed_operator(t, kNameOperatorTok + static_cast<u32>(op), operands, 2, false).kind == Overload::None) {
                     t->invalid = true;
                 }
@@ -12162,7 +12168,7 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
             u32 fn = class_pointer_function(s, canonical(s, operands[0].type), &inst);
             QualType pointer = fn != 0 ? conversion_target(s, fn, inst) : 0;
             // (A class with no operator->* and no conversion to a pointer has no "->*".)
-            if (fn == 0 && t->judging) t->invalid = true;
+            if (fn == 0 && t->judging && class_converts_to_no_pointer(s, canonical(s, operands[0].type))) t->invalid = true;
             if (pointer == 0 || is_unresolved(s, pointer)) return unknown();
             if (canonical_type(s, pointer).kind == TypeKind::LValueRef || canonical_type(s, pointer).kind == TypeKind::RValueRef) pointer = canonical_type(s, pointer).a;
             oc = canonical_type(s, pointer);
@@ -12173,6 +12179,10 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
                 return unknown();
             }
             object_quals = qt_quals(canonical(s, oc.a));
+            // (A class that is only declared has no members of another class, "Inc* ->* int B::*".)
+            const bool declared_only = oc.kind == TypeKind::Pointer && canonical_type(s, oc.a).kind == TypeKind::Record && never_defined_class(s, canonical(s, oc.a) & ~kQualMask) &&
+                                       (canonical(s, oc.a) & ~kQualMask) != (canonical(s, mc.b) & ~kQualMask);
+            if (t->judging && declared_only) t->invalid = true;
             oc = canonical_type(s, oc.a);
         }
         if (oc.kind != TypeKind::Record && oc.kind != TypeKind::Closure) {
@@ -14518,6 +14528,17 @@ Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
     if (pointer(b) && null_by_value(t, yes, a)) a.is_null = true;
     bool invalid = false;
     Expr e = conditional_of(s, a, b, &invalid);
+    // (Judged, "void*" beside a pointer to a function, which MSVC takes in ordinary code: no.)
+    if (t->judging && e.type != 0 && a.type != 0 && b.type != 0 && !is_unresolved(s, a.type) && !is_unresolved(s, b.type)) {
+        const auto pointee = [&](const Expr& x) {
+            const Type c = canonical_type(s, x.type);
+            return c.kind == TypeKind::Function ? c : c.kind == TypeKind::Pointer ? canonical_type(s, c.a) : Type{};
+        };
+        const auto is_void = [](const Type& c) { return c.kind == TypeKind::Builtin && c.builtin == Builtin::Void; };
+        const Type pa = pointee(a);
+        const Type pb = pointee(b);
+        if ((is_void(pa) && pb.kind == TypeKind::Function) || (is_void(pb) && pa.kind == TypeKind::Function)) invalid = true;
+    }
     if (invalid) {
         t->invalid = true;
         const Expr operands[2] = {a, b};

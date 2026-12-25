@@ -366,7 +366,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
         if (!expect(p, Tok::ColonColon, "expected '::' after __super")) return false;
         qualified = true;
         dependent = true;
-    } else if ((mode & (kNameWantType | kNameDeclarator)) != 0 && at_kw(p, Kw::decltype_) && !(mode & kNameAfterDependent)) {
+    } else if ((mode & (kNameWantType | kNameDeclarator | kNameMember)) != 0 && at_kw(p, Kw::decltype_) && !(mode & kNameAfterDependent)) {
         // "typename decltype(x)::type", or "friend void decltype(x)::f()". (The operand is parsed, and kept for the type, as
         // "decltype(x)::type" without "typename" is.)
         u32 decltype_tok = p->pos;

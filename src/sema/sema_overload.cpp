@@ -1486,7 +1486,7 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                         continue;
                     }
                     if ((x & ~kQualMask) != (y & ~kQualMask)) {
-                        bool simple = tx.kind == ty.kind && (tx.kind == TypeKind::Builtin || tx.kind == TypeKind::Record || tx.kind == TypeKind::Enum);
+                        const bool simple = tx.kind != ty.kind || tx.kind == TypeKind::Builtin || tx.kind == TypeKind::Record || tx.kind == TypeKind::Enum;
                         if (!simple) known = false;
                         ok = false;
                     }
@@ -1560,7 +1560,7 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                         continue;
                     }
                     if ((x & ~kQualMask) != (y & ~kQualMask)) {
-                        bool simple = tx.kind == ty.kind && (tx.kind == TypeKind::Builtin || tx.kind == TypeKind::Record || tx.kind == TypeKind::Enum);
+                        const bool simple = tx.kind != ty.kind || tx.kind == TypeKind::Builtin || tx.kind == TypeKind::Record || tx.kind == TypeKind::Enum;
                         return conv_of(simple ? Rank::None : Rank::Unknown);
                     }
                     break;
@@ -2833,6 +2833,7 @@ struct Candidate {
     bool tmpl_of_instance;  // that template is a member of a class template's instance
     u32 tmpl_owner;    // then: that instance
     bool inherited;    // found through a using-declaration in a class: a base's function
+    bool maybe_hidden; // then: not known whether a function of that class hides it
     QualType result;   // what it returns, 0 if that is not known
     u8 state;
     bool is_template;
@@ -3536,6 +3537,38 @@ static bool pack_names_base(Sema* s, u32 first, u32 end, Env env, const BaseSpec
     return false;
 }
 
+// Whether a function declared in class scope `scope` (in `inst`) itself, `first` the latest of that name, hides `c`, which a
+// using-declaration there brings in: 1, 0, or -1 where that is not known. (Also one that cannot be called here, "f() &" on a temporary.)
+static int hides_brought(Sema* s, u32 first, u32 scope, u32 inst, const Candidate& c) {
+    const Parser* p = s->p;
+    if (c.decl == 0) return -1;
+    if (c.is_template && c.tmpl == 0) return -1;
+    const QualType type = c.is_template ? 0 : expr_decl_type(s, c.decl, c.inst);
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    int hides = !c.is_template && ft.kind != TypeKind::Function ? -1 : 0;
+    for (u32 x = first; x != 0 && hides <= 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.kind != (c.is_template ? DeclKind::FunctionTemplate : DeclKind::Function) || (d.flags & kDeclFriend)) continue;
+        if (c.is_template) {
+            const int one = template_hides_brought(s, x, inst, c.tmpl, c.tmpl_owner);
+            if (one != 0) hides = one;
+            continue;
+        }
+        if ((d.flags & kDeclTemplated) || ft.kind != TypeKind::Function) continue;
+        const QualType other = expr_decl_type(s, x, inst);
+        const Type of = other != 0 && !is_unresolved(s, other) ? canonical_type(s, other) : Type{};
+        if (of.kind != TypeKind::Function) {
+            hides = -1;
+            continue;
+        }
+        if (of.c != ft.c || !qualifiers_hide(of.flags, ft.flags)) continue;
+        bool same = same_trailing_clause(s, x, c.decl);
+        for (u32 i = 0; i < ft.c && same; ++i) same = canonical(s, s->type_lists.data[ft.b + i]) == canonical(s, s->type_lists.data[of.b + i]);
+        if (same) hides = 1;
+    }
+    return hides;
+}
+
 void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, const Expr* args, u32 argc, bool reversed, bool friends_too,
                           const u32* friend_defs, u32 friend_def_count) {
     Sema* s = set->s;
@@ -3757,28 +3790,10 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
     if (!any_inherited) return;
     u32 kept = from;
     for (u32 i = from; i < set->list.count; ++i) {
-        const Candidate& c = set->list.data[i];
-        bool hidden = false;
-        // (A member template the same: by template parameters alike and the same parameters
-        // once deduced, the clang branch of Eigen's EIGEN_INHERIT_ASSIGNMENT_EQUAL_OPERATOR
-        // beside the base's operator= it brings in.)
-        bool deduced = c.is_template && c.tmpl != 0 && c.inst != 0;
-        QualType type = c.inherited && (!c.is_template || deduced) ? expr_decl_type(s, c.decl, c.inst) : 0;
-        const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-        for (u32 k = from; k < set->list.count && ft.kind == TypeKind::Function && !hidden; ++k) {
-            const Candidate& own = set->list.data[k];
-            if (own.inherited || own.is_template != c.is_template || own.reversed != c.reversed) continue;
-            if (c.is_template && (own.tmpl == 0 || own.inst == 0 || !same_template_params(s, own.tmpl, c.tmpl))) continue;
-            QualType other = expr_decl_type(s, own.decl, own.inst);
-            const Type of = other != 0 && !is_unresolved(s, other) ? canonical_type(s, other) : Type{};
-            // (One with a ref-qualifier beside one with none is hidden too, [basic.scope.scope]/3: "f() &" by "f()".)
-            constexpr u32 kRefs = kTypeRefLValue | kTypeRefRValue;
-            const bool one_plain = (of.flags & kRefs) == 0 || (ft.flags & kRefs) == 0;
-            if (of.kind != TypeKind::Function || of.c != ft.c || (of.flags ^ ft.flags) & ~(kTypeNoexcept | (one_plain ? kRefs : 0u))) continue;
-            hidden = true;
-            for (u32 a = 0; a < ft.c && hidden; ++a) hidden = canonical(s, s->type_lists.data[ft.b + a]) == canonical(s, s->type_lists.data[of.b + a]);
-        }
-        if (!hidden) set->list.data[kept++] = c;
+        Candidate& c = set->list.data[i];
+        const int hidden = c.inherited ? hides_brought(s, first, scope, inst, c) : 0;
+        c.maybe_hidden = c.maybe_hidden || hidden < 0;
+        if (hidden <= 0) set->list.data[kept++] = c;
     }
     set->list.count = kept;
 }
@@ -4657,13 +4672,18 @@ static QualType converted_to(Sema* s, const Candidate& c, u32 i) {
     return is_unresolved(s, to) ? 0 : canonical(s, to) & ~kQualMask;
 }
 
+// Whether the object two candidates are called on is compared: not where one is a static member, [over.match.best]/2.
+static bool object_compared(const Candidate& a, const Candidate& b) {
+    return !(a.has_object && b.has_object && (a.static_object || b.static_object));
+}
+
 // Whether two candidates, each a function template, are certainly as good as each other for the arguments and as specialized.
 static bool templates_tied(Sema* s, const Candidate& a, const Candidate& b) {
     bool tied = a.is_template && b.is_template && a.tmpl != 0 && b.tmpl != 0 && !a.reversed && !b.reversed && a.has_object == b.has_object &&
-                (!a.has_object || s->p->decls.data[a.tmpl].scope == s->p->decls.data[b.tmpl].scope) && !a.static_object && !b.static_object && !a.tmpl_of_instance &&
-                !b.tmpl_of_instance && !a.inherited && !b.inherited && a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.conv_count == b.conv_count &&
+                (!a.has_object || a.inherited || b.inherited || s->p->decls.data[a.tmpl].scope == s->p->decls.data[b.tmpl].scope) && !a.tmpl_of_instance &&
+                !b.tmpl_of_instance && !a.maybe_hidden && !b.maybe_hidden && a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.conv_count == b.conv_count &&
                 pack_order(s, a, b) == 0;
-    for (u32 i = 0; i < a.conv_count && tied; ++i) {
+    for (u32 i = object_compared(a, b) ? 0 : 1; i < a.conv_count && tied; ++i) {
         const Rank rank = a.conv[i].rank;
         tied = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion) && !a.conv[i].list_not_judged && compare_conv(a.conv[i], b.conv[i]) == 0;
     }
@@ -4688,6 +4708,45 @@ static bool made_apart(Sema* s, const Candidate& a, const Candidate& b, u32 i) {
     bool y_base = true;
     Why why = Why::None;
     return is_base_of(s, ex, ey, &x_base, &why, 0) && is_base_of(s, ey, ex, &y_base, &why, 0) && !x_base && !y_base;
+}
+
+// Whether each of two functions is better for a different argument, "f(T&, const U&)" and "f(const T&, U&)" of two ints, or
+// "f(void*, int)" and "f(T*, long)": the conversions decide before whether one is a template, or the more specialized, is asked,
+// [over.match.best]/2.
+static bool better_crosswise(const Candidate& a, const Candidate& b) {
+    if (a.reversed || b.reversed || a.has_object != b.has_object || a.maybe_hidden || b.maybe_hidden) return false;
+    if (a.implicit != kImplicitNone || b.implicit != kImplicitNone || a.conv_count != b.conv_count) return false;
+    bool a_better = false;
+    bool b_better = false;
+    for (u32 i = object_compared(a, b) ? 0 : 1; i < a.conv_count; ++i) {
+        // (By a constructor or conversion function for one of them: worse than any standard conversion, whichever it is.)
+        const Rank low = min_of(a.conv[i].rank, b.conv[i].rank);
+        const Rank high = max_of(a.conv[i].rank, b.conv[i].rank);
+        if (low > Rank::Conversion || high > Rank::User || a.conv[i].list_not_judged || b.conv[i].list_not_judged) return false;
+        const int order = compare_conv(a.conv[i], b.conv[i]);
+        a_better = a_better || order < 0;
+        b_better = b_better || order > 0;
+    }
+    return a_better && b_better;
+}
+
+// Whether two functions that are no templates convert each argument alike: a stream's member "operator<<(unsigned long long)" and a
+// namespace's "operator<<(std::ostream&, unsigned long long)", as abseil's detect_specialization means to be.
+static bool functions_tied(Sema* s, const Candidate& a, const Candidate& b) {
+    bool tied = !a.is_template && !b.is_template && a.tmpl == 0 && b.tmpl == 0 && !a.reversed && !b.reversed && !a.maybe_hidden && !b.maybe_hidden &&
+                a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.decl != 0 && b.decl != 0 && a.conv_count == b.conv_count;
+    for (u32 i = object_compared(a, b) ? 0 : 1; i < a.conv_count && tied; ++i) {
+        const Rank rank = a.conv[i].rank;
+        tied = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion || told_user(a.conv[i], b.conv[i]) || made_apart(s, a, b, i) ||
+                (rank == Rank::User && b.conv[i].rank == Rank::User && (a.conv[i].user_several || b.conv[i].user_several))) &&
+               !a.conv[i].list_not_judged && !b.conv[i].list_not_judged && compare_conv(a.conv[i], b.conv[i]) == 0;
+    }
+    return tied;
+}
+
+// Whether of two candidates neither is certainly better than the other.
+static bool surely_tied(Sema* s, const Candidate& a, const Candidate& b) {
+    return compare_candidates(s, a, b) == 0 && (templates_tied(s, a, b) || functions_tied(s, a, b) || better_crosswise(a, b));
 }
 
 OverloadResult choose(Set* set) {
@@ -4837,7 +4896,7 @@ OverloadResult choose(Set* set) {
         for (u32 i = 0; i < found && each_tied; ++i) {
             bool tied = false;
             for (u32 k = 0; k < set->list.count && !tied; ++k) {
-                tied = k != pair[i] && set->list.data[k].state == kViable && templates_tied(s, set->list.data[pair[i]], set->list.data[k]);
+                tied = k != pair[i] && set->list.data[k].state == kViable && surely_tied(s, set->list.data[pair[i]], set->list.data[k]);
             }
             each_tied = tied;
         }
@@ -4849,23 +4908,6 @@ OverloadResult choose(Set* set) {
         }
         const Candidate& a = set->list.data[pair[0]];
         const Candidate& b = set->list.data[pair[1]];
-        // (Or two functions each better for a different argument, "f(T&, const U&)" and "f(const T&, U&)" of two ints, or
-        // "f(void*, int)" and "f(T*, long)": the conversions decide before whether one is a template, or the more
-        // specialized, is asked, [over.match.best]/2.)
-        bool crossed = two && !a.reversed && !b.reversed && a.has_object == b.has_object && !a.static_object && !b.static_object && !a.inherited && !b.inherited &&
-                       a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.conv_count == b.conv_count;
-        bool a_better = false;
-        bool b_better = false;
-        for (u32 i = 0; i < a.conv_count && crossed; ++i) {
-            // (By a constructor or conversion function for one of them: worse than any standard conversion, whichever it is.)
-            const Rank low = min_of(a.conv[i].rank, b.conv[i].rank);
-            const Rank high = max_of(a.conv[i].rank, b.conv[i].rank);
-            crossed = low <= Rank::Conversion && high <= Rank::User && !a.conv[i].list_not_judged && !b.conv[i].list_not_judged;
-            int order = compare_conv(a.conv[i], b.conv[i]);
-            a_better = a_better || order < 0;
-            b_better = b_better || order > 0;
-        }
-        if (crossed && a_better && b_better) out.surely_ambiguous = true;
         // (Or a constructor and a conversion function that take an object of another class alike, "Y(X&&)" and "X::operator Y()": neither is
         // better, where both are templates or neither is.)
         const Candidate& maker = a.implicit == kImplicitConversion ? b : a;
@@ -4875,19 +4917,6 @@ OverloadResult choose(Set* set) {
             function.conv[0].rank == Rank::Exact && compare_conv(maker.conv[0], function.conv[0]) == 0) {
             out.surely_ambiguous = true;
         }
-        // (Or two functions that are no templates, each argument converted alike, better than
-        // every other candidate: a stream's member "operator<<(unsigned long long)" and a
-        // namespace's "operator<<(std::ostream&, unsigned long long)", as abseil's
-        // detect_specialization means to be.)
-        bool plain_pair = two && !a.is_template && !b.is_template && a.tmpl == 0 && b.tmpl == 0 && !a.reversed && !b.reversed && !a.inherited && !b.inherited &&
-                          a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.decl != 0 && b.decl != 0 && a.conv_count == b.conv_count;
-        for (u32 i = 0; i < a.conv_count && plain_pair; ++i) {
-            Rank rank = a.conv[i].rank;
-            plain_pair = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion || told_user(a.conv[i], b.conv[i]) || made_apart(s, a, b, i) ||
-                          (rank == Rank::User && b.conv[i].rank == Rank::User && (a.conv[i].user_several || b.conv[i].user_several))) &&
-                         !a.conv[i].list_not_judged && !b.conv[i].list_not_judged && compare_conv(a.conv[i], b.conv[i]) == 0;
-        }
-        if (plain_pair) out.surely_ambiguous = true;
     }
     // (Not where one is the best and only its result is not known yet: "auto size()" beside "auto size() const".)
     if (maybe == 0 && viable > 1 && best == ~0u && !out.surely_ambiguous) {
@@ -4903,7 +4932,7 @@ OverloadResult choose(Set* set) {
         out.surely_ambiguous = true;
         for (const Candidate& c : set->list) {
             if (c.state != kViable) continue;
-            if (c.is_template || c.tmpl != 0 || c.reversed || c.implicit != kImplicitNone || c.inherited || c.decl == 0) out.surely_ambiguous = false;
+            if (c.is_template || c.tmpl != 0 || c.reversed || c.implicit != kImplicitNone || c.maybe_hidden || c.decl == 0) out.surely_ambiguous = false;
             for (u32 i = 0; i < c.conv_count; ++i) {
                 Rank rank = c.conv[i].rank;
                 bool user_told = rank == Rank::User && (c.conv[i].user_fn != 0 || c.conv[i].from_closure || made_alike >= 2 || c.conv[i].user_several);

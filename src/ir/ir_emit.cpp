@@ -20869,17 +20869,19 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         }
         // (An object whose conversion function gives a reference to one of a class derived from
         // this one: a copy of its part, moved where the reference is an rvalue one.)
-        if (from != 0 && from != (canonical(s, type) & ~kQualMask) && conversion_to_derived_reference(e, source, type, false, false)) {
-            u32 part_inst = 0;
-            const u32 to_part = class_conversion_to_base(s, from, canonical(s, type) | kQualConst, (canonical(s, source.type) & kQualConst) != 0, &part_inst, false, Bound::LRef);
-            const QualType gives = to_part != 0 ? conversion_target(s, to_part, part_inst) : 0;
+        u32 part_inst = 0;
+        const bool of_other = from != 0 && from != (canonical(s, type) & ~kQualMask) && canonical_type(s, from).kind == TypeKind::Record;
+        const u32 to_part = of_other && class_converter(s, referred_by(s, source), canonical(s, type) & ~kQualMask, &part_inst, direct, Bound::Value) == 0 ?
+                                class_conversion_to_base(s, from, canonical(s, type) & ~kQualMask, (canonical(s, source.type) & kQualConst) != 0, &part_inst, direct, Bound::Value) : 0;
+        const QualType gives = to_part != 0 ? conversion_target(s, to_part, part_inst) : 0;
+        if (gives != 0 && !is_unresolved(s, gives) && is_reference(s, gives)) {
             const Val whole = with_address(e, expr(e, node));
             if (e->why != nullptr) return;
-            const Str part = reference_to(e, whole, type);
+            const Str part = reference_to(e, member_result(e, whole, to_part, part_inst, gives), type);
             if (e->why != nullptr) return;
             const bool was = e->moving;
-            e->moving = gives != 0 && canonical_type(s, gives).kind == TypeKind::RValueRef;
-            if (gives != 0) copy_source(e, canonical_type(s, gives).a, e->moving ? kXvalue : kLvalue, true);
+            e->moving = canonical_type(s, gives).kind == TypeKind::RValueRef;
+            copy_source(e, canonical_type(s, gives).a, e->moving ? kXvalue : kLvalue, true);
             copy_object(e, to, part, type, false, 0);
             e->moving = was;
             return;

@@ -24163,13 +24163,16 @@ static Str attribute_name(Sema* s, u32 tok) {
 // parameter's own attributes, in the parentheses after the declared name (at "name"), are not the declaration's.
 static u32 declared_attribute(Sema* s, const DeclSyntax* x, u32 name_tok, Str name) {
     u32 depth = 0;  // (inside an attribute list: the parentheses and brackets open in it)
+    u32 level = 0;  // (how many are open where an attribute's own name stands, not one of its arguments: "enable_if(ok(format), "")")
     for (u32 t = x->spec_first; t < x->decl_end; ++t) {
         if (depth == 0) {
             if ((kw_at(s, t) == Kw::attribute || kw_at(s, t) == Kw::declspec) && tok_is(s, t + 1, Tok::LParen)) {
                 depth = 1;
+                level = kw_at(s, t) == Kw::attribute ? 2 : 1;
                 ++t;
             } else if (tok_is(s, t, Tok::LSquare) && tok_is(s, t + 1, Tok::LSquare)) {
                 depth = 2;
+                level = 2;
                 ++t;
             } else if (t > name_tok && tok_is(s, t, Tok::LParen)) {
                 t = skip_group(s, t, x->decl_end) - 1;
@@ -24178,7 +24181,7 @@ static u32 declared_attribute(Sema* s, const DeclSyntax* x, u32 name_tok, Str na
         }
         if (tok_is(s, t, Tok::LParen) || tok_is(s, t, Tok::LSquare)) ++depth;
         else if (tok_is(s, t, Tok::RParen) || tok_is(s, t, Tok::RSquare)) --depth;
-        else if (str_eq(attribute_name(s, t), name) && (tok_is(s, t - 1, Tok::LParen) || tok_is(s, t - 1, Tok::LSquare) || tok_is(s, t - 1, Tok::Comma) || tok_is(s, t - 1, Tok::ColonColon))) return t;
+        else if (depth == level && str_eq(attribute_name(s, t), name) && (tok_is(s, t - 1, Tok::LParen) || tok_is(s, t - 1, Tok::LSquare) || tok_is(s, t - 1, Tok::Comma) || tok_is(s, t - 1, Tok::ColonColon))) return t;
     }
     return 0;
 }

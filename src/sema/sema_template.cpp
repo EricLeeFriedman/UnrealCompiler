@@ -4718,7 +4718,7 @@ int reference_qualifier_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false
 // template parameter of each standing for the one at its place in the other ("template <typename
 // N> requires (std::is_integral_v<N>)" declared and then defined).
 static bool clauses_alike(Sema* s, u32 a_tok, u32 a_end, const Deduction& da, u32 b_tok, u32 b_end, const Deduction& db,
-                          const u32* a_names = nullptr, const u32* b_names = nullptr, u32 name_count = 0) {
+                          const u32* a_own = nullptr, const u32* b_own = nullptr, u32 own_count = 0) {
     const Parser* p = s->p;
     if (a_end <= a_tok || b_end <= b_tok || a_end - a_tok > 1024 || b_end - b_tok > 1024) return false;
     // (What may be written between the clause and the name in one declaration and not in
@@ -4736,13 +4736,20 @@ static bool clauses_alike(Sema* s, u32 a_tok, u32 a_end, const Deduction& da, u3
         if (x.kind != y.kind) return false;
         if (x.kind == Tok::Identifier) {
             if (x.ident == y.ident) continue;
+            // (A name after "::" is another scope's, no parameter: "std::deque<T>& deque" and "std::list<T>& list".)
+            if (tok_is(s, i - 1, Tok::ColonColon) || tok_is(s, j - 1, Tok::ColonColon)) return false;
             bool matched = false;
             for (u32 k = 0; k < da.count && !matched; ++k) {
                 matched = p->decls.data[da.params[k]].name == x.ident && p->decls.data[db.params[k]].name == y.ident;
             }
             // (The names of the function's own parameters, which a declaration may spell
             // differently from its definition: the one at that place in the other.)
-            for (u32 k = 0; k < name_count && !matched; ++k) matched = a_names[k] == x.ident && b_names[k] == y.ident;
+            // (From where each is declared on: "deque<T>& deque" and "list<T>& list" differ in their types.)
+            for (u32 k = 0; k < own_count && !matched; ++k) {
+                const Decl& own_x = p->decls.data[a_own[k]];
+                const Decl& own_y = p->decls.data[b_own[k]];
+                matched = own_x.name == x.ident && own_y.name == y.ident && i >= own_x.tok && j >= own_y.tok;
+            }
             if (!matched) return false;
         } else if (x.kind >= Tok::Number && x.kind <= Tok::Utf32StringLiteral) {
             Temp temp = temp_begin(&s->scratch);
@@ -4819,22 +4826,22 @@ static bool params_written_alike(Sema* s, u32 a_fn, u32 b_fn, const Deduction& d
         }
         return untold;
     }
-    u32 a_names[32] = {};
-    u32 b_names[32] = {};
-    u32 names = 0;
-    for (u32 ca = p->decls.data[a_fn].first_child, cb = p->decls.data[b_fn].first_child; ca != 0 && cb != 0 && names < 32;) {
+    u32 a_own[32] = {};
+    u32 b_own[32] = {};
+    u32 own_count = 0;
+    for (u32 ca = p->decls.data[a_fn].first_child, cb = p->decls.data[b_fn].first_child; ca != 0 && cb != 0 && own_count < 32;) {
         if (p->decls.data[ca].kind != DeclKind::Param) {
             ca = p->decls.data[ca].next;
         } else if (p->decls.data[cb].kind != DeclKind::Param) {
             cb = p->decls.data[cb].next;
         } else {
-            a_names[names] = p->decls.data[ca].name;
-            b_names[names++] = p->decls.data[cb].name;
+            a_own[own_count] = ca;
+            b_own[own_count++] = cb;
             ca = p->decls.data[ca].next;
             cb = p->decls.data[cb].next;
         }
     }
-    return clauses_alike(s, a_open, a_close, da, b_open, b_close, db, a_names, b_names, names);
+    return clauses_alike(s, a_open, a_close, da, b_open, b_close, db, a_own, b_own, own_count);
 }
 
 static bool same_by_position(Sema* s, QualType x, QualType y, const Deduction& da, const Deduction& db, u32 depth);

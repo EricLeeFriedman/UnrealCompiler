@@ -3491,6 +3491,15 @@ static bool pack_names_base(Sema* s, u32 first, u32 end, Env env, const BaseSpec
     return false;
 }
 
+// The namespace's scope a function a block declares belongs to, [dcl.meaning]; 0 of any other.
+static u32 block_declaration_in(const Parser* p, u32 decl) {
+    const Decl& d = p->decls.data[decl];
+    if (d.parent == 0 || p->decls.data[d.parent].kind != DeclKind::Function) return 0;
+    u32 sc = d.scope;
+    while (sc != 0 && p->scopes.data[sc].kind != ScopeKind::Namespace) sc = p->scopes.data[sc].parent;
+    return sc;
+}
+
 void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, const Expr* args, u32 argc, bool reversed, bool friends_too,
                           const u32* friend_defs, u32 friend_def_count) {
     Sema* s = set->s;
@@ -3584,10 +3593,14 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
             // (An extern "C" function is one function whatever namespace declares it, [dcl.link]/6: "f" of two
             // namespaces a using-directive brings together.)
             bool c_function = (d.reserved & kDeclCLinkage) != 0;
-            for (u32 i = c_function ? 0 : from; i < set->list.count && type != 0 && !is_unresolved(s, type); ++i) {
+            // (Nor another than one a block in this namespace declared, found there already.)
+            for (u32 i = 0; i < set->list.count && type != 0 && !is_unresolved(s, type); ++i) {
                 const Candidate& have = set->list.data[i];
                 if (have.inherited || have.is_template || p->decls.data[have.decl].kind != DeclKind::Function) continue;
-                if (i < from && (!c_function || (p->decls.data[have.decl].reserved & kDeclCLinkage) == 0)) continue;
+                if (i < from && (!c_function || (p->decls.data[have.decl].reserved & kDeclCLinkage) == 0) &&
+                    (have.reversed != reversed || block_declaration_in(p, have.decl) != scope)) {
+                    continue;
+                }
                 QualType other = expr_decl_type(s, have.decl, have.inst);
                 // (Not one with another requires-clause: another function, "B& operator=(const B&)
                 // requires copyable<T> && trivial<T> = default;" beside one that copies by hand.)
@@ -4092,7 +4105,9 @@ static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 name, Str su
         s->local_operator_usings = 1;
         for (u32 x = 1; x < p->decls.count; ++x) {
             const Decl& d = p->decls.data[x];
-            if (d.kind != DeclKind::UsingDecl || !(d.flags & kDeclLocal) || d.name < kNameSpecial || d.target == 0) continue;
+            // (And a function the block itself declares, "extern void operator!(A);".)
+            const bool declares = d.kind == DeclKind::Function && d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::Function;
+            if (!(declares || (d.kind == DeclKind::UsingDecl && (d.flags & kDeclLocal) && d.target != 0)) || d.name < kNameSpecial) continue;
             s->operator_usings.push(BlockUsing{x, 0, 0, 0});
             s->local_operator_usings = 2;
         }
@@ -4103,7 +4118,7 @@ static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 name, Str su
         const Decl& d = p->decls.data[s->operator_usings.data[i].decl];
         if (d.parent != from || d.name != name || d.tok >= before) continue;
         if (suffix.len != 0 && !has_literal_suffix(s, s->operator_usings.data[i].decl, suffix)) continue;
-        if (using_reaches(s, &s->operator_usings.data[i], before)) out[count++] = d.target;
+        if (using_reaches(s, &s->operator_usings.data[i], before)) out[count++] = d.kind == DeclKind::UsingDecl ? d.target : s->operator_usings.data[i].decl;
     }
     return count;
 }

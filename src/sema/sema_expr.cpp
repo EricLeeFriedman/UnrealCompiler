@@ -5036,6 +5036,7 @@ static bool super_member(Typer* t, u32 ident, u32* decl, u32* inst) {
     return true;
 }
 
+static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* inst, bool* none = nullptr);
 bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
     Sema* s = t->s;
     // A qualified name is looked up in what its qualifier names, whether or not the parser
@@ -5050,7 +5051,8 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
             // ("&A::operator()", "&A::operator==": the operator function's name.)
             u32 ident = named_at == n.tok ? operator_name_at(s, n.tok) : 0;
             // ("&A::operator int": the conversion function, the name being the word, or the type after it.)
-            bool conversion = ident == 0 && kw_at(s, end) == Kw::operator_ && (end == n.tok || end + 1 == n.tok) && operator_name_at(s, end) == 0;
+            // ("&A::operator struct S": its name ends at the tag's.)
+            bool conversion = ident == 0 && kw_at(s, end) == Kw::operator_ && n.tok >= end && n.tok - end <= 8 && operator_name_at(s, end) == 0;
             if (conversion) ident = kNameConversion;
             if ((named_at != n.tok && !conversion) || (ident == 0 && (name.kind != Tok::Identifier || name.reserved != 0))) return false;
             if (ident == 0) ident = name.ident;
@@ -5107,6 +5109,8 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
                     }
                     return false;
                 }
+                // ("&A::operator T": the conversion function to T, of several.)
+                if (conversion && conversion_named(t, end, Entity{c.a, c.d}, decl, inst)) return true;
                 Found found = lookup_in_class(s, c.a, c.d, ident, decl, inst, &why, 0);
                 if (found == Found::No) {
                     t->invalid = true;
@@ -6202,12 +6206,13 @@ QualType context_type_named(Typer* t, u32 ident) {
 
 // The conversion function "operator T" written at `op_tok` names, of class `cls` or of a base:
 // the one to the type written. *none is set where the class and its bases certainly have none to it.
-static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* inst, bool* none = nullptr) {
+static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* inst, bool* none) {
     Sema* s = t->s;
     const Parser* p = s->p;
     u32 end = op_tok + 1;
     u32 limit = p->toks.count;
-    while (end < limit && !tok_is(s, end, Tok::LParen)) {
+    // (The type's end: the call's "(", or, of an address "&A::operator T", what ends the expression.)
+    while (end < limit && !tok_is(s, end, Tok::LParen) && !tok_is(s, end, Tok::Semi) && !tok_is(s, end, Tok::RParen) && !tok_is(s, end, Tok::Comma)) {
         u32 after = tok_is(s, end, Tok::Less) ? skip_template_args(s, end) : 0;
         end = after != 0 ? after : end + 1;
         if (end > op_tok + 64) return false;
@@ -11733,6 +11738,13 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                     member_type = lvalue(canonical(s, declared));
                 }
                 if (member_type.type == 0 || is_unresolved(s, member_type.type)) return unknown();
+                if (d.kind == DeclKind::Function && d.name == kNameConversion) {
+                    // (A conversion function's type has no result of its own: it gives what it converts to.)
+                    const QualType converts_to = conversion_target(s, decl, inst);
+                    const Type ft = canonical_type(s, member_type.type);
+                    if (converts_to == 0 || is_unresolved(s, converts_to) || ft.kind != TypeKind::Function) return unknown();
+                    member_type = lvalue(type_function(s, converts_to, nullptr, 0, ft.flags));
+                }
                 // (Of a function that takes the object as its first parameter, "&S::f" of "f(this S&)":
                 // a pointer to a function that takes it as any other argument.)
                 if (d.kind == DeclKind::Function && has_explicit_object_param(p, decl)) return prvalue(type_pointer(s, member_type.type));
@@ -21716,10 +21728,12 @@ bool body_co_return(Typer* t, u32 node, CoCall* out) {
     if (n.kind != NodeKind::CoReturn) return false;
     Coroutine co = {};
     if (!body_coroutine(t, &co)) return false;
-    Expr operand = n.first != 0 ? type_expr(t, n.first, 0) : Expr{};
+    // ("co_return {a, b};": a list, given to return_value.)
+    const bool listed = n.first != 0 && s->p->nodes.data[n.first].kind == NodeKind::InitList;
+    Expr operand = listed ? list_argument(t, n.first, 0) : n.first != 0 ? type_expr(t, n.first, 0) : Expr{};
     if (n.first != 0 && (operand.type == 0 || is_unresolved(s, operand.type))) return false;
     const Type oc = n.first != 0 ? canonical_type(s, operand.type) : Type{};
-    if (n.first == 0 || (oc.kind == TypeKind::Builtin && oc.builtin == Builtin::Void)) {
+    if (n.first == 0 || (!listed && oc.kind == TypeKind::Builtin && oc.builtin == Builtin::Void)) {
         *out = co.return_void;
         return out->fn != 0;
     }

@@ -1,0 +1,40 @@
+// A pointer to a member of a class that is only declared where one is first needed whole has the general representation for good.
+struct A0 { int pad; virtual int vv() { return 9; } }; struct A1 { int a1; int g1() { return a1; } };
+struct S1; struct K1 { int S1::*d; int (S1::*f)(); int k; };
+struct S1 : A1 { int x; int h() { return x + 1; } virtual int v() { return x + 2; } };
+struct S2; typedef int (S2::*M2)(int); struct K2 { M2 m; M2 arr[2]; int z; };
+struct S2 : A0, A1 { int y; int q(int k) { return y + k; } int vv() override { return y * 2; } int w(int k) { return a1 * k; } };
+struct S3; int call3(S3& s, int (S3::*f)(), int S3::*d);
+struct Q3 { int S3::*d; }; struct S3 : virtual A1 { int e; int u() { return e + a1; } };
+int call3(S3& s, int (S3::*f)(), int S3::*d) { return (s.*f)() * 10 + s.*d; }
+K1 gk = { &S1::x, &S1::h, 5 }; K2 gk2 = { &S2::q, { &S2::q, &S2::w }, 7 };
+int S1::*gz = 0; int (S1::*gb)() = &S1::g1; int S1::*gd = &S1::a1;
+struct V4; struct K4 { int V4::*d; }; struct V4 : A0 { int s; }; 
+int t1() { S1 s; s.x = 3; s.a1 = 4; K1 k = { &S1::x, &S1::v, 1 }; int r = s.*k.d * 100 + (s.*k.f)() * 10; k.d = &S1::a1; k.f = &S1::h; return r * 100 + s.*k.d * 10 + (s.*k.f)(); }
+int t2() { S1 s; s.x = 3; s.a1 = 4; return s.*gk.d * 100 + (s.*gk.f)() * 10 + gk.k + (gz == nullptr) * 1000 + (s.*gb)() * 10000 + s.*gd * 100000; }
+int t3() { S2 s; s.y = 5; s.a1 = 6; K2 k = { &S2::q, { &S2::w, &S2::q }, 2 }; return (s.*k.m)(1) * 1000 + (s.*k.arr[0])(2) * 10 + (s.*gk2.arr[1])(1) + k.z; }
+int t4() { S3 s; s.e = 2; s.a1 = 3; return call3(s, &S3::u, &S3::e); }
+int t5() { int (S1::*n)() = nullptr; int S1::*m = nullptr; K1 k = {}; return (n == nullptr) + (m == nullptr) * 2 + (k.d == nullptr) * 4 + (k.f == nullptr) * 8 + (&S1::x == m) * 16 + (&S1::x == gk.d) * 32 + (gk.f == &S1::h) * 64 + (k.f != gk.f) * 128; }
+int t6() { S1 s; s.a1 = 8; int A1::*b = &A1::a1; int S1::*d = b; int (A1::*bf)() = &A1::g1; int (S1::*df)() = bf; return s.*d * 10 + (s.*df)(); }
+int t7() { S1 s; s.x = 1; s.a1 = 2; int S1::*xa = &S1::a1; auto pick = [xa](bool c) { return c ? &S1::x : xa; }; return s.*pick(true) * 10 + s.*pick(false); }
+int t8() { K4 k = { &V4::s }; V4 v; v.s = 5; v.pad = 6; int r = v.*k.d; k.d = &V4::pad; K4 z = {}; return r * 10 + v.*k.d + (z.d == nullptr) * 100 + (k.d ? 1000 : 0); }
+int t9() { static K1 sk = { &S1::x, &S1::v, 2 }; S1 s; s.x = 7; return s.*sk.d * 100 + (s.*sk.f)() + sizeof(K1) * 10000; }
+int t10() { constexpr int S1::*c = &S1::a1; static_assert(c != nullptr); static_assert(&S1::x != &S1::a1); S1 s; s.a1 = 6; return s.*c; }
+int t11() { S1 s; s.x = 4; int A1::*b = static_cast<int A1::*>(gd); s.a1 = 9; return s.*b; }
+template<int S1::*M> int tm(S1& s) { return s.*M; } template<int (S1::*M)()> int tf(S1& s) { return (s.*M)(); }
+int t12() { S1 s; s.x = 4; s.a1 = 5; return tm<&S1::x>(s) * 10 + tf<&S1::h>(s); }
+int run() {
+    if (t1() != 35044) return 1;
+    if (t2() != 441345) return 2;
+    if (t3() != 6128) return 3;
+    if (t4() != 52) return 4;
+    if (t5() != 239) return 5;
+    if (t6() != 88) return 6;
+    if (t7() != 12) return 7;
+    if (t8() != 1156) return 8;
+    if (t9() != 480709) return 9;
+    if (t10() != 6) return 10;
+    if (t11() != 9) return 11;
+    if (t12() != 45) return 12;
+    return 0;
+}

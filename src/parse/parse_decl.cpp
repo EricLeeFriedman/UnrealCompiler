@@ -1553,6 +1553,10 @@ bool parse_pointer_operators(Parser* p, bool* any) {
                 look_end(p, mark);
                 return true;
             }
+            // (What a pointer to a member of it is made of then depends on where one is first needed: see inheritance_model.)
+            u32 cls = n.decl;
+            if (cls != 0 && p->decls.data[cls].kind == DeclKind::Typedef) cls = p->decls.data[cls].target;
+            if (cls != 0 && p->decls.data[cls].kind == DeclKind::Class && p->decls.data[cls].own_scope == 0) p->early_members.push(PackChange{p->pos, cls});
             bump(p);
             bump(p);
             look_keep(p, mark);

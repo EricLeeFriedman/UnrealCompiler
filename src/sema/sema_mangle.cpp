@@ -928,11 +928,15 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 if (m->auto_value) {
                     put(m, str_lit("$M"));
                     if (!put_type(m, canonical(s, arg.type), false)) return false;
-                    put(m, '0');
                 } else {
-                    put(m, str_lit("$0"));
+                    put(m, '$');
                 }
+                // (In the unspecified inheritance model "G", and the pointer's other fields, both zero.)
+                u32 model = 0;
+                const bool unspecified = vt.kind == TypeKind::MemberPointer && inheritance_model(s, vt.b, &model) && model == 3;
+                put(m, unspecified ? 'G' : '0');
                 put_number(m, static_cast<i64>(arg.value));
+                if (unspecified) put(m, str_lit("A@A@"));
                 return true;
             }
             if (arg.reserved == kArgUuid) {
@@ -1118,7 +1122,15 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 // (Of a class with the multiple or the virtual inheritance model "$HA@" and "$IA@A@".)
                 u32 model = 0;
                 const bool function = type_of(s, canonical(s, vt.a)).kind == TypeKind::Function;
-                if (function && !m->auto_value && inheritance_model(s, vt.b, &model) && (model == 1 || model == 2)) {
+                const bool told = inheritance_model(s, vt.b, &model);
+                if (told && model == 3) {
+                    // (Of the unspecified one: every field, the last of them -1.)
+                    put(m, m->auto_value ? str_lit("$M") : str_lit("$"));
+                    if (m->auto_value && !put_type(m, canonical(s, arg.type) & ~kQualMask, false)) return false;
+                    put(m, function ? str_lit("JA@A@?0") : str_lit("GA@A@?0"));
+                    return true;
+                }
+                if (function && !m->auto_value && told && (model == 1 || model == 2)) {
                     put(m, model == 1 ? str_lit("$HA@") : str_lit("$IA@A@"));
                     return true;
                 }

@@ -460,6 +460,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->diag_changes.init(&p->arena);
     p->optimize_changes.init(&p->arena);
     p->ptms.init(&p->arena);
+    p->early_members.init(&p->arena);
     p->pragma_unused.init(&p->arena);
     p->vtordisp_value = 0;
     p->vtordisp_depth = 0;

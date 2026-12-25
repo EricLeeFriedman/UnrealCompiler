@@ -12090,8 +12090,9 @@ static bool member_function_arg(Sema* s, u32 decl, u32 inst, TArg* out) {
     if (!sema_size_align(s, pointer, &size, &align, &why)) return false;
     if (size != 8) {
         // (Of a class with more than one base and no virtual one: the function and a "this"
-        // adjustment, which the generator works out, "&T::Reset" of a class with two bases.)
-        const RecordLayout* layout = size == 16 ? sema_type_layout(s, cls, &why) : nullptr;
+        // adjustment, which the generator works out, "&T::Reset" of a class with two bases. And two fields more, both zero, in the
+        // unspecified inheritance model.)
+        const RecordLayout* layout = size == 16 || size == 24 ? sema_type_layout(s, cls, &why) : nullptr;
         if (layout == nullptr || layout->vbase_count != 0) return false;
     }
     *out = {};

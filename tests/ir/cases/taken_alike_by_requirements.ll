@@ -83,6 +83,21 @@ L0:
   ret i32 2097151
 }
 
+define dso_local i32 @"?t0@kc@@YAHXZ"() {
+L0:
+  ret i32 59
+}
+
+define dso_local i32 @"?t1@kc@@YAHXZ"() {
+L0:
+  ret i32 59
+}
+
+define dso_local i32 @"?t2@kc@@YAHXZ"() {
+L0:
+  ret i32 63
+}
+
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %t0 = call i32 @"?t0@ka@@YAHXZ"()
@@ -175,6 +190,24 @@ L28:
 L29:
   ret i32 15
 L30:
+  %t30 = call i32 @"?t0@kc@@YAHXZ"()
+  %t31 = icmp ne i32 %t30, 59
+  br i1 %t31, label %L31, label %L32
+L31:
+  ret i32 16
+L32:
+  %t32 = call i32 @"?t1@kc@@YAHXZ"()
+  %t33 = icmp ne i32 %t32, 59
+  br i1 %t33, label %L33, label %L34
+L33:
+  ret i32 17
+L34:
+  %t34 = call i32 @"?t2@kc@@YAHXZ"()
+  %t35 = icmp ne i32 %t34, 63
+  br i1 %t35, label %L35, label %L36
+L35:
+  ret i32 18
+L36:
   ret i32 0
 }
 

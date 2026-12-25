@@ -407,6 +407,16 @@ void put_value(Sema* s, Buf* out, const TArg& arg, u8 brief) {
             return;
         }
     }
+    if (arg.reserved == kArgVariable) {
+        // "&N" for a pointer's, the variable's name for a reference's.
+        const u32 var = static_cast<u32>(arg.value);
+        const u32 name = p->decls.data[var].name;
+        if (name != 0 && name < kNameSpecial) {
+            if (c.kind == TypeKind::Pointer) put(out, "&");
+            put_qualified(s, out, var, static_cast<u32>(arg.value >> 32), false, false);
+            return;
+        }
+    }
     if (arg.reserved == kArgFloating) {
         // The fewest digits that say it, with a point or an exponent: "1.5F", "100.0".
         double value = 0;
@@ -1661,7 +1671,7 @@ u32 sema_print_type_cxx(Sema* s, QualType t, char* out, u32 cap) {
 
 u32 sema_print_template_argument_cxx(Sema* s, const TArg& arg, char* out, u32 cap) {
     // (An address, "&N", is not read back from the value: not written rather than written wrong.)
-    if (arg.kind == ArgKind::Value && arg.type != 0 && arg.reserved != kArgFunction) {
+    if (arg.kind == ArgKind::Value && arg.type != 0 && arg.reserved != kArgFunction && arg.reserved != kArgVariable) {
         const TypeKind kind = canonical_type(s, arg.type).kind;
         if (kind != TypeKind::Builtin && kind != TypeKind::Enum) return 0;
     }

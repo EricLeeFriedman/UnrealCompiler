@@ -23475,7 +23475,7 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, Arena* arena) {
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }
 
-Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena) {
+static Str written_pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena) {
     const Parser* p = s->p;
     if (fn != 0 && inst == 0) return plain_pretty_function_text(s, fn, arena);
     if (fn == 0 || inst == 0) return Str{};
@@ -23617,6 +23617,122 @@ Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena) {
         }
     }
     put(str_lit("]"));
+    return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
+}
+
+// In instance `inst` of a template, as clang-cl writes it: the declaration with the template's own parameters' names,
+// "void ns::S<int *>::m(const T &) const [T = int *]".
+Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena) {
+    const Parser* p = s->p;
+    if (fn != 0 && inst == 0) return plain_pretty_function_text(s, fn, arena);
+    if (fn == 0 || inst == 0) return Str{};
+    // (One with no parameters, its result's words as written: what type names are read from.)
+    if (const Str written = written_pretty_function_text(s, fn, inst, arena); written.len != 0) return written;
+    const Decl& d = p->decls.data[fn];
+    const char* operator_text = d.name >= kNameSpecial ? operator_name_text(d.name) : nullptr;
+    if (d.kind != DeclKind::Function || (d.flags & (kDeclSpecialization | kDeclLambda | kDeclLocal)) || d.name == 0 ||
+        (d.name >= kNameSpecial && operator_text == nullptr && d.name != kNameConstructor && d.name != kNameDestructor)) {
+        return Str{};
+    }
+    // The instances the function is in, the innermost first.
+    u32 chain[8] = {};
+    u32 depth = 0;
+    for (u32 at = inst; at != 0; at = s->insts.data[at].parent) {
+        if (depth == 8 || (s->insts.data[at].flags & (kInstDependent | kInstRaw)) || s->insts.data[at].tmpl == 0) return Str{};
+        chain[depth++] = at;
+    }
+    const bool member = d.scope > 1 && p->scopes.data[d.scope].kind == ScopeKind::Class;
+    const bool structor = d.name == kNameConstructor || d.name == kNameDestructor;
+    const QualType type = decl_type_written(s, fn);
+    const Type ft = type != 0 ? type_of(s, type_of(s, type).canonical) : Type{};
+    if (ft.kind != TypeKind::Function || (ft.flags & (kTypeVariadic | kTypeVolatile | kTypeRefLValue | kTypeRefRValue)) || (!structor && ft.a == 0)) return Str{};
+    u64 start = arena->pos;
+    auto put = [&](Str text) { std::memcpy(arena_push(arena, text.len, 1), text.data, text.len); };
+    bool ok = true;
+    auto put_printed = [&](const char* printed, u32 len) {
+        bool good = len != 0 && len < 512;
+        for (u32 c = 0; c < len && good; ++c) good = printed[c] != '?' && printed[c] != '`';
+        if (good) put(Str{printed, len});
+        ok = ok && good;
+    };
+    auto put_type = [&](QualType t) {
+        char printed[512];  // plain-data-ok: filled up to `len`
+        put_printed(printed, sema_print_type_cxx(s, t, printed, sizeof(printed)));
+    };
+    const u32 declared = member ? member_declaration(s, fn, inst) : fn;
+    if (declared == 0) return Str{};
+    if (member && has_specifier(s, declared, Kw::static_)) put(str_lit("static "));
+    if (member && has_specifier(s, declared, Kw::virtual_)) put(str_lit("virtual "));
+    if (!structor) {
+        put_type(ft.a);
+        put(str_lit(" "));
+    }
+    Str class_name = {};
+    if (member) {
+        // The class as its instance is written, "ns::S<int *>".
+        const u32 owner = p->scopes.data[d.scope].owner;
+        const bool member_template = p->decls.data[s->insts.data[inst].tmpl].kind == DeclKind::FunctionTemplate;
+        const u32 class_inst = member_template ? s->insts.data[inst].parent : inst;
+        put_type(type_record(s, tag_key(s, owner), class_inst));
+        put(str_lit("::"));
+        class_name = p->decls.data[owner].name != 0 && p->decls.data[owner].name < kNameSpecial ? ident_text(s, p->decls.data[owner].name) : Str{};
+    } else {
+        u32 spaces[16] = {};
+        u32 count = 0;
+        for (u32 sc = d.scope; sc > 1; sc = p->scopes.data[sc].parent) {
+            const u32 owner = p->scopes.data[sc].owner;
+            if (p->scopes.data[sc].kind != ScopeKind::Namespace || owner == 0 || count == 16 || (p->decls.data[owner].flags & kDeclInline)) {
+                arena_reset_to(arena, start);
+                return Str{};
+            }
+            spaces[count++] = owner;
+        }
+        for (u32 i = count; i-- > 0;) {
+            const Decl& scope = p->decls.data[spaces[i]];
+            put(scope.name == 0 || scope.name == kNameAnonNamespace ? str_lit("(anonymous namespace)") : ident_text(s, scope.name));
+            put(str_lit("::"));
+        }
+    }
+    if (structor) {
+        ok = ok && class_name.len != 0;
+        if (d.name == kNameDestructor) put(str_lit("~"));
+        put(class_name);
+    } else if (operator_text != nullptr) {
+        put(str_lit("operator"));
+        put(str_from_cstr(operator_text));
+    } else {
+        put(ident_text(s, d.name));
+    }
+    put(str_lit("("));
+    for (u32 i = 0; i < ft.c; ++i) {
+        if (i != 0) put(str_lit(", "));
+        put_type(s->type_lists.data[ft.b + i]);
+    }
+    put(str_lit(")"));
+    if (ft.flags & kTypeConst) put(str_lit(" const"));
+    // " [T = int, N = 3]": every parameter around it, the outermost first. (One with no name is left out.)
+    bool any = false;
+    for (u32 c = depth; c-- > 0 && ok;) {
+        const Inst in = s->insts.data[chain[c]];
+        u32 params[32];  // plain-data-ok: template_params fills `count`
+        const u32 count = template_params(s, in.tmpl, params, 32);
+        ok = count == in.bind_count;
+        for (u32 i = 0; i < count && ok; ++i) {
+            const Decl& pd = p->decls.data[params[i]];
+            if (pd.name == 0 || pd.name >= kNameSpecial) continue;
+            put(any ? str_lit(", ") : str_lit(" ["));
+            any = true;
+            put(ident_text(s, pd.name));
+            put(str_lit(" = "));
+            char printed[512];  // plain-data-ok: filled up to `len`
+            put_printed(printed, sema_print_template_argument_cxx(s, s->targs.data[in.first_bind + i], printed, sizeof(printed)));
+        }
+    }
+    if (any) put(str_lit("]"));
+    if (!ok) {
+        arena_reset_to(arena, start);
+        return Str{};
+    }
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }
 

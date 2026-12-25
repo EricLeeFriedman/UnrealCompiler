@@ -1659,6 +1659,30 @@ u32 sema_print_type_cxx(Sema* s, QualType t, char* out, u32 cap) {
     return len;
 }
 
+u32 sema_print_template_argument_cxx(Sema* s, const TArg& arg, char* out, u32 cap) {
+    // (An address, "&N", is not read back from the value: not written rather than written wrong.)
+    if (arg.kind == ArgKind::Value && arg.type != 0 && arg.reserved != kArgFunction) {
+        const TypeKind kind = canonical_type(s, arg.type).kind;
+        if (kind != TypeKind::Builtin && kind != TypeKind::Enum) return 0;
+    }
+    if (arg.kind == ArgKind::Pack) {
+        for (u32 i = 0; i < pack_count(arg); ++i) {
+            const TArg& element = s->targs.data[pack_first(arg) + i];
+            if (element.kind == ArgKind::Value && element.type != 0 && canonical_type(s, element.type).kind != TypeKind::Builtin) return 0;
+        }
+    }
+    Temp temp = temp_begin(&s->scratch);
+    Buf b = buf_new(s);
+    bool first = true;
+    if (arg.kind == ArgKind::Pack) put(&b, str_lit("<"));
+    put_arg(s, &b, arg, 2, &first);
+    if (arg.kind == ArgKind::Pack) put(&b, str_lit(">"));
+    u32 len = b.len < cap ? b.len : cap;
+    std::memcpy(out, b.data, len);
+    temp_end(temp);
+    return len;
+}
+
 u32 sema_print_debug_name(Sema* s, QualType t, char* out, u32 cap) {
     Temp temp = temp_begin(&s->scratch);
     Buf b = buf_new(s);

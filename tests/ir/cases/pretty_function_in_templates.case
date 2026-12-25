@@ -1,0 +1,26 @@
+// __PRETTY_FUNCTION__ in a template's instance: the declaration with its parameters' names, then what each is.
+int c_sum(const char* p) {
+    int h = 0;
+    while (*p) h = h * 31 + *p++;
+    return h;
+}
+template <class T> int c_f(T) { return c_sum(__PRETTY_FUNCTION__); }
+template <class T, int N, class... R> int c_g(T*, R...) { return c_sum(__PRETTY_FUNCTION__); }
+namespace c_ns {
+template <class T> struct S {
+    int h;
+    S() : h(c_sum(__PRETTY_FUNCTION__)) {}
+    int m(const T&) const { return c_sum(__PRETTY_FUNCTION__); }
+    static int k(int) { return c_sum(__PRETTY_FUNCTION__); }
+    template <class U> int n(U) { return c_sum(__PRETTY_FUNCTION__); }
+};
+}
+template <int X> struct c_a {
+    int m() { return c_sum(__PRETTY_FUNCTION__); }
+};
+
+int run() {
+    c_ns::S<int*> s;
+    c_a<3> a;
+    return c_f(1) + c_g<int, 3, char, long>(nullptr, 'a', 2L) * 3 + s.h * 5 + s.m(nullptr) * 7 + s.k(1) * 11 + s.n(2.0) * 13 + a.m() * 17;
+}

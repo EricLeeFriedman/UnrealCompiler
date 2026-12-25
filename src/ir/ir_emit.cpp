@@ -2039,7 +2039,9 @@ Val constant(Emit* e, QualType type, u64 bits) {
     Val v = {};
     v.type = type;
     v.scalar = scalar_of(e->s, type);
-    if (bits == kNullDataMember && canonical_type(e->s, type).kind == TypeKind::MemberPointer) {
+    const Type ct = canonical_type(e->s, type);
+    // (A null pointer to a member function is all zeros; a data member's is kNullDataMember, its 0 an offset.)
+    if (ct.kind == TypeKind::MemberPointer && (bits == kNullDataMember || (bits == 0 && canonical_type(e->s, ct.a).kind == TypeKind::Function))) {
         v.text = zero_text(e->s, type, v.scalar);
         return v;
     }

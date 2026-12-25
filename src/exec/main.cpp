@@ -21,7 +21,7 @@
 #include "exec/sys.h"
 #include "exec/text.h"
 #include "exec/uba.h"
-#include "server/client.h"
+#include "server/errf.h"
 #include "server/os.h"
 
 #include <cstring>
@@ -54,7 +54,6 @@ static const char kUsage[] =
     "                     link run in two halves with a share step between them (not with --uba)\n"
     "  --no-workers       start our compiler for every file; without, a large build that uses our\n"
     "                     backend (ucc.cfg, UCC_BACKEND) keeps one process per job for all of its compiles\n"
-    "  --server <exe>     send compiles to the compile server, starting this one if none runs\n"
     "  --frontend <shim>  clang-cl compiles go to this ucc-shim, which compiles C++ files with our\n"
     "                     frontend and passes the rest to the build's clang-cl\n"
     "  --report <file>    write groups, PCHs and per-action timings as JSON\n"
@@ -82,7 +81,6 @@ struct Options {
     Str actions_path;
     Str report_path;
     Str history_path;
-    Str server_exe;
     Str frontend_shim;
     RunOptions run;
     UbaOptions uba;
@@ -134,8 +132,6 @@ static bool parse_options(Slice<Str> args, Options* options) {
                 return false;
         } else if (str_eq(arg, str_lit("--report")) && has_value) {
             options->report_path = args[++i];
-        } else if (str_eq(arg, str_lit("--server")) && has_value) {
-            options->server_exe = args[++i];
         } else if (str_eq(arg, str_lit("--frontend")) && has_value) {
             options->frontend_shim = args[++i];
         } else if (str_eq(arg, str_lit("--history")) && has_value) {
@@ -226,7 +222,6 @@ static int build(Arena* arena, const Options& options, Str path) {
     // having the C++ code wait for the objects.)
     IspcOnce ispc = {};
     if (!options.no_ispc_once) ispc = graph_ispc_once(graph, options.uba.binaries_dir.len == 0 && graph->actions.count >= kIspcMergeMinActions);
-    if (options.server_exe.len != 0) graph_route_to_server(graph);
     Str clang_cl = {};
     bool clang_cl_is_shim = false;
     u32 frontend = 0;
@@ -324,8 +319,7 @@ static int build(Arena* arena, const Options& options, Str path) {
             text.chars.clear();
         }
         if (options.profile) {
-            // Inherited by every compile, through the compile server too (it runs a compile with
-            // the environment of whoever sent it).
+            // Inherited by every compile.
             env_set(arena, str_lit("UCC_PROFILE"), str_lit("1"));
             profile_forget(arena, *graph);
         }
@@ -343,14 +337,6 @@ static int build(Arena* arena, const Options& options, Str path) {
         put_pch_images_summary(&text, images);
         print(text_str(&text));
         text.chars.clear();
-        CompileServer server = {};
-        if (options.server_exe.len != 0) {
-            // The shim's pipe, so builds through ucc-build and through the shim share one server.
-            server.endpoint = ucc::os_getenv(arena, "UCC_ENDPOINT");
-            if (server.endpoint.empty()) server.endpoint = ucc::os_default_endpoint(arena);
-            server.server_exe = ucc::os_from_utf8(arena, {reinterpret_cast<const u8*>(options.server_exe.data), options.server_exe.len});
-            runner.server = &server;
-        }
         // Not with agents, which take compiles as processes. (With LLVM, a clang.exe runs for every file anyway.)
         if (!options.no_workers && options.uba.binaries_dir.len == 0) runner.workers = compile_workers_begin(arena, graph, options.frontend_shim);
         // Opened after the environment is set: the agents' processes see this one's.
@@ -407,17 +393,6 @@ static int build(Arena* arena, const Options& options, Str path) {
                 put(&text, ", ");
                 put_u64(&text, stats.failed);
                 put(&text, " failed there and run here");
-            }
-            put_char(&text, '\n');
-        }
-        if (runner.server) {
-            put(&text, "ucc-build: the compile server ran ");
-            put_u64(&text, server.routed);
-            put(&text, " actions");
-            if (server.fallbacks != 0) {
-                put(&text, "; ");
-                put_u64(&text, server.fallbacks);
-                put(&text, " ran here because it could not take them");
             }
             put_char(&text, '\n');
         }

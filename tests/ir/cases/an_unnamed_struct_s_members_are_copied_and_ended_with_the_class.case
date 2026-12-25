@@ -1,0 +1,20 @@
+// The members of an unnamed struct that is a member are copied, assigned and ended with the class it is in.
+namespace n0 {
+int g; void lg(int k){ g = g*3+k; }
+struct L { int v=1; L(){lg(1);} L(const L&o):v(o.v){lg(2);} L& operator=(const L&){lg(3);return *this;} ~L(){lg(4);} };
+struct A { struct { L u; int w=1; }; int k=0; };
+struct B { struct { L u; int w=1; }; B(){} ~B(){lg(5);} };
+static int t1(){ g=0; {A a; A b(a); b=a;} return g; }
+static int t2(){ g=0; {B a[2];} return g; }
+static int t3(){ g=0; {A a; auto l=[a]{return 1;}; l();} return g; }
+static int t4(){ g=0; {A* a=new A[2]; delete[] a;} return g; }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    return static_cast<int>(h & 0x7fffffffu);
+}

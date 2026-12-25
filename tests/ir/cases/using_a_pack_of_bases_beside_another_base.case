@@ -1,0 +1,21 @@
+// "using Ts::operator()...;" names the bases the pack makes and not one written beside it, "struct Mixed : Z, Ts...", whose operator() would
+// otherwise be a better match.
+struct Z { int operator()(char) const { return 40; } int f(char) const { return 50; } };
+struct A { int operator()(int) const { return 1; } int f(int) const { return 5; } };
+struct B { int operator()(const char*) const { return 2; } int f(const char*) const { return 6; } };
+template<class T> struct Hold : T { int g(T*) const { return static_cast<int>(sizeof(T)) + 100; } };
+struct G { int g(void*) const { return 7; } };
+template<class... Ts> struct Mixed : Z, Ts... { using Ts::operator()...; using Ts::f...; };
+template<class... Ts> struct Held : G, Hold<Ts>... { using Hold<Ts>::g...; };
+int run() {
+    Mixed<A, B> m = {};
+    Held<A, B> h = {};
+    A a = {};
+    if (m('c') != 1 || m("c") != 2) return 1;
+    if (m.f('c') != 5 || m.f("c") != 6) return 2;
+    if (h.g(&a) != 101) return 3;
+    auto l = [](int) { return 8; };
+    Mixed<A> one = {};
+    (void)l;
+    return one('c') == 1 ? 0 : 4;
+}

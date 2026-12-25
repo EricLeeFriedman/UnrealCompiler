@@ -150,7 +150,7 @@ i32 slot_alloc(FnCg* c, u32 size) {
 // Free after this instruction. (Not in a function that calls setjmp: what was there when it was
 // called must still be there when it returns again.)
 void slot_free(FnCg* c, i32 slot, u32 size) {
-    if (!c->returns_twice && !is_incoming(slot)) c->dead_slots[size > 8].push(slot);
+    if (!c->returns_twice && slot >= 0) c->dead_slots[size > 8].push(slot);
 }
 
 }  // namespace
@@ -185,9 +185,112 @@ bool more_xmms(FnCg* c) {
     return true;
 }
 
-// A value in a temporary register moves to memory: nothing to do when it is there already.
+// Whether instruction `i` leaves what a load has read as it was.
+bool leaves_memory(FnCg* c, u32 i) {
+    const Inst& inst = c->insts[i];
+    if (inst.op == OP_LOAD) return !(inst.flags & (MEM_VOLATILE | MEM_ORDER));
+    if (inst.op >= OP_ADD && inst.op <= OP_BITCAST) return true;
+    switch (inst.op) {
+        case OP_GEP: case OP_PTRADD: case OP_ICMP: case OP_FCMP: case OP_SELECT: case OP_EXTRACTELEMENT: case OP_INSERTELEMENT: case OP_SHUFFLEVECTOR: return true;
+        case OP_CALL: break;
+        default: return false;
+    }
+    const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
+    const u32 which = called_intrinsic(c, call);
+    if (!which || (intrinsic_lane_kind(which) == LN_NONE && intrinsic_x86_registers(which) == ~0u)) return false;
+    const CallArg* args = reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS);
+    for (u32 k = 0; k < call->arg_count; k++) {
+        if (type_info(c, args[k].type).kind == TY_PTR) return false;
+    }
+    return true;
+}
+
+// Whether variable `var`, which is in its register now, can stay there until after instruction `last` of this block. Then it does.
+bool stays_in_home(FnCg* c, u32 var, u32 last) {
+    if (!c->piece_heads) return false;
+    VarPiece* own = nullptr;
+    for (u32 k = c->piece_heads[c->at]; k; k = c->pieces[k].next) {
+        VarPiece* piece = &c->pieces[k];
+        if (c->vars[piece->var].reg != c->vars[var].reg) continue;
+        if (piece->way) return false;
+        if (piece->var == var && piece->first <= c->inst && c->inst <= piece->last) own = piece;
+        else if (piece->first <= last + 1 && piece->last >= c->inst) return false;
+    }
+    if (own) own->last = max_of(own->last, last + 1);
+    return own != nullptr;
+}
+
+// The same for value `i`, which is no variable, as an argument of a function that is one block. No other value gets its register in this
+// block any more then.
+bool stays_in_temporary(FnCg* c, u32 i, u32 last) {
+    constexpr int ENOUGH = 4;  // general registers for the other temporaries
+    const Reg r = c->values[i].reg;
+    if (r == NO_REG || c->owner[r] != i + 1 || !(TEMP_GPRS & reg_bit(r)) || (c->lent && (c->lent[c->at] & reg_bit(r)))) return false;
+    if ((c->temps & reg_bit(r)) && std::popcount(c->temps & TEMP_GPRS) <= ENOUGH) return false;
+    for (u32 k = c->inst; k <= last; k++) {
+        if (registers_named(c, c->insts[k]) & reg_bit(r)) return false;
+    }
+    c->temps &= ~reg_bit(r);
+    return true;
+}
+
+// Whether the address `o` can be used up to instruction `last` of this block, and is no more than a register, a symbol or a place in the
+// frame, and a distance.
+bool simple_address(FnCg* c, Operand o, u32 last, Mem* out) {
+    i32 disp = 0;
+    while (is_value(o)) {
+        const Value& v = *value_of(c, o);
+        if ((v.flags & VF_FOLDED) || ((v.flags & VF_LAZY) && v.var)) {
+            const Fold fold = c->folds[v.var];
+            const i64 sum = i64{disp} + fold.disp;
+            if (fold.index || sum != static_cast<i32>(sum)) return false;
+            disp = static_cast<i32>(sum);
+            o = fold.base;
+            continue;
+        }
+        if (v.flags & VF_LAZY) {
+            if (is_incoming(v.slot)) return false;
+            *out = mem_plus(frame_mem(c, v.slot), disp);
+            return true;
+        }
+        const Reg r = home_reg(c, &v);
+        *out = mem_base(r != NO_REG ? r : v.reg, disp);
+        return r != NO_REG ? stays_in_home(c, v.var, last) : stays_in_temporary(c, op_payload(o) - 1, last);
+    }
+    if (op_kind(o) != OPK_GLOBAL || !symbol_is_plain(c, op_payload(o))) return false;
+    *out = mem_ref(ref_make(REF_SYMBOL, op_payload(o)), disp);
+    return true;
+}
+
+// Whether value `i`, a number or vector that this block has loaded, can be read again from where that was until its last use.
+bool is_still_there(FnCg* c, u32 i, LoadedFrom* out) {
+    const Value& v = c->values[i];
+    if (v.cls != C_XMM || (v.flags & VF_CROSS) || !c->last_use || c->returns_twice || (v.size != 4 && v.size != 8 && v.size != 16)) return false;
+    i32 at = 0;
+    const Operand twice = v.size == 16 ? loaded_twice(c, c->insts[i], &at) : 0;
+    const Inst& load = c->insts[twice ? op_payload(twice) - 1 : i];
+    if (load.op != OP_LOAD || (load.flags & (MEM_VOLATILE | MEM_ORDER | MEM_GS | MEM_FS))) return false;
+    if (type_info(c, load.type).store != v.size) return false;
+    const u32 last = c->last_use[i];
+    if (last < c->inst || last - i > 4 * LOOK_AHEAD) return false;
+    for (u32 k = i + 1; k <= last; k++) {
+        if (!leaves_memory(c, k) && !(k == last && c->insts[k].op == OP_STORE)) return false;
+    }
+    // (Asked last: its register is kept then.)
+    if (!simple_address(c, load.a, last, &out->m)) return false;
+    out->m = mem_plus(out->m, at);
+    out->aligned = !twice && is_aligned_16(c, load);
+    out->twice = twice != 0;
+    return true;
+}
+
+// A value in a temporary register moves to memory: nothing to do when it is there already, or still where it was loaded from.
 void spill(FnCg* c, Reg r) {
     Value* v = &c->values[c->owner[r] - 1];
+    if (LoadedFrom from = {}; !(v->flags & VF_IN_MEM) && v->slot == NO_SLOT && is_still_there(c, c->owner[r] - 1, &from)) {
+        v->slot = loaded_slot(c->loaded_from.push(from));
+        v->flags |= VF_IN_MEM;
+    }
     if (!(v->flags & VF_IN_MEM)) {
         if (v->slot == NO_SLOT) v->slot = slot_alloc(c, v->size);
         x_store(&c->a, v->size, frame_mem(c, v->slot), r);
@@ -204,21 +307,16 @@ u32 used_last(FnCg* c, u32 set) {
     u32 left = set;
     // The values an instruction reads, those of the addresses and compares that are part of it too.
     auto look = [&](auto& self, u32 i, u32 depth) -> void {
-        const u32 first = c->operands.count;
-        inst_operand_slots(c->m, c->extra, const_cast<Inst*>(&c->insts[i]), &c->operands);
-        const u32 last = c->operands.count;
-        for (u32 k = first; k < last; k++) {
-            const Operand o = *c->operands.data[k];
-            if (!is_value(o)) continue;
-            const u32 at = op_payload(o) - 1;
+        each_operand(c->extra, &c->insts[i], [&](const Operand* o) {
+            if (!is_value(*o)) return;
+            const u32 at = op_payload(*o) - 1;
             const Value& v = c->values[at];
             if (v.flags & (VF_FOLDED | VF_LAZY | VF_DEFERRED)) {
                 if (depth < 3) self(self, at, depth + 1);
             } else if (v.reg != NO_REG && c->owner[v.reg] == at + 1 && (left & (left - 1))) {
                 left &= ~reg_bit(v.reg);
             }
-        }
-        c->operands.truncate(first);
+        });
     };
     for (u32 i = c->inst; i < end && (left & (left - 1)); i++) {
         if (!(c->values[i].flags & (VF_DEAD | VF_FOLDED | VF_LAZY | VF_DEFERRED))) look(look, i, 0);
@@ -226,7 +324,8 @@ u32 used_last(FnCg* c, u32 set) {
     // (One that is in memory already need not be written.)
     for (u32 k = left; k; k &= k - 1) {
         const u32 r = static_cast<u32>(std::countr_zero(k));
-        if (c->values[c->owner[r] - 1].flags & VF_IN_MEM) return 1u << r;
+        LoadedFrom from = {};
+        if ((c->values[c->owner[r] - 1].flags & VF_IN_MEM) || is_still_there(c, c->owner[r] - 1, &from)) return 1u << r;
     }
     return left & (0u - left);
 }
@@ -435,7 +534,9 @@ void peek_to(FnCg* c, Reg to, Operand o, TypeId t) {
         } else if (home != NO_REG) {
             move_reg(c, v->cls, v->size, to, home);
         } else if (v->flags & VF_IN_MEM) {
-            x_load(a, v->size, to, frame_mem(c, v->slot));
+            const Mem from = frame_mem(c, v->slot);
+            if (is_loaded_again(v->slot) && c->loaded_from.data[NO_SLOT - 1 - v->slot].twice) x_rm(a, X_MOVDDUP, to, from);
+            else x_load(a, v->size, to, from);
         } else {
             cg_fail(c, "a value that is used before it is made (instruction %u)", op_payload(o) - 1);
         }
@@ -641,11 +742,13 @@ bool is_free_to_call(FnCg* c, Reg r) {
     return true;
 }
 
-// Whether variables have `r`, which calls change, in this block, but none from where instruction `i` makes its value to where that is
-// used last: it may be in `r` as long.
+// Whether variables have `r` in this block, but none from where instruction `i` makes its value to where that is used last: it may be
+// in `r` as long. One that calls keep has to be that of a variable that ends here, as what else may be in it is not looked at.
 bool is_free_until_used(FnCg* c, Reg r, u32 i) {
+    if (!c->piece_heads || !c->last_use || (c->values[i].flags & VF_CROSS)) return false;
     const u32 lent = c->values[i].cls == C_XMM ? TEMP_XMMS : TEMP_GPRS;
-    if (!c->lent || !c->last_use || !(c->lent[c->at] & lent & reg_bit(r)) || (c->values[i].flags & VF_CROSS)) return false;
+    bool found = c->lent && (c->lent[c->at] & lent & reg_bit(r));
+    if (!found && (c->parts.count || (LENT & reg_bit(r)) || is_xmm(r) != (c->values[i].cls == C_XMM))) return false;
     const u32 last = c->last_use[i];
     if (last <= i || i != c->inst) return false;
     for (u32 k = c->piece_heads[c->at]; k; k = c->pieces[k].next) {
@@ -655,8 +758,9 @@ bool is_free_until_used(FnCg* c, Reg r, u32 i) {
         if (piece.first > last) continue;
         const bool starts_later = piece.first == last && c->vars[piece.var].inst == last && reads_first(c, last);
         if (piece.way || !(ended || starts_later)) return false;
+        found |= piece.last == i;
     }
-    return true;
+    return found;
 }
 
 Reg def_reg(FnCg* c, u32 i, Reg prefer) {
@@ -1630,9 +1734,10 @@ void write_var_places(FnCg* c, u32 shift) {
 
 constexpr u32 NO_FIELD = ~0u;  // as Fixup::offset: the jump was left out; as ValueRange::last: there is none
 constexpr u32 SHORT_BIT = 0x20000000;  // in Fixup::target, beside JUMP_BIT: the field is one byte
+constexpr u32 DEAD_BIT = 0x10000000;   // and: nothing comes to this jump
 
 u32 fixup_place(const FnCg* c, u32 target) {
-    u32 index = target & ~(LABEL_BIT | JUMP_BIT | SHORT_BIT);
+    u32 index = target & ~(LABEL_BIT | JUMP_BIT | SHORT_BIT | DEAD_BIT);
     return (target & LABEL_BIT) ? c->a.labels[index] : c->block_start[index];
 }
 
@@ -1642,6 +1747,7 @@ struct Edit {
     u8 size, new_size;
     bool is_pad;
     bool returns;      // a jump to the epilogue, which is copied to where the jump is
+    bool dead;         // a jump that nothing comes to
     u32 may_grow;      // how much the paddings and copied epilogues up to here can grow, all together
     i32 moved;         // how far what follows moves
 };
@@ -1665,6 +1771,36 @@ void follow_jumps(FnCg* c) {
             if (!next) break;
             fix.target = next | JUMP_BIT;
         }
+    }
+}
+
+// Marks the jumps that nothing comes to any more, now that others go straight to where they go: those after a jump that no jump and
+// no table has for its target.
+void find_dead_jumps(FnCg* c, const Array<Table>& tables, const Array<Case>& cases) {
+    if (c->eh || c->parts.count) return;
+    for (u32 b = 0; b < c->f->block_count; b++) {
+        if (c->block_flags[b] & BF_ADDRESS) return;
+    }
+    Array<Fixup*> found = {};
+    found.init(c->scratch);
+    u32 end = ~0u;  // of the jump before
+    for (Fixup& fix : c->a.fixups) {
+        if (!(fix.target & JUMP_BIT) || c->a.start[fix.offset - 1] != 0xE9) continue;
+        if (fix.offset - 1 == end) found.push(&fix);
+        end = fix.offset + 4;
+    }
+    if (!found.count) return;
+    bool* wanted = push_array_zero<bool>(c->scratch, found.count);
+    auto want = [&](u32 target) {
+        const u32 at = fixup_place(c, target) + 1;
+        Fixup** it = std::lower_bound(found.begin(), found.end(), at, [](const Fixup* fix, u32 offset) { return fix->offset < offset; });
+        if (it != found.end() && (*it)->offset == at) wanted[it - found.begin()] = true;
+    };
+    for (const Fixup& fix : c->a.fixups) want(fix.target);
+    for (const Case& one : cases) want(one.target);
+    for (const Table& table : tables) want(table.otherwise);
+    for (u32 n = 0; n < found.count; n++) {
+        if (!wanted[n]) found[n]->target |= DEAD_BIT;
     }
 }
 
@@ -1697,7 +1833,7 @@ void shorten_jumps(FnCg* c, u32 after) {
         for (; pad < c->pads.count && c->pads[pad].offset < before; pad++) {
             u32 size = c->pads[pad].size;
             may_grow += LOOP_ALIGN - 1 - size;
-            edits[count++] = Edit{c->pads[pad].offset + size, static_cast<u8>(size), static_cast<u8>(size), true, false, may_grow, 0};
+            edits[count++] = Edit{c->pads[pad].offset + size, static_cast<u8>(size), static_cast<u8>(size), true, false, false, may_grow, 0};
         }
     };
     for (const Fixup& fix : a->fixups) {
@@ -1705,9 +1841,10 @@ void shorten_jumps(FnCg* c, u32 after) {
         add_pads(fix.offset);
         u8 size = a->start[fix.offset - 1] == 0xE9 ? 5 : 6;
         // (Not the last of them, which is left out or a jump to the next bytes.)
-        const bool returns = copied && size == 5 && fix.offset + 4 != epilogue && goes_to(c, fix.target, c->epilogue);
+        const bool dead = (fix.target & DEAD_BIT) != 0;
+        const bool returns = !dead && copied && size == 5 && fix.offset + 4 != epilogue && goes_to(c, fix.target, c->epilogue);
         if (returns && epilogue_size > size) may_grow += epilogue_size - size;
-        edits[count++] = Edit{fix.offset + 4, size, size, false, returns, may_grow, 0};
+        edits[count++] = Edit{fix.offset + 4, size, size, false, returns, dead, may_grow, 0};
     }
     if (count == pad) return;
     add_pads(~0u);
@@ -1722,8 +1859,10 @@ void shorten_jumps(FnCg* c, u32 after) {
         while (edits[k].is_pad) k++;
         Edit* e = &edits[k++];
         u32 to = fixup_place(c, fix.target), n = edits_before(to);
+        u32 next = e->end;
+        for (u32 d = k; d < count && edits[d].dead && edits[d].end - edits[d].size == next; d++) next = edits[d].end;
         // One to what comes next is left out. (Not after a call that may throw: handlers go by the address it returns to.)
-        if (e->size == 5 && to == e->end && !returns_at(c, e->end - e->size)) {
+        if (e->dead || (e->size == 5 && (to == e->end || to == next) && !returns_at(c, e->end - e->size))) {
             fix.offset = NO_FIELD;
             e->new_size = 0;
             any = true;
@@ -1840,7 +1979,10 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     u32 shift = asm_at(&prologue);
     if (!c->keeps_places) {
         turn_loops(c);
-        if (!keeps_variables(c)) follow_jumps(c);
+        if (!keeps_variables(c)) {
+            follow_jumps(c);
+            find_dead_jumps(c, tables, cases);
+        }
         shorten_jumps(c, shift);
     }
     // Tables go after the code, four bytes for each value: how far its block is from the table.
@@ -2086,7 +2228,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
         c.dead_slots[k].init(c.scratch);
     }
     c.aliases.init(c.scratch);
-    c.operands.init(c.scratch);
+    c.loaded_from.init(c.scratch);
     c.epilogue_fields.init(c.scratch);
     c.parts.init(c.scratch);
     c.eh_calls.init(c.scratch);

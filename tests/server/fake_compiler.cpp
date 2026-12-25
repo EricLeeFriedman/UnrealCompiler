@@ -1,6 +1,6 @@
 // Stands in for clang-cl in the end-to-end test. It records exactly how it was run (arguments,
 // working directory, one environment variable) in its output file and on stdout/stderr, so the
-// test can check that a run through the server is indistinguishable from a direct run.
+// test can check that a run through the shim is indistinguishable from a direct run.
 //
 //   --out FILE       write the record to FILE (relative to the working directory)
 //   --exit N         exit with code N

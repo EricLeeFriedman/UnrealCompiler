@@ -395,6 +395,16 @@ __LINE__
 ---- inc/a.h
 __LINE__ __FILE__ __INCLUDE_LEVEL__ __BASE_FILE__
 
+==== line_directive_reads_the_escapes_of_its_file
+#line 5 "a\\b\"q"
+__FILE__
+#line __LINE__ __FILE__
+__LINE__ __FILE__
+#line __LINE__ __FILE__
+__LINE__ __FILE__
+# 9 "D:\\q\101\x42\t."
+__LINE__ __FILE__
+
 ==== counter_and_date
 __COUNTER__ __COUNTER__
 #define C __COUNTER__

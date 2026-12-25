@@ -699,8 +699,6 @@ def cmd_time(args) -> int:
             command = [*ubt, f"-Actions={for_ubt}", *ubt_tail]
         else:
             command = [args.ucc_build, "run", str(plans[toolchain]), "--quiet", "--history", str(work / f"history-{toolchain}.txt")]
-            if args.server and toolchain != "ours":
-                command += ["--server", args.server]
         runs.append((spec, command, plan_outputs(plans[toolchain])))
 
     results: Dict[str, Any] = {"jobs": args.jobs, "repeats": args.repeats, "files": [j["name"] for j in jobs],
@@ -835,7 +833,6 @@ def main() -> int:
     parser.add_argument("--quick-cache", default=str(REPO / "bench-results" / "quick-cache"))
     parser.add_argument("--ucc-frontend", "--sema-dump", default=str(REPO / "build" / "release" / "bin" / ("ucc-frontend.exe" if os.name == "nt" else "ucc-frontend")))
     parser.add_argument("--ucc-build", default=str(REPO / "build" / "default" / "src" / "exec" / "Release" / "ucc-build.exe"))
-    parser.add_argument("--server", default=None, help="ucc-build sends the clang-cl and cl compiles to this compile server")
     parser.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang++.exe", help="the LLVM backend for our modules")
     parser.add_argument("--ubt", default=str(REPO / "engine" / "Engine" / "Binaries" / "DotNET" / "UnrealBuildTool" / "UnrealBuildTool.exe"))
     parser.add_argument("--link-plan", default=str(REPO / "bench-results" / "executor-dev" / "clang-nonunity" / "actions.json"),

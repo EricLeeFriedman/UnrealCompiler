@@ -133,7 +133,7 @@ class EndToEndTests(unittest.TestCase):
         shim = str(self.root / "toolchain" / "bin" / f"clang-cl{EXE}")
         obj = self.root / "out" / "a.cpp.obj"
         obj.parent.mkdir(exist_ok=True)
-        env = dict(os.environ, UCC_DISABLE="1", UCC_VERBOSE="1")
+        env = dict(os.environ, UCC_VERBOSE="1")
         for _ in range(2):
             r = subprocess.run([shim, "@a.cpp.rsp"], cwd=src, capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 0, r.stderr)
@@ -168,7 +168,7 @@ class EndToEndTests(unittest.TestCase):
         # late.h is made after the PCH, in the folder the image listed, as UBT's ISPC headers are.
         (src / "use.cpp").write_text('#include "late.h"\nint use(Shape s) { return s.corners() + Exported().f() + LATE; }\n', encoding="utf-8")
         (src / "use.rsp").write_text(f'"use.cpp"\n{common}/I "{out}"\n/FI"{out / "Pch.h"}"\n/Fo"{out / "use.cpp.obj"}"\n', encoding="utf-8")
-        env = dict(os.environ, UCC_DISABLE="1", UCC_VERBOSE="1", UCC_KEEP_IR="1")
+        env = dict(os.environ, UCC_VERBOSE="1", UCC_KEEP_IR="1")
 
         r = subprocess.run([shim, "@pch.rsp"], cwd=src, capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -322,7 +322,7 @@ class EndToEndTests(unittest.TestCase):
                 text += "int broken( { }\n"  # our frontend gives up; clang-cl reports the error too
             (src / f"{name}.cpp").write_text(text, encoding="utf-8")
             (src / f"{name}.rsp").write_text(f'"{name}.cpp"\n/MD\n/O2\n/c\n/Fo"{out / (name + ".obj")}"\n', encoding="utf-8")
-        env = dict(os.environ, UCC_DISABLE="1", UCC_VERBOSE="1", UCC_KEEP_IR="1")
+        env = dict(os.environ, UCC_VERBOSE="1", UCC_KEEP_IR="1")
         for name in names[:3]:
             r = subprocess.run([shim, "--ucc-stage=ir", f"@{name}.rsp"], cwd=src, capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 0, r.stderr)
@@ -398,7 +398,7 @@ class EndToEndTests(unittest.TestCase):
                         "WorkingDirectory": str(src), "PrerequisiteActions": [1, 2, 3],
                         "ProducedItems": [str(out / "linked.lib"), str(out / "linked.exp")]})
         (self.root / "share-actions.json").write_text(json.dumps({"Actions": actions}), encoding="utf-8")
-        env = dict(os.environ, UCC_DISABLE="1", UCC_KEEP_IR="1")
+        env = dict(os.environ, UCC_KEEP_IR="1")
         r = subprocess.run([os.environ["UCC_TEST_BUILD"], "run", "--share-inline", "--jobs", "2", str(self.root / "share-actions.json")],
                            cwd=src, capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -418,7 +418,7 @@ class EndToEndTests(unittest.TestCase):
             "{ return __builtin_ia32_tpause(c, (unsigned)(t >> 32), (unsigned)t); }\n"
             "int spin(unsigned long long t) { return tp(0, t + 1024); }\n", encoding="utf-8")
         (src / "wait.rsp").write_text(f'"wait.cpp"\n-msse4.2\n-mwaitpkg\n/c\n/Fo"{out / "wait.cpp.obj"}"\n', encoding="utf-8")
-        r = subprocess.run([shim, "@wait.rsp"], cwd=src, capture_output=True, text=True, env=dict(os.environ, UCC_DISABLE="1", UCC_VERBOSE="1"))
+        r = subprocess.run([shim, "@wait.rsp"], cwd=src, capture_output=True, text=True, env=dict(os.environ, UCC_VERBOSE="1"))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("compiled by our frontend", r.stderr)
 
@@ -444,7 +444,7 @@ class EndToEndTests(unittest.TestCase):
         home = self.root / "home"
         obj = self.root / "out" / "a.cpp.obj"
         obj.parent.mkdir(exist_ok=True)
-        env = dict(os.environ, UCC_DISABLE="1", UCC_TEST_HOME=str(home))
+        env = dict(os.environ, UCC_TEST_HOME=str(home))
         r = subprocess.run([str(shim), "@a.cpp.rsp"], cwd=self.root / "src", capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(obj.exists())

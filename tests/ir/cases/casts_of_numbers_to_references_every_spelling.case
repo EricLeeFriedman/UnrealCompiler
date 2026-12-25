@@ -1,0 +1,42 @@
+// A number cast to a reference to a number of another type, const or to an rvalue: a temporary holds the converted value,
+// however the cast is written, "R(x)" and "R{x}" of a reference type R too, and of a bit-field. "(int&)x" reads the object.
+using CR = const int&;
+using MR = int&;
+using RR = long long&&;
+struct Bits { unsigned g : 3; int h : 4; };
+enum Plain { plain = 3 };
+enum class Scoped : int { a = 7 };
+
+const int& from_float = CR(2.5f);
+const int& from_short = CR(short(4));
+
+template <class R, class T> int read(T t) {
+    R r = R(t);
+    t = T();
+    return (int)r;
+}
+
+int run() {
+    int bad = 0;
+    float f = 2.5f;
+    short sh = 6;
+    if (MR(f) != 0x40200000) bad |= 1;
+    const int& a = CR(f);
+    f = 0;
+    if (a != 2) bad |= 2;
+    RR r = RR(sh);
+    sh = 1;
+    if (r != 6 || CR{sh} != 1) bad |= 4;
+    Bits x = {5, -3};
+    const long long& k = (const long long&)x.g;
+    x.g = 1;
+    if (k != 5 || static_cast<const long long&>(x.h) != -3) bad |= 8;
+    Plain p = plain;
+    Scoped s = Scoped::a;
+    if (CR(p) != 3 || CR(s) != 7) bad |= 16;
+    int i = 4;
+    if (&CR(i) != &i) bad |= 32;
+    if (read<CR>(3.5) != 3 || read<RR>(9.5f) != 9) bad |= 64;
+    if (from_float != 2 || from_short != 4) bad |= 128;
+    return bad;
+}

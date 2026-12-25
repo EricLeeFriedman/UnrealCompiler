@@ -10,7 +10,6 @@
       LICENSE.md                      UnrealCompiler's license (MIT)
       Win64/ucc-build.exe             the build scheduler UBT hands each build to
       Win64/ucc-ninja.exe             runs CMake's Ninja builds with that scheduler (docs/ninja.md)
-      Win64/ucc-server.exe            the compile server (optional, UCC_BUILD_ARGS=--server ...)
       Win64/toolchain/                Compiler=Ucc: laid out as an LLVM install, as UBT expects
         bin/ucc.exe                   our frontend (ucc-shim); UBT runs it as the Ucc compiler
         bin/ucc.cfg                   its settings: paths relative to it, cache under %LOCALAPPDATA%
@@ -131,7 +130,7 @@ def copy_llvm(llvm: Path, license_file: Path, toolchain: Path) -> str:
 def build_package(out: Path, build_dir: Path, config: str, version: str, llvm: Path, license_file: Path) -> None:
     toolchain = out / "Win64" / "toolchain"
     llvm_version = copy_llvm(llvm, license_file, toolchain)
-    for name in ("ucc-build", "ucc-ninja", "ucc-server"):
+    for name in ("ucc-build", "ucc-ninja"):
         shutil.copy2(find_program(build_dir, name, config), out / "Win64" / (name + ".exe"))
     shutil.copy2(find_program(build_dir, "ucc-shim", config), toolchain / "bin" / "ucc.exe")
     (toolchain / "bin" / "ucc.cfg").write_text(SHIM_CONFIG, newline="\r\n")

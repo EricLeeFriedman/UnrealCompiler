@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Check that compiling through the compile server changes nothing, and measure what it costs.
+"""Check that passing a compile through our driver changes nothing, and measure what it costs.
 
 Takes compile commands from a UBT compile database (tools\\bench\\bench.bat compile-db) and runs each
-one three ways:
+one two ways:
 
   direct    the real compiler, exactly as the database has it
-  shim      our driver with UCC_DISABLE=1: the shim starts the compiler itself (shim cost only)
-  server    our driver through the compile server (the full path)
+  shim      our driver, which starts the real compiler
+
+(For a toolchain without frontend = 1, whose compiles all go to the real compiler.)
 
 For every command it compares the exit code, stdout, stderr and every output file the compiler
 wrote, then times repeated runs to report the overhead per compile.
@@ -41,7 +42,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 WINDOWS = os.name == "nt"
 REPO_ROOT = Path(__file__).resolve().parents[2]
-MODES = ("direct", "shim", "server")
+MODES = ("direct", "shim")
 
 
 # --------------------------------------------------------------------------- pure helpers
@@ -104,7 +105,7 @@ class Run:
 
 
 class Checker:
-    def __init__(self, toolchain: Path, endpoint: Optional[str]):
+    def __init__(self, toolchain: Path):
         self.shim = toolchain / "bin" / ("clang-cl.exe" if WINDOWS else "clang-cl")
         cfg_path = toolchain / "bin" / "ucc.cfg"
         if not self.shim.is_file() or not cfg_path.is_file():
@@ -112,28 +113,9 @@ class Checker:
                              f"(run tools\\ubt\\install-toolchain.ps1 first)")
         cfg = read_config(cfg_path)
         self.real_compiler = Path(cfg["real_compiler"])
-        self.server = Path(cfg["server"]) if cfg.get("server") else None
-        self.endpoint = endpoint or cfg.get("endpoint")
 
-    def env(self, mode: str) -> Dict[str, str]:
-        env = {k: v for k, v in os.environ.items() if not k.startswith("UCC_")}
-        if self.endpoint:
-            env["UCC_ENDPOINT"] = self.endpoint
-        if mode == "shim":
-            env["UCC_DISABLE"] = "1"
-        elif mode == "server":
-            env["UCC_REQUIRE_SERVER"] = "1"
-        return env
-
-    def server_command(self, flag: str) -> subprocess.CompletedProcess:
-        cmd = [str(self.server), flag] + (["--endpoint", self.endpoint] if self.endpoint else [])
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-
-    def server_stats(self) -> Dict[str, str]:
-        if not self.server:
-            return {}
-        res = self.server_command("--stats")
-        return dict(line.split("=", 1) for line in res.stdout.split() if "=" in line) if res.returncode == 0 else {}
+    def env(self) -> Dict[str, str]:
+        return {k: v for k, v in os.environ.items() if not k.startswith("UCC_")}
 
     def run(self, mode: str, entry: Dict[str, Any], *, capture_outputs: bool) -> Run:
         _program, rest = split_command(entry["command"])
@@ -143,7 +125,7 @@ class Checker:
         command: Any = f'"{exe}"{rest}' if WINDOWS else [str(exe)] + shlex.split(rest)
         started_wall = time.time() - 2.0  # file time granularity slack
         start = time.perf_counter()
-        res = subprocess.run(command, cwd=entry["directory"], env=self.env(mode), capture_output=True)
+        res = subprocess.run(command, cwd=entry["directory"], env=self.env(), capture_output=True)
         wall = time.perf_counter() - start
         outputs: Dict[str, bytes] = {}
         if capture_outputs and output.parent.is_dir():
@@ -165,7 +147,7 @@ class Checker:
         row["output_bytes"] = sum(len(b) for b in first.outputs.values())
 
         verdicts = []
-        for mode in ("shim", "server"):
+        for mode in MODES[1:]:
             got = self.run(mode, entry, capture_outputs=True)
             problems = []
             if got.code != first.code:
@@ -199,20 +181,19 @@ class Checker:
         return row
 
 
-def summarize(rows: List[Dict[str, Any]], stats_before: Dict[str, str], stats_after: Dict[str, str]) -> Dict[str, Any]:
+def summarize(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     summary: Dict[str, Any] = {"commands": len(rows), "failed_compiles": sum(1 for r in rows if r["exit_code"] != 0)}
-    for mode in ("shim", "server"):
+    for mode in MODES[1:]:
         counts: Dict[str, int] = {}
         for r in rows:
             counts[r[f"{mode}_result"]] = counts.get(r[f"{mode}_result"], 0) + 1
         summary[f"{mode}_results"] = counts
-    summary["mismatches"] = [{"file": r["file"], "shim": r["shim_problems"], "server": r["server_problems"]}
-                             for r in rows if not r["ok"]]
+    summary["mismatches"] = [{"file": r["file"], "shim": r["shim_problems"]} for r in rows if not r["ok"]]
 
     timed = [r for r in rows if r["_times"]["direct"]]
     if timed:
         direct = [statistics.median(r["_times"]["direct"]) * 1000 for r in timed]
-        for mode in ("shim", "server"):
+        for mode in MODES[1:]:
             # Overhead per command: median of this mode minus median of direct, on the same command.
             deltas = [statistics.median(r["_times"][mode]) * 1000 - d for r, d in zip(timed, direct)]
             # Fastest run against fastest run: the least noisy estimate on a machine doing other work.
@@ -226,36 +207,23 @@ def summarize(rows: List[Dict[str, Any]], stats_before: Dict[str, str], stats_af
             summary[f"{mode}_overhead_percent_of_compile_time"] = round(100 * sum(deltas) / total, 3) if total else None
         summary["direct_ms"] = {"median": round(statistics.median(direct), 3), "mean": round(statistics.fmean(direct), 3)}
 
-    if stats_after:
-        def delta(key: str) -> float:
-            return float(stats_after.get(key, 0)) - float(stats_before.get(key, 0))
-        compiles = delta("compiles")
-        summary["server_internal"] = {
-            "compiles": int(compiles),
-            "overhead_us_mean": round(delta("overhead_us_total") / compiles, 1) if compiles else None,
-            "note": "time inside the server that is not the compiler process (request read, handle "
-                    "duplication, bookkeeping, response)",
-        }
     return summary
 
 
 def print_summary(summary: Dict[str, Any]) -> None:
     print()
     print(f"Commands checked: {summary['commands']}  (compiles that failed on their own: {summary['failed_compiles']})")
-    for mode in ("shim", "server"):
+    for mode in MODES[1:]:
         print(f"  {mode:<6} results: " + ", ".join(f"{k} {v}" for k, v in sorted(summary[f"{mode}_results"].items())))
     if "direct_ms" in summary:
         print(f"Direct compile time: median {summary['direct_ms']['median']} ms, mean {summary['direct_ms']['mean']} ms")
-        for mode in ("shim", "server"):
+        for mode in MODES[1:]:
             o = summary[f"{mode}_overhead_ms"]
             print(f"  {mode:<6} overhead per compile: median {o['median']} ms, mean {o['mean']} ms, p90 {o['p90']} ms, "
                   f"max {o['max']} ms, fastest-run mean {o['best_run_mean']} ms  "
                   f"({summary[f'{mode}_overhead_percent_of_compile_time']}% of compile time)")
-    if summary.get("server_internal"):
-        s = summary["server_internal"]
-        print(f"Inside the server: {s['overhead_us_mean']} us per compile over {s['compiles']} compiles")
     for m in summary["mismatches"]:
-        print(f"MISMATCH {m['file']}: shim [{m['shim']}] server [{m['server']}]")
+        print(f"MISMATCH {m['file']}: {m['shim']}")
     print("RESULT: " + ("identical outputs" if not summary["mismatches"] else f"{len(summary['mismatches'])} mismatch(es)"))
 
 
@@ -268,11 +236,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--seed", type=int, default=1, help="sample seed, so a run can be repeated")
     parser.add_argument("--filter", default="", help="only commands whose source path contains this text")
     parser.add_argument("--reps", type=int, default=5, help="timed runs per mode per command (0 = skip timing)")
-    parser.add_argument("--endpoint", default=None, help="pipe name, if not the default")
     parser.add_argument("--out", type=Path, default=None, help="folder for results.csv and summary.json")
     args = parser.parse_args(argv)
 
-    checker = Checker(args.toolchain.resolve(), args.endpoint)
+    checker = Checker(args.toolchain.resolve())
     entries = json.loads(args.commands.read_text(encoding="utf-8"))
     wanted = args.filter.replace("\\", "/").lower()
     entries = [e for e in entries if wanted in e["file"].replace("\\", "/").lower()]
@@ -284,14 +251,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     print(f"Shim:          {checker.shim}")
     print(f"Checking {len(entries)} command(s), {args.reps} timed run(s) per mode")
 
-    stats_before = checker.server_stats()
     rows = []
     for i, entry in enumerate(entries, 1):
         row = checker.check_entry(entry, args.reps)
         rows.append(row)
-        print(f"[{i}/{len(entries)}] {'ok      ' if row['ok'] else 'MISMATCH'} server={row['server_result']:<16} "
-              f"direct {row['direct_ms']} ms, server {row['server_ms']} ms  {Path(row['file']).name}", flush=True)
-    summary = summarize(rows, stats_before, checker.server_stats())
+        print(f"[{i}/{len(entries)}] {'ok      ' if row['ok'] else 'MISMATCH'} shim={row['shim_result']:<16} "
+              f"direct {row['direct_ms']} ms, shim {row['shim_ms']} ms  {Path(row['file']).name}", flush=True)
+    summary = summarize(rows)
     print_summary(summary)
 
     if args.out:

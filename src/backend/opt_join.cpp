@@ -70,11 +70,9 @@ struct Join {
 void count_uses(Join* j) {
     j->uses = push_array_zero<u32>(j->o->scratch, j->v.inst_count);
     for (u32 i = j->v.arg_count; i < j->v.inst_count; i++) {
-        j->o->slots.clear();
-        inst_operand_slots(j->o->m, const_cast<u32*>(j->v.extra), &j->insts[i], &j->o->slots);
-        for (const Operand* slot : j->o->slots) {
+        each_operand(j->v.extra, &j->insts[i], [&](const Operand* slot) {
             if (is_value(*slot)) j->uses[op_payload(*slot) - 1]++;
-        }
+        });
     }
 }
 

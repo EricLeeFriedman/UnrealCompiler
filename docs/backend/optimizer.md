@@ -138,7 +138,8 @@ For each function:
    `call`, and the cleanup only it could reach goes away), and that all it does is to make its result: a small function
    with no loads and stores, that calls only such functions and certainly returns.
 
-At the end, `linkonce_odr` and internal functions and variables nothing refers to any more are dropped,
+When every function is done, `linkonce_odr` and internal functions and variables nothing refers to any more are dropped, before the
+passes that come last (numbers packed, arrays filled, stores joined, tail calls),
 which is where inlining pays back its cost: they are not generated, written or linked. What only they refer
 to goes too. A variable in a section of its own stays, as do all of a COMDAT when one of them does. Most of
 what goes is `inline constexpr` constants of headers, which every file that includes them would hold: without
@@ -343,7 +344,8 @@ Nothing between the first and the last of the loads or stores that become one ma
 
 Packs go from block to block. Blocks are looked at from the last to the first: what one puts together from numbers of another, to store them or to
 work on them, is a start in that one, and so are the values it gives to neighbouring phis. Phis are packed when what uses them is, in the hope that each way there makes a pack of
-what it gives them, a loop's way back included, and are single again when one does not. Numbers that are taken from a pack to be put
+what it gives them, a loop's way back included, and are single again when one does not. One operation on numbers that were not together, and
+are not after it, stays four or two: putting them together and taking them apart costs more than it looks. Numbers that are taken from a pack to be put
 together in another order take one shuffle. Y and Z of three doubles are not loaded together where X is wanted too, as in a cross product: X and Y may just
 have been stored together, and the processor makes a load that needs two stores wait until both are in the cache. This is done when every function is
 finished, as in a function that is copied into another single members are easier to follow. A debugger is not told of a number that is in the middle of a vector.

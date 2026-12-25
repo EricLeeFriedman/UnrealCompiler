@@ -1,0 +1,9 @@
+// A constexpr pointer of a function named by a local class's member function or member initializer: its value, for
+// the function's slot is not there to be read.
+template<class T> int len(T t) { const char* p = t.kk; int n = 0; while (p[n]) ++n; return n * 100 + p[0]; }
+template<class T> int hh() { T t; return len(t); }
+template<int N> int f() { constexpr const char* cc = __func__; struct j { const char* kk = cc; }; return hh<j>() + (cc == j().kk); }
+int ff() { constexpr const char* cc = __func__; struct j { const char* kk = cc; const char* mm() { return cc + 1; } }; return hh<j>() + (cc == j().kk) + j().mm()[0]; }
+template<int N> int f2() { constexpr const char* cc = "hello"; static constexpr char dd[] = "world"; struct j { const char* kk = cc; const char* ll = dd; }; return hh<j>() + (dd == j().ll); }
+template<class T> int f3() { static constexpr T a[] = {1, 2, 3}; constexpr const T* q = a + 1; struct j { const T* kk = q; }; return *j().kk + (j().kk == a + 1); }
+int run() { return f<1>() + ff() * 2 + f2<1>() * 3 + f3<int>() * 4; }

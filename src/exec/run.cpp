@@ -313,19 +313,13 @@ SpawnResult run_action(void* context, Arena* arena, const Graph& graph, u32 inde
         SpawnResult result = {};
         if (worker_action(runner, arena, graph, action, &result)) return result;
     }
-    // Every other action is the command UBT wrote, run as UBT would run it, here or in the server.
+    // Every other action is the command UBT wrote, run as UBT would run it.
     SpawnDesc desc = {};
     desc.command_path = graph_str(&graph, action.command_path);
     desc.arguments = graph_str(&graph, action.command_args);
     desc.working_dir = graph_str(&graph, action.working_dir);
     desc.below_normal_priority = true;  // as UBT's executors do, so a build leaves the machine usable
     desc.inherit_stdio = action.route == Route::Console;
-    if (action.route == Route::Server && runner->server) {
-        bool ran = false;
-        SpawnResult result = compile_server_run(runner->server, arena, desc, &ran);
-        if (ran) return result;
-        atomic_add(&runner->server->fallbacks, 1u);
-    }
     return spawn_and_wait(&runner->spawner, arena, desc);
 }
 

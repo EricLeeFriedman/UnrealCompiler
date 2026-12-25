@@ -1572,6 +1572,52 @@ void do_include(Pp* pp, PpContext* c, const Directive& d) {
     enter_file(pp, tu_file, found.dir_index);
 }
 
+// The value of the hexadecimal digit `c`, or 16 for any other character.
+u32 hex_digit(char c) {
+    if (c >= '0' && c <= '9') return static_cast<u32>(c - '0');
+    if (c >= 'a' && c <= 'f') return static_cast<u32>(c - 'a') + 10;
+    return c >= 'A' && c <= 'F' ? static_cast<u32>(c - 'A') + 10 : 16;
+}
+
+// The file name `text` that a #line directive gives, whose escape sequences are read as any string literal's
+// are: "C:\\a.h" is C:\a.h. (Else "#line __LINE__ __FILE__" doubles each backslash every time it is read.)
+Str line_file_name(Pp* pp, Str text) {
+    if (std::memchr(text.data, '\\', text.len) == nullptr) return push_str(&pp->misc, text);
+    char* out = push_array<char>(&pp->misc, text.len);
+    u64 len = 0;
+    for (u64 i = 0; i < text.len; ++i) {
+        char c = text.data[i];
+        if (c != '\\' || i + 1 == text.len) {
+            out[len++] = c;
+            continue;
+        }
+        c = text.data[++i];
+        if (c >= '0' && c <= '7') {
+            u32 value = 0;
+            for (u32 digits = 0; digits < 3 && i < text.len && text.data[i] >= '0' && text.data[i] <= '7'; ++digits, ++i) value = value * 8 + static_cast<u32>(text.data[i] - '0');
+            --i;
+            out[len++] = static_cast<char>(value);
+        } else if (c == 'x' && i + 1 < text.len && hex_digit(text.data[i + 1]) < 16) {
+            u32 value = 0;
+            while (i + 1 < text.len && hex_digit(text.data[i + 1]) < 16) value = value * 16 + hex_digit(text.data[++i]);
+            out[len++] = static_cast<char>(value);
+        } else if (c == 'x') {
+            out[len++] = '\\';  // (no escape: a path written with single backslashes)
+            out[len++] = c;
+        } else {
+            const char* const named = "a\ab\bf\fn\nr\rt\tv\v";
+            for (const char* at = named; *at != 0; at += 2) {
+                if (*at == c) {
+                    c = at[1];
+                    break;
+                }
+            }
+            out[len++] = c;
+        }
+    }
+    return Str{out, len};
+}
+
 // "#line N "file"" and "# N "file"": renumbers the lines that follow.
 void do_line(Pp* pp, PpContext* c, const Directive& d) {
     c->tok = d.body_tok;
@@ -1613,7 +1659,7 @@ void do_line(Pp* pp, PpContext* c, const Directive& d) {
     f->line_from = c->loc_base + hash_offset;
     f->line_delta = static_cast<i32>(static_cast<i64>(line) - real_next);
     f->line_system = system;
-    if (name.len != 0) f->line_name = push_str(&pp->misc, name);
+    if (name.len != 0) f->line_name = line_file_name(pp, name);
 }
 
 // Runs the directive at the file level's cursor. Returns true if it put a token in `*out`.

@@ -5,7 +5,7 @@ The shim compiles real C++ with our frontend and our backend. LLVM is the fake c
 "objects" say that they are LLVM's, so the test needs no LLVM and sees at once who made what.
 On Linux x86-64 the object our backend makes is also loaded and run (ucc-objrun).
 
-    python backend_switch_test.py --server ucc-server --shim ucc-shim --compiler ucc_fake_compiler --objrun ucc-objrun
+    python backend_switch_test.py --shim ucc-shim --compiler ucc_fake_compiler --objrun ucc-objrun
 """
 
 import argparse
@@ -15,7 +15,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import uuid
 from pathlib import Path
 
 WINDOWS = os.name == "nt"
@@ -30,6 +29,12 @@ int main() { Twice<int> t{21}; printf("answer %d\\n", t.get()); return t.get() -
 '''
 HEADER = "#pragma once\ntemplate <class T> struct Twice { T v; T get() { return v * 2; } };\n"
 # (Inline assembly with text in it: our backend has no assembler, so it stays refused.)
+UNUSED_AUTO = """
+struct A { template<class T> static void* make() { return new T(); } };
+struct Lite { virtual void clear() = 0; };
+template<class T> struct Handler { static auto get() { return A::make<T>; } static int size() { return 4; } };
+int main() { return Handler<Lite>::size() - 4; }
+"""
 REFUSED = '''int fine() { return 1; }
 int needs_llvm() { __asm__ volatile("vzeroall"); return 2; }
 '''
@@ -53,13 +58,12 @@ class Test:
         self.shim = self.bin / ("clang-cl" + EXE)
         shutil.copy2(args.shim, self.shim)
         self.log = root / "frontend.log"
-        self.endpoint = r"\\.\pipe\ucc-test-%d-%s" % (os.getpid(), uuid.uuid4().hex[:8]) if WINDOWS else str(root / "s")
         self.configure()
 
     def configure(self, *settings):
         (self.bin / "ucc.cfg").write_text("\n".join([
             "real_compiler = %s" % self.args.compiler, "clang = %s" % self.args.compiler, "frontend = 1",
-            "frontend_log = %s" % self.log, "server = %s" % self.args.server, *settings]) + "\n", encoding="utf-8")
+            "frontend_log = %s" % self.log, *settings]) + "\n", encoding="utf-8")
 
     def check(self, ok, what):
         self.checks += 1
@@ -76,7 +80,7 @@ class Test:
         if self.log.exists():
             self.log.unlink()
         e = {k: v for k, v in os.environ.items() if not k.startswith("UCC_")}
-        e.update(UCC_ENDPOINT=self.endpoint, UCC_TEST_PREDEFINES=str(PREDEFINES), UCC_DISABLE="1")
+        e.update(UCC_TEST_PREDEFINES=str(PREDEFINES))
         if backend is not None:
             e["UCC_BACKEND"] = backend
         # (The fake compiler lists the predefined macros of a file, which /D has to be added to.)
@@ -182,17 +186,6 @@ class Test:
         self.check(code == FAILURE and obj is None and "ucc.cfg" in err, "a value in ucc.cfg that means nothing is an error: %d %r" % (code, err))
         self.configure()
 
-        print("- a server started without the switch", flush=True)
-        # A compile that needs the server starts one with the environment it has: no UCC_BACKEND.
-        e = {k: v for k, v in os.environ.items() if not k.startswith("UCC_")}
-        r = subprocess.run([str(self.shim), "--out", "server.obj"], cwd=str(self.root), env=dict(e, UCC_ENDPOINT=self.endpoint, UCC_REQUIRE_SERVER="1"),
-                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
-        self.check(r.returncode == 0, "the server is up: %d" % r.returncode)
-        code, err, obj, _ = self.compile("served", GOOD, backend="ours", UCC_DISABLE="0", UCC_REQUIRE_SERVER="1")
-        self.check(code == 0 and obj == first, "the compile's own setting holds: %d %s" % (code, err))
-        code, err, obj, _ = self.compile("served", GOOD, UCC_DISABLE="0", UCC_REQUIRE_SERVER="1")
-        self.check(code == 0 and llvm(obj), "and so does its absence: %d %s" % (code, err))
-
         print("- a module our backend does not compile", flush=True)
         _, _, plain, _ = self.compile("refused", REFUSED)
         code, err, obj, log = self.compile("refused", REFUSED, backend="ours")
@@ -237,6 +230,9 @@ class Test:
         code, err, obj, log = self.compile("debug", GOOD, "/Z7", backend="ours")
         self.check(code == 0 and ours(obj) and log[0][3] == "backend: ours", "the object is ours: %d %s %s" % (code, err, log))
         self.check(obj is not None and b".debug$S" in obj and b"unit.cpp\0" in obj, "and names the source file")
+        # (Debug information asks what each member function returns, which is no use of what the function calls.)
+        code, err, obj, log = self.compile("debug", UNUSED_AUTO, "/Z7", backend="ours")
+        self.check(code == 0 and ours(obj) and log[0][3] == "backend: ours", "a function that nothing calls is not checked for it: %d %s %s" % (code, err, log))
         _, _, plain, _ = self.compile("debug", REFUSED, "/Z7", UCC_KEEP_IR="1")
         module = (self.root / "debug" / "unit.obj.ucc.ll").read_bytes()
         (self.root / "debug" / "unit.obj.ucc.ll").unlink()
@@ -256,7 +252,7 @@ class Test:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for name in ("server", "shim", "compiler", "objrun"):
+    for name in ("shim", "compiler", "objrun"):
         parser.add_argument("--" + name, required=True, type=lambda p: str(Path(p).resolve()))
     args = parser.parse_args()
     root = Path(tempfile.mkdtemp(prefix="ucc-backend-switch-")).resolve()
@@ -264,7 +260,6 @@ def main():
     try:
         test.run()
     finally:
-        subprocess.run([args.server, "--endpoint", test.endpoint, "--stop"], capture_output=True, timeout=60)
         shutil.rmtree(root, ignore_errors=True)
     print("%d/%d checks passed" % (test.checks - test.failures, test.checks))
     return 1 if test.failures else 0

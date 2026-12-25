@@ -138,14 +138,12 @@ void compile_workers_stop(CompileWorkers* workers);
 // What the default RunActionFn needs.
 struct ActionRunner {
     Spawner spawner;
-    CompileServer* server;  // for Route::Server; null: start every action here
-    CompileWorkers* workers;  // for Route::Worker; null: the same
+    CompileWorkers* workers;  // for Route::Worker; null: start every action
 };
 UC_ASSERT_PLAIN_DATA(ActionRunner);
 
-// The default RunActionFn. `context` is an ActionRunner*. An action with Route::Server goes to
-// the compile server, and is started here if the server cannot take it; one with Route::Worker to a worker,
-// and is started if the worker did not compile it.
+// The default RunActionFn. `context` is an ActionRunner*. An action with Route::Worker goes to a
+// worker, and is started if the worker did not compile it.
 SpawnResult run_action(void* context, Arena* arena, const Graph& graph, u32 action);
 
 // Runs every action of a linked graph. `results` gets one entry per action, allocated in the

@@ -1,0 +1,12 @@
+// Several using-declarations of one name in one block: what each of them names is a candidate, functions and templates, with and
+// without template arguments written.
+namespace s { template<class T> int f(T*) { return 1; } int f(double) { return 2; } struct S {}; int f(S) { return 3; } }
+namespace m { int f(char) { return 4; } template<class T> int f(T&, int) { return 5; } template<int N> int g(int) { return N; } }
+namespace n { template<int N> int g(char*) { return N * 10; } int f(long, long) { return 6; } }
+int f(int) { return 7; }
+template<class T> int all(T* p, T& r) { using s::f; using m::f; using n::f; using m::g; using n::g; return f(p) * 100000 + f(r, 1) * 10000 + f('c') * 1000 + f(1.5) * 100 + f(s::S()) * 10 + f(1L, 2L) + g<3>(1) + g<4>((char*)0); }
+int plain(int* p) { using s::f; using m::f; int a = f(p) * 10 + f('c'); { using n::f; a = a * 10 + f(1L, 1L); } return a * 10 + f(2.0); }
+int run() {
+    int x = 0;
+    return all(&x, x) + plain(&x);
+}

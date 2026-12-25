@@ -1226,7 +1226,7 @@ def run_gxx_test(args, relative, run):
 def ucc_environment(args, folder):
     """The shim's settings for one test's compiles; its log goes to <folder>/frontend.log."""
     env = {"UCC_REAL_COMPILER": args.clang_cl, "UCC_CLANG": os.path.join(os.path.dirname(args.clang_cl), "clang.exe"),
-           "UCC_FRONTEND_LOG": os.path.join(folder, "frontend.log"), "UCC_CACHE_DIR": os.path.join(folder, "cache"), "UCC_DISABLE": "1", "UCC_VERBOSE": "1"}
+           "UCC_FRONTEND_LOG": os.path.join(folder, "frontend.log"), "UCC_CACHE_DIR": os.path.join(folder, "cache"), "UCC_VERBOSE": "1"}
     # (Always set, so that a run is what its name says whatever the caller's environment has.)
     env["UCC_BACKEND"] = args.backend
     return env

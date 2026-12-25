@@ -59,11 +59,9 @@ bool opt_lanes(Opt* o, Body* b, Body* out) {
     if (!count) return false;
     u32* others = push_array_zero<u32>(o->scratch, in.inst_count);  // by instruction: its uses
     for (u32 i = in.arg_count; i < in.inst_count; i++) {
-        o->slots.clear();
-        inst_operand_slots(m, b->extra.data, &b->insts.data[i], &o->slots);
-        for (const Operand* slot : o->slots) {
+        each_operand(b->extra.data, &b->insts.data[i], [&](const Operand* slot) {
             if (is_value(*slot)) others[op_payload(*slot) - 1]++;
-        }
+        });
     }
     bool any = false;
     for (u32 i = in.arg_count; i < in.inst_count; i++) {
@@ -99,11 +97,9 @@ bool opt_lanes(Opt* o, Body* b, Body* out) {
         body_close(out);
     }
     for (u32 i = in.arg_count; i < out->insts.count; i++) {
-        o->slots.clear();
-        inst_operand_slots(m, out->extra.data, &out->insts.data[i], &o->slots);
-        for (Operand* slot : o->slots) {
+        each_operand(out->extra.data, &out->insts.data[i], [&](Operand* slot) {
             if (is_value(*slot)) *slot = map[op_payload(*slot) - 1];
-        }
+        });
         // (The second of the two loads is right behind the first.)
         if (twice[i]) out->extra.data[out->insts.data[i].a] = op_value(op_payload(map[twice[i] - 1]) + 1);
     }

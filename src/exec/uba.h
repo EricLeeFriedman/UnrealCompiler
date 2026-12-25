@@ -9,7 +9,7 @@
 //
 // What runs where:
 //   - Every action ucc-build starts on this machine runs as it always has (exec/run.h's
-//     run_action: the compile server, our frontend through the shim, the memory brake). When it
+//     run_action: our frontend through the shim or a worker, the memory brake). When it
 //     succeeds, its outputs are registered with the session, so agents that read them later (a
 //     PCH, a generated header) get the new contents. UBT does the same for actions it runs
 //     without UBA's detours.

@@ -41,7 +41,7 @@ parts are, what is not generated yet, and how it is tested.
   (`shorten_jumps` in `codegen.cpp`). One to what comes next is left out. The no-ops that put a loop at a multiple of 16 are counted anew there, from the
   start of the prologue, so none are run on the way in. A function with inline assembly keeps the long ones.
   A jump to an epilogue of at most 10 bytes becomes that epilogue. A branch to a block with nothing in it goes to the block after (`pass_block`).
-  A jump to another jump goes to where that one does (`follow_jumps`), but not in code nobody optimized, where a breakpoint on a `break;` is on such a jump.
+  A jump to another jump goes to where that one does (`follow_jumps`), and one that nothing comes to any more is left out (`find_dead_jumps`), but not in code nobody optimized, where a breakpoint on a `break;` is on such a jump.
   When the phis on one way out of a branch get no more than two constants, addresses or copies, they are written before the jump, unless the other way
   still reads what is in their registers (`sets_before_jump`): that saves a jump around them. A register that the other way's first instruction
   writes is not one that it still reads, so `x = n ? *p : ""` is the constant, one jump and the load.
@@ -77,7 +77,7 @@ parts are, what is not generated yet, and how it is tested.
   memory (`lanes_from_memory`): a lane twice is one `movddup`, and so is a number that is put in both lanes of a vector (`INSERT_BOTH`). So is a vector of 8 bytes that is wanted twice (`takes_half`).
 - **Numbers changed in memory.** `x += y`, `-=`, `&=`, `|=` and `^=` of an integer in memory are one instruction, which the store makes:
   when what is stored is only for it, one operand was loaded from the same address, only for this, and nothing in between
-  writes memory (`only_changes_memory` in `cg_analyze.cpp`, `change_in_memory` in `cg_memory.cpp`).
+  writes memory (`find_update` in `cg_analyze.cpp`, `gen_update` in `cg_memory.cpp`).
 - **Division of 64 bits** by a number that is not a constant looks first whether both fit in 32, which takes many
   processors a fraction of the time.
 - **Compare-and-swap.** When all that is used of a `cmpxchg` is taken from it by the `extractvalue`s right after it, they
@@ -239,12 +239,15 @@ and 6 in LLVM's code.
 else has changed the number in between, as each new owner of a shared pointer does, that is one variable, and it has `rax` (`is_exchanged`), also though
 the block has an instruction that names it.
 
-**Registers of temporaries.** What a block makes for itself is in whatever caller-saved register is free. What the next call is passed is made in that argument's
+**Registers of temporaries.** What a block makes for itself is in whatever caller-saved register is free. Variables may have those too,
+in blocks where enough are left for the temporaries (`not_kept_back`, which counts what the variables before have taken there). A
+value that is made where a variable is used last is made in that one's register, whichever it is (`is_free_until_used`). What the next call is passed is made in that argument's
 register, also where a variable has it in this block, if none has before the call (`is_free_to_call`). When none is,
 the value goes to memory that is not used for the longest time (`used_last`, up to 48 instructions ahead). For vectors
 and floating point there are only five such registers, so a block that puts values in memory again and again, or one
 in a loop, gets a callee-saved one more each time (`more_xmms`); and a value that is in memory is read from there by
-the instruction that uses it when no register is free.
+the instruction that uses it when no register is free. A number or vector that the block has loaded is not written to the frame at all when
+nothing can have been stored since and the address is still in its register: it is read again from where it was (`is_still_there`).
 
 **Generated twice.** A function in which registers that were lent to values turn out to be missing is generated again, with fewer
 lent, from instructions the first time has changed already. So what the analysis changes has to give the same code when it is run on

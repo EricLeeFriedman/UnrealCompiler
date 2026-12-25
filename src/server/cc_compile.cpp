@@ -11,7 +11,7 @@
 #include "pp/pp.h"
 #include "sema/sema.h"
 #include "server/cc_share.h"
-#include "server/client.h"
+#include "server/errf.h"
 
 #include <cstdio>
 #include <cstring>
@@ -645,27 +645,6 @@ static void leave_to_llvm(CcBackendReport* report) {
     snprintf(report->why, sizeof(report->why), "a Shipping or Test build");
 }
 
-// What our frontend has against a file, for UCC_VERBOSE: the first few of the preprocessor's and the parser's errors, or (with `sema`)
-// of what its checks report. clang-cl compiles the file and says what is wrong in its own words, if anything is.
-static void say_what_is_reported(Pp* pp, Parser* parser, Sema* sema) {
-    constexpr u32 kShown = 16;
-    for (u32 i = 0; pp != nullptr && i < pp->diags.count && i < kShown; ++i) {
-        Str file = {};
-        u32 line = 0;
-        pp_presumed(pp, pp->diags.data[i].loc, &file, &line);
-        errf("ucc:   %.*s(%u): %.*s\n", static_cast<int>(file.len), file.data, line, static_cast<int>(pp->diags.data[i].message.len), pp->diags.data[i].message.data);
-    }
-    const u32 count = sema != nullptr ? sema->diags.count : parser->diags.count;
-    for (u32 i = 0; i < count && i < kShown; ++i) {
-        const u32 tok = sema != nullptr ? sema->diags.data[i].tok : parser->diags.data[i].tok;
-        const char* text = sema != nullptr ? sema_diag_text(static_cast<DiagCode>(sema->diags.data[i].code)) : parser->diags.data[i].message;
-        Str file = {};
-        u32 line = 0;
-        parse_token_place(parser, tok, &file, &line);
-        errf("ucc:   %.*s(%u): %s\n", static_cast<int>(file.len), file.data, line, text);
-    }
-}
-
 static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcProfile* prof, CcBackendReport* report) {
     u64 started = prof->started_ns;
     u64 mark = started;
@@ -850,7 +829,18 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     }
     if (!parsed || pp->error_count != 0 || parser->error_count != 0) {
         if (settings.verbose) errf("ucc: %s: %u errors in our frontend\n", cc.source.data, pp->error_count + parser->error_count);
-        if (settings.verbose) say_what_is_reported(pp, parser, nullptr);
+        for (u32 i = 0; settings.verbose && i < pp->diags.count && i < 20; ++i) {
+            Str file = {};
+            u32 line = 0;
+            pp_presumed(pp, pp->diags.data[i].loc, &file, &line);
+            errf("ucc:   %.*s(%u): %.*s\n", static_cast<int>(file.len), file.data, line, static_cast<int>(pp->diags.data[i].message.len), pp->diags.data[i].message.data);
+        }
+        for (u32 i = 0; settings.verbose && i < parser->diags.count && i < 20; ++i) {
+            Str file = {};
+            u32 line = 0;
+            parse_token_place(parser, parser->diags.data[i].tok, &file, &line);
+            errf("ucc:   %.*s(%u): %s\n", static_cast<int>(file.len), file.data, line, parser->diags.data[i].message);
+        }
         return kCcErrors;
     }
     u64 parsed_at = mark;
@@ -911,7 +901,14 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
         temp_end(checking);
         const u64 checked_ns = since(&mark);
         if (settings.verbose) errf("ucc: %s: checked in %.1f ms, %u to report\n", cc.source.data, checked_ns / 1e6, sema->diags.count);
-        if (settings.verbose) say_what_is_reported(nullptr, parser, sema);
+        // (What each is: clang-cl says it in its own words, or nothing where we are wrong.)
+        for (u32 i = 0; settings.verbose && i < sema->diags.count && i < 20; ++i) {
+            const SemaDiag& diag = sema->diags.data[i];
+            Str file = {};
+            u32 line = 0;
+            parse_token_place(parser, diag.tok, &file, &line);
+            errf("ucc:   %.*s(%u): %s\n", static_cast<int>(file.len), file.data, line, sema_diag_text(static_cast<DiagCode>(diag.code)));
+        }
         prof->sema_ir_ns += checked_ns;
         if (sema->diags.count != 0) return kCcErrors;
     }

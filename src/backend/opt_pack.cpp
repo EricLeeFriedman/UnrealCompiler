@@ -65,6 +65,7 @@ struct Packer {
     Array<u32> order;
     u32* place;              // by block: where it is in `order`, or OPT_NONE
     u32* block_of;           // by instruction
+    u32* loop;               // by place in `order`: that of the first block of the innermost loop it is in, or 0
     bool phis;               // those can be packed
     Array<Pack> packs;       // of all blocks
     u32 base;                // the first of this block's
@@ -207,13 +208,17 @@ u32 gather(Packer* p, const Operand* lanes, TypeId elem) {
     return old ? old : put_pack(p, PACK_GATHER, lanes, elem);
 }
 
-// Whether numbers that are put together are what the same operation of another block makes, which may be a pack there.
+// Whether numbers that are put together are what the same operation of another block makes, which may be a pack there. (Loads only
+// when they are next to each other.)
 bool may_be_pack(const Packer* p, const Pack& gathered) {
     for (u32 k = 0; k < p->lanes; k++) {
         const Operand lane = gathered.lanes[k];
         if (!is_value(lane) || here(p, lane) || op_payload(lane) <= p->in.arg_count) return false;
         const u8 op = inst_of(p, lane).op;
         if (op != inst_of(p, gathered.lanes[0]).op || !makes_packs(op)) return false;
+        if (op != OP_LOAD) continue;
+        const Place first = place(p, inst_of(p, gathered.lanes[0]).a, gathered.elem), at = place(p, inst_of(p, lane).a, gathered.elem);
+        if (at.base != first.base || at.from != first.from + static_cast<i64>(k * first.size)) return false;
     }
     return true;
 }
@@ -364,6 +369,27 @@ void each_operand(const Packer* p, const Pack& pack, Visit visit) {
 // Whether an operation may leave its result where `v` is, as nothing else wants that.
 bool used_up(const Packer* p, Operand v) { return here(p, v) && use_count(p, op_payload(v) - 1) == 1; }
 
+// Whether nothing wants `v` after instruction `i` of the block, so that its register may take what `i` makes.
+bool ends_at(const Packer* p, Operand v, u32 i) {
+    constexpr u32 MOST = 8;  // uses that are looked at
+    if (!is_value(v)) return false;
+    const u32 of = op_payload(v) - 1;
+    if (use_count(p, of) > MOST || p->place[p->block_of[of]] < p->loop[p->block]) return false;
+    for (u32 n = p->first_user[of]; n < p->first_user[of + 1]; n++) {
+        const u32 user = p->users[n], at = p->place[p->block_of[user]];
+        const Inst& inst = p->in.insts[user];
+        if (inst.op == OP_PHI) {
+            for (u32 k = 0; k < inst.b; k++) {
+                const u32* pair = p->in.extra + inst.a + 2 * k;
+                if (pair[0] == v && p->place[pair[1]] >= p->block) return false;
+            }
+        } else if (at > p->block || (at == p->block && user > i)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // The instructions a load takes: none when it is part of the one that uses it.
 i32 load_size(const Packer* p, u32 i) {
     if (use_count(p, i) != 1) return 1;
@@ -383,7 +409,8 @@ u32 taken_from(const Packer* p, const Pack& user, Operand v) {
     return pack && (p->packs.data[pack - 1].kind == PACK_OP || p->packs.data[pack - 1].kind == PACK_PHI) ? pack : 0;
 }
 
-// Whether all that `pack` is wanted for by itself, lane by lane, is phis of one block, which most likely are a pack too.
+// Whether all that `pack` is wanted for by itself, lane by lane, is phis of one block, which most likely are a pack too. (In a
+// block that has been looked at, those that are no pack stay apart.)
 bool goes_to_phis(const Packer* p, const Pack& pack) {
     if (!p->phis) return false;
     for (u32 k = 0; k < p->lanes; k++) {
@@ -391,7 +418,7 @@ bool goes_to_phis(const Packer* p, const Pack& pack) {
         for (u32 n = p->first_user[i]; n < p->first_user[i + 1]; n++) {
             const u32 user = p->users[n];
             if (p->member[user]) continue;
-            if (p->in.insts[user].op != OP_PHI) return false;
+            if (p->in.insts[user].op != OP_PHI || p->place[p->block_of[user]] > p->block) return false;
             bool beside = false;
             for (u32 other = p->first_user[first]; other < p->first_user[first + 1] && !beside; other++) {
                 beside = p->in.insts[p->users[other]].op == OP_PHI && p->block_of[p->users[other]] == p->block_of[user] && (!k || p->users[other] != user);
@@ -444,11 +471,15 @@ bool count_packs(Packer* p, i32* more, u32* wrong) {
             case PACK_OP: {
                 const bool to_phis = goes_to_phis(p, pack);
                 auto last_use = [&](u32 operand) { return operand && p->packs.data[operand - 1].users == 1 && p->packs.data[operand - 1].kind != PACK_NUMBERS; };
+                // (One operation between putting together and taking apart is seldom worth it: here it matters what copies there really are.)
+                auto put_together = [&](u32 operand) { return !operand || (p->packs.data[operand - 1].kind >= PACK_NUMBERS && !p->packs.data[operand - 1].hoped && !p->packs.data[operand - 1].same && !may_be_pack(p, p->packs.data[operand - 1])); };
+                const bool by_itself = !pack.users && put_together(pack.operands[0]) && put_together(pack.operands[1]);
+                auto ends = [&](Operand v, u32 i) { return by_itself ? ends_at(p, v, i) : used_up(p, v); };
                 total += last_use(pack.operands[0]) || (turns(pack.op) && last_use(pack.operands[1])) ? 1 : 2;
                 for (u32 k = 0; k < p->lanes; k++) {
                     const u32 i = op_payload(pack.lanes[k]) - 1;
                     const Inst& inst = p->in.insts[i];
-                    total -= used_up(p, inst.a) || (turns(inst.op) && used_up(p, inst.b)) ? 1 : 2;
+                    total -= ends(inst.a, i) || (turns(inst.op) && ends(inst.b, i)) ? 1 : 2;
                     total += use_count(p, i) != p->taken[i] && k != 0 && !to_phis;
                     for (u32 n = p->first_user[i]; n < p->first_user[i + 1]; n++) {
                         const u32 user = p->users[n];
@@ -890,11 +921,9 @@ void fold_vectors(Packer* p) {
     Body* out = p->out;
     Operand* instead = push_array_zero<Operand>(o->scratch, out->insts.count);
     auto resolve = [&](Inst* inst) {
-        o->slots.clear();
-        inst_operand_slots(p->m, out->extra.data, inst, &o->slots);
-        for (Operand* slot : o->slots) {
+        each_operand(out->extra.data, inst, [&](Operand* slot) {
             while (is_value(*slot) && instead[op_payload(*slot) - 1]) *slot = instead[op_payload(*slot) - 1];
-        }
+        });
     };
     bool any = false;
     for (u32 i = p->in.arg_count; i < out->insts.count; i++) {
@@ -945,12 +974,9 @@ bool opt_pack(Opt* o, const View& in, Body* out) {
     p->out = out;
     auto each_use = [&](auto visit) {
         for (u32 i = in.arg_count; i < in.inst_count; i++) {
-            o->slots.clear();
-            Inst inst = in.insts[i];
-            inst_operand_slots(m, const_cast<u32*>(in.extra), &inst, &o->slots);
-            for (const Operand* slot : o->slots) {
+            each_operand(in.extra, &in.insts[i], [&](const Operand* slot) {
                 if (is_value(*slot)) visit(op_payload(*slot) - 1, i);
-            }
+            });
         }
     };
     each_use([&](u32 value, u32) { p->first_user[value + 2]++; });
@@ -968,6 +994,19 @@ bool opt_pack(Opt* o, const View& in, Body* out) {
     for (u32 k = 0; k < p->order.count; k++) p->place[p->order.data[k]] = k;
     for (u32 b = 0; b < in.block_count; b++) {
         for (u32 i = in.blocks[b].first_inst; i < in.blocks[b].first_inst + in.blocks[b].inst_count; i++) p->block_of[i] = b;
+    }
+    p->loop = push_array_zero<u32>(o->scratch, p->order.count);
+    u32* last = push_array_zero<u32>(o->scratch, p->order.count);  // by place: that of the last block that goes back to it
+    for (u32 k = 0; k < p->order.count; k++) {
+        const Block& block = in.blocks[p->order.data[k]];
+        o->block_slots.clear();
+        inst_successor_slots(const_cast<u32*>(in.extra), const_cast<Inst*>(&in.insts[block.first_inst + block.inst_count - 1]), &o->block_slots);
+        for (const u32* to : o->block_slots) {
+            if (p->place[*to] <= k) last[p->place[*to]] = k;
+        }
+    }
+    for (u32 k = 1; k < p->order.count; k++) {
+        for (u32 in_it = k; in_it <= last[k]; in_it++) p->loop[in_it] = k;
     }
     // (What handles exceptions has blocks that nothing can be put at the end of.)
     p->phis = !m->functions.data[o->function].personality && p->order.count > 1;
@@ -1040,11 +1079,9 @@ bool opt_pack(Opt* o, const View& in, Body* out) {
     }
     for (u32 b = 0; b < in.block_count; b++) write_block(p, b, Slice<Edge>{p->edges.data, p->edges.count});
     for (u32 i = in.arg_count; i < out->insts.count; i++) {
-        o->slots.clear();
-        inst_operand_slots(m, out->extra.data, &out->insts.data[i], &o->slots);
-        for (Operand* slot : o->slots) {
+        each_operand(out->extra.data, &out->insts.data[i], [&](Operand* slot) {
             if (is_value(*slot)) *slot = p->map[op_payload(*slot) - 1];
-        }
+        });
     }
     for (const Fix& fix : p->fixes) *word_at(out, fix.word) = fix.pack ? op_value(p->packs.data[fix.pack - 1].written) : fix.made ? op_value(fix.made) : fix.constant;
     fold_vectors(p);

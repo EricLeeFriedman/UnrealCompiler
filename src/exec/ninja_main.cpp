@@ -12,7 +12,7 @@
 #include "exec/our_compilers.h"
 #include "exec/report.h"
 #include "exec/sys.h"
-#include "server/client.h"
+#include "server/errf.h"
 #include "server/os.h"
 
 namespace uc::exec {

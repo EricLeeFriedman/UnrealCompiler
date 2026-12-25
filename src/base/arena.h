@@ -162,7 +162,7 @@ void arena_reset_to(Arena* arena, u64 pos);
 inline void arena_reset(Arena* arena) { arena_reset_to(arena, 0); }
 
 // Decommits pages above max(pos, keep_committed), rounded up to commit_chunk. Use after an
-// unusually large job so one outlier does not pin memory for the life of the server.
+// unusually large job so one outlier does not pin memory for the life of the process.
 void arena_trim(Arena* arena, u64 keep_committed = 0);
 
 // ---- temporary scopes ------------------------------------------------------------------------

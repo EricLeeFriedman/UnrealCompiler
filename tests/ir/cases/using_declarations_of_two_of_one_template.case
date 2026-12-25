@@ -1,0 +1,52 @@
+// "using Mixin<A, B<T>>::f;" where the ">>" ends two lists: the base with those arguments, not the first one of that template.
+template <class T>
+struct Ptr {
+    T* p;
+};
+struct Iterator {
+    int v;
+};
+struct Any {
+    int v;
+};
+template <class I, class R>
+struct Mixin {
+    int own;
+    R find() const {
+        R r = {};
+        return r;
+    }
+    static constexpr int kSize = sizeof(R);
+    using Result = R;
+    Mixin(R* = nullptr) : own(sizeof(R)) {}
+};
+struct Base : Mixin<Iterator, Any> {
+    int x = 1;
+};
+template <class T, class I>
+struct Typed : I, Mixin<Typed<T, I>, Ptr<T>> {
+    using Mixin<Typed<T, I>, Ptr<T>>::find;
+    using Mixin<Typed<T, I>, Ptr<T>>::kSize;
+    using Mixin<Typed<T, I>, Ptr<T>>::own;
+    using typename Mixin<Typed<T, I>, Ptr<T>>::Result;
+    Result again() const { return find(); }
+};
+template <class A, class B>
+concept Holds = sizeof(A) == sizeof(typename B::Result);
+template <Holds<Typed<int, Base>> T>
+int constrained(T) {
+    return 32;
+}
+Holds<Typed<int, Base>> auto held = 5LL;
+template <class T>
+int in_template() {
+    Typed<T, Base> it;
+    Ptr<T> found = it.find();
+    return found.p == nullptr && it.kSize == 8 && it.own == 8 ? 1 : 0;
+}
+int run() {
+    Typed<long, Base> it;
+    Ptr<long> found = it.find();
+    Ptr<long> again = it.again();
+    return in_template<int>() + (found.p == nullptr ? 2 : 0) + (again.p == nullptr ? 4 : 0) + (it.kSize == 8 && it.own == 8 ? 8 : 0) + (held == 5 ? 16 : 0) + constrained(1.5);
+}

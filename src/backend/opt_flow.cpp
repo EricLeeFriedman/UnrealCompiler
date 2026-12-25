@@ -40,10 +40,8 @@ u32 entry_from(const Body* b, const Inst& phi, u32 from) {
 
 // How many ways the end of block `from` goes to `to`.
 u32 count_edges(Jumps* j, u32 from, u32 to) {
-    j->o->block_slots.clear();
-    inst_successor_slots(j->b->extra.data, end_of(j->b, from), &j->o->block_slots);
     u32 n = 0;
-    for (const u32* slot : j->o->block_slots) n += *slot == to;
+    each_successor(j->b->extra.data, end_of(j->b, from), [&](const u32* slot) { n += *slot == to; });
     return n;
 }
 
@@ -192,11 +190,9 @@ void go_past(Jumps* j, u32 block, u32 phis, u32 decider) {
             phi->b--;
             for (u32 w = 2 * gone; w < 2 * phi->b; w++) b->extra.data[phi->a + w] = b->extra.data[phi->a + w + 2];
         }
-        o->block_slots.clear();
-        inst_successor_slots(b->extra.data, end_of(b, from), &o->block_slots);
-        for (u32* slot : o->block_slots) {
+        each_successor(b->extra.data, end_of(b, from), [&](u32* slot) {
             if (*slot == block) *slot = to;
-        }
+        });
         forget_notes(o, b, block, to);
     }
 }
@@ -280,9 +276,7 @@ void use_instead(Jumps* j, u32 i, Operand value) {
     };
     for (u32 k = 0; k < b->insts.count; k++) {
         change(&o->replaced[k]);
-        o->slots.clear();
-        inst_operand_slots(o->m, b->extra.data, &b->insts.data[k], &o->slots);
-        for (Operand* slot : o->slots) change(slot);
+        each_operand(b->extra.data, &b->insts.data[k], [&](Operand* slot) { change(slot); });
     }
     for (Operand& followed : o->followed) change(&followed);
     for (DebugNote& note : b->notes) change(&note.value);
@@ -311,9 +305,7 @@ void drop_loops(Jumps* j) {
             const Block& at = b->blocks.data[other];
             for (u32 i = at.first_inst; other != k && i < at.first_inst + at.inst_count && !used; i++) {
                 if (o->replaced[i]) continue;
-                o->slots.clear();
-                inst_operand_slots(o->m, b->extra.data, &b->insts.data[i], &o->slots);
-                for (const Operand* slot : o->slots) used |= is_inside(resolved(o, *slot));
+                each_operand(b->extra.data, &b->insts.data[i], [&](const Operand* slot) { used |= is_inside(resolved(o, *slot)); });
             }
         }
         for (Operand v : o->followed) used |= is_inside(v);
@@ -380,9 +372,7 @@ void join_same(Jumps* j) {
         forget_notes(o, b, k, same);
     }
     for (u32 k = 0; k < n && any; k++) {
-        o->block_slots.clear();
-        inst_successor_slots(b->extra.data, end_of(b, k), &o->block_slots);
-        for (u32* slot : o->block_slots) *slot = now[*slot];
+        each_successor(b->extra.data, end_of(b, k), [&](u32* slot) { *slot = now[*slot]; });
     }
 }
 
@@ -395,9 +385,7 @@ void skip_empty(Jumps* j) {
     u32* from = push_array<u32>(o->scratch, n);   // the one block that leads to each, or OPT_NONE
     u32* edges = push_array_zero<u32>(o->scratch, n);
     for (u32 k = 0; k < n; k++) {
-        o->block_slots.clear();
-        inst_successor_slots(b->extra.data, end_of(b, k), &o->block_slots);
-        for (const u32* slot : o->block_slots) from[*slot] = k, edges[*slot]++;
+        each_successor(b->extra.data, end_of(b, k), [&](const u32* slot) { from[*slot] = k, edges[*slot]++; });
     }
     for (u32 k = 1; k < n; k++) {
         const Inst& end = *end_of(b, k);
@@ -443,12 +431,10 @@ void opt_jumps(Opt* o, Body* b) {
         decides |= (end.op == OP_CONDBR || end.op == OP_BR) && b->insts.data[b->blocks.data[k].first_inst].op == OP_PHI;
     }
     for (u32 k = 0; k < n && any; k++) {
-        o->block_slots.clear();
-        inst_successor_slots(b->extra.data, end_of(b, k), &o->block_slots);
-        for (u32* slot : o->block_slots) {
+        each_successor(b->extra.data, end_of(b, k), [&](u32* slot) {
             // (Empty blocks may go around in a circle: that loop has nothing in it and never ends.)
             for (u32 steps = 0; forward[*slot] != *slot && steps < 16; steps++) *slot = forward[*slot];
-        }
+        });
         if (forward[k] != k && b->notes.count) {
             u32 to = k;
             for (u32 steps = 0; forward[to] != to && steps < 17; steps++) to = forward[to];
@@ -465,14 +451,12 @@ void opt_jumps(Opt* o, Body* b) {
     const View view = body_view(b, o);
     // (Backwards, so that what only something unused uses is not used either; the phis first, as they use what comes later.)
     auto count_uses = [&](u32 i) {
-        o->slots.clear();
-        inst_operand_slots(o->m, b->extra.data, &b->insts.data[i], &o->slots);
-        for (const Operand* slot : o->slots) {
+        each_operand(b->extra.data, &b->insts.data[i], [&](const Operand* slot) {
             const Operand v = resolved(o, *slot);
-            if (!is_value(v)) continue;
+            if (!is_value(v)) return;
             j->uses[op_payload(v) - 1]++;
             user[op_payload(v) - 1] = i;
-        }
+        });
     };
     for (u32 i = b->arg_count; i < b->insts.count; i++) {
         if (!o->replaced[i] && b->insts.data[i].op == OP_PHI) count_uses(i);
@@ -734,15 +718,11 @@ bool opt_split(Opt* o, const View& in, Body* out) {
             Inst* inst = &out->insts.data[i];
             const bool done = next_condition < s->conditions.count && s->conditions.data[next_condition] == i;
             next_condition += done;
-            o->slots.clear();
-            inst_operand_slots(o->m, out->extra.data, inst, &o->slots);
-            for (Operand* slot : o->slots) {
+            each_operand(out->extra.data, inst, [&](Operand* slot) {
                 if (!done && is_value(*slot)) *slot = map[op_payload(*slot) - 1];
-            }
+            });
             if (op_is_terminator(inst->op)) {
-                o->block_slots.clear();
-                inst_successor_slots(out->extra.data, inst, &o->block_slots);
-                for (u32* slot : o->block_slots) *slot = *slot & IS_NEW ? *slot & ~IS_NEW : *slot & IS_SHARED ? before[*slot & ~IS_SHARED] : first[*slot];
+                each_successor(out->extra.data, inst, [&](u32* slot) { *slot = *slot & IS_NEW ? *slot & ~IS_NEW : *slot & IS_SHARED ? before[*slot & ~IS_SHARED] : first[*slot]; });
             }
         }
     }

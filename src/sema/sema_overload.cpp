@@ -32,8 +32,7 @@ u32 using_qualifier_start(const Sema* s, u32 tok) {
         const Tok kind = tok_at(s, first - 1).kind;
         if (word == Kw::using_ || word == Kw::typename_ || (kind == Tok::Comma && nested == 0)) return first;
         if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) return tok;
-        if (kind == Tok::Greater || kind == Tok::RParen) ++nested;
-        if (kind == Tok::GreaterGreater) nested += 2;
+        nested += kind == Tok::RParen ? 1 : angles_closed(tok_at(s, first - 1));
         if ((kind == Tok::Less || kind == Tok::LParen) && nested > 0) --nested;
     }
     return tok;
@@ -3468,6 +3467,25 @@ static bool friend_class_encloses(Sema* s, u32 decl, u32 tok) {
 static u32 qualifier_scope(Sema* s, u32 name_tok);
 static void add_reached_candidates(Set* set, u32 qualifier, u32 done, u32 name, const Expr* args, u32 argc);
 
+// Whether base `base` of a class is one of those that "using Q::f...;" names, Q being the tokens [first, end): not one that is
+// written beside the pack, "struct A : B, Ts... { using Ts::operator()...; };". True too where the pack cannot be read here.
+static bool pack_names_base(Sema* s, u32 first, u32 end, Env env, const BaseSpec& base) {
+    u32 packs[8] = {};
+    u32 found = 0;
+    u32 elements = 0;
+    if (first >= end || !find_base_packs(s, first, end, env, packs, 8, &found, &elements)) return true;
+    for (u32 i = 0; i < elements; ++i) {
+        pack_begin(s, packs, found, env, i);
+        u32 at = first;
+        const QualType type = read_type_name_at(s, &at, end, env);
+        pack_end(s, found);
+        if (type == 0 || at != end || is_unresolved(s, type)) return true;
+        const Type c = canonical_type(s, type);
+        if (c.kind == TypeKind::Record ? c.a == base.decl && c.d == base.inst : base.decl == 0 && (canonical(s, type) & ~kQualMask) == base.inst) return true;
+    }
+    return false;
+}
+
 void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, const Expr* args, u32 argc, bool reversed, bool friends_too,
                           const u32* friend_defs, u32 friend_def_count) {
     Sema* s = set->s;
@@ -3614,6 +3632,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                         if (set->using_depth == 0) set->using_class = class_as_named(s, p->scopes.data[scope].owner, inst);
                         ++set->using_depth;
                         for (u32 i = 0; i < count; ++i) {
+                            if (!pack_names_base(s, head, d.tok - 1, Env{inst, x}, bases[i])) continue;
                             u32 one = 0;
                             u32 one_inst = 0;
                             if (lookup_in_class(s, bases[i].decl, bases[i].inst, d.name, &one, &one_inst, &why, 0) != Found::Yes) continue;
@@ -5058,6 +5077,21 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
             u32 qualifier = qualifier_scope(s, using_tok);
             if (qualifier != 0) add_reached_candidates(&set, qualifier, p->decls.data[named].scope, name, args, argc);
         }
+        // ("using std::swap; using impl::swap;" in one block: what each names, [namespace.udecl]/10.)
+        const u32 using_decl = s->lookup_using;
+        s->lookup_using = 0;
+        for (u32 x = using_decl != 0 ? p->decls.data[using_decl].prev_named : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+            if (p->decls.data[x].scope != p->decls.data[using_decl].scope || p->decls.data[x].kind != DeclKind::UsingDecl) continue;
+            u32 other = p->decls.data[x].target;
+            for (u32 hops = 0; hops < 8 && other != 0 && p->decls.data[other].kind == DeclKind::UsingDecl && p->decls.data[other].target != 0; ++hops) other = p->decls.data[other].target;
+            if (other == 0 || p->scopes.data[p->decls.data[other].scope].kind != ScopeKind::Namespace) continue;
+            bool added = named != 0 && p->decls.data[other].scope == p->decls.data[named].scope;
+            for (u32 i = 0; i < set.list.count && !added; ++i) added = p->decls.data[set.list.data[i].decl].scope == p->decls.data[other].scope;
+            if (added) continue;
+            add_scope_candidates(&set, other, 0, nullptr, args, argc, false, false, nullptr, 0);
+            const u32 qualifier = qualifier_scope(s, p->decls.data[x].tok);
+            if (qualifier != 0) add_reached_candidates(&set, qualifier, p->decls.data[other].scope, name, args, argc);
+        }
     } else {
         // A member, or a qualified name: the declarations where lookup found it. A friend
         // declared in a namespace is not found by a qualified name.
@@ -5562,6 +5596,35 @@ static int add_conversions(Set* set, const Expr& arg, QualType self, bool copy_i
 // resolve_constructor, but with `sure`, None only where the class's constructors were all seen
 // and none can take the arguments (not for an aggregate made member by member from braces).
 // (`standard_only`: for "T x = a", see converts_itself.)
+// Whether an object of class `cls`, which has no constructor of its own, is certainly not made by "T(x)" from the elements in the
+// parentheses: it is no aggregate, has none, or x does not convert to the first, its first base or member.
+static bool no_element_takes(Sema* s, Entity cls, const Expr& x) {
+    const Parser* p = s->p;
+    if (cls.inst != 0 && (s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw))) return false;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (x.is_list || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
+    // (Nor from any, where it is no aggregate.)
+    if (class_not_aggregate(s, type_record(s, cls.decl, cls.inst))) return true;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return false;
+    QualType element = count != 0 ? type_record(s, bases[0].decl, bases[0].inst) : 0;
+    for (u32 c = p->decls.data[def].first_child; c != 0 && element == 0; c = p->decls.data[c].next) {
+        const Decl& d = p->decls.data[c];
+        if (d.kind == DeclKind::Class && (d.reserved & kClassAnonymousMember)) return false;
+        if (d.kind != DeclKind::Field || d.name == 0) continue;
+        element = decl_type(s, c, env);
+        if (element == 0) return false;
+    }
+    if (element == 0) return true;
+    const Type first = is_unresolved(s, element) ? Type{} : canonical_type(s, element);
+    // (Nothing is told of one with a member of a class that is not defined, an error of its own.)
+    if (first.kind == TypeKind::Record && layout_of(s, first.a, first.d, &why) == nullptr) return false;
+    return first.kind != TypeKind::None && first.kind != TypeKind::Array && expr_converts(s, x, element) == 0;
+}
+
 static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure, bool standard_only, Weighed weighed) {
     OverloadResult out = {};
     out.kind = Overload::Unknown;
@@ -5886,7 +5949,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                     // (Nor its default constructor where the class is given its own.)
                     if (needed == 0 && argc == 0 && !any_declared) continue;
                 }
-                if (ft.kind == TypeKind::Function && ft.c == 0 && !any_declared) continue;
+                if (ft.kind == TypeKind::Function && ft.c == 0 && !any_declared && (argc == 0 || !(ft.flags & kTypeVariadic))) continue;
                 // (Hidden by one with the same parameters of the class, or of a base it is inherited through. Two
                 // bases side by side each give theirs.)
                 for (u32 i = 0; i < set.list.count; ++i) {
@@ -6104,7 +6167,8 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     u32 explicit_inst = 0;
     const bool explicitly = out.kind == Overload::None && argc == 1 && !args[0].is_list && args[0].type != 0 && canonical_type(s, args[0].type).kind == TypeKind::Record &&
                             class_conversion_to(s, args[0].type, self, &explicit_inst, true) != 0;
-    if (out.kind == Overload::None && !explicitly && !any_declared && !inherits && !braces && !copy_init && argc != 0) {
+    const bool no_element = out.kind == Overload::None && !explicitly && !any_declared && !inherits && !braces && !copy_init && argc == 1 && no_element_takes(s, Entity{c.a, c.d}, args[0]);
+    if (out.kind == Overload::None && !explicitly && !any_declared && !inherits && !braces && !copy_init && argc != 0 && !no_element) {
         // "T(a, b)" of a class with no constructor of its own that none of the ones it is given
         // takes: an aggregate's members made from the arguments.
         out.kind = Overload::Chosen;
@@ -6121,7 +6185,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             const Type given = canonical_type(s, args[i].type);
             class_argument = given.kind == TypeKind::Record && !never_converts(s, Entity{given.a, given.d});
         }
-        out.surely_none = any_declared && !inherits && !copy_init && !class_argument && !(braces && (takes_list || template_lists || std_list_element(s, self) != 0));
+        out.surely_none = (any_declared || inherits || no_element) && !copy_init && !class_argument && !(braces && (takes_list || template_lists || std_list_element(s, self) != 0));
     }
     if (out.kind == Overload::None && !sure) out.kind = Overload::Unknown;  // some constructor is meant: one this did not see
     temp_end(temp);

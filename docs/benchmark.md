@@ -69,11 +69,7 @@ percent, and six compiles on the performance cores finish sooner than fourteen s
 them. `--all-cores` turns it off. On a CPU with one kind of core it changes nothing.
 
 - **CPU s** is the user plus kernel time of each compiler process and its children, summed. It is
-  the steadier number and the one to compare. For a toolchain with a compile server (`ucc`), the
-  compilers are the server's children, not the shim's. Quick mode therefore starts the server
-  itself, after pinning, inside a job object of its own, and adds that job's CPU time during the
-  repetition (shown as server CPU s in the CSV). A server that was already running, possibly
-  started unpinned by UBT, is stopped first.
+  the steadier number and the one to compare.
 - **wall s** is the elapsed time of the repetition at that job count.
 - **machine CPU s** is everything the whole machine did meanwhile.
 
@@ -100,7 +96,7 @@ smaller than about 5 %, close what you can, raise `--repeat`, and compare CPU s.
 rem MSVC and clang-cl, 1 warm-up + 3 measured repetitions each
 tools\bench\bench.bat quick
 
-rem The compile server against its baseline
+rem Our driver shim against its baseline
 tools\bench\bench.bat quick --toolchains clang-custom,ucc --repeat 5
 ```
 
@@ -125,12 +121,12 @@ Things to know:
 Every build runs on this machine only: distributed executors, UBA remote helpers, Horde and the
 UBA cache are all turned off by the flags in `executor_args`. See [setup.md](setup.md#5-distributed-builds-stay-off).
 
-## Compile server toolchains
+## Driver shim toolchains
 
-Two more toolchains exist for measuring the compile server and are not in the default matrix:
+Two more toolchains exist for measuring our driver shim and are not in the default matrix:
 `clang-custom` (the real clang-cl, selected through `LLVM_CUSTOM_PATH`, without UBA) and `ucc` (the
-same, through our shim and server). Select them with `--toolchains clang-custom,ucc`. See
-[compile-server.md](compile-server.md).
+same, through our shim). Select them with `--toolchains clang-custom,ucc`. See
+[driver.md](driver.md).
 
 Their UBT command lines are identical; only `LLVM_CUSTOM_PATH` differs. UBT reuses a target's
 makefile (`Makefile.bin`) while the command line is unchanged and never checks environment
@@ -211,8 +207,8 @@ Open `.uba` files in UbaVisualizer and `slowest/*.json` in Perfetto or `chrome:/
 ## What the numbers are for
 
 The output is one table per scenario splitting time into preprocess, parse and semantic
-analysis, templates, optimize and codegen, debug info and link. Those become the targets for the
-compile server.
+analysis, templates, optimize and codegen, debug info and link. Those become the targets for
+our compiler.
 
 ## Tests
 

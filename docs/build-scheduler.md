@@ -71,7 +71,7 @@ the build's) and at the most. `--quiet` leaves out the two lines before the run.
 Environment variables: `UCC_BUILD_DISABLE=1` gives a build UBT's own executor again (the
 benchmark and `compare_with_ubt.py` set it for UBT's runs), `UCC_FRONTEND=0` runs every compile
 as UBT wrote it, `UCC_BUILD_ARGS` adds `ucc-build` options such as
-`--server <path>\ucc-server.exe` or `--jobs 20`, and `UCC_ROOT` names the package to use.
+`--jobs 20`, and `UCC_ROOT` names the package to use.
 
 ## How it gets the actions
 
@@ -101,7 +101,6 @@ Options: `--jobs <n>` (default one per physical core, raised while the CPU has i
 fixes it), `--max-jobs <n>` and `--cpu-target <percent>` ([adaptive job count](#adaptive-job-count)),
 `--stop-on-error`, `--report <file>`,
 `--history <file>`, `--profile`, `--memory-limit <percent>`, `--no-pch-debug-info`, `--no-ispc-once`, `--no-workers`, `--parent <pid>`,
-`--server <exe>`,
 `--frontend <ucc-shim>` ([packaging.md](packaging.md#how-it-fits-together)), `--quiet`, and for
 `ubt` `--keep-actions` and `--actions <file>`.
 
@@ -150,10 +149,8 @@ ranks the build by phase, module and file and can sample every process of it at 
 ## Running
 
 One worker thread per job slot takes the highest-priority ready action and runs it. Each action
-has a `Route`. `Spawn` starts the command UBT wrote. `Server` sends it to the compile server
-([below](#through-the-compile-server)). `Frontend` is reserved for handing our
-frontend a group of compiles in one process instead of starting a process for each. It is not
-used yet: today each compile reaches our frontend through `ucc.exe`, as UBT wrote it.
+has a `Route`. `Spawn` starts the command UBT wrote. `Worker` gives a compile of ours to a process
+that stays for the build's other compiles ([below](#workers)).
 
 A spawned action's output is captured and printed with its progress line, so lines from two
 actions never mix. On failure, its outputs are deleted when UBT asked for that, and everything
@@ -168,36 +165,6 @@ slots keep taking the most urgent action of all
 
 A cut of the real build, the Core PCH and 48 Core translation units, runs through it in 16.7 s
 on 14 job slots the first time and 10.4 s once the files are in the disk cache.
-
-## Through the compile server
-
-With `--server <ucc-server.exe>` every compile goes to the compile server
-([compile-server.md](compile-server.md)) instead of being started by `ucc-build`; links and
-other actions are still started here. The server is the process that stays up between builds,
-and the place our frontend will run: it will keep parsed headers and template instances there,
-which a process started per file cannot. Today it runs the same command UBT wrote, so the
-outputs are the same.
-
-`ucc-build` uses the pipe the driver shim uses (`UCC_ENDPOINT`, or the per-user default), so
-builds through either share one server, and starts the given server when none is running. The
-compiler writes into a pipe of `ucc-build`'s, whose handle the server duplicates, so output is
-captured and printed exactly as for a spawned action. When the server cannot be reached or
-cannot run a compile, that compile is started directly and the summary counts it:
-
-```
-ucc-build: the compile server ran 1892 actions
-```
-
-The full unity editor build this way (clang-cl, 14 jobs, PCH debug info shared, order from
-earlier times): 3,436 s against 3,394 s with every compile started by `ucc-build`, which is
-within the spread between runs. All 1,892 compiles went through the server and none fell back;
-the server's own overhead averaged 0.23 ms per compile. All 3,936 actions succeeded, and UBT
-then planned nothing to do.
-
-The server measures each compiler's CPU time and sends it back with the exit code, so the report
-has it as for a spawned compile; it covers the compiler process, not processes it starts (a
-PCH compile's child). On Linux the server cannot take another process's
-pipe as output, so every compile is started directly there.
 
 ## Our frontend in a stock UBT build
 
@@ -235,7 +202,7 @@ shim (`clang-cl.exe --ucc-frontend <the same arguments>`):
    Makefile form clang writes, so UBT's next build knows what the object depends on.
 
 Whatever cannot end in a complete object of ours goes to clang-cl exactly as without the route,
-through the compile server or directly: anything
+run by the shim: anything
 that is not one C++ or C source to one `.obj` (preprocessing, listings, `/showIncludes`), and every
 compile where our frontend reports an error, leaves a function or initializer out (`; not
 generated`), LLVM rejects the module, the second process crashes, or it runs past
@@ -262,7 +229,8 @@ describing them, which takes most of the cost away: [frontend.md](frontend.md), 
 route's paragraph under the precompiled prefix's debug information). Environment:
 `UCC_FRONTEND=0` turns the route off for one build, `UCC_KEEP_IR=1` leaves each module beside its
 object (`<object>.ucc.ll`), an incomplete one too, and `UCC_VERBOSE=1` prints each compile's times
-and, for an incomplete module, its `; not generated` lines: each function left out and why.
+and, for an incomplete module, its `; not generated` lines: each function left out and why. For a file with errors or
+warnings it lists the first 20 our front end found, with file and line.
 
 ### Precompiled headers on the frontend route
 
@@ -432,7 +400,7 @@ for every type, so each translation unit describes every type in its PCH again, 
 `ucc-build` adds `/clang:-fpch-debuginfo` to each clang-cl compile that creates a PCH (the 12 it
 found above). clang-cl then writes those descriptions once, into the PCH's object file, which
 UBT already links into every module that uses the PCH. Nothing else in any command changes.
-[compile-server.md](compile-server.md#pch-debug-info) has what this does to object files and
+[driver.md](driver.md#pch-debug-info) has what this does to object files and
 PDBs; the shim does the same when a build goes through it.
 
 The same full unity build, both runs with the order taken from earlier times:
@@ -447,7 +415,7 @@ The same full unity build, both runs with the order taken from earlier times:
 
 A quarter less wall time, and 59% of what UBT's own executor took. The PCHs and the links cost
 more, because the PCH objects are larger, and every other compile costs less. All 3,936 actions
-succeeded, links included. The gain is smaller than on single files (compile-server.md measured
+succeeded, links included. The gain is smaller than on single files (driver.md measured
 more than half there) because a unity file has more code of its own per PCH it includes.
 
 It is on by default. `--no-pch-debug-info` runs the PCH compiles as UBT wrote them. A PCH built
@@ -606,8 +574,7 @@ output path, so it names the same action in every later export.
 
 - With `Compiler=Ucc` UBT's commands name our frontend, which compiles one file per process (but for
   [workers](#workers)). (`ucc-build --frontend <shim>` can also put it in
-  place of a clang-cl build's compiler by hand; `ucc-build` does not do that.) Through the compile server,
-  compiles run the command UBT wrote.
+  place of a clang-cl build's compiler by hand; `ucc-build` does not do that.)
 - Without `--history`, costs are a fixed one second per action and priority is chain length.
   The history keeps the last time seen, not an average, and never drops old entries.
 - The memory brake reacts to memory already in use. The adaptive job count predicts an action's

@@ -9384,8 +9384,8 @@ static bool implicit_assignment_call(Typer* t, u32 node, const Node& callee, con
     if (!derived && fc.kind == TypeKind::Record) {
         u32 inst = 0;
         const bool from_const = (qt_quals(canonical(s, from.type)) & kQualConst) != 0;
-        u32 converter = class_conversion_to_base(s, canonical(s, from.type) & ~kQualMask, self, from_const, &inst);
-        if (converter == 0) converter = class_conversion_to_derived_value(s, canonical(s, from.type) & ~kQualMask, self, from_const, &inst);
+        u32 converter = class_conversion_to_base(s, canonical(s, from.type) & ~kQualMask, self, from_const, from.category != kLvalue, &inst);
+        if (converter == 0) converter = class_conversion_to_derived_value(s, canonical(s, from.type) & ~kQualMask, self, from_const, from.category != kLvalue, &inst);
         gives = converter != 0 ? conversion_target(s, converter, inst) : 0;
         if (gives != 0 && is_unresolved(s, gives)) gives = 0;
     }
@@ -15030,8 +15030,8 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                             u32 part_inst = 0;
                             const QualType from = canonical(s, operands[1].type) & ~kQualMask;
                             const bool from_const = (qt_quals(canonical(s, operands[1].type)) & kQualConst) != 0;
-                            u32 part = is_class ? class_conversion_to_base(s, from, self, from_const, &part_inst) : 0;
-                            if (part == 0 && is_class) part = class_conversion_to_derived_value(s, from, self, from_const, &part_inst);
+                            u32 part = is_class ? class_conversion_to_base(s, from, self, from_const, operands[1].category != kLvalue, &part_inst) : 0;
+                            if (part == 0 && is_class) part = class_conversion_to_derived_value(s, from, self, from_const, operands[1].category != kLvalue, &part_inst);
                             const QualType gives = part != 0 ? conversion_target(s, part, part_inst) : 0;
                             OverloadResult made = gives != 0 ? OverloadResult{} : resolve_constructor(s, self, &operands[1], 1, true, false);
                             bool temporary = gives != 0 && !is_unresolved(s, gives) && canonical_type(s, gives).kind != TypeKind::LValueRef;
@@ -15071,8 +15071,8 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                             const QualType from = canonical(s, operands[1].type) & ~kQualMask;
                             const bool from_const = (qt_quals(canonical(s, operands[1].type)) & kQualConst) != 0;
                             u32 part_inst = 0;
-                            u32 converter = from != self ? class_conversion_to_base(s, from, self, from_const, &part_inst) : 0;
-                            if (converter == 0 && from != self) converter = class_conversion_to_derived_value(s, from, self, from_const, &part_inst);
+                            u32 converter = from != self ? class_conversion_to_base(s, from, self, from_const, operands[1].category != kLvalue, &part_inst) : 0;
+                            if (converter == 0 && from != self) converter = class_conversion_to_derived_value(s, from, self, from_const, operands[1].category != kLvalue, &part_inst);
                             const QualType gives = converter != 0 ? conversion_target(s, converter, part_inst) : 0;
                             if (gives != 0 && !is_unresolved(s, gives)) {
                                 part = true;
@@ -15549,7 +15549,7 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
             if (a.category == kLvalue || b.category == kLvalue) {
                 auto gives_lvalue_of = [&](const Expr& from, QualType to) {
                     u32 found_inst = 0;
-                    u32 fn = class_conversion_to_base(s, from.type, to & ~kQualMask, (qt_quals(canonical(s, from.type)) & kQualConst) != 0, &found_inst);
+                    u32 fn = class_conversion_to_base(s, from.type, to & ~kQualMask, (qt_quals(canonical(s, from.type)) & kQualConst) != 0, from.category != kLvalue, &found_inst);
                     if (fn == 0) return false;
                     QualType target = conversion_target(s, fn, found_inst);
                     if (target == 0 || is_unresolved(s, target)) return false;

@@ -1,0 +1,59 @@
+// What "sizeof" and "decltype" find of a call with template arguments written, a member function that is not static named with no
+// object in what a variable template's specialization requires, and an "auto" member function asked for while the lambda of its class
+// that it calls is being worked out.
+using size_t = decltype(sizeof(0));
+template <class A, class B> constexpr bool same = false;
+template <class A> constexpr bool same<A, A> = true;
+
+// (Template arguments written, all of a pack's.)
+template <class... R> auto by_count() { if constexpr (sizeof...(R) <= 1) return static_cast<char>(0); else return 0u; }
+template <class... R> auto by_sizes() { if constexpr ((sizeof(R) + ...) <= 4) return static_cast<char>(0); else return 0u; }
+template <int... N> auto by_values() { if constexpr ((N + ...) <= 1) return static_cast<char>(0); else return 0u; }
+template <class T, class... R> auto after_one() { if constexpr (sizeof...(R) <= 1) return static_cast<char>(0); else return 0u; }
+template <class... R> struct Bytes { char c[sizeof...(R) + 1]; };
+template <class... R> Bytes<R...> make() { return {}; }
+template <class T = char> T one() { return {}; }
+struct Maker { template <class... R> static Bytes<R...> make() { return {}; } };
+int count_two = sizeof(by_count<int, int>()), count_one = sizeof(by_count<int>()), sizes = sizeof(by_sizes<int, int>());
+int values = sizeof(by_values<4, 5>()), after = sizeof(after_one<int, int, int>()), made = sizeof(make<int, int>()), made_none = sizeof(make<>());
+int member = sizeof(Maker::make<int, int, int>()), given = sizeof(one<double>()), defaulted = sizeof(one());
+
+// (No object to call "size()" on.)
+template <size_t> struct Constant;
+struct Held { constexpr size_t size() const { return 9; } };
+template <class T> struct Ref { T* p; constexpr size_t size() const { return p->size(); } };
+struct Fixed { static constexpr size_t size() { return 40; } };
+template <class T> constexpr int bound = 5;
+template <class T> requires requires { typename Constant<T::size()>; } constexpr int bound<T> = 6;
+template <class T> constexpr int bound<Ref<T>> = 30;
+template <class T> auto by_bound() { constexpr int b = bound<T>; if constexpr (b == 5) return static_cast<char>(0); else if constexpr (b == 6) return 0.0; else return 0u; }
+int bound_ref = sizeof(by_bound<Ref<Held>>()), bound_fixed = sizeof(by_bound<Fixed>()), bound_held = sizeof(by_bound<Held>());
+
+// (Two "auto" functions that call one lambda of the class.)
+template <class F, class T> constexpr auto call_impl(F&& f, T& t) -> decltype(f(t)) { return f(t); }
+template <class F, class T> constexpr auto call(F&& f, T& t) noexcept(noexcept(call_impl(f, t))) -> decltype(call_impl(f, t)) { return call_impl(f, t); }
+template <class F> constexpr auto wrap(F& f) { return [&f](auto& t) { return f(t); }; }
+template <class T> struct View {
+    T v = {};
+    static constexpr auto size_of = [](auto& x) { return sizeof(x) + 0ull; };
+    static constexpr auto pass = [](auto& x) { return View::size_of(x); };
+    auto size() { return call(pass, v); }
+    auto size() const { return call(pass, v); }
+};
+template <class T> concept Sized = requires(T& t) { t.size(); };
+template <class T> auto by_sized() { if constexpr (!Sized<T>) return static_cast<char>(0); else return 0u; }
+int sized = sizeof(by_sized<View<int>>()), const_sized = sizeof(by_sized<const View<int>>()), not_sized = sizeof(by_sized<int>());
+
+template <class T> int ask() {
+    static_assert(sizeof(by_count<T, int>()) == 4 && sizeof(by_sizes<int, T>()) == 4 && sizeof(make<T, T>()) == 3);
+    static_assert(same<decltype(by_bound<Ref<T>>()), unsigned> || !same<decltype(by_bound<Fixed>()), double>);
+    static_assert(Sized<View<T>> && Sized<const View<T>>);
+    return 1;
+}
+int run() {
+    View<int> v;
+    const View<short> c;
+    int numbers = count_two + 10 * count_one + 100 * sizes + 1000 * values + 10000 * after + 100000 * made + 1000000 * made_none;
+    int others = member + 10 * given + 100 * defaulted + 1000 * bound_ref + 10000 * bound_fixed + 100000 * bound_held + 1000000 * (sized + const_sized + not_sized);
+    return numbers + 3 * others + ask<Held>() + static_cast<int>(v.size() + c.size()) + sizeof(by_count<int, int>());
+}

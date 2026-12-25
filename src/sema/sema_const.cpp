@@ -1167,6 +1167,8 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
             if (!named) return 0;
             DeclKind kind = s->p->decls.data[found].kind;
             if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate) return 0;
+            // (Not with template arguments written, "f<A, B>()", which are not read here: a pack of them would be taken as empty.)
+            if (kind == DeclKind::FunctionTemplate && tok_is(s, callee.tok + 1, Tok::Less)) return 0;
             Expr args[8] = {};
             u32 argc = 0;
             for (u32 arg = callee.next; arg != 0; arg = s->p->nodes.data[arg].next) {
@@ -7313,6 +7315,9 @@ static bool no_this_here(Sema* s, u32 of) {
     const Decl& d = p->decls.data[of];
     // (A concept's definition, "requires { typename C<T::size()>; }", has no object either.)
     if (d.kind == DeclKind::Class || d.kind == DeclKind::ClassTemplate || d.kind == DeclKind::Concept) return true;
+    // (Nor have a variable's or an alias's template and what a specialization of it requires.)
+    if (d.kind == DeclKind::VarTemplate || d.kind == DeclKind::AliasTemplate) return true;
+    if (d.kind == DeclKind::Var) return !(d.flags & kDeclLocal);
     if (d.kind != DeclKind::Function) return false;
     if (p->scopes.data[d.scope].kind != ScopeKind::Class || (d.flags & kDeclFriend)) return p->scopes.data[d.scope].kind == ScopeKind::Namespace;
     return is_static_member(s, of);

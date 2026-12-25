@@ -1,0 +1,571 @@
+template <class T>
+T dv();
+struct Pd {
+    ~Pd() = delete;
+};
+struct Pv {
+   private:
+    ~Pv();
+    friend struct Fr;
+    template <class T>
+    friend int fr(T);
+};
+struct Ok {
+    ~Ok();
+};
+struct Hp {
+    Pd p;
+};
+struct Pt {
+   protected:
+    ~Pt();
+};
+void f1(Pd);
+void f2(Pd&);
+void f3(Pv);
+template <class T>
+void f4(T);
+template <class T>
+void f5(const T&);
+struct M {
+    void m(Pd);
+    template <class T>
+    void t(T);
+    void operator()(Pd);
+    static void s(Pv);
+};
+void f6(int, Pt, ...);
+void f7(Ok, Hp);
+void f8(Ok, int = 0);
+#define Q(n, ...)      \
+    template <class T> \
+    constexpr bool n = requires(T& t, M m, void (*fp)(T), void (&fr)(T), void (M::*mp)(T)) { __VA_ARGS__; };
+Q(a1, f1(t))
+Q(a2, f2(t)) Q(a3, f3(t)) Q(a4, f4(t)) Q(a5, f5(t)) Q(a6, m.m(t)) Q(a7, m.t(t)) Q(a8, m(t)) Q(a9, M::s(t)) Q(b1, f6(1, t)) Q(b2, f7(Ok(), t)) Q(b3, f8(t)) Q(b4, fp(t))
+    Q(b5, fr(t)) Q(b6, (*fp)(t)) Q(b7, (m.*mp)(t)) Q(b8, f4<T>(t)) Q(b9, f4<T&>(t)) struct Fr {
+    template <class T>
+    static constexpr bool z = requires(T& t) { f3(t); };
+    template <class T>
+    static constexpr int zz() {
+        return requires(T& t) { f3(t); };
+    }
+};
+struct L3 {
+    operator int&() &;
+    operator int&&() &&;
+};
+struct L9 {
+    explicit operator int&();
+};
+struct L8 {
+    explicit operator int&() const;
+    explicit operator const int&();
+};
+struct L7 {
+    explicit operator int&&();
+};
+struct L6 {
+    explicit operator long&();
+};
+struct L5 : L9 {};
+struct S {};
+struct Dr : S {};
+struct V : virtual S {};
+struct W : V {};
+struct U : Dr, V {};
+template <class T, class U>
+constexpr bool sc = requires(U u) { static_cast<T>(static_cast<U&&>(u)); };
+template <class T, class U>
+constexpr bool cc = requires(U u) { (T)(static_cast<U&&>(u)); };
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(a1<Pd>);
+    told(a1<Pv>);
+    told(a1<Ok>);
+    told(a1<Hp>);
+    told(a1<Pt>);
+    told(a2<Pd>);
+    told(a2<Pv>);
+    told(a2<Ok>);
+    told(a2<Hp>);
+    told(a2<Pt>);
+    told(a3<Pd>);
+    told(a3<Pv>);
+    told(a3<Ok>);
+    told(a3<Hp>);
+    told(a3<Pt>);
+    told(a4<Pd>);
+    told(a4<Pv>);
+    told(a4<Ok>);
+    told(a4<Hp>);
+    told(a4<Pt>);
+    told(a5<Pd>);
+    told(a5<Pv>);
+    told(a5<Ok>);
+    told(a5<Hp>);
+    told(a5<Pt>);
+    told(a6<Pd>);
+    told(a6<Pv>);
+    told(a6<Ok>);
+    told(a6<Hp>);
+    told(a6<Pt>);
+    told(a7<Pd>);
+    told(a7<Pv>);
+    told(a7<Ok>);
+    told(a7<Hp>);
+    told(a7<Pt>);
+    told(a8<Pd>);
+    told(a8<Pv>);
+    told(a8<Ok>);
+    told(a8<Hp>);
+    told(a8<Pt>);
+}
+static void part1() {
+    told(a9<Pd>);
+    told(a9<Pv>);
+    told(a9<Ok>);
+    told(a9<Hp>);
+    told(a9<Pt>);
+    told(b1<Pd>);
+    told(b1<Pv>);
+    told(b1<Ok>);
+    told(b1<Hp>);
+    told(b1<Pt>);
+    told(b2<Pd>);
+    told(b2<Pv>);
+    told(b2<Ok>);
+    told(b2<Hp>);
+    told(b2<Pt>);
+    told(b3<Pd>);
+    told(b3<Pv>);
+    told(b3<Ok>);
+    told(b3<Hp>);
+    told(b3<Pt>);
+    told(b4<Pd>);
+    told(b4<Pv>);
+    told(b4<Ok>);
+    told(b4<Hp>);
+    told(b4<Pt>);
+    told(b5<Pd>);
+    told(b5<Pv>);
+    told(b5<Ok>);
+    told(b5<Hp>);
+    told(b5<Pt>);
+    told(b6<Pd>);
+    told(b6<Pv>);
+    told(b6<Ok>);
+    told(b6<Hp>);
+    told(b6<Pt>);
+    told(b7<Pd>);
+    told(b7<Pv>);
+    told(b7<Ok>);
+    told(b7<Hp>);
+    told(b7<Pt>);
+}
+static void part2() {
+    told(b8<Pd>);
+    told(b8<Pv>);
+    told(b8<Ok>);
+    told(b8<Hp>);
+    told(b8<Pt>);
+    told(b9<Pd>);
+    told(b9<Pv>);
+    told(b9<Ok>);
+    told(b9<Hp>);
+    told(b9<Pt>);
+    told((sc<int&, L9>));
+    told((sc<int&, L9&>));
+    told((sc<int&, const L9&>));
+    told((sc<int&, L8>));
+    told((sc<int&, L8&>));
+    told((sc<int&, const L8&>));
+    told((sc<int&, L7>));
+    told((sc<int&, L7&>));
+    told((sc<int&, L6>));
+    told((sc<int&, L6&>));
+    told((sc<int&, L5&>));
+    told((sc<int&, L3>));
+    told((sc<int&, L3&>));
+    told((cc<int&, L3&>));
+    told((sc<const int&, L9>));
+    told((sc<const int&, L9&>));
+    told((sc<const int&, const L9&>));
+    told((sc<const int&, const L8&>));
+    told((sc<const int&, L7>));
+    told((sc<const int&, L7&>));
+    told((sc<const int&, L6>));
+    told((sc<const int&, L6&>));
+    told((sc<const int&, L5&>));
+    told((sc<const int&, L3>));
+    told((cc<const int&, L3>));
+    told((sc<const int&, L3&>));
+    told((cc<const int&, L3&>));
+    told((sc<int&&, L9>));
+    told((sc<int&&, L9&>));
+    told((sc<int&&, const L9&>));
+}
+static void part3() {
+    told((sc<int&&, L8>));
+    told((sc<int&&, L8&>));
+    told((sc<int&&, const L8&>));
+    told((sc<int&&, L7>));
+    told((sc<int&&, L7&>));
+    told((sc<int&&, L6>));
+    told((sc<int&&, L6&>));
+    told((sc<int&&, L5&>));
+    told((sc<int&&, L3>));
+    told((cc<int&&, L3>));
+    told((sc<int&&, L3&>));
+    told((sc<const int&&, L9>));
+    told((sc<const int&&, L9&>));
+    told((sc<const int&&, const L9&>));
+    told((sc<const int&&, L8>));
+    told((sc<const int&&, L8&>));
+    told((sc<const int&&, const L8&>));
+    told((sc<const int&&, L7>));
+    told((sc<const int&&, L7&>));
+    told((sc<const int&&, L6>));
+    told((sc<const int&&, L6&>));
+    told((sc<const int&&, L5&>));
+    told((sc<const int&&, L3>));
+    told((cc<const int&&, L3>));
+    told((sc<const int&&, L3&>));
+    told((sc<volatile int&, L9>));
+    told((sc<volatile int&, L9&>));
+    told((sc<volatile int&, const L9&>));
+    told((sc<volatile int&, L8>));
+    told((sc<volatile int&, L8&>));
+    told((sc<volatile int&, const L8&>));
+    told((sc<volatile int&, L7>));
+    told((sc<volatile int&, L7&>));
+    told((sc<volatile int&, L6>));
+    told((sc<volatile int&, L6&>));
+    told((sc<volatile int&, L5&>));
+    told((sc<volatile int&, L3>));
+    told((sc<volatile int&, L3&>));
+    told((cc<volatile int&, L3&>));
+    told((sc<int, L9>));
+}
+static void part4() {
+    told((cc<int, L9>));
+    told((sc<int, L9&>));
+    told((cc<int, L9&>));
+    told((sc<int, const L9&>));
+    told((cc<int, const L9&>));
+    told((sc<int, L8>));
+    told((cc<int, L8>));
+    told((sc<int, L8&>));
+    told((cc<int, L8&>));
+    told((sc<int, const L8&>));
+    told((cc<int, const L8&>));
+    told((sc<int, L7>));
+    told((cc<int, L7>));
+    told((sc<int, L7&>));
+    told((cc<int, L7&>));
+    told((sc<int, L6>));
+    told((cc<int, L6>));
+    told((sc<int, L6&>));
+    told((cc<int, L6&>));
+    told((sc<int, L5&>));
+    told((cc<int, L5&>));
+    told((sc<int, L3>));
+    told((cc<int, L3>));
+    told((sc<int, L3&>));
+    told((cc<int, L3&>));
+    told((sc<long, L9>));
+    told((cc<long, L9>));
+    told((sc<long, L9&>));
+    told((cc<long, L9&>));
+    told((sc<long, const L9&>));
+    told((cc<long, const L9&>));
+    told((sc<long, L8>));
+    told((cc<long, L8>));
+    told((sc<long, L8&>));
+    told((cc<long, L8&>));
+    told((sc<long, const L8&>));
+    told((cc<long, const L8&>));
+    told((sc<long, L7>));
+    told((cc<long, L7>));
+    told((sc<long, L7&>));
+}
+static void part5() {
+    told((cc<long, L7&>));
+    told((sc<long, L6>));
+    told((cc<long, L6>));
+    told((sc<long, L6&>));
+    told((cc<long, L6&>));
+    told((sc<long, L5&>));
+    told((cc<long, L5&>));
+    told((sc<long, L3>));
+    told((cc<long, L3>));
+    told((sc<long, L3&>));
+    told((cc<long, L3&>));
+    told((sc<long&, L9>));
+    told((sc<long&, L9&>));
+    told((sc<long&, const L9&>));
+    told((sc<long&, L8>));
+    told((sc<long&, L8&>));
+    told((sc<long&, const L8&>));
+    told((sc<long&, L7>));
+    told((sc<long&, L7&>));
+    told((sc<long&, L6>));
+    told((sc<long&, L6&>));
+    told((sc<long&, L5&>));
+    told((sc<long&, L3>));
+    told((sc<long&, L3&>));
+    told((sc<const long&, L9>));
+    told((sc<const long&, L9&>));
+    told((sc<const long&, const L9&>));
+    told((sc<const long&, L8>));
+    told((sc<const long&, L8&>));
+    told((sc<const long&, const L8&>));
+    told((sc<const long&, L7>));
+    told((sc<const long&, L7&>));
+    told((sc<const long&, L6>));
+    told((sc<const long&, L6&>));
+    told((sc<const long&, L5&>));
+    told((sc<const long&, L3>));
+    told((cc<const long&, L3>));
+    told((sc<const long&, L3&>));
+    told((cc<const long&, L3&>));
+    told((sc<bool, L9>));
+}
+static void part6() {
+    told((cc<bool, L9>));
+    told((sc<bool, L9&>));
+    told((cc<bool, L9&>));
+    told((sc<bool, const L9&>));
+    told((cc<bool, const L9&>));
+    told((sc<bool, L8>));
+    told((cc<bool, L8>));
+    told((sc<bool, L8&>));
+    told((cc<bool, L8&>));
+    told((sc<bool, const L8&>));
+    told((cc<bool, const L8&>));
+    told((sc<bool, L7>));
+    told((cc<bool, L7>));
+    told((sc<bool, L7&>));
+    told((cc<bool, L7&>));
+    told((sc<bool, L6>));
+    told((cc<bool, L6>));
+    told((sc<bool, L6&>));
+    told((cc<bool, L6&>));
+    told((sc<bool, L5&>));
+    told((cc<bool, L5&>));
+    told((sc<bool, L3>));
+    told((cc<bool, L3>));
+    told((sc<bool, L3&>));
+    told((cc<bool, L3&>));
+    told((sc<S*, S*>));
+    told((cc<S*, S*>));
+    told((sc<S*, Dr*>));
+    told((cc<S*, Dr*>));
+    told((sc<S*, V*>));
+    told((cc<S*, V*>));
+    told((sc<S*, W*>));
+    told((cc<S*, W*>));
+    told((sc<S*, U*>));
+    told((cc<S*, U*>));
+    told((sc<S*, const S*>));
+    told((cc<S*, const S*>));
+    told((sc<S*, void*>));
+    told((cc<S*, void*>));
+    told((sc<S*, S&>));
+}
+static void part7() {
+    told((cc<S*, S&>));
+    told((sc<S*, V&>));
+    told((cc<S*, V&>));
+    told((sc<S*, W&>));
+    told((cc<S*, W&>));
+    told((sc<S*, U&>));
+    told((cc<S*, U&>));
+    told((sc<Dr*, S*>));
+    told((cc<Dr*, S*>));
+    told((sc<Dr*, Dr*>));
+    told((cc<Dr*, Dr*>));
+    told((sc<Dr*, V*>));
+    told((cc<Dr*, V*>));
+    told((sc<Dr*, W*>));
+    told((cc<Dr*, W*>));
+    told((sc<Dr*, U*>));
+    told((cc<Dr*, U*>));
+    told((sc<Dr*, const S*>));
+    told((cc<Dr*, const S*>));
+    told((sc<Dr*, void*>));
+    told((cc<Dr*, void*>));
+    told((sc<Dr*, S&>));
+    told((cc<Dr*, S&>));
+    told((sc<Dr*, V&>));
+    told((cc<Dr*, V&>));
+    told((sc<Dr*, W&>));
+    told((cc<Dr*, W&>));
+    told((sc<Dr*, U&>));
+    told((cc<Dr*, U&>));
+    told((sc<V*, S*>));
+    told((cc<V*, S*>));
+    told((sc<V*, Dr*>));
+    told((cc<V*, Dr*>));
+    told((sc<V*, V*>));
+    told((cc<V*, V*>));
+    told((sc<V*, W*>));
+    told((cc<V*, W*>));
+    told((sc<V*, U*>));
+    told((cc<V*, U*>));
+    told((sc<V*, const S*>));
+}
+static void part8() {
+    told((cc<V*, const S*>));
+    told((sc<V*, void*>));
+    told((cc<V*, void*>));
+    told((sc<V*, S&>));
+    told((cc<V*, S&>));
+    told((sc<V*, V&>));
+    told((cc<V*, V&>));
+    told((sc<V*, W&>));
+    told((cc<V*, W&>));
+    told((sc<V*, U&>));
+    told((cc<V*, U&>));
+    told((sc<W*, S*>));
+    told((cc<W*, S*>));
+    told((sc<W*, Dr*>));
+    told((cc<W*, Dr*>));
+    told((sc<W*, V*>));
+    told((cc<W*, V*>));
+    told((sc<W*, W*>));
+    told((cc<W*, W*>));
+    told((sc<W*, U*>));
+    told((cc<W*, U*>));
+    told((sc<W*, const S*>));
+    told((cc<W*, const S*>));
+    told((sc<W*, void*>));
+    told((cc<W*, void*>));
+    told((sc<W*, S&>));
+    told((cc<W*, S&>));
+    told((sc<W*, V&>));
+    told((cc<W*, V&>));
+    told((sc<W*, W&>));
+    told((cc<W*, W&>));
+    told((sc<W*, U&>));
+    told((cc<W*, U&>));
+    told((sc<U*, S*>));
+    told((cc<U*, S*>));
+    told((sc<U*, Dr*>));
+    told((cc<U*, Dr*>));
+    told((sc<U*, V*>));
+    told((cc<U*, V*>));
+    told((sc<U*, W*>));
+}
+static void part9() {
+    told((cc<U*, W*>));
+    told((sc<U*, U*>));
+    told((cc<U*, U*>));
+    told((sc<U*, const S*>));
+    told((cc<U*, const S*>));
+    told((sc<U*, void*>));
+    told((cc<U*, void*>));
+    told((sc<U*, S&>));
+    told((cc<U*, S&>));
+    told((sc<U*, V&>));
+    told((cc<U*, V&>));
+    told((sc<U*, W&>));
+    told((cc<U*, W&>));
+    told((sc<U*, U&>));
+    told((cc<U*, U&>));
+    told((sc<const V*, S*>));
+    told((cc<const V*, S*>));
+    told((sc<const V*, Dr*>));
+    told((cc<const V*, Dr*>));
+    told((sc<const V*, V*>));
+    told((cc<const V*, V*>));
+    told((sc<const V*, W*>));
+    told((cc<const V*, W*>));
+    told((sc<const V*, U*>));
+    told((cc<const V*, U*>));
+    told((sc<const V*, const S*>));
+    told((cc<const V*, const S*>));
+    told((sc<const V*, void*>));
+    told((cc<const V*, void*>));
+    told((sc<const V*, S&>));
+    told((cc<const V*, S&>));
+    told((sc<const V*, V&>));
+    told((cc<const V*, V&>));
+    told((sc<const V*, W&>));
+    told((cc<const V*, W&>));
+    told((sc<const V*, U&>));
+    told((cc<const V*, U&>));
+    told((sc<S&, S*>));
+    told((sc<S&, Dr*>));
+    told((sc<S&, V*>));
+}
+static void part10() {
+    told((sc<S&, W*>));
+    told((sc<S&, U*>));
+    told((sc<S&, const S*>));
+    told((sc<S&, void*>));
+    told((sc<S&, S&>));
+    told((cc<S&, S&>));
+    told((sc<S&, V&>));
+    told((cc<S&, V&>));
+    told((sc<S&, W&>));
+    told((cc<S&, W&>));
+    told((sc<S&, U&>));
+    told((cc<S&, U&>));
+    told((sc<V&, S*>));
+    told((sc<V&, Dr*>));
+    told((sc<V&, V*>));
+    told((sc<V&, W*>));
+    told((sc<V&, U*>));
+    told((sc<V&, const S*>));
+    told((sc<V&, void*>));
+    told((sc<V&, S&>));
+    told((sc<V&, V&>));
+    told((cc<V&, V&>));
+    told((sc<V&, W&>));
+    told((cc<V&, W&>));
+    told((sc<V&, U&>));
+    told((cc<V&, U&>));
+    told((sc<Dr&, S*>));
+    told((sc<Dr&, Dr*>));
+    told((sc<Dr&, V*>));
+    told((sc<Dr&, W*>));
+    told((sc<Dr&, U*>));
+    told((sc<Dr&, const S*>));
+    told((sc<Dr&, void*>));
+    told((sc<Dr&, S&>));
+    told((sc<Dr&, V&>));
+    told((sc<Dr&, W&>));
+    told((sc<Dr&, U&>));
+    told((cc<Dr&, U&>));
+    told((sc<W&, S*>));
+    told((sc<W&, Dr*>));
+}
+static void part11() {
+    told((sc<W&, V*>));
+    told((sc<W&, W*>));
+    told((sc<W&, U*>));
+    told((sc<W&, const S*>));
+    told((sc<W&, void*>));
+    told((sc<W&, S&>));
+    told((sc<W&, V&>));
+    told((sc<W&, W&>));
+    told((cc<W&, W&>));
+    told((sc<W&, U&>));
+}
+int run() {
+    part0();
+    part1();
+    part2();
+    part3();
+    part4();
+    part5();
+    part6();
+    part7();
+    part8();
+    part9();
+    part10();
+    part11();
+    return static_cast<int>(answers);
+}

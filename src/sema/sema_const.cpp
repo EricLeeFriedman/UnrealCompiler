@@ -1186,6 +1186,9 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
             }
             OverloadResult r = resolve_call(s, 0, found, s->p->decls.data[found].name, inst, nullptr, args, argc, false, nullptr, 0);
             if (r.kind != Overload::Chosen && r.kind != Overload::AllReturn) return 0;
+            // ("T::f()" of a member function that is not static: whether there is an object is the typer's to say.)
+            const bool qualified = callee.extra != 0 && callee.extra < callee.tok && s->p->scopes.data[s->p->decls.data[found].scope].kind == ScopeKind::Class;
+            if (qualified && (r.kind != Overload::Chosen || r.decl == 0 || !is_static_member(s, r.decl))) return 0;
             return r.value.type;
         }
         default: return 0;
@@ -1661,6 +1664,18 @@ int requirement_holds(Eval* e, const Node& r) {
     if (found == Found::Unknown) {
         fail(e, why == Why::None ? Why::Constraint : why);
         return -1;
+    }
+    if (p->decls.data[decl].kind == DeclKind::FunctionTemplate) return 0;
+    if (p->decls.data[decl].kind == DeclKind::Function) {
+        // (A member function that is not static is only called or has its address taken, and of several no one is meant.)
+        // (One defined outside the class is there twice.)
+        const QualType own = canonical(s, decl_type(s, decl, inst));
+        bool several = false;
+        for (u32 x = p->decls.data[decl].prev_named; x != 0 && !several; x = p->decls.data[x].prev_named) {
+            const DeclKind other = p->decls.data[x].kind;
+            several = p->decls.data[x].scope == p->decls.data[decl].scope && (other == DeclKind::FunctionTemplate || (other == DeclKind::Function && canonical(s, decl_type(s, x, inst)) != own));
+        }
+        if (several || !is_static_member(s, decl)) return 0;
     }
     if (r.op != 2 || r.ref == 0) return 1;
     // "{ e } -> C<A>": C<decltype((e)), A> must hold. The member's declared type says what

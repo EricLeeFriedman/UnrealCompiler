@@ -506,6 +506,8 @@ bool returned_as_lvalue(Sema* s, QualType type);
 // Whether class `type` is an aggregate, as __is_aggregate says. False where not told.
 bool class_not_aggregate(Sema* s, QualType type);  // (certainly none)
 bool class_is_aggregate(Sema* s, QualType type);
+// Whether the class `type` has a default constructor, its own or the one it is given, deleted or not; false if that is not known.
+bool class_has_default_constructor(Sema* s, QualType type);
 // A template argument that is the address of a function template's instance, "&f<A>", of a
 // member function, "&C::f", or a constant holding one: *out a Value with kArgFunction. False if the node is neither.
 bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth);
@@ -1640,6 +1642,8 @@ bool class_conversion_ambiguous(Sema* s, QualType from, QualType to);
 // one, by no best conversion function: two are equally good, or the best is of a base that the class has twice.
 // (`direct`: "T x(object)" and a condition, which take an explicit function to that type too.)
 bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct);
+// How many explicit conversion functions of the class of `object` give a reference that a reference `to` binds to directly.
+u32 explicit_reference_conversions(Sema* s, const Expr& object, QualType to);
 // The same of "delete object", which takes whichever pointer the class converts to: it converts to more than one, [conv]/5.
 bool class_conversion_several(Sema* s, const Expr& object);
 // The same of "switch (object)", which takes whichever integer or enumeration the class converts to.

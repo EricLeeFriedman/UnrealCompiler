@@ -7783,6 +7783,27 @@ bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct
     return true;
 }
 
+u32 explicit_reference_conversions(Sema* s, const Expr& object, QualType to) {
+    const Type c = canonical_type(s, object.type);
+    const Type wanted = canonical_type(s, to);
+    if (c.kind != TypeKind::Record || (wanted.kind != TypeKind::LValueRef && wanted.kind != TypeKind::RValueRef)) return 0;
+    ConversionFound found[kConversionsKept] = {};
+    u32 count = 0;
+    if (!all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count)) return 0;
+    const QualType held = canonical(s, wanted.a);
+    u32 fits = 0;
+    for (u32 i = 0; i < count; ++i) {
+        const Type given = canonical_type(s, found[i].target);
+        if (given.kind != TypeKind::LValueRef && given.kind != TypeKind::RValueRef) continue;
+        // (A reference to const binds what a "T&&" gives too.)
+        const bool binds = given.kind == wanted.kind || (given.kind == TypeKind::RValueRef && (qt_quals(held) & (kQualConst | kQualVolatile)) == kQualConst);
+        if (!found[i].is_explicit || !binds || !takes_object(found[i], qt_quals(canonical(s, object.type)))) continue;
+        const QualType referred = canonical(s, given.a);
+        if (((referred ^ held) & ~kQualMask) == 0 && (qt_quals(referred) & ~qt_quals(held)) == 0) ++fits;
+    }
+    return fits;
+}
+
 // "__declspec(property(get=f, put=g)) int x;": a field that is none, whose uses are calls.
 bool field_is_property(Sema* s, u32 decl) {
     const DeclSyntax* x = syntax_or_null(s, decl);

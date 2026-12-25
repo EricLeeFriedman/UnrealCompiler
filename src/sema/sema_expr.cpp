@@ -9180,6 +9180,10 @@ static bool without_this(Typer* t) {
     if (d.kind == DeclKind::Class || d.kind == DeclKind::ClassTemplate) return true;
     // (A concept's constraint, or an alias template's or a variable template's own: no object either.)
     if (d.kind == DeclKind::Concept || d.kind == DeclKind::AliasTemplate || d.kind == DeclKind::VarTemplate) return true;
+    // (A template parameter's default argument, "class = decltype(T::f())": nor there, a member template's too.)
+    if (d.kind == DeclKind::TemplateTypeParam || d.kind == DeclKind::TemplateValueParam || d.kind == DeclKind::TemplateTemplateParam) return true;
+    // (The head of a function template of a namespace, read before the function's own type is.)
+    if (d.kind == DeclKind::FunctionTemplate) return p->scopes.data[d.scope].kind == ScopeKind::Namespace;
     // (A variable in a namespace, a variable template's own: no object either.)
     if (d.kind == DeclKind::Var) return p->scopes.data[d.scope].kind == ScopeKind::Namespace;
     if (d.kind != DeclKind::Function) return false;
@@ -10602,9 +10606,13 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         // count picks must also take the arguments, "requires(S s, T t) { s.Eq(t); }".)
         if (fn != 0 && certain && !t->judging) {
             // ("C::f()" of a member that is not static, from where there is no object: see below.)
-            if (qualified_member && p->decls.data[fn].kind == DeclKind::Function && p->decls.data[fn].name != kNameConstructor && !is_static_member(s, fn) &&
-                !t->in_template && t->body_inst == 0 && !p->lang_c) {
-                sema_report(s, target->tok, DiagSeverity::Error, DiagCode::MemberWithoutObject);
+            if (qualified_member && p->decls.data[fn].kind == DeclKind::Function && p->decls.data[fn].name != kNameConstructor && !is_static_member(s, fn)) {
+                if (!t->in_template && t->body_inst == 0 && !p->lang_c) sema_report(s, target->tok, DiagSeverity::Error, DiagCode::MemberWithoutObject);
+                // (An operand's: no type, "class = decltype(T::size())".)
+                if (s->unevaluated != 0) {
+                    t->invalid = true;
+                    return unknown();
+                }
             }
             if ((s->options.warnings & (kWarnFormat | kWarnFormatSecurity)) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && use_count == 0 && listed == argc &&
                 target->kind == NodeKind::Name && p->decls.data[fn].kind == DeclKind::Function && printf_format_index(s, fn) != ~0u) {
@@ -15698,6 +15706,7 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
         if (drops || !taken) return 0;
         // (Down from what is no lvalue: only as a temporary made from it is, "struct Derived : Base { Derived(const Base&); }".)
         if (up == 0 && tc.kind == TypeKind::LValueRef && from.category != kLvalue) return expr_converts(s, from, to);
+        if (up > 1 && !is_direct_base(s, given, wanted)) return 0;
         if (up != 0) return base_conversion_barred(s, given, wanted) ? -1 : 1;
         if (down > 1 || is_virtual) return 0;
         return base_conversion_barred(s, wanted, given) ? -1 : 1;
@@ -17687,7 +17696,9 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
         if (form == Form::CopyBraces && r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 && constructor_is_explicit(s, r.decl, r.inst) == 1) return 0;
         const int made_so = class_list_value_inits(s, self);
         if (made_so >= 0) return made_so;
-        if (class_is_aggregate(s, self)) return aggregate_from(t, self, &in, 0);
+        if (class_is_aggregate(s, self) && !class_not_aggregate(s, self)) return aggregate_from(t, self, &in, 0);
+        // (By the default constructor where there is one, deleted though it is, [dcl.init.list]/3.5.)
+        if (class_has_default_constructor(s, self) && class_value_inits(s, self) == 0) return 0;
         // (Nor by one that takes a list.)
         const OverloadResult listed = constructors_for(s, self, nullptr, 0, form == Form::CopyBraces, true, true);
         return listed.kind == Overload::None || constructor_barred(t, listed) ? 0 : -1;
@@ -17776,7 +17787,19 @@ static int scalar_cast(Typer* t, const Expr& from, QualType to) {
         if (underlying == 0 || is_unresolved(s, underlying)) return -1;
         return builtin_size(canonical_type(s, underlying).builtin) >= 8 ? 1 : 0;
     }
-    if (tc.kind == TypeKind::Pointer) return fc.kind == TypeKind::Pointer || null_type(fc) || from_whole ? 1 : 0;
+    if (tc.kind == TypeKind::Pointer && fc.kind == TypeKind::Pointer) {
+        // (Down from a virtual base: no cast does, [expr.cast]/4.)
+        const Type tp = canonical_type(s, tc.a);
+        const Type fp = canonical_type(s, fc.a);
+        u32 down = 0;
+        bool is_virtual = false;
+        if (tp.kind != TypeKind::Record || fp.kind != TypeKind::Record) return 1;
+        if (base_subobjects(s, Entity{fp.a, fp.d}, Entity{tp.a, tp.d}, &down, &is_virtual) && down != 0 && is_virtual) return 0;
+        // (Nor to a base that is there twice.)
+        u32 up = 0;
+        return base_subobjects(s, Entity{tp.a, tp.d}, Entity{fp.a, fp.d}, &up, &is_virtual) && up > 1 && !is_direct_base(s, Entity{fp.a, fp.d}, Entity{tp.a, tp.d}) ? 0 : 1;
+    }
+    if (tc.kind == TypeKind::Pointer) return null_type(fc) || from_whole ? 1 : 0;
     if (tc.kind == TypeKind::MemberPointer) {
         if (null_type(fc) || from.is_null) return 1;
         if (fc.kind != TypeKind::MemberPointer) return 0;
@@ -17909,6 +17932,47 @@ static int destructor_call_valid(Typer* t, const Node& member, const Expr& objec
     return 1;  // (that the name is of its type is not looked at)
 }
 
+// Whether a function called by the well-formed call `node` of `callee` has a parameter by value of a class that cannot be ended from here.
+static bool parameter_not_ended(Typer* t, u32 node, u32 callee) {
+    Sema* s = t->s;
+    const u64* chosen = s->callees.find(node_key(t, node));
+    QualType type = 0;
+    if (chosen != nullptr && static_cast<u32>(*chosen >> 32) < 0xFFFFFFF0u && static_cast<u32>(*chosen) != 0) {
+        const u32 fn = static_cast<u32>(*chosen);
+        if (s->p->decls.data[fn].kind == DeclKind::Function) type = expr_decl_type(s, fn, static_cast<u32>(*chosen >> 32));
+    } else if (s->p->nodes.data[callee].kind == NodeKind::Name || s->p->nodes.data[callee].kind == NodeKind::Paren || s->p->nodes.data[callee].kind == NodeKind::Unary) {
+        type = type_expr(t, callee, 0).type;
+        if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Pointer) type = canonical_type(s, type).a;
+    }
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type ft = canonical_type(s, type);
+    for (u32 i = 0; ft.kind == TypeKind::Function && i < ft.c; ++i) {
+        const QualType param = s->type_lists.data[ft.b + i];
+        if (canonical_type(s, param).kind == TypeKind::Record && end_barred(t, param)) return true;
+    }
+    return false;
+}
+
+// "T::f" where no function of that name in T is static and there is no "this": it may only be called on an object, or its address taken.
+static bool names_method_without_object(Typer* t, const Node& n) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (n.kind != NodeKind::Name || n.extra == 0 || n.extra >= n.tok || !tok_is(s, n.tok - 1, Tok::ColonColon) || tok_at(s, n.tok).kind != Tok::Identifier || !without_this(t)) return false;
+    QualType qualifier = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, n.extra, n.tok - 1, t->env, &qualifier, &is_namespace, &why) || is_namespace || qualifier == 0 || is_unresolved(s, qualifier)) return false;
+    const Type cls = canonical_type(s, qualifier);
+    u32 member = 0;
+    u32 member_inst = 0;
+    if (cls.kind != TypeKind::Record || lookup_in_class(s, cls.a, cls.d, tok_at(s, n.tok).ident, &member, &member_inst, &why, 0) != Found::Yes) return false;
+    const u32 scope = p->decls.data[member].scope;
+    for (u32 x = member; x != 0; x = p->decls.data[x].prev_named) {
+        if (p->decls.data[x].scope == scope && (p->decls.data[x].kind != DeclKind::Function || is_static_member(s, x))) return false;
+    }
+    return true;
+}
+
 int expr_valid(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -17945,7 +18009,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             return type_expr(t, node, 0).type != 0 ? 1 : -1;
         case NodeKind::Name: {
             Expr e = type_expr(t, node, 0);
-            if (t->invalid) return 0;
+            if (t->invalid || names_method_without_object(t, n)) return 0;
             return e.type != 0 ? 1 : -1;
         }
         case NodeKind::Pack: {
@@ -18009,6 +18073,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                                 (cc.kind == TypeKind::Pointer && canonical_type(s, cc.a).kind == TypeKind::Function);
                 if (!callable && (cc.kind == TypeKind::Builtin || cc.kind == TypeKind::Enum || cc.kind == TypeKind::Pointer || cc.kind == TypeKind::Array)) return 0;
             }
+            if (e.type != 0 && parameter_not_ended(t, node, n.first)) return 0;
             return e.type != 0 ? 1 : -1;
         }
         case NodeKind::Member: {
@@ -18068,7 +18133,9 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             }
             int all = 1;
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
-                int one = expr_valid(t, child, depth + 1);
+                // ("&T::f": the one place where a member function is named without an object, and not called.)
+                const bool addressed = n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp && names_method_without_object(t, p->nodes.data[child]);
+                int one = addressed ? (type_expr(t, child, 0).type != 0 ? 1 : -1) : expr_valid(t, child, depth + 1);
                 if (one == 0) return 0;
                 if (one < 0) all = -1;
             }
@@ -18326,6 +18393,17 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 canonical_type(s, target).kind != TypeKind::Record && (class_conversion_ambiguous(s, from.type, target) || class_made_two_ways(s, from, target))) {
                 return 0;
             }
+            if (is_static && target != 0 && !is_unresolved(s, target) && (canonical_type(s, target).kind == TypeKind::LValueRef || canonical_type(s, target).kind == TypeKind::RValueRef)) {
+                // (Nor to a base that is there twice, "(Base&)derived".)
+                const Type given = canonical_type(s, from.type);
+                const Type wanted = canonical_type(s, canonical_type(s, target).a);
+                u32 up = 0;
+                bool is_virtual = false;
+                if (given.kind == TypeKind::Record && wanted.kind == TypeKind::Record && base_subobjects(s, Entity{wanted.a, wanted.d}, Entity{given.a, given.d}, &up, &is_virtual) && up > 1 &&
+                    !is_direct_base(s, Entity{given.a, given.d}, Entity{wanted.a, wanted.d})) {
+                    return 0;
+                }
+            }
             if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind != TypeKind::Record && expr_converts(s, from, target) == 1) return 1;
             // (A number or a pointer from an object of a class, by a conversion function to it,
             // an explicit one too: "static_cast<uint64_t>(n)" of _Signed128.)
@@ -18369,6 +18447,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                                      (tt.kind == TypeKind::Pointer && canonical_type(s, tt.a).kind != TypeKind::Function);
                 const Type ft = canonical_type(s, decayed(s, from));
                 const bool from_function = ft.kind == TypeKind::Pointer && canonical_type(s, ft.a).kind == TypeKind::Function;
+                // (An explicit conversion function to a reference is one a static_cast takes: "static_cast<int&>(box)".)
+                if (const u32 fits = explicit_reference_conversions(s, from, target); fits != 0) return fits == 1 ? 1 : -1;
                 if (counted && (!from_function || tt.kind != TypeKind::Pointer) && expr_converts(s, from, target) == 0) return 0;
             }
             return -1;

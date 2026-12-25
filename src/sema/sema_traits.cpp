@@ -509,6 +509,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
         if (base & kClassMoveNoCopyAssign) facts |= kClassDeletedCopyAssign;
         // A base that declares a move and no copy has its copy deleted, and so has the class's.
         if (base & kClassMoveNoCopy) facts |= kClassDeletedCopy;
+        // (One no constructor of which takes no arguments, as a member of such a class: implicit_default_by_members says.)
+        if ((base & kClassUserCtor) && !(base & kClassDefaultCtor)) facts |= kClassDeletedDefault | kClassNonTrivialDefault;
         // A base's private destructor deletes the class's own, unless the base befriends it.
         if (base & kClassPrivateDtor) {
             u32 base_def = 0;
@@ -5644,6 +5646,15 @@ bool copies_trivially(Sema* s, QualType type) {
     Why why = Why::None;
     return class_facts(s, c.a, c.d, &facts, &why, 0) &&
            !(facts & (kClassUnknown | kClassNonTrivialCopy | kClassNonTrivialMove | kClassDeletedCopy | kClassNonTrivialDtor | kClassDeletedDtor));
+}
+
+// Whether the class `type` has a default constructor, its own or the one it is given, deleted or not.
+bool class_has_default_constructor(Sema* s, QualType type) {
+    const Type c = canonical_type(s, type);
+    u32 facts = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || !class_facts(s, c.a, c.d, &facts, &why, 0) || (facts & kClassUnknown)) return false;
+    return (facts & kClassDefaultCtor) || !(facts & kClassUserCtor);
 }
 
 // Whether "T()" of a class is well-formed, asked from where the class's members may be: 1 where

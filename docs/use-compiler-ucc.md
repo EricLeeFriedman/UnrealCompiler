@@ -50,7 +50,7 @@ It finds the engine in the folders above the package. If the package is not unde
 folder, pass `-Engine <the folder that holds Engine\>`. It runs the installer with the engine's
 own Python and then rebuilds UBT.
 
-The installer adds `Compiler=Ucc` and `ucc-build`, the build scheduler. It makes sixteen marked
+The installer adds `Compiler=Ucc` and `ucc-build`, the build scheduler. It makes seventeen marked
 edits in nine UBT files and adds two files:
 
 - `Engine\Source\Programs\UnrealBuildTool\Platform\Windows\UEBuildWindows.cs`
@@ -109,7 +109,8 @@ distributes through Horde, one file per C++ file in `frontend-uba` beside it ins
 - `ours` means our frontend compiled the file. The line then says who made the machine code: `backend: ours`, or
   `backend: LLVM:` and why. In a Shipping or Test build it is LLVM for every file.
 - Any other line means the package's own LLVM compiled it, and the line says why. A file our
-  frontend can't handle yet still compiles, so the build completes either way.
+  frontend can't handle yet still compiles, so the build completes either way. A source file in which our
+  frontend finds an error or a warning goes to that LLVM too, so the messages you see are clang's.
 
 If you suspect our machine code of a fault, build once with `UCC_BACKEND=llvm` set in the environment, or set
 `backend = llvm` in the package's `Win64\toolchain\bin\ucc.cfg`: LLVM then makes all of it, and Unreal Build Tool recompiles.

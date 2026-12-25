@@ -136,19 +136,19 @@ other than x86, tests clang itself rejects for the Windows target, and tests wit
 
 ## Where they stand
 
-In CI on `main`, on 2026-12-24:
+In CI on `main`, on 2026-12-25:
 
 | Suite | Tests | Counted | Pass | |
 |---|---|---|---|---|
 | GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,441 | 1,441 | 100% |
 | llvm-test-suite `SingleSource`, C | 391 | 238 | 238 | 100% |
 | llvm-test-suite `SingleSource`, C++ (Windows) | 123 | 102 | 102 | 100% |
-| MSVC STL `tests/std` (Windows) | 822 | 802 | 797 | 99.4% |
-| clang `-verify`, C and C++ | 4,963 | 3,504 | 845 | 24.1% |
+| MSVC STL `tests/std` (Windows) | 822 | 802 | 796 | 99.3% |
+| clang `-verify`, C and C++ | 4,963 | 3,504 | 851 | 24.3% |
 | clang, valid code compiled (`clang-accept`) | 4,963 | 591 | 570 | 96.4% |
 | clang, more valid code checked (`clang-valid`) | | 2,100 | 2,094 | 99.7% |
 | lldb, compiler-rt and libc++abi test programs (`programs`) | | 1,956 | 1,953 | 99.8% |
-| libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,639 | 7,638 | 99.9% |
+| libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,640 | 7,639 | 99.9% |
 | GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,325 | 417 | 416 | 99.8% |
 | GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,968 | 5,439 | 5,399 | 99.3% |
 
@@ -157,7 +157,7 @@ GH_002431 passes only some of the time. GH_005315_destructor_tombstones runs 2 o
 at random, and the `weak_ptr::expired()` one discards a plain load, which optimization removes. That
 death test then exits cleanly, so it fails.
 
-Of clang's `-verify` tests that fail, 1,929 expect an error we do not give and 701 a
+Of clang's `-verify` tests that fail, 1,923 expect an error we do not give and 701 a
 warning. The frontend's errors are being added most common first (#595; warnings are #167 and
 #174). It now reports parse errors on the line clang does and keeps parsing after one, and sema
 reports an undeclared identifier, an unknown type name, a name a namespace or class does not have,
@@ -165,7 +165,7 @@ no matching function or constructor, an ambiguous call, a call of a deleted func
 operands, an invalid conversion, a redefinition, an assignment to a const variable, `this` outside
 a member function, a cast that is not allowed, a member declared twice, a special member or an
 overriding function of the wrong form, and a few more. Where it cannot be sure the code is wrong it still says
-nothing. Warnings are off unless a `-W` flag turns them on (see
+nothing. `ucc-frontend`, which the suites run, gives a warning only if a `-W` flag turns it on (see
 [frontend.md](frontend.md#diagnostics)); the clang-verify harness passes each test's own `-W` flags.
 
 ## The plan

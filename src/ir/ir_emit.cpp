@@ -25088,6 +25088,11 @@ void bind_names(Emit* e, u32 whole, u32 node) {
 
 void declaration_statement(Emit* e, const Node& n) {
     const Parser* p = e->s->p;
+    if (n.op == 1) {
+        // (One outside any template is told of by the checks after the module.)
+        if (e->typer.env.inst != 0) check_instance_assert(e->s, n.ref, e->typer.env);
+        return;
+    }
     for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {
         const Decl& d = p->decls.data[decl];
         if (d.parent != n.last) continue;

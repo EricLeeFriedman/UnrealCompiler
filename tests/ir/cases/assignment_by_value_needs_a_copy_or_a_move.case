@@ -1,0 +1,7 @@
+// An assignment operator that takes its class by value: assignable only from what its parameter can be made from.
+struct G { int p = 1; G() = default; G(G&& o) noexcept : p(o.p) {} G& operator=(G o) noexcept { p = o.p; return *this; } };
+struct K { int p = 1; K() = default; K(const K& o) : p(o.p + 1) {} K& operator=(K o) noexcept { p = o.p; return *this; } };
+struct Dg : G { }; struct P { P& operator=(G g) { return *this; } P& operator=(int) { return *this; } };
+template <class A, class B> concept as = requires(A a, B b) { a = static_cast<B>(b); };
+template <class A, class B> int k() { return __is_assignable(A, B) + 2 * as<A, B>; }
+int run() { int r = k<G&, G&>(); r = r * 4 + k<G&, G>(); r = r * 4 + k<G&, const G&>(); r = r * 4 + k<K&, K&>(); r = r * 4 + k<K&, const K>(); r = r * 4 + k<G&, Dg&>(); r = r * 4 + k<P&, G&>(); r = r * 4 + k<P&, G>(); r = r * 4 + k<P&, int>(); r = r * 4 + k<Dg&, Dg>(); return r; }

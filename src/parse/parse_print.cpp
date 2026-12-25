@@ -402,6 +402,7 @@ bool is_expression_word(NodeKind kind) {
 
 // On put_body's stack: the body of a lambda ends here.
 const u32 kLambdaEnd = 0xFFFFFFFFu;
+const u32 kOperandEnd = 0xFFFFFFFDu;     // an operand that is not evaluated ends here
 const u32 kEmptyCompound = 0xFFFFFFFEu;  // a branch of an "if constexpr" that is not taken
 
 struct Annotator {
@@ -420,6 +421,7 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
     enum : u32 { kMaxLambdas = 8 };
     u32 lambdas[kMaxLambdas] = {};  // the lambdas whose bodies the current node is inside
     u32 lambda_count = 0;           // may be more than are kept
+    u32 operands = 0;               // the operands that are not evaluated the current node is inside
     u32 callee = 0;                 // what the last call calls, "a.f" of "a.f(1)": judged with the call
     u32 accessed = 0;               // in a program with properties, what is assigned to or subscripted, "a.p" of "a.p = 1": judged with that
     while (stack.count != 0) {
@@ -428,13 +430,17 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
             --lambda_count;
             continue;
         }
+        if (id == kOperandEnd) {
+            --operands;
+            continue;
+        }
         if (id == kEmptyCompound) {
             put(out, str_lit(" Compound"));
             continue;
         }
         if (id & kBodyCondition) {
             Temp note = temp_begin(out->scratch);
-            put(out, annotator.annotate(annotator.context, id, annotator.function, lambdas, min_of<u32>(lambda_count, kMaxLambdas), out->scratch));
+            put(out, annotator.annotate(annotator.context, id | (operands != 0 ? kBodyUnevaluated : 0u), annotator.function, lambdas, min_of<u32>(lambda_count, kMaxLambdas), out->scratch));
             temp_end(note);
             continue;
         }
@@ -477,7 +483,7 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
             (is_expression_word(n.kind) || accessor || n.kind == NodeKind::Call || n.kind == NodeKind::Name || n.kind == NodeKind::DeclStmt || n.kind == NodeKind::Construct ||
              n.kind == NodeKind::Lambda)) {
             Temp note = temp_begin(out->scratch);
-            put(out, annotator.annotate(annotator.context, id, annotator.function, lambdas, min_of<u32>(lambda_count, kMaxLambdas), out->scratch));
+            put(out, annotator.annotate(annotator.context, id | (operands != 0 ? kBodyUnevaluated : 0u), annotator.function, lambdas, min_of<u32>(lambda_count, kMaxLambdas), out->scratch));
             temp_end(note);
         }
         switch (n.kind) {
@@ -549,6 +555,10 @@ void put_body(Parser* p, Out* out, u32 root, const Annotator& annotator) {
                 continue;
             }
             default: break;
+        }
+        if ((n.kind == NodeKind::Sizeof || n.kind == NodeKind::Alignof || n.kind == NodeKind::Noexcept) && n.first != 0) {
+            ++operands;
+            stack.push(kOperandEnd);
         }
         // Children, first on top.
         u64 from = stack.count;

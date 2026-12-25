@@ -1,0 +1,7 @@
+// "T(const T&&) = delete" beside a copy constructor: what the traits tell of a const rvalue.
+template <bool A> struct T { T() = default; T(T&) requires (A) = default; T(const T&) requires (A) = default; T(T&&) = delete; T(const T&&) requires (A) = delete; };
+template <bool A> struct T2 { T2() = default; T2(T2&) requires (A) = default; T2(const T2&) requires (A) = default; T2(const T2&&) requires (A) = delete; };
+template <bool A> struct T3 { T3() = default; T3(const T3&) requires (A) = default; T3(const T3&&) requires (A) = delete; };
+template <bool A> struct T4 { T4() = default; T4(const T4&) requires (A); T4(T4&&); T4(const T4&&) requires (A) = delete; };
+template <class T> int k() { return __is_constructible(T, T&) + 2 * __is_constructible(T, const T&) + 4 * __is_constructible(T, T) + 8 * __is_constructible(T, const T); }
+int run() { return k<T<true>>() + 16 * k<T2<true>>() + 256 * k<T3<true>>() + 4096 * k<T4<true>>(); }

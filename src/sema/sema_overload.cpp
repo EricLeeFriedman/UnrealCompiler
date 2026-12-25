@@ -286,6 +286,9 @@ bool explicit_is_conditional(Sema* s, u32 fn) {
     return tok != 0 && tok_is(s, tok + 1, Tok::LParen);
 }
 
+// Whether `fn` makes no implicit conversion in `inst`: it is explicit, or that is not known.
+static bool never_implicit(Sema* s, u32 fn, u32 inst) { return has_keyword(s, fn, Kw::explicit_) && explicit_in(s, fn, inst) != 0; }
+
 // How many classes up from `derived` its base `base` is: 0 if they are the same class, -1 if
 // it is not a base, -2 if that cannot be told.
 int base_distance(Sema* s, Entity derived, Entity base, u32 depth) {
@@ -627,7 +630,7 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
                 unknown = true;  // a constructor template: what it takes is deduced
                 continue;
             }
-            if (has_keyword(s, x, Kw::explicit_)) continue;
+            if (never_implicit(s, x, of_env)) continue;
             QualType type = decl_type(s, x, of_env);
             if (type == 0 || is_unresolved(s, type)) {
                 unknown = true;
@@ -898,7 +901,8 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
                 if (pattern != 0 && canonical_type(s, pattern).kind == TypeKind::LValueRef) continue;
             }
             u32 made = 0;
-            int fits = !contextual && d.target != 0 && has_keyword(s, d.target, Kw::explicit_) ? 0 : deduce_conversion(s, x, env, wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef ? wanted.a : to, &made);
+            int fits = !contextual && d.target != 0 && has_keyword(s, d.target, Kw::explicit_) && !explicit_is_conditional(s, d.target) ? 0 : deduce_conversion(s, x, env, wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef ? wanted.a : to, &made);
+            if (fits == 1 && !contextual && never_implicit(s, d.target, made)) fits = 0;
             const QualType made_type = fits == 1 && (category != 0 || object_quals != 0) ? decl_type(s, d.target, made) : 0;
             const u32 made_flags = made_type != 0 && !is_unresolved(s, made_type) ? canonical_type(s, made_type).flags : 0;
             if (made_flags != 0) {
@@ -4766,7 +4770,8 @@ OverloadResult choose(Set* set) {
         }
         if (plain_pair) out.surely_ambiguous = true;
     }
-    if (maybe == 0 && viable > 1 && !out.surely_ambiguous) {
+    // (Not where one is the best and only its result is not known yet: "auto size()" beside "auto size() const".)
+    if (maybe == 0 && viable > 1 && best == ~0u && !out.surely_ambiguous) {
         // (One argument that two of them take through one conversion function template, made
         // for a different type for each, nothing converted after it: no other conversion of that
         // argument by a constructor or conversion function can beat those, FVariant's "operator
@@ -5792,7 +5797,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 if (d.kind != DeclKind::Function) continue;
                 // (An explicit one makes no argument's conversion, "explicit TStructTypeBitSet(
                 // std::initializer_list<...>)" beside a TConstArrayView.)
-                if (copy_init && has_keyword(s, x, Kw::explicit_)) continue;
+                if (copy_init && never_implicit(s, x, bases[level].env)) continue;
                 QualType type = decl_type(s, x, bases[level].env);
                 if (type == 0 || is_unresolved(s, type)) continue;
                 const Type ft = canonical_type(s, type);
@@ -6479,7 +6484,7 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
                     // pointer satisfy, basic_const_iterator's "operator _Other()" of a constant
                     // iterator: none to a number or a pointer.)
                     if (written.kind == TypeKind::Param && !converts_to_some_scalar(s, x, env)) continue;
-                    if (d.target == 0 || explicit_too || !has_keyword(s, d.target, Kw::explicit_)) templates = true;
+                    if (d.target == 0 || explicit_too || !has_keyword(s, d.target, Kw::explicit_) || explicit_is_conditional(s, d.target)) templates = true;
                     continue;
                 }
             } else {
@@ -7174,14 +7179,14 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
     for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 128; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
-        if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && (explicit_too || !has_keyword(s, d.target, Kw::explicit_))) {
+        if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && (explicit_too || !has_keyword(s, d.target, Kw::explicit_) || explicit_is_conditional(s, d.target))) {
             u32 made = 0;
             // (A deleted one is no conversion, and a function that is not a template is chosen
             // before it: "explicit operator Order()" beside "template <class O> explicit
             // operator O() const = delete".)
             const DeclSyntax* template_syntax = syntax_or_null(s, d.target);
             if (template_syntax != nullptr && (template_syntax->extra & kSyntaxDeleted)) continue;
-            if (chosen == 0 && deduce_conversion(s, x, env, to, &made) == 1) {
+            if (chosen == 0 && deduce_conversion(s, x, env, to, &made) == 1 && (explicit_too || !never_implicit(s, d.target, made))) {
                 // (For an rvalue, not "operator T() &" and for an lvalue, not "operator T() &&",
                 // as the functions that are not templates are chosen: the instance's own type
                 // holds the qualifier.)
@@ -7203,7 +7208,7 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
             }
             continue;
         }
-        if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || (!explicit_too && has_keyword(s, x, Kw::explicit_))) continue;
+        if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || (!explicit_too && never_implicit(s, x, env))) continue;
         QualType target = conversion_target(s, x, env);
         if (target == 0 || is_unresolved(s, target)) return 0;
         Type tc = canonical_type(s, target);
@@ -7310,7 +7315,7 @@ static u32 conversion_to_base(Sema* s, QualType from, QualType to, bool from_con
     bool chosen_const = false;
     for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 128; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
-        if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || has_keyword(s, x, Kw::explicit_)) continue;
+        if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || never_implicit(s, x, env)) continue;
         QualType type = decl_type(s, x, env);
         QualType target = conversion_target(s, x, env);
         if (type == 0 || target == 0 || is_unresolved(s, type) || is_unresolved(s, target)) continue;

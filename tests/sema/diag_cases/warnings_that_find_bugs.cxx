@@ -37,3 +37,9 @@ void quiet(int x) { x = x; }
 void loud(int x) { x = x; }  // error
 void one_line(int x) { if (x) ; }  // error
 void commented(int x) { if (x) /* why */ ; }  // error
+struct Holds { int y[3]; int* q; };
+int* member_of_a_value(Holds p) { return p.y; }  // error
+int&& moved_local() { int local = 0; return static_cast<int&&>(local); }  // error
+auto deduced_address() { int x = 0; return &x; }  // error
+int by_a_constant_zero(int x) { const int z = 0; return x / z; }  // error
+void bracketed_new() { int* p = (new int[3]); delete p; }  // error

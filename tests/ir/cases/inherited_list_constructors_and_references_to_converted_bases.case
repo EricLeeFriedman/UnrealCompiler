@@ -1,0 +1,635 @@
+namespace std {
+template <class E>
+struct initializer_list {
+    const E* a;
+    const E* b;
+    const E* begin() const { return a; }
+    const E* end() const { return b; }
+    unsigned long long size() const { return b - a; }
+};
+}  // namespace std
+static long long n;
+static int live;
+static void L(int k) { n = (n * 10 + k) % 1000000007; }
+template <class T>
+T&& mv(T& t) {
+    return (T&&)t;
+}
+template <class T>
+T&& mv(T&& t) {
+    return (T&&)t;
+}
+struct A {
+    int v;
+    A() : v(1) {
+        L(1);
+        ++live;
+    }
+    A(int a) : v(a) {
+        L(2);
+        ++live;
+    }
+    A(std::initializer_list<int> l) : v((int)l.size() + 50) {
+        L(3);
+        ++live;
+    }
+    A(const A& o) : v(o.v) {
+        L(4);
+        ++live;
+    }
+    A(A&& o) : v(o.v) {
+        L(5);
+        o.v = -1;
+        ++live;
+    }
+    ~A() {
+        L(6);
+        --live;
+    }
+    A& operator=(const A& o) {
+        v = o.v;
+        L(7);
+        return *this;
+    }
+    A& operator=(A&& o) {
+        v = o.v;
+        L(8);
+        return *this;
+    }
+    virtual int f() { return v; }
+};
+struct M {
+    int z;
+    M() : z(9) { L(9); }
+    ~M() { L(6); }
+};
+struct B : A {
+    using A::A;
+    int w = 7;
+    M m;
+    int f() override { return v + w + m.z; }
+};
+struct VB : virtual A {
+    using A::A;
+    int w = 8;
+    int f() override { return v * 2 + w; }
+};
+struct VD : VB {
+    using VB::VB;
+    int q = 3;
+};
+struct P {
+    int p = 4;
+    virtual int g() { return p; }
+};
+struct MB : P, A {
+    using A::A;
+    int w = 5;
+    int g() override { return p + w + v; }
+};
+struct BB : MB {
+    using MB::MB;
+    int k = 6;
+    int f() override { return k + w + v + p; }
+};
+template <class T>
+struct TB : T {
+    using T::T;
+    T extra{1, 2};
+};
+struct H1 {
+    int v;
+    H1(int) : v(1) {}
+    H1(int, int, int = 0) : v(2) {}
+    H1(double) : v(3) {}
+    H1(const char*) : v(4) {}
+    H1(bool, int) : v(5) {}
+    H1(const H1&) = default;
+};
+struct H2 : H1 {
+    using H1::H1;
+    explicit H2(double) : H1("x") { v = 13; }
+    H2(const char*) = delete;
+    H2(bool, char) : H1("x") { v = 15; }
+};
+struct H3 : H1 {
+    using H1::H1;
+    H3(const char*, int = 1) : H1(true, 1) { v = 20; }
+};
+struct H4a {
+    int v;
+    H4a(long) : v(1) {}
+};
+struct H4b {
+    int u;
+    H4b(long) : u(2) {}
+    H4b(short, short) : u(3) {}
+};
+struct H4 : H4a {
+    using H4a::H4a;
+    H4(short) : H4a(3L) { v = 30; }
+};
+template <class T>
+struct TI {
+    int v;
+    TI(T) : v(1) {}
+    template <class U>
+    TI(U, int) : v(2) {}
+    TI(T, int) : v(3) {}
+};
+template <class T>
+struct TJ : TI<T> {
+    using TI<T>::TI;
+    template <class U>
+    TJ(U, int) : TI<T>(T()) {
+        this->v = 8;
+    }
+};
+struct D : A {
+    int d = 33;
+    D() : A(3) {}
+    D(const D& o) : A(o), d(o.d) {}
+    ~D() {
+        d = -5;
+        v = -6;
+    }
+    int f() override { return d; }
+};
+struct DV : P, virtual A {
+    int d = 44;
+    DV() { v = 12; }
+    int f() override { return d + v; }
+    ~DV() {
+        d = 0;
+        v = 0;
+    }
+};
+struct C {
+    operator D() const {
+        L(1);
+        return D();
+    }
+};
+struct CV {
+    operator DV() { return DV(); }
+};
+struct CR {
+    D d;
+    operator D&() { return d; }
+    operator const D&() const { return d; }
+};
+struct CX {
+    D d;
+    operator D&&() { return (D&&)d; }
+};
+struct CT {
+    template <class T>
+    operator T() const {
+        return T();
+    }
+};
+struct CC {
+    operator const D() const { return D(); }
+};
+struct RM {
+    const A& r;
+    int k;
+};
+struct RMx {
+    A&& r;
+};
+struct RMc {
+    const A& r;
+    RMc(const D& c) : r(c) {}
+};
+struct RN {
+    RM a;
+    int z;
+};
+static int ra(const A& a) { return a.v * 3; }
+static int rx(A&& a) { return ((A&)a).f(); }
+static int rv(A a) { return a.f(); }
+template <class T>
+int rt(const A& a, T) {
+    return ((A&)a).f();
+}
+#define TT(...)                                             \
+    [&] {                                                   \
+        n = 0;                                              \
+        live = 0;                                           \
+        long long r = __VA_ARGS__();                        \
+        return (int)((r * 7919 + n * 31 + live) % 1000003); \
+    }()
+struct X {
+    int v;
+    X(int a) : v(a) {}
+    operator int() const { return v + 100; }
+    friend int operator==(const X& a, int b) { return a.v == b ? 1 : 2; }
+    friend bool operator<(const X&, const X&) { return true; }
+};
+struct X2 {
+    int v;
+    operator int() const { return v; }
+    int operator==(const X2& o) const { return 5; }
+};
+struct X3 {
+    int v;
+    bool operator==(int b) const { return v == b; }
+    operator long() const { return 77; }
+};
+struct X4 {
+    int v;
+    auto operator<=>(int) const { return v; }
+    operator int() const { return 1; }
+};
+struct Q1 {
+    template <class T>
+    operator T*() const {
+        return nullptr;
+    }
+    int v;
+    Q1(int a) : v(a) {}
+};
+struct Q2 {
+    int v;
+    Q2(int a) : v(a) {}
+    operator int*() const { return nullptr; }
+};
+struct Q3 {
+    int v;
+    Q3(const char*) : v(6) {}
+    template <class T>
+    operator T() const = delete;
+};
+struct U1 {
+    int f() & { return 1; }
+    int f() && { return 2; }
+    int g() const& { return 3; }
+    int h() { return 4; }
+};
+struct U2 : U1 {
+    using U1::f;
+    using U1::g;
+    using U1::h;
+    int f() { return 5; }
+    int g() const { return 6; }
+    int h() && { return 7; }
+    int h() const& { return 8; }
+};
+struct As {
+    int v = 0;
+    As() = default;
+    As(int a) : v(a) { L(2); }
+    As(const As& o) : v(o.v) { L(4); }
+    As(As&& o) : v(o.v) { L(5); }
+    As& operator=(const As& o) {
+        v = o.v + 10;
+        L(7);
+        return *this;
+    }
+    As& operator=(As&& o) {
+        v = o.v + 20;
+        L(8);
+        return *this;
+    }
+};
+struct As2 {
+    int v = 0;
+    As2& operator=(As2 o) {
+        v = o.v + 1;
+        L(1);
+        return *this;
+    }
+    As2() = default;
+    As2(const As2& o) : v(o.v + 2) { L(4); }
+    As2(int, int) : v(9) {}
+};
+struct Ag {
+    int a, b;
+    As s;
+};
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(TT([] {
+        B x{1, 2, 3};
+        return x.f();
+    }));
+    told(TT([] {
+        B x{};
+        return x.f();
+    }));
+    told(TT([] {
+        B x(4);
+        return x.f();
+    }));
+    told(TT([] {
+        B x = {4, 5};
+        A& a = x;
+        return a.f();
+    }));
+    told(TT([] {
+        MB x{1, 2};
+        P& p = x;
+        return p.g() * 100 + x.f();
+    }));
+    told(TT([] {
+        BB x{1, 2, 3};
+        P& p = x;
+        return p.g() * 100 + x.f();
+    }));
+    told(TT([] {
+        BB* x = new BB{1, 2, 3};
+        int r = x->f();
+        x->~BB();
+        return r;
+    }));
+    told(TT([] {
+        TB<B> x{1, 2, 3};
+        return x.f() * 100 + x.extra.f();
+    }));
+    told(TT([] {
+        TB<MB> x(3);
+        return x.f() * 100 + x.extra.g();
+    }));
+    told(TT([] {
+        B x[2] = {{1, 2}, {3}};
+        return x[0].f() * 100 + x[1].f();
+    }));
+    told(TT([] {
+        struct Z {
+            B b;
+            int k;
+        } z{{1, 2}, 3};
+        return z.b.f() + z.k;
+    }));
+    told(TT([] { return rv(B{1, 2}); }));
+    told(TT([] { return rx(B{1, 2}); }));
+    told(TT([] {
+        const A& r = B{1, 2, 3};
+        return ((A&)r).f();
+    }));
+    told(TT([] {
+        B x({1, 2});
+        return x.f();
+    }));
+    told(TT([] {
+        B y{2};
+        B x({mv(y)});
+        return x.f() + y.v;
+    }));
+    told(TT([] {
+        B y{2};
+        B x{y};
+        return x.f() + y.v;
+    }));
+    told(TT([] {
+        B y{2, 2};
+        B x({y});
+        return x.f() + y.v;
+    }));
+    told(TT([] { return H2(true).v; }));
+    told(TT([] { return H2(1).v; }));
+    told(TT([] { return H2(1.5).v; }));
+    told(TT([] { return H2(true, 'a').v; }));
+    told(TT([] { return H2(true, 1).v; }));
+    told(TT([] { return H2(1, 2, 3).v; }));
+    told(TT([] { return H3("a").v; }));
+    told(TT([] { return H3("a", 1).v; }));
+    told(TT([] { return H3(1.5).v; }));
+    told(TT([] { return H3(true, 1).v; }));
+    told(TT([] { return H4((short)1).v; }));
+    told(TT([] { return H4(1L).v; }));
+    told(TT([] { return TJ<int>(1).v; }));
+    told(TT([] { return TJ<int>(1, 2).v; }));
+    told(TT([] { return TJ<int>('a', 2).v; }));
+    told(__is_constructible(H2, const char*));
+    told(__is_convertible_to(double, H2));
+    told(__is_convertible_to(int, H2));
+    told(__is_constructible(H2, int));
+    told(__is_constructible(H2, char));
+    told(TT([] {
+        const A& r = C();
+        return ((A&)r).f();
+    }));
+    told(TT([] {
+        A&& r = C();
+        return r.f();
+    }));
+}
+static void part1() {
+    told(TT([] {
+        C c;
+        const A& r = c;
+        return ((A&)r).f() + live * 1000;
+    }));
+    told(TT([] {
+        const A& r = (const C&)C();
+        return ((A&)r).f();
+    }));
+    told(TT([] {
+        CV c;
+        A&& r = c;
+        return r.f();
+    }));
+    told(TT([] {
+        const P& r = CV();
+        return ((P&)r).g();
+    }));
+    told(TT([] {
+        CR c;
+        A& r = c;
+        r.v = 77;
+        return c.d.v;
+    }));
+    told(TT([] {
+        const CR c;
+        const A& r = c;
+        return ((A&)r).f();
+    }));
+    told(TT([] {
+        CX c;
+        A&& r = c;
+        r.v = 8;
+        return c.d.v;
+    }));
+    told(TT([] {
+        const D& r = CT();
+        return ((D&)r).f();
+    }));
+    told(TT([] {
+        const A& r = CC();
+        return ((A&)r).f();
+    }));
+    told(TT([] { return ra(C()); }));
+    told(TT([] { return rx(C()); }));
+    told(TT([] { return rv(C()); }));
+    told(TT([] { return rt(C(), 1); }));
+    told(TT([] { return ra(CR()); }));
+    told(TT([] {
+        RM m{C(), 1};
+        return ((A&)m.r).f() + live * 100;
+    }));
+    told(TT([] {
+        RMx m{C()};
+        return m.r.f() + live * 100;
+    }));
+    told(TT([] {
+        RN m{{C(), 1}, 2};
+        return ((A&)m.a.r).f() + live * 100;
+    }));
+    told(TT([] {
+        C c;
+        return (RM{c, 1}.r.v);
+    }));
+    told(TT([] {
+        static const A& r = C();
+        return ((A&)r).f();
+    }));
+    told(TT([] {
+        const A& r = true ? (const A&)C() : A();
+        return 1;
+    }));
+    told(TT([] {
+        for (const A& r = C(); ((A&)r).v > 0; ((A&)r).v = 0) L(3);
+        return live;
+    }));
+    told(TT([] {
+        if (const A& r = C(); ((A&)r).f()) return live;
+        return 9;
+    }));
+    told(TT([] {
+        auto l = [](const A& a = {3, 4}) -> int { return a.v; };
+        return l() + l(C());
+    }));
+    told(TT([] {
+        const A& r{C()};
+        return ((A&)r).f();
+    }));
+    told(TT([] {
+        A a = C();
+        return a.f();
+    }));
+    told(TT([] {
+        A a(1);
+        a = C();
+        return a.f();
+    }));
+    told(X(3) == 3);
+    told(3 == X(3));
+    told(103 == X(3));
+    told(X2{4} == 4);
+    told(4 == X2{4});
+    told(X2{4} == X2{4});
+    told(3 == X3{3});
+    told(3 != X3{3});
+    told(X4{3} < 2);
+    told(2 < X4{3});
+    told(TT([] {
+        bool c = true;
+        Q1 q(3);
+        return (c ? q : 1).v;
+    }));
+    told(TT([] {
+        bool c = false;
+        Q1 q(3);
+        return (c ? q : 1).v;
+    }));
+    told(TT([] {
+        bool c = false;
+        Q1 q(3);
+        return (c ? 5 : q).v;
+    }));
+    told(TT([] {
+        bool c = true;
+        Q2 q(3);
+        return (c ? q : 4).v;
+    }));
+}
+static void part2() {
+    told(U2().f());
+    told(U2().g());
+    told(U2().h());
+    told(TT([] {
+        U2 u;
+        return u.h() * 10 + u.f();
+    }));
+    told(TT([] {
+        const U2 u;
+        return u.h() * 10 + u.g();
+    }));
+    told(TT([] {
+        As a(1), b(2);
+        a = {b};
+        return a.v;
+    }));
+    told(TT([] {
+        As a(1), b(2);
+        a = {mv(b)};
+        return a.v;
+    }));
+    told(TT([] {
+        As a(1);
+        a = {5};
+        return a.v;
+    }));
+    told(TT([] {
+        As a(1);
+        a = {};
+        return a.v;
+    }));
+    told(TT([] {
+        As a(1);
+        const As b(3);
+        a = {b};
+        return a.v;
+    }));
+    told(TT([] {
+        As a(1);
+        a = {As(3)};
+        return a.v;
+    }));
+    told(TT([] {
+        As2 a, b;
+        a = {b};
+        return a.v;
+    }));
+    told(TT([] {
+        As2 a;
+        a = {1, 2};
+        return a.v;
+    }));
+    told(TT([] {
+        As b(4);
+        As a({b});
+        return a.v;
+    }));
+    told(TT([] {
+        As a({6});
+        return a.v;
+    }));
+    told(TT([] {
+        As b(4);
+        Ag a({1, 2, b});
+        return a.s.v;
+    }));
+    told(TT([] {
+        As b(4);
+        Ag a;
+        a = {1, 2, b};
+        return a.s.v + a.b;
+    }));
+    told(TT([] {
+        As b(4);
+        Ag a;
+        a = {{1}, {2}, {b}};
+        return a.s.v + a.b;
+    }));
+}
+int run() {
+    part0();
+    part1();
+    part2();
+    return static_cast<int>(answers);
+}

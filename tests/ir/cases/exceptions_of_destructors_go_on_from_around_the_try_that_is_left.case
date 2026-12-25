@@ -1,0 +1,50 @@
+// What a "noexcept(false)" destructor throws as a try or a catch handler is left by a jump or a return, of an object made before
+// it: the handlers around that object take it, not the ones of the try that is left, and it is not destroyed twice.
+extern "C" int printf(const char*, ...);
+inline void log(int a, int b) { printf("%d:%d ", a, b); }
+struct L { int v; L(int n) : v(n) { log(1, v); } L(const L& o) : v(o.v + 100) { log(2, v); } ~L() { log(3, v); } };
+struct Th { int v; Th(int n) : v(n) {} ~Th() noexcept(false) { log(4, v); if (v == 5) throw 7; } };
+namespace throwing_destructor_outside {
+int f(){ try{ Th t(5); try{ throw L(2);} catch(L&e){ L b(3); return e.v; } } catch(int i){ log(9,i); return 1; } return 2; }
+int run(){ return f(); }
+}
+namespace invoke_in_leave {
+void t(int x){ log(6,x); if(x==9) throw 3; } struct Q{ int v; ~Q() noexcept(false){ t(v);} };
+int f(){ L o(1); try{ Q q{9}; L p(2); try{ throw L(5);} catch(L&){ L z(3); return 5; } } catch(int){ log(7,7);} return 6; }
+int run(){ return f(); }
+}
+namespace inner_try_left {
+int f(){ try{ Th t(5); try{ L a(1); return 2; } catch(int i){ log(9,i); } log(9,1); } catch(int i){ log(7,i); return 3; } return 4; }
+int run(){ return f(); }
+}
+namespace inner_try_left_by_continue {
+int run(){ int n=0; for(int i=0;i<2;++i){ try{ L o(8); Th t(5); L p(9); try{ L a(1); try{ L b(2); if(i) break; continue; } catch(long){ log(9,3);} } catch(int k){ log(9,k); } log(9,1); } catch(int k){ log(7,k); n+=k; } } return n; }
+}
+namespace handler_in_try_in_handler {
+int f(int k){ try{ throw 1;} catch(int){ L o(8); try{ Th t(5); L p(9); try{ throw L(6);} catch(L& e){ L a(1); if(k) return 2; } } catch(int i){ L q(7); log(7,i); return 3; } } return 4; }
+int run(){ return f(0)*10+f(1); }
+}
+namespace two_throwing {
+int f(){ try{ Th a(5); try{ Th b(4); L c(1); try{ throw 1;} catch(int){ Th d(3); return 1; } } catch(int i){ log(9,i);} } catch(int i){ log(7,i); return 2;} return 3; }
+int run(){ return f(); }
+}
+namespace inner_own_throws {
+int f(){ L z(0); try{ Th a(4); try{ L y(1); Th b(5); L c(2); return 1; } catch(int i){ log(9,i); L w(6); return 5; } } catch(int i){ log(7,i); return 2;} return 3; }
+int run(){ return f(); }
+}
+namespace handler_own_throws {
+int f(){ L z(0); try{ L u(3); try{ throw 1; } catch(int i){ L y(1); Th b(5); L c(2); return 1; } } catch(int i){ log(7,i); return 2;} return 3; }
+int run(){ return f(); }
+}
+int run() {
+    int r = 0;
+    r = r * 3 + throwing_destructor_outside::run();
+    r = r * 3 + invoke_in_leave::run();
+    r = r * 3 + inner_try_left::run();
+    r = r * 3 + inner_try_left_by_continue::run();
+    r = r * 3 + handler_in_try_in_handler::run();
+    r = r * 3 + two_throwing::run();
+    r = r * 3 + inner_own_throws::run();
+    r = r * 3 + handler_own_throws::run();
+    return r;
+}

@@ -1743,7 +1743,8 @@ static Answer converts_unchecked(Sema* s, QualType from, QualType to, Why* why) 
             const Type bt = type_of(s, b);
             if ((a & ~kQualMask) == (b & ~kQualMask)) return Answer::Yes;
             if (noexcept_narrows(s, a, b)) return Answer::Yes;
-            if (bt.kind == TypeKind::Builtin && bt.builtin == Builtin::Void) return answer(at.kind != TypeKind::Function);
+            // (A pointer to a function too, as the Microsoft compiler and clang-cl have it.)
+            if (bt.kind == TypeKind::Builtin && bt.builtin == Builtin::Void) return Answer::Yes;
             if (at.kind == TypeKind::Record && bt.kind == TypeKind::Record) {
                 bool derived = false;
                 if (!is_base_of(s, Entity{bt.a, bt.d}, Entity{at.a, at.d}, &derived, why, 0)) return Answer::Unknown;
@@ -2667,12 +2668,24 @@ bool class_is_abstract(Sema* s, QualType type) {
     return class_trait(s, Trait::IsAbstract, type, &why) == Answer::Yes;
 }
 
+bool made_by_conversion(Sema* s, const OverloadResult& r) {
+    const QualType given = r.converter != 0 ? conversion_target(s, r.converter, r.converter_inst) : 0;
+    return given != 0 && !is_unresolved(s, given) && canonical_type(s, given).kind == TypeKind::Record;
+}
+
 // What the constructor chosen for some arguments says of making the class from them: no where
 // none takes them or the one chosen is deleted, or, asked from `outside` the class (a trait), is
 // not public; yes where it is one the class declares. (One it does not declare: not told here,
 // since whether that is deleted is in the facts. Not public, asked from where it may be a
 // member or friend: not told.)
 static Answer chosen_constructor(Sema* s, const OverloadResult& r, bool outside) {
+    if (made_by_conversion(s, r)) {
+        const DeclSyntax* cx = syntax_or_null(s, r.converter);
+        if (cx != nullptr && (cx->extra & kSyntaxDeleted)) return Answer::No;
+        const u8 access = s->p->decls.data[r.converter].reserved & kDeclAccessMask;
+        if (access == kDeclPrivate || access == kDeclProtected) return outside ? Answer::No : s->access_inside != 0 ? Answer::Yes : Answer::Unknown;
+        return Answer::Yes;
+    }
     if (r.kind == Overload::None) return Answer::No;
     if (r.kind != Overload::Chosen || r.decl == 0 || r.implicit != kImplicitNone) return Answer::Unknown;
     const DeclSyntax* fx = syntax_or_null(s, r.decl);
@@ -5210,35 +5223,42 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                 break;
             }
             const Type source = canonical_type(s, types[1]);
-            const bool glvalue = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef;
-            const Type from = glvalue ? canonical_type(s, source.a) : source;
-            const Answer made = converts(s, types[1], types[0], why);
+            // (A function is an lvalue, as what std::declval gives for one is.)
+            const bool function = source.kind == TypeKind::Function;
+            const bool glvalue = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef || function;
+            const QualType object = function || !glvalue ? types[1] : source.a;
+            const Type from = canonical_type(s, object);
+            // (A value of a type that is no class has no qualifiers of its own, [expr.type]/2: "const int&&" binds to a "volatile int" given.)
+            const bool plain_value = !glvalue && from.kind != TypeKind::Record && from.kind != TypeKind::Array;
+            const QualType given = plain_value ? canonical(s, types[1]) & ~kQualMask : types[1];
+            Answer made = converts(s, given, types[0], why);
             if (made == Answer::No && from.kind == TypeKind::Record && trait == Trait::ReferenceConstructsFromTemporary) {
                 // (An explicit conversion function may still make it, where it is not made at all.)
                 Value made_at_all = {};
-                if (trait_value(s, Trait::IsConstructible, types, 2, &made_at_all, why) && made_at_all.bits == 0) result = Answer::No;
-                break;
+                if (!trait_value(s, Trait::IsConstructible, types, 2, &made_at_all, why)) break;
+                if (made_at_all.bits != 0) made = Answer::Yes;
             }
             if (made != Answer::Yes) {
                 result = made;
                 break;
             }
-            if (!glvalue) {
-                // A prvalue: the reference binds to the object it materializes.
-                result = Answer::Yes;
-                break;
-            }
             const Type to = canonical_type(s, c0.a);
-            const QualType from_plain = canonical(s, source.a) & ~kQualMask;
+            const QualType from_plain = canonical(s, object) & ~kQualMask;
             const QualType to_plain = canonical(s, c0.a) & ~kQualMask;
             bool derived = false;
             if (from_plain == to_plain) {
-                result = Answer::No;
+                // (A prvalue: the reference binds to the object it materializes.)
+                result = answer(!glvalue);
             } else if (from.kind == TypeKind::Record && to.kind == TypeKind::Record &&
                        is_base_of(s, Entity{to.a, to.d}, Entity{from.a, from.d}, &derived, why, 0) && derived) {
                 // To a base of the argument's class: bound to the argument's base part.
-                result = Answer::No;
-            } else if (from.kind != TypeKind::Record && to.kind != TypeKind::Record) {
+                result = answer(!glvalue);
+            } else if (from.kind == TypeKind::Record) {
+                Expr value = expr_of_declared(s, canonical(s, object), false);
+                value.category = source.kind == TypeKind::LValueRef ? kLvalue : kXvalue;
+                const int temporary = value.type != 0 ? reference_from_temporary(s, value, types[0], trait == Trait::ReferenceConstructsFromTemporary) : -1;
+                if (temporary >= 0) result = answer(temporary != 0);
+            } else {
                 // Converted from one type to another: the reference binds to what was made.
                 result = Answer::Yes;
             }

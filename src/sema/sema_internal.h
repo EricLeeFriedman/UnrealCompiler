@@ -75,6 +75,10 @@ u32 tag_definition(Sema* s, u32 decl);
 // The definition of enumeration `decl` as instance `inst` of the class template it is a member of has it: one the
 // program writes for that instance alone ("template <> enum class A<char>::E : int { a };"), else the general one.
 u32 enum_definition_in(Sema* s, u32 decl, u32 inst);
+u32 enumerator_for_instance(Sema* s, u32 found, u32 inst);
+QualType member_class_type(Sema* s, u32 cls, u32 inst);
+u32 specialized_member_class(Sema* s, u32 cls, u32 inst);
+QualType enumerator_type(Sema* s, u32 enumeration, u32 inst);
 // Inside a template: what is declared there depends on its parameters.
 bool decl_is_dependent(const Sema* s, u32 decl);
 // Whether two explicit specializations of one class template have the same arguments (false if not certain).
@@ -1427,6 +1431,10 @@ int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands,
 // members, found from function `function` and through the operands' namespaces. With
 // `with_reversed`, also with the two operands swapped, as C++20 tries operator==.
 OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed);
+// A template argument as __PRETTY_FUNCTION__ writes it, a pack as "<a, b>": its length.
+u32 sema_print_template_argument_cxx(Sema* s, const TArg& arg, char* out, u32 cap);
+// The heads of `name`'s declarations that unqualified lookup finds from namespace scope `scope`, at most `cap`.
+u32 namespace_overload_heads(Sema* s, u32 scope, u32 name, u32* heads, u32 cap);
 // The function a call of `name` means. `unqualified`: among the functions of that name that
 // unqualified lookup finds from function `function` and those in the arguments' namespaces.
 // Otherwise among the declarations of the name from `first` in its scope: a class's members, or
@@ -1464,6 +1472,9 @@ int class_list_value_inits(Sema* s, QualType cls);
 int class_value_inits(Sema* s, QualType cls);
 // The first token of the expression at `node`.
 u32 first_token(const Parser* p, u32 node, u32 depth);
+// Whether a conversion function makes the object itself, by returning one of its class: no constructor is called, so the copy or
+// move constructor in `r` may be deleted or out of reach.
+bool made_by_conversion(Sema* s, const OverloadResult& r);
 int constructor_usable(Sema* s, const OverloadResult& r);
 OverloadResult body_constructor(Typer* t, QualType type, u32 init, bool direct);
 // The literal operator a literal with `suffix` calls from inside `function`, by unqualified
@@ -1607,6 +1618,8 @@ u32 conversion_named(Sema* s, u32 found, u32 inst, u32 quals, bool rvalue);
 // The one conversion function of class `cls` to a pointer that is not explicit, with the instance
 // it is a member in ("Ref == nullptr" beside its operator bool); 0 if none or several.
 u32 class_pointer_function(Sema* s, QualType cls, u32* inst);
+// Whether class `cls` certainly converts to no pointer: false where it does, by one function or several, or that is not known.
+bool class_converts_to_no_pointer(Sema* s, QualType cls);
 // The conversion function to a pointer or reference to function whose function takes these arguments, a surrogate call
 // function ([over.call.object]), ranked among all of the class's and its bases' as overload resolution ranks. 0 where
 // there is none or it is not told.
@@ -1632,6 +1645,9 @@ bool class_conversion_deleted(Sema* s, QualType object, QualType to, bool explic
 // is not told. `deleted`: it certainly is one declared "= delete", which may not be the one returned.
 // `ambiguous`: a constructor and a conversion function take it, and neither is better.
 u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too, bool* deleted, bool* ambiguous);
+// Whether the reference `to`, made from an object of a class that is converted to what it refers to, is bound to a temporary (1) or to what a
+// conversion function returns a reference to (0). -1 if not told. (`explicit_too`: "T& r(object)".)
+int reference_from_temporary(Sema* s, const Expr& value, QualType to, bool explicit_too);
 bool class_conversion_ambiguous(Sema* s, QualType from, QualType to);
 // Whether an object of a class is certainly converted to `to`, a number, an enumeration, a pointer or an lvalue reference to
 // one, by no best conversion function: two are equally good, or the best is of a base that the class has twice.
@@ -1717,5 +1733,8 @@ Str ident_text(const Sema* s, u32 ident);
 bool vector_swizzle_lanes(Str name, u32 lanes, u32* picked, u32* count);
 // The number a Number token spells, if it is a plain integer.
 bool token_integer(const Sema* s, u32 tok, u64* out);
+
+// Whether each of a template-id's arguments is known: none dependent, unsupported or a pack's expansion.
+bool template_args_known(const Sema* s, const TArg* args, u32 count);
 
 }  // namespace uc

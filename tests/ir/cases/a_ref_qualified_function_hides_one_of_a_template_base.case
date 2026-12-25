@@ -1,0 +1,73 @@
+template <class T>
+concept I = __is_same(T, int);
+template <class T>
+struct A {
+    int f()
+        requires I<T>
+    {
+        return 1;
+    }
+    int g() { return 2; }
+    int k(int) & { return 3; }
+    int k(int) const& { return 4; }
+    int m(T) && { return 5; }
+};
+template <class T>
+struct B : A<T> {
+    using A<T>::f;
+    using A<T>::g;
+    using A<T>::k;
+    using A<T>::m;
+    int f() { return 11; }
+    int g()
+        requires I<T>
+    {
+        return 12;
+    }
+    int k(int) && { return 13; }
+    int m(T) & { return 14; }
+};
+template <class T>
+struct D : A<T> {
+    using A<T>::g;
+    using A<T>::k;
+    int g() && { return 21; }
+    int g(int = 0) const { return 23; }
+    int k(int) && { return 22; }
+};
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(B<char>().f());
+    told(B<char>().g());
+    told(B<int>().k(1));
+    told(B<int>().m(1));
+    told([] {
+        B<int> b;
+        return b.k(1);
+    }());
+    told([] {
+        const B<int> b;
+        return b.k(1);
+    }());
+    told([] {
+        B<int> b;
+        return b.m(1);
+    }());
+    told([] {
+        D<int> b;
+        return b.g();
+    }());
+    told([] {
+        D<int> b;
+        return b.k(1);
+    }());
+    told(D<int>().k(1));
+    told(D<int>().g());
+    told(D<char>().g());
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

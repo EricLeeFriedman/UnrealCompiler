@@ -1,0 +1,170 @@
+// A member class, enum or class template that is specialized for one instance of the template around it, before its general definition is
+// written: the specialization is that instance's alone, and what is written outside is each one's own.
+namespace eo {
+template<class T> struct M { struct In; int f(); int g(); int h(); int i(); In* p; };
+template<> struct M<int>::In { static const int n = 3; int a[3]; static int s() { return 3; } int m() { return 3; } };
+template<class T> struct M<T>::In { static const int n = 6; int a[6]; static int s() { return 6; } int m() { return 6; } };
+template<class T> int M<T>::f() { return In::n; } template<class T> int M<T>::g() { return sizeof(In); } template<class T> int M<T>::h() { return In::s(); }
+template<class T> int M<T>::i() { In x; return x.m(); }
+template<class T> struct N { struct In { static const int n = 6; int a[6]; static int s() { return 6; } }; int f() { return In::n; } int g(); int h() { return In::s(); } int k(); };
+template<> struct N<int>::In { static const int n = 3; int a[3]; static int s() { return 3; } };
+template<class T> int N<T>::g() { return sizeof(In) + In::n; } template<class T> int N<T>::k() { return N::In::n * 10 + N<T>::In::s(); }
+template<class T> struct O { enum E : int; int f() { return E(1); } int g(); int h(); int e(); }; template<> enum O<int>::E : int { b = 2 }; template<class T> enum O<T>::E : int { b = 8 }; template<class T> int O<T>::h() { return O::b; } template<class T> int O<T>::e() { return E::b; }
+template<class T> int O<T>::g() { return b * 10 + O<T>::b; }
+int t1() { return M<int>().f() * 10 + M<char>().f(); } int t2() { return M<int>().g() * 100 + M<char>().g(); } int t3() { return M<int>().h() * 10 + M<char>().h(); } int t4() { return M<int>().i() * 10 + M<char>().i(); }
+int t5() { return N<int>().f() * 10 + N<char>().f(); } int t6() { return N<int>().g() * 100 + N<char>().g(); } int t7() { return N<int>().h() * 10 + N<char>().h(); } int t8() { return N<int>().k() * 100 + N<char>().k(); }
+int t9() { return O<int>().f() * 10 + O<char>().f(); } int t10() { return O<int>().g() * 100 + O<char>().g(); } int t11() { return O<int>().h() * 10 + O<char>().h(); } int t12() { return O<int>().e() * 10 + O<char>().e(); }
+}
+namespace en {
+template<typename T> struct S { enum E : int; int h(); int k() { return E(3); } static int st(); };
+template<> enum S<short>::E : int { b = 2 };
+template<typename T> enum S<T>::E : int { b = 8, c };
+template<typename T> int S<T>::h() { return b; }
+template<typename T> int S<T>::st() { return S::b * 10 + S<T>::b; }
+template<class T> struct P { enum class Q; int q(); }; template<> enum class P<int>::Q { z = 4 }; template<class T> enum class P<T>::Q { z = 5 }; template<class T> int P<T>::q() { return (int)Q::z; }
+template<class T> struct M { struct In; static int v; int f(); int g(); }; template<> struct M<int>::In { static const int n = 3; }; template<class T> struct M<T>::In { static const int n = 6; };
+template<class T> int M<T>::f() { return In::n; } template<class T> int M<T>::v = 7; template<> int M<int>::v = 9; template<class T> int M<T>::g() { return v; }
+int t1() { return S<short>().h(); } int t2() { return S<long>().h(); } int t3() { return S<short>::st(); } int t4() { return S<short>::b; }
+int t5() { return P<int>().q() * 10 + P<char>().q(); } int t6() { return M<int>().f() * 10 + M<char>().f(); } int t7() { return M<int>().g() * 10 + M<char>().g(); } int t8() { return S<int>::c + S<short>().k(); }
+}
+namespace eq {
+template<class T> struct A { struct N; enum class E : int; int f(); int g(); template<class U> struct K; };
+template<> struct A<int>::N { char c[3]; int get() { return 1; } static int s() { return 11; } };
+template<> struct A<long>::N { char c[4]; int get() { return 2; } static int s() { return 12; } };
+template<class T> struct A<T>::N { char c[9]; T t; int get(); static int s(); struct D { char q[13]; }; };
+template<class T> int A<T>::N::get() { return 5 + sizeof(T); }
+template<class T> int A<T>::N::s() { return 50 + sizeof(T); }
+template<class T> int A<T>::f() { N n; return n.get() * 1000 + N::s() + sizeof(N); }
+template<> enum class A<int>::E : int { a = 7, b };
+template<class T> enum class A<T>::E : int { b = 40, a };
+template<class T> int A<T>::g() { return (int)E::a * 100 + (int)E::b; }
+template<class T> struct A<T*> { struct N; int f(); };
+template<> struct A<int*>::N { char c[21]; };
+template<class T> struct A<T*>::N { char c[22]; };
+template<class T> int A<T*>::f() { return sizeof(N); }
+struct Der : A<char>::N { int z; };
+struct Der2 : A<int>::N { char z; };
+int t1() { return A<int>().f(); }
+int t2() { return A<long>().f(); }
+int t3() { return A<char>().f(); }
+int t4() { return A<double>().f(); }
+int t5() { return A<int>().g(); }
+int t6() { return A<char>().g(); }
+int t7() { return A<int*>().f() * 100 + A<char*>().f(); }
+int t8() { return sizeof(Der) * 100 + sizeof(Der2); }
+int t9() { return sizeof(A<char>::N::D); }
+int t10() { Der d; Der2 e; return d.get() * 100 + e.get(); }
+int t11() { switch (A<char>::E::b) { case A<char>::E::a: return 1; case A<char>::E::b: return (int)A<char>::E::b; } return 0; }
+int t12() { A<int>::N x{{1,2,3}}; A<char>::N y{{1,2,3}, 'q'}; return x.c[2] + y.t; }
+template<class T> auto probe(int) -> decltype(typename A<T>::N().t, 1) { return 1; }
+template<class T> int probe(...) { return 2; }
+int t13() { return probe<int>(0) * 10 + probe<char>(0); }
+}
+namespace er {
+template<class T> struct A { struct N; };
+template<> struct A<int>::N { int get() { return 1; } };
+template<class T> struct A<T>::N { int get(); static int v; struct Q; };
+template<class T> int A<T>::N::get() { return 5 + sizeof(T); }
+template<class T> int A<T>::N::v = 7;
+template<class T> struct A<T>::N::Q { char c[5]; };
+template<> int A<long>::N::get() { return 77; }
+int t1() { return A<char>::N().get(); }
+int t2() { return A<char>::N::v; }
+int t3() { return sizeof(typename A<char>::N::Q); }
+int t4() { return A<long>::N().get(); }
+}
+namespace es {
+template<class T> struct A { enum class E : int; template<class U> struct K; int g(); int h(); struct P; };
+template<> enum class A<int>::E : int { a = 7, b };
+template<class T> enum class A<T>::E : int { b = 40, z, a };
+template<class T> int A<T>::g() { return (int)E::z; }
+template<> template<class U> struct A<int>::K { char c[3]; int m() { return 3; } };
+template<class T> template<class U> struct A<T>::K { char c[8]; int m(); static int v; };
+template<class T> template<class U> int A<T>::K<U>::m() { return sizeof(U) * 10 + sizeof(T); }
+template<class T> template<class U> int A<T>::K<U>::v = 9;
+template<class T> int A<T>::h() { K<short> k; return k.m() * 10 + sizeof(k); }
+template<> struct A<int>::P { struct In { char c[2]; }; int two() { return 2; } };
+template<> struct A<int*>::P { struct In { char c[4]; }; int two() { return 4; } };
+template<class T> struct A<T>::P { struct In; struct Only; int one(); int two(); };
+template<class T> struct A<T>::P::In { char c[6]; int n(); };
+template<class T> struct A<T>::P::Only { char c[16]; int n() { return sizeof(typename A<T>::P::In); } };
+template<class T> int A<T>::P::In::n() { return sizeof(Only) + sizeof(T); }
+template<class T> int A<T>::P::one() { return two() + 1; }
+template<class T> int A<T>::P::two() { return sizeof(In) * 100; }
+int t1() { return A<char>().g(); }
+int t2() { return A<char>().h(); }
+int t3() { return A<int>().h(); }
+int t4() { return A<char>::K<int>::v; }
+int t5() { return A<char>::P().one(); }
+int t6() { return A<int>::P().two() + A<int*>::P().two(); }
+int t7() { return A<char>::P::In().n() + A<char>::P::Only().n(); }
+int t8() { return sizeof(A<int>::P::In) * 100 + sizeof(A<char>::P::In); }
+}
+namespace et {
+template<class T> struct A { template<class U> struct K; };
+template<class T> template<class U> struct A<T>::K { char c[8]; int m(); static int v; };
+template<> template<class U> struct A<int>::K { char c[3]; int m(); static int v; int only(); };
+template<class T> template<class U> int A<T>::K<U>::m() { return sizeof(U) * 10 + sizeof(T); }
+template<class T> template<class U> int A<T>::K<U>::v = 9;
+template<> template<class U> int A<int>::K<U>::m() { return sizeof(U) * 100 + 3; }
+template<> template<class U> int A<int>::K<U>::v = 8;
+template<> template<class U> int A<int>::K<U>::only() { return 6; }
+int t1() { return A<char>::K<int>().m(); }
+int t2() { return A<int>::K<int>().m(); }
+int t3() { return A<int>::K<int>::v; }
+int t4() { return A<char>::K<int>::v; }
+int t5() { return A<int>::K<int>().only(); }
+}
+int run() {
+    if (eo::t1() != 36) return 1;
+    if (eo::t2() != 1224) return 2;
+    if (eo::t3() != 36) return 3;
+    if (eo::t4() != 36) return 4;
+    if (eo::t5() != 36) return 5;
+    if (eo::t6() != 1530) return 6;
+    if (eo::t7() != 36) return 7;
+    if (eo::t8() != 3366) return 8;
+    if (eo::t9() != 11) return 9;
+    if (eo::t10() != 2288) return 10;
+    if (eo::t11() != 28) return 11;
+    if (eo::t12() != 28) return 12;
+    if (en::t1() != 2) return 13;
+    if (en::t2() != 8) return 14;
+    if (en::t3() != 22) return 15;
+    if (en::t4() != 2) return 16;
+    if (en::t5() != 45) return 17;
+    if (en::t6() != 36) return 18;
+    if (en::t7() != 97) return 19;
+    if (en::t8() != 12) return 20;
+    if (eq::t1() != 1014) return 21;
+    if (eq::t2() != 2016) return 22;
+    if (eq::t3() != 6061) return 23;
+    if (eq::t4() != 13082) return 24;
+    if (eq::t5() != 708) return 25;
+    if (eq::t6() != 4140) return 26;
+    if (eq::t7() != 2122) return 27;
+    if (eq::t8() != 1604) return 28;
+    if (eq::t9() != 13) return 29;
+    if (eq::t10() != 601) return 30;
+    if (eq::t11() != 40) return 31;
+    if (eq::t12() != 116) return 32;
+    if (eq::t13() != 21) return 33;
+    if (er::t1() != 6) return 34;
+    if (er::t2() != 7) return 35;
+    if (er::t3() != 5) return 36;
+    if (er::t4() != 77) return 37;
+    if (es::t1() != 41) return 38;
+    if (es::t2() != 218) return 39;
+    if (es::t3() != 33) return 40;
+    if (es::t4() != 9) return 41;
+    if (es::t5() != 601) return 42;
+    if (es::t6() != 6) return 43;
+    if (es::t7() != 23) return 44;
+    if (es::t8() != 206) return 45;
+    if (et::t1() != 41) return 46;
+    if (et::t2() != 403) return 47;
+    if (et::t3() != 8) return 48;
+    if (et::t4() != 9) return 49;
+    if (et::t5() != 6) return 50;
+    return 0;
+}

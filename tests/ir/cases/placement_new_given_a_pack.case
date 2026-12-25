@@ -1,0 +1,22 @@
+// "new (memory, args...) T": an argument for each element of the pack, as a call has them.
+void* operator new(decltype(sizeof(0)), void* p, int) { return p; }
+void* operator new(decltype(sizeof(0)), void* p, int a, int b) { *static_cast<int*>(p) = a * 10 + b; return p; }
+struct P {
+    int a;
+    P() {}
+};
+template <class... T> int c_f(T... x) {
+    alignas(P) char m[sizeof(P)];
+    P* p = new (static_cast<void*>(m), x...) P;
+    return p->a;
+}
+template <class... T> int c_g(T... x) {
+    int m = 0;
+    int* p = new (x..., 3) int(m);
+    return *p + 1;
+}
+
+int run() {
+    int store = 0;
+    return c_f(1, 2) * 100 + c_g(static_cast<void*>(&store), 4) + store;
+}

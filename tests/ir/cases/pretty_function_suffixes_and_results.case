@@ -1,0 +1,36 @@
+// __PRETTY_FUNCTION__: results that are pointers, references and pointers to functions, numbers of types other than int, null
+// pointers, "decltype(auto)", and the class of a template named in its members and friends.
+int c_sum(const char* p) {
+    int h = 0;
+    while (*p) h = h * 31 + *p++;
+    return h;
+}
+#define H c_sum(__PRETTY_FUNCTION__)
+int c_all = 0;
+template <unsigned u, long long l, short h, unsigned char c, wchar_t w, decltype(nullptr) n, int* p> void c_values() { c_all = c_all * 7 + H; }
+template <auto V> void c_auto() { c_all = c_all * 7 + H; }
+template <class T> void* c_pointer() { c_all = c_all * 7 + H; return nullptr; }
+template <class T> T* const& c_reference() { c_all = c_all * 7 + H; static T* x; return x; }
+template <class T> int (*c_function())(int) { c_all = c_all * 7 + H; return nullptr; }
+template <class T> decltype(auto) c_decltype(T t) { c_all = c_all * 7 + H; return t; }
+template <class T, int N> struct c_s {
+    c_s* self() { c_all = c_all * 7 + H; return this; }
+    T* part() { c_all = c_all * 7 + H; return nullptr; }
+    friend void c_friend(c_s& a) { c_all = c_all * 7 + H; }
+};
+
+int run() {
+    c_values<7u, -9, 3, 4, L'a', nullptr, nullptr>();
+    c_auto<3ul>();
+    c_auto<'x'>();
+    c_auto<nullptr>();
+    c_pointer<int>();
+    c_reference<int>();
+    c_function<int>();
+    c_decltype(1);
+    c_s<int, 3> s;
+    s.self();
+    s.part();
+    c_friend(s);
+    return c_all;
+}

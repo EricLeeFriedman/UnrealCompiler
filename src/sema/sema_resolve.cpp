@@ -837,6 +837,11 @@ Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
                 }
                 bool outside = false;
                 u32 owner = owner_inst(s, cls, inst, &outside);
+                // (In one defined for an instance of a partial specialization, "template <> struct C<int*>::N": that instance.)
+                if (outside && injected) {
+                    owner = owner_inst(s, decl, inst, &outside);
+                    if (!outside) return named_type(s, member_class_type(s, cls, owner), tok);
+                }
                 if (outside) return named_late(s, tok);
                 return named_type(s, type_record(s, tag_key(s, cls), owner), tok);
             }
@@ -1022,6 +1027,20 @@ static u32 partial_instance_for(Sema* s, Env env, u32 named) {
         return i;
     }
     return 0;
+}
+
+// Whether what a class template's parameters take is told by what is written alone: it is no member
+// of a template, whose own arguments its parameters may name, and no parameter is "auto".
+static bool parameters_tell(Sema* s, u32 tmpl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[tmpl];
+    if (d.scope == 0 || (p->scopes.data[d.scope].flags & kScopeTemplated)) return false;
+    for (u32 tok = d.tok, steps = 0; tok > 0 && steps < 256; --tok, ++steps) {
+        const Kw k = kw_at(s, tok - 1);
+        if (k == Kw::auto_ || k == Kw::decltype_) return false;
+        if (k == Kw::template_) return true;
+    }
+    return false;
 }
 
 Named read_name(Reader* r, bool* single_param) {
@@ -1250,6 +1269,12 @@ Named read_name(Reader* r, bool* single_param) {
                             QualType again = apply_template(s, cur.decl, cur.inst, filled.data, filled.count, name_tok);
                             if (!is_unresolved(s, again)) type = again;
                         }
+                    }
+                    // (Arguments all known that the template cannot take: too many or too few, a type for a value,
+                    // or constraints they do not satisfy. Said where a declaration that is no template writes it.)
+                    if (is_unresolved(s, type) && unresolved_why(s, type) == Why::Substitution && cur.ttp == 0 && cur.inst == 0 && template_args_known(s, args.data, args.count) &&
+                        parameters_tell(s, cur.decl)) {
+                        s->bad_template_ids.put(name_tok, 1);
                     }
                     cur = named_type(s, type, first);
                 } else {
@@ -2891,6 +2916,15 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                     }
                     QualType defined = outside != 0 && p->decls.data[outside].init != 0 ? decl_type(s, outside, inst) : 0;
                     if (defined != 0 && !is_unresolved(s, defined) && canonical_type(s, defined).kind == TypeKind::Array && !(canonical_type(s, defined).flags & kTypeIncomplete)) result = defined;
+                }
+                if (d.kind == DeclKind::Var && d.init == 0 && d.prev_named != 0 && result != 0 && !is_unresolved(s, result) &&
+                    p->scopes.data[d.scope].kind != ScopeKind::Class && canonical_type(s, result).kind == TypeKind::Array &&
+                    (canonical_type(s, result).flags & kTypeIncomplete)) {
+                    // A variable declared again, "extern int a[3]; extern int a[];", keeps the bound the declaration before it has.
+                    u32 before = d.prev_named;
+                    while (before != 0 && (p->decls.data[before].kind != DeclKind::Var || p->decls.data[before].scope != d.scope)) before = p->decls.data[before].prev_named;
+                    const QualType had = before != 0 && !((p->decls.data[before].flags ^ d.flags) & (kDeclTemplated | kDeclSpecialization)) ? decl_type(s, before, inst) : 0;
+                    if (had != 0 && !is_unresolved(s, had) && canonical_type(s, had).kind == TypeKind::Array && !(canonical_type(s, had).flags & kTypeIncomplete)) result = had;
                 }
                 // ("decltype(auto) a = (n);" too, whose initializer gives the type.)
                 const bool decltype_auto = syntax->spec_end >= syntax->spec_first + 4 && kw_at(s, syntax->spec_end - 4) == Kw::decltype_ && kw_at(s, syntax->spec_end - 2) == Kw::auto_;

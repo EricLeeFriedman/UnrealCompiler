@@ -354,10 +354,70 @@ bool inheritance_model_by_bases(Sema* s, u32 decl, u32 inst, u32* model, u32 dep
     return inheritance_model(s, type_record(s, tag_key(s, bases[0].decl), bases[0].inst), model);
 }
 
+// Whether `type` is a pointer to a member of the class `key` is the tag_key of, or an array of them.
+bool points_into(Sema* s, QualType type, u32 key) {
+    if (type == 0 || is_unresolved(s, type)) return false;
+    Type c = canonical_type(s, type);
+    while (c.kind == TypeKind::Array && c.a != 0 && !is_unresolved(s, c.a)) c = canonical_type(s, c.a);
+    if (c.kind != TypeKind::MemberPointer || is_unresolved(s, c.b)) return false;
+    const Type of = canonical_type(s, c.b);
+    return of.kind == TypeKind::Record && of.d == 0 && tag_key(s, of.a) == key;
+}
+
+// Whether something written before the definition of class `key`, at token `defined`, needs to know what a pointer to a member of it
+// is made of: an object of that type, a function that takes or returns one and has a body, "sizeof" or a cast. What a template's
+// instance needs there is not looked at.
+bool needed_before_definition(Sema* s, u32 key, u32 defined) {
+    const Parser* p = s->p;
+    u32 first = ~0u;
+    for (u32 i = 0; i < p->early_members.count; ++i) {
+        const PackChange& early = p->early_members.data[i];
+        if (early.tok < defined && early.tok < first && tag_key(s, early.value) == key) first = early.tok;
+    }
+    if (first == ~0u) return false;
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        const Decl& d = p->decls.data[decl];
+        if (d.tok >= defined) continue;
+        if (d.kind == DeclKind::Function) {
+            // (One that is written before its class's end is one of a class that is whole there.)
+            const u32 body = d.init != 0 ? p->nodes.data[d.init].tok : 0;
+            if (body < first || body >= defined) continue;
+            const QualType type = decl_type(s, decl, 0);
+            if (type == 0 || is_unresolved(s, type)) continue;
+            const Type fn = canonical_type(s, type);
+            if (fn.kind != TypeKind::Function) continue;
+            if (points_into(s, fn.a, key)) return true;
+            for (u32 k = 0; k < fn.c; ++k) {
+                if (points_into(s, s->type_lists.data[fn.b + k], key)) return true;
+            }
+            continue;
+        }
+        // (A parameter with a default argument, or a lambda's, which has a body.)
+        const bool parameter = d.kind == DeclKind::Param && (d.init != 0 || p->scopes.data[d.scope].reserved == kScopeOfLambda || p->lambda_scopes.find(d.scope) != nullptr);
+        if (d.tok < first || (d.kind != DeclKind::Var && d.kind != DeclKind::Field && !parameter)) continue;
+        QualType type = decl_type(s, decl, 0);
+        if (type == 0 || is_unresolved(s, type)) type = decl_type_written(s, decl);  // (a template's own member)
+        if (!points_into(s, type, key)) continue;
+        // (A declaration alone does not, but of an array.)
+        const bool declares = d.kind == DeclKind::Var && d.init == 0 &&
+                              (has_specifier(s, decl, Kw::extern_) || p->scopes.data[d.scope].kind == ScopeKind::Class);
+        if (!declares || canonical_type(s, type).kind == TypeKind::Array) return true;
+    }
+    for (u32 i = 1; i < p->nodes.count; ++i) {
+        const Node& n = p->nodes.data[i];
+        if (n.kind != NodeKind::Sizeof && n.kind != NodeKind::Alignof && n.kind != NodeKind::CStyleCast && n.kind != NodeKind::NamedCast) continue;
+        if (n.first == 0 || p->nodes.data[n.first].kind != NodeKind::Type) continue;
+        const Node& written = p->nodes.data[n.first];
+        if (written.tok >= defined || written.extra <= first) continue;
+        if (points_into(s, read_type_id(s, written.tok, written.extra, Env{}), key)) return true;
+    }
+    return false;
+}
+
 }  // namespace
 
 bool inheritance_model(Sema* s, QualType cls, u32* model) {
-    const Type& c = canonical_type(s, cls);
+    const Type c = canonical_type(s, cls);
     // (A lambda's class has no base: "&F::operator()" of a lambda's F is a function's address.)
     if (c.kind == TypeKind::Closure) {
         *model = 0;
@@ -385,6 +445,24 @@ bool inheritance_model(Sema* s, QualType cls, u32* model) {
         }
         if (lo != 0 && changes.data[lo - 1].value != 0) {
             *model = changes.data[lo - 1].value - 1;
+            return true;
+        }
+    }
+    if (s->p->early_members.count != 0 && c.d == 0) {
+        // A class that was only declared where one of its members' pointers was first needed has the most general one for good.
+        const u32 key = tag_key(s, c.a);
+        const u32* known = s->early_models.find(key);
+        u32 early = known != nullptr ? *known : 1;
+        if (known == nullptr) {
+            u32 def = 0;
+            u32 env = 0;
+            Why undefined = Why::None;
+            s->early_models.put(key, 1);
+            if (class_pattern(s, c.a, 0, &def, &env, &undefined) && needed_before_definition(s, key, s->p->decls.data[def].tok)) early = 2;
+            s->early_models.put(key, early);
+        }
+        if (early == 2) {
+            *model = 3;
             return true;
         }
     }
@@ -652,6 +730,19 @@ static u64 warning_bit(DiagCode code) {
         case DiagCode::ShiftPastWidth: return kWarnShiftCountOverflow;
         case DiagCode::StringPlusInt: return kWarnStringPlusInt;
         case DiagCode::EmptyBody: return kWarnEmptyBody;
+        case DiagCode::UnreachableCode: return kWarnUnreachableCode;
+        case DiagCode::UnreachableJump: return kWarnUnreachableJump;
+        case DiagCode::LogicalNotParentheses: return kWarnLogicalNotParentheses;
+        case DiagCode::BitwiseParentheses: return kWarnBitwiseParentheses;
+        case DiagCode::ShiftParentheses: return kWarnShiftParentheses;
+        case DiagCode::ComparisonChain: return kWarnParentheses;
+        case DiagCode::SizeofPointerDiv: return kWarnSizeofDiv;
+        case DiagCode::SizeofArrayDiv: return kWarnSizeofDiv;
+        case DiagCode::SizeofArrayArgument: return kWarnSizeofArrayArgument;
+        case DiagCode::StringCompare: return kWarnStringCompare;
+        case DiagCode::SwitchBool: return kWarnSwitchBool;
+        case DiagCode::SelfMove: return kWarnSelfMove;
+        case DiagCode::SelfAssignField: return kWarnSelfAssignField;
         case DiagCode::DeprecatedCopy: return kWarnDeprecated;
         case DiagCode::DeprecatedDeclaration: return kWarnDeprecatedDeclarations;
         default: return 0;
@@ -808,6 +899,9 @@ static void name_tables_begin(Sema* s) {
     s->declared_names.init(&s->arena, 1 << 12);
     s->declared_first.init(&s->arena, 1 << 12);
     s->declared_free.init(&s->arena, 1 << 12);
+    // (A "using enum" may bring a scoped enumeration's names to anywhere.)
+    bool using_enum = false;
+    for (u32 i = 1; i < p->scopes.count && !using_enum; ++i) using_enum = (p->scopes.data[i].flags & kScopeUsingEnum) != 0;
     for (u32 d = 1; d < p->decls.count; ++d) {
         const Decl& decl = p->decls.data[d];
         if (decl.name == 0) continue;
@@ -816,7 +910,16 @@ static void name_tables_begin(Sema* s) {
         // 2: only variables and parameters of blocks and functions so far; 1: anything else.
         const bool local = declared_in_block(p, decl);
         // (A friend may be found by the types of a call's arguments, from anywhere.)
-        if (decl.scope == 0 || p->scopes.data[decl.scope].kind != ScopeKind::Class || (decl.flags & kDeclFriend)) s->declared_free.put(decl.name, 1);
+        bool scoped_name = false;
+        if (!using_enum && decl.kind == DeclKind::Enumerator && decl.scope != 0 && p->scopes.data[decl.scope].kind == ScopeKind::Enum) {
+            // ("enum class E { Idle }": "Idle" alone names nothing outside it.)
+            const u32 name_tok = p->decls.data[p->scopes.data[decl.scope].owner].tok;
+            if (name_tok >= 2 && p->toks.data[name_tok - 2].reserved != 0 && p->toks.data[name_tok - 1].reserved != 0) {
+                const Kw key = kw_at(s, name_tok - 1);
+                scoped_name = (key == Kw::class_ || key == Kw::struct_) && kw_at(s, name_tok - 2) == Kw::enum_;
+            }
+        }
+        if (decl.scope == 0 || (p->scopes.data[decl.scope].kind != ScopeKind::Class && !scoped_name) || (decl.flags & kDeclFriend)) s->declared_free.put(decl.name, 1);
         const u32* have = s->declared_names.find(decl.name);
         if (have == nullptr || (!local && *have == 2)) s->declared_names.put(decl.name, local ? 2 : 1);
     }
@@ -910,6 +1013,19 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ZeroDivisor: return "division by zero";
         case DiagCode::ShiftPastWidth: return "a shift by at least the width of the type";
         case DiagCode::StringPlusInt: return "adding a number to a string literal does not append to it";
+        case DiagCode::UnreachableCode: return "this is never reached";
+        case DiagCode::UnreachableJump: return "a \"break\" or \"return\" that is never reached";
+        case DiagCode::LogicalNotParentheses: return "\"!\" is applied to the left side of the comparison alone";
+        case DiagCode::BitwiseParentheses: return "an operator within \"|\" or \"^\" with no parentheses";
+        case DiagCode::ShiftParentheses: return "an addition within a shift with no parentheses";
+        case DiagCode::ComparisonChain: return "\"a < b < c\" does not mean what it reads as";
+        case DiagCode::SizeofPointerDiv: return "the size of the pointer is divided, not of an array";
+        case DiagCode::SizeofArrayDiv: return "the array is divided by the size of a type that is not its element's";
+        case DiagCode::SizeofArrayArgument: return "\"sizeof\" of a parameter written as an array is that of a pointer";
+        case DiagCode::StringCompare: return "a comparison with a string literal compares addresses";
+        case DiagCode::SwitchBool: return "a \"switch\" over a bool";
+        case DiagCode::SelfAssignField: return "a member assigned to itself";
+        case DiagCode::SelfMove: return "a variable moved into itself";
         case DiagCode::EmptyBody: return "a \";\" alone as the body of an \"if\" or \"switch\"";
         case DiagCode::DanglingElse: return "an else that can be read as belonging to either of two ifs";
         case DiagCode::FallsOffEnd: return "a function that returns a value can reach its end without returning one";
@@ -919,9 +1035,18 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UsingNamespaceDeclaration: return "a using-declaration that names a namespace";
         case DiagCode::BaseNotAccessible: return "a conversion to or from a private or protected base where it is not accessible";
         case DiagCode::AutoWithoutInitializer: return "a variable declared 'auto' has no initializer to deduce its type from";
+        case DiagCode::MissingNoexcept: return "the declaration says \"noexcept\" and this definition does not";
+        case DiagCode::DeducedFromBraces: return "no return type is deduced from a braced list";
+        case DiagCode::AutoDeducedDiffers: return "\"auto\" stands for another type here than in the declarator before";
         case DiagCode::ReturnTypesDiffer: return "this 'return' deduces another type than an earlier one does";
         case DiagCode::MemberNotCalled: return "a member function is named and not called";
         case DiagCode::NotCaptured: return "a local variable is used in a lambda that does not capture it";
+        case DiagCode::NoRange: return "there is no \"begin\" for a range-based for over this";
+        case DiagCode::BindingCount: return "the number of names does not match the parts of what is decomposed";
+        case DiagCode::TemplateArguments: return "the template cannot take these arguments";
+        case DiagCode::BadCapture: return "this cannot be captured, or is captured twice";
+        case DiagCode::StaticOverride: return "a static member function cannot override a virtual one";
+        case DiagCode::StaticOutsideClass: return "\"static\" is written only where the member is declared in its class";
         case DiagCode::ObjectNotAllowed: return "the member function's const, volatile, '&' or '&&' qualifiers do not allow this object";
         case DiagCode::ValueReturnedFromVoid: return "a value is returned from a function that returns none";
         case DiagCode::FieldWithoutObject: return "a member that is not static is named where there is no object";
@@ -1129,6 +1254,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->overload_index.init(&s->arena, 1 << 10);
     s->overload_list.init(&s->arena);
     s->callees.init(&s->arena, 1 << 10);
+    s->bad_template_ids.init(&s->arena, 64);
     s->range_vars.init(&s->arena, 1 << 8);
     s->inst_exprs.init(&s->arena, 1 << 10);
     s->closure_results.init(&s->arena, 1 << 8);
@@ -1170,6 +1296,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->lambda_functions.init(&s->arena, 1 << 8);
     s->argument_lambdas.init(&s->arena, 1 << 4);
     s->models.init(&s->arena, 1 << 8);
+    s->early_models.init(&s->arena, 1 << 4);
     s->operator_results.init(&s->arena, 1 << 10);
     s->operator_result_words.init(&s->arena);
     s->constructor_results.init(&s->arena, 1 << 10);

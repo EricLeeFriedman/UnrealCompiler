@@ -26930,6 +26930,28 @@ static bool names_something(const Parser* p, u32 node, u32 depth) {
     return false;
 }
 
+// "enum class K : uint8 { a = 300 };", "enum E { a = 1.5 };": an enumerator's value is an integer,
+// and one the written or "enum class" underlying type holds.
+static void check_enumerator_type(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.parent == 0 || p->decls.data[d.parent].kind != DeclKind::Enum) return;
+    const Decl& e = p->decls.data[d.parent];
+    Typer t = {};
+    typer_begin(s, &t, decl);
+    if (t.in_template) return;
+    const Expr value = type_expr(&t, d.init, 0);
+    if (value.type == 0 || is_unresolved(s, value.type)) return;
+    const Type v = canonical_type(s, value.type);
+    if (v.kind == TypeKind::Builtin && (v.builtin == Builtin::Float || v.builtin == Builtin::Double || v.builtin == Builtin::LongDouble)) {
+        sema_report(s, p->nodes.data[d.init].tok, DiagSeverity::Error, DiagCode::NarrowingConversion);
+        return;
+    }
+    if (!(e.flags & kDeclScoped) && !(e.tok != 0 && tok_is(s, e.tok + 1, Tok::Colon))) return;
+    const QualType under = decl_type(s, d.parent, 0);
+    if (under != 0 && !is_unresolved(s, under)) report_constant_narrowing(s, &t, under, d.init);
+}
+
 // Whether `scope` is in the body of a generic lambda, "[](auto x) {...}" or "[]<class T>": a template, judged only where instantiated.
 static bool in_generic_lambda(Sema* s, u32 scope) {
     const Parser* p = s->p;
@@ -27091,6 +27113,7 @@ static void check_constant_operands(Sema* s, u32 decl) {
         u8 found = never_constant_node(s, d.init, Env{0, decl});
         bool scoped = d.parent != 0 && (p->decls.data[d.parent].flags & kDeclScoped);
         if (found == kNeverConstant || (found != 0 && scoped)) sema_report(s, first_token(p, d.init, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
+        else if (found == 0) check_enumerator_type(s, decl);
         return;
     }
     if (d.kind == DeclKind::Field) {

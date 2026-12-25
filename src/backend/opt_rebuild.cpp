@@ -1144,6 +1144,36 @@ bool move_bits(Rebuild* r, u32 at) {
     return true;
 }
 
+// `x` where `o` is `(x & -x) - 1`, the bits below the lowest of `x` that is one; or 0.
+Operand below_lowest_of(const Module* m, const Inst* insts, Operand o, TypeId t) {
+    const auto made = [&](Operand v, u8 op) -> const Inst* {
+        const Inst* x = is_value(v) ? &insts[op_payload(v) - 1] : nullptr;
+        return x && x->op == op && x->type == t ? x : nullptr;
+    };
+    i64 k = 0;
+    const Inst *more = made(o, OP_ADD), *less = made(o, OP_SUB);
+    const Inst* below = more ? more : less;
+    const Inst* bit = below && int_value(m, below->b, t, &k) && k == (more ? -1 : 1) ? made(below->a, OP_AND) : nullptr;
+    for (u32 side = 0; bit && side < 2; side++) {
+        const Operand of = side ? bit->b : bit->a;
+        const Inst* minus = made(side ? bit->a : bit->b, OP_SUB);
+        if (minus && minus->b == of && int_value(m, minus->a, t, &k) && k == 0) return of;
+    }
+    return 0;
+}
+
+// A call of LLVM's own for how many of the bits of `x` are one, or, with `lowest`, how many below the lowest one are zero.
+u32 put_count(Rebuild* r, TypeId t, Operand x, bool lowest, bool never_zero) {
+    CallWords words = {};
+    words.callee = op_global(lowest ? zeroes_symbol(r->o, t) : intrinsic_symbol(r->o, "ctpop", t, 1));
+    words.arg_count = lowest ? 2 : 1;
+    const u32 first = r->out->extra.count;
+    r->out->extra.append(reinterpret_cast<const u32*>(&words), CALL_WORDS);
+    const CallArg args[2] = {{x, t, 0}, {op_imm(never_zero), T_I1, 0}};
+    r->out->extra.append(reinterpret_cast<const u32*>(args), words.arg_count * CALL_ARG_WORDS);
+    return put(r, make_inst(OP_CALL, t, first, 0));
+}
+
 // The last step, a shift, of how a program counts the bits of a number that are one without the instruction for it: the ones of each two bits, of
 // each four and of each eight, and a product that adds those up. It is that instruction; and where the number is the bits below the lowest that is
 // one, `(x & -x) - 1`, what finds that bit.
@@ -1191,26 +1221,10 @@ bool count_ones(Rebuild* r, u32 at) {
     if (!x) return false;
     const u32 attrs = m->symbols.data[m->functions.data[r->o->function].symbol].attrs;
     if (!((attrs ? m->fn_attrs.data[attrs].flags : u32{FA_BUILD_FEATURES}) & FA_POPCNT) || !opt_may(r->o, OPT_FOLD)) return false;
-    bool lowest = false;
-    if (const Inst* below = made(x, OP_ADD); below && int_value(m, below->b, t, &k) && k == -1) {
-        const Inst* bit = made(below->a, OP_AND);
-        for (u32 side = 0; bit && side < 2 && !lowest; side++) {
-            const Operand of = side ? bit->b : bit->a;
-            const Inst* minus = made(side ? bit->a : bit->b, OP_SUB);
-            lowest = minus && minus->b == of && int_value(m, minus->a, t, &k) && k == 0;
-            if (lowest) x = of;
-        }
-    }
+    const Operand lowest = below_lowest_of(m, out->insts.data, x, t);
     body_truncate(out, at);
     r->sides.truncate(at);
-    CallWords words = {};
-    words.callee = op_global(lowest ? zeroes_symbol(r->o, t) : intrinsic_symbol(r->o, "ctpop", t, 1));
-    words.arg_count = lowest ? 2 : 1;
-    const u32 first = out->extra.count;
-    out->extra.append(reinterpret_cast<const u32*>(&words), CALL_WORDS);
-    const CallArg args[2] = {{x, t, 0}, {op_imm(0), T_I1, 0}};
-    out->extra.append(reinterpret_cast<const u32*>(args), words.arg_count * CALL_ARG_WORDS);
-    put(r, make_inst(OP_CALL, t, first, 0));
+    put_count(r, t, lowest ? lowest : x, lowest != 0, false);
     return true;
 }
 
@@ -2445,6 +2459,40 @@ bool write_copy(Rebuild* r, u32 i) {
     return true;
 }
 
+// The bits below the lowest one, counted, are how far that is from the end; and how far it is, or the highest, is asked in one
+// instruction of a number that is not zero, by the branches that led here. The call with its operands as they are here, or 0.
+Operand find_bit(Rebuild* r, const Inst& inst, u32 symbol) {
+    const TypeId t = inst.type;
+    if (t != T_I32 && t != T_I64) return 0;
+    const Module* m = r->m;
+    const CallArg* args = call_args(r->in.extra, inst);
+    Operand from = args[0].value;
+    const bool ones = named(m, symbol, "llvm.ctpop.");
+    if (ones) {
+        from = below_lowest_of(m, r->in.insts, from, t);
+        if (!from) return 0;
+    } else if (!(named(m, symbol, "llvm.cttz.") || named(m, symbol, "llvm.ctlz.")) || args[1].value != op_imm(0)) {
+        return 0;
+    }
+    const Operand x = get(r, from);
+    Inst test = make_inst(OP_ICMP, t, x, op_imm(0));
+    test.sub = P_NE;
+    bool never_zero = false;
+    if (opt_on(r->o, OPT_BRANCH) && is_value(x)) {
+        never_zero = answer(r, test) == op_imm(1);
+        test.a = from;
+        if (!never_zero) never_zero = answer_on_ways(r, test) == op_imm(1);
+    }
+    if ((!ones && !never_zero) || !opt_may(r->o, OPT_FOLD)) return 0;
+    const u32 before = r->out->extra.count;
+    if (ones || named(m, symbol, "llvm.cttz.")) return settle(r, put_count(r, t, x, true, never_zero), before);
+    CallWords words = *call_words(r->in.extra, inst);
+    const CallArg now[2] = {{x, t, 0}, {op_imm(1), T_I1, 0}};
+    r->out->extra.append(reinterpret_cast<const u32*>(&words), CALL_WORDS);
+    r->out->extra.append(reinterpret_cast<const u32*>(now), 2 * CALL_ARG_WORDS);
+    return settle(r, put(r, make_inst(OP_CALL, t, before, 0)), before);
+}
+
 // What one of LLVM's functions on the bits of a number makes of constants, or 0.
 Operand count_bits(const Rebuild* r, const Inst& inst, u32 symbol) {
     const Module* m = r->m;
@@ -2596,6 +2644,10 @@ void write_call(Rebuild* r, u32 i) {
             if (const Operand known = count_bits(r, inst, symbol)) {
                 r->o->stats->changes++;
                 r->map[i] = known;
+                return;
+            }
+            if (const Operand found = find_bit(r, inst, symbol)) {
+                r->map[i] = found;
                 return;
             }
         }

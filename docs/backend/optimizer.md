@@ -126,7 +126,8 @@ For each function:
      loaded from beside each other are one load (`load_whole`). What is written to a slot nothing reads is not written;
    - *bits moved around*: shifts and masks that turn a number around, or its bytes, are one instruction
      (`move_bits`): each byte of an `or` is followed to where it came from, so it does not matter in what order it was written. So is the well-known sum
-     of masks and shifts that counts the ones of a number where the processor may be asked (`count_ones`);
+     of masks and shifts that counts the ones of a number where the processor may be asked (`count_ones`), and the ones below the lowest, or a search for
+     the lowest or highest one, of a number that is not zero there (`find_bit`);
    - *branches*: what a branch found out answers the compares after it (`answer`): the opposite one, one with its operands
      the other way around, one of the same number with another constant. A compare of a phi has an answer when it has the same one on
      every way to it (`answer_on_ways`): a loop over the chain of a hash bucket goes on only with an index that is one, so what was found needs no test. A branch on a known condition goes one way, and blocks no longer reached are never

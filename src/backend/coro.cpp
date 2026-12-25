@@ -842,7 +842,7 @@ Operand put_copy(Coro* c, u32 i, const Operand* operands, bool after = false) {
     blocks.clear();
     Inst* copy = &m->insts.last();
     u32* extra = m->extra.data + c->out.first_extra;
-    inst_operand_slots(m, extra, copy, &slots);
+    inst_operand_slots(extra, copy, &slots);
     if (op_is_terminator(inst.op)) {
         inst_successor_slots(extra, copy, &blocks);
         Block* block = &m->blocks.last();
@@ -1224,7 +1224,7 @@ void put_block(Coro* c, u32 b, Array<Operand*>* slots, Array<Operand>* operands)
         }
         slots->clear();
         operands->clear();
-        inst_operand_slots(c->m, c->extra, const_cast<Inst*>(&inst), slots);
+        inst_operand_slots(c->extra, const_cast<Inst*>(&inst), slots);
         for (Operand* slot : *slots) operands->push(resolve(c, *slot, i));
         c->no_insert = false;
         bool after = inst.op == OP_INVOKE && (flags & VF_SPILL) && !early;

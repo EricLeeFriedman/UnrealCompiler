@@ -61,13 +61,14 @@ Operand entry_of(const Thread* t, const Inst& phi, u32 from) {
 
 // The blocks an instruction goes to. False when there are more than MOST_WAYS, or one twice.
 bool ways_of(Thread* t, u32 block, u32* ways, u32* count) {
-    Opt* o = t->o;
-    o->block_slots.clear();
-    inst_successor_slots(const_cast<u32*>(t->in.extra), const_cast<Inst*>(&end_of(t, block)), &o->block_slots);
-    *count = o->block_slots.count;
-    if (*count > MOST_WAYS) return false;
-    for (u32 k = 0; k < *count; k++) {
-        ways[k] = *o->block_slots.data[k];
+    u32 n = 0;
+    each_successor(t->in.extra, &end_of(t, block), [&](const u32* to) {
+        if (n < MOST_WAYS) ways[n] = *to;
+        n++;
+    });
+    *count = n;
+    if (n > MOST_WAYS) return false;
+    for (u32 k = 0; k < n; k++) {
         for (u32 j = 0; j < k; j++) {
             if (ways[j] == ways[k]) return false;
         }
@@ -294,9 +295,7 @@ bool find_leaving(Thread* t) {
                 }
                 continue;
             }
-            o->slots.clear();
-            inst_operand_slots(m, const_cast<u32*>(in.extra), const_cast<Inst*>(&inst), &o->slots);
-            for (const Operand* slot : o->slots) use(*slot, b, inst.op != OP_CATCHPAD && inst.op != OP_CLEANUPPAD && inst.op != OP_CATCHSWITCH);
+            each_operand(in.extra, &inst, [&](const Operand* slot) { use(*slot, b, inst.op != OP_CATCHPAD && inst.op != OP_CLEANUPPAD && inst.op != OP_CATCHSWITCH); });
         }
     }
     u32 kept = 0;
@@ -363,13 +362,13 @@ void write_copy(Thread* t, const Copy& c) {
         // (Loads for the operands come before it, and may move the extra words.)
         Operand values[8 + 2 * MOST_WAYS + 2] = {};
         o->slots.clear();
-        inst_operand_slots(o->m, const_cast<u32*>(t->in.extra), const_cast<Inst*>(&t->in.insts[i]), &o->slots);
+        inst_operand_slots(const_cast<u32*>(t->in.extra), const_cast<Inst*>(&t->in.insts[i]), &o->slots);
         const u32 count = o->slots.count;
         UC_CHECK(count <= sizeof(values) / sizeof(values[0]));
         for (u32 k = 0; k < count; k++) values[k] = here(*o->slots.data[k], loc_of(t, i));
         const u32 at = body_copy(o, out, t->in, i, loc_of(t, i));
         o->slots.clear();
-        inst_operand_slots(o->m, out->extra.data, &out->insts.data[at], &o->slots);
+        inst_operand_slots(out->extra.data, &out->insts.data[at], &o->slots);
         for (u32 k = 0; k < count; k++) *o->slots.data[k] = values[k];
         return op_value(at + 1);
     };
@@ -441,11 +440,11 @@ void write_block(Thread* t, u32 b) {
         }
         values.clear();
         o->slots.clear();
-        inst_operand_slots(o->m, const_cast<u32*>(in.extra), const_cast<Inst*>(&in.insts[i]), &o->slots);
+        inst_operand_slots(const_cast<u32*>(in.extra), const_cast<Inst*>(&in.insts[i]), &o->slots);
         for (u32 k = 0; k < o->slots.count; k++) values.push(now(t, *o->slots.data[k], b, loc_of(t, i)));
         const u32 at = body_copy(o, out, in, i, loc_of(t, i));
         o->slots.clear();
-        inst_operand_slots(o->m, out->extra.data, &out->insts.data[at], &o->slots);
+        inst_operand_slots(out->extra.data, &out->insts.data[at], &o->slots);
         for (u32 k = 0; k < values.count; k++) *o->slots.data[k] = values.data[k];
         t->map[i] = op_value(at + 1);
         keep(t, i, t->map[i]);
@@ -453,12 +452,10 @@ void write_block(Thread* t, u32 b) {
     if (goes_on) {
         write_copy(t, *goes_on);
     } else {
-        o->block_slots.clear();
-        inst_successor_slots(out->extra.data, &out->insts.last(), &o->block_slots);
-        for (u32* to : o->block_slots) {
+        each_successor(out->extra.data, &out->insts.last(), [&](u32* to) {
             const Copy* c = copy_on_way(t, b, *to);
             if (c) *to = c->block;
-        }
+        });
     }
     out->blocks.data[b] = Block{start, out->insts.count - start};
     for (u32 k = t->copies_of[b]; k && !goes_on; k = t->copies.data[k - 1].next) {
@@ -521,9 +518,7 @@ void note_what_leaves(Thread* t) {
     u8* is_copied = push_array_zero<u8>(t->o->scratch, in.block_count);
     for (const Copy& c : t->copies) is_copied[c.what] = 1;
     for (u32 b : t->g.order) {
-        t->o->block_slots.clear();
-        inst_successor_slots(const_cast<u32*>(in.extra), const_cast<Inst*>(&end_of(t, b)), &t->o->block_slots);
-        for (const u32* to : t->o->block_slots) comes[*to]++;
+        each_successor(in.extra, &end_of(t, b), [&](const u32* to) { comes[*to]++; });
     }
     for (const DebugNote& note : in.notes) {
         const u32 b = t->block_of[note.at];

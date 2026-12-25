@@ -517,9 +517,7 @@ void find_uses(Rebuild* r) {
                     [[fallthrough]];
                 }
                 default:
-                    o->slots.clear();
-                    inst_operand_slots(m, const_cast<u32*>(v.extra), const_cast<Inst*>(&inst), &o->slots);
-                    for (Operand* slot : o->slots) escape(r, i, b, *slot);
+                    each_operand(v.extra, &inst, [&](Operand* slot) { escape(r, i, b, *slot); });
                     break;
             }
         }
@@ -1403,9 +1401,7 @@ u32 copy(Rebuild* r, u32 i) {
     Opt* o = r->o;
     u32 at = body_copy(o, r->out, r->in, i, r->loc);
     r->sides.push(Side{r->here, 0, 0, 0});
-    o->slots.clear();
-    inst_operand_slots(r->m, r->out->extra.data, &r->out->insts.data[at], &o->slots);
-    for (Operand* slot : o->slots) *slot = get(r, *slot);
+    each_operand(r->out->extra.data, &r->out->insts.data[at], [&](Operand* slot) { *slot = get(r, *slot); });
     return at;
 }
 
@@ -2336,15 +2332,12 @@ void arrive(Rebuild* r, u32 s) {
 }
 
 void leave(Rebuild* r) {
-    Opt* o = r->o;
     if (r->known_count) {
         Known* kept = push_array<Known>(r->scratch, r->known_count);
         memcpy(kept, r->known, r->known_count * sizeof(Known));
         r->snapshots[r->here] = Snapshot{kept, r->known_count};
     }
-    o->block_slots.clear();
-    inst_successor_slots(r->out->extra.data, &r->out->insts.last(), &o->block_slots);
-    for (u32* slot : o->block_slots) arrive(r, r->g.place[*slot]);
+    each_successor(r->out->extra.data, &r->out->insts.last(), [&](u32* slot) { arrive(r, r->g.place[*slot]); });
     body_close(r->out);
 }
 
@@ -3112,12 +3105,10 @@ void finish(Rebuild* r) {
                 *from = r->out_block[*from];
             }
         }
-        r->o->block_slots.clear();
-        inst_successor_slots(out->extra.data, &out->insts.data[block.first_inst + block.inst_count - 1], &r->o->block_slots);
-        for (u32* slot : r->o->block_slots) {
+        each_successor(out->extra.data, &out->insts.data[block.first_inst + block.inst_count - 1], [&](u32* slot) {
             *slot = r->out_block[r->g.place[*slot]];
             UC_CHECK(*slot != OPT_NONE);
-        }
+        });
     }
     for (Operand& followed : r->o->followed) {
         if (is_value(followed)) followed = r->map[op_payload(followed) - 1];
@@ -3164,11 +3155,12 @@ bool found_offsets(const Rebuild* r) {
         if (r->out_block[b] != OPT_NONE) continue;
         const Block& block = r->in.blocks[r->g.order.data[b]];
         for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
-            r->o->slots.clear();
-            inst_operand_slots(r->m, const_cast<u32*>(r->in.extra), const_cast<Inst*>(&r->in.insts[i]), &r->o->slots);
-            for (const Operand* slot : r->o->slots) {
-                if (const u32 root = is_value(*slot) ? r->root[op_payload(*slot) - 1] : 0; root && !r->slots.data[root - 1].split) return true;
-            }
+            bool there = false;
+            each_operand(r->in.extra, &r->in.insts[i], [&](const Operand* slot) {
+                const u32 root = is_value(*slot) ? r->root[op_payload(*slot) - 1] : 0;
+                there |= root && !r->slots.data[root - 1].split;
+            });
+            if (there) return true;
         }
     }
     bool any = false;

@@ -235,7 +235,7 @@ void want_round(Vectors* v, Operand o) {
     if (is_counted(inst)) return;
     Array<Operand*> slots = {};
     slots.init(v->o->scratch, 8);
-    inst_operand_slots(v->m, const_cast<u32*>(v->in.extra), &inst, &slots);
+    inst_operand_slots(const_cast<u32*>(v->in.extra), &inst, &slots);
     for (const Operand* slot : slots) want_round(v, *slot);
 }
 
@@ -351,7 +351,6 @@ void find_ways_out(Vectors* v) {
     // (To another such loop there is one way only, which that one may have to turn aside.)
     const Inst& there = block_end(in, behind);
     if (there.op == OP_CONDBR && (there.b == behind || there.type == behind)) v->straight_out = false;
-    Opt* o = v->o;
     for (u32 b = 0; b < in.block_count && v->straight_out; b++) {
         if (b == v->b) continue;
         const Block& block = in.blocks[b];
@@ -366,9 +365,7 @@ void find_ways_out(Vectors* v) {
                 }
                 continue;
             }
-            o->slots.clear();
-            inst_operand_slots(v->m, const_cast<u32*>(in.extra), &inst, &o->slots);
-            for (const Operand* slot : o->slots) v->straight_out &= !is_inside(v, *slot);
+            each_operand(in.extra, &inst, [&](const Operand* slot) { v->straight_out &= !is_inside(v, *slot); });
         }
     }
 }
@@ -424,7 +421,7 @@ bool look_at_loop(Vectors* v, u32 b, Array<Question>* questions) {
         works |= inst.op == OP_LOAD || inst.op == OP_STORE;
         o->slots.clear();
         Inst copy = inst;
-        inst_operand_slots(m, const_cast<u32*>(in.extra), &copy, &o->slots);
+        inst_operand_slots(const_cast<u32*>(in.extra), &copy, &o->slots);
         for (const Operand* slot : o->slots) {
             if (is_inside(v, *slot)) part_of(v, *slot)->uses++;
         }
@@ -556,7 +553,7 @@ Operand steady(Vectors* v, Operand o, bool at_start) {
     slots.init(v->o->scratch, 8);
     Operand made[16] = {};
     Inst copy = inst;
-    inst_operand_slots(v->m, const_cast<u32*>(v->in.extra), &copy, &slots);
+    inst_operand_slots(const_cast<u32*>(v->in.extra), &copy, &slots);
     if (slots.count > 16) UC_CHECK(false);
     u32 n = 0;
     for (const Operand* slot : slots) made[n++] = steady(v, *slot, at_start);
@@ -575,7 +572,7 @@ Operand steady(Vectors* v, Operand o, bool at_start) {
     const u32 at = body_copy(v->o, v->out, v->in, v->first + k, v->loc);
     if (v->out->from.arena) v->out->from.data[at] = 0;
     slots.clear();
-    inst_operand_slots(v->m, v->out->extra.data, &v->out->insts.data[at], &slots);
+    inst_operand_slots(v->out->extra.data, &v->out->insts.data[at], &slots);
     n = 0;
     for (Operand* slot : slots) *slot = made[n++];
     return *there = op_value(at + 1);
@@ -1016,11 +1013,9 @@ void write_loop(Vectors* v, const Array<Question>& questions) {
         if (!none_left) put_phi_entry(out, phi, reached[k], after);
     }
     Inst* way = &out->insts.data[v->in.blocks[v->before].first_inst + v->in.blocks[v->before].inst_count - 1];
-    v->o->block_slots.clear();
-    inst_successor_slots(out->extra.data, way, &v->o->block_slots);
-    for (u32* slot : v->o->block_slots) {
+    each_successor(out->extra.data, way, [&](u32* slot) {
         if (*slot == v->b) *slot = count ? first_question : prepare;
-    }
+    });
     if (!v->straight_out) return;
     // Straight on, with what is known now.
     const Block& leave = v->in.blocks[v->leave];

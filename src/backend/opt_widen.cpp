@@ -226,7 +226,7 @@ bool widen_counter(Widen* w, u32 phi) {
             continue;
         }
         o->slots.clear();
-        inst_operand_slots(o->m, b->extra.data, inst, &o->slots);
+        inst_operand_slots(b->extra.data, inst, &o->slots);
         bool uses = false;
         for (const Operand* v : o->slots) uses |= is_wide(*v);
         if (!uses) continue;
@@ -319,11 +319,9 @@ void write_widened(Widen* w, Body* out) {
         if (!w->added.data[k].inst.op) map[n + k] = map[op_payload(w->added.data[k].inst.a) - 1];
     }
     for (u32 i = in.arg_count; i < out->insts.count; i++) {
-        o->slots.clear();
-        inst_operand_slots(o->m, out->extra.data, &out->insts.data[i], &o->slots);
-        for (Operand* slot : o->slots) {
+        each_operand(out->extra.data, &out->insts.data[i], [&](Operand* slot) {
             if (is_value(*slot)) *slot = map[op_payload(*slot) - 1];
-        }
+        });
     }
     carry_over(o, in, out, map, nullptr);
 }

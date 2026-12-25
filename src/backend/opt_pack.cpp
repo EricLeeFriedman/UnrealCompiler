@@ -921,11 +921,9 @@ void fold_vectors(Packer* p) {
     Body* out = p->out;
     Operand* instead = push_array_zero<Operand>(o->scratch, out->insts.count);
     auto resolve = [&](Inst* inst) {
-        o->slots.clear();
-        inst_operand_slots(p->m, out->extra.data, inst, &o->slots);
-        for (Operand* slot : o->slots) {
+        each_operand(out->extra.data, inst, [&](Operand* slot) {
             while (is_value(*slot) && instead[op_payload(*slot) - 1]) *slot = instead[op_payload(*slot) - 1];
-        }
+        });
     };
     bool any = false;
     for (u32 i = p->in.arg_count; i < out->insts.count; i++) {
@@ -976,12 +974,9 @@ bool opt_pack(Opt* o, const View& in, Body* out) {
     p->out = out;
     auto each_use = [&](auto visit) {
         for (u32 i = in.arg_count; i < in.inst_count; i++) {
-            o->slots.clear();
-            Inst inst = in.insts[i];
-            inst_operand_slots(m, const_cast<u32*>(in.extra), &inst, &o->slots);
-            for (const Operand* slot : o->slots) {
+            each_operand(in.extra, &in.insts[i], [&](const Operand* slot) {
                 if (is_value(*slot)) visit(op_payload(*slot) - 1, i);
-            }
+            });
         }
     };
     each_use([&](u32 value, u32) { p->first_user[value + 2]++; });
@@ -1084,11 +1079,9 @@ bool opt_pack(Opt* o, const View& in, Body* out) {
     }
     for (u32 b = 0; b < in.block_count; b++) write_block(p, b, Slice<Edge>{p->edges.data, p->edges.count});
     for (u32 i = in.arg_count; i < out->insts.count; i++) {
-        o->slots.clear();
-        inst_operand_slots(m, out->extra.data, &out->insts.data[i], &o->slots);
-        for (Operand* slot : o->slots) {
+        each_operand(out->extra.data, &out->insts.data[i], [&](Operand* slot) {
             if (is_value(*slot)) *slot = p->map[op_payload(*slot) - 1];
-        }
+        });
     }
     for (const Fix& fix : p->fixes) *word_at(out, fix.word) = fix.pack ? op_value(p->packs.data[fix.pack - 1].written) : fix.made ? op_value(fix.made) : fix.constant;
     fold_vectors(p);

@@ -138,7 +138,8 @@ For each function:
    `call`, and the cleanup only it could reach goes away), and that all it does is to make its result: a small function
    with no loads and stores, that calls only such functions and certainly returns.
 
-At the end, `linkonce_odr` and internal functions and variables nothing refers to any more are dropped,
+When every function is done, `linkonce_odr` and internal functions and variables nothing refers to any more are dropped, before the
+passes that come last (numbers packed, arrays filled, stores joined, tail calls),
 which is where inlining pays back its cost: they are not generated, written or linked. What only they refer
 to goes too. A variable in a section of its own stays, as do all of a COMDAT when one of them does. Most of
 what goes is `inline constexpr` constants of headers, which every file that includes them would hold: without

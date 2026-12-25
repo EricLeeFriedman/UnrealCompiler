@@ -11038,6 +11038,7 @@ static void report_void_condition(Typer* t, u32 node) {
     if (callee.kind != NodeKind::Name || callee.ref == 0 || callee.ref >= p->decls.count) return;
     const u32 scope = p->decls.data[callee.ref].scope;
     if (p->decls.data[callee.ref].kind != DeclKind::Function || (callee.next != 0 && p->scopes.data[scope].kind != ScopeKind::Class)) return;
+    bool takes_none = false;
     u32 steps = 0;
     for (u32 x = callee.ref; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
@@ -11049,7 +11050,10 @@ static void report_void_condition(Typer* t, u32 node) {
         if (f.kind != TypeKind::Function) return;
         const Type made = canonical_type(s, f.a);
         if (made.kind != TypeKind::Builtin || made.builtin != Builtin::Void) return;
+        takes_none = takes_none || f.c == 0;
     }
+    // (Else a function of a namespace that a using-directive names may be the one called.)
+    if (!takes_none && p->scopes.data[scope].kind != ScopeKind::Class) return;
     sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::NotACondition);
 }
 
@@ -16571,7 +16575,13 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     // To a class, as __is_assignable judges it: by the operator= it declares or is
                     // given. (To one that is no lvalue, "*it = v" of a proxy: as to an xvalue.)
                     QualType from = value.category == kPrvalue ? canonical(s, value.type) & ~kQualMask : type_reference(s, value.type, value.category == kXvalue);
-                    return assignable_types(s, type_reference(s, left.type, left.category != kLvalue), from);
+                    // (Here also by what is private in the class, where the expression is in it or in a friend.)
+                    const u32 user = t->function != 0 ? t->function : t->cls;
+                    const bool inside = user != 0 && class_may_use(s, Entity{target.a, target.d}, user);
+                    if (inside) ++s->access_inside;
+                    const int assignable = assignable_types(s, type_reference(s, left.type, left.category != kLvalue), from);
+                    if (inside) --s->access_inside;
+                    return assignable;
                 }
                 // (To a lambda that captures: its assignments are deleted, [expr.prim.lambda.closure]/13.)
                 if (target.kind == TypeKind::Closure && !lambda_captures_nothing(s, target.a)) return 0;

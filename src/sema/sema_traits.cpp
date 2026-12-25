@@ -1777,6 +1777,7 @@ bool assigned_from(Sema* s, QualType cls, QualType given, QualType* from, bool* 
 // constructor but the copy, the move and the default one). Its operator= templates, and for an
 // xvalue all of them, as overload resolution chooses.
 static bool chosen_deleted(Sema* s, u32 fn);
+static bool chosen_unusable(Sema* s, u32 fn);
 
 Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalue, Why* why) {
     const Parser* p = s->p;
@@ -1794,13 +1795,13 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalu
     bool templates = false;
     bool foreign = false;  // an operator= that takes something that is not an object of the class
     bool taken_by_one = false;
-    bool any_deleted = false;  // (then only what overload resolution chooses tells: "operator=(double) = delete; operator=(int);")
+    bool any_deleted = false;  // or not public (then only what overload resolution chooses tells: "operator=(double) = delete; operator=(int);")
     const u32* assigns = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
     for (u32 x = assigns != nullptr ? *assigns : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
         // (The copy or the move deleted alone is told below, by what the class is.)
-        if (d.kind == DeclKind::FunctionTemplate ? chosen_deleted(s, d.target) || chosen_deleted(s, x) : chosen_deleted(s, x)) any_deleted = true;
+        if (d.kind == DeclKind::FunctionTemplate ? chosen_deleted(s, d.target) || chosen_unusable(s, x) : chosen_unusable(s, x)) any_deleted = true;
         if (d.kind == DeclKind::FunctionTemplate || rvalue || quals != 0) {
             templates = true;
             continue;
@@ -1840,7 +1841,7 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalu
         // chooses one for the value.)
         Expr operands[2] = {expr_of_declared(s, type_reference(s, cls | quals, rvalue), false), expr_of_declared(s, source, false)};
         OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
-        if (r.kind == Overload::Chosen) return r.decl != 0 && chosen_deleted(s, r.decl) ? Answer::No : Answer::Yes;
+        if (r.kind == Overload::Chosen) return r.decl != 0 && chosen_unusable(s, r.decl) ? Answer::No : Answer::Yes;
         if (r.why == kWhyAmbiguous && r.surely_ambiguous) return Answer::No;
         if (r.kind != Overload::None) unknown = true;
         // (None of the templates takes it, "optional<int> = int" where the scalar one is left out: where the class declares
@@ -1891,6 +1892,13 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalu
 static bool chosen_deleted(Sema* s, u32 fn) {
     const DeclSyntax* fx = syntax_or_null(s, fn);
     return fx != nullptr && (fx->extra & kSyntaxDeleted);
+}
+
+// Whether the operator= that overload resolution chose is one that nobody outside its class can use: deleted, private or protected. (A trait
+// asks from outside, even one written in a friend of the class.)
+static bool chosen_unusable(Sema* s, u32 fn) {
+    const u8 access = s->p->decls.data[fn].reserved & kDeclAccessMask;
+    return chosen_deleted(s, fn) || (s->access_inside == 0 && (access == kDeclPrivate || access == kDeclProtected));
 }
 
 Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, bool object, u32 depth, bool as_base, u32 holder = 0);
@@ -2402,10 +2410,11 @@ Answer assignable_by_conversion(Sema* s, QualType cls, QualType source) {
     u32 owner = p->scopes.data[d.scope].owner;
     if (owner == 0 || tag_key(s, owner) != tag_key(s, def)) return Answer::Unknown;
     u8 access = d.reserved & kDeclAccessMask;
-    if (access == kDeclPrivate || access == kDeclProtected) return Answer::Unknown;
+    // (One that takes the value as it is comes before any the class is given, for which it would be converted.)
+    const bool alone = r.worst == 1 || converts(s, source, cls, &why) == Answer::No;
+    if (access == kDeclPrivate || access == kDeclProtected) return s->access_inside == 0 && alone ? Answer::No : Answer::Unknown;
     const DeclSyntax* fx = syntax_or_null(s, r.decl);
-    // (A deleted one that takes the value as it is, before any the class is given, for which it would be converted.)
-    if (fx != nullptr && (fx->extra & kSyntaxDeleted)) return r.worst == 1 ? Answer::No : Answer::Unknown;
+    if (fx != nullptr && (fx->extra & kSyntaxDeleted)) return alone ? Answer::No : Answer::Unknown;
     if (!(fx != nullptr && (fx->extra & kSyntaxDefaulted))) return Answer::Yes;
     // ("= default": as the copy or the move it is, of an object converted to the class.)
     QualType type = decl_type(s, r.decl, r.inst);
@@ -4433,7 +4442,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                                                    ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false)
                                                    : OverloadResult{};
                             if (r.kind == Overload::None) result = Answer::No;
-                            if (r.kind == Overload::Chosen && r.decl != 0) result = chosen_deleted(s, r.decl) ? Answer::No : Answer::Yes;
+                            if (r.kind == Overload::Chosen && r.decl != 0) result = chosen_unusable(s, r.decl) ? Answer::No : Answer::Yes;
                         }
                     } else if (type_of(s, target).kind == TypeKind::Record) {
                         // (From one of its class or a class derived from it: by the operator= it is
@@ -4448,7 +4457,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                                                    ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false)
                                                    : OverloadResult{};
                             if (r.kind == Overload::None) result = Answer::No;
-                            if (r.kind == Overload::Chosen && r.decl != 0) result = chosen_deleted(s, r.decl) ? Answer::No : Answer::Yes;
+                            if (r.kind == Overload::Chosen && r.decl != 0) result = chosen_unusable(s, r.decl) ? Answer::No : Answer::Yes;
                         }
                     }
                 }
@@ -4495,7 +4504,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                         OverloadResult r = operands[0].type != 0 && operands[1].type != 0
                                                ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false)
                                                : OverloadResult{};
-                        if (r.kind == Overload::None || (r.kind == Overload::Chosen && r.decl != 0 && chosen_deleted(s, r.decl))) result = Answer::No;
+                        if (r.kind == Overload::None || (r.kind == Overload::Chosen && r.decl != 0 && chosen_unusable(s, r.decl))) result = Answer::No;
                         if (r.kind == Overload::Chosen && r.decl != 0 && trait == Trait::IsAssignable && result != Answer::No) result = Answer::Yes;
                         if (r.kind == Overload::Chosen && r.decl != 0 && trait == Trait::IsNothrowAssignable && result != Answer::No) {
                             int no_throw = noexcept_in(s, r.decl, r.inst);
@@ -4537,7 +4546,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                                                    ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false)
                                                    : OverloadResult{};
                             if (r.kind == Overload::None) result = Answer::No;
-                            if (r.kind == Overload::Chosen && r.decl != 0) result = chosen_deleted(s, r.decl) ? Answer::No : Answer::Yes;
+                            if (r.kind == Overload::Chosen && r.decl != 0) result = chosen_unusable(s, r.decl) ? Answer::No : Answer::Yes;
                         }
                     } else {
                         // Without throwing: by the operator= overload resolution chooses, as it is
@@ -4548,7 +4557,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                                                : OverloadResult{};
                         if (r.kind == Overload::None) result = Answer::No;
                         if (r.kind == Overload::Chosen && r.decl != 0) {
-                            if (chosen_deleted(s, r.decl)) {
+                            if (chosen_unusable(s, r.decl)) {
                                 result = Answer::No;
                             } else if (const DeclSyntax* fx = syntax_or_null(s, r.decl); fx != nullptr && !(fx->extra & kSyntaxDefaulted)) {
                                 int no_throw = noexcept_in(s, r.decl, r.inst);
@@ -4678,7 +4687,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                     OverloadResult r = operands[0].type != 0 && operands[1].type != 0
                                            ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false)
                                            : OverloadResult{};
-                    if (r.kind == Overload::Chosen && r.decl != 0 && chosen_deleted(s, r.decl)) result = Answer::No;
+                    if (r.kind == Overload::Chosen && r.decl != 0 && chosen_unusable(s, r.decl)) result = Answer::No;
                     // (By one that takes an object that is not const, "X& operator=(X&)": the class's own, open to all.)
                     u32 def = 0;
                     u32 env = 0;

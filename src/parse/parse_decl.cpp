@@ -1546,6 +1546,7 @@ bool parse_pointer_operators(Parser* p, bool* any) {
         if (at_ident(p) || k == Tok::ColonColon) {
             // A pointer to member: X::*.
             if (k != Tok::ColonColon && peek(p).kind != Tok::ColonColon && peek(p).kind != Tok::Less) return true;
+            const bool looking = p->tentative != 0;
             Mark mark = look_begin(p);
             NameInfo n = {};
             bool ok = parse_name(p, &n, kNameDeclarator | kNameWantType) && at(p, Tok::ColonColon) && peek(p).kind == Tok::Star;
@@ -1553,9 +1554,17 @@ bool parse_pointer_operators(Parser* p, bool* any) {
                 look_end(p, mark);
                 return true;
             }
+            if (looking) {
+                look_keep(p, mark);
+            } else {
+                // (Read again: looking ahead records nothing of a template argument that is an expression, "D<2>::*".)
+                look_end(p, mark);
+                const u32 node = p->node;
+                if (!parse_name(p, &n, kNameDeclarator | kNameWantType)) return false;
+                p->node = node;
+            }
             bump(p);
             bump(p);
-            look_keep(p, mark);
             *any = true;
             continue;
         }

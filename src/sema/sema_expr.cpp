@@ -26672,6 +26672,8 @@ static void check_template_id(Sema* s, u32 decl) {
     }
     if (d.kind != DeclKind::Class) decl_type(s, decl, 0);
     for (u32 tok = first; tok < end; ++tok) {
+        // (The body of "class C {...} x;", whose members are looked at themselves.)
+        if (tok_is(s, tok, Tok::LBrace)) tok = closing_bracket(s, tok, end);
         if (s->bad_template_ids.find(tok) == nullptr) continue;
         sema_report(s, tok, DiagSeverity::Error, DiagCode::TemplateArguments);
         return;

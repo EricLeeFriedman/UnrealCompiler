@@ -12094,10 +12094,14 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
     if ((stepping || op == Tok::Exclaim || op == Tok::Minus || op == Tok::Plus || op == Tok::Tilde) && n.kind == NodeKind::Unary && checked_here(t) && !s->p->lang_c) {
         Expr operand = type_expr(t, n.first, depth + 1);
         const Type of = operand.type != 0 && !is_unresolved(s, operand.type) ? canonical_type(s, operand.type) : Type{};
+        // (Looked up from where it stands: "using namespace N;" in the block may bring one in.)
+        const u32 outer_tok = t->op_tok;
+        t->op_tok = n.tok;
         if (of.kind == TypeKind::Enum && (stepping || expr_is_scoped_enum(s, of)) &&
-            resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(op), &operand, 1, false).kind == Overload::None) {
+            typed_operator(t, kNameOperatorTok + static_cast<u32>(op), &operand, 1, false).kind == Overload::None) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
         }
+        t->op_tok = outer_tok;
     }
     // GNU's "&&label": the label's address, a void*.
     if (op == Tok::AmpAmp) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));

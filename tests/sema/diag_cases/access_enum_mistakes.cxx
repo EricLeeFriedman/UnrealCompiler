@@ -80,3 +80,18 @@ struct FSameName : CHidden {
     int FDone;
     void F(int Value) { int Local = FDone + Value; }
 };
+
+// Operators that a using-directive or a declaration inside the function brings in are found from there.
+enum class EBrought : unsigned char { a };
+namespace NBrought {
+EBrought operator~(EBrought);
+EBrought operator-(EBrought);
+EBrought& operator++(EBrought&);
+bool operator!(EBrought);
+}
+EBrought inverted(EBrought e) { using namespace NBrought; return ~e; }
+EBrought negated(EBrought e) { using NBrought::operator-; return -e; }
+bool stepped(EBrought e) { using namespace NBrought; ++e; return !e; }
+EBrought declared(EBrought e) { EBrought operator~(EBrought); return ~e; }
+EBrought left(EBrought e) { { using namespace NBrought; } return ~e; }  // error
+EBrought before(EBrought e) { return ~e; } // error

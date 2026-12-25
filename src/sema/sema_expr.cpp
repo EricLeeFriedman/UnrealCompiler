@@ -6006,6 +6006,8 @@ static bool brought_functions_differ(Sema* s, u32 decl, u32 name_tok) {
     const u32 count = function_chains(s, decl, name_tok, heads);
     bool brought = false;  // one from elsewhere than what was found
     bool differ = false;
+    bool unknown = false;  // one of them has a type that is not known here, a class template's
+    u32 functions = 0;
     QualType first = 0;
     for (u32 h = 0; h < count; ++h) {
         const u32 scope = p->decls.data[heads[h]].scope;
@@ -6014,14 +6016,24 @@ static bool brought_functions_differ(Sema* s, u32 decl, u32 name_tok) {
             const Decl& d = p->decls.data[x];
             if (d.scope != scope) continue;
             brought = brought || d.kind == DeclKind::UsingDecl;
+            // (What it names is not told before the template's arguments are: "using TB<T>::f;".)
+            if (d.kind == DeclKind::UsingDecl && d.target == 0) {
+                unknown = true;
+                ++functions;
+            }
             if (d.kind == DeclKind::FunctionTemplate) differ = true;
             if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
             const QualType type = expr_decl_type(s, x, 0);
-            if (type == 0 || is_unresolved(s, type)) return false;
+            ++functions;
+            if (type == 0 || is_unresolved(s, type)) {
+                unknown = true;
+                continue;
+            }
             differ = differ || (first != 0 && type_without_noexcept(s, type) != first);
             first = type_without_noexcept(s, type);
         }
     }
+    differ = differ || (unknown && functions > 1);
     return brought && differ;
 }
 
@@ -8698,12 +8710,33 @@ static bool member_overloads(Sema* s, u32 decl, u32 inst, u32* fns, QualType* po
     QualType cls = canonical(s, type_record(s, record, inst)) & ~kQualMask;
     // (And a base's that "using Base::f;" brings in, the class's own first, which hides one of the same type.)
     u32 heads[kMostNamespaces] = {};
-    const u32 head_count = function_chains(s, decl, 0, heads);
+    u32 head_insts[kMostNamespaces] = {};
+    const u32* own = p->names.find((u64{scope} << 32) | p->decls.data[decl].name);
+    heads[0] = own != nullptr ? *own : 0;
+    head_insts[0] = inst;
+    u32 head_count = 1;
     u32 steps = 0;
-    for (u32 h = 0, x = head_count != 0 ? heads[0] : 0; x != 0; x = p->decls.data[x].prev_named != 0 ? p->decls.data[x].prev_named : ++h < head_count ? heads[h] : 0) {
+    for (u32 h = 0, x = heads[0]; x != 0; x = p->decls.data[x].prev_named != 0 ? p->decls.data[x].prev_named : ++h < head_count ? heads[h] : 0) {
         const Decl& d = p->decls.data[x];
-        if (d.scope != p->decls.data[heads[h]].scope || (d.kind == DeclKind::UsingDecl && head_count > 1)) continue;
-        const u32 of_inst = d.scope == scope ? inst : 0;
+        const u32 of_inst = head_insts[h];
+        if (d.scope != p->decls.data[heads[h]].scope) continue;
+        if (d.kind == DeclKind::UsingDecl) {
+            u32 brought = x;
+            u32 brought_inst = of_inst;
+            if (!using_base_function(s, &brought, &brought_inst) || brought == x) {
+                if (d.target == 0 || p->decls.data[d.target].kind != DeclKind::FunctionTemplate) return false;
+                brought = d.target;
+                brought_inst = 0;
+            }
+            const u32* latest = p->names.find((u64{p->decls.data[brought].scope} << 32) | d.name);
+            bool have = latest == nullptr || *latest == 0;
+            for (u32 k = 0; k < head_count && !have; ++k) have = heads[k] == *latest && head_insts[k] == brought_inst;
+            if (have) continue;
+            if (head_count == kMostNamespaces) return false;
+            heads[head_count] = *latest;
+            head_insts[head_count++] = brought_inst;
+            continue;
+        }
         if (beside != nullptr && d.kind == DeclKind::FunctionTemplate) {
             *beside = true;
             continue;

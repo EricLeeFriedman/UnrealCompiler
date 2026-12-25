@@ -5972,11 +5972,25 @@ u32 function_chains(Sema* s, u32 decl, u32 name_tok, u32* heads) {
         for (u32 x = heads[i], steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
             const Decl& u = p->decls.data[x];
             if (u.scope != scope || u.kind != DeclKind::UsingDecl || u.target == 0 || p->decls.data[u.target].name != d.name) continue;
+            // (Of a namespace: those of its inline namespaces too, as lookup in it finds them.)
             const u32 from = p->decls.data[u.target].scope;
-            bool have = false;
-            for (u32 k = 0; k < count && !have; ++k) have = p->decls.data[heads[k]].scope == from;
-            const u32* latest = p->names.find((u64{from} << 32) | d.name);
-            if (!have && count < kMostNamespaces && latest != nullptr && *latest != 0) heads[count++] = *latest;
+            u32 named[kMostNamespaces] = {};
+            u32 named_count = 0;
+            if (kind == ScopeKind::Namespace && p->scopes.data[from].kind == ScopeKind::Namespace) {
+                u32 visited[kMostNamespaces] = {};
+                u32 visited_count = 0;
+                const u32 written = qualifier_scope(s, u.tok);
+                lookup_in_namespace(p, written != 0 ? written : from, d.name, u.tok, visited, &visited_count, named, &named_count);
+            }
+            if (named_count == 0) {
+                const u32* latest = p->names.find((u64{from} << 32) | d.name);
+                if (latest != nullptr && *latest != 0) named[named_count++] = *latest;
+            }
+            for (u32 j = 0; j < named_count; ++j) {
+                bool have = false;
+                for (u32 k = 0; k < count && !have; ++k) have = p->decls.data[heads[k]].scope == p->decls.data[named[j]].scope;
+                if (!have && count < kMostNamespaces) heads[count++] = named[j];
+            }
         }
     }
     return count;

@@ -851,7 +851,7 @@ u8 odd_type_named(Sema* s, u32 decl) {
 
 // Whether the name at `t`, which some typedef of its name makes odd, is no trouble in a function's declaration: the typedef it is
 // here names an ordinary type, or a reference that is not made anything else, "const_reference at(size_type) const;".
-bool harmless_in_function(Sema* s, u32 t, u8 odd) {
+bool harmless_in_function(Sema* s, u32 t, u8 odd, bool special) {
     const Parser* p = s->p;
     if (odd & kOddOther) {
         const u32 ref = t < p->tok_ref.count ? p->tok_ref.data[t] : 0;
@@ -859,6 +859,7 @@ bool harmless_in_function(Sema* s, u32 t, u8 odd) {
         odd = odd_type_named(s, ref);
     }
     if (odd & kOddOther) return false;
+    if (special && (odd & kOddClass)) return false;  // ("typedef C Self; C(Self);")
     if (!(odd & kOddReference)) return true;
     const Tok next = tok_at(s, t + 1).kind;
     return next == Tok::Identifier || next == Tok::Comma || next == Tok::RParen || next == Tok::Amp || next == Tok::AmpAmp;
@@ -887,7 +888,7 @@ bool plainly_right(Sema* s, const Decl& d, const DeclSyntax& x, const Specifiers
         switch (at.kind) {
             case Tok::Identifier: {
                 if (t == d.tok) break;
-                if (at.ident >= names.count || (names.odd[at.ident] && !(function && harmless_in_function(s, t, names.odd[at.ident])))) return false;
+                if (at.ident >= names.count || (names.odd[at.ident] && !(function && harmless_in_function(s, t, names.odd[at.ident], d.name >= kNameSpecial)))) return false;
                 if (at.ident == cls && member && (!function || d.name >= kNameSpecial)) {
                     // (A member of its own class, or a constructor that takes one by value.)
                     const Tok next = tok_at(s, t + 1).kind;

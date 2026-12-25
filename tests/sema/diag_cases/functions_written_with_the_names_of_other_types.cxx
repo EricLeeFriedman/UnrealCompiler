@@ -42,3 +42,8 @@ struct Other : Base {
     int plain() override;                               // error
     int another() override;                             // error
 };
+struct Own {
+    typedef Own same;
+    Own(same);                                          // error
+    Own(int, same);
+};

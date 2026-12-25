@@ -1,0 +1,46 @@
+template <class T>
+struct TB {
+    int m(T) { return 21; }
+    static int s(T) { return sizeof(T); }
+    int k(T) { return 31; }
+};
+template <class T>
+struct TD : TB<T> {
+    using TB<T>::m;
+    using TB<T>::s;
+    int m(T*) { return 22; }
+    static int s(T*) { return 23; }
+    using TB<T>::k;
+};
+struct NB : TB<int> {
+    using TB<int>::m;
+    int m(char) { return 24; }
+    int m(int*) { return 25; }
+};
+TD<int> td;
+NB nb;
+int ci(int (*p)(int)) { return p(0) * 2; }
+int (TD<int>::*gm)(int) = &TD<int>::m;
+int (*gs)(int) = TD<int>::s;
+int (NB::*gn)(int) = &NB::m;
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told({
+        int (NB::*p)(char) = &NB::m;
+        (nb.*p)(0);
+    });
+    told({
+        int (TD<int>::*p)(int*) = &TD<int>::m;
+        (td.*p)(0);
+    });
+    told({
+        int (TD<int>::*p)(int) = &TD<int>::k;
+        (td.*p)(0);
+    });
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

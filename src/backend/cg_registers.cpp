@@ -47,6 +47,9 @@ struct Registers {
     Array<u32> work;
     Array<Part> parts;
     Array<u32> calls;        // instructions: those that change every lendable register, but only once they have read their operands
+    u32* keep_back;          // by position: how many lendable registers its temporaries need, and in the upper half how many xmm registers
+    u32* needed;             // by position: the registers of arguments whose variables are live there
+    u32 waiting;             // of these, those of variables whose turn is to come
     u32* first_call;         // by position: where its calls start in `calls`, one more at the end
     u32* exchanges;   // by position: the only instruction in the block that names rax, if that is a compare-exchange
     // What is in registers when the function starts.
@@ -335,12 +338,14 @@ bool is_made_by_call(FnCg* c, u32 i) {
     return false;
 }
 
-// The register in which the function returns variable `n`, if it does.
-u32 returned_registers(const Registers* r, u32 n) {
+// The register in which the function returns variable `n`, if it does. With `next`, or a variable without a register that it becomes.
+u32 returned_registers(const Registers* r, u32 n, bool next) {
     const FnCg* c = r->c;
     for (u32 k = r->first_use[n]; k < r->first_use[n + 1]; k++) {
         const VarUse& use = r->uses[k];
         if (use.at <= last_of(c, use.position) && c->insts[use.at].op == OP_RET) return reg_bit(c->vars[n].cls == C_XMM ? XMM0 : RAX);
+        if (!next || !use.other || use.other == n || c->vars[use.other].reg != NO_REG || c->insts[c->vars[use.other].inst].op != OP_PHI) continue;
+        if (const u32 back = returned_registers(r, use.other, false)) return back;
     }
     return 0;
 }
@@ -432,20 +437,6 @@ u32 registers_named(FnCg* c, const Inst& inst) {
     return from.cls == C_MEM || from.kind == TY_HALF ? LENT : 0;
 }
 
-// Those of `set` that are left when `wanted` of the registers `all` are kept back: first where no argument arrives.
-u32 lend_fewer(u32 set, u32 arguments, u32 all, u32 wanted) {
-    for (u32 round = 0; round < 2; round++) {
-        u32 from = set & all & (round ? arguments : ~arguments);
-        while (from && static_cast<u32>(std::popcount(set & all)) + wanted > static_cast<u32>(std::popcount(all))) {
-            // (The last argument first. rax and xmm0 are where results are returned.)
-            const u32 r = 31 - static_cast<u32>(std::countl_zero(from));
-            from &= ~(1u << r);
-            set &= ~(1u << r);
-        }
-    }
-    return set;
-}
-
 // By position: the registers of temporaries that variables may have there. (What is left is enough for
 // any instruction in such a block; where one needs more after all, the function is made again with fewer lent in that block, and then with none.)
 u32* find_lendable(Registers* r) {
@@ -453,6 +444,7 @@ u32* find_lendable(Registers* r) {
     r->calls.init(c->scratch);
     r->first_call = push_array<u32>(c->scratch, c->order_count + 1);
     u32* lendable = push_array<u32>(c->scratch, c->order_count);
+    r->keep_back = push_array<u32>(c->scratch, c->order_count);
     r->exchanges = push_array_zero<u32>(c->scratch, c->order_count);
     for (u32 k = 0; k < c->order_count; k++) {
         const Block& b = c->blocks[c->order[k]];
@@ -474,8 +466,7 @@ u32* find_lendable(Registers* r) {
         if (set && wants_rax == 1 && !failed) r->exchanges[k] = exchange;
         // (One more than the temporaries want, for the result of the instruction at hand.)
         const u32 wanted = c->temporaries[k], shifts = (c->block_flags[c->order[k]] & BF_SHIFTS) != 0;  // (rcx is only for these then)
-        set = lend_fewer(set, r->full, LENT_GPRS, max_of(wanted & 0xFFFF, 1u) + failed + shifts);
-        set = lend_fewer(set, r->full, LENT_XMMS, max_of(wanted >> 16, 1u) + failed);
+        r->keep_back[k] = ((wanted & 0xFFFF) + failed + shifts) | (max_of(wanted >> 16, 1u) + failed) << 16;
         lendable[k] = set;
     }
     r->first_call[c->order_count] = r->calls.count;
@@ -543,12 +534,38 @@ bool is_exchanged(const Registers* r, u32 n, const Part& p) {
     return at && (p.first > at || (p.last <= at && c->extra[c->insts[at].a + 1] == op_value(c->vars[n].inst + 1)));
 }
 
+// Where the variables of arguments are live.
+void find_needed(Registers* r) {
+    r->needed = push_array_zero<u32>(r->c->scratch, r->c->order_count);
+    r->waiting = 0;
+    for (u32 k = 0; k < r->argument_count; k++) {
+        const u32 n = r->arguments[k];
+        if (!n || r->c->vars[n].only_wanted) continue;
+        const u32 own = reg_bit(arrives_in(r, n));
+        r->waiting |= own;
+        find_parts_of(r, n);
+        for (const Part& p : r->parts) r->needed[p.position] |= own;
+    }
+}
+
+// The registers that variable `n` may still take at `position`: those that variables have there already, and the others while more are
+// left than the temporaries need. An argument whose turn is to come has the register it arrives in.
+u32 not_kept_back(const Registers* r, u32 n, u32 position) {
+    const u32 keep = r->keep_back[position];
+    const Reg own = arrives_in(r, n);
+    const u32 has = r->busy[position] | (position == 0 ? r->full : 0) | (r->needed[position] & r->waiting & ~(own != NO_REG ? reg_bit(own) : 0));
+    u32 may = has;
+    if (static_cast<u32>(std::popcount(LENT_GPRS & ~has)) > (keep & 0xFFFF)) may |= LENT_GPRS;
+    if (static_cast<u32>(std::popcount(LENT_XMMS & ~has)) > keep >> 16) may |= LENT_XMMS;
+    return may;
+}
+
 // The registers of `set` that are free wherever variable `n` is live, which is in `parts` then.
 u32 free_registers(Registers* r, u32 n, u32 set, const u32* lendable) {
     find_parts_of(r, n);
     for (const Part& p : r->parts) {
         if (!(set & LENT)) break;
-        u32 lent = lendable && !lives_through_call(r, n, p) ? lendable[p.position] | (is_exchanged(r, n, p) ? reg_bit(RAX) : 0) : 0;
+        u32 lent = lendable && !lives_through_call(r, n, p) ? (lendable[p.position] & not_kept_back(r, n, p.position)) | (is_exchanged(r, n, p) ? reg_bit(RAX) : 0) : 0;
         // (Where the function starts an argument stays where it is or goes where none is: they are moved one by one.)
         if (p.position == 0) lent &= r->c->vars[n].inst >= r->c->f->arg_count ? ~r->kept | left_by_arguments(r, n, p) : ~r->full | (arrives_in(r, n) != NO_REG ? reg_bit(arrives_in(r, n)) : 0);
         set &= ~LENT | lent;
@@ -887,7 +904,10 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
         r->parts.init(c->scratch);
         find_arguments(r);
         r->tried = push_array_zero<u8>(c->scratch, n);
-        if (c->lend.registers) lendable = find_lendable(r);
+        if (c->lend.registers) {
+            lendable = find_lendable(r);
+            find_needed(r);
+        }
     }
     // For a debugger a variable keeps its place after its last use, in code that nobody optimized.
     const bool keep = keeps_variables(c);
@@ -946,7 +966,10 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
             set |= reg_bit(reg);
         }
         const bool pieces = exact && !whole;
-        if (exact) r->tried[var] = 1;
+        if (exact) {
+            r->tried[var] = 1;
+            if (const Reg own = arrives_in(r, var); own != NO_REG) r->waiting &= ~reg_bit(own);
+        }
         if (pieces) {
             if (v->only_wanted && loses_its_name(r, var)) set = 0;
             if (v->only_wanted && !v->past_a_call) set &= wanted_registers(r, var);
@@ -964,7 +987,7 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
             set = before;
         } else {
             if (pieces) set = shared_registers(r, var, set, lendable);
-            if (const u32 back = pieces ? returned_registers(r, var) & set : 0) set = back;
+            if (const u32 back = pieces ? returned_registers(r, var, true) & set : 0) set = back;
             if (const u32 there = pieces ? arriving_registers(r, var, set) : 0) set = there;
             if (const u32 there = is_made_by_call(c, v->inst) ? reg_bit(v->cls == C_XMM ? XMM0 : RAX) & set : 0) set = there;
             // (To save another register is a push and a pop, and an argument that has to go needs those and a move.)

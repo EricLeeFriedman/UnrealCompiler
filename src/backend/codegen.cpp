@@ -641,11 +641,13 @@ bool is_free_to_call(FnCg* c, Reg r) {
     return true;
 }
 
-// Whether variables have `r`, which calls change, in this block, but none from where instruction `i` makes its value to where that is
-// used last: it may be in `r` as long.
+// Whether variables have `r` in this block, but none from where instruction `i` makes its value to where that is used last: it may be
+// in `r` as long. One that calls keep has to be that of a variable that ends here, as what else may be in it is not looked at.
 bool is_free_until_used(FnCg* c, Reg r, u32 i) {
+    if (!c->piece_heads || !c->last_use || (c->values[i].flags & VF_CROSS)) return false;
     const u32 lent = c->values[i].cls == C_XMM ? TEMP_XMMS : TEMP_GPRS;
-    if (!c->lent || !c->last_use || !(c->lent[c->at] & lent & reg_bit(r)) || (c->values[i].flags & VF_CROSS)) return false;
+    bool found = c->lent && (c->lent[c->at] & lent & reg_bit(r));
+    if (!found && (c->parts.count || (LENT & reg_bit(r)) || is_xmm(r) != (c->values[i].cls == C_XMM))) return false;
     const u32 last = c->last_use[i];
     if (last <= i || i != c->inst) return false;
     for (u32 k = c->piece_heads[c->at]; k; k = c->pieces[k].next) {
@@ -655,8 +657,9 @@ bool is_free_until_used(FnCg* c, Reg r, u32 i) {
         if (piece.first > last) continue;
         const bool starts_later = piece.first == last && c->vars[piece.var].inst == last && reads_first(c, last);
         if (piece.way || !(ended || starts_later)) return false;
+        found |= piece.last == i;
     }
-    return true;
+    return found;
 }
 
 Reg def_reg(FnCg* c, u32 i, Reg prefer) {
@@ -1630,9 +1633,10 @@ void write_var_places(FnCg* c, u32 shift) {
 
 constexpr u32 NO_FIELD = ~0u;  // as Fixup::offset: the jump was left out; as ValueRange::last: there is none
 constexpr u32 SHORT_BIT = 0x20000000;  // in Fixup::target, beside JUMP_BIT: the field is one byte
+constexpr u32 DEAD_BIT = 0x10000000;   // and: nothing comes to this jump
 
 u32 fixup_place(const FnCg* c, u32 target) {
-    u32 index = target & ~(LABEL_BIT | JUMP_BIT | SHORT_BIT);
+    u32 index = target & ~(LABEL_BIT | JUMP_BIT | SHORT_BIT | DEAD_BIT);
     return (target & LABEL_BIT) ? c->a.labels[index] : c->block_start[index];
 }
 
@@ -1642,6 +1646,7 @@ struct Edit {
     u8 size, new_size;
     bool is_pad;
     bool returns;      // a jump to the epilogue, which is copied to where the jump is
+    bool dead;         // a jump that nothing comes to
     u32 may_grow;      // how much the paddings and copied epilogues up to here can grow, all together
     i32 moved;         // how far what follows moves
 };
@@ -1665,6 +1670,36 @@ void follow_jumps(FnCg* c) {
             if (!next) break;
             fix.target = next | JUMP_BIT;
         }
+    }
+}
+
+// Marks the jumps that nothing comes to any more, now that others go straight to where they go: those after a jump that no jump and
+// no table has for its target.
+void find_dead_jumps(FnCg* c, const Array<Table>& tables, const Array<Case>& cases) {
+    if (c->eh || c->parts.count) return;
+    for (u32 b = 0; b < c->f->block_count; b++) {
+        if (c->block_flags[b] & BF_ADDRESS) return;
+    }
+    Array<Fixup*> found = {};
+    found.init(c->scratch);
+    u32 end = ~0u;  // of the jump before
+    for (Fixup& fix : c->a.fixups) {
+        if (!(fix.target & JUMP_BIT) || c->a.start[fix.offset - 1] != 0xE9) continue;
+        if (fix.offset - 1 == end) found.push(&fix);
+        end = fix.offset + 4;
+    }
+    if (!found.count) return;
+    bool* wanted = push_array_zero<bool>(c->scratch, found.count);
+    auto want = [&](u32 target) {
+        const u32 at = fixup_place(c, target) + 1;
+        Fixup** it = std::lower_bound(found.begin(), found.end(), at, [](const Fixup* fix, u32 offset) { return fix->offset < offset; });
+        if (it != found.end() && (*it)->offset == at) wanted[it - found.begin()] = true;
+    };
+    for (const Fixup& fix : c->a.fixups) want(fix.target);
+    for (const Case& one : cases) want(one.target);
+    for (const Table& table : tables) want(table.otherwise);
+    for (u32 n = 0; n < found.count; n++) {
+        if (!wanted[n]) found[n]->target |= DEAD_BIT;
     }
 }
 
@@ -1697,7 +1732,7 @@ void shorten_jumps(FnCg* c, u32 after) {
         for (; pad < c->pads.count && c->pads[pad].offset < before; pad++) {
             u32 size = c->pads[pad].size;
             may_grow += LOOP_ALIGN - 1 - size;
-            edits[count++] = Edit{c->pads[pad].offset + size, static_cast<u8>(size), static_cast<u8>(size), true, false, may_grow, 0};
+            edits[count++] = Edit{c->pads[pad].offset + size, static_cast<u8>(size), static_cast<u8>(size), true, false, false, may_grow, 0};
         }
     };
     for (const Fixup& fix : a->fixups) {
@@ -1705,9 +1740,10 @@ void shorten_jumps(FnCg* c, u32 after) {
         add_pads(fix.offset);
         u8 size = a->start[fix.offset - 1] == 0xE9 ? 5 : 6;
         // (Not the last of them, which is left out or a jump to the next bytes.)
-        const bool returns = copied && size == 5 && fix.offset + 4 != epilogue && goes_to(c, fix.target, c->epilogue);
+        const bool dead = (fix.target & DEAD_BIT) != 0;
+        const bool returns = !dead && copied && size == 5 && fix.offset + 4 != epilogue && goes_to(c, fix.target, c->epilogue);
         if (returns && epilogue_size > size) may_grow += epilogue_size - size;
-        edits[count++] = Edit{fix.offset + 4, size, size, false, returns, may_grow, 0};
+        edits[count++] = Edit{fix.offset + 4, size, size, false, returns, dead, may_grow, 0};
     }
     if (count == pad) return;
     add_pads(~0u);
@@ -1722,8 +1758,10 @@ void shorten_jumps(FnCg* c, u32 after) {
         while (edits[k].is_pad) k++;
         Edit* e = &edits[k++];
         u32 to = fixup_place(c, fix.target), n = edits_before(to);
+        u32 next = e->end;
+        for (u32 d = k; d < count && edits[d].dead && edits[d].end - edits[d].size == next; d++) next = edits[d].end;
         // One to what comes next is left out. (Not after a call that may throw: handlers go by the address it returns to.)
-        if (e->size == 5 && to == e->end && !returns_at(c, e->end - e->size)) {
+        if (e->dead || (e->size == 5 && (to == e->end || to == next) && !returns_at(c, e->end - e->size))) {
             fix.offset = NO_FIELD;
             e->new_size = 0;
             any = true;
@@ -1840,7 +1878,10 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     u32 shift = asm_at(&prologue);
     if (!c->keeps_places) {
         turn_loops(c);
-        if (!keeps_variables(c)) follow_jumps(c);
+        if (!keeps_variables(c)) {
+            follow_jumps(c);
+            find_dead_jumps(c, tables, cases);
+        }
         shorten_jumps(c, shift);
     }
     // Tables go after the code, four bytes for each value: how far its block is from the table.

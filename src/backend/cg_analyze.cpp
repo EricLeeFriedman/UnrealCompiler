@@ -1341,6 +1341,7 @@ void count_temporaries(FnCg* c, const u32* last_use) {
             if (last_use[i] <= i) continue;  // (a use in the block comes later; one of a value with none is 0)
             // (What drops the bits above a value is the same register when nothing else reads it.)
             if (c->insts[i].op == OP_TRUNC && is_value(c->insts[i].a) && last_use[op_payload(c->insts[i].a) - 1] == last_use[i] && value_of(c, c->insts[i].a)->uses == 1) continue;
+            if (const u32 var = c->values[i].var; var && c->vars[var].only_wanted) continue;  // (in the register of what it becomes)
             const u32 n = c->values[i].cls == C_XMM;
             ends[n][last_use[i]]++;
             most[n] = max_of(most[n], ++live[n]);

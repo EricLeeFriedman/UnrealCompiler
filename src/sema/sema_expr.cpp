@@ -14573,7 +14573,7 @@ static u32 condition_or_range_declaration(const Parser* p, const Node& node) {
 
 // Whether a lambda written where the variable or parameter at `tok` is in scope captures something of its
 // name, "[x]", or names it under "[&]" or "[=]": no node says so.
-static bool captured_by_name(Sema* s, const u32* lambdas, u32 count, u32 tok, bool parameter) {
+static bool captured_by_name(Sema* s, Slice<u32> lambdas, u32 tok, bool parameter) {
     const Parser* p = s->p;
     const u32 ident = tok_at(s, tok).ident;
     // (To the "}" that ends the block; a parameter's is the body that follows.)
@@ -14587,8 +14587,8 @@ static bool captured_by_name(Sema* s, const u32* lambdas, u32 count, u32 tok, bo
             if (--braces == 0 && parameter) break;
         }
     }
-    for (u32 i = 0; i < count; ++i) {
-        u32 t = p->nodes.data[lambdas[i]].tok;
+    for (u32 lambda : lambdas) {
+        u32 t = p->nodes.data[lambda].tok;
         if (t < tok || t > end) continue;
         u32 squares = 0;
         bool by_default = false;  // ("[&]" or "[=]": what the body names is captured)
@@ -14670,7 +14670,7 @@ static void check_unused_variables(Sema* s, const VariableUses& uses, const u8* 
         } else if (c.kind != TypeKind::Pointer && c.kind != TypeKind::MemberPointer && c.kind != TypeKind::Enum && !is_arithmetic(c)) {
             continue;
         }
-        if (captured_by_name(s, uses.lambdas.data, uses.lambdas.count, d.tok, false)) continue;  // (a capture is a use)
+        if (captured_by_name(s, uses.lambdas, d.tok, false)) continue;  // (a capture is a use)
         sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::UnusedVariable);
     }
 }
@@ -26284,7 +26284,7 @@ static void check_set_but_unused(Sema* s, Arena* arena, const VariableUses& uses
         if (type == 0 || is_unresolved(s, type)) continue;
         const Type c = canonical_type(s, type);
         if (c.kind != TypeKind::Pointer && c.kind != TypeKind::Enum && !is_arithmetic(c) && !(c.kind == TypeKind::Record && p->lang_c)) continue;
-        if (captured_by_name(s, uses.lambdas.data, uses.lambdas.count, d.tok, parameter)) continue;
+        if (captured_by_name(s, uses.lambdas, d.tok, parameter)) continue;
         sema_report(s, d.tok, DiagSeverity::Warning, parameter ? DiagCode::UnusedButSetParameter : DiagCode::UnusedButSetVariable);
     }
     arena->pos = mark;

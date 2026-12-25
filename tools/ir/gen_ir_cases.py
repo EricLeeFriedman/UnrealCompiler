@@ -126,6 +126,7 @@ OTHER_CLANG_DIFFERENCES = {
     "function_names_inside_lambdas": "clang 18 spells __FUNCSIG__ differently",
     "pointers_to_member_functions": "clang 18 at -O2",
     "member_function_pointers_of_classes_with_several_bases": "clang 18 at -O2",
+    "a_list_constructor_takes_one_object_of_its_own_class_first": "clang 18 copies the object: it does not have CWG 2137",
 }
 
 

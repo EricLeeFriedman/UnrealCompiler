@@ -47,18 +47,6 @@ struct Takes : FromList {
 int by_base(Takes) { note(730); return 1; }
 int by_base(const Plain&) { note(731); return 4; }
 
-// One object of the class itself in braces is copied, not given to a list constructor.
-struct Listed {
-  int v = 5;
-  Listed() { note(1); }
-  Listed(const Listed& o) : v(o.v) { note(2); }
-  Listed(std::initializer_list<int>) { note(3); }
-  operator int() const { note(4); return 1; }
-};
-struct Derived : Listed {};
-int by_value(Listed x) { note(x.v); return 1; }
-Listed made(const Listed& a) { return {a}; }
-
 // A reference bound from braces to an object of another class is bound to a temporary.
 struct Item {
   int v = 8;
@@ -122,14 +110,6 @@ int run() {
   note(list_or_bool({held}));
   note(beside_explicit({held}));
   note(by_base({1, 2, 3}));
-  Listed listed;
-  Derived derived;
-  Listed direct{listed};
-  Listed copied = {listed};
-  Listed sliced{derived};
-  note(by_value({listed}));
-  note(made(listed).v);
-  note(direct.v + copied.v + sliced.v);
   Giver giver;
   { const Item& x = {giver}; note(x.v); }
   Number number;

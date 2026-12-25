@@ -2253,13 +2253,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         // (One initializer of the type a reference is to: the reference is bound to it, as to that
         // initializer itself, [dcl.init.list]/3.10. "Wait({Task})" for "Wait(FTask&)".
         // Or of a class derived from it: "f({d})" for a "Base&".)
-        bool related = (is_ref || canonical_type(s, target).kind == TypeKind::Record) && arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type);
-        if (related && !is_ref && (canonical(s, arg.type) & ~kQualMask) == (target & ~kQualMask)) {
-            const Expr element = list_element(s, arg);
-            Conv c = convert(s, element, to, false, false, 0);
-            if (c.rank != Rank::None && list_not_constructed(s, arg, target, false)) c.deleted_copy = true;
-            return c;
-        }
+        bool related = is_ref && arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type);
         if (related && (canonical(s, arg.type) & ~kQualMask) != (target & ~kQualMask)) {
             const Type et = canonical_type(s, arg.type);
             const Type rt = type_of(s, target);
@@ -2269,9 +2263,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         }
         if (related) {
             Expr element = list_element(s, arg);
-            Conv c = convert(s, element, to, false, false, 0);
-            if (!is_ref && c.rank != Rank::None && list_not_constructed(s, arg, target, false)) c.deleted_copy = true;
-            return c;
+            return convert(s, element, to, false, false, 0);
         }
         // (To an array of unknown bound, "int (&&)[]": the list's own count of elements the array has, [dcl.init.list]/4.)
         if (type_of(s, target).kind == TypeKind::Array && type_of(s, target).b == 0 && (type_of(s, target).flags & kTypeIncomplete) && arg.list_count != 0 &&
@@ -6027,17 +6019,6 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     const Type c = canonical_type(s, cls);
     if (c.kind != TypeKind::Record) return out;
     QualType self = canonical(s, cls) & ~kQualMask;
-    // (One initializer of the class itself, or of one derived from it, in braces is copied or moved as in parentheses: no
-    // std::initializer_list constructor takes it, as clang has it, [dcl.init.list]/3.2.)
-    if (braces && argc == 1 && !args[0].is_list && canonical_type(s, args[0].type).kind == TypeKind::Record) {
-        const Type given = canonical_type(s, args[0].type);
-        bool derived = false;
-        Why why = Why::None;
-        if ((canonical(s, args[0].type) & ~kQualMask) == self ||
-            (is_base_of(s, Entity{c.a, c.d}, Entity{given.a, given.d}, &derived, &why, 0) && derived)) {
-            braces = false;
-        }
-    }
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;

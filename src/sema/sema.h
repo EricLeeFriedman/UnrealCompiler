@@ -625,6 +625,7 @@ enum class DiagCode : u16 {
     UnusedButSetParameter,
     UnusedComparison,
     DeleteNonVirtualDtor,
+    ReorderCtor,
     DeleteAbstractNonVirtualDtor,
     ShadowedLocal,
     ShadowedMember,

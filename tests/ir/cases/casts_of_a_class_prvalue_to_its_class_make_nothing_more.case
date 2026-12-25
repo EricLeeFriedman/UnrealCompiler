@@ -11,6 +11,8 @@ struct T {
     ~T() { log(4 + v); }
 };
 struct P { T a; };
+// (Parentheses around the one argument of another class's constructor change nothing.)
+struct U { int k; U(T t) : k(t.v * 10) {} };
 T make(int n) { return T(n); }
 P pair(int n) { return P{T(n)}; }
 int run() {
@@ -26,6 +28,9 @@ int run() {
         T* i = new (room) T(static_cast<T>(pair(7).a));
         T* j = new (room) T(T((log(22), T(8))));
         T k = static_cast<T>(static_cast<T>(b));
+        U u((T(9)));
+        U* w = new (room) U((T(10)));
+        log(u.k + w->k);
         log(c.v + d.v + e.v + f.v + g.v + i->v + j->v + k.v);
     }
     return h;

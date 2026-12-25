@@ -19339,10 +19339,11 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             u32 only = through_casts_of_prvalues(e, list.first, type);
             // (A cast to the class of something else, "new T(static_cast<T>(x))": a prvalue
             // too, which is the object.)
+            const bool peeled = only != list.first;
             while (p->nodes.data[only].kind == NodeKind::Paren && p->nodes.data[only].first != 0) only = p->nodes.data[only].first;
             const NodeKind kind = p->nodes.data[only].kind;
             const Expr made = kind == NodeKind::NamedCast || kind == NodeKind::CStyleCast ? body_expr(&e->typer, only) : Expr{};
-            if (only != list.first || (made.type != 0 && made.category == kPrvalue && (canonical(s, made.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask))) source = only;
+            if (peeled || (made.type != 0 && made.category == kPrvalue && (canonical(s, made.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask))) source = only;
         }
         if (source != init) {
             init = source;

@@ -6048,6 +6048,7 @@ Val string_chars(Emit* e, u32 node, Expr typed) {
         }
         for (u64 at = begin; ok && at < end;) {
             u8 c = static_cast<u8>(text.data[at++]);
+            if (raw && c == '\r' && at < end && text.data[at] == '\n') continue;  // (A line's end is '\n', however the file ends its lines.)
             if (c == '\\' && !raw) {
                 if (at >= end) {
                     ok = false;
@@ -29305,6 +29306,22 @@ static bool default_reads_alike(const Parser* p, u32 node) {
     }
     return false;
 }
+
+// Where the base that is the closure of type `closure` is in an object of class `type`, itself or in one of its bases. (*offset is added
+// to.) False if it is no base, or in a virtual one.
+static bool closure_base_offset(Sema* s, QualType type, QualType closure, u32 depth, u64* offset) {
+    const RecordLayout* layout = depth <= 64 ? plain_layout(s, type) : nullptr;
+    if (layout == nullptr) return false;
+    for (u32 i = 0; i < layout->base_count; ++i) {
+        const BasePlace base = s->bases.data[layout->first_base + i];
+        if (base.is_virtual) continue;
+        if (base.decl != 0 ? !closure_base_offset(s, type_record(s, base.decl, base.inst), closure, depth + 1, offset) : base.inst != closure) continue;
+        *offset += base.offset;
+        return true;
+    }
+    return false;
+}
+
 Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types, u32 explicit_count) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -29345,15 +29362,9 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
         // (Of a class derived from closures: the base whose function the call chose.)
         QualType chosen = body_called_closure(&e->typer, node);
         // (A class's object is at an address, whether or not it is an lvalue.)
-        const RecordLayout* layout = chosen != 0 ? plain_layout(s, object.type) : nullptr;
-        if (layout == nullptr) return fail(e, "a call of an object of a class derived from closures");
-        const BasePlace* place = nullptr;
-        for (u32 i = 0; i < layout->base_count && place == nullptr; ++i) {
-            const BasePlace& base = s->bases.data[layout->first_base + i];
-            if (base.decl == 0 && base.inst == chosen) place = &base;
-        }
-        if (place == nullptr) return fail(e, "a call of a closure that is not a base of the object");
-        object.text = offset_address(e, object.text, place->offset);
+        u64 offset = 0;
+        if (chosen == 0 || !closure_base_offset(s, object.type, chosen, 0, &offset)) return fail(e, "a call of a closure that is not a base of the object");
+        object.text = offset_address(e, object.text, offset);
         object.type = chosen;
         object.scalar = scalar_of(s, chosen);
         object.is_lvalue = true;
@@ -31555,7 +31566,11 @@ static Str variable_address_text(Emit* e, u32 target) {
         return Str{};
     }
     u64 at = arena_pos(e->scratch);
-    if (!sema_mangle(s, target, 0, e->scratch)) return Str{};
+    if (!sema_mangle(s, target, 0, e->scratch)) {
+        // (A constant whose value alone is wanted until now, "constexpr int One = 1;" in "K k = &One;".)
+        const Str made = static_member ? Str{} : constant_variable(e->m, target, of);
+        return made.len != 0 ? quoted_global(e, made) : Str{};
+    }
     Str name = Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
     // (Noted before the text is made: noting a name new to the module keeps a copy of it, in the
     // same arena.)

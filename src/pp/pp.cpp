@@ -453,8 +453,13 @@ bool collect_args(Pp* pp, const PpToken& name, const Directive& d, MacroArgs* ar
                 --depth;
             } else if (t.kind == Tok::LParen) {
                 ++depth;
-            } else if (t.kind == Tok::Comma && depth == 0 && !(t.flags & kPpIgnoredComma)) {
-                if (!variadic || fixed_left > 1) break;
+            } else if (t.kind == Tok::Comma) {
+                if (t.flags & kPpIgnoredComma) {
+                    // (Passed over once: it separates the arguments of a call it lands in after this one.)
+                    t.flags &= static_cast<u16>(~kPpIgnoredComma);
+                } else if (depth == 0 && (!variadic || fixed_left > 1)) {
+                    break;
+                }
             }
             tokens.push(t);
         }

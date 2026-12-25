@@ -1131,6 +1131,20 @@ u32 node_wrap(Parser* p, NodeKind kind, u32 tok, u32 child) {
 
 // ---- declarations ---------------------------------------------------------------------------
 
+// A variable, member, function or enumerator hides a class or enumeration of its name in the same scope, whichever is declared
+// first, [basic.scope.hiding]/2: "uint16_t Type; enum Type { ... };". The last of those that `latest` starts with, which a class
+// or enumeration declared now goes behind, or 0.
+static u32 last_value_named(const Parser* p, u32 latest, u32 scope) {
+    u32 last = 0;
+    for (u32 x = latest; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        const bool value = d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Enumerator || d.kind == DeclKind::Function;
+        if (!value || d.scope != scope || (d.flags & kDeclFriend)) break;
+        last = x;
+    }
+    return last;
+}
+
 static u32 add_decl(Parser* p, DeclKind kind, u32 name, u32 tok, u32 scope, u16 flags, bool enter) {
     if (p->tentative != 0) return 0;
     Decl d = {};
@@ -1147,8 +1161,15 @@ static u32 add_decl(Parser* p, DeclKind kind, u32 name, u32 tok, u32 scope, u16 
     u32 id = p->decls.count;
     if (enter && name != 0 && scope != 0) {
         u32* slot = name_slot(p, scope, name);
-        d.prev_named = *slot;
-        *slot = id;
+        u32 last = 0;
+        if (!p->lang_c && (kind == DeclKind::Class || kind == DeclKind::Enum)) last = last_value_named(p, *slot, scope);
+        if (last != 0) {
+            d.prev_named = p->decls.data[last].prev_named;
+            p->decls.data[last].prev_named = id;
+        } else {
+            d.prev_named = *slot;
+            *slot = id;
+        }
         if (name < kNameSpecial && p->scopes.data[scope].kind == ScopeKind::Class) {
             NameScopes* in = &p->name_scopes.data[name];
             if (kind == DeclKind::Typedef || kind == DeclKind::Class || kind == DeclKind::Enum) {

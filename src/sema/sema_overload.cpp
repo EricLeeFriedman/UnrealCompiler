@@ -746,7 +746,14 @@ static bool conversion_functions_from(Sema* s, Entity from, bool without_templat
         int is_explicit = explicit_in(s, x, env);
         if (type == 0 || target == 0 || is_unresolved(s, type) || is_unresolved(s, target) || is_explicit < 0) return false;
         const Type ft = canonical_type(s, type);
-        if (ft.kind != TypeKind::Function || (ft.flags & (kTypeRefLValue | kTypeRefRValue))) return false;
+        if (ft.kind != TypeKind::Function) return false;
+        if (ft.flags & (kTypeRefLValue | kTypeRefRValue)) {
+            // (Hidden whatever it binds: "operator D() &&" of a base, by "operator D() const" of the class.)
+            bool hidden = false;
+            for (u32 i = 0; i < hiding_count; ++i) hidden = hidden || out[hiding[i]].target == canonical(s, target);
+            if (hidden && !in_virtual) continue;
+            return false;
+        }
         ConversionFound one = {from, x, env, canonical(s, target), ft.flags & static_cast<u32>(kTypeConst | kTypeVolatile), is_explicit != 0, false, in_virtual};
         // (Declared in the class and again where it is defined: one function.)
         bool again = false;
@@ -1003,6 +1010,9 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
                 }
                 continue;
             }
+            // (To another number, or a pointer to an object: none.)
+            const bool refers = wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef;
+            if (closure_converts(s, b.inst, refers ? wanted.a : to) == 0) continue;
             *unknown = true;
             continue;
         }

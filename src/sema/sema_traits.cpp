@@ -2312,6 +2312,9 @@ Answer assignable_by_conversion(Sema* s, QualType cls, QualType source) {
                 return Answer::No;
             }
         }
+        // (Nor where it declares some, none of which takes it: one it may be given beside them would want it converted to the class.
+        // "is_assignable_v<string&, optional<const char*>>".)
+        if (declares && converts(s, source, cls, &why) == Answer::No) return Answer::No;
     }
     if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous) return Answer::No;
     if (r.kind != Overload::Chosen || r.decl == 0) return Answer::Unknown;
@@ -3841,7 +3844,13 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                     Expr object = expr_of_declared(s, types[1], false);
                     Expr scalar = {};
                     u32 explicit_inst = 0;
-                    if (object.type != 0 && class_scalar_conversion(s, object, true, &scalar) == 0) {
+                    // (Where explicit ones are counted, those to a scoped enumeration or std::nullptr_t, which are no condition, are
+                    // not: for these the implicit ones and then the type itself tell.)
+                    const Type made = is_ref ? canonical_type(s, c0.a) : c0;
+                    const bool no_condition = made.kind == TypeKind::Enum || (made.kind == TypeKind::Builtin && made.builtin == Builtin::NullPtr);
+                    if (object.type != 0 && class_scalar_conversion(s, object, true, &scalar) == 0 &&
+                        (!no_condition || (class_scalar_conversion(s, object, false, &scalar) == 0 &&
+                                           class_conversion_to(s, canonical(s, object.type), types[0], &explicit_inst, true) == 0))) {
                         result = Answer::No;
                     } else if (trait == Trait::IsConstructible && object.type != 0 && class_scalar_conversion(s, object, false, &scalar) == 0) {
                         // (None that converts implicitly: an explicit one is used only where it

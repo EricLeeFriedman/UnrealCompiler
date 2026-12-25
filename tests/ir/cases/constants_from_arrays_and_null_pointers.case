@@ -1,0 +1,77 @@
+// Constant objects made with '=' from an array, an element's address, 0 and nullptr.
+struct U {
+    const char *d;
+    int n;
+    constexpr U(const char *r) : d(r), n(3) {}
+};
+struct V1 {
+    const char *p;
+    template <class T> constexpr V1(T &&t) : p(t) {}
+};
+struct V2 {
+    const char *p;
+    template <class T> constexpr V2(T &&t, int) : p(static_cast<T &&>(t)) {}
+};
+struct V3 {
+    const char *p;
+    template <class T> constexpr V3(T t, int) : p(t) {}
+};
+struct V4 {
+    const char *p;
+    constexpr V4(decltype(nullptr) &&t, int) : p(t) {}
+};
+struct V5 {
+    const char *p;
+    constexpr V5(decltype(nullptr) t, int) : p(t) {}
+};
+struct V6 {
+    const char *p;
+    constexpr V6(const char *const &t, int) : p(t) {}
+};
+static constexpr char S[] = "ab";
+constexpr int kk[] = {1, 2, 3};
+struct K {
+    const int *p;
+    constexpr K(const int *q) : p(q) {}
+};
+constexpr V1 v1(nullptr);
+constexpr V2 v2(nullptr, 1);
+constexpr V3 v3(nullptr, 1);
+constexpr V4 v4(nullptr, 1);
+constexpr V5 v5(nullptr, 1);
+constexpr V6 v6(nullptr, 1);
+constexpr U u1 = &S[0];
+constexpr U u2 = 0;
+constexpr U u3(0);
+constexpr U u4(&S[0]);
+constexpr U u5 = S + 1;
+constexpr U u6 = &S[1];
+constexpr U u7(nullptr);
+constexpr U u8{0};
+constexpr K k1 = kk;
+constexpr K k2 = &kk[1];
+constexpr K k3 = kk + 1;
+constexpr int one = 4;
+constexpr K k4 = &one;
+constexpr K k5(&one);
+struct Agg {
+    const char *p;
+};
+template <class T> struct P {
+    static constexpr auto d = nullptr;
+};
+constexpr auto nul = nullptr;
+constexpr Agg a1 = {nul};
+constexpr Agg a2 = {P<int>::d};
+constexpr const char *cp = nul;
+constexpr U u9 = nul;
+constexpr U aa[] = {S, &S[1], nullptr, "lit", 0};
+int peek();
+int early = peek();
+int peek() {
+    return (v1.p == nullptr) + (v2.p == nullptr) + (v3.p == nullptr) + (v4.p == nullptr) + (v5.p == nullptr) + (v6.p == nullptr) +
+           (u1.d == S) + (u2.d == nullptr) + (u3.d == nullptr) + (u4.d == S) + (u5.d == S + 1) + (u6.d == S + 1) +
+           (u7.d == nullptr) + (u8.d == nullptr) + (k1.p == kk) + *k2.p + *k3.p + *k4.p + *k5.p + (a1.p == nullptr) +
+           (a2.p == nullptr) + (cp == nullptr) + (u9.d == nullptr) + aa[1].d[0] + aa[3].d[2] + (aa[0].d == S);
+}
+int run() { return early; }

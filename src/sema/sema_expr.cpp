@@ -1264,6 +1264,10 @@ bool string_units(Sema* s, const PpToken& t, u32 unit, u64* out) {
         u32 code = 0;
         u8 c = static_cast<u8>(text.data[at]);
         bool from_escape = false;
+        if (raw && c == '\r' && at + 1 < end && text.data[at + 1] == '\n') {
+            ++at;  // (A line's end is '\n', however the file ends its lines.)
+            continue;
+        }
         if (c == '\\' && !raw) {
             ++at;
             if (at >= end) {
@@ -5909,6 +5913,43 @@ static u32 pick_by_ref_qualifier(Sema* s, u32 found, u32 inst, u32 quals, bool r
     return best;
 }
 
+// Of several operator-> from `found` that are all templates whose arguments are all defaults, the one for an object of qualifiers
+// `quals`: "template <class T = U> T* operator->()" and "... operator->() const". 0 if that is not told.
+static u32 pick_arrow_template(Sema* s, u32 found, u32* inst, u32 quals, bool* certain) {
+    const Parser* p = s->p;
+    u32 best = 0;
+    u32 best_inst = 0;
+    bool best_const = false;
+    bool tied = false;
+    for (u32 x = found, steps = 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl d = p->decls.data[x];
+        if (d.scope != p->decls.data[found].scope || (d.kind == DeclKind::Function && (d.flags & kDeclTemplated))) continue;
+        if (d.kind != DeclKind::FunctionTemplate || d.target == 0 || p->decls.data[d.target].kind != DeclKind::Function || ++steps > 8) return 0;
+        const QualType written = decl_type_written(s, d.target);
+        const Type f = written != 0 ? canonical_type(s, written) : Type{};
+        if (f.kind != TypeKind::Function || (f.flags & (kTypeRefLValue | kTypeRefRValue | kTypeVolatile)) || (quals & kQualVolatile)) return 0;
+        const bool is_const = (f.flags & kTypeConst) != 0;
+        if ((quals & kQualConst) && !is_const) continue;
+        u32 made = 0;
+        const int fits = deduce_call(s, x, *inst, nullptr, 0, nullptr, 0, &made);
+        if (fits < 0) return 0;
+        if (fits == 0) continue;
+        if (best != 0 && best_const == is_const) {
+            tied = true;
+            continue;
+        }
+        if (best != 0 && is_const) continue;  // (the one that is not const is the better)
+        tied = false;
+        best = d.target;
+        best_inst = made;
+        best_const = is_const;
+    }
+    if (best == 0 || tied) return 0;
+    *inst = best_inst;
+    *certain = true;
+    return best;
+}
+
 // The operator-> a class object is given, from its declarations from `found`: as
 // pick_function picks it, or the only one, a template whose arguments are all defaults
 // ("template <class T2 = T, enable_if_t<...> = 0> T2* operator->() const", std::shared_ptr's).
@@ -5925,7 +5966,7 @@ static u32 pick_arrow(Sema* s, u32 found, u32* inst, u32 quals, u8 category, boo
     const Parser* p = s->p;
     const Decl& d = p->decls.data[found];
     for (u32 x = d.prev_named; x != 0; x = p->decls.data[x].prev_named) {
-        if (p->decls.data[x].scope == d.scope) return 0;  // (more than one)
+        if (p->decls.data[x].scope == d.scope) return pick_arrow_template(s, found, inst, quals, certain);  // (more than one)
     }
     // "S* operator->(this S& self)": the only one, taking the object as its parameter.
     if (d.kind == DeclKind::Function && has_explicit_object_param(p, found)) {
@@ -7068,6 +7109,95 @@ static u32 closure_arg_rank(Sema* s, const Expr& given, QualType param) {
     return scalar(given.type) && scalar(wanted) ? 1 : 2;
 }
 
+// A function a call of an object of a class derived from closures may mean.
+struct CallCandidate {
+    QualType closure;  // a base's closure; 0: `fn`
+    u32 fn;            // an operator() of the class or of a base that is no closure
+    u32 env;           // the instance `fn` is in
+};
+UC_ASSERT_PLAIN_DATA(CallCandidate);
+struct CallCandidates {
+    CallCandidate list[64];
+    u32 count;
+    u32 closures;
+    bool unsure;  // more of them, or one that is a template
+};
+UC_ASSERT_PLAIN_DATA(CallCandidates);
+
+// Adds the closures class `cls` derives from and its own operator()s to `set`, the closures first, and those of the bases whose operator()
+// it has too: by "using Base::operator();", or as its only base where it has none of its own. "struct V<H, T...> : H, V<T...>
+// { using H::operator(); using V<T...>::operator(); }" has those of all the lambdas.
+static void add_call_candidates(Sema* s, Entity cls, u32 depth, CallCandidates* set) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (depth > 64 || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why)) {
+        set->unsure = true;
+        return;
+    }
+    if (base_count == 0 && depth == 0) return;  // (as most classes are: nothing below is asked of the answer)
+    for (u32 i = 0; i < base_count; ++i) {
+        if (bases[i].decl != 0) continue;
+        if (set->count == 64) {
+            set->unsure = true;
+            return;
+        }
+        set->list[set->count++].closure = bases[i].inst;
+        ++set->closures;
+    }
+    bool any = false;
+    bool all_bases = false;
+    u32 followed[8] = {};
+    u32 followed_count = 0;
+    for (u32 x = def != 0 ? p->decls.data[def].first_child : 0; x != 0; x = p->decls.data[x].next) {
+        const Decl d = p->decls.data[x];
+        if (d.name != kNameOperatorCall || (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate && d.kind != DeclKind::UsingDecl)) continue;
+        any = true;
+        if (d.kind == DeclKind::FunctionTemplate) set->unsure = true;
+        if (d.kind == DeclKind::Function) {
+            if (set->count == 64) {
+                set->unsure = true;
+                return;
+            }
+            set->list[set->count].fn = x;
+            set->list[set->count++].env = env;
+        }
+        if (d.kind != DeclKind::UsingDecl || base_count == 0) continue;
+        // (The class its qualifier names; of a pack, "using Ts::operator()...;", or where that is not read, every base.)
+        bool pack = false;
+        for (u32 look = d.tok + 1; !pack && look < d.tok + 8 && !tok_is(s, look, Tok::Semi) && !tok_is(s, look, Tok::Comma); ++look) pack = tok_is(s, look, Tok::Ellipsis);
+        u32 head = d.tok;
+        for (u32 back = 0; head > 0 && back < 64 && kw_at(s, head - 1) != Kw::using_; ++back) --head;
+        QualType named = 0;
+        bool is_namespace = false;
+        if (pack || head >= d.tok || !tok_is(s, d.tok - 1, Tok::ColonColon) || !read_qualifier(s, head, d.tok - 1, Env{env, x}, &named, &is_namespace, &why) || named == 0 ||
+            is_unresolved(s, named)) {
+            all_bases = true;
+            continue;
+        }
+        const Type c = canonical_type(s, named);
+        if (c.kind != TypeKind::Record) continue;
+        if (followed_count == 8) {
+            set->unsure = true;
+            return;
+        }
+        for (u32 i = 0; i < base_count; ++i) {
+            if (bases[i].decl != 0 && (canonical(s, type_record(s, bases[i].decl, bases[i].inst)) & ~kQualMask) == (canonical(s, named) & ~kQualMask)) followed[followed_count++] = i + 1;
+        }
+    }
+    if (!any && base_count == 1) all_bases = true;
+    for (u32 i = 0; i < base_count && all_bases; ++i) {
+        if (bases[i].decl != 0) add_call_candidates(s, Entity{bases[i].decl, bases[i].inst}, depth + 1, set);
+    }
+    for (u32 i = 0; i < followed_count && !all_bases; ++i) {
+        const BaseSpec base = bases[followed[i] - 1];
+        add_call_candidates(s, Entity{base.decl, base.inst}, depth + 1, set);
+    }
+}
+
 // A call of an object of a class whose bases are lambdas' closures, "template <class... Ts>
 // struct TOverloaded : Ts... { using Ts::operator()...; }": the closure whose call fits the
 // arguments best, each argument ranked as overload resolution ranks it, a lambda with no
@@ -7076,10 +7206,10 @@ static u32 closure_arg_rank(Sema* s, const Expr& given, QualType param) {
 // (not templates) take part too, "bool operator()(is_ready_arg_t)" beside "using
 // Continuation::operator();" in continuable's proxy_continuable: one fits as a lambda with no
 // "auto" parameters does.
-Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, const BaseSpec* bases, u32 base_count, u32 def, u32 env, const Expr& object) {
+Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, const CallCandidates& set, const Expr& object) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (argc >= kMaxCallArgs) return unknown();
+    if (argc >= kMaxCallArgs || set.unsure) return unknown();
     // (Ahead of the arguments, the object: the first argument of a closure whose function takes
     // it, "[](this auto&& self)".)
     Expr full[kMaxCallArgs + 1] = {};
@@ -7095,20 +7225,10 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
     bool best_generic = false;
     bool ambiguous = false;
     QualType best_function = 0;
-    u32 own_first = def != 0 ? p->decls.data[def].first_child : 0;
-    u32 own = own_first;
-    u32 best_own = 0;
-    for (u32 i = 0; i < base_count || own != 0; ++i) {
-        u32 own_fn = 0;
-        if (i >= base_count) {
-            // (The class's own, after the closures.)
-            own_fn = own;
-            own = p->decls.data[own].next;
-            if (p->decls.data[own_fn].name != kNameOperatorCall || p->decls.data[own_fn].kind != DeclKind::Function) continue;
-        } else if (bases[i].decl != 0) {
-            continue;
-        }
-        QualType closure = own_fn == 0 ? bases[i].inst : 0;
+    for (u32 i = 0; i < set.count; ++i) {
+        const u32 own_fn = set.list[i].fn;
+        const u32 env = set.list[i].env;
+        const QualType closure = set.list[i].closure;
         const Type base_type = own_fn == 0 ? canonical_type(s, closure) : Type{};
         u32 object_param = own_fn == 0 && base_type.kind == TypeKind::Closure ? p->nodes.data[base_type.a].ref : 0;
         // (Taking the object: 1, and the arguments from `given` on are the call's.)
@@ -7137,7 +7257,6 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
         }
         if (best == ~0u) {
             best = i;
-            best_own = own_fn;
             best_generic = generic;
             best_function = function;
             for (u32 k = 0; k < argc; ++k) best_ranks[k] = ranks[k];
@@ -7155,7 +7274,6 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
         }
         if (better && !worse) {
             best = i;
-            best_own = own_fn;
             best_generic = generic;
             best_function = function;
             ambiguous = false;
@@ -7168,11 +7286,11 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
         t->invalid = true;
         return unknown();
     }
-    if (best_own != 0) {
-        if (call != 0) note_callee(s, call, best_own, env);
+    if (set.list[best].fn != 0) {
+        if (call != 0) note_callee(s, call, set.list[best].fn, set.list[best].env);
         return of_declared(s, canonical_type(s, best_function).a, false);
     }
-    if (call != 0) s->callees.put(call, (u64{0xFFFFFFFDu} << 32) | qt_index(bases[best].inst));
+    if (call != 0) s->callees.put(call, (u64{0xFFFFFFFDu} << 32) | qt_index(set.list[best].closure));
     return of_declared(s, canonical_type(s, best_function).a, false);
 }
 
@@ -7310,17 +7428,9 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
         return of_declared(s, *result, false);
     }
     if (c.kind == TypeKind::Record) {
-        u32 closures_def = 0;
-        u32 closures_env = 0;
-        const BaseSpec* closure_bases = nullptr;
-        u32 closure_base_count = 0;
-        Why closures_why = Why::None;
-        bool any_closure = false;
-        if (class_pattern(s, c.a, c.d, &closures_def, &closures_env, &closures_why) &&
-            class_bases(s, closures_def, closures_env, &closure_bases, &closure_base_count, &closures_why)) {
-            for (u32 i = 0; i < closure_base_count; ++i) any_closure = any_closure || closure_bases[i].decl == 0;
-        }
-        if (any_closure) return call_closure_bases(t, call, callee, argc, depth, closure_bases, closure_base_count, closures_def, closures_env, object);
+        CallCandidates candidates = {};
+        add_call_candidates(s, Entity{c.a, c.d}, 0, &candidates);
+        if (candidates.closures != 0) return call_closure_bases(t, call, callee, argc, depth, candidates, object);
         Expr quick = member_operator(s, Entity{c.a, c.d}, qt_quals(canonical(s, object.type)), object.category, kNameOperatorCall, argc, call);
         // (Which function it is may not be told by that, though what it returns is: two that
         // differ in what they take. Then it is chosen below, for whoever generates the call.)
@@ -18859,7 +18969,7 @@ static bool argument_function_set(Typer* t, u32 node, u32* named_out, u32* fns, 
 // The static member functions "C::f" (qualified, no template arguments) stands for, beside
 // function templates of that name, which a pointer to one of the plain functions passes over
 // ([over.over]/4): each once, with the type of a pointer to it. False if the name is not that:
-// one function and no template, or a member function that is not static.
+// one function and nothing beside it.
 static bool static_member_functions(Typer* t, const Node& nn, u32* fns, QualType* pointers, u32* count, u32* inst_out) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -18873,6 +18983,7 @@ static bool static_member_functions(Typer* t, const Node& nn, u32* fns, QualType
     const u32* latest = p->names.find((u64{scope} << 32) | p->decls.data[found].name);
     u32 steps = 0;
     bool templates = false;
+    bool others = false;
     for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
@@ -18883,7 +18994,11 @@ static bool static_member_functions(Typer* t, const Node& nn, u32* fns, QualType
         }
         if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend))) return false;
         const DeclSyntax* sx = syntax_or_null(s, member_declaration(s, x, inst));
-        if (sx == nullptr || !(sx->extra & kSyntaxStatic)) return false;
+        if (sx == nullptr) return false;
+        if (!(sx->extra & kSyntaxStatic)) {
+            others = true;  // (one of an object, which no pointer is made to without "&")
+            continue;
+        }
         QualType type = decl_type(s, x, inst);
         if (type == 0 || is_unresolved(s, type)) return false;
         QualType pointer = type_pointer(s, canonical(s, type) & ~kQualMask);
@@ -18895,7 +19010,7 @@ static bool static_member_functions(Typer* t, const Node& nn, u32* fns, QualType
         fns[(*count)++] = x;
     }
     *inst_out = inst;
-    return *count != 0 && (templates || *count > 1);
+    return *count != 0 && (templates || others || *count > 1);
 }
 
 // Whether the list in braces at `list` makes an array of type `array` (a known bound): no more

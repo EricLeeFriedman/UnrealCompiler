@@ -413,6 +413,26 @@ static u32 declared_in_written_specialization(Parser* p, const NameInfo& n, u32*
     return first;
 }
 
+// Links the scope of a specialization, `made`, from that of its template, `primary`. Where that is the first specialization's, of a
+// template only declared, what that one's own bases declare still comes before what the others do.
+static void link_specialization(Parser* p, u32 primary, u32 made) {
+    const u32 before = p->scopes.data[primary].first_link;
+    scope_link(p, primary, made, true);
+    const u32 link = p->scopes.data[primary].first_link;
+    const u32 owner = p->scopes.data[primary].owner;
+    if (link == before || owner == 0 || !(p->decls.data[owner].flags & kDeclSpecialization)) return;
+    u32 last_base = 0;
+    for (u32 l = before; l != 0; l = p->links.data[l].next) {
+        const u32 of = p->scopes.data[p->links.data[l].scope].owner;
+        if (p->links.data[l].dependent && of != 0 && (p->decls.data[of].flags & kDeclSpecialization) && p->decls.data[of].target == p->decls.data[owner].target) break;
+        last_base = l;
+    }
+    if (last_base == 0) return;
+    p->scopes.data[primary].first_link = before;
+    p->links.data[link].next = p->links.data[last_base].next;
+    p->links.data[last_base].next = link;
+}
+
 // The scopes of the specializations written before class template `tmpl` was defined, where it was only declared, linked from
 // `scope`, the definition's: "D<int>::f" names a member of one of them after it too.
 static void link_earlier_specializations(Parser* p, u32 tmpl, u32 scope) {
@@ -465,8 +485,9 @@ static u32 specialization_scope_written(Parser* p, u32 close, u32 qualifier_scop
     }
     while (from != 0 && p->scopes.data[from].kind != ScopeKind::Namespace) from = p->scopes.data[from].parent;
     u32 by_defaults = 0;
-    for (u32 l = p->scopes.data[qualifier_scope].first_link; l != 0; l = p->links.data[l].next) {
-        u32 candidate = p->links.data[l].scope;
+    // (The scope itself first: that of a template that is only declared is its first specialization's.)
+    u32 link = p->scopes.data[qualifier_scope].first_link;
+    for (u32 candidate = qualifier_scope; candidate != 0; candidate = link != 0 ? p->links.data[link].scope : 0, link = p->links.data[link].next) {
         const Scope& sc = p->scopes.data[candidate];
         if (sc.kind != ScopeKind::Class || sc.owner == 0) continue;
         const Decl& spec = p->decls.data[sc.owner];
@@ -860,6 +881,12 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
                 u32 base_scope = qualifier_scope(p, n.decl, &dependent);
                 if (base_scope != 0) {
                     const bool depends = (n.flags & kNameHasTemplateArgs) && tokens_depend(p, name_first, p->pos);
+                    // (The explicit specialization these arguments name, where there is one: the scope of the template itself
+                    // finds the members of every one, the last declared first.)
+                    if ((n.flags & kNameHasTemplateArgs) && !depends && p->toks.data[p->pos - 1].kind == Tok::Greater) {
+                        const u32 written = specialization_scope_written(p, p->pos - 1, base_scope, p->scope);
+                        if (written != 0) base_scope = written;
+                    }
                     if (linked_count < 32) linked[linked_count++] = Linked{base_scope, depends, is_virtual};
                     else scope_link(p, class_scope, base_scope, depends, is_virtual);
                     // With template arguments, a specialization may be what is inherited.
@@ -1096,7 +1123,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         bool dependent = false;
         u32 primary = qualifier_scope(p, found, &dependent);
         if (primary != 0) {
-            scope_link(p, primary, class_scope, true);
+            link_specialization(p, primary, class_scope);
         } else if (!dependent) {
             // A template that is only ever declared, and defined by its specializations:
             // "A<T>::" then looks in the first of those, which is better than nowhere.

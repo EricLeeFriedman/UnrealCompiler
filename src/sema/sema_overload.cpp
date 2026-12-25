@@ -3552,6 +3552,18 @@ static bool pack_names_base(Sema* s, u32 first, u32 end, Env env, const BaseSpec
     return false;
 }
 
+// Whether a member function of type `of` that a class declares hides one of type `ft` that a using-declaration brings from a base: the
+// same parameters and qualifiers. (One with a ref-qualifier beside one with none too, [basic.scope.scope]/3: "f() &" by "f()".)
+static bool hides_inherited(Sema* s, const Type& of, const Type& ft) {
+    constexpr u32 kRefs = kTypeRefLValue | kTypeRefRValue;
+    const bool one_plain = (of.flags & kRefs) == 0 || (ft.flags & kRefs) == 0;
+    if (of.kind != TypeKind::Function || of.c != ft.c || (of.flags ^ ft.flags) & ~(kTypeNoexcept | (one_plain ? kRefs : 0u))) return false;
+    for (u32 a = 0; a < ft.c; ++a) {
+        if (canonical(s, s->type_lists.data[ft.b + a]) != canonical(s, s->type_lists.data[of.b + a])) return false;
+    }
+    return true;
+}
+
 void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, const Expr* args, u32 argc, bool reversed, bool friends_too,
                           const u32* friend_defs, u32 friend_def_count) {
     Sema* s = set->s;
@@ -3787,12 +3799,14 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
             if (c.is_template && (own.tmpl == 0 || own.inst == 0 || !same_template_params(s, own.tmpl, c.tmpl))) continue;
             QualType other = expr_decl_type(s, own.decl, own.inst);
             const Type of = other != 0 && !is_unresolved(s, other) ? canonical_type(s, other) : Type{};
-            // (One with a ref-qualifier beside one with none is hidden too, [basic.scope.scope]/3: "f() &" by "f()".)
-            constexpr u32 kRefs = kTypeRefLValue | kTypeRefRValue;
-            const bool one_plain = (of.flags & kRefs) == 0 || (ft.flags & kRefs) == 0;
-            if (of.kind != TypeKind::Function || of.c != ft.c || (of.flags ^ ft.flags) & ~(kTypeNoexcept | (one_plain ? kRefs : 0u))) continue;
-            hidden = true;
-            for (u32 a = 0; a < ft.c && hidden; ++a) hidden = canonical(s, s->type_lists.data[ft.b + a]) == canonical(s, s->type_lists.data[of.b + a]);
+            hidden = hides_inherited(s, of, ft);
+        }
+        // (One of this class's that its ref-qualifier keeps from the object hides it all the same: "using B::f;" of "f()" beside "f() &&", for an lvalue.)
+        for (u32 x = first; x != 0 && ft.kind == TypeKind::Function && !c.is_template && object != nullptr && !hidden; x = p->decls.data[x].prev_named) {
+            if (p->decls.data[x].scope != scope || p->decls.data[x].kind != DeclKind::Function || (p->decls.data[x].flags & (kDeclTemplated | kDeclFriend))) continue;
+            const QualType other = expr_decl_type(s, x, inst);
+            const Type of = other != 0 && !is_unresolved(s, other) ? canonical_type(s, other) : Type{};
+            hidden = (of.flags & (kTypeRefLValue | kTypeRefRValue)) != 0 && hides_inherited(s, of, ft);
         }
         if (!hidden) set->list.data[kept++] = c;
     }

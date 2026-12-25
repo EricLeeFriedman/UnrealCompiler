@@ -1,0 +1,68 @@
+struct U1 {
+    int h() { return 4; }
+};
+struct U2 : U1 {
+    using U1::h;
+    int h() && { return 7; }
+    int h() const& { return 8; }
+};
+struct U3 : U1 {
+    using U1::h;
+    int h() && { return 7; }
+    int h(int = 0) const& { return 8; }
+};
+struct U4 : U1 {
+    using U1::h;
+    int h() const& { return 8; }
+    int h() && { return 7; }
+};
+struct U5 : U1 {
+    int h() && { return 7; }
+    int h() const& { return 8; }
+    using U1::h;
+};
+struct U6 : U1 {
+    using U1::h;
+    int h() const& { return 8; }
+};
+struct U7 : U1 {
+    using U1::h;
+    int h() && { return 7; }
+    int h() & { return 9; }
+};
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told([] {
+        U2 a;
+        return a.h();
+    }());
+    told([] {
+        U3 a;
+        return a.h();
+    }());
+    told([] {
+        U4 a;
+        return a.h();
+    }());
+    told([] {
+        U5 a;
+        return a.h();
+    }());
+    told([] {
+        U6 a;
+        return a.h();
+    }());
+    told([] {
+        U7 a;
+        return a.h();
+    }());
+    told(U7().h());
+    told(U6().h());
+    told(U5().h());
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

@@ -766,25 +766,25 @@ void push_or_pop_macro(Pp* pp, bool push, Str name) {
 
 enum { kPragmaPass, kPragmaPassUnexpanded, kPragmaDone };
 
-// "#pragma clang diagnostic push | pop | ignored "-Wundef" | warning "-Wundef"" (also GCC), for -Wundef. `tokens`
-// start at the "clang" or "GCC".
-void pragma_undef(Pp* pp, const PpToken* tokens, u32 count, u32 loc_add) {
+// "#pragma clang diagnostic push | pop | ignored "-W..." | warning "-W..."" (also GCC), for the preprocessor's
+// warnings. `tokens` start at the "clang" or "GCC".
+void pragma_warnings(Pp* pp, const PpToken* tokens, u32 count, u32 loc_add) {
     if (count < 3 || tokens[1].kind != Tok::Identifier || tokens[2].kind != Tok::Identifier) return;
-    PpSession* session = pp->session;
-    const Str what = strtab_get(&session->idents, StrId{tokens[1].ident});
-    if (!str_eq(what, str_lit("diagnostic"))) return;
+    const PpSession* session = pp->session;
+    if (!str_eq(strtab_get(&session->idents, StrId{tokens[1].ident}), str_lit("diagnostic"))) return;
     const Str verb = strtab_get(&session->idents, StrId{tokens[2].ident});
     if (str_eq(verb, str_lit("push"))) {
-        if (pp->undef_off_depth < 64) {
-            const u64 bit = 1ull << pp->undef_off_depth;
-            pp->undef_off_stack = pp->undef_off ? pp->undef_off_stack | bit : pp->undef_off_stack & ~bit;
-            ++pp->undef_off_depth;
-        }
+        if (pp->warnings_off_depth < 64) pp->warnings_off_stack[pp->warnings_off_depth++] = static_cast<u8>(pp->warnings_off);
     } else if (str_eq(verb, str_lit("pop"))) {
-        if (pp->undef_off_depth != 0) pp->undef_off = static_cast<u32>(pp->undef_off_stack >> --pp->undef_off_depth) & 1;
+        if (pp->warnings_off_depth != 0) pp->warnings_off = pp->warnings_off_stack[--pp->warnings_off_depth];
     } else if (count > 3 && tokens[3].kind == Tok::StringLiteral) {
         const Str flag = string_content(pp, tokens[3], loc_add);
-        if (str_eq(flag, str_lit("-Wundef")) || str_eq(flag, str_lit("-Weverything"))) pp->undef_off = str_eq(verb, str_lit("ignored")) ? 1 : 0;
+        u32 which = 0;
+        if (str_eq(flag, str_lit("-Wundef"))) which = kPpWarnUndef;
+        if (str_eq(flag, str_lit("-Wmacro-redefined"))) which = kPpWarnMacroRedefined;
+        if (str_eq(flag, str_lit("-Wextra-tokens"))) which = kPpWarnExtraTokens;
+        if (str_eq(flag, str_lit("-Weverything"))) which = kPpWarnUndef | kPpWarnMacroRedefined | kPpWarnExtraTokens;
+        pp->warnings_off = str_eq(verb, str_lit("ignored")) ? pp->warnings_off | which : pp->warnings_off & ~which;
     }
 }
 
@@ -815,7 +815,7 @@ int run_own_pragma(Pp* pp, const PpToken* tokens, u32 count, u32 tu_file, u32 lo
                 if (tu_file > 1) pp->tu_files.data[tu_file].system = 1;
                 return kPragmaDone;
             }
-            pragma_undef(pp, tokens, count, loc_add);
+            pragma_warnings(pp, tokens, count, loc_add);
             return kPragmaPassUnexpanded;
         default:
             return kPragmaPass;
@@ -1428,6 +1428,25 @@ int expand_macro(Pp* pp, const PpToken& name, u32 macro_id, PpToken* out) {
 
 // ---- directives ------------------------------------------------------------------------------
 
+// Whether "#define"ing `d` in `c` over `old` changes nothing: the same parameters and the same body, token for token
+// with white space in the same places.
+bool same_definition(const Pp* pp, const PpMacro& old, const PpContext* c, const Directive& d) {
+    if (old.builtin != 0) return false;
+    const PpFile* file = old.file != 0 ? &pp->session->files.data[old.file] : &pp->predefines;
+    const Directive& o = file->directives[old.directive];
+    // (From the name on, so that the parameters' names are compared too: "#" and "define" are before it.)
+    if (o.param_count != d.param_count || o.flags != d.flags || o.end_tok - o.hash_tok != d.end_tok - d.hash_tok) return false;
+    for (u32 i = 3; i < d.end_tok - d.hash_tok; ++i) {
+        const PpToken& a = file->tokens[o.hash_tok + i];
+        const PpToken& b = c->file->tokens[d.hash_tok + i];
+        if (a.kind != b.kind || a.length != b.length) return false;
+        // (The space before the body does not count.)
+        if (d.hash_tok + i != d.body_tok && ((a.flags & kTokLeadingSpace) != (b.flags & kTokLeadingSpace))) return false;
+        if (a.kind == Tok::MacroParam ? a.ident != b.ident : std::memcmp(file->text.data + a.loc, c->file->text.data + b.loc, a.length) != 0) return false;
+    }
+    return true;
+}
+
 // "__VA_OPT__(...)" in a variadic macro's body, as it is defined: its "(" and ")" are there, it is not
 // nested, "##" is not first or last in it, and "#" in it is followed by a parameter.
 void check_va_opt(Pp* pp, PpContext* c, const Directive& d, u32 loc) {
@@ -1486,6 +1505,10 @@ void define_macro(Pp* pp, PpContext* c, u32 directive_index) {
     macro.file = pp->tu_files.data[c->tu_file].file;
     macro.directive = directive_index;
     macro.loc_base = c->loc_base;
+    const u32 before = macro_index(pp, d.name);
+    if (before != 0 && (pp->options.warnings & kPpWarnMacroRedefined) && !same_definition(pp, pp->macros.data[before], c, d)) {
+        pp_warn(pp, loc, kPpWarnMacroRedefined, "'", strtab_get(&pp->session->idents, StrId{d.name}), "' macro redefined");
+    }
     set_macro(pp, d.name, pp->macros.push(macro));
 }
 
@@ -1516,6 +1539,12 @@ void check_closed(Pp* pp, PpContext* c, const Directive& d) {
 
 // The group that the conditional directive `index` opens is not taken: go to the next branch
 // that is.
+// -Wextra-tokens: what stands after "#else" or "#endif" on its line.
+void check_extra_tokens(Pp* pp, const PpContext* c, const Directive& d) {
+    if ((d.kind != Dir::Else && d.kind != Dir::Endif) || d.body_tok == d.end_tok) return;
+    pp_warn(pp, c->loc_base + c->file->tokens[d.hash_tok].loc, kPpWarnExtraTokens, d.kind == Dir::Else ? "extra tokens at end of #else directive" : "extra tokens at end of #endif directive", Str{}, "");
+}
+
 void skip_group(Pp* pp, PpContext* c, u32 index) {
     const Directive* directives = c->file->directives;
     for (;;) {
@@ -1525,6 +1554,7 @@ void skip_group(Pp* pp, PpContext* c, u32 index) {
             return;
         }
         const Directive& d = directives[next];
+        check_extra_tokens(pp, c, d);
         c->dir = next + 1;
         c->tok = d.end_tok;
         set_stop(c);
@@ -1551,6 +1581,7 @@ void skip_to_endif(Pp* pp, PpContext* c, u32 index) {
             unterminated(pp, c, index);
             return;
         }
+        check_extra_tokens(pp, c, directives[next]);
         index = next;
     }
     c->dir = index + 1;
@@ -1728,11 +1759,13 @@ bool run_directive(Pp* pp, PpContext* c, PpToken* out) {
             if (d.flags & kDirBad) {
                 pp_error(pp, loc, "#else or #elif without #if");
             } else {
+                check_extra_tokens(pp, c, d);
                 skip_to_endif(pp, c, index);
             }
             return false;
         case Dir::Endif:
             if (d.flags & kDirBad) pp_error(pp, loc, "#endif without #if");
+            else check_extra_tokens(pp, c, d);
             return false;
         case Dir::Include:
         case Dir::IncludeNext:
@@ -1782,18 +1815,23 @@ bool run_directive(Pp* pp, PpContext* c, PpToken* out) {
 
 // ---- shared with pp_expr.cpp -----------------------------------------------------------------
 
-void pp_warn_undef(Pp* pp, u32 ident) {
-    if (!pp->options.warn_undef || pp->undef_off != 0 || pp_in_system_header(pp, pp->condition_loc)) return;
+void pp_warn(Pp* pp, u32 loc, u32 which, const char* before, Str name, const char* after) {
+    if (!(pp->options.warnings & which) || (pp->warnings_off & which) || pp_in_system_header(pp, loc)) return;
     ++pp->warning_count;
     if (pp->warnings.count >= 64) return;
-    const Str name = strtab_get(&pp->session->idents, StrId{ident});
-    const Str tail = str_lit("' is not defined, evaluates to 0");
-    char* text = push_array<char>(&pp->misc, name.len + tail.len + 2);
-    text[0] = '\'';
-    std::memcpy(text + 1, name.data, name.len);
-    std::memcpy(text + 1 + name.len, tail.data, tail.len);
-    text[1 + name.len + tail.len] = 0;
-    pp->warnings.push(PpDiag{pp->condition_loc, Str{text, name.len + tail.len + 1}});
+    const Str head = str_from_cstr(before);
+    const Str tail = str_from_cstr(after);
+    const u64 length = head.len + name.len + tail.len;
+    char* text = push_array<char>(&pp->misc, length + 1);
+    std::memcpy(text, head.data, head.len);
+    if (name.len != 0) std::memcpy(text + head.len, name.data, name.len);
+    std::memcpy(text + head.len + name.len, tail.data, tail.len);
+    text[length] = 0;
+    pp->warnings.push(PpDiag{loc, Str{text, length}});
+}
+
+void pp_warn_undef(Pp* pp, u32 ident) {
+    pp_warn(pp, pp->condition_loc, kPpWarnUndef, "'", strtab_get(&pp->session->idents, StrId{ident}), "' is not defined, evaluates to 0");
 }
 
 void pp_error(Pp* pp, u32 loc, const char* message, Str detail) {
@@ -2040,9 +2078,8 @@ bool pp_begin(Pp* pp, const PpOptions& options) {
     pp->diags.init(&pp->misc, 64);
     pp->warnings.init(&pp->misc, 64);
     pp->warning_count = 0;
-    pp->undef_off = 0;
-    pp->undef_off_depth = 0;
-    pp->undef_off_stack = 0;
+    pp->warnings_off = 0;
+    pp->warnings_off_depth = 0;
     pp->unknown_queries.init(&pp->misc, 16);
     pp->context_count = 0;
     pp->counter = 0;

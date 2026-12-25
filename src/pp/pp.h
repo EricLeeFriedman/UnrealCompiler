@@ -178,8 +178,15 @@ u32 pp_file_line(PpSession* session, PpFile* file, u32 offset);
 
 // ---- one translation unit --------------------------------------------------------------------
 
+// The preprocessor's own warnings.
+enum : u32 {
+    kPpWarnUndef = 1,           // -Wundef
+    kPpWarnMacroRedefined = 2,  // -Wmacro-redefined
+    kPpWarnExtraTokens = 4,     // -Wextra-tokens
+};
+
 struct PpOptions {
-    bool warn_undef;  // -Wundef: a name that is no macro, evaluated in "#if" or "#elif"
+    u32 warnings;  // the kPpWarn bits of the warnings that are on
     Str cwd;                     // absolute; relative paths below are relative to it
     Str main_file;
     Slice<Str> include_dirs;     // searched in order for both "x" and <x>
@@ -347,9 +354,9 @@ struct Pp {
     Array<PpDiag> warnings;   // -Wundef's, the first 64
     u32 warning_count;
     u32 condition_loc;        // of the "#if" or "#elif" being evaluated
-    u32 undef_off;            // not 0 while "#pragma clang diagnostic ignored" has -Wundef off
-    u32 undef_off_depth;      // its "push"es
-    u64 undef_off_stack;      // undef_off at each of them, a bit each
+    u32 warnings_off;         // the kPpWarn bits "#pragma clang diagnostic ignored" has off
+    u32 warnings_off_depth;   // its "push"es
+    u8 warnings_off_stack[64];  // warnings_off at each of them
     Array<PpUnknownQuery> unknown_queries;
     PpFile predefines;
 

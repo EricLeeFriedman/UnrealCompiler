@@ -12143,7 +12143,9 @@ static void report_invalid_unary_operand(Typer* t, const Node& n, Tok op, const 
     if (op == Tok::Star) {
         // (A number has nothing to point at.)
         const bool number = c.kind == TypeKind::Builtin && (builtin_is_integer(c.builtin) || c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble);
-        if (number) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+        // ("*p" of a "void*" too, in code as written.)
+        const bool of_void = c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Builtin && canonical_type(s, c.a).builtin == Builtin::Void;
+        if (number || (of_void && !t->in_template && t->body_inst == 0 && !s->p->lang_c)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
         return;
     }
     if (c.kind != TypeKind::Pointer && is_unresolved(s, operand.type)) return;
@@ -13592,6 +13594,12 @@ static void check_incomplete_object(Sema* s, u32 decl) {
     if (decl_is_dependent(s, decl)) return;
     QualType type = decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type)) return;
+    // ("int a[];" of a local with nothing to count.)
+    if (d.kind == DeclKind::Var && d.init == 0 && (d.flags & kDeclLocal) && !p->lang_c && canonical_type(s, type).kind == TypeKind::Array && (canonical_type(s, type).flags & kTypeIncomplete) &&
+        (tok_is(s, d.tok + 3, Tok::Semi) && tok_is(s, d.tok + 1, Tok::LSquare))) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteObject);
+        return;
+    }
     if (!never_defined_class(s, type)) {
         // An object (or array of them) of an abstract class.
         Type c = canonical_type(s, type);

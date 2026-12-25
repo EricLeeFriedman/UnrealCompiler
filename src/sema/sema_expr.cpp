@@ -27157,6 +27157,32 @@ static void check_auto_declarators(Sema* s, u32 decl, u32* before) {
     if (types[0] != types[1]) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AutoDeducedDiffers);
 }
 
+// The locals and parameters of the instance `inst` of function `fn` that are objects of an
+// abstract class. Not looked for in a body with "if constexpr", which may hold them in a branch
+// that is not taken.
+static void check_instance_objects(Sema* s, u32 fn, u32 inst) {
+    const Parser* p = s->p;
+    const Decl& f = p->decls.data[fn];
+    if (p->lang_c || inst == 0 || f.kind != DeclKind::Function || f.init == 0 || p->nodes.data[f.init].kind != NodeKind::Body) return;
+    const u32 open = p->nodes.data[f.init].tok;
+    for (u32 tok = open + 1, end = skip_group(s, open, p->toks.count); tok < end; ++tok) {
+        if (kw_at(s, tok) == Kw::constexpr_ && kw_at(s, tok - 1) == Kw::if_) return;
+    }
+    for (u32 decl = f.first_child; decl != 0; decl = p->decls.data[decl].next) {
+        const Decl& d = p->decls.data[decl];
+        if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param) || d.name == 0 || d.name >= kNameSpecial || (d.flags & (kDeclPack | kDeclHidden))) continue;
+        if (d.kind == DeclKind::Var && (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_))) continue;
+        QualType type = expr_decl_type(s, decl, inst);
+        if (type == 0 || is_unresolved(s, type)) continue;
+        Type c = canonical_type(s, type);
+        while (c.kind == TypeKind::Array && c.a != 0) c = canonical_type(s, c.a);
+        if (c.kind != TypeKind::Record || c.a == 0 || never_defined_class(s, type)) continue;
+        if (class_is_abstract(s, canonical(s, type_record(s, tag_key(s, c.a), c.d)) & ~kQualMask)) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
+        }
+    }
+}
+
 // "S() : p(1) {}": the one value in parentheses must convert to the member's number, enumeration or
 // pointer type.
 static void check_member_value(Sema* s, u32 constructor, const Node& n) {
@@ -27656,6 +27682,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
         QualType type = decl_type(s, body.decl, body.inst);
         if (type == 0 || is_unresolved(s, type)) continue;
         check_parts_made(s, body.decl, body.inst);
+        check_instance_objects(s, body.decl, body.inst);
         std::memcpy(arena_push(arena, 6, 1), "@inst ", 6);
         u64 type_at = arena->pos;
         sema_print_type(s, canonical(s, type), arena);

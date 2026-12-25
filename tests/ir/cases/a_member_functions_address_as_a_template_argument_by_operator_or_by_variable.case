@@ -1,0 +1,25 @@
+// A template argument that is "&A::operator-", "&A::operator int", or a constexpr variable holding a
+// pointer to a member function, with a base's offset or null.
+struct B {
+  int b = 5;
+  int operator-() const { return b + 1; }
+  operator int() const { return b + 2; }
+  operator long() const { return b + 3; }
+  int g() const { return b * 2; }
+  virtual int vf() const { return b * 3; }
+};
+struct Z { int z = 100; };
+struct D : Z, B {};
+template <auto F> int by_auto(const D& d) { return (d.*F)(); }
+template <int (D::*F)() const> int by_type(const D& d) { return F ? (d.*F)() : -1; }
+template <int (B::*F)() const> int of_base(const B& b) { return (b.*F)(); }
+constexpr int (D::*plain)() const = &B::g;
+constexpr int (D::*virtual_one)() const{&B::vf};
+constexpr int (D::*none)() const = nullptr;
+constexpr auto deduced = &B::operator-;
+int run() {
+  D d;
+  int r = of_base<&B::operator- >(d) + of_base<&B::operator int>(d) * 10 + by_auto<&B::operator long>(d) * 100;
+  r = r * 100 + by_type<plain>(d) + by_type<virtual_one>(d) + by_type<none>(d);
+  return r * 100 + by_auto<plain>(d) + of_base<deduced>(d) + by_auto<deduced>(d);
+}

@@ -490,6 +490,12 @@ struct PackChange {
     u32 value;
 };
 UC_ASSERT_PLAIN_DATA(PackChange);
+// The sema warnings (kWarn bits) that are off from token `tok` on.
+struct DiagChange {
+    u32 tok;
+    u64 off;
+};
+UC_ASSERT_PLAIN_DATA(DiagChange);
 
 // The scopes a name is declared in, the first three of them, and how many there are: most names
 // are declared in one or two scopes, and an unqualified lookup asks every scope around it.
@@ -568,11 +574,11 @@ struct Parser {
                                     //   on the classes after it (0: best_case, the class's own)
     Array<PackChange> vtordisps;    // #pragma vtordisp, in token order: its mode + 1
     Array<u32> pragma_unused;       // the identifiers named by #pragma unused(a, b), or in an unread __if_exists statement
-    Array<PackChange> diag_changes; // #pragma clang/GCC diagnostic and MSVC warning, in token order: the warnings turned off
-                                    //   after it (bit 0: -Wdeprecated-declarations, C4996)
-    u32 diag_off;                   // the same after the tokens taken so far, and what pushes kept
+    Array<DiagChange> diag_changes; // #pragma clang/GCC diagnostic and MSVC warning, in token order: the warnings turned off
+                                    //   after it (kWarn bits; MSVC's C4996 is -Wdeprecated-declarations)
+    u64 diag_off;                   // the same after the tokens taken so far, and what pushes kept
     u32 diag_depth;
-    u32 diag_stack[32];
+    u64 diag_stack[32];
     Array<PackChange> optimize_changes; // #pragma clang optimize off and MSVC's optimize("", off), in token order: 1, functions
                                     //   defined after it are not optimized (bit 0 clang's, bit 1 MSVC's)
     u32 optimize_off;               // the same after the tokens taken so far
@@ -672,11 +678,14 @@ const u32 kBodyCondition = 0x80000000u;
 // (And with this bit for one inside an operand that is not evaluated, "noexcept(f())".)
 const u32 kBodyUnevaluated = 0x40000000u;
 using BodyAnnotation = Str (*)(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch);
-Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullptr, void* context = nullptr, const u8* wanted = nullptr);
 // Which branch of the "if constexpr" at `node` is taken: 1 the first, 2 the other (or none,
 // if it has no else), 0 if that is not known. The branch not taken is written as clang has it
 // in an instance, as an empty "Compound", and the function is asked nothing about what is in it.
+// 3 and 4 are the same two for a function that is no template: both branches are written and asked
+// about, the one not taken as an operand that is not evaluated. 5: neither is known to be taken, and both are such operands.
 using BodyBranch = int (*)(void* context, u32 node, u32 function);
+Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullptr, void* context = nullptr, const u8* wanted = nullptr,
+                       BodyBranch branch = nullptr);
 // The same line for one function that has a body, whatever it is inside.
 Str parse_print_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annotate, void* context, BodyBranch branch = nullptr);
 
@@ -684,8 +693,8 @@ Str parse_print_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annot
 void parse_token_place(Parser* p, u32 tok, Str* file, u32* line);
 // The same, but for a token that a macro's body has, where the macro was used: what a debugger steps to.
 void parse_token_use(Parser* p, u32 tok, Str* file, u32* line);
-// The warnings #pragma diagnostic / #pragma warning have turned off at token `tok` (bit 0: -Wdeprecated-declarations).
-u32 parse_warnings_off_at(const Parser* p, u32 tok);
+// The warnings #pragma diagnostic / #pragma warning have turned off at token `tok`, as kWarn bits.
+u64 parse_warnings_off_at(const Parser* p, u32 tok);
 
 // Whether a function defined at token `tok` is one "#pragma clang optimize off" (Unreal's UE_DISABLE_OPTIMIZATION) or
 // "#pragma optimize("", off)" says not to optimize.

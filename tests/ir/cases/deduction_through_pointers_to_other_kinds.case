@@ -1,0 +1,27 @@
+// A template whose "U**" or "T C::**" parameter is given a pointer to something that is neither is no candidate,
+// and "const T&" is more specialized than "T&" for a constructor's guide.
+struct c_b {};
+template <class T, int N> struct c_arr { T d[N]{}; };
+template <class U> int c_f(U**) { return 3; }
+template <class T> int c_f(const T*) { return 6; }
+template <class T> int c_g(const T*) { return 1; }
+template <class T> int c_g(T c_b::**) { return 2; }
+template <class U> int c_h(U c_b::* c_b::*) { return 4; }
+template <class T> int c_h(const T&) { return 5; }
+template <class T> struct c_s {
+    int k = 0;
+    c_s(T&) : k(2) {}
+    c_s(const T&) : k(3) {}
+};
+
+int run() {
+    int a[3]{};
+    c_arr<char, 1> x{};
+    int y = 0;
+    const int c = 0;
+    c_s p(c);
+    c_s q{c};
+    c_s r(y);
+    int c_b::* m = nullptr;
+    return c_h(m) * 1000000 + c_f(&a) + c_g(&x) * 10 + p.k * 100 + q.k * 1000 + r.k * 10000 + int(sizeof(q)) * 100000;
+}

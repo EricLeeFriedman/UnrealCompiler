@@ -1136,7 +1136,8 @@ parser's as `error <file>(<line>): <text>` (or `warning`). They are counted in t
 of its job line. The clang `-verify` conformance run uses it.
 
 A compile through `ucc.exe` runs these checks after it has generated a file's code, on what is written in source
-files: headers' declarations and function bodies are not checked. A file they say anything of, error or warning, is
+files: headers' declarations and function bodies are not checked, and what comes from a precompiled header's image is
+passed over without a look. `ucc-frontend --ir --check-sources` does the same. A file they say anything of, error or warning, is
 compiled by clang-cl instead, which reports it in its own words and applies `-Werror`; an error of ours that clang does
 not have costs that file time and nothing else. `UCC_CHECK=all` checks headers too, at a much higher cost, and
 `UCC_CHECK=off` checks nothing ([speed-decisions.md](speed-decisions.md#checking-only-source-files)).
@@ -1152,6 +1153,21 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   to what is named) that is never used
   (lambdas, member functions and local classes included; not in templates). Not the variable of an `if`,
   `while`, `for` or `switch` condition; a range-for's is warned of.
+- **`/W1` to `/W4` and `/Wall`** turn on what they do for clang-cl (`-Wall`, with `/W4` also `-Wextra`, `/Wall` is
+  `-Weverything`), and the warnings clang has on with no flag are on without one.
+- **`-Wreorder-ctor`** (also under `-Wall`): member and base initializers not written in the order they run.
+- **`-Wreturn-type`** also says that a function that returns a value can reach its end, where the statements' shape
+  makes that certain. A call or a `switch` at the end is not warned of.
+- **`-Wparentheses`**: an assignment as a condition without a second pair of parentheses, and a dangling `else`.
+- **The warnings that find bugs**, each only where it is certain: `-Winfinite-recursion` (a call of itself before any
+  other call, jump or branch), `-Wreturn-stack-address`, `-Wsizeof-pointer-memaccess`, `-Wdynamic-class-memaccess`,
+  `-Wself-assign`, `-Wmismatched-new-delete` (a local's own initializer), `-Wrange-loop-construct` (a `const` copy of
+  a class that is not trivially copyable), `-Woverloaded-virtual`, `-Wdivision-by-zero` and `-Wshift-count-overflow`
+  (a literal), `-Wstring-plus-int`, `-Wempty-body` (a `;` on the line of the `)`, of a `switch` or an `if` with no `else`), and `-Wreturn-type` of a
+  lambda that writes a built-in type. Not in templates.
+- **`#pragma clang diagnostic ignored`** turns each of these off, as it does the others.
+- **`-Wmacro-redefined`** and **`-Wextra-tokens`** (after `#else` and `#endif`): found by the preprocessor, so
+  reported in headers too.
 - **`-Wundef`** (also under `-Weverything`): a name that is no macro where `#if` or `#elif` evaluates it, outside
   system headers. `#pragma clang diagnostic` turns it off and on. The preprocessor finds these, so they are reported
   in every file, headers too.

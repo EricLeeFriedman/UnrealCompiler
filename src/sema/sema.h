@@ -424,7 +424,7 @@ struct SemaOptions {
     // clang's rule but not always clang's order. 1: printed between "`[" and "]`", for a
     // comparison that accepts both.
     u32 mark_defaulted_values;
-    u32 warnings;  // the kWarn bits of the warnings that are on: none unless -W flags turn them on
+    u64 warnings;  // the kWarn bits of the warnings that are on: none unless -W flags turn them on
     // 0: what clang-cl accepts is accepted, with its -fms-compatibility and -fms-extensions, as Unreal
     // is built. 1: the standard's rules, as clang has them without those two.
     u32 strict;
@@ -519,6 +519,8 @@ struct ClosureBind {
     u32 own_values[4];  // Typer::own_values there, "[]<class... T>(T... a)" around it
     TArg own_value_args[4];
     u32 own_value_count;
+    u64 mark;  // what tells its class from the others of the lambda in names: closure_mark, 0 until one is written
+    bool own_mark;  //   with the file's mark: another file cannot tell that it is the same
 };
 UC_ASSERT_PLAIN_DATA(ClosureBind);
 
@@ -604,6 +606,21 @@ enum class DiagCode : u16 {
     MemberWithoutValue,
     UsingNamespaceDeclaration,
     ReturnWithoutValue,
+    FallsOffEnd,
+    AssignmentAsCondition,
+    DanglingElse,
+    InfiniteRecursion,
+    ReturnStackAddress,
+    SizeofPointerMemaccess,
+    DynamicClassMemaccess,
+    SelfAssign,
+    MismatchedNewDelete,
+    RangeLoopConstruct,
+    OverloadedVirtual,
+    ZeroDivisor,
+    ShiftPastWidth,
+    StringPlusInt,
+    EmptyBody,
     OperatorAsParameterName,
     NonStaticMemberTemplate,
     ThreadLocalNotGlobal,
@@ -630,6 +647,7 @@ enum class DiagCode : u16 {
     UnusedButSetParameter,
     UnusedComparison,
     DeleteNonVirtualDtor,
+    ReorderCtor,
     DeleteAbstractNonVirtualDtor,
     ShadowedLocal,
     ShadowedMember,
@@ -801,6 +819,8 @@ struct Sema {
     u32 report_muted;  // above 0: sema_report drops what it is given (a body typed only to deduce what a candidate returns)
     u32 returns_asked;                  // not 0 while a body is typed only to know what its function returns (deduced_return): what it calls is
                                         //   not used by that, as debug information asks of functions that nothing calls
+    u32 in_pattern;                     // not 0 while a template's own body, or a generic lambda's, is read: it uses only what must be instantiated to
+                                        //   read it (a constexpr function, one whose return type is deduced)
     Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body
                                   //   here: the bodies to instantiate, in the order they were asked for
     HashMap<u32, u64> decltype_lambdas; // a Lambda node written in "decltype(...)" to that decltype's place in
@@ -870,6 +890,7 @@ struct Sema {
     u32 operator_tok;                   // for the next resolve_operator: the operator's token, for the
                                         //   using-directives of the blocks open there. 0: none counted
     bool lookup_no_adl;                 // for the next resolve_call: the name is in parentheses, so they are not
+    bool operator_adl_all;              // with operator_tok: the operands' namespaces are looked in whole, as in a template's instance
     bool lookup_adl_all;                // with lookup_before: the arguments' namespaces are looked in
     QualType adl_extra[8];              // for the next unqualified call's lookup: more types whose namespaces are looked in too (the
     u32 adl_extra_count;                //   function types of an overloaded name given as an argument), taken and cleared by it
@@ -1120,10 +1141,10 @@ bool sema_mangle_constant(Sema* s, u32 decl, Arena* out);
 // `fn`: "?v@?1??f@@YAHXZ@4HA". `type` is its type where the caller knows it ("static auto v =
 // ...", deduced in the body), else 0. False if it has none here (a type not named yet).
 // With `lambda`, one declared in the body of the lambda at that node (in `fn`), named in its
-// call operator as clang names it: "?v@?1???R<lambda_1>@?0??f@@YAHXZ@QEBA?A?<auto>@@XZ@4HA".
+// call operator as clang names it: "?v@?1???R<lambda_1>@?0??f@@YAHXZ@QEBA?A?<auto>@@XZ@4HA". `bind`: Type::b of its class.
 // The name of the template parameter object `arg` (a kArgParamObject) is, "??__N" and its value: written to `out`. False if not known.
 bool sema_mangle_parameter_object(Sema* s, const TArg& arg, Arena* out);
-bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type, Arena* out, u32 lambda = 0);
+bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type, Arena* out, u32 lambda = 0, u32 bind = 0);
 // A line with sema_mangle's name for each function and variable of a namespace or a class that
 // it can name, of each class template's specialization that was instantiated, and of each
 // function template's specialization a call resolved to. For checking against clang's names.

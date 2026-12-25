@@ -1,0 +1,187 @@
+// "C(a, b)" with C's arguments deduced, asked for in a requirement: not by a constructor template that the class's own
+// arguments rule out, nor to a class that no constructor makes of them.
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+template <class... A>
+void show(A... a) {
+    (told(a), ...);
+}
+namespace n0 {
+template <bool B, class T = int>
+struct ei {};
+template <class T>
+struct ei<true, T> {
+    using type = T;
+};
+template <bool B, class T = int>
+using ei_t = typename ei<B, T>::type;
+template <class T>
+T&& dv();
+template <class...>
+using vt = void;
+template <class A, class = void>
+struct isa {
+    static constexpr bool value = false;
+};
+template <class A>
+struct isa<A, vt<typename A::value_type>> {
+    static constexpr bool value = true;
+};
+template <class T>
+struct al {
+    using value_type = T;
+    using size_type = unsigned long long;
+};
+struct Bad {};
+template <class A>
+struct tr {
+    using size_type = unsigned long long;
+};
+template <class T, class A>
+struct V1 {
+    using value_type = T;
+    using allocator_type = A;
+    using size_type = unsigned long long;
+    template <ei_t<isa<A>::value, int> = 0>
+    V1(size_type, const value_type&, const allocator_type&);
+};
+template <class T, class A>
+struct V2 {
+    using value_type = T;
+    using allocator_type = A;
+    template <class I, ei_t<__is_class(I), int> = 0>
+    V2(I, I, const allocator_type&);
+};
+template <class T, class A = al<T>>
+struct V3 {
+    template <class I>
+    V3(I, I);
+};
+template <class I, class A, class = ei_t<__is_pointer(I)>, class = ei_t<isa<A>::value>>
+V3(I, I, A) -> V3<int, A>;
+template <class T, class A>
+struct V4 {
+    using value_type = T;
+    using allocator_type = A;
+    using size_type = typename tr<A>::size_type;
+    V4(size_type, const value_type&, const allocator_type&);
+};
+template <class T, class A = al<T>>
+struct V5 {
+    using value_type = T;
+    using allocator_type = A;
+    template <class I, ei_t<__is_pointer(I), int> = 0>
+    V5(I, I, const allocator_type&);
+};
+template <template <class...> class C, class... A>
+long sx(...);
+template <template <class...> class C, class... A, class = decltype(C(dv<A>()...))>
+char sx(int);
+template <template <class...> class C, class... A>
+constexpr bool dd = sizeof(sx<C, A...>(0)) == 1;
+
+template <class X>
+void f() {
+    show(dd<V1, int*, int*, Bad>, dd<V1, int, int*, al<int>>, dd<V2, int*, int*, Bad>, dd<V2, int*, int*, al<int>>, dd<V3, int*, int*, Bad>, dd<V3, int*, int*, al<int>>,
+         dd<V4, int*, int*, Bad>, dd<V4, int, int*, Bad>, dd<V5, int*, int*, Bad>, dd<V5, int*, int*, al<int>>, dd<V1, int*, int*, al<int*>>);
+}
+void part0() { f<int>(); }
+
+}  // namespace n0
+namespace n1 {
+template <bool B, class T = int>
+struct ei {};
+template <class T>
+struct ei<true, T> {
+    using type = T;
+};
+template <bool B, class T = int>
+using ei_t = typename ei<B, T>::type;
+template <class T>
+T&& dv();
+template <class...>
+using vt = void;
+struct Bad {};
+struct Gd {
+    using value_type = int;
+};
+template <class A, class = void>
+struct isa {
+    static constexpr bool value = false;
+};
+template <class A>
+struct isa<A, vt<typename A::value_type>> {
+    static constexpr bool value = true;
+};
+template <class T, class A = Gd>
+struct W1 {
+    W1(T*);
+};
+template <class I, class A, class = ei_t<isa<A>::value>>
+W1(I, A) -> W1<int, A>;
+template <class T, class A = Gd>
+struct W2 {
+    W2(T*, A);
+};
+template <class I, class A, class = ei_t<isa<A>::value>>
+W2(I, A) -> W2<int, A>;
+template <class T, class A = Gd>
+struct W3 {
+    W3(T*, T, A);
+};
+template <class I, class A, class = ei_t<isa<A>::value>>
+W3(I, A) -> W3<int, A>;
+template <class T, class A = Gd>
+struct W4 {
+    template <class I>
+    W4(I, I);
+};
+template <class I, class A, class = ei_t<isa<A>::value>>
+W4(I, I, A) -> W4<int, A>;
+template <class T, class A = Gd>
+struct W5 {
+    template <class I>
+    W5(I, I);
+    W5(int, int, A);
+};
+template <class I, class A, class = ei_t<isa<A>::value>>
+W5(I, I, A) -> W5<int, A>;
+template <class I, class A, class = ei_t<__is_pointer(I)>, class = ei_t<isa<A>::value>>
+char f1(I, A);
+template <class... X>
+concept k1 = requires { f1(dv<X>()...); };
+template <class T, class A = Gd>
+struct W6 {
+    template <class I>
+    W6(I, I, A);
+};
+template <class I, class A, class = ei_t<isa<A>::value>>
+W6(I, I, A) -> W6<int, A>;
+template <class T, class A = Gd>
+struct W7 {
+    template <class I>
+    W7(I, I, const A&);
+};
+template <class I, class A, class = ei_t<isa<A>::value>>
+W7(I, I, A) -> W7<int, A>;
+template <template <class...> class C, class... A>
+long sx(...);
+template <template <class...> class C, class... A, class = decltype(C(dv<A>()...))>
+char sx(int);
+template <template <class...> class C, class... A>
+constexpr bool dd = sizeof(sx<C, A...>(0)) == 1;
+
+template <class X>
+void f() {
+    show(dd<W1, int*, Bad>, dd<W1, int*, Gd>, dd<W2, int*, Bad>, dd<W2, int*, Gd>, dd<W3, int*, Bad>, dd<W3, int*, Gd>, dd<W4, int*, int*, Bad>, dd<W4, int*, int*, Gd>,
+         dd<W5, int*, int*, Bad>, dd<W5, int*, int*, Gd>, k1<int*, Bad>, k1<int*, Gd>, dd<W6, int*, int*, Bad>, dd<W6, int*, int*, Gd>, dd<W7, int*, int*, Bad>,
+         dd<W7, int*, int*, Gd>);
+}
+void part1() { f<int>(); }
+
+}  // namespace n1
+int run() {
+    n0::part0();
+    n1::part1();
+    return static_cast<int>(answers);
+}

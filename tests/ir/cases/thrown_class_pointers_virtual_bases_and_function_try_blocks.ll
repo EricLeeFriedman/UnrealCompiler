@@ -510,6 +510,18 @@ L0:
 
 $"??1Diamond@@UEAA@XZ" = comdat any
 
+define linkonce_odr dso_local void @"??_DDiamond@@QEAAXXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  call void @"??1Base@@UEAA@XZ"(ptr %this)
+  %t0 = getelementptr inbounds i8, ptr %this, i64 44
+  %t1 = getelementptr inbounds i8, ptr %this, i64 32
+  ret void
+}
+
+$"??_DDiamond@@QEAAXXZ" = comdat any
+
 $"??_R0?AUDiamond@@@8" = comdat any
 
 @"??_R0?AUDiamond@@@8" = linkonce_odr global { ptr, ptr, [14 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [14 x i8] c".?AUDiamond@@\00" }, comdat
@@ -563,7 +575,7 @@ $"_CTA4?AUDiamond@@" = comdat any
 
 $"_TI4?AUDiamond@@" = comdat any
 
-@"_TI4?AUDiamond@@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??1Diamond@@UEAA@XZ" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA4?AUDiamond@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
+@"_TI4?AUDiamond@@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_DDiamond@@QEAAXXZ" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA4?AUDiamond@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
 
 $"??_R0?AUCounted@@@8" = comdat any
 

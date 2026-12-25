@@ -32,6 +32,9 @@
 //       object describes them (IrOptions::prefix_types). With --pch, the image's prefix is that
 //       header's; without, no image is involved.
 //
+//   --check-sources, with --ir: when the module is written, what is written in source files is checked, as
+//       ucc.exe does (SemaOptions::source_files_only). The job line says how long that took ("checked").
+//
 //   --share-index, with --ir: each module's inline functions are made ready to be shared
 //       across its DLL (IrOptions::share_index), and <output file>.share gets their index,
 //       for tools/bench/share_inline.py.
@@ -82,8 +85,9 @@ int main(int argc, char** argv) {
     bool pch_obj = false;           // the prefix's exported functions are in its own object
     u32 prefix_includes = 0;        // --prefix-includes: the prefix is the first n forced includes
     bool share = false;             // with --ir, write <output file>.share (--share-index)
-    u32 warnings = 0;               // -W flags: the sema warnings that are on
+    u64 warnings = 0;               // -W flags: the sema warnings that are on
     u32 strict = 0;                 // --strict: the standard's rules, not clang-cl's (SemaOptions::strict)
+    bool check_sources = false;     // --check-sources: with --ir, the checks of ucc.exe after the module
     bool pch_types = false;         // --pch-types: the first forced include's classes are declared only
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--jobs") == 0 && i + 1 < argc) {
@@ -98,6 +102,8 @@ int main(int argc, char** argv) {
             ir = true;
         } else if (strcmp(argv[i], "--check") == 0) {
             types = true;  // (types every expression of every body, as --types does, for the errors sema reports)
+        } else if (strcmp(argv[i], "--check-sources") == 0) {
+            check_sources = true;
         } else if (strcmp(argv[i], "--strict") == 0) {
             strict = 1;
         } else if (strcmp(argv[i], "--no-debug-info") == 0) {
@@ -283,7 +289,7 @@ int main(int argc, char** argv) {
                 job_ir_options.share_index = &share_arena;
             }
             PpOptions job_options = job.options;
-            job_options.warn_undef = (warnings & kWarnUndef) != 0;
+            job_options.warnings = sema_pp_warnings(warnings);
             job_ir_options.default_libs = job.default_libs;
             if (pch_in != nullptr && pass == 0 && &job == &jobs.data[0] && image_ok) {
                 bool torn = false;
@@ -340,6 +346,8 @@ int main(int argc, char** argv) {
             options.mark_defaulted_values = types ? 0 : 1;
             options.warnings = warnings;
             options.strict = strict;
+            options.source_files_only = check_sources ? 1 : 0;
+            options.main_file = job.options.main_file;
             sema_begin(&sema, &parser, options);
             double analyse_seconds = seconds_since(t1);
             arena_reset(&out_arena);
@@ -349,6 +357,14 @@ int main(int argc, char** argv) {
                           : mangle ? sema_print_mangled(&sema, &out_arena)
                                    : types ? sema_print_expression_types(&sema, &out_arena) : sema_print_layouts(&sema, &out_arena);
             double sema_seconds = seconds_since(t1);
+            double check_seconds = 0;
+            if (ir && check_sources) {
+                auto t2 = std::chrono::steady_clock::now();
+                Temp checking = temp_begin(&trace_arena);
+                sema_print_expression_types(&sema, &trace_arena);
+                temp_end(checking);
+                check_seconds = seconds_since(t2);
+            }
             total_parse += parse_seconds;
             total_sema += sema_seconds;
             total_records += sema.stats.records;
@@ -369,6 +385,7 @@ int main(int argc, char** argv) {
             // Where the time went: the preprocessor's share of parse, and sema_begin's of sema (the
             // rest of sema is the output, which with --ir is the module and the analysis it asks for).
             printf(" pp %.4f begin %.4f", pp_seconds, analyse_seconds);
+            if (check_sources) printf(" checked %.4f", check_seconds);
             printf(" errors %u\n", parser.error_count + pp.error_count + sema.error_count);
             // (Where they are: the preprocessor's, as many as it kept; the first few of the parser's.)
             for (u32 i = 0; i < pp.diags.count; ++i) {

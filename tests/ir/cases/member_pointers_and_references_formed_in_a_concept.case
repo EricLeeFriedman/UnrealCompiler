@@ -1,0 +1,208 @@
+using N = decltype(nullptr);
+template <class A, class B>
+inline constexpr bool sm = __is_same(A, B);
+template <class T>
+T&& dv() noexcept;
+struct S {
+    int d;
+    int f();
+    int g(int);
+};
+struct S2 {};
+struct D : S {};
+struct Pt {
+    S& operator*() const;
+};
+struct Pq {
+    S2& operator*() const;
+};
+struct Pr : private S {};
+template <class F, class A>
+concept m1 = requires { dv<A>().*dv<F>(); };
+template <class F, class A>
+concept m2 = requires { (*dv<A>()).*dv<F>(); };
+template <class F, class A, class... X>
+concept k1 = requires { (dv<A>().*dv<F>())(dv<X>()...); };
+template <class F, class A, class... X>
+concept k2 = requires { ((*dv<A>()).*dv<F>())(dv<X>()...); };
+template <class F, class... X>
+concept k3 = requires { dv<F>()(dv<X>()...); };
+template <class A>
+concept de = requires { *dv<A>(); };
+struct nat {};
+template <class... A>
+nat i6(A&&...);
+template <class F, class A>
+decltype((*dv<A>()).*dv<F>()) i6(F&&, A&&);
+template <class... A>
+nat i7(A&&...);
+template <class F, class... A>
+decltype(dv<F>()(dv<A>()...)) i7(F&&, A&&...);
+template <class... A>
+nat i3(A&&...);
+template <class F, class A, class... X>
+decltype(((*dv<A>()).*dv<F>())(dv<X>()...)) i3(F&&, A&&, X&&...);
+template <class R, class F, class... A>
+struct inv {
+    template <class XF, class... XA>
+    static decltype(i6(dv<XF>(), dv<XA>()...)) t(int);
+    template <class XF, class... XA>
+    static nat t(...);
+    using r = decltype(t<F, A...>(0));
+    enum { v = !sm<r, nat> };
+};
+template <class R, class F, class... A>
+struct in7 {
+    template <class XF, class... XA>
+    static decltype(i7(dv<XF>(), dv<XA>()...)) t(int);
+    template <class XF, class... XA>
+    static nat t(...);
+    using r = decltype(t<F, A...>(0));
+    enum { v = !sm<r, nat> };
+};
+template <class R, class F, class... A>
+struct in3 {
+    template <class XF, class... XA>
+    static decltype(i3(dv<XF>(), dv<XA>()...)) t(int);
+    template <class XF, class... XA>
+    static nat t(...);
+    using r = decltype(t<F, A...>(0));
+    enum { v = !sm<r, nat> };
+};
+struct vb {};
+template <class O, class Y>
+void idf(const O*, const S*);
+template <class T>
+concept ev = requires { (T*)nullptr; };
+template <class T>
+constexpr bool e2 = requires { idf<T, T>((T*)nullptr, (T*)nullptr); };
+template <class T>
+concept e3 = requires { static_cast<T*>(nullptr); };
+template <class T>
+concept e4 = requires { (T&)*(int*)nullptr; };
+template <class T>
+concept e5 = requires { sizeof(T); };
+template <class T>
+concept e6 = requires { typename T::x; };
+template <class T>
+concept e7 = requires(T* p) { p; };
+template <class T>
+concept e8 = requires { (T[3]){}; };
+template <class T>
+concept e9 = requires { reinterpret_cast<T*>(0); };
+using O = int S::*;
+using F = int (S::*)();
+using G = int (S::*)(int);
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told((m1<O, S>));
+    told((m1<O, S2>));
+    told((m1<O, D>));
+    told((m1<O, Pr>));
+    told((m1<O, int>));
+    told((m1<F, S>));
+    told((m1<F, S2>));
+    told((m1<O, N>));
+    told((m1<O, Pt>));
+    told((m1<int, S>));
+    told((m1<N, S>));
+    told((m1<O, const S&>));
+    told((m2<O, S*>));
+    told((m2<O, S2*>));
+    told((m2<O, D*>));
+    told((m2<O, int*>));
+    told((m2<O, double*>));
+    told((m2<O, N>));
+    told((m2<O, void*>));
+    told((m2<O, Pt>));
+    told((m2<O, Pq>));
+    told((m2<O, Pr*>));
+    told((m2<O, int>));
+    told((m2<F, S2*>));
+    told((k1<F, S>));
+    told((k1<F, S, int>));
+    told((k1<F, S2>));
+    told((k1<G, S>));
+    told((k1<G, S, int>));
+    told((k1<G, S, S2>));
+    told((k1<F, const S>));
+    told((k1<O, S>));
+    told((k1<O, S, int>));
+    told((k2<F, S*>));
+    told((k2<F, S*, int>));
+    told((k2<F, S2*>));
+    told((k2<F, int*>));
+    told((k2<F, N>));
+    told((k2<G, D*, int>));
+    told((k2<G, Pt, int>));
+}
+static void part1() {
+    told((k2<G, Pq, int>));
+    told((k2<F, const S*>));
+    told((k2<F, int>));
+    told((k3<O, S>));
+    told((k3<O, S, int>));
+    told((k3<F, S>));
+    told(k3<int (*)(), int>);
+    told(k3<int (*)()>);
+    told(k3<N>);
+    told(k3<S>);
+    told((k3<S, int>));
+    told(de<N>);
+    told(de<void*>);
+    told(de<int>);
+    told(de<int*>);
+    told(de<S>);
+    told(de<Pt>);
+    told(de<O>);
+    told(de<int[2]>);
+    told(de<int()>);
+    told((inv<void, O, S*>::v));
+    told((inv<void, O, S2*>::v));
+    told((inv<void, O, int*>::v));
+    told((inv<void, O, N>::v));
+    told((inv<void, O, S*, int>::v));
+    told((in7<void, O, S2*>::v));
+    told((in7<void, O, S, int>::v));
+    told(in7<void, int (*)(int), int>::v);
+    told((in7<void, O>::v));
+    told((in3<void, F, S2*>::v));
+    told((in3<void, F, S*>::v));
+    told((in3<void, F, S*, int>::v));
+    told((in3<void, O, S2*>::v));
+    told((in3<void, O, S, int>::v));
+    told(ev<int>);
+    told(ev<int&>);
+    told(ev<const int>);
+    told(ev<int()>);
+    told(ev<int() const>);
+    told(ev<void>);
+}
+static void part2() {
+    told(ev<int[2]>);
+    told(ev<int[]>);
+    told(e2<int&>);
+    told(e2<S>);
+    told(e2<const S>);
+    told(e3<int&>);
+    told(e3<int>);
+    told(e4<int&>);
+    told(e4<void>);
+    told(e5<void>);
+    told(e5<int()>);
+    told(e5<int[]>);
+    told(e5<int&>);
+    told(e6<int>);
+    told(e7<int&>);
+    told(e7<int>);
+    told(e9<int&>);
+    told(e9<void>);
+}
+int run() {
+    part0();
+    part1();
+    part2();
+    return static_cast<int>(answers);
+}

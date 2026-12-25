@@ -119,6 +119,13 @@ QualType type_array(Sema* s, QualType element, u64 bound, bool incomplete) {
     return make(s, TypeKind::Array, Builtin::None, flags, element, b, 0, nullptr, 0, c);
 }
 
+QualType without_quals(Sema* s, QualType type, u32 remove) {
+    const QualType whole = canonical(s, type);
+    const Type t = type_of(s, whole);
+    if (t.kind != TypeKind::Array) return whole & ~remove;
+    return type_array(s, without_quals(s, t.a, remove), t.b, (t.flags & kTypeIncomplete) != 0);
+}
+
 QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count, u16 flags, u32 d) {
     // The canonical type has no sugar, and no top-level qualifiers on its parameters.
     bool sugared = canonical(s, ret) != ret;
@@ -609,6 +616,48 @@ void sema_destroy(Sema* s) {
 
 enum : u32 { kMaxDiags = 256 };
 
+// The -W flag a warning comes under, for "#pragma clang diagnostic ignored"; 0 for one that is under none.
+static u64 warning_bit(DiagCode code) {
+    switch (code) {
+        case DiagCode::UnusedVariable: return kWarnUnusedVariable;
+        case DiagCode::UnusedButSetVariable: return kWarnUnusedButSetVariable;
+        case DiagCode::UnusedButSetParameter: return kWarnUnusedButSetParameter;
+        case DiagCode::UnusedParameter: return kWarnUnusedParameter;
+        case DiagCode::UnusedLabel: return kWarnUnusedLabel;
+        case DiagCode::UnusedExpressionResult: return kWarnUnusedValue;
+        case DiagCode::UnusedResult: return kWarnUnusedResult;
+        case DiagCode::UnusedComparison: return kWarnUnusedComparison;
+        case DiagCode::SignCompare: return kWarnSignCompare;
+        case DiagCode::FallsOffEnd: return kWarnReturnType;
+        case DiagCode::AssignmentAsCondition: return kWarnParentheses;
+        case DiagCode::DanglingElse: return kWarnParentheses;
+        case DiagCode::ReorderCtor: return kWarnReorder;
+        case DiagCode::DeleteNonVirtualDtor: return kWarnDeleteNonVirtualDtor;
+        case DiagCode::DeleteAbstractNonVirtualDtor: return kWarnDeleteAbstractNonVirtualDtor;
+        case DiagCode::ShadowedLocal: return kWarnShadow;
+        case DiagCode::ShadowedMember: return kWarnShadow;
+        case DiagCode::ShadowedGlobal: return kWarnShadow;
+        case DiagCode::ImplicitFallthrough: return kWarnImplicitFallthrough;
+        case DiagCode::BaseInaccessible: return kWarnInaccessibleBase;
+        case DiagCode::IgnoredFunctionAttribute: return kWarnIgnoredAttributes;
+        case DiagCode::InfiniteRecursion: return kWarnInfiniteRecursion;
+        case DiagCode::ReturnStackAddress: return kWarnReturnStackAddress;
+        case DiagCode::SizeofPointerMemaccess: return kWarnSizeofPointerMemaccess;
+        case DiagCode::DynamicClassMemaccess: return kWarnDynamicClassMemaccess;
+        case DiagCode::SelfAssign: return kWarnSelfAssign;
+        case DiagCode::MismatchedNewDelete: return kWarnMismatchedNewDelete;
+        case DiagCode::RangeLoopConstruct: return kWarnRangeLoopConstruct;
+        case DiagCode::OverloadedVirtual: return kWarnOverloadedVirtual;
+        case DiagCode::ZeroDivisor: return kWarnDivisionByZero;
+        case DiagCode::ShiftPastWidth: return kWarnShiftCountOverflow;
+        case DiagCode::StringPlusInt: return kWarnStringPlusInt;
+        case DiagCode::EmptyBody: return kWarnEmptyBody;
+        case DiagCode::DeprecatedCopy: return kWarnDeprecated;
+        case DiagCode::DeprecatedDeclaration: return kWarnDeprecatedDeclarations;
+        default: return 0;
+    }
+}
+
 void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
     if (s->report_muted != 0) return;
     // A name made by ## has no place of its own (its spelling is in scratch text): the diagnostic goes
@@ -617,6 +666,7 @@ void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
     // A warning in a system header is not the project's to fix (clang does the same).
     // (Narrowing is a warning of clang's that is an error unless told otherwise.)
     if ((severity == DiagSeverity::Warning || code == DiagCode::NarrowingConversion) && tok < s->p->toks.count && pp_in_system_header(s->p->pp, s->p->toks.data[tok].loc)) return;
+    if (severity == DiagSeverity::Warning && (parse_warnings_off_at(s->p, tok) & warning_bit(code))) return;
     if (s->diags.arena == nullptr) s->diags.init(&s->arena);
     if (s->diags.count >= kMaxDiags) return;
     for (u32 i = 0; i < s->diags.count; ++i) {
@@ -860,6 +910,21 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UndeclaredLabel: return "goto names a label that is not in the function";
         case DiagCode::MultipleDefaults: return "a switch with more than one default label";
         case DiagCode::LabelRedefined: return "a label of this name is already in the function";
+        case DiagCode::AssignmentAsCondition: return "an assignment used as a condition: \"==\" may have been meant";
+        case DiagCode::InfiniteRecursion: return "every way through this function calls it again";
+        case DiagCode::ReturnStackAddress: return "the address of a local variable is returned";
+        case DiagCode::SizeofPointerMemaccess: return "the size is of the pointer, not of what it points to";
+        case DiagCode::DynamicClassMemaccess: return "a memory function over an object with a vtable";
+        case DiagCode::SelfAssign: return "a variable assigned to itself";
+        case DiagCode::MismatchedNewDelete: return "what \"new[]\" made is for \"delete[]\", and what \"new\" made for \"delete\"";
+        case DiagCode::RangeLoopConstruct: return "the loop variable copies each element: a reference would not";
+        case DiagCode::OverloadedVirtual: return "a function that hides a virtual function of a base";
+        case DiagCode::ZeroDivisor: return "division by zero";
+        case DiagCode::ShiftPastWidth: return "a shift by at least the width of the type";
+        case DiagCode::StringPlusInt: return "adding a number to a string literal does not append to it";
+        case DiagCode::EmptyBody: return "a \";\" alone as the body of an \"if\" or \"switch\"";
+        case DiagCode::DanglingElse: return "an else that can be read as belonging to either of two ifs";
+        case DiagCode::FallsOffEnd: return "a function that returns a value can reach its end without returning one";
         case DiagCode::ReturnWithoutValue: return "a return statement with no value in a function that does not return void";
         case DiagCode::NonStaticMemberTemplate: return "a non-static data member declared as a template";
         case DiagCode::OperatorAsParameterName: return "an operator used as the name of a parameter";
@@ -921,6 +986,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UnusedParameter: return "unused parameter";
         case DiagCode::UnusedButSetVariable: return "a local variable is given values that are never read";
         case DiagCode::UnusedComparison: return "the result of this comparison is thrown away";
+        case DiagCode::ReorderCtor: return "a member or base is initialized after one that is declared later";
         case DiagCode::DeleteNonVirtualDtor: return "deleting a class that has virtual functions but no virtual destructor, which may be a class derived from it";
         case DiagCode::DeleteAbstractNonVirtualDtor: return "deleting an abstract class that has no virtual destructor";
         case DiagCode::ShadowedLocal: return "this declaration hides a local variable or parameter";

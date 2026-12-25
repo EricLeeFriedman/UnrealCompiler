@@ -1,0 +1,24 @@
+// "using Mixin<Typed<T>, Ptr<T>>::find;" where another base has a base of the same template: the class that the arguments name, also
+// where the ">>" that ends them closes two lists.
+template <class D, class E> struct Mixin {
+    typedef E Item;
+    E find(int at) const { return E{static_cast<const D*>(this)->first() + at}; }
+    int all() const { return static_cast<const D*>(this)->first() * int(sizeof(E)); }
+};
+struct Any { int value; };
+template <class T> struct Ptr { long long value; };
+struct List : Mixin<List, Any> { int first() const { return 3; } };
+template <class T, class I> struct TypedBase : I, Mixin<TypedBase<T, I>, Ptr<T>> {
+    using Mixin<TypedBase<T, I>, Ptr<T>>::find;
+    using Mixin<TypedBase<T, I>, Ptr<T>>::all;
+    using typename Mixin<TypedBase<T, I>, Ptr<T>>::Item;
+    Item second() const { return Item{first_of_mixin()}; }
+    int first_of_mixin() const { return 40; }
+    int first() const { return 50; }
+};
+template <class T, class I> struct Typed : TypedBase<T, I> {};
+int run() {
+    Typed<char, List> list;
+    Ptr<char> found = list.find(2);
+    return int(found.value) + list.all() * 100 + int(sizeof(list.second())) * 100000;
+}

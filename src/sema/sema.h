@@ -874,6 +874,8 @@ struct Sema {
     Array<u64> operator_result_words;    // those answers, each in as many words as it takes
     HashMap<u64, u32> constructor_results;  // the same of resolve_constructor's, for those chosen: a hash of the class, of how it
                                             // is made and of each argument, in operator_result_words too
+    HashMap<u32, u32> early_models;    // by tag_key of a class named in Parser::early_members: 2 if its members' pointers are the general
+                                       //   ones, 1 if they are as its definition says (or while that is asked)
     HashMap<u64, u64> models;           // a hash of a concept class and template arguments to what
                                         //   requires_member_models said of them, + 1
     u32 lookup_block_using;             // for the next resolve_call: the using-declaration inside the calling function

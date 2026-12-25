@@ -1,0 +1,234 @@
+template <class T>
+T&& dv() noexcept;
+template <class A, class B>
+inline constexpr bool sm = __is_same(A, B);
+using nul = decltype(nullptr);
+template <class A, class B>
+concept conv = __is_convertible(A, B) && requires { static_cast<B>(dv<A>()); };
+template <class A, class B>
+concept sc = requires { static_cast<B>(dv<A>()); };
+template <class A, class B>
+concept fc = requires { (B)(dv<A>()); };
+template <class A, class B>
+int cc() {
+    return conv<A, B> * 8 + conv<const A, B> * 4 + conv<A, const B> * 2 + conv<const A, const B> + 16 * __is_convertible(A, B) + 32 * sc<A, B> + 64 * fc<A, B>;
+}
+template <class T>
+concept di = requires {
+    T();
+    T{};
+    ::new T;
+};
+template <class T>
+concept di1 = requires { T(); };
+template <class T>
+concept di2 = requires { T{}; };
+template <class T>
+concept di3 = requires { ::new T; };
+template <class T>
+concept di4 = requires { new T(); };
+template <class T>
+int dd() {
+    return di1<T> + 2 * di2<T> + 4 * di3<T> + 8 * di4<T> + 16 * di1<const T> + 32 * di2<const T> + 64 * di3<const T> + 128 * di4<const T> + 256 * __is_constructible(T) +
+           512 * di3<volatile T> + 1024 * di3<const volatile T>;
+}
+struct Em {};
+struct NC {
+    NC(const NC&) = delete;
+};
+class PDt {
+    ~PDt();
+
+   public:
+    PDt();
+};
+class PCt {
+    PCt();
+};
+struct Sc {
+    int a;
+};
+struct Si {
+    int a = 1;
+};
+struct Ud {
+    Ud() {}
+    int a;
+};
+struct Dd {
+    ~Dd() = delete;
+};
+struct Ed {
+    explicit Ed();
+};
+struct Edv {
+    explicit Edv(int = 0);
+};
+struct Dc {
+    Dc() = delete;
+};
+struct Dcc {
+    const int a;
+};
+struct Dcr {
+    int& r;
+};
+struct Da {
+    Da(int);
+};
+struct Db {
+    Da a;
+};
+struct Mv {
+    Mv() = default;
+    Mv(Mv&&) = default;
+};
+union U1 {
+    Da d;
+};
+struct Ab {
+    virtual void f() = 0;
+};
+struct Vt {
+    virtual void f();
+};
+struct Bc {
+    Bc(int = 0) {}
+    const int k = 2;
+};
+enum class Es { x };
+enum Eu { y };
+struct In;
+template <class T>
+struct ET {
+    explicit ET(T) {}
+};
+struct IT {
+    IT(int);
+};
+struct FC {
+    operator int();
+};
+struct EC {
+    explicit operator int();
+};
+using F = void();
+struct S {
+    int m;
+    int f();
+    int g(int);
+    int h(double) const;
+    int k() &;
+    int l() const&;
+    int n() volatile&;
+    int o() &&;
+    int p() const&&;
+};
+struct S2 {};
+struct SD : S {};
+template <class T>
+struct up {
+    T& operator*() const;
+    T* operator->() const;
+};
+template <class M, class O, class... A>
+concept ip = requires { ((*dv<O>()).*dv<M>())(dv<A>()...); };
+template <class M, class O, class... A>
+concept ir = requires { (dv<O>().*dv<M>())(dv<A>()...); };
+template <class M, class O>
+concept mr = requires { dv<O>().*dv<M>(); };
+template <class M, class O>
+concept mp = requires { (*dv<O>()).*dv<M>(); };
+template <class M, class O, class... A>
+concept ap = requires { (dv<O>()->*dv<M>())(dv<A>()...); };
+template <class M, class... A>
+int im() {
+    return ip<M, S*, A...> + 2 * ip<M, const S*, A...> + 4 * ip<M, S2*, A...> + 8 * ir<M, S, A...> + 16 * ir<M, S&, A...> + 32 * ir<M, const S&, A...> +
+           64 * ir<M, S2, A...> + 128 * ip<M, SD*, A...> + 256 * ir<M, SD, A...> + 512 * ip<M, up<S>, A...> + 1024 * ip<M, int*, A...> + 2048 * ip<M, nul, A...> +
+           4096 * ip<M, int, A...> + 8192 * ap<M, S*, A...> + 16384 * ap<M, S2*, A...> + 32768 * ap<M, const S*, A...> + 65536 * ap<M, int*, A...> +
+           131072 * ip<M, volatile S*, A...>;
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(cc<F, F>());
+    told(cc<F, F&>());
+    told(cc<F, F*>());
+    told(cc<F&, F&>());
+    told(cc<F&, F*>());
+    told(cc<nul, nul>());
+    told(cc<nul, int*>());
+    told(cc<int[3], int[3]>());
+    told(cc<int[3], int*>());
+    told(cc<int[3], int(&)[3]>());
+    told(cc<int(&)[3], int(&)[3]>());
+    told(cc<int[3], int(&&)[3]>());
+    told(cc<int, void>());
+    told(cc<void, void>());
+    told(cc<void, int>());
+    told(cc<NC, NC&>());
+    told(cc<NC&, NC&>());
+    told(cc<NC, const NC&>());
+    told(cc<const int&, ET<int>>());
+    told(cc<int, ET<int>>());
+    told(cc<int, IT>());
+    told(cc<FC, int>());
+    told(cc<EC, int>());
+    told(cc<Eu, int>());
+    told(cc<SD*, S*>());
+    told(cc<S, SD>());
+    told(cc<SD, S>());
+    told(cc<const S&, S&>());
+    told(cc<int S::*, int SD::*>());
+    told(cc<In*, void*>());
+    told(cc<Em, Em>());
+    told(cc<PDt, PDt>());
+    told(cc<int, PDt>());
+    told(cc<double, float>());
+    told(cc<int*, bool>());
+    told(dd<int>());
+    told(dd<int*>());
+    told(dd<Em>());
+    told(dd<PDt>());
+    told(dd<Sc>());
+}
+static void part1() {
+    told(dd<Si>());
+    told(dd<Ud>());
+    told(dd<Ed>());
+    told(dd<Edv>());
+    told(dd<Dcr>());
+    told(dd<Mv>());
+    told(dd<Ab>());
+    told(dd<Vt>());
+    told(dd<Bc>());
+    told(dd<Es>());
+    told(dd<Eu>());
+    told(dd<int S::*>());
+    told(dd<nul>());
+    told(im<decltype(&S::f)>());
+    told(im<decltype(&S::g), int>());
+    told(im<decltype(&S::g)>());
+    told(im<decltype(&S::h), int>());
+    told(im<decltype(&S::k)>());
+    told(im<decltype(&S::l)>());
+    told(im<decltype(&S::n)>());
+    told(im<decltype(&S::o)>());
+    told(im<decltype(&S::p)>());
+    told((mr<int S::*, S>));
+    told((mr<int S::*, S2>));
+    told((mr<int S::*, int>));
+    told((mr<int S::*, const S&>));
+    told((mp<int S::*, S2*>));
+    told((mp<int S::*, int*>));
+    told((mp<int S::*, up<S>>));
+    told((mp<int S::*, nul>));
+    told((mr<int S::*, S*>));
+    told((mr<int, S>));
+}
+int run() {
+    part0();
+    part1();
+    return static_cast<int>(answers);
+}

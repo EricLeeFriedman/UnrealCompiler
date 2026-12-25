@@ -1,0 +1,132 @@
+template <class T>
+T&& dv() noexcept;
+template <class T>
+concept bt = __is_convertible(T, bool);
+inline constexpr auto s1 = []<class T, class U>(const T& t, const U& u)
+    requires requires {
+        { t < u } -> bt;
+        { u < t } -> bt;
+    }
+{
+    return t < u ? -1 : u < t ? 1 : 0;
+};
+inline constexpr auto s2 = []<class T, class U>(const T& t, const U& u)
+    requires requires {
+        { t < u } -> bt;
+        { u < t } -> bt;
+    }
+{ return 1; };
+inline constexpr auto s3 = []<class T>(const T& t)
+    requires requires { t < t; }
+{ return 1; };
+inline constexpr auto s4 = []<class T>(const T& t)
+    requires bt<T>
+{ return 1; };
+inline constexpr auto s5 = [](const auto& t)
+    requires requires { t < t; }
+{ return 1; };
+inline constexpr auto s6 = []<class T>
+    requires bt<T>
+(const T& t) { return 1; };
+inline constexpr auto s7 = []<bt T>(const T& t) { return 1; };
+inline constexpr auto s8 = [](bt auto t) { return 1; };
+#define D(n, ...)                                        \
+    template <class T>                                   \
+    using sr##n = decltype(__VA_ARGS__);                 \
+    template <class T>                                   \
+    sr##n<T> c##n##_(const T&);                          \
+    template <class T>                                   \
+    concept k##n = requires(const T& t) { c##n##_(t); }; \
+    template <class T>                                   \
+    concept l##n = requires { typename sr##n<T>; };      \
+    template <class T>                                   \
+    concept h##n = requires { __VA_ARGS__; };
+D(1, s1(dv<T&>(), dv<T&>()))
+D(2, s2(dv<T&>(), dv<T&>())) D(3, s3(dv<T&>())) D(4, s4(dv<T&>())) D(5, s5(dv<T&>())) D(6, s6(dv<T&>())) D(7, s7(dv<T&>())) D(8, s8(dv<T&>())) struct Nc {};
+struct Lt {
+    bool operator<(const Lt&) const;
+};
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(k1<Nc>);
+    told(k1<int>);
+    told(k1<Lt>);
+    told(l1<Nc>);
+    told(l1<int>);
+    told(l1<Lt>);
+    told(h1<Nc>);
+    told(h1<int>);
+    told(h1<Lt>);
+    told(k2<Nc>);
+    told(k2<int>);
+    told(k2<Lt>);
+    told(l2<Nc>);
+    told(l2<int>);
+    told(l2<Lt>);
+    told(h2<Nc>);
+    told(h2<int>);
+    told(h2<Lt>);
+    told(k3<Nc>);
+    told(k3<int>);
+    told(k3<Lt>);
+    told(l3<Nc>);
+    told(l3<int>);
+    told(l3<Lt>);
+    told(h3<Nc>);
+    told(h3<int>);
+    told(h3<Lt>);
+    told(k4<Nc>);
+    told(k4<int>);
+    told(k4<Lt>);
+    told(l4<Nc>);
+    told(l4<int>);
+    told(l4<Lt>);
+    told(h4<Nc>);
+    told(h4<int>);
+    told(h4<Lt>);
+    told(k5<Nc>);
+    told(k5<int>);
+    told(k5<Lt>);
+    told(l5<Nc>);
+}
+static void part1() {
+    told(l5<int>);
+    told(l5<Lt>);
+    told(h5<Nc>);
+    told(h5<int>);
+    told(h5<Lt>);
+    told(k6<Nc>);
+    told(k6<int>);
+    told(k6<Lt>);
+    told(l6<Nc>);
+    told(l6<int>);
+    told(l6<Lt>);
+    told(h6<Nc>);
+    told(h6<int>);
+    told(h6<Lt>);
+    told(k7<Nc>);
+    told(k7<int>);
+    told(k7<Lt>);
+    told(l7<Nc>);
+    told(l7<int>);
+    told(l7<Lt>);
+    told(h7<Nc>);
+    told(h7<int>);
+    told(h7<Lt>);
+    told(k8<Nc>);
+    told(k8<int>);
+    told(k8<Lt>);
+    told(l8<Nc>);
+    told(l8<int>);
+    told(l8<Lt>);
+    told(h8<Nc>);
+    told(h8<int>);
+    told(h8<Lt>);
+}
+int run() {
+    part0();
+    part1();
+    return static_cast<int>(answers);
+}

@@ -1638,7 +1638,8 @@ enum class Bound : u8 {
     RRef,   // a "T&&"
 };
 // class_conversion_to for an object of an unrelated class `to` (`from`: a reference to it, or its class where it is an lvalue),
-// but 0 where a constructor of `to` is better than each conversion function.
+// but 0 where a constructor of `to` is better than each conversion function, or where the one chosen gives an object of a derived class.
+// (`to` with the qualifiers of what a reference refers to, where they are known.)
 u32 class_converter(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too, Bound bound);
 bool class_conversion_deleted(Sema* s, QualType object, QualType to, bool explicit_too);
 // The constructor or conversion function that `value` is converted to `to` by, implicitly or, `explicit_too`, not: 0 where none is or it
@@ -1664,8 +1665,13 @@ bool field_is_property(Sema* s, u32 decl);
 // Whether "T x = object;" of a class T is ambiguous: a constructor of T and a conversion function of the object's class make it, and
 // neither is better. The same of "const T& x = object;" and "T&& x = object;".
 bool class_made_two_ways(Sema* s, const Expr& object, QualType to);
-u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst);
-u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, u32* inst);
+// Whether one of the class's conversion functions, the best of them and public, gives what `to` is made of or bound to, a class or a
+// reference to one that no constructor makes of the object. False too where that is not told.
+bool class_given(Sema* s, const Expr& object, QualType to);
+// The conversion function of `from` that gives an object of a class derived from `to` where class_converter finds none: by reference, or
+// by value.
+u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst, bool explicit_too, Bound bound);
+u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, u32* inst, bool explicit_too, Bound bound);
 // "template <class T> operator Box<T>() const;": conversion function template `tmpl`, a member
 // in `parent`, with its arguments deduced from the class `to` that is wanted. 1 with the
 // instance, 0 if it does not convert to that, -1 if that is not decided.

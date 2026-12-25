@@ -12925,7 +12925,7 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
             // ("const T& t(s);": an explicit conversion function too, [over.match.ref].)
             u32 inst = 0;
             const QualType given = type_reference(s, canonical(s, value.type), value.category != kLvalue);
-            if (class_converter(s, given, canonical(s, to.a) & ~kQualMask, &inst, true, to.kind == TypeKind::RValueRef ? Bound::RRef : Bound::LRef) != 0) return;
+            if (class_converter(s, given, canonical(s, to.a), &inst, true, to.kind == TypeKind::RValueRef ? Bound::RRef : Bound::LRef) != 0) return;
         }
         if (returned && to_reference && value.category == kLvalue && to.kind == TypeKind::RValueRef) return;  // (it may be taken as an rvalue)
         return sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
@@ -15225,7 +15225,7 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
             if (a.category == kLvalue || b.category == kLvalue) {
                 auto gives_lvalue_of = [&](const Expr& from, QualType to) {
                     u32 found_inst = 0;
-                    u32 fn = class_conversion_to_base(s, from.type, to & ~kQualMask, (qt_quals(canonical(s, from.type)) & kQualConst) != 0, &found_inst);
+                    u32 fn = class_conversion_to_base(s, from.type, to, (qt_quals(canonical(s, from.type)) & kQualConst) != 0, &found_inst, false, Bound::LRef);
                     if (fn == 0) return false;
                     QualType target = conversion_target(s, fn, found_inst);
                     if (target == 0 || is_unresolved(s, target)) return false;
@@ -18230,6 +18230,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 if (made >= 0) return made;
             }
             Expr to = type_expr(t, node, 0);
+            if (t->invalid) return 0;
             if (from.type == 0 || to.type == 0) return -1;
             if ((canonical(s, from.type) & ~kQualMask) == (canonical(s, to.type) & ~kQualMask)) {
                 // (Of a class, another object: not of one that cannot be copied.)
@@ -18245,7 +18246,10 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 canonical_type(s, target).kind != TypeKind::Record && (class_conversion_ambiguous(s, from.type, target) || class_made_two_ways(s, from, target))) {
                 return 0;
             }
-            if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind != TypeKind::Record && expr_converts(s, from, target) == 1) return 1;
+            if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind != TypeKind::Record &&
+                (expr_converts(s, from, target) == 1 || class_given(s, from, target))) {
+                return 1;
+            }
             // (A number or a pointer from an object of a class, by a conversion function to it,
             // an explicit one too: "static_cast<uint64_t>(n)" of _Signed128.)
             u32 converter_inst = 0;
@@ -18271,7 +18275,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 if (constructor_barred(t, made_result)) return 0;
                 // (An aggregate: where its first element takes the value.)
                 if (made == Overload::Chosen && made_result.implicit == kImplicitAggregate) return end_barred(t, target) ? 0 : object_made(t, target, Form::Parens, operand, depth);
-                if (made == Overload::Chosen) return 1;
+                if (made == Overload::Chosen) return made_result.deleted_arg ? 0 : 1;
+                if (made == Overload::Unknown && made_result.why == kWhyAmbiguous && made_result.surely_ambiguous) return 0;
                 // (Or by a conversion function of the value's class to it, an explicit one
                 // too, "static_cast<strong_ordering>(weird)" of "explicit operator Ordering()".)
                 u32 made_inst = 0;
@@ -18534,7 +18539,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 if (made == Overload::Chosen && made_result.implicit == kImplicitAggregate && class_constructible_from(s, canonical(s, written) & ~kQualMask, from) == 0) return 0;
                 if (constructor_barred(t, made_result) || (made == Overload::Chosen && by_value_copy_impossible(s, made_result, &from, 1))) return 0;
                 if (made == Overload::Chosen) return 1;
-                if (made == Overload::None) return 0;
+                if (made == Overload::None || (made == Overload::Unknown && made_result.why == kWhyAmbiguous && made_result.surely_ambiguous)) return 0;
             }
             if (from.type != 0 && !is_unresolved(s, from.type) && written != 0 && !is_unresolved(s, written) && canonical_type(s, from.type).kind == TypeKind::Record) {
                 // (A number, a pointer or an enumeration from an object of a class, "int(x)": only by a conversion
@@ -20738,6 +20743,27 @@ OverloadResult through_conversion(Sema* s, QualType type, OverloadResult r) {
     return none;
 }
 
+// Whether the constructor `r` of the class `self`, chosen for "T(source)" of an object of another class, is called with what a conversion
+// function gives, a reference or an object of a derived class; where that is a T, it is the object itself and none is called.
+static bool called_with_converted(Sema* s, QualType self, const OverloadResult& r, const Expr& source) {
+    if (r.kind != Overload::Chosen || r.worst != 3 || r.implicit != kImplicitNone || canonical_type(s, source.type).kind != TypeKind::Record) return false;
+    u32 fn = r.converter;
+    u32 inst = r.converter_inst;
+    if (!r.weighed) {
+        const QualType chosen = expr_decl_type(s, r.decl, r.inst);
+        const Type ft = chosen != 0 && !is_unresolved(s, chosen) ? canonical_type(s, chosen) : Type{};
+        const Type first = ft.kind == TypeKind::Function && ft.c != 0 ? canonical_type(s, s->type_lists.data[ft.b]) : Type{};
+        if ((first.kind != TypeKind::LValueRef && first.kind != TypeKind::RValueRef) || (canonical(s, first.a) & ~kQualMask) != self) return false;
+        const QualType from = type_reference(s, canonical(s, source.type), source.category != kLvalue);
+        fn = class_converter(s, from, canonical(s, first.a), &inst, false, first.kind == TypeKind::RValueRef ? Bound::RRef : Bound::LRef);
+        if (fn == 0) return true;
+    }
+    const QualType given = fn != 0 ? conversion_target(s, fn, inst) : 0;
+    if (given == 0 || is_unresolved(s, given)) return false;
+    const TypeKind kind = canonical_type(s, given).kind;
+    return kind == TypeKind::LValueRef || kind == TypeKind::RValueRef;
+}
+
 // Whether the Construct node `node`, "T(a, b)", has a list in braces among several arguments
 // or one argument that is a list given to a constructor in parentheses, "T({a, b})".
 static bool construct_has_list(const Parser* p, u32 node) {
@@ -21110,6 +21136,8 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 }
                 // "T(a)" with one argument is a conversion like "T x = a", explicit ones included.
                 OverloadResult r = resolve_constructor(s, type, args, argc, false, false);
+                // (Where what converts it gives a reference, a constructor is called with that.)
+                if (argc == 1 && called_with_converted(s, self, r, args[0])) return r;
                 return argc == 1 ? through_conversion(s, type, r) : r;
             }
             args[argc++] = made;

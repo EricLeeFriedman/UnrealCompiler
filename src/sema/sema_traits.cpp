@@ -1642,6 +1642,8 @@ static Answer converts_unchecked(Sema* s, QualType from, QualType to, Why* why) 
             Expr value = expr_of_declared(s, from, false);
             int judged = value.type != 0 ? expr_converts(s, value, ct) : -1;
             if (judged == 1 && class_made_two_ways(s, value, ct)) return Answer::No;
+            // (Bound to an object of a derived class that a function returns, which overload choice does not see.)
+            if (judged == 0 && value.type != 0 && class_given(s, value, ct)) return Answer::Yes;
             return judged < 0 ? Answer::Unknown : answer(judged == 1);
         }
         if (tt.kind == TypeKind::LValueRef && !const_ref) return Answer::No;
@@ -1667,7 +1669,7 @@ static Answer converts_unchecked(Sema* s, QualType from, QualType to, Why* why) 
                 Expr value = expr_of_declared(s, from, false);
                 int judged = value.type != 0 ? expr_converts(s, value, ct) : -1;
                 if (judged == 1 && converted_object_not_copied(s, plain_to, from, false, why)) return Answer::No;
-                if (judged == 1) {
+                if (judged == 1 && !class_given(s, value, ct)) {
                     // (A constructor and a conversion function that take it alike: neither is chosen.)
                     const OverloadResult r = resolve_constructor(s, plain_to, &value, 1, true, false);
                     if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous) return Answer::No;
@@ -4373,6 +4375,10 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                     u32 converter_inst = 0;
                     QualType given_class = given.kind == TypeKind::LValueRef || given.kind == TypeKind::RValueRef ? canonical(s, given.a) : canonical(s, types[1]);
                     by_conversion_function = class_conversion_to(s, given_class, t0 & ~kQualMask, &converter_inst, true) != 0;
+                    // (Or an object of a class derived from it.)
+                    if (!by_conversion_function) {
+                        by_conversion_function = expr_converts(s, expr_of_declared(s, types[1], false), type_reference(s, canonical(s, t0) | kQualConst, false)) == 1;
+                    }
                     // (Or one derived from it: its copy or move constructor binds the base part.)
                     bool derived = false;
                     Why base_why = Why::None;
@@ -4545,7 +4551,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                     OverloadResult chosen = given.type != 0 ? constructors_for(s, t0 & ~kQualMask, &given, 1, false, false, true) : OverloadResult{};
                     // (None where every constructor was seen and none takes it, or the one chosen
                     // is deleted or not public: no.)
-                    Answer usable = chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone ? Answer::Yes : chosen_constructor(s, chosen, s->access_inside == 0);
+                    Answer usable = chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone ? answer(!chosen.deleted_arg) : chosen_constructor(s, chosen, s->access_inside == 0);
                     // (Two constructors that take it alike, surely: none is chosen.)
                     if (chosen.kind == Overload::Unknown && chosen.why == kWhyAmbiguous && chosen.surely_ambiguous) usable = Answer::No;
                     // (An object of another class whose conversion function makes one, an explicit one

@@ -15214,6 +15214,42 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
     return base_conversion_barred(s, Entity{tp.a, tp.d}, Entity{fp.a, fp.d}) ? -1 : 1;
 }
 
+// Where a class template's arguments are deduced for "C{a, b}" or "C(a, b)" and the class made is `type`: 0 if every constructor of the
+// instance was seen and none takes the arguments ("extents{i, ConvertibleToInt<int, no>, i}", whose constructor needs them to
+// convert without throwing), -1 if not told. `first` is the first argument.
+static int deduced_type_made(Typer* t, QualType type, u32 first, bool braces) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (is_unresolved(s, type)) return -1;
+    const QualType cls = canonical(s, type) & ~kQualMask;
+    if (canonical_type(s, cls).kind != TypeKind::Record) return -1;
+    Expr given[8] = {};
+    u32 count = 0;
+    auto add = [&](u32 arg) -> bool {
+        if (count == 8 || p->nodes.data[arg].kind == NodeKind::InitList || p->nodes.data[arg].kind == NodeKind::Designator) return false;
+        Expr e = type_expr(t, arg, 0);
+        if (e.type == 0 || is_unresolved(s, e.type)) return false;
+        given[count++] = e;
+        return true;
+    };
+    for (u32 arg = first; arg != 0; arg = p->nodes.data[arg].next) {
+        if (p->nodes.data[arg].kind != NodeKind::Pack) {
+            if (!add(arg)) return -1;
+            continue;
+        }
+        PackUse use = {};
+        if (!body_pack_use(t, arg, &use)) return -1;
+        for (u32 k = 0; k < use.count; ++k) {
+            u32 before = body_pack_begin(t, use, k);
+            bool typed = add(p->nodes.data[arg].first);
+            body_pack_end(t, use, before);
+            if (!typed) return -1;
+        }
+    }
+    if (count == 0) return -1;
+    return constructors_for(s, cls, given, count, false, braces, true).kind == Overload::None ? 0 : -1;
+}
+
 Expr cast_expr(Typer* t, const Node& n) {
     Sema* s = t->s;
     if (n.kind == NodeKind::Construct && n.first != 0 && kw_at(s, s->p->nodes.data[n.first].tok) == Kw::auto_) {
@@ -15232,6 +15268,13 @@ Expr cast_expr(Typer* t, const Node& n) {
         // ("A{3, 4.0}" of a class template no guide of which takes the arguments; as written, not in a template nor only judged.)
         if (type == 0 && !s->p->lang_c && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && first_arg != 0 && deduced_class_fails(t, n.first, first_arg)) {
             sema_report(s, s->p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::NoDeductionGuide);
+        }
+        if (type != 0 && t->judging && n.kind == NodeKind::Construct && first_arg != 0) {
+            // (Deduced by a guide, "W(I, A) -> W<int, A>", whose class no constructor makes from the arguments.)
+            const Node& given = s->p->nodes.data[first_arg];
+            const bool braces = given.kind == NodeKind::InitList;
+            if (deduced_type_made(t, type, braces ? given.first : first_arg, braces) == 0) t->invalid = true;
+            if (t->invalid) return unknown();
         }
     }
     if (type == 0) return unknown();
@@ -16789,41 +16832,9 @@ bool no_such_member(Sema* s, const Type& oc, u32 tok) {
     return lookup_in_class(s, oc.a, oc.d, name.ident, &found, &inst, &why, 0) == Found::No;
 }
 
-// Where a class template's arguments are deduced for "C{a, b}" or "C(a, b)" and the class is made: 0 if every constructor of the
-// instance was seen and none takes the arguments ("extents{i, ConvertibleToInt<int, no>, i}", whose constructor needs them to
-// convert without throwing), -1 if not told. `first` is the first argument.
 static int deduced_class_made(Typer* t, u32 node, u32 first, bool braces) {
-    Sema* s = t->s;
-    const Parser* p = s->p;
     const Expr made = type_expr(t, node, 0);
-    if (made.type == 0 || is_unresolved(s, made.type) || made.category != kPrvalue) return -1;
-    const QualType cls = canonical(s, made.type) & ~kQualMask;
-    if (canonical_type(s, cls).kind != TypeKind::Record) return -1;
-    Expr given[8] = {};
-    u32 count = 0;
-    auto add = [&](u32 arg) -> bool {
-        if (count == 8 || p->nodes.data[arg].kind == NodeKind::InitList || p->nodes.data[arg].kind == NodeKind::Designator) return false;
-        Expr e = type_expr(t, arg, 0);
-        if (e.type == 0 || is_unresolved(s, e.type)) return false;
-        given[count++] = e;
-        return true;
-    };
-    for (u32 arg = first; arg != 0; arg = p->nodes.data[arg].next) {
-        if (p->nodes.data[arg].kind != NodeKind::Pack) {
-            if (!add(arg)) return -1;
-            continue;
-        }
-        PackUse use = {};
-        if (!body_pack_use(t, arg, &use)) return -1;
-        for (u32 k = 0; k < use.count; ++k) {
-            u32 before = body_pack_begin(t, use, k);
-            bool typed = add(p->nodes.data[arg].first);
-            body_pack_end(t, use, before);
-            if (!typed) return -1;
-        }
-    }
-    if (count == 0) return -1;
-    return constructors_for(s, cls, given, count, false, braces, true).kind == Overload::None ? 0 : -1;
+    return made.type != 0 && made.category == kPrvalue ? deduced_type_made(t, made.type, first, braces) : -1;
 }
 
 // Whether "a <=> b" of two whole numbers would change the value of one that is signed, in the unsigned type both are compared in. (Not

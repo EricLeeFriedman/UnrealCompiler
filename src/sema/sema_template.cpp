@@ -3386,6 +3386,19 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 if (refused) continue;
             }
         }
+        if (d.kind == DeclKind::FunctionTemplate && argc != 0) {
+            // (A constructor template whose own parameters rule the class's arguments out, "template <enable_if_t<
+            // is_allocator<A>::value, int> = 0> vector(size_type, const T&, const A&)", is no guide for them.)
+            const Type mt = canonical_type(s, made);
+            u32 def = 0;
+            u32 member_inst = 0;
+            u32 taken = 0;
+            Why why = Why::None;
+            if (mt.kind == TypeKind::Record && class_pattern(s, mt.a, mt.d, &def, &member_inst, &why) && def == p->scopes.data[scope].owner &&
+                deduce_call(s, x, member_inst, nullptr, 0, args, argc, &taken) == 0) {
+                continue;
+            }
+        }
         // (The constructor's parameters as the class made has them, for which binds the arguments better.)
         Type bound = {};
         {

@@ -1,6 +1,7 @@
 // The parser's foundations: keywords, the token array, scopes, declarations and name lookup.
 #include <cstring>
 
+#include "sema/warnings.h"
 #include "parse/parse_internal.h"
 
 namespace uc {
@@ -251,10 +252,11 @@ void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
     const bool clang = spelled_as(p, t[0], "clang") || spelled_as(p, t[0], "GCC");
     const bool msvc = spelled_as(p, t[0], "warning");
     if (!clang && !msvc) return;
-    u32 old = p->diag_off;
+    const u64 old = p->diag_off;
     bool push = false;
     bool pop = false;
-    int set = -1;  // 1: turned off, 0: on again
+    int set = -1;    // 1: turned off, 0: on again
+    u64 named = 0;   // the warnings it is about
     if (clang) {
         if (!spelled_as(p, t[1], "diagnostic") || count < 3) return;
         push = spelled_as(p, t[2], "push");
@@ -262,11 +264,16 @@ void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
         const bool ignored = spelled_as(p, t[2], "ignored");
         if ((ignored || spelled_as(p, t[2], "warning") || spelled_as(p, t[2], "error") || spelled_as(p, t[2], "fatal")) && count > 3 && t[3].kind == Tok::StringLiteral) {
             u64 mark = p->arena.pos;
-            Str text = pp_spelling(p->pp, &p->arena, t[3]);
-            bool names = false;
-            for (u64 i = 0; i + 11 <= text.len; ++i) names = names || memcmp(text.data + i, "Wdeprecated", 11) == 0;
+            const Str text = pp_spelling(p->pp, &p->arena, t[3]);
+            // (The bits that "-Wno-X" turns off, of the name between the quotes.)
+            if (text.len > 4 && text.data[1] == '-' && text.data[2] == 'W') {
+                char* off = push_array<char>(&p->arena, text.len + 3);
+                std::memcpy(off, "-Wno-", 5);
+                std::memcpy(off + 5, text.data + 3, text.len - 4);
+                named = ~sema_apply_warning_flag(~u64{0}, Str{off, text.len + 1});
+            }
             p->arena.pos = mark;
-            if (names) set = ignored ? 1 : 0;
+            if (named != 0) set = ignored ? 1 : 0;
         }
     } else if (t[1].kind == Tok::LParen && count > 2) {
         push = spelled_as(p, t[2], "push");
@@ -281,15 +288,18 @@ void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
                 names = names || (text.len == 4 && memcmp(text.data, "4996", 4) == 0);
                 p->arena.pos = mark;
             }
-            if (names) set = off ? 1 : 0;
+            if (names) {
+                named = kWarnDeprecatedDeclarations;
+                set = off ? 1 : 0;
+            }
         }
     }
     if (push && p->diag_depth < 32) p->diag_stack[p->diag_depth++] = p->diag_off;
     if (pop && p->diag_depth > 0) p->diag_off = p->diag_stack[--p->diag_depth];
-    if (set == 1) p->diag_off |= 1;
-    if (set == 0) p->diag_off &= ~1u;
+    if (set == 1) p->diag_off |= named;
+    if (set == 0) p->diag_off &= ~named;
     if (p->diag_off != old) {
-        PackChange change = {p->toks.count, p->diag_off};
+        DiagChange change = {p->toks.count, p->diag_off};
         p->diag_changes.push(change);
     }
 }
@@ -326,9 +336,9 @@ bool parse_optimize_off_at(const Parser* p, u32 tok) {
     return off != 0;
 }
 
-u32 parse_warnings_off_at(const Parser* p, u32 tok) {
-    u32 off = 0;
-    for (u64 i = 0; i < p->diag_changes.count && p->diag_changes.data[i].tok <= tok; ++i) off = p->diag_changes.data[i].value;
+u64 parse_warnings_off_at(const Parser* p, u32 tok) {
+    u64 off = 0;
+    for (u64 i = 0; i < p->diag_changes.count && p->diag_changes.data[i].tok <= tok; ++i) off = p->diag_changes.data[i].off;
     return off;
 }
 

@@ -85,7 +85,7 @@ int main(int argc, char** argv) {
     bool pch_obj = false;           // the prefix's exported functions are in its own object
     u32 prefix_includes = 0;        // --prefix-includes: the prefix is the first n forced includes
     bool share = false;             // with --ir, write <output file>.share (--share-index)
-    u32 warnings = 0;               // -W flags: the sema warnings that are on
+    u64 warnings = 0;               // -W flags: the sema warnings that are on
     u32 strict = 0;                 // --strict: the standard's rules, not clang-cl's (SemaOptions::strict)
     bool check_sources = false;     // --check-sources: with --ir, the checks of ucc.exe after the module
     bool pch_types = false;         // --pch-types: the first forced include's classes are declared only

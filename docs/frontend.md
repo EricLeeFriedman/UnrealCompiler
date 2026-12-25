@@ -1159,6 +1159,13 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
 - **`-Wreturn-type`** also says that a function that returns a value can reach its end, where the statements' shape
   makes that certain. A call or a `switch` at the end is not warned of.
 - **`-Wparentheses`**: an assignment as a condition without a second pair of parentheses, and a dangling `else`.
+- **The warnings that find bugs**, each only where it is certain: `-Winfinite-recursion` (a call of itself before any
+  other call, jump or branch), `-Wreturn-stack-address`, `-Wsizeof-pointer-memaccess`, `-Wdynamic-class-memaccess`,
+  `-Wself-assign`, `-Wmismatched-new-delete` (a local's own initializer), `-Wrange-loop-construct` (a `const` copy of
+  a class that is not trivially copyable), `-Woverloaded-virtual`, `-Wdivision-by-zero` and `-Wshift-count-overflow`
+  (a literal), `-Wstring-plus-int`, `-Wempty-body` (a `;` on the line of the `)`, of a `switch` or an `if` with no `else`), and `-Wreturn-type` of a
+  lambda that writes a built-in type. Not in templates.
+- **`#pragma clang diagnostic ignored`** turns each of these off, as it does the others.
 - **`-Wmacro-redefined`** and **`-Wextra-tokens`** (after `#else` and `#endif`): found by the preprocessor, so
   reported in headers too.
 - **`-Wundef`** (also under `-Weverything`): a name that is no macro where `#if` or `#elif` evaluates it, outside

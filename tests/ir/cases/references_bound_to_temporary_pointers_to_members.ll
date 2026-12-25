@@ -163,7 +163,7 @@ define linkonce_odr dso_local i32 @"?f@V@@UEAAHH@Z"(ptr %this, i32 %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v18 = alloca i32, align 4
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -16
+  %this.start = getelementptr i8, ptr %this, i64 -16
   store ptr %this.start, ptr %this.addr, align 8
   store i32 %a0, ptr %v18, align 4
   %t0 = load i32, ptr %v18, align 4

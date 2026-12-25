@@ -1,0 +1,5 @@
+// decltype(x)::Name* as a template argument: a type, as no expression ends in *.
+template <class T, int N> struct SV { T a[N]; }; template <int K> struct G { struct Node { int v; }; typedef Node NodeType; static int s; typedef int I; enum { E = K }; };
+template <class T> struct TT { static const int n = sizeof(T); };
+int run() { G<3> g; SV<decltype(g)::NodeType *, 4> v; SV<decltype(g)::NodeType, 2> w; G<3>::Node n = {6}; v.a[0] = &n; w.a[1] = n;
+  typedef G<4> H; TT<decltype(g)::I *> x; TT<decltype(g)::I &> y; TT<decltype(g)::I> z; SV<int, decltype(g)::E * 2> q; return v.a[0]->v + w.a[1].v + x.n * 100 + y.n * 1000 + z.n * 10000 + sizeof(q) * 100000; }

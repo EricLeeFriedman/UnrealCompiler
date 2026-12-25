@@ -415,7 +415,7 @@ $"??_G?$T1@H@@UEAAPEAXI@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??_GD@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
-  %start = getelementptr inbounds i8, ptr %this, i64 -56
+  %start = getelementptr i8, ptr %this, i64 -56
   %t0 = getelementptr inbounds i8, ptr %start, i64 24
   %t1 = getelementptr inbounds i8, ptr %start, i64 56
   call void @"??1A@N@@UEAA@XZ"(ptr %t1)
@@ -432,7 +432,7 @@ $"??_GD@@UEAAPEAXI@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??_GB@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
-  %start = getelementptr inbounds i8, ptr %this, i64 -24
+  %start = getelementptr i8, ptr %this, i64 -24
   %t0 = getelementptr inbounds i8, ptr %start, i64 24
   call void @"??1A@N@@UEAA@XZ"(ptr %t0)
   %keep = icmp eq i32 %flags, 0
@@ -448,7 +448,7 @@ $"??_GB@@UEAAPEAXI@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??_GC@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
-  %start = getelementptr inbounds i8, ptr %this, i64 -24
+  %start = getelementptr i8, ptr %this, i64 -24
   %t0 = getelementptr inbounds i8, ptr %start, i64 24
   call void @"??1A@N@@UEAA@XZ"(ptr %t0)
   %keep = icmp eq i32 %flags, 0
@@ -510,7 +510,7 @@ $"?h@D@@UEAAHXZ" = comdat any
 define linkonce_odr dso_local i32 @"?f@D@@UEAAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -56
+  %this.start = getelementptr i8, ptr %this, i64 -56
   store ptr %this.start, ptr %this.addr, align 8
   ret i32 4
 }
@@ -520,7 +520,7 @@ $"?f@D@@UEAAHXZ" = comdat any
 define linkonce_odr dso_local i32 @"?f@C@@UEAAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -24
+  %this.start = getelementptr i8, ptr %this, i64 -24
   store ptr %this.start, ptr %this.addr, align 8
   ret i32 3
 }

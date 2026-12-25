@@ -1,0 +1,5 @@
+// A base's own assignment brought in by using, given an object of another class derived from that base.
+struct SB { int* s = nullptr; SB() = default; SB(int* p) : s(p) {} };
+struct SP : SB { SP(int* p) : SB(p) {} SP(const SP& o) : SB(o.s) {} SP& operator=(const SP& o) { s = o.s; return *this; } ~SP() {} };
+struct NO : SB { NO() = default; explicit NO(const SP& o) : SB(o) {} using SB::operator=; };
+int run() { int k = 5, j = 6; SP a(&k); SP c(&j); NO n(c); NO m(n); m = n; int r = *m.s; m = a; return r * 10 + *m.s; }

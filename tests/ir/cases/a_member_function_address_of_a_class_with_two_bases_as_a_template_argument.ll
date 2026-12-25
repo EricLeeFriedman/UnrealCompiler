@@ -9,7 +9,7 @@ L0:
   store i32 2, ptr %t0, align 4
   %t1 = getelementptr inbounds i8, ptr %v59, i64 8
   store i32 0, ptr %t1, align 4
-  call void @"??$CallIt@UYes@@$1?Reset@1@QEAAXAEBUP@@@Z@@YAXAEAUYes@@H@Z"(ptr %v59, i32 40)
+  call void @"??$CallIt@UYes@@$H?Reset@1@QEAAXAEBUP@@@ZA@@@YAXAEAUYes@@H@Z"(ptr %v59, i32 40)
   %t2 = call i32 @"?Get@?$Adapter@UYes@@@@SAHXZ"()
   %t3 = mul nsw i32 %t2, 1000
   %t4 = call i32 @"?Get@?$Adapter@UNo@@@@SAHXZ"()
@@ -21,7 +21,7 @@ L0:
   ret i32 %t9
 }
 
-define linkonce_odr dso_local void @"??$CallIt@UYes@@$1?Reset@1@QEAAXAEBUP@@@Z@@YAXAEAUYes@@H@Z"(ptr %a0, i32 %a1) comdat {
+define linkonce_odr dso_local void @"??$CallIt@UYes@@$H?Reset@1@QEAAXAEBUP@@@ZA@@@YAXAEAUYes@@H@Z"(ptr %a0, i32 %a1) comdat {
 L0:
   %v39 = alloca ptr, align 8
   %v40 = alloca i32, align 4
@@ -40,7 +40,7 @@ L0:
   ret void
 }
 
-$"??$CallIt@UYes@@$1?Reset@1@QEAAXAEBUP@@@Z@@YAXAEAUYes@@H@Z" = comdat any
+$"??$CallIt@UYes@@$H?Reset@1@QEAAXAEBUP@@@ZA@@@YAXAEAUYes@@H@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"?Get@?$Adapter@UYes@@@@SAHXZ"() comdat {
 L0:

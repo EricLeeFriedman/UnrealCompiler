@@ -49,12 +49,24 @@
 
 #include <chrono>
 #include <cstdlib>
+#ifndef _WIN32
+#include <sys/resource.h>
+#endif
 
 static double seconds_since(std::chrono::steady_clock::time_point t0) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 }
 
 int main(int argc, char** argv) {
+#ifndef _WIN32
+    // (As much stack as build.py's BIG_STACK has the Windows linker give it: an expression nested thousands deep recurses. The main
+    // thread's grows up to the limit of the moment.)
+    struct rlimit stack = {};
+    if (getrlimit(RLIMIT_STACK, &stack) == 0 && stack.rlim_cur < (32u << 20)) {
+        stack.rlim_cur = stack.rlim_max < (32u << 20) ? stack.rlim_max : (32u << 20);
+        setrlimit(RLIMIT_STACK, &stack);
+    }
+#endif
     const char* list_path = nullptr;
     const char* trace_path = nullptr;
     const char* windows_root = nullptr;

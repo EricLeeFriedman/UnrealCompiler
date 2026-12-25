@@ -17,14 +17,7 @@ L0:
 
 @"?larr@@3PEAHEA" = dso_local global <{ ptr }> <{ ptr getelementptr (i8, ptr @"?w@?$A@H@@2PAHA", i64 4) }>, align 8
 
-define internal void @"global.init.1"() {
-L0:
-  %t0 = load ptr, ptr @"?ref@?$A@H@@2AEAHEA", align 8
-  store ptr %t0, ptr @"?pr@@3PEAHEA", align 8
-  ret void
-}
-
-@"?pr@@3PEAHEA" = dso_local global [8 x i8] zeroinitializer, align 8
+@"?pr@@3PEAHEA" = dso_local global <{ ptr }> <{ ptr @"?other@@3HA" }>, align 8
 
 @"?obj@@3U?$A@H@@A" = dso_local global [1 x i8] zeroinitializer, align 1
 
@@ -131,7 +124,6 @@ $"??0Early@@QEAA@XZ" = comdat any
 define internal void @"global.init.ordered"() {
 L0:
   call void @"global.init.0"()
-  call void @"global.init.1"()
   ret void
 }
 

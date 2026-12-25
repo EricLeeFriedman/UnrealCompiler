@@ -1,0 +1,44 @@
+// A reference of static storage bound to an element or member of a temporary keeps the whole
+// temporary until the program ends ([class.temporary]/6), and one to an array temporary of a
+// class is made when the program starts.
+int made = 0;
+int ended = 0;
+struct T {
+  int v;
+  T(int x) : v(x) { made = made * 10 + x; }
+  ~T() { ended = ended * 10 + v; }
+};
+struct W { T a; int arr[3]; };
+W make(int x) { return W{T(x), {x + 1, x + 2, x + 3}}; }
+typedef T TA[2];
+typedef int IA[3];
+const int& member_element = make(1).arr[2];
+const T& element = TA{2, 3}[1];
+const int& after_comma = (made += 0, make(4).a.v);
+const T (&objects)[2] = {5, 6};
+T&& cast = static_cast<T&&>(T(9));
+int local_element(int k) {
+  static const int& r = IA{k, k + 1, k + 2}[2];
+  return r;
+}
+int overwrite(int k) {
+  volatile int z[24];
+  for (int i = 0; i < 24; ++i) z[i] = k;
+  return z[5];
+}
+const int (&unbounded)[] = {1, 2, 3};
+// (The temporaries of a comma's left operand last to the end of the full expression, and its right
+// operand is made where it is wanted, not copied.)
+const T& under_comma = (T(1), W{T(2), {0, 0, 0}}).a;
+int comma_value() {
+  int before = made;
+  { T x = (T(3), T(4)); }
+  return made - before;
+}
+int run() {
+  int sizes = static_cast<int>(sizeof(unbounded)) + under_comma.v + comma_value() % 100;
+  int first = local_element(20);
+  overwrite(77);
+  return sizes + first + local_element(30) + member_element * 100 + element.v * 1000 + after_comma * 10000 + objects[1].v * 100000 +
+         1000000 + cast.v * 10000000 + made % 1000 + ended * 7;
+}

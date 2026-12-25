@@ -1,0 +1,61 @@
+extern "C" int printf(const char*, ...);
+namespace n0 {  // init capture outer
+static int run0(){ auto f=[](auto...a){ return [=](auto b){ return [...x=a](){ return (x+...+0); }() + b; };}; return f(1,2,3)(100); }
+}
+namespace n1 {  // implicit capture call
+static int m(auto...v){return (0+...+v)*3;} static int run1(){ auto f=[](auto...a){ return [=](auto...b){ return m(a...)+m(b...);};}; return f(1,2,3)(4,5)+f()(1); }
+}
+namespace n2 {  // ref capture call
+static int m(auto&...v){return ((v+=1),...,0);} static int run2(){ auto f=[](auto...a){ [&](auto b){ m(a...); }(0); return (a+...+0);}; return f(1,2,3); }
+}
+namespace n3 {  // two lambdas stepped
+static int run3(){ auto f=[](auto...a){ return [=](auto...b){ int x[]={(a*10+b)...}; int s=0; for(int v:x)s=s*100+v; return s;};}; return f(1,2,3)(4,5,6); }
+}
+namespace n4 {  // two lambdas fold
+static int run4(){ auto f=[](auto...a){ return [=](auto...b){ return ((a*b)+...+0);};}; return f(1,2,3)(4,5,6)+f()()*1000; }
+}
+namespace n5 {  // empty all
+static int run5(){ auto f=[](auto...a){ return [=](auto...b){ return (int)sizeof...(a)*100+(int)sizeof...(b)+(a+...+0)+(b+...+0);};}; return f()()+f()(7)*1000+f(7)()*1000000; }
+}
+namespace n6 {  // three deep sum
+static int run6(){ auto f=[](auto...a){ return [=](auto...b){ return [=](auto...c){ return (a+...+0)*100+(b+...+0)*10+(c+...+0);};};}; return f(1,2)(3)(4,5)+f()()()+f(1)()(2)*1000; }
+}
+namespace n7 {  // types differ
+static int run7(){ auto f=[](auto...a){ return [=](auto...b){ return (int)(sizeof(a)+...+0)*100+(int)(sizeof(b)+...+0);};}; return f(1,2.0,'c')(1LL); }
+}
+namespace n8 {  // decltype outer
+static int run8(){ auto f=[](auto...a){ return [=](auto...b){ return (int)(sizeof(decltype(a))+...+0)+(int)sizeof...(b);};}; return f(1,2.0,'c')(1,2); }
+}
+namespace n9 {  // refs through three
+static int run9(){ auto f=[](auto&...a){ return [&](auto&...b){ return [&](auto&...c){ ((a+=1),...); ((b+=2),...); ((c+=3),...); };};}; int x=0,y=0,z=0,w=0; f(x,y)(z)(w); return x*1000+y*100+z*10+w; }
+}
+namespace n10 {  // references passed on
+void m(int&v){v+=5;} static int run10(){ auto f=[](auto&...a){ return [&](auto...b){ (m(a),...); return (0+...+(a*b));};}; int x=1,y=2; int r=f(x,y)(3,4); return r*10000+x*100+y; }
+}
+namespace n11 {  // outer in template
+template<class...T> static int g(T...t){ auto f=[](auto...b){ int x[]={(b+(int)sizeof...(T))...}; int s=0; for(int v:x)s=s*10+v; return s;}; return f(t...)+f(1); }
+static int run11(){return g(1,2,3)*100+g(5);}
+}
+namespace n12 {  // outer three deep
+static int run12(){ auto f=[](auto...a){ return [=](auto...b){ return [=](auto...c){ int x[]={(c+(int)sizeof...(a)*10+(int)sizeof...(b)*100)...}; int s=0; for(int v:x)s=s*3+v; return s;};};}; return f(1,2,3)(1,2)(5,6)+f()(1)(4); }
+}
+namespace n13 {  // same types diff packs
+static int run13(){ auto f=[](auto...a){ return [=](auto...b){ static int n=0; return ++n*10+(int)sizeof...(a);};}; auto g=f(1); auto h=f(1,2); return g(1)*10000+h(1)*100+g(1); }
+}
+int run() {
+    printf("%d\n", n0::run0());
+    printf("%d\n", n1::run1());
+    printf("%d\n", n2::run2());
+    printf("%d\n", n3::run3());
+    printf("%d\n", n4::run4());
+    printf("%d\n", n5::run5());
+    printf("%d\n", n6::run6());
+    printf("%d\n", n7::run7());
+    printf("%d\n", n8::run8());
+    printf("%d\n", n9::run9());
+    printf("%d\n", n10::run10());
+    printf("%d\n", n11::run11());
+    printf("%d\n", n12::run12());
+    printf("%d\n", n13::run13());
+    return 0;
+}

@@ -1,0 +1,6 @@
+// using namespace a::b in a function of a::c::d: the names of a::c come before those of a::b.
+namespace cl { namespace en { namespace loc { struct MV { int k; MV(int a) : k(a) {} }; } } 
+namespace am { struct Q {}; inline int loc(int a) { return a; } inline int loc(Q) { return 1; } }
+namespace en { namespace { 
+struct A { int e; int m1(int x) { using namespace am; loc::MV z(x); return z.k; }  int m2(int x) { using namespace am; int y = x; loc::MV z(y); return z.k; } }; } } }
+int run() { cl::en::A a{1}; return a.m1(2) * 10 + a.m2(3); }

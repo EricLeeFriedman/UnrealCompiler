@@ -179,6 +179,7 @@ u32 pp_file_line(PpSession* session, PpFile* file, u32 offset);
 // ---- one translation unit --------------------------------------------------------------------
 
 struct PpOptions {
+    bool warn_undef;  // -Wundef: a name that is no macro, evaluated in "#if" or "#elif"
     Str cwd;                     // absolute; relative paths below are relative to it
     Str main_file;
     Slice<Str> include_dirs;     // searched in order for both "x" and <x>
@@ -343,6 +344,12 @@ struct Pp {
     HashIndex include_cache_index;
     Array<PpSavedMacro> saved_macros;
     Array<PpDiag> diags;
+    Array<PpDiag> warnings;   // -Wundef's, the first 64
+    u32 warning_count;
+    u32 condition_loc;        // of the "#if" or "#elif" being evaluated
+    u32 undef_off;            // not 0 while "#pragma clang diagnostic ignored" has -Wundef off
+    u32 undef_off_depth;      // its "push"es
+    u64 undef_off_stack;      // undef_off at each of them, a bit each
     Array<PpUnknownQuery> unknown_queries;
     PpFile predefines;
 

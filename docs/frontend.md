@@ -1152,6 +1152,9 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   to what is named) that is never used
   (lambdas, member functions and local classes included; not in templates). Not the variable of an `if`,
   `while`, `for` or `switch` condition; a range-for's is warned of.
+- **`-Wundef`** (also under `-Weverything`): a name that is no macro where `#if` or `#elif` evaluates it, outside
+  system headers. `#pragma clang diagnostic` turns it off and on. The preprocessor finds these, so they are reported
+  in every file, headers too.
 - **`-Wdelete-non-virtual-dtor`** (also under `-Wall`): `delete` of a pointer to a class that has
   virtual functions, is not `final` and has no virtual destructor. The abstract-class part
   (`-Wdelete-abstract-non-virtual-dtor`) is on by default in clang, and the clang-verify harness

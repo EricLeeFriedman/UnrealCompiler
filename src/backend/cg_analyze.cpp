@@ -1334,6 +1334,7 @@ void count_temporaries(FnCg* c, const u32* last_use) {
     c->temporaries = push_array<u32>(c->scratch, c->order_count);
     Temp temp = temp_begin(c->scratch);
     u32* ends[2] = {push_array_zero<u32>(c->scratch, c->f->inst_count), push_array_zero<u32>(c->scratch, c->f->inst_count)};
+    u8* lends = push_array_zero<u8>(c->scratch, c->f->inst_count);  // by instruction: the variable it makes lends its register already
     for (u32 k = 0; k < c->order_count; k++) {
         const Block& b = c->blocks[c->order[k]];
         u32 live[2] = {}, most[2] = {};
@@ -1343,6 +1344,12 @@ void count_temporaries(FnCg* c, const u32* last_use) {
             // (What drops the bits above a value is the same register when nothing else reads it.)
             if (c->insts[i].op == OP_TRUNC && is_value(c->insts[i].a) && last_use[op_payload(c->insts[i].a) - 1] == last_use[i] && value_of(c, c->insts[i].a)->uses == 1) continue;
             if (const u32 var = c->values[i].var; var && c->vars[var].only_wanted) continue;  // (in the register of what it becomes)
+            // (Nor does one take a register that a variable made of it can lend it: see made_into.)
+            const Value& made = c->values[last_use[i]];
+            if (made.var && !c->vars[made.var].only_wanted && made.cls == c->values[i].cls && !lends[last_use[i]] && reads_first(c, last_use[i])) {
+                lends[last_use[i]] = 1;
+                continue;
+            }
             const u32 n = c->values[i].cls == C_XMM;
             ends[n][last_use[i]]++;
             most[n] = max_of(most[n], ++live[n]);

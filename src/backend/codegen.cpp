@@ -768,6 +768,14 @@ bool is_free_until_used(FnCg* c, Reg r, u32 i) {
     return found;
 }
 
+// The register of the variable that is made where value `i` is used last, if that is free until then: `i` needs none of its own.
+Reg made_into(FnCg* c, u32 i) {
+    if (!c->last_use || c->last_use[i] <= i) return NO_REG;
+    const Value& v = c->values[c->last_use[i]];
+    const Reg r = v.var && v.cls == c->values[i].cls ? home_reg(c, &v) : NO_REG;
+    return r != NO_REG && !((c->locked | c->taken) & reg_bit(r)) && !c->owner[r] && is_free_until_used(c, r, i) ? r : NO_REG;
+}
+
 Reg def_reg(FnCg* c, u32 i, Reg prefer) {
     Value* v = &c->values[i];
     Reg home = home_reg(c, v);
@@ -780,7 +788,8 @@ Reg def_reg(FnCg* c, u32 i, Reg prefer) {
     if (wanted != NO_REG && !((c->locked | c->taken) & reg_bit(wanted)) && !c->owner[wanted] && ((class_mask(c, v->cls) & reg_bit(wanted)) || is_free_to_call(c, wanted))) {
         r = wanted;
     } else if (!ours) {
-        r = take_reg(c, v->cls);
+        r = made_into(c, i);
+        if (r == NO_REG) r = take_reg(c, v->cls);
     }
     c->taken &= ~reg_bit(r);
     c->locked |= reg_bit(r);

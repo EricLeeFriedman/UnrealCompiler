@@ -8,6 +8,9 @@
 // place where ways meet. They are all widened together, or a value would be widened on each way from one to the next.
 //
 // opt_widen runs on clean code, before opt_hoist, which moves what is widened here once for the whole loop out of it.
+//
+// opt_scale: a counter that is only wanted shifted ("group * 16" of a hash table's groups) is counted that way, in steps that
+// are shifted too. Else the counter and what is made of it both have a register all through the loop.
 #include "backend/opt_body.h"
 
 #include <algorithm>
@@ -328,7 +331,138 @@ void write_widened(Widen* w, Body* out) {
     carry_over(o, in, out, map, nullptr);
 }
 
+constexpr u32 MOST_SCALED = 16;  // counters looked at in one function
+constexpr u32 MOST_CHAIN = 4;    // instructions from a counter to the next
+
+// Whether `inst` makes one number from another in a way that can as well be done to both shifted: "(x op c) << k" is
+// "(x << k) op (c << k)", whatever is cut off.
+bool can_scale(const Opt* o, const Inst& inst, TypeId type) {
+    i64 value = 0;
+    return (inst.op == OP_ADD || inst.op == OP_AND || inst.op == OP_OR || inst.op == OP_XOR) && inst.type == type && is_value(inst.a) && int_value(o->m, inst.b, type, &value);
+}
+
+// The phi that `v` is made from in that way, or OPT_NONE.
+u32 counted_from(const Opt* o, const Body* b, Operand v, TypeId type) {
+    for (u32 steps = 0; steps <= MOST_CHAIN && is_value(v) && op_payload(v) > b->arg_count; steps++) {
+        const Inst& inst = b->insts.data[op_payload(v) - 1];
+        if (inst.op == OP_PHI) return op_payload(v) - 1;
+        if (!can_scale(o, inst, type)) break;
+        v = inst.a;
+    }
+    return OPT_NONE;
+}
+
+// Counts `phi` shifted by `by` if nothing wants it, or what is between it and the next, in another way. `chain` has room for all instructions.
+bool scale_counter(Widen* w, u32 phi, i64 by, u32* chain) {
+    Opt* o = w->o;
+    Body* b = w->b;
+    Inst* insts = b->insts.data;
+    const TypeId type = insts[phi].type;
+    const u32 n = b->insts.count, mark = phi + 1;
+    const Operand* given = b->extra.data + insts[phi].a;
+    u32 rounds = 0;
+    bool fits = true;
+    for (u32 e = 0; e < insts[phi].b && fits; e++) {
+        const Block& from = b->blocks.data[given[2 * e + 1]];
+        const u32 last = from.first_inst + from.inst_count - 1;
+        for (u32 other = 0; other < e; other++) fits &= given[2 * other + 1] != given[2 * e + 1];
+        if (counted_from(o, b, given[2 * e], type) != phi) {
+            // (It is shifted at the end of the way that brings it, which may be what makes it.)
+            fits &= insts[last].op != OP_CATCHSWITCH && op_kind(given[2 * e]) != OPK_GLOBAL && (!is_value(given[2 * e]) || op_payload(given[2 * e]) - 1 != last);
+            continue;
+        }
+        rounds++;
+        for (Operand v = given[2 * e]; op_payload(v) - 1 != phi; v = insts[op_payload(v) - 1].a) chain[op_payload(v) - 1] = mark;
+    }
+    if (!fits || !rounds) return false;
+    auto is_count = [&](Operand v) { return is_value(v) && (op_payload(v) - 1 == phi || chain[op_payload(v) - 1] == mark); };
+    auto is_wanted_shift = [&](const Inst& inst) {
+        i64 shift = 0;
+        return inst.op == OP_SHL && inst.type == type && is_count(inst.a) && int_value(o->m, inst.b, type, &shift) && shift == by;
+    };
+    for (u32 i = b->arg_count; i < n && fits; i++) {
+        if (i == phi || chain[i] == mark || is_wanted_shift(insts[i])) continue;
+        o->slots.clear();
+        inst_operand_slots(o->m, b->extra.data, &insts[i], &o->slots);
+        for (const Operand* slot : o->slots) fits &= !is_count(*slot);
+    }
+    for (const Operand followed : o->followed) fits &= !is_count(followed);
+    // (An inner counter that starts at this one may have been shifted already.)
+    auto is_same_distance = [&](const Inst& inst) { return inst.type == type && inst.b == int_operand(o->m, type, by); };
+    for (const Added& a : w->added) fits &= !is_count(a.inst.a) || (a.inst.op != OP_NONE && is_same_distance(a.inst));
+    if (!fits || !opt_may(o, OPT_WIDEN)) return false;
+    auto shifted = [&](Operand v) {
+        i64 value = 0;
+        UC_CHECK(int_value(o->m, v, type, &value));
+        return int_operand(o->m, type, static_cast<i64>(static_cast<u64>(value) << by));
+    };
+    for (u32 i = b->arg_count; i < n; i++) {
+        Inst* inst = &insts[i];
+        if (chain[i] == mark) {
+            inst->b = shifted(inst->b);
+            inst->flags = 0;
+        } else if (is_wanted_shift(*inst)) {
+            o->replaced[i] = inst->a;
+        }
+    }
+    for (Added& a : w->added) {
+        if (is_count(a.inst.a)) a.inst.op = OP_NONE;
+    }
+    insts[phi].flags = 0;  // (what was known of its size)
+    for (u32 e = 0; e < insts[phi].b; e++) {
+        Operand* v = &b->extra.data[insts[phi].a + 2 * e];
+        if (is_count(*v)) continue;
+        i64 value = 0;
+        if (is_undef(o->m, *v)) continue;
+        if (int_value(o->m, *v, type, &value)) {
+            *v = shifted(*v);
+            continue;
+        }
+        const Block& from = b->blocks.data[b->extra.data[insts[phi].a + 2 * e + 1]];
+        // (It may be there already.)
+        const u32 last = from.first_inst + from.inst_count - 1;
+        const Operand distance = int_operand(o->m, type, by);
+        u32 there = from.first_inst;
+        while (there < last && (insts[there].op != OP_SHL || insts[there].a != *v || insts[there].b != distance || insts[there].type != type || o->replaced[there])) there++;
+        *v = there < last ? op_value(there + 1) : add_before(w, last, make_inst(OP_SHL, type, *v, distance));
+    }
+    // (A variable that is the counter has no place any more.)
+    for (DebugNote& note : b->notes) {
+        if (is_count(note.value)) note.value = 0;
+    }
+    return true;
+}
+
 }  // namespace
+
+bool opt_scale(Opt* o, Body* b, Body* out) {
+    if (!opt_on(o, OPT_WIDEN) || b->blocks.count < 2) return false;
+    struct Scaled { u32 phi; i64 by; };
+    Scaled found[MOST_SCALED] = {};
+    u32 count = 0;
+    for (u32 i = b->arg_count; i < b->insts.count && count < MOST_SCALED; i++) {
+        const Inst& inst = b->insts.data[i];
+        i64 by = 0;
+        if (inst.op != OP_SHL || (inst.type != T_I32 && inst.type != T_I64) || !is_value(inst.a)) continue;
+        const u32 phi = counted_from(o, b, inst.a, inst.type);
+        if (phi == OPT_NONE || !int_value(o->m, inst.b, inst.type, &by) || by <= 0 || by >= (inst.type == T_I32 ? 32 : 64)) continue;
+        bool is_new = true;
+        for (u32 k = 0; k < count; k++) is_new &= found[k].phi != phi;
+        if (is_new) found[count++] = Scaled{phi, by};
+    }
+    if (!count) return false;
+    Widen widen = {};
+    Widen* w = &widen;
+    w->o = o;
+    w->b = b;
+    w->added.init(o->scratch, 16);
+    o->replaced = push_array_zero<Operand>(o->scratch, b->insts.count);
+    u32* chain = push_array_zero<u32>(o->scratch, b->insts.count);
+    bool any = false;
+    for (u32 k = 0; k < count; k++) any |= scale_counter(w, found[k].phi, found[k].by, chain);
+    if (any) write_widened(w, out);
+    return any;
+}
 
 bool opt_widen(Opt* o, Body* b, Body* out) {
     if (!opt_on(o, OPT_WIDEN) || b->blocks.count < 2) return false;

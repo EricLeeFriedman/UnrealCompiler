@@ -1,0 +1,36 @@
+// A constant pointer that is an array's element says so in its own letter, "Q" and not "$$CBP": a name that another
+// compiler's object refers to. A volatile element's is "R", one that is both "S".
+struct Table {
+    typedef int (*const Entry)(int);
+    static Entry calls[2][2];
+    static int* const pointers[2][3];
+    static int Table::* const members[2][2];
+    static const int numbers[2][2];
+    static int* const volatile both[2][2];
+    int a;
+    int b;
+};
+int one(int x) { return x + 1; }
+int two(int x) { return x * 2; }
+int cell = 5;
+Table::Entry Table::calls[2][2] = {{one, two}, {two, one}};
+int* const Table::pointers[2][3] = {{&cell}, {nullptr, &cell}};
+int Table::* const Table::members[2][2] = {{&Table::a, &Table::b}, {&Table::b, &Table::a}};
+const int Table::numbers[2][2] = {{1, 2}, {3, 4}};
+int* const volatile Table::both[2][2] = {{&cell}};
+volatile int seen[2][2] = {{7, 8}};
+typedef int* Row[3];
+extern const Row rows[2];
+const Row rows[2] = {{&cell}};
+template <class T> struct Of { int v; };
+int of_pointers(Of<int* const[3]> o) { return o.v; }
+int of_calls(Of<Table::Entry[2][2]> o) { return o.v; }
+int of_rows(Of<const Row[2]> o) { return o.v; }
+int of_numbers(Of<const int[2]> o) { return o.v; }
+int run() {
+    Table t = {};
+    t.a = 10;
+    t.b = 20;
+    return Table::calls[0][1](4) + *Table::pointers[1][1] + t.*Table::members[1][0] + Table::numbers[1][1] + *Table::both[0][0] + seen[0][1] +
+           *rows[0][0] + of_pointers({1}) + of_calls({2}) + of_rows({3}) + of_numbers({4});
+}

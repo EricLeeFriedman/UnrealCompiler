@@ -13022,13 +13022,18 @@ bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, 
 }
 
 // Whether the type is, or is an array of, a class the translation unit never defines: not a
-// template, not a class made from one.
+// template, not a class made from one, nor a member of one.
 bool never_defined_class(Sema* s, QualType type) {
     const Parser* p = s->p;
     Type c = canonical_type(s, type);
     for (u32 steps = 0; c.kind == TypeKind::Array && steps < 8; ++steps) c = canonical_type(s, c.a);
-    if (c.kind != TypeKind::Record || c.d != 0 || c.a == 0) return false;
+    if (c.kind != TypeKind::Record || c.a == 0) return false;
     const Decl& cls = p->decls.data[c.a];
+    if (c.d != 0) {
+        // (One a block in a template declares, "Stat<struct Tag>()": nothing outside the block can define it.)
+        return cls.kind == DeclKind::Class && !(cls.flags & (kDeclTemplated | kDeclSpecialization)) && p->scopes.data[cls.scope].kind == ScopeKind::Block &&
+               !(s->insts.data[c.d].flags & (kInstDependent | kInstRaw)) && tag_definition(s, c.a) == 0;
+    }
     if ((cls.kind != DeclKind::Class) || (cls.flags & (kDeclTemplated | kDeclSpecialization)) || (p->scopes.data[cls.scope].flags & kScopeTemplated)) return false;
     return tag_definition(s, c.a) == 0;
 }

@@ -27539,6 +27539,8 @@ static void check_next_enumerator(Sema* s, u32 decl) {
     if (d.parent == 0 || p->decls.data[d.parent].kind != DeclKind::Enum) return;
     const Decl& e = p->decls.data[d.parent];
     if (!(e.flags & kDeclScoped) && !(e.tok != 0 && tok_is(s, e.tok + 1, Tok::Colon))) return;
+    // (Asked of the last of those that count on from one value, for all of them.)
+    if (d.next != 0 && p->decls.data[d.next].kind == DeclKind::Enumerator && p->decls.data[d.next].init == 0) return;
     // (The one last given a value, and how far on from it this one is.)
     u32 given = 0;
     u32 on = 0;
@@ -27564,7 +27566,10 @@ static void check_next_enumerator(Sema* s, u32 decl) {
     const bool is_signed = to.builtin != Builtin::Bool && builtin_is_signed(to.builtin);
     const long long most = (1ll << (is_signed ? bits - 1 : bits)) - 1;
     // (Said once: of the first that does not fit.)
-    if (number == most + 1) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NarrowingConversion);
+    if (number <= most || number - on > most) return;
+    u32 first = given;
+    for (long long at = number - on; at <= most; ++at) first = p->decls.data[first].next;
+    sema_report(s, p->decls.data[first].tok, DiagSeverity::Error, DiagCode::NarrowingConversion);
 }
 
 // Whether `scope` is in the body of a generic lambda, "[](auto x) {...}" or "[]<class T>": a template, judged only where instantiated.

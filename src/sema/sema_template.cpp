@@ -8457,7 +8457,8 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
         if (!expansion) {
             TArg one = {};
             if (!read_one_arg(s, first, stop, env, &one, why)) return false;
-            if (one.kind == ArgKind::Dependent) {
+            // (One function was read where an inline namespace gives another of the name: several too.)
+            if (one.kind == ArgKind::Dependent || (one.kind == ArgKind::Value && one.reserved == kArgFunction)) {
                 // (Functions of several types by one name: kept, for the parameter given them.)
                 const u32* named = s->p->targ_nodes.find(first);
                 TArg set = {};

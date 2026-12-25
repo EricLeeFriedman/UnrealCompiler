@@ -235,7 +235,8 @@ void gen_divide(FnCg* c, u32 i, const Inst& inst) {
             Reg x = use_zext(c, inst.a, inst.type);
             consume(c, inst.a);
             Reg to = def_reg(c, i, x);
-            if (to != x) mov_rr(a, ti.size, to, x);
+            // (Divided by 1, a number of 32 bits is moved also to where it is: for the zeroes above it.)
+            if (to != x || (n == 1 && ti.bits == 32)) mov_rr(a, ti.size, to, x);
             if (rest) alu_ri(a, ALU_AND, ti.size, to, static_cast<i32>(n - 1));
             else if (n != 1) shift_ri(a, SH_SHR, ti.size, to, static_cast<u8>(std::countr_zero(n)));
             def_done(c, i, VF_ZX);

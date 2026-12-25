@@ -57,4 +57,5 @@ template struct __declspec(dllexport) Box<long>;
 union PrefixWords {
     int* __uptr;
 };
+typedef int& IntReference;
 #pragma pack(pop)

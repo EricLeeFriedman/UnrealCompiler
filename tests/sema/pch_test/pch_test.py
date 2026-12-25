@@ -5,6 +5,8 @@ With --pch-obj, the prefix's exported function is defined in the precompiled pre
 and only declared in main.cpp's. A shared image (--prefix-includes 1: only the first forced
 include, as a UBT shared PCH) made by one module's job serves another module's, with its own
 definitions and include directories, and the same module as without it.
+With --check-sources (what ucc.exe checks after the module is made), mistakes.cxx has the same errors and warnings from
+the image as without it, though the prefix's own declarations are not checked again, and what is no mistake has none.
 With --pch-types (the frontend route, when the PCH's object describes its types), with the image
 or without, the prefix's classes are only declared for the debugger, and the code is as without it.
 
@@ -40,6 +42,8 @@ def main(frontend, work):
     (work / "a.txt").write_text("%s/a.job\t%s/a\n" % (w, w))
     for name in ("b_plain", "b_pch"):
         (work / (name + ".txt")).write_text("%s/b.job\t%s/%s\n" % (w, w, name))
+    (work / "m.job").write_text(head + "main mistakes.cxx\n" + pre + "pack 8\nFI %s/prefix.h\n" % src)
+    (work / "m.txt").write_text("%s/m.job\t%s/m\n" % (w, w))
     (work / "c.txt").write_text("%s/c.job\t%s/c\n" % (w, w))
     for name in ("plain", "pch", "obj", "types", "pch_types"):
         (work / (name + ".txt")).write_text("%s/t.job\t%s/%s\n" % (w, w, name))
@@ -90,6 +94,16 @@ def main(frontend, work):
     run("--jobs", w + "/obj.txt", "--ir", "--pch-obj", "--pch", w + "/t.pch")
     if read("plain.ll") != read("pch.ll"):
         fail("the module made from the precompiled prefix differs: compare %s/plain.ll and %s/pch.ll" % (w, w))
+
+    # The checks: mistakes.cxx's are found, with the image and without.
+    def mistakes(*args):
+        code, out, err = call("--jobs", w + "/m.txt", "--ir", "--check-sources", "-Wshadow", "-Wunused-variable", *args)
+        return re.findall(r"^  (?:error|warning) .*mistakes\.cxx\((\d+)\).*", out, re.M), out + err
+    without, with_image = mistakes(), mistakes("--pch", w + "/t.pch")
+    if sorted(set(without[0]), key=int) != ["3", "4", "5", "8", "10", "11", "12"]:
+        fail("mistakes.cxx: not all the mistakes were found:\n" + without[1])
+    if without[0] != with_image[0]:
+        fail("mistakes.cxx has other mistakes from the image. Without:\n%s\nWith it:\n%s" % (without[1], with_image[1]))
 
     # --pch-types with the image: the module goes over only the prefix's declarations the image
     # lists, debug information or not. The code is the same, and what main.cpp uses is described.

@@ -5844,10 +5844,27 @@ static void report_uncaptured(Typer* t, const Node& n, u32 decl) {
 
 // A non-static member of the class around a lambda, named in it with no object, where the lambda
 // captures no "this": "[]{ return Health; }", "[x]{ Destroy(); }".
+// Whether member function `fn` is static: it says so, or it is defined outside its class and
+// every other declaration of the name there does.
+static bool declared_static(Sema* s, u32 fn) {
+    if (is_static_member(s, fn)) return true;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (d.tok == 0 || !tok_is(s, d.tok - 1, Tok::ColonColon)) return false;
+    bool any = false;
+    for (u32 c = p->decls.data[p->scopes.data[d.scope].owner].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& other = p->decls.data[c];
+        if (c == fn || other.name != d.name || other.scope != d.scope || tok_is(s, other.tok - 1, Tok::ColonColon)) continue;
+        if (other.kind != DeclKind::Function || !is_static_member(s, c)) return false;
+        any = true;
+    }
+    return any;
+}
+
 static void report_this_uncaptured(Typer* t, const Node& n, u32 decl) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (t->lambda_count == 0 || decl == 0 || decl >= p->decls.count || t->in_template || t->body_inst != 0 || t->judging || s->unevaluated != 0 || p->lang_c) return;
+    if (decl == 0 || decl >= p->decls.count || t->in_template || t->body_inst != 0 || t->judging || s->unevaluated != 0 || p->lang_c) return;
     const Decl& d = p->decls.data[decl];
     if ((d.kind != DeclKind::Field && d.kind != DeclKind::Function) || d.name == 0 || d.name >= kNameSpecial || (d.flags & kDeclFriend)) return;
     if ((n.extra != 0 && n.extra != n.tok) || d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return;
@@ -5859,6 +5876,15 @@ static void report_this_uncaptured(Typer* t, const Node& n, u32 decl) {
         }
     }
     const u32 owner = p->scopes.data[d.scope].owner;
+    // (In a static member function there is no object to call a member function on.)
+    if (t->lambda_count == 0) {
+        if (d.kind == DeclKind::Function && t->function != 0 && p->decls.data[t->function].kind == DeclKind::Function &&
+                p->scopes.data[p->decls.data[t->function].scope].kind == ScopeKind::Class &&
+            !(p->decls.data[t->function].flags & kDeclFriend) && declared_static(s, t->function)) {
+            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberWithoutObject);
+        }
+        return;
+    }
     for (u32 i = t->lambda_count; i > 0; --i) {
         const u32 lambda = t->lambdas[i - 1];
         const u32 open = p->nodes.data[lambda].tok;
@@ -7114,6 +7140,7 @@ static u32 closure_param_count(const Typer* t, QualType closure);
 
 static bool range_has_member(Sema* s, const Expr& over, Str word);
 static void report_captures(Typer* t, u32 lambda);
+static void report_jumps_out(Sema* s, u32 node, bool loop, bool in_switch, u32 depth);
 static void report_declared_returns(Typer* t, Typer* body, u32 lambda);
 
 namespace {
@@ -9217,6 +9244,10 @@ static void report_never_assigned(Typer* t, u32 tok, const Expr& to, const Expr&
     const QualType whole = canonical(s, to.type);
     const Type c = canonical_type(s, whole);
     const bool constant = (qt_quals(whole) & kQualConst) != 0;
+    if (c.kind == TypeKind::Function) {
+        sema_report(s, tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+        return;
+    }
     if (c.kind == TypeKind::Closure) {
         const Type g = from.type != 0 && !is_unresolved(s, from.type) ? canonical_type(s, from.type) : Type{};
         const bool other = g.kind != TypeKind::None && g.kind != TypeKind::Record && (canonical(s, from.type) & ~kQualMask) != (whole & ~kQualMask);
@@ -12053,6 +12084,15 @@ static void report_invalid_unary_operand(Typer* t, const Node& n, Tok op, const 
 Expr unary_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     Tok op = static_cast<Tok>(n.op);
+    // ("!e" of an enum class with no "operator!" of its own: no bool is made of it.)
+    if (op == Tok::Exclaim && checked_here(t) && !s->p->lang_c) {
+        Expr operand = type_expr(t, n.first, depth + 1);
+        const Type of = operand.type != 0 && !is_unresolved(s, operand.type) ? canonical_type(s, operand.type) : Type{};
+        if (of.kind == TypeKind::Enum && expr_is_scoped_enum(s, of) &&
+            resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Exclaim), &operand, 1, false).kind == Overload::None) {
+            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+        }
+    }
     // GNU's "&&label": the label's address, a void*.
     if (op == Tok::AmpAmp) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     if (op == Tok::Amp) {
@@ -13354,7 +13394,7 @@ static void check_incomplete_object(Sema* s, u32 decl) {
         // An object (or array of them) of an abstract class.
         Type c = canonical_type(s, type);
         while (c.kind == TypeKind::Array && c.a != 0) c = canonical_type(s, c.a);
-        if (c.kind == TypeKind::Record && c.a != 0 && !decl_is_dependent(s, c.a) && class_is_abstract(s, canonical(s, type_record(s, tag_key(s, c.a), c.d)) & ~kQualMask)) {
+        if (c.kind == TypeKind::Record && c.a != 0 && (c.d != 0 || !decl_is_dependent(s, c.a)) && class_is_abstract(s, canonical(s, type_record(s, tag_key(s, c.a), c.d)) & ~kQualMask)) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
         }
         // An object of a class that two partial specializations define equally well. (Said once for each class.)
@@ -13691,6 +13731,22 @@ static void check_redefinition(Sema* s, u32 decl) {
     }
     bool is_class = d.kind == DeclKind::Class;
     bool is_function = d.kind == DeclKind::Function;
+    if (is_function && !p->lang_c && d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && declarator_is_qualified(s, d) &&
+        !(d.flags & (kDeclFriend | kDeclHidden | kDeclSpecialization | kDeclLambda)) && has_specifier(s, decl, Kw::static_)) {
+        // "static void C::F() {}": "static" is written in the class only.
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticOutsideClass);
+        return;
+    }
+    if (d.kind == DeclKind::Enum && d.name != 0 && d.name < kNameSpecial && d.own_scope != 0 && !(d.flags & (kDeclTemplated | kDeclHidden | kDeclSpecialization | kDeclFriend)) &&
+        !(p->scopes.data[d.scope].flags & kScopeTemplated)) {
+        for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 64; before = p->decls.data[before].prev_named, ++steps) {
+            const Decl& o = p->decls.data[before];
+            if (o.scope != d.scope || o.kind != DeclKind::Enum || o.own_scope == 0 || o.own_scope == d.own_scope || (o.flags & (kDeclTemplated | kDeclHidden)) || !(o.flags & kDeclDefinition)) continue;
+            if (!(d.flags & kDeclDefinition)) break;
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined);
+            return;
+        }
+    }
     if (d.kind == DeclKind::Enumerator) {
         // An enumerator named twice where one name is looked up: in one enum, or in two enums of one
         // scope that are not scoped enums.
@@ -15691,6 +15747,11 @@ Expr cast_expr(Typer* t, const Node& n) {
         type = array_from_list(s, operand, t->env, type);
         packs_aside_end(s, aside);
     }
+    // "T()" or "T{}" of an abstract class: no object of one is made.
+    if (n.kind == NodeKind::Construct && c.kind == TypeKind::Record && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c &&
+        c.a != 0 && (c.d != 0 || !decl_is_dependent(s, c.a)) && class_is_abstract(s, canonical(s, type) & ~kQualMask)) {
+        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
+    }
     // A value: without qualifiers unless it is a class or an array.
     QualType result = canonical(s, type);
     if (c.kind != TypeKind::Record && c.kind != TypeKind::Array) result &= ~kQualMask;
@@ -15908,7 +15969,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
     {
         // "new T" of an abstract class: no object of one is made.
         const Type made = canonical_type(s, type);
-        if (made.kind == TypeKind::Record && !t->in_template && s->unevaluated == 0 && !decl_is_dependent(s, made.a) &&
+        if (made.kind == TypeKind::Record && !t->in_template && s->unevaluated == 0 && (made.d != 0 || !decl_is_dependent(s, made.a)) &&
             class_is_abstract(s, canonical(s, type) & ~kQualMask)) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
         }
@@ -16099,6 +16160,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     report_return_types(s, &inside_body, n.last, &first, 0);
                 }
                 report_captures(t, node);
+                report_jumps_out(s, n.last, false, false, 0);
                 report_declared_returns(t, &inside_body, node);
             }
             if (t->function != 0 && s->lambda_functions.find(node) == nullptr) {
@@ -25984,7 +26046,7 @@ static void check_definition_complete(Sema* s, u32 decl) {
             continue;
         }
         const Type c = canonical_type(s, of);
-        if (c.a != 0 && !decl_is_dependent(s, c.a) && class_is_abstract(s, canonical(s, type_record(s, tag_key(s, c.a), c.d)) & ~kQualMask)) {
+        if (c.a != 0 && (c.d != 0 || !decl_is_dependent(s, c.a)) && class_is_abstract(s, canonical(s, type_record(s, tag_key(s, c.a), c.d)) & ~kQualMask)) {
             sema_report(s, p->decls.data[param].tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
         }
     }
@@ -26051,6 +26113,26 @@ static void report_captures(Typer* t, u32 lambda) {
         }
         if (next + 1 >= end) break;
         tok = next;
+    }
+}
+
+// A "break" or "continue" in a lambda's body that no loop (or switch) of that body is around.
+static void report_jumps_out(Sema* s, u32 node, bool loop, bool in_switch, u32 depth) {
+    const Parser* p = s->p;
+    for (; node != 0 && depth < 100; node = p->nodes.data[node].next) {
+        const Node& n = p->nodes.data[node];
+        bool inner_loop = loop;
+        bool inner_switch = in_switch;
+        switch (n.kind) {
+            case NodeKind::Break: if (!loop && !in_switch) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::JumpOutsideLoop); continue;
+            case NodeKind::Continue: if (!loop) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::JumpOutsideLoop); continue;
+            case NodeKind::While: case NodeKind::Do: case NodeKind::For: case NodeKind::RangeFor: inner_loop = true; break;
+            case NodeKind::Switch: inner_switch = true; break;
+            case NodeKind::Body: case NodeKind::Compound: case NodeKind::If: case NodeKind::Label: case NodeKind::Case: case NodeKind::Default:
+            case NodeKind::Try: case NodeKind::Handler: case NodeKind::SehTry: case NodeKind::SehExcept: case NodeKind::SehFinally: break;
+            default: continue;
+        }
+        report_jumps_out(s, n.first, inner_loop, inner_switch, depth + 1);
     }
 }
 

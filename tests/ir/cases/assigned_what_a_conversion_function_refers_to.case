@@ -1,12 +1,50 @@
-struct P{int x[14];}; struct Q { Q(); Q(const Q&); Q& operator=(const Q&); ~Q(); };
-P& g(); Q& h();
-struct I1 { operator const P&() const; operator const Q&() const; };
-struct I2 { operator P&(); operator const P&() const; operator Q&(); operator const Q&() const;};
-template<class T> struct I { operator const T&() const; operator T&(); T& Get(); I(const I& o) { Get() = o; } };
-struct I3 { template<class T> operator const T&() const; };
-void f1(const I1& o){ g() = o; }
-void f2(const I2& o){ g() = o; }
-void f3(I2& o){ g() = o; }
-void f4(const I1& o){ h() = o; }
-void f5(const I2& o){ h() = o; }
-template struct I<P>; template struct I<Q>;
+struct Plain {
+    int x[14];
+};
+struct Counted {
+    int v;
+    Counted(int k) : v(k) {}
+    Counted(const Counted& o) : v(o.v + 10) {}
+    Counted& operator=(const Counted& o) {
+        v = o.v + 100;
+        return *this;
+    }
+};
+struct Holds {
+    Counted m;
+};
+template <class T>
+struct Reads {
+    T held;
+    operator const T&() const { return held; }
+};
+template <class T>
+struct Both {
+    T held;
+    operator T&() { return held; }
+    operator const T&() const { return held; }
+};
+Plain plain;
+Holds holds{0};
+void from_reads(const Reads<Plain>& r) { plain = r; }
+void from_both(Both<Plain>& r) { plain = r; }
+void from_const_both(const Both<Plain>& r) { plain = r; }
+void holds_from_reads(const Reads<Holds>& r) { holds = r; }
+void holds_from_both(Both<Holds>& r) { holds = r; }
+int run() {
+    Reads<Plain> a{};
+    a.held.x[13] = 3;
+    from_reads(a);
+    int all = plain.x[13];
+    Both<Plain> b{};
+    b.held.x[13] = 5;
+    from_both(b);
+    from_const_both(b);
+    all = all * 10 + plain.x[13];
+    Reads<Holds> c{{7}};
+    holds_from_reads(c);
+    all = all * 1000 + holds.m.v;
+    Both<Holds> d{{9}};
+    holds_from_both(d);
+    return all * 1000 + holds.m.v;
+}

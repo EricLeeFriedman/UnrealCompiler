@@ -14736,6 +14736,8 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                 if (value_conversion(s, type_reference(s, object.type, object.category != kLvalue), wanted, false, &fn, &fn_inst, &holder) == 0) {
                     const OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
                     if (r.kind == Overload::None || (r.kind == Overload::Unknown && r.why == kWhyNoCandidate)) return conditional_through(s, a, b);
+                    // (Only the other becomes the class: "c ? x : 1" of one with "template <class T> operator T*()" that is made from an int.)
+                    if (r.kind == Overload::Chosen) return prvalue(first ? ta : tb);
                 }
             }
         } else if ((ta & ~kQualMask) != (tb & ~kQualMask)) {

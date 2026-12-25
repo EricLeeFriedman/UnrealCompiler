@@ -493,6 +493,19 @@ static bool inherited_base(Sema* s, u32 def, u32 env, u32 use, InheritedBase* ou
     return p->decls.data[out->def].own_scope != 0;
 }
 
+// Whether the class whose scope is `scope` (of `env`) declares a constructor, no template, of function type `type`.
+static bool declares_constructor(Sema* s, u32 scope, u32 env, QualType type) {
+    const Parser* p = s->p;
+    const u32* found = p->names.find((u64{scope} << 32) | kNameConstructor);
+    for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.kind != DeclKind::Function) continue;
+        const QualType own = decl_type(s, x, env);
+        if (own != 0 && !is_unresolved(s, own) && type_without_noexcept(s, own) == type_without_noexcept(s, type)) return true;
+    }
+    return false;
+}
+
 // Whether an inherited constructor of `base` whose first parameter is of type `first` is no candidate for an object of
 // class `self` made from one argument, [over.match.funcs]/8: a reference to the base, to the class or to one between.
 static bool copies_the_class(Sema* s, QualType first, QualType base, QualType self) {
@@ -4415,22 +4428,14 @@ static bool same_params(Sema* s, const Candidate& a, const Candidate& b) {
 }
 
 // Of two constructors a class has, one of them inherited through the class (or base) the other is of: that other one,
-// where both take the arguments by parameters of the same types, [over.match.best]/2. -1 if `a`, 1 if `b`, 0 if neither.
+// where neither is better by the arguments, [over.match.best]/2. (The standard asks for parameters of the same types too,
+// which clang does not look at.) -1 if `a`, 1 if `b`, 0 if neither.
 static int inheriting_constructor_order(Sema* s, const Candidate& a, const Candidate& b) {
     const Parser* p = s->p;
     if (a.decl == 0 || b.decl == 0 || a.conv_count != b.conv_count || p->decls.data[a.decl].name != kNameConstructor || p->decls.data[b.decl].name != kNameConstructor) return 0;
     const Entity ac = class_as_named(s, p->scopes.data[p->decls.data[a.decl].scope].owner, a.tmpl != 0 ? a.tmpl_owner : a.inst);
     const Entity bc = class_as_named(s, p->scopes.data[p->decls.data[b.decl].scope].owner, b.tmpl != 0 ? b.tmpl_owner : b.inst);
     if (ac.decl == bc.decl && ac.inst == bc.inst) return 0;
-    const QualType at = decl_type(s, a.decl, a.inst);
-    const QualType bt = decl_type(s, b.decl, b.inst);
-    if (at == 0 || bt == 0) return 0;
-    const Type af = canonical_type(s, at);
-    const Type bf = canonical_type(s, bt);
-    if (af.kind != TypeKind::Function || bf.kind != TypeKind::Function) return 0;
-    for (u32 i = 0; i < a.conv_count; ++i) {
-        if (i >= af.c || i >= bf.c || canonical(s, s->type_lists.data[af.b + i]) != canonical(s, s->type_lists.data[bf.b + i])) return 0;
-    }
     bool is_base = false;
     Why why = Why::None;
     if (is_base_of(s, bc, ac, &is_base, &why, 0) && is_base) return -1;
@@ -6126,12 +6131,14 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 if (ft.kind == TypeKind::Function && ft.c == 0 && !any_declared && (argc == 0 || !(ft.flags & kTypeVariadic))) continue;
                 // (Hidden by one with the same parameters of the class, or of a base it is inherited through. Two
                 // bases side by side each give theirs.)
-                for (u32 i = 0; i < set.list.count; ++i) {
+                // (Also by one that is no candidate here: explicit, deleted, or with fewer default arguments.)
+                again = declares_constructor(s, scope, env, type);
+                for (u32 up = bases[level].through; up != 0 && !again; up = bases[up - 1].through) {
+                    again = declares_constructor(s, p->decls.data[bases[up - 1].def].own_scope, bases[up - 1].env, type);
+                }
+                for (u32 i = 0; i < set.list.count && !again; ++i) {
                     const Candidate& have = set.list.data[i];
-                    if (have.is_template || have.decl == 0) continue;
-                    bool above = p->decls.data[have.decl].scope == scope;
-                    for (u32 up = bases[level].through; up != 0 && !above; up = bases[up - 1].through) above = p->decls.data[have.decl].scope == p->decls.data[bases[up - 1].def].own_scope;
-                    if (!above && p->decls.data[have.decl].scope != base_scope) continue;
+                    if (have.is_template || have.decl == 0 || p->decls.data[have.decl].scope != base_scope) continue;
                     QualType other = decl_type(s, have.decl, have.inst);
                     if (other != 0 && type_without_noexcept(s, other) == type_without_noexcept(s, type)) again = true;
                 }

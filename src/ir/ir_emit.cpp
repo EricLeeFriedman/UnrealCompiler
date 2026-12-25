@@ -5434,7 +5434,8 @@ Val operator_call(Emit* e, u32 node);
 void prepare_lambdas(Emit* e, u32 node, u32 depth, bool functions = false);
 bool closures_wanted(Emit* e, QualType type);
 Val conditional_made(Emit* e, u32 node, Str into);
-void list_constructed(Emit* e, const OverloadResult& r, const u32* nodes, u32 count, Str to);
+void list_constructed(Emit* e, QualType type, const OverloadResult& r, const u32* nodes, u32 count, Str to);
+static bool inherited_into(Emit* e, QualType type, const OverloadResult& r, const u32* args, u32 argc, bool braced, Str to);
 // The value of `node` as a variable, member or parameter of type `target` is given it. `direct`: in "x(a)" or "x{a}", where an
 // object's explicit conversion function is one to choose too.
 Val rvalue_for(Emit* e, u32 node, QualType target, bool direct = false);
@@ -10840,6 +10841,30 @@ static bool atomic_update(Emit* e, Val left, Tok inner, Val right, Val* old) {
     return true;
 }
 
+static bool class_or_derived(Sema* s, QualType given, QualType wanted);
+
+// The object that "x = list" of class `type` is copied or moved from: a temporary made from the list; or, of "x = {y}"
+// with y of the class or of one derived from it, y itself, which the operator's reference is bound to
+// ([dcl.init.list]/3.9). *of_lvalue: it is an lvalue, and never moved from.
+static Str list_assigned(Emit* e, u32 list, QualType type, bool* of_lvalue) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[list];
+    const NodeKind only = n.first != 0 && n.first == n.last ? p->nodes.data[n.first].kind : NodeKind::None;
+    const Expr one = only != NodeKind::None && only != NodeKind::InitList && only != NodeKind::Pack && only != NodeKind::Designator ? body_expr(&e->typer, n.first) : Expr{};
+    if (one.type != 0 && class_or_derived(s, one.type, type)) {
+        *of_lvalue = one.category == kLvalue;
+        const Val given = expr(e, n.first);
+        return e->why == nullptr ? reference_to(e, given, type) : Str{};
+    }
+    const RecordLayout* layout = plain_layout(s, type);
+    const Str made = temp_slot(e, layout->size, layout->align);
+    if (e->why != nullptr) return Str{};
+    construct_into(e, type, list, true, made);
+    if (e->why == nullptr) push_temp(e, made, type);
+    return made;
+}
+
 Val assign_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -10919,11 +10944,9 @@ Val assign_expr(Emit* e, u32 node) {
             }
             if (moves && layout != nullptr && !bytes_class(s, layout, 0) && s->p->nodes.data[n.last].kind == NodeKind::InitList) {
                 // ("x = {a, b}": a temporary of the class made from the list, moved from.)
-                Str made = temp_slot(e, layout->size, layout->align);
+                bool of_lvalue = false;
+                const Str made = list_assigned(e, n.last, to.type & ~kQualMask, &of_lvalue);
                 if (e->why != nullptr) return Val{};
-                construct_into(e, to.type & ~kQualMask, n.last, true, made);
-                if (e->why != nullptr) return Val{};
-                push_temp(e, made, to.type & ~kQualMask);
                 Val left = expr(e, n.first);
                 if (e->why != nullptr) return Val{};
                 if (!left.is_lvalue) return fail(e, "an assignment to this");
@@ -10955,12 +10978,11 @@ Val assign_expr(Emit* e, u32 node) {
         const RecordLayout* layout = op == Tok::Equal && to.type != 0 ? plain_layout(s, to.type) : nullptr;
         if (layout != nullptr) {
             if (e->s->p->nodes.data[n.last].kind == NodeKind::InitList) {
-                // "x = {a, b}": a temporary of the class made from the list, and that is copied.
-                Str made = temp_slot(e, layout->size, layout->align);
+                // "x = {a, b}": a temporary of the class made from the list, and that is copied. (Of "x = {y}" with y of
+                // the class, or of one derived from it, the operator's reference is bound to y itself, [dcl.init.list]/3.9.)
+                bool of_lvalue = false;
+                const Str made = list_assigned(e, n.last, to.type & ~kQualMask, &of_lvalue);
                 if (e->why != nullptr) return Val{};
-                construct_into(e, to.type & ~kQualMask, n.last, true, made);
-                if (e->why != nullptr) return Val{};
-                push_temp(e, made, to.type & ~kQualMask);
                 Val target = expr(e, n.first);
                 if (e->why != nullptr) return Val{};
                 if (!target.is_lvalue) return fail(e, "an assignment to this");
@@ -10971,7 +10993,7 @@ Val assign_expr(Emit* e, u32 node) {
                     atomic_object_copy(e, target, true, made);
                     return target;
                 }
-                e->moving = body_assignment_moves(&e->typer, node);
+                e->moving = !of_lvalue && body_assignment_moves(&e->typer, node);
                 copy_bytes(e, target.text, made, plain_layout(s, to.type), true);
                 e->moving = false;
                 return target;
@@ -12293,6 +12315,18 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to, bool rvalue, bool cas
             const u32 to_derived = class_conversion_to_base(s, from, target, (canonical(s, written.type) & kQualConst) != 0, &converter_inst);
             const Type gives = to_derived != 0 ? canonical_type(s, conversion_target(s, to_derived, converter_inst)) : Type{};
             if (to_derived != 0 && !(rvalue && gives.kind == TypeKind::LValueRef) && (canonical(s, gives.a) & ~kQualMask) != target) return Str{};
+            // (Or a value of a class derived from this one, "operator Dv()": the reference is to its part, and it lives as long
+            // as the reference.)
+            const u32 by_value = to_derived == 0 ? class_conversion_to_derived_value(s, from, target, (canonical(s, written.type) & kQualConst) != 0, &converter_inst) : 0;
+            const QualType derived = by_value != 0 ? canonical(s, conversion_target(s, by_value, converter_inst)) & ~kQualMask : 0;
+            const RecordLayout* whole = derived != 0 ? plain_layout(s, derived) : nullptr;
+            if (whole != nullptr && class_offset(s, derived, target, &offset, &down) && !down) {
+                const Str made = temp_slot(e, whole->size, whole->align);
+                if (e->why == nullptr) converted_into(e, arg, written, from, derived, by_value, converter_inst, made);
+                if (e->why != nullptr) return Str{};
+                push_temp(e, made, derived);
+                return offset_address(e, made, offset);
+            }
         }
     }
     const RecordLayout* layout = plain_layout(s, target);
@@ -18972,6 +19006,26 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
                 putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(converted), S(address));
                 return;
             }
+            // (Or a value of a class derived from this one: the member refers to its part.)
+            const u32 to_derived = converter == 0 ? class_conversion_to_derived_value(s, from, target, (canonical(s, written.type) & kQualConst) != 0, &converter_inst) : 0;
+            const QualType derived = to_derived != 0 ? canonical(s, conversion_target(s, to_derived, converter_inst)) & ~kQualMask : 0;
+            const RecordLayout* whole = derived != 0 ? plain_layout(s, derived) : nullptr;
+            if (whole != nullptr && class_offset(s, derived, target, &offset, &down) && !down) {
+                const Str held_at = lasting ? static_member_temporary(e, whole->size, whole->align) : temp_slot(e, whole->size, whole->align);
+                if (e->why == nullptr) converted_into(e, init, written, from, derived, to_derived, converter_inst, held_at);
+                if (e->why != nullptr) return;
+                if (lasting) {
+                    end_static_member_temporary(e, held_at, derived);
+                } else if (e->variable_members) {
+                    push_clean(e, held_at, derived);
+                } else {
+                    push_temp(e, held_at, derived);
+                }
+                const Str part = offset_address(e, held_at, offset);
+                ensure_block(e);
+                putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(part), S(address));
+                return;
+            }
         }
         // (A value of a class derived from it is an object of its own, below, whose base the member refers to.)
         if (written.type != 0 && ((written.category == kPrvalue && from == target) || !binds)) {
@@ -19484,6 +19538,75 @@ static u32 through_casts_of_prvalues(Emit* e, u32 node, QualType type) {
     }
 }
 
+// A constructor the class inherits from its base ("using Base::Base;"), or that base
+// from its own: the constructor makes the part of the object that is its class, and
+// each class on the way out is finished as a constructor of its own with nothing
+// written would: its table of virtual functions, then its members' own initializers.
+// False where `r` is a constructor of `type`'s own, and nothing is done.
+static bool inherited_into(Emit* e, QualType type, const OverloadResult& r, const u32* args, u32 argc, bool braced, Str to) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    InheritedCall call = {};
+    call.to = to;
+    QualType path[8] = {};
+    u32 home = tag_key(s, home_scope(p, r.decl).owner);
+    const u32 length = inherited_constructor_path(s, type, home, r.inst, path, 8);
+    u32 depth = 0;
+    QualType at = type & ~kQualMask;
+    u64 offset = 0;
+    for (;;) {
+        const RecordLayout* layout = plain_layout(s, at);
+        if (layout == nullptr) {
+            fail(e, "an object of a class that is not plain");
+            return true;
+        }
+        if (tag_key(s, layout->decl) == home || (layout->name_decl != 0 && tag_key(s, layout->name_decl) == home)) break;
+        // (Of several bases, the one its using-declaration names. The others are made as with
+        // nothing written, before it and after it.)
+        u32 which = 0;
+        while (depth < length && which < layout->base_count &&
+               (canonical(s, type_record(s, s->bases.data[layout->first_base + which].decl, s->bases.data[layout->first_base + which].inst)) & ~kQualMask) != path[depth]) {
+            ++which;
+        }
+        if (depth >= length || which == layout->base_count || layout->vbase_count != 0) {
+            fail(e, "an object of a class that inherits its base's constructors");
+            return true;
+        }
+        call.steps[depth] = InheritedStep{at, which, offset, 0};
+        ++depth;
+        const BasePlace& base = s->bases.data[layout->first_base + which];
+        Why base_why = Why::None;
+        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
+        if (bl == nullptr) {
+            fail(e, "a base whose layout is not known");
+            return true;
+        }
+        offset += base.offset;
+        at = layout_type(s, bl);
+    }
+    if (depth != 0) {
+        call.depth = depth;
+        e->inherited = &call;
+        e->args_in_order = braced;
+        const bool has_virtual = plain_layout(s, at)->vbase_count != 0;
+        emit_call(e, 0, r.decl, r.inst, 0, false, args, argc, false, offset_address(e, to, offset));
+        made_base(e, to, offset, at, has_virtual);
+        while (depth != 0 && e->why == nullptr) {
+            --depth;
+            const InheritedStep step = call.steps[depth];
+            Str base_part = offset_address(e, to, step.offset);
+            make_bases(e, step.type, step.which + 1, plain_layout(s, step.type)->base_count, base_part);
+            if (e->why != nullptr) return true;
+            store_table(e, base_part, plain_layout(s, step.type));
+            make_members(e, step.type, base_part);
+            parts_done(e, step.first_part);
+            if (depth != 0) made_part(e, base_part, 0, step.type);
+        }
+        return true;
+    }
+    return false;
+}
+
 void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -19820,7 +19943,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
                 for (u32 arg = first; arg != 0; arg = p->nodes.data[arg].next) items[at++] = arg;
                 e->part_call = part;
                 e->delegate_call = delegate;
-                list_constructed(e, r, items, count, to);
+                list_constructed(e, type, r, items, count, to);
                 return;
             }
         }
@@ -19855,12 +19978,12 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next) items[at++] = item;
             e->part_call = part;
             e->delegate_call = delegate;
-            list_constructed(e, r, items, count, to);
+            list_constructed(e, type, r, items, count, to);
             return;
         }
         e->part_call = part;
         e->delegate_call = delegate;
-        list_constructed(e, r, args, argc, to);
+        list_constructed(e, type, r, args, argc, to);
         return;
     }
     // (Or that argument the one element of a pack, "::new (p) T(std::forward<Args>(args)...)"
@@ -19897,6 +20020,22 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             }
         }
         if (packed) body_pack_end(&e->typer, only_pack, before);
+    }
+    if (r.implicit == kImplicitNone && argc == 1 && is_list && !part && !handed_on && p->nodes.data[args[0]].kind == NodeKind::InitList &&
+        p->nodes.data[init].kind != NodeKind::InitList) {
+        // "T x({a, b})" by a copy or move constructor the class writes: the T the list makes is x, as clang has it. (A base's
+        // part is copied from it. Of "T x({y})" with y a T, y is what is copied.)
+        const QualType declared = decl_type(s, r.decl, r.inst);
+        const Type dt = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
+        const Type taken = dt.kind == TypeKind::Function && dt.c == 1 ? canonical_type(s, s->type_lists.data[dt.b]) : Type{};
+        const Node& list = p->nodes.data[args[0]];
+        const NodeKind only = list.first != 0 && list.first == list.last ? p->nodes.data[list.first].kind : NodeKind::None;
+        const Expr one = only != NodeKind::None && only != NodeKind::InitList && only != NodeKind::Pack && only != NodeKind::Designator ? body_expr(&e->typer, list.first) : Expr{};
+        if ((taken.kind == TypeKind::LValueRef || taken.kind == TypeKind::RValueRef) && (canonical(s, taken.a) & ~kQualMask) == (canonical(s, type) & ~kQualMask) &&
+            !(one.type != 0 && class_or_derived(s, one.type, type))) {
+            construct_into(e, type, args[0], false, to);
+            return;
+        }
     }
     if (r.implicit == kImplicitNone) {
         // A constructor declared "= default" is the one the class would have had anyway.
@@ -20003,70 +20142,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     }
     // (What is written in braces is evaluated in the order written, [dcl.init.list]/4.)
     const bool braced = init != 0 && p->nodes.data[init].kind == NodeKind::InitList;
-    {
-        // A constructor the class inherits from its base ("using Base::Base;"), or that base
-        // from its own: the constructor makes the part of the object that is its class, and
-        // each class on the way out is finished as a constructor of its own with nothing
-        // written would: its table of virtual functions, then its members' own initializers.
-        InheritedCall call = {};
-        call.to = to;
-        QualType path[8] = {};
-        u32 home = tag_key(s, home_scope(p, r.decl).owner);
-        const u32 length = inherited_constructor_path(s, type, home, r.inst, path, 8);
-        u32 depth = 0;
-        QualType at = type & ~kQualMask;
-        u64 offset = 0;
-        for (;;) {
-            const RecordLayout* layout = plain_layout(s, at);
-            if (layout == nullptr) {
-                fail(e, "an object of a class that is not plain");
-                return;
-            }
-            if (tag_key(s, layout->decl) == home || (layout->name_decl != 0 && tag_key(s, layout->name_decl) == home)) break;
-            // (Of several bases, the one its using-declaration names. The others are made as with
-            // nothing written, before it and after it.)
-            u32 which = 0;
-            while (depth < length && which < layout->base_count &&
-                   (canonical(s, type_record(s, s->bases.data[layout->first_base + which].decl, s->bases.data[layout->first_base + which].inst)) & ~kQualMask) != path[depth]) {
-                ++which;
-            }
-            if (depth >= length || which == layout->base_count || layout->vbase_count != 0) {
-                fail(e, "an object of a class that inherits its base's constructors");
-                return;
-            }
-            call.steps[depth] = InheritedStep{at, which, offset, 0};
-            ++depth;
-            const BasePlace& base = s->bases.data[layout->first_base + which];
-            Why base_why = Why::None;
-            const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
-            if (bl == nullptr) {
-                fail(e, "a base whose layout is not known");
-                return;
-            }
-            offset += base.offset;
-            at = layout_type(s, bl);
-        }
-        if (depth != 0) {
-            call.depth = depth;
-            e->inherited = &call;
-            e->args_in_order = braced;
-            const bool has_virtual = plain_layout(s, at)->vbase_count != 0;
-            emit_call(e, 0, r.decl, r.inst, 0, false, args, argc, false, offset_address(e, to, offset));
-            made_base(e, to, offset, at, has_virtual);
-            while (depth != 0 && e->why == nullptr) {
-                --depth;
-                const InheritedStep step = call.steps[depth];
-                Str base_part = offset_address(e, to, step.offset);
-                make_bases(e, step.type, step.which + 1, plain_layout(s, step.type)->base_count, base_part);
-                if (e->why != nullptr) return;
-                store_table(e, base_part, plain_layout(s, step.type));
-                make_members(e, step.type, base_part);
-                parts_done(e, step.first_part);
-                if (depth != 0) made_part(e, base_part, 0, step.type);
-            }
-            return;
-        }
-    }
+    if (inherited_into(e, type, r, args, argc, braced, to)) return;
     e->part_call = part;
     e->delegate_call = delegate;
     e->args_in_order = braced;
@@ -20079,7 +20155,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
 // written so).
 void initializer_list_into(Emit* e, QualType list, QualType element, const u32* nodes, u32 count, Str made);
 
-void list_constructed(Emit* e, const OverloadResult& r, const u32* nodes, u32 count, Str to) {
+void list_constructed(Emit* e, QualType type, const OverloadResult& r, const u32* nodes, u32 count, Str to) {
     Sema* s = e->s;
     // (Kept for the constructor's call: making the elements calls others first.)
     bool part_call = e->part_call;
@@ -20107,6 +20183,7 @@ void list_constructed(Emit* e, const OverloadResult& r, const u32* nodes, u32 co
     given.is_lvalue = true;
     e->call_given = &given;
     e->call_given_count = 1;
+    if (inherited_into(e, type, r, nullptr, 0, false, to)) return;
     e->part_call = part_call;
     emit_call(e, 0, r.decl, r.inst, 0, false, nullptr, 0, false, to);
 }
@@ -24713,8 +24790,29 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             if (from_class && converter == 0 && canonical_type(s, referred).kind == TypeKind::Record) {
                 // (Or one whose conversion function returns an object of a class derived from this
                 // one, "operator B()" for "const A& r = x": the A part of that temporary.)
+                // (Not from braces, "const A& r = {x}": an A made of it.)
                 u32 derived_inst = 0;
-                if (class_conversion_to_derived_value(s, from, referred, (canonical(s, given.type) & kQualConst) != 0, &derived_inst) != 0) virtual_base = true;
+                const u32 to_derived = written != NodeKind::InitList ? class_conversion_to_derived_value(s, from, referred, (canonical(s, given.type) & kQualConst) != 0, &derived_inst) : 0;
+                const QualType derived = to_derived != 0 ? canonical(s, conversion_target(s, to_derived, derived_inst)) & ~kQualMask : 0;
+                const RecordLayout* whole = derived != 0 ? plain_layout(s, derived) : nullptr;
+                if (whole != nullptr && class_offset(s, derived, referred, &offset, &down) && !down) {
+                    // (All of that temporary lives as long as the reference.)
+                    const bool lasting = e->static_members.len != 0;
+                    const Str held_at = lasting ? static_member_temporary(e, whole->size, whole->align) : temp_slot(e, whole->size, whole->align);
+                    if (e->why == nullptr) converted_into(e, init, given, from, derived, to_derived, derived_inst, held_at);
+                    if (e->why != nullptr) return;
+                    const Str part = offset_address(e, held_at, offset);
+                    ensure_block(e);
+                    putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(part), S(address));
+                    flush_temps(e);
+                    if (lasting) {
+                        end_static_member_temporary(e, held_at, derived);
+                    } else {
+                        push_clean(e, held_at, derived);
+                    }
+                    return;
+                }
+                virtual_base = to_derived != 0;
             }
             if (from_class && from != referred && canonical_type(s, referred).kind == TypeKind::Record) {
                 const Type fc = canonical_type(s, from);

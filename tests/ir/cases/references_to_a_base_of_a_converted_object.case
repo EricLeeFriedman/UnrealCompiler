@@ -1,0 +1,64 @@
+// A reference to a base bound to what a conversion function returns by value refers to the base's part of it, and keeps all of it
+namespace th {
+static int n;
+struct A { int v = 2; A() { n = n * 10 + 1; } A(const A& o) : v(o.v) { n = n * 10 + 2; } explicit A(int a) : v(a) {} ~A() { n = n * 10 + 9; } };
+struct B : A { int w = 3; B() { n = n * 10 + 4; } B(const B& o) : A(o), w(o.w) { n = n * 10 + 5; } };
+struct C { int z = 7; operator B() const { n = n * 10 + 6; return B(); } };
+struct D { int z = 7; B b; operator B&() { n = n * 10 + 7; return b; } };
+int q(const A& a) { return a.v; }
+int r(A a) { return a.v; }
+int s(A&& a) { return a.v; }
+int t0() { C c; n = 0; int x = q(c); return n * 10 + x; }
+int t1() { C c; n = 0; int x = q(C()); return n * 10 + x; }
+int t2() { C c; n = 0; int x = s(C()); return n * 10 + x; }
+int t3() { C c; n = 0; int x = r(c); return n * 10 + x; }
+int t4() { C c; n = 0; A x = c; return n * 10 + x.v; }
+int t5() { C c; n = 0; A x(c); return n * 10 + x.v; }
+int t6() { C c; n = 0; A&& x = c; return n * 10 + x.v; }
+int t7() { C c; n = 0; const A& x = {c}; return n * 10 + x.v; }
+int t8() { D c; n = 0; int x = q(c); return n * 10 + x; }
+int t9() { D c; n = 0; int x = r(c); return n * 10 + x; }
+int t10() { C c; n = 0; int x = static_cast<const A&>(c).v; return n * 10 + x; }
+int t11() { C c; n = 0; int x = static_cast<A>(c).v; return n * 10 + x; }
+int t12() { C c; n = 0; A&& x = {c}; return n * 10 + x.v; }
+int t13() { C c; n = 0; auto l = [](A x) -> A { return x; }; int x = l(c).v; return n * 10 + x; }
+int t14() { C c; n = 0; const A& x = c; return n * 10 + x.v; }
+struct M { const A& a; ~M() { n = n * 10 + 8; } };
+int t15() { C c; n = 0; { M m{c}; n = n * 10 + m.a.v; } return n; }
+struct A2 { int v2 = 5; A2() {} A2(const A2& o) : v2(o.v2) { n = n * 10 + 2; } ~A2() { n = n * 10 + 9; } };
+struct B2 : A, A2 { B2() {} ~B2() { n = n * 10 + 8; } };
+struct C2 { operator B2() const { n = n * 10 + 6; return B2(); } };
+int q2(const A2& a) { return a.v2; }
+int t16() { C2 c; n = 0; { const A2& x = c; n = n * 10 + x.v2; } int k = q2(c); return n * 10 + k; }
+int t17() { C2 c; n = 0; { A2&& x = C2(); n = n * 10 + x.v2; } return n; }
+int t19() { n = 0; int k = 0; for (int i = 0; i < 2; ++i) { static const A2& sr = C2(); k += sr.v2; } return n * 100 + k; }
+struct M2 { const A2& a; int k; };
+int t20() { C2 c; n = 0; { M2 m{c, 4}; n = n * 10 + m.a.v2; } return n; }
+int t21() { C2 c; n = 0; { static M2 m{c, 4}; n = n * 10 + m.a.v2; } return n; }
+int t22() { C2 c; n = 0; { int k = M2{c, 4}.a.v2; n = n * 10 + k; } return n; }
+}
+int run() {
+    if (th::t0() != 61492) return 1;
+    if (th::t1() != 61492) return 2;
+    if (th::t2() != 61492) return 3;
+    if (th::t3() != 6142992) return 4;
+    if (th::t4() != 614292) return 5;
+    if (th::t5() != 614292) return 6;
+    if (th::t6() != 6142) return 7;
+    if (th::t7() != 614292) return 8;
+    if (th::t8() != 72) return 9;
+    if (th::t9() != 7292) return 10;
+    if (th::t10() != 61492) return 11;
+    if (th::t11() != 6142992) return 12;
+    if (th::t12() != 614292) return 13;
+    if (th::t13() != 614229992) return 14;
+    if (th::t14() != 6142) return 15;
+    if (th::t15() != 614289) return 16;
+    if (th::t16() != 1719295667) return 17;
+    if (th::t17() != 615899) return 18;
+    if (th::t19() != 6110) return 19;
+    if (th::t20() != 615899) return 20;
+    if (th::t21() != 615) return 21;
+    if (th::t22() != 618995) return 22;
+    return 0;
+}

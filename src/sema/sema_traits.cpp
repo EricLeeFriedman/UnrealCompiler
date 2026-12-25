@@ -1177,7 +1177,8 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
         }
     }
     if (c.kind != TypeKind::Record) {
-        bool scalar = is_scalar_type(c);
+        // (A vector is copied, made and ended as a number is.)
+        bool scalar = is_scalar_type(c) || c.kind == TypeKind::Vector;
         bool unbounded = whole.kind == TypeKind::Array && (whole.flags & kTypeIncomplete);
         switch (trait) {
             case Trait::IsEmpty: case Trait::IsPolymorphic: case Trait::IsFinal: case Trait::IsAbstract: case Trait::HasVirtualDestructor:
@@ -3770,6 +3771,57 @@ static Answer based_aggregate_from(Sema* s, QualType type, const QualType* given
     return all;
 }
 
+// Whether an object of `type`, or an array of them, certainly cannot be ended: its class's destructor is deleted or, asked from
+// `outside` the class, not public.
+static bool class_end_refused(Sema* s, QualType type, bool outside) {
+    u32 quals = 0;
+    const Type c = element_type(s, type, &quals);
+    u32 facts = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || !class_facts(s, c.a, c.d, &facts, &why, 0)) return false;
+    return (facts & kClassDeletedDtor) != 0 || (outside && (facts & (kClassPrivateDtor | kClassProtectedDtor)) != 0);
+}
+
+// Whether what makes or assigns (`name`) an object of class `type` from `from`, one of its class or 0 for nothing, is declared
+// "= default" with "noexcept(false)": it may throw then, whatever the members' do.
+static bool defaulted_may_throw(Sema* s, QualType type, QualType from, u32 name) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record) return false;
+    bool rvalue = true;
+    if (from != 0) {
+        const Type fc = canonical_type(s, from);
+        const bool refers = fc.kind == TypeKind::LValueRef || fc.kind == TypeKind::RValueRef;
+        const QualType object = refers ? canonical(s, fc.a) : canonical(s, from);
+        const Type oc = type_of(s, object);
+        if (oc.kind != TypeKind::Record || oc.a != c.a || oc.d != c.d) return false;
+        rvalue = fc.kind != TypeKind::LValueRef && !(qt_quals(object) & kQualConst);
+    }
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+    const u32 scope = p->decls.data[def].own_scope;
+    const u32* named = scope != 0 ? p->names.find((u64{scope} << 32) | name) : nullptr;
+    u32 copy = 0;
+    u32 move = 0;
+    u32 nothing = 0;
+    for (u32 x = named != nullptr ? *named : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.kind != DeclKind::Function) continue;
+        const DeclSyntax* sx = syntax_or_null(s, x);
+        if (sx == nullptr || !(sx->extra & kSyntaxDefaulted)) continue;
+        const QualType fn = decl_type(s, x, env);
+        if (fn == 0 || is_unresolved(s, fn)) return false;
+        const Type ft = canonical_type(s, fn);
+        if (ft.c == 0) nothing = x;
+        if (ft.c != 1) continue;
+        (canonical_type(s, s->type_lists.data[ft.b]).kind == TypeKind::RValueRef ? move : copy) = x;
+    }
+    const u32 chosen = from == 0 ? nothing : rvalue && move != 0 ? move : copy;
+    return chosen != 0 && declared_may_throw(s, chosen);
+}
+
 static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 count, Value* out, Why* why) {
     const Parser* p = s->p;
     QualType t0 = canonical(s, types[0]);
@@ -3941,7 +3993,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
         case Trait::IsUnsigned: result = answer(integral && !builtin_is_signed(c0.builtin)); break;
         case Trait::IsObject: result = answer(!is_ref && !is_void && c0.kind != TypeKind::Function); break;
         case Trait::IsScalar: result = answer(is_scalar_type(c0)); break;
-        case Trait::IsCompound: result = answer(c0.kind != TypeKind::Builtin); break;
+        case Trait::IsCompound: result = answer(c0.kind != TypeKind::Builtin && c0.kind != TypeKind::Vector); break;
         case Trait::IsNullPointer: result = answer(is_null); break;
         case Trait::IsSame: result = count == 2 ? answer(t0 == canonical(s, types[1])) : Answer::Unknown; break;
         case Trait::IsBaseOf: {
@@ -4018,6 +4070,8 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
         }
         case Trait::IsConvertibleTo:
             if (count == 2) result = converts(s, types[0], types[1], why);
+            // (What is made is ended too.)
+            if (count == 2 && result != Answer::No && class_end_refused(s, types[1], true)) result = Answer::No;
             break;
         case Trait::IsConstructible:
         case Trait::IsNothrowConstructible:
@@ -4028,6 +4082,15 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             }
             if (c0.kind == TypeKind::Record && !is_ref && class_trait(s, Trait::IsAbstract, t0, why) == Answer::Yes) {
                 // An abstract class: no object of it is made, from anything ([class.abstract]/3).
+                result = Answer::No;
+                break;
+            }
+            // (Nor of one that cannot be ended from here: the object is a variable's, [meta.unary.prop]/9.)
+            if (class_end_refused(s, t0, s->access_inside == 0)) {
+                result = Answer::No;
+                break;
+            }
+            if (trait == Trait::IsNothrowConstructible && count <= 2 && !is_ref && defaulted_may_throw(s, t0, count == 2 ? types[1] : 0, kNameConstructor)) {
                 result = Answer::No;
                 break;
             }
@@ -4583,6 +4646,10 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
         case Trait::IsNothrowAssignable:
         case Trait::IsTriviallyAssignable: {
             if (count != 2) break;
+            if (trait == Trait::IsNothrowAssignable && defaulted_may_throw(s, is_ref ? c0.a : t0, types[1], kNameOperatorTok + static_cast<u32>(Tok::Equal))) {
+                result = Answer::No;
+                break;
+            }
             // Only an lvalue of a scalar type from a scalar is answered.
             if (c0.kind != TypeKind::LValueRef) {
                 if (c0.kind != TypeKind::Record && c0.kind != TypeKind::RValueRef) result = Answer::No;
@@ -5446,6 +5513,7 @@ int class_value_inits(Sema* s, QualType cls) {
     QualType t0 = canonical(s, cls) & ~kQualMask;
     const Type c = type_of(s, t0);
     if (c.kind != TypeKind::Record) return -1;
+    if (class_is_abstract(s, t0)) return 0;
     Answer a = class_value_init(s, t0, c, Trait::IsConstructible, &why, false);
     return a == Answer::Yes ? 1 : a == Answer::No ? 0 : -1;
 }
@@ -5456,6 +5524,13 @@ int class_value_inits(Sema* s, QualType cls) {
 int constructor_usable(Sema* s, const OverloadResult& r) {
     Answer a = chosen_constructor(s, r, false);
     return a == Answer::Yes ? 1 : a == Answer::No ? 0 : -1;
+}
+
+// Whether an object of class `type` certainly cannot be ended from inside `user`, a function or a class (0 for neither).
+bool class_end_barred(Sema* s, QualType type, u32 user) {
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record) return false;
+    return class_end_refused(s, type, user == 0 || !class_may_use(s, Entity{c.a, c.d}, user));
 }
 
 // Whether the implicit default constructor of the class `type` is certainly deleted: it has a reference or a const member that
@@ -5556,6 +5631,7 @@ int class_list_value_inits(Sema* s, QualType cls) {
     const Type c = type_of(s, t0);
     if (c.kind == TypeKind::Closure) return lambda_captures_nothing(s, c.a) ? 1 : 0;
     if (c.kind != TypeKind::Record) return -1;
+    if (class_is_abstract(s, t0)) return 0;
     if (plain_aggregate(s, t0) && empty_list_member_inits(s, t0, 0) == 0) return 0;
     return class_value_init(s, t0, c, Trait::IsConstructible, &why, false) == Answer::Yes ? 1 : -1;
 }

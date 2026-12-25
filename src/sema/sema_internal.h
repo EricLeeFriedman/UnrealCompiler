@@ -29,6 +29,8 @@ bool inheritance_model(Sema* s, QualType cls, u32* model);
 bool null_data_member_is_zero(Sema* s, QualType type);
 inline constexpr u64 kNullDataMember = ~u64{0};  // the evaluator's null of one, and a template argument's
 QualType type_array(Sema* s, QualType element, u64 bound, bool incomplete);
+// `type` without these qualifiers: an array's are its elements'.
+QualType without_quals(Sema* s, QualType type, u32 remove);
 QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count, u16 flags, u32 d = 0);
 QualType type_without_noexcept(Sema* s, QualType type);  // the canonical function type with its noexcept dropped; any other type canonical
 QualType type_record(Sema* s, u32 class_decl, u32 inst);
@@ -1613,6 +1615,7 @@ bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst);
 // as __is_assignable says: 1, 0, or -1 where that is not decided.
 int assignable_types(Sema* s, QualType target, QualType source);
 bool class_may_use(Sema* s, Entity cls, u32 user);
+bool class_end_barred(Sema* s, QualType type, u32 user);
 int constructing_throws(Sema* s, const QualType* types, u32 count);
 // Whether `type` is trivial (__is_trivial): 1, 0, or -1 where that is not decided.
 int type_is_trivial(Sema* s, QualType type);

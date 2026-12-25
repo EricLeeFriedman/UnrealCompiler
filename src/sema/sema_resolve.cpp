@@ -1328,11 +1328,11 @@ static QualType apply_type_transform(Sema* s, Str name, QualType operand) {
     const bool is_ref = ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef;
     QualType referred = is_ref ? canonical(s, ct.a) : whole;
     const Type rt = canonical_type(s, referred);
-    if (is("__remove_const")) return whole & ~kQualConst;
-    if (is("__remove_volatile")) return whole & ~kQualVolatile;
-    if (is("__remove_cv")) return whole & ~(kQualConst | kQualVolatile);
+    if (is("__remove_const")) return without_quals(s, whole, kQualConst);
+    if (is("__remove_volatile")) return without_quals(s, whole, kQualVolatile);
+    if (is("__remove_cv")) return without_quals(s, whole, kQualConst | kQualVolatile);
     if (is("__remove_reference") || is("__remove_reference_t")) return referred;
-    if (is("__remove_cvref")) return referred & ~(kQualConst | kQualVolatile);
+    if (is("__remove_cvref")) return without_quals(s, referred, kQualConst | kQualVolatile);
     if (is("__remove_pointer")) return rt.kind == TypeKind::Pointer ? canonical(s, rt.a) : referred;
     if (is("__remove_extent")) return rt.kind == TypeKind::Array ? canonical(s, rt.a) : referred;
     if (is("__remove_all_extents")) {

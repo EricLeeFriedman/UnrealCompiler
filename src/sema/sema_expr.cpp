@@ -17018,6 +17018,9 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 const int judged = named != 0 && !is_unresolved(s, named) ? named_cast_judged(s, kw_at(s, n.tok), named, from) : -1;
                 if (judged >= 0) return judged;
             }
+            QualType target = node_type(t, n.first);
+            // (No cast makes an array or a function.)
+            if (target != 0 && !is_unresolved(s, target) && (canonical_type(s, target).kind == TypeKind::Function || canonical_type(s, target).kind == TypeKind::Array)) return 0;
             Expr to = type_expr(t, node, 0);
             if (from.type == 0 || to.type == 0) return -1;
             if ((canonical(s, from.type) & ~kQualMask) == (canonical(s, to.type) & ~kQualMask)) {
@@ -17027,7 +17030,6 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             // A static_cast (or a cast written in parentheses) to a type the value converts to
             // implicitly, "static_cast<Base*>(derived)": well-formed.
             bool is_static = n.kind == NodeKind::CStyleCast || kw_at(s, n.tok) == Kw::static_cast_;
-            QualType target = node_type(t, n.first);
             // (To void, "decltype(AppendChar(Char), (void)0)": any value, discarded.)
             if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Builtin && canonical_type(s, target).builtin == Builtin::Void) return 1;
             // (Not from an object whose explicit and implicit conversion functions to it are found alike: ambiguous.)
@@ -17320,17 +17322,22 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 // object is default-initialized, which is ill-formed for a const one, [dcl.init]/7.
                 // default_initializable's "::new T".)
                 bool initialized = false;
+                bool nothing_given = false;
                 u32 written = 0;
                 for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
                     NodeKind ck = p->nodes.data[child].kind;
                     if (ck == NodeKind::Type && written == 0) written = child;
                     else if (ck == NodeKind::ParenInit || ck == NodeKind::InitList) initialized = true;
+                    if (ck == NodeKind::ParenInit) nothing_given = p->nodes.data[child].first == 0;
                 }
+                // (An object of a class that no default constructor makes, of an abstract one too.)
+                const QualType object = (!initialized || nothing_given) && written != 0 ? node_type(t, written) : 0;
+                if (object != 0 && !is_unresolved(s, object) && canonical_type(s, object).kind == TypeKind::Record && class_value_inits(s, object) == 0) return 0;
                 QualType made = !initialized && written != 0 ? node_type(t, written) : 0;
                 if (made != 0 && !is_unresolved(s, made) && canonical_type(s, made).kind == TypeKind::Builtin && canonical_type(s, made).builtin == Builtin::Void) return 0;
                 if (made != 0 && !is_unresolved(s, made) && (qt_quals(canonical(s, made)) & kQualConst)) {
                     TypeKind mk = canonical_type(s, made).kind;
-                    if (mk == TypeKind::Builtin || mk == TypeKind::Pointer || mk == TypeKind::Enum) return 0;
+                    if (mk == TypeKind::Builtin || mk == TypeKind::Pointer || mk == TypeKind::MemberPointer || mk == TypeKind::Enum) return 0;
                     if (mk == TypeKind::Record && const_default_inits(s, made, 0) == 0) return 0;
                 }
             }
@@ -19159,6 +19166,8 @@ int requirement_expr(Sema* s, u32 node, Env env, QualType* of_expression) {
         if (e.type == 0 || is_unresolved(s, e.type)) {
             holds = -1;
         } else {
+            // (An object it makes is ended there too: "T()" of a class with a private destructor is no valid expression.)
+            if (e.category == kPrvalue && class_end_barred(s, e.type, t.function != 0 ? t.function : t.cls)) holds = 0;
             *of_expression = e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
         }
     }
@@ -19187,6 +19196,10 @@ int body_requires(Typer* t, u32 node) {
             judge.invalid = false;
             ++s->unevaluated;
             holds = expr_valid(&judge, r.first, 0);
+            if (holds == 1) {
+                const Expr made = type_expr(&judge, r.first, 0);
+                if (made.type != 0 && made.category == kPrvalue && class_end_barred(s, made.type, judge.function != 0 ? judge.function : judge.cls)) holds = 0;
+            }
             if (holds == 1 && (r.reserved & kRequirementNoexcept)) {
                 int throws = expression_throws(&judge, r.first, 0);
                 holds = throws < 0 ? -1 : throws == 0 ? 1 : 0;

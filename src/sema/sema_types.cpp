@@ -119,6 +119,13 @@ QualType type_array(Sema* s, QualType element, u64 bound, bool incomplete) {
     return make(s, TypeKind::Array, Builtin::None, flags, element, b, 0, nullptr, 0, c);
 }
 
+QualType without_quals(Sema* s, QualType type, u32 remove) {
+    const QualType whole = canonical(s, type);
+    const Type t = type_of(s, whole);
+    if (t.kind != TypeKind::Array) return whole & ~remove;
+    return type_array(s, without_quals(s, t.a, remove), t.b, (t.flags & kTypeIncomplete) != 0);
+}
+
 QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count, u16 flags, u32 d) {
     // The canonical type has no sugar, and no top-level qualifiers on its parameters.
     bool sugared = canonical(s, ret) != ret;

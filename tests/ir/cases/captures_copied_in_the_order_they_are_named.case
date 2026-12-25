@@ -1,0 +1,29 @@
+// The copies "[=]" makes are made in the order the body names the variables: what a reference is bound to or "&" is taken of,
+// "const K& r = first(c) ? b : a;", is no exception.
+int order = 0;
+struct K {
+    int i;
+    K(int n) : i(n) {}
+    K(const K& o) : i(o.i) { order = order * 8 + i; }
+};
+int of(const K& a) { return a.i; }
+int two(const K& a, const K& b) { return a.i * 10 + b.i; }
+int run() {
+    const K a(1), b(2), c(3), d(4);
+    constexpr int n = 5;
+    int h = 0;
+    auto reference = [=] { const K& r = of(c) ? b : a; return r.i; };
+    h = (h * 31 + order + reference()) % 1000003;
+    order = 0;
+    auto comma = [=] { const K& r = (of(c), b); return r.i + a.i; };
+    h = (h * 31 + order + comma()) % 1000003;
+    order = 0;
+    auto argument = [=] { return two(b, of(c) ? d : a); };
+    h = (h * 31 + order + argument()) % 1000003;
+    order = 0;
+    auto address = [=] { const K* p = &(of(d) ? b : a); return p->i; };
+    h = (h * 31 + order + address()) % 1000003;
+    order = 0;
+    auto constant = [=] { const int& r = of(c) ? n : n; return r + of(a); };
+    return (h * 31 + order + constant()) % 1000003;
+}

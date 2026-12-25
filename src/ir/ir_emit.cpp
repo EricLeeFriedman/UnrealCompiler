@@ -12224,6 +12224,16 @@ Val conditional_made(Emit* e, u32 node, Str into) {
             values[i] = v.text;
         } else if (made.len != 0 && closures) {
             closure_into(e, operands[i], made, typed.type & ~kQualMask);
+        } else if (made.len != 0 && conditional_operand_becomes_const(s, body_expr(&e->typer, operands[i]), body_expr(&e->typer, operands[1 - i]))) {
+            const QualType object = canonical(s, typed.type) & ~kQualMask;
+            const Val given = expr(e, operands[i]);
+            if (e->why != nullptr) return Val{};
+            if (!given.is_lvalue) return fail(e, "a conditional whose operand is not an lvalue");
+            const bool moving = e->moving;
+            e->moving = false;
+            copy_source(e, object | kQualConst, kXvalue);
+            copy_object(e, made, given.text, object, false, 0);
+            e->moving = moving;
         } else if (made.len != 0) {
             object_into(e, operands[i], made, typed.type & ~kQualMask);
         } else if (sc.kind == kPointer && canonical_type(s, body_expr(&e->typer, operands[i]).type).kind == TypeKind::Closure) {
@@ -29523,7 +29533,8 @@ static void capture_places(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) 
     const Parser* p = e->s->p;
     if (node == 0 || depth > kTreeDepth) return;
     const Node& n = p->nodes.data[node];
-    if (n.kind == NodeKind::Name && n.ref != 0) capture_decl(e, lambda, n.ref, first, depth, true);
+    // (What is no constant is captured when it is come to: copies are made in the order they are named in.)
+    if (n.kind == NodeKind::Name && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Var && has_specifier(e->s, n.ref, Kw::constexpr_)) capture_decl(e, lambda, n.ref, first, depth, true);
     if (n.kind == NodeKind::Paren) capture_places(e, lambda, n.first, first, depth + 1);
     if ((n.kind == NodeKind::InitList || n.kind == NodeKind::ParenInit) && n.first == n.last) capture_places(e, lambda, n.first, first, depth + 1);
     if (n.kind == NodeKind::Comma) capture_places(e, lambda, n.last, first, depth + 1);

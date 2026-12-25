@@ -18785,7 +18785,7 @@ static Val closure_made(Emit* e, u32 node, Str to) {
         }
     }
     const NodeKind kind = p->nodes.data[node].kind;
-    if (kind == NodeKind::Lambda || kind == NodeKind::Call || kind == NodeKind::Conditional) {
+    if (kind == NodeKind::Lambda || kind == NodeKind::Call || kind == NodeKind::Conditional || kind == NodeKind::Construct) {
         const Expr typed = body_expr(&e->typer, node);
         // (A lambda is laid out first, which says whether it holds any.)
         if (kind == NodeKind::Lambda && lambda_info(e, node) < 0) return Val{};
@@ -22163,6 +22163,30 @@ static Val expr_here(Emit* e, u32 node) {
             }
             u32 given_first = n.first != 0 ? p->nodes.data[n.first].next : 0;
             if (given_first != 0 && p->nodes.data[given_first].kind == NodeKind::InitList && p->nodes.data[given_first].first == 0) given_first = p->nodes.data[given_first].next;  // ("L{}")
+            if (canonical_type(s, typed.type).kind == TypeKind::Closure && given_first != 0 && p->nodes.data[given_first].next == 0 && !packed) {
+                // "L(l)" and "decltype(l)(l)": another closure of the type, copied, or moved from
+                // one that is about to end.
+                const QualType closure = typed.type & ~kQualMask;
+                const Node& list = p->nodes.data[given_first];
+                const u32 source = list.kind == NodeKind::InitList && list.first == list.last ? list.first : given_first;
+                if (canonical(s, body_expr(&e->typer, source).type & ~kQualMask) == canonical(s, closure)) {
+                    u32 size = 0;
+                    u32 align = 1;
+                    if (!closure_size(e, closure, &size, &align)) return Val{};
+                    const LambdaInfo* held = closure_with_objects(e->m, s, closure);
+                    Val v = {};
+                    // (Made in its place where it has one, "c ? l : decltype(l)(l)".)
+                    const Str into = e->into;
+                    e->into = Str{};
+                    v.text = into.len != 0 ? into : temp_slot(e, held != nullptr ? held->size : size, align);
+                    v.type = typed.type;
+                    v.is_lvalue = true;
+                    closure_into(e, source, v.text, closure);
+                    if (e->why != nullptr) return Val{};
+                    if (into.len == 0 && closure_with_objects(e->m, s, closure) != nullptr) push_temp(e, v.text, closure);
+                    return v;
+                }
+            }
             if (canonical_type(s, typed.type).kind == TypeKind::Closure && given_first == 0) {
                 // "L()" of a closure that captures nothing, "using L = decltype([] { ... });": an
                 // object with no bytes to set.

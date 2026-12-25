@@ -2197,6 +2197,17 @@ static bool written_vectorcall(const Sema* s, u32 open) {
     return false;
 }
 
+// Whether what is read is of a template's instance, where a type that cannot be fails the substitution. (Not in a pattern a pack is
+// expanded in, "Args*...", whose pack may be empty.)
+static bool substituting(const Reader* r) { return (r->env.inst != 0 || r->s->pack_subs.count != 0) && !tok_is(r->s, r->pos, Tok::Ellipsis); }
+
+// Whether there is no member of type `type`, nor an array's element: a reference or void, and as an element a function.
+static bool no_element(const Sema* s, QualType type, bool element) {
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type& t = canonical_type(s, type);
+    return t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef || (t.kind == TypeKind::Builtin && t.builtin == Builtin::Void) || (element && t.kind == TypeKind::Function);
+}
+
 QualType read_declarator(Reader* r, QualType base, bool* has_name) {
     Sema* s = r->s;
     // Pointer operators, applied in order.
@@ -2210,7 +2221,7 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
             // substitution a failure. The latter not in a pattern a pack is expanded in, as below; outside a substitution it is kept, for
             // the check of declarations to report.)
             const Type& pointee = canonical_type(s, base);
-            const bool to_ref = (r->env.inst != 0 || s->pack_subs.count != 0) && (pointee.kind == TypeKind::LValueRef || pointee.kind == TypeKind::RValueRef) && !tok_is(s, r->pos, Tok::Ellipsis);
+            const bool to_ref = substituting(r) && (pointee.kind == TypeKind::LValueRef || pointee.kind == TypeKind::RValueRef);
             if (!is_unresolved(s, base) && (to_ref || (pointee.kind == TypeKind::Function && (pointee.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue))))) {
                 base = type_unresolved(s, Why::Substitution, t);
                 read_pointer_quals(r);
@@ -2276,6 +2287,13 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 Reader name = {s, r->pos, cls_end, 0, r->env, false};
                 QualType cls = read_name_type(&name);
                 r->pos = after;
+                // (To a member of what is no class, or a reference or void as the member: in a substitution a failure.)
+                const TypeKind of = cls != 0 && !is_unresolved(s, cls) ? canonical_type(s, cls).kind : TypeKind::Record;
+                if (substituting(r) && ((of != TypeKind::Record && of != TypeKind::Closure) || no_element(s, base, false))) {
+                    base = type_unresolved(s, Why::Substitution, t);
+                    read_pointer_quals(r);
+                    continue;
+                }
                 base = type_member_pointer(s, base, cls);
                 base = add_quals(s, base, read_pointer_quals(r));
                 continue;
@@ -2398,6 +2416,11 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
     for (u32 i = count; i-- > 0;) {
         const Suffix& one = suffixes[i];
         if (tok_is(s, one.open, Tok::LSquare)) {
+            // (An array of functions, of references or of void: in a substitution a failure, "const T(&)[3]" of a T that is a function.)
+            if (substituting(r) && no_element(s, base, true)) {
+                base = type_unresolved(s, Why::Substitution, one.open);
+                continue;
+            }
             const u32* node = s->p->bounds.find(one.open);
             if (node == nullptr) {
                 if (one.close == one.open + 2 || (s->p->lang_c && one.close == one.open + 3 && tok_is(s, one.open + 1, Tok::Star))) {  // ("[]", and C99's "[*]")

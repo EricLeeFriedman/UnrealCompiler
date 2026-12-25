@@ -1,0 +1,62 @@
+// A concept given a type that cannot be formed makes the whole expression it is in false: "!C<typename T::X>" too.
+template <class T, class U> constexpr bool same = false;
+template <class T> constexpr bool same<T, T> = true;
+template <class T, class U> concept Same = same<T, U>;
+template <class T> concept Big = sizeof(T) > 4;
+template <class T> concept Any = true;
+template <class T, class... R> concept AnyOf = sizeof...(R) < 9;
+template <class T> concept No0 = Same<typename T::X, int>;
+template <class T> concept No1 = !Same<typename T::X, int>;
+template <class T> concept No2 = !Big<typename T::X> || false;
+template <class T> concept No3 = !(Same<typename T::X, int> || true);
+template <class T> concept No4 = Same<typename T::X, int> == false;
+template <class T> concept No5 = !Any<typename T::X>;
+template <class T> concept No6 = Any<typename T::X>;
+template <class T> concept No7 = !AnyOf<T, typename T::X>;
+template <class T> concept No8 = !requires { typename T::X; };
+template <class T> concept No9 = requires(T t) { requires !Same<decltype(t.g()), int>; };
+template <class T> concept No10 = !No1<T>;
+struct Has {
+    int g();
+    struct X {};
+};
+struct HasNot {};
+template <class T> requires(!Same<typename T::X, int>) int chosen(T*) { return 1; }
+template <class T> int chosen(...) { return 2; }
+template <class T> int body(T* t) {
+    if constexpr (requires { requires !Same<decltype(t->g()), int>; }) return 1;
+    else return 2;
+}
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+int run() {
+    told(No0<Has>);
+    told(No0<HasNot>);
+    told(No1<Has>);
+    told(No1<HasNot>);
+    told(No2<Has>);
+    told(No2<HasNot>);
+    told(No3<Has>);
+    told(No3<HasNot>);
+    told(No4<Has>);
+    told(No4<HasNot>);
+    told(No5<Has>);
+    told(No5<HasNot>);
+    told(No6<Has>);
+    told(No6<HasNot>);
+    told(No7<Has>);
+    told(No7<HasNot>);
+    told(No8<Has>);
+    told(No8<HasNot>);
+    told(No9<Has>);
+    told(No9<HasNot>);
+    told(No10<Has>);
+    told(No10<HasNot>);
+    Has* has = nullptr;
+    HasNot* has_not = nullptr;
+    told(chosen<Has>(has));
+    told(chosen<HasNot>(has_not));
+    told(body(has));
+    told(body(has_not));
+    return static_cast<int>(answers);
+}

@@ -954,6 +954,7 @@ struct Sema {
     u32 access_inside;                  // inside constructing_throws: a private constructor may be reachable (the code's own
                                         //   class or friends), not the outside's
     u32 const_pack_at;                  // 1 + the element a pack expansion is being evaluated for, 0 in none
+    u32 judged_operands;                // inside this many nested requirements of a function body: a "decltype" or "sizeof" operand is judged by the rules for calls
     u32 unevaluated;                    // inside this many operands that are only judged, not evaluated:
                                         //   the functions they name are not wanted as bodies
     u32 closure_waits;                  // how many times what a class is was not known for want of the captures of a

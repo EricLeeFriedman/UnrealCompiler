@@ -8,6 +8,7 @@
 // is built from it: an answer is given only where it is known. See docs/frontend.md.
 //
 // Checked against the types clang's -ast-dump gives (tools/sema/compare_types.py).
+#include <bit>
 #include <cstring>
 
 #include "sema/sema_internal.h"
@@ -12124,14 +12125,20 @@ static void report_invalid_unary_operand(Typer* t, const Node& n, Tok op, const 
 Expr unary_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     Tok op = static_cast<Tok>(n.op);
-    // ("!e" of an enum class with no "operator!" of its own: no bool is made of it.)
-    if (op == Tok::Exclaim && checked_here(t) && !s->p->lang_c) {
+    // ("!e", "-e" and "~e" of an enum class, and "++e" of any enumeration, with no operator of
+    // its own: none is built in.)
+    const bool stepping = op == Tok::PlusPlus || op == Tok::MinusMinus;
+    if ((stepping || op == Tok::Exclaim || op == Tok::Minus || op == Tok::Plus || op == Tok::Tilde) && n.kind == NodeKind::Unary && checked_here(t) && !s->p->lang_c) {
         Expr operand = type_expr(t, n.first, depth + 1);
         const Type of = operand.type != 0 && !is_unresolved(s, operand.type) ? canonical_type(s, operand.type) : Type{};
-        if (of.kind == TypeKind::Enum && expr_is_scoped_enum(s, of) &&
-            resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Exclaim), &operand, 1, false).kind == Overload::None) {
+        // (Looked up from where it stands: "using namespace N;" in the block may bring one in.)
+        const u32 outer_tok = t->op_tok;
+        t->op_tok = n.tok;
+        if (of.kind == TypeKind::Enum && (stepping || expr_is_scoped_enum(s, of)) &&
+            typed_operator(t, kNameOperatorTok + static_cast<u32>(op), &operand, 1, false).kind == Overload::None) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
         }
+        t->op_tok = outer_tok;
     }
     // GNU's "&&label": the label's address, a void*.
     if (op == Tok::AmpAmp) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
@@ -12309,46 +12316,134 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
     return made;
 }
 
-// -Wsign-compare: whether the signed operand of a comparison (`node`, typed `e`) cannot be negative: a constant that is
-// not, a value that began as an unsigned number, a bool or an enumeration of no negative enumerator, or a mask, a remainder or a
-// quotient or shift of such.
-static bool cannot_be_negative(Typer* t, u32 node, const Expr& e, u32 depth) {
+// The values an integer expression can take, as far as is plain from how it is written (clang's TryGetExprRange): how many bits they
+// need, the sign's not counted where none is negative.
+struct IntRange {
+    u32 width;
+    bool never_negative;
+};
+
+static IntRange range_of_type(Builtin b) { return b == Builtin::Bool ? IntRange{1, true} : IntRange{static_cast<u32>(builtin_size(b) * 8), !builtin_is_signed(b)}; }
+
+// What is left of `r` where the usual conversions make it a `to`.
+static IntRange range_converted(IntRange r, Builtin to) {
+    const IntRange whole = range_of_type(to);
+    return r.width >= whole.width ? whole : IntRange{r.width, r.never_negative || whole.never_negative};
+}
+
+// The range of `node`, typed `e`. False where it is not known at all.
+static bool value_range(Typer* t, u32 node, const Expr& e, u32 depth, IntRange* out) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (depth > 8 || node == 0) return false;
+    if (depth > 24 || node == 0 || e.type == 0 || is_unresolved(s, e.type)) return false;
     Value v = {};
     Why why = Why::None;
-    if (eval_node(s, node, t->env, &v, &why)) return v.is_unsigned || value_signed(v) >= 0;
-    const Node& n = p->nodes.data[node];
-    if (n.kind == NodeKind::Paren) return cannot_be_negative(t, n.first, e, depth + 1);
-    Type c = canonical_type(s, e.type);
-    if (c.kind == TypeKind::Builtin && (c.builtin == Builtin::Bool || !builtin_is_signed(c.builtin))) return true;
-    if (c.kind == TypeKind::Enum && p->lang_c) {
-        // (In C an enumeration may take any value of its underlying type.)
-        Builtin under = promoted(s, e);
-        return under != Builtin::None && !builtin_is_signed(under);
+    if (eval_node(s, node, t->env, &v, &why)) {
+        const bool negative = !v.is_unsigned && value_signed(v) < 0;
+        *out = {negative ? 65 - static_cast<u32>(std::countl_one(v.bits)) : 64 - static_cast<u32>(std::countl_zero(v.bits)), !negative};
+        return true;
     }
-    if (c.kind == TypeKind::Enum) {
-        u32 def = tag_definition(s, c.a);
+    const Node& n = p->nodes.data[node];
+    const Type c = canonical_type(s, e.type);
+    const auto part = [&](u32 of, Expr* typed, IntRange* range) {
+        *typed = type_expr(t, of, depth + 1);
+        return value_range(t, of, *typed, depth + 1, range);
+    };
+    Expr one = {};
+    Expr two = {};
+    IntRange left = {};
+    IntRange right = {};
+    switch (n.kind) {
+        case NodeKind::Paren: return value_range(t, n.first, e, depth + 1, out);
+        case NodeKind::Comma: return part(n.last, &one, out);
+        case NodeKind::Conditional: {
+            const u32 yes = n.first != 0 ? p->nodes.data[n.first].next : 0;
+            const u32 no = yes != 0 ? p->nodes.data[yes].next : 0;
+            const Builtin to = promoted(s, e);
+            if (no == 0 || to == Builtin::None) break;
+            if (!part(yes, &one, &left) || !part(no, &two, &right)) return false;
+            left = range_converted(left, to);
+            right = range_converted(right, to);
+            *out = {left.width > right.width ? left.width : right.width, left.never_negative && right.never_negative};
+            return true;
+        }
+        case NodeKind::Assign:
+            if (static_cast<Tok>(n.op) != Tok::Equal || n.first == 0 || c.kind != TypeKind::Builtin || !builtin_is_integer(c.builtin)) break;
+            if (!part(p->nodes.data[n.first].next, &one, &left)) return false;
+            *out = range_converted(left, c.builtin);
+            return true;
+        case NodeKind::Unary: {
+            const Tok op = static_cast<Tok>(n.op);
+            const Builtin to = promoted(s, e);
+            if ((op != Tok::Minus && op != Tok::Plus && op != Tok::Tilde) || to == Builtin::None) break;
+            if (!part(n.first, &one, &left)) return false;
+            *out = range_converted(left, to);
+            return true;
+        }
+        case NodeKind::Binary: {
+            const Tok op = static_cast<Tok>(n.op);
+            if (n.first == 0 || c.kind != TypeKind::Builtin || !builtin_is_integer(c.builtin)) break;
+            if (c.builtin == Builtin::Bool || op == Tok::Period || op == Tok::Arrow) break;
+            if (op == Tok::LessLess) {
+                // ("1 << n" is meant as the bit, whatever its sign would be.)
+                u32 shifted = n.first;
+                while (p->nodes.data[shifted].kind == NodeKind::Paren) shifted = p->nodes.data[shifted].first;
+                if (p->nodes.data[shifted].kind != NodeKind::Number || !eval_node(s, shifted, t->env, &v, &why) || v.bits != 1) break;
+                *out = {range_of_type(c.builtin).width, true};
+                return true;
+            }
+            const u32 other = p->nodes.data[n.first].next;
+            if (!part(n.first, &one, &left)) return false;
+            left = range_converted(left, c.builtin);
+            const bool constant = eval_node(s, other, t->env, &v, &why) && (v.is_unsigned || value_signed(v) >= 0);
+            const u64 log2 = constant && v.bits != 0 ? 63 - static_cast<u32>(std::countl_zero(v.bits)) : 0;
+            if (op == Tok::GreaterGreater || (op == Tok::Slash && constant)) {
+                const u64 less = op == Tok::Slash ? log2 : constant ? v.bits : 0;
+                *out = {less >= left.width ? (left.never_negative ? 0u : 1u) : left.width - static_cast<u32>(less), left.never_negative};
+                return true;
+            }
+            if (one.type != 0 && canonical_type(s, one.type).kind == TypeKind::Pointer) break;
+            if (!part(other, &two, &right)) return false;
+            right = range_converted(right, c.builtin);
+            const u32 wider = left.width > right.width ? left.width : right.width;
+            const u32 narrower = left.width < right.width ? left.width : right.width;
+            const bool both = left.never_negative && right.never_negative;
+            if (op == Tok::Amp) {
+                const bool either = left.never_negative || right.never_negative;
+                *out = {!either ? wider : both ? narrower : left.never_negative ? left.width : right.width, either};
+            } else if (op == Tok::Slash) {
+                *out = {left.width, both};
+            } else if (op == Tok::Percent) {
+                *out = {narrower, left.never_negative};
+            } else {
+                *out = {wider, both};
+            }
+            return true;
+        }
+        default: break;
+    }
+    if (c.kind == TypeKind::Enum && !p->lang_c) {
+        const u32 def = tag_definition(s, c.a);
+        IntRange all = {0, def != 0};
         for (u32 x = def != 0 ? p->decls.data[def].first_child : 0; x != 0; x = p->decls.data[x].next) {
             if (p->decls.data[x].kind != DeclKind::Enumerator) continue;
             Value ev = {};
-            if (!decl_value(s, x, c.d, &ev, &why) || (!ev.is_unsigned && value_signed(ev) < 0)) return false;
+            if (!decl_value(s, x, c.d, &ev, &why)) return false;
+            const u32 width = 64 - static_cast<u32>(std::countl_zero(ev.bits));
+            if (!ev.is_unsigned && value_signed(ev) < 0) all.never_negative = false;
+            else if (width > all.width) all.width = width;
         }
+        *out = all.never_negative ? all : IntRange{64, false};
         return def != 0;
     }
-    if (e.bit_width != 0 && c.kind == TypeKind::Builtin && !builtin_is_signed(c.builtin)) return true;
-    if (n.kind == NodeKind::Binary && n.first != 0) {
-        Tok op = static_cast<Tok>(n.op);
-        u32 left = n.first;
-        u32 right = p->nodes.data[left].next;
-        Expr le = type_expr(t, left, depth + 1);
-        Expr re = right != 0 ? type_expr(t, right, depth + 1) : Expr{};
-        if (le.type == 0 || re.type == 0) return false;
-        if (op == Tok::Amp) return cannot_be_negative(t, left, le, depth + 1) || cannot_be_negative(t, right, re, depth + 1);
-        if (op == Tok::Percent || op == Tok::Slash || op == Tok::GreaterGreater) return cannot_be_negative(t, left, le, depth + 1);
+    if (e.bit_width != 0 && c.kind == TypeKind::Builtin) {
+        *out = {e.bit_width - 1u, !builtin_is_signed(c.builtin)};
+        return true;
     }
-    return false;
+    const Builtin b = c.kind == TypeKind::Builtin ? c.builtin : promoted(s, e);
+    if (b == Builtin::None || !builtin_is_integer(b)) return false;
+    *out = range_of_type(b);
+    return true;
 }
 
 // -Wsign-compare: `a < b` of two integers where the usual conversions make the signed one unsigned and it may be negative.
@@ -12369,12 +12464,11 @@ static void check_sign_compare(Typer* t, const Node& n, const Expr* operands) {
     u32 signed_node = left_signed ? n.first : s->p->nodes.data[n.first].next;
     u32 unsigned_node = left_signed ? s->p->nodes.data[n.first].next : n.first;
     const Expr& signed_expr = operands[left_signed ? 0 : 1];
-    if (cannot_be_negative(t, signed_node, signed_expr, 0)) return;
-    // (An equality with an unsigned constant that no negative number can collide with.)
+    IntRange range = {};
+    if (!value_range(t, signed_node, signed_expr, 0, &range) || range.never_negative) return;
+    // (An equality with an unsigned number that no negative one can collide with.)
     if (op == Tok::EqualEqual || op == Tok::ExclaimEqual) {
-        Value v = {};
-        Why why = Why::None;
-        if (eval_node(s, unsigned_node, t->env, &v, &why) && v.bits < (u64{1} << (builtin_size(signed_type) * 8 - 1))) return;
+        if (!value_range(t, unsigned_node, operands[left_signed ? 1 : 0], 0, &range) || range.width < builtin_size(unsigned_type) * 8) return;
     }
     sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::SignCompare);
 }
@@ -19177,6 +19271,20 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             // ("bool(x)" is a cast too, of its one argument.)
             if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::dynamic_cast_) return -1;
             Type to = canonical_type(s, typed.type);
+            if (typed.category == kPrvalue && to.kind == TypeKind::Closure) {
+                // "(L)l" and "L(l)": the closure copied or moved.
+                u32 source = n.kind == NodeKind::Construct && n.first != 0 ? p->nodes.data[n.first].next : n.last;
+                if (source == 0 || (n.kind == NodeKind::Construct && p->nodes.data[source].next != 0)) return -1;
+                if (p->nodes.data[source].kind == NodeKind::InitList && p->nodes.data[source].first == p->nodes.data[source].last) source = p->nodes.data[source].first;
+                const Expr from = source != 0 ? type_expr(t, source, 0) : Expr{};
+                if (from.type == 0 || (canonical(s, from.type) & ~kQualMask) != (canonical(s, typed.type) & ~kQualMask)) return -1;
+                // (A prvalue is the result itself, not copied.)
+                const int r = from.category == kPrvalue ? 0 : closure_copy_throws(s, typed.type, from.category == kXvalue);
+                if (r == 1) return 1;
+                if (r < 0) result = -1;
+                child(source);
+                return result;
+            }
             if (typed.category == kPrvalue && to.kind == TypeKind::Record) {
                 // A class made by the cast, "T(a, b)" or "T{a, b}": by the constructor it takes,
                 // as is_nothrow_constructible tells. (With braces, only where they take the
@@ -19810,8 +19918,10 @@ Expr unevaluated_expr(Sema* s, u32 node, Env env, bool* invalid) {
     *invalid = false;
     Typer t = {};
     if (!unevaluated_typer(s, node, env, &t)) return Expr{};
+    if (s->judged_operands != 0) t.judging = true;
     ++s->unevaluated;
     Expr e = type_expr(&t, node, 0);
+    if (s->judged_operands != 0 && !t.invalid && expr_valid(&t, node, 0) == 0) t.invalid = true;
     --s->unevaluated;
     if (t.invalid) *invalid = true;
     return e.type == 0 || is_unresolved(s, e.type) ? Expr{} : e;
@@ -20369,6 +20479,9 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
         // of "[Callback = Forward<Func>(InCallback)]": typed in that lambda, as its body is.
         t.lambda_count = lambdas_around(s, tok, t.lambdas);
     }
+    // (In a nested requirement, "requires same<decltype(t.g()), int>": judged by the rules for calls.)
+    const bool judged = s->judged_operands != 0;
+    if (judged) t.judging = true;
     ++s->unevaluated;
     const Node n = p->nodes.data[*kept];
     QualType out = 0;
@@ -20436,6 +20549,10 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
         if (e.type != 0 && !is_unresolved(s, e.type)) {
             out = e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
         }
+    }
+    if (judged && (t.invalid || expr_valid(&t, *kept, 0) == 0)) {
+        *invalid = true;
+        out = 0;
     }
     --s->unevaluated;
     return out;
@@ -20562,6 +20679,9 @@ int body_requires(Typer* t, u32 node) {
                 holds = throws < 0 ? -1 : throws == 0 ? 1 : 0;
             }
             --s->unevaluated;
+        } else if (r.op == 3 && r.first != 0) {
+            // "requires C<decltype(t.g())>;": a constraint, false where substituting into it fails.
+            holds = nested_requirement_holds(s, r.first, t->env);
         }
         if (holds == 0) return 0;
         if (holds < 0) all = -1;
@@ -21745,7 +21865,13 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
             report_ambiguous_constructor(s, t, d.tok, r);
             report_deleted_constructor(s, t, d.tok, r);
         }
-        if (d.init == 0 || p->nodes.data[d.init].kind == NodeKind::ParenInit) report_private_constructor(s, t, d.tok, type, r);
+        bool copied = false;
+        // ("T b = a;" of a T that is there already: a copy, by the constructor chosen.)
+        if (d.init != 0 && !direct && p->nodes.data[d.init].kind == NodeKind::Name) {
+            const Expr value = type_expr(t, d.init, 0);
+            copied = value.type != 0 && !is_unresolved(s, value.type) && value.category != kPrvalue && ((canonical(s, value.type) ^ canonical(s, type)) & ~kQualMask) == 0;
+        }
+        if (copied || (d.init == 0 ? defined_with_nothing(s, decl) : p->nodes.data[d.init].kind == NodeKind::ParenInit)) report_private_constructor(s, t, d.tok, type, r);
         // ("T t = s;", "T t(s);" and "T t{s};" of a class that cannot be copied.)
         if (d.init != 0) {
             const Node& init = p->nodes.data[d.init];
@@ -25300,6 +25426,58 @@ struct StatementCheck {
 // Whether control can run off the end of statement `node` into the next one, as far as is plain: an
 // assignment, an increment, an empty statement or block, an "if" that may skip its body or whose branch
 // does. Anything else (a call that might not return, a loop, a jump, a try) is taken not to.
+static bool statement_runs_on(const Sema* s, u32 node, u32 depth);
+
+// The statements of a block as far as they were passed, to say whether control runs on from the last of them.
+struct BlockFlow {
+    u32 last;      // the last that is not just ";", which goes on with what is before it: "break;;"
+    bool stopped;  // control has left the block, and no label brought it back
+};
+
+static bool statement_leaves(const Parser* p, u32 node, u32 depth);
+
+static void block_flow_pass(BlockFlow* f, const Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    const NodeKind kind = p->nodes.data[node].kind;
+    if (kind == NodeKind::Case || kind == NodeKind::Default || kind == NodeKind::Label) *f = BlockFlow{};
+    for (u32 steps = 0; steps < 1024 && (p->nodes.data[node].kind == NodeKind::Case || p->nodes.data[node].kind == NodeKind::Default); ++steps) node = p->nodes.data[node].last;
+    if (node == 0) return;
+    if (f->last == 0 || p->nodes.data[node].kind != NodeKind::Null || !statement_runs_on(s, node, depth)) f->last = node;
+    f->stopped |= statement_leaves(p, node, depth);
+}
+
+static bool block_flow_runs_on(const BlockFlow& f, const Sema* s, u32 depth) { return f.last != 0 && !f.stopped && statement_runs_on(s, f.last, depth); }
+
+// Whether control never runs off the end of statement `node`, as far as is plain.
+static bool statement_leaves(const Parser* p, u32 node, u32 depth) {
+    if (node == 0 || depth > 32) return false;
+    const Node& t = p->nodes.data[node];
+    switch (t.kind) {
+        case NodeKind::Break:
+        case NodeKind::Continue:
+        case NodeKind::Return:
+        case NodeKind::CoReturn:
+        case NodeKind::Goto:
+        case NodeKind::Throw: return true;
+        case NodeKind::Compound: {
+            bool left = false;
+            for (u32 c = t.first; c != 0; c = p->nodes.data[c].next) {
+                const NodeKind kind = p->nodes.data[c].kind;
+                if (kind == NodeKind::Case || kind == NodeKind::Default || kind == NodeKind::Label) left = false;
+                left = left || statement_leaves(p, c, depth + 1);
+            }
+            return left;
+        }
+        case NodeKind::If: {
+            u32 count = 0;
+            bool all = true;
+            for (u32 c = t.first; c != 0; c = p->nodes.data[c].next, ++count) all = all && (count == 0 || statement_leaves(p, c, depth + 1));
+            return t.op == 0 && count == 3 && all;
+        }
+        default: return false;
+    }
+}
+
 static bool statement_runs_on(const Sema* s, u32 node, u32 depth) {
     const Parser* p = s->p;
     if (node == 0 || depth > 32) return false;
@@ -25317,7 +25495,11 @@ static bool statement_runs_on(const Sema* s, u32 node, u32 depth) {
             }
             return true;
         }
-        case NodeKind::Compound: return t.first == 0 || statement_runs_on(s, t.last, depth + 1);
+        case NodeKind::Compound: {
+            BlockFlow flow = {};
+            for (u32 c = t.first; c != 0; c = p->nodes.data[c].next) block_flow_pass(&flow, s, c, depth + 1);
+            return t.first == 0 || block_flow_runs_on(flow, s, depth + 1);
+        }
         case NodeKind::If: {
             u32 then_branch = 0;
             u32 else_branch = 0;
@@ -25442,13 +25624,13 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
         if (n.kind == NodeKind::Compound && (c->s->options.warnings & kWarnImplicitFallthrough)) {
             // A case label right after a statement that is an assignment, an increment or a decrement: control
             // runs into it ("[[fallthrough]];" is a null statement here; a call might not return, so is left).
-            for (u32 prev = 0, cur = n.first; cur != 0; prev = cur, cur = p->nodes.data[cur].next) {
-                NodeKind label = p->nodes.data[cur].kind;
-                if (prev == 0 || (label != NodeKind::Case && label != NodeKind::Default)) continue;
-                u32 last = prev;
-                for (u32 steps = 0; steps < 64 && (p->nodes.data[last].kind == NodeKind::Case || p->nodes.data[last].kind == NodeKind::Default); ++steps) last = p->nodes.data[last].last;
-                bool runs_on = last != 0 && statement_runs_on(c->s, last, 0);
-                if (runs_on) sema_report(c->s, p->nodes.data[cur].tok, DiagSeverity::Warning, DiagCode::ImplicitFallthrough);
+            BlockFlow flow = {};
+            for (u32 cur = n.first; cur != 0; cur = p->nodes.data[cur].next) {
+                const NodeKind label = p->nodes.data[cur].kind;
+                if ((label == NodeKind::Case || label == NodeKind::Default) && block_flow_runs_on(flow, c->s, 0)) {
+                    sema_report(c->s, p->nodes.data[cur].tok, DiagSeverity::Warning, DiagCode::ImplicitFallthrough);
+                }
+                block_flow_pass(&flow, c->s, cur, 0);
             }
         }
         if (depth < 200) check_statements(c, n.first, inner_loops, inner_switches, depth + 1);
@@ -26130,6 +26312,19 @@ static void check_c_function_bodies(Sema* s, u32 decl) {
     type_c_statements(s, &t, d.init, 0, returns_value);
 }
 
+// Whether the token before a name lets that name be a type: punctuation other than a pointer's or a
+// reference's, or a specifier. After a type, "int T;", "In* T", it is what is declared.
+static bool type_may_start_after(Sema* s, u32 tok) {
+    switch (tok_at(s, tok).kind) {
+        case Tok::Star: case Tok::Amp: case Tok::AmpAmp: case Tok::Greater: case Tok::GreaterGreater: return false;
+        case Tok::Identifier: break;
+        default: return true;
+    }
+    const Kw kw = kw_at(s, tok);
+    return kw == Kw::const_ || kw == Kw::static_ || kw == Kw::mutable_ || kw == Kw::virtual_ || kw == Kw::inline_ || kw == Kw::constexpr_ || kw == Kw::typedef_ ||
+           kw == Kw::friend_ || kw == Kw::volatile_ || kw == Kw::new_;
+}
+
 // A type, a class or an enumeration that is a private or protected member of a class, named in a declaration where the class's
 // members may not be used, "Class::Type x;".
 static void check_types_accessible(Sema* s, u32 decl) {
@@ -26152,9 +26347,24 @@ static void check_types_accessible(Sema* s, u32 decl) {
             if (ref == 0 || at < 2) continue;
             const Decl& named = p->decls.data[ref];
             if ((named.kind != DeclKind::Typedef && named.kind != DeclKind::Class && named.kind != DeclKind::Enum) || !(declared_access(named) == MemberAccess::Private || declared_access(named) == MemberAccess::Protected)) continue;
-            // Only one named by its class, which is no template and no other name of it.
-            const u32 cls = tok_is(s, at - 1, Tok::ColonColon) && tok_at(s, at - 2).kind == Tok::Identifier ? p->tok_ref.data[at - 2] : 0;
+            // One named by its class, or a private one named alone, found in a base; the class no
+            // template and no other name of it.
+            const bool qualified = tok_is(s, at - 1, Tok::ColonColon);
+            if (!qualified && (ref == decl || at == d.tok || declared_access(named) != MemberAccess::Private || p->scopes.data[named.scope].kind != ScopeKind::Class || tok_is(s, at - 1, Tok::Period) || tok_is(s, at - 1, Tok::Arrow))) continue;
+            // (Alone, the token may instead be a name that is being declared, which lookup also filed
+            // with the base's: a type is taken to be used only where one starts a declaration.)
+            if (!qualified && !type_may_start_after(s, at - 1)) continue;
+            if (!qualified && (tok_is(s, at + 1, Tok::LBrace) || tok_is(s, at + 1, Tok::Colon))) continue;
+            const u32 cls = !qualified ? p->scopes.data[named.scope].owner : tok_at(s, at - 2).kind == Tok::Identifier ? p->tok_ref.data[at - 2] : 0;
             if (cls == 0 || p->decls.data[cls].kind != DeclKind::Class || (p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, cls)) continue;
+            // (Named alone inside the class, or a class nested in it, it is a member of that code's own.)
+            bool inside = false;
+            u32 steps = 0;
+            for (u32 scope = d.scope; !qualified && !inside && scope != 0 && steps < 64; ++steps) {
+                inside = p->scopes.data[scope].owner == cls;
+                scope = p->scopes.data[scope].lexical != 0 ? p->scopes.data[scope].lexical : p->scopes.data[scope].parent;
+            }
+            if (inside) continue;
             Typer t = {};
             t.function = decl;
             if (member_hidden(s, ref, Entity{cls, 0}, nullptr, access_context(s, &t))) sema_report(s, at, DiagSeverity::Error, DiagCode::MemberNotAccessible);
@@ -26976,6 +27186,28 @@ static bool names_something(const Parser* p, u32 node, u32 depth) {
     return false;
 }
 
+// "enum class K : uint8 { a = 300 };", "enum E { a = 1.5 };": an enumerator's value is an integer,
+// and one the written or "enum class" underlying type holds.
+static void check_enumerator_type(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.parent == 0 || p->decls.data[d.parent].kind != DeclKind::Enum) return;
+    const Decl& e = p->decls.data[d.parent];
+    Typer t = {};
+    typer_begin(s, &t, decl);
+    if (t.in_template) return;
+    const Expr value = type_expr(&t, d.init, 0);
+    if (value.type == 0 || is_unresolved(s, value.type)) return;
+    const Type v = canonical_type(s, value.type);
+    if (v.kind == TypeKind::Builtin && (v.builtin == Builtin::Float || v.builtin == Builtin::Double || v.builtin == Builtin::LongDouble)) {
+        sema_report(s, p->nodes.data[d.init].tok, DiagSeverity::Error, DiagCode::NarrowingConversion);
+        return;
+    }
+    if (!(e.flags & kDeclScoped) && !(e.tok != 0 && tok_is(s, e.tok + 1, Tok::Colon))) return;
+    const QualType under = decl_type(s, d.parent, 0);
+    if (under != 0 && !is_unresolved(s, under)) report_constant_narrowing(s, &t, under, d.init);
+}
+
 // Whether `scope` is in the body of a generic lambda, "[](auto x) {...}" or "[]<class T>": a template, judged only where instantiated.
 static bool in_generic_lambda(Sema* s, u32 scope) {
     const Parser* p = s->p;
@@ -27137,6 +27369,7 @@ static void check_constant_operands(Sema* s, u32 decl) {
         u8 found = never_constant_node(s, d.init, Env{0, decl});
         bool scoped = d.parent != 0 && (p->decls.data[d.parent].flags & kDeclScoped);
         if (found == kNeverConstant || (found != 0 && scoped)) sema_report(s, first_token(p, d.init, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
+        else if (found == 0) check_enumerator_type(s, decl);
         return;
     }
     if (d.kind == DeclKind::Field) {

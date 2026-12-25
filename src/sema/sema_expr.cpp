@@ -11650,6 +11650,32 @@ static void require_complete(Typer* t, QualType type, u32 tok, DiagCode code) {
 
 static QualType base_given_equality(Sema* s, QualType type, u32 depth);
 
+// Whether the function `r` chose takes a class operand by a standard conversion and each other class operand by a conversion function to
+// exactly its parameter's type: the built-in operator needs a conversion function for every class operand, so it is nowhere better
+// and there somewhere worse, [over.match.best].
+static bool function_beats_builtin(Sema* s, const OverloadResult& r, const Expr* operands) {
+    const QualType declared = r.decl != 0 ? decl_type(s, r.decl, r.inst) : 0;
+    if (declared == 0 || is_unresolved(s, declared)) return false;
+    const Type ft = canonical_type(s, declared);
+    if (ft.kind != TypeKind::Function || (ft.c != 1 && ft.c != 2)) return false;
+    bool standard = false;
+    for (u32 i = 0; i < 2; ++i) {
+        if (canonical_type(s, operands[i].type).kind != TypeKind::Record) return false;
+        if (!((r.user_operands >> i) & 1u)) {
+            standard = true;
+            continue;
+        }
+        // (A member's one parameter is the operand that is not its object.)
+        const u32 param = ft.c == 1 ? 0 : r.reversed ? 1 - i : i;
+        QualType to = canonical(s, s->type_lists.data[ft.b + param]);
+        const Type pc = type_of(s, to);
+        if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) to = canonical(s, pc.a);
+        u32 inst = 0;
+        if (class_conversion_to(s, type_reference(s, operands[i].type, operands[i].category != kLvalue), to & ~kQualMask, &inst, false) == 0) return false;
+    }
+    return standard;
+}
+
 static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, u32 rewritten) {
     Sema* s = t->s;
     // A comma with an operand of type void, "(f(), Result)": no operator function takes one, so
@@ -11690,6 +11716,13 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
         if (k == 0) possible = 0;
         if (k == 0) converts = false;
         if (k < 0 && possible != 0) possible = -1;
+        // (A number that is no null pointer constant is compared with a number: not by a class that converts to none.)
+        if (k < 0 && compares && count == 2) {
+            const Expr& other = operands[1 - i];
+            const Type oc = canonical_type(s, other.type);
+            const bool number = oc.kind == TypeKind::Builtin && (builtin_is_integer(oc.builtin) || oc.builtin == Builtin::Float || oc.builtin == Builtin::Double) && !other.is_null;
+            if (number && class_converts_to_no_number(s, operands[i].type)) possible = 0;
+        }
     }
     Expr builtin = unknown();
     if (possible == 1) {
@@ -11906,6 +11939,11 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             // and so does one that needs no constructor or conversion function where the
             // built-in operator would need one for a class operand.
             if (possible == 0 || r.worst == 1 || (any_class && r.worst < 3)) {
+                want_body(s, r.decl, r.inst);
+                note_operator(t, r.decl, r.inst, kWhyNone, r.reversed);
+                return r.value;
+            }
+            if (possible == -1 && count == 2 && function_beats_builtin(s, r, operands)) {
                 want_body(s, r.decl, r.inst);
                 note_operator(t, r.decl, r.inst, kWhyNone, r.reversed);
                 return r.value;
@@ -15134,7 +15172,8 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                 // from the ID.)
                 QualType base = a_derived ? tb : ta;
                 QualType from = a_derived ? ta : tb;
-                if ((qt_quals(from) & ~qt_quals(base) & (kQualConst | kQualVolatile)) != 0) return unknown();
+                // (A base less qualified than the derived operand: neither is converted to the other, [expr.cond]/6.)
+                if ((qt_quals(from) & ~qt_quals(base) & (kQualConst | kQualVolatile)) != 0) return conditional_through(s, a, b);
                 if (a.category == kLvalue && b.category == kLvalue) return lvalue(base);
                 Expr out = prvalue(base);
                 if (a.category == kXvalue && b.category == kXvalue) out.category = kXvalue;

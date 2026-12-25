@@ -1603,6 +1603,8 @@ u32 conversion_named(Sema* s, u32 found, u32 inst, u32 quals, bool rvalue);
 u32 class_pointer_function(Sema* s, QualType cls, u32* inst);
 // Whether class `cls` certainly converts to no pointer: false where it does, by one function or several, or that is not known.
 bool class_converts_to_no_pointer(Sema* s, QualType cls);
+// The same of numbers: false where it converts to one, or to a bool, or that is not known.
+bool class_converts_to_no_number(Sema* s, QualType cls);
 // The conversion function to a pointer or reference to function whose function takes these arguments, a surrogate call
 // function ([over.call.object]), ranked among all of the class's and its bases' as overload resolution ranks. 0 where
 // there is none or it is not told.

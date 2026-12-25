@@ -1,0 +1,149 @@
+namespace std {
+template <class E>
+struct initializer_list {
+  const E* a;
+  const E* b;
+  const E* begin() const { return a; }
+  const E* end() const { return b; }
+  unsigned long long size() const { return b - a; }
+};
+}  // namespace std
+static unsigned h = 0;
+static void note(int x) { h = h * 131 + static_cast<unsigned>(x) + 1; }
+
+// One object in braces for a number: its conversion function, inherited or a template.
+struct Held {
+  int v = 5;
+  operator int() & { note(20); return v + 1; }
+};
+struct Holder : Held {};
+struct Any {
+  template <class T> operator T() const { note(24); return T(); }
+};
+int by_number(const Held&) { note(702); return 3; }
+int by_number(int, int b = 7) { note(721); return b; }
+int by_any(int) { note(700); return 1; }
+int by_any(const Any&) { note(701); return 2; }
+int list_or_bool(std::initializer_list<int>) { note(710); return 1; }
+int list_or_bool(bool) { note(711); return 3; }
+
+// An explicit constructor from a list converts no argument.
+struct Explicit {
+  int n;
+  explicit Explicit(std::initializer_list<int> l) : n(static_cast<int>(l.size()) * 7) { note(307); }
+};
+int beside_explicit(int) { note(720); return 1; }
+int beside_explicit(Explicit) { note(721); return 2; }
+
+// An aggregate with a base holds no more than its bases and members.
+struct FromList {
+  int n;
+  FromList(std::initializer_list<int> l) : n(static_cast<int>(l.size()) * 7) { note(7); }
+};
+struct Plain : FromList {};
+struct Takes : FromList {
+  using FromList::FromList;
+};
+int by_base(Takes) { note(730); return 1; }
+int by_base(const Plain&) { note(731); return 4; }
+
+// One object of the class itself in braces is copied, not given to a list constructor.
+struct Listed {
+  int v = 5;
+  Listed() { note(1); }
+  Listed(const Listed& o) : v(o.v) { note(2); }
+  Listed(std::initializer_list<int>) { note(3); }
+  operator int() const { note(4); return 1; }
+};
+struct Derived : Listed {};
+int by_value(Listed x) { note(x.v); return 1; }
+Listed made(const Listed& a) { return {a}; }
+
+// A reference bound from braces to an object of another class is bound to a temporary.
+struct Item {
+  int v = 8;
+  Item() {}
+  Item(std::initializer_list<int>) { note(7); }
+};
+struct Giver {
+  operator int() const { note(120); return 3; }
+  operator Item&() const { note(126); static Item s; return s; }
+};
+
+// Two related classes neither of which becomes the other: what both convert to.
+struct Number {
+  int v = 1;
+  operator int() const { note(20); return v + 1; }
+};
+struct More : Number {};
+int by_double(double) { note(740); return 1; }
+
+// An lvalue of one class and one a conversion function gives.
+struct Other {};
+static Other the_other;
+struct Refers {
+  operator Other&() const { note(126); return the_other; }
+};
+int by_other(Other) { note(750); return 1; }
+
+// A class that converts only to pointers is not compared with a number.
+struct Pointing {
+  template <class T> operator T*() const { note(325); return nullptr; }
+};
+struct Compared : Pointing {
+  int v;
+  Compared() : v(1) {}
+  Compared(double d) : v(static_cast<int>(d) + 2) { note(105); }
+  bool operator==(const Compared& o) const { note(150); return v == o.v; }
+};
+
+// A function that takes one operand as it is beats every built-in operator.
+struct Friendly {
+  int v = 1;
+  friend bool operator==(const Friendly& a, int b) { note(51); return a.v == b; }
+};
+struct Anything : Friendly {
+  template <class T> operator T() const { note(124); return T(); }
+};
+
+// A default constructor inherited from a base that declares none.
+struct Nothing {};
+struct Inherits : Nothing {
+  int v = 4;
+  using Nothing::Nothing;
+  Inherits(double a) : v(static_cast<int>(a) + 2) { note(105); }
+};
+
+int run() {
+  Holder held;
+  note(by_number({held}));
+  Any any;
+  note(by_any({any}));
+  note(list_or_bool({held}));
+  note(beside_explicit({held}));
+  note(by_base({1, 2, 3}));
+  Listed listed;
+  Derived derived;
+  Listed direct{listed};
+  Listed copied = {listed};
+  Listed sliced{derived};
+  note(by_value({listed}));
+  note(made(listed).v);
+  note(direct.v + copied.v + sliced.v);
+  Giver giver;
+  { const Item& x = {giver}; note(x.v); }
+  Number number;
+  const More more;
+  note(by_double(true ? number : more));
+  Refers refers;
+  const Other other;
+  note(by_other(h & 1 ? refers : other));
+  note(by_other(h & 2 ? refers : other));
+  Compared compared;
+  note(3 == compared);
+  Anything anything;
+  note(static_cast<Anything&&>(anything) == Anything());
+  Inherits inherits;
+  note(inherits.v + Inherits().v);
+  return static_cast<int>(h % 100000007);
+}

@@ -12095,7 +12095,14 @@ Val conditional_made(Emit* e, u32 node, Str into) {
                 const Type operand_class = canonical_type(s, operand_type.type);
                 const Type to = canonical_type(s, typed.type);
                 if (to.kind != TypeKind::Record || !is_base_of(s, Entity{to.a, to.d}, Entity{operand_class.a, operand_class.d}, &derived, &why, 0) || !derived) {
-                    return fail(e, "a conditional of lvalues of two classes, one converted by a conversion function");
+                    // (An operand of another class, "c ? proxy : value": what its conversion function returns a reference to.)
+                    values[i] = converted_for_reference(e, operands[i], typed.type, typed.category == kXvalue, false);
+                    if (e->why != nullptr) return Val{};
+                    if (values[i].len == 0) return fail(e, "a conditional of lvalues of two classes, one converted by a conversion function");
+                    ensure_block(e);
+                    from[i] = e->block;
+                    branch(e, end);
+                    continue;
                 }
             }
             Val v = with_address(e, expr(e, operands[i]));
@@ -24981,7 +24988,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             const bool direct = written == NodeKind::ParenInit || written == NodeKind::InitList;
             // (Or by one that returns an object, "const FName& Name = FLazyName(...)" through
             // FLazyName's "operator FName() const".)
-            u32 converter = from_class && from != referred && !(class_offset(s, from, referred, &offset, &down) && !down) ?
+            u32 converter = from_class && written != NodeKind::InitList && from != referred && !(class_offset(s, from, referred, &offset, &down) && !down) ?
                                 class_converter(s, referred_by(s, given), referred, &converter_inst, direct, rt.kind == TypeKind::RValueRef ? Bound::RRef : Bound::LRef) : 0;
             QualType converts_to = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
             bool by_value = converts_to != 0 && !is_unresolved(s, converts_to) && !is_reference(s, converts_to);

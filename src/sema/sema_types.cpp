@@ -837,6 +837,18 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::MultipleDefaults: return "a switch with more than one default label";
         case DiagCode::LabelRedefined: return "a label of this name is already in the function";
         case DiagCode::AssignmentAsCondition: return "an assignment used as a condition: \"==\" may have been meant";
+        case DiagCode::InfiniteRecursion: return "every way through this function calls it again";
+        case DiagCode::ReturnStackAddress: return "the address of a local variable is returned";
+        case DiagCode::SizeofPointerMemaccess: return "the size is of the pointer, not of what it points to";
+        case DiagCode::DynamicClassMemaccess: return "a memory function over an object with a vtable";
+        case DiagCode::SelfAssign: return "a variable assigned to itself";
+        case DiagCode::MismatchedNewDelete: return "what \"new[]\" made is for \"delete[]\", and what \"new\" made for \"delete\"";
+        case DiagCode::RangeLoopConstruct: return "the loop variable copies each element: a reference would not";
+        case DiagCode::OverloadedVirtual: return "a function that hides a virtual function of a base";
+        case DiagCode::ZeroDivisor: return "division by zero";
+        case DiagCode::ShiftPastWidth: return "a shift by at least the width of the type";
+        case DiagCode::StringPlusInt: return "adding a number to a string literal does not append to it";
+        case DiagCode::EmptyBody: return "a \";\" alone as the body of an \"if\" or \"switch\"";
         case DiagCode::DanglingElse: return "an else that can be read as belonging to either of two ifs";
         case DiagCode::FallsOffEnd: return "a function that returns a value can reach its end without returning one";
         case DiagCode::ReturnWithoutValue: return "a return statement with no value in a function that does not return void";

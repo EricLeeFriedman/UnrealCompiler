@@ -25514,6 +25514,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl : checked.decls) check_declared_expressions(s, decl);
     for (u32 decl : checked.decls) check_parts_made(s, decl);
     for (u32 decl : checked.decls) check_statement_mistakes(s, decl);
+    for (u32 decl : checked.decls) check_hidden_virtual(s, decl);
     for (u32 decl : checked.decls) check_const_variable_given_value(s, decl);
     for (u32 decl : checked.decls) check_constexpr_call(s, decl);
     for (u32 decl : checked.decls) check_returns(s, decl);

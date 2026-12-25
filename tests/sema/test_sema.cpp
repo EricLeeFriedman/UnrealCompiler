@@ -776,7 +776,7 @@ TEST(sema_starts_each_unit_empty) {
 }
 
 // How many of what `text` is told are of `code`, with `warnings` on.
-u32 told(const char* text, u32 warnings, DiagCode code) {
+u32 told(const char* text, u64 warnings, DiagCode code) {
     Fixture f = {};
     fixture_begin(&f);
     CHECK(analyse(&f, text));

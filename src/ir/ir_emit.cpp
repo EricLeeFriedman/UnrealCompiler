@@ -4582,6 +4582,21 @@ static void list_parts_before(Emit* e, Str address, const RecordLayout* layout, 
     }
 }
 
+// Whether a lambda's closure is copied from one that is not const: it holds a copy of an object, or of a closure, that is ("T(T&)").
+static bool closure_copied_from_nonconst(Emit* e, QualType type, u32 depth) {
+    const LambdaInfo* held = closure_with_objects(e->m, e->s, type);
+    if (held == nullptr || depth > kMaxObjectNesting) return false;
+    const LambdaInfo info = *held;
+    ClosureObject objects[kMaxClosureObjects] = {};
+    const u32 count = closure_objects(e, &info, objects);
+    for (u32 i = 0; i < count; ++i) {
+        if (objects[i].is_const) continue;
+        const QualType object = objects[i].type;
+        if (canonical_type(e->s, object).kind == TypeKind::Closure ? closure_copied_from_nonconst(e, object, depth + 1) : copied_from_nonconst(e->s, object, false)) return true;
+    }
+    return false;
+}
+
 // Copies the object of `type` at `from` to `to` where that is not copying bytes: by the
 // class's own copy constructor (or, for `assign`, its copy assignment), or with none of its
 // own, base by base and member by member.
@@ -4604,6 +4619,7 @@ void copy_closure(Emit* e, Str to, Str from, QualType type) {
     const LambdaInfo info = *held;
     ClosureObject objects[kMaxClosureObjects] = {};
     const u32 count = closure_objects(e, &info, objects);
+    const bool nonconst = !e->moving && closure_copied_from_nonconst(e, type, 0);
     const u32 objects_from = e->temp_count;
     u32 at = 0;
     for (u32 i = 0; i <= count && e->why == nullptr; ++i) {
@@ -4640,6 +4656,7 @@ void copy_closure(Emit* e, Str to, Str from, QualType type) {
         if (inner_closure) {
             copy_closure(e, a, b, c.type);  // (a closure it holds, which holds objects)
         } else {
+            e->copy_nonconst = nonconst && !c.is_const;
             copy_object(e, a, b, c.type, false, 1);
         }
         e->moving = moving;

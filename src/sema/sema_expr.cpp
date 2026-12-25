@@ -19780,8 +19780,10 @@ Expr unevaluated_expr(Sema* s, u32 node, Env env, bool* invalid) {
     *invalid = false;
     Typer t = {};
     if (!unevaluated_typer(s, node, env, &t)) return Expr{};
+    if (s->judged_operands != 0) t.judging = true;
     ++s->unevaluated;
     Expr e = type_expr(&t, node, 0);
+    if (s->judged_operands != 0 && !t.invalid && expr_valid(&t, node, 0) == 0) t.invalid = true;
     --s->unevaluated;
     if (t.invalid) *invalid = true;
     return e.type == 0 || is_unresolved(s, e.type) ? Expr{} : e;
@@ -20339,6 +20341,9 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
         // of "[Callback = Forward<Func>(InCallback)]": typed in that lambda, as its body is.
         t.lambda_count = lambdas_around(s, tok, t.lambdas);
     }
+    // (In a nested requirement, "requires same<decltype(t.g()), int>": judged by the rules for calls.)
+    const bool judged = s->judged_operands != 0;
+    if (judged) t.judging = true;
     ++s->unevaluated;
     const Node n = p->nodes.data[*kept];
     QualType out = 0;
@@ -20406,6 +20411,10 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
         if (e.type != 0 && !is_unresolved(s, e.type)) {
             out = e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
         }
+    }
+    if (judged && (t.invalid || expr_valid(&t, *kept, 0) == 0)) {
+        *invalid = true;
+        out = 0;
     }
     --s->unevaluated;
     return out;
@@ -20532,6 +20541,9 @@ int body_requires(Typer* t, u32 node) {
                 holds = throws < 0 ? -1 : throws == 0 ? 1 : 0;
             }
             --s->unevaluated;
+        } else if (r.op == 3 && r.first != 0) {
+            // "requires C<decltype(t.g())>;": a constraint, false where substituting into it fails.
+            holds = nested_requirement_holds(s, r.first, t->env);
         }
         if (holds == 0) return 0;
         if (holds < 0) all = -1;

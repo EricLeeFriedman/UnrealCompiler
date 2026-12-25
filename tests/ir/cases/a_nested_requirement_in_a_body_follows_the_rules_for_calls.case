@@ -1,0 +1,20 @@
+// A nested requirement that names a function's variables: "decltype" and "sizeof" operands in it are judged, so a
+// non-const member function of a const object, one that is not there and one given too few arguments make it false.
+struct M {
+    int g();
+    int h() const;
+    int o(int);
+};
+template <class T, class U> constexpr bool same = false;
+template <class T> constexpr bool same<T, T> = true;
+template <class T> int a(const T& t) { if constexpr (requires { requires same<decltype(t.g()), int>; }) return 1; else return 2; }
+template <class T> int b(const T& t) { if constexpr (requires { requires sizeof(t.g()) == 4; }) return 1; else return 2; }
+template <class T> int c(const T& t) { if constexpr (requires { requires sizeof(t.nothing()) == 4; }) return 1; else return 2; }
+template <class T> int d(const T& t) { if constexpr (requires { requires sizeof(t.o()) == 4 || same<decltype(t.h()), int>; }) return 1; else return 2; }
+template <class T> int e(const T& t) { if constexpr (requires { requires same<decltype(t.h()), int> && same<decltype(t.g()), int>; }) return 1; else return 2; }
+template <class T> int f(T t) { if constexpr (requires { requires same<decltype(t.g()), int>; }) return 1; else return 2; }
+
+int run() {
+    M m{};
+    return a(m) + b(m) * 10 + c(m) * 100 + d(m) * 1000 + e(m) * 10000 + f(m) * 100000;
+}

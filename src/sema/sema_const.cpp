@@ -1555,7 +1555,10 @@ int requirement_holds(Eval* e, const Node& r) {
     if (r.op == 3) {
         Value v = {};
         Why why = Why::None;
-        if (!eval_constraint(s, r.first, e->env, &v, &why, 0)) {
+        ++s->judged_operands;
+        const bool told = eval_constraint(s, r.first, e->env, &v, &why, 0);
+        --s->judged_operands;
+        if (!told) {
             if (why == Why::Substitution) return 0;
             fail(e, why == Why::None ? Why::Constraint : why);
             return -1;
@@ -11848,6 +11851,15 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
 }
 
 }  // namespace
+
+int nested_requirement_holds(Sema* s, u32 node, Env env) {
+    Value v = {};
+    Why why = Why::None;
+    ++s->judged_operands;
+    const bool told = eval_constraint(s, node, env, &v, &why, 0);
+    --s->judged_operands;
+    return told ? v.bits != 0 : why == Why::Substitution ? 0 : -1;
+}
 
 int param_constraint_holds(Sema* s, u32 param, const TArg& argument, Env env) {
     const Parser* p = s->p;

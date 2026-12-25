@@ -21474,6 +21474,14 @@ static bool names_functions(const Parser* p, u32 node) {
     return node != 0 && p->nodes.data[node].kind == NodeKind::Name;
 }
 
+// Whether the braces that open at `tok` are copy-list-initialization by where they stand: after "=", "return", or inside
+// parentheses or braces, not after a declared name or a type.
+static bool copy_listed(Sema* s, u32 tok) {
+    if (tok < 2) return false;
+    return tok_is(s, tok - 1, Tok::Equal) || kw_at(s, tok - 1) == Kw::return_ || tok_is(s, tok - 1, Tok::LParen) || tok_is(s, tok - 1, Tok::Comma) ||
+           tok_is(s, tok - 1, Tok::LBrace);
+}
+
 OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -21497,6 +21505,18 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             // (A constructor's "m(a, b)": the arguments are the initializer's children.)
             braces = n.kind == NodeKind::InitList;
             first_arg = n.first;
+            // ("E y = {x}" of an x of the class: copied, as "E y = x" is, no explicit constructor among the candidates.)
+            if (braces && first_arg != 0 && first_arg == n.last && copy_listed(s, n.tok)) {
+                const Expr only = type_expr(t, first_arg, depth + 1);
+                if (only.type != 0 && !is_unresolved(s, only.type) && canonical_type(s, only.type).kind == TypeKind::Record) {
+                    const Type from = canonical_type(s, only.type);
+                    const Type to = canonical_type(s, self);
+                    bool derived = (canonical(s, only.type) & ~kQualMask) == self;
+                    Why why = Why::None;
+                    if (!derived && to.kind == TypeKind::Record && !is_base_of(s, Entity{to.a, to.d}, Entity{from.a, from.d}, &derived, &why, 0)) derived = false;
+                    copy_init = derived;
+                }
+            }
         } else if (n.kind == NodeKind::Construct && !direct && construct_has_list(p, init) && constructs_self(t, init, self, depth)) {
             // "T(a, {b, c})": the arguments are the Construct's own children after the type,
             // a list among them; made as "T x(a, {b, c})" is. (Not "View v = Array({b});",

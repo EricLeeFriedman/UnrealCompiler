@@ -113,6 +113,7 @@ HOST_DIFFERENCES = {
     "a_thrown_objects_base_with_a_protected_defaulted_copy": "throwing needs the Windows runtime",
     "a_thrown_object_with_a_virtual_base_is_destroyed_whole": "catching needs the Windows runtime",
     "typeid_and_dynamic_cast_of_a_class_whose_table_is_in_a_virtual_base": "typeid and dynamic_cast need the Windows runtime",
+    "template_constructor_in_copy_braces_and_catch_by_value": "catching needs the Windows runtime",
 }
 # And with a clang other than the pinned 20 (Ubuntu's 18, say), these too.
 OTHER_CLANG_DIFFERENCES = {

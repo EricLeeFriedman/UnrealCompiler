@@ -37103,25 +37103,45 @@ static Str eh_special(Emit* e, QualType type, u32 kind, Str complete, bool even_
         return Str{};
     }
     const RecordLayout layout = *found;
-    if (kind == kSpecialDestructor ? !needs_destruction(s, type, 0) : !even_trivial && special_trivial(s, &layout, kind, 0)) return Str{};
+    // (A catch by value copies the thrown object, which is no const one, by the constructor an lvalue of it picks: a
+    // template "T(U&)" before "T(const T&)", as clang records.)
+    u32 better = 0;
+    u32 better_inst = 0;
+    if (kind == kSpecialCopy && complete.len == 0 && !even_trivial && layout.vbase_count == 0) {
+        Expr thrown = {};
+        thrown.type = canonical(s, type) & ~kQualMask;
+        thrown.category = kLvalue;
+        const OverloadResult r = resolve_constructor(s, thrown.type, &thrown, 1, false, false);
+        if (r.kind == Overload::Chosen && r.converter == 0 && r.implicit == 0 && r.decl != 0 && r.decl != declared_specials(s, &layout).decl[kind]) {
+            const QualType chosen = decl_type(s, r.decl, r.inst);
+            const Type ct = chosen != 0 && !is_unresolved(s, chosen) ? canonical_type(s, chosen) : Type{};
+            const Type taken = ct.kind == TypeKind::Function && ct.c == 1 ? canonical_type(s, s->type_lists.data[ct.b]) : Type{};
+            if (taken.kind == TypeKind::LValueRef && (canonical(s, taken.a) & ~kQualMask) == thrown.type) {
+                better = r.decl;
+                better_inst = r.inst;
+            }
+        }
+    }
+    if (better == 0 && (kind == kSpecialDestructor ? !needs_destruction(s, type, 0) : !even_trivial && special_trivial(s, &layout, kind, 0))) return Str{};
     DeclaredSpecials declared = declared_specials(s, &layout);
-    u32 own = declared.decl[kind];
-    if (own != 0 && !declared.defaulted[kind] && complete.len == 0) {
+    u32 own = better != 0 ? better : declared.decl[kind];
+    const u32 own_inst = better != 0 ? better_inst : layout.inst;
+    if (own != 0 && (better != 0 || !declared.defaulted[kind]) && complete.len == 0) {
         u64 at = arena_pos(m->scratch);
-        if (!sema_mangle(s, own, layout.inst, m->scratch)) {
+        if (!sema_mangle(s, own, own_inst, m->scratch)) {
             fail(e, "a thrown object whose copy or destructor has no mangled name yet");
             return Str{};
         }
         Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
-        u32 index = note_used(m, name, own, layout.inst, true);
+        u32 index = note_used(m, name, own, own_inst, true);
         m->used.data[index].by_address = true;
-        u32 definition = definition_of(s, own, layout.inst);
+        u32 definition = definition_of(s, own, own_inst);
         bool comdat = false;
         bool defined_here = has_body(s, definition);
-        if (defined_here && on_demand(s, definition, layout.inst, &comdat)) {
+        if (defined_here && on_demand(s, definition, own_inst, &comdat)) {
             bool added = false;
-            m->is_wanted.find_or_add((u64{layout.inst} << 32) | definition, 1, &added);
-            if (added) m->wanted.push(Entity{definition, layout.inst});
+            m->is_wanted.find_or_add((u64{own_inst} << 32) | definition, 1, &added);
+            if (added) m->wanted.push(Entity{definition, own_inst});
         }
         return name;
     }

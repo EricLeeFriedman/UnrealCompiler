@@ -16687,7 +16687,10 @@ void typer_begin_inst(Sema* s, Typer* t, u32 function, u32 inst) {
     if (local_class) cls_inst = inst;
     t->cls_inst = cls_inst;
     bool field = p->decls.data[function].kind == DeclKind::Field;
-    QualType type = field ? 0 : decl_type(s, function, inst);
+    // (Not what an "auto" one returns: only its qualifiers are read here, and it may be asked for while something its body needs, a lambda
+    // of the class, is being worked out.)
+    QualType type = 0;
+    if (!field) type = p->decls.data[function].kind == DeclKind::Function && written_deduced(s, function) ? decl_type_written(s, function) : decl_type(s, function, inst);
     const Type ft = type != 0 ? type_of(s, type_of(s, type).canonical) : Type{};
     const DeclSyntax* sx = syntax_or_null(s, function);
     if (field) {

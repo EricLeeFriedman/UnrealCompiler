@@ -391,12 +391,13 @@ u16 intrinsic_flags(Str name) {
         "x86.aesni.", "x86.pclmulqdq", "x86.sha"};
     // (These follow the rounding mode, which the program may change; or do nothing the optimizer minds.)
     static constexpr const char* no_memory[] = {"rint.", "nearbyint.", "pow.", "powi.", "exp", "log", "sin", "cos", "tan", "asin", "acos", "atan", "ldexp.",
-        "frexp.", "x86.sse.cvt", "x86.sse2.cvt", "x86.sse41.round", "assume", "donothing", "dbg.", "debugtrap", "prefetch", "x86.sse2.pause",
+        "frexp.", "x86.sse.cvt", "x86.sse2.cvt", "x86.sse41.round", "assume", "donothing", "dbg.", "prefetch", "x86.sse2.pause",
         "canonicalize.", "x86.rdtsc", "pseudoprobe", "sideeffect"};
     static constexpr const char* counts[] = {"ctpop.", "ctlz.", "cttz."};
     for (const char* p : counts) {
         if (starts(name, p)) return SYM_INTRINSIC | SYM_NOUNWIND | SYM_NOMEM | SYM_PURE | SYM_COUNTS;
     }
+    if (starts(name, "debugtrap")) return SYM_INTRINSIC | SYM_NOUNWIND | SYM_NOMEM | SYM_BREAKPOINT;
     for (const char* p : pure) if (starts(name, p)) return SYM_INTRINSIC | SYM_NOUNWIND | SYM_NOMEM | SYM_PURE;
     for (const char* p : no_memory) if (starts(name, p)) return SYM_INTRINSIC | SYM_NOUNWIND | SYM_NOMEM;
     return SYM_INTRINSIC | SYM_NOUNWIND;
@@ -733,12 +734,17 @@ void order_functions(Driver* d) {
             if (depth) low[stack[depth - 1].fn] = min_of(low[stack[depth - 1].fn], low[fn]);
             if (low[fn] != index[fn]) continue;
             groups++;
-            for (;;) {
-                u32 member = pending[--pending_count];
+            const u32 end = pending_count;
+            do {
+                const u32 member = pending[--pending_count];
                 waiting[member] = 0;
                 o->info[member].group = groups;
-                d->order.push(member);
-                if (member == fn) break;
+            } while (pending[pending_count] != fn);
+            // (Those that must be copied into who calls them first, so that they are done then.)
+            for (u32 always = 2; always-- > 0;) {
+                for (u32 k = end; k-- > pending_count;) {
+                    if (o->info[pending[k]].always == always) d->order.push(pending[k]);
+                }
             }
         }
     }
@@ -873,6 +879,7 @@ void learn(Driver* d, u32 index) {
     }
     info->only_ends = info->has_pads && !info->inner_unwind && !edge_out && only_ends(m, f);
     info->size = size;
+    info->done = 1;
     info->straight = f.block_count == 1;
     info->of_vectors = vectors * 2 > size ? 2 : vectors * 10 > size ? 1 : 0;
     info->slots = slots < 0xFFFFFFFF ? static_cast<u32>(slots) : 0xFFFFFFFF;
@@ -962,7 +969,7 @@ void optimize_function(Driver* d, u32 index) {
             bodies[1] = {};
             opt_rebuild(o, body_view(&bodies[3], o), &bodies[1]);
         }
-        opt_jumps(o, &bodies[1]);
+        opt_jumps(o, &bodies[1], false);
         bool chose = opt_clean(o, body_view(&bodies[1], o), &bodies[2]);
         for (u32 round = 0; round < MOST_THREADED; round++) {
             Body threaded = {}, written_out = {}, cleaned = {}, rebuilt = {};
@@ -974,11 +981,12 @@ void optimize_function(Driver* d, u32 index) {
                 rebuilt = {};
                 opt_rebuild(o, body_view(&cleaned, o), &rebuilt);
             }
-            opt_jumps(o, &rebuilt);
+            opt_jumps(o, &rebuilt, round == 0);
             chose = opt_clean(o, body_view(&rebuilt, o), &bodies[2]);
         }
-        Body wide = {}, addressed = {}, sunk = {}, split = {}, compared = {}, halved = {};
+        Body wide = {}, scaled = {}, addressed = {}, sunk = {}, split = {}, compared = {}, halved = {};
         Body* last = opt_widen(o, &bodies[2], &wide) ? &wide : &bodies[2];
+        if (opt_scale(o, last, &scaled)) last = &scaled;
         if (opt_hoist(o, body_view(last, o), &bodies[4])) last = &bodies[4];
         // (So that what only one way out of a loop needs has a place there.)
         if (opt_split(o, body_view(last, o), &split)) last = &split;
@@ -1006,7 +1014,7 @@ void pack_function(Opt* o, u32 index) {
     o->function = index;
     o->graph_of = nullptr;
     follow(o, *f);
-    Body looped = {}, packed = {};
+    Body looped = {}, packed = {}, ordered = {};
     if (opt_loops(o, function_view(o->m, *f), &looped)) {
         store_body(o, f, &looped);
         store_followed(o, f);
@@ -1014,6 +1022,11 @@ void pack_function(Opt* o, u32 index) {
     }
     if (opt_pack(o, function_view(o->m, *f), &packed)) {
         store_body(o, f, &packed);
+        store_followed(o, f);
+        follow(o, *f);
+    }
+    if (opt_order(o, function_view(o->m, *f), &ordered)) {
+        store_body(o, f, &ordered);
         store_followed(o, f);
     }
     o->slots = slots;
@@ -1188,7 +1201,7 @@ u32 math_symbol(Opt* o, TypeId type, bool root) {
 }
 
 bool opt_passes(const char* letters, u32* off) {
-    static constexpr char names[] = "ipfrlbudtjhwsacmkvqne";
+    static constexpr char names[] = "ipfrlbudtjhwsacmkvqneo";
     for (; *letters; letters++) {
         const char* at = strchr(names, *letters);
         if (!at) return false;

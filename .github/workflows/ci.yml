@@ -44,7 +44,7 @@ jobs:
             echo "build=false" >> "$GITHUB_OUTPUT"
           fi
           # The package and the engine change: what a project downloads to use Compiler=Ucc.
-          if echo "$changed" | grep -qE '^(src/|tools/package/|tools/engine/|build\.py$|\.github/workflows/ci\.yml$)'; then
+          if echo "$changed" | grep -qE '^(src/|tools/package/|tools/bench/pgo|tools/engine/|build\.py$|\.github/workflows/ci\.yml$)'; then
             echo "package=true" >> "$GITHUB_OUTPUT"
           else
             echo "package=false" >> "$GITHUB_OUTPUT"
@@ -233,9 +233,12 @@ jobs:
           Invoke-WebRequest "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$($env:LLVM_VERSION)/llvm/LICENSE.TXT" -OutFile llvm/LICENSE.TXT
           Get-ChildItem llvm/bin/clang-cl.exe, llvm/bin/lld-link.exe, llvm/lib/clang
       # clang-cl with link-time optimization: our frontend takes about 10% less time than when cl
-      # builds it. No other job builds it so, so its tests run here.
-      - name: Build and test
-        run: python build.py all --compiler "$PWD\llvm\bin\clang-cl.exe" --config release --lto --out build/package
+      # builds it. And from a profile recorded here, on the repository's own files (tools/bench/pgo.py):
+      # about 7% less again. No other job builds it so, so its tests run here.
+      - name: Build from a recorded profile
+        run: python tools/bench/pgo.py --compiler "$PWD\llvm\bin\clang-cl.exe" --build-dir build/package
+      - name: Test
+        run: python build.py test --out build/package
       - name: Make the package
         id: make
         shell: pwsh

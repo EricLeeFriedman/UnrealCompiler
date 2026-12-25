@@ -1136,7 +1136,8 @@ parser's as `error <file>(<line>): <text>` (or `warning`). They are counted in t
 of its job line. The clang `-verify` conformance run uses it.
 
 A compile through `ucc.exe` runs these checks after it has generated a file's code, on what is written in source
-files: headers' declarations and function bodies are not checked. A file they say anything of, error or warning, is
+files: headers' declarations and function bodies are not checked, and what comes from a precompiled header's image is
+passed over without a look. `ucc-frontend --ir --check-sources` does the same. A file they say anything of, error or warning, is
 compiled by clang-cl instead, which reports it in its own words and applies `-Werror`; an error of ours that clang does
 not have costs that file time and nothing else. `UCC_CHECK=all` checks headers too, at a much higher cost, and
 `UCC_CHECK=off` checks nothing ([speed-decisions.md](speed-decisions.md#checking-only-source-files)).

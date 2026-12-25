@@ -933,13 +933,24 @@ void check_declared(Sema* s) {
     names.count = strtab_count(&s->p->pp->session->idents);
     names.odd = push_array<u8>(&s->scratch, names.count);
     std::memset(names.odd, 0, names.count);
+    const u32 begin = checks_begin(s);
+    // (Of a precompiled header's names, those that are written after it.)
+    u8* written = nullptr;
+    if (begin > 1) {
+        written = push_array_zero<u8>(&s->scratch, names.count);
+        for (u32 t = checks_begin_tokens(s); t < p->toks.count; ++t) {
+            const PpToken& tok = p->toks.data[t];
+            if (tok.kind == Tok::Identifier && tok.ident < names.count) written[tok.ident] = 1;
+        }
+    }
     for (u32 decl = 1; decl < p->decls.count; ++decl) {
-        const DeclKind kind = p->decls.data[decl].kind;
-        if ((kind == DeclKind::Typedef || kind == DeclKind::AliasTemplate) && names_odd_type(s, decl)) note_odd_name(&names, p->decls.data[decl].name);
+        const Decl& d = p->decls.data[decl];
+        if ((d.kind != DeclKind::Typedef && d.kind != DeclKind::AliasTemplate) || (decl < begin && d.name < names.count && !written[d.name])) continue;
+        if (names_odd_type(s, decl)) note_odd_name(&names, d.name);
     }
     StrId main_name = {};
     if (strtab_find(&p->pp->session->idents, str_lit("main"), &main_name)) note_odd_name(&names, main_name.value);  // (its form is told by its type)
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_one(s, decl, names);
+    for (u32 decl = begin; decl < p->decls.count; ++decl) check_one(s, decl, names);
     temp_end(temp);
 }
 

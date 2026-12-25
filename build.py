@@ -23,6 +23,7 @@ Options:
     --lto             link-time optimization of the release config (/GL + /LTCG, -flto=thin, -flto)
     --pgo generate|use [--pgo-profile FILE]
                       profile-guided optimization (tools/bench/pgo.py runs the whole sequence)
+    --programs A,B    build only these programs
     --no-werror       warnings are not errors
     --clang-version V the clang-cl version the programs' version resource names (default 20.1.8)
     --ucc PATH        with --compiler ucc: the ucc.exe (ucc-shim.exe) that compiles
@@ -368,6 +369,10 @@ def check_listed():
 
 def build(args):
     check_listed()
+    programs = [p for p in PROGRAMS if not args.programs or p.name in args.programs]
+    unknown = set(args.programs) - {p.name for p in programs}
+    if unknown:
+        sys.exit("build.py: no such program: " + ", ".join(sorted(unknown)))
     tc = Toolchain(args)
     out = args.out
     (out / "obj").mkdir(parents=True, exist_ok=True)
@@ -380,7 +385,7 @@ def build(args):
 
     # One compile per source: a program's own sources with its flags, the components' with the common ones.
     compiles = {}
-    for program in PROGRAMS:
+    for program in programs:
         for source in program.sources:
             compiles.setdefault(source, compile_flags(tc, args, program))
         for comp in closure(program.deps):
@@ -398,7 +403,7 @@ def build(args):
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         jobs = {pool.submit(run, cmd, REPO, env): src for src, cmd in commands.items()}
         if WINDOWS:
-            for program in PROGRAMS:
+            for program in programs:
                 if program.version and tc.rc:
                     cmd, _ = version_resource(tc, args, program, out)
                     jobs[pool.submit(run, cmd, REPO, env)] = program.name + " version resource"
@@ -415,7 +420,7 @@ def build(args):
     started = time.monotonic()
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         jobs = {}
-        for program in PROGRAMS:
+        for program in programs:
             objects = [object_path(out, s) for s in program.sources]
             for comp in closure(program.deps):
                 objects += [object_path(out, s) for s in COMPONENTS[comp][0]]
@@ -431,7 +436,7 @@ def build(args):
     if failed:
         sys.exit("build.py: %d link(s) failed: %s" % (len(failed), ", ".join(sorted(failed))))
     print("build.py: %s %s: %d compiles in %.1f s, %d programs linked in %.1f s, in %s"
-          % (tc.label, args.config, len(commands), compiled, len(PROGRAMS), linked, out / "bin"))
+          % (tc.label, args.config, len(commands), compiled, len(programs), linked, out / "bin"))
     if tc.id == "ucc":
         check_frontend_log(args, out, len(commands))
     (out / "build.json").write_text(json.dumps({"compiler": tc.id, "config": args.config, "sanitize": args.sanitize,
@@ -547,7 +552,7 @@ def tests(bin_dir, info, out):
     t["backend.range"] = ([py, str(REPO / "tests/backend/range_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_range")], {"skip": "SKIPPED:"})
     t["backend.slots"] = ([py, str(REPO / "tests/backend/slot_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_slots")], {"skip": "SKIPPED:"})
     t["backend.variables"] = ([py, str(REPO / "tests/backend/variable_test.py"), b("ucc-frontend"), b("ucc-backend"), b("ucc-objrun"),
-                               str(out / "tests" / "backend_variables")], {"skip": "SKIPPED:"})
+                               str(out / "tests" / "backend_variables"), "--placed", "40"], {"skip": "SKIPPED:"})
     t["backend.packs"] = ([py, str(REPO / "tests/backend/pack_fuzz.py"), b("ucc-frontend"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_packs")],
                           {"skip": "SKIPPED:"})
     t["backend.loops"] = ([py, str(REPO / "tests/backend/loop_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_loops")], {"skip": "SKIPPED:"})
@@ -704,6 +709,7 @@ def main():
     ap.add_argument("--lto", action="store_true")
     ap.add_argument("--pgo", choices=["generate", "use"])
     ap.add_argument("--pgo-profile", default="")
+    ap.add_argument("--programs", type=lambda s: s.split(","), default=[])
     ap.add_argument("--no-werror", action="store_true")
     ap.add_argument("--clang-version", default="20.1.8")
     ap.add_argument("--ucc")

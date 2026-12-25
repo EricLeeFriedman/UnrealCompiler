@@ -230,6 +230,40 @@ def turned(frontend, backend, work):
     return None
 
 
+COMPARED = """\
+int g(int);
+int h(int, int);
+int compared(int v, int n, int m) {
+    int kept = v;
+    int k = g(n);
+    bool small = k < 28;
+    if (g(small)) {
+        v = g(3);
+        g(v);
+        if (m)
+            g(n);
+        else
+            h(n, v);
+        if (small)
+            g(14);           // 14
+    }
+    return h(kept, v) + k;
+}
+"""
+
+
+def compared(frontend, backend, work):
+    """What is wrong with the variables where a compare is made again for a later branch, or None: what they were where it was first
+    made is not what they are there."""
+    modules.module_of(frontend, work, "compared", COMPARED)
+    subprocess.run([backend, "compile", "--opt", str(work / "compared.ll"), "-o", str(work / "compared.obj")], timeout=60, check=True)
+    f, = compare_debug_info.DebugInfo((work / "compared.obj").read_bytes(), True).functions.values()
+    call = min(at for at, _, line in f.lines if line == 14)
+    # (Of the bytes of its line only the first is sure to be before the call.)
+    found = {name: {(kind, header) for kind, header, start, end in places if start <= call < end} for (name, *_), places in zip(f.locals, f.places)}
+    return f"where v and kept are different: {found}" if not found["v"] or found["v"] & found["kept"] else None
+
+
 EARLY = """\
 void g(int);
 void twice(int i) {
@@ -356,6 +390,7 @@ def main():
     for what, wrong in (("many variables", many_variables(frontend, backend, work)), ("blocks", blocks(frontend, backend, work)),
                         ("coroutine", coroutine(backend, next(base for name, base in tried if name == "a_generator_coroutine_yields_by_its_promise"))),
                         ("constants", constants(frontend, backend, work)), ("loops", loops(frontend, backend, work)), ("a turned loop", turned(frontend, backend, work)),
+                        ("a compare made again", compared(frontend, backend, work)),
                         ("early returns", early(frontend, backend, work)),
                         ("a call at the end", last_call(frontend, backend, work)),
                         ("inlined calls", inlined(frontend, backend, work))):

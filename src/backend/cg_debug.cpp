@@ -2,7 +2,8 @@
 //
 // The optimizer says which value a variable is from which instruction on (Module::debug_notes). Here that is carried
 // from block to block, and while the code is generated each value is looked up before every instruction: in the
-// register it has for itself, in the one it is in for now, or in the frame. Nothing here has any influence on the code.
+// register it has for itself, in the one it is in for now, or in the frame, where one that has a register in only some blocks is
+// as well (Var::doubled). Nothing here has any influence on the code.
 //
 // A value is gone once nothing uses it any more, and then its variable has no place until it is given another one. A
 // variable that only ever has one value, a constant, is said to be that (write_var_constants).
@@ -69,7 +70,7 @@ Place find_place(const FnCg* c, Operand value, u32 i) {
     else if (v.reg != NO_REG && c->owner[v.reg] == at + 1) place.reg = v.reg;
     if (place.reg != VAR_NOWHERE) {
         place.is_float = v.cls == C_XMM;
-    } else if (home == NO_REG && (v.flags & VF_IN_MEM) && v.slot != NO_SLOT && !is_loaded_again(v.slot)) {
+    } else if ((home == NO_REG || c->vars[v.var].doubled) && (v.flags & VF_IN_MEM) && v.slot != NO_SLOT && !is_loaded_again(v.slot)) {
         place.reg = VAR_IN_FRAME;
         place.offset = v.slot;
         place.base = frame_base(c);
@@ -83,7 +84,7 @@ bool can_enter(const FnCg* c, const NotedValues* n, Operand value, u32 position)
     if (!is_value(value)) return value != 0;
     const Value& v = c->values[op_payload(value) - 1];
     if (!(v.flags & VF_CROSS) || (v.flags & (VF_LAZY | VF_FOLDED | VF_DEAD))) return false;
-    return home_reg(c, &v) == NO_REG || home_until(c, n, v.var, position, first_of(c, position));
+    return !v.var || c->vars[v.var].reg == NO_REG || c->vars[v.var].doubled || home_until(c, n, v.var, position, first_of(c, position));
 }
 
 // Where the function has code of the calls that were inlined into it: their variables matter nowhere else.

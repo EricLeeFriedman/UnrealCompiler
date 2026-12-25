@@ -25315,6 +25315,72 @@ static u32 reference_cast_of_temporary(Emit* e, u32 node) {
     return alike ? operand : 0;
 }
 
+// Whether what `node` names is, on some path through its "?:", a part of an object made here.
+static bool may_be_part_of_temporary(Emit* e, u32 node, u32 depth) {
+    const Parser* p = e->s->p;
+    for (u32 steps = 0; node != 0 && steps < 64; ++steps) {
+        const Node& n = p->nodes.data[node];
+        if (reference_cast_of_temporary(e, node) != 0) return true;
+        if (n.kind == NodeKind::Paren || (n.kind == NodeKind::Member && n.op != static_cast<u16>(Tok::Arrow)) || n.kind == NodeKind::Subscript) {
+            node = n.first;
+        } else if (n.kind == NodeKind::Comma && is_builtin_comma(e, node)) {
+            node = n.last;
+        } else if (n.kind == NodeKind::Conditional) {
+            const u32 second = p->nodes.data[n.first].next;
+            const u32 third = second != 0 ? p->nodes.data[second].next : 0;
+            const Expr typed = body_expr(&e->typer, node);
+            if (third == 0 || depth >= 16 || typed.type == 0 || typed.category == kPrvalue) return typed.type != 0 && typed.category == kPrvalue;
+            return may_be_part_of_temporary(e, second, depth + 1) || may_be_part_of_temporary(e, third, depth + 1);
+        } else {
+            const Expr typed = body_expr(&e->typer, node);
+            return typed.type != 0 && typed.category == kPrvalue && !is_throw_operand(p, node);
+        }
+    }
+    return false;
+}
+
+// "c ? A().m : b" bound to a reference of static storage: the object of the operand that is
+// chosen is made a variable of the module, and ended with the program only if it was made.
+static Str static_part_of_conditional(Emit* e, u32 node, QualType referred_type, bool within) {
+    const Parser* p = e->s->p;
+    const u32 first = p->nodes.data[node].first;
+    const u32 second = p->nodes.data[first].next;
+    const u32 operands[2] = {second, p->nodes.data[second].next};
+    Str bit = condition(e, first);
+    if (e->why != nullptr) return Str{};
+    const u32 labels[2] = {e->labels, e->labels + 1};
+    const u32 end = e->labels + 2;
+    e->labels += 3;
+    branch_if(e, bit, labels[0], labels[1]);
+    Str values[2] = {};
+    u32 from[2] = {};
+    ++e->conditional;
+    for (u32 i = 0; i < 2 && e->why == nullptr; ++i) {
+        begin_block(e, labels[i]);
+        if (is_throw_operand(p, operands[i])) {
+            expr(e, operands[i]);
+            values[i] = str_lit("null");
+        } else {
+            values[i] = static_member_of_temporary(e, operands[i], referred_type, within);
+            if (e->why == nullptr && values[i].len == 0) {
+                const Val v = with_address(e, expr(e, operands[i]));
+                if (e->why == nullptr && !v.is_lvalue) fail(e, "a static reference bound to a conditional whose operand has no place");
+                if (e->why == nullptr) values[i] = reference_to(e, v, referred_type);
+            }
+        }
+        if (e->why != nullptr) break;
+        ensure_block(e);
+        from[i] = e->block;
+        branch(e, end);
+    }
+    --e->conditional;
+    if (e->why != nullptr) return Str{};
+    begin_block(e, end);
+    Str chosen = temp_name(e);
+    putf(e->out, "  %.*s = phi ptr [ %.*s, %%L%u ], [ %.*s, %%L%u ]\n", S(chosen), S(values[0]), from[0], S(values[1]), from[1]);
+    return chosen;
+}
+
 // A reference of static storage bound to a part of an object made here, "static const T& R =
 // Pr{8, T{8}}.y;", "const int& r = IA{1, 2}[1];": the whole object is made a variable of the
 // module (static_member_temporary) that lives as long as the reference ([class.temporary]/6),
@@ -25347,15 +25413,24 @@ Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type, bool w
             break;
         }
     }
+    const auto chosen_at_run_time = [&](u32 node) {
+        if (p->nodes.data[node].kind != NodeKind::Conditional) return false;
+        const Expr typed = body_expr(&e->typer, node);
+        return typed.type != 0 && typed.category != kPrvalue && may_be_part_of_temporary(e, node, 0);
+    };
+    if (top != 0 && chosen_at_run_time(top)) {
+        for (u32 i = 0; i < lefts && e->why == nullptr; ++i) expr(e, left[i]);
+        return static_part_of_conditional(e, top, referred_type, within);
+    }
     u32 base = top;
-    bool nested = false;  // (a comma under them: the part of what follows it is made as this is, and taken from there)
+    bool nested = false;  // (a comma or "?:" under them: what it chooses is made as this is, and the part taken from there)
     for (u32 steps = 0; base != 0 && steps < 64; ++steps) {
         const Node& n = p->nodes.data[base];
         if (n.kind == NodeKind::Paren && n.first != 0) {
             base = n.first;
             continue;
         }
-        if (n.kind == NodeKind::Comma && is_builtin_comma(e, base)) {
+        if ((n.kind == NodeKind::Comma && is_builtin_comma(e, base)) || chosen_at_run_time(base)) {
             nested = true;
             break;
         }

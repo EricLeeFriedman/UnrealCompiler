@@ -1,0 +1,16 @@
+// "s[1]" of a const object: a class template base's "operator[]" that is not const cannot take it, and the
+// class's conversion function to a pointer does.
+template <class T> struct Base {
+    T* p;
+    int operator[](int) { return 9; }
+};
+template <class T> struct Derived : Base<T> {
+    operator T*() const { return this->p; }
+};
+int through_const(const Derived<int>& s) { return s[1]; }
+int run() {
+    int x[3] = {4, 5, 6};
+    Derived<int> d;
+    d.p = x;
+    return through_const(d) * 10 + d[1];
+}

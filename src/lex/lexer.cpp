@@ -255,8 +255,16 @@ static void lex_number(Cursor* c, const char* start) {
 }
 
 // After the closing quote of a character or string literal: a ud-suffix belongs to the token.
-// A suffix that does not start with '_' counts only if it is `s` or `sv`; otherwise "x"FOO would
-// swallow the macro name.
+// A suffix that does not start with '_' counts only if it is one of the standard library's, as clang has it; otherwise "x"FOO would
+// swallow the macro name. (All of them, also those of numbers alone: <chrono>'s `operator""min` where <windows.h> made min a macro.)
+static bool standard_ud_suffix(Str suffix) {
+    static constexpr const char* kSuffixes[] = {"s", "sv", "h", "min", "ms", "us", "ns", "i", "il", "if"};
+    for (const char* one : kSuffixes) {
+        if (str_eq(suffix, Str{one, std::strlen(one)})) return true;
+    }
+    return false;
+}
+
 static void lex_ud_suffix(Cursor* c) {
     u32 size = 0;
     char ch = peek(c->p, &size);
@@ -275,8 +283,7 @@ static void lex_ud_suffix(Cursor* c) {
                 suffix[chars++] = next;
                 consumed += next_size;
             }
-            bool standard = suffix[0] == 's' && (chars == 1 || (chars == 2 && suffix[1] == 'v'));
-            if (!standard) return;
+            if (!standard_ud_suffix(Str{suffix, chars})) return;
         }
         consume(c, size);
     }

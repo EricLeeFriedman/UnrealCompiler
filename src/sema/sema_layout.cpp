@@ -864,8 +864,7 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
     Facts* facts = push_struct_zero<Facts>(&s->scratch);
     // ---- what the class is made of ----
     if (!class_bases(s, def, inst, &facts->bases, &facts->base_count, why)) ok = false;
-    if (ok && facts->base_count > 64) ok = fail(why, Why::Syntax);
-    const RecordLayout* base_layouts[64] = {};
+    const RecordLayout** base_layouts = push_array_zero<const RecordLayout*>(&s->scratch, u64{facts->base_count} + 1);
     for (u32 i = 0; ok && i < facts->base_count; ++i) {
         if (facts->bases[i].decl == 0) {
             // A lambda's closure: as large as the generator lays it out, and empty where it
@@ -1320,11 +1319,14 @@ bool class_bases(Sema* s, u32 def, u32 inst, const BaseSpec** out, u32* count, W
         }
         info->state |= kInfoBasesBusy;
     }
-    BaseSpec list[64];  // plain-data-ok: read_bases fills `n`
+    // (A std::variant's overload set has a base for each alternative.)
+    enum : u32 { kMostBases = 512 };
+    Temp temp = temp_begin(&s->scratch);
+    BaseSpec* list = static_cast<BaseSpec*>(arena_push(&s->scratch, sizeof(BaseSpec) * kMostBases, alignof(BaseSpec)));
     u32 n = 0;
     Why reason = Why::None;
     const u32 cuts = s->depth_cuts;
-    bool ok = read_bases(s, def, inst, list, 64, &n, &reason);
+    bool ok = read_bases(s, def, inst, list, kMostBases, &n, &reason);
     DeclInfo* info = info_of(s, def, inst);
     if (!ok && cut_short(s, cuts)) {
         // (Cut short by the limit on judged operands: not recorded, asked again from a shallower depth.)
@@ -1332,11 +1334,13 @@ bool class_bases(Sema* s, u32 def, u32 inst, const BaseSpec** out, u32* count, W
         *out = s->base_specs.data;
         *count = 0;
         *why = reason == Why::None ? Why::Syntax : reason;
+        temp_end(temp);
         return false;
     }
     info->first_base = s->base_specs.count;
     info->base_count = ok ? n : 0;
     if (ok && n != 0) s->base_specs.append(list, n);
+    temp_end(temp);
     info->base_why = ok ? Why::None : (reason == Why::None ? Why::Syntax : reason);
     info->state = static_cast<u16>((info->state & ~kInfoBasesBusy) | kInfoBasesDone);
     *out = s->base_specs.data + info->first_base;

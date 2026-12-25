@@ -1,0 +1,45 @@
+// T(args...) and new T(args...) of one argument, by its explicit conversion function.
+template <class T> struct rr {
+    using type = T;
+};
+template <class T> struct rr<T &> {
+    using type = T;
+};
+template <class T> T &&fwd(typename rr<T>::type &t) { return static_cast<T &&>(t); }
+void *operator new(unsigned long long, void *p) noexcept { return p; }
+struct Str {
+    int n;
+    int m;
+    Str(int a, int b) : n(a), m(b) {}
+    Str(const Str &o) : n(o.n + 100), m(o.m) {}
+    Str(Str &&o) : n(o.n + 10), m(o.m) {}
+    ~Str() {}
+};
+struct Small {
+    int a;
+    explicit operator Str() const { return Str(a, 2); }
+};
+struct Small2 {
+    int a;
+    operator Str() const { return Str(a, 2); }
+};
+template <class T, class... A> void c1(void *p, A &&...a) { ::new (p) T(fwd<A>(a)...); }
+template <class T, class... A> int c2(A &&...a) {
+    T t(fwd<A>(a)...);
+    return t.n;
+}
+template <class T, class... A> int c3(A &&...a) { return T(fwd<A>(a)...).n; }
+struct H {
+    Str s;
+    template <class... A> H(int, A &&...a) : s(fwd<A>(a)...) {}
+};
+int run() {
+    alignas(8) char b[16];
+    Small s{3};
+    Small2 s2{4};
+    c1<Str>(b, s);
+    int r = reinterpret_cast<Str *>(b)->n;
+    c1<Str>(b, s2);
+    r = r * 10 + reinterpret_cast<Str *>(b)->n;
+    return r * 10000 + c2<Str>(s) * 1000 + c2<Str>(s2) * 100 + 0 + c3<Str>(s2) + H(1, s).s.n;
+}

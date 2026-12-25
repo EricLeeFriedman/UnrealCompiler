@@ -11,6 +11,9 @@
 
 namespace uc {
 
+// How deep classes that hold classes are followed: std::variant keeps its alternatives one within another, a level for each.
+constexpr u32 kClassDepth = 300;
+
 // The concept that `decl` names: itself, or the concept a using-declaration brings in ("using
 // std::derived_from;"). 0 when it names no concept.
 u32 named_concept(const Parser* p, u32 decl) {
@@ -839,7 +842,7 @@ static bool declares_deleted_move(Sema* s, Entity cls, bool assign) {
 bool class_facts(Sema* s, u32 decl, u32 inst, u32* out, Why* why, u32 depth) {
     u32 def = 0;
     u32 env = 0;
-    if (depth > 64) {
+    if (depth > kClassDepth) {
         *why = Why::Cycle;
         return false;
     }
@@ -948,7 +951,7 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why);
 // (With `any_copy`, of a class that need not be trivially copyable, as
 // __is_trivially_equality_comparable asks it.)
 static i64 unique_bits(Sema* s, QualType type, Why* why, u32 depth, bool any_copy = false) {
-    if (type == 0 || is_unresolved(s, type) || depth > 32) return -2;
+    if (type == 0 || is_unresolved(s, type) || depth > kClassDepth) return -2;
     const Type c = canonical_type(s, type);
     switch (c.kind) {
         case TypeKind::Builtin:
@@ -1055,7 +1058,7 @@ static i64 unique_bits(Sema* s, QualType type, Why* why, u32 depth, bool any_cop
 static Answer defaulted_equality(Sema* s, QualType type, u32 depth) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, type);
-    if (depth > 16 || c.kind != TypeKind::Record) return Answer::Unknown;
+    if (depth > kClassDepth || c.kind != TypeKind::Record) return Answer::Unknown;
     if (p->decls.data[c.a].flags & kDeclUnion) return Answer::No;
     u32 def = 0;
     u32 env = 0;
@@ -1310,7 +1313,7 @@ Answer qualification_conversion(Sema* s, QualType a, QualType b) {
 // `seen` holds the virtual bases met (each is one subobject however many paths lead to it).
 // False if it cannot be told.
 static bool base_subobjects(Sema* s, Entity derived, Entity base, u32 depth, u32* count, bool* hidden, Entity* seen, u32* seen_count, bool on_hidden) {
-    if (depth > 32) return false;
+    if (depth > kClassDepth) return false;
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
@@ -1373,7 +1376,7 @@ static const RecordLayout* layout_with_members(Sema* s, const Type& c, Why* why)
         for (u32 i = 0; i < layout->base_count; ++i) {
             const BasePlace base = s->bases.data[layout->first_base + i];
             const RecordLayout* bl = layout_of(s, base.decl, base.inst, why);
-            if (bl == nullptr || depth > 64) return nullptr;
+            if (bl == nullptr || depth > kClassDepth) return nullptr;
             if (!(bl->flags & kLayoutEmpty)) next = bl;
         }
         if (next == nullptr) break;
@@ -1414,7 +1417,7 @@ static Answer layout_compatible(Sema* s, QualType a, QualType b, Why* why, u32 d
     const Answer standard_a = class_trait(s, Trait::IsStandardLayout, a, why);
     const Answer standard_b = class_trait(s, Trait::IsStandardLayout, b, why);
     if (standard_a == Answer::No || standard_b == Answer::No) return Answer::No;
-    if (standard_a == Answer::Unknown || standard_b == Answer::Unknown || depth > 32) return Answer::Unknown;
+    if (standard_a == Answer::Unknown || standard_b == Answer::Unknown || depth > kClassDepth) return Answer::Unknown;
     // (Copied: laying out another class may move the list of layouts.)
     const RecordLayout* found_a = layout_with_members(s, ca, why);
     const RecordLayout la = found_a != nullptr ? *found_a : RecordLayout{};
@@ -1682,7 +1685,24 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
                 const int judged = value.type != 0 ? expr_converts(s, value, ct) : -1;
                 return judged < 0 ? Answer::Unknown : answer(judged == 1);
             }
-            return Answer::Unknown;
+            {
+                // Of another class: a member of a base for one of a class derived from it, "&Derived::f" of an f that Base declares.
+                // As an argument is judged; and no virtual base's, nor one the class has twice or that is not public.
+                const Expr value = expr_of_declared(s, from, false);
+                const int judged = value.type != 0 ? expr_converts(s, value, ct) : -1;
+                if (judged < 0) return Answer::Unknown;
+                if (judged == 0) return Answer::No;
+                const Type base = canonical_type(s, pf.b);
+                const Type derived = canonical_type(s, tt.b);
+                if (base.kind != TypeKind::Record || derived.kind != TypeKind::Record) return Answer::Unknown;
+                u32 count = 0;
+                bool hidden = false;
+                Entity seen[32] = {};
+                u32 seen_count = 0;
+                if (!base_subobjects(s, Entity{derived.a, derived.d}, Entity{base.a, base.d}, 0, &count, &hidden, seen, &seen_count, false)) return Answer::Unknown;
+                if (seen_count != 0) return Answer::Unknown;
+                return answer(count == 1 && !hidden);
+            }
         case TypeKind::Closure: {
             // A lambda's closure to a pointer to a function, by the conversion a lambda that
             // captures nothing has: as an argument given to a parameter of that type is judged.
@@ -1911,7 +1931,7 @@ static bool tells_const_rvalue(Sema* s, Entity cls, u32 name) {
 // Whether class `cls` is assigned by nothing but "operator=(T&)", declared or, for one of its bases or members, given.
 static bool assigned_from_non_const_alone(Sema* s, Entity cls, bool of_const, u32 depth) {
     const Parser* p = s->p;
-    if (depth > 16) return false;
+    if (depth > kClassDepth) return false;
     const u32 name = kNameOperatorTok + static_cast<u32>(Tok::Equal);
     if (takes_non_const_alone(s, cls, name, of_const)) return true;
     u32 def = 0;
@@ -2056,7 +2076,7 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
-    if (depth > 16 || c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return Answer::Unknown;
+    if (depth > kClassDepth || c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return Answer::Unknown;
     u32 scope = p->decls.data[def].own_scope;
     if (scope == 0 || p->decls.data[def].kind != DeclKind::Class) return Answer::Unknown;
     // What it declares: an operator= that takes itself, any other operator=, a copy or a move
@@ -2350,7 +2370,7 @@ bool class_deletes_without_virtual_destructor(Sema* s, u32 decl, u32 inst) {
 // False where the bases are not known, with `why` said.
 bool is_virtual_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth) {
     *result = false;
-    if (depth > 64) return false;
+    if (depth > kClassDepth) return false;
     u32 def = 0;
     u32 env = 0;
     if (!class_pattern(s, derived.decl, derived.inst, &def, &env, why)) return false;
@@ -2823,7 +2843,7 @@ static Answer implicit_move_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, bool
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
-    if (depth > 16 || !class_pattern(s, decl, inst, &def, &env, &why)) return Answer::Unknown;
+    if (depth > kClassDepth || !class_pattern(s, decl, inst, &def, &env, &why)) return Answer::Unknown;
     const BaseSpec* bases = nullptr;
     u32 base_count = 0;
     if (!class_bases(s, def, env, &bases, &base_count, &why)) return Answer::Unknown;
@@ -2880,7 +2900,7 @@ static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth) {
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
-    if (depth > 16 || !class_pattern(s, decl, inst, &def, &env, &why)) return Answer::Unknown;
+    if (depth > kClassDepth || !class_pattern(s, decl, inst, &def, &env, &why)) return Answer::Unknown;
     const BaseSpec* bases = nullptr;
     u32 base_count = 0;
     if (!class_bases(s, def, env, &bases, &base_count, &why)) return Answer::Unknown;
@@ -3169,7 +3189,7 @@ static bool move_restricted(Sema* s, Entity cls, u32 depth) {
 static bool move_restricted_walk(Sema* s, Entity cls, u32 depth) {
     u32 facts = 0;
     Why why = Why::None;
-    if (depth > 16 || !class_facts(s, cls.decl, cls.inst, &facts, &why, 0)) return false;
+    if (depth > kClassDepth || !class_facts(s, cls.decl, cls.inst, &facts, &why, 0)) return false;
     if (facts & (kClassMoveNoCopy | kClassDeletedCopy | kClassDeletedCopyAssign)) return true;
     if (declares_deleted_move(s, cls, false) || declares_deleted_move(s, cls, true)) return true;
     MoveDeclared declared = {};

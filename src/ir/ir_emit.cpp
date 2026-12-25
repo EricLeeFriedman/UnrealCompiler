@@ -19226,6 +19226,11 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             u32 arg = n.first != 0 ? p->nodes.data[n.first].next : 0;
             only = arg != 0 && p->nodes.data[arg].next == 0 ? arg : 0;
         }
+        // (Or the one element of a pack, "T(std::forward<Args>(args)...)": its pattern, for that element.)
+        PackUse one = {};
+        const bool element = only != 0 && p->nodes.data[only].kind == NodeKind::Pack && p->nodes.data[only].first != 0 && body_pack_use(&e->typer, only, &one) && one.count == 1;
+        const u32 around = element ? body_pack_begin(&e->typer, one, 0) : 0;
+        if (element) only = p->nodes.data[only].first;
         NodeKind only_kind = only != 0 ? p->nodes.data[only].kind : NodeKind::None;
         Expr source = only != 0 && only_kind != NodeKind::InitList && only_kind != NodeKind::Pack ? body_expr(&e->typer, only) : Expr{};
         if (only != 0 && source.type != 0) source = as_returned(e, only, source);
@@ -19237,9 +19242,11 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             if (converter != 0) {
                 e->part = part;
                 converted_into(e, only, source, from, type, converter, converter_inst, to);
+                if (element) body_pack_end(&e->typer, one, around);
                 return;
             }
         }
+        if (element) body_pack_end(&e->typer, one, around);
     }
     if (r.kind == Overload::None) {
         if (init == 0) {

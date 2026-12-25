@@ -8175,7 +8175,8 @@ u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too,
             const bool refers = tt.kind == TypeKind::LValueRef || tt.kind == TypeKind::RValueRef;
             const u32 function = refers ? class_conversion_to(s, type_reference(s, object, value.category != kLvalue), target, &inst, explicit_too) : 0;
             const QualType gives = function != 0 ? conversion_target(s, function, inst) : 0;
-            *ambiguous = gives == 0 || canonical_type(s, gives).kind != TypeKind::LValueRef;
+            // ("operator const T&()" beside "operator T&&()": a T is made of the object two ways, and either reference is bound one.)
+            *ambiguous = (gives == 0 || canonical_type(s, gives).kind != TypeKind::LValueRef) && !(refers && oc.kind == TypeKind::Record && reference_from_temporary(s, value, to, explicit_too) == 0);
             return 0;
         }
         // (Its copy constructor, by a conversion function to it: that one is looked for below.)

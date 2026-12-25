@@ -1783,6 +1783,7 @@ bool assigned_from(Sema* s, QualType cls, QualType given, QualType* from, bool* 
 // constructor but the copy, the move and the default one). Its operator= templates, and for an
 // xvalue all of them, as overload resolution chooses.
 static bool chosen_deleted(Sema* s, u32 fn);
+static bool chosen_unusable(Sema* s, u32 fn, QualType cls);
 
 Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalue, Why* why) {
     const Parser* p = s->p;
@@ -1800,13 +1801,15 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalu
     bool templates = false;
     bool foreign = false;  // an operator= that takes something that is not an object of the class
     bool taken_by_one = false;
-    bool any_deleted = false;  // (then only what overload resolution chooses tells: "operator=(double) = delete; operator=(int);")
+    bool any_deleted = false;  // or not public (then only what overload resolution chooses tells: "operator=(double) = delete; operator=(int);")
+    bool any_hidden = false;   // not public, its copy or its move too
     const u32* assigns = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
     for (u32 x = assigns != nullptr ? *assigns : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
         // (The copy or the move deleted alone is told below, by what the class is.)
-        if (d.kind == DeclKind::FunctionTemplate ? chosen_deleted(s, d.target) || chosen_deleted(s, x) : chosen_deleted(s, x)) any_deleted = true;
+        if (d.kind == DeclKind::FunctionTemplate ? chosen_deleted(s, d.target) || chosen_unusable(s, x, cls) : chosen_unusable(s, x, cls)) any_deleted = true;
+        if (chosen_unusable(s, x, cls) && !chosen_deleted(s, x)) any_hidden = true;
         if (d.kind == DeclKind::FunctionTemplate || rvalue || quals != 0) {
             templates = true;
             continue;
@@ -1839,14 +1842,14 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalu
         if (fits == Answer::Unknown) unknown = true;
     }
     if (taken_by_one && !any_deleted) return Answer::Yes;
-    if (any_deleted && foreign) templates = true;
+    if ((any_deleted && foreign) || any_hidden) templates = true;
     if (templates) {
         // (An operator= template, "template <class T> requires C<T> void operator=(T&&) const",
         // or any operator= of an xvalue, whose "&" may rule it out: whether overload resolution
         // chooses one for the value.)
         Expr operands[2] = {expr_of_declared(s, type_reference(s, cls | quals, rvalue), false), expr_of_declared(s, source, false)};
         OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
-        if (r.kind == Overload::Chosen) return r.decl != 0 && chosen_deleted(s, r.decl) ? Answer::No : Answer::Yes;
+        if (r.kind == Overload::Chosen) return r.decl != 0 && chosen_unusable(s, r.decl, cls) ? Answer::No : Answer::Yes;
         if (r.why == kWhyAmbiguous && r.surely_ambiguous) return Answer::No;
         if (r.kind != Overload::None) unknown = true;
         // (None of the templates takes it, "optional<int> = int" where the scalar one is left out: where the class declares
@@ -1897,6 +1900,28 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalu
 static bool chosen_deleted(Sema* s, u32 fn) {
     const DeclSyntax* fx = syntax_or_null(s, fn);
     return fx != nullptr && (fx->extra & kSyntaxDeleted);
+}
+
+// Whether the operator= that overload resolution chose is one that nobody outside its class can use: deleted, private or protected. (A trait
+// asks from outside, even one written in a friend of the class.)
+static bool chosen_unusable(Sema* s, u32 fn, QualType cls) {
+    if (chosen_deleted(s, fn)) return true;
+    if (s->access_inside != 0) return false;
+    const Parser* p = s->p;
+    u32 named = fn;
+    const Type c = canonical_type(s, cls);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind == TypeKind::Record && class_pattern(s, c.a, c.d, &def, &env, &why) && p->decls.data[fn].scope != p->decls.data[def].own_scope) {
+        // (One of a base's has the access of the class's "using Base::operator=;".)
+        const u32* own = p->names.find((u64{p->decls.data[def].own_scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
+        for (u32 x = own != nullptr ? *own : 0; x != 0; x = p->decls.data[x].prev_named) {
+            if (p->decls.data[x].kind == DeclKind::UsingDecl) named = x;
+        }
+    }
+    const u8 access = p->decls.data[named].reserved & kDeclAccessMask;
+    return access == kDeclPrivate || access == kDeclProtected;
 }
 
 Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, bool object, u32 depth, bool as_base, u32 holder = 0);
@@ -2463,10 +2488,11 @@ Answer assignable_by_conversion(Sema* s, QualType cls, QualType source) {
     u32 owner = p->scopes.data[d.scope].owner;
     if (owner == 0 || tag_key(s, owner) != tag_key(s, def)) return Answer::Unknown;
     u8 access = d.reserved & kDeclAccessMask;
-    if (access == kDeclPrivate || access == kDeclProtected) return Answer::Unknown;
+    // (One that takes the value as it is comes before any the class is given, for which it would be converted.)
+    const bool alone = r.worst == 1 || converts(s, source, cls, &why) == Answer::No;
+    if (access == kDeclPrivate || access == kDeclProtected) return s->access_inside == 0 && alone ? Answer::No : Answer::Unknown;
     const DeclSyntax* fx = syntax_or_null(s, r.decl);
-    // (A deleted one that takes the value as it is, before any the class is given, for which it would be converted.)
-    if (fx != nullptr && (fx->extra & kSyntaxDeleted)) return r.worst == 1 ? Answer::No : Answer::Unknown;
+    if (fx != nullptr && (fx->extra & kSyntaxDeleted)) return alone ? Answer::No : Answer::Unknown;
     if (!(fx != nullptr && (fx->extra & kSyntaxDefaulted))) return Answer::Yes;
     // ("= default": as the copy or the move it is, of an object converted to the class.)
     QualType type = decl_type(s, r.decl, r.inst);
@@ -2799,6 +2825,46 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
 
 bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* out, Why* why);
 
+// Whether the operator= that overload resolution chose for a value of type `source` assigns it without throwing, 1 or 0: it is declared so,
+// and so is the constructor that makes the object it takes from the value, if one is made. -1 where that is not known.
+static int assigned_without_throwing(Sema* s, const OverloadResult& r, QualType source) {
+    const int no_throw = noexcept_in(s, r.decl, r.inst);
+    const QualType type = no_throw == 1 ? decl_type(s, r.decl, r.inst) : 0;
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c != 1) return no_throw;
+    QualType taken = canonical(s, s->type_lists.data[ft.b]);
+    const Type reference = type_of(s, taken);
+    const bool by_reference = reference.kind == TypeKind::LValueRef || reference.kind == TypeKind::RValueRef;
+    if (by_reference) taken = canonical(s, reference.a);
+    taken &= ~kQualMask;
+    if (type_of(s, taken).kind != TypeKind::Record) return no_throw;
+    const Type given = canonical_type(s, source);
+    const QualType from = canonical(s, given.kind == TypeKind::LValueRef || given.kind == TypeKind::RValueRef ? given.a : source) & ~kQualMask;
+    if (by_reference && from == taken) return no_throw;
+    if (const Type f = type_of(s, from); by_reference && f.kind == TypeKind::Record) {
+        const Type p = type_of(s, taken);
+        bool derived = false;
+        Why why = Why::None;
+        if (!is_base_of(s, Entity{p.a, p.d}, Entity{f.a, f.d}, &derived, &why, 0)) return -1;
+        if (derived) return no_throw;
+    }
+    const QualType types[2] = {taken, source};
+    Value made = {};
+    Why why = Why::None;
+    if (!trait_value(s, Trait::IsNothrowConstructible, types, 2, &made, &why)) return -1;
+    return made.bits != 0 ? 1 : 0;
+}
+
+// Whether the operator= chosen for `types`, a reference to a class and what it is assigned, is declared to throw nothing. The assignment a class
+// is given asks this of its parts, and not whether an object that such a function takes by value is made without throwing.
+static bool own_assignment_quiet(Sema* s, const QualType* types) {
+    Expr operands[2] = {expr_of_declared(s, types[0], false), expr_of_declared(s, types[1], false)};
+    if (operands[0].type == 0 || operands[1].type == 0) return false;
+    const OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
+    return r.kind == Overload::Chosen && r.decl != 0 && !chosen_unusable(s, r.decl, operands[0].type) && noexcept_in(s, r.decl, r.inst) == 1;
+}
+
+
 // Whether the assignment a class is given (it declares none) throws nothing: where each base and
 // member that is a class is assigned from its own kind without throwing. One whose assignment is
 // no plain copy only for a virtual function or base ("class D { virtual ~D(); };") is still given
@@ -2840,6 +2906,7 @@ static Answer given_assignment_nothrow(Sema* s, const Type& tt, QualType target,
         QualType plain_part = canonical(s, part) & ~kQualMask;
         QualType types2[2] = {type_reference(s, plain_part, false), rvalue ? type_reference(s, plain_part, true) : type_reference(s, plain_part | kQualConst, false)};
         Value one = {};
+        if (own_assignment_quiet(s, types2)) continue;
         if (!trait_value(s, Trait::IsNothrowAssignable, types2, 2, &one, why)) return Answer::Unknown;
         // (One that may throw, or none at all, which leaves the class none either.)
         if (one.bits == 0) return Answer::No;
@@ -2883,6 +2950,7 @@ static Answer parts_taken(Sema* s, Trait trait, u32 def, u32 env, bool rvalue, b
         }
         QualType types[2] = {assign ? type_reference(s, part, false) : part, rvalue ? type_reference(s, part, true) : type_reference(s, from_non_const ? part : part | kQualConst, false)};
         Value one = {};
+        if (trait == Trait::IsNothrowAssignable && own_assignment_quiet(s, types)) continue;
         if (!trait_value(s, trait, types, 2, &one, &why)) result = Answer::Unknown;
         else if (one.bits == 0) return Answer::No;
     }
@@ -4530,7 +4598,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                                                    ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false)
                                                    : OverloadResult{};
                             if (r.kind == Overload::None) result = Answer::No;
-                            if (r.kind == Overload::Chosen && r.decl != 0) result = chosen_deleted(s, r.decl) ? Answer::No : Answer::Yes;
+                            if (r.kind == Overload::Chosen && r.decl != 0) result = chosen_unusable(s, r.decl, target) ? Answer::No : Answer::Yes;
                         }
                     } else if (type_of(s, target).kind == TypeKind::Record) {
                         // (From one of its class or a class derived from it: by the operator= it is
@@ -4545,7 +4613,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                                                    ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false)
                                                    : OverloadResult{};
                             if (r.kind == Overload::None) result = Answer::No;
-                            if (r.kind == Overload::Chosen && r.decl != 0) result = chosen_deleted(s, r.decl) ? Answer::No : Answer::Yes;
+                            if (r.kind == Overload::Chosen && r.decl != 0) result = chosen_unusable(s, r.decl, target) ? Answer::No : Answer::Yes;
                         }
                     }
                 }
@@ -4592,10 +4660,10 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                         OverloadResult r = operands[0].type != 0 && operands[1].type != 0
                                                ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false)
                                                : OverloadResult{};
-                        if (r.kind == Overload::None || (r.kind == Overload::Chosen && r.decl != 0 && chosen_deleted(s, r.decl))) result = Answer::No;
+                        if (r.kind == Overload::None || (r.kind == Overload::Chosen && r.decl != 0 && chosen_unusable(s, r.decl, target))) result = Answer::No;
                         if (r.kind == Overload::Chosen && r.decl != 0 && trait == Trait::IsAssignable && result != Answer::No) result = Answer::Yes;
                         if (r.kind == Overload::Chosen && r.decl != 0 && trait == Trait::IsNothrowAssignable && result != Answer::No) {
-                            int no_throw = noexcept_in(s, r.decl, r.inst);
+                            const int no_throw = assigned_without_throwing(s, r, types[1]);
                             if (no_throw >= 0) result = answer(no_throw == 1);
                         }
                     }
@@ -4634,7 +4702,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                                                    ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false)
                                                    : OverloadResult{};
                             if (r.kind == Overload::None) result = Answer::No;
-                            if (r.kind == Overload::Chosen && r.decl != 0) result = chosen_deleted(s, r.decl) ? Answer::No : Answer::Yes;
+                            if (r.kind == Overload::Chosen && r.decl != 0) result = chosen_unusable(s, r.decl, target) ? Answer::No : Answer::Yes;
                         }
                     } else {
                         // Without throwing: by the operator= overload resolution chooses, as it is
@@ -4645,10 +4713,10 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                                                : OverloadResult{};
                         if (r.kind == Overload::None) result = Answer::No;
                         if (r.kind == Overload::Chosen && r.decl != 0) {
-                            if (chosen_deleted(s, r.decl)) {
+                            if (chosen_unusable(s, r.decl, target)) {
                                 result = Answer::No;
                             } else if (const DeclSyntax* fx = syntax_or_null(s, r.decl); fx != nullptr && !(fx->extra & kSyntaxDefaulted)) {
-                                int no_throw = noexcept_in(s, r.decl, r.inst);
+                                const int no_throw = assigned_without_throwing(s, r, types[1]);
                                 if (no_throw >= 0) result = answer(no_throw == 1);
                             }
                         }
@@ -4775,7 +4843,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                     OverloadResult r = operands[0].type != 0 && operands[1].type != 0
                                            ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false)
                                            : OverloadResult{};
-                    if (r.kind == Overload::Chosen && r.decl != 0 && chosen_deleted(s, r.decl)) result = Answer::No;
+                    if (r.kind == Overload::Chosen && r.decl != 0 && chosen_unusable(s, r.decl, target)) result = Answer::No;
                     // (By one that takes an object that is not const, "X& operator=(X&)": the class's own, open to all.)
                     u32 def = 0;
                     u32 env = 0;
@@ -4831,7 +4899,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                     const u32 owner = fx != nullptr ? s->p->scopes.data[s->p->decls.data[r.decl].scope].owner : 0;
                     const bool given = itself && owner != 0 && tag_key(s, owner) != tag_key(s, tt.a) && !assigned_by_base_alone(s, target & ~kQualMask, &source_base);
                     if (fx != nullptr && !given && !(fx->extra & (kSyntaxDeleted | kSyntaxDefaulted))) {
-                        int no_throw = noexcept_in(s, r.decl, r.inst);
+                        const int no_throw = assigned_without_throwing(s, r, types[1]);
                         if (no_throw >= 0) result = answer(no_throw == 1);
                     }
                 }
@@ -5044,6 +5112,20 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             QualType operands[2] = {assigns ? type_reference(s, cls, false) : cls, from};
             Value one = {};
             ++s->access_inside;
+            if (assigns && own_assignment_quiet(s, operands)) {
+                --s->access_inside;
+                result = Answer::Yes;
+                break;
+            }
+            u32 facts = 0;
+            if (!assigns && class_facts(s, element.a, element.d, &facts, why, 0) && (facts & kClassThrowingDtor)) {
+                // (The question above asks of the destructor too.)
+                const Expr given = expr_of_declared(s, from, false);
+                const OverloadResult r = constructors_for(s, cls, &given, trait == Trait::HasNothrowCopy ? 1 : 0, false, false, true);
+                if (r.kind == Overload::Chosen && r.decl != 0 && noexcept_in(s, r.decl, r.inst) == 1) result = Answer::Yes;
+                --s->access_inside;
+                break;
+            }
             bool known = trait_value(s, assigns ? Trait::IsNothrowAssignable : Trait::IsNothrowConstructible, operands, trait == Trait::HasNothrowConstructor ? 1 : 2, &one, why);
             --s->access_inside;
             result = known ? answer(one.bits != 0) : Answer::Unknown;
@@ -5154,6 +5236,15 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
         default:
             if (count == 1) result = class_trait(s, trait, types[0], why);
             break;
+    }
+    if (trait == Trait::IsNothrowConstructible && result != Answer::No) {
+        // (The object made is ended too.)
+        QualType made = t0;
+        while (type_of(s, made).kind == TypeKind::Array) made = canonical(s, type_of(s, made).a);
+        const Type c = type_of(s, made);
+        u32 facts = 0;
+        Why facts_why = Why::None;
+        if (c.kind == TypeKind::Record && class_facts(s, c.a, c.d, &facts, &facts_why, 0) && !(facts & kClassUnknown) && (facts & kClassThrowingDtor)) result = Answer::No;
     }
     if (result == Answer::Unknown) {
         if (*why == Why::None) *why = Why::Trait;

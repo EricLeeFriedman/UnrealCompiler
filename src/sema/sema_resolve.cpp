@@ -1846,6 +1846,7 @@ bool member_pointer_at(Reader* r, u32* cls_end, u32* after) {
     u32 t = r->pos;
     if (tok_is(s, t, Tok::ColonColon)) ++t;
     while (t < r->end) {
+        if (kw_at(s, t) == Kw::template_ && t + 1 < r->end) ++t;
         if (!is_name_token(tok_at(s, t))) return false;
         ++t;
         if (t < r->end && tok_is(s, t, Tok::Less)) {

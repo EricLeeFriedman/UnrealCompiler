@@ -4970,6 +4970,48 @@ static QualType home_class_type(Typer* t, u32 owner) {
     return type_record(s, p->decls.data[in->tmpl].target, of);
 }
 
+// The class around the function typed, "C" for its members, whether they are static or not. 0 if there is none.
+static u32 home_class(const Typer* t) {
+    const Parser* p = t->s->p;
+    const Decl& self = p->decls.data[t->function];
+    const Scope& home = p->scopes.data[self.scope];
+    if (t->cls != 0) return t->cls;
+    return home.kind == ScopeKind::Class && !(self.flags & kDeclFriend) ? home.owner : 0;
+}
+
+// The member function that the name at token `name_tok` is in the class around the function typed, one of a base's included.
+static bool home_member_function(Typer* t, u32 name_tok, u32* found, u32* inst) {
+    Sema* s = t->s;
+    const u32 owner = home_class(t);
+    const PpToken& word = tok_at(s, name_tok);
+    const QualType self_type = owner != 0 && word.kind == Tok::Identifier && word.reserved == 0 ? home_class_type(t, owner) : 0;
+    if (self_type == 0) return false;
+    const Type own = canonical_type(s, self_type);
+    Why why = Why::None;
+    u32 member = 0;
+    u32 member_inst = 0;
+    if (own.kind != TypeKind::Record || lookup_in_class(s, own.a, own.d, word.ident, &member, &member_inst, &why, 0) != Found::Yes) return false;
+    const DeclKind kind = s->p->decls.data[member].kind;
+    if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate && kind != DeclKind::UsingDecl) return false;
+    *found = member;
+    *inst = member_inst;
+    return true;
+}
+
+// Whether the class around the function typed has a base that depends on the parameters of the template it is written in.
+static bool home_has_dependent_base(const Typer* t) {
+    const Parser* p = t->s->p;
+    const u32 owner = home_class(t);
+    if (owner == 0 || t->body_inst == 0 || p->decls.data[owner].own_scope == 0) return false;
+    const Scope& scope = p->scopes.data[p->decls.data[owner].own_scope];
+    // (One of an unknown class, "struct M : T", is linked to no scope.)
+    if ((scope.flags & kScopeDependentBase) && scope.first_link == 0) return true;
+    for (u32 l = scope.first_link; l != 0; l = p->links.data[l].next) {
+        if (p->links.data[l].dependent) return true;
+    }
+    return false;
+}
+
 // Whether the name at `n`, a Name or a Member, is "__super::x", with nothing between.
 static bool is_super_name(const Sema* s, const Node& n) {
     const u32 after = n.tok > 1 && kw_at(s, n.tok - 1) == Kw::template_ ? n.tok - 1 : n.tok;
@@ -9486,9 +9528,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     bool with_adl = false;
     Expr by_count = {};    // what the call returns, where the number of arguments alone says
     u32 written_less = 0;  // the "<" of template arguments written after the function's name
-    u32 using_also = 0;    // what a using-declaration inside the function names
-    u32 using_tok = 0;     // and the token of its name
-    u32 using_decl = 0;    // and itself
+    u32 block_using = 0;   // the using-declaration inside the function that names it
     Expr object = {};
     const Expr* object_or_null = nullptr;
     // A member named by its qualified name, "T::f(x)", where there is no "this" to call it on.
@@ -9675,25 +9715,26 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             // a function the class has from a base that is a template's instance, which the
             // parser does not look into ("Loge" in FMath, whose base is
             // TUnrealPlatformMathSSE4Base<...>). A static member function looks there too.
-            const Decl& self = p->decls.data[t->function];
-            const Scope& home = p->scopes.data[self.scope];
-            u32 owner = t->cls != 0 ? t->cls : home.kind == ScopeKind::Class && !(self.flags & kDeclFriend) ? home.owner : 0;
-            const PpToken& word = tok_at(s, target->tok);
-            const QualType self_type = owner != 0 && word.kind == Tok::Identifier && word.reserved == 0 ? home_class_type(t, owner) : 0;
-            if (self_type != 0) {
-                const Type own = canonical_type(s, self_type);
-                Why why = Why::None;
-                u32 member = 0;
-                u32 member_inst = 0;
-                if (own.kind == TypeKind::Record && lookup_in_class(s, own.a, own.d, word.ident, &member, &member_inst, &why, 0) == Found::Yes) {
-                    DeclKind member_kind = p->decls.data[member].kind;
-                    if (member_kind == DeclKind::Function || member_kind == DeclKind::FunctionTemplate) {
-                        found = member;
-                        inst = member_inst;
-                        own_operator = true;  // (found in the class, as an operator function of its own is)
-                    }
+            // (Not one from a base that depends on the template's parameters where a namespace of the arguments' has a function
+            // that takes them, [temp.dep]/3: the name is not looked up in such a base. cl.exe and clang-cl take the base's where
+            // nothing else can be called.)
+            bool elsewhere = false;
+            if (argc != 0 && argc <= kMaxCallArgs && written_less == 0 && listed == argc && home_has_dependent_base(t)) {
+                Expr adl_args[kMaxCallArgs] = {};
+                u32 typed = 0;
+                for (; typed < argc; ++typed) {
+                    adl_args[typed] = arg_type(typed);
+                    if (adl_args[typed].type == 0) break;
+                }
+                const PpToken& word = tok_at(s, target->tok);
+                if (typed == argc && word.kind == Tok::Identifier && word.reserved == 0) {
+                    s->lookup_before = target->tok;
+                    s->lookup_adl_all = true;
+                    elsewhere = resolve_call(s, t->function, 0, word.ident, 0, nullptr, adl_args, argc, true, nullptr, 0).kind == Overload::Chosen;
                 }
             }
+            // (Found in the class, as an operator function of its own is.)
+            if (!elsewhere) own_operator = home_member_function(t, target->tok, &found, &inst);
         }
         if (target->ref == 0 && kw_at(s, target->tok) == Kw::operator_ && tok_is(s, target->tok + 1, Tok::StringLiteral)) {
             // "operator\"\"_x(\"a\")", a literal operator called by its name, which the parser
@@ -9815,7 +9856,6 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         if (!own_operator && !resolve_name(t, *target, &found, &inst)) return unknown();
         // "using N::f;" inside a function: the functions it names, beside whatever else the
         // call finds.
-        u32 also = 0;
         // (One beside functions or other using-declarations of that name in its own namespace,
         // "inline F128 andnot(...); using fallback::andnot;", or trimd's "using sse::andnot;
         // using scalar::andnot;": all of them, as overload resolution follows it.)
@@ -9839,12 +9879,9 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 continue;
             }
             if (where != ScopeKind::Block && where != ScopeKind::Function) break;
-            using_tok = p->decls.data[found].tok;
-            if (using_decl == 0) using_decl = found;
+            block_using = found;
             found = p->decls.data[found].target;
-            also = found;
         }
-        using_also = also;
         DeclKind kind = p->decls.data[found].kind;
         // "using Base::f;" in a class names the base's functions: overload resolution follows it.
         bool by_using = kind == DeclKind::UsingDecl && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class;
@@ -9867,8 +9904,9 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         if (!qualified && !is_member && !(p->decls.data[found].flags & kDeclLocal)) {
             // An unqualified call of a function that is not a member: which functions are
             // meant depends on the arguments' types too, whose namespaces are looked in.
-            // (Not for a name in parentheses, "(f)(v)": that keeps argument-dependent lookup out, [basic.lookup.argdep]/1.)
-            with_adl = callee.kind != NodeKind::Paren;
+            // (Not for a name in parentheses, "(f)(v)": that keeps argument-dependent lookup out, [basic.lookup.argdep]/1, and
+            // leaves the rest of the lookup as it is.)
+            with_adl = true;
             for (u32 i = 0; i < listed; ++i) {
                 if (arg_type(i).type == 0 && !names_overloads(i)) return unknown();
             }
@@ -9987,6 +10025,17 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         Why why = Why::None;
         by_count_ok = lookup_super(s, t->env, p->decls.data[found].name, bases, kMostSuperBases, &count, &why) == Found::Yes && count == 1;
     }
+    if (by_count_ok && (block_using != 0 || (target->kind == NodeKind::Name && target->extra != 0 && target->extra != target->tok)) &&
+        p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Namespace) {
+        // (Nor where the name finds functions in several namespaces, or several using-declarations of the block name some.)
+        const u32 name_id = p->decls.data[found].name;
+        u32 all[kMostNamespaces] = {};
+        by_count_ok = qualified_functions(s, block_using != 0 ? p->decls.data[block_using].tok : target->tok, name_id, found, all) <= 1;
+        const u32 block = block_using != 0 ? p->decls.data[block_using].scope : 0;
+        for (u32 x = block != 0 ? p->decls.data[block_using].prev_named : 0; x != 0 && by_count_ok; x = p->decls.data[x].prev_named) {
+            by_count_ok = p->decls.data[x].scope != block;
+        }
+    }
     if (with_adl && by_count_ok) {
         for (u32 i = 0; i < listed && by_count_ok; ++i) {
             Type c = canonical_type(s, arg_type(i).type);
@@ -10036,6 +10085,18 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             if (own_types) scalars = false;
             if (scalars) certain = false;
             if (scalars && t->body_inst != 0) counted = fn;
+        }
+        // (A member of a class template's instance given an object its parameter's type cannot be made of,
+        // "V<int> v; v.Add(S());": resolved, so that it is found.)
+        if (fn != 0 && certain && inst != 0 && argc != 0 && !t->in_template && t->body_inst == 0 && !p->lang_c && listed == argc) {
+            const QualType made = decl_type(s, fn, inst);
+            const Type ft = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
+            for (u32 i = 0; i < listed && certain && ft.kind == TypeKind::Function && i < ft.c; ++i) {
+                const Expr a = arg_type(i);
+                if (a.type == 0 || a.is_list || is_unresolved(s, a.type) || canonical_type(s, a.type).kind != TypeKind::Record) continue;
+                const QualType param = s->type_lists.data[ft.b + i];
+                if (!is_unresolved(s, param) && expr_converts(s, a, canonical(s, param)) == 0) certain = false;
+            }
         }
         // (Not where it is judged whether the call is well-formed: the one function the
         // count picks must also take the arguments, "requires(S s, T t) { s.Eq(t); }".)
@@ -10216,26 +10277,22 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 }
                 s->lookup_before = with_adl ? target->tok : 0;
                 s->lookup_adl_all = t->body_inst != 0 || t->judging;
+                s->lookup_block_using = with_adl ? block_using : 0;
+                s->lookup_no_adl = with_adl && callee.kind == NodeKind::Paren;
                 s->contrived_object = qualified_member;
-                s->lookup_also = with_adl ? using_also : 0;
-                s->lookup_using = with_adl ? using_decl : 0;
-                s->lookup_name_tok = target->kind == NodeKind::Name && target->extra != 0 && target->extra != target->tok ? target->tok : with_adl ? using_tok : 0;
+                s->lookup_name_tok = target->kind == NodeKind::Name && target->extra != 0 && target->extra != target->tok ? target->tok : 0;
                 got = resolve_call(s, t->function, found, p->decls.data[found].name, inst, object_or_null, args, argc, with_adl, written.data, written.count);
-                s->lookup_also = 0;
-                s->lookup_using = 0;
                 s->lookup_name_tok = 0;
             }
             temp_end(temp);
         } else {
             s->lookup_before = with_adl ? target->tok : 0;
             s->lookup_adl_all = t->body_inst != 0 || t->judging;
-            s->lookup_also = with_adl ? using_also : 0;
-            s->lookup_using = with_adl ? using_decl : 0;
+            s->lookup_block_using = with_adl ? block_using : 0;
+            s->lookup_no_adl = with_adl && callee.kind == NodeKind::Paren;
             s->contrived_object = qualified_member;
-            s->lookup_name_tok = target->kind == NodeKind::Name && target->extra != 0 && target->extra != target->tok ? target->tok : with_adl ? using_tok : 0;
+            s->lookup_name_tok = target->kind == NodeKind::Name && target->extra != 0 && target->extra != target->tok ? target->tok : 0;
             got = resolve_call(s, t->function, found, p->decls.data[found].name, inst, object_or_null, args, argc, with_adl, nullptr, 0);
-            s->lookup_also = 0;
-            s->lookup_using = 0;
             s->lookup_name_tok = 0;
         }
         return got;
@@ -10255,6 +10312,15 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 nulls = true;
             }
             if (nulls) r = resolve_now();
+            // (In a class template's instance, where no function the template names can be called: the function of a base that
+            // depends on the template's parameters, as above.)
+            if (r.kind == Overload::None && with_adl && home_has_dependent_base(t) && home_member_function(t, target->tok, &found, &inst)) {
+                with_adl = false;
+                object_quals = this_is_const(t) ? u32{kQualConst} : 0u;
+                object_or_null = &object;
+                if (t->this_known) object = lvalue((t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0)) | object_quals);
+                r = resolve_now();
+            }
         }
     } else {
         // Each name on its own, [temp.deduct.call]/6: each of its functions in turn, as a pointer to
@@ -11061,6 +11127,7 @@ static void report_void_condition(Typer* t, u32 node) {
     if (callee.kind != NodeKind::Name || callee.ref == 0 || callee.ref >= p->decls.count) return;
     const u32 scope = p->decls.data[callee.ref].scope;
     if (p->decls.data[callee.ref].kind != DeclKind::Function || (callee.next != 0 && p->scopes.data[scope].kind != ScopeKind::Class)) return;
+    bool takes_none = false;
     u32 steps = 0;
     for (u32 x = callee.ref; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
@@ -11072,7 +11139,10 @@ static void report_void_condition(Typer* t, u32 node) {
         if (f.kind != TypeKind::Function) return;
         const Type made = canonical_type(s, f.a);
         if (made.kind != TypeKind::Builtin || made.builtin != Builtin::Void) return;
+        takes_none = takes_none || f.c == 0;
     }
+    // (Else a function of a namespace that a using-directive names may be the one called.)
+    if (!takes_none && p->scopes.data[scope].kind != ScopeKind::Class) return;
     sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::NotACondition);
 }
 
@@ -16598,7 +16668,13 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     // To a class, as __is_assignable judges it: by the operator= it declares or is
                     // given. (To one that is no lvalue, "*it = v" of a proxy: as to an xvalue.)
                     QualType from = value.category == kPrvalue ? canonical(s, value.type) & ~kQualMask : type_reference(s, value.type, value.category == kXvalue);
-                    return assignable_types(s, type_reference(s, left.type, left.category != kLvalue), from);
+                    // (Here also by what is private in the class, where the expression is in it or in a friend.)
+                    const u32 user = t->function != 0 ? t->function : t->cls;
+                    const bool inside = user != 0 && class_may_use(s, Entity{target.a, target.d}, user);
+                    if (inside) ++s->access_inside;
+                    const int assignable = assignable_types(s, type_reference(s, left.type, left.category != kLvalue), from);
+                    if (inside) --s->access_inside;
+                    return assignable;
                 }
                 // (To a lambda that captures: its assignments are deleted, [expr.prim.lambda.closure]/13.)
                 if (target.kind == TypeKind::Closure && !lambda_captures_nothing(s, target.a)) return 0;

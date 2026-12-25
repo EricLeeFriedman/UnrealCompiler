@@ -1,0 +1,54 @@
+// Which operator= a class can be assigned by from outside: not one that is private or protected, but for the access that a using-declaration
+// gives it. And whether that throws: also where making the object it takes may.
+template <class A, class B>
+constexpr bool to = __is_assignable(A, B);
+template <class A, class B>
+constexpr bool quiet = __is_nothrow_assignable(A, B);
+class Guarded {
+protected:
+    void operator=(const char*) {}
+
+public:
+    void operator=(int) {}
+};
+struct Opened : Guarded {
+    using Guarded::operator=;
+};
+class Closed : public Guarded {
+    using Guarded::operator=;
+};
+class NoCopy {
+    NoCopy& operator=(const NoCopy&);
+
+public:
+    NoCopy(int) {}
+};
+struct Loud {
+    Loud(int) {}
+    Loud(const char*) noexcept {}
+    ~Loud() {}
+    Loud& operator=(Loud&&) noexcept { return *this; }
+};
+struct Swapped {  // (taken by value: the copy may throw, the move does not)
+    Swapped() {}
+    Swapped(const Swapped&) {}
+    Swapped(Swapped&&) noexcept {}
+    Swapped& operator=(Swapped) noexcept { return *this; }
+};
+struct Holder {
+    Swapped part;
+};
+struct Ends {
+    Ends(int) noexcept {}
+    ~Ends() noexcept(false) {}
+};
+static_assert(quiet<Swapped&, Swapped> && !quiet<Swapped&, const Swapped&> && quiet<Holder&, const Holder&>);
+static_assert(!__is_nothrow_constructible(Ends, int) && __is_constructible(Ends, int));
+static_assert(!to<Guarded&, const char*> && to<Guarded&, int>);
+static_assert(to<Opened&, const char*> && to<Opened&, int>);
+static_assert(!to<Closed&, const char*> && !to<Closed&, int>);
+static_assert(!to<NoCopy&, int> && !to<NoCopy&, NoCopy>);
+static_assert(to<Loud&, int> && !quiet<Loud&, int> && quiet<Loud&, const char*>);
+int run() {
+    return to<Guarded&, const char*> + to<Opened&, const char*> * 2 + to<Closed&, int> * 4 + to<NoCopy&, int> * 8 + quiet<Loud&, int> * 16 + quiet<Loud&, const char*> * 32;
+}

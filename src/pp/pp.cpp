@@ -766,6 +766,34 @@ void push_or_pop_macro(Pp* pp, bool push, Str name) {
 
 enum { kPragmaPass, kPragmaPassUnexpanded, kPragmaDone };
 
+// "#pragma clang diagnostic push | pop | ignored "-Wundef" | warning "-Wundef" | error "-Wundef"" (also GCC), for -Wundef. `tokens`
+// start at the "clang" or "GCC".
+void pragma_undef(Pp* pp, const PpToken* tokens, u32 count, u32 loc_add) {
+    if (count < 3 || tokens[1].kind != Tok::Identifier || tokens[2].kind != Tok::Identifier) return;
+    PpSession* session = pp->session;
+    const Str what = strtab_get(&session->idents, StrId{tokens[1].ident});
+    if (!str_eq(what, str_lit("diagnostic"))) return;
+    const Str verb = strtab_get(&session->idents, StrId{tokens[2].ident});
+    if (str_eq(verb, str_lit("push"))) {
+        // (Deeper than 32 the state is not kept, and a "pop" there leaves it as it is.)
+        const u32 shift = 2 * pp->undef_depth;
+        if (pp->undef_depth < 32) pp->undef_stack = (pp->undef_stack & ~(3ull << shift)) | (static_cast<u64>(pp->undef_says) << shift);
+        ++pp->undef_depth;
+    } else if (str_eq(verb, str_lit("pop"))) {
+        if (pp->undef_depth == 0) return;
+        --pp->undef_depth;
+        if (pp->undef_depth < 32) pp->undef_says = static_cast<u8>((pp->undef_stack >> (2 * pp->undef_depth)) & 3);
+    } else if (count > 3 && tokens[3].kind == Tok::StringLiteral) {
+        const Str flag = string_content(pp, tokens[3], loc_add);
+        const bool all = str_eq(flag, str_lit("-Weverything"));
+        if (!all && !str_eq(flag, str_lit("-Wundef"))) return;
+        if (str_eq(verb, str_lit("ignored"))) pp->undef_says = kPpUndefIgnored;
+        // (Turned on for everything, it stays as the command line has it: our other warnings do not read such a pragma.)
+        if (str_eq(verb, str_lit("warning"))) pp->undef_says = all ? kPpUndefAsAsked : kPpUndefWarning;
+        if (str_eq(verb, str_lit("error"))) pp->undef_says = all ? kPpUndefAsAsked : kPpUndefError;
+    }
+}
+
 // Runs a pragma that is the preprocessor's own. `tokens` are the ones after "pragma", their
 // locations `loc_add` short of the translation unit's (a file's own table is relative to the
 // file). Returns kPragmaDone if it was, else how its tokens go to the output.
@@ -793,6 +821,7 @@ int run_own_pragma(Pp* pp, const PpToken* tokens, u32 count, u32 tu_file, u32 lo
                 if (tu_file > 1) pp->tu_files.data[tu_file].system = 1;
                 return kPragmaDone;
             }
+            pragma_undef(pp, tokens, count, loc_add);
             return kPragmaPassUnexpanded;
         default:
             return kPragmaPass;
@@ -1470,6 +1499,7 @@ bool eval_line(Pp* pp, PpContext* c, const Directive& d) {
     c->tok = d.body_tok;
     c->line_limit = d.end_tok;
     set_stop(c);
+    pp->condition_loc = c->loc_base + c->file->tokens[d.hash_tok].loc;
     bool value = pp_eval_condition(pp);
     end_directive_line(pp, c, d);
     return value;
@@ -1758,6 +1788,21 @@ bool run_directive(Pp* pp, PpContext* c, PpToken* out) {
 
 // ---- shared with pp_expr.cpp -----------------------------------------------------------------
 
+void pp_warn_undef(Pp* pp, u32 ident) {
+    if (pp->undef_says == kPpUndefIgnored || (pp->undef_says == kPpUndefAsAsked && !pp->options.warn_undef) || pp_in_system_header(pp, pp->condition_loc)) return;
+    ++pp->warning_count;
+    if (pp->warnings.count >= 64) return;
+    const Str name = strtab_get(&pp->session->idents, StrId{ident});
+    const Str tail = str_lit("' is not defined, evaluates to 0");
+    char* text = push_array<char>(&pp->misc, name.len + tail.len + 2);
+    text[0] = '\'';
+    std::memcpy(text + 1, name.data, name.len);
+    std::memcpy(text + 1 + name.len, tail.data, tail.len);
+    text[1 + name.len + tail.len] = 0;
+    if (pp->undef_says == kPpUndefError) pp->warnings_as_errors |= 1ull << pp->warnings.count;
+    pp->warnings.push(PpDiag{pp->condition_loc, Str{text, name.len + tail.len + 1}});
+}
+
 void pp_error(Pp* pp, u32 loc, const char* message, Str detail) {
     ++pp->error_count;
     if (pp->diags.count >= 64) return;
@@ -2000,6 +2045,12 @@ bool pp_begin(Pp* pp, const PpOptions& options) {
     pp->tu_file_of.init(&pp->misc, 4096);
     pp->saved_macros.init(&pp->misc, 64);
     pp->diags.init(&pp->misc, 64);
+    pp->warnings.init(&pp->misc, 64);
+    pp->warning_count = 0;
+    pp->warnings_as_errors = 0;
+    pp->undef_says = kPpUndefAsAsked;
+    pp->undef_depth = 0;
+    pp->undef_stack = 0;
     pp->unknown_queries.init(&pp->misc, 16);
     pp->context_count = 0;
     pp->counter = 0;

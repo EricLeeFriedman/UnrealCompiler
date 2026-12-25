@@ -8778,6 +8778,80 @@ Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u3
     return Found::No;
 }
 
+// The member `name` of a base of the class whose scope is `scope`, for an unqualified name written in it: of a class template as it is
+// written, of a base that does not depend on its parameters. 0 if there is none, or it is not known.
+static u32 base_member_named(Sema* s, u32 scope, u32 name) {
+    const u32 cls = s->p->scopes.data[scope].owner;
+    if (cls == 0) return 0;
+    BaseSpec known[16] = {};
+    const BaseSpec* bases = known;
+    u32 count = 0;
+    Why why = Why::None;
+    if (decl_is_dependent(s, cls)) count = independent_bases(s, cls, known, 16);
+    else if (!class_bases(s, cls, 0, &bases, &count, &why)) return 0;
+    for (u32 i = 0; i < count; ++i) {
+        u32 found = 0;
+        u32 found_inst = 0;
+        const Found r = lookup_in_class(s, bases[i].decl, bases[i].inst, name, &found, &found_inst, &why, 0);
+        if (r != Found::No) return r == Found::Yes ? found : 0;
+    }
+    return 0;
+}
+
+void find_base_names(Sema* s) {
+    Parser* p = s->p;
+    if (p->outside_names.count == 0) return;
+    Temp temp = temp_begin(&s->scratch);
+    HashMap<u64, u32> known = {};    // a class's scope << 32 | a name, to the member found
+    HashMap<u32, u32> changed = {};  // a token to what its name was
+    known.init(&s->scratch, 1 << 10);
+    changed.init(&s->scratch, 1 << 6);
+    for (u32 i = 0; i < p->outside_names.count; ++i) {
+        const OutsideName& at = p->outside_names.data[i];
+        const u32 was = p->tok_ref.data[at.tok];
+        if (was == 0 || changed.find(at.tok) != nullptr) continue;
+        const u32 name = tok_at(s, at.tok).ident;
+        const NameKind kind = classify(p, was);
+        for (u32 scope = at.cls; scope != 0 && scope != p->decls.data[was].scope; scope = p->scopes.data[scope].parent) {
+            const Scope& in = p->scopes.data[scope];
+            if (in.kind != ScopeKind::Class || !(in.reserved & kScopeUnseenMember)) continue;
+            const u64 key = (u64{scope} << 32) | name;
+            const u32* asked = known.find(key);
+            const u32 found = asked != nullptr ? *asked : base_member_named(s, scope, name);
+            if (asked == nullptr) known.put(key, found);
+            if (found == 0) continue;
+            // (The class itself, by the name it has in its own scope, is what was found. One of another kind would have been read
+            // as something else: left as it is.)
+            const Decl& d = p->decls.data[found];
+            const bool same = (d.flags & kDeclHidden) && d.target == was;
+            const NameKind now = classify(p, found);
+            const bool values = (now == NameKind::Value || now == NameKind::FuncTemplate) && (kind == NameKind::Value || kind == NameKind::FuncTemplate);
+            if (!same && found != was && (now == kind || (values && !tok_is(s, at.tok + 1, Tok::Less)))) {
+                changed.put(at.tok, was);
+                p->tok_ref.data[at.tok] = found;
+                // ("X::y", "X<int>::y::z": what the parser found in the other X. Looked up when it is asked for.)
+                for (u32 t = at.tok;;) {
+                    const u32 after = tok_is(s, t + 1, Tok::Less) ? skip_template_args(s, t + 1) : t + 1;
+                    if (after == 0 || !tok_is(s, after, Tok::ColonColon)) break;
+                    t = after + (kw_at(s, after + 1) == Kw::template_ ? 2 : 1);
+                    if (tok_at(s, t).kind != Tok::Identifier || p->tok_ref.data[t] == 0) break;
+                    changed.put(t, p->tok_ref.data[t]);
+                    p->tok_ref.data[t] = 0;
+                }
+            }
+            break;
+        }
+    }
+    p->outside_names.truncate(0);
+    for (u32 n = 1; n < p->nodes.count && changed.count != 0; ++n) {
+        Node& node = p->nodes.data[n];
+        if (node.ref == 0) continue;
+        const u32* was = changed.find(node.tok);
+        if (was != nullptr && *was == node.ref) node.ref = p->tok_ref.data[node.tok];
+    }
+    temp_end(temp);
+}
+
 namespace {
 
 // Where the search for a member name through a class's bases found it: a base subobject whose class declares it.

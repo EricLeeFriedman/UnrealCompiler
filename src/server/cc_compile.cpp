@@ -10,6 +10,7 @@
 #include "pp/os_files.h"
 #include "pp/pp.h"
 #include "sema/sema.h"
+#include "sema/warnings.h"
 #include "server/cc_share.h"
 #include "server/errf.h"
 
@@ -477,6 +478,7 @@ static bool compile_options(Arena* arena, const CcSettings& settings, const CcCo
     options->system_dirs = copies(arena, cc_system_dirs(arena, cc, resource_include, utf8_of(arena, os_getenv(arena, "INCLUDE")),
                                                         utf8_of(arena, os_getenv(arena, "EXTERNAL_INCLUDE"))));
     options->lang_c = cc.lang_c;
+    options->warn_undef = (cc.warnings & kWarnUndef) != 0;
     date_and_time(arena, &options->date, &options->time);
     return true;
 }
@@ -799,7 +801,9 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
             prof->parse_ns += since(&mark);
         }
     }
-    if (!parsed || pp->error_count != 0 || parser->error_count != 0) {
+    // (The preprocessor's warnings, -Wundef's: clang-cl says them.)
+    const bool warned = parsed && pp->warning_count != 0 && !str_eq(utf8_of(arena, os_getenv(arena, "UCC_CHECK")), str_lit("off"));
+    if (!parsed || pp->error_count != 0 || parser->error_count != 0 || warned) {
         if (settings.verbose) errf("ucc: %s: %u errors in our frontend\n", cc.source.data, pp->error_count + parser->error_count);
         for (u32 i = 0; settings.verbose && i < pp->diags.count && i < 20; ++i) {
             Str file = {};

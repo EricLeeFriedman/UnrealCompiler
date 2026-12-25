@@ -15537,10 +15537,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 // that differ in what they take. Then it is chosen below, for the generator.)
                 const u64* chosen_fn = s->callees.find(node_key(t, node));
                 bool chosen = chosen_fn != nullptr;
-                const u32 chosen_decl = chosen ? static_cast<u32>(*chosen_fn) : 0;
+                const u32 chosen_decl = chosen && (*chosen_fn >> 32) < 0xFFFFFFF0u ? static_cast<u32>(*chosen_fn) : 0;
                 // (An object that function may not be called on, a const one, is what its conversion function to a pointer gives.)
                 Expr pointed = {};
-                if (quick.type != 0 && chosen && index.type != 0 && qt_quals(canonical(s, object.type)) != 0 &&
+                if (quick.type != 0 && chosen_decl != 0 && index.type != 0 && qt_quals(canonical(s, object.type)) != 0 &&
                     object_refused(s, chosen_decl, qt_quals(canonical(s, object.type)), object.category) &&
                     class_operand_conversion(s, object, false, &pointed, OperandWanted{0, true, false}) == 1) {
                     s->callees.remove(node_key(t, node));
@@ -23611,7 +23611,8 @@ static void check_discarded(Typer* t, u32 node, u32 depth, bool comparisons = tr
             const Type result = canonical_type(s, made.type);
             if (result.kind == TypeKind::Builtin && result.builtin == Builtin::Void) return;
             const u64* chosen = s->callees.find(node_key(t, node));
-            u32 fn = chosen != nullptr ? static_cast<u32>(*chosen) : 0;
+            // (No function's number where the high half is a mark: an assignment the class is given holds the class's type.)
+            u32 fn = chosen != nullptr && (*chosen >> 32) < 0xFFFFFFF0u ? static_cast<u32>(*chosen) : 0;
             if (fn >= p->decls.count || p->decls.data[fn].kind != DeclKind::Function) fn = 0;
             if (fn == 0) {
                 // A call through a variable, "[[nodiscard]] int (*fp)();".

@@ -1,0 +1,20 @@
+// The exception object of a class with virtual bases is ended by the class's "??_D", which ends the whole object: "??1"
+// ends all but the virtual bases, and takes "this" at the last of them.
+unsigned order = 0;
+struct A { int a = 1; virtual ~A() { order = order * 10 + a; } };
+struct B : virtual A { int b = 2; ~B() { order = order * 10 + b; } };
+struct C : virtual A { int c = 3; };
+struct D : B, C { int d = 4; ~D() { order = order * 10 + d; } };
+void toss(int which) {
+    if (which == 0) { B x; x.b = 5; throw x; }
+    D y;
+    throw y;
+}
+int run() {
+    int sum = 0;
+    for (int which = 0; which < 2; ++which) {
+        try { toss(which); }
+        catch (const B& e) { sum = sum * 100 + e.b * 10 + e.a; }
+    }
+    return static_cast<int>(static_cast<unsigned>(sum) * 1000u + order);
+}

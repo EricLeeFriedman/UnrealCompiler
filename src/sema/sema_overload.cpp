@@ -5374,6 +5374,8 @@ static bool no_element_takes(Sema* s, Entity cls, const Expr& x) {
     }
     if (element == 0) return true;
     const Type first = is_unresolved(s, element) ? Type{} : canonical_type(s, element);
+    // (Nothing is told of one with a member of a class that is not defined, an error of its own.)
+    if (first.kind == TypeKind::Record && layout_of(s, first.a, first.d, &why) == nullptr) return false;
     return first.kind != TypeKind::None && first.kind != TypeKind::Array && expr_converts(s, x, element) == 0;
 }
 

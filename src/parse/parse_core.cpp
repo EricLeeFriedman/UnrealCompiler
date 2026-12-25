@@ -1676,7 +1676,11 @@ NameKind classify(const Parser* p, u32 decl) {
     for (u32 d = decl; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
         const Decl& one = p->decls.data[d];
         NameKind kind = classify_one(p, one);
-        if (one.kind == DeclKind::Class || one.kind == DeclKind::Enum) {
+        // (One a using-declaration brings in too, "using A::X;" beside "void X(int);".)
+        u32 of = d;
+        for (u32 through = 0; through < 32 && of != 0 && p->decls.data[of].kind == DeclKind::UsingDecl; ++through) of = p->decls.data[of].target;
+        const DeclKind named = of != 0 ? p->decls.data[of].kind : DeclKind::UsingDecl;
+        if (named == DeclKind::Class || named == DeclKind::Enum) {
             if (tag == NameKind::Unknown) tag = kind;
         } else {
             if (other == NameKind::Unknown) other = kind;

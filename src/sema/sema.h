@@ -15,6 +15,7 @@
 // See docs/frontend.md.
 #pragma once
 
+#include "base/hash_index.h"
 #include "parse/parse.h"
 #include "sema/warnings.h"
 
@@ -130,7 +131,6 @@ struct Type {
     u32 c;
     u32 d;
     QualType canonical;  // the type without typedefs, qualifiers included
-    u32 next;            // the next type with the same hash
 };
 UC_ASSERT_PLAIN_DATA(Type);
 
@@ -728,7 +728,7 @@ struct Sema {
     Arena inst_arena;
     Arena targ_arena;
     Array<Type> types;            // [0] unused
-    HashMap<u64, u32> type_hash;  // a type's hash to the latest type with it
+    HashIndex type_hash;         // of `types`, by type_key
     Array<QualType> type_lists;   // function parameter types
     Array<DeclInfo> info;         // by declaration, then one for each (declaration, instance) asked about
     HashMap<u64, u32> info_index; // instance << 32 | declaration to its DeclInfo

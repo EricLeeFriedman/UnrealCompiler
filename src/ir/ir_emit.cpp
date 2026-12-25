@@ -765,7 +765,27 @@ namespace {
 // ---- text ------------------------------------------------------------------------------------
 
 void put(Arena* a, Str text) {
-    if (text.len != 0) std::memcpy(arena_push(a, text.len, 1), text.data, text.len);
+    // Most of what is written is a few characters: they are moved here, two at most overlapping, without a call.
+    char* to = static_cast<char*>(arena_push(a, text.len, 1));
+    const char* from = text.data;
+    const u64 n = text.len;
+    if (n > 16) {
+        std::memcpy(to, from, n);
+    } else if (n >= 8) {
+        u64 low = 0, high = 0;
+        std::memcpy(&low, from, 8);
+        std::memcpy(&high, from + n - 8, 8);
+        std::memcpy(to, &low, 8);
+        std::memcpy(to + n - 8, &high, 8);
+    } else if (n >= 4) {
+        u32 low = 0, high = 0;
+        std::memcpy(&low, from, 4);
+        std::memcpy(&high, from + n - 4, 4);
+        std::memcpy(to, &low, 4);
+        std::memcpy(to + n - 4, &high, 4);
+    } else {
+        for (u64 i = 0; i < n; ++i) to[i] = from[i];
+    }
 }
 
 // `value` in decimal, or in upper-case hexadecimal with at least `digits` digits.

@@ -324,7 +324,7 @@ bool leave_loop(Hoist* h, u32 loop) {
     const Loop& l = h->loops.data[loop];
     auto operands = [&](u32 i) {
         o->slots.clear();
-        inst_operand_slots(o->m, const_cast<u32*>(h->in.extra), const_cast<Inst*>(&h->in.insts[i]), &o->slots);
+        inst_operand_slots(const_cast<u32*>(h->in.extra), const_cast<Inst*>(&h->in.insts[i]), &o->slots);
         return Slice<Operand* const>{o->slots.data, o->slots.count};
     };
     find_writes(h, loop);
@@ -521,25 +521,21 @@ void rewrite(Hoist* h, Body* out) {
 
     // Values and blocks get their new numbers.
     for (u32 i = in.arg_count; i < next; i++) {
-        o->slots.clear();
-        inst_operand_slots(o->m, out->extra.data, &out->insts.data[i], &o->slots);
-        for (Operand* slot : o->slots) {
+        each_operand(out->extra.data, &out->insts.data[i], [&](Operand* slot) {
             if (is_value(*slot)) *slot = w->map[op_payload(*slot) - 1];
-        }
+        });
     }
     for (u32 b = 0; b < in.block_count; b++) {
         const u32 loop = new_before[b];
         auto renumber = [&](u32 now, bool is_new) {
             const Block& block = out->blocks.data[now];
             Inst* end = &out->insts.data[block.first_inst + block.inst_count - 1];
-            o->block_slots.clear();
-            inst_successor_slots(out->extra.data, end, &o->block_slots);
-            for (u32* slot : o->block_slots) {
+            each_successor(out->extra.data, end, [&](u32* slot) {
                 // An edge that enters a loop goes to the block before it.
                 const u32 to = new_before[*slot];
                 const bool enters = to && !is_new && !is_inside(h, h->loop_of[h->g.place[b]], to - 1);
                 *slot = w->block[*slot] - (enters ? 1 : 0);
-            }
+            });
             for (u32 i = block.first_inst; out->insts.data[i].op == OP_PHI; i++) {
                 Inst* phi = &out->insts.data[i];
                 u32 kept = 0;

@@ -1187,6 +1187,8 @@ Str sema_print_mangled(Sema* s, Arena* arena);
 // xvalue's), or, where the type is not known, by "@?" and a word for the innermost operand that
 // stopped it ("Call.FunctionTemplate"). For checking against clang's -ast-dump.
 Str sema_print_expression_types(Sema* s, Arena* arena);
+// The same without the text: for the errors and warnings it finds. `scratch` is as it was afterwards.
+void sema_check(Sema* s, Arena* scratch);
 // The lines after the last function's are for the bodies of template instances that calls
 // resolved to, each "@inst <name> <the function's type>", a tab and the words.
 // Writes a line for each typedef outside templates: its name, a tab, the type it stands for.

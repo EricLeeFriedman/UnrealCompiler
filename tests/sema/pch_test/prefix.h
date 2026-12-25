@@ -27,6 +27,7 @@ struct HoldsChain {
     Chain<int> chain;
 };
 struct Forward;
+struct Measured { virtual int size() const; };  // plain-data-ok: a class for the compiler under test to read
 // What the main file adds to these changes what the module has of the prefix, which was gone over
 // once, when the image was made (ir_look_over_prefix): the constructor of Closure, whose closure
 // is then all its DLL exports of itself; an extern declaration of an inline function, which then is defined though unused;

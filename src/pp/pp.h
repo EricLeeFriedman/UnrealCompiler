@@ -419,6 +419,10 @@ bool pp_macro_is_on(const Pp* pp, const char* name);
 // Where `loc` is: the file as __FILE__ would name it and the 1-based line, both after #line.
 // Returns false for scratch locations.
 bool pp_presumed(Pp* pp, u32 loc, Str* file, u32* line);
+// The file alone, which takes no look at its lines; empty where pp_presumed is false. `near`, 0 at first, is where the last look
+// ended: one location after the other is mostly in the same file.
+Str pp_presumed_file(const Pp* pp, u32 loc, u32* near);
+bool pp_in_system_header(const Pp* pp, u32 loc, u32* near);
 // Whether the token at `loc` is one a macro wrote: its text is in a #define, or it was made by pasting.
 bool pp_in_macro_definition(Pp* pp, u32 loc);
 // Whether `loc` is in a system header: one found in a system directory (-isystem, /imsvc, /external:I,

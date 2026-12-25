@@ -100,7 +100,7 @@ def main(frontend, work):
         code, out, err = call("--jobs", w + "/m.txt", "--ir", "--check-sources", "-Wshadow", "-Wunused-variable", *args)
         return re.findall(r"^  (?:error|warning) .*mistakes\.cxx\((\d+)\).*", out, re.M), out + err
     without, with_image = mistakes(), mistakes("--pch", w + "/t.pch")
-    if sorted(set(without[0]), key=int) != ["3", "4", "5", "8", "10", "11", "12"]:
+    if sorted(set(without[0]), key=int) != ["3", "4", "5", "8", "10", "11", "12", "16"]:
         fail("mistakes.cxx: not all the mistakes were found:\n" + without[1])
     if without[0] != with_image[0]:
         fail("mistakes.cxx has other mistakes from the image. Without:\n%s\nWith it:\n%s" % (without[1], with_image[1]))

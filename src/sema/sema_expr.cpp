@@ -14696,7 +14696,7 @@ static u32 condition_or_range_declaration(const Parser* p, const Node& node) {
 
 // Whether a lambda written where the variable or parameter at `tok` is in scope captures something of its
 // name, "[x]", or names it under "[&]" or "[=]": no node says so.
-static bool captured_by_name(Sema* s, const u32* lambdas, u32 count, u32 tok, bool parameter) {
+static bool captured_by_name(Sema* s, Slice<u32> lambdas, u32 tok, bool parameter) {
     const Parser* p = s->p;
     const u32 ident = tok_at(s, tok).ident;
     // (To the "}" that ends the block; a parameter's is the body that follows.)
@@ -14710,8 +14710,8 @@ static bool captured_by_name(Sema* s, const u32* lambdas, u32 count, u32 tok, bo
             if (--braces == 0 && parameter) break;
         }
     }
-    for (u32 i = 0; i < count; ++i) {
-        u32 t = p->nodes.data[lambdas[i]].tok;
+    for (u32 lambda : lambdas) {
+        u32 t = p->nodes.data[lambda].tok;
         if (t < tok || t > end) continue;
         u32 squares = 0;
         bool by_default = false;  // ("[&]" or "[=]": what the body names is captured)
@@ -14737,32 +14737,46 @@ static bool captured_by_name(Sema* s, const u32* lambdas, u32 count, u32 tok, bo
     return false;
 }
 
-// A local variable of a scalar, enum or pointer type that nothing refers to (-Wunused-variable).
-static void check_unused_variables(Sema* s, Arena* arena, const u8* here) {
-    if (!(s->options.warnings & kWarnUnusedVariable)) return;
+// What the nodes of the program say of its variables, gathered once for the warnings below that ask.
+enum : u8 { kDeclaredByHandler = 1, kDeclaredByCondition = 2, kDeclaredByRange = 4 };
+struct VariableUses {
+    const u32* named;    // for each declaration, how many names refer to it
+    const u8* declared;  // and whether a handler, a condition or a range-for declares it
+    Slice<u32> lambdas;  // the nodes that are lambdas
+};
+UC_ASSERT_PLAIN_DATA(VariableUses);
+
+static VariableUses variable_uses(Sema* s, Arena* arena) {
     const Parser* p = s->p;
-    u64 mark = arena->pos;
-    u8* used = push_array_zero<u8>(arena, p->decls.count);
-    u32* lambdas = push_array_zero<u32>(arena, p->nodes.count);
-    u32 lambda_count = 0;
+    u32* named = push_array_zero<u32>(arena, p->decls.count);
+    u8* declared = push_array_zero<u8>(arena, p->decls.count);
+    Array<u32> lambdas = {};
+    lambdas.init(&s->scratch);
     for (u32 n = checks_begin_nodes(s); n < p->nodes.count; ++n) {
         const Node& node = p->nodes.data[n];
-        if (node.ref != 0 && node.ref < p->decls.count && node.kind == NodeKind::Name) used[node.ref] = 1;
-        if (node.kind == NodeKind::Lambda) lambdas[lambda_count++] = n;
-        // (clang says nothing of a handler's variable.)
-        if (node.kind == NodeKind::Handler && node.first != 0 && p->nodes.data[node.first].kind == NodeKind::DeclStmt) {
-            for (u32 decl = p->nodes.data[node.first].ref; decl < p->nodes.data[node.first].extra && decl < p->decls.count; ++decl) used[decl] = 1;
+        if (node.kind == NodeKind::Name) {
+            if (node.ref != 0 && node.ref < p->decls.count) ++named[node.ref];
+            continue;
         }
-        // (A condition reads what it declares, "if (T* p = find())"; a range-for does not.)
-        const u32 declared = node.kind == NodeKind::RangeFor ? 0 : condition_or_range_declaration(p, node);
-        if (declared != 0 && p->nodes.data[declared].kind == NodeKind::DeclStmt) {
-            for (u32 decl = p->nodes.data[declared].ref; decl < p->nodes.data[declared].extra && decl < p->decls.count; ++decl) used[decl] = 1;
-        }
+        if (node.kind == NodeKind::Lambda) lambdas.push(n);
+        const bool handler = node.kind == NodeKind::Handler;
+        const u32 at = handler ? node.first : condition_or_range_declaration(p, node);
+        if (at == 0 || p->nodes.data[at].kind != NodeKind::DeclStmt) continue;
+        const u8 how = handler ? kDeclaredByHandler : node.kind == NodeKind::RangeFor ? kDeclaredByRange : kDeclaredByCondition;
+        for (u32 decl = p->nodes.data[at].ref; decl < p->nodes.data[at].extra && decl < p->decls.count; ++decl) declared[decl] |= how;
     }
+    return VariableUses{named, declared, lambdas.slice()};
+}
+
+// A local variable of a scalar, enum or pointer type that nothing refers to (-Wunused-variable).
+static void check_unused_variables(Sema* s, const VariableUses& uses, const u8* here) {
+    if (!(s->options.warnings & kWarnUnusedVariable)) return;
+    const Parser* p = s->p;
     for (u32 decl = checks_begin(s); decl < p->decls.count; ++decl) {
         if (!here[decl]) continue;
         const Decl& d = p->decls.data[decl];
-        if (used[decl] || !is_plain_local(s, decl)) continue;
+        // (A condition reads what it declares, "if (T* p = find())"; a range-for does not. clang says nothing of a handler's variable.)
+        if (uses.named[decl] != 0 || (uses.declared[decl] & (kDeclaredByHandler | kDeclaredByCondition)) || !is_plain_local(s, decl)) continue;
         QualType type = decl_type(s, decl, 0);
         if (type == 0) continue;
         if (is_unresolved(s, type) && canonical_type(s, type).kind != TypeKind::Pointer && canonical_type(s, type).kind != TypeKind::LValueRef) {
@@ -14779,10 +14793,9 @@ static void check_unused_variables(Sema* s, Arena* arena, const u8* here) {
         } else if (c.kind != TypeKind::Pointer && c.kind != TypeKind::MemberPointer && c.kind != TypeKind::Enum && !is_arithmetic(c)) {
             continue;
         }
-        if (captured_by_name(s, lambdas, lambda_count, d.tok, false)) continue;  // (a capture is a use)
+        if (captured_by_name(s, uses.lambdas, d.tok, false)) continue;  // (a capture is a use)
         sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::UnusedVariable);
     }
-    arena->pos = mark;
 }
 
 // -Wshadow: a local variable or parameter with the name of one of an enclosing block or function, of a member of the
@@ -14857,38 +14870,23 @@ static void check_shadowed_declaration(Sema* s, u32 decl) {
     }
 }
 
-static void check_shadows(Sema* s, Arena* arena, const u8* here) {
+static void check_shadows(Sema* s, const VariableUses& uses, const u8* here) {
     if (!(s->options.warnings & kWarnShadow)) return;
-    const Parser* p = s->p;
-    u64 mark = arena->pos;
-    u8* handler = push_array_zero<u8>(arena, p->decls.count);  // (clang says nothing of a handler's variable)
-    for (u32 n = checks_begin_nodes(s); n < p->nodes.count; ++n) {
-        const Node& node = p->nodes.data[n];
-        if (node.kind != NodeKind::Handler || node.first == 0 || p->nodes.data[node.first].kind != NodeKind::DeclStmt) continue;
-        for (u32 decl = p->nodes.data[node.first].ref; decl < p->nodes.data[node.first].extra && decl < p->decls.count; ++decl) handler[decl] = 1;
-    }
-    for (u32 decl = checks_begin(s); decl < p->decls.count; ++decl) {
+    for (u32 decl = checks_begin(s); decl < s->p->decls.count; ++decl) {
         if (!here[decl]) continue;
-        if (!handler[decl]) check_shadowed_declaration(s, decl);
+        if (!(uses.declared[decl] & kDeclaredByHandler)) check_shadowed_declaration(s, decl);  // (clang says nothing of a handler's variable)
     }
-    arena->pos = mark;
 }
 
 // -Wunused-parameter: a parameter of a function that is defined (a body) and never named in anything. Not
 // where the function or the parameter has an attribute (naked, unused, maybe_unused), or a pack.
-static void check_unused_parameters(Sema* s, Arena* arena, const u8* here) {
+static void check_unused_parameters(Sema* s, const VariableUses& uses, const u8* here) {
     if (!(s->options.warnings & kWarnUnusedParameter)) return;
     const Parser* p = s->p;
-    u64 mark = arena->pos;
-    u8* used = push_array_zero<u8>(arena, p->decls.count);
-    for (u32 n = checks_begin_nodes(s); n < p->nodes.count; ++n) {
-        const Node& node = p->nodes.data[n];
-        if (node.ref != 0 && node.ref < p->decls.count && node.kind == NodeKind::Name) used[node.ref] = 1;
-    }
     for (u32 decl = checks_begin(s); decl < p->decls.count; ++decl) {
         if (!here[decl]) continue;
         const Decl& d = p->decls.data[decl];
-        if (d.kind != DeclKind::Param || used[decl] || d.name == 0 || d.name >= kNameSpecial || d.parent == 0) continue;
+        if (d.kind != DeclKind::Param || uses.named[decl] != 0 || d.name == 0 || d.name >= kNameSpecial || d.parent == 0) continue;
         if (d.flags & (kDeclHidden | kDeclPack | kDeclDependent)) continue;
         if (named_by_pragma_unused(p, d.name)) continue;
         const Decl& fn = p->decls.data[d.parent];
@@ -14905,7 +14903,6 @@ static void check_unused_parameters(Sema* s, Arena* arena, const u8* here) {
         if (attributed) continue;
         sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::UnusedParameter);
     }
-    arena->pos = mark;
 }
 
 // "a = b" by an operator= that the class declares, noted for the operator's key: an error where b is converted to its parameter in two
@@ -17837,6 +17834,7 @@ struct Annotation {
     Typer typer;
     u32 function;
     u32 inst;      // if not 0: the instance the body is typed in
+    bool quiet;      // nothing is written: only what is reported matters
     bool undecided;  // an "if constexpr" of the body could not be decided: both branches are printed, one of them not taken, so nothing in the rest of it is reported
 };
 
@@ -21639,7 +21637,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
     OverloadResult none = {};
     none.kind = Overload::None;
     if (depth > 16) return unknown_result;
-    Expr args[kMaxCallArgs] = {};
+    Expr args[kMaxCallArgs];  // plain-data-ok: each is written whole before `argc` counts it, and six kilobytes of zeros cost more than most calls
     u32 argc = 0;
     bool braces = false;
     bool copy_init = false;
@@ -22240,7 +22238,7 @@ static void report_narrowing_constructor(Typer* t, u32 init, const OverloadResul
 // statement declares, "|" between them: the parameter types of the constructor that initializes
 // it, "(const~T~&)"; "-" if none does (not a class, a reference, an aggregate's braces, a value
 // that is the object); "?" if it is not known; "*" in a template that has no arguments.
-static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
+static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena* scratch) {
     const Parser* p = s->p;
     const Node n = p->nodes.data[node];
     u64 start = scratch->pos;
@@ -22299,7 +22297,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
                 OverloadResult r = constructor_for(t, canonical(s, c.a), d.init, false, 0);
                 if (r.kind == Overload::None || (r.kind == Overload::Chosen && r.implicit == kImplicitAggregate)) {
                     put_text(scratch, str_lit("-"));
-                } else if (r.kind == Overload::Chosen) {
+                } else if (r.kind == Overload::Chosen && !quiet) {
                     u64 at = scratch->pos;
                     put_constructor(s, canonical(s, c.a), r, scratch);
                     char* text = reinterpret_cast<char*>(scratch->base);
@@ -22372,6 +22370,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
             put_text(scratch, str_lit("-"));
         } else if (r.kind == Overload::Chosen) {
             if (r.implicit == kImplicitNone) want_body(s, r.decl, r.inst);
+            if (quiet) continue;
             u64 at = scratch->pos;
             put_constructor(s, type, r, scratch);
             char* text = reinterpret_cast<char*>(scratch->base);
@@ -22390,7 +22389,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
 // expression, "T(a, b)" or "new T(a, b)": " Make@" and the chosen constructor's parameter types
 // as after DeclStmt, or " Make@?" if it is not known. Nothing if no constructor is called, or
 // the type is not a class.
-static Str annotate_construction(Sema* s, Typer* t, u32 node, Arena* scratch) {
+static Str annotate_construction(Sema* s, Typer* t, u32 node, bool quiet, Arena* scratch) {
     const Parser* p = s->p;
     const Node n = p->nodes.data[node];
     Expr made = type_expr(t, node, 0);
@@ -22436,6 +22435,7 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, Arena* scratch) {
         return Str{text, 7 + length};
     }
     if (r.implicit == kImplicitNone) want_body(s, r.decl, r.inst);
+    if (quiet) return Str{};
     u64 start = scratch->pos;
     put_text(scratch, str_lit(" Make@"));
     u64 at = scratch->pos;
@@ -22476,7 +22476,7 @@ static void report_argument_for_ellipsis(Sema* s, u32 call, u32 arg) {
 // What sema_print_expression_types writes for a call: " Call@(" and, for each argument, the type
 // the chosen function's parameter gives it (what the parameter is, or refers to), then ")";
 // " Call@?" if the function is not known.
-static Str annotate_call(Sema* s, Typer* t, u32 node, Arena* scratch) {
+static Str annotate_call(Sema* s, Typer* t, u32 node, bool quiet, Arena* scratch) {
     const Parser* p = s->p;
     type_expr(t, node, 0);
     const u64* chosen = s->callees.find(node_key(t, node));
@@ -22572,6 +22572,7 @@ static Str annotate_call(Sema* s, Typer* t, u32 node, Arena* scratch) {
         if (argc < ft.c && t->body_inst == 0 && p->nodes.data[arg].kind == NodeKind::InitList) report_narrowing_argument(t, p->nodes.data[p->nodes.data[node].first].next, arg, s->type_lists.data[ft.b + argc]);
         ++argc;
     }
+    if (quiet) return Str{};
     u64 start = scratch->pos;
     std::memcpy(arena_push(scratch, 7, 1), " Call@(", 7);
     u64 types_at = scratch->pos;
@@ -22729,7 +22730,7 @@ static Str annotate_expression(void* context, u32 node, u32 function, const u32*
     u64 start = scratch->pos;
     put_text(scratch, word);
     a->s->in_pattern += pattern ? 1 : 0;
-    Str made = annotate_construction(a->s, &a->typer, node, scratch);
+    Str made = annotate_construction(a->s, &a->typer, node, a->quiet, scratch);
     a->s->in_pattern -= pattern ? 1 : 0;
     if (made.len == 0) return word;
     // annotate_construction wrote its text after ours, or returned a literal.
@@ -22781,8 +22782,8 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
         return Str{};
     }
     if (s->p->nodes.data[node].kind == NodeKind::Call) {
-        Str call = annotate_call(s, &a->typer, node, scratch);
-        if (call.len < 7 || std::memcmp(call.data, " Call@?", 7) != 0) return call;
+        Str call = annotate_call(s, &a->typer, node, a->quiet, scratch);
+        if (a->quiet || call.len < 7 || std::memcmp(call.data, " Call@?", 7) != 0) return call;
         // Not resolved: the reason, then ":" and the name called, for whoever counts them.
         const Parser* p = s->p;
         Node callee = p->nodes.data[p->nodes.data[node].first];
@@ -22812,8 +22813,8 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
     if (s->p->nodes.data[node].kind == NodeKind::DeclStmt && s->p->nodes.data[node].op == 1 && a->inst != 0 && !a->typer.in_template) {
         check_instance_assert(s, s->p->nodes.data[node].ref, a->typer.env);
     }
-    if (s->p->nodes.data[node].kind == NodeKind::DeclStmt) return annotate_declarations(s, &a->typer, node, scratch);
-    if (s->p->nodes.data[node].kind == NodeKind::Construct) return annotate_construction(s, &a->typer, node, scratch);
+    if (s->p->nodes.data[node].kind == NodeKind::DeclStmt) return annotate_declarations(s, &a->typer, node, a->quiet, scratch);
+    if (s->p->nodes.data[node].kind == NodeKind::Construct) return annotate_construction(s, &a->typer, node, a->quiet, scratch);
     if (s->p->nodes.data[node].kind == NodeKind::Subscript) {
         // No word: typed for its errors, "v[a];" as a statement or cast to void has nobody else to ask what it is.
         if (a->typer.body_inst == 0) type_expr(&a->typer, node, 0);
@@ -22829,7 +22830,7 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
         if (name.ref == 0 && a->typer.body_inst == 0) type_expr(&a->typer, node, 0);
         if (a->typer.body_inst == 0 || name.ref == 0 || s->p->decls.data[name.ref].kind != DeclKind::TemplateValueParam) return Str{};
         Expr value = type_expr(&a->typer, node, 0);
-        if (value.type == 0) return Str{};
+        if (value.type == 0 || a->quiet) return Str{};
         const Type c = canonical_type(s, value.type);
         if (c.kind != TypeKind::Builtin) return Str{};
         if (c.builtin == Builtin::Bool) return str_lit(" Bool@_Bool");
@@ -22865,6 +22866,7 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
         return Str{};
     }
     Expr e = type_expr(&a->typer, node, 0);
+    if (a->quiet) return Str{};
     if (e.type == 0) {
         // What stopped it: the innermost operand that has no type.
         const Parser* p = s->p;
@@ -26425,24 +26427,11 @@ static void check_unused_results(Typer* t, u32 node, u32 depth, u32* sets = null
 
 // -Wunused-but-set-variable and -parameter: a scalar (in C a structure too) that is named only where a value
 // is written to it and nothing reads it. One that is never named is -Wunused-variable's.
-static void check_set_but_unused(Sema* s, Arena* arena, const u8* here) {
+static void check_set_but_unused(Sema* s, Arena* arena, const VariableUses& uses, const u8* here) {
     if (!(s->options.warnings & (kWarnUnusedButSetVariable | kWarnUnusedButSetParameter))) return;
     const Parser* p = s->p;
     u64 mark = arena->pos;
-    u32* named = push_array_zero<u32>(arena, p->decls.count);
     u32* sets = push_array_zero<u32>(arena, p->decls.count);
-    u32* lambdas = push_array_zero<u32>(arena, p->nodes.count);
-    u32 lambda_count = 0;
-    for (u32 n = checks_begin_nodes(s); n < p->nodes.count; ++n) {
-        const Node& node = p->nodes.data[n];
-        if (node.ref != 0 && node.ref < p->decls.count && node.kind == NodeKind::Name) ++named[node.ref];
-        if (node.kind == NodeKind::Lambda) lambdas[lambda_count++] = n;
-        // A condition reads what it declares ("if (int x = g())"), and clang says nothing of a range-for's variable.
-        const u32 declared = condition_or_range_declaration(p, node);
-        if (declared != 0 && p->nodes.data[declared].kind == NodeKind::DeclStmt) {
-            for (u32 decl = p->nodes.data[declared].ref; decl < p->nodes.data[declared].extra && decl < p->decls.count; ++decl) ++named[decl];
-        }
-    }
     Typer typer = {};
     typer.s = s;
     for (u32 fn = checks_begin(s); fn < p->decls.count; ++fn) {
@@ -26452,11 +26441,12 @@ static void check_set_but_unused(Sema* s, Arena* arena, const u8* here) {
         check_unused_results(&typer, f.init, 0, sets);
     }
     // (A lambda's body is in an expression, which the walk over statements does not go into.)
-    for (u32 i = 0; i < lambda_count; ++i) check_unused_results(&typer, p->nodes.data[lambdas[i]].last, 0, sets);
+    for (u32 lambda : uses.lambdas) check_unused_results(&typer, p->nodes.data[lambda].last, 0, sets);
     for (u32 decl = checks_begin(s); decl < p->decls.count; ++decl) {
         if (!here[decl]) continue;
         const Decl& d = p->decls.data[decl];
-        if (sets[decl] == 0 || sets[decl] != named[decl]) continue;
+        // (A condition reads what it declares, "if (int x = g())", and clang says nothing of a range-for's variable.)
+        if (sets[decl] == 0 || sets[decl] != uses.named[decl] || (uses.declared[decl] & (kDeclaredByCondition | kDeclaredByRange))) continue;
         const bool parameter = d.kind == DeclKind::Param;
         if (!(s->options.warnings & (parameter ? kWarnUnusedButSetParameter : kWarnUnusedButSetVariable))) continue;
         const DeclSyntax* x = syntax_or_null(s, decl);
@@ -26465,7 +26455,7 @@ static void check_set_but_unused(Sema* s, Arena* arena, const u8* here) {
         if (type == 0 || is_unresolved(s, type)) continue;
         const Type c = canonical_type(s, type);
         if (c.kind != TypeKind::Pointer && c.kind != TypeKind::Enum && !is_arithmetic(c) && !(c.kind == TypeKind::Record && p->lang_c)) continue;
-        if (captured_by_name(s, lambdas, lambda_count, d.tok, parameter)) continue;
+        if (captured_by_name(s, uses.lambdas, d.tok, parameter)) continue;
         sema_report(s, d.tok, DiagSeverity::Warning, parameter ? DiagCode::UnusedButSetParameter : DiagCode::UnusedButSetVariable);
     }
     arena->pos = mark;
@@ -28407,13 +28397,12 @@ static Checked decls_to_check(Sema* s, Arena* arena) {
     // (The endings cc_args.cpp takes for C and C++, in either case.)
     static constexpr Str kSources[] = {str_lit(".cpp"), str_lit(".c"), str_lit(".cc"), str_lit(".cxx"), str_lit(".cp"), str_lit(".c++")};
     Str last = {};  // (one after the other is mostly in the same file)
+    u32 near = 0;
     bool source = true;
     for (u32 decl = checks_begin(s); decl < count; ++decl) {
         if (s->options.source_files_only) {
-            Str file = {};
-            u32 line = 0;
             // (Where a macro was used, not where it is written: a function a header's macro writes in a source file is that file's.)
-            parse_token_use(s->p, s->p->decls.data[decl].tok, &file, &line);
+            const Str file = parse_token_use_file(s->p, s->p->decls.data[decl].tok, &near);
             if (file.data != last.data || file.len != last.len) {
                 source = str_eq(file, s->options.main_file);
                 for (const Str& end : kSources) source = source || ends_in_either_case(file, end);
@@ -28427,7 +28416,7 @@ static Checked decls_to_check(Sema* s, Arena* arena) {
     return Checked{decls.slice(), here};
 }
 
-Str sema_print_expression_types(Sema* s, Arena* arena) {
+static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     const Parser* p = s->p;
     expression_tables_begin(s);
     // A string literal that initializes an array of characters is not the array the literal
@@ -28509,17 +28498,26 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     }
     for (u32 decl : checked.decls) check_decltype_alias(s, decl);
     for (u32 decl : checked.decls) check_types_accessible(s, decl);
-    check_unused_variables(s, arena, checked.here);
-    check_set_but_unused(s, arena, checked.here);
-    check_unused_parameters(s, arena, checked.here);
-    check_shadows(s, arena, checked.here);
+    if (s->options.warnings & (kWarnUnusedVariable | kWarnUnusedButSetVariable | kWarnUnusedButSetParameter | kWarnUnusedParameter | kWarnShadow)) {
+        const u64 mark = arena->pos;
+        Temp temp = temp_begin(&s->scratch);
+        const VariableUses uses = variable_uses(s, arena);
+        check_unused_variables(s, uses, checked.here);
+        check_set_but_unused(s, arena, uses, checked.here);
+        check_unused_parameters(s, uses, checked.here);
+        check_shadows(s, uses, checked.here);
+        temp_end(temp);
+        arena_reset_to(arena, mark);
+    }
     if (s->options.warnings & kWarnDeprecated) {
         for (u32 decl : checked.decls) check_deprecated_copy(s, decl);
     }
     Annotation a = {};
     a.s = s;
+    a.quiet = quiet;
+    Arena* text = quiet ? nullptr : arena;
     u64 start = arena->pos;
-    parse_print_bodies(s->p, arena, annotate_expression, &a, checked.here, annotate_branch);
+    parse_print_bodies(s->p, text, annotate_expression, &a, s->options.source_files_only ? &checked.decls : nullptr, annotate_branch);
     // The member functions of the classes of a function's body, which are not among the bodies above.
     for (u32 decl : checked.decls) {
         const Decl& d = p->decls.data[decl];
@@ -28527,9 +28525,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
         const u32 cls = p->scopes.data[d.scope].owner;
         if (cls == 0 || !(p->decls.data[cls].flags & kDeclLocal)) continue;
         if ((d.flags & (kDeclTemplated | kDeclLambda)) || scope_is_templated(p, d.scope) || p->scopes.data[d.scope].kind != ScopeKind::Class) continue;
-        const u64 dropped = arena->pos;
-        parse_print_body(s->p, arena, decl, annotate_expression, &a, annotate_branch);
-        arena_reset_to(arena, dropped);
+        parse_print_body(s->p, nullptr, decl, annotate_expression, &a, annotate_branch);
     }
     for (u32 decl : checked.decls) check_declared_expressions(s, decl);
     for (u32 decl : checked.decls) check_parts_made(s, decl);
@@ -28550,6 +28546,13 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
         if (type == 0 || is_unresolved(s, type)) continue;
         check_parts_made(s, body.decl, body.inst);
         check_instance_objects(s, body.decl, body.inst);
+        a.function = 0;
+        a.inst = body.inst;
+        a.undecided = false;
+        if (quiet) {
+            parse_print_body(s->p, nullptr, body.decl, annotate_expression, &a, annotate_branch);
+            continue;
+        }
         std::memcpy(arena_push(arena, 6, 1), "@inst ", 6);
         u64 type_at = arena->pos;
         sema_print_type(s, canonical(s, type), arena);
@@ -28568,19 +28571,24 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
         } else {
             put_text(arena, str_lit("-"));
         }
-        char* text = reinterpret_cast<char*>(arena->base);
+        char* line = reinterpret_cast<char*>(arena->base);
         for (u64 k = type_at; k < arena->pos; ++k) {
-            if (text[k] == ' ' && k + 1 != class_at && k + 1 != own_at) text[k] = '~';
+            if (line[k] == ' ' && k + 1 != class_at && k + 1 != own_at) line[k] = '~';
         }
         *static_cast<char*>(arena_push(arena, 1, 1)) = ' ';
-        a.function = 0;
-        a.inst = body.inst;
-        a.undecided = false;
         parse_print_body(s->p, arena, body.decl, annotate_expression, &a, annotate_branch);
     }
     check_class_asserts(s, checked.here);
     check_names_declared(s);  // (last: what a check above says about a name says more)
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
+}
+
+Str sema_print_expression_types(Sema* s, Arena* arena) { return check_and_print(s, arena, false); }
+
+void sema_check(Sema* s, Arena* scratch) {
+    Temp temp = temp_begin(scratch);
+    check_and_print(s, scratch, true);
+    temp_end(temp);
 }
 
 // The type of the string literal at `node`, an array of its characters ("const char[3]" of

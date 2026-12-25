@@ -848,8 +848,8 @@ struct Sema {
                                             // is made and of each argument, in operator_result_words too
     HashMap<u64, u64> models;           // a hash of a concept class and template arguments to what
                                         //   requires_member_models said of them, + 1
-    u32 lookup_also;                    // for the next resolve_call: functions a using-declaration inside the
-                                        //   calling function names, candidates beside what lookup finds
+    u32 lookup_block_using;             // for the next resolve_call: the using-declaration inside the calling function
+                                        //   that unqualified lookup finds, and goes no further than. 0: none
     u32 lookup_name_tok;                // for the next resolve_call: the token of a qualified callee's name, whose
                                         //   namespace's using-directives qualified lookup follows. 0: none
     u32 lookup_super_inst;              // for the next resolve_call, of "__super::name": the function the call is in (0: no such
@@ -861,6 +861,7 @@ struct Sema {
     bool through_virtual;                       // the member lookup_in_class found was reached through a virtual base
     u32 operator_tok;                   // for the next resolve_operator: the operator's token, for the
                                         //   using-directives of the blocks open there. 0: none counted
+    bool lookup_no_adl;                 // for the next resolve_call: the name is in parentheses, so they are not
     bool lookup_adl_all;                // with lookup_before: the arguments' namespaces are looked in
     QualType adl_extra[8];              // for the next unqualified call's lookup: more types whose namespaces are looked in too (the
     u32 adl_extra_count;                //   function types of an overloaded name given as an argument), taken and cleared by it

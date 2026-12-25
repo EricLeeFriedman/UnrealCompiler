@@ -18353,7 +18353,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Builtin && canonical_type(s, target).builtin == Builtin::Void) return 1;
             // (Not from an object whose explicit and implicit conversion functions to it are found alike: ambiguous.)
             if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, from.type).kind == TypeKind::Record &&
-                canonical_type(s, target).kind != TypeKind::Record && (class_conversion_ambiguous(s, from.type, target) || class_made_two_ways(s, from, target))) {
+                canonical_type(s, target).kind != TypeKind::Record && (class_conversion_ambiguous(s, from.type, target) || class_conversion_tied(s, from, target, true) || class_made_two_ways(s, from, target))) {
                 return 0;
             }
             if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind != TypeKind::Record &&
@@ -18395,6 +18395,17 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     return 1;
                 }
                 if (made == Overload::None) return 0;
+            }
+            // (To a reference to a number or a pointer, by a conversion function, an explicit one too; not to a "T&&" by one that returns a
+            // "U&", as clang-cl has it.)
+            const Type referring = is_static && target != 0 && !is_unresolved(s, target) ? canonical_type(s, target) : Type{};
+            if ((referring.kind == TypeKind::RValueRef || referring.kind == TypeKind::LValueRef) && canonical_type(s, from.type).kind == TypeKind::Record) {
+                QualType holder = 0;
+                u32 made_by = 0;
+                if (value_conversion(s, type_reference(s, canonical(s, from.type), from.category != kLvalue), target, true, &made_by, &converter_inst, &holder) == 1 &&
+                    (referring.kind == TypeKind::LValueRef || canonical_type(s, conversion_target(s, made_by, converter_inst)).kind != TypeKind::LValueRef)) {
+                    return 1;
+                }
             }
             // (To a reference or a pointer, or to nullptr_t, that the value is not converted to: nothing else a static_cast does was found.)
             if (n.kind == NodeKind::NamedCast && is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, from.type).kind != TypeKind::Function) {
@@ -18704,6 +18715,13 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     int one = expr_valid(t, arg, depth + 1);
                     if (one <= 0) return one;
                 }
+                // (The bound of an array, written in the type: converted to a size_t, [expr.new]/9.)
+                if (part.kind == NodeKind::Type || list) continue;
+                const Expr bound = type_expr(t, child, depth + 1);
+                if (bound.type == 0 || is_unresolved(s, bound.type)) return -1;
+                const QualType size = type_builtin(s, Builtin::ULongLong);
+                const int converted = class_conversion_tied(s, bound, size, false) ? 0 : expr_converts(s, bound, size);
+                if (converted <= 0) return converted;
             }
             {
                 // ("::new T" with no initializer of a const number, enumeration or pointer: the
@@ -18811,7 +18829,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 Expr condition = type_expr(t, n.first, 0);
                 Expr converted = {};
                 if (condition.type != 0 && !is_unresolved(s, condition.type) && canonical_type(s, condition.type).kind == TypeKind::Record &&
-                    class_scalar_conversion(s, condition, true, &converted) == 0) {
+                    (class_scalar_conversion(s, condition, true, &converted) == 0 || class_converts_to_no(s, condition, type_builtin(s, Builtin::Bool), true) ||
+                     class_conversion_tied(s, condition, type_builtin(s, Builtin::Bool), true))) {
                     return 0;
                 }
             }
@@ -18845,7 +18864,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 const Type co = first ? cb : ca;
                 if (co.kind != TypeKind::Pointer && !number(co)) return -1;
                 Expr converted = {};
-                if (class_scalar_conversion(s, object, false, &converted) != 0) return -1;
+                // (Nor is it converted where it gives no number, which the other is.)
+                if (class_scalar_conversion(s, object, false, &converted) != 0 && !(number(co) && !other.is_null && class_gives_no_number(s, object))) return -1;
                 OverloadResult r = resolve_constructor(s, canonical(s, object.type) & ~kQualMask, &other, 1, true, false);
                 if (r.kind == Overload::None || (r.kind == Overload::Unknown && r.why == kWhyNoCandidate)) return 0;
             }

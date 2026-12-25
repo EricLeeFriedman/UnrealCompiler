@@ -5,95 +5,21 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?items@@3PAHA" = dso_local global [3 x i32] zeroinitializer, align 4
 
+@"?member@@3_KA" = dso_local global <{ ptr }> <{ ptr getelementptr (i8, ptr @"?pair@@3UPair@@A", i64 4) }>, align 8
+
+@"?whole@@3_KA" = dso_local global <{ ptr }> <{ ptr @"?pair@@3UPair@@A" }>, align 8
+
+@"?element@@3_KA" = dso_local global <{ ptr }> <{ ptr getelementptr (i8, ptr @"?items@@3PAHA", i64 4) }>, align 8
+
+@"?moved@@3_KA" = dso_local global <{ ptr }> <{ ptr getelementptr (i8, ptr getelementptr (i8, ptr @"?items@@3PAHA", i64 4), i64 1) }>, align 8
+
+@"?decayed@@3_JA" = dso_local global <{ ptr }> <{ ptr getelementptr (i8, ptr @"?items@@3PAHA", i64 4) }>, align 8
+
+@"?key@@3W4Key@@A" = dso_local global <{ ptr }> <{ ptr getelementptr (i8, ptr @"?pair@@3UPair@@A", i64 4) }>, align 8
+
+@"?entries@@3PAUEntry@@A" = dso_local global <{ ptr, ptr, ptr, ptr }> <{ ptr getelementptr (i8, ptr @"?pair@@3UPair@@A", i64 4), ptr getelementptr (i8, ptr @"?pair@@3UPair@@A", i64 4), ptr @"?items@@3PAHA", ptr @"?items@@3PAHA" }>, align 8
+
 define internal void @"global.init.0"() {
-L0:
-  %t0 = getelementptr inbounds i8, ptr @"?pair@@3UPair@@A", i64 4
-  %t1 = ptrtoint ptr %t0 to i64
-  store i64 %t1, ptr @"?member@@3_KA", align 8
-  ret void
-}
-
-@"?member@@3_KA" = dso_local global [8 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.1"() {
-L0:
-  %t0 = ptrtoint ptr @"?pair@@3UPair@@A" to i64
-  store i64 %t0, ptr @"?whole@@3_KA", align 8
-  ret void
-}
-
-@"?whole@@3_KA" = dso_local global [8 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.2"() {
-L0:
-  %t0 = sext i32 1 to i64
-  %t1 = mul i64 %t0, 4
-  %t2 = getelementptr inbounds i8, ptr @"?items@@3PAHA", i64 %t1
-  %t3 = ptrtoint ptr %t2 to i64
-  store i64 %t3, ptr @"?element@@3_KA", align 8
-  ret void
-}
-
-@"?element@@3_KA" = dso_local global [8 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.3"() {
-L0:
-  %t0 = sext i32 1 to i64
-  %t1 = mul i64 %t0, 4
-  %t2 = getelementptr inbounds i8, ptr @"?items@@3PAHA", i64 %t1
-  %t3 = ptrtoint ptr %t2 to i64
-  %t4 = sext i32 1 to i64
-  %t5 = add i64 %t3, %t4
-  store i64 %t5, ptr @"?moved@@3_KA", align 8
-  ret void
-}
-
-@"?moved@@3_KA" = dso_local global [8 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.4"() {
-L0:
-  %t0 = sext i32 1 to i64
-  %t1 = mul i64 %t0, 4
-  %t2 = getelementptr inbounds i8, ptr @"?items@@3PAHA", i64 %t1
-  %t3 = ptrtoint ptr %t2 to i64
-  store i64 %t3, ptr @"?decayed@@3_JA", align 8
-  ret void
-}
-
-@"?decayed@@3_JA" = dso_local global [8 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.5"() {
-L0:
-  %t0 = getelementptr inbounds i8, ptr @"?pair@@3UPair@@A", i64 4
-  %t1 = ptrtoint ptr %t0 to i64
-  store i64 %t1, ptr @"?key@@3W4Key@@A", align 8
-  ret void
-}
-
-@"?key@@3W4Key@@A" = dso_local global [8 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.6"() {
-L0:
-  call void @llvm.memset.p0.i64(ptr align 8 @"?entries@@3PAUEntry@@A", i8 0, i64 32, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 @"?entries@@3PAUEntry@@A", i8 0, i64 16, i1 false)
-  %t0 = getelementptr inbounds i8, ptr @"?pair@@3UPair@@A", i64 4
-  %t1 = ptrtoint ptr %t0 to i64
-  store i64 %t1, ptr @"?entries@@3PAUEntry@@A", align 8
-  %t2 = getelementptr inbounds i8, ptr @"?entries@@3PAUEntry@@A", i64 8
-  %t3 = getelementptr inbounds i8, ptr @"?pair@@3UPair@@A", i64 4
-  store ptr %t3, ptr %t2, align 8
-  %t4 = getelementptr inbounds i8, ptr @"?entries@@3PAUEntry@@A", i64 16
-  call void @llvm.memset.p0.i64(ptr align 8 %t4, i8 0, i64 16, i1 false)
-  %t5 = ptrtoint ptr @"?items@@3PAHA" to i64
-  store i64 %t5, ptr %t4, align 8
-  %t6 = getelementptr inbounds i8, ptr %t4, i64 8
-  store ptr @"?items@@3PAHA", ptr %t6, align 8
-  ret void
-}
-
-@"?entries@@3PAUEntry@@A" = dso_local global [32 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.7"() {
 L0:
   %t0 = sext i32 2 to i64
   %t1 = mul i64 %t0, 4
@@ -111,7 +37,7 @@ L0:
 
 @"?apart@@3HA" = dso_local global [4 x i8] zeroinitializer, align 4
 
-define internal void @"global.init.8"() {
+define internal void @"global.init.1"() {
 L0:
   %t0 = getelementptr inbounds i8, ptr null, i64 4
   %t1 = ptrtoint ptr %t0 to i64
@@ -210,17 +136,8 @@ define internal void @"global.init.ordered"() {
 L0:
   call void @"global.init.0"()
   call void @"global.init.1"()
-  call void @"global.init.2"()
-  call void @"global.init.3"()
-  call void @"global.init.4"()
-  call void @"global.init.5"()
-  call void @"global.init.6"()
-  call void @"global.init.7"()
-  call void @"global.init.8"()
   ret void
 }
 
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

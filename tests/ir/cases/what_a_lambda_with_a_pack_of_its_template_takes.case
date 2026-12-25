@@ -1,0 +1,14 @@
+// The same, counted by traits.
+template <class T> struct cnt; template <class C, class R, class... A> struct cnt<R (C::*)(A...) const> { static const int n = sizeof...(A); };
+template <class T> struct one; template <class C, class R, class S, class... A> struct one<R (C::*)(S, A...) const> { static const int n = 10 + sizeof...(A); };
+template <class HT> int wrap(HT& h) { return cnt<decltype(&HT::operator())>::n; }
+template <class HT> int wrap1(HT& h) { return one<decltype(&HT::operator())>::n; }
+template <class HT> int wrap2(HT& h) { auto l = [&h](int k) mutable { return one<decltype(&HT::operator())>::n; }; return l(1); }
+struct ES {
+  template <class C, class... M> static int go(C* c, void (C::*m)(M...)) { auto l = [c, m](M&&... a) { (c->*m)(static_cast<M&&>(a)...); }; return wrap(l); }
+  template <class C, class... M> static int go1(C* c, void (C::*m)(M...)) { auto l = [c, m](M&&... a) { (c->*m)(static_cast<M&&>(a)...); }; return wrap1(l); }
+  template <class C, class... M> static int go2(C* c, void (C::*m)(M...)) { auto l = [c, m](M&&... a) { (c->*m)(static_cast<M&&>(a)...); }; return wrap2(l); }
+};
+struct RO { int b; void go(int* f, int a, unsigned u) {} };
+int r1() { RO r{7}; return ES::go(&r, &RO::go); } int r2() { RO r{7}; return ES::go1(&r, &RO::go); } int r3() { RO r{7}; return ES::go2(&r, &RO::go); }
+int run() { return r1() + r2() * 100 + r3() * 10000; }

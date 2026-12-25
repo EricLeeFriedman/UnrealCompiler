@@ -1,0 +1,1 @@
+struct S { int a = 2; }; extern S sa[3]; int early = sa[2].a; S sa[3]; struct M { int m = 1; ~M() {} }; M ma[2][2]; S sb[4] = {{1}, {}}; int run(){return early + ma[1][1].m * 10 + sb[3].a * 100 + sb[0].a * 1000 + sa[0].a * 10000;}

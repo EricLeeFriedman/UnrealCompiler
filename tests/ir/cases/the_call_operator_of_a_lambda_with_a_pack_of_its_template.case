@@ -1,0 +1,21 @@
+// &T::operator() of a lambda whose parameters are the enclosing template's pack: one for each of its elements.
+template <class T> struct rr { typedef T type; }; template <class T> struct rr<T&> { typedef T type; }; template <class T> struct rr<T&&> { typedef T type; };
+template <class T> using rrt = typename rr<T>::type;
+template <class T> T&& fw(rrt<T>& x) { return static_cast<T&&>(x); }
+template <class T> rrt<T>&& mv(T&& x) { return static_cast<rrt<T>&&>(x); }
+template <class F, class... S> struct H : H<decltype(&rrt<F>::operator()), S...> {};
+template <class R, class SR, class... A, class... S> struct H<R(SR, A...), S...> { 
+  template <class Fn, class Q> static void applyAsync(Fn&& f, Q&& q, int k) { auto s = [w = mv(q)](auto r) mutable { w(r + 1); }; fw<Fn>(f)(mv(s), A(k)...); } };
+template <class R, class... A, class... S> struct H<R (*)(A...), S...> : H<R(A...), S...> {};
+template <class C, class R, class... A, class... S> struct H<R (C::*)(A...), S...> : H<R(A...), S...> {};
+template <class C, class R, class... A, class... S> struct H<R (C::*)(A...) const, S...> : H<R(A...), S...> {};
+int out;
+struct Send { int* to; Send(int* t) : to(t) {} Send(Send&& o) : to(o.to) { o.to = nullptr; } void operator()(int v) { *to = v; } };
+struct Fun { void (*f)(void*, int); void* p; template <class T> Fun(T t) { static T keep = mv(t); p = &keep; f = [](void* q, int v) { (*static_cast<T*>(q))(v); }; } void operator()(int v) { f(p, v); } };
+template <class Sig> struct WF; template <class R, class... S> struct WF<R(S...)> { template <class HT, class SRT> static void handleAsync(int k, HT&& h, SRT&& s) { using W = H<rrt<HT>, S...>; W::applyAsync(fw<HT>(h), fw<SRT>(s), k); } };
+struct ES {
+  template <class Sig, class HT> static int wrap(HT&& h) { auto l = [h = fw<HT>(h)](Send s, int k) mutable { WF<Sig>::handleAsync(k, h, mv(s)); }; l(Send(&out), 5); return out; }
+  template <class Sig, class C, class... M> static int wrap(C* c, void (C::*m)(M...)) { return wrap<Sig>([c, m](M&&... a) { (c->*m)(fw<M>(a)...); }); }
+};
+struct RO { int b; void go(Fun f, int a, unsigned u) { f(a * b + int(u)); } int reg() { return ES::wrap<int(long, int)>(this, &RO::go); } };
+int run() { RO r{7}; return r.reg(); }

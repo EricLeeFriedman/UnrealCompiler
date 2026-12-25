@@ -1,0 +1,17 @@
+// "w[i]" of a const object whose operator[] is not const: built in, of the pointer a conversion function gives.
+namespace n0 {
+struct V { float a[4]; operator float*() { return a; } operator const float*() const { return a + 1; } float& operator[](int i) { return a[3 - i]; } };
+struct P { int v[3]; int& operator[](int i) { return v[i]; } operator int*() const { return const_cast<int*>(v) + 1; } };
+struct Q : P {};
+static int t0() { V v = {{1, 2, 3, 4}}; const V w = v; const V& r = v; return static_cast<int>(v[0] * 1000 + w[0] * 100 + r[1] * 10 + *w); }
+static int t1() { P p = {{5, 6, 7}}; const P c = p; c[1] = 9; const Q q = {{{1, 2, 3}}}; return p[1] * 100 + c[1] * 10 + q[0]; }
+static int t2() { const V w = {{1, 2, 3, 4}}; unsigned u = 1; long long n = 2; return static_cast<int>(w[u] * 10 + w[n]); }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t0());
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    return static_cast<int>(h & 0x7fffffffu);
+}

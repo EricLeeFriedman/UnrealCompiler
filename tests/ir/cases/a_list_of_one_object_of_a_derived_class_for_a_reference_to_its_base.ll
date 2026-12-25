@@ -3,22 +3,9 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?D_dummy@n0@@3HA" = dso_local global i32 0, align 4
 
-define internal void @"global.init.0"() {
-L0:
-  store ptr @"??_7B@n0@@6B@", ptr @"?gD@n0@@3UD@1@A", align 8
-  store ptr @"??_7D@n0@@6B@", ptr @"?gD@n0@@3UD@1@A", align 8
-  ret void
-}
+@"?gD@n0@@3UD@1@A" = dso_local global <{ ptr, [16 x i8] }> <{ ptr @"??_7D@n0@@6B@", [16 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 8
 
-@"?gD@n0@@3UD@1@A" = dso_local global [24 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.1"() {
-L0:
-  store ptr @"??_7B@n0@@6B@", ptr @"?gB@n0@@3UB@1@A", align 8
-  ret void
-}
-
-@"?gB@n0@@3UB@1@A" = dso_local global [16 x i8] zeroinitializer, align 8
+@"?gB@n0@@3UB@1@A" = dso_local global <{ ptr, [8 x i8] }> <{ ptr @"??_7B@n0@@6B@", [8 x i8] c"\00\00\00\00\00\00\00\00" }>, align 8
 
 @"?gcD@n0@@3UD@1@B" = dso_local constant <{ ptr, [16 x i8] }> <{ ptr @"??_7D@n0@@6B@", [16 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 8
 
@@ -442,22 +429,13 @@ L0:
 
 $"??0K@n1@@QEAA@AEAUD@1@@Z" = comdat any
 
-@"??_7B@n0@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?f@B@n0@@UEAAHXZ"], comdat, align 8
-
-$"??_7B@n0@@6B@" = comdat any
-
 @"??_7D@n0@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?f@B@n0@@UEAAHXZ"], comdat, align 8
 
 $"??_7D@n0@@6B@" = comdat any
 
-define internal void @"global.init.ordered"() {
-L0:
-  call void @"global.init.0"()
-  call void @"global.init.1"()
-  ret void
-}
+@"??_7B@n0@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?f@B@n0@@UEAAHXZ"], comdat, align 8
 
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
+$"??_7B@n0@@6B@" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

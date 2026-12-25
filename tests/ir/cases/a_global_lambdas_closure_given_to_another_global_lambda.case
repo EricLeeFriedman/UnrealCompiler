@@ -1,0 +1,14 @@
+extern "C" int printf(const char*, ...);
+static auto twice = [](auto x) { return [=]() { return x * 2; }; };
+static auto sum = [](auto... x) { return (x + ... + 0); };
+static auto add = [](int x) { return x + 1; };
+static auto give = [](auto p) { return p(42); };
+static auto List = [](auto x) { return [=](auto processList) { return processList(x); }; };
+static auto l1 = List(42);
+static auto made = [](auto... xs) { return [=]() { return l1([=](auto) { return (xs + ... + 0); }); }; };
+int run() {
+    auto c = give(twice);
+    auto concat = l1(made);
+    printf("%d %d %d %d\n", c(), give(sum), give(add), concat());
+    return 0;
+}

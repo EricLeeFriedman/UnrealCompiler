@@ -1,0 +1,23 @@
+// A class whose table of virtual functions comes before its only base has the multiple inheritance model
+struct Plain { int n; int get() const { return n; } };
+struct Table : Plain { virtual ~Table(); virtual int f(int x) { return x + n; } int g(int x) { return x - n; } int own; };
+struct Below : Table { int h() { return own; } };
+using Call = int (Table::*)(int);
+using Read = int (Below::*)() const;
+unsigned long long sizes() { return sizeof(Call) * 100 + sizeof(int Table::*) * 10 + sizeof(Read); }
+int by(Table* t, Call c) { return (t->*c)(3); }
+int use(Table* t, bool other) { return by(t, other ? &Table::f : &Table::g); }
+int from_base(Below* b) { Read r = &Plain::get; return (b->*r)(); }
+template <int (Table::*F)(int)> struct Holder { static int run(Table* t) { return (t->*F)(5); } };
+int held(Table* t) { return Holder<&Table::f>::run(t) + Holder<&Table::g>::run(t); }
+struct Self : Plain { using Mine = int (Self::*)(); virtual int v(); Mine mine; };
+unsigned long long inside() { return sizeof(Self); }
+Table::~Table() {}
+int Self::v() { return 1; }
+int run() {
+    Below b;
+    b.n = 40;
+    b.own = 7;
+    int Table::*data = &Table::n;
+    return static_cast<int>(sizes() + inside()) + by(&b, &Table::f) * 3 + use(&b, true) * 5 + use(&b, false) * 7 + from_base(&b) + held(&b) + b.*data;
+}

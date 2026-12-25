@@ -1,0 +1,16 @@
+// A class or namespace named before "::" where an enumerator of that name is nearer by
+namespace M { struct Target { int v; static Target create(int k) { Target t; t.v = k; return t; } static int count; }; int Target::count = 5; enum class Kind { a = 3 }; namespace Inner { int g() { return 11; } } }
+using namespace M;
+namespace {
+enum Keys { Name = 1, Target, Kind, Inner };
+namespace P {
+int f1() { auto t = Target::create(7); return t.v; }
+int f2() { return Target::create(8).v + Target::count; }
+int f3() { return Target + static_cast<int>(Kind::a); }
+int f4() { return Inner::g(); }
+}
+int g1() { auto t = Target::create(9); return t.v; }
+}
+struct Q { static int h() { return 6; } };
+int g2() { int Q = 4; return Q + Q::h(); }
+int run() { return P::f1() + P::f2() * 10 + P::f3() * 100 + P::f4() * 1000 + g1() * 10000 + g2() * 100000; }

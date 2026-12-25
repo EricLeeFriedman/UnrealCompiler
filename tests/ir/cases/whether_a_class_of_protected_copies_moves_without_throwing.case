@@ -1,0 +1,8 @@
+// __is_nothrow_constructible of classes whose bases declare their copies protected and defaulted.
+struct G { virtual int f() = 0; int g; protected: G() = default; G(const G&) = default; G& operator=(const G&) = default; ~G() = default; };
+struct S { int* p; S(); };
+template <class T> struct C : G { T v; int f() override { return 1; } C() = default; protected: C(const C&) = default; C& operator=(const C&) = default; ~C() = default; };
+template <class T> struct B : C<T> { protected: B() = default; B(const B&) = default; B& operator=(const B&) = default; ~B() = default; };
+template <class T> struct O final : B<T> { O() = default; O(const T& v) {} template <class D> O& operator=(const D& d) { return *this; } };
+template <bool X> struct Z { static int f() { return X; } };
+int run() { return Z<__is_nothrow_constructible(O<S>, O<S>)>::f() + 10 * Z<__is_constructible(O<S>, const O<S>&)>::f() + 100 * Z<__is_constructible(O<S>, O<S>)>::f() + 1000 * Z<__is_nothrow_constructible(O<int>, O<int>)>::f(); }

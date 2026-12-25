@@ -1,0 +1,4 @@
+// Members that are arrays of characters with a string literal as their initializer in the class.
+struct H { struct S { char F[4] = "foo"; char G[11] = "first line"; char W[3] = {'a'}; int n = 2; } s; int q; H() { q = 1; } };
+struct K { struct { int z = 3; char t[6] = "hello"; } in; };
+int run() { H h; K k; return h.s.F[1] + h.s.G[9] + k.in.t[4] + h.s.F[3]; }

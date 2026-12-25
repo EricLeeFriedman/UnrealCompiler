@@ -1,0 +1,25 @@
+// A member class or enumeration specialized for one instance is that one alone, not another of the same name further in
+// ("A<int>::N" and "A<int>::C::N"), also with attributes between "struct" and its name, and in a partial specialization.
+template <class T> struct A {
+    struct N { int f() { return 1; } };
+    struct C { struct N { int f() { return 2; } }; enum class E : int { a = 3 }; };
+    enum class E : int { a = 4 };
+    struct W { int v = 1; };
+};
+template <class T> struct A<T*> { struct N { int f() { return 9; } }; };
+template <> struct A<int>::N { int f() { return 5; } };
+template <> struct A<char>::C::N { int f() { return 6; } };
+template <> enum class A<short>::E : int { a = 7 };
+template <> enum class A<long>::C::E : int { a = 8 };
+template <> struct A<int*>::N { int f() { return 3; } };
+template <> struct alignas(16) A<int>::W { int v = 3; };
+template <> struct __declspec(align(32)) A<char>::W { int v = 5; };
+template <class T> int all() {
+    return typename A<T>::N{}.f() * 1000 + typename A<T>::C::N{}.f() * 100 + (int)A<T>::E::a * 10 + (int)A<T>::C::E::a;
+}
+template <class T> int wide() { return typename A<T>::W{}.v + (int)sizeof(typename A<T>::W) * 10; }
+int run() {
+    if (A<int*>::N{}.f() != 3 || A<char*>::N{}.f() != 9) return -1;
+    if (wide<int>() != 163 || wide<char>() != 325 || wide<long>() != 41) return -2;
+    return all<int>() + all<char>() * 3 + all<short>() * 7 + all<long>() * 11;
+}

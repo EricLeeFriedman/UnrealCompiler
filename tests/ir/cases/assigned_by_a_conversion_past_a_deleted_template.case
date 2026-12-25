@@ -1,0 +1,8 @@
+// What a class is assigned from by a conversion, where a deleted template operator= does not take it
+template <class A, class B> struct same { static constexpr bool value = false; }; template <class A> struct same<A, A> { static constexpr bool value = true; };
+template <bool B, class T> struct en {}; template <class T> struct en<true, T> { typedef T type; };
+struct Str { const char* p; Str(const char* q) : p(q) {} Str(const Str& o) : p(o.p) {} };
+struct Ref { const char* d; Ref() : d(nullptr) {} Ref(const char* p) : d(p) {} Ref(const Str& s) : d(s.p) {} Ref(decltype(nullptr)) = delete;
+  template <class T> typename en<same<T, Str>::value, Ref>::type& operator=(T&& s) = delete; };
+struct Other {};
+int run() { Str s("abc"); Ref r; r = s; return r.d[1] + 1000 * ((__is_assignable(Ref&, Str&) ? 1 : 0) + (__is_assignable(Ref&, const Str&) ? 2 : 0) + (__is_assignable(Ref&, Str) ? 4 : 0) + (__is_assignable(Ref&, const char*) ? 8 : 0) + (__is_assignable(Ref&, Other) ? 16 : 0) + (__is_assignable(Ref&, Ref&) ? 32 : 0)+ (__is_assignable(Ref&, int) ? 64 : 0)); }

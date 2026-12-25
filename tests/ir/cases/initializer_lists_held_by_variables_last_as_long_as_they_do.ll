@@ -3,24 +3,9 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?v@@3HA" = dso_local global i32 7, align 4
 
+@"?one@@3US@@A" = dso_local global <{ [8 x i8], ptr, ptr }> <{ [8 x i8] c"\04\00\00\00\00\00\00\00", ptr @"?$RT1@one@@3US@@A", ptr getelementptr (i8, ptr @"?$RT1@one@@3US@@A", i64 8) }>, align 8
+
 define internal void @"global.init.0"() {
-L0:
-  call void @llvm.memset.p0.i64(ptr align 8 @"?one@@3US@@A", i8 0, i64 24, i1 false)
-  store i32 4, ptr @"?one@@3US@@A", align 4
-  %t0 = getelementptr inbounds i8, ptr @"?one@@3US@@A", i64 8
-  store i32 5, ptr @"?$RT1@one@@3US@@A", align 4
-  %t1 = getelementptr inbounds i8, ptr @"?$RT1@one@@3US@@A", i64 4
-  store i32 6, ptr %t1, align 4
-  store ptr @"?$RT1@one@@3US@@A", ptr %t0, align 8
-  %t2 = getelementptr inbounds i8, ptr %t0, i64 8
-  %t3 = getelementptr inbounds i8, ptr @"?$RT1@one@@3US@@A", i64 8
-  store ptr %t3, ptr %t2, align 8
-  ret void
-}
-
-@"?one@@3US@@A" = dso_local global [24 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.1"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 8 @"?dyn@@3US@@A", i8 0, i64 24, i1 false)
   store i32 4, ptr @"?dyn@@3US@@A", align 4
@@ -39,7 +24,7 @@ L0:
 
 @"?dyn@@3US@@A" = dso_local global [24 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.2"() {
+define internal void @"global.init.1"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 8 @"?arr@@3PAUS@@A", i8 0, i64 48, i1 false)
   call void @llvm.memset.p0.i64(ptr align 8 @"?arr@@3PAUS@@A", i8 0, i64 24, i1 false)
@@ -67,7 +52,7 @@ L0:
 
 @"?arr@@3PAUS@@A" = dso_local global [48 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.3"() {
+define internal void @"global.init.2"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 8 @"?$RT1@ls@@3V?$initializer_list@US@@@std@@A", i8 0, i64 24, i1 false)
   store i32 1, ptr @"?$RT1@ls@@3V?$initializer_list@US@@@std@@A", align 4
@@ -98,7 +83,7 @@ L0:
 
 @"?ls@@3V?$initializer_list@US@@@std@@A" = dso_local global [16 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.4"() {
+define internal void @"global.init.3"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 8 @"?nest@@3UD@@A", i8 0, i64 32, i1 false)
   call void @llvm.memset.p0.i64(ptr align 8 @"?nest@@3UD@@A", i8 0, i64 24, i1 false)
@@ -119,7 +104,7 @@ L0:
 
 @"?nest@@3UD@@A" = dso_local global [32 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.5"() {
+define internal void @"global.init.4"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 8 @"?based@@3UB@@A", i8 0, i64 32, i1 false)
   call void @llvm.memset.p0.i64(ptr align 8 @"?based@@3UB@@A", i8 0, i64 24, i1 false)
@@ -140,24 +125,9 @@ L0:
 
 @"?based@@3UB@@A" = dso_local global [32 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.6"() {
-L0:
-  call void @llvm.memset.p0.i64(ptr align 8 @"?cs@@3US@@B", i8 0, i64 24, i1 false)
-  store i32 4, ptr @"?cs@@3US@@B", align 4
-  %t0 = getelementptr inbounds i8, ptr @"?cs@@3US@@B", i64 8
-  store i32 5, ptr @"?$RT1@cs@@3US@@B", align 4
-  %t1 = getelementptr inbounds i8, ptr @"?$RT1@cs@@3US@@B", i64 4
-  store i32 6, ptr %t1, align 4
-  store ptr @"?$RT1@cs@@3US@@B", ptr %t0, align 8
-  %t2 = getelementptr inbounds i8, ptr %t0, i64 8
-  %t3 = getelementptr inbounds i8, ptr @"?$RT1@cs@@3US@@B", i64 8
-  store ptr %t3, ptr %t2, align 8
-  ret void
-}
+@"?cs@@3US@@B" = internal constant <{ [8 x i8], ptr, ptr }> <{ [8 x i8] c"\04\00\00\00\00\00\00\00", ptr @"?$RT1@cs@@3US@@B", ptr getelementptr (i8, ptr @"?$RT1@cs@@3US@@B", i64 8) }>, align 8
 
-@"?cs@@3US@@B" = internal global [24 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.7"() {
+define internal void @"global.init.5"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 8 @"?ks@@3US@@B", i8 0, i64 24, i1 false)
   store i32 3, ptr @"?ks@@3US@@B", align 4
@@ -175,7 +145,7 @@ L0:
 
 @"?ks@@3US@@B" = internal global [24 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.9"() {
+define internal void @"global.init.7"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 8 @"?held@H@@2US@@A", i8 0, i64 24, i1 false)
   store i32 1, ptr @"?held@H@@2US@@A", align 4
@@ -195,7 +165,7 @@ L0:
 
 @"?live@E@@2HA" = dso_local global i32 0, align 4
 
-define internal void @"global.init.10"() {
+define internal void @"global.init.8"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 8 @"?se@@3USE@@A", i8 0, i64 16, i1 false)
   %t0 = call ptr @"??0E@@QEAA@H@Z"(ptr @"?$RT1@se@@3USE@@A", i32 1)
@@ -211,7 +181,7 @@ L0:
 
 @"?se@@3USE@@A" = dso_local global [16 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.11"() {
+define internal void @"global.init.9"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 8 @"?rr@@3URR@@A", i8 0, i64 8, i1 false)
   %t0 = call i32 @"?f@@YAHH@Z"(i32 1)
@@ -228,7 +198,7 @@ L0:
 
 @"?rr@@3URR@@A" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.12"() {
+define internal void @"global.init.10"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 8 @"?pp@@3UP@@A", i8 0, i64 32, i1 false)
   store ptr @.str.0, ptr @"?$RT1@pp@@3UP@@A", align 8
@@ -262,7 +232,7 @@ L0:
 
 @"?pp@@3UP@@A" = dso_local global [32 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.13"() {
+define internal void @"global.init.11"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 8 @"?$RT1@ref@@3AEBUS@@EB", i8 0, i64 24, i1 false)
   store i32 4, ptr @"?$RT1@ref@@3AEBUS@@EB", align 4
@@ -283,7 +253,7 @@ L0:
 
 @"?ref@@3AEBUS@@EB" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.14"() {
+define internal void @"global.init.12"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 8 @"?$RT1@ref2@@3AEBUS@@EB", i8 0, i64 24, i1 false)
   store i32 4, ptr @"?$RT1@ref2@@3AEBUS@@EB", align 4
@@ -304,7 +274,7 @@ L0:
 
 @"?ref2@@3AEBUS@@EB" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.15"() {
+define internal void @"global.init.13"() {
 L0:
   %m0 = alloca [16 x i8], align 8
   %m1 = alloca [8 x i8], align 4
@@ -2071,15 +2041,13 @@ L0:
   call void @"global.init.3"()
   call void @"global.init.4"()
   call void @"global.init.5"()
-  call void @"global.init.6"()
   call void @"global.init.7"()
+  call void @"global.init.8"()
   call void @"global.init.9"()
   call void @"global.init.10"()
   call void @"global.init.11"()
   call void @"global.init.12"()
   call void @"global.init.13"()
-  call void @"global.init.14"()
-  call void @"global.init.15"()
   ret void
 }
 
@@ -2093,7 +2061,7 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @.str.1 = private unnamed_addr constant [3 x i8] c"cd\00", align 1
 
-@"?$RT1@one@@3US@@A" = internal global [8 x i8] zeroinitializer, align 4
+@"?$RT1@one@@3US@@A" = internal global [8 x i8] c"\05\00\00\00\06\00\00\00", align 4
 
 @"?$RT1@dyn@@3US@@A" = internal global [8 x i8] zeroinitializer, align 4
 
@@ -2113,11 +2081,13 @@ $"?$RT1@ls@@3V?$initializer_list@US@@@std@@A" = comdat any
 
 @"?$RT1@based@@3UB@@A" = internal global [8 x i8] zeroinitializer, align 4
 
-@"?$RT1@cs@@3US@@B" = internal global [8 x i8] zeroinitializer, align 4
+@"?$RT1@cs@@3US@@B" = internal global [8 x i8] c"\05\00\00\00\06\00\00\00", align 4
 
 @"?$RT1@ks@@3US@@B" = internal global [8 x i8] zeroinitializer, align 4
 
-@"?$RT1@inl@H@@2US@@A" = internal global [8 x i8] zeroinitializer, align 4
+$"?$RT1@inl@H@@2US@@A" = comdat any
+
+@"?$RT1@inl@H@@2US@@A" = linkonce_odr dso_local global [8 x i8] zeroinitializer, comdat, align 4
 
 define linkonce_odr dso_local void @"??__E?inl@H@@2US@@A@@YAXXZ"() comdat {
 L0:
@@ -2163,7 +2133,9 @@ $"?inl@H@@2US@@A" = comdat any
 
 @"?$RT1@hv2@@3UHW@@A" = internal global [8 x i8] zeroinitializer, align 4
 
-@"?$RT1@held@?$TH@H@@2US@@A" = internal global [8 x i8] zeroinitializer, align 4
+$"?$RT1@held@?$TH@H@@2US@@A" = comdat any
+
+@"?$RT1@held@?$TH@H@@2US@@A" = linkonce_odr dso_local global [8 x i8] zeroinitializer, comdat, align 4
 
 define linkonce_odr dso_local void @"??__E?held@?$TH@H@@2US@@A@@YAXXZ"() comdat {
 L0:
@@ -2187,7 +2159,9 @@ $"?held@?$TH@H@@2US@@A" = comdat any
 
 @"?held@?$TH@H@@2US@@A" = linkonce_odr dso_local global [24 x i8] zeroinitializer, comdat, align 8
 
-@"?$RT1@?$vt@$02@@3US@@A" = internal global [8 x i8] zeroinitializer, align 4
+$"?$RT1@?$vt@$02@@3US@@A" = comdat any
+
+@"?$RT1@?$vt@$02@@3US@@A" = linkonce_odr dso_local global [8 x i8] zeroinitializer, comdat, align 4
 
 define linkonce_odr dso_local void @"??__E?$vt@$02@@3US@@A@@YAXXZ"() comdat {
 L0:

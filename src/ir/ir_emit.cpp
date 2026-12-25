@@ -11007,11 +11007,17 @@ Val assign_expr(Emit* e, u32 node) {
         if (layout != nullptr) {
             if (e->s->p->nodes.data[n.last].kind == NodeKind::InitList) {
                 // "x = {a, b}": a temporary of the class made from the list, and that is copied.
-                Str made = temp_slot(e, layout->size, layout->align);
+                // ("x = {y}" of an object of its class, lvalue, taken by "const T&": y itself is what is assigned from.)
+                const u32 only = p->nodes.data[n.last].first;
+                Expr one = only != 0 && p->nodes.data[only].next == 0 && p->nodes.data[only].kind != NodeKind::InitList ? body_expr(&e->typer, only) : Expr{};
+                const bool itself = one.type != 0 && one.category == kLvalue && canonical(s, one.type & ~kQualMask) == canonical(s, to.type & ~kQualMask) && !body_assignment_moves(&e->typer, node);
+                Str made = itself ? expr(e, only).text : temp_slot(e, layout->size, layout->align);
                 if (e->why != nullptr) return Val{};
-                construct_into(e, to.type & ~kQualMask, n.last, true, made);
-                if (e->why != nullptr) return Val{};
-                push_temp(e, made, to.type & ~kQualMask);
+                if (!itself) {
+                    construct_into(e, to.type & ~kQualMask, n.last, true, made);
+                    if (e->why != nullptr) return Val{};
+                    push_temp(e, made, to.type & ~kQualMask);
+                }
                 Val target = expr(e, n.first);
                 if (e->why != nullptr) return Val{};
                 if (!target.is_lvalue) return fail(e, "an assignment to this");
@@ -19883,6 +19889,14 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             args[argc++] = init;
         }
     }
+    // ("T x({a, b})" where a copy or move constructor is chosen for the braces: x is made from them, with no temporary and no copy.)
+    if (argc == 1 && r.list_element == 0 && !part && !delegate && p->nodes.data[args[0]].kind == NodeKind::InitList && (init == 0 || p->nodes.data[init].kind != NodeKind::InitList) &&
+        takes_own_class(s, r.decl, r.inst, type)) {
+        construct_into(e, type, args[0], false, to);
+        return;
+    }
+    u32* list_items = nullptr;  // what the braces hold, for a constructor from a std::initializer_list
+    u32 list_count = 0;
     if (r.list_element != 0) {
         // ("T({a, b})": the list's elements, as "T{a, b}" gives them. Not "T{{a, b}}", whose
         // one element is made from {a, b}.)
@@ -19894,15 +19908,19 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             u32* items = count <= kMaxCallArgs ? args : static_cast<u32*>(arena_push(e->scratch, u64{count} * sizeof(u32), alignof(u32)));
             u32 at = 0;
             for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next) items[at++] = item;
+            list_items = items;
+            list_count = count;
+        } else {
+            list_items = args;
+            list_count = argc;
+        }
+        // (One the class inherits from its base takes the base's part, and the class is finished after it: below.)
+        if (tag_key(s, home_scope(p, r.decl).owner) == tag_key(s, canonical_type(s, type).a)) {
             e->part_call = part;
             e->delegate_call = delegate;
-            list_constructed(e, r, items, count, to);
+            list_constructed(e, r, list_items, list_count, to);
             return;
         }
-        e->part_call = part;
-        e->delegate_call = delegate;
-        list_constructed(e, r, args, argc, to);
-        return;
     }
     // (Or that argument the one element of a pack, "::new (p) T(std::forward<Args>(args)...)"
     // in std::construct_at: its pattern, for that element.)
@@ -20082,7 +20100,11 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             e->inherited = &call;
             e->args_in_order = braced;
             const bool has_virtual = plain_layout(s, at)->vbase_count != 0;
-            emit_call(e, 0, r.decl, r.inst, 0, false, args, argc, false, offset_address(e, to, offset));
+            if (list_items != nullptr) {
+                list_constructed(e, r, list_items, list_count, offset_address(e, to, offset));
+            } else {
+                emit_call(e, 0, r.decl, r.inst, 0, false, args, argc, false, offset_address(e, to, offset));
+            }
             made_base(e, to, offset, at, has_virtual);
             while (depth != 0 && e->why == nullptr) {
                 --depth;
@@ -20100,6 +20122,10 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     }
     e->part_call = part;
     e->delegate_call = delegate;
+    if (list_items != nullptr) {
+        list_constructed(e, r, list_items, list_count, to);
+        return;
+    }
     e->args_in_order = braced;
     emit_call(e, 0, r.decl, r.inst, 0, false, args, argc, false, to);
 }

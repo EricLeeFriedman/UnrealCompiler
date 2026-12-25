@@ -5665,6 +5665,36 @@ static void report_uncaptured(Typer* t, const Node& n, u32 decl) {
     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured);
 }
 
+// A non-static member of the class around a lambda, named in it with no object, where the lambda
+// captures no "this": "[]{ return Health; }", "[x]{ Destroy(); }".
+static void report_this_uncaptured(Typer* t, const Node& n, u32 decl) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (t->lambda_count == 0 || decl == 0 || decl >= p->decls.count || t->in_template || t->body_inst != 0 || t->judging || s->unevaluated != 0 || p->lang_c) return;
+    const Decl& d = p->decls.data[decl];
+    if ((d.kind != DeclKind::Field && d.kind != DeclKind::Function) || d.name == 0 || d.name >= kNameSpecial || (d.flags & kDeclFriend)) return;
+    if ((n.extra != 0 && n.extra != n.tok) || d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return;
+    if (d.kind == DeclKind::Function) {
+        u32 steps = 0;
+        for (u32 x = decl; x != 0; x = p->decls.data[x].prev_named) {
+            if (p->decls.data[x].scope != d.scope) continue;
+            if (++steps > 64 || p->decls.data[x].kind != DeclKind::Function || is_static_member(s, x)) return;
+        }
+    }
+    const u32 owner = p->scopes.data[d.scope].owner;
+    for (u32 i = t->lambda_count; i > 0; --i) {
+        const u32 lambda = t->lambdas[i - 1];
+        const u32 open = p->nodes.data[lambda].tok;
+        if (!token_in_lambda(s, lambda, n.tok)) continue;
+        if (owner == 0 || p->decls.data[owner].tok > open) return;  // (a class of the lambda's own)
+        bool captured = capture_mode(s, lambda, 0) != 0;
+        for (u32 tok = open + 1, end = skip_group(s, open, p->toks.count); tok < end && !captured; ++tok) captured = kw_at(s, tok) == Kw::this_;
+        if (captured) continue;
+        if (!in_unevaluated_words(s, n.tok)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured);
+        return;
+    }
+}
+
 // The operand of "return x;", "throw x;", "delete x;" or "x;" in a lambda's body, which is a
 // name alone, or one in braces or parentheses: nothing else types it as written.
 static void report_uncaptured_operand(Typer* t, u32 node, u32 depth) {
@@ -5809,6 +5839,7 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     }
     report_enclosing_local(t, n, decl);
     report_uncaptured(t, n, decl);
+    report_this_uncaptured(t, n, decl);
     t->use_tok = n.tok;
     Expr named = decl_expr(t, decl, inst, depth);
     t->use_tok = 0;
@@ -6854,6 +6885,8 @@ u32 member_qualifier_start(Sema* s, u32 after) {
 
 static u32 closure_param_count(const Typer* t, QualType closure);
 
+static bool range_has_member(Sema* s, const Expr& over, Str word);
+
 namespace {
 
 // The class that a member access names its member in, "this->_Base::fetch_add(x)" (a base of the object's class), into `cls`: only a
@@ -7033,6 +7066,7 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
 }
 
 static bool checked_here(Typer* t);
+u32 std_class_template(Sema* s, Str name);
 static bool plain_class(Sema* s, QualType type);
 static void report_class_not_made(Typer* t, QualType to, u32 value_node, const Expr& value, bool returned);
 static void report_condition(Typer* t, u32 node, bool integral);
@@ -7073,12 +7107,78 @@ static void report_uncalled_member(Typer* t, const Node& n, u32 decl) {
 }
 
 // "for (int32 x : Names)": the element, of an array or behind a pointer "begin" gives, must convert to the variable's type.
+// What a range-based for is over that nothing gives a "begin" for: a number, a pointer to one or to a
+// class, or a class with no such member where no function of the name is declared at all.
+static void report_no_range(Typer* t, const RangeFor& r) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (r.range == 0 || p->nodes.data[r.range].kind == NodeKind::InitList || r.over.type == 0 || is_unresolved(s, r.over.type)) return;
+    const Type c = canonical_type(s, r.over.type);
+    bool none = c.kind == TypeKind::Builtin && c.builtin != Builtin::Void;
+    StrId id = {};
+    const bool free_begin = strtab_find(&p->pp->session->idents, str_lit("begin"), &id) && sema_name_is_declared(s, id.value) && !sema_name_only_in_classes(s, id.value);
+    if (c.kind == TypeKind::Pointer) none = !free_begin;
+    if (c.kind == TypeKind::Record && c.d == 0 && c.a != 0 && !decl_is_dependent(s, c.a) && !never_defined_class(s, r.over.type)) {
+        none = !free_begin && !range_has_member(s, r.over, str_lit("begin")) && !range_has_member(s, r.over, str_lit("end"));
+    }
+    if (none) sema_report(s, p->nodes.data[r.range].tok, DiagSeverity::Error, DiagCode::NoRange);
+}
+
+// "auto [a, b] = x;" where x has not that many parts: an array of another size, a number or a pointer,
+// or a class (with no base, no anonymous member and no tuple_size) with another number of members.
+static void report_bindings(Typer* t, u32 whole) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (!checked_here(t) || p->lang_c) return;
+    u32 count = 0;
+    while (whole + 1 + count < p->decls.count && p->decls.data[whole + 1 + count].kind == DeclKind::Binding) ++count;
+    // (Not where its initializer names one of them, "auto [a] = a;", which typing would go round and round.)
+    bool past_names = false;
+    for (u32 tok = p->decls.data[whole].tok, steps = 0; count != 0 && tok < p->toks.count && !tok_is(s, tok, Tok::Semi); ++tok) {
+        if (++steps > 256) return;
+        past_names = past_names || tok_is(s, tok, Tok::RSquare);
+        const PpToken& word = tok_at(s, tok);
+        for (u32 i = 0; past_names && word.kind == Tok::Identifier && i < count; ++i) {
+            if (word.ident == p->decls.data[whole + 1 + i].name) return;
+        }
+    }
+    const QualType declared = count != 0 ? body_auto_type(t, whole) : 0;
+    if (declared == 0 || is_unresolved(s, declared)) return;
+    Type c = canonical_type(s, declared);
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, c.a);
+    bool wrong = false;
+    if (c.kind == TypeKind::Array) {
+        wrong = !(c.flags & kTypeIncomplete) && c.b != count;
+    } else if (c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum) {
+        wrong = true;
+    } else if (c.kind == TypeKind::Record && c.d == 0 && c.a != 0 && !decl_is_dependent(s, c.a) && std_class_template(s, str_lit("tuple_size")) == 0) {
+        u32 def = 0;
+        u32 env = 0;
+        Why why = Why::None;
+        const BaseSpec* bases = nullptr;
+        u32 base_count = 0;
+        if (!class_pattern(s, c.a, c.d, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why) || base_count != 0) return;
+        u32 members = 0;
+        for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+            if (p->decls.data[child].kind != DeclKind::Field) continue;
+            if (p->decls.data[child].name == 0) return;
+            ++members;
+        }
+        wrong = members != count;
+    }
+    if (wrong) sema_report(s, p->decls.data[whole].tok, DiagSeverity::Error, DiagCode::BindingCount);
+}
+
 static void report_range_element(Typer* t, u32 node) {
     Sema* s = t->s;
     const Parser* p = s->p;
     if (!checked_here(t) || p->lang_c) return;
     RangeFor r = {};
-    if (!body_range_for(t, node, &r) || r.iterator == 0 || is_unresolved(s, r.iterator)) return;
+    if (!body_range_for(t, node, &r)) {
+        report_no_range(t, r);
+        return;
+    }
+    if (r.iterator == 0 || is_unresolved(s, r.iterator)) return;
     const Type it = canonical_type(s, r.iterator);
     if (it.kind != TypeKind::Pointer || p->decls.data[r.variable].kind != DeclKind::Var) return;
     const QualType made = decl_type(s, r.variable, 0);
@@ -10163,7 +10263,9 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             const Type ft = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
             for (u32 i = 0; i < listed && certain && ft.kind == TypeKind::Function && i < ft.c; ++i) {
                 const Expr a = arg_type(i);
-                if (a.type == 0 || a.is_list || is_unresolved(s, a.type) || canonical_type(s, a.type).kind != TypeKind::Record) continue;
+                if (a.type == 0 || a.is_list || is_unresolved(s, a.type)) continue;
+                const Type given = canonical_type(s, a.type);
+                if (given.kind != TypeKind::Record && !(given.kind == TypeKind::Enum && expr_is_scoped_enum(s, given))) continue;
                 const QualType param = s->type_lists.data[ft.b + i];
                 if (!is_unresolved(s, param) && expr_converts(s, a, canonical(s, param)) == 0) certain = false;
             }
@@ -10208,9 +10310,10 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 for (u32 i = 0; i < argc; ++i) report_instance_argument_base(t, target->tok, fn, inst, i, arg_type(i));
             }
             judge_chosen(t, fn);
+            if (target->kind == NodeKind::Name) report_this_uncaptured(t, *target, fn);
             report_member_access(t, *target, fn, depth);
             report_deprecated_use(t, target->tok, fn);
-            if (object_or_null != nullptr && inst == 0 && written_less == 0) report_object_call(t, target->tok, fn, 0, object_quals, object_category);
+            if (object_or_null != nullptr && written_less == 0) report_object_call(t, target->tok, fn, inst, object_quals, object_category);
             note_callee(s, node_key(t, node), fn, inst);
             return call_result(s, fn, inst);
         }
@@ -10652,10 +10755,11 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     // (The function chosen is a private member function and this code is not in its class or a friend: an error. This is the
     // function overload resolution picked, not the first one found by name.)
     if (r.kind == Overload::Chosen) {
+        if (target->kind == NodeKind::Name) report_this_uncaptured(t, *target, r.decl);
         report_member_access(t, *target, r.decl, depth);
         report_deprecated_use(t, target->tok, r.decl);
     }
-    if (r.kind == Overload::Chosen && object_or_null != nullptr) report_object_call(t, target->tok, r.decl, 0, object_quals, object_category);
+    if (r.kind == Overload::Chosen && object_or_null != nullptr) report_object_call(t, target->tok, r.decl, r.inst, object_quals, object_category);
     if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
     if (r.kind != Overload::Chosen) s->callees.put(node_key(t, node), (u64{0xFFFFFFFFu} << 32) | r.why);
     if (r.kind == Overload::Chosen && r.value.category == kPrvalue && r.value.type != 0 && !is_unresolved(s, r.value.type) && canonical_type(s, r.value.type).kind == TypeKind::Function) {
@@ -15797,6 +15901,14 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 if (quick.type != 0 && chosen) {
                     judge_chosen(t, chosen_decl);
                     report_object_call(t, n.tok, chosen_decl, chosen_inst, qt_quals(canonical(s, object.type)), object.category);
+                    // (An enum class is no index of a class template's "operator[](int)": no conversion makes it one.)
+                    const Type given = index.type != 0 && !is_unresolved(s, index.type) ? canonical_type(s, index.type) : Type{};
+                    if (chosen_inst != 0 && checked_here(t) && given.kind == TypeKind::Enum && expr_is_scoped_enum(s, given)) {
+                        const QualType made = decl_type(s, chosen_decl, chosen_inst);
+                        const Type ft = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
+                        if (ft.kind == TypeKind::Function && ft.c == 1 && !is_unresolved(s, s->type_lists.data[ft.b]) &&
+                            expr_converts(s, index, canonical(s, s->type_lists.data[ft.b])) == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+                    }
                 }
                 if ((quick.type != 0 && chosen) || index.type == 0) return quick;
                 u32 own = 0;
@@ -24472,8 +24584,39 @@ static void check_definition_complete(Sema* s, u32 decl) {
     for (u32 param = d.first_child; param != 0; param = p->decls.data[param].next) {
         if (p->decls.data[param].kind != DeclKind::Param) continue;
         const QualType of = decl_type(s, param, 0);
-        if (of == 0 || is_unresolved(s, of) || canonical_type(s, of).kind != TypeKind::Record || !never_defined_class(s, of)) continue;
-        sema_report(s, p->decls.data[param].tok, DiagSeverity::Error, DiagCode::IncompleteObject);
+        if (of == 0 || is_unresolved(s, of) || canonical_type(s, of).kind != TypeKind::Record) continue;
+        if (never_defined_class(s, of)) {
+            sema_report(s, p->decls.data[param].tok, DiagSeverity::Error, DiagCode::IncompleteObject);
+            continue;
+        }
+        const Type c = canonical_type(s, of);
+        if (c.a != 0 && !decl_is_dependent(s, c.a) && class_is_abstract(s, canonical(s, type_record(s, tag_key(s, c.a), c.d)) & ~kQualMask)) {
+            sema_report(s, p->decls.data[param].tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
+        }
+    }
+}
+
+// The "case" values of a switch over `over` (not those of a switch in it): one of another type than a
+// scoped enumeration's switch is on, or a scoped enumerator in a switch on a number.
+static void report_case_values(Typer* t, const Expr& over, u32 node, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (!checked_here(t) || p->lang_c || over.type == 0 || is_unresolved(s, over.type)) return;
+    const Type on = canonical_type(s, over.type);
+    for (; node != 0 && depth < 40; node = p->nodes.data[node].next) {
+        const Node& n = p->nodes.data[node];
+        if (n.kind == NodeKind::Switch) continue;
+        if (n.kind == NodeKind::Case && n.first != 0) {
+            const Expr value = type_expr(t, n.first, 0);
+            if (value.type != 0 && !is_unresolved(s, value.type)) {
+                const Type c = canonical_type(s, value.type);
+                const bool scoped_on = on.kind == TypeKind::Enum && expr_is_scoped_enum(s, on);
+                const bool wrong = scoped_on ? ((c.kind == TypeKind::Enum && c.a != on.a) || c.kind == TypeKind::Builtin)
+                                             : (on.kind == TypeKind::Builtin && c.kind == TypeKind::Enum && expr_is_scoped_enum(s, c));
+                if (wrong) sema_report(s, p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+            }
+        }
+        report_case_values(t, over, n.first, depth + 1);
     }
 }
 
@@ -24482,6 +24625,12 @@ static void check_conditions(Sema* s, Typer* t, u32 node, u32 depth) {
     const Parser* p = s->p;
     for (; node != 0; node = p->nodes.data[node].next) {
         const Node& n = p->nodes.data[node];
+        if (n.kind == NodeKind::DeclStmt) {
+            for (u32 var = n.ref; var < n.extra; ++var) {
+                if (p->decls.data[var].kind == DeclKind::Decomposition && p->decls.data[var].parent == n.last) report_bindings(t, var);
+            }
+            continue;
+        }
         switch (n.kind) {
             case NodeKind::If:
                 if (n.op != 0) continue;  // (if constexpr, if consteval)
@@ -24495,7 +24644,12 @@ static void check_conditions(Sema* s, Typer* t, u32 node, u32 depth) {
                 break;
             }
             case NodeKind::Do: if (n.first != 0) report_condition(t, p->nodes.data[n.first].next, false); break;
-            case NodeKind::Switch: report_condition(t, (n.reserved & 1) && n.first != 0 ? p->nodes.data[n.first].next : n.first, true); break;
+            case NodeKind::Switch: {
+                const u32 condition = (n.reserved & 1) && n.first != 0 ? p->nodes.data[n.first].next : n.first;
+                report_condition(t, condition, true);
+                if (condition != 0 && p->nodes.data[condition].kind != NodeKind::DeclStmt) report_case_values(t, type_expr(t, condition, 0), p->nodes.data[condition].next, 0);
+                break;
+            }
             case NodeKind::Body: case NodeKind::Compound: case NodeKind::RangeFor: case NodeKind::Label: case NodeKind::Case:
             case NodeKind::Default: case NodeKind::Try: case NodeKind::Handler: case NodeKind::SehTry: case NodeKind::SehExcept: case NodeKind::SehFinally: break;
             default: continue;

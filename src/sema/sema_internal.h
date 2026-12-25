@@ -1597,7 +1597,8 @@ enum class Bound : u8 {
 u32 class_converter(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too, Bound bound);
 bool class_conversion_deleted(Sema* s, QualType object, QualType to, bool explicit_too);
 // The constructor or conversion function that `value` is converted to `to` by, implicitly or, `explicit_too`, not: 0 where none is or it
-// is not told. `deleted`: it certainly is one declared "= delete", which may not be the one returned.
+// is not told. `deleted`: it certainly is one declared "= delete", which may not be the one returned, or a constructor and a
+// conversion function make it alike.
 u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too, bool* deleted);
 bool class_conversion_ambiguous(Sema* s, QualType from, QualType to);
 // Whether an object of a class is certainly converted to `to`, a number, an enumeration, a pointer or an lvalue reference to
@@ -1613,7 +1614,7 @@ bool class_gives_no(Sema* s, const Expr& object, QualType to);
 // Whether the field `decl` is a "__declspec(property(...))".
 bool field_is_property(Sema* s, u32 decl);
 // Whether "T x = object;" of a class T is ambiguous: a constructor of T and a conversion function of the object's class make it, and
-// neither is better.
+// neither is better. The same of "const T& x = object;" and "T&& x = object;".
 bool class_made_two_ways(Sema* s, const Expr& object, QualType to);
 u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst);
 u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, u32* inst);

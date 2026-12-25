@@ -1640,6 +1640,7 @@ static Answer converts_unchecked(Sema* s, QualType from, QualType to, Why* why) 
             // that reference type is judged.
             Expr value = expr_of_declared(s, from, false);
             int judged = value.type != 0 ? expr_converts(s, value, ct) : -1;
+            if (judged == 1 && class_made_two_ways(s, value, ct)) return Answer::No;
             return judged < 0 ? Answer::Unknown : answer(judged == 1);
         }
         if (tt.kind == TypeKind::LValueRef && !const_ref) return Answer::No;
@@ -2519,6 +2520,7 @@ Answer assignable_by_conversion(Sema* s, QualType cls, QualType source) {
         bool templates = false;
         u32 facts = 0;
         if (assignment_members(s, cls, &declares, &can_move, &templates) && !declares) {
+            if (class_made_two_ways(s, operands[1], type_reference(s, cls | kQualConst, false))) return Answer::No;
             if (expr_converts(s, operands[1], cls) == 1) return class_assignable(s, cls, 0, true, false, 0, false) == Answer::Yes ? Answer::Yes : Answer::Unknown;
             if (class_facts(s, c.a, c.d, &facts, &why, 0) && !(facts & (kClassUnknown | kClassDeletedCopy | kClassReferenceOrConst | kClassMoveNoCopyAssign)) &&
                 converts(s, source, cls, &why) == Answer::No) {

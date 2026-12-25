@@ -7890,7 +7890,12 @@ bool class_made_two_ways(Sema* s, const Expr& object, QualType to) {
     const Parser* p = s->p;
     if (object.type == 0 || object.is_list || is_unresolved(s, object.type)) return false;
     const Type from = canonical_type(s, object.type);
-    const Type made = canonical_type(s, to);
+    const Type wanted = canonical_type(s, to);
+    // (A reference is bound to an object made alike, unless a conversion function returns what it can refer to.)
+    const bool binds = wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef;
+    if (binds) to = canonical(s, wanted.a);
+    if (wanted.kind == TypeKind::LValueRef && (qt_quals(to) & (kQualConst | kQualVolatile)) != kQualConst) return false;
+    const Type made = binds ? type_of(s, to) : wanted;
     const u32 quals = qt_quals(canonical(s, object.type));
     if (from.kind != TypeKind::Record || made.kind != TypeKind::Record || (quals & kQualVolatile)) return false;
     if (from.a == made.a && from.d == made.d) return false;
@@ -7908,6 +7913,10 @@ bool class_made_two_ways(Sema* s, const Expr& object, QualType to) {
         if (given.type == 0) return false;
         const Type gt = canonical_type(s, given.type);
         if (gt.kind != TypeKind::Record) continue;
+        if (binds && canonical_type(s, found[i].target).kind == TypeKind::LValueRef) {
+            if (wanted.kind == TypeKind::RValueRef) continue;
+            return false;
+        }
         if (gt.a != made.a || gt.d != made.d || only != nullptr || found[i].repeated) return false;
         only = &found[i];
     }
@@ -8020,6 +8029,11 @@ u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too,
             bool derived = false;
             Why why = Why::None;
             if ((oc.a == tc.a && oc.d == tc.d) || !is_base_of(s, Entity{tc.a, tc.d}, Entity{oc.a, oc.d}, &derived, &why, 0) || derived) return 0;
+        }
+        // (By a constructor and a conversion function that take it alike: chosen, then ill-formed.)
+        if (!explicit_too && class_made_two_ways(s, value, to)) {
+            *deleted = true;
+            return 0;
         }
         const OverloadResult made = constructors_for(s, target, &value, 1, !explicit_too, false, false);
         // (Its copy constructor, by a conversion function to it: that one is looked for below.)

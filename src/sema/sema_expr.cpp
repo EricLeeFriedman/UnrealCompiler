@@ -9533,7 +9533,10 @@ static bool report_ambiguous_conversion(Typer* t, u32 tok, const Expr& object, Q
     Sema* s = t->s;
     if (s->p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return false;
     if (object.type == 0 || is_unresolved(s, object.type)) return false;
-    const bool tied = canonical_type(s, to).kind == TypeKind::Record ? !direct && class_made_two_ways(s, object, to) : class_conversion_tied(s, object, to, direct);
+    const Type wanted = canonical_type(s, to);
+    const bool refers = wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef;
+    const bool of_class = (refers ? canonical_type(s, wanted.a) : wanted).kind == TypeKind::Record;
+    const bool tied = of_class ? (refers || !direct) && class_made_two_ways(s, object, to) : class_conversion_tied(s, object, to, direct);
     if (!tied) {
         if (is_unresolved(s, to) || canonical_type(s, object.type).kind != TypeKind::Record) return false;
         u32 inst = 0;
@@ -12515,7 +12518,7 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
     if (!p->lang_c && (to.kind == TypeKind::LValueRef || to.kind == TypeKind::RValueRef || to.kind == TypeKind::Pointer || to.kind == TypeKind::MemberPointer)) {
         if (report_ambiguous_base(t, p->nodes.data[value_node].tok, type_expr(t, value_node, 0), type, false, false)) return;
     }
-    if (!p->lang_c && (to.kind == TypeKind::Record || to.kind == TypeKind::LValueRef || to.kind == TypeKind::Enum || to.kind == TypeKind::Pointer || to.kind == TypeKind::Builtin)) {
+    if (!p->lang_c && (to.kind == TypeKind::Record || to.kind == TypeKind::LValueRef || to.kind == TypeKind::RValueRef || to.kind == TypeKind::Enum || to.kind == TypeKind::Pointer || to.kind == TypeKind::Builtin)) {
         Expr object = type_expr(t, value_node, 0);
         if (returned && returned_as_rvalue(p, value_node, object)) {
             // (And as it is where that makes nothing: an error only where neither says which.)
@@ -14101,6 +14104,20 @@ static void check_unused_parameters(Sema* s, Arena* arena) {
     arena->pos = mark;
 }
 
+// "a = b" by an operator= that the class declares, noted for the operator's key: an error where b is converted to its parameter in two
+// ways equally good.
+static void report_ambiguous_operand(Typer* t, const Node& n, u32 depth) {
+    Sema* s = t->s;
+    if (!as_written(t) || t->op_key == 0 || s->p->lang_c) return;
+    const u64* callee = s->callees.find(t->op_key);
+    if (callee == nullptr || (*callee >> 32) != 0) return;
+    const Expr object = type_expr(t, s->p->nodes.data[n.first].next, depth + 1);
+    if (object.type == 0 || object.is_list || is_unresolved(s, object.type) || canonical_type(s, object.type).kind != TypeKind::Record) return;
+    const QualType function = decl_type(s, static_cast<u32>(*callee), 0);
+    const Type ft = function != 0 && !is_unresolved(s, function) ? canonical_type(s, function) : Type{};
+    if (ft.kind == TypeKind::Function && ft.c == 1) report_ambiguous_conversion(t, n.tok, object, s->type_lists.data[ft.b], false);
+}
+
 // Whether `node`, the left side of an assignment, is a property ("s.x = v;" is "s.put(v);", which takes what it does) or one of its
 // elements.
 static bool names_property(Typer* t, u32 node) {
@@ -14138,7 +14155,8 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     report_not_an_lvalue(t, n, operands[0]);
     operands[1] = type_expr(t, right_node, depth + 1);
     const bool put = op == Tok::Equal && !s->p->lang_c && operands[1].type != 0 && canonical(s, operands[0].type) != canonical(s, operands[1].type) && names_property(t, n.first);
-    if (op == Tok::Equal && operands[0].category == kLvalue && !put) report_invalid_conversion(s, t, operands[0].type, right_node);
+    // (To a class: by its operator=, see below.)
+    if (op == Tok::Equal && operands[0].category == kLvalue && !put && ca.kind != TypeKind::Record) report_invalid_conversion(s, t, operands[0].type, right_node);
     // (A class with no operator= but the implicit ones takes only what converts to it.)
     if (op == Tok::Equal && !put && !is_unresolved(s, operands[0].type) && ca.kind == TypeKind::Record &&
         s->p->nodes.data[right_node].kind != NodeKind::InitList) {
@@ -14146,7 +14164,15 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         bool declares = false;
         bool can_move = false;
         bool templates = false;
-        if (assignment_members(s, self, &declares, &can_move, &templates) && !declares && !templates && !class_uses_base_assignment(s, self)) report_class_not_made(t, self, right_node, operands[1], false);
+        if (assignment_members(s, self, &declares, &can_move, &templates) && !declares && !templates && !class_uses_base_assignment(s, self)) {
+            report_class_not_made(t, self, right_node, operands[1], false);
+            // (Nor what a constructor of it and a conversion function make alike.)
+            const QualType taken = type_reference(s, self | kQualConst, false);
+            if (operands[1].type != 0 && !is_unresolved(s, operands[1].type) && canonical_type(s, operands[1].type).kind == TypeKind::Record) {
+                if (t->judging && class_made_two_ways(s, operands[1], taken)) t->invalid = true;
+                report_ambiguous_conversion(t, n.tok, operands[1], taken, false);
+            }
+        }
     }
     // (The operator's token, where the using-directives of the blocks around it are found: "using
     // namespace UE::MovieScene; Field |= Type;". Typing the operands set it to theirs.)
@@ -16173,6 +16199,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         case NodeKind::Assign: {
             t->op_key = node_key(t, node);
             Expr e = assign_expr(t, n, depth);
+            if (n.op == static_cast<u32>(Tok::Equal)) report_ambiguous_operand(t, n, depth);
             t->op_key = 0;
             t->op_tok = 0;
             // (Asked of its validity, "decltype(a = b)": not one where the operator= of the class is deleted or not to be used from here.)
@@ -17248,7 +17275,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Builtin && canonical_type(s, target).builtin == Builtin::Void) return 1;
             // (Not from an object whose explicit and implicit conversion functions to it are found alike: ambiguous.)
             if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, from.type).kind == TypeKind::Record &&
-                canonical_type(s, target).kind != TypeKind::Record && class_conversion_ambiguous(s, from.type, target)) {
+                canonical_type(s, target).kind != TypeKind::Record && (class_conversion_ambiguous(s, from.type, target) || class_made_two_ways(s, from, target))) {
                 return 0;
             }
             if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind != TypeKind::Record && expr_converts(s, from, target) == 1) return 1;

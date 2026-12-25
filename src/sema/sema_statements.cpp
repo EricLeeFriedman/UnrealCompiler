@@ -344,7 +344,7 @@ u32 local_of(BugWalk* w, u32 node, u32 depth) {
 void check_returned_address(BugWalk* w, u32 value) {
     Sema* s = w->s;
     const Parser* p = s->p;
-    if ((w->result == 0 && !w->deduces) || value == 0) return;
+    if (!(s->options.warnings & kWarnReturnStackAddress) || (w->result == 0 && !w->deduces) || value == 0) return;
     // (What "auto" deduces from "&x" or an array is a pointer.)
     const TypeKind kind = w->result != 0 ? canonical_type(s, w->result).kind : TypeKind::Pointer;
     u32 node = unparenthesized(p, value);
@@ -409,7 +409,7 @@ void check_memory_call(BugWalk* w, const Node& call) {
         if (type.kind == TypeKind::Array) continue;
         if (type.kind != TypeKind::Pointer) continue;
         Expr given = body_expr(w->t, args[i]);
-        if (measured != 0 && (canonical(s, measured) & ~kQualMask) == (canonical(s, given.type) & ~kQualMask)) {
+        if ((s->options.warnings & kWarnSizeofPointerMemaccess) && measured != 0 && (canonical(s, measured) & ~kQualMask) == (canonical(s, given.type) & ~kQualMask)) {
             sema_report(s, size.tok, DiagSeverity::Warning, DiagCode::SizeofPointerMemaccess);
             return;
         }

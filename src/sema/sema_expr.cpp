@@ -14321,7 +14321,7 @@ static bool captured_by_name(Sema* s, const u32* lambdas, u32 count, u32 tok, bo
 }
 
 // A local variable of a scalar, enum or pointer type that nothing refers to (-Wunused-variable).
-static void check_unused_variables(Sema* s, Arena* arena) {
+static void check_unused_variables(Sema* s, Arena* arena, const u8* here) {
     if (!(s->options.warnings & kWarnUnusedVariable)) return;
     const Parser* p = s->p;
     u64 mark = arena->pos;
@@ -14343,6 +14343,7 @@ static void check_unused_variables(Sema* s, Arena* arena) {
         }
     }
     for (u32 decl = checks_begin(s); decl < p->decls.count; ++decl) {
+        if (!here[decl]) continue;
         const Decl& d = p->decls.data[decl];
         if (used[decl] || !is_plain_local(s, decl)) continue;
         QualType type = decl_type(s, decl, 0);
@@ -14396,6 +14397,8 @@ static void check_shadowed_declaration(Sema* s, u32 decl) {
 
     bool past_lambda = false;
     bool past_class = false;
+    bool is_static = false;  // the function is a static member, which sees no fields
+    bool member_of_known = false;
     u32 scope = d.scope;
     for (u32 steps = 0; steps < 64; ++steps) {
         const Scope& at = p->scopes.data[scope];
@@ -14404,6 +14407,14 @@ static void check_shadowed_declaration(Sema* s, u32 decl) {
         if (scope == 0) return;
         const Scope& around = p->scopes.data[scope];
         if (around.flags & kScopeTemplated) return;
+        // (The first class out is the function's own, where "static" is written; the classes around that one have no
+        // fields it sees either.)
+        if (around.kind == ScopeKind::Class && !member_of_known) {
+            member_of_known = true;
+            is_static = has_specifier(s, function, Kw::static_);
+            const u32* same = p->names.find((u64{scope} << 32) | fn.name);
+            for (u32 m = same != nullptr ? *same : 0, k = 0; m != 0 && !is_static && k < 64; m = p->decls.data[m].prev_named, ++k) is_static = has_specifier(s, m, Kw::static_) || (p->decls.data[m].kind == DeclKind::FunctionTemplate && has_specifier(s, p->decls.data[m].target, Kw::static_));
+        }
         const u32* latest = p->names.find((u64{scope} << 32) | d.name);
         u32 walked = 0;
         for (u32 x = latest != nullptr ? *latest : 0; x != 0 && walked < 64; x = p->decls.data[x].prev_named, ++walked) {
@@ -14412,10 +14423,6 @@ static void check_shadowed_declaration(Sema* s, u32 decl) {
             DiagCode code = DiagCode::ShadowedLocal;
             if (around.kind == ScopeKind::Class) {
                 if (past_lambda || (o.kind != DeclKind::Field && o.kind != DeclKind::Var)) continue;
-                // (A static member function sees no fields. "static" is written in the class only.)
-                bool is_static = has_specifier(s, function, Kw::static_);
-                const u32* same = p->names.find((u64{scope} << 32) | fn.name);
-                for (u32 m = same != nullptr ? *same : 0, k = 0; m != 0 && !is_static && k < 64; m = p->decls.data[m].prev_named, ++k) is_static = has_specifier(s, m, Kw::static_) || (p->decls.data[m].kind == DeclKind::FunctionTemplate && has_specifier(s, p->decls.data[m].target, Kw::static_));
                 if (o.kind == DeclKind::Field && is_static) continue;
                 code = DiagCode::ShadowedMember;
             } else if (around.kind == ScopeKind::Namespace) {
@@ -14433,7 +14440,7 @@ static void check_shadowed_declaration(Sema* s, u32 decl) {
     }
 }
 
-static void check_shadows(Sema* s, Arena* arena) {
+static void check_shadows(Sema* s, Arena* arena, const u8* here) {
     if (!(s->options.warnings & kWarnShadow)) return;
     const Parser* p = s->p;
     u64 mark = arena->pos;
@@ -14444,6 +14451,7 @@ static void check_shadows(Sema* s, Arena* arena) {
         for (u32 decl = p->nodes.data[node.first].ref; decl < p->nodes.data[node.first].extra && decl < p->decls.count; ++decl) handler[decl] = 1;
     }
     for (u32 decl = checks_begin(s); decl < p->decls.count; ++decl) {
+        if (!here[decl]) continue;
         if (!handler[decl]) check_shadowed_declaration(s, decl);
     }
     arena->pos = mark;
@@ -14451,7 +14459,7 @@ static void check_shadows(Sema* s, Arena* arena) {
 
 // -Wunused-parameter: a parameter of a function that is defined (a body) and never named in anything. Not
 // where the function or the parameter has an attribute (naked, unused, maybe_unused), or a pack.
-static void check_unused_parameters(Sema* s, Arena* arena) {
+static void check_unused_parameters(Sema* s, Arena* arena, const u8* here) {
     if (!(s->options.warnings & kWarnUnusedParameter)) return;
     const Parser* p = s->p;
     u64 mark = arena->pos;
@@ -14461,6 +14469,7 @@ static void check_unused_parameters(Sema* s, Arena* arena) {
         if (node.ref != 0 && node.ref < p->decls.count && node.kind == NodeKind::Name) used[node.ref] = 1;
     }
     for (u32 decl = checks_begin(s); decl < p->decls.count; ++decl) {
+        if (!here[decl]) continue;
         const Decl& d = p->decls.data[decl];
         if (d.kind != DeclKind::Param || used[decl] || d.name == 0 || d.name >= kNameSpecial || d.parent == 0) continue;
         if (d.flags & (kDeclHidden | kDeclPack | kDeclDependent)) continue;
@@ -25747,7 +25756,7 @@ static void check_unused_results(Typer* t, u32 node, u32 depth, u32* sets = null
 
 // -Wunused-but-set-variable and -parameter: a scalar (in C a structure too) that is named only where a value
 // is written to it and nothing reads it. One that is never named is -Wunused-variable's.
-static void check_set_but_unused(Sema* s, Arena* arena) {
+static void check_set_but_unused(Sema* s, Arena* arena, const u8* here) {
     if (!(s->options.warnings & (kWarnUnusedButSetVariable | kWarnUnusedButSetParameter))) return;
     const Parser* p = s->p;
     u64 mark = arena->pos;
@@ -25768,6 +25777,7 @@ static void check_set_but_unused(Sema* s, Arena* arena) {
     Typer typer = {};
     typer.s = s;
     for (u32 fn = checks_begin(s); fn < p->decls.count; ++fn) {
+        if (!here[fn]) continue;
         const Decl& f = p->decls.data[fn];
         if (f.kind != DeclKind::Function || f.init == 0 || p->nodes.data[f.init].kind != NodeKind::Body || (f.flags & (kDeclTemplated | kDeclLambda))) continue;
         check_unused_results(&typer, f.init, 0, sets);
@@ -25775,6 +25785,7 @@ static void check_set_but_unused(Sema* s, Arena* arena) {
     // (A lambda's body is in an expression, which the walk over statements does not go into.)
     for (u32 i = 0; i < lambda_count; ++i) check_unused_results(&typer, p->nodes.data[lambdas[i]].last, 0, sets);
     for (u32 decl = checks_begin(s); decl < p->decls.count; ++decl) {
+        if (!here[decl]) continue;
         const Decl& d = p->decls.data[decl];
         if (sets[decl] == 0 || sets[decl] != named[decl]) continue;
         const bool parameter = d.kind == DeclKind::Param;
@@ -27716,10 +27727,10 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     }
     for (u32 decl : checked.decls) check_decltype_alias(s, decl);
     for (u32 decl : checked.decls) check_types_accessible(s, decl);
-    check_unused_variables(s, arena);
-    check_set_but_unused(s, arena);
-    check_unused_parameters(s, arena);
-    check_shadows(s, arena);
+    check_unused_variables(s, arena, checked.here);
+    check_set_but_unused(s, arena, checked.here);
+    check_unused_parameters(s, arena, checked.here);
+    check_shadows(s, arena, checked.here);
     if (s->options.warnings & kWarnDeprecated) {
         for (u32 decl : checked.decls) check_deprecated_copy(s, decl);
     }

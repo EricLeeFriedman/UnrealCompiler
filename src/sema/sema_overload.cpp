@@ -4050,6 +4050,25 @@ static u32 block_directives(Sema* s, u32 from, u32 before, u32* out, u32 cap) {
     return count;
 }
 
+// Whether block-scope function declaration `fn` declares a function a namespace around it has declared already.
+static bool redeclares_namespace_function(Sema* s, u32 fn) {
+    const Parser* p = s->p;
+    const QualType type = decl_type(s, fn, 0);
+    u32 scope = p->decls.data[fn].scope;
+    while (scope != 0) {
+        if (p->scopes.data[scope].kind == ScopeKind::Namespace) {
+            const u32* found = p->names.find((u64{scope} << 32) | p->decls.data[fn].name);
+            for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+                if (x == fn || p->decls.data[x].kind != DeclKind::Function || p->decls.data[x].scope != scope) continue;
+                const QualType other = decl_type(s, x, 0);
+                if (type != 0 && other != 0 && canonical(s, other) == canonical(s, type)) return true;
+            }
+        }
+        scope = p->scopes.data[scope].parent;
+    }
+    return false;
+}
+
 // The declarations named by the using-declarations of operator `name` written in function `from`'s
 // body before token `before`, in a block still open there ("using N::operator<<; os << value;"),
 // appended to `out`: how many.
@@ -4072,7 +4091,12 @@ static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 name, Str su
         const Decl& d = p->decls.data[s->operator_usings.data[i].decl];
         if (d.parent != from || d.name != name || d.tok >= before) continue;
         if (suffix.len != 0 && !has_literal_suffix(s, s->operator_usings.data[i].decl, suffix)) continue;
-        if (using_reaches(s, &s->operator_usings.data[i], before)) out[count++] = d.kind == DeclKind::Function ? s->operator_usings.data[i].decl : d.target;
+        if (!using_reaches(s, &s->operator_usings.data[i], before)) continue;
+        if (d.kind != DeclKind::Function) {
+            out[count++] = d.target;
+        } else if (!redeclares_namespace_function(s, s->operator_usings.data[i].decl)) {
+            out[count++] = s->operator_usings.data[i].decl;
+        }
     }
     return count;
 }

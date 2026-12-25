@@ -16834,6 +16834,7 @@ bool no_such_member(Sema* s, const Type& oc, u32 tok) {
 
 static int deduced_class_made(Typer* t, u32 node, u32 first, bool braces) {
     const Expr made = type_expr(t, node, 0);
+    if (t->invalid) return 0;
     return made.type != 0 && made.category == kPrvalue ? deduced_type_made(t, made.type, first, braces) : -1;
 }
 

@@ -27517,6 +27517,11 @@ static void check_enumerator_type(Sema* s, u32 decl) {
     const Expr value = type_expr(&t, d.init, 0);
     if (value.type == 0 || is_unresolved(s, value.type)) return;
     const Type v = canonical_type(s, value.type);
+    // (An enumerator of another enumeration that is "enum class" is no integer.)
+    if (v.kind == TypeKind::Enum && expr_is_scoped_enum(s, v) && v.a != tag_key(s, d.parent)) {
+        sema_report(s, p->nodes.data[d.init].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+        return;
+    }
     if (v.kind == TypeKind::Builtin && (v.builtin == Builtin::Float || v.builtin == Builtin::Double || v.builtin == Builtin::LongDouble)) {
         sema_report(s, p->nodes.data[d.init].tok, DiagSeverity::Error, DiagCode::NarrowingConversion);
         return;
@@ -27524,6 +27529,42 @@ static void check_enumerator_type(Sema* s, u32 decl) {
     if (!(e.flags & kDeclScoped) && !(e.tok != 0 && tok_is(s, e.tok + 1, Tok::Colon))) return;
     const QualType under = decl_type(s, d.parent, 0);
     if (under != 0 && !is_unresolved(s, under)) report_constant_narrowing(s, &t, under, d.init);
+}
+
+// "enum class E : uint8 { a = 0xFF, b };": an enumerator with no value is one more than the one
+// before it, which the written or "enum class" underlying type must hold.
+static void check_next_enumerator(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.parent == 0 || p->decls.data[d.parent].kind != DeclKind::Enum) return;
+    const Decl& e = p->decls.data[d.parent];
+    if (!(e.flags & kDeclScoped) && !(e.tok != 0 && tok_is(s, e.tok + 1, Tok::Colon))) return;
+    // (The one last given a value, and how far on from it this one is.)
+    u32 given = 0;
+    u32 on = 0;
+    for (u32 one = e.first_child; one != 0 && one != decl; one = p->decls.data[one].next) {
+        if (p->decls.data[one].kind != DeclKind::Enumerator) continue;
+        if (p->decls.data[one].init != 0) {
+            given = one;
+            on = 0;
+        }
+        ++on;
+    }
+    if (given == 0) return;  // (counted from 0: too many to write)
+    const QualType under = decl_type(s, d.parent, 0);
+    if (under == 0 || is_unresolved(s, under)) return;
+    const Type to = canonical_type(s, under);
+    if (to.kind != TypeKind::Builtin || !builtin_is_integer(to.builtin)) return;
+    Value v = {};
+    Why why = Why::None;
+    if (!eval_number_node(s, p->decls.data[given].init, Env{0, given}, &v, &why)) return;
+    const u32 bits = to.builtin == Builtin::Bool ? 1 : builtin_size(to.builtin) * 8;
+    if (bits == 0 || bits >= 64 || (v.is_unsigned && (v.bits >> 62) != 0)) return;
+    const long long number = (v.is_unsigned ? static_cast<long long>(v.bits) : static_cast<long long>(value_signed(v))) + on;
+    const bool is_signed = to.builtin != Builtin::Bool && builtin_is_signed(to.builtin);
+    const long long most = (1ll << (is_signed ? bits - 1 : bits)) - 1;
+    // (Said once: of the first that does not fit.)
+    if (number == most + 1) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NarrowingConversion);
 }
 
 // Whether `scope` is in the body of a generic lambda, "[](auto x) {...}" or "[]<class T>": a template, judged only where instantiated.
@@ -27683,6 +27724,7 @@ static void check_constant_operands(Sema* s, u32 decl) {
     const Decl& d = p->decls.data[decl];
     if (p->lang_c || (d.flags & kDeclTemplated) || (p->scopes.data[d.scope].flags & kScopeTemplated) || in_generic_lambda(s, d.scope)) return;
     if (d.kind == DeclKind::Enumerator) {
+        if (d.init == 0 && !decl_is_dependent(s, decl)) check_next_enumerator(s, decl);
         if (d.init == 0 || decl_is_dependent(s, decl)) return;
         u8 found = never_constant_node(s, d.init, Env{0, decl});
         bool scoped = d.parent != 0 && (p->decls.data[d.parent].flags & kDeclScoped);

@@ -95,3 +95,8 @@ bool stepped(EBrought e) { using namespace NBrought; ++e; return !e; }
 EBrought declared(EBrought e) { EBrought operator~(EBrought); return ~e; }
 EBrought left(EBrought e) { { using namespace NBrought; } return ~e; }  // error
 EBrought before(EBrought e) { return ~e; } // error
+enum class ENext : unsigned char { a = 254, b, c }; // error
+enum class ENextFits : unsigned char { a = 254, b, c = 0, d };
+enum class EOther { x };
+enum class ETaken { y = EOther::x }; // error
+enum class ECast { y = static_cast<int>(EOther::x), z = y };

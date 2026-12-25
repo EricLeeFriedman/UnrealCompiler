@@ -476,7 +476,7 @@ known from there on. So do the notes of code that is gone, in what comes after i
   `debug_info_test.py` compares it.
 - **A pass that copies code calls `carry_over`**, with the map from old values to new ones. One that changes a value in
   place, so that it is another number, makes it a new one or forgets its notes (`forget_notes`).
-- When in doubt a variable is not known. `variable_test.py` finds what is shown and wrong.
+- When in doubt a variable is not known. `variable_test.py` finds what is shown and wrong, and fails when far fewer are known than now (`--placed`).
 
 Of the variables in 50 of our own source files 77% have a place somewhere; of LLVM's at `-O2`, 69%. It takes 40%
 more time to optimize and generate the code, 28% more for all of the backend, and makes objects a third larger.

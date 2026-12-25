@@ -999,9 +999,9 @@ void check_declared(Sema* s) {
             if (tok.kind == Tok::Identifier && tok.ident < names.count) written[tok.ident] = 1;
         }
     }
-    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+    for (u32 decl : p->typedefs) {
         const Decl& d = p->decls.data[decl];
-        if ((d.kind != DeclKind::Typedef && d.kind != DeclKind::AliasTemplate) || (decl < begin && d.name < names.count && !written[d.name])) continue;
+        if (decl < begin && d.name < names.count && !written[d.name]) continue;
         note_odd_name(&names, d.name, odd_type_named(s, decl));
     }
     StrId main_name = {};

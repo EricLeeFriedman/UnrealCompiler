@@ -205,6 +205,7 @@ same bytes with and without them; run that check before suspecting them.
   reference) is looked for in the program's own headers too, but not in system headers (`/imsvc`, `/external:I`, `-isystem`).
   What comes from a precompiled header's image is not checked at all in the compiles that use it: the compile that makes
   the header checks it, once.
+  A `static_assert` in a header is always evaluated; one that is true is not looked at for other mistakes.
 - **When it is on:** every compile of ours through `ucc.exe`.
 - **Turn it off:** `UCC_CHECK=all` checks headers too. (`UCC_CHECK=off` checks nothing.)
 - **Effect on the output:** output-neutral: it only decides which files are handed to clang-cl for their messages.

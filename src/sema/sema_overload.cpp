@@ -2141,7 +2141,13 @@ static bool list_not_constructed(Sema* s, const Expr& arg, QualType target, bool
     if (s->unevaluated == 0 || s->copy_probe != 0 || arg.list_count != 1 || arg.list_inner != 0 || arg.designated != 0 || is_ref || arg.type == 0 || is_unresolved(s, arg.type)) return false;
     if (canonical_type(s, arg.type).builtin == Builtin::Void || canonical_type(s, target).kind != TypeKind::Record) return false;
     ++s->copy_probe;
-    const bool none = class_constructible_from(s, target & ~kQualMask, list_element(s, arg)) == 0;
+    const Expr element = list_element(s, arg);
+    bool none = class_constructible_from(s, target & ~kQualMask, element) == 0;
+    if (!none) {
+        // (Or an explicit one is chosen, [over.match.list]: ill-formed as well.)
+        const OverloadResult made = constructors_for(s, target & ~kQualMask, &element, 1, false, true, false);
+        none = made.kind == Overload::Chosen && made.implicit == kImplicitNone && made.list_element == 0 && explicit_in(s, made.decl, made.inst) == 1;
+    }
     --s->copy_probe;
     return none;
 }
@@ -2278,11 +2284,17 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                         }
                     }
                 }
+                if (convert(s, list_element(s, arg), target, true, false, 0).rank == Rank::None) return conv_of(Rank::None);
                 return conv_of(Rank::Unknown);
             }
-            Conv c = convert(s, element, target, false, false, 0);
+            // (By a conversion function of its class too.)
+            const bool object = canonical_type(s, arg.type).kind == TypeKind::Record;
+            Conv c = convert(s, object ? list_element(s, arg) : element, target, object, false, 0);
             if (c.to_bool) return conv_of(Rank::Unknown);
             return c;
+        }
+        if (arg.list_count == 1 && !is_ref && target_kind == TypeKind::Enum && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).kind == TypeKind::Record) {
+            return convert(s, list_element(s, arg), target, true, false, 0);
         }
         if (arg.list_count == 1 && is_ref && target_kind == TypeKind::Pointer && arg.type != 0 && !is_unresolved(s, arg.type) &&
             canonical_type(s, arg.type).kind == TypeKind::Pointer) {
@@ -5031,6 +5043,8 @@ u32 surrogate_function(Sema* s, const Expr& object, const Expr* args, u32 argc, 
     return found;
 }
 
+static void find_makers(Sema* s, OverloadResult* chosen, const Expr* args, u32 argc, u32 skip);
+
 OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed) {
     u32 operator_at = s->operator_tok;
     s->operator_tok = 0;
@@ -5090,6 +5104,7 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     }
     if (!any_class) keep_enum_operators(&set, operands, count);
     out = choose(&set);
+    find_makers(s, &out, operands, count, out.decl != 0 && s->p->scopes.data[s->p->decls.data[out.decl].scope].kind == ScopeKind::Class && !has_explicit_object_param(s->p, out.decl) ? 1 : 0);
     temp_end(temp);
     // Not an answer that is unknown inside a concept's question, where depth can cut one short.
     // Nor one for which a candidate was left out because its own concept was being asked about
@@ -5105,6 +5120,21 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
 }
 
 static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr* args, u32 argc, u32 base_depth);
+
+// Of the function chosen for `args`: whether one of them is converted to its parameter by a constructor or conversion function that is
+// deleted, or by one that is not public. (`skip`: how many of `args` are no arguments of a parameter, the object of a member operator.)
+static void find_makers(Sema* s, OverloadResult* chosen, const Expr* args, u32 argc, u32 skip) {
+    if (chosen->kind != Overload::Chosen || chosen->worst != 3 || chosen->deleted_arg || chosen->decl == 0 || chosen->reversed) return;
+    const QualType type = decl_type(s, chosen->decl, chosen->inst);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type ft = canonical_type(s, type);
+    for (u32 i = skip; i < argc && i - skip < ft.c && ft.kind == TypeKind::Function; ++i) {
+        const u32 maker = conversion_maker(s, args[i], s->type_lists.data[ft.b + i - skip], false, &chosen->deleted_arg);
+        if (chosen->deleted_arg) return;
+        const u8 access = maker != 0 ? s->p->decls.data[maker].reserved & kDeclAccessMask : u8{0};
+        if (access == kDeclPrivate || access == kDeclProtected) chosen->hidden_maker = maker;
+    }
+}
 
 u32 qualified_functions(Sema* s, u32 name_tok, u32 name, u32 first, u32* out) {
     const u32 qualifier = qualifier_scope(s, name_tok);
@@ -5212,6 +5242,7 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
         }
     }
     out = choose(&set);
+    if (s->unevaluated != 0 && !has_explicit_object_param(s->p, out.decl)) find_makers(s, &out, args, argc, 0);
     out.template_seen = set.template_seen;
     temp_end(temp);
     return out;
@@ -6189,6 +6220,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         }
     }
     out = choose(&set);
+    if (!copy_init) find_makers(s, &out, args, argc, 0);
     if (out.kind == Overload::AllReturn) out.kind = Overload::Unknown;  // they all return nothing: which one is the question
     if (told && out.kind != Overload::Chosen && !out.surely_ambiguous) {
         // (Not decided so: by the constructors alone, and what makes the object looks at the functions then.)
@@ -7898,6 +7930,47 @@ bool class_conversion_deleted(Sema* s, QualType object, QualType to, bool explic
         best_deleted = (syntax->extra & kSyntaxDeleted) != 0;
     }
     return best_deleted;
+}
+
+u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too, bool* deleted) {
+    *deleted = false;
+    if (value.type == 0 || value.is_list || value.address_set != 0 || is_unresolved(s, value.type) || to == 0 || is_unresolved(s, to)) return 0;
+    const QualType object = canonical(s, value.type);
+    const Type tt = canonical_type(s, to);
+    const QualType target = (tt.kind == TypeKind::LValueRef || tt.kind == TypeKind::RValueRef ? canonical(s, tt.a) : canonical(s, to)) & ~kQualMask;
+    const Type oc = type_of(s, object);
+    const Type tc = type_of(s, target);
+    if (tc.kind != TypeKind::Record && oc.kind != TypeKind::Record) return 0;
+    u32 maker = 0;
+    if (tc.kind == TypeKind::Record) {
+        if (oc.kind == TypeKind::Record) {
+            bool derived = false;
+            Why why = Why::None;
+            if ((oc.a == tc.a && oc.d == tc.d) || !is_base_of(s, Entity{tc.a, tc.d}, Entity{oc.a, oc.d}, &derived, &why, 0) || derived) return 0;
+        }
+        const OverloadResult made = constructors_for(s, target, &value, 1, !explicit_too, false, false);
+        // (Its copy constructor, by a conversion function to it: that one is looked for below.)
+        if (made.kind == Overload::Chosen && !made.tied && made.implicit == kImplicitNone && made.worst != 3) maker = made.decl;
+    }
+    if (maker == 0) {
+        if (oc.kind != TypeKind::Record) return 0;
+        if (class_conversion_deleted(s, object, target, explicit_too)) {
+            *deleted = true;
+            return 0;
+        }
+        u32 inst = 0;
+        const QualType given = type_reference(s, object, value.category != kLvalue);
+        if (tc.kind == TypeKind::Record) {
+            maker = class_converter(s, given, target, &inst, explicit_too, Bound::Value);
+        } else {
+            maker = class_conversion_to(s, given, target, &inst, explicit_too);
+            if (maker == 0) maker = class_scalar_function(s, object, false, &inst);
+        }
+        if (maker == 0) return 0;
+    }
+    const DeclSyntax* syntax = syntax_or_null(s, maker);
+    *deleted = syntax != nullptr && (syntax->extra & kSyntaxDeleted) != 0;
+    return maker;
 }
 
 // Whether a class has an explicit and an implicit conversion function to `to` that its object binds alike, so that

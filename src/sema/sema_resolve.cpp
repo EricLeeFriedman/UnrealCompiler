@@ -1333,10 +1333,10 @@ static QualType apply_type_transform(Sema* s, Str name, QualType operand) {
     if (is("__remove_cv")) return without_quals(s, whole, kQualConst | kQualVolatile);
     if (is("__remove_reference") || is("__remove_reference_t")) return referred;
     if (is("__remove_cvref")) return without_quals(s, referred, kQualConst | kQualVolatile);
-    if (is("__remove_pointer")) return rt.kind == TypeKind::Pointer ? canonical(s, rt.a) : referred;
-    if (is("__remove_extent")) return rt.kind == TypeKind::Array ? canonical(s, rt.a) : referred;
+    if (is("__remove_pointer")) return ct.kind == TypeKind::Pointer ? canonical(s, ct.a) : whole;
+    if (is("__remove_extent")) return ct.kind == TypeKind::Array ? canonical(s, ct.a) : whole;
     if (is("__remove_all_extents")) {
-        QualType x = referred;
+        QualType x = whole;
         for (u32 steps = 0; steps < 16 && type_of(s, x).kind == TypeKind::Array; ++steps) x = canonical(s, type_of(s, x).a);
         return x;
     }
@@ -2164,9 +2164,11 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
         Kw k = kw_of(tok);
         if (tok.kind == Tok::Star) {
             ++r->pos;
-            // (A pointer to a function with a qualifier, "void() const": no type, in a substitution a failure.)
+            // (A pointer to a function with a qualifier, "void() const", or to a reference, "T*" of a T that is one: no type, in a
+            // substitution a failure. The latter not in a pattern a pack is expanded in, as below.)
             const Type& pointee = canonical_type(s, base);
-            if (!is_unresolved(s, base) && pointee.kind == TypeKind::Function && (pointee.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue))) {
+            const bool to_ref = (pointee.kind == TypeKind::LValueRef || pointee.kind == TypeKind::RValueRef) && !tok_is(s, r->pos, Tok::Ellipsis);
+            if (!is_unresolved(s, base) && (to_ref || (pointee.kind == TypeKind::Function && (pointee.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue))))) {
                 base = type_unresolved(s, Why::Substitution, t);
                 read_pointer_quals(r);
                 continue;

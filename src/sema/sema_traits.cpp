@@ -1531,29 +1531,13 @@ static bool converted_object_not_copied(Sema* s, QualType cls, QualType from, bo
 // Whether an object of type `from` is made a `to` by a conversion function of its class that is deleted or, asked from outside the class,
 // not public: overload resolution takes it, and the conversion is then ill-formed.
 static bool converted_by_unusable(Sema* s, QualType from, QualType to, bool explicit_too) {
-    const Type ft = canonical_type(s, from);
-    const QualType object = ft.kind == TypeKind::LValueRef || ft.kind == TypeKind::RValueRef ? canonical(s, ft.a) : canonical(s, from);
-    const Type oc = type_of(s, object);
-    const Type tt = canonical_type(s, to);
-    const QualType target = tt.kind == TypeKind::LValueRef || tt.kind == TypeKind::RValueRef ? canonical(s, tt.a) : canonical(s, to);
-    const Type tc = type_of(s, target);
-    if (oc.kind != TypeKind::Record || (oc.a == tc.a && oc.d == tc.d && tc.kind == TypeKind::Record)) return false;
-    u32 inst = 0;
-    const QualType given = ft.kind == TypeKind::LValueRef || ft.kind == TypeKind::RValueRef ? canonical(s, from) : type_reference(s, object, true);
-    if (class_conversion_deleted(s, object, target, explicit_too)) return true;
-    u32 converter = 0;
-    if (tc.kind == TypeKind::Record) {
-        bool derived = false;
-        Why why = Why::None;
-        if (!is_base_of(s, Entity{tc.a, tc.d}, Entity{oc.a, oc.d}, &derived, &why, 0) || derived) return false;
-        converter = class_converter(s, given, target & ~kQualMask, &inst, explicit_too, Bound::Value);
-    } else {
-        converter = class_conversion_to(s, given, target & ~kQualMask, &inst, explicit_too);
-        if (converter == 0) converter = class_scalar_function(s, object, false, &inst);
-    }
-    if (converter == 0) return false;
-    const u8 access = s->p->decls.data[converter].reserved & kDeclAccessMask;
-    return chosen_deleted(s, converter) || (s->access_inside == 0 && (access == kDeclPrivate || access == kDeclProtected));
+    const Expr value = expr_of_declared(s, from, false);
+    if (value.type == 0) return false;
+    bool deleted = false;
+    const u32 maker = conversion_maker(s, value, to, explicit_too, &deleted);
+    if (deleted || maker == 0) return deleted;
+    const u8 access = s->p->decls.data[maker].reserved & kDeclAccessMask;
+    return s->access_inside == 0 && (access == kDeclPrivate || access == kDeclProtected);
 }
 
 static Answer converts_unchecked(Sema* s, QualType from, QualType to, Why* why);
@@ -1599,7 +1583,10 @@ static Answer converts_unchecked(Sema* s, QualType from, QualType to, Why* why) 
         u32 source_quals = qt_quals(source);
         u32 target_quals = qt_quals(target);
         bool same = (source & ~kQualMask) == (target & ~kQualMask);
-        if (!same && st.kind == TypeKind::Array && rt.kind == TypeKind::Array && st.b == rt.b && ((st.flags ^ rt.flags) & kTypeIncomplete) == 0) {
+        // (A function that does not throw for one that may, "void (&)()"; an array for one of unknown bound, "int (&)[]", in C++20.)
+        same = same || noexcept_narrows(s, source, target);
+        const bool loses_bound = (rt.flags & kTypeIncomplete) && !(st.flags & kTypeIncomplete) && !s->p->before_cxx20;
+        if (!same && st.kind == TypeKind::Array && rt.kind == TypeKind::Array && (loses_bound || (st.b == rt.b && ((st.flags ^ rt.flags) & kTypeIncomplete) == 0))) {
             // (An array's qualifiers are its elements': "const int (&)[3]" from an int[3]; of an
             // array of arrays, its innermost elements', "const int (&)[2][2]" from an int[2][2].)
             QualType source_element = canonical(s, st.a);
@@ -2675,7 +2662,7 @@ static Answer chosen_constructor(Sema* s, const OverloadResult& r, bool outside)
     if (r.kind == Overload::None) return Answer::No;
     if (r.kind != Overload::Chosen || r.decl == 0 || r.implicit != kImplicitNone) return Answer::Unknown;
     const DeclSyntax* fx = syntax_or_null(s, r.decl);
-    if (fx != nullptr && (fx->extra & kSyntaxDeleted)) return Answer::No;
+    if ((fx != nullptr && (fx->extra & kSyntaxDeleted)) || r.deleted_arg) return Answer::No;
     u8 access = s->p->decls.data[r.decl].reserved & kDeclAccessMask;
     if (access == kDeclPrivate || access == kDeclProtected) return outside ? Answer::No : s->access_inside != 0 ? Answer::Yes : Answer::Unknown;
     return Answer::Yes;
@@ -5399,6 +5386,16 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
     }
     if ((trait == Trait::IsConstructible || trait == Trait::IsNothrowConstructible) && count == 2 && result != Answer::No && converted_by_unusable(s, types[1], types[0], true)) {
         result = Answer::No;
+    }
+    if ((trait == Trait::IsAssignable || trait == Trait::IsNothrowAssignable) && count == 2 && result != Answer::No) {
+        // (By an operator= whose argument a deleted constructor or conversion function, or one that is not public, would make.)
+        const Expr operands[2] = {expr_of_declared(s, types[0], false), expr_of_declared(s, types[1], false)};
+        const Type to = canonical_type(s, operands[0].type);
+        const Type from = canonical_type(s, operands[1].type);
+        if (operands[1].type != 0 && to.kind == TypeKind::Record && !(from.kind == TypeKind::Record && from.a == to.a && from.d == to.d)) {
+            const OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
+            if (r.kind == Overload::Chosen && (r.deleted_arg || (r.hidden_maker != 0 && s->access_inside == 0))) result = Answer::No;
+        }
     }
     if (trait == Trait::IsNothrowConstructible && result != Answer::No) {
         // (The object made is ended too.)

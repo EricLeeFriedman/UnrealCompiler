@@ -1321,7 +1321,8 @@ struct OverloadResult {
     u8 why;       // not Chosen: kWhy, what stood in the way
     bool reversed;  // Chosen, by resolve_operator: the function takes the operands the other way round
     bool far;       // Chosen: no argument fits exactly or by a promotion
-    bool deleted_arg;  // Chosen: some argument is a class taken by value that its deleted copy constructor cannot make
+    bool deleted_arg;  // Chosen: some argument is a class taken by value that its deleted copy constructor cannot make, or is
+                       // converted by a constructor or conversion function that is deleted
     bool all_far;   // not Chosen, by resolve_operator: of every candidate, viable or maybe, the same
     bool template_seen;  // by resolve_call and resolve_literal_operator: a template of the name was looked at
     bool each_user; // not Chosen, by resolve_operator: every candidate, viable or maybe, takes some operand
@@ -1337,6 +1338,7 @@ struct OverloadResult {
     Expr value;
     u32 decl;   // Chosen: the function, and the instance it is in
     u32 inst;
+    u32 hidden_maker;  // Chosen: a private or protected constructor or conversion function that some argument is converted by
     QualType list_element;  // Chosen, by resolve_constructor for braces: not 0 if it is the constructor
                             // that takes a std::initializer_list of this type, which the arguments fill
     bool surely_none;  // by resolve_constructor, kind not Chosen: a class that declares constructors, all seen, none
@@ -1582,6 +1584,9 @@ enum class Bound : u8 {
 // but 0 where a constructor of `to` is better than each conversion function.
 u32 class_converter(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too, Bound bound);
 bool class_conversion_deleted(Sema* s, QualType object, QualType to, bool explicit_too);
+// The constructor or conversion function that `value` is converted to `to` by, implicitly or, `explicit_too`, not: 0 where none is or it
+// is not told. `deleted`: it certainly is one declared "= delete", which may not be the one returned.
+u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too, bool* deleted);
 bool class_conversion_ambiguous(Sema* s, QualType from, QualType to);
 // Whether an object of a class is certainly converted to `to`, a number, an enumeration, a pointer or an lvalue reference to
 // one, by no best conversion function: two are equally good, or the best is of a base that the class has twice.

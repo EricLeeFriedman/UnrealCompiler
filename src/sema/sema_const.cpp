@@ -11834,6 +11834,7 @@ int constraint_before_holds(Sema* s, u32 end, const TArg& argument, Env env) {
         // whose ">>" closes both).
         for (u32 tok = last, steps = 0; tok > 0 && steps < 256; --tok, ++steps) {
             if (!tok_is(s, tok, Tok::Less)) continue;
+            if (kw_at(s, tok - 1) == Kw::template_) break;  // (the head's own, "template <C<A>>")
             u32 after = skip_template_args(s, tok);
             if (after == last || after == last + 1) less = tok;
         }

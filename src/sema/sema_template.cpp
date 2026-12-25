@@ -2649,7 +2649,9 @@ u32 param_constraint_word(const Sema* s, u32 param, u32* args, u32* args_end) {
     Tok last = tok_at(s, tok).kind;
     if (last == Tok::Greater || last == Tok::GreaterGreater) {
         u32 end = tok + 1;
-        int depth = 0;
+        // (The last '>' of "template <C<A>>", where the parameter has no name, closes the head too.)
+        const Tok after = tok_at(s, end).kind;
+        int depth = d.name == 0 && tok == d.tok && after != Tok::Comma && after != Tok::Equal && after != Tok::Ellipsis && angles_closed(tok_at(s, end)) == 0 ? -1 : 0;
         for (u32 steps = 0; tok > 0 && steps < 256; ++steps, --tok) {
             Tok k = tok_at(s, tok).kind;
             depth += static_cast<int>(angles_closed(tok_at(s, tok)));
@@ -4416,7 +4418,7 @@ static void normalize_function_constraints(Sema* s, u32 fn, const Deduction* own
         u32 less = 0;
         u32 args_end = 0;
         const u32 word = param_constraint_word(s, param, &less, &args_end);
-        u32 concept_tok = less != 0 ? less - 1 : p->decls.data[param].name == 0 ? p->decls.data[param].tok - 1 : param_token(s, param) - 1;
+        u32 concept_tok = less != 0 ? less - 1 : p->decls.data[param].name != 0 ? param_token(s, param) - 1 : p->decls.data[param].tok - (kw_at(s, p->decls.data[param].tok) == Kw::auto_ ? 1 : 0);
         if (less == 0 && tok_is(s, concept_tok, Tok::Ellipsis)) --concept_tok;
         const u32 concept_decl = word != ~0u ? named_concept(p, concept_tok < p->tok_ref.count ? p->tok_ref.data[concept_tok] : 0) : 0;
         if (concept_decl == 0) {

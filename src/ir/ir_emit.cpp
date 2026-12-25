@@ -11076,7 +11076,7 @@ static Val assigned_part(Emit* e, u32 node, QualType type, const RecordLayout* l
     if (e->why != nullptr) return Val{};
     if (!target.is_lvalue) return fail(e, "an assignment to this");
     if (part_at != 0) target.text = offset_address(e, target.text, part_at);
-    e->moving = moves || (given.category != kLvalue && body_assignment_moves(&e->typer, node));
+    e->moving = moves || body_assignment_moves(&e->typer, node);
     copy_bytes(e, target.text, part, layout, true);
     e->moving = false;
     return target;
@@ -17417,7 +17417,17 @@ Val call_expr(Emit* e, u32 node) {
         const u32 given = p->nodes.data[n.first].next;
         const Expr given_as = body_expr(&e->typer, given);
         Val from = {};
-        if (given_as.type != 0 && (canonical_type(s, given_as.type).kind != TypeKind::Record || !class_offset(s, canonical(s, given_as.type) & ~kQualMask, assigned, &from_offset, &down) || down)) {
+        u32 part_inst = 0;
+        QualType whole_made = 0;
+        if (given_as.type != 0 && (conversion_to_derived_reference(e, given_as, assigned, false, false) ||
+                                   conversion_to_derived_object(e, given_as, assigned, Bound::LRef, false, false, &part_inst, &whole_made) != 0)) {
+            // (An object whose conversion function gives one of a class derived from it: that one's part.)
+            const Val whole = with_address(e, expr(e, given));
+            if (e->why != nullptr) return Val{};
+            from.text = reference_to(e, whole, assigned);
+            from.type = assigned;
+            from.is_lvalue = true;
+        } else if (given_as.type != 0 && (canonical_type(s, given_as.type).kind != TypeKind::Record || !class_offset(s, canonical(s, given_as.type) & ~kQualMask, assigned, &from_offset, &down) || down)) {
             // (Something else, which a constructor of the class makes a temporary of.)
             const RecordLayout* layout = plain_layout(s, assigned);
             if (layout == nullptr) return fail(e, "an assignment by name from something else");
@@ -19770,6 +19780,8 @@ static bool inherited_into(Emit* e, QualType type, const OverloadResult& r, cons
     return false;
 }
 
+static bool conversion_to_derived_reference(Emit* e, const Expr& given, QualType referred, bool rvalue, bool direct);
+
 void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -20735,6 +20747,22 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
             e->moving = source.category != kLvalue;
             copy_source(e, source.type, source.category);
             copy_object(e, to, offset_address(e, made, offset), type, false, 0);
+            e->moving = was;
+            return;
+        }
+        // (An object whose conversion function gives a reference to one of a class derived from
+        // this one: a copy of its part, moved where the reference is an rvalue one.)
+        if (from != 0 && from != (canonical(s, type) & ~kQualMask) && conversion_to_derived_reference(e, source, type, false, false)) {
+            u32 part_inst = 0;
+            const u32 to_part = class_conversion_to_base(s, from, canonical(s, type) & ~kQualMask, (canonical(s, source.type) & kQualConst) != 0, &part_inst);
+            const QualType gives = to_part != 0 ? conversion_target(s, to_part, part_inst) : 0;
+            const Val whole = with_address(e, expr(e, node));
+            if (e->why != nullptr) return;
+            const Str part = reference_to(e, whole, type);
+            if (e->why != nullptr) return;
+            const bool was = e->moving;
+            e->moving = gives != 0 && canonical_type(s, gives).kind == TypeKind::RValueRef;
+            copy_object(e, to, part, type, false, 0);
             e->moving = was;
             return;
         }

@@ -25,7 +25,7 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
   %t1 = load i8, ptr %m0, align 1
   %t2 = call i32 @"?cls@P1@@SAHXZ"()
-  call void @"??$reg@V<lambda_5_2>@?1??run@@YAHXZ@@UI@@QEAAXHV<lambda_5_2>@?1??run@@YAHXZ@@Z"(ptr %t0, i32 %t2, i8 %t1)
+  call void @"??$reg@V<lambda_5_53402251070de44b>@?1??run@@YAHXZ@@UI@@QEAAXHV<lambda_5_53402251070de44b>@?1??run@@YAHXZ@@Z"(ptr %t0, i32 %t2, i8 %t1)
   ret void
 }
 
@@ -53,7 +53,7 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
   %t1 = load i8, ptr %m0, align 1
   %t2 = call i32 @"?cls@P2@@SAHXZ"()
-  call void @"??$reg@V<lambda_5_3>@?1??run@@YAHXZ@@UI@@QEAAXHV<lambda_5_3>@?1??run@@YAHXZ@@Z"(ptr %t0, i32 %t2, i8 %t1)
+  call void @"??$reg@V<lambda_5_699cdc353e7d8b57>@?1??run@@YAHXZ@@UI@@QEAAXHV<lambda_5_699cdc353e7d8b57>@?1??run@@YAHXZ@@Z"(ptr %t0, i32 %t2, i8 %t1)
   ret void
 }
 
@@ -163,11 +163,11 @@ L0:
   store ptr %t2, ptr %t1, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v67, ptr align 8 %m1, i64 16, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %v67, i64 16, i1 false)
-  %t3 = call zeroext i1 @"??$with_type@V<lambda_3_1>@?1??run@@YAHXZ@@@YA?A_THV<lambda_3_1>@?1??run@@YAHXZ@@Z"(i32 1, ptr %m2)
+  %t3 = call zeroext i1 @"??$with_type@V<lambda_3_8d2e32824d274ce3>@?1??run@@YAHXZ@@@YA?A_THV<lambda_3_8d2e32824d274ce3>@?1??run@@YAHXZ@@Z"(i32 1, ptr %m2)
   br i1 %t3, label %L1, label %L2
 L1:
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m3, ptr align 8 %v67, i64 16, i1 false)
-  %t4 = call zeroext i1 @"??$with_type@V<lambda_3_1>@?1??run@@YAHXZ@@@YA?A_THV<lambda_3_1>@?1??run@@YAHXZ@@Z"(i32 0, ptr %m3)
+  %t4 = call zeroext i1 @"??$with_type@V<lambda_3_8d2e32824d274ce3>@?1??run@@YAHXZ@@@YA?A_THV<lambda_3_8d2e32824d274ce3>@?1??run@@YAHXZ@@Z"(i32 0, ptr %m3)
   br label %L2
 L2:
   %t5 = phi i1 [ false, %L0 ], [ %t4, %L1 ]
@@ -226,11 +226,11 @@ L0:
   store ptr %t2, ptr %t1, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v67, ptr align 8 %m1, i64 16, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %v67, i64 16, i1 false)
-  %t3 = call zeroext i1 @"??$with_type@V<lambda_3_5>@?1??run@@YAHXZ@@@YA?A_THV<lambda_3_5>@?1??run@@YAHXZ@@Z"(i32 1, ptr %m2)
+  %t3 = call zeroext i1 @"??$with_type@V<lambda_3_883c47ca5639ff1f>@?1??run@@YAHXZ@@@YA?A_THV<lambda_3_883c47ca5639ff1f>@?1??run@@YAHXZ@@Z"(i32 1, ptr %m2)
   br i1 %t3, label %L1, label %L2
 L1:
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m3, ptr align 8 %v67, i64 16, i1 false)
-  %t4 = call zeroext i1 @"??$with_type@V<lambda_3_5>@?1??run@@YAHXZ@@@YA?A_THV<lambda_3_5>@?1??run@@YAHXZ@@Z"(i32 0, ptr %m3)
+  %t4 = call zeroext i1 @"??$with_type@V<lambda_3_883c47ca5639ff1f>@?1??run@@YAHXZ@@@YA?A_THV<lambda_3_883c47ca5639ff1f>@?1??run@@YAHXZ@@Z"(i32 0, ptr %m3)
   br label %L2
 L2:
   %t5 = phi i1 [ false, %L0 ], [ %t4, %L1 ]
@@ -285,7 +285,7 @@ L0:
 
 $"?cls@P1@@SAHXZ" = comdat any
 
-define linkonce_odr dso_local void @"??$reg@V<lambda_5_2>@?1??run@@YAHXZ@@UI@@QEAAXHV<lambda_5_2>@?1??run@@YAHXZ@@Z"(ptr %this, i32 %a0, i8 %a1) comdat {
+define linkonce_odr dso_local void @"??$reg@V<lambda_5_53402251070de44b>@?1??run@@YAHXZ@@UI@@QEAAXHV<lambda_5_53402251070de44b>@?1??run@@YAHXZ@@Z"(ptr %this, i32 %a0, i8 %a1) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v53 = alloca i32, align 4
@@ -305,7 +305,7 @@ L0:
   ret void
 }
 
-$"??$reg@V<lambda_5_2>@?1??run@@YAHXZ@@UI@@QEAAXHV<lambda_5_2>@?1??run@@YAHXZ@@Z" = comdat any
+$"??$reg@V<lambda_5_53402251070de44b>@?1??run@@YAHXZ@@UI@@QEAAXHV<lambda_5_53402251070de44b>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$make@US2@@H@@YA?AU?$Box@US2@@@@H@Z"(i32 %a0) comdat {
 L0:
@@ -328,7 +328,7 @@ L0:
 
 $"?cls@P2@@SAHXZ" = comdat any
 
-define linkonce_odr dso_local void @"??$reg@V<lambda_5_3>@?1??run@@YAHXZ@@UI@@QEAAXHV<lambda_5_3>@?1??run@@YAHXZ@@Z"(ptr %this, i32 %a0, i8 %a1) comdat {
+define linkonce_odr dso_local void @"??$reg@V<lambda_5_699cdc353e7d8b57>@?1??run@@YAHXZ@@UI@@QEAAXHV<lambda_5_699cdc353e7d8b57>@?1??run@@YAHXZ@@Z"(ptr %this, i32 %a0, i8 %a1) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v53 = alloca i32, align 4
@@ -348,7 +348,7 @@ L0:
   ret void
 }
 
-$"??$reg@V<lambda_5_3>@?1??run@@YAHXZ@@UI@@QEAAXHV<lambda_5_3>@?1??run@@YAHXZ@@Z" = comdat any
+$"??$reg@V<lambda_5_699cdc353e7d8b57>@?1??run@@YAHXZ@@UI@@QEAAXHV<lambda_5_699cdc353e7d8b57>@?1??run@@YAHXZ@@Z" = comdat any
 
 define internal zeroext i1 @"lambda.12"(ptr %closure, i32 %a0) {
 L0:
@@ -414,7 +414,7 @@ L0:
   ret i1 true
 }
 
-define linkonce_odr dso_local zeroext i1 @"??$with_type@V<lambda_3_1>@?1??run@@YAHXZ@@@YA?A_THV<lambda_3_1>@?1??run@@YAHXZ@@Z"(i32 %a0, ptr %a1) comdat {
+define linkonce_odr dso_local zeroext i1 @"??$with_type@V<lambda_3_8d2e32824d274ce3>@?1??run@@YAHXZ@@@YA?A_THV<lambda_3_8d2e32824d274ce3>@?1??run@@YAHXZ@@Z"(i32 %a0, ptr %a1) comdat {
 L0:
   %v12 = alloca i32, align 4
   %v13 = alloca ptr, align 8
@@ -439,7 +439,7 @@ L1:
   unreachable
 }
 
-$"??$with_type@V<lambda_3_1>@?1??run@@YAHXZ@@@YA?A_THV<lambda_3_1>@?1??run@@YAHXZ@@Z" = comdat any
+$"??$with_type@V<lambda_3_8d2e32824d274ce3>@?1??run@@YAHXZ@@@YA?A_THV<lambda_3_8d2e32824d274ce3>@?1??run@@YAHXZ@@Z" = comdat any
 
 define internal zeroext i1 @"lambda.14"(ptr %closure, i32 %a0) {
 L0:
@@ -505,7 +505,7 @@ L0:
   ret i1 true
 }
 
-define linkonce_odr dso_local zeroext i1 @"??$with_type@V<lambda_3_5>@?1??run@@YAHXZ@@@YA?A_THV<lambda_3_5>@?1??run@@YAHXZ@@Z"(i32 %a0, ptr %a1) comdat {
+define linkonce_odr dso_local zeroext i1 @"??$with_type@V<lambda_3_883c47ca5639ff1f>@?1??run@@YAHXZ@@@YA?A_THV<lambda_3_883c47ca5639ff1f>@?1??run@@YAHXZ@@Z"(i32 %a0, ptr %a1) comdat {
 L0:
   %v12 = alloca i32, align 4
   %v13 = alloca ptr, align 8
@@ -530,7 +530,7 @@ L1:
   unreachable
 }
 
-$"??$with_type@V<lambda_3_5>@?1??run@@YAHXZ@@@YA?A_THV<lambda_3_5>@?1??run@@YAHXZ@@Z" = comdat any
+$"??$with_type@V<lambda_3_883c47ca5639ff1f>@?1??run@@YAHXZ@@@YA?A_THV<lambda_3_883c47ca5639ff1f>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0S1@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
 L0:

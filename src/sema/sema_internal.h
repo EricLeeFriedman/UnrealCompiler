@@ -1092,6 +1092,8 @@ bool coroutine_deallocation(Typer* t, const Coroutine& co, CoCall* out, bool* si
 // for co_yield (by yield_value) and 2 for what initial_suspend or final_suspend returns (no
 // await_transform).
 bool coroutine_await(Typer* t, const Coroutine& co, Expr operand, u32 how, CoAwait* out);
+// Type::b of the class of the lambda at `node`, one of Typer::lambdas, as it is there.
+u32 body_closure_bind(Typer* t, u32 node);
 // "co_await x" or "co_yield x" at `node`.
 bool body_co_await(Typer* t, u32 node, CoAwait* out);
 // "co_return x;" at `node`: the promise's return_value given x, or return_void for none or one of

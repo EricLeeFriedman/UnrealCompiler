@@ -7042,11 +7042,12 @@ StaticName static_local_name(Emit* e, u32 decl, u32 number) {
     // In a lambda's body: the lambda's (not generic, nor generated where it is called).
     u32 lambda = 0;
     u32 lambda_inst = 0;
+    const u32 bind = e->typer.lambda_count != 0 ? body_closure_bind(&e->typer, e->typer.lambdas[e->typer.lambda_count - 1]) : 0;
     if (e->typer.lambda_count != 0) {
         u32 node = e->typer.lambdas[e->typer.lambda_count - 1];
         for (u32 i = 0; i < m->lambdas.count; ++i) {
             const LambdaInfo& one = m->lambdas.data[i];
-            if (one.node != node || one.inst != e->typer.body_inst || one.generic || one.remote || one.bind != 0) continue;
+            if (one.node != node || one.inst != e->typer.body_inst || one.generic || one.remote || one.bind != bind) continue;
             lambda = node;
             lambda_inst = one.inst;
             break;
@@ -7088,7 +7089,7 @@ StaticName static_local_name(Emit* e, u32 decl, u32 number) {
     // how many instances there are is sema's business, and the module's text stays the same.)
     u64 name_at = arena_pos(e->scratch);
     put(e->scratch, str_lit("@\""));
-    if (shared && lambda != 0 && !sema_mangle_static_local(s, decl, owner_fn, lambda_inst, declared_type(e, decl), e->scratch, lambda)) shared = false;
+    if (shared && lambda != 0 && !sema_mangle_static_local(s, decl, owner_fn, lambda_inst, declared_type(e, decl), e->scratch, lambda, bind)) shared = false;
     if (lambda != 0) {
         if (!shared) putf(e->scratch, "static.%u.%u", decl, number);
     } else if (shared) {

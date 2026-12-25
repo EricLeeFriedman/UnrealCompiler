@@ -96,7 +96,7 @@ L0:
   %t3 = getelementptr inbounds i8, ptr %m0, i64 16
   %t4 = load ptr, ptr %v25, align 8
   store ptr %t4, ptr %t3, align 8
-  call void @"??$single@$00V<lambda_2_2>@?1???$test@H$00@@YAHXZ@@@YAX$$QEAV<lambda_2_2>@?1???$test@H$00@@YAHXZ@@Z"(ptr %m0)
+  call void @"??$single@$00V<lambda_2_4e70fc54a80ae337>@?1???$test@H$00@@YAHXZ@@@YAX$$QEAV<lambda_2_4e70fc54a80ae337>@?1???$test@H$00@@YAHXZ@@Z"(ptr %m0)
   ret void
 }
 
@@ -151,7 +151,7 @@ L0:
 
 $"??$test@H$00@@YAHXZ" = comdat any
 
-define linkonce_odr dso_local void @"??$single@$00V<lambda_2_2>@?1???$test@H$00@@YAHXZ@@@YAX$$QEAV<lambda_2_2>@?1???$test@H$00@@YAHXZ@@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local void @"??$single@$00V<lambda_2_4e70fc54a80ae337>@?1???$test@H$00@@YAHXZ@@@YAX$$QEAV<lambda_2_4e70fc54a80ae337>@?1???$test@H$00@@YAHXZ@@Z"(ptr %a0) comdat {
 L0:
   %v13 = alloca ptr, align 8
   store ptr %a0, ptr %v13, align 8
@@ -160,7 +160,7 @@ L0:
   ret void
 }
 
-$"??$single@$00V<lambda_2_2>@?1???$test@H$00@@YAHXZ@@@YAX$$QEAV<lambda_2_2>@?1???$test@H$00@@YAHXZ@@Z" = comdat any
+$"??$single@$00V<lambda_2_4e70fc54a80ae337>@?1???$test@H$00@@YAHXZ@@@YAX$$QEAV<lambda_2_4e70fc54a80ae337>@?1???$test@H$00@@YAHXZ@@Z" = comdat any
 
 $"?base@?1???$test@H$00@@YAHXZ@4V<lambda_1>@?1???$test@H$00@@YAHXZ@A" = comdat any
 

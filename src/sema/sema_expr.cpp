@@ -9325,6 +9325,29 @@ static void report_never_assigned(Typer* t, u32 tok, const Expr& to, const Expr&
     sema_report(s, tok, DiagSeverity::Error, DiagCode::AssignToConst);
 }
 
+// Whether each operator= the class `self` declares is a function, no template, that takes a
+// number or a pointer.
+static bool assigns_only_scalars(Sema* s, QualType self) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, self);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+    const u32 scope = p->decls.data[def].own_scope;
+    const u32* assigns = scope != 0 ? p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal))) : nullptr;
+    for (u32 x = assigns != nullptr ? *assigns : 0; x != 0; x = p->decls.data[x].prev_named) {
+        if (p->decls.data[x].scope != scope) continue;
+        if (p->decls.data[x].kind != DeclKind::Function || (p->decls.data[x].flags & kDeclTemplated)) return false;
+        const QualType declared = expr_decl_type(s, x, env);
+        const Type at = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
+        if (at.kind != TypeKind::Function || at.c != 1) return false;
+        const TypeKind taken = canonical_type(s, s->type_lists.data[at.b]).kind;
+        if (taken != TypeKind::Builtin && taken != TypeKind::Pointer) return false;
+    }
+    return true;
+}
+
 // "FVector::operator=(InVec)", or "operator=(InVec)" in a member function: the copy assignment
 // the class is given, of an lvalue of it (or of a class derived from it); the object assigned to
 // is "*this". "View::operator=(View(...))": of anything else of the class, its move assignment if
@@ -9339,9 +9362,13 @@ static bool implicit_assignment_call(Typer* t, u32 node, const Node& callee, con
     if (callee.next == 0 || p->nodes.data[callee.next].next != 0 || !assignment_members(s, self, &declares, &can_move, &templates) || declares) return false;
     Expr from = type_expr(t, callee.next, depth + 1);
     const bool same = from.type != 0 && (canonical(s, from.type) & ~kQualMask) == self;
+    // (Or where all it declares takes numbers and pointers, "operator=(int)", for an object of
+    // a class derived from it: the copy or the move takes that better than a conversion does.)
+    const bool part = templates && !same && from.type != 0 && !is_unresolved(s, from.type) && canonical_type(s, from.type).kind == TypeKind::Record &&
+                      assigns_only_scalars(s, self);
     // (Beside others it declares, "void operator=(const std::string&)" or a template: for an object of the class itself that the copy or the
     // move it is given takes as it is, "PluginLoader::operator=(V)" of a const V.)
-    if (templates && !(same && (from.category == kLvalue ? (qt_quals(canonical(s, from.type)) & kQualConst) != 0 : can_move))) return false;
+    if (templates && !part && !(same && (from.category == kLvalue ? (qt_quals(canonical(s, from.type)) & kQualConst) != 0 : can_move))) return false;
     *out = unknown();
     if (from.type == 0) return true;
     const Type fc = canonical_type(s, from.type);
@@ -9351,7 +9378,20 @@ static bool implicit_assignment_call(Typer* t, u32 node, const Node& callee, con
     // (An xvalue of a class derived from it binds to the move assignment's reference
     // too: "FPeer::operator=(MoveTemp(Rhs))" of a derived Rhs.)
     bool moves = from.category != kLvalue;
-    if (!derived) {
+    // (Or an object whose conversion function gives one of a class derived from it: that one's part.)
+    QualType gives = 0;
+    if (!derived && fc.kind == TypeKind::Record) {
+        u32 inst = 0;
+        const bool from_const = (qt_quals(canonical(s, from.type)) & kQualConst) != 0;
+        u32 converter = class_conversion_to_base(s, canonical(s, from.type) & ~kQualMask, self, from_const, &inst);
+        if (converter == 0) converter = class_conversion_to_derived_value(s, canonical(s, from.type) & ~kQualMask, self, from_const, &inst);
+        gives = converter != 0 ? conversion_target(s, converter, inst) : 0;
+        if (gives != 0 && is_unresolved(s, gives)) gives = 0;
+    }
+    if (gives != 0) {
+        derived = true;
+        moves = canonical_type(s, gives).kind != TypeKind::LValueRef;
+    } else if (!derived) {
         // (Something a constructor of the class makes a temporary of, which is assigned: "Holder::operator=(std::move(Allocator))"
         // by "Holder(Allocator&&)". Not by one that takes the class itself, which a conversion function's result would be given to.)
         const OverloadResult made = resolve_constructor(s, self, &from, 1, true, false);
@@ -9364,8 +9404,6 @@ static bool implicit_assignment_call(Typer* t, u32 node, const Node& callee, con
         if ((canonical(s, by_reference ? first.a : s->type_lists.data[ct.b]) & ~kQualMask) == self) return true;
         derived = true;
         moves = true;
-    } else if (from.category == kPrvalue && !same) {
-        return true;
     } else {
         report_not_assignable(t, callee.tok, lvalue(self), from, false);
     }
@@ -14922,18 +14960,19 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                     if (!declares && (!templates || (canonical(s, operands[1].type) & ~kQualMask) == self)) {
                         bool same = (canonical(s, operands[1].type) & ~kQualMask) == self;
                         bool is_class = canonical_type(s, operands[1].type).kind == TypeKind::Record;
-                        // An lvalue of a class derived from it is copied too.
+                        // An object of a class derived from it is copied or moved as one of
+                        // the class is: the operator takes its part.
                         bool derived = false;
-                        if (!same && is_class && operands[1].category == kLvalue) {
+                        if (!same && is_class) {
                             const Type sc = canonical_type(s, self);
                             const Type rc = canonical_type(s, operands[1].type);
                             Why base_why = Why::None;
                             if (!is_base_of(s, Entity{sc.a, sc.d}, Entity{rc.a, rc.d}, &derived, &base_why, 0)) derived = false;
                         }
                         const bool of_const = (qt_quals(canonical(s, operands[1].type)) & kQualConst) != 0;
-                        if ((operands[1].category == kLvalue && (same || derived)) || (same && of_const)) {
+                        if ((same || derived) && (operands[1].category == kLvalue || of_const)) {
                             note = (u64{0xFFFFFFFBu} << 32) | qt_index(self);
-                        } else if (same || !is_class) {
+                        } else if (same || derived || !is_class) {
                             note = (u64{can_move ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(self);
                         } else {
                             // (An object of another class, that a constructor of the class makes
@@ -14941,8 +14980,18 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                             // EVisibility::Visible" by TAttribute(const OtherType&). Not where the
                             // constructor is the copy one, given an lvalue of the class a conversion
                             // function returns.)
-                            OverloadResult made = resolve_constructor(s, self, &operands[1], 1, true, false);
-                            bool temporary = false;
+                            // (Or an object whose conversion function gives one of a class derived
+                            // from it: that one's part, moved from where the function gives no
+                            // lvalue.)
+                            u32 part_inst = 0;
+                            const QualType from = canonical(s, operands[1].type) & ~kQualMask;
+                            const bool from_const = (qt_quals(canonical(s, operands[1].type)) & kQualConst) != 0;
+                            u32 part = is_class ? class_conversion_to_base(s, from, self, from_const, &part_inst) : 0;
+                            if (part == 0 && is_class) part = class_conversion_to_derived_value(s, from, self, from_const, &part_inst);
+                            const QualType gives = part != 0 ? conversion_target(s, part, part_inst) : 0;
+                            OverloadResult made = gives != 0 ? OverloadResult{} : resolve_constructor(s, self, &operands[1], 1, true, false);
+                            bool temporary = gives != 0 && !is_unresolved(s, gives) && canonical_type(s, gives).kind != TypeKind::LValueRef;
+                            if (gives != 0 && !temporary) note = (u64{0xFFFFFFFBu} << 32) | qt_index(self);
                             if (made.kind == Overload::Chosen && made.decl != 0) {
                                 QualType ctor = decl_type(s, made.decl, made.inst);
                                 const Type ct = ctor != 0 && !is_unresolved(s, ctor) ? canonical_type(s, ctor) : Type{};
@@ -14961,7 +15010,34 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                         // is given would need a conversion of the class's own, which is worse.)
                         const TypeKind right_kind = canonical_type(s, operands[1].type).kind;
                         bool standard = r.kind == Overload::Chosen && r.worst == 2 && right_kind != TypeKind::Record && right_kind != TypeKind::Closure && r.user_operands == 0;
-                        if (r.kind == Overload::Chosen && (r.worst == 1 || declares || standard) && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
+                        // (Given an object of a class derived from it, where what is declared takes
+                        // that only by converting it, "operator=(int)" of a class with "operator
+                        // int": the copy or the move the class is given takes its part.)
+                        bool part = false;
+                        if (!declares && right_kind == TypeKind::Record && (canonical(s, operands[1].type) & ~kQualMask) != self && (r.kind != Overload::Chosen || r.user_operands != 0)) {
+                            const Type sc = canonical_type(s, self);
+                            const Type rc = canonical_type(s, operands[1].type);
+                            Why base_why = Why::None;
+                            if (!is_base_of(s, Entity{sc.a, sc.d}, Entity{rc.a, rc.d}, &part, &base_why, 0)) part = false;
+                        }
+                        bool copies = operands[1].category == kLvalue || (qt_quals(canonical(s, operands[1].type)) & kQualConst) != 0;
+                        if (!part && !declares && right_kind == TypeKind::Record && (r.kind != Overload::Chosen || r.user_operands != 0)) {
+                            // (Or one whose conversion function gives an object of a class derived
+                            // from it.)
+                            const QualType from = canonical(s, operands[1].type) & ~kQualMask;
+                            const bool from_const = (qt_quals(canonical(s, operands[1].type)) & kQualConst) != 0;
+                            u32 part_inst = 0;
+                            u32 converter = from != self ? class_conversion_to_base(s, from, self, from_const, &part_inst) : 0;
+                            if (converter == 0 && from != self) converter = class_conversion_to_derived_value(s, from, self, from_const, &part_inst);
+                            const QualType gives = converter != 0 ? conversion_target(s, converter, part_inst) : 0;
+                            if (gives != 0 && !is_unresolved(s, gives)) {
+                                part = true;
+                                copies = canonical_type(s, gives).kind == TypeKind::LValueRef;
+                            }
+                        }
+                        if (part) {
+                            note = (u64{!copies && can_move ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(self);
+                        } else if (r.kind == Overload::Chosen && (r.worst == 1 || declares || standard) && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
                             note = (u64{r.inst} << 32) | r.decl;
                         } else if (r.kind == Overload::Chosen && !(s->p->decls.data[r.decl].flags & kDeclTemplated) && r.decl != 0 &&
                                    (canonical(s, operands[1].type) & ~kQualMask) != self) {

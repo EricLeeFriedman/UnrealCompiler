@@ -1,0 +1,24 @@
+// "const S& r = {x}" of an x of another class: an S made from the list, its initializer_list
+// constructor first, not what x's conversion function to S gives.
+namespace std { template <class E> struct initializer_list { const E* a; const E* b; unsigned long long size() const { return b - a; } }; }
+int n = 0;
+struct C3 {
+    operator int() volatile { n = n * 10 + 1; return 3; }
+    template <class T> operator T() const { n = n * 10 + 2; return T(); }
+};
+struct S {
+    int v = 1;
+    S(std::initializer_list<int> l) : v(static_cast<int>(l.size()) + 4) {}
+    S(const S& o) : v(o.v) {}
+    S() {}
+};
+struct R { const S& r; int w; };
+int c_f(const S& s) { return s.v; }
+
+int run() {
+    C3 a;
+    const S& x = {a};
+    S&& y{a};
+    R r{{a}, 2};
+    return ((x.v + y.v * 7 + r.r.v * 49 + c_f({a}) * 343) * 100 + r.w) * 100000 + n;
+}

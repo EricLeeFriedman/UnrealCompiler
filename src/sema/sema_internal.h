@@ -244,6 +244,7 @@ bool using_member_function(Sema* s, u32* decl, u32* inst);
 // The same, whichever of the base's functions of that name it finds first (for the set of them
 // a pointer is chosen from): false if the base declares no function of that name.
 bool using_base_function(Sema* s, u32* decl, u32* inst);
+u32 using_qualifier_start(const Sema* s, u32 tok);  // where the qualifier of a using-declaration's name at `tok` begins, or `tok`
 // A name that the classes around `env.of` inherit: looked for in their bases, as they are in `env.inst`.
 Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, Why* why);
 // "__super::name" in a member of a class: what each of the class's own bases has of that name, at most `cap`, in `found`. As MSVC has
@@ -458,6 +459,7 @@ bool copies_by_constructor(Sema* s, QualType type);
 bool assigns_by_operator(Sema* s, QualType type);  // the same of assigning one, by an operator=
 // Whether a const object of class `type` is copied, not only one that is not: false of "T(T&)".
 bool copies_from_const(Sema* s, QualType type);
+bool copied_from_nonconst(Sema* s, QualType type, bool assign);
 // Whether class `type` is an aggregate, as __is_aggregate says. False where not told.
 bool class_is_aggregate(Sema* s, QualType type);
 // A template argument that is the address of a function template's instance, "&f<A>", of a
@@ -1138,6 +1140,8 @@ u32 body_capture_mode(Sema* s, u32 lambda, u32 name);
 bool body_variable_instance(Typer* t, u32 node, u32* pattern, u32* inst);
 QualType body_closure_result(Typer* t, u32 lambda);
 bool body_is_init_capture(Sema* s, u32 decl);
+// Whether "*this" is a const object where the typer is: in a const member function.
+bool body_this_is_const(const Typer* t);
 bool init_capture_by_reference(Sema* s, u32 decl);
 // Whether a lambda's parameters end in a C ellipsis, "[X](...) { ... }".
 bool lambda_c_variadic(Sema* s, u32 lambda);

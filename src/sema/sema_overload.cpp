@@ -23,6 +23,22 @@ constexpr u8 kConvertPointers = 1;
 constexpr u8 kConvertNumbers = 2;
 constexpr u8 kConvertIntegers = 3;
 static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 only, u32* fn, u32* inst, bool* by_closure = nullptr);
+// Where the qualifier of a using-declaration's name at `tok` begins, "Base<int>::" of "using typename A::f, Base<int>::g;": after the
+// "using", a "typename" or the comma before it. `tok` itself where that is not found.
+u32 using_qualifier_start(const Sema* s, u32 tok) {
+    u32 nested = 0;  // closing brackets passed, of template arguments or decltype(...)
+    for (u32 first = tok; first > 0 && tok - first < 4096; --first) {
+        const Kw word = kw_at(s, first - 1);
+        const Tok kind = tok_at(s, first - 1).kind;
+        if (word == Kw::using_ || word == Kw::typename_ || (kind == Tok::Comma && nested == 0)) return first;
+        if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) return tok;
+        if (kind == Tok::Greater || kind == Tok::RParen) ++nested;
+        if (kind == Tok::GreaterGreater) nested += 2;
+        if ((kind == Tok::Less || kind == Tok::LParen) && nested > 0) --nested;
+    }
+    return tok;
+}
+
 namespace {
 struct Conv;
 }
@@ -449,9 +465,7 @@ static bool inherited_base(Sema* s, u32 def, u32 env, u32 use, InheritedBase* ou
         }
         if (matches != 1) {
             // (Two of one template, or a base named through an alias: the class the qualifier names.)
-            u32 head = at;
-            for (u32 back = 0; head > 0 && back < 64 && kw_at(s, head - 1) != Kw::using_; ++back) --head;
-            if (kw_at(s, head) == Kw::typename_) ++head;
+            const u32 head = using_qualifier_start(s, at);
             QualType named = 0;
             bool is_namespace = false;
             if (at < 2 || head >= at || tok_is(s, at + 1, Tok::Ellipsis) || !read_qualifier(s, head, at - 1, Env{env, use}, &named, &is_namespace, why) || named == 0 ||
@@ -634,11 +648,8 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
                 unknown = true;
                 continue;
             }
-            if (ft.c == 0 && (ft.flags & kTypeVariadic) && base_self == 0 && !has_trailing_requires(s, x)) {
-                any = true;  // "Ignore(...)": by the ellipsis, which takes anything
-                continue;
-            }
-            if (ft.c == 0 || needed > 1) continue;
+            const bool ellipsis = ft.c == 0 && (ft.flags & kTypeVariadic) != 0;  // ("Any(...)" takes whatever there is)
+            if ((ft.c == 0 && !ellipsis) || needed > 1) continue;
             // (One whose requires-clause does not hold is none of the instance's: the iterator's
             // "It(It<!C>) requires C" of a non-const one. Asked only of one that takes one
             // argument: TTuple's "TTuple() requires (std::is_default_constructible_v<Types> && ...)"
@@ -650,6 +661,10 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
                     unknown = true;
                     continue;
                 }
+            }
+            if (ellipsis) {
+                any = true;
+                continue;
             }
             QualType first = s->type_lists.data[ft.b];
             if (base_self != 0) {
@@ -710,7 +725,7 @@ static bool conversion_functions_from(Sema* s, Entity from, bool without_templat
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
-    if (depth > 8 || !class_pattern(s, from.decl, from.inst, &def, &env, &why)) return false;
+    if (depth > 64 || !class_pattern(s, from.decl, from.inst, &def, &env, &why)) return false;
     u32 scope = p->decls.data[def].own_scope;
     if (scope == 0) return false;
     u32 below[kConversionsKept] = {};  // those that hide a base's: the ones passed in and the class's own
@@ -792,6 +807,29 @@ static bool all_conversion_functions(Sema* s, Entity from, bool without_template
         if (!drop) out[kept++] = one;
     }
     *count = kept;
+    return true;
+}
+
+// Whether class `cls` is known whole and neither it nor a base has a conversion function.
+static bool never_converts(Sema* s, Entity cls) {
+    if (cls.inst != 0 && (s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw))) return false;
+    ConversionFound found[kConversionsKept] = {};
+    u32 count = 0;
+    return all_conversion_functions(s, cls, false, found, &count) && count == 0;
+}
+
+// Whether class `cls` is known whole and each conversion function it or a base has is to something that is no class, nor a reference to one.
+static bool never_converts_to_class(Sema* s, Entity cls) {
+    if (cls.inst != 0 && (s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw))) return false;
+    ConversionFound found[kConversionsKept] = {};
+    u32 count = 0;
+    if (!all_conversion_functions(s, cls, false, found, &count)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        if (found[i].target == 0 || is_unresolved(s, found[i].target) || (s->p->decls.data[found[i].decl].flags & kDeclTemplated)) return false;
+        Type to = canonical_type(s, found[i].target);
+        if (to.kind == TypeKind::LValueRef || to.kind == TypeKind::RValueRef) to = canonical_type(s, to.a);
+        if (to.kind == TypeKind::Record) return false;
+    }
     return true;
 }
 
@@ -3549,8 +3587,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 Why why = Why::None;
                 // The base the declaration names, "using TBase<T, 1>::f;", where its qualifier
                 // can be read here.
-                u32 head = d.tok;
-                for (u32 back = 0; head > 0 && back < 64 && kw_at(s, head - 1) != Kw::using_; ++back) --head;
+                const u32 head = using_qualifier_start(s, d.tok);
                 QualType named_base = 0;
                 bool is_namespace = false;
                 // (A pack, "using Bases::f...;" or of an operator, "using Bases::operator()...;": the
@@ -4707,12 +4744,10 @@ Found used_base_member(Sema* s, u32 decl, u32 inst, u32* found, u32* found_inst)
     u32 count = 0;
     if (!class_bases(s, p->scopes.data[d.scope].owner, inst, &bases, &count, &why)) return Found::Unknown;
     if (count != 0 && tok_is(s, d.tok - 1, Tok::ColonColon) && !tok_is(s, d.tok + 1, Tok::Ellipsis)) {
-        u32 head = d.tok;
-        for (u32 back = 0; head > 0 && back < 64 && kw_at(s, head - 1) != Kw::using_ && !tok_is(s, head - 1, Tok::Semi); ++back) --head;
-        if (kw_at(s, head) == Kw::typename_) ++head;
+        const u32 head = using_qualifier_start(s, d.tok);
         QualType base = 0;
         bool is_namespace = false;
-        if (kw_at(s, head - 1) == Kw::using_ && read_qualifier(s, head, d.tok - 1, Env{inst, decl}, &base, &is_namespace, &why) && !is_namespace && base != 0 && !is_unresolved(s, base)) {
+        if (head < d.tok && read_qualifier(s, head, d.tok - 1, Env{inst, decl}, &base, &is_namespace, &why) && !is_namespace && base != 0 && !is_unresolved(s, base)) {
             const Type b = canonical_type(s, base);
             if (b.kind == TypeKind::Record && lookup_in_class(s, b.a, b.d, d.name, found, found_inst, &why, 0) == Found::Yes) return Found::Yes;
         }
@@ -4826,7 +4861,7 @@ static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr*
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
-    if (base_depth > 8 || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
+    if (base_depth > 256 || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
     const u32 oq = qt_quals(canonical(s, object.type)) & (kQualConst | kQualVolatile);
     const u32 scope = p->decls.data[def].own_scope;
     const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
@@ -5995,6 +6030,22 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         }
         set.list.count = kept;
     }
+    if (argc == 1 && !args[0].is_list && !same_class_argument && args[0].type != 0) {
+        // "T(x)" by "T(...)": not the copy or move of the T that this constructor would make of x, though a conversion by a constructor
+        // ranks before an ellipsis.
+        bool ellipsis = false;
+        for (const Candidate& cand : set.list) ellipsis = ellipsis || (cand.conv_count == 1 && cand.conv[0].rank == Rank::Ellipsis);
+        const Type given = ellipsis ? canonical_type(s, args[0].type) : Type{};
+        if (ellipsis && (given.kind != TypeKind::Record || never_converts_to_class(s, Entity{given.a, given.d}))) {
+            u32 kept = 0;
+            for (u32 i = 0; i < set.list.count; ++i) {
+                const Candidate& cand = set.list.data[i];
+                if (cand.conv_count == 1 && cand.conv[0].rank == Rank::User && takes_the_class(s, cand, self)) continue;
+                set.list.data[kept++] = cand;
+            }
+            set.list.count = kept;
+        }
+    }
     out = choose(&set);
     if (out.kind == Overload::AllReturn) out.kind = Overload::Unknown;  // they all return nothing: which one is the question
     if (told && out.kind != Overload::Chosen && !out.surely_ambiguous) {
@@ -6048,19 +6099,6 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             break;
         }
     }
-    if (out.kind == Overload::Chosen && !standard_only && argc == 1 && !args[0].is_list && canonical_type(s, args[0].type).kind != TypeKind::Record) {
-        // "Any a(1)" of a class with "Any(...)": the copy or the move constructor takes an Any made of the 1 before the "..." takes the 1,
-        // and the object is that Any, which nothing copies.
-        bool copies = false;
-        for (const Candidate& cand : set.list) copies = copies || (cand.decl == out.decl && cand.inst == out.inst && cand.implicit == out.implicit && takes_the_class(s, cand, self));
-        if (copies) {
-            const OverloadResult made = constructors_in(s, cls, args, argc, copy_init, braces, sure, true);
-            if (made.kind == Overload::Chosen) {
-                temp_end(temp);
-                return made;
-            }
-        }
-    }
     // ("T(o)" by an explicit conversion function of o's class to T, which the copy and the move take in direct-initialization,
     // [over.match.copy]: whoever asks makes the object with it, where no constructor takes the arguments.)
     u32 explicit_inst = 0;
@@ -6076,10 +6114,13 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         out.value = expr_of_declared(s, nothing, false);
     }
     if (out.kind == Overload::None) {
-        // (Not where an argument is of a class: its conversion function to the class, or to what a constructor takes,
+        // (Not where an argument is of a class with conversion functions: one to the class, or to what a constructor takes,
         // is not a candidate here, "FBox(Element.Bounds)" of a Bounds that converts to an FBox.)
         bool class_argument = false;
-        for (u32 i = 0; i < argc; ++i) class_argument = class_argument || canonical_type(s, args[i].type).kind == TypeKind::Record;
+        for (u32 i = 0; i < argc && !class_argument; ++i) {
+            const Type given = canonical_type(s, args[i].type);
+            class_argument = given.kind == TypeKind::Record && !never_converts(s, Entity{given.a, given.d});
+        }
         out.surely_none = any_declared && !inherits && !copy_init && !class_argument && !(braces && (takes_list || template_lists || std_list_element(s, self) != 0));
     }
     if (out.kind == Overload::None && !sure) out.kind = Overload::Unknown;  // some constructor is meant: one this did not see

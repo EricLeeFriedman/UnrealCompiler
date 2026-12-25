@@ -1902,7 +1902,7 @@ static bool takes_non_const_alone(Sema* s, Entity cls, u32 name, bool of_const) 
         }
         const QualType taken = first.kind == TypeKind::LValueRef || (of_const && first.kind == TypeKind::RValueRef) ? canonical(s, first.a) : 0;
         const Type tc = taken != 0 ? type_of(s, taken) : Type{};
-        if (tc.kind != TypeKind::Record || tc.a != tag_key(s, cls.decl) || tc.d != cls.inst || (qt_quals(taken) & kQualMask) != 0) return false;
+        if (tc.kind != TypeKind::Record || tc.a != tag_key(s, cls.decl) || tc.d != cls.inst || (qt_quals(taken) & kQualConst) != 0) return false;
         any = true;
     }
     return any;
@@ -3558,7 +3558,9 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
             if (from.kind == TypeKind::Record && target.a == from.a && target.d == from.d && !(qt_quals(referred) & kQualVolatile) &&
                 !(assign && (qt_quals(canonical(s, c0.a)) & kQualMask)) && class_facts(s, target.a, target.d, &facts, why, 0) &&
                 ((qt_quals(referred) & kQualConst) || !(facts & (kClassUnknown | kClassCopyNonConst))) &&
-                moved_by_members(s, trait, Entity{target.a, target.d}, true) == Answer::No) {
+                moved_by_members(s, trait, Entity{target.a, target.d}, true) == Answer::No &&
+                // (Nor one that a base or member makes "C& operator=(C&)", which takes the lvalue that is not const.)
+                ((qt_quals(referred) & kQualConst) || !assign || !assigned_from_non_const_alone(s, Entity{target.a, target.d}, false, 0))) {
                 result = Answer::No;
             }
         }
@@ -4634,7 +4636,11 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
                 }
                 // An assignment of its own, or one it is given that is not the plain one: by
                 // the one chosen, or the members and bases it assigns.
-                if (result == Answer::Unknown && trait == Trait::IsAssignable) result = class_assignable(s, target & ~kQualMask, 0, from.kind != TypeKind::LValueRef, false, 0, false);
+                // (Not of the "C& operator=(C&)" it is given where a base or member takes no const object, which that does not look at.)
+                if (result == Answer::Unknown && trait == Trait::IsAssignable &&
+                    !(from.kind == TypeKind::LValueRef && !(qt_quals(canonical(s, from.a)) & kQualConst) && assigned_from_non_const_alone(s, Entity{tt.a, tt.d}, false, 0))) {
+                    result = class_assignable(s, target & ~kQualMask, 0, from.kind != TypeKind::LValueRef, false, 0, false);
+                }
                 // (Nothrow: by the operator= overload resolution chooses, where that is one the
                 // class wrote, and whether it is declared noexcept: "N& operator=(const N&)
                 // noexcept" of a class with no move, which std::swap asks about.)
@@ -5054,6 +5060,14 @@ bool copies_by_constructor(Sema* s, QualType type) { return class_has(s, type, k
 bool assigns_by_operator(Sema* s, QualType type) { return class_has(s, type, kClassNonTrivialCopyAssign | kClassNonTrivialMoveAssign); }
 
 bool copies_from_const(Sema* s, QualType type) { return !class_has(s, type, kClassCopyNonConst); }
+
+// Whether the copy constructor, or with `assign` the copy assignment, that class `type` is given takes "T&": a base or a member is
+// copied by nothing but one that does.
+bool copied_from_nonconst(Sema* s, QualType type, bool assign) {
+    if (!assign) return class_has(s, type, kClassCopyNonConst);
+    const Type c = canonical_type(s, type);
+    return c.kind == TypeKind::Record && class_has(s, type, kClassNonTrivialCopyAssign) && assigned_from_non_const_alone(s, Entity{c.a, c.d}, false, 0);
+}
 
 bool class_is_aggregate(Sema* s, QualType type) {
     const QualType self = canonical(s, type) & ~kQualMask;

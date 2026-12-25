@@ -159,6 +159,7 @@ struct Capture {
     bool by_ref;
     bool is_init;    // "[x = init]": the variable is the capture list's own
     bool object;     // a copy that is made by a constructor and ended by a destructor
+    bool is_const;   // a copy of a const closure, whose type does not say so
     u32 element;     // of the enclosing function's parameter pack ("[&Args...]"): which element, + 1; else 0
 };
 UC_ASSERT_PLAIN_DATA(Capture);
@@ -187,6 +188,7 @@ struct LambdaInfo {
     u32 pack_type_at;    //   and where their types are in Sema::type_lists
     bool copy_this;      // "[*this]": the closure holds a copy of the object at this_offset, not a pointer to it
     bool this_object;    //   (one with a constructor or a destructor, as those of has_objects)
+    bool this_const;     //   (written in a const member function: a const copy)
     bool has_objects;    // a capture is a copy of an object with a constructor or a destructor: the
                          // closure is ended where it was made, and is not copied yet
     bool called;         // something written calls it, or takes its address
@@ -276,6 +278,16 @@ struct EhNode {
     bool framed;     // made after a coroutine's frame: it shares no pad with what is before it
 };
 UC_ASSERT_PLAIN_DATA(EhNode);
+
+// The case labels of the switches being generated, one in another.
+const u32 kMaxCases = 16384;
+
+// A Case or Default statement of a switch being generated, and its label.
+struct CaseLabel {
+    u32 node;
+    u32 label;
+};
+UC_ASSERT_PLAIN_DATA(CaseLabel);
 
 struct Module {
     Sema* s;
@@ -379,6 +391,8 @@ struct Module {
     Array<Str> attribute_dtors;    // C functions declared "__attribute__((destructor))", which run when it ends
     Array<u32> attribute_dtor_priorities;
     u32 compound_literals;         // C's compound literals of a namespace whose addresses are constants, ".compoundliteral.<n>"
+    Array<CaseLabel> cases;        // of the switches being generated, a lambda's body's after those it is in, innermost last. (Never grown
+                                   //   past the kMaxCases it is made with: `scratch` is given back in parts meanwhile.)
     Array<Entity> given_back_by;   // the program's "operator delete"s that a constructor that throws may need (kCallFirstDelete)
     bool uses_guards;              // _Init_thread_header and its kind
     bool uses_guard_abort;         // _Init_thread_abort
@@ -421,14 +435,9 @@ enum : u32 {
 // The labels a function may have (C's, a goto to each, as SQLite's interpreter loop has them).
 const u32 kMaxGotoLabels = 128;
 
-// The case labels of the switches being generated, one in another.
-const u32 kMaxCases = 16384;
-
 // The stacks of a function being generated whose entries are read only below their counts (in
 // Emit) and written in full when pushed: most of Emit's size, which emit_clear leaves as it is.
 struct EmitStacks {
-    u32 case_nodes[kMaxCases];   // the Case and Default nodes of the switches being generated, innermost last
-    u32 case_labels[kMaxCases];  //   (Emit::case_count)
     u32 goto_chain[kMaxGotoLabels][16];        // for a label reached: the statements it is in, outermost first,
     u32 goto_chain_clean[kMaxGotoLabels][16];  //   with the objects alive where each began (Emit::goto_depth)
     Str temp_at[kMaxTemps];  // (Emit::temp_count) the temporaries of the expression being generated that have destructors to run
@@ -542,7 +551,6 @@ struct Emit {
     u32 loop_depth;
     bool by_constructor;   // the object that construct_into is about to make is one a constructor was chosen for, not a conversion function
     u32 conversion_depth;  // temporaries being made for references, one inside another's making
-    u32 case_count;
     u32 indirect[kMaxCallArgs];  // the parameters whose slot holds the address of the object, not the object
     u32 indirect_count;
     u32 at_tok;            // the token of the expression or statement last come to (Module::fail_tok)
@@ -4244,6 +4252,7 @@ static void destroy_counted(Emit* e, Str array, QualType element, Str index, u32
 struct ClosureObject {
     u32 offset;
     QualType type;
+    bool is_const;  // a copy of a const object: a const member, which a move of the closure copies
 };
 UC_ASSERT_PLAIN_DATA(ClosureObject);
 constexpr u32 kMaxClosureObjects = 128;
@@ -4254,7 +4263,7 @@ static u32 closure_objects(Emit* e, const LambdaInfo* info, ClosureObject* objec
     for (u32 i = 0; i <= info->capture_count; ++i) {
         const Capture c = i < info->capture_count ? e->m->captures.data[info->first_capture + i] : Capture{};
         if (this_left && (i == info->capture_count || c.offset > info->this_offset) && count < kMaxClosureObjects) {
-            objects[count++] = ClosureObject{info->this_offset, info->this_class & ~kQualMask};
+            objects[count++] = ClosureObject{info->this_offset, info->this_class & ~kQualMask, info->this_const};
             this_left = false;
         }
         if (!c.object) continue;
@@ -4262,7 +4271,9 @@ static u32 closure_objects(Emit* e, const LambdaInfo* info, ClosureObject* objec
             fail(e, "a lambda that captures this many objects");
             return 0;
         }
-        objects[count++] = ClosureObject{c.offset, c.type & ~kQualMask};
+        QualType element = canonical(e->s, c.type);
+        while (!(qt_quals(element) & kQualConst) && canonical_type(e->s, element).kind == TypeKind::Array) element = canonical(e->s, canonical_type(e->s, element).a);
+        objects[count++] = ClosureObject{c.offset, c.type & ~kQualMask, c.is_const || (qt_quals(element) & kQualConst) != 0};
     }
     return count;
 }
@@ -4432,7 +4443,7 @@ void copy_closure(Emit* e, Str to, Str from, QualType type) {
     u32 at = 0;
     for (u32 i = 0; i <= count && e->why == nullptr; ++i) {
         // The bytes up to the next copy of an object (or the closure's end), then that copy.
-        const ClosureObject c = i < count ? objects[i] : ClosureObject{info.size, 0};
+        const ClosureObject c = i < count ? objects[i] : ClosureObject{info.size, 0, false};
         const u32 until = c.offset;
         if (until > at) {
             // (Each address made before the next, as they are written: the order of a call's
@@ -4456,11 +4467,14 @@ void copy_closure(Emit* e, Str to, Str from, QualType type) {
         if (inner_closure) bytes = closure_bytes;
         Str a = offset_address(e, to, c.offset);
         Str b = offset_address(e, from, c.offset);
+        const bool moving = e->moving;
+        if (c.is_const) e->moving = false;
         if (inner_closure) {
             copy_closure(e, a, b, c.type);  // (a closure it holds, which holds objects)
         } else {
             copy_object(e, a, b, c.type, false, 1);
         }
+        e->moving = moving;
         at = c.offset + static_cast<u32>(bytes);
         if (count > 1) made_part(e, a, 0, c.type);
     }
@@ -4473,51 +4487,38 @@ static bool own_special_is_template(Sema* s, u32 fn) {
     return s->p->decls.data[fn].kind == DeclKind::FunctionTemplate || (s->p->decls.data[fn].flags & kDeclTemplated) != 0;
 }
 
-// Whether the implicit copy constructor of the class takes "C&", not "const C&": a base or a
-// member of a class whose own copy constructor takes a reference to a non-const object.
-static bool implicit_copy_nonconst(Sema* s, const RecordLayout* layout, u32 depth) {
+// The copy constructor, or with `assign` the operator=, that a part of an object which is not const is copied by, where class `layout`
+// has more than `own`, the one a const part is: "A(A&)" beside "A(const A&)", or a template that takes "T&". 0 where it is `own`
+// (*defaulted: where it is one written "= default", which copies member by member). With `moving`, the template that takes "T&&" of a part
+// that is moved, where there is one that is better than its move or copy.
+static u32 nonconst_special(Sema* s, const RecordLayout* layout, QualType type, u32 own, bool assign, bool moving, u32* inst, bool* defaulted) {
     const Parser* p = s->p;
-    if (depth > kMaxObjectNesting) return false;
-    const RecordLayout copy = *layout;
-    const RecordLayout* parts[64];
-    u32 count = 0;
-    for (u32 i = 0; i + copy.vbase_count < copy.base_count && count < 64; ++i) {
-        const BasePlace base = s->bases.data[copy.first_base + i];
-        Why why = Why::None;
-        parts[count] = layout_of(s, base.decl, base.inst, &why);
-        if (parts[count] != nullptr) ++count;
+    const u32 name = assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor};
+    const QualType self = canonical(s, type) & ~kQualMask;
+    bool others = false;
+    for (u32 child = p->decls.data[layout->decl].first_child; child != 0 && !others; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.name != name || child == own || (d.flags & kDeclFriend)) continue;
+        if (d.kind == DeclKind::FunctionTemplate) others = true;
+        if (moving || d.kind != DeclKind::Function || !takes_own_class(s, child, layout->inst, self)) continue;
+        const Type ft = canonical_type(s, decl_type(s, child, layout->inst));
+        const Type taken = canonical_type(s, s->type_lists.data[ft.b]);
+        others = taken.kind == TypeKind::LValueRef && !(qt_quals(canonical(s, taken.a)) & kQualConst);
     }
-    for (u32 i = 0; i < copy.field_count && count < 64; ++i) {
-        u32 field = s->field_decls.data[copy.first_field + i];
-        if (p->decls.data[field].kind != DeclKind::Field) continue;
-        QualType q = decl_type(s, field, copy.inst);
-        if (q == 0 || is_unresolved(s, q)) continue;
-        q = canonical(s, q);
-        while (canonical_type(s, q).kind == TypeKind::Array) q = canonical(s, canonical_type(s, q).a);
-        if (canonical_type(s, q).kind != TypeKind::Record) continue;
-        Why why = Why::None;
-        parts[count] = sema_type_layout(s, q & ~kQualMask, &why);
-        if (parts[count] != nullptr) ++count;
-    }
-    for (u32 i = 0; i < count; ++i) {
-        u32 own = own_special(s, parts[i], kNameConstructor, false);
-        if (own != 0) {
-            const Type ft = canonical_type(s, decl_type(s, own, parts[i]->inst));
-            if (ft.kind == TypeKind::Function && ft.c >= 1 && !(qt_quals(canonical(s, canonical_type(s, s->type_lists.data[ft.b]).a)) & kQualConst)) return true;
-        } else if (implicit_copy_nonconst(s, parts[i], depth + 1)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-// Whether the class declares a constructor template.
-static bool has_constructor_template(Sema* s, const RecordLayout* layout) {
-    const Parser* p = s->p;
-    for (u32 child = p->decls.data[layout->decl].first_child; child != 0; child = p->decls.data[child].next) {
-        if (p->decls.data[child].kind == DeclKind::FunctionTemplate && p->decls.data[child].name == kNameConstructor) return true;
-    }
-    return false;
+    if (!others) return 0;
+    Expr given[2] = {};
+    given[0].type = self;
+    given[0].category = kLvalue;
+    given[1] = given[0];
+    if (moving) given[assign ? 1 : 0].category = kXvalue;
+    const OverloadResult r = assign ? resolve_operator(s, 0, name, given, 2, false) : resolve_constructor(s, self, given, 1, false, false);
+    if (r.kind != Overload::Chosen || r.decl == 0 || r.decl == own || r.implicit != 0) return 0;
+    if (moving && !own_special_is_template(s, r.decl)) return 0;
+    const DeclSyntax* fx = syntax_or_null(s, r.decl);
+    if (fx != nullptr && (fx->extra & kSyntaxDeleted)) return 0;
+    *defaulted = fx != nullptr && (fx->extra & kSyntaxDefaulted) != 0;
+    *inst = r.inst;
+    return r.decl;
 }
 
 void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 depth) {
@@ -4548,6 +4549,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
             // whichever compiler built this one.)
             Str into = offset_address(e, to, u64{i} * element_size);
             Str out_of = offset_address(e, from, u64{i} * element_size);
+            e->copy_nonconst = source_nonconst;
             copy_object(e, into, out_of, element, assign, depth + 1);
             if (!assign && i + 1 < array.b) made_part(e, into, 0, element);
         }
@@ -4573,18 +4575,15 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
     // (Not in the body of that one itself, one defaulted outside its class, "X::X(X&&) = default;":
     // that is member by member.)
     u32 own = body ? 0 : own_special(s, &layout, assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor}, e->moving);
-    if (own != 0 && depth > 0 && !assign && !e->moving && !body && has_constructor_template(s, &layout)) {
-        // A part copied by the implicit copy of a class that holds it: a constructor template that
-        // takes "T&" beats the copy's "const A&" for a source that is not const.
-        Expr given = {};
-        given.type = canonical(s, type) & ~kQualMask;
-        if (!source_nonconst) given.type = given.type | kQualConst;
-        given.category = kLvalue;
-        OverloadResult r = resolve_constructor(s, canonical(s, type) & ~kQualMask, &given, 1, false, false);
-        if (r.kind == Overload::Chosen && r.decl != 0 && r.implicit == 0 && own_special_is_template(s, r.decl)) {
-            special_call(e, r.decl, r.inst, to, from);
+    bool defaulted_nonconst = false;
+    if ((source_nonconst || (e->moving && depth > 0)) && !body) {
+        u32 other_inst = 0;
+        const u32 other = nonconst_special(s, &layout, type, own, assign, e->moving, &other_inst, &defaulted_nonconst);
+        if (other != 0 && !defaulted_nonconst) {
+            special_call(e, other, other_inst, to, from);
             return;
         }
+        if (defaulted_nonconst) own = 0;
     }
     if (own != 0) {
         special_call(e, own, layout.inst, to, from);
@@ -4642,6 +4641,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
     }
     const u32 parts = e->temp_count;
     Why why = Why::None;
+    const bool nonconst = !e->moving && (defaulted_nonconst || copied_from_nonconst(s, type, assign));
     if (assign && layout.vbase_count != 0) {
         // With virtual bases, an assignment assigns the bases it names, in order: a virtual
         // one where each object's vbtable says it is.
@@ -4681,10 +4681,10 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
                 b = offset_address(e, from, offset);
             }
             e->part = true;
+            e->copy_nonconst = nonconst;
             copy_object(e, a, b, base_type, assign, depth + 1);
         }
     } else {
-        bool nonconst = !assign && !e->moving && implicit_copy_nonconst(s, &layout, 0);
         // (A copy constructor's virtual bases are made by the whole object's: see emit_special.)
         for (u32 i = 0; i + layout.vbase_count < layout.base_count && e->why == nullptr; ++i) {
             const BasePlace base = s->bases.data[layout.first_base + i];
@@ -4716,8 +4716,9 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
         }
     }
     if (!assign) store_table(e, to, plain_layout(s, type));
-    bool nonconst_fields = !assign && !e->moving && implicit_copy_nonconst(s, &layout, 0);
+    const bool moving = e->moving;
     for (u32 i = 0; i < layout.field_count && e->why == nullptr; ++i) {
+        e->moving = moving;
         u32 field = s->field_decls.data[layout.first_field + i];
         u64 offset = s->field_offsets.data[layout.first_field + i] / 8;
         Str a = offset_address(e, to, offset);
@@ -4727,10 +4728,17 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
             fail(e, "a member with no type");
             return;
         }
+        // (A const member of a class is copied where the others are moved: its move constructor takes no const object.)
+        QualType part_type = canonical(s, field_type);
+        while (!(qt_quals(part_type) & kQualConst) && canonical_type(s, part_type).kind == TypeKind::Array) part_type = canonical(s, canonical_type(s, part_type).a);
+        const bool const_field = (qt_quals(part_type) & kQualConst) != 0;
+        if (const_field) e->moving = false;
         TypeKind kind = canonical_type(s, field_type).kind;
+        // (A mutable member is not const in a const object, and a const one is in any.)
+        const bool nonconst_field = !const_field && (nonconst || (!e->moving && p->decls.data[field].kind == DeclKind::Field && has_specifier(s, field, Kw::mutable_)));
         const bool listed = !assign && i + 1 < layout.field_count;  // (what an exception from here on destroys: see made_part)
         if (kind == TypeKind::Record) {
-            e->copy_nonconst = nonconst_fields;
+            e->copy_nonconst = nonconst_field;
             copy_object(e, a, b, field_type & ~kQualMask, assign, depth + 1);
             if (listed) made_part(e, a, 0, field_type & ~kQualMask);
         } else if (kind == TypeKind::Closure) {
@@ -4788,6 +4796,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
                     putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(at), static_cast<unsigned long long>(each));
                     putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(ea), S(a), S(bytes));
                     putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(eb), S(b), S(bytes));
+                    e->copy_nonconst = nonconst_field;
                     copy_object(e, ea, eb, element, assign, depth + 1);
                     if (e->why != nullptr) return;
                     ensure_block(e);
@@ -4806,6 +4815,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
                 for (u64 k = 0; k < count && e->why == nullptr; ++k) {
                     Str ea = offset_address(e, a, k * each);
                     Str eb = offset_address(e, b, k * each);
+                    e->copy_nonconst = nonconst_field;
                     copy_object(e, ea, eb, element, assign, depth + 1);
                     if (!assign && k + 1 < count) made_part(e, ea, 0, element);
                 }
@@ -4843,6 +4853,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
             store_in(e, load(e, source), target);
         }
     }
+    e->moving = moving;
     parts_done(e, parts);
 }
 
@@ -9536,7 +9547,7 @@ Val name_expr(Emit* e, u32 node) {
     if (named_kind == DeclKind::FunctionTemplate || (named_kind == DeclKind::Function && tok_is(e->s, n.tok + 1, Tok::Less) && skip_template_args(e->s, n.tok + 1) != 0)) {
         return template_id_address(e, node);
     }
-    if (u32 fn = 0, fn_inst = 0; named_kind == DeclKind::Function && body_callee(&e->typer, node, &fn, &fn_inst)) {
+    if (u32 fn = 0, fn_inst = 0; (named_kind == DeclKind::Function || named_kind == DeclKind::UsingDecl) && body_callee(&e->typer, node, &fn, &fn_inst)) {
         // The name several functions go by, given to a parameter that settled which: that one.
         QualType type = decl_type(e->s, fn, fn_inst);
         if (type != 0 && !is_unresolved(e->s, type) && (home_scope(e->s->p, fn).kind != ScopeKind::Class || has_specifier(e->s, member_declaration(e->s, fn, fn_inst), Kw::static_))) {
@@ -21202,12 +21213,17 @@ Val expr(Emit* e, u32 node) {
         e->held_node = 0;
         return e->held_val;
     }
-    Val v = expr_here(e, node);
+    // (A conditional has no need of expr_here's frame, a large one, on the stack: a table is written as hundreds, each in the last's
+    // third operand.)
+    const Node& n = e->s->p->nodes.data[node];
+    const bool conditional = n.kind == NodeKind::Conditional && e->why == nullptr;
+    if (conditional && n.tok != 0) e->at_tok = n.tok;
+    Val v = conditional ? conditional_expr(e, node) : expr_here(e, node);
     if (node == e->extend_node && node != 0) {
         e->extend_node = 0;
         if (v.is_lvalue) e->extended_at = v.text;
     }
-    if (v.is_lvalue && v.scalar.kind == kNone && node != 0 && e->s->p->nodes.data[node].kind != NodeKind::Name && canonical_type(e->s, v.type).kind == TypeKind::Record) {
+    if (v.is_lvalue && v.scalar.kind == kNone && node != 0 && n.kind != NodeKind::Name && canonical_type(e->s, v.type).kind == TypeKind::Record) {
         const Expr typed = body_expr(&e->typer, node);
         v.rvalue = typed.type != 0 && typed.category != kLvalue;
     }
@@ -21407,7 +21423,6 @@ static Val expr_here(Emit* e, u32 node) {
         }
         case NodeKind::Binary: return binary_expr(e, node);
         case NodeKind::Assign: return assign_expr(e, node);
-        case NodeKind::Conditional: return conditional_expr(e, node);
         case NodeKind::Fold: return fold_expr(e, node);
         case NodeKind::Comma: {
             if (is_overloaded(e, node)) return operator_call(e, node);
@@ -26369,9 +26384,9 @@ void statement_inner(Emit* e, u32 node) {
             // Its label was given when the switch began.
             u32 label = kNoLabel;
             u32 place = 0;
-            for (u32 i = e->case_count; i-- > 0 && label == kNoLabel;) {
-                if (e->stacks.case_nodes[i] != node) continue;
-                label = e->stacks.case_labels[i];
+            for (u32 i = e->m->cases.count; i-- > 0 && label == kNoLabel;) {
+                if (e->m->cases[i].node != node) continue;
+                label = e->m->cases[i].label;
                 place = i;
             }
             if (label == kNoLabel) {
@@ -26384,7 +26399,7 @@ void statement_inner(Emit* e, u32 node) {
             for (; inner != 0 && (p->nodes.data[inner].kind == NodeKind::Case || p->nodes.data[inner].kind == NodeKind::Default); inner = p->nodes.data[inner].last) {
                 if (p->nodes.data[inner].tok != 0) e->at_tok = p->nodes.data[inner].tok;
                 debug_at(e, p->nodes.data[inner].tok);
-                begin_block(e, e->stacks.case_labels[++place]);
+                begin_block(e, e->m->cases[++place].label);
             }
             statement(e, inner);
             return;
@@ -26617,13 +26632,12 @@ UC_ASSERT_PLAIN_DATA(CaseRanges);
 static void collect_label(Emit* e, u32 node, Scalar sc, u32* default_label, CaseRanges* ranges) {
     const Parser* p = e->s->p;
     const Node& n = p->nodes.data[node];
-    if (e->case_count == kMaxCases) {
+    if (e->m->cases.count == kMaxCases) {
         fail(e, "a switch with this many cases");
         return;
     }
     u32 label = e->labels++;
-    e->stacks.case_nodes[e->case_count] = node;
-    e->stacks.case_labels[e->case_count++] = label;
+    e->m->cases.push(CaseLabel{node, label});
     if (n.kind == NodeKind::Default) {
         *default_label = label;
     } else {
@@ -26766,11 +26780,14 @@ void switch_statement(Emit* e, const Node& n) {
     // cases are, so the list is written first and the line that begins it put before.
     u32 end = e->labels++;
     u32 default_label = end;
-    u32 first_case = e->case_count;
+    const u32 first_case = e->m->cases.count;
     u64 list_at = arena_pos(e->out);
     CaseRanges ranges = {};
     collect_cases(e, n.last, sc, &default_label, &ranges, 0);
-    if (e->why != nullptr) return;
+    if (e->why != nullptr) {
+        e->m->cases.count = first_case;
+        return;
+    }
     u64 list_len = arena_pos(e->out) - list_at;
     char* list = static_cast<char*>(arena_push(e->scratch, list_len + 1, 1));
     std::memcpy(list, e->out->base + list_at, list_len);
@@ -26797,7 +26814,7 @@ void switch_statement(Emit* e, const Node& n) {
     ++e->loop_depth;
     statement(e, n.last);
     --e->loop_depth;
-    e->case_count = first_case;
+    e->m->cases.count = first_case;
     begin_block(e, end);
 }
 
@@ -28228,6 +28245,8 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
             // (One the capture list does not let it capture can only be a constant it reads:
             // a copy does.)
             c.by_ref = body_capture_mode(s, lambda, d.name) == 2;
+            c.is_const = d.kind == DeclKind::Var && canonical_type(s, declared).kind == TypeKind::Closure &&
+                         (has_specifier(s, decl, Kw::const_) || has_specifier(s, decl, Kw::constexpr_));
         }
         e->m->captures.push(c);
     }
@@ -28462,6 +28481,7 @@ i32 lambda_info(Emit* e, u32 lambda) {
     }
     LambdaInfo info = {};
     info.copy_this = copy_this;
+    info.this_const = copy_this && body_this_is_const(&e->typer);
     info.node = lambda;
     info.inst = inst;
     info.bind = bind;
@@ -35607,6 +35627,7 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
             if (kind == kSpecialDefault) {
                 construct_into(e, layout_type(s, order[k]), 0, true, at);
             } else {
+                e->copy_nonconst = kind == kSpecialCopy && copied_from_nonconst(s, type, false);
                 copy_object(e, at, virtual_base_address(e, str_lit("%other"), whole.vbptr_offset, slot), layout_type(s, order[k]), false, 0);
             }
             eh_part(e, str_lit("%this"), layout_type(s, order[k]), kPartVirtual, offset);
@@ -38280,6 +38301,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->string_of_node.init(scratch, 64);
     m->under_aligned.init(scratch, 16);
     m->wanted.init(scratch, 64);
+    m->cases.init(scratch, kMaxCases);
     m->given_back_by.init(scratch, 8);
     m->is_wanted.init(scratch, 64);
     m->exported_names.init(scratch, 64);

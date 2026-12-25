@@ -1,0 +1,18 @@
+// "Deleter<Virt, &Virt::f>": the class in the name of the function's table slot counts as named before, "??_91@$BA@AA".
+int called = 0;
+struct Virt { virtual void f() { called += 1; } virtual void h() { called += 10; } };
+namespace N { struct W { virtual void f() { called += 100; } virtual void h() { called += 1000; } }; }
+template<class T> struct Of { virtual void f() { called += 10000; } };
+template<class T, void (T::*M)()> struct Deleter { static void go(T* t); static int n; };
+template<class T, void (T::*M)()> int Deleter<T, M>::n = 1;
+template<class T, void (T::*M)()> void Deleter<T, M>::go(T* t) { (t->*M)(); }
+template<void (Virt::*M)()> int alone() { return 2; }
+int run() {
+    Virt v;
+    N::W w;
+    Of<int> o;
+    Deleter<Virt, &Virt::f>::go(&v);
+    Deleter<N::W, &N::W::h>::go(&w);
+    Deleter<Of<int>, &Of<int>::f>::go(&o);
+    return called + Deleter<Virt, &Virt::h>::n + alone<&Virt::h>();
+}

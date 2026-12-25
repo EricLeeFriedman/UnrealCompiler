@@ -1035,6 +1035,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UsingNamespaceDeclaration: return "a using-declaration that names a namespace";
         case DiagCode::BaseNotAccessible: return "a conversion to or from a private or protected base where it is not accessible";
         case DiagCode::AutoWithoutInitializer: return "a variable declared 'auto' has no initializer to deduce its type from";
+        case DiagCode::DeducedFromBraces: return "no return type is deduced from a braced list";
+        case DiagCode::AutoDeducedDiffers: return "\"auto\" stands for another type here than in the declarator before";
         case DiagCode::ReturnTypesDiffer: return "this 'return' deduces another type than an earlier one does";
         case DiagCode::MemberNotCalled: return "a member function is named and not called";
         case DiagCode::NotCaptured: return "a local variable is used in a lambda that does not capture it";

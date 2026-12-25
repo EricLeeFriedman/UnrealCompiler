@@ -7455,7 +7455,10 @@ static void report_return_types(Sema* s, Typer* t, u32 node, QualType* first, u3
             case NodeKind::Return: {
                 QualType made = type_builtin(s, Builtin::Void);
                 if (n.first != 0) {
-                    if (p->nodes.data[n.first].kind == NodeKind::InitList) continue;
+                    if (p->nodes.data[n.first].kind == NodeKind::InitList) {
+                        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DeducedFromBraces);
+                        continue;
+                    }
                     const Expr value = type_expr(t, n.first, 0);
                     if (value.type == 0 || is_unresolved(s, value.type) || value.is_list) continue;
                     made = canonical(s, decayed(s, value)) & ~kQualMask;
@@ -26348,10 +26351,6 @@ static void check_returns(Sema* s, u32 decl) {
     if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || p->lang_c) return;
     if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || (p->scopes.data[d.scope].flags & kScopeTemplated) || decl_is_dependent(s, decl)) return;
     if (d.name == kNameConstructor || d.name == kNameDestructor) return;
-    QualType ft = decl_type(s, decl, 0);
-    if (ft == 0 || is_unresolved(s, ft)) return;
-    const Type f = canonical_type(s, ft);
-    if (f.kind != TypeKind::Function || f.a == 0) return;
     // ("auto f()" alone: not "auto&", "auto*", "decltype(auto)" or a trailing return type.)
     bool deduced = d.tok != 0 && kw_at(s, d.tok - 1) == Kw::auto_;
     for (u32 tok = d.tok + 1, limit = p->nodes.data[d.init].tok; deduced && tok < limit; ++tok) deduced = !tok_is(s, tok, Tok::Arrow);
@@ -26362,6 +26361,10 @@ static void check_returns(Sema* s, u32 decl) {
         if (!body.in_template) report_return_types(s, &body, d.init, &first, 0);
         return;
     }
+    QualType ft = decl_type(s, decl, 0);
+    if (ft == 0 || is_unresolved(s, ft)) return;
+    const Type f = canonical_type(s, ft);
+    if (f.kind != TypeKind::Function || f.a == 0) return;
     if (is_unresolved(s, f.a)) return;
     const Type r = canonical_type(s, f.a);
     if (r.kind != TypeKind::Record && r.kind != TypeKind::Enum && r.kind != TypeKind::Pointer && r.kind != TypeKind::LValueRef && r.kind != TypeKind::RValueRef && r.kind != TypeKind::MemberPointer &&
@@ -27124,6 +27127,36 @@ static void check_constant_operands(Sema* s, u32 decl) {
     }
 }
 
+// "auto a = 1, b = 2.0;": "auto" stands for one type in all the declarators of a declaration.
+// *before is the variable of "auto" seen last. Only declarators of one shape are compared.
+static void check_auto_declarators(Sema* s, u32 decl, u32* before) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || d.kind != DeclKind::Var || d.init == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclPack)) || !has_specifier(s, decl, Kw::auto_)) return;
+    const u32 other = *before;
+    *before = decl;
+    if (other == 0) return;
+    const DeclSyntax* mine = syntax_or_null(s, decl);
+    const DeclSyntax* first = syntax_or_null(s, other);
+    if (mine == nullptr || first == nullptr || mine->spec_first != first->spec_first || p->decls.data[other].parent != d.parent) return;
+    Tok op = Tok::None;
+    Tok other_op = Tok::None;
+    if (!simple_declarator(s, decl, &op) || !simple_declarator(s, other, &other_op) || op != other_op || decl_is_dependent(s, decl) || decl_is_dependent(s, other)) return;
+    Typer t = {};
+    typer_begin(s, &t, decl);
+    if (t.in_template) return;
+    QualType types[2] = {};
+    const u32 pair[2] = {other, decl};
+    for (u32 i = 0; i < 2; ++i) {
+        QualType type = decl_expr(&t, pair[i], 0, 0).type;
+        if (type == 0 || is_unresolved(s, type)) return;
+        const Type c = canonical_type(s, type);
+        if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) type = c.a;
+        types[i] = canonical(s, type) & ~kQualMask;
+    }
+    if (types[0] != types[1]) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AutoDeducedDiffers);
+}
+
 // "S() : p(1) {}": the one value in parentheses must convert to the member's number, enumeration or
 // pointer type.
 static void check_member_value(Sema* s, u32 constructor, const Node& n) {
@@ -27548,6 +27581,10 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl : checked.decls) check_incomplete_object(s, decl);
     for (u32 decl : checked.decls) check_template_id(s, decl);
     for (u32 decl : checked.decls) check_reference_initialized(s, decl);
+    {
+        u32 before = 0;
+        for (u32 decl : checked.decls) check_auto_declarators(s, decl, &before);
+    }
     for (u32 decl : checked.decls) check_union_virtual(s, decl);
     for (u32 decl : checked.decls) check_local_class_member(s, decl);
     for (u32 decl : checked.decls) check_qualified_friend(s, decl);

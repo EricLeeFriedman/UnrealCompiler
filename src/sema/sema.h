@@ -596,6 +596,8 @@ enum class DiagCode : u16 {
     StaticOutsideClass,
     AutoWithoutInitializer,
     ReturnTypesDiffer,
+    DeducedFromBraces,
+    AutoDeducedDiffers,
     MemberNotCalled,
     NoValueReturned,
     FieldWithoutObject,

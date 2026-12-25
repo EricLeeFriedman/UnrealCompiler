@@ -245,7 +245,8 @@ the block has an instruction that names it.
 
 **Registers of temporaries.** What a block makes for itself is in whatever caller-saved register is free. Variables may have those too,
 in blocks where enough are left for the temporaries (`not_kept_back`, which counts what the variables before have taken there). A
-value that is made where a variable is used last is made in that one's register, whichever it is (`is_free_until_used`). What the next call is passed is made in that argument's
+value that is made where a variable is used last is made in that one's register, whichever it is (`is_free_until_used`), and one that ends where a variable is made in the register that variable will have
+(`made_into`), so it is not counted. What the next call is passed is made in that argument's
 register, also where a variable has it in this block, if none has before the call (`is_free_to_call`). When none is,
 the value goes to memory that is not used for the longest time (`used_last`, up to 48 instructions ahead). For vectors
 and floating point there are only five such registers, so a block that puts values in memory again and again, or one

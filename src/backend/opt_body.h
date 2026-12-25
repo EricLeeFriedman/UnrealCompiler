@@ -240,15 +240,17 @@ void opt_jumps(Opt* o, Body* b, bool join);  // (in place; `join`: also makes bl
 bool opt_clean(Opt* o, const View& in, Body* out);
 bool opt_thread(Opt* o, const View& in, Body* out);  // of what opt_clean wrote; opt_rebuild has to follow
 bool opt_widen(Opt* o, Body* b, Body* out);  // of what opt_clean wrote, which it changes when it returns true
+bool opt_scale(Opt* o, Body* b, Body* out);  // of that, in the same way
 bool opt_hoist(Opt* o, const View& in, Body* out);  // of what opt_clean wrote
 bool opt_sink(Opt* o, Body* b, Body* out);     // of what opt_hoist wrote
 bool opt_address(Opt* o, Body* b, Body* out);  // of what the others wrote, as the last but three
 bool opt_compare(Opt* o, Body* b, Body* out);  // of that
 bool opt_lanes(Opt* o, Body* b, Body* out);  // of that, as the last
-// These when all functions are done, as one that is copied into another is better copied as it was. The first two are of
+// These when all functions are done, as one that is copied into another is better copied as it was. The first three are of
 // what store_body wrote, the others are in place, on the module.
 bool opt_loops(Opt* o, const View& in, Body* out);
 bool opt_pack(Opt* o, const View& in, Body* out);
+bool opt_order(Opt* o, const View& in, Body* out);  // as the last that writes a body
 void opt_join(Opt* o, const Function& f, const View& v);
 void opt_tail(Opt* o, const Function& f, const View& v);
 

@@ -1,10 +1,10 @@
 ; expect: 0
-; optimized bytes 1: ebbcb8ffffffff5bc3
+; optimized bytes 1: ebb6b8ffffffffc3
 ; optimized bytes 1: 0faf5c2420
-; A search in a table that has seven numbers at once: six of them, with what is only on its way to one, are in registers that calls
-; change, so one register is saved (one pop at the end). A jump to a jump goes on past it, and the one in between is left out when
-; nothing else comes to it: mov eax, -1 is right after the jump back. And a value is made in the register of a variable that ends
-; there (imul ebx, [rsp + 32]).
+; A search in a table that has six numbers at once, all in registers that calls change, so none is saved (no pop at the end): what is
+; only on its way to one is in that one's register already (tzcnt rax; add eax, r10d). A jump to a jump goes on past it, and the one in
+; between is left out when nothing else comes to it: mov eax, -1 is right after the jump back. And a value is made in the register of a
+; variable that ends there (imul ebx, [rsp + 32]).
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 

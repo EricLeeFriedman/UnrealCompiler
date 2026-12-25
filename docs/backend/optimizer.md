@@ -349,6 +349,16 @@ one comparison is left. So is `x >= -c & x <= c`. It took `integrate.simd` from 
 When a vector of doubles is loaded, and a shuffle takes one half of it twice while something else wants it whole, as the product of two
 quaternions does, it is loaded a second time for these shuffles, and each of them reads memory itself. Nothing may write memory in between.
 
+**Counted shifted** (`opt_scale` in `opt_widen.cpp`). A counter that is only wanted shifted by a constant, as the group of a hash table that is
+wanted times 16, is counted that way: its steps and masks are shifted too, and what it starts with is shifted once before the loop. So one
+register does for the counter and what is made of it. Where a debugger would show the counter it says that the value is not there.
+
+**Fewer at once** (`opt_order.cpp`). A block that wants more numbers and vectors at once than there are registers is put in an order that wants
+fewer, because the code generator takes the program's order and would write some to the frame. The inverse of a matrix, written with vectors, wants
+19 at once in the program's order and 12 in another. The order is searched from the end of the block, with the eight best tails kept side by side, and
+taken when it is at least twice as good. Stores and calls stay in their order and no load moves over one. It is the last pass, and most
+functions have no such block.
+
 **Numbers packed** (`opt_pack.cpp`). What is done alike to two doubles or four floats that lie next to each other is done to all of them at
 once, as `-O2` does: X and Y of a vector of three doubles are loaded, scaled, added and stored in one register, and Z by itself. It starts from
 stores to neighbouring places, those that follow each other most closely first, and from sums of two products (where a block has both, each is tried first,
@@ -448,7 +458,7 @@ without our code generator, and a fault can be placed on one side or the other. 
 checked that every value is made before it is used on every way there (`--opt-check` for `compile`).
 
 The files: `opt.cpp` (the order, what is known of functions, what is dropped), `opt_inline.cpp`, `opt_rebuild.cpp`,
-`opt_fold.cpp`, `opt_vector.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_sink.cpp`, `opt_address.cpp`, `opt_compare.cpp`, `opt_lanes.cpp`, `opt_loops.cpp`, `opt_pack.cpp`, `opt_clean.cpp`, `opt_join.cpp`, `opt_tail.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
+`opt_fold.cpp`, `opt_vector.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_sink.cpp`, `opt_address.cpp`, `opt_compare.cpp`, `opt_lanes.cpp`, `opt_loops.cpp`, `opt_order.cpp`, `opt_pack.cpp`, `opt_clean.cpp`, `opt_join.cpp`, `opt_tail.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
 modules made for each pass, with each pass off and with several limits.
 
 ## Variables for the debugger

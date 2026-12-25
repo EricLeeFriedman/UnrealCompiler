@@ -984,8 +984,9 @@ void optimize_function(Driver* d, u32 index) {
             opt_jumps(o, &rebuilt, round == 0);
             chose = opt_clean(o, body_view(&rebuilt, o), &bodies[2]);
         }
-        Body wide = {}, addressed = {}, sunk = {}, split = {}, compared = {}, halved = {};
+        Body wide = {}, scaled = {}, addressed = {}, sunk = {}, split = {}, compared = {}, halved = {};
         Body* last = opt_widen(o, &bodies[2], &wide) ? &wide : &bodies[2];
+        if (opt_scale(o, last, &scaled)) last = &scaled;
         if (opt_hoist(o, body_view(last, o), &bodies[4])) last = &bodies[4];
         // (So that what only one way out of a loop needs has a place there.)
         if (opt_split(o, body_view(last, o), &split)) last = &split;
@@ -1013,7 +1014,7 @@ void pack_function(Opt* o, u32 index) {
     o->function = index;
     o->graph_of = nullptr;
     follow(o, *f);
-    Body looped = {}, packed = {};
+    Body looped = {}, packed = {}, ordered = {};
     if (opt_loops(o, function_view(o->m, *f), &looped)) {
         store_body(o, f, &looped);
         store_followed(o, f);
@@ -1021,6 +1022,11 @@ void pack_function(Opt* o, u32 index) {
     }
     if (opt_pack(o, function_view(o->m, *f), &packed)) {
         store_body(o, f, &packed);
+        store_followed(o, f);
+        follow(o, *f);
+    }
+    if (opt_order(o, function_view(o->m, *f), &ordered)) {
+        store_body(o, f, &ordered);
         store_followed(o, f);
     }
     o->slots = slots;
@@ -1195,7 +1201,7 @@ u32 math_symbol(Opt* o, TypeId type, bool root) {
 }
 
 bool opt_passes(const char* letters, u32* off) {
-    static constexpr char names[] = "ipfrlbudtjhwsacmkvqne";
+    static constexpr char names[] = "ipfrlbudtjhwsacmkvqneo";
     for (; *letters; letters++) {
         const char* at = strchr(names, *letters);
         if (!at) return false;

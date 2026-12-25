@@ -1,0 +1,10 @@
+// A member template's own parameter pack after its class's: a lambda captures both.
+template <class... T> struct S {
+    template <class... U> static int c_f(T... t, U... u) {
+        auto l = [=](auto... v) { return (0 + ... + t) * 100 + (0 + ... + u) * 10 + (0 + ... + v) + static_cast<int>(sizeof...(T)) * 1000; };
+        auto only_second = [&] { return (0 + ... + u) + static_cast<int>(sizeof...(u)) * 100; };
+        return l(t..., u...) * 1000 + only_second();
+    }
+};
+
+int run() { return S<int, int>::c_f(1, 2, 3) + S<>::c_f(4, 5) + S<int>::c_f(6) + S<>::c_f(); }

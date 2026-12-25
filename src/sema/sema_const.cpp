@@ -1902,7 +1902,8 @@ bool eval_binary_fold(Eval* e, const Node& n, Value* out, u32 depth) {
     Value acc = {};
     if (!eval(e, pack_first ? n.last : n.first, &acc, depth + 1)) return false;
     bool logical = op == Tok::AmpAmp || op == Tok::PipePipe;
-    if (logical) acc = bool_value(s, is_true(s, acc));
+    // (Over no elements the fold is the other operand as it is, of its own type.)
+    if (logical && count != 0) acc = bool_value(s, is_true(s, acc));
     for (u32 k = 0; k < count; ++k) {
         // (A logical operator stops at the operand that decides it, which for "pack && ... &&
         // init" is the first element, so the elements are read from the first then too.)
@@ -1975,7 +1976,8 @@ bool eval_fold(Eval* e, const Node& n, Value* out, u32 depth) {
         bool ok = eval(e, n.first, &one, depth + 1);
         pack_step_end(e, o);
         if (!ok) return false;
-        if (op == Tok::AmpAmp || op == Tok::PipePipe) {
+        // (A unary fold over one element is that element, of its own type: "(... && xs)" of one int is the int.)
+        if ((op == Tok::AmpAmp || op == Tok::PipePipe) && count > 1) {
             bool truth = is_true(s, one);
             acc = bool_value(s, truth);
             if (truth == (op == Tok::PipePipe)) break;

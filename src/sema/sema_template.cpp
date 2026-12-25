@@ -6262,6 +6262,17 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             TypeKind wanted_kind = type_of(s, wanted).kind;
             TypeKind given_kind = canonical_type(s, actual.type).kind;
             if (wanted_kind == TypeKind::Record && given_kind != TypeKind::Record) return 0;
+            // (Nor is a pointer or a pointer to a member deduced from what is neither: "W<int, T>*" given an "int B::*".)
+            if ((wanted_kind == TypeKind::Pointer || wanted_kind == TypeKind::MemberPointer) && written_count == 0 && names_undeduced(&d, param, 0)) {
+                const bool points = given_kind == wanted_kind || (wanted_kind == TypeKind::Pointer && (given_kind == TypeKind::Array || given_kind == TypeKind::Function));
+                const bool taken_elsewhere = given_kind == TypeKind::Record || given_kind == TypeKind::Closure || given_kind == TypeKind::LValueRef || given_kind == TypeKind::RValueRef;
+                if (!points && !taken_elsewhere && actual.type != 0 && !is_unresolved(s, actual.type)) return 0;
+                // (Or what points to a class from a pointer to what is none: "W<int, T>*" given an "int**".)
+                if (wanted_kind == TypeKind::Pointer && (given_kind == TypeKind::Pointer || given_kind == TypeKind::Array) && type_of(s, canonical(s, type_of(s, wanted).a)).kind == TypeKind::Record) {
+                    const TypeKind to = canonical_type(s, canonical_type(s, actual.type).a).kind;
+                    if (to == TypeKind::Builtin || to == TypeKind::Enum || to == TypeKind::Pointer || to == TypeKind::MemberPointer || to == TypeKind::Array || to == TypeKind::Function) return 0;
+                }
+            }
             // (A function, or a pointer to one or to a member that is one, from one that takes another number of parameters: "R (*)()"
             // given "int f(int*)". Neither with a pack, nor variadic.)
             {
@@ -8535,6 +8546,14 @@ static bool differs_in(Sema* s, QualType pattern, QualType given, u32 depth, boo
                     u32 least = 0;
                     for (u32 k = 0; k < written; ++k) least += s->targs.data[(pa.value >> 32) + k].kind != ArgKind::Expansion;
                     if (has < least || (least == written && has != written)) return true;
+                    // (And each written before the first "Ts...", against the one in its place: "V<W<T, T>>" given a
+                    // V<int>.)
+                    for (u32 k = 0; k < written && k < has; ++k) {
+                        const TArg& pe = s->targs.data[(pa.value >> 32) + k];
+                        const TArg& ge = s->targs.data[(ga.value >> 32) + k];
+                        if (pe.kind == ArgKind::Expansion) break;
+                        if (pe.kind == ArgKind::Type && ge.kind == ArgKind::Type && differs_in(s, pe.type, ge.type, depth + 1, true)) return true;
+                    }
                     continue;
                 }
                 // (Two numbers, "Vec<1, T>" given a Vec<2, float>: where both are small and not

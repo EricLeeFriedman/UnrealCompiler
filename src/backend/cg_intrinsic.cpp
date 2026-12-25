@@ -93,12 +93,41 @@ u32 find_entry(Str name) {
 
 Entry entry_of(u32 which) { return which && which < X86_FIRST ? ENTRIES[which - 1] : Entry{}; }
 
-// A call of a C function with arguments that each fit a general register.
+// A call of a C function with arguments that each fit a general register. Variables may have the registers that it
+// changes until then, so nothing is written before all are read, as in gen_call.
 void call_library(FnCg* c, const char* name, const CallArg* args, u32 count) {
     static constexpr Reg registers[] = {RCX, RDX, R8, R9};
-    for (u32 k = 0; k < count; k++) load_fixed(c, registers[k], args[k].value, args[k].type);
+    RegMove moves[4] = {};
+    Mem stored[4] = {};
+    u32 move_count = 0, in_memory = 0, made_here = 0;
+    for (u32 k = 0; k < count; k++) {
+        const Operand o = args[k].value;
+        const Value* v = is_value(o) ? value_of(c, o) : nullptr;
+        if (!v || (v->flags & VF_LAZY)) {
+            made_here |= 1u << k;
+            continue;
+        }
+        Reg from = v->reg != NO_REG ? v->reg : home_reg(c, v);
+        if (from == NO_REG && (v->flags & VF_IN_MEM)) {
+            in_memory |= 1u << k;
+            stored[k] = frame_mem(c, v->slot);
+            continue;
+        }
+        if (from == NO_REG) from = use_reg(c, o, args[k].type);
+        else c->locked |= reg_bit(from);
+        if (from != registers[k]) moves[move_count++] = RegMove{registers[k], from};
+    }
     for (u32 k = 0; k < count; k++) consume(c, args[k].value);
     spill_volatile(c);
+    move_at_once(c, moves, move_count, false);
+    c->flags_free = true;
+    for (u32 k = 0; k < count; k++) {
+        c->locked = c->taken = ~0u & ~reg_bit(registers[k]);
+        if (in_memory & 1u << k) x_load(&c->a, type_info(c, args[k].type).size, registers[k], stored[k]);
+        if (made_here & 1u << k) load_to(c, registers[k], args[k].value, args[k].type);
+    }
+    c->flags_free = false;
+    c->locked = c->taken = 0;
     call_runtime(c, name);
 }
 
@@ -578,6 +607,11 @@ bool intrinsic_leaves_zeroes(FnCg* c, const CallWords* call, u32 which) {
 bool intrinsic_in_place(u32 which) { return which >= X86_FIRST && which != NOT_KNOWN && x86_in_place(which - X86_FIRST); }
 
 bool intrinsic_takes_signs(u32 which) { return which >= X86_FIRST && which != NOT_KNOWN && x86_takes_signs(which - X86_FIRST); }
+
+bool intrinsic_is_plain_call(FnCg* c, const CallWords* call, u32 which) {
+    const u32 special = entry_of(which).special;
+    return (special == IN_MEMCPY || special == IN_MEMMOVE || special == IN_MEMSET) && !copied_in_place(c, call, which);
+}
 
 bool intrinsic_calls(FnCg* c, const CallWords* call, u32 which) {
     const Entry e = entry_of(which);

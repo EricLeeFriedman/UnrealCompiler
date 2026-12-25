@@ -25,6 +25,7 @@ constexpr u32 LENT_GPRS = reg_bit(RAX) | reg_bit(RCX) | reg_bit(RDX) | reg_bit(R
 constexpr u32 LENT_XMMS = reg_bit(XMM0) | reg_bit(XMM1) | reg_bit(XMM2) | reg_bit(XMM3) | reg_bit(XMM4);
 constexpr u32 LENT = LENT_GPRS | LENT_XMMS;
 constexpr u32 WORTH_SAVING = 2 * ONE_RUN;  // accesses of what a register is saved and restored for, which are two themselves
+constexpr u32 MOST_SHARED = 64;  // that are looked at for a register in some of their blocks
 constexpr u32 MOST_VARS = 512;  // past the few hundred that matter most, no register is looked for
 
 // Instructions of the block at `position` where the variable at hand is live.
@@ -253,38 +254,47 @@ bool may_meet(FnCg* c, u32 n, u32 m, u32 position, u32 at) {
     return reads_first(c, at) || (made_in_place(c, inst) && is_vector(c, inst.type) && first_operand(c, inst) == op_value(ends + 1));
 }
 
-// The registers of `set` that something else is in where the variable at hand is live.
-u32 taken_registers(Registers* r, u32 n, u32 set) {
+// The registers of `set` that something else is in where variable `n`, the one at hand, is live in `part`.
+u32 taken_in(Registers* r, u32 n, const Part& part, u32 set) {
     FnCg* c = r->c;
     u32 taken = 0;
-    for (const Part& part : r->parts) {
-        if (!(r->busy[part.position] & set & ~taken)) continue;
-        for (u32 k = r->piece_heads[part.position]; k; k = r->pieces[k].next) {
-            const VarPiece& piece = r->pieces[k];
-            u32 bit = reg_bit(c->vars[piece.var].reg);
-            if (!(bit & set) || (bit & taken)) continue;
-            u32 first = max_of(part.first, piece.first), last = min_of(part.last, piece.last);
-            if (first > last) continue;
-            if (first == last && part.first == first && piece.last == first && may_meet(c, n, piece.var, part.position, first)) continue;
-            if (first == last && piece.first == first && part.last == first && may_meet(c, piece.var, n, part.position, first)) continue;
-            // (A phi written on one way out of the block, and what only another way needs.)
-            if (part.way != piece.way) {
-                if (part.way && piece.way) continue;
-                const u32 way = max_of(part.way, piece.way) - 1, needed = part.way ? piece.var : n;
-                const bool live = part.way ? is_live_in(r, needed, way) : r->seen[way] == r->stamp;
-                if (!live && !gives(c, needed, part.position, way)) continue;
-            }
-            taken |= bit;
+    if (!(r->busy[part.position] & set)) return 0;
+    for (u32 k = r->piece_heads[part.position]; k; k = r->pieces[k].next) {
+        const VarPiece& piece = r->pieces[k];
+        u32 bit = reg_bit(c->vars[piece.var].reg);
+        if (!(bit & set) || (bit & taken)) continue;
+        u32 first = max_of(part.first, piece.first), last = min_of(part.last, piece.last);
+        if (first > last) continue;
+        if (first == last && part.first == first && piece.last == first && may_meet(c, n, piece.var, part.position, first)) continue;
+        if (first == last && piece.first == first && part.last == first && may_meet(c, piece.var, n, part.position, first)) continue;
+        // (A phi written on one way out of the block, and what only another way needs.)
+        if (part.way != piece.way) {
+            if (part.way && piece.way) continue;
+            const u32 way = max_of(part.way, piece.way) - 1, needed = part.way ? piece.var : n;
+            const bool live = part.way ? is_live_in(r, needed, way) : r->seen[way] == r->stamp;
+            if (!live && !gives(c, needed, part.position, way)) continue;
         }
+        taken |= bit;
     }
-    for (u32 left = set & ~taken; left; left &= left - 1) {
-        u32 reg = static_cast<u32>(std::countr_zero(left));
+    return taken;
+}
+// Those that are taken there for whole blocks.
+u32 taken_for_blocks(const Registers* r, u32 position, u32 set) {
+    u32 taken = 0;
+    for (u32 left = set; left; left &= left - 1) {
+        const u32 reg = static_cast<u32>(std::countr_zero(left));
         for (u32 s = r->stretches.heads[reg]; s && !(taken & (1u << reg)); s = r->stretches.list[s].next) {
-            for (const Part& part : r->parts) {
-                if (part.position >= r->stretches.list[s].first && part.position <= r->stretches.list[s].last) taken |= 1u << reg;
-            }
+            if (position >= r->stretches.list[s].first && position <= r->stretches.list[s].last) taken |= 1u << reg;
         }
     }
+    return taken;
+}
+
+// The registers of `set` that something else is in where the variable at hand is live.
+u32 taken_registers(Registers* r, u32 n, u32 set) {
+    u32 taken = 0;
+    for (const Part& part : r->parts) taken |= taken_in(r, n, part, set & ~taken);
+    for (const Part& part : r->parts) taken |= taken_for_blocks(r, part.position, set & ~taken);
     return taken;
 }
 u32 taken_registers(Registers* r, u32 first, u32 last, u32 set) {
@@ -554,15 +564,24 @@ void find_needed(Registers* r) {
 }
 
 // The registers that variable `n` may still take at `position`: those that variables have there already, and the others while more are
-// left than the temporaries need. An argument whose turn is to come has the register it arrives in.
-u32 not_kept_back(const Registers* r, u32 n, u32 position) {
+// left than the temporaries need, and `spare` more. An argument whose turn is to come has the register it arrives in.
+u32 not_kept_back(const Registers* r, u32 n, u32 position, u32 spare) {
     const u32 keep = r->keep_back[position];
     const Reg own = arrives_in(r, n);
     const u32 has = r->busy[position] | (position == 0 ? r->full : 0) | (r->needed[position] & r->waiting & ~(own != NO_REG ? reg_bit(own) : 0));
     u32 may = has;
-    if (static_cast<u32>(std::popcount(LENT_GPRS & ~has)) > (keep & 0xFFFF)) may |= LENT_GPRS;
-    if (static_cast<u32>(std::popcount(LENT_XMMS & ~has)) > keep >> 16) may |= LENT_XMMS;
+    if (static_cast<u32>(std::popcount(LENT_GPRS & ~has)) > (keep & 0xFFFF) + spare) may |= LENT_GPRS;
+    if (static_cast<u32>(std::popcount(LENT_XMMS & ~has)) > (keep >> 16) + spare) may |= LENT_XMMS;
     return may;
+}
+
+// Of the registers that calls change, those that variable `n` may have in part `p` of where it is live, if nothing else has them.
+u32 lent_in(Registers* r, u32 n, const Part& p, const u32* lendable, u32 spare) {
+    if (!lendable || lives_through_call(r, n, p)) return 0;
+    const u32 lent = (lendable[p.position] & not_kept_back(r, n, p.position, spare)) | (is_exchanged(r, n, p) ? reg_bit(RAX) : 0);
+    if (p.position != 0) return lent;
+    // (Where the function starts an argument stays where it is or goes where none is: they are moved one by one.)
+    return lent & (r->c->vars[n].inst >= r->c->f->arg_count ? ~r->kept | left_by_arguments(r, n, p) : ~r->full | (arrives_in(r, n) != NO_REG ? reg_bit(arrives_in(r, n)) : 0));
 }
 
 // The registers of `set` that are free wherever variable `n` is live, which is in `parts` then.
@@ -570,10 +589,7 @@ u32 free_registers(Registers* r, u32 n, u32 set, const u32* lendable) {
     find_parts_of(r, n);
     for (const Part& p : r->parts) {
         if (!(set & LENT)) break;
-        u32 lent = lendable && !lives_through_call(r, n, p) ? (lendable[p.position] & not_kept_back(r, n, p.position)) | (is_exchanged(r, n, p) ? reg_bit(RAX) : 0) : 0;
-        // (Where the function starts an argument stays where it is or goes where none is: they are moved one by one.)
-        if (p.position == 0) lent &= r->c->vars[n].inst >= r->c->f->arg_count ? ~r->kept | left_by_arguments(r, n, p) : ~r->full | (arrives_in(r, n) != NO_REG ? reg_bit(arrives_in(r, n)) : 0);
-        set &= ~LENT | lent;
+        set &= ~LENT | lent_in(r, n, p, lendable, 0);
     }
     return set ? set & ~taken_registers(r, n, set) : 0;
 }
@@ -589,6 +605,9 @@ u32 arriving_registers(const Registers* r, u32 n, u32 set) {
     return found;
 }
 
+// The last argument of an intrinsic that copies or fills memory, whether that is volatile, is not passed.
+u32 passed_count(FnCg* c, const CallWords* call) { return called_intrinsic(c, call) ? call->arg_count - 1 : call->arg_count; }
+
 // The registers that calls want variable `n` in.
 u32 passed_registers(const Registers* r, u32 n) {
     FnCg* c = r->c;
@@ -601,7 +620,7 @@ u32 passed_registers(const Registers* r, u32 n) {
         if (call->cconv == CC_VECTORCALL) continue;
         const CallArg* args = reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS);
         const u32 hidden = returns_in_memory(c, inst.type);
-        for (u32 p = 0; p < call->arg_count && p + hidden < 4; p++) {
+        for (u32 p = 0; p < passed_count(c, call) && p + hidden < 4; p++) {
             if (args[p].value == op_value(c->vars[n].inst + 1)) found |= reg_bit(c->vars[n].cls == C_XMM ? ARG_XMM[p + hidden] : ARG_GPR[p + hidden]);
         }
     }
@@ -652,7 +671,7 @@ void want_arguments(FnCg* c, const Inst& inst) {
     if (call->cconv == CC_VECTORCALL) return;
     const CallArg* args = reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS);
     const u32 hidden = returns_in_memory(c, inst.type);
-    for (u32 k = 0; k < call->arg_count && k + hidden < 4; k++) {
+    for (u32 k = 0; k < passed_count(c, call) && k + hidden < 4; k++) {
         const Operand o = args[k].value;
         if (!is_value(o)) continue;
         const Value& v = *value_of(c, o);
@@ -815,12 +834,96 @@ void make_room(Registers* r, u32 n) {
     }
 }
 
+// Looks for a register that variable `n`, which has none, can have in some of the blocks it is live in, although others are in it
+// elsewhere: a value that a loop hands on, and that has nothing to do on one long way through the loop. It is written to the frame too
+// wherever it is written, and read from there where something else has the register, and in whatever comes after that until it is
+// written again. Where it is made, and where a phi is written, the register has to be free.
+bool take_some(Registers* r, u32 n, u32 set, const u32* lendable) {
+    FnCg* c = r->c;
+    Var* v = &c->vars[n];
+    find_parts_of(r, n);
+    const u32 home = c->position[c->block_of[v->inst]], live = r->parts.count;
+    const bool phi = c->insts[v->inst].op == OP_PHI;
+    // (What leads to a phi's block writes it there, also where it is live already.)
+    for (u32 k = r->first_pred[home]; phi && k < r->first_pred[home + 1]; k++) {
+        const u32 from = r->preds[k], at = end_of(c, from);
+        bool known = false;
+        for (const Part& p : r->parts) known |= p.position == from && p.first == at;
+        if (!known) r->parts.push(Part{from, at, at, written_on_the_way(c, from, home) ? home + 1 : 0});
+    }
+    auto is_written = [&](const Part& p) { return p.position == home || (phi && p.first == end_of(c, p.position)); };
+    u32* taken = push_array<u32>(c->scratch, r->parts.count);
+    for (u32 k = 0; k < r->parts.count; k++) {
+        const Part p = r->parts[k];
+        taken[k] = (set & LENT ? set & LENT & ~lent_in(r, n, p, lendable, 1) : 0) | taken_in(r, n, p, set) | taken_for_blocks(r, p.position, set);
+        if (is_written(p)) set &= ~taken[k];
+    }
+    const u32 words = c->order_count / 32 + 1;
+    u32 *away = push_array<u32>(c->scratch, words), *best = push_array<u32>(c->scratch, words);
+    auto is_away = [&](u32 p) { return (away[p / 32] >> (p % 32) & 1) != 0; };
+    auto leaves = [&](u32 p) {
+        if (is_away(p)) return;
+        away[p / 32] |= 1u << (p % 32);
+        r->work.push(p);
+    };
+    i64 most = ONE_RUN;  // (not for next to nothing)
+    Reg found = NO_REG;
+    for (u32 left = set; left; left &= left - 1) {
+        const Reg reg = static_cast<Reg>(std::countr_zero(left));
+        memset(away, 0, words * sizeof(u32));
+        r->work.clear();
+        for (u32 k = 0; k < live; k++) {
+            if (taken[k] & reg_bit(reg)) leaves(r->parts[k].position);
+        }
+        while (r->work.count) {
+            visit_successors(c, terminator(c, c->order[r->work.pop()]), [&](u32 to) {
+                if (const u32 next = c->position[to]; next != home && r->seen[next] == r->stamp) leaves(next);
+            });
+        }
+        i64 gain = 0;
+        for (u32 k = r->first_use[n]; k < r->first_use[n + 1]; k++) {
+            if (!is_away(r->uses[k].position)) gain += c->block_runs[r->uses[k].position];
+        }
+        // (A move to the register where only the frame was written, or a load where it is handed on as it is.)
+        for (u32 k = r->first_pred[home]; phi && k < r->first_pred[home + 1]; k++) {
+            const u32 from = r->preds[k];
+            const bool same = phi_given(c, v->inst, c->order[from]) == op_value(v->inst + 1);
+            gain -= is_away(from) && same ? c->block_runs[from] : c->block_runs[from] / 4;
+        }
+        if (gain <= most) continue;
+        most = gain;
+        found = reg;
+        memcpy(best, away, words * sizeof(u32));
+    }
+    if (found == NO_REG) return false;
+    v->reg = found;
+    v->doubled = true;
+    if (!c->away.count) c->away.push(0);
+    v->away = c->away.count;
+    c->away.append(best, words);
+    u32 first = ~0u, last = 0, kept = 0;
+    for (u32 k = 0; k < r->parts.count; k++) {
+        const Part p = r->parts[k];
+        first = min_of(first, p.position);
+        last = max_of(last, p.position);
+        // (Where it is live to the end the other piece says that already.)
+        if (k < live ? !(best[p.position / 32] >> (p.position % 32) & 1) || (phi && p.first == end_of(c, p.position)) : (best[p.position / 32] >> (p.position % 32) & 1) != 0) r->parts[kept++] = p;
+    }
+    r->parts.truncate(kept);
+    take_parts(r, n);
+    v->first = first;
+    v->last = last;
+    v->gaps = true;
+    return true;
+}
+
 }  // namespace
 
 bool is_plain_call(FnCg* c, const Inst& inst) {
     if (inst.op != OP_CALL && inst.op != OP_INVOKE) return false;
     const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
-    return !called_intrinsic(c, call) && !called_asm(c, call);
+    if (const u32 which = called_intrinsic(c, call)) return intrinsic_is_plain_call(c, call, which);
+    return !called_asm(c, call);
 }
 
 bool arguments_are_simple(FnCg* c) {
@@ -1026,6 +1129,17 @@ void choose_registers(FnCg* c, Slice<const VarUse> uses, bool exact, Slice<const
     for (u32 k = 0; exact && !keep && !c->parts.count && k < min_of(count, MOST_VARS); k++) {
         const Var& v = c->vars[ranked[k].var];
         if (v.reg == NO_REG && !v.is_alloca && !v.only_wanted && v.weight > WORTH_SAVING) make_room(r, ranked[k].var);
+    }
+    for (u32 k = 0, tries = 0; exact && !keep && !c->parts.count && k < min_of(count, MOST_VARS) && tries < MOST_SHARED; k++) {
+        const Var& v = c->vars[ranked[k].var];
+        if (v.reg != NO_REG || v.is_alloca || v.only_wanted || v.weight <= WORTH_SAVING || v.inst < c->f->arg_count || (c->block_flags[c->block_of[v.inst]] & BF_SHADOW)) continue;
+        tries++;
+        const u32 xmms = 0xFFFF0000u;
+        u32 set = (*saved_registers(c, 0) & CALLEE_SAVED) | (lendable && !c->lend.not_in_part ? LENT : 0);
+        set &= v.cls == C_XMM ? xmms : ~xmms & ~(c->dynamic_stack ? reg_bit(RBP) : 0);
+        if (!take_some(r, ranked[k].var, set, lendable) || !(reg_bit(v.reg) & LENT)) continue;
+        lent |= reg_bit(v.reg);
+        c->lent_in_part = true;
     }
     if (exact) {
         c->pieces = r->pieces.data;

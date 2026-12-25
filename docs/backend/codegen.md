@@ -273,6 +273,16 @@ hardly used there, or in what comes after (`away`), then that value is written t
 those blocks, and its register goes to the other. A table that the first loops of a function use and the last ones only pass by is
 such a value.
 
+**A register on some of the ways.** What a loop hands on from round to round may have a way through the loop where it has nothing to do and
+where calls and inner loops want every register. When it got none, and none can be made free either, it takes one that is free where the
+loop starts and wherever the value is written, and that others have only elsewhere (`take_some`). It is written to the frame each time as
+well. Where something else has the register, and from there on until it is written again, it is read from the frame (`Var::away`); a value that goes
+around unchanged from there is loaded on the way (`comes_back`). A register that calls change is taken so only while one more than
+usual is left for temporaries, and when a block still has too few, the function is generated again without any of these.
+
+**Copies and fills of memory** that are calls of `memcpy`, `memmove` or `memset` pass their arguments as any call does, all at once
+(`move_at_once`), so what they take is made in its register, and a variable that ends there may be in one that they change.
+
 **Return addresses.** The unwinder looks up where a call returns to, which is the start of whatever
 comes next. In a function with handlers there is a `nop` where that would be another call or the
 epilogue.

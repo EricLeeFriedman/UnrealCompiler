@@ -96,7 +96,7 @@ struct Var {
     u32 weight;        // accesses, each as many as `block_runs` has for its block
     TypeId type;
     u32 part;          // the only part of the function it is used in, or SEVERAL_PARTS
-    bool doubled;      // in its register for the function itself, and in its slot for the funclets
+    bool doubled;      // in its register for the function itself, and in its slot for the funclets, or in the blocks of `away`
     u32 away;          // (with `doubled`) or 0: where in FnCg::away the blocks start, a bit each by position, in which it is only in its slot
 };
 UC_ASSERT_PLAIN_DATA(Var);
@@ -201,6 +201,7 @@ struct Lending {
     u32 full_count;
     u32 full[MOST_FULL];
     u32 made_once;  // (for Codegen::twice)
+    u32 not_in_part;  // no variable may have one in only some of the blocks it is live in: that left too few once
 };
 
 // Where a value was that some bytes of a variable of the program are.
@@ -272,6 +273,7 @@ struct FnCg {
     u32 spare_xmms;      // callee-saved ones no variable was given: for temporaries, where there are too many
     u32 crowded;         // how often outside of loops there were, since the last of them was taken
     Array<u32> away;     // see Var::away
+    bool lent_in_part;   // a variable has a register that calls change in only some of the blocks it is live in
     u32* arriving;       // by position: registers that variables have where the block starts; or null, when that is not known
     u32* lent;           // by position: those they may not, which variables have there; or null
     Lending lend;
@@ -414,7 +416,7 @@ enum UseKind : u8 { USE_PLAIN = 0, USE_ADDRESS /* of a load or store */, USE_STO
 
 // Whether an instruction is a call of a function. It takes what it passes from wherever that is, all at once, and what
 // it returns goes from rax or xmm0 to where it is wanted: such a value may be in any register up to it, or from it on.
-bool is_plain_call(FnCg* c, const Inst& inst);
+bool is_plain_call(FnCg* c, const Inst& inst);  // (or a copy or fill of memory that is one)
 u32 registers_named(FnCg* c, const Inst& inst);
 // Whether the function's arguments are in rcx, rdx, r8, r9 or the xmm registers of the same places, in their order.
 bool arguments_are_simple(FnCg* c);
@@ -487,6 +489,12 @@ inline Reg home_reg(const FnCg* c, const Value* v) {
     if (!v->var || (v->flags & (VF_LAZY | VF_FOLDED))) return NO_REG;
     const Var& var = c->vars[v->var];
     if (var.away && (c->away.data[var.away + c->at / 32] >> (c->at % 32) & 1)) return NO_REG;
+    return var.doubled && c->part ? NO_REG : var.reg;
+}
+// The register a phi is written to on the way to its block, whatever that holds in the block at hand.
+inline Reg phi_home(const FnCg* c, const Value* v) {
+    if (!v->var || (v->flags & (VF_LAZY | VF_FOLDED))) return NO_REG;
+    const Var& var = c->vars[v->var];
     return var.doubled && c->part ? NO_REG : var.reg;
 }
 inline Reg frame_base(const FnCg* c) { return c->dynamic_stack || c->part ? RBP : RSP; }
@@ -795,6 +803,8 @@ void gen_arguments(FnCg* c);  // the function's own, at its start
 // Calls a function of the C runtime. Arguments have been put in their registers by the caller
 // (which claimed them) after spill_volatile.
 void call_runtime(FnCg* c, const char* name);
+struct RegMove { Reg to, from; };
+void move_at_once(FnCg* c, RegMove* moves, u32 count, bool uses_xscratch);
 bool has_f16c(const FnCg* c);  // the function may use the instructions between half and float
 // Between a half and a float, in xmm0: a call like any other of a runtime function, or an instruction.
 void extend_half(FnCg* c);
@@ -840,6 +850,7 @@ bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, 
 u32 find_x86_intrinsic(Str name);  // `name` is what comes after "llvm.x86."; ~0: not one we generate
 // True for a call of an intrinsic that turns into a call of a library function, or may.
 bool intrinsic_calls(FnCg* c, const CallWords* call, u32 which);
+bool intrinsic_is_plain_call(FnCg* c, const CallWords* call, u32 which);  // of memcpy, memmove or memset, all but the last argument passed
 // For a copy or fill of a few bytes, whose number is known, how many of its arguments are addresses: it is done in place, with the
 // scratch registers. Otherwise 0.
 u32 copied_in_place(FnCg* c, const CallWords* call, u32 which);

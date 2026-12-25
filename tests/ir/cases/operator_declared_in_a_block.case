@@ -1,0 +1,13 @@
+// An operator function declared in a function's body is found by the operator, and in the generic lambda written there.
+struct c_b {};
+int operator!(c_b);
+auto c_get() {
+    extern int operator!(c_b);
+    return [](auto z) { return !z; };
+}
+int operator!(c_b) { return 6; }
+
+int run() {
+    extern int operator!(c_b);
+    return !c_b() + c_get()(c_b()) * 10;
+}

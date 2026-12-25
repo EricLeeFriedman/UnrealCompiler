@@ -4059,7 +4059,9 @@ static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 name, Str su
         s->local_operator_usings = 1;
         for (u32 x = 1; x < p->decls.count; ++x) {
             const Decl& d = p->decls.data[x];
-            if (d.kind != DeclKind::UsingDecl || !(d.flags & kDeclLocal) || d.name < kNameSpecial || d.target == 0) continue;
+            // (And the operator functions declared in a body, "extern void operator!(T);".)
+            const bool declared = d.kind == DeclKind::Function && d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::Function;
+            if ((!declared && (d.kind != DeclKind::UsingDecl || !(d.flags & kDeclLocal) || d.target == 0)) || d.name < kNameSpecial) continue;
             s->operator_usings.push(BlockUsing{x, 0, 0, 0});
             s->local_operator_usings = 2;
         }
@@ -4070,7 +4072,7 @@ static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 name, Str su
         const Decl& d = p->decls.data[s->operator_usings.data[i].decl];
         if (d.parent != from || d.name != name || d.tok >= before) continue;
         if (suffix.len != 0 && !has_literal_suffix(s, s->operator_usings.data[i].decl, suffix)) continue;
-        if (using_reaches(s, &s->operator_usings.data[i], before)) out[count++] = d.target;
+        if (using_reaches(s, &s->operator_usings.data[i], before)) out[count++] = d.kind == DeclKind::Function ? s->operator_usings.data[i].decl : d.target;
     }
     return count;
 }

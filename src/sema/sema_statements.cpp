@@ -359,7 +359,16 @@ void check_returned_address(BugWalk* w, u32 value) {
             if (made != TypeKind::LValueRef && made != TypeKind::RValueRef) return;
             node = unparenthesized(p, cast.last);
         }
-        if (local_of(w, node, 0) != 0) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, DiagCode::ReturnStackAddress);
+        if (local_of(w, node, 0) == 0) return;
+        // (An object of another class is converted, and its conversion function may give a reference to what lives on.)
+        const Type given = value_type(w, node);
+        const Type wanted = canonical_type(s, canonical_type(s, w->result).a);
+        if (given.kind == TypeKind::Record && (wanted.kind != TypeKind::Record || given.a != wanted.a || given.d != wanted.d)) {
+            bool derived = false;
+            Why why = Why::None;
+            if (wanted.kind != TypeKind::Record || !is_base_of(s, Entity{wanted.a, wanted.d}, Entity{given.a, given.d}, &derived, &why, 0) || !derived) return;
+        }
+        sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, DiagCode::ReturnStackAddress);
     } else if (kind == TypeKind::Pointer) {
         const Node& n = p->nodes.data[node];
         const bool address = n.kind == NodeKind::Unary && tok_is(s, n.tok, Tok::Amp) && local_of(w, n.first, 0) != 0;

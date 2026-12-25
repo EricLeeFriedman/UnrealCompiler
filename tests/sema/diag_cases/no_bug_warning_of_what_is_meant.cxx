@@ -159,3 +159,14 @@ void g1(int x) { if (x) {}
 void g2(int x) { if (x) x = 1; else; }
 void g3(int x) { if (x) ; else x = 1; }
 void g4(int x) { if (x) NOTHING ; }
+struct Keeps { int y[3]; int* q; };
+int* member_of_a_reference(Keeps& p) { return p.y; }
+int* pointer_of_a_value(Keeps p) { return p.q; }
+int&& moved_parameter(int& r) { return static_cast<int&&>(r); }
+int copied(int x) { return static_cast<int&&>(x); }
+auto deduced_value() { int x = 0; return x; }
+auto deduced_static() { static int x; return &x; }
+int by_a_constant_one(int x) { const int z = 1; return x / z; }
+int behind_its_own_test(int x) { const int z = 0; return z ? x / z : 0; }
+int dead_after_a_return(int x) { const int z = 0; if (sizeof(int) == 4) return x; return x / z; }
+void bracketed_pair() { int* p = (new int[3]); delete[] p; }

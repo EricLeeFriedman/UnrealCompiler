@@ -9,33 +9,31 @@ L0:
   %v25 = alloca [8 x i8], align 8
   store ptr null, ptr %v25, align 8
   %t0 = sext i32 2 to i64
-  %t1 = mul i64 %t0, 24
-  %t2 = add i64 %t1, 8
-  %t3 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t2)
-  store i64 %t0, ptr %t3, align 8
-  %t4 = getelementptr inbounds i8, ptr %t3, i64 8
+  %t1 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 56)
+  %t2 = getelementptr inbounds i8, ptr %t1, i64 8
+  store i64 2, ptr %t1, align 8
   store i64 0, ptr %m0, align 8
   br label %L1
 L1:
-  %t5 = load i64, ptr %m0, align 8
-  %t6 = icmp ult i64 %t5, %t0
-  br i1 %t6, label %L2, label %L3
+  %t3 = load i64, ptr %m0, align 8
+  %t4 = icmp ult i64 %t3, 2
+  br i1 %t4, label %L2, label %L3
 L2:
-  %t7 = getelementptr inbounds [24 x i8], ptr %t4, i64 %t5
-  store ptr @"??_7Base@@6B@", ptr %t7, align 8
-  %t8 = getelementptr inbounds i8, ptr %t7, i64 8
-  store i32 0, ptr %t8, align 4
-  store ptr @"??_7Comp@@6B@", ptr %t7, align 8
-  %t9 = getelementptr inbounds i8, ptr %t7, i64 16
-  store i32 5, ptr %t9, align 4
-  %t10 = add i64 %t5, 1
-  store i64 %t10, ptr %m0, align 8
+  %t5 = getelementptr inbounds [24 x i8], ptr %t2, i64 %t3
+  store ptr @"??_7Base@@6B@", ptr %t5, align 8
+  %t6 = getelementptr inbounds i8, ptr %t5, i64 8
+  store i32 0, ptr %t6, align 4
+  store ptr @"??_7Comp@@6B@", ptr %t5, align 8
+  %t7 = getelementptr inbounds i8, ptr %t5, i64 16
+  store i32 5, ptr %t7, align 4
+  %t8 = add i64 %t3, 1
+  store i64 %t8, ptr %m0, align 8
   br label %L1
 L3:
-  store ptr %t4, ptr %v25, align 8
+  store ptr %t2, ptr %v25, align 8
   call void @"??1Header@@QEAA@XZ"(ptr %v25)
-  %t11 = load i32, ptr @"?g_log@@3HA", align 4
-  ret i32 %t11
+  %t9 = load i32, ptr @"?g_log@@3HA", align 4
+  ret i32 %t9
 }
 
 define linkonce_odr dso_local void @"??1Header@@QEAA@XZ"(ptr %this) comdat {

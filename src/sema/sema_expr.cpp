@@ -15499,6 +15499,9 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         array = true;
         type = canonical_type(s, type).a;
     }
+    // (The class whose own allocation function an array of arrays of it is given by.)
+    QualType own_type = type;
+    for (u32 deep = 0; deep < 16 && canonical_type(s, own_type).kind == TypeKind::Array; ++deep) own_type = canonical_type(s, own_type).a;
     // "new (x) T" where x is not a pointer to the memory: an operator new of the program's
     // takes x after the size ("new (Array) T", by Unreal's operator new(size_t, TArray&)).
     // It is found as a call "operator new(size, x)" would find it, and noted for the node.
@@ -15524,16 +15527,22 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         TypeKind only = typed && argc == 2 ? canonical_type(s, args[1].type).kind : TypeKind::None;
         // (An operator new of the class's own, or a base's, before any other: every UObject
         // class has one that takes "EC_InternalUseOnlyConstructor, Outer, Name, Flags".)
-        const Type made = canonical_type(s, type);
+        const Type made = canonical_type(s, own_type);
         u32 own = 0;
         u32 own_inst = 0;
         Why why = Why::None;
         Found in_class = !global && typed && made.kind == TypeKind::Record ? lookup_in_class(s, made.a, made.d, allocation, &own, &own_inst, &why, 0) : Found::No;
+        bool anywhere = false;
         if (in_class == Found::Yes) {
             OverloadResult r = resolve_call(s, t->function, own, allocation, own_inst, nullptr, args, argc, false, nullptr, 0);
             if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
-        } else if (typed && in_class == Found::No) {
-            OverloadResult r = resolve_call(s, t->function, 0, allocation, 0, nullptr, args, argc, true, nullptr, 0);
+            anywhere = array && r.kind == Overload::None;
+        }
+        if (typed && (in_class == Found::No || anywhere)) {
+            OverloadResult r = {};
+            if (!anywhere) r = resolve_call(s, t->function, 0, allocation, 0, nullptr, args, argc, true, nullptr, 0);
+            // (MSVC's: where no operator new[] takes the arguments, the class's own or not, a global operator new that does.)
+            if (anywhere || (array && r.kind == Overload::None)) r = resolve_call(s, t->function, 0, kNameOperatorNew, 0, nullptr, args, argc, true, nullptr, 0);
             // (Of one pointer alone, "operator new(size_t, void*)" is <new>'s, which gives the memory it is given: not noted.
             // Another that takes the pointer better is the one called, "operator new(size_t, FArena*)".)
             bool noted = r.kind == Overload::Chosen;
@@ -15550,7 +15559,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         // "new T" of a class with an operator new of its own (or a base's): that one, given
         // the size alone. (And "new T[n]" the operator new[].)
         const u32 allocation = array ? kNameOperatorNewArray : kNameOperatorNew;
-        const Type made = canonical_type(s, type);
+        const Type made = canonical_type(s, own_type);
         u32 own = 0;
         u32 own_inst = 0;
         Why why = Why::None;
@@ -20662,6 +20671,17 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             // (With lists among the arguments, "{MiniParse, {}}": each must make its parameter,
             // as below, the functions now chosen.)
             if (!any_list) return picked_result;
+        }
+        if (any_list && !braces && !copy_init && argc == 1 && args[0].is_list && class_is_aggregate(s, self) &&
+            object_made(t, self, Form::Braces, p->nodes.data[list_nodes[0]].first, depth) == 0 && object_made(t, self, Form::Parens, list_nodes[0], depth) == 1) {
+            // ("T({4, 5})" is made by the copy or move constructor from "T{4, 5}", unless that cannot be: then "{4, 5}" is the
+            // first base's or member's.)
+            OverloadResult made = {};
+            made.kind = Overload::Chosen;
+            made.why = kWhyNone;
+            made.implicit = kImplicitAggregate;
+            made.worst = 1;
+            return made;
         }
         if (any_list && (braces || (!copy_init && argc >= 2)) && plain_aggregate(s, self)) {
             // "T{a, b, {c, d}}" for an aggregate: each initializer makes the member in its place,

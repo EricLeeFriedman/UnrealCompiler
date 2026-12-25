@@ -21,17 +21,16 @@ L0:
   %v29 = alloca [8 x i8], align 8
   %v30 = alloca ptr, align 8
   %t0 = sext i32 1 to i64
-  %t1 = mul i64 %t0, 8
-  call void @llvm.memset.p0.i64(ptr align 8 %v29, i8 0, i64 %t1, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 1 %v29, i8 0, i64 8, i1 false)
   store ptr %v29, ptr %v30, align 8
-  %t2 = load ptr, ptr %v30, align 8
-  %t3 = sext i32 0 to i64
-  %t4 = mul i64 %t3, 8
-  %t5 = getelementptr inbounds i8, ptr %t2, i64 %t4
-  %t6 = load ptr, ptr %t5, align 8
-  %t7 = icmp eq ptr %t6, null
-  %t8 = zext i1 %t7 to i32
-  ret i32 %t8
+  %t1 = load ptr, ptr %v30, align 8
+  %t2 = sext i32 0 to i64
+  %t3 = mul i64 %t2, 8
+  %t4 = getelementptr inbounds i8, ptr %t1, i64 %t3
+  %t5 = load ptr, ptr %t4, align 8
+  %t6 = icmp eq ptr %t5, null
+  %t7 = zext i1 %t6 to i32
+  ret i32 %t7
 }
 
 define dso_local i32 @"?t3@@YAHXZ"() {
@@ -44,7 +43,7 @@ L0:
   br label %L1
 L1:
   %t1 = load i64, ptr %m0, align 8
-  %t2 = icmp ult i64 %t1, %t0
+  %t2 = icmp ult i64 %t1, 1
   br i1 %t2, label %L2, label %L3
 L2:
   %t3 = getelementptr inbounds [4 x i8], ptr %v32, i64 %t1
@@ -72,7 +71,7 @@ L0:
   br label %L1
 L1:
   %t1 = load i64, ptr %m0, align 8
-  %t2 = icmp ult i64 %t1, %t0
+  %t2 = icmp ult i64 %t1, 1
   br i1 %t2, label %L2, label %L3
 L2:
   %t3 = getelementptr inbounds [4 x i8], ptr %v35, i64 %t1

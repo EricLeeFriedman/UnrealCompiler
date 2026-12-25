@@ -850,6 +850,8 @@ struct Sema {
                                         //   requires_member_models said of them, + 1
     u32 lookup_also;                    // for the next resolve_call: functions a using-declaration inside the
                                         //   calling function names, candidates beside what lookup finds
+    u32 lookup_using;                   // for the next resolve_call: that using-declaration, beside which its block may have
+                                        //   others of the name
     u32 lookup_name_tok;                // for the next resolve_call: the token of a qualified callee's name, whose
                                         //   namespace's using-directives qualified lookup follows. 0: none
     u32 lookup_super_inst;              // for the next resolve_call, of "__super::name": the function the call is in (0: no such

@@ -5413,6 +5413,8 @@ static NamePlace name_place(Sema* s, u32 tok) {
         const Decl& d = p->decls.data[decl];
         place.templated |= (d.flags & kDeclTemplated) != 0 || d.kind == DeclKind::FunctionTemplate || d.kind == DeclKind::ClassTemplate || d.kind == DeclKind::VarTemplate ||
                            d.kind == DeclKind::AliasTemplate || d.kind == DeclKind::Concept;
+        // (In the arguments of a partial specialization, "struct X<T, decltype(f(T()))>": before its own scope.)
+        place.templated |= d.kind == DeclKind::Class && (d.flags & kDeclSpecialization) != 0 && has_own_params(s, decl);
         if (d.kind == DeclKind::Class && d.own_scope != 0) place.dependent_base |= (p->scopes.data[d.own_scope].flags & kScopeDependentBase) != 0;
         for (u32 scope = d.scope; scope != 0;) {
             const Scope& at = p->scopes.data[scope];
@@ -9389,6 +9391,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     u32 written_less = 0;  // the "<" of template arguments written after the function's name
     u32 using_also = 0;    // what a using-declaration inside the function names
     u32 using_tok = 0;     // and the token of its name
+    u32 using_decl = 0;    // and itself
     Expr object = {};
     const Expr* object_or_null = nullptr;
     // A member named by its qualified name, "T::f(x)", where there is no "this" to call it on.
@@ -9740,6 +9743,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             }
             if (where != ScopeKind::Block && where != ScopeKind::Function) break;
             using_tok = p->decls.data[found].tok;
+            if (using_decl == 0) using_decl = found;
             found = p->decls.data[found].target;
             also = found;
         }
@@ -10116,8 +10120,12 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 s->lookup_before = with_adl ? target->tok : 0;
                 s->lookup_adl_all = t->body_inst != 0 || t->judging;
                 s->contrived_object = qualified_member;
-                s->lookup_name_tok = target->kind == NodeKind::Name && target->extra != 0 && target->extra != target->tok ? target->tok : 0;
+                s->lookup_also = with_adl ? using_also : 0;
+                s->lookup_using = with_adl ? using_decl : 0;
+                s->lookup_name_tok = target->kind == NodeKind::Name && target->extra != 0 && target->extra != target->tok ? target->tok : with_adl ? using_tok : 0;
                 got = resolve_call(s, t->function, found, p->decls.data[found].name, inst, object_or_null, args, argc, with_adl, written.data, written.count);
+                s->lookup_also = 0;
+                s->lookup_using = 0;
                 s->lookup_name_tok = 0;
             }
             temp_end(temp);
@@ -10125,10 +10133,12 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             s->lookup_before = with_adl ? target->tok : 0;
             s->lookup_adl_all = t->body_inst != 0 || t->judging;
             s->lookup_also = with_adl ? using_also : 0;
+            s->lookup_using = with_adl ? using_decl : 0;
             s->contrived_object = qualified_member;
             s->lookup_name_tok = target->kind == NodeKind::Name && target->extra != 0 && target->extra != target->tok ? target->tok : with_adl ? using_tok : 0;
             got = resolve_call(s, t->function, found, p->decls.data[found].name, inst, object_or_null, args, argc, with_adl, nullptr, 0);
             s->lookup_also = 0;
+            s->lookup_using = 0;
             s->lookup_name_tok = 0;
         }
         return got;
@@ -24272,6 +24282,7 @@ static void check_names_declared(Sema* s) {
     u32 end = p->toks.count;
     for (u32 i = 0; i < p->diags.count; ++i) end = p->diags.data[i].tok < end ? p->diags.data[i].tok : end;
     u32 attribute_end = 0;
+    u32 offset_member = 0;  // the name after the comma of the last "offsetof(type, member)"
     u32 argument_end = 0;  // of an attribute whose arguments are looked at
     for (u32 t = 0; t < end; ++t) {
         const PpToken& tok = p->toks.data[t];
@@ -24319,6 +24330,15 @@ static void check_names_declared(Sema* s) {
                 }
             } else if (kw == Kw::builtin_available && tok_is(s, t + 1, Tok::LParen)) {
                 t = closing_bracket(s, t + 1, end);  // (platforms' names, "driverkit 19.1")
+            } else if (kw == Kw::builtin_offsetof && tok_is(s, t + 1, Tok::LParen)) {
+                // (The member's name, after the last comma that is in no bracket: the type may have commas of its own.)
+                const u32 close = closing_bracket(s, t + 1, end);
+                u32 depth = 0;
+                for (u32 u = t + 2; u < close; ++u) {
+                    if (tok_is(s, u, Tok::LParen) || tok_is(s, u, Tok::LSquare)) ++depth;
+                    else if (tok_is(s, u, Tok::RParen) || tok_is(s, u, Tok::RSquare)) --depth;
+                    else if (depth == 0 && tok_is(s, u, Tok::Comma)) offset_member = u + 1;
+                }
             } else if (kw == Kw::label) {
                 while (t + 1 < end && !tok_is(s, t + 1, Tok::Semi)) ++t;  // "__label__ a, b;"
             } else if ((kw == Kw::if_exists || kw == Kw::if_not_exists) && tok_is(s, t + 1, Tok::LParen)) {
@@ -24355,6 +24375,8 @@ static void check_names_declared(Sema* s) {
             for (u32 u = 1; u < end && !label && tok_is(s, before, Tok::AmpAmp); ++u) label = tok_at(s, u).kind == Tok::Identifier && tok_at(s, u).ident == tok.ident && is_label(s, u);
             if (label) continue;
             const NamePlace place = name_place(s, t);
+            // (A member of a type that is not known until then, "offsetof(T, member)".)
+            if (place.templated && t == offset_member) continue;
             // A base that is not known until the template is used may have the name (clang takes it so for this target);
             // a function may be found by the types of the arguments then.
             if (place.templated && (place.dependent_base || call)) continue;

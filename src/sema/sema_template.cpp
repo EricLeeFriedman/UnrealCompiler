@@ -39,6 +39,8 @@ const TemplateInfo* info_or_null(const Sema* s, u32 key) {
     return slot != nullptr ? &s->templates.data[*slot] : nullptr;
 }
 
+}  // namespace
+
 // Whether a specialization's class, or a variable's, has template parameters of its own: it
 // is partial, not explicit.
 bool has_own_params(const Sema* s, u32 decl) {
@@ -51,6 +53,8 @@ bool has_own_params(const Sema* s, u32 decl) {
     }
     return false;
 }
+
+namespace {
 
 // Whether explicit specialization `cls` lends its scope to its class template, which is only
 // declared: "A<T>::" qualifiers then lead into it, for the partial specializations' members too.

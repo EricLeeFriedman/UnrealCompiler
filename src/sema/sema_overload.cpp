@@ -5058,6 +5058,21 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
             u32 qualifier = qualifier_scope(s, using_tok);
             if (qualifier != 0) add_reached_candidates(&set, qualifier, p->decls.data[named].scope, name, args, argc);
         }
+        // ("using std::swap; using impl::swap;" in one block: what each names, [namespace.udecl]/10.)
+        const u32 using_decl = s->lookup_using;
+        s->lookup_using = 0;
+        for (u32 x = using_decl != 0 ? p->decls.data[using_decl].prev_named : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+            if (p->decls.data[x].scope != p->decls.data[using_decl].scope || p->decls.data[x].kind != DeclKind::UsingDecl) continue;
+            u32 other = p->decls.data[x].target;
+            for (u32 hops = 0; hops < 8 && other != 0 && p->decls.data[other].kind == DeclKind::UsingDecl && p->decls.data[other].target != 0; ++hops) other = p->decls.data[other].target;
+            if (other == 0 || p->scopes.data[p->decls.data[other].scope].kind != ScopeKind::Namespace) continue;
+            bool added = named != 0 && p->decls.data[other].scope == p->decls.data[named].scope;
+            for (u32 i = 0; i < set.list.count && !added; ++i) added = p->decls.data[set.list.data[i].decl].scope == p->decls.data[other].scope;
+            if (added) continue;
+            add_scope_candidates(&set, other, 0, nullptr, args, argc, false, false, nullptr, 0);
+            const u32 qualifier = qualifier_scope(s, p->decls.data[x].tok);
+            if (qualifier != 0) add_reached_candidates(&set, qualifier, p->decls.data[other].scope, name, args, argc);
+        }
     } else {
         // A member, or a qualified name: the declarations where lookup found it. A friend
         // declared in a namespace is not found by a qualified name.

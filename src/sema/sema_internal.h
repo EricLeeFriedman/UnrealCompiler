@@ -157,6 +157,8 @@ bool never_defined_class(Sema* s, QualType type);
 // A class written "template <> struct A<int>": a specialization with no parameters of its own,
 // outside every template.
 bool is_explicit_specialization(const Sema* s, u32 class_decl);
+// Whether the class `decl` is declared with template parameters of its own.
+bool has_own_params(const Sema* s, u32 decl);
 // Whether class `class_decl` is a partial specialization for the template's own parameters, "template <class T> struct A<T> {};".
 bool specializes_nothing(Sema* s, u32 class_decl);
 // A class template only ever declared, and defined by its partial specializations, lends the

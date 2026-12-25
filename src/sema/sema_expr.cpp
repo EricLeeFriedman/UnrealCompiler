@@ -16546,6 +16546,8 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     if (r.kind == Overload::Chosen) {
                         judge_result(t, r);
                         note_callee(s, node_key(t, node), r.decl, r.inst);
+                    } else {
+                        s->callees.put(node_key(t, node), (u64{0xFFFFFFFFu} << 32) | r.why);
                     }
                     // (Where validity is judged: none of its operator[] takes the index, and no
                     // conversion function makes it a pointer for the built-in one. view_interface's
@@ -17601,6 +17603,80 @@ static int list_of_made(Typer* t, QualType element, u32 first, u32 depth) {
     return count == 0 ? 1 : object_made(t, type_array(t->s, element, count, false), Form::CopyBraces, first, depth);
 }
 
+// Whether the class `self` is made from the designated list "{.a = 1, .b{2}}" whose items start at node `first`: 1, 0 or -1.
+static int designated_made(Typer* t, QualType self, u32 first, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (!class_is_aggregate(s, self)) return 0;
+    const Type c = canonical_type(s, self);
+    Why why = Why::None;
+    const RecordLayout* found = layout_of(s, c.a, c.d, &why);
+    if (found == nullptr || (found->flags & kLayoutUnion)) return -1;
+    const RecordLayout layout = *found;
+    // (Each names a member of the class; one of an unnamed struct or union in it is not followed, nor an order that is not the members'.)
+    u32 at = 0;
+    for (u32 item = first; item != 0; item = p->nodes.data[item].next) {
+        const Node& n = p->nodes.data[item];
+        if (n.kind != NodeKind::Designator || n.first == 0 || n.first != n.last || tok_at(s, n.tok).kind != Tok::Identifier) return -1;
+        const u32 name = tok_at(s, n.tok).ident;
+        bool unnamed = false;
+        bool before = false;
+        u32 i = 0;
+        for (; i < layout.field_count; ++i) {
+            const Decl& d = p->decls.data[s->field_decls.data[layout.first_field + i]];
+            unnamed = unnamed || d.kind != DeclKind::Field;
+            if (d.kind != DeclKind::Field || d.name != name) continue;
+            if (i >= at) break;
+            before = true;
+        }
+        if (i == layout.field_count) return unnamed || before ? -1 : 0;
+        at = i + 1;
+    }
+    Given none = {};
+    GivenAt nothing = {&none, 0, true};
+    int all = 1;
+    for (u32 i = 0; i < layout.base_count; ++i) {
+        const BasePlace base = s->bases.data[layout.first_base + i];
+        const int one = aggregate_part(t, type_record(s, base.decl, base.inst), false, &nothing, depth);
+        if (one == 0) return 0;
+        if (one < 0) all = -1;
+    }
+    u32 item = first;
+    for (u32 i = 0; i < layout.field_count; ++i) {
+        const u32 field = s->field_decls.data[layout.first_field + i];
+        const Decl d = p->decls.data[field];
+        const bool unnamed = d.kind == DeclKind::Class;
+        const QualType member = unnamed ? type_record(s, tag_key(s, field), layout.inst) : decl_type(s, field, layout.inst);
+        if (d.name == 0 && !unnamed && member != 0) continue;
+        int one = 0;
+        if (item != 0 && !unnamed && d.name == tok_at(s, p->nodes.data[item].tok).ident) {
+            const u32 value = p->nodes.data[item].first;
+            Given given = {};
+            if (p->nodes.data[value].kind == NodeKind::InitList) {
+                given.lists = true;
+                given.nodes[0] = value;
+                given.count = 1;
+            } else if (!typed_arguments(t, value, given.values, &given.count, depth) || given.count != 1 || is_unresolved(s, given.values[0].type)) {
+                return -1;
+            }
+            given.nodes[0] = value;
+            // (What is no list is given for the whole member, not for the first of its own: no braces are left out here.)
+            const TypeKind kind = member != 0 && !is_unresolved(s, member) ? canonical_type(s, member).kind : TypeKind::None;
+            GivenAt in = {&given, 0, kind != TypeKind::Record && kind != TypeKind::Array};
+            // (".a{1}" makes it as "T a{1};" does, by an explicit constructor too; ".a = {1}" as "T a = {1};".)
+            const bool direct = given.lists && tok_is(s, p->nodes.data[item].tok + 1, Tok::LBrace);
+            one = direct ? object_made(t, member, Form::Braces, p->nodes.data[value].first, depth + 1) : aggregate_part(t, member, d.init != 0, &in, depth);
+            if (one == 1 && end_barred(t, member)) one = 0;
+            item = p->nodes.data[item].next;
+        } else {
+            one = unnamed ? aggregate_from(t, member, &nothing, depth + 1) : aggregate_part(t, member, d.init != 0, &nothing, depth);
+        }
+        if (one == 0) return 0;
+        if (one < 0) all = -1;
+    }
+    return all;
+}
+
 // Whether an object of type `made` is made so from the initializers from node `first` on, each of which is valid by itself: 1, 0, or -1
 // where that is not told. Not of references, nor of one value in parentheses for what is no class, which is a cast.
 static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth) {
@@ -17611,6 +17687,9 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
     const bool braces = form == Form::Braces || form == Form::CopyBraces;
     if (c.kind == TypeKind::Function || (c.kind == TypeKind::Builtin && c.builtin == Builtin::Void)) return 0;
     if (c.kind == TypeKind::Record && class_is_abstract(s, self)) return 0;
+    if (braces && is_designated_list(s, first)) {
+        return c.kind == TypeKind::Record ? designated_made(t, self, first, depth) : c.kind == TypeKind::Array ? -1 : 0;
+    }
     Given given = {};
     if (!given_values(t, first, depth, &given)) return -1;
     GivenAt in = {&given, 0, braces};
@@ -17835,6 +17914,24 @@ static int destructor_call_valid(Typer* t, const Node& member, const Expr& objec
     return 1;  // (that the name is of its type is not looked at)
 }
 
+// Whether the values of the designated list whose items start at node `first` are valid by themselves: 1, 0 or -1.
+static int designated_values_valid(Typer* t, u32 first, u32 depth) {
+    int all = 1;
+    for (u32 item = first; item != 0; item = t->s->p->nodes.data[item].next) {
+        const Node& n = t->s->p->nodes.data[item];
+        const int one = n.first != 0 ? expr_valid(t, n.last, depth + 1) : -1;
+        if (one == 0) return 0;
+        if (one < 0) all = -1;
+    }
+    return all;
+}
+
+// Whether the constraints of what the call `node` may call are not told, though its type is: every function it may call returns that.
+static bool call_undecided(Typer* t, u32 node) {
+    const u64* callee = t->s->callees.find(node_key(t, node));
+    return callee != nullptr && static_cast<u32>(*callee >> 32) == 0xFFFFFFFFu && static_cast<u32>(*callee) == kWhyClause;
+}
+
 int expr_valid(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -17935,7 +18032,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                                 (cc.kind == TypeKind::Pointer && canonical_type(s, cc.a).kind == TypeKind::Function);
                 if (!callable && (cc.kind == TypeKind::Builtin || cc.kind == TypeKind::Enum || cc.kind == TypeKind::Pointer || cc.kind == TypeKind::Array)) return 0;
             }
-            return e.type != 0 ? 1 : -1;
+            return e.type != 0 && !call_undecided(t, node) ? 1 : -1;
         }
         case NodeKind::Member: {
             // "x.m" and "p->m": the object first; then a member of that name, which a class
@@ -18197,7 +18294,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     if (e.type == 0 && counted(lc) && rc.kind == TypeKind::Record && class_scalar_conversion(s, right, false, &index) == 0) return 0;
                 }
             }
-            return e.type != 0 ? 1 : -1;
+            return e.type != 0 && !call_undecided(t, node) ? 1 : -1;
         }
         case NodeKind::CStyleCast: case NodeKind::NamedCast: {
             u32 operand = n.first != 0 ? p->nodes.data[n.first].next : 0;
@@ -18422,6 +18519,12 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 // not where none takes them. (A number only for a parameter of its own type: one of
                 // another may narrow, which a list does not allow.)
                 QualType target = node_type(t, n.first);
+                if (target != 0 && !is_unresolved(s, target) && is_designated_list(s, p->nodes.data[operand].first)) {
+                    // ("T{.a = 1}": its values, and then whether the class has such members, made from them.)
+                    const int values = designated_values_valid(t, p->nodes.data[operand].first, depth);
+                    if (values <= 0) return values;
+                    return end_barred(t, target) ? 0 : object_made(t, target, Form::Braces, p->nodes.data[operand].first, depth);
+                }
                 if (target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Record) {
                     int all = 1;
                     bool lists = false;
@@ -18573,6 +18676,11 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 const Node& part = p->nodes.data[child];
                 if (part.kind == NodeKind::Type) continue;
                 bool list = part.kind == NodeKind::NewPlacement || part.kind == NodeKind::ParenInit || part.kind == NodeKind::InitList;
+                if (part.kind == NodeKind::InitList && is_designated_list(s, part.first)) {
+                    const int values = designated_values_valid(t, part.first, depth);
+                    if (values <= 0) return values;
+                    continue;
+                }
                 for (u32 arg = list ? part.first : child; arg != 0; arg = list ? p->nodes.data[arg].next : 0) {
                     int one = expr_valid(t, arg, depth + 1);
                     if (one <= 0) return one;
@@ -18635,6 +18743,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                         if (wc.kind == TypeKind::Record) {
                             OverloadResult made_result = constructors_for(s, canonical(s, made) & ~kQualMask, &from, 1, false, false, true);
                             if (made_result.kind == Overload::None || constructor_barred(t, made_result)) return 0;
+                            if (made_result.kind == Overload::Unknown && made_result.why == kWhyClause) return -1;
                             if (made_result.kind == Overload::Chosen && made_result.implicit == kImplicitAggregate && object_made(t, made, Form::Parens, only, depth) == 0) return 0;
                         }
                     }
@@ -18657,7 +18766,9 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     // (No reference is made so.)
                     if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) return 0;
                     const Form form = values == 0 ? Form::None : p->nodes.data[values].kind == NodeKind::InitList ? Form::Braces : Form::Parens;
-                    if (object_made(t, made, form, values != 0 ? p->nodes.data[values].first : 0, depth) == 0) return 0;
+                    const u32 first = values != 0 ? p->nodes.data[values].first : 0;
+                    const int told = object_made(t, made, form, first, depth);
+                    if (told == 0 || (told < 0 && is_designated_list(s, first))) return told;
                 }
             }
             return type_expr(t, node, 0).type != 0 ? 1 : -1;

@@ -6886,10 +6886,12 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     for (u32 i = 0; i < d.count; ++i) {
         if (!is_constrained_param(s, d.params[i])) continue;
         int fits = param_constraint_holds(s, d.params[i], d.slots[i], Env{inst, fn});
+        if (fits < 0) s->clause_untold = true;
         if (fits != 1) return fits;
     }
     int holds = clause_holds(s, leading_requires(s, fn), Env{inst, fn});
     if (holds == 1) holds = clause_holds(s, trailing_requires(s, fn), Env{inst, fn});
+    s->clause_untold = holds < 0;
     if (holds != 1) return holds;
     QualType made = decl_type(s, fn, inst);
     if (made == 0) return -1;

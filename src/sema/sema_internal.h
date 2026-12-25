@@ -1404,6 +1404,7 @@ enum : u8 {
     kWhyArgument,     // an argument has no type
     kWhyTooMany,      // more candidates, classes or arguments than are looked at, or a lookup that failed
     kWhyTemplate,     // a function template whose arguments are not deduced could take the call
+    kWhyClause,       // a function template whose constraints are not told, its arguments deduced, could take the call
     kWhyConversion,   // a conversion that is not judged decides it
     kWhyAmbiguous,    // no candidate is better than all others by the rules followed
     kWhyNoCandidate,  // nothing found can take the arguments

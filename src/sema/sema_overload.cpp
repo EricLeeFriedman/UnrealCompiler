@@ -2869,6 +2869,7 @@ struct Candidate {
     u8 implicit;       // a constructor the class does not declare: kImplicit, and `decl` is 0
     bool loses_ties;   // a conversion function beside constructors: one of those is chosen where they tie
     bool has_object;   // the first conversion is the object's a member is called on, not an argument's
+    bool clause_untold;  // a template, its arguments deduced, whose constraints are not told
     bool static_object;  // and the member is static: that conversion is neither better nor worse than any
     u32 conv_count;
     Conv conv[kMaxArgs + 1];  // last, and read only below conv_count: add_candidate leaves it unzeroed
@@ -3397,10 +3398,13 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
             // (Not one that failed because a concept it asks about was being worked out further
             // out, the same as resolve_operator's answers: outside that question it may hold.)
             u32 cut_before = s->models_cut;
+            s->clause_untold = false;
             r = deduce_call(s, decl, inst, set->written, set->written_count, args, argc, &made);
+            if (r < 0) made = s->clause_untold ? 1 : 0;  // (kept with the answer)
             if (set->written_count == 0 && s->models_cut == cut_before) s->deductions.put(key, (u64{made} << 2) | static_cast<u64>(r + 1));
         }
         if (r == 0) return;
+        c.clause_untold = r < 0 && made == 1;
         if (r == 1) {
             // (A member template of a class template's instance too: two of one class are
             // ordered by their own parameters, the class's standing for themselves.)
@@ -4838,7 +4842,7 @@ OverloadResult choose(Set* set) {
     for (const Candidate& c : set->list) {
         viable += c.state == kViable;
         maybe += c.state == kMaybe;
-        if (c.state == kMaybe && out.why != kWhyTemplate) out.why = c.is_template && c.inst == 0 ? kWhyTemplate : kWhyConversion;
+        if (c.state == kMaybe && out.why != kWhyTemplate) out.why = c.clause_untold ? kWhyClause : c.is_template && c.inst == 0 ? kWhyTemplate : out.why == kWhyClause ? kWhyClause : kWhyConversion;
     }
     // (Whether every candidate is far: the built-in operator, which takes operands that are not
     // classes exactly or by a promotion, beats each then.)
@@ -5117,6 +5121,7 @@ const char* overload_why_name(u8 why) {
         case kWhyArgument: return "argument";
         case kWhyTooMany: return "too-many";
         case kWhyTemplate: return "template";
+        case kWhyClause: return "clause";
         case kWhyConversion: return "conversion";
         case kWhyAmbiguous: return "ambiguous";
         case kWhyNoCandidate: return "no-candidate";

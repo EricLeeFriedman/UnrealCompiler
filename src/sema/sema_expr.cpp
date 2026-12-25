@@ -13094,6 +13094,18 @@ static bool report_constant_narrowing(Sema* s, Typer* t, QualType type, u32 node
     return narrows;
 }
 
+// "int x(1, 2);", "new int(1, 2)": one value is all a number, a pointer or an enumeration takes.
+static void report_several_values(Sema* s, Typer* t, QualType type, u32 first) {
+    const Parser* p = s->p;
+    if (p->lang_c || t->in_template || t->judging || s->unevaluated != 0 || p->nodes.data[first].next == 0) return;
+    const TypeKind kind = canonical_type(s, type).kind;
+    if (kind != TypeKind::Builtin && kind != TypeKind::Pointer && kind != TypeKind::Enum && kind != TypeKind::MemberPointer) return;
+    for (u32 item = first; item != 0; item = p->nodes.data[item].next) {
+        if (p->nodes.data[item].kind == NodeKind::Pack) return;
+    }
+    sema_report(s, p->nodes.data[p->nodes.data[first].next].tok, DiagSeverity::Error, DiagCode::TooManyInitializers);
+}
+
 // An object of `type` from the braces at `list`, "T x{a, b};", "T x = {a, {b, c}};": too many initializers, one that cannot be made
 // what it is for, or a conversion that narrows ([dcl.init.list]). Followed as far as each initializer is for the member or element in
 // its place: not where the braces around an aggregate in it are left out.
@@ -13224,7 +13236,11 @@ void report_invalid_initialization(Sema* s, Typer* t, u32 decl, QualType type) {
     bool direct = p->nodes.data[d.init].kind == NodeKind::ParenInit;
     if (direct) {
         value_node = p->nodes.data[d.init].first;
-        if (value_node == 0 || p->nodes.data[value_node].next != 0) return;
+        if (value_node == 0) return;
+        if (p->nodes.data[value_node].next != 0) {
+            report_several_values(s, t, type, value_node);
+            return;
+        }
     }
     report_invalid_conversion(s, t, type, value_node, direct);
 }
@@ -15680,6 +15696,7 @@ Expr cast_expr(Typer* t, const Node& n) {
         const bool same = given.type != 0 && given.category == kPrvalue && ((canonical(s, given.type) ^ canonical(s, type)) & ~kQualMask) == 0;
         if (given.type != 0 && !is_unresolved(s, given.type) && !same) report_no_constructor(s, t, n.tok, resolve_constructor(s, canonical(s, type) & ~kQualMask, &given, 1, false, false));
     }
+    if (n.kind == NodeKind::Construct && value_node != 0 && s->p->nodes.data[value_node].next != 0 && t->body_inst == 0) report_several_values(s, t, type, value_node);
     if (c.kind == TypeKind::LValueRef) return lvalue(canonical(s, c.a));
     if (c.kind == TypeKind::RValueRef) {
         Expr e = lvalue(canonical(s, c.a));
@@ -15874,6 +15891,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             const Node& init = s->p->nodes.data[child];
             if (init.kind == NodeKind::InitList) report_invalid_conversion(s, t, type, child, true);
             else if (init.kind == NodeKind::ParenInit && init.first != 0 && s->p->nodes.data[init.first].next == 0 && s->p->nodes.data[init.first].kind != NodeKind::Pack) report_invalid_conversion(s, t, type, init.first, true);
+            else if (init.kind == NodeKind::ParenInit && init.first != 0) report_several_values(s, t, type, init.first);
         }
     }
     if (!global && as_written(t) && canonical_type(s, type).kind == TypeKind::Record) {
@@ -25980,7 +25998,8 @@ static void check_global_initializer(Sema* s, u32 decl) {
     if (k == NodeKind::ParenInit) {
         // "S s(1, 2);" at namespace scope: the constructor call, as of a variable in a block.
         QualType type = d.kind == DeclKind::Var ? decl_type(s, decl, 0) : 0;
-        if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return;
+        if (type == 0 || is_unresolved(s, type)) return;
+        if (canonical_type(s, type).kind != TypeKind::Record) return report_several_values(s, &t, type, p->nodes.data[d.init].first);
         OverloadResult r = constructor_for(&t, type, d.init, true, 0);
         report_no_constructor(s, &t, d.tok, r);
         report_ambiguous_constructor(s, &t, d.tok, r);
@@ -27110,13 +27129,14 @@ static void check_constant_operands(Sema* s, u32 decl) {
 static void check_member_value(Sema* s, u32 constructor, const Node& n) {
     const Parser* p = s->p;
     const Decl& field = p->decls.data[n.ref];
-    if (p->lang_c || n.first == 0 || p->nodes.data[n.first].next != 0 || p->nodes.data[n.first].kind == NodeKind::Pack || !tok_is(s, n.extra, Tok::LParen) ||
+    if (p->lang_c || n.first == 0 || p->nodes.data[n.first].kind == NodeKind::Pack || !tok_is(s, n.extra, Tok::LParen) ||
         decl_is_dependent(s, n.ref) || (field.flags & (kDeclTemplated | kDeclPack))) return;
     const QualType type = decl_type(s, n.ref, 0);
     if (type == 0 || is_unresolved(s, type)) return;
     Typer t = {};
     typer_begin(s, &t, constructor);
     if (t.in_template) return;
+    if (p->nodes.data[n.first].next != 0) return report_several_values(s, &t, type, n.first);
     report_invalid_conversion(s, &t, type, n.first, true);
 }
 

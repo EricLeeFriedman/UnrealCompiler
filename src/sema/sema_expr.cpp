@@ -11485,16 +11485,21 @@ static OverloadResult typed_operator(Typer* t, u32 name, const Expr* operands, u
     return resolve_operator(t->s, t->function, name, operands, count, with_reversed);
 }
 
-// "a != b" by an operator!= that takes some operand only through a constructor, beside an
-// operator== that takes each of those as it is: the rewritten one is the better
-// ([over.match.oper]/3, its candidates are weighed together). That operator== when it is, or
-// none (Overload::None).
+// "a != b" by an operator!= that takes some operand only through a constructor or by a worse conversion, "!=(B, long)" of an int, beside
+// an operator== that takes each of those as it is: the rewritten one is the better ([over.match.oper]/3, its candidates are weighed
+// together). That operator== when it is, or none (Overload::None).
 static OverloadResult equal_beats_unequal(Typer* t, const OverloadResult& unequal, const Expr* operands, u32 count) {
     OverloadResult none = {};
     none.kind = Overload::None;
-    if (unequal.kind != Overload::Chosen || unequal.user_operands == 0 || t->s->p->before_cxx20) return none;
+    if (unequal.kind == Overload::None || unequal.kind == Overload::Unknown || t->s->p->before_cxx20) return none;
     OverloadResult other = typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::EqualEqual), operands, count, true);
-    if (other.kind == Overload::Chosen && (other.user_operands & ~unequal.user_operands) == 0 && other.user_operands != unequal.user_operands) {
+    if (other.kind != Overload::Chosen) return none;
+    if (unequal.kind == Overload::Chosen && (other.user_operands & ~unequal.user_operands) == 0 && other.user_operands != unequal.user_operands) {
+        return other;
+    }
+    BestOperator best = {};
+    if (other.decl != 0 && operator_fits(t->s, t->function, Tok::ExclaimEqual, kNameOperatorTok + static_cast<u32>(Tok::ExclaimEqual), operands, count, &best) == 1 &&
+        best.rewritten && best.decl == other.decl) {
         return other;
     }
     return none;
@@ -11729,10 +11734,12 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     }
     bool any_class = false;
     bool any_enum = false;
+    bool any_closure = false;
     for (u32 i = 0; i < count; ++i) {
         TypeKind kind = canonical_type(s, operands[i].type).kind;
         any_class = any_class || kind == TypeKind::Record;
         any_enum = any_enum || kind == TypeKind::Enum;
+        any_closure = any_closure || kind == TypeKind::Closure;
     }
     bool postfix = count == 2 && (op == Tok::PlusPlus || op == Tok::MinusMinus);
     bool to_bool = op == Tok::Exclaim || op == Tok::AmpAmp || op == Tok::PipePipe;
@@ -11785,6 +11792,14 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                        (op == Tok::Minus && c0.kind != TypeKind::Pointer);
         if (mixed && no_pair) t->invalid = true;
     }
+    if (!any_class && builtin.type == 0 && t->judging && !s->p->lang_c && count == 2) {
+        // (Judged, two numbers, enumerations, pointers or null pointers that no built-in operator takes, and none is of a type that has operator functions.)
+        const auto plain_type = [&](const Expr& x) {
+            const Type c = canonical_type(s, x.type);
+            return (c.kind == TypeKind::Builtin && !is_unresolved(s, x.type)) || c.kind == TypeKind::Pointer;
+        };
+        if (plain_type(operands[0]) && plain_type(operands[1])) t->invalid = true;
+    }
     if (!any_class && !any_enum && t->judging && count == 1 && op != Tok::Amp) {
         // (Judged, an operand of type void: no operator takes it, "!f()" of a function that returns void is no expression.)
         const Type c0 = canonical_type(s, operands[0].type);
@@ -11833,6 +11848,14 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             if (never_defined_class(s, canonical(s, pc.a))) t->invalid = true;
         }
     }
+    if (!any_class && !any_enum && any_closure && t->judging && !postfix && (builtin.type == 0 || to_bool || compares)) {
+        // (Judged, a lambda: by the pointer to its function that it converts to.)
+        BestOperator best = {};
+        const int fits = operator_fits(s, t->function, op, name, operands, count, &best);
+        if (fits == 0) t->invalid = true;
+        if (fits == 1 && best.built_in && (compares || to_bool)) return prvalue(truth_type(s));
+        return builtin;
+    }
     if (!any_class && !any_enum) {
         const bool steps = op == Tok::PlusPlus || op == Tok::MinusMinus;
         const bool adds = count == 2 && (op == Tok::Plus || op == Tok::Minus || op == Tok::PlusEqual || op == Tok::MinusEqual);
@@ -11847,6 +11870,18 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
         return builtin;
     }
     OverloadResult r = typed_operator(t, name, operands, count, op == Tok::EqualEqual || op == Tok::Spaceship);
+    // (Judged: whether one of all the candidates is the best. Not asked where a function takes each operand as it is, which no built-in operator
+    // does for a class; but one of "==" may do so with its operands swapped as well.)
+    const bool surely_best = any_class && r.kind == Overload::Chosen && r.worst == 1 && op != Tok::EqualEqual && op != Tok::ExclaimEqual;
+    if (t->judging && !postfix && !surely_best) {
+        BestOperator best = {};
+        const int fits = operator_fits(s, t->function, op, name, operands, count, &best);
+        if (fits == 0) {
+            t->invalid = true;
+            return unknown();
+        }
+        if (fits == 1 && best.built_in && any_closure && (compares || to_bool)) return prvalue(truth_type(s));
+    }
     // (Unreal's template operator== of UEOps.h for "SharedPtr != nullptr", beside a friend
     // operator!= of another class.)
     if (op == Tok::ExclaimEqual && rewritten != 0) {
@@ -11862,6 +11897,15 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
         if (other.kind == Overload::Unknown) {
             note_operator(t, 0, 0, other.why);
             return unknown();
+        }
+        // (Unless it needs a conversion that is worse than the built-in operator's, "c != 1.5" of a class that converts to bool beside an
+        // operator==(A&&, const long&).)
+        if (other.kind == Overload::Chosen && possible == 1 && any_class && other.user_operands != 0) {
+            BestOperator best = {};
+            if (operator_fits(s, t->function, op, name, operands, count, &best) == 1 && best.built_in) {
+                note_operator(t, 0, 0, kWhyNone);
+                return builtin;
+            }
         }
         if (other.kind == Overload::Chosen) judge_result(t, other);
         // "a != b" by operator==, or "a == b" by the operator== of b: that function is called.
@@ -12025,6 +12069,17 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                     return r.value;
                 }
                 if (better < 0) return builtin;
+            }
+            if (possible == 1 && any_class && !postfix) {
+                BestOperator best = {};
+                if (operator_fits(s, t->function, op, name, operands, count, &best) == 1) {
+                    if (best.built_in) return builtin;
+                    if (!best.rewritten && best.decl == r.decl && best.inst == r.inst) {
+                        want_body(s, r.decl, r.inst);
+                        note_operator(t, r.decl, r.inst, kWhyNone, r.reversed);
+                        return r.value;
+                    }
+                }
             }
             note_operator(t, 0, 0, kWhyConversion);  // the function or the built-in operator: not decided
             return same_result(s, r.value, builtin) ? r.value : unknown();
@@ -15165,6 +15220,8 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
         QualType fa = closure_function_type(s, ta);
         QualType fb = closure_function_type(s, tb);
         if (fa != 0 && fb != 0 && canonical(s, fa) == canonical(s, fb)) return prvalue(type_pointer(s, canonical(s, fa) & ~kQualMask));
+        // (One that captures becomes nothing else.)
+        if (!lambda_captures_nothing(s, ca.a) || !lambda_captures_nothing(s, cb.a)) *invalid = true;
         return unknown();
     }
     if ((ca.kind == TypeKind::Closure) != (cb.kind == TypeKind::Closure) && ca.kind != TypeKind::Record && cb.kind != TypeKind::Record) {
@@ -15173,6 +15230,18 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
         const bool first = ca.kind == TypeKind::Closure;
         const Expr& other = first ? b : a;
         const Type co = first ? cb : ca;
+        // (Beside anything else there is no type for the two: a pointer to a function becomes a bool, and a "void*" by MSVC's extension,
+        // but no other number, enumeration or pointer to an object. One that captures does not become a pointer either.)
+        const bool null = other.is_null || (co.kind == TypeKind::Builtin && co.builtin == Builtin::NullPtr);
+        const Type pointee = co.kind == TypeKind::Pointer ? canonical_type(s, co.a) : Type{};
+        const bool to_void = pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void;
+        const bool apart = (co.kind == TypeKind::Builtin && co.builtin != Builtin::Bool) || co.kind == TypeKind::Enum || co.kind == TypeKind::MemberPointer ||
+                           (co.kind == TypeKind::Pointer && pointee.kind != TypeKind::Function && !to_void && !is_unresolved(s, other.type));
+        const bool simple = co.kind == TypeKind::Builtin || co.kind == TypeKind::Pointer;
+        if ((apart && !null) || (simple && !lambda_captures_nothing(s, (first ? ca : cb).a))) {
+            *invalid = true;
+            return unknown();
+        }
         const QualType fn = closure_function_type(s, first ? ta : tb);
         if (fn == 0) return unknown();
         if (other.is_null || (co.kind == TypeKind::Builtin && co.builtin == Builtin::NullPtr)) return prvalue(type_pointer(s, canonical(s, fn) & ~kQualMask));
@@ -15228,6 +15297,13 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                 OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
                 // (With the qualifiers the class operand has: "const T".)
                 if (r.kind == Overload::Chosen) return prvalue(first ? ta : tb);
+                // (Beside a lambda, a class that is not made from it and becomes no pointer: no type for the two.)
+                Expr pointer = {};
+                if (co.kind == TypeKind::Closure && (r.kind == Overload::None || (r.kind == Overload::Unknown && r.why == kWhyNoCandidate)) &&
+                    (!lambda_captures_nothing(s, co.a) || class_scalar_conversion(s, object, false, &pointer) == 0)) {
+                    *invalid = true;
+                    return unknown();
+                }
             } else if (converts == 1 && converted.type != 0 && (canonical(s, converted.type) & ~kQualMask) == (canonical(s, other.type) & ~kQualMask)) {
                 // The class converts to the other's very type, and is not made from it: a
                 // value of that type ("c ? v : rtm::quat_identity()", whose class converts to
@@ -16567,6 +16643,13 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             Expr index = comma_index.type != 0 ? comma_index : type_expr(t, index_node, depth + 1);
             if (object.type == 0) return unknown();
             const Type oc = canonical_type(s, object.type);
+            if (t->judging && index.type != 0 && !p->lang_c && (oc.kind == TypeKind::Record || oc.kind == TypeKind::Closure || canonical_type(s, index.type).kind == TypeKind::Record)) {
+                const Expr operands[2] = {object, index};
+                if (operator_fits(s, t->function, Tok::LSquare, kNameOperatorSubscript, operands, 2, nullptr) == 0) {
+                    t->invalid = true;
+                    return unknown();
+                }
+            }
             if (oc.kind == TypeKind::Pointer) require_complete(t, canonical(s, oc.a), n.tok, DiagCode::IncompletePointee);
             // ("n[0]" of two numbers: neither is a pointer or an array.)
             if (checked_here(t) && index.type != 0 && !is_unresolved(s, object.type) && !is_unresolved(s, index.type)) {
@@ -17844,23 +17927,6 @@ static int scalar_cast(Typer* t, const Expr& from, QualType to) {
     return -1;
 }
 
-// Whether "a == b", one of them a lambda, is certainly not the built-in one: that takes a lambda only as a pointer to its function, which
-// one that captures or is generic does not convert to by itself, and compares the pointer with one to a function or with a null pointer.
-static bool closure_not_compared(Sema* s, const Expr& a, const Expr& b) {
-    if (a.type == 0 || b.type == 0 || is_unresolved(s, a.type) || is_unresolved(s, b.type)) return false;
-    const Type ac = canonical_type(s, a.type);
-    const Type bc = canonical_type(s, b.type);
-    if (ac.kind != TypeKind::Closure && bc.kind != TypeKind::Closure) return false;
-    const Type& closure = ac.kind == TypeKind::Closure ? ac : bc;
-    const Expr& other = ac.kind == TypeKind::Closure ? b : a;
-    const Type& oc = ac.kind == TypeKind::Closure ? bc : ac;
-    if (!lambda_captures_nothing(s, closure.a)) return true;
-    if (oc.kind == TypeKind::Closure && !lambda_captures_nothing(s, oc.a)) return true;
-    if (other.is_null || (oc.kind == TypeKind::Builtin && oc.builtin == Builtin::NullPtr)) return false;
-    if (oc.kind == TypeKind::Pointer) return canonical_type(s, oc.a).kind != TypeKind::Function;
-    return oc.kind == TypeKind::Enum || oc.kind == TypeKind::MemberPointer || (oc.kind == TypeKind::Builtin && oc.builtin != Builtin::Void);
-}
-
 // Whether "delete x" is valid of `value`, which is: 1, 0, or -1 where that is not told.
 static int delete_valid(Typer* t, const Expr& value, bool array) {
     Sema* s = t->s;
@@ -18213,13 +18279,6 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             }
             Expr e = type_expr(t, node, 0);
             if (t->invalid) return 0;
-            if (n.kind == NodeKind::Binary && left.type != 0 && (static_cast<Tok>(n.op) == Tok::EqualEqual || static_cast<Tok>(n.op) == Tok::ExclaimEqual)) {
-                const Expr pair[2] = {left, type_expr(t, p->nodes.data[n.first].next, 0)};
-                if (closure_not_compared(s, pair[0], pair[1]) && typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::EqualEqual), pair, 2, true).kind == Overload::None &&
-                    (static_cast<Tok>(n.op) == Tok::EqualEqual || typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::ExclaimEqual), pair, 2, false).kind == Overload::None)) {
-                    return 0;
-                }
-            }
             if (e.type != 0 && n.kind == NodeKind::Binary && left.type != 0) {
                 // "a == b" and "a < b" of two pointers: ill-formed where neither converts to the
                 // other ("Base* == Other*", "int* == float*"). (Pointees that are themselves

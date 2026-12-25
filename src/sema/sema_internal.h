@@ -228,6 +228,9 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc);
 // and that pass this are one template, or the call would be ambiguous.
 bool function_template_again(Sema* s, u32 a, u32 b);
 int template_hides_brought(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst);
+// Whether two functions, or two function templates, certainly take parameters of the same types, whatever they return and whatever object
+// they are called on.
+bool takes_alike(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst);
 bool qualifiers_hide(u32 own, u32 brought);
 // Whether they are certainly one template, so that defining both is a redefinition.
 bool function_template_redefined(Sema* s, u32 a, u32 b);
@@ -1416,6 +1419,18 @@ enum : u8 {
     kWhyCount,
 };
 const char* overload_why_name(u8 why);
+
+// The best of an operator's candidates, its functions, those it is rewritten to and the built-in ones weighed together.
+struct BestOperator {
+    u32 decl;  // 0 for a built-in one
+    u32 inst;
+    bool rewritten;  // an operator== for "!="
+    bool built_in;
+};
+UC_ASSERT_PLAIN_DATA(BestOperator);
+// Whether operator `op` (its function's name `name`) takes the operands, one of which is of a class or an enumeration: 1, and then
+// `*chosen` says by which; 0 where none does or several do alike; -1 where that is not known. `chosen` may be null.
+int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands, u32 count, BestOperator* chosen);
 
 // The operator function `name` (kNameOperatorTok + the token, kNameOperatorCall, ...) for the
 // operands, among the members of the first operand's class and the functions that are not

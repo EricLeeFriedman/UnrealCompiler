@@ -1,0 +1,41 @@
+// Of two deduction guides that make the same class, the better one is what a third is compared with: "Ref(const Vec<T, N>&)", not "Ref(const Base<T>&)", beside "Ref(const T&)".
+using size_t = decltype(sizeof(0));
+template <class T> struct Base {
+    T *b;
+    size_t n;
+    T *data() const { return b; }
+    size_t size() const { return n; }
+};
+template <class T, unsigned N> struct Vec : Base<T> {
+    T s[N];
+    Vec() {
+        this->b = s;
+        this->n = N;
+    }
+};
+template <class T> struct Ref {
+    const T *d = nullptr;
+    size_t n = 0;
+    Ref() = default;
+    Ref(const T &one) : d(&one), n(1) {}
+    Ref(const T *p, size_t c) : d(p), n(c) {}
+    Ref(const T *a, const T *b) : d(a), n(b - a) {}
+    Ref(const Base<T> &v) : d(v.data()), n(v.size()) {}
+    template <size_t N> constexpr Ref(const T (&a)[N]) : d(a), n(N) {}
+    Ref slice(size_t k) const { return Ref(d + k, n - k); }
+};
+template <class T> Ref(const T &one) -> Ref<T>;
+template <class T> Ref(const T *p, size_t c) -> Ref<T>;
+template <class T> Ref(const Base<T> &v) -> Ref<T>;
+template <class T, unsigned N> Ref(const Vec<T, N> &v) -> Ref<T>;
+template <class T> Ref(const Ref<T> &v) -> Ref<T>;
+template <class T> Ref(Ref<T> &v) -> Ref<T>;
+template <class T, size_t N> Ref(const T (&a)[N]) -> Ref<T>;
+int run() {
+    Vec<int, 5> v;
+    int a[3] = {1, 2, 3};
+    for (int i = 0; i < 5; ++i)
+        v.s[i] = i * 3;
+    Ref<int> r(v);
+    return (int)(Ref(v).slice(1).n * 100 + Ref(a).slice(1).n * 10 + Ref(r).n + sizeof(Ref(v)));
+}

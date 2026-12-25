@@ -980,6 +980,27 @@ bool widen_mask(Rebuild* r, u32 at) {
     return true;
 }
 
+// A small number without a sign and a constant, added and then widened, the last instruction: "Digit - '0'" as part of a longer one. The
+// sum goes over no end, so the number is what is widened, which it is already where it was loaded.
+bool widen_first(Rebuild* r, u32 at) {
+    Body* out = r->out;
+    Module* m = r->m;
+    const Inst wide = out->insts.data[at];
+    const u32 bits = int_bits(m, wide.type), narrow = int_bits(m, wide.b);
+    i64 more = 0;
+    if (!is_value(wide.a) || bits > 64 || narrow < 16) return false;
+    const Inst sum = out->insts.data[op_payload(wide.a) - 1];
+    if (sum.op != OP_ADD || !is_value(sum.a) || !int_value(m, sum.b, wide.b, &more) || more >= i64{1} << (narrow - 2) || (wide.op == OP_ZEXT && more < 0)) return false;
+    const Inst small = out->insts.data[op_payload(sum.a) - 1];
+    if (small.op != OP_ZEXT || !int_bits(m, small.b) || int_bits(m, small.b) > narrow - 2 || !opt_may(r->o, OPT_FOLD)) return false;
+    body_truncate(out, at);
+    r->sides.truncate(at);
+    Inst added = make_inst(OP_ADD, wide.type, make(r, OP_ZEXT, wide.type, small.a, small.b), int_operand(m, wide.type, more));
+    added.flags = F_NSW;
+    put(r, added);
+    return true;
+}
+
 // "(x | some) & others", the last instruction, as "(x & others) | (some & others)": constants that follow each other,
 // as where one bit-field after another is written, then come together.
 bool mask_first(Rebuild* r, u32 at) {
@@ -1363,7 +1384,7 @@ Operand settle(Rebuild* r, u32 at, u32 extra_before) {
     Operand value = 0;
     const u8 op = out->insts.data[at].op;
     if (opt_on(r->o, OPT_FOLD)) {
-        if (((op == OP_AND || op == OP_OR || op == OP_XOR) && join_bits(r, at)) || ((op == OP_OR || op == OP_ADD || op == OP_XOR || op == OP_TRUNC) && move_bits(r, at)) || (op == OP_ICMP && (compare_in_place(r, at) || use_low_bits(r, at))) || (op == OP_LSHR && count_ones(r, at)) || (op >= OP_SHL && op <= OP_ASHR && use_low_bits(r, at)) || (op == OP_AND && mask_first(r, at)) || (op == OP_ZEXT && widen_mask(r, at)) || ((op == OP_AND || op == OP_OR) && join_tests(r, at))) at = out->insts.count - 1;
+        if (((op == OP_AND || op == OP_OR || op == OP_XOR) && join_bits(r, at)) || ((op == OP_OR || op == OP_ADD || op == OP_XOR || op == OP_TRUNC) && move_bits(r, at)) || (op == OP_ICMP && (compare_in_place(r, at) || use_low_bits(r, at))) || (op == OP_LSHR && count_ones(r, at)) || (op >= OP_SHL && op <= OP_ASHR && use_low_bits(r, at)) || (op == OP_AND && mask_first(r, at)) || (op == OP_ZEXT && widen_mask(r, at)) || ((op == OP_ZEXT || op == OP_SEXT) && widen_first(r, at)) || ((op == OP_AND || op == OP_OR) && join_tests(r, at))) at = out->insts.count - 1;
         for (u32 tries = 0; tries < 4 && !value; tries++) {
             Inst before = out->insts.data[at];
             value = fold_inst(r->o, out, &out->insts.data[at]);

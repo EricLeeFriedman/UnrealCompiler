@@ -775,7 +775,10 @@ Reg def_reg(FnCg* c, u32 i, Reg prefer) {
     if (wanted != NO_REG && !((c->locked | c->taken) & reg_bit(wanted)) && !c->owner[wanted] && ((class_mask(c, v->cls) & reg_bit(wanted)) || is_free_to_call(c, wanted))) {
         r = wanted;
     } else if (!ours) {
-        r = take_reg(c, v->cls);
+        // (The register of the variable that is made of it, when that is where it is used last: `x` of `x = a * b + c`.)
+        const u32 last = c->last_use && !(v->flags & VF_CROSS) ? c->last_use[i] : 0;
+        r = last > i && c->values[last].cls == v->cls ? home_reg(c, &c->values[last]) : NO_REG;
+        if (r == NO_REG || ((c->locked | c->taken) & reg_bit(r)) || c->owner[r] || !is_free_until_used(c, r, i)) r = take_reg(c, v->cls);
     }
     c->taken &= ~reg_bit(r);
     c->locked |= reg_bit(r);

@@ -651,7 +651,10 @@ Flags gen_compare(FnCg* c, const Inst& cmp) {
             return fl;
         }
         Operand p = swap ? cmp.b : cmp.a, q = swap ? cmp.a : cmp.b;
-        Reg x = use_reg(c, p, cmp.type);
+        // (A constant that a loop keeps in a register is compared there.)
+        Reg x = NO_REG;
+        if (fp_constant(c, p) && !fp_constant(c, q)) x = c->m->consts[op_payload(p)].bits ? pool_value(c, pool_operand(c, p, cmp.type)).reg : kept_zero(c);
+        if (x == NO_REG) x = use_reg(c, p, cmp.type);
         if (fp_constant(c, q)) {
             x_ro(c, fp_compare(ti.size), x, pool_value(c, pool_operand(c, q, cmp.type)));
         } else if (is_memory(c, q)) {

@@ -633,7 +633,17 @@ bool leaves(BugWalk* w, u32 node, u32 depth) {
     }
 }
 
-// The first statement of a block that follows one that leaves it: -Wunreachable-code. clang says nothing of what a macro writes.
+// Whether the token is in the file compiled, and not in one it includes. (Where that file is not known, all are.)
+static bool in_main_file(const Sema* s, u32 tok) {
+    const Str main_file = s->p->pp != nullptr ? s->p->pp->options.main_file : Str{};
+    Str file = {};
+    u32 line = 0;
+    parse_token_use(s->p, tok, &file, &line);
+    return main_file.len == 0 || str_eq(file, main_file);
+}
+
+// The first statement of a block that follows one that leaves it: -Wunreachable-code. clang says nothing of what a macro writes,
+// nor of anything outside the file compiled: the .cpp files a unity file includes get none.
 void check_unreachable(BugWalk* w, const Node& block) {
     Sema* s = w->s;
     const Parser* p = s->p;
@@ -658,7 +668,7 @@ void check_unreachable(BugWalk* w, const Node& block) {
                 silent = silent || str_eq(name, str_lit("__builtin_unreachable")) || str_eq(name, str_lit("__assume"));
             }
             const bool jump = n.kind == NodeKind::Return || n.kind == NodeKind::Break;
-            if (!silent && (s->options.warnings & (jump ? kWarnUnreachableJump : kWarnUnreachableCode))) sema_report(s, first, DiagSeverity::Warning, jump ? DiagCode::UnreachableJump : DiagCode::UnreachableCode);
+            if (!silent && (s->options.warnings & (jump ? kWarnUnreachableJump : kWarnUnreachableCode)) && in_main_file(s, first)) sema_report(s, first, DiagSeverity::Warning, jump ? DiagCode::UnreachableJump : DiagCode::UnreachableCode);
             return;
         }
         left = left || leaves(w, child, 0);

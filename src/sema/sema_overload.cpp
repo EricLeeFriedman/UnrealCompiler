@@ -591,6 +591,17 @@ static bool own_constructor_takes_the_same(Sema* s, u32 def, u32 env, const Type
     return false;
 }
 
+// The same for constructor template `brought` of a base (of `inst`).
+static bool own_template_takes_the_same(Sema* s, u32 def, u32 env, u32 brought, u32 inst) {
+    const u32 scope = s->p->decls.data[def].own_scope;
+    const u32* found = scope != 0 ? s->p->names.find((u64{scope} << 32) | kNameConstructor) : nullptr;
+    for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 128; x = s->p->decls.data[x].prev_named, ++steps) {
+        const Decl& d = s->p->decls.data[x];
+        if (d.scope == scope && d.kind == DeclKind::FunctionTemplate && template_hides_brought(s, x, env, brought, inst) == 1) return true;
+    }
+    return false;
+}
+
 Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth) {
     const Parser* p = s->p;
     u32 def = 0;
@@ -1284,6 +1295,9 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         Conv made = conv_of(unknown ? Rank::Unknown : any ? Rank::User : Rank::None);
         made.user_at_best = unknown;
         if (made.rank == Rank::User && pick_fn == ~0u) made.user_several = true;
+        // (By one conversion function and no constructor: what follows it tells two such apart, "q(C2)" before "q(const C1&)"
+        // of the "const C2&" it gives, [over.ics.rank]/3.3.)
+        if (made.rank == Rank::User && by_constructor == Rank::None) note_user_function(&made, pick_fn, pick);
         if (made.rank == Rank::User && arg.is_string) {
             // (By a constructor that takes a "char*" alone: no better than that.)
             Expr plain = arg;
@@ -6681,6 +6695,12 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 u32 tmpl = s->insts.data[by_value.d].tmpl;
                 Str name = tmpl != 0 && p->decls.data[tmpl].name != 0 && p->decls.data[tmpl].name < kNameSpecial ? ident_text(s, p->decls.data[tmpl].name) : Str{};
                 if (name.len != 16 || std::memcmp(name.data, "initializer_list", 16) != 0) continue;
+                // (Hidden by one of the same parameters in a class it is inherited through, [namespace.udecl].)
+                bool hidden = false;
+                for (u32 up = bases[level].through; up != 0 && !hidden; up = bases[up - 1].through) {
+                    hidden = own_constructor_takes_the_same(s, bases[up - 1].def, bases[up - 1].env, ft);
+                }
+                if (hidden) continue;
                 takes_list = true;
                 ++list_constructors;
                 const Inst& list = s->insts.data[by_value.d];
@@ -6900,6 +6920,12 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                     if (have.is_template || have.decl == 0 || p->decls.data[have.decl].scope != base_scope) continue;
                     QualType other = decl_type(s, have.decl, have.inst);
                     if (other != 0 && type_without_noexcept(s, other) == type_without_noexcept(s, type)) again = true;
+                }
+            }
+            if (d.kind == DeclKind::FunctionTemplate) {
+                again = own_template_takes_the_same(s, def, env, x, base_env);
+                for (u32 up = bases[level].through; up != 0 && !again; up = bases[up - 1].through) {
+                    again = own_template_takes_the_same(s, bases[up - 1].def, bases[up - 1].env, x, base_env);
                 }
             }
             if (again) continue;

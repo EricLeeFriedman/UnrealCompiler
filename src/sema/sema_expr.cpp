@@ -11802,8 +11802,8 @@ static bool assigns_result(Tok op) {
     }
 }
 
-// Whether the function `r` chose takes a class operand by a standard conversion and each other class operand by a conversion function to
-// exactly its parameter's type: the built-in operator needs a conversion function for every class operand, so it is nowhere better
+// Whether the function `r` chose takes a class operand by a standard conversion and each other class operand by a user conversion to
+// its parameter's class, or by a conversion function to exactly its parameter's type: the built-in operator needs a conversion function for every class operand, so it is nowhere better
 // and there somewhere worse, [over.match.best].
 static bool function_beats_builtin(Sema* s, const OverloadResult& r, const Expr* operands) {
     const QualType declared = r.decl != 0 ? decl_type(s, r.decl, r.inst) : 0;
@@ -11822,6 +11822,8 @@ static bool function_beats_builtin(Sema* s, const OverloadResult& r, const Expr*
         QualType to = canonical(s, s->type_lists.data[ft.b + param]);
         const Type pc = type_of(s, to);
         if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) to = canonical(s, pc.a);
+        // (To a class, by a constructor or a function: no built-in operator takes a class, so none goes the same way.)
+        if (type_of(s, to).kind == TypeKind::Record) continue;
         u32 inst = 0;
         if (class_conversion_to(s, type_reference(s, operands[i].type, operands[i].category != kLvalue), to & ~kQualMask, &inst, false) == 0) return false;
     }

@@ -1,0 +1,81 @@
+// std::is_constructible of a scoped enum from a class with a conversion function to it.
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> {
+    using type = T;
+};
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template <class A, class B> inline constexpr bool conv = __is_convertible_to(A, B);
+template <class A> struct rr {
+    using type = A;
+};
+template <class A> struct rr<A &> {
+    using type = A;
+};
+template <class A> struct rr<const A &> {
+    using type = A;
+};
+struct nullo {
+    explicit constexpr nullo(int) {}
+};
+template <class T> struct Opt {
+    T v;
+    bool has;
+    Opt() : v(), has(false) {}
+    Opt(nullo) : v(), has(false) {}
+    Opt(const Opt &) = default;
+    Opt(Opt &&) = default;
+    template <class U = T, enable_if_t<!__is_same(typename rr<U>::type, Opt) && __is_constructible(T, U), int> = 0>
+    Opt(U &&u) : v(static_cast<U &&>(u)), has(true) {}
+    template <class U = T,
+              enable_if_t<!__is_same(typename rr<U>::type, Opt) && __is_constructible(T, U) && __is_assignable(T &, U), int> = 0>
+    Opt &operator=(U &&u) {
+        v = static_cast<U &&>(u);
+        has = true;
+        return *this;
+    }
+    Opt &operator=(nullo) {
+        has = false;
+        return *this;
+    }
+    Opt &operator=(const Opt &) = default;
+    Opt &operator=(Opt &&) = default;
+};
+struct Option {
+    int n = 1;
+    int getNumOccurrences() const { return n; }
+};
+template <class D, bool Ext, bool C> struct st {
+    D Value;
+    D getValue() const { return Value; }
+    operator D() const { return getValue(); }
+    template <class T> void setValue(const T &V, bool = false) { Value = V; }
+};
+template <class D> struct opt : Option, st<D, false, __is_class(D)> {
+    opt() { this->Value = D(); }
+    opt(const opt &) = delete;
+    opt &operator=(const opt &) = delete;
+    template <class T, class = enable_if_t<__is_assignable(D &, T)>> D &operator=(const T &Val) {
+        this->setValue(Val);
+        return this->Value;
+    }
+    template <class T> D &operator=(T &&Val) {
+        this->Value = Val;
+        return this->Value;
+    }
+};
+enum class Mode { A, B, C };
+struct O {
+    Opt<Mode> M;
+    Opt<bool> F;
+};
+static opt<Mode> E;
+static opt<bool> G;
+int run() {
+    O o;
+    E.Value = Mode::C;
+    G.Value = true;
+    if (E.getNumOccurrences())
+        o.M = E;
+    o.F = G;
+    return (int)o.M.v + o.M.has * 10 + o.F.v * 100;
+}

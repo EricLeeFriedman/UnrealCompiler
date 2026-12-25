@@ -1,0 +1,23 @@
+// A member of a class template defined outside it, its parameters named in one place only.
+struct L {
+    int v = 0;
+};
+template <class T> struct X {
+    struct Q1 {};
+    struct Q0 : Q1 {};
+    void br(L &l) { l.v = 1; }
+    template <class A> static auto in(Q0, A &a, L &l) -> decltype(a.br(l)) { a.br(l); }
+    template <class A> static void in(Q1, A &, L &) {}
+    template <class A> static int two(Q1, A &) { return 2; }
+    template <class A> static int two(Q0, A &) { return 5; }
+    void tb(L &l) {
+        in(Q0{}, *this, l);
+        l.v += two(Q0{}, l) * 10 + two(Q1{}, l) * 100;
+    }
+};
+int run() {
+    X<int> x;
+    L l;
+    x.tb(l);
+    return l.v;
+}

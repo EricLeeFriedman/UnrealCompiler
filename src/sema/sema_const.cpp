@@ -67,7 +67,12 @@ static Value place_in_frame(const Frame* frame, u32 index) {
 // The cells one evaluation has, for all the calls it makes: 16K, 384 KB of scratch, not zeroed.
 // (UE 5.9's UE_LOGFMT checks its format string in consteval functions whose objects,
 // FArgFields, hold over 2,000 cells; its checks in the engine's modules need under 8K.)
+// And what a program's longest string takes, twice: LLVM's option parsers have one of 61,000 characters, which a constant is made from.
+// (Up to 256K characters: 12 MB.)
 constexpr u32 kEvalCells = 1 << 14;
+constexpr u32 kMostText = 1 << 18;
+static u32 text_cells(const Sema* s) { return 2 * (s->p->longest_text < kMostText ? s->p->longest_text : kMostText); }
+static u32 eval_cells(const Sema* s) { return kEvalCells + text_cells(s); }
 
 // The elements of the local arrays of the calls in progress. An array is a cell that holds its
 // length, then its elements; a pointer into it is Value::object, the first element's index, and
@@ -860,6 +865,11 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         }
         *ok = true;
         return floating_value(s, number_in(s, v, type_of(s, t).canonical), type_of(s, t).canonical);
+    }
+    if (b == Builtin::NullPtr && v.object == 0 && v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Builtin &&
+        canonical_type(s, v.type).builtin == Builtin::NullPtr) {
+        *ok = true;  // ("static_cast<T&&>(t)" of a "T" that is std::nullptr_t, "constexpr auto d = nullptr;")
+        return v;
     }
     if (!builtin_is_integer(b)) {
         *ok = false;
@@ -2418,6 +2428,13 @@ static bool opaque_variable_block(const Sema* s, u32 object) {
     return head.width == kHeadVariable && head.bits == 0;
 }
 
+// Whether `object` is the block of a variable (persist_variable_block), a pointer into which is that variable's address.
+static bool variable_block(const Sema* s, u32 object) {
+    if (!(object & kValuePersist)) return false;
+    const u32 base = (object & ~kValuePersist) - 1;
+    return base < s->const_cells.count && s->const_cells.data[base].width == kHeadVariable;
+}
+
 // Whether array variable `decl` in `inst` has storage of its own a constant may point into: of
 // a namespace or a class's static member, in no template's instance, and not one each thread has.
 static bool addressable_array_var(Sema* s, u32 decl, u32 inst) {
@@ -2887,7 +2904,8 @@ static bool element_address(Eval* e, u32 node, Value* out, u32 depth) {
     Value index = {};
     Eval probe = *e;
     if (!eval(&probe, base_node, &base, depth + 1) || base.object == 0 || is_record_value(s, base) || opaque_variable_block(s, base.object)) return false;
-    if (canonical_type(s, element).kind != TypeKind::Record && ((base.object & kValuePersist) || !note_pointer(e))) return false;
+    // (Of a constant's array of numbers only where the elements are the variable's own, not a copy.)
+    if (canonical_type(s, element).kind != TypeKind::Record && !((base.object & kValuePersist) ? variable_block(s, base.object) : note_pointer(e))) return false;
     if (!eval(e, index_node, &index, depth + 1)) return false;
     if (index.object != 0) return fail(e, Why::Constant);
     base.bits += scaled(index, stride).bits;
@@ -6133,6 +6151,12 @@ static Expr constructor_arg(Eval* e, u32 arg, const Value& v, u32 depth) {
     const Parser* p = s->p;
     Expr x = object_expr(e, arg, v);
     if (x.category != value_expr(s, v).category) return x;
+    if (v.object == 0 && v.bits == 0 && v.width != 0) {
+        // (The literal 0, which a pointer takes too.)
+        u32 literal = arg;
+        while (p->nodes.data[literal].kind == NodeKind::Paren && p->nodes.data[literal].first != 0) literal = p->nodes.data[literal].first;
+        x.is_null = p->nodes.data[literal].kind == NodeKind::Number && !is_floating(s, v);
+    }
     if (x.type == 0 && p->nodes.data[arg].kind == NodeKind::String && v.object != 0) {
         // (A string literal, held as a pointer to its first character: chosen for as the
         // array it is, an lvalue, which "View(const C* s, int len)" given "// " takes as that
@@ -6287,12 +6311,8 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
         if (!is_record_value(s, v) || (canonical(s, v.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask)) {
             // "U p = 1;" or "T t = other;": made of it by a converting constructor.
             if (v.width == 0 && v.object == 0) return fail(e, Why::Call);
-            Expr typed_one = value_expr(s, v);
-            if (typed_one.type == 0 && p->nodes.data[init].kind == NodeKind::String && v.object != 0) {
-                // ("constexpr FLazyName Id = TEXT("Src");": the literal is the array it is, an lvalue.)
-                typed_one.type = string_literal_type(s, init);
-                typed_one.category = kLvalue;
-            }
+            // (An array, an address, a literal or 0: as given in parentheses.)
+            const Expr typed_one = constructor_arg(e, init, v, depth);
             if (typed_one.type == 0) return fail(e, Why::Call);
             return construct(e, type, &v, &typed_one, 1, out, depth);
         }
@@ -6823,7 +6843,7 @@ bool eval_member_of(Eval* e, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
-    cells_make(&own, &s->scratch, kEvalCells);
+    cells_make(&own, &s->scratch, eval_cells(s));
     e->cells = &own;
     bool ok = eval_member(e, node, out, depth);
     if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
@@ -6839,7 +6859,7 @@ bool eval_call(Eval* e, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
-    cells_make(&own, &s->scratch, kEvalCells);
+    cells_make(&own, &s->scratch, eval_cells(s));
     e->cells = &own;
     bool ok = eval_call_in(e, n, out, depth);
     // (An object it returns outlives these cells.)
@@ -7191,7 +7211,7 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
     Cells own = {};
     Cells* cells = e->cells;
     if (cells == nullptr) {
-        cells_make(&own, &s->scratch, kEvalCells);
+        cells_make(&own, &s->scratch, eval_cells(s));
         cells = &own;
     }
     u32 cells_before = cells->count;
@@ -8210,12 +8230,11 @@ static bool call_closure_value(Eval* e, const Value& closure, u32 first_arg, Val
 // its body run (1 done, 0 failed); of an object of a class, its operator() to be chosen as for
 // any call (-1, with *found, *inst and *this_value set). `wanted` is Eval::returned_place of the
 // call. `name` is the operator's: operator(),
-// or operator[] of "m[i, j]".
-static int object_operator_call(Eval* e, u32 callee_node, u32 first_arg, u32 name, u32* found, u32* inst, Value* this_value, Value** wanted, Value* out, u32 depth) {
+// or operator[] of "m[i, j]". `probe` has read the object, `read` if `known`.
+static int object_operator_call(Eval* e, const Eval& probe, bool known, const Value& read, u32 callee_node, u32 first_arg, u32 name, u32* found, u32* inst, Value* this_value, Value** wanted, Value* out, u32 depth) {
     Sema* s = e->s;
-    Value object = {};
-    Eval probe = *e;
-    if (!eval(&probe, callee_node, &object, depth + 1)) {
+    Value object = read;
+    if (!known) {
         // (A variable whose contents are not known, "if constexpr (IsLoad())" of a parameter: an operator() that reads none of it, as a
         // member function called on it by name.)
         const QualType held = s->p->nodes.data[callee_node].kind == NodeKind::Name ? expression_type(e, callee_node, depth + 1) : 0;
@@ -8317,18 +8336,20 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     // given "sq", or "static_cast<F&&>(f)(x)" in std::invoke: the function its value is.)
     bool by_address = false;
     const DeclKind named_kind = callee.kind == NodeKind::Name && callee.ref != 0 ? p->decls.data[callee.ref].kind : DeclKind::None;
+    Eval read = *e;
+    bool known = false;
+    Value callee_value = {};
     if (object_call || named_kind == DeclKind::Var || named_kind == DeclKind::Param) {
-        Eval quiet = *e;
-        Value address = {};
-        if (eval(&quiet, callee_node, &address, depth + 1) && function_address_value(s, address)) {
-            found = static_cast<u32>(address.bits);
-            inst = static_cast<u32>(address.bits >> 32);
+        known = eval(&read, callee_node, &callee_value, depth + 1);
+        if (known && function_address_value(s, callee_value)) {
+            found = static_cast<u32>(callee_value.bits);
+            inst = static_cast<u32>(callee_value.bits >> 32);
             by_address = found != 0 && found < p->decls.count && p->decls.data[found].kind == DeclKind::Function;
             object_call = object_call && !by_address;
         }
     }
     if (object_call) {
-        int done = object_operator_call(e, callee_node, first_arg, subscript ? u32{kNameOperatorSubscript} : u32{kNameOperatorCall}, &found, &inst, &this_value, wanted, out, depth);
+        int done = object_operator_call(e, read, known, callee_value, callee_node, first_arg, subscript ? u32{kNameOperatorSubscript} : u32{kNameOperatorCall}, &found, &inst, &this_value, wanted, out, depth);
         if (done >= 0) return done == 1;
     }
     if (first_arg == 0 && !object_call && is_constant_evaluated_call(s, callee)) {
@@ -9132,7 +9153,7 @@ bool string_of_text(Eval* e, Str text, Value* out) {
     if (cells == nullptr) {
         Temp temp = temp_begin(&s->scratch);
         Cells own = {};
-        cells_make(&own, &s->scratch, kEvalCells);
+        cells_make(&own, &s->scratch, eval_cells(s));
         e->cells = &own;
         bool ok = string_of_text(e, text, out);
         if (ok && is_record_value(s, *out) && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
@@ -9161,7 +9182,7 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
         // cells of their own first. They are kept as a string's always are.)
         Temp temp = temp_begin(&s->scratch);
         Cells own = {};
-        cells_make(&own, &s->scratch, kEvalCells);
+        cells_make(&own, &s->scratch, eval_cells(s));
         e->cells = &own;
         bool ok = eval_string(e, n, out, depth);
         if (ok && is_record_value(s, *out) && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
@@ -9231,8 +9252,10 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
         }
         Temp temp = temp_begin(&s->scratch);
         Str text = pp_spelling(s->p->pp, &s->scratch, tok);
-        // (Its prefix, "L", "u8", "u" or "U", left off.)
-        for (u32 k = 0; k < 2 && text.len != 0 && text.data[0] != '"'; ++k) {
+        // (Its prefix, "L", "u8", "u" or "U", then "R" for a raw one, left off.)
+        bool raw = false;
+        for (u32 k = 0; k < 3 && text.len != 0 && text.data[0] != '"'; ++k) {
+            raw = text.data[0] == 'R';
             ++text.data;
             --text.len;
         }
@@ -9242,6 +9265,13 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
             while (text.len != 0 && text.data[text.len - 1] != '"') --text.len;
         }
         ok = text.len >= 2 && text.data[0] == '"' && text.data[text.len - 1] == '"';
+        if (ok && raw) {
+            // R"delim( ... )delim": from the "(" to the ")", as the quotes of one that is not raw.
+            u64 open = 1;
+            while (open + 1 < text.len && text.data[open] != '(') ++open;
+            ok = text.len >= 2 * open + 2;
+            if (ok) text = Str{text.data + open, text.len - 2 * open};
+        }
         for (u64 at = 1; ok && at + 1 < text.len;) {
             u8 c = static_cast<u8>(text.data[at++]);
             if (c != '\\' && wide && c >= 0x80) {
@@ -9258,7 +9288,8 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
                 }
                 continue;
             }
-            if (c != '\\') {
+            if (raw && c == '\r' && text.data[at] == '\n') continue;  // (A line's end is '\n', however the file ends its lines.)
+            if (c != '\\' || raw) {
                 ok = (!wide || c < 0x80) && push(c);
                 continue;
             }
@@ -9429,7 +9460,7 @@ static bool subscript_call(Eval* e, const Node& n, Value* out, u32 depth) {
         // point into a string it was given), gone with them after.
         Temp temp = temp_begin(&s->scratch);
         Cells own = {};
-        cells_make(&own, &s->scratch, kEvalCells);
+        cells_make(&own, &s->scratch, eval_cells(s));
         e->cells = &own;
         bool ok = subscript_call(e, n, out, depth);
         if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
@@ -9526,7 +9557,7 @@ static bool convert_operand(Eval* e, u32 node, const Value* have, Tok op, Value*
         // (Cells for an object made on the way, as subscript_call has.)
         Temp temp = temp_begin(&s->scratch);
         Cells own = {};
-        cells_make(&own, &s->scratch, kEvalCells);
+        cells_make(&own, &s->scratch, eval_cells(s));
         e->cells = &own;
         bool ok = convert_operand(e, node, have, op, out, depth);
         if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
@@ -9902,7 +9933,7 @@ static bool run_operator(Eval* e, u32 fn, u32 fn_inst, QualType fn_type, Value* 
     }
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
-    cells_make(&own, &s->scratch, kEvalCells);
+    cells_make(&own, &s->scratch, eval_cells(s));
     e->cells = &own;
     bool ok = run_function(e, fn, fn_inst, fn_type, args, argc, this_value, out, depth);
     if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
@@ -10129,7 +10160,7 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
         Temp temp = {};
         if (outer == nullptr) {
             temp = temp_begin(&s->scratch);
-            cells_make(&own, &s->scratch, kEvalCells);
+            cells_make(&own, &s->scratch, eval_cells(s));
             e->cells = &own;
         }
         bool ok = true;
@@ -10824,7 +10855,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 if (e->cells != nullptr) return class_unary(e, node, v, out, depth);
                 Temp temp = temp_begin(&s->scratch);
                 Cells own = {};
-                cells_make(&own, &s->scratch, kEvalCells);
+                cells_make(&own, &s->scratch, eval_cells(s));
                 e->cells = &own;
                 bool ok = class_unary(e, node, v, out, depth);
                 if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
@@ -10897,7 +10928,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                     if (probe.why == Why::Substitution) return fail(e, Why::Substitution);
                     Temp temp = temp_begin(&s->scratch);
                     Cells own = {};
-                    cells_make(&own, &s->scratch, kEvalCells);
+                    cells_make(&own, &s->scratch, eval_cells(s));
                     e->cells = &own;
                     bool ok = eval_binary_plain(e, node, n, out, depth);
                     if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
@@ -11111,7 +11142,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             if (e->cells != nullptr) return local_object(e, type, node, out, depth);
             Temp temp = temp_begin(&s->scratch);
             Cells own = {};
-            cells_make(&own, &s->scratch, kEvalCells);
+            cells_make(&own, &s->scratch, eval_cells(s));
             e->cells = &own;
             bool ok = local_object(e, type, node, out, depth);
             if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
@@ -11156,7 +11187,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 // its own, and kept, as a call's result is.)
                 Temp temp = temp_begin(&s->scratch);
                 Cells own = {};
-                cells_make(&own, &s->scratch, kEvalCells);
+                cells_make(&own, &s->scratch, eval_cells(s));
                 e->cells = &own;
                 bool ok = local_object(e, type, node, out, depth);
                 if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
@@ -11231,7 +11262,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 if (e->cells != nullptr) return construct(e, target, &v, &typed, 1, out, depth + 1);
                 Temp temp = temp_begin(&s->scratch);
                 Cells own = {};
-                cells_make(&own, &s->scratch, kEvalCells);
+                cells_make(&own, &s->scratch, eval_cells(s));
                 e->cells = &own;
                 bool ok = construct(e, target, &v, &typed, 1, out, depth + 1);
                 if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
@@ -11623,7 +11654,7 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 Temp temp = temp_begin(&s->scratch);
                 Cells own = {};
                 // (a table as big as PCG's, "bool Values[N][N]")
-                cells_make(&own, &s->scratch, kEvalCells + 2 * slot_count(s, record, 0));
+                cells_make(&own, &s->scratch, eval_cells(s) + 2 * slot_count(s, record, 0));
                 Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
                 ok = local_object(&e, record, d.init, &v, 1) && is_record_value(s, v) && keep_result(&e, &v, ~0u) && v.bits == 0;
                 reason = ok ? Why::None : e.why;
@@ -11669,7 +11700,7 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 // into is its address ("MakeArrayView(RigVMFunctionParameters_Execute)").
                 Temp temp = temp_begin(&s->scratch);
                 Cells own = {};
-                cells_make(&own, &s->scratch, kEvalCells + 2 * slot_count(s, record, 0));
+                cells_make(&own, &s->scratch, eval_cells(s) + 2 * slot_count(s, record, 0));
                 Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
                 Value made = {};
                 ok = aggregate_object(&e, record, in.first, &made, 1);
@@ -11699,6 +11730,23 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 if (ok && is_record_value(s, v) && !is_auto && (kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer)) {
                     const Value object = v;
                     ok = scalar_value(&e, object, init, type, direct, &v, 1);
+                }
+                u64 have = 0;
+                if (ok && kind == TypeKind::Array && v.object != 0 && v.bits == 0 && addressable_array_var(s, decl, inst)) {
+                    // (An array from a literal, "constexpr char S[] = "ab";": its own storage, not the literal's.)
+                    const Value* slots = block_slots(&e, v.object, &have);
+                    const u64 bound = (array.flags & kTypeIncomplete) ? have : array.b;
+                    if (slots != nullptr && have != 0 && bound <= kMostText && (v.object & kValuePersist)) {
+                        Temp temp = temp_begin(&s->scratch);
+                        Value* own = push_array_zero<Value>(&s->scratch, bound);
+                        for (u64 i = 0; i < bound; ++i) {
+                            own[i] = i < have ? slots[i] : make_value(0, 32, false);
+                            own[i].type = slots[0].type;
+                        }
+                        const u32 at = persist_variable_block(s, decl, type_array(s, array.a, static_cast<u32>(bound), false), own, static_cast<u32>(bound));
+                        temp_end(temp);
+                        if (at != 0) v.object = at;
+                    }
                 }
                 reason = e.why;
             }
@@ -11927,7 +11975,7 @@ bool object_condition(Sema* s, QualType type, QualType to, Env env, bool* value)
     Eval e = {s, env, Why::None, nullptr, 0};
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
-    cells_make(&own, &s->scratch, kEvalCells);
+    cells_make(&own, &s->scratch, eval_cells(s));
     e.cells = &own;
     Value object = {};
     Value result = {};
@@ -13023,7 +13071,7 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
     // make it in turn, TMap over TSortableMapBase over TMapBase, has a copy of its members for
     // each: a TMap with TInlineSetAllocator<32> takes some three times its slots, and one with
     // TInlineSetAllocator<64> and a key of FGuid, FStaticCustomVersionRegistry's, still more.)
-    cells_make(&own, &s->scratch, static_cast<u32>(1024 + (size < (1u << 16) ? 32 * size : (2u << 20))));
+    cells_make(&own, &s->scratch, static_cast<u32>(1024 + (size < (1u << 16) ? 32 * size : (2u << 20))) + text_cells(s));
     Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
     Value v = {};
     bool ok = array ? aggregate_object(&e, record, s->p->nodes.data[d.init].first, &v, 1)
@@ -13050,7 +13098,7 @@ bool constant_node_image(Sema* s, u32 node, Env env, QualType type, u8* out, u64
     if (node == 0 || (canonical_type(s, record).kind != TypeKind::Record && !pointer)) return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
-    cells_make(&own, &s->scratch, kEvalCells);
+    cells_make(&own, &s->scratch, eval_cells(s));
     Eval e = {s, env, Why::None, nullptr, 0, &own};
     Value v = {};
     if (pointer) {

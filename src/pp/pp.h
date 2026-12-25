@@ -39,7 +39,7 @@ namespace uc {
 // Flags a preprocessed token can carry besides the lexer's (lex/token.h uses bits 0 to 3).
 inline constexpr u16 kPpNoExpand = 1 << 4;           // an identifier that named a macro under expansion: never expanded again
 inline constexpr u16 kPpFileLoc = 1 << 5;            // spelled in a file where it stands, not produced by a macro
-inline constexpr u16 kPpIgnoredComma = 1 << 6;       // a lone comma from an argument: does not separate arguments (MSVC)
+inline constexpr u16 kPpIgnoredComma = 1 << 6;       // a lone comma from an argument: does not separate the arguments of the next call (MSVC)
 inline constexpr u16 kPpCommaAfterElided = 1 << 7;   // the comma after this token was dropped with an empty __VA_ARGS__
 inline constexpr u16 kPpStringified = 1 << 8;        // made by # in a macro
 inline constexpr u16 kPpSplitGreater = 1 << 9;       // a '>' left of a ">>" the parser split: it closes two template argument lists

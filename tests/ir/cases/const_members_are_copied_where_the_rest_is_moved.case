@@ -1,0 +1,18 @@
+// A const member of a class, and what a lambda holds of a const object, are copied by a move of the whole.
+static int log;
+struct Mv { Mv() {} Mv(const Mv&) { log = log * 3 + 1; } Mv(Mv&&) { log = log * 3 + 2; } };
+template<class F> void add(F&& f) { F g = static_cast<F&&>(f); }
+struct Two { const Mv q; Mv r; const Mv a[2]; };
+struct H { Mv a; void t() const { add([*this] {}); } void u() { add([*this] {}); } };
+static int took() { const int n = log; log = 0; return n; }
+int run() {
+    int r = 0;
+    const Mv c; Mv v;
+    add([c] {}); r = r * 7 + took();
+    add([v] {}); r = r * 7 + took();
+    add([c = c] {}); r = r * 7 + took();
+    const auto held = [v] {}; took(); add([held] {}); r = r * 7 + took();
+    Two s; Two t = static_cast<Two&&>(s); r = r * 5 + took();
+    H h; h.t(); r = r * 7 + took(); h.u(); r = r * 7 + took();
+    return r;
+}

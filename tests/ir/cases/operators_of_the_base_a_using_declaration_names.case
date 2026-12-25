@@ -1,0 +1,42 @@
+// using B2::operator(), not the first base's; and of a pack of bases, the one that takes the argument.
+template <int N> struct A {
+    int v;
+    ~A() {}
+};
+template <int N> struct one {
+    char (&operator()(A<N>))[N + 1];
+};
+template <int N> struct R {
+    char x[N + 1];
+};
+template <int N> struct two {
+    R<N> operator()(A<N>);
+};
+template <int... N> struct set : one<N>... {
+    using one<N>::operator()...;
+};
+template <int... N> struct set2 : two<N>... {
+    using two<N>::operator()...;
+};
+template <class T> T &&dv();
+struct B1 {
+    int operator()(int) const { return 1; }
+    int operator[](int) const { return 1; }
+    int f(int) const { return 1; }
+    int m = 1;
+    int *operator->() { return &m; }
+};
+struct B2 {
+    int operator()(int) const { return 2; }
+    int operator[](int) const { return 2; }
+    int f(int) const { return 2; }
+};
+struct D : B1, B2 {
+    using B2::operator();
+    using B2::operator[];
+    using B2::f;
+};
+int run() {
+    return D{}(3) * 100 + D{}[1] * 10 + D{}.f(1) + 1000 * sizeof(set<0, 1, 2, 3>{}(dv<A<3>>())) +
+           10000 * sizeof(dv<set2<0, 1, 2, 3>>()(dv<A<2>>()));
+}

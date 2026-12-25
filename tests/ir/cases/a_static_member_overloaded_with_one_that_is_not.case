@@ -1,0 +1,35 @@
+// The address of a static member function overloaded with one that is not static.
+typedef struct TUI *TU;
+struct FileEntry;
+struct Cursor {
+    int k;
+    void *d[3];
+};
+enum Res { A, B };
+typedef Res (*Vis)(Cursor c, Cursor p, void *d);
+struct SR {
+    int a = 0, b = 0;
+};
+struct PP {
+    int k;
+};
+struct Visitor2 : PP {
+    bool V(int) { return true; }
+    Visitor2(TU t, Vis v, void *d, bool pre, bool incl = false, SR r = SR(), bool one = false, void *post = nullptr)
+        : r(v(Cursor{3}, Cursor{4}, d)) {}
+    int r;
+};
+struct Finder {
+    int me;
+    Res visit(Cursor c, Cursor p) {
+        me = c.k * 10 + p.k;
+        return B;
+    }
+    static Res visit(Cursor c, Cursor p, void *d) { return static_cast<Finder *>(d)->visit(c, p); }
+};
+int run() {
+    Finder F{};
+    SR R;
+    Visitor2 V(nullptr, Finder::visit, &F, false, false, R);
+    return F.me * 10 + V.r;
+}

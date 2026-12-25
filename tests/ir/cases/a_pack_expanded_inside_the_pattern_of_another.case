@@ -1,0 +1,76 @@
+// "el<I, tup<A...>>::type..." with packs of different lengths, in a function type, parameters and a local class's member.
+template <class... T> struct tup {};
+template <int I, class T> struct el;
+template <class H, class... R> struct el<0, tup<H, R...>> {
+    using type = H;
+};
+template <int I, class H, class... R> struct el<I, tup<H, R...>> : el<I - 1, tup<R...>> {};
+template <class F> struct S;
+template <class R, class... A> struct S<R(A...)> {
+    R *r;
+    char n[1 + sizeof...(A)];
+};
+template <int... I> struct K {
+    template <class R, class... A> static auto g(S<R(A...)> *) -> S<R(typename el<I, tup<A...>>::type...)>;
+    template <class R, class... A> static int i(S<R(A...)> *, typename el<I, tup<A...>>::type... a) { return (0 + ... + (int)a); }
+};
+template <class R, class... A> auto one(S<R(A...)> *) -> S<R(typename el<0, tup<A...>>::type)>;
+using S4 = S<int(char &, short &, int &, long &)>;
+int run1() {
+    char c = 1;
+    short s = 2;
+    int n = 3;
+    return sizeof(K<0, 1, 2>::g((S4 *)nullptr)) + K<0, 1, 2>::i((S4 *)nullptr, c, s, n) + sizeof(one((S4 *)nullptr));
+}
+template <class T> T &&fwd(T &t) { return static_cast<T &&>(t); }
+template <class... T> struct tp;
+template <> struct tp<> {};
+template <class H, class... R> struct tp<H, R...> {
+    H h;
+    tp<R...> r;
+    tp(H a, R... b) : h(static_cast<H>(a)), r(static_cast<R>(b)...) {}
+};
+template <int I, class... T> auto &get(tp<T...> &&t) {
+    if constexpr (I == 0)
+        return t.h;
+    else
+        return get<I - 1>(static_cast<decltype(t.r) &&>(t.r));
+}
+template <class... T> tp<T &&...> pack_(T &&...t) { return {static_cast<T &&>(t)...}; }
+template <class F> struct Fn;
+template <class R, class... A> struct Fn<R(A...)> {
+    R (*f)(A...);
+    R Call(A... a) && { return f(static_cast<A>(a)...); }
+};
+template <class F> struct Any;
+template <class R, class... A> struct Any<R(A...)> {
+    int v;
+    template <class O> static Any make(O o) {
+        int v;
+        static_assert(sizeof(O) != 0);
+        char c = 1;
+        short s = 2;
+        int n = 3;
+        long l = 4;
+        v = static_cast<O &&>(o)(c, s, n, l);
+        return Any{v};
+    }
+};
+template <class F, int... I> struct WA {
+    F f;
+    template <class R, class... A> operator Any<R(A...)>() && {
+        struct OA {
+            Fn<R(typename el<I, tup<A...>>::type...)> in;
+            R operator()(A &&...args) && {
+                return static_cast<decltype(in) &&>(in).Call(get<I>(pack_(static_cast<A &&>(args)...))...);
+            }
+        };
+        return Any<R(A...)>::make(OA{{f}});
+    }
+};
+int three(char &c, short &s, int &n) { return c * 100 + s * 10 + n; }
+int run() {
+    WA<int (*)(char &, short &, int &), 0, 1, 2> w{&three};
+    Any<int(char &, short &, int &, long &)> a = static_cast<decltype(w) &&>(w);
+    return a.v;
+}

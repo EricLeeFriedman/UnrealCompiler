@@ -46,12 +46,12 @@ void in_template() {
     T t(1, 2, 3);
 }
 
-// An argument of a class may convert to what a constructor takes, by a conversion function: not reported.
+// An argument of a class may convert to what a constructor takes, by a conversion function: not reported, but one of a class with none.
 struct Box { Box(); Box(const Box&); };
 struct Bounds { operator Box() const; };
 struct Other {};
 void class_arguments(Bounds b, Other o) {
     Box from_conversion(b);
     Box a = Box(b);
-    One from_other(o);    // an argument of a class: not judged, so not reported
+    One from_other(o);    // error
 }

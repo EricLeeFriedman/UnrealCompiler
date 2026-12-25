@@ -1,0 +1,36 @@
+// Classes that inherit "Any(...)" with "using Any::Any", made from a number, an object of another class, and several arguments.
+namespace n0 {
+struct R { int x; };
+struct Any { int k; Any(...) : k(1) {} Any(const Any& o) : k(o.k + 10) {} };
+struct Der : Any { using Any::Any; };
+struct D2 : Any { using Any::Any; int z = 7; };
+struct Pre { int k; Pre(int a, ...) : k(a) {} Pre(const char*, ...) : k(50) {} };
+struct D3 : Pre { using Pre::Pre; int q = 4; };
+static int t1() { Der d(4); return d.k; }
+static int t2() { R r{1}; Der d(r); return d.k; }
+static int t3() { Der d(1, 2.0, "x"); return d.k; }
+static int t4() { D2 d(3); return d.k + d.z; }
+static int t6() { D3 d(3, 4, 5); return d.k + d.q; }
+static int t7() { D3 d("a", 2.5); return d.k + d.q; }
+static int t8() { D3 d(9); return d.k + d.q; }
+static int t9() { Der d; return d.k; }
+static int t10() { R r{1}; Der* d = new Der(r); return d->k; }
+static int t11() { Der d(4); Der e(d); return e.k; }
+static int t5() { R r{1}; return static_cast<Der>(r).k; }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t6());
+    h = add(h, n0::t7());
+    h = add(h, n0::t8());
+    h = add(h, n0::t9());
+    h = add(h, n0::t10());
+    h = add(h, n0::t11());
+    h = add(h, n0::t5());
+    return static_cast<int>(h & 0x7fffffffu);
+}

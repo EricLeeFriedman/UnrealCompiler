@@ -1,0 +1,8 @@
+// A range-based for whose iterator's "!=" returns a number, a pointer or an object that converts to bool explicitly:
+// what it returns is converted to bool, as any condition is.
+struct It { int v; int operator*() const { return v; } It& operator++() { ++v; return *this; } }; int operator!=(It a, It b) { return (b.v - a.v) * 2; }
+struct Bl { int k; explicit operator bool() const { return k != 0; } }; struct Jt { int v; int operator*() const { return v; } void operator++() { ++v; } Bl operator!=(const Jt& o) const { return Bl{o.v - v}; } };
+struct Dt { double v; double operator*() const { return v; } void operator++() { v += 1; } double operator!=(const Dt& o) const { return o.v - v; } }; struct Pt { int v; int operator*() const { return v; } void operator++() { ++v; } int* operator!=(const Pt& o) const { static int z; return v == o.v ? nullptr : &z; } };
+template<class T> struct R { T b, e; T begin() const { return b; } T end() const { return e; } };
+template<class T> int sum(R<T> r) { int s = 0; for (auto x : r) s = s * 3 + (int)x; return s; }
+int run() { int s = 0; for (int x : R<It>{{1}, {4}}) s += x; for (int x : R<Jt>{{1}, {4}}) s += x * 10; for (double x : R<Dt>{{1}, {4}}) s += x * 100; for (int x : R<Pt>{{1}, {4}}) s += x * 1000; return s + sum(R<It>{{1}, {5}}) * 2 + sum(R<Jt>{{1}, {5}}) * 3 + sum(R<Dt>{{1}, {5}}) * 4 + sum(R<Pt>{{1}, {5}}) * 5; }

@@ -1839,6 +1839,14 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target, object_category(arg), fq);
         Conv made = conv_of(unknown ? Rank::Unknown : any ? Rank::User : Rank::None);
         made.user_at_best = unknown;
+        if (made.rank == Rank::User && by_constructor != Rank::User) {
+            // (Not where the function the object picks of them all gives an lvalue, "operator D&()" before "operator D()
+            // const" for an argument to "B&&": as clang has it.)
+            u32 inst = 0;
+            const u32 part = class_conversion_to_part(s, canonical(s, from) & ~kQualMask, canonical(s, target) & ~kQualMask, (fq & kQualConst) != 0, arg.category != kLvalue, &inst);
+            const QualType gives = part != 0 ? conversion_target(s, part, inst) : 0;
+            if (gives != 0 && !is_unresolved(s, gives) && canonical_type(s, gives).kind == TypeKind::LValueRef) return conv_of(Rank::None);
+        }
         if (made.rank == Rank::User && pick_fn == ~0u) made.user_several = true;
         made.is_ref = true;
         made.rref = true;
@@ -6953,6 +6961,15 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         u32 converter_inst = 0;
         u32 converter = class_conversion_to(s, args[0].type, self, &converter_inst, false);
         if (converter != 0 && (s->p->decls.data[converter].flags & kDeclTemplated)) converter = 0;
+        // (Where the one the object picks gives an lvalue of a class derived from this one, "operator D&()" before "operator D()
+        // const": the copy constructor takes that, not the move.)
+        bool lvalue_given = false;
+        if (converter == 0) {
+            u32 part_inst = 0;
+            const u32 part = class_conversion_to_part(s, canonical(s, args[0].type) & ~kQualMask, self, (qt_quals(canonical(s, args[0].type)) & kQualConst) != 0, args[0].category != kLvalue, &part_inst);
+            const QualType gives = part != 0 ? conversion_target(s, part, part_inst) : 0;
+            lvalue_given = gives != 0 && !is_unresolved(s, gives) && canonical_type(s, gives).kind == TypeKind::LValueRef;
+        }
         u32 kept = 0;
         for (u32 i = 0; i < set.list.count; ++i) {
             const Candidate& cand = set.list.data[i];
@@ -6966,6 +6983,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 }
             }
             if (!to_self && cand.conv_count != 0 && cand.conv[0].rank == Rank::User) continue;
+            if (lvalue_given && to_self && cand.conv_count != 0 && cand.conv[0].rank == Rank::User && cand.conv[0].rref) continue;
             if (!to_self && converter != 0 && cand.is_template && cand.state == kViable && cand.conv_count != 0) {
                 // (A constructor template no better for s than the conversion function, a
                 // function that is no template, loses to it: "TAttribute(const OtherType&)"
@@ -8204,12 +8222,16 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
     return 0;
 }
 
+const u8 kGivesLRef = 1;
+const u8 kGivesRRef = 2;
+const u8 kGivesValue = 4;
+
 // A conversion function of class `from` that gives a reference to an object of a class derived
 // from `to` (Eigen's sparse evaluator, "operator const Derived&() const", bound to a
 // "const SparseCompressedBase<Derived>&"): one const-qualified for a const object, else the
 // one that is not, if the class has it. 0 if there is none.
-// `lvalues`: only those that return an lvalue reference.
-static u32 conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, bool by_value, u32* inst, bool lvalues = false) {
+// `gives`: which of them by what they return, kGives... of one or more.
+static u32 conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u8 gives, u32* inst) {
     const Parser* p = s->p;
     const Type fc = canonical_type(s, from);
     const Type tc = canonical_type(s, to);
@@ -8230,13 +8252,14 @@ static u32 conversion_to_base(Sema* s, QualType from, QualType to, bool from_con
         if (type == 0 || target == 0 || is_unresolved(s, type) || is_unresolved(s, target)) continue;
         const Type ft = canonical_type(s, type);
         const Type rt = canonical_type(s, target);
-        // (A reference to a class derived from `to`, or with `by_value` the class itself returned.)
-        if (ft.kind != TypeKind::Function || (by_value ? rt.kind != TypeKind::Record : (rt.kind != TypeKind::LValueRef && rt.kind != TypeKind::RValueRef))) continue;
+        // (A reference to a class derived from `to`, or the class itself returned.)
+        const u8 given = rt.kind == TypeKind::LValueRef ? kGivesLRef : rt.kind == TypeKind::RValueRef ? kGivesRRef : rt.kind == TypeKind::Record ? kGivesValue : u8{0};
+        if (ft.kind != TypeKind::Function || !(gives & given)) continue;
+        const bool by_value = given == kGivesValue;
         // ("operator D() const &" for an lvalue, "operator D() &&" for an rvalue, which a "const &" one takes too.)
         const u32 flags = object_flags(s, x, ft);
         if (from_const && !(flags & kTypeConst)) continue;
         if (rvalue ? (flags & kTypeRefLValue) != 0 && !(flags & kTypeConst) : (flags & kTypeRefRValue) != 0) continue;
-        if (lvalues && rt.kind != TypeKind::LValueRef) continue;
         const Type held = by_value ? rt : canonical_type(s, rt.a);
         bool derived = false;
         // (Not one that returns a `to` itself: class_conversion_to and class_converter judge those.)
@@ -8256,7 +8279,7 @@ static u32 conversion_to_base(Sema* s, QualType from, QualType to, bool from_con
     for (u32 i = 0; i < base_count; ++i) {
         if (bases[i].decl == def) continue;
         u32 base_inst = 0;
-        u32 in_base = conversion_to_base(s, type_record(s, tag_key(s, bases[i].decl), bases[i].inst), to, from_const, rvalue, by_value, &base_inst, lvalues);
+        u32 in_base = conversion_to_base(s, type_record(s, tag_key(s, bases[i].decl), bases[i].inst), to, from_const, rvalue, gives, &base_inst);
         if (in_base != 0) {
             *inst = base_inst;
             return in_base;
@@ -8956,17 +8979,25 @@ static bool holds_part(Sema* s, QualType from, QualType to) {
 }
 
 u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst) {
-    return holds_part(s, from, to) ? 0 : conversion_to_base(s, from, to, from_const, rvalue, false, inst);
+    return holds_part(s, from, to) ? 0 : conversion_to_base(s, from, to, from_const, rvalue, kGivesLRef | kGivesRRef, inst);
 }
 
 // The same, of those that return an lvalue reference. 0 if there is none for the object.
 u32 class_conversion_to_lvalue_base(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst) {
-    return holds_part(s, from, to) ? 0 : conversion_to_base(s, from, to, from_const, rvalue, false, inst, true);
+    return holds_part(s, from, to) ? 0 : conversion_to_base(s, from, to, from_const, rvalue, kGivesLRef, inst);
 }
 
 // The conversion function of `from` that returns an object of a class derived from `to`, by value.
 u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst) {
-    return holds_part(s, from, to) ? 0 : conversion_to_base(s, from, to, from_const, rvalue, true, inst);
+    return holds_part(s, from, to) ? 0 : conversion_to_base(s, from, to, from_const, rvalue, kGivesValue, inst);
+}
+
+u32 class_conversion_to_part(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst) {
+    return holds_part(s, from, to) ? 0 : conversion_to_base(s, from, to, from_const, rvalue, kGivesLRef | kGivesRRef | kGivesValue, inst);
+}
+
+u32 class_conversion_to_rvalue_part(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst) {
+    return holds_part(s, from, to) ? 0 : conversion_to_base(s, from, to, from_const, rvalue, kGivesRRef | kGivesValue, inst);
 }
 
 QualType conversion_target(Sema* s, u32 fn, u32 inst) {

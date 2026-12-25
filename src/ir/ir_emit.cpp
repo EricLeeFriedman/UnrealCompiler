@@ -9538,7 +9538,7 @@ static bool is_arithmetic_scalar(Scalar sc) {
 // "static_cast<const unsigned&>(an int)", or to "long long&&", also as a C cast and as "R(x)" and "R{x}" of a reference type R: the
 // value goes in a temporary of the type. Integers, bools and floating numbers, which are never reference-related, and a
 // pointer that converts to another one, "(const void* const&)base": to "void*", to a base's (at its offset), from an array
-// or a function, or a pointer to a member of a base's to one of the class's.
+// or a function, or a pointer to a member of a base's to one of the class's; or a pointer that converts to bool.
 static bool static_cast_makes_temporary(Emit* e, u32 node, QualType from, const Expr& typed) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
@@ -9557,7 +9557,8 @@ static bool static_cast_makes_temporary(Emit* e, u32 node, QualType from, const 
     if (is_arithmetic_scalar(scalar_of(s, from)) && is_arithmetic_scalar(scalar_of(s, to))) return true;
     const TypeKind target = canonical_type(s, to).kind;
     const TypeKind source = canonical_type(s, from).kind;
-    if (target != TypeKind::Pointer && target != TypeKind::MemberPointer) return false;
+    const bool asks_null = scalar_of(s, to).kind == kBool && (source == TypeKind::Pointer || source == TypeKind::MemberPointer || source == TypeKind::Array);
+    if (target != TypeKind::Pointer && target != TypeKind::MemberPointer && !asks_null) return false;
     if (source == TypeKind::Record || source == TypeKind::Enum) return false;  // (by a conversion function, below)
     // (Types that differ in qualifiers only are bound as they are. A cast that no implicit conversion does, to a derived
     // class's or to an unrelated one, is a reinterpret_cast of the object.)

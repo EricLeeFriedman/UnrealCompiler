@@ -14037,7 +14037,7 @@ static QualType qualification_composite(Sema* s, QualType a, QualType b, bool* a
         // (An array's qualifiers are its elements', on the same level: "int (V::*)[3]" and "const int (V::*)[3]".)
         if (depth <= 32 && ta.kind == TypeKind::Array && tb.kind == TypeKind::Array && ta.b == tb.b && ta.flags == tb.flags) {
             const QualType element = qualification_composite(s, canonical(s, ta.a), canonical(s, tb.a), added, depth + 1);
-            return element == 0 ? 0 : type_array(s, element, ta.b, false) | quals;
+            return element == 0 ? 0 : type_array(s, element, ta.b, (ta.flags & kTypeIncomplete) != 0) | quals;
         }
         if (depth > 32 || ta.kind != TypeKind::Pointer || tb.kind != TypeKind::Pointer) return 0;
         bool below = false;

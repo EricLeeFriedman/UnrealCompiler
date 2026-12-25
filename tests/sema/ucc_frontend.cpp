@@ -360,9 +360,7 @@ int main(int argc, char** argv) {
             double check_seconds = 0;
             if (ir && check_sources) {
                 auto t2 = std::chrono::steady_clock::now();
-                Temp checking = temp_begin(&trace_arena);
-                sema_print_expression_types(&sema, &trace_arena);
-                temp_end(checking);
+                sema_check(&sema, &trace_arena);
                 check_seconds = seconds_since(t2);
             }
             total_parse += parse_seconds;

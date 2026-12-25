@@ -495,6 +495,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->static_asserts.init(&p->arena);
     p->skipped_groups.init(&p->arena);
     p->rivals.init(&p->arena);
+    p->virtual_names.init(&p->arena);
     p->outside_names.init(&p->arena);
     p->guesses.init(&p->arena);
     p->tok_ref.data = push_array_zero<u32>(&p->ref_arena, p->toks.count);
@@ -555,10 +556,8 @@ void parse_token_place(Parser* p, u32 tok, Str* file, u32* line) {
     if (tok < p->toks.count) pp_presumed(p->pp, p->toks.data[tok].loc, file, line);
 }
 
-void parse_token_use(Parser* p, u32 tok, Str* file, u32* line) {
-    *file = str_lit("?");
-    *line = 0;
-    if (tok >= p->toks.count) return;
+// Where token `tok` is written, or where the macro was used whose body has it.
+static u32 token_use_loc(const Parser* p, u32 tok) {
     u32 loc = p->toks.data[tok].loc;
     if (!(p->toks.data[tok].flags & kPpFileLoc)) {
         // The last call that starts at the token or before it.
@@ -570,8 +569,16 @@ void parse_token_use(Parser* p, u32 tok, Str* file, u32* line) {
         }
         if (low != 0) loc = p->calls.data[low - 1].loc;
     }
-    pp_presumed(p->pp, loc, file, line);
+    return loc;
 }
+
+void parse_token_use(Parser* p, u32 tok, Str* file, u32* line) {
+    *file = str_lit("?");
+    *line = 0;
+    if (tok < p->toks.count) pp_presumed(p->pp, token_use_loc(p, tok), file, line);
+}
+
+Str parse_token_use_file(const Parser* p, u32 tok, u32* near) { return tok < p->toks.count ? pp_presumed_file(p->pp, token_use_loc(p, tok), near) : Str{}; }
 
 // ---- tokens ---------------------------------------------------------------------------------
 

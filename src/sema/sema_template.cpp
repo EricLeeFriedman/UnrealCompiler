@@ -118,10 +118,17 @@ u32 param_depth(Sema* s, u32 param) {
     // "template <class U> void A<int>::f(U)": that class is a level too, which no head names.
     // (A plain class in it, the N of "template <class U> void A<int>::N::f(U)", is none.)
     u32 level = home;
+    bool for_instance = false;
     while (!through_home && level > 1 && p->scopes.data[level].kind == ScopeKind::Class && p->scopes.data[level].owner != 0 &&
            !(p->decls.data[p->scopes.data[level].owner].flags & (kDeclSpecialization | kDeclTemplated))) {
+        for_instance = for_instance || (p->decls.data[p->scopes.data[level].owner].reserved & kClassForInstance) != 0;
         level = p->decls.data[p->scopes.data[level].owner].scope;
     }
+    // (Of one defined for an instance, "template <> struct A<int>::N { ... };", each template around it is one.)
+    for (u32 sc = for_instance && depth == 0 ? level : 0; sc > 1 && p->scopes.data[sc].kind == ScopeKind::Class; sc = p->decls.data[p->scopes.data[sc].owner].scope) {
+        depth += (p->decls.data[p->scopes.data[sc].owner].flags & (kDeclTemplated | kDeclSpecialization)) != 0 ? 1 : 0;
+    }
+    if (for_instance) through_home = true;
     for (u32 sc = level; !through_home && sc > 1 && p->scopes.data[sc].kind == ScopeKind::Class; sc = p->scopes.data[sc].parent) {
         u32 cls = p->scopes.data[sc].owner;
         // (Not one whose scope only stands in for a template that is never defined, reached by

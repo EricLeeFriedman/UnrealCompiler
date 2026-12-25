@@ -668,7 +668,9 @@ static u32 written_partial_specialization_scope(Parser* p, u32 name_tok, u32 qua
         if (in != 0) return in;
         // "template <class U> int R<int>::In<U>::f()" of a specialization R<int>: in its own template In.
         const u32 outer = scope_around_nested(p, qualifier_scope);
-        const u32 spec = outer != 0 ? written_specialization_scope(p, open - 1, outer) : 0;
+        u32 spec = outer != 0 ? written_specialization_scope(p, open - 1, outer) : 0;
+        // (Or "R<T*>::In<U>::f" of a partial specialization.)
+        if (spec == 0 && outer != 0 && template_qualifiers > 1) spec = written_partial_specialization_scope(p, open - 1, outer, template_qualifiers - 1);
         if (spec != 0 && spec != outer) {
             const u32 found = find_tag(p, lookup_local(p, spec, p->toks.data[open - 1].ident), false);
             const u32 own = found != 0 ? class_scope_of(p, found) : 0;

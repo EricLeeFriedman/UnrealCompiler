@@ -4861,7 +4861,7 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                     const QualType under = expr_decl_type(s, parent, inst);
                     return under == 0 || is_unresolved(s, under) ? unknown() : prvalue(canonical(s, under));
                 }
-                return prvalue(type_enum(s, tag_key(s, parent), inst));
+                return prvalue(enumerator_type(s, parent, inst));
             }
             case DeclKind::Function: {
                 // Only if it is the one function of that name: an overload set has no type.
@@ -5072,7 +5072,8 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
                         return false;
                     }
                     const Decl& e = s->p->decls.data[n.ref];
-                    if (e.kind != DeclKind::Enumerator || e.parent == 0 || tag_key(s, e.parent) != tag_key(s, c.a)) return false;
+                    if (e.kind != DeclKind::Enumerator || e.parent == 0) return false;
+                    if (tag_key(s, e.parent) != tag_key(s, c.a) && (c.d == 0 || e.parent != enum_definition_in(s, c.a, c.d))) return false;
                     *decl = n.ref;
                     *inst = c.d;
                     return true;
@@ -23055,6 +23056,26 @@ u32 specialized_member_template(Sema* s, u32 spec, u32 owner, u32* inst) {
 Expr expr_operator_builtin(Sema* s, Tok op, const Expr* operands) { return builtin_binary(s, op, operands[0], operands[1]); }
 u32 specialized_member_inst(Sema* s, u32 fn) { return member_specialization_inst(s, fn); }
 QualType member_class_type(Sema* s, u32 cls, u32 inst) { return member_class_record(s, cls, inst); }
+u32 specialized_member_class(Sema* s, u32 cls, u32 inst) {
+    const Inst in = s->insts.data[inst];
+    return in.tmpl != 0 && s->p->decls.data[in.tmpl].kind == DeclKind::ClassTemplate ? class_as_specialized(s, cls, in) : 0;
+}
+
+// The type of `enumeration`, as instance `inst` has it. (One defined for an instance of a partial specialization, "template <> enum class
+// A<int*>::E : int { a };", which is placed among the template's own: the specialization's E.)
+QualType enumerator_type(Sema* s, u32 enumeration, u32 inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[enumeration];
+    const u32 pattern = inst != 0 ? s->insts.data[inst].pattern : 0;
+    if (pattern != 0 && d.name != 0 && p->decls.data[pattern].kind == DeclKind::Class && (p->decls.data[pattern].flags & kDeclSpecialization) &&
+        p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent != p->scopes.data[d.scope].owner && p->scopes.data[d.scope].owner != pattern) {
+        const u32 around = specialized_member_class(s, p->scopes.data[d.scope].owner, inst);
+        const u32 own_scope = around != 0 ? p->decls.data[around].own_scope : 0;
+        const u32* own = own_scope != 0 ? p->names.find((u64{own_scope} << 32) | d.name) : nullptr;
+        if (own != nullptr && p->decls.data[*own].kind == DeclKind::Enum) return type_enum(s, tag_key(s, *own), inst);
+    }
+    return type_enum(s, tag_key(s, enumeration), inst);
+}
 u32 member_template_specialization_inst(Sema* s, u32 function) { return own_member_template_inst(s, function); }
 
 OverloadResult body_constructor(Typer* t, QualType type, u32 init, bool direct) { return constructor_for(t, type, init, direct, 0); }

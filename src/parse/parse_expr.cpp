@@ -347,13 +347,15 @@ static u32 hiding_value(const Parser* p, u32 decl) {
     return decl;
 }
 
-// The scope of a member class `name` that a specialization of the class template whose scope is `scope` defines. 0 if none does.
+// The scope of a member class or class template `name` that a specialization of the class template whose scope is `scope` defines. 0 if none does.
 static u32 specialized_member_scope(Parser* p, u32 scope, u32 name) {
     for (u32 l = scope != 0 ? p->scopes.data[scope].first_link : 0; l != 0; l = p->links.data[l].next) {
         const Scope& linked = p->scopes.data[p->links.data[l].scope];
         if (linked.kind != ScopeKind::Class || linked.owner == 0 || !(p->decls.data[linked.owner].flags & kDeclSpecialization)) continue;
         for (u32 x = lookup_local(p, p->links.data[l].scope, name); x != 0; x = p->decls.data[x].prev_named) {
-            if (p->decls.data[x].kind == DeclKind::Class && p->decls.data[x].own_scope != 0) return p->decls.data[x].own_scope;
+            const Decl& d = p->decls.data[x];
+            const u32 cls = d.kind == DeclKind::Class ? x : d.kind == DeclKind::ClassTemplate ? d.target : 0;
+            if (cls != 0 && p->decls.data[cls].own_scope != 0) return p->decls.data[cls].own_scope;
         }
     }
     return 0;
@@ -672,8 +674,8 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
             if (decl != 0 && (kind == NameKind::Namespace || kind == NameKind::Type || kind == NameKind::ClassTemplate)) {
                 next_ctx = qualifier_scope(p, decl, &dep);
                 // ("int R<int>::N::f() { ... }" where only R<int>, or R<T*>, defines the N it has: such a one's. Which, the declaration says.)
-                const bool member = next_ctx == 0 && !dep && !has_args && out->template_qualifiers != 0 && (mode & (kNameDeclarator | kNameTag)) != 0;
-                if (member && p->decls.data[decl].kind == DeclKind::Class) next_ctx = specialized_member_scope(p, ctx, name);
+                const bool member = next_ctx == 0 && !dep && out->template_qualifiers != 0 && (mode & (kNameDeclarator | kNameTag)) != 0;
+                if (member && p->decls.data[decl].kind == (has_args ? DeclKind::ClassTemplate : DeclKind::Class)) next_ctx = specialized_member_scope(p, ctx, name);
             }
             if (has_args) {
                 // (Arguments that name no template parameter, "A<int>::": see claim_heads.)

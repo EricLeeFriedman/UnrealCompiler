@@ -4845,10 +4845,23 @@ static bool construct_base(Eval* e, QualType base_type, u32 mi, u32 base_slot, u
     return construct_base_from(e, base_type, args, typed, argc, base_slot, depth);
 }
 
+// Whether a base of class `type`, or an object handed on to another constructor, is given a temporary of its own class,
+// "B(B(4))", that a constructor written copies or moves: it is not made in place as other objects are (CWG 2403).
+static bool copied_from_temporary(Sema* s, QualType type, const Expr* typed, u32 argc) {
+    return argc == 1 && typed[0].type != 0 && typed[0].category == kPrvalue && ((canonical(s, typed[0].type) ^ canonical(s, type)) & ~kQualMask) == 0 &&
+           copies_by_constructor(s, type);
+}
+
 // Base `base_type` of the object a constructor makes, at `base_slot` of it: made by the
 // constructor that takes `args`, and copied into place.
 static bool construct_base_from(Eval* e, QualType base_type, const Value* args, const Expr* typed, u32 argc, u32 base_slot, u32 depth) {
     Value made = {};
+    Expr temporary = {};
+    if (copied_from_temporary(e->s, base_type, typed, argc)) {
+        temporary = typed[0];
+        temporary.category = kXvalue;
+        typed = &temporary;
+    }
     if (!construct(e, base_type, args, typed, argc, &made, depth + 1)) return false;
     Value part = e->this_value;
     part.bits += base_slot;
@@ -5310,6 +5323,7 @@ static bool construct_delegated(Eval* e, QualType record, u32 mi, u32 depth) {
     }
     Value made = {};
     e->made_from_places = places;
+    if (ok && copied_from_temporary(s, record, typed, argc)) typed[0].category = kXvalue;
     ok = ok && construct(e, record, args, typed, argc, &made, depth + 1);
     e->made_from_places = nullptr;
     temp_end(temp);

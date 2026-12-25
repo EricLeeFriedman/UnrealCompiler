@@ -332,6 +332,7 @@ inline u32 checks_begin_nodes(const Sema* s) { return checks_begin(s) > 1 ? s->p
 inline u32 checks_begin_tokens(const Sema* s) { return checks_begin(s) > 1 ? s->p->looked_tokens : 0; }
 // sema_statements.cpp
 void check_statement_mistakes(Sema* s, u32 decl);
+void check_hidden_virtual(Sema* s, u32 decl);
 void check_const_variable_given_value(Sema* s, u32 decl);
 // The bases from the class `type` down to `home` (a tag key), whose constructor of instance `inst` the class inherits by
 // using-declarations: how many, in `path`. 0 if it does not, or they are more than `cap`.
@@ -980,6 +981,11 @@ int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn);
 // Whether class `type` has a pure virtual function that is not overridden.
 bool class_is_abstract(Sema* s, QualType type);
 bool class_deletes_without_virtual_destructor(Sema* s, u32 decl, u32 inst);
+// Whether the class has a vtable; false where that cannot be told.
+bool class_is_dynamic(Sema* s, u32 decl, u32 inst);
+// Whether function `method` of class definition `cls` hides a virtual function of a base: one of its name that no function of
+// the class overrides. False where that cannot be told.
+bool hides_virtual(Sema* s, u32 cls, u32 method);
 
 // A range-based for, "for (T x : r) body", as the statements it stands for:
 //   auto&& range = r; auto it = begin; auto end = end;
@@ -1639,8 +1645,9 @@ bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst);
 int assignable_types(Sema* s, QualType target, QualType source);
 bool class_may_use(Sema* s, Entity cls, u32 user);
 bool class_end_barred(Sema* s, QualType type, u32 user);
-int assigning_throws(Sema* s, QualType target, QualType source);
 int constructing_throws(Sema* s, const QualType* types, u32 count);
+// Whether "to = from" of two objects of one class may throw, by the assignment operator it takes: 1, 0, or -1 if not told.
+int assigning_throws(Sema* s, const Expr& to, const Expr& from);
 // Whether `type` is trivial (__is_trivial): 1, 0, or -1 where that is not decided.
 int type_is_trivial(Sema* s, QualType type);
 

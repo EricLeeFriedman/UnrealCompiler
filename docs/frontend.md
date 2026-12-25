@@ -345,8 +345,8 @@ None of these occurred in the 72 compiles.
   reports the line the latest one implies. Nothing asks about such a location yet.
 - **`__is_identifier(x)`** and the other feature questions for a name outside the generated
   table answer 0.
-- **Messages.** The wording of errors is ours, `#warning` is not reported, and warnings clang
-  gives (macro redefinition, extra tokens after a directive) are not produced.
+- **Messages.** The wording of errors is ours, `#warning` is not reported, and of the preprocessor's
+  warnings only `-Wundef`, `-Wmacro-redefined` and `-Wextra-tokens` are given ([Diagnostics](#diagnostics)).
 - **Modules and `#embed`** are not implemented.
 
 ## The parser (`src/parse`)
@@ -1142,10 +1142,10 @@ compiled by clang-cl instead, which reports it in its own words and applies `-We
 not have costs that file time and nothing else. `UCC_CHECK=all` checks headers too, at a much higher cost, and
 `UCC_CHECK=off` checks nothing ([speed-decisions.md](speed-decisions.md#checking-only-source-files)).
 
-Warnings are off by default. clang-cl style flags turn them on: `-W<name>`, `-Wno-<name>`, and the
-groups `-Wall` (unused variables (set ones too), labels and results, printf formats, self-comparisons), `-Wextra` (those,
-unused parameters and signed/unsigned comparisons), `-Wunused` (unused variables, labels, values and results) and `-Weverything`. `/W0` to `/W4`
-change nothing yet. A header found in a system directory (`-isystem`, `/imsvc`, `/external:I`, the
+`ucc.exe` starts with those of the warnings below that clang has on without a flag. `ucc-frontend` starts with none. clang-cl style flags
+turn them on and off: `-W<name>`, `-Wno-<name>`, and the groups `-Wall`, `-Wextra` (`-Wall`, unused parameters and
+signed/unsigned comparisons), `-Wunused` (unused variables, labels, values and results) and `-Weverything`. `ucc.exe` also takes
+clang-cl's levels: `/W1` to `/W3` are `-Wall`, `/W4` adds `-Wextra`, `/Wall` is `-Weverything`, and `/W0` and `/w` turn all off. A header found in a system directory (`-isystem`, `/imsvc`, `/external:I`, the
 compiler's own include directory, and so the MSVC STL), or included by a relative name from such a
 header, gets no warnings, as in clang; errors there are still reported. The warnings so far:
 
@@ -1153,12 +1153,17 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   to what is named) that is never used
   (lambdas, member functions and local classes included; not in templates). Not the variable of an `if`,
   `while`, `for` or `switch` condition; a range-for's is warned of.
-- **`/W1` to `/W4` and `/Wall`** turn on what they do for clang-cl (`-Wall`, with `/W4` also `-Wextra`, `/Wall` is
-  `-Weverything`), and the warnings clang has on with no flag are on without one.
 - **`-Wreorder-ctor`** (also under `-Wall`): member and base initializers not written in the order they run.
 - **`-Wreturn-type`** also says that a function that returns a value can reach its end, where the statements' shape
   makes that certain. A call or a `switch` at the end is not warned of.
 - **`-Wparentheses`**: an assignment as a condition without a second pair of parentheses, and a dangling `else`.
+- **The warnings that find bugs**, each only where it is certain: `-Winfinite-recursion` (a call of itself before any
+  other call, jump or branch), `-Wreturn-stack-address`, `-Wsizeof-pointer-memaccess`, `-Wdynamic-class-memaccess`,
+  `-Wself-assign`, `-Wmismatched-new-delete` (a local's own initializer), `-Wrange-loop-construct` (a `const` copy of
+  a class that is not trivially copyable), `-Woverloaded-virtual`, `-Wdivision-by-zero` and `-Wshift-count-overflow`
+  (a literal), `-Wstring-plus-int`, `-Wempty-body` (a `;` on the line of the `)`, of a `switch` or an `if` with no `else`), and `-Wreturn-type` of a
+  lambda that writes a built-in type. Not in templates.
+- **`#pragma clang diagnostic ignored`** turns each of these off, as it does the others.
 - **`-Wmacro-redefined`** and **`-Wextra-tokens`** (after `#else` and `#endif`): found by the preprocessor, so
   reported in headers too.
 - **`-Wundef`** (also under `-Weverything`): a name that is no macro where `#if` or `#elif` evaluates it, outside

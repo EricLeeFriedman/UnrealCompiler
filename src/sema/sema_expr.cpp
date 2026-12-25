@@ -910,9 +910,18 @@ bool same_inst_args(Sema* s, u32 x, u32 y) {
 
 namespace {
 
+// Whether `fn` is written with a return type that its body says, "auto" or "decltype(auto)".
+static bool written_deduced(Sema* s, u32 fn) {
+    const QualType written = decl_type_written(s, fn);
+    const Type ft = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
+    return ft.kind == TypeKind::Function && ft.a != 0 && is_unresolved(s, ft.a) && unresolved_why(s, ft.a) == Why::Auto;
+}
+
 void want_body(Sema* s, u32 fn, u32 inst) {
     const Parser* p = s->p;
     if (s->unevaluated != 0 || s->returns_asked != 0 || inst == 0) return;
+    // (A template's own body uses nothing. What may be needed to read it is instantiated all the same.)
+    if (s->in_pattern != 0 && !function_is_constexpr(s, fn) && !written_deduced(s, fn)) return;
     fn = function_definition(s, fn, inst);
     if (p->decls.data[fn].init == 0 || p->nodes.data[p->decls.data[fn].init].kind != NodeKind::Body) return;
     // One body for each list of arguments: the instances deduction makes are not shared.
@@ -5846,7 +5855,7 @@ static void report_deprecated_use(Typer* t, u32 tok, u32 decl) {
     if (d.kind != DeclKind::Function && d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Enumerator) return;
     if (!decl_is_deprecated(s, decl)) return;
     if (t->function != 0 && decl_is_deprecated(s, t->function)) return;
-    if (parse_warnings_off_at(s->p, tok) & 1) return;
+    if (parse_warnings_off_at(s->p, tok) & kWarnDeprecatedDeclarations) return;
     sema_report(s, tok, DiagSeverity::Warning, DiagCode::DeprecatedDeclaration);
 }
 
@@ -13810,7 +13819,7 @@ static void check_deprecated_copy(Sema* s, u32 decl) {
         const DeclSyntax* x = syntax_or_null(s, member);
         if (x == nullptr) continue;
         const bool provided = !(x->extra & (kSyntaxDefaulted | kSyntaxDeleted));
-        const u32 bit = pass == 0 ? (provided ? kWarnDeprecatedCopyProvided : kWarnDeprecatedCopyDeclared) : (provided ? kWarnDeprecatedDtorProvided : kWarnDeprecatedDtorDeclared);
+        const u64 bit = pass == 0 ? (provided ? kWarnDeprecatedCopyProvided : kWarnDeprecatedCopyDeclared) : (provided ? kWarnDeprecatedDtorProvided : kWarnDeprecatedDtorDeclared);
         if (s->options.warnings & bit) sema_report(s, p->decls.data[member].tok, DiagSeverity::Warning, DiagCode::DeprecatedCopy);
     }
 }
@@ -15210,6 +15219,42 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
     return base_conversion_barred(s, Entity{tp.a, tp.d}, Entity{fp.a, fp.d}) ? -1 : 1;
 }
 
+// Where a class template's arguments are deduced for "C{a, b}" or "C(a, b)" and the class made is `type`: 0 if every constructor of the
+// instance was seen and none takes the arguments ("extents{i, ConvertibleToInt<int, no>, i}", whose constructor needs them to
+// convert without throwing), -1 if not told. `first` is the first argument.
+static int deduced_type_made(Typer* t, QualType type, u32 first, bool braces) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (is_unresolved(s, type)) return -1;
+    const QualType cls = canonical(s, type) & ~kQualMask;
+    if (canonical_type(s, cls).kind != TypeKind::Record) return -1;
+    Expr given[8] = {};
+    u32 count = 0;
+    auto add = [&](u32 arg) -> bool {
+        if (count == 8 || p->nodes.data[arg].kind == NodeKind::InitList || p->nodes.data[arg].kind == NodeKind::Designator) return false;
+        Expr e = type_expr(t, arg, 0);
+        if (e.type == 0 || is_unresolved(s, e.type)) return false;
+        given[count++] = e;
+        return true;
+    };
+    for (u32 arg = first; arg != 0; arg = p->nodes.data[arg].next) {
+        if (p->nodes.data[arg].kind != NodeKind::Pack) {
+            if (!add(arg)) return -1;
+            continue;
+        }
+        PackUse use = {};
+        if (!body_pack_use(t, arg, &use)) return -1;
+        for (u32 k = 0; k < use.count; ++k) {
+            u32 before = body_pack_begin(t, use, k);
+            bool typed = add(p->nodes.data[arg].first);
+            body_pack_end(t, use, before);
+            if (!typed) return -1;
+        }
+    }
+    if (count == 0) return -1;
+    return constructors_for(s, cls, given, count, false, braces, true).kind == Overload::None ? 0 : -1;
+}
+
 Expr cast_expr(Typer* t, const Node& n) {
     Sema* s = t->s;
     if (n.kind == NodeKind::Construct && n.first != 0 && kw_at(s, s->p->nodes.data[n.first].tok) == Kw::auto_) {
@@ -15228,6 +15273,13 @@ Expr cast_expr(Typer* t, const Node& n) {
         // ("A{3, 4.0}" of a class template no guide of which takes the arguments; as written, not in a template nor only judged.)
         if (type == 0 && !s->p->lang_c && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && first_arg != 0 && deduced_class_fails(t, n.first, first_arg)) {
             sema_report(s, s->p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::NoDeductionGuide);
+        }
+        if (type != 0 && t->judging && n.kind == NodeKind::Construct && first_arg != 0) {
+            // (Deduced by a guide, "W(I, A) -> W<int, A>", whose class no constructor makes from the arguments.)
+            const Node& given = s->p->nodes.data[first_arg];
+            const bool braces = given.kind == NodeKind::InitList;
+            if (deduced_type_made(t, type, braces ? given.first : first_arg, braces) == 0) t->invalid = true;
+            if (t->invalid) return unknown();
         }
     }
     if (type == 0) return unknown();
@@ -16802,41 +16854,9 @@ bool no_such_member(Sema* s, const Type& oc, u32 tok) {
     return lookup_in_class(s, oc.a, oc.d, name.ident, &found, &inst, &why, 0) == Found::No;
 }
 
-// Where a class template's arguments are deduced for "C{a, b}" or "C(a, b)" and the class is made: 0 if every constructor of the
-// instance was seen and none takes the arguments ("extents{i, ConvertibleToInt<int, no>, i}", whose constructor needs them to
-// convert without throwing), -1 if not told. `first` is the first argument.
 static int deduced_class_made(Typer* t, u32 node, u32 first, bool braces) {
-    Sema* s = t->s;
-    const Parser* p = s->p;
     const Expr made = type_expr(t, node, 0);
-    if (made.type == 0 || is_unresolved(s, made.type) || made.category != kPrvalue) return -1;
-    const QualType cls = canonical(s, made.type) & ~kQualMask;
-    if (canonical_type(s, cls).kind != TypeKind::Record) return -1;
-    Expr given[8] = {};
-    u32 count = 0;
-    auto add = [&](u32 arg) -> bool {
-        if (count == 8 || p->nodes.data[arg].kind == NodeKind::InitList || p->nodes.data[arg].kind == NodeKind::Designator) return false;
-        Expr e = type_expr(t, arg, 0);
-        if (e.type == 0 || is_unresolved(s, e.type)) return false;
-        given[count++] = e;
-        return true;
-    };
-    for (u32 arg = first; arg != 0; arg = p->nodes.data[arg].next) {
-        if (p->nodes.data[arg].kind != NodeKind::Pack) {
-            if (!add(arg)) return -1;
-            continue;
-        }
-        PackUse use = {};
-        if (!body_pack_use(t, arg, &use)) return -1;
-        for (u32 k = 0; k < use.count; ++k) {
-            u32 before = body_pack_begin(t, use, k);
-            bool typed = add(p->nodes.data[arg].first);
-            body_pack_end(t, use, before);
-            if (!typed) return -1;
-        }
-    }
-    if (count == 0) return -1;
-    return constructors_for(s, cls, given, count, false, braces, true).kind == Overload::None ? 0 : -1;
+    return made.type != 0 && made.category == kPrvalue ? deduced_type_made(t, made.type, first, braces) : -1;
 }
 
 // Whether "a <=> b" of two whole numbers would change the value of one that is signed, in the unsigned type both are compared in. (Not
@@ -17775,6 +17795,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     }
                     if (all <= 0) return all;
                     if (type_expr(t, node, 0).type != 0) return deduced_class_made(t, node, operand, false) == 0 ? 0 : 1;
+                    if (t->invalid) return 0;
                     return deduced_class_fails(t, n.first, operand) ? 0 : -1;
                 }
                 if (target == 0 && operand != 0 && p->nodes.data[operand].next == 0 && p->nodes.data[operand].kind == NodeKind::InitList &&
@@ -17791,6 +17812,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     }
                     if (all <= 0) return all;
                     if (type_expr(t, node, 0).type != 0) return deduced_class_made(t, node, p->nodes.data[operand].first, true) == 0 ? 0 : 1;
+                    if (t->invalid) return 0;
                     // (No guide nor constructor takes them: "ref_view{std::move(v)}" of an
                     // rvalue, which ref_view's guide takes only as an lvalue.)
                     return deduced_class_fails(t, n.first, p->nodes.data[operand].first) ? 0 : -1;
@@ -18435,14 +18457,10 @@ static int function_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
          d.name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship))) {
         return defaulted_comparison_throws(s, fn, inst, depth);
     }
-    if ((sx->extra & kSyntaxDefaulted) && declared_noexcept(s, fn) == 0) {
-        // (An assignment: as the bases' and members' are, which is_nothrow_assignable tells.)
-        const QualType type = d.name == kNameOperatorTok + static_cast<u32>(Tok::Equal) ? decl_type(s, fn, inst) : 0;
-        const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-        const QualType from = ft.kind == TypeKind::Function && ft.c == 1 ? canonical(s, s->type_lists.data[ft.b]) : 0;
-        const Type fc = from != 0 ? type_of(s, from) : Type{};
-        if (fc.kind != TypeKind::LValueRef && fc.kind != TypeKind::RValueRef) return -1;
-        return assigning_throws(s, canonical(s, fc.a) & ~kQualMask, from);
+    if ((sx->extra & (kSyntaxDefaulted | kSyntaxDeleted)) == kSyntaxDefaulted && declared_noexcept(s, fn) == 0 && !declared_may_throw(s, fn) && !declared_nothrow_spec(s, fn)) return -1;
+    for (u32 tok = sx->decl_first; tok + 1 < sx->decl_end + 2 && tok + 1 < s->p->toks.count; ++tok) {
+        if (tok >= sx->decl_end) break;
+        if (tok_is(s, tok, Tok::Equal) && kw_at(s, tok + 1) == Kw::default_) return -1;
     }
     // ("noexcept(condition)": the condition, in that instance.)
     int declared = depth > 8 ? declared_noexcept(s, fn) : noexcept_in(s, fn, inst);
@@ -18538,18 +18556,12 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 return result;
             }
             int found = callee_of(&fn, &inst);
-            if (found != 1 && n.kind == NodeKind::Assign && static_cast<Tok>(n.op) == Tok::Equal) {
-                // (By the operator= a class is given: as is_nothrow_assignable tells.)
-                const u32 right = p->nodes.data[n.first].next;
-                const Expr to = type_expr(t, n.first, 0);
-                const Expr from = right != 0 && p->nodes.data[right].kind != NodeKind::InitList ? type_expr(t, right, 0) : Expr{};
-                if (to.type != 0 && from.type != 0 && !is_unresolved(s, to.type) && !is_unresolved(s, from.type) && canonical_type(s, to.type).kind == TypeKind::Record) {
-                    const QualType self = canonical(s, to.type);
-                    const QualType given = canonical(s, from.type);
-                    const int r = (self & ~kQualMask) == (given & ~kQualMask) ? assigning_throws(s, self, type_reference(s, given, from.category != kLvalue)) : -1;
-                    if (r != 0) return r;
-                    child(n.first);
-                    child(right);
+            if (n.kind == NodeKind::Assign && static_cast<Tok>(n.op) == Tok::Equal && n.first != 0 && (found <= 0 || (inst != ~0u && function_throws(s, fn, inst, depth) < 0))) {
+                // (An assignment operator that the class is given, or that is declared "= default": as is_nothrow_assignable tells.)
+                const int throws = assigning_throws(s, type_expr(t, n.first, 0), type_expr(t, p->nodes.data[n.first].next, 0));
+                if (throws == 1) return 1;
+                if (throws == 0) {
+                    for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) child(c);
                     return result;
                 }
             }
@@ -21154,7 +21166,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
             }
         }
         // (Or by a constructor and by a conversion function of the value's class, equally good.)
-        if (r.kind == Overload::Chosen && !direct && d.init != 0) report_ambiguous_conversion(t, p->nodes.data[d.init].tok, type_expr(t, d.init, 0), type, false);
+        if ((r.kind == Overload::Chosen || (r.weighed && r.why == kWhyAmbiguous && r.surely_ambiguous)) && !direct && d.init != 0) report_ambiguous_conversion(t, p->nodes.data[d.init].tok, type_expr(t, d.init, 0), type, false);
         // (With no initializer: not the variable of a range-based for or of a catch, and not one declared extern.)
         if (direct || defined_with_nothing(s, decl)) report_no_constructor(s, t, d.tok, r);
         if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::ParenInit) {
@@ -21517,14 +21529,23 @@ static Str annotate_expression(void* context, u32 node, u32 function, const u32*
     node &= ~kBodyUnevaluated;
     a->s->report_muted += a->undecided;
     a->s->returns_asked += operand;
+    annotation_begin(a, function);
+    // (A friend function defined in a class template is one too.)
+    const Decl& own = a->s->p->decls.data[function];
+    bool pattern = a->typer.in_template || (a->inst == 0 && (own.flags & kDeclFriend) && own.parent != 0 && scope_is_templated(a->s->p, a->s->p->decls.data[own.parent].own_scope));
+    for (u32 i = 0; i < lambda_count && !pattern; ++i) pattern = lambda_generic(a->s, lambdas[i], 0) != 0;
+    a->s->in_pattern += pattern ? 1 : 0;
     Str word = annotate_expression_word(context, node, function, lambdas, lambda_count, scratch);
+    a->s->in_pattern -= pattern ? 1 : 0;
     a->s->returns_asked -= operand;
     a->s->report_muted -= a->undecided;
     if ((node & kBodyCondition) || a->s->p->nodes.data[node].kind != NodeKind::New) return word;
     // "new T(a)": after the expression's type, the constructor.
     u64 start = scratch->pos;
     put_text(scratch, word);
+    a->s->in_pattern += pattern ? 1 : 0;
     Str made = annotate_construction(a->s, &a->typer, node, scratch);
+    a->s->in_pattern -= pattern ? 1 : 0;
     if (made.len == 0) return word;
     // annotate_construction wrote its text after ours, or returned a literal.
     const char* base = reinterpret_cast<const char*>(scratch->base);
@@ -24769,7 +24790,7 @@ static void check_discarded(Typer* t, u32 node, u32 depth, bool comparisons = tr
                 // Built in, or an operator that returns a value. Not where a macro wrote the operator.
                 Expr compared = type_expr(t, node, 0);
                 if (compared.type != 0 && !is_unresolved(s, compared.type) && compared.category == kPrvalue &&
-                    !pp_in_macro_definition(p->pp, tok_at(s, n.tok).loc) && !(parse_warnings_off_at(p, n.tok) & 1)) {
+                    !pp_in_macro_definition(p->pp, tok_at(s, n.tok).loc) && !(parse_warnings_off_at(p, n.tok) & kWarnUnusedComparison)) {
                     const Type c = canonical_type(s, compared.type);
                     if (!(c.kind == TypeKind::Builtin && c.builtin == Builtin::Void)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::UnusedComparison);
                 }
@@ -24812,7 +24833,7 @@ static void check_discarded(Typer* t, u32 node, u32 depth, bool comparisons = tr
         }
         default: return;
     }
-    if (warn && (s->options.warnings & kWarnUnusedResult) && !(parse_warnings_off_at(s->p, n.tok) & 1)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::UnusedResult);
+    if (warn && (s->options.warnings & kWarnUnusedResult) && !(parse_warnings_off_at(s->p, n.tok) & kWarnUnusedResult)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::UnusedResult);
 }
 
 // Counts in `sets` the variable or parameter that the expression statement `node` only gives a value: "x = 1;",
@@ -26630,6 +26651,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl : checked.decls) check_declared_expressions(s, decl);
     for (u32 decl : checked.decls) check_parts_made(s, decl);
     for (u32 decl : checked.decls) check_statement_mistakes(s, decl);
+    for (u32 decl : checked.decls) check_hidden_virtual(s, decl);
     for (u32 decl : checked.decls) check_const_variable_given_value(s, decl);
     for (u32 decl : checked.decls) check_constexpr_call(s, decl);
     for (u32 decl : checked.decls) check_returns(s, decl);

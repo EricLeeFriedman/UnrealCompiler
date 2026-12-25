@@ -424,7 +424,7 @@ struct SemaOptions {
     // clang's rule but not always clang's order. 1: printed between "`[" and "]`", for a
     // comparison that accepts both.
     u32 mark_defaulted_values;
-    u32 warnings;  // the kWarn bits of the warnings that are on: none unless -W flags turn them on
+    u64 warnings;  // the kWarn bits of the warnings that are on: none unless -W flags turn them on
     // 0: what clang-cl accepts is accepted, with its -fms-compatibility and -fms-extensions, as Unreal
     // is built. 1: the standard's rules, as clang has them without those two.
     u32 strict;
@@ -605,6 +605,18 @@ enum class DiagCode : u16 {
     FallsOffEnd,
     AssignmentAsCondition,
     DanglingElse,
+    InfiniteRecursion,
+    ReturnStackAddress,
+    SizeofPointerMemaccess,
+    DynamicClassMemaccess,
+    SelfAssign,
+    MismatchedNewDelete,
+    RangeLoopConstruct,
+    OverloadedVirtual,
+    ZeroDivisor,
+    ShiftPastWidth,
+    StringPlusInt,
+    EmptyBody,
     OperatorAsParameterName,
     NonStaticMemberTemplate,
     ThreadLocalNotGlobal,
@@ -803,6 +815,8 @@ struct Sema {
     u32 report_muted;  // above 0: sema_report drops what it is given (a body typed only to deduce what a candidate returns)
     u32 returns_asked;                  // not 0 while a body is typed only to know what its function returns (deduced_return): what it calls is
                                         //   not used by that, as debug information asks of functions that nothing calls
+    u32 in_pattern;                     // not 0 while a template's own body, or a generic lambda's, is read: it uses only what must be instantiated to
+                                        //   read it (a constexpr function, one whose return type is deduced)
     Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body
                                   //   here: the bodies to instantiate, in the order they were asked for
     HashMap<u32, u64> decltype_lambdas; // a Lambda node written in "decltype(...)" to that decltype's place in

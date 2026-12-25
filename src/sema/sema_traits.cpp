@@ -1666,6 +1666,11 @@ static Answer converts_unchecked(Sema* s, QualType from, QualType to, Why* why) 
                 Expr value = expr_of_declared(s, from, false);
                 int judged = value.type != 0 ? expr_converts(s, value, ct) : -1;
                 if (judged == 1 && converted_object_not_copied(s, plain_to, from, false, why)) return Answer::No;
+                if (judged == 1) {
+                    // (A constructor and a conversion function that take it alike: neither is chosen.)
+                    const OverloadResult r = resolve_constructor(s, plain_to, &value, 1, true, false);
+                    if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous) return Answer::No;
+                }
                 return judged < 0 ? Answer::Unknown : answer(judged == 1);
             }
         }
@@ -2554,6 +2559,12 @@ bool class_deletes_without_virtual_destructor(Sema* s, u32 decl, u32 inst) {
     Why why = Why::None;
     if (!class_facts(s, decl, inst, &facts, &why, 0) || (facts & (kClassUnknown | kClassVirtualDtor | kClassFinal))) return false;
     return (facts & kClassPolymorphic) != 0;
+}
+
+bool class_is_dynamic(Sema* s, u32 decl, u32 inst) {
+    u32 facts = 0;
+    Why why = Why::None;
+    return class_facts(s, decl, inst, &facts, &why, 0) && !(facts & kClassUnknown) && (facts & (kClassPolymorphic | kClassVirtualBases)) != 0;
 }
 
 // Whether `base` is a virtual base of `derived`: named virtual somewhere on the way down to it.
@@ -3762,17 +3773,6 @@ int assignable_types(Sema* s, QualType target, QualType source) {
     return v.bits != 0 ? 1 : 0;
 }
 
-// Whether assigning a `source` to an object of class `target` may throw: 0 if it certainly throws nothing, 1 if it may, -1 if not told.
-int assigning_throws(Sema* s, QualType target, QualType source) {
-    const QualType types[2] = {type_reference(s, target, false), source};
-    Value v = {};
-    Why why = Why::None;
-    ++s->access_inside;
-    const bool known = trait_value(s, Trait::IsNothrowAssignable, types, 2, &v, &why);
-    --s->access_inside;
-    return !known ? -1 : v.bits != 0 ? 0 : 1;
-}
-
 // Whether making a `types[0]` from arguments of types[1..count) ("T(a, b)") may throw: 0 if the
 // constructor it takes, and the copies into its parameters, certainly throw nothing, 1 if not, -1
 // if not told. (Not the ending of what is made.)
@@ -3786,6 +3786,22 @@ int constructing_throws(Sema* s, const QualType* types, u32 count) {
     --s->access_inside;
     if (!known) return -1;
     return v.bits != 0 ? 0 : 1;
+}
+
+int assigning_throws(Sema* s, const Expr& to, const Expr& from) {
+    if (to.type == 0 || from.type == 0 || is_unresolved(s, to.type) || is_unresolved(s, from.type) || to.is_list || from.is_list) return -1;
+    if (canonical_type(s, to.type).kind != TypeKind::Record || (canonical(s, to.type) & ~kQualMask) != (canonical(s, from.type) & ~kQualMask)) return -1;
+    const QualType types[2] = {type_reference(s, canonical(s, to.type), to.category != kLvalue), type_reference(s, canonical(s, from.type), from.category != kLvalue)};
+    Value quiet = {};
+    Why why = Why::None;
+    ++s->access_inside;
+    const bool told = trait_value(s, Trait::IsNothrowAssignable, types, 2, &quiet, &why);
+    --s->access_inside;
+    if (!told) return -1;
+    if (quiet.bits != 0) return 0;
+    // (Or it cannot be assigned at all, as far as is told from outside its class.)
+    Value possible = {};
+    return trait_value(s, Trait::IsAssignable, types, 2, &possible, &why) && possible.bits != 0 ? 1 : -1;
 }
 
 // Whether an aggregate with base classes is made from values of the types `given` in parentheses (C++20, [dcl.init.general]/17.6.2.2):

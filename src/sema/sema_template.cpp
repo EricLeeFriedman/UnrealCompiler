@@ -3386,7 +3386,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 if (refused) continue;
             }
         }
-        if (d.kind == DeclKind::FunctionTemplate) {
+        if (d.kind == DeclKind::FunctionTemplate && argc != 0) {
             // (A constructor template whose own parameters fail for that class, "template <enable_if_t<is_allocator<A>, int> = 0>
             // list(size_type, const T&, const A&)", is no guide; nor one with a parameter an argument certainly does not convert to.)
             const Type mt = canonical_type(s, made);

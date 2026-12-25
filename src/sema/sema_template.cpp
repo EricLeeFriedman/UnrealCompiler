@@ -3122,13 +3122,16 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             // [over.match.best]/2.5.)
             QualType written = decl_type_written(s, fn);
             const Type wt = written != 0 ? canonical_type(s, written) : Type{};
-            if (guided != 0 && made != guided) {
+            if (guided != 0) {
                 int order = guided_deduced.kind == TypeKind::Function ? binding_order(s, ft, guided_deduced, args, argc) : 0;
                 if (order == 0 && guided_guide == 0 && guided_written.kind != TypeKind::Function) continue;  // (the one that is no template)
                 if (order == 0 && wt.kind == TypeKind::Function && guided_written.kind == TypeKind::Function) order = guide_order(s, wt, guided_written, argc);
                 // (Or by deducing each from the other, as function templates are ordered:
                 // "priority_queue(_Iter, _Iter)" over "priority_queue(_Pr, _Container)".)
                 if (order == 0 && guided_guide != 0) order = -function_template_order(s, g, guided_guide, argc);
+                // (Two that make the same class: the better one is what a third is compared with, "ArrayRef(const SmallVector<T, N>&)"
+                // and not "ArrayRef(const SmallVectorImpl<T>&)" with "ArrayRef(const T&)".)
+                if (made == guided && order <= 0) continue;
                 if (order == 0) return 0;
                 if (order < 0) continue;
                 if (guided_tied.kind == TypeKind::Function && binding_order(s, ft, guided_tied, args, argc) <= 0) return 0;
@@ -3419,7 +3422,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             const int order = binds != 0 ? binds : guide_order(s, ft, result_type, argc);
             if (order == 0) return 0;
             if (order < 0) continue;
-        } else if (result != 0 && binds < 0) {
+        } else if (result != 0 && (binds != 0 ? binds : guide_order(s, ft, result_type, argc)) < 0) {
             continue;
         }
         result = made;

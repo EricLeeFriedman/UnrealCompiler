@@ -652,6 +652,12 @@ struct Emit {
     u32 temp_floor;  // the temporaries below this one wait for an expression the statements being generated are inside (a statement expression's)
     u32 loop_clean[64];    // by loop or switch: how many of clean_at were alive when it began (a break leaves those)
     u32 continue_clean[64];  //   and how many when the loop a continue goes back to began
+    // The catch handlers the code is in, innermost last: how many objects were alive when each
+    // began, its pad, and where an exception goes from the code around it.
+    u32 handler_depth;
+    u32 handler_clean[32];
+    u32 handler_pad[32];
+    u32 handler_outer[32];
     u32 conditional;       // > 0: generating something that may not be evaluated, where a temporary
                            //   with a destructor cannot be made yet
     u32 initializers;     // how many constexpr variables' initializers deep what is generated is
@@ -5417,7 +5423,16 @@ void params_destroyed_first_to_last(Emit* e, u32 from) {
 // listed: this is one way out of their block, and there may be others.
 void destroy_down_to(Emit* e, u32 down_to) {
     const u32 alive = e->clean_count;
+    u32 handlers = e->handler_depth;
     for (u32 i = alive; i-- > down_to && e->why == nullptr;) {
+        // (What was alive before a catch handler began is destroyed after the handler is left,
+        // the exception object with it, [except.handle]: not in its funclet.)
+        while (handlers != 0 && i < e->handler_clean[handlers - 1]) {
+            --handlers;
+            ensure_block(e);
+            eh_written_as(e, e->handler_outer[handlers]);
+            putf(e->out, "  ;leave %u\n", e->handler_pad[handlers]);
+        }
         const bool is_finally = e->clean_type[i] == 0 && e->clean_fn[i].len != 0 && e->clean_at[i].len == 0;
         if (!e->seh_personality && e->m->unwind && e->clean_type[i] != 0 && ending_throws(e->s, e->clean_type[i]) == 1) {
             // (What a "noexcept(false)" destructor throws goes on from before its object was made:
@@ -5500,6 +5515,7 @@ void converted_into(Emit* e, u32 node, const Expr& source, QualType from, QualTy
 void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to);
 bool default_does_nothing(Emit* e, QualType type, u32 depth);
 void bind_member(Emit* e, QualType field_type, u32 init, Str address);
+static void keep_temp_bound_into(Emit* e, u32 from, Str bound, bool elided);
 Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type, bool within);
 void closure_into(Emit* e, u32 init, Str address, QualType type, bool part = false);
 void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth);
@@ -19243,13 +19259,15 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
             push_clean(e, extended_at, kept_type);
             return;
         }
-        for (u32 i = temps_before; i < e->temp_count; ++i) {
-            if (e->stacks.temp_flag[i].len != 0) {
-                fail(e, "a member that is a reference bound to a temporary that may not have been made");
-                return;
-            }
-            push_clean(e, e->stacks.temp_at[i], e->stacks.temp_type[i]);
+        // ("R{c ? A().m : B().m}": which of them it is bound into is known here.)
+        bool flagged = false;
+        for (u32 i = temps_before; i < e->temp_count; ++i) flagged = flagged || e->stacks.temp_flag[i].len != 0;
+        if (flagged) {
+            keep_temp_bound_into(e, temps_before, bound, false);
+            eh_mark(e);
+            return;
         }
+        for (u32 i = temps_before; i < e->temp_count; ++i) push_clean(e, e->stacks.temp_at[i], e->stacks.temp_type[i]);
         e->temp_count = temps_before;
         eh_mark(e);
     }
@@ -24331,45 +24349,12 @@ static void keep_one_temp(Emit* e, u32 i) {
     push_clean(e, kept_at, kept_type);
 }
 
-// The full expression `init`, whose value is the object at `object`, ends with a reference bound
-// to it, at `bound`: the temporary the reference is bound to, or to a part of, lives until its block is left,
-// and the others are destroyed. (`operand` is extended_operand's, evaluated with it as Emit::extend_node.)
-static void extend_temps(Emit* e, u32 init, u32 operand, Str object, Str bound) {
+// Of the temporaries from `from` on, some of them made where they may not be evaluated, a
+// reference bound at `bound` keeps the one it is bound into: each is given a flag that says
+// it is kept, for the block's end, and one that says it ends with the full expression.
+static void keep_temp_bound_into(Emit* e, u32 from, Str bound, bool elided) {
     Sema* s = e->s;
-    const Parser* p = s->p;
-    if (operand == 0) {
-        // (Bound to an lvalue, "T& r = c ? *p : Make(Default());".)
-        flush_temps(e);
-        return;
-    }
-    // (Bound to one temporary, the value of "F(G())" or "c ? F(G()) : H()", or to a part of it: that one lives as
-    // long as the reference, and the others end with the expression, made or not.)
-    for (u32 pass = 0; pass < 2; ++pass) {
-        const Str at = pass == 0 ? object : e->extended_at;
-        for (u32 i = e->temp_floor; at.len != 0 && i < e->temp_count; ++i) {
-            if (str_eq(e->stacks.temp_at[i], at) && e->stacks.temp_flag[i].len == 0) return keep_one_temp(e, i);
-        }
-    }
-    // A temporary a reference is bound to lives as long as the reference. (Where some were made
-    // where they may not be evaluated, "c ? A()[i] : B()", which of them the reference is into is
-    // known when it is bound: that one is kept, and the others end with the expression.)
-    bool any_flagged = false;
-    for (u32 i = e->temp_floor; i < e->temp_count; ++i) any_flagged = any_flagged || e->stacks.temp_flag[i].len != 0;
-    // ("a ?: b": a is evaluated once and what it makes is not extended, as clang does not see through that.)
-    bool elided = false;
-    {
-        u32 written = init;
-        while (written != 0 && p->nodes.data[written].kind == NodeKind::Paren) written = p->nodes.data[written].first;
-        if (written != 0 && p->nodes.data[written].kind == NodeKind::Conditional) {
-            u32 yes = p->nodes.data[p->nodes.data[written].first].next;
-            elided = yes != 0 && p->nodes.data[yes].next == 0;
-        }
-    }
-    for (u32 i = e->temp_floor; i < e->temp_count && e->why == nullptr; ++i) {
-        if (!any_flagged) {
-            push_clean(e, e->stacks.temp_at[i], e->stacks.temp_type[i]);
-            continue;
-        }
+    for (u32 i = from; i < e->temp_count && e->why == nullptr; ++i) {
         Str flag = e->stacks.temp_flag[i];
         QualType made_type = e->stacks.temp_type[i];
         if (!needs_destruction(s, made_type, 0) && closure_with_objects(e->m, s, made_type) == nullptr) continue;
@@ -24428,6 +24413,47 @@ static void extend_temps(Emit* e, u32 init, u32 operand, Str object, Str bound) 
         // (It ends with the expression if it is not the one kept; the flag that says it was made says that now.)
         e->stacks.temp_flag[i] = end_flag;
         push_clean_flagged(e, e->stacks.temp_at[i], made_type, kept_flag, e->stacks.temp_held[i]);
+    }
+}
+
+// The full expression `init`, whose value is the object at `object`, ends with a reference bound
+// to it, at `bound`: the temporary the reference is bound to, or to a part of, lives until its block is left,
+// and the others are destroyed. (`operand` is extended_operand's, evaluated with it as Emit::extend_node.)
+static void extend_temps(Emit* e, u32 init, u32 operand, Str object, Str bound) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (operand == 0) {
+        // (Bound to an lvalue, "T& r = c ? *p : Make(Default());".)
+        flush_temps(e);
+        return;
+    }
+    // (Bound to one temporary, the value of "F(G())" or "c ? F(G()) : H()", or to a part of it: that one lives as
+    // long as the reference, and the others end with the expression, made or not.)
+    for (u32 pass = 0; pass < 2; ++pass) {
+        const Str at = pass == 0 ? object : e->extended_at;
+        for (u32 i = e->temp_floor; at.len != 0 && i < e->temp_count; ++i) {
+            if (str_eq(e->stacks.temp_at[i], at) && e->stacks.temp_flag[i].len == 0) return keep_one_temp(e, i);
+        }
+    }
+    // A temporary a reference is bound to lives as long as the reference. (Where some were made
+    // where they may not be evaluated, "c ? A()[i] : B()", which of them the reference is into is
+    // known when it is bound: that one is kept, and the others end with the expression.)
+    bool any_flagged = false;
+    for (u32 i = e->temp_floor; i < e->temp_count; ++i) any_flagged = any_flagged || e->stacks.temp_flag[i].len != 0;
+    // ("a ?: b": a is evaluated once and what it makes is not extended, as clang does not see through that.)
+    bool elided = false;
+    {
+        u32 written = init;
+        while (written != 0 && p->nodes.data[written].kind == NodeKind::Paren) written = p->nodes.data[written].first;
+        if (written != 0 && p->nodes.data[written].kind == NodeKind::Conditional) {
+            u32 yes = p->nodes.data[p->nodes.data[written].first].next;
+            elided = yes != 0 && p->nodes.data[yes].next == 0;
+        }
+    }
+    if (any_flagged) {
+        keep_temp_bound_into(e, e->temp_floor, bound, elided);
+    } else {
+        for (u32 i = e->temp_floor; i < e->temp_count && e->why == nullptr; ++i) push_clean(e, e->stacks.temp_at[i], e->stacks.temp_type[i]);
     }
     eh_mark(e);
     if (any_flagged) {
@@ -37566,6 +37592,7 @@ static void eh_funclet(Emit* e, u64 from, u32 pad) {
     u32* to_write = way_out + limit_label;
     u32 to_write_count = 0;
     bool in_switch = false;
+    bool left = false;
     Str result_slot = {};
     for (u64 at = 0; at < text.len && e->why == nullptr;) {
         const char* line = text.data + at;
@@ -37575,6 +37602,24 @@ static void eh_funclet(Emit* e, u64 from, u32 pad) {
         u64 call_at = 0;
         // (A call or an invoke of a handler of a try in this one is in that handler's funclet.)
         bool has_bundle = eh_find(line, len, "[ \"funclet\"(") != nullptr;
+        // (";leave <pad>": the handler ends here, and what follows, up to the jump or return
+        // out of it, is no part of the funclet.)
+        if (eh_starts(line, len, "  ;leave ")) {
+            const char* end = nullptr;
+            if (eh_label_at(line + 9, line + len, &end) == pad) {
+                const u32 out_label = e->labels++;
+                putf(e->out, "  catchret from %%cp%u to label %%L%u\nL%u:\n", pad, out_label, out_label);
+                left = true;
+                continue;
+            }
+        }
+        if (left) {
+            put(e->out, Str{line, nl != nullptr ? len + 1 : len});
+            const char* end = nullptr;
+            const u32 target = eh_starts(line, len, "  br label %L") ? eh_label_at(line + 13, line + len, &end) : kNoLabel;
+            if (eh_starts(line, len, "  ret ") || (target != kNoLabel && end == line + len && (target >= limit_label || !inside[target]))) left = false;
+            continue;
+        }
         if ((eh_call(line, len, &call_at, true) || eh_invoke(line, len)) && !has_bundle) {
             if (line[len - 1] != ')') {
                 fail(e, "a call in a handler written with attributes after it");
@@ -38289,7 +38334,15 @@ void try_block(Emit* e, u32 block, u32 ctor, bool rethrow) {
                 push_clean(e, Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at}, type);
             }
         }
+        if (e->handler_depth == 32) {
+            fail(e, "catch handlers nested this deep");
+            return;
+        }
+        e->handler_clean[e->handler_depth] = alive;
+        e->handler_pad[e->handler_depth] = pad;
+        e->handler_outer[e->handler_depth++] = outer;
         statement(e, handler_block);
+        --e->handler_depth;
         if (e->why == nullptr && !e->terminated) destroy_down_to(e, alive);
         e->clean_count = alive;
         eh_mark(e);

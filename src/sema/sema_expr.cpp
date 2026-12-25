@@ -7363,6 +7363,19 @@ static void report_arrow_on_object(Typer* t, const Node& n, u32 depth) {
     if (c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void) || (c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Pointer) ||
         ((plain_class(s, object.type) || (c.kind == TypeKind::Record && c.d != 0 && class_defined(s, c.a, c.d) && !(s->insts.data[c.d].flags & (kInstDependent | kInstRaw)))) && lookup_in_class(s, c.a, c.d, kNameOperatorTok + static_cast<u32>(Tok::Arrow), &found, &found_inst, &why, 0) == Found::No)) {
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ArrowOnObject);
+        return;
+    }
+    // (An "operator->" that gives a pointer to a pointer, a "TOptional<AActor*>".)
+    QualType type = object.type;
+    u8 category = object.category;
+    for (u32 steps = 0; steps < 8 && canonical_type(s, type).kind == TypeKind::Record; ++steps) {
+        const Type made = canonical_type(s, type);
+        const Expr next = member_operator(s, Entity{made.a, made.d}, qt_quals(canonical(s, type)), category, kNameOperatorTok + static_cast<u32>(Tok::Arrow), 0);
+        if (next.type == 0 || is_unresolved(s, next.type)) return;
+        type = next.type;
+        category = next.category;
+        const Type to = canonical_type(s, type);
+        if (to.kind == TypeKind::Pointer && canonical_type(s, to.a).kind == TypeKind::Pointer) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ArrowOnObject);
     }
 }
 
@@ -7396,7 +7409,9 @@ static void report_no_range(Typer* t, const RangeFor& r) {
     StrId id = {};
     const bool free_begin = strtab_find(&p->pp->session->idents, str_lit("begin"), &id) && sema_name_is_declared(s, id.value) && !sema_name_only_in_classes(s, id.value);
     if (c.kind == TypeKind::Pointer) none = !free_begin;
-    if (c.kind == TypeKind::Record && c.d == 0 && c.a != 0 && !decl_is_dependent(s, c.a) && !never_defined_class(s, r.over.type)) {
+    // (Or an instance of a class template, one that is complete and depends on nothing.)
+    const bool instance = c.kind == TypeKind::Record && c.d != 0 && !(s->insts.data[c.d].flags & (kInstDependent | kInstRaw)) && class_defined(s, c.a, c.d);
+    if (c.kind == TypeKind::Record && c.a != 0 && (instance || (c.d == 0 && !decl_is_dependent(s, c.a) && !never_defined_class(s, r.over.type)))) {
         none = !free_begin && !range_has_member(s, r.over, str_lit("begin")) && !range_has_member(s, r.over, str_lit("end"));
     }
     if (none) sema_report(s, p->nodes.data[r.range].tok, DiagSeverity::Error, DiagCode::NoRange);
@@ -10669,7 +10684,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 const Expr a = arg_type(i);
                 if (a.type == 0 || a.is_list || is_unresolved(s, a.type)) continue;
                 const Type given = canonical_type(s, a.type);
-                if (given.kind != TypeKind::Record && given.kind != TypeKind::MemberPointer && !(given.kind == TypeKind::Enum && expr_is_scoped_enum(s, given))) continue;
+                if (given.kind == TypeKind::Function) continue;
                 const QualType param = s->type_lists.data[ft.b + i];
                 if (!is_unresolved(s, param) && expr_converts(s, a, canonical(s, param)) == 0) certain = false;
             }
@@ -11677,12 +11692,14 @@ static void report_class_not_made(Typer* t, QualType to, u32 value_node, const E
     if (value.type == 0 || is_unresolved(s, value.type) || value.is_list) return;
     const Type from = canonical_type(s, value.type);
     if (from.kind == TypeKind::Record) {
-        if (!plain_class(s, value.type) || tag_key(s, from.a) == tag_key(s, canonical_type(s, to).a)) return;
         const Type c = canonical_type(s, to);
+        // (Two instances of one template are two classes: "b = a;" of an "A<int>" to an "A<float>".)
+        const bool instance = from.d != 0 && !(s->insts.data[from.d].flags & (kInstDependent | kInstRaw)) && class_defined(s, from.a, from.d);
+        if ((!plain_class(s, value.type) && !instance) || (tag_key(s, from.a) == tag_key(s, c.a) && (!instance || from.d == c.d))) return;
         bool is_base = false;
         Why why = Why::None;
         if (!is_base_of(s, Entity{c.a, c.d}, Entity{from.a, from.d}, &is_base, &why, 0) || is_base) return;
-    } else if (from.kind != TypeKind::Pointer && from.kind != TypeKind::Enum && !(from.kind == TypeKind::Builtin && from.builtin != Builtin::Void)) {
+    } else if (from.kind != TypeKind::Pointer && from.kind != TypeKind::Array && from.kind != TypeKind::Enum && !(from.kind == TypeKind::Builtin && from.builtin != Builtin::Void)) {
         return;
     }
     if (expr_converts(s, value, canonical(s, to) & ~kQualMask) != 0) return;
@@ -26945,6 +26962,10 @@ static void report_captures(Typer* t, u32 lambda) {
         while (next + 1 < end && !tok_is(s, next, Tok::Comma)) {
             const Tok k = tok_at(s, next).kind;
             next = k == Tok::LParen || k == Tok::LBrace || k == Tok::LSquare ? skip_group(s, next, end) : next + 1;
+        }
+        // ("[this]" in a function that is no class's member.)
+        if ((kw_at(s, tok) == Kw::this_ || (tok_is(s, tok, Tok::Star) && kw_at(s, tok + 1) == Kw::this_)) && t->free_function && t->cls == 0 && !t->in_template && t->body_inst == 0) {
+            sema_report(s, tok, DiagSeverity::Error, DiagCode::ThisOutsideMember);
         }
         const bool amp = tok_is(s, tok, Tok::Amp);
         const u32 name = amp || tok_is(s, tok, Tok::Ellipsis) ? tok + 1 : tok;

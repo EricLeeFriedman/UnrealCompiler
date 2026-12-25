@@ -9501,19 +9501,19 @@ static bool is_arithmetic_scalar(Scalar sc) {
     return sc.kind == kInt || sc.kind == kBool || sc.kind == kFloat;
 }
 
-// "static_cast<const unsigned&>(an int)", or to "long long&&": the value goes in a temporary of
-// the type. Integer, bool and floating types only, which are never reference-related.
+// "static_cast<const unsigned&>(an int)", or to "long long&&", also as a C cast and as "R(x)" and "R{x}" of a reference type R: the
+// value goes in a temporary of the type. Integer, bool and floating types only, which are never reference-related.
 static bool static_cast_makes_temporary(Emit* e, u32 node, QualType from, const Expr& typed) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
-    if (n.kind != NodeKind::CStyleCast && (n.kind != NodeKind::NamedCast || kw_at(s, n.tok) != Kw::static_cast_)) return false;
+    if (n.kind != NodeKind::CStyleCast && n.kind != NodeKind::Construct && (n.kind != NodeKind::NamedCast || kw_at(s, n.tok) != Kw::static_cast_)) return false;
     QualType to = canonical(s, typed.type) & ~kQualMask;
     u32 quals = qt_quals(canonical(s, typed.type));
     bool takes = typed.category == kXvalue || (typed.category == kLvalue && (quals & kQualConst) != 0 && (quals & kQualVolatile) == 0);
     // (A C cast is a static_cast only where one can be written: a scoped enumeration converts to
     // no number by itself, nor a number to an enumeration, so "(const uint8&)Kind" reads the
     // object, as reinterpret_cast does.)
-    if (n.kind == NodeKind::CStyleCast) {
+    if (n.kind != NodeKind::NamedCast) {
         const Type source = canonical_type(s, from);
         if (canonical_type(s, to).kind == TypeKind::Enum || (source.kind == TypeKind::Enum && expr_is_scoped_enum(s, source))) return false;
     }
@@ -9534,9 +9534,21 @@ static bool casts_to_temporary(Emit* e, u32 node) {
         }
     }
     const Node& n = p->nodes.data[node];
-    if ((n.kind != NodeKind::NamedCast && n.kind != NodeKind::CStyleCast) || n.last == 0) return false;
+    if (n.last == 0) return false;
+    u32 given = n.last;
+    if (n.kind == NodeKind::Construct) {
+        // ("R(x)" and "R{x}": the type, then what it is made from.)
+        if (given == n.first) return false;
+        const Node& list = p->nodes.data[given];
+        if (list.kind == NodeKind::InitList) {
+            if (list.first == 0 || list.first != list.last) return false;
+            given = list.first;
+        }
+    } else if (n.kind != NodeKind::NamedCast && n.kind != NodeKind::CStyleCast) {
+        return false;
+    }
     Expr typed = body_expr(&e->typer, node);
-    Expr operand = typed.type != 0 ? body_expr(&e->typer, n.last) : Expr{};
+    Expr operand = typed.type != 0 && typed.category != kPrvalue ? body_expr(&e->typer, given) : Expr{};
     return operand.type != 0 && static_cast_makes_temporary(e, node, canonical(e->s, operand.type) & ~kQualMask, typed);
 }
 
@@ -20298,6 +20310,7 @@ Val cast_expr(Emit* e, u32 node) {
             // (Bound in a static variable's initializer, it lasts as long as that: the module's.)
             v.text = e->static_members.len != 0 ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);
             store(e, value, v.text);
+            v.bit_width = 0;  // (whether or not the operand is a bit-field)
         } else if (from != to) {
             if (canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, to).kind == TypeKind::Record) {
                 Why why = Why::None;

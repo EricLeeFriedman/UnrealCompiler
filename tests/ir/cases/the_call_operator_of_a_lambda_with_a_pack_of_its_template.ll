@@ -227,8 +227,9 @@ L0:
 
 define linkonce_odr dso_local void @"??$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@?$H@$$A6AX$$QEAUFun@@$$QEAH$$QEAI@ZJH@@SAXAEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@$$QEAUSend@@H@Z"(ptr %a0, ptr %a1, i32 %a2) comdat {
 L0:
-  %m0 = alloca [16 x i8], align 8
-  %m1 = alloca [8 x i8], align 8
+  %m0 = alloca [4 x i8], align 4
+  %m1 = alloca [16 x i8], align 8
+  %m2 = alloca [8 x i8], align 8
   %v50 = alloca ptr, align 8
   %v51 = alloca ptr, align 8
   %v52 = alloca i32, align 4
@@ -241,10 +242,12 @@ L0:
   %t2 = call ptr @"??0Send@@QEAA@$$QEAU0@@Z"(ptr %v55, ptr %t1)
   %t3 = load ptr, ptr %v50, align 8
   %t4 = call ptr @"??$fw@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@@@YAAEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P82@EAAXUFun@@HI@Z@Z@AEAV0?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@1@SAH02@Z@@Z"(ptr %t3)
-  %t5 = call ptr @"??$mv@AEAV<lambda_1>@?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@?$H@$$A6AX$$QEAUFun@@$$QEAH$$QEAI@ZJH@@SAXAEAV1?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P84@EAAXUFun@@HI@Z@Z@$$QEAUSend@@H@Z@@@YA$$QEAV<lambda_1>@?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@?$H@$$A6AX$$QEAUFun@@$$QEAH$$QEAI@ZJH@@SAXAEAV0?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@$$QEAUSend@@H@Z@AEAV0?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@1@SAX34H@Z@@Z"(ptr %v55)
-  %t6 = call ptr @"??0Send@@QEAA@$$QEAU0@@Z"(ptr %m1, ptr %t5)
-  %t7 = call ptr @"??$?0V<lambda_1>@?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@?$H@$$A6AX$$QEAUFun@@$$QEAH$$QEAI@ZJH@@SAXAEAV0?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@$$QEAUSend@@H@Z@@Fun@@QEAA@V<lambda_1>@?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@?$H@$$A6AX$$QEAUFun@@$$QEAH$$QEAI@ZJH@@SAXAEAV1?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P84@EAAXU0@HI@Z@Z@$$QEAUSend@@H@Z@@Z"(ptr %m0, ptr %m1)
-  call void @"lambda.3"(ptr %t4, ptr %m0, ptr %v52, ptr %v52)
+  %t5 = load i32, ptr %v52, align 4
+  store i32 %t5, ptr %m0, align 4
+  %t6 = call ptr @"??$mv@AEAV<lambda_1>@?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@?$H@$$A6AX$$QEAUFun@@$$QEAH$$QEAI@ZJH@@SAXAEAV1?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P84@EAAXUFun@@HI@Z@Z@$$QEAUSend@@H@Z@@@YA$$QEAV<lambda_1>@?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@?$H@$$A6AX$$QEAUFun@@$$QEAH$$QEAI@ZJH@@SAXAEAV0?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@$$QEAUSend@@H@Z@AEAV0?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@1@SAX34H@Z@@Z"(ptr %v55)
+  %t7 = call ptr @"??0Send@@QEAA@$$QEAU0@@Z"(ptr %m2, ptr %t6)
+  %t8 = call ptr @"??$?0V<lambda_1>@?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@?$H@$$A6AX$$QEAUFun@@$$QEAH$$QEAI@ZJH@@SAXAEAV0?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@$$QEAUSend@@H@Z@@Fun@@QEAA@V<lambda_1>@?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@?$H@$$A6AX$$QEAUFun@@$$QEAH$$QEAI@ZJH@@SAXAEAV1?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P84@EAAXU0@HI@Z@Z@$$QEAUSend@@H@Z@@Z"(ptr %m1, ptr %m2)
+  call void @"lambda.3"(ptr %t4, ptr %m1, ptr %v52, ptr %m0)
   ret void
 }
 

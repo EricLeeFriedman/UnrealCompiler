@@ -3765,6 +3765,22 @@ int constructing_throws(Sema* s, const QualType* types, u32 count) {
     return v.bits != 0 ? 0 : 1;
 }
 
+int assigning_throws(Sema* s, const Expr& to, const Expr& from) {
+    if (to.type == 0 || from.type == 0 || is_unresolved(s, to.type) || is_unresolved(s, from.type) || to.is_list || from.is_list) return -1;
+    if (canonical_type(s, to.type).kind != TypeKind::Record || (canonical(s, to.type) & ~kQualMask) != (canonical(s, from.type) & ~kQualMask)) return -1;
+    const QualType types[2] = {type_reference(s, canonical(s, to.type), to.category != kLvalue), type_reference(s, canonical(s, from.type), from.category != kLvalue)};
+    Value quiet = {};
+    Why why = Why::None;
+    ++s->access_inside;
+    const bool told = trait_value(s, Trait::IsNothrowAssignable, types, 2, &quiet, &why);
+    --s->access_inside;
+    if (!told) return -1;
+    if (quiet.bits != 0) return 0;
+    // (Or it cannot be assigned at all, as far as is told from outside its class.)
+    Value possible = {};
+    return trait_value(s, Trait::IsAssignable, types, 2, &possible, &why) && possible.bits != 0 ? 1 : -1;
+}
+
 // Whether an aggregate with base classes is made from values of the types `given` in parentheses (C++20, [dcl.init.general]/17.6.2.2):
 // each base and then each member copy-initialized from one. Unknown for any other class, and for a value of the class itself.
 static Answer based_aggregate_from(Sema* s, QualType type, const QualType* given, u32 count) {

@@ -3182,12 +3182,34 @@ Expr init_capture(Typer* t, u32 decl, u32 depth) {
     return captured(t, decl, result, owner + 1);
 }
 
+// Whether the condition of an "if constexpr" holds: 1 or 0, or -1 if it is not told.
+static int branch_condition(Typer* t, u32 condition) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[condition];
+    Value value = {};
+    Why why = Why::None;
+    if (n.kind == NodeKind::DeclStmt) {
+        // ("if constexpr (constexpr int N = f())": the variable's value.)
+        u32 var = 0;
+        for (u32 decl = n.ref; decl < n.extra; ++decl) {
+            if (p->decls.data[decl].parent == n.last && p->decls.data[decl].kind == DeclKind::Var) var = decl;
+        }
+        return var != 0 && decl_value(s, var, t->env.inst, &value, &why) ? value.bits != 0 : -1;
+    }
+    if (eval_truth_node(s, condition, t->env, &value, &why)) return value.bits != 0;
+    // ("requires { m.f(); }" naming what the body has: judged as the body types it.)
+    return body_requires(t, condition);
+}
+
 // The first "return" of a lambda's body that returns a value, not looking inside lambdas
 // nested in it, nor in the branch of an "if constexpr" that is not taken where the condition
-// has a value in `env`: *found is set if a return is found at all. Returns the returned
-// expression, or 0.
-u32 first_return(Sema* s, Env env, u32 node, bool* found, u32 depth) {
-    const Parser* p = s->p;
+// is told: *found is set if a return is found at all. Returns the returned
+// expression, or 0. Where that condition has none, neither branch is looked in, as either may be
+// the one discarded: *unsure is set if one of them returns. (A return outside them has the type
+// that every return has.)
+u32 first_return(Typer* t, u32 node, bool* found, bool* unsure, u32 depth) {
+    const Parser* p = t->s->p;
     if (node == 0 || depth > 64) return 0;
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::Lambda) return 0;
@@ -3203,13 +3225,14 @@ u32 first_return(Sema* s, Env env, u32 node, bool* found, u32 depth) {
         default: return 0;  // an expression or a declaration: no statement inside
     }
     u32 skipped = 0;  // the branch not taken
+    bool undecided = false;
     if (n.kind == NodeKind::If && n.op == 1) {
         u32 condition = (n.reserved & 1) && n.first != 0 ? p->nodes.data[n.first].next : n.first;
         u32 taken = condition != 0 ? p->nodes.data[condition].next : 0;
-        Value value = {};
-        Why why = Why::None;
-        if (taken != 0 && p->nodes.data[condition].kind != NodeKind::DeclStmt && eval_truth_node(s, condition, env, &value, &why)) {
-            skipped = value.bits != 0 ? p->nodes.data[taken].next : taken;
+        if (taken != 0) {
+            const int holds = branch_condition(t, condition);
+            undecided = holds < 0;
+            if (holds >= 0) skipped = holds != 0 ? p->nodes.data[taken].next : taken;
         }
     }
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
@@ -3220,8 +3243,14 @@ u32 first_return(Sema* s, Env env, u32 node, bool* found, u32 depth) {
                          kind == NodeKind::Case || kind == NodeKind::Default || kind == NodeKind::Try || kind == NodeKind::Handler ||
                          kind == NodeKind::SehTry || kind == NodeKind::SehExcept || kind == NodeKind::SehFinally || kind == NodeKind::Return;
         if (!statement) continue;
-        u32 value = first_return(s, env, child, found, depth + 1);
-        if (value != 0) return value;
+        if (undecided) {
+            bool inside = false;
+            first_return(t, child, &inside, unsure, depth + 1);
+            *unsure |= inside;
+            continue;
+        }
+        u32 value = first_return(t, child, found, unsure, depth + 1);
+        if (*found) return value;
     }
     return 0;
 }
@@ -3999,6 +4028,7 @@ QualType closure_result(Typer* t, u32 lambda, const QualType* bound = nullptr, u
         if (written != 0 && !is_unresolved(s, written)) result = written;
     } else if (!generic && body_tok != 0 && n.last != 0 && p->nodes.data[n.last].kind == NodeKind::Compound) {
         bool found = false;
+        bool unsure = false;
         u32 value = 0;
         if (bound != nullptr && t->lambda_count < kMaxLambdaDepth) {
             // (With this call's types: "if constexpr (sizeof...(Values) == 0)" decides which
@@ -4008,12 +4038,14 @@ QualType closure_result(Typer* t, u32 lambda, const QualType* bound = nullptr, u
             restore_explicit();
             bind_auto_params(&probe, lambda, bound, variant, bound_count);
             u32 pushed = bind_auto_subs(&probe);
-            value = first_return(s, probe.env, n.last, &found, 0);
+            value = first_return(&probe, n.last, &found, &unsure, 0);
             s->pack_subs.truncate(s->pack_subs.count - pushed);
         } else {
-            value = first_return(s, t->env, n.last, &found, 0);
+            value = first_return(t, n.last, &found, &unsure, 0);
         }
-        if (value == 0) {
+        if (!found && unsure) {
+            result = 0;
+        } else if (value == 0) {
             result = type_builtin(s, Builtin::Void);
         } else if (t->lambda_count < kMaxLambdaDepth) {
             // The returned expression is one of the lambda's body.
@@ -22869,7 +22901,9 @@ static QualType deduce_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualT
     }
     if (t.in_template) return 0;
     bool found = false;
-    u32 value = first_return(s, t.env, block, &found, 0);
+    bool unsure = false;
+    u32 value = first_return(&t, block, &found, &unsure, 0);
+    if (!found && unsure) return 0;
     if (value == 0) return type_builtin(s, Builtin::Void);
     while (p->nodes.data[value].kind == NodeKind::Paren && p->nodes.data[value].first != 0 && !as_decltype) value = p->nodes.data[value].first;
     Expr e = type_expr(&t, value, 0);

@@ -837,6 +837,11 @@ Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
                 }
                 bool outside = false;
                 u32 owner = owner_inst(s, cls, inst, &outside);
+                // (In one defined for an instance of a partial specialization, "template <> struct C<int*>::N": that instance.)
+                if (outside && injected) {
+                    owner = owner_inst(s, decl, inst, &outside);
+                    if (!outside) return named_type(s, member_class_type(s, cls, owner), tok);
+                }
                 if (outside) return named_late(s, tok);
                 return named_type(s, type_record(s, tag_key(s, cls), owner), tok);
             }

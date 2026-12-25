@@ -390,6 +390,8 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
                 const u32 tmpl = s->insts.data[i].tmpl;
                 if (tmpl != 0 && p->decls.data[tmpl].kind == DeclKind::ClassTemplate && p->decls.data[tmpl].target == scope.owner) cls_inst = i;
             }
+            // (A member of a class in an explicit specialization, "int A<int>::N::v = 1;", is asked for in no instance.)
+            if (cls_inst == 0 && is_explicit_specialization(s, scope.owner)) cls_inst = specialization_inst(s, scope.owner);
             if (cls_inst == 0) return false;
             const Inst& in = s->insts.data[cls_inst];
             if (in.tmpl == 0 || p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate || in.arg_count == 0) return false;
@@ -3547,7 +3549,9 @@ static u32 partial_member_declaration(Sema* s, u32 fn, u32 inst) {
     for (u32 i = inst, depth = 0; i != 0 && depth < 4; i = s->insts.data[i].parent, ++depth) {
         u32 pattern = s->insts.data[i].pattern;
         if (pattern == 0 || p->decls.data[pattern].kind != DeclKind::Class || !(p->decls.data[pattern].flags & kDeclSpecialization) || is_explicit_specialization(s, pattern)) continue;
-        u32 own = p->decls.data[pattern].own_scope;
+        // (Of a class in it, "template <> template <class U> int A<int*>::O::f(U)": its own O.)
+        const u32 within = scope_lent_by(s, scope.owner) == 0 ? specialized_member_class(s, scope.owner, i) : 0;
+        u32 own = p->decls.data[within != 0 ? within : pattern].own_scope;
         const u32* members = own != 0 ? p->names.find((u64{own} << 32) | pd.name) : nullptr;
         for (u32 y = members != nullptr ? *members : 0, count = 0; y != 0 && count < 64; y = p->decls.data[y].prev_named, ++count) {
             const Decl& yd = p->decls.data[y];

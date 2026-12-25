@@ -11427,6 +11427,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
 
 bool enumerator_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
     const Parser* p = s->p;
+    decl = enumerator_for_instance(s, decl, inst);  // (named in a member of the template: the general one was found)
     u32 parent = p->decls.data[decl].parent;
     bool in_enum = parent != 0 && p->decls.data[parent].kind == DeclKind::Enum;
     QualType under = in_enum ? decl_type(s, parent, inst) : type_builtin(s, Builtin::Int);

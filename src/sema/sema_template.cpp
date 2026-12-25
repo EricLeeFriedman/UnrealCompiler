@@ -116,7 +116,20 @@ u32 param_depth(Sema* s, u32 param) {
     }
     // A member template defined outside a class the program specializes itself,
     // "template <class U> void A<int>::f(U)": that class is a level too, which no head names.
-    for (u32 sc = home; !through_home && sc > 1 && p->scopes.data[sc].kind == ScopeKind::Class; sc = p->scopes.data[sc].parent) {
+    // (A plain class in it, the N of "template <class U> void A<int>::N::f(U)", is none.)
+    u32 level = home;
+    bool for_instance = false;
+    while (!through_home && level > 1 && p->scopes.data[level].kind == ScopeKind::Class && p->scopes.data[level].owner != 0 &&
+           !(p->decls.data[p->scopes.data[level].owner].flags & (kDeclSpecialization | kDeclTemplated))) {
+        for_instance = for_instance || (p->decls.data[p->scopes.data[level].owner].reserved & kClassForInstance) != 0;
+        level = p->decls.data[p->scopes.data[level].owner].scope;
+    }
+    // (Of one defined for an instance, "template <> struct A<int>::N { ... };", each template around it is one.)
+    for (u32 sc = for_instance && depth == 0 ? level : 0; sc > 1 && p->scopes.data[sc].kind == ScopeKind::Class; sc = p->decls.data[p->scopes.data[sc].owner].scope) {
+        depth += (p->decls.data[p->scopes.data[sc].owner].flags & (kDeclTemplated | kDeclSpecialization)) != 0 ? 1 : 0;
+    }
+    if (for_instance) through_home = true;
+    for (u32 sc = level; !through_home && sc > 1 && p->scopes.data[sc].kind == ScopeKind::Class; sc = p->scopes.data[sc].parent) {
         u32 cls = p->scopes.data[sc].owner;
         // (Not one whose scope only stands in for a template that is never defined, reached by
         // a partial specialization's member, "template <class... T, int... I> template <class
@@ -8433,7 +8446,9 @@ static u32 member_class_template_specialization(Sema* s, u32 tmpl, u32 parent) {
     gather_outside_templates(s);
     for (u32 x : s->outside_templates) {
         const Decl& xd = p->decls.data[x];
-        if (x == tmpl || xd.kind != DeclKind::ClassTemplate || xd.name != primary.name || xd.scope != primary.scope) continue;
+        if (x == tmpl || xd.kind != DeclKind::ClassTemplate || xd.name != primary.name) continue;
+        // (A partial specialization's, "template <> template <class U> struct A<int*>::B { ... };", is filed with the template's own.)
+        if (xd.scope != primary.scope && p->decls.data[p->scopes.data[xd.scope].owner].name != p->decls.data[p->scopes.data[primary.scope].owner].name) continue;
         if (declared_for_instance(s, x, parent)) return x;
     }
     return 0;
@@ -8496,6 +8511,12 @@ bool inst_complete(Sema* s, u32 inst, Why* why) {
         pattern = p->decls.data[own].target;
     } else if (ti->definition != 0) {
         pattern = p->decls.data[ti->definition].target;
+        // (Another instance's is not this one's: the one written for none.)
+        for (u32 x = ti->first_decl; x != 0 && (p->decls.data[pattern].reserved & kClassTemplateForInstance); x = s->link.data[x]) {
+            const u32 target = p->decls.data[x].kind == DeclKind::ClassTemplate ? p->decls.data[x].target : 0;
+            if (target != 0 && (p->decls.data[target].flags & kDeclDefinition) && !(p->decls.data[target].reserved & kClassTemplateForInstance)) pattern = target;
+        }
+        if (p->decls.data[pattern].reserved & kClassTemplateForInstance) pattern = 0;
     }
     if (pattern == 0) return fail_inst(s, inst, Why::Incomplete, why);
     Inst* in = &s->insts.data[inst];
@@ -8556,13 +8577,10 @@ static u32 member_class_specialization(Sema* s, u32 cls, u32 inst) {
     }
 }
 
-u32 enum_definition_in(Sema* s, u32 decl, u32 inst) {
+// The definition of member class or enum `decl` that instance `inst` has, where `found` is one of that name: one the program writes for
+// another instance alone is not. Then the one written for none, "template <class T> enum class A<T>::E : int { a };", or 0.
+static u32 definition_of_no_other(Sema* s, u32 decl, u32 found) {
     const Parser* p = s->p;
-    const u32 found = tag_definition(s, decl);
-    if (inst == 0 || (s->insts.data[inst].flags & (kInstDependent | kInstRaw))) return found;
-    if (const u32 own = member_class_specialization(s, decl, inst); own != 0) return own;
-    // (The one found may be another instance's: then the one written for none, "template <class T> enum class
-    // A<T>::E : int { a };".)
     const Decl& d = p->decls.data[decl];
     if (found == 0 || d.name == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return found;
     const Decl& fd = p->decls.data[found];
@@ -8571,9 +8589,17 @@ u32 enum_definition_in(Sema* s, u32 decl, u32 inst) {
     for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
         const u32 x = s->outside_list.data[at - 1].decl;
         const Decl& xd = p->decls.data[x];
-        if (xd.kind == DeclKind::Enum && xd.scope == d.scope && member_class_qualifier(s, x) == 0) return x;
+        if (xd.kind == d.kind && xd.scope == d.scope && member_class_qualifier(s, x) == 0) return x;
     }
-    return decl;
+    return 0;
+}
+
+u32 enum_definition_in(Sema* s, u32 decl, u32 inst) {
+    const u32 found = tag_definition(s, decl);
+    if (inst == 0 || (s->insts.data[inst].flags & (kInstDependent | kInstRaw))) return found;
+    if (const u32 own = member_class_specialization(s, decl, inst); own != 0) return own;
+    const u32 general = definition_of_no_other(s, decl, found);
+    return general != 0 || found == 0 ? general : decl;
 }
 
 bool class_pattern(Sema* s, u32 decl, u32 inst, u32* def, u32* member_inst, Why* why) {
@@ -8598,7 +8624,12 @@ bool class_pattern(Sema* s, u32 decl, u32 inst, u32* def, u32* member_inst, Why*
     }
     u32 found = tag_definition(s, decl);
     if (inst != 0 && !(s->insts.data[inst].flags & (kInstDependent | kInstRaw))) {
-        if (const u32 own = member_class_specialization(s, decl, inst); own != 0) found = own;
+        const u32 own = member_class_specialization(s, decl, inst);
+        if (own != 0) {
+            found = own;
+        } else if (found != decl) {
+            found = definition_of_no_other(s, decl, found);
+        }
     }
     if (found == 0) {
         *why = Why::Incomplete;
@@ -8933,7 +8964,7 @@ static void take_unhidden(Sema* s, Entity cls, u32 name, u32* decl, u32* member_
 // class may hide it: s->through_virtual, looked at by the outermost call.
 // The enumerator `found`, of a member enumeration of instance `inst`, as that instance has it: an enumeration defined
 // for one instance, "template <> enum A<char>::E : int { a };", gives that instance its enumerators and no other.
-static u32 enumerator_for_instance(Sema* s, u32 found, u32 inst) {
+u32 enumerator_for_instance(Sema* s, u32 found, u32 inst) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[found];
     if (inst == 0 || d.kind != DeclKind::Enumerator || d.name == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return found;

@@ -75,6 +75,10 @@ u32 tag_definition(Sema* s, u32 decl);
 // The definition of enumeration `decl` as instance `inst` of the class template it is a member of has it: one the
 // program writes for that instance alone ("template <> enum class A<char>::E : int { a };"), else the general one.
 u32 enum_definition_in(Sema* s, u32 decl, u32 inst);
+u32 enumerator_for_instance(Sema* s, u32 found, u32 inst);
+QualType member_class_type(Sema* s, u32 cls, u32 inst);
+u32 specialized_member_class(Sema* s, u32 cls, u32 inst);
+QualType enumerator_type(Sema* s, u32 enumeration, u32 inst);
 // Inside a template: what is declared there depends on its parameters.
 bool decl_is_dependent(const Sema* s, u32 decl);
 // Whether two explicit specializations of one class template have the same arguments (false if not certain).

@@ -4124,9 +4124,21 @@ bool has_own_template_args(Sema* s, Entity cls) {
 }
 
 
-// The class `owner` an enumeration is a member of, in instance `inst`: that class alone, not its bases or its template
-// arguments ([basic.lookup.argdep]/3.3).
-static void associate_class_of_enum(Sema* s, Associated* a, u32 owner, u32 inst) {
+// The innermost namespace around scope `sc`, with those inline in it, and where it is inline itself the one around it.
+static void associate_namespace(const Parser* p, Associated* a, u32 sc) {
+    while (sc > 1 && p->scopes.data[sc].kind != ScopeKind::Namespace) sc = p->scopes.data[sc].parent;
+    while (sc != 0) {
+        linked_scopes(p, sc, a->scopes, &a->scope_count, 64, true);
+        const u32 owner = p->scopes.data[sc].owner;
+        if (sc == 1 || owner == 0 || !(p->decls.data[owner].flags & kDeclInline)) break;
+        sc = p->scopes.data[sc].parent;
+    }
+}
+
+static void associate_alone(Sema* s, Associated* a, Entity cls);
+
+// The class `owner` an enumeration or a template is a member of, in instance `inst`: that class alone ([basic.lookup.argdep]/3).
+static void associate_member_of(Sema* s, Associated* a, u32 owner, u32 inst) {
     const Parser* p = s->p;
     if (inst == 0 && decl_is_dependent(s, owner)) return;
     Entity cls = Entity{tag_key(s, owner), inst};
@@ -4135,6 +4147,12 @@ static void associate_class_of_enum(Sema* s, Associated* a, u32 owner, u32 inst)
         const Inst& in = s->insts.data[inst];
         if (in.tmpl != 0 && in.pattern == owner && p->decls.data[in.tmpl].kind == DeclKind::ClassTemplate) cls.decl = p->decls.data[in.tmpl].target;
     }
+    associate_alone(s, a, cls);
+}
+
+// Class `cls`, which an enumeration, a class or a template that is associated is a member of: its own friends, not its bases' or its
+// template arguments'.
+static void associate_alone(Sema* s, Associated* a, Entity cls) {
     for (u32 i = 0; i < a->class_count; ++i) {
         if (a->classes[i].decl == cls.decl && a->classes[i].inst == cls.inst) return;
     }
@@ -4173,9 +4191,8 @@ void associate_type(Sema* s, Associated* a, QualType type, u32 depth) {
         case TypeKind::Enum: {
             u32 sc = p->decls.data[c.a].scope;
             // An enum in a class: the class is associated, and its namespace with it.
-            if (p->scopes.data[sc].kind == ScopeKind::Class && p->scopes.data[sc].owner != 0) associate_class_of_enum(s, a, p->scopes.data[sc].owner, c.d);
-            while (sc > 1 && p->scopes.data[sc].kind != ScopeKind::Namespace) sc = p->scopes.data[sc].parent;
-            if (sc != 0) linked_scopes(p, sc, a->scopes, &a->scope_count, 64, true);
+            if (p->scopes.data[sc].kind == ScopeKind::Class && p->scopes.data[sc].owner != 0) associate_member_of(s, a, p->scopes.data[sc].owner, c.d);
+            associate_namespace(p, a, sc);
             break;
         }
         case TypeKind::Builtin: break;
@@ -4186,15 +4203,23 @@ void associate_type(Sema* s, Associated* a, QualType type, u32 depth) {
             u32 written_in = fn != nullptr ? static_cast<u32>(*fn & 0xFFFFFFFFu) : 0;
             if (written_in == 0) break;
             u32 sc = p->decls.data[written_in].scope;
-            while (sc > 1 && p->scopes.data[sc].kind != ScopeKind::Namespace) sc = p->scopes.data[sc].parent;
-            if (sc != 0) linked_scopes(p, sc, a->scopes, &a->scope_count, 64, true);
+            associate_namespace(p, a, sc);
             break;
         }
         default: a->unknown = true; break;
     }
 }
 
-// The arguments of a template's specialization: the types among them, with what is associated
+// A template given as an argument: its namespace, and the class it is a member of alone.
+static void associate_template(Sema* s, Associated* a, const TArg& arg) {
+    const Parser* p = s->p;
+    const u32 scope = p->decls.data[static_cast<u32>(arg.value)].scope;
+    const u32 inst = static_cast<u32>(arg.value >> 32);
+    associate_namespace(p, a, scope);
+    if (p->scopes.data[scope].kind == ScopeKind::Class && p->scopes.data[scope].owner != 0) associate_member_of(s, a, p->scopes.data[scope].owner, inst);
+}
+
+// The arguments of a template's specialization: the types and templates among them, with what is associated
 // with each.
 void associate_template_args(Sema* s, Associated* a, u32 inst, u32 depth) {
     const Inst& in = s->insts.data[inst];
@@ -4202,10 +4227,13 @@ void associate_template_args(Sema* s, Associated* a, u32 inst, u32 depth) {
         const TArg& arg = s->targs.data[in.first_arg + i];
         if (arg.kind == ArgKind::Type) {
             associate_type(s, a, arg.type, depth + 1);
+        } else if (arg.kind == ArgKind::Template) {
+            associate_template(s, a, arg);
         } else if (arg.kind == ArgKind::Pack) {
             for (u32 k = 0; k < pack_count(arg); ++k) {
                 const TArg& element = s->targs.data[pack_first(arg) + k];
                 if (element.kind == ArgKind::Type) associate_type(s, a, element.type, depth + 1);
+                if (element.kind == ArgKind::Template) associate_template(s, a, element);
             }
         }
     }
@@ -4241,18 +4269,7 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
     a->alone[slot] = false;
     a->with_args[slot] = !base;
     // Its namespace: the innermost one around it, with those inline in it or it is inline in.
-    u32 sc = p->decls.data[cls.decl].scope;
-    while (sc > 1 && p->scopes.data[sc].kind != ScopeKind::Namespace) sc = p->scopes.data[sc].parent;
-    if (sc != 0) {
-        linked_scopes(p, sc, a->scopes, &a->scope_count, 64, true);
-        // A namespace that is inline in its parent: the parent too.
-        for (u32 at = sc; at > 1;) {
-            u32 owner = p->scopes.data[at].owner;
-            if (owner == 0 || !(p->decls.data[owner].flags & kDeclInline)) break;
-            at = p->scopes.data[at].parent;
-            if (at != 0) linked_scopes(p, at, a->scopes, &a->scope_count, 64, true);
-        }
-    }
+    associate_namespace(p, a, p->decls.data[cls.decl].scope);
     // The arguments of a template's specialization.
     if (!base && has_own_template_args(s, cls)) associate_template_args(s, a, cls.inst, depth);
     // Its bases.
@@ -4274,7 +4291,7 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
         BaseSpec b = bases[i];
         associate_class(s, a, Entity{b.decl, b.inst}, depth + 1, true);
     }
-    // The class it is a member of.
+    // The class it is a member of, alone ([basic.lookup.argdep]/3.2).
     u32 outer = p->decls.data[def].scope;
     if (base) return;
     // (Of a member class template's instance too, where the class around it is no template:
@@ -4282,17 +4299,16 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
     if (p->scopes.data[outer].kind == ScopeKind::Class && p->scopes.data[outer].owner != 0 &&
         (cls.inst == 0 || !(p->decls.data[p->scopes.data[outer].owner].flags & (kDeclTemplated | kDeclSpecialization))) &&
         !decl_is_dependent(s, p->scopes.data[outer].owner)) {
-        associate_class(s, a, Entity{tag_key(s, p->scopes.data[outer].owner), 0}, depth + 1, false);
+        associate_alone(s, a, Entity{tag_key(s, p->scopes.data[outer].owner), 0});
     }
-    // (A class written inside a class template, in an instance of it: that instance, as a class
-    // and its namespace but not its template arguments: those are associated with the class
+    // (A class written inside a class template, in an instance of it: that instance, not its template arguments: those are associated with the class
     // that is a specialization itself, "ranges::filter_view<test::R>::_Iterator" finds nothing in
     // namespace test.)
     if (p->scopes.data[outer].kind == ScopeKind::Class && p->scopes.data[outer].owner != 0 && cls.inst != 0) {
         const Inst& in = s->insts.data[cls.inst];
         u32 owner = p->scopes.data[outer].owner;
         if (in.tmpl != 0 && p->decls.data[in.tmpl].kind == DeclKind::ClassTemplate && (in.pattern == owner || tag_key(s, p->decls.data[in.tmpl].target) == tag_key(s, owner))) {
-            associate_class(s, a, Entity{p->decls.data[in.tmpl].target, cls.inst}, depth + 1, true);
+            associate_alone(s, a, Entity{p->decls.data[in.tmpl].target, cls.inst});
         }
     }
 }

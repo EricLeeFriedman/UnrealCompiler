@@ -8558,6 +8558,28 @@ static u32 in_another_function(const Emit* e, u32 decl) {
     return p->decls.data[around.owner].tok != p->decls.data[e->typer.function].tok ? around.owner : 0;
 }
 
+// The value of constant number `decl`, a local of the function around the lambda or the local class being generated: what its
+// initializer gives there, with the types of the "auto" parameters of the lambdas around it for this call.
+static bool local_number(Emit* e, u32 decl, Value* out) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u32 init = p->decls.data[decl].init;
+    if (init == 0) return false;
+    Typer* t = &e->typer;
+    const u32 pushed = (t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0 || t->outer_packs != 0) && t->pack_at == 0 ? bind_auto_subs(t) : 0;
+    Why why = Why::None;
+    bool ok = scalar_node(s, init, t->env, out, &why);
+    if (!ok) {
+        // (An object of a class that converts to a number, "constexpr int n = t;".)
+        const Node& in = p->nodes.data[init];
+        if ((in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) && in.first != 0 && in.first == in.last) init = in.first;
+        why = Why::None;
+        ok = eval_node_converted(s, init, t->env, out, &why);
+    }
+    if (pushed != 0) pack_end(s, pushed);
+    return ok;
+}
+
 Val declared_expr(Emit* e, u32 node, u32 decl) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -9033,9 +9055,15 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         // lambda does not capture: its value. ("throw magic;" in a member function of a class
         // in the function that declares "constexpr int magic".)
         Value known = {};
-        Why known_why = Why::None;
         Scalar known_as = scalar_of(s, declared);
-        if ((known_as.kind == kInt || known_as.kind == kBool) && d.init != 0 && scalar_node(s, d.init, e->typer.env, &known, &known_why)) return constant_of(e, typed.type, known);
+        if ((known_as.kind == kInt || known_as.kind == kBool) && local_number(e, decl, &known)) return constant_of(e, typed.type, known);
+        if ((known_as.kind == kInt || known_as.kind == kBool) && has_specifier(s, decl, Kw::constexpr_) && !has_specifier(s, decl, Kw::static_) && in_another_function(e, decl) != 0) {
+            return fail(e, "a constant of the function around a local class whose value is not worked out");
+        }
+    }
+    if (outer_local && has_specifier(s, decl, Kw::constexpr_) && !has_specifier(s, decl, Kw::static_)) {
+        const u8 kind = scalar_of(s, declared).kind;
+        if (kind == kInt || kind == kBool) return fail(e, "the object of a constant from around a lambda that does not capture it");
     }
     if (local && d.kind == DeclKind::Var && d.init != 0 && has_specifier(s, decl, Kw::constexpr_) && !has_specifier(s, decl, Kw::static_) &&
         !wants_place(e, node) && e->initializers < 4 && (e->initializers != 0 || in_another_function(e, decl) != 0)) {
@@ -29339,7 +29367,7 @@ void member_initializers(Emit* e, u32 fn) {
 // ("lambda.<number>", internal). The function takes the closure's address first; in its body a
 // captured variable is reached through a slot that holds its address.
 
-void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth);
+void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool place = false);
 
 // What the capture list of the lambda at `node` names, in order, is captured first: clang lays
 // out a closure so, and one named there is captured whether or not its body uses it. (Of a
@@ -29364,6 +29392,23 @@ void list_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
 
 // The variables the lambda at `lambda` names from around it, found in its body (and in the
 // bodies of the lambdas inside it, which capture from it what they capture from further out).
+// The constant numbers whose objects the expression at `node` may be, as the operand of "&" or what a reference is bound to
+// ("&v", "const int& r = b ? v : w"): captured, where one that is only read is not.
+static void capture_places(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
+    const Parser* p = e->s->p;
+    if (node == 0 || depth > kTreeDepth) return;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Name && n.ref != 0) capture_decl(e, lambda, n.ref, first, depth, true);
+    if (n.kind == NodeKind::Paren) capture_places(e, lambda, n.first, first, depth + 1);
+    if ((n.kind == NodeKind::InitList || n.kind == NodeKind::ParenInit) && n.first == n.last) capture_places(e, lambda, n.first, first, depth + 1);
+    if (n.kind == NodeKind::Comma) capture_places(e, lambda, n.last, first, depth + 1);
+    if (n.kind == NodeKind::Conditional && n.first != 0) {
+        const u32 yes = p->nodes.data[n.first].next;
+        capture_places(e, lambda, yes, first, depth + 1);
+        if (yes != 0) capture_places(e, lambda, p->nodes.data[yes].next, first, depth + 1);
+    }
+}
+
 void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -29381,10 +29426,19 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         capture_decl(e, lambda, n.ref, first, depth);
         return;
     }
+    if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp) capture_places(e, lambda, n.first, first, depth);
+    if (n.kind == NodeKind::Return && tok_is(s, first_token(p, p->nodes.data[lambda].last, 0) - 1, Tok::Amp)) capture_places(e, lambda, n.first, first, depth);
+    if (n.kind == NodeKind::Call && n.first != 0) {
+        // (An argument may be bound to a reference: a name alone is given as a temporary there.)
+        for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
+            if (p->nodes.data[arg].kind == NodeKind::Conditional) capture_places(e, lambda, arg, first, depth);
+        }
+    }
     if (n.kind == NodeKind::DeclStmt) {
         // The variables it declares: what their initializers name.
         for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {
             const Decl& d = p->decls.data[decl];
+            if (d.kind == DeclKind::Var && d.init != 0 && (tok_is(s, d.tok - 1, Tok::Amp) || tok_is(s, d.tok - 1, Tok::AmpAmp))) capture_places(e, lambda, d.init, first, depth);
             if ((d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition) && d.init != 0) find_captures(e, lambda, d.init, first, depth + 1);
         }
     }
@@ -29393,7 +29447,8 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
 
 // Declaration `decl`, named in the lambda at `lambda` (in its body or capture list): captured,
 // if it is a variable from around the lambda.
-void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
+// `place`: its object is wanted, not only its value.
+void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool place) {
     Sema* s = e->s;
     const Parser* p = s->p;
     {
@@ -29416,7 +29471,9 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
             // (A constexpr number is its value where it is named: not captured.)
             if (d.kind == DeclKind::Var && has_specifier(s, decl, Kw::constexpr_)) {
                 Scalar sc = scalar_of(s, declared_type(e, decl));
-                if (sc.kind == kInt || sc.kind == kBool) return;
+                // (One whose value is not worked out is captured, so that it is read where it is.)
+                Value known = {};
+                if ((sc.kind == kInt || sc.kind == kBool) && !place && local_number(e, decl, &known)) return;
                 // (Nor a pointer of the function around a local class: there it is its value too.)
                 if ((sc.kind == kPointer || sc.kind == kFloat) && in_another_function(e, decl) != 0) return;
             }

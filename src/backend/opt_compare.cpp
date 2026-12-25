@@ -74,7 +74,8 @@ bool opt_compare(Opt* o, Body* b, Body* out) {
             const u32 loc = in.locs ? in.locs[i] : 0;
             if (again[i] && again[i] == used[i]) continue;
             if (here[k] && i + 1 == block.first_inst + block.inst_count) {
-                body_copy(o, out, in, compare_for(k), loc);
+                const u32 copy = body_copy(o, out, in, compare_for(k), loc);
+                if (out->from.arena) out->from.data[copy] = 0;  // (not where it was)
                 compared[out->insts.count] = 1;
             }
             map[i] = op_value(body_copy(o, out, in, i, loc) + 1);

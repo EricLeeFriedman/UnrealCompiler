@@ -31,9 +31,17 @@ int c_dependent() {
     return j.u + int(sizeof(j.u));
 }
 
+// And named with nothing before it in a class derived from an instance.
+struct c_d : c_p<long> {
+    static int g() {
+        I i('c');
+        return i.u + int(sizeof(i));
+    }
+};
+
 int run() {
     c_p<long long>::I a(2);
     int x = 7;
     c_o<short>::I b(&x);
-    return c_o<int>().f() + c_dependent<char>() * 100 + (a.u + int(sizeof(a.u))) * 10000 + b.u * 1000000;
+    return c_o<int>().f() + c_dependent<char>() * 100 + (a.u + int(sizeof(a.u))) * 10000 + b.u * 1000000 + c_d::g() * 10000000;
 }

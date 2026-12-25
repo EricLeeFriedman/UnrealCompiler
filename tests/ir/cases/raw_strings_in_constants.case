@@ -1,0 +1,35 @@
+// Raw string literals read by the constant evaluator.
+template <class C> struct Ref {
+    const C *d;
+    int n;
+    static constexpr int len(const C *s) {
+        int k = 0;
+        while (s[k])
+            ++k;
+        return k;
+    }
+    constexpr Ref(const C *s) : d(s), n(len(s)) {}
+};
+static constexpr Ref<char> A = R"(one)", B = R"cc(two)cc", E = R"()",
+                           F = "a"
+                               R"-(b\n)" ")-"
+                               "\n";
+static Ref<char> C(R"x(th
+ree)x");
+static const char *const D = R"(four)";
+static constexpr char G[] = R"(fi"ve)";
+static constexpr Ref<char> W[] = {R"(a)", Ref<char>(R"(b\c)"), "q\n"};
+static constexpr Ref<wchar_t> L = LR"(w\x41)";
+static constexpr Ref<char16_t> U = uR"y(w)")y";
+int run() {
+    int r = A.n * 1000 + B.n * 100 + C.n * 10 + W[0].n + W[1].n + E.n * 7 + F.n * 3 + L.n * 5 + U.n * 11;
+    const char *all[] = {A.d, B.d, C.d, D, G, W[0].d, W[1].d, W[2].d, E.d, F.d};
+    for (const char *p : all)
+        while (*p)
+            r = r * 31 + *p++;
+    for (int i = 0; i <= L.n; ++i)
+        r = r * 31 + L.d[i];
+    for (int i = 0; i <= U.n; ++i)
+        r = r * 31 + U.d[i];
+    return r;
+}

@@ -1,0 +1,16 @@
+// A function declared again in a template's body and named as a value there, never called by its name: the module
+// declares it, though the declaration named has a type only in the instance.
+extern "C" int abs(int);
+extern "C" int toupper(int);
+template <class F> int call(F f, int k) { return f(k); }
+template <class T> int through(T t) {
+    int abs(int);
+    return call(abs, -3 - int(t));
+}
+template <class T> int pointed(T t) {
+    int toupper(int);
+    int (*p)(int) = toupper;
+    int (&r)(int) = toupper;
+    return p(int(t)) + r('b') + call(&toupper, 'c');
+}
+int run() { return through(4) * 1000 + pointed('a'); }

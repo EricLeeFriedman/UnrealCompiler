@@ -1041,7 +1041,14 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                         u32 owner = s->p->scopes.data[fd.scope].owner;
                         if (unknown || !sema_vtable_place(s, member_declaration(s, fn, owner_instance), owner_instance, &table, &slot) || table != 0) return false;
                         put(m, str_lit("??_9"));
-                        if (!sema_mangle_class(s, type_record(s, tag_key(s, owner), owner_instance), m->out)) return false;
+                        // (The class as one of this name's own, "1" where it came before; without the letter of its key.)
+                        const u64 at = arena_pos(m->out);
+                        if (!put_type(m, canonical(s, type_record(s, tag_key(s, owner), owner_instance)) & ~kQualMask, false)) return false;
+                        const u64 end = arena_pos(m->out);
+                        if (end <= at + 1) return false;
+                        char* text = reinterpret_cast<char*>(m->out->base) + at;
+                        std::memmove(text, text + 1, end - at - 1);
+                        arena_reset_to(m->out, end - 1);
                         put(m, str_lit("$B"));
                         put_number(m, static_cast<i64>(slot) * 8);
                         put(m, str_lit("AA"));
@@ -3426,12 +3433,12 @@ bool sema_mangle_special(Sema* s, QualType record, u32 kind, bool is_virtual, Ar
     const char* code = "0";
     switch (kind) {
         case kSpecialDefault: break;
-        case kSpecialCopy: params[count++] = type_reference(s, self | kQualConst, false); break;
+        case kSpecialCopy: params[count++] = type_reference(s, copied_from_nonconst(s, self, false) ? self : self | kQualConst, false); break;
         case kSpecialMove: params[count++] = type_reference(s, self, true); break;
         case kSpecialCopyAssign:
             code = "4";
             result = type_reference(s, self, false);
-            params[count++] = type_reference(s, self | kQualConst, false);
+            params[count++] = type_reference(s, copied_from_nonconst(s, self, true) ? self : self | kQualConst, false);
             break;
         case kSpecialMoveAssign:
             code = "4";
@@ -3618,6 +3625,20 @@ static bool mangle_uncached(Sema* s, u32 decl, u32 inst, Arena* out, Mangler* wi
         u32 all[16] = {};
         u32 count = sema_redeclarations(s, decl, all, 16);
         for (u32 i = 0; i < count && !c_linkage; ++i) c_linkage = (p->decls.data[all[i]].reserved & kDeclCLinkage) != 0;
+    }
+    // (A function declared again in a block, "int abs(int);" in a function's body, keeps the linkage
+    // its namespace's declaration gave it, [dcl.link]/6.)
+    if (!c_linkage && local_function && !p->lang_c && d.name != 0 && d.name < kNameSpecial) {
+        u32 around = d.scope;
+        while (around != 0 && p->scopes.data[around].kind != ScopeKind::Namespace) around = p->scopes.data[around].parent;
+        const QualType type = decl_type(s, decl, inst);
+        const u32* latest = p->names.find((u64{around} << 32) | d.name);
+        for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 256 && !c_linkage; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& other = p->decls.data[x];
+            if (other.kind != DeclKind::Function || other.scope != around || !(other.reserved & kDeclCLinkage)) continue;
+            const QualType other_type = decl_type(s, x, 0);
+            c_linkage = type != 0 && other_type != 0 && type_without_noexcept(s, other_type) == type_without_noexcept(s, type);
+        }
     }
     // (The program's entry points in the global namespace, "int main(int, const char**)": the
     // name itself, as MSVC has it, whatever their parameters.)

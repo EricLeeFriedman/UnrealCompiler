@@ -591,6 +591,7 @@ struct Parser {
     u32 property_clause;  // the "property" token of the last __declspec(property(...)) stepped over, or 0
     u32 has_properties;   // whether the program has a __declspec(property(...)) at all
     u32 has_reference_parameters;  // ... a template parameter that is a reference, "template <const int& R>"
+    u32 longest_text;   // no string literal of the program has more characters than this (with the adjacent ones it is written in)
     u32 c_linkage;      // > 0: inside extern "C" (in C, everywhere)
     bool lang_c;        // the translation unit is C (PpOptions::lang_c)
     bool c23;           // C, and __STDC_VERSION__ is C23's or later: its keywords are on
@@ -651,7 +652,7 @@ Str parse_print_declarations(Parser* p, Arena* arena, bool kinds);
 // (And before the condition of a statement or of "c ? a : b", with that node and this bit.)
 const u32 kBodyCondition = 0x80000000u;
 using BodyAnnotation = Str (*)(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch);
-Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullptr, void* context = nullptr);
+Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullptr, void* context = nullptr, const u8* wanted = nullptr);
 // Which branch of the "if constexpr" at `node` is taken: 1 the first, 2 the other (or none,
 // if it has no else), 0 if that is not known. The branch not taken is written as clang has it
 // in an instance, as an empty "Compound", and the function is asked nothing about what is in it.

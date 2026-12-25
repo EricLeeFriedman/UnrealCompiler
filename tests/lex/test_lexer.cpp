@@ -156,10 +156,12 @@ TEST(lex_raw_strings) {
 TEST(lex_ud_suffixes) {
     LEX("\"a\"s \"b\"sv \"c\"_x 'd'_y", "string_literal'\"a\"s'SU string_literal'\"b\"sv'LU string_literal'\"c\"_x'LU "
                                         "char_constant''d'_y'LU");
-    // Not a suffix: an identifier that does not start with '_' and is not s or sv is a
+    // Not a suffix: an identifier that does not start with '_' and is none of the standard library's is a
     // separate token, so "text"MACRO works.
     LEX("\"d\"FOO \"e\"svx \"f\"st", "string_literal'\"d\"'S raw_identifier'FOO' string_literal'\"e\"'L "
                                      "raw_identifier'svx' string_literal'\"f\"'L raw_identifier'st'");
+    // (Those of numbers too, for <chrono>'s operator""min beside a macro of that name.)
+    LEX("\"\"min \"\"ms \"\"mi", "string_literal'\"\"min'SU string_literal'\"\"ms'LU string_literal'\"\"'L raw_identifier'mi'");
     LEX("R\"(a)\"_r \"g\"__h1", "string_literal'R\"(a)\"_r'SU string_literal'\"g\"__h1'LU");
 }
 

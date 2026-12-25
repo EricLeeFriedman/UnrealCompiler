@@ -1,0 +1,37 @@
+// The static member functions a name in the class itself, or a using-declaration, stands for, and the casts "(A)f" and
+// "static_cast<A>(f)": the constructor chosen takes one of the set, [over.over].
+int f(int) { return 1; }
+int f(double) { return 2; }
+template <class T> int t(T) { return sizeof(T); }
+struct A {
+    int r;
+    A(int (*p)(double)) : r(p(0)) {}
+    A(int (*p)(int), int k) : r(p(0) * k) {}
+};
+struct E {
+    int r;
+    explicit E(int (*p)(int)) : r(p(0)) {}
+};
+struct Base {
+    static int s(int) { return 3; }
+    static int s(double) { return 4; }
+};
+struct User : Base {
+    using Base::s;
+    A m;
+    User() : m(s, 2) {}
+    A returned() { return s; }
+    A cast() { return (A)s; }
+};
+template <class T> struct Holder {
+    static T s(int) { return 5; }
+    static T s(double) { return 6; }
+    A named() { A a(s); return a; }
+    A cast() { return static_cast<A>(s); }
+};
+int run() {
+    User u;
+    Holder<int> h;
+    int members = u.m.r + u.returned().r * 10 + u.cast().r * 100 + h.named().r * 1000 + h.cast().r * 10000;
+    return members + static_cast<A>(f).r * 100000 + ((E)&f).r * 1000000 + ((E)t).r * 10000000;
+}

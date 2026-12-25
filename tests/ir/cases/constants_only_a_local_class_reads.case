@@ -1,0 +1,37 @@
+// A constant of a function that only a class declared in the function reads: made from an array or an address by a
+// constructor, "static constexpr Table Names = Storage;", or, where its value is not known, the first time through.
+struct Text { const char* d; unsigned n; constexpr Text(const char* r) : d(r), n(3) {} };
+struct Sized { const char* d; unsigned n; template <unsigned K> constexpr Sized(const char (&r)[K]) : d(r), n(K) {} };
+struct Ints { const int* p; constexpr Ints(const int* q) : p(q) {} };
+constexpr int kNumbers[] = {4, 5, 6};
+constexpr Ints kSecond = kNumbers + 1;
+constexpr Ints kAll = kNumbers;
+int table(int at) {
+    static constexpr char Storage[] = {0, 1, 7};
+    static constexpr Text Names = Storage;
+    static constexpr Sized Whole = Storage;
+    struct Entry {
+        int offset;
+        int get() const { return (int)Names.n * 100 + Names.d[offset] + Whole.d[offset] * 10 + (int)Whole.n; }
+        int first = Names.d[1];
+    };
+    Entry e{at};
+    return e.get() * 10 + e.first;
+}
+int made = 0;
+int late(int v) { return made += v; }
+int counted() {
+    static const int once = late(5);
+    static const Ints numbers = &kNumbers[made > 100 ? 0 : 2];
+    struct Reader {
+        int get() const { return once * 10 + *numbers.p; }
+    };
+    return Reader{}.get();
+}
+template <class T> int sized() {
+    static constexpr T Each[] = {1, 2, 3, 4};
+    static constexpr int Bytes = sizeof(Each);
+    struct Local { int get() { return Bytes + Each[2]; } } l;
+    return l.get();
+}
+int run() { return table(2) + table(1) * 3 + counted() + counted() * 7 + *kSecond.p + *kAll.p + sized<int>() + sized<char>(); }

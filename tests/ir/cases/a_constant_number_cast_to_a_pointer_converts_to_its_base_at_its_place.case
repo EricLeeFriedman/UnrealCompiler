@@ -1,0 +1,13 @@
+// "B* b = (D*)16;" adds the base's offset as it converts, a null pointer staying null, also in an
+// array and in a member's place in an aggregate.
+struct A { int a; };
+struct B { int b; };
+struct D : A, B {};
+B* one = (D*)16;
+A* first = (D*)16;
+B* several[2] = {(D*)48, (D*)0};
+struct S { B* b; };
+S held = {(D*)80};
+int run() {
+  return (int)(long long)one + (int)(long long)first * 100 + (int)(long long)several[0] * 10000 + (several[1] == nullptr) * 1000000 + (int)(long long)held.b * 2000000;
+}

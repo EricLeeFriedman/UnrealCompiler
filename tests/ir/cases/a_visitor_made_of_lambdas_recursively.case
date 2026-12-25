@@ -1,0 +1,33 @@
+// LLVM's makeVisitor: V<H, T...> derives from H and V<T...>.
+template <class T> struct rr {
+    using type = T;
+};
+template <class T> struct rr<T &> {
+    using type = T;
+};
+template <class T> T &&fwd(typename rr<T>::type &t) { return static_cast<T &&>(t); }
+template <class H, class... T> struct V : rr<H>::type, V<T...> {
+    explicit constexpr V(H &&h, T &&...t) : rr<H>::type(fwd<H>(h)), V<T...>(fwd<T>(t)...) {}
+    using rr<H>::type::operator();
+    using V<T...>::operator();
+};
+template <class H> struct V<H> : rr<H>::type {
+    explicit constexpr V(H &&h) : rr<H>::type(fwd<H>(h)) {}
+    using rr<H>::type::operator();
+};
+template <class... C> constexpr decltype(auto) mk(C &&...c) { return V<C...>(fwd<C>(c)...); }
+struct Str {
+    int n;
+    Str(const char *) : n(3) {}
+    Str(const Str &) = default;
+    ~Str() {}
+};
+template <class A, class B> int cmp(const A &a, const B &b) { return a == b; }
+int run() {
+    auto v = mk([](int) { return 0; }, [](Str s) { return s.n; });
+    auto w = mk([](int i) { return i + 100; }, [](float f) { return f * 2; }, [](auto) { return -1; });
+    int r = v(42) + v("foo") * 10;
+    r += cmp(v("foo"), 3) * 1000;
+    r += w(w) * 7 + w(24) + cmp(w(w), -1) * 5000;
+    return r;
+}

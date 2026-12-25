@@ -606,14 +606,14 @@ Str parse_print_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annot
     return Str{out.data, out.len};
 }
 
-Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate, void* context) {
+Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate, void* context, const u8* wanted) {
     Out out = {};
     out.arena = arena;
     out.scratch = &p->arena;
     u32 decl = p->decls.data[p->global_decl].first_child;
     while (decl != 0) {
         const Decl& d = p->decls.data[decl];
-        if (d.kind == DeclKind::Function && d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body && !inside_function(p, d.scope)) {
+        if (d.kind == DeclKind::Function && d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body && !inside_function(p, d.scope) && (wanted == nullptr || wanted[decl])) {
             put_function(p, &out, decl, annotate, context, nullptr);
         }
         if (d.first_child != 0) {

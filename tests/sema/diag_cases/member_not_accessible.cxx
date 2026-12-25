@@ -122,3 +122,17 @@ class Pointed {
 int (*pick(Pointed& a))(int) { a.x = 1; return 0; }
 int second(Pointed a) { return a.x; }
 int third(Pointed& a) { return a.x; }
+
+// A friend defined in the declaration of an object of it: its members are its own, not the object's.
+class HasTable {
+    friend struct Table;
+    struct Row { int x; };
+};
+static struct Table {
+    const HasTable::Row& row() const { return first; }
+    HasTable::Row first;
+} table;
+struct NoFriend {
+    HasTable::Row first;  // error
+} no_friend;
+HasTable::Row row;  // error

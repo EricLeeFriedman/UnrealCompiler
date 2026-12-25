@@ -29,6 +29,12 @@ int main() { Twice<int> t{21}; printf("answer %d\\n", t.get()); return t.get() -
 '''
 HEADER = "#pragma once\ntemplate <class T> struct Twice { T v; T get() { return v * 2; } };\n"
 # (Inline assembly with text in it: our backend has no assembler, so it stays refused.)
+UNUSED_AUTO = """
+struct A { template<class T> static void* make() { return new T(); } };
+struct Lite { virtual void clear() = 0; };
+template<class T> struct Handler { static auto get() { return A::make<T>; } static int size() { return 4; } };
+int main() { return Handler<Lite>::size() - 4; }
+"""
 REFUSED = '''int fine() { return 1; }
 int needs_llvm() { __asm__ volatile("vzeroall"); return 2; }
 '''
@@ -215,6 +221,9 @@ class Test:
         code, err, obj, log = self.compile("debug", GOOD, "/Z7", backend="ours")
         self.check(code == 0 and ours(obj) and log[0][3] == "backend: ours", "the object is ours: %d %s %s" % (code, err, log))
         self.check(obj is not None and b".debug$S" in obj and b"unit.cpp\0" in obj, "and names the source file")
+        # (Debug information asks what each member function returns, which is no use of what the function calls.)
+        code, err, obj, log = self.compile("debug", UNUSED_AUTO, "/Z7", backend="ours")
+        self.check(code == 0 and ours(obj) and log[0][3] == "backend: ours", "a function that nothing calls is not checked for it: %d %s %s" % (code, err, log))
         _, _, plain, _ = self.compile("debug", REFUSED, "/Z7", UCC_KEEP_IR="1")
         module = (self.root / "debug" / "unit.obj.ucc.ll").read_bytes()
         (self.root / "debug" / "unit.obj.ucc.ll").unlink()

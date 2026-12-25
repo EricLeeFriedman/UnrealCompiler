@@ -1,0 +1,25 @@
+// operator-> templates constrained by a default argument, const and not.
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> {
+    using type = T;
+};
+template <bool B, class T = void> using eit = typename enable_if<B, T>::type;
+template <class T> T &&dv();
+struct St {
+    int k;
+};
+struct It {
+    St *p;
+    St *operator->() const { return p; }
+};
+template <class U> struct fall {
+    U I;
+    template <typename T = U> eit<sizeof(T) != 0, St *> operator->() { return I.operator->(); }
+    template <typename T = U> eit<sizeof(T) != 0, St *> operator->() const { return I.operator->(); }
+};
+int run() {
+    St s{1};
+    fall<It> f{&s};
+    const fall<It> *h = &f;
+    return f->k + (*h)->k * 2;
+}

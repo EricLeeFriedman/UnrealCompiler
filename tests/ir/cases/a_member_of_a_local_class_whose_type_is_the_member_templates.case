@@ -1,0 +1,14 @@
+// A class in the body of a member template of a class template, with a member of the function's own parameters.
+template <class F> struct Fn {
+    int k;
+};
+template <class Q> struct W {
+    template <class R, class... A> int g(Fn<R(A...)> *) {
+        struct L {
+            Fn<R(A...)> in;
+            R operator()(A... x) { return sizeof(in) + in.k + sizeof...(x); }
+        };
+        return L{{3}}(1, 2);
+    }
+};
+int run() { return W<int>{}.g((Fn<int(char, int)> *)0); }

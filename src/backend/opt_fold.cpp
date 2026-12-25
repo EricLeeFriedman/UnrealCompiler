@@ -1729,4 +1729,15 @@ Operand fold_inst(Opt* o, Body* b, Inst* inst) {
     }
 }
 
+bool float_everywhere(const Module* m, Operand vector, TypeId t, u64* bits) { return same_float_everywhere(m, vector, t, bits); }
+
+// A vector of integers with the same number in every element.
+Operand number_everywhere(Module* m, TypeId t, i64 number) {
+    Operand elems[16] = {};
+    const Type type = m->types.data[t];
+    UC_CHECK(type.kind == TY_VECTOR && type.count <= 16);
+    for (u32 k = 0; k < type.count; k++) elems[k] = int_operand(m, type.elem, number);
+    return constant_vector(m, t, elems);
+}
+
 }  // namespace uc::be

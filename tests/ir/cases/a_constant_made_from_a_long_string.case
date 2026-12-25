@@ -1,0 +1,15 @@
+// A constant made from a string of more than 16,384 characters, by its name and as it is written: not made when the program starts.
+#define T4(x) x x x x
+#define K T4(T4(T4(T4(T4(T4(T4("a"))))))) "bc"
+static constexpr char S[] = K;
+struct Text {
+    const char *d;
+    unsigned long long n;
+    template <unsigned long long N> constexpr Text(const char (&r)[N]) : d(r), n(N) {}
+};
+extern const Text &early();
+int g = (int)early().n;
+static constexpr Text V = S;
+static constexpr Text L = K;
+const Text &early() { return V; }
+int run() { return g + (V.d == S) + L.d[16385] + (int)L.n; }

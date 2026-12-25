@@ -598,6 +598,7 @@ enum class DiagCode : u16 {
     ReturnTypesDiffer,
     DeducedFromBraces,
     AutoDeducedDiffers,
+    MissingNoexcept,
     MemberNotCalled,
     NoValueReturned,
     FieldWithoutObject,

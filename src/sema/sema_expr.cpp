@@ -27183,6 +27183,41 @@ static void check_instance_objects(Sema* s, u32 fn, u32 inst) {
     }
 }
 
+// Whether "noexcept" is written in the declaration of function `fn`, between its name and what
+// ends the declarator.
+static bool noexcept_written(Sema* s, u32 fn) {
+    const u32 count = s->p->toks.count;
+    for (u32 tok = s->p->decls.data[fn].tok + 1; tok < count && !tok_is(s, tok, Tok::Semi) && !tok_is(s, tok, Tok::LBrace); ++tok) {
+        if (kw_at(s, tok) == Kw::noexcept_) return true;
+        if (tok_is(s, tok, Tok::LParen)) tok = skip_group(s, tok, count) - 1;
+    }
+    return false;
+}
+
+// "struct C { void F() noexcept; }; void C::F() {}": the definition outside the class leaves out
+// what the declaration says.
+static void check_missing_noexcept(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || d.kind != DeclKind::Function || d.init == 0 || d.tok == 0 || d.name == 0 || d.name >= kNameSpecial || !tok_is(s, d.tok - 1, Tok::ColonColon)) return;
+    if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden)) || scope_is_templated(p, d.scope) || p->scopes.data[d.scope].kind != ScopeKind::Class || noexcept_written(s, decl)) return;
+    const QualType mine = decl_type(s, decl, 0);
+    if (mine == 0 || is_unresolved(s, mine)) return;
+    const Type mt = canonical_type(s, mine);
+    if (mt.kind != TypeKind::Function || (mt.flags & (kTypeNoexcept | kTypeNoexceptParam))) return;
+    for (u32 c = p->decls.data[p->scopes.data[d.scope].owner].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& other = p->decls.data[c];
+        if (c == decl || other.kind != DeclKind::Function || other.name != d.name || other.scope != d.scope || tok_is(s, other.tok - 1, Tok::ColonColon)) continue;
+        const QualType theirs = decl_type(s, c, 0);
+        if (theirs == 0 || is_unresolved(s, theirs)) continue;
+        const Type ot = canonical_type(s, theirs);
+        if (ot.kind != TypeKind::Function || ot.c != mt.c || !(ot.flags & kTypeNoexcept) || (ot.flags & ~kTypeNoexcept) != mt.flags || canonical(s, ot.a) != canonical(s, mt.a)) continue;
+        bool same = true;
+        for (u32 i = 0; i < mt.c && same; ++i) same = canonical(s, s->type_lists.data[mt.b + i]) == canonical(s, s->type_lists.data[ot.b + i]);
+        if (same && noexcept_written(s, c)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MissingNoexcept);
+    }
+}
+
 // "S() : p(1) {}": the one value in parentheses must convert to the member's number, enumeration or
 // pointer type.
 static void check_member_value(Sema* s, u32 constructor, const Node& n) {
@@ -27617,6 +27652,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl : checked.decls) check_specifier_use(s, decl);
     for (u32 decl : checked.decls) check_declaration_forms(s, decl);
     for (u32 decl : checked.decls) check_redefinition(s, decl);
+    for (u32 decl : checked.decls) check_missing_noexcept(s, decl);
     check_declared(s);
     {
         // (Every declaration of the names that check_defined_member looks for.)

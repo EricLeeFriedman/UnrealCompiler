@@ -32882,6 +32882,20 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
             wide.kind = kInt;
             wide.bits = 64;
             u64 address = constant_bits(value, wide);
+            // ("B* b = (D*)16;": converted to the base's pointer, at its place in the object. A null one stays null.)
+            const Expr made = body_expr(&e->typer, cast);
+            const Type mc = made.type != 0 && !is_unresolved(s, made.type) ? canonical_type(s, made.type) : Type{};
+            const Type wanted = canonical_type(s, type);
+            if (address != 0 && mc.kind == TypeKind::Pointer && wanted.kind == TypeKind::Pointer) {
+                const QualType derived = canonical(s, mc.a) & ~kQualMask;
+                const QualType base = canonical(s, wanted.a) & ~kQualMask;
+                if (derived != base && canonical_type(s, derived).kind == TypeKind::Record && canonical_type(s, base).kind == TypeKind::Record) {
+                    u64 base_at = 0;
+                    bool down = false;
+                    if (in_virtual_base(s, derived, base)) return false;
+                    if (class_offset(s, derived, base, &base_at, &down) && !down) address += base_at;
+                }
+            }
             for (u32 i = 0; i < bytes; ++i) image->bytes[offset + i] = static_cast<u8>(address >> (8 * i));
             return true;
         }

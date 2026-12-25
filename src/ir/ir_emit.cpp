@@ -28154,7 +28154,7 @@ static u32 whole_value_given(Emit* e, QualType type, u32 init) {
     const NodeKind only = p->nodes.data[n.first].kind;
     if (only == NodeKind::InitList || only == NodeKind::Pack) return 0;
     const RecordLayout* layout = plain_layout(s, type);
-    if (layout == nullptr || (layout->vbase_count == 0 && bytes_class(s, layout, 0) && !needs_destruction(s, type, 0))) return 0;
+    if (layout == nullptr || (layout->vbase_count == 0 && class_trivially_copyable(s, type))) return 0;
     const Expr given = body_expr(&e->typer, n.first);
     if (given.type == 0 || is_unresolved(s, given.type) || canonical_type(s, given.type).kind != TypeKind::Record) return 0;
     const bool same = (canonical(s, given.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask);

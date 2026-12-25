@@ -1378,6 +1378,17 @@ bool resolve_name(Eval* e, const Node& n, u32* out_decl, u32* out_inst) {
 
 bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out);
 
+// Whether an argument certainly cannot be formed, "typename T::Spec" of a T that has no Spec.
+static bool any_arg_failed(const Sema* s, const TArg* args, u32 count) {
+    for (u32 i = 0; i < count; ++i) {
+        const TArg& a = args[i];
+        if (a.kind == ArgKind::Dependent && static_cast<Why>(a.value) == Why::Substitution) return true;
+        if (a.kind == ArgKind::Type && a.type != 0 && is_unresolved(s, a.type) && unresolved_why(s, a.type) == Why::Substitution) return true;
+        if (a.kind == ArgKind::Pack && any_arg_failed(s, s->targs.data + pack_first(a), pack_count(a))) return true;
+    }
+    return false;
+}
+
 // "C<T, 3>": the concept's expression with the arguments for its parameters. Arguments that cannot be formed
 // make it fail, whatever the concept does with them, so that "!C<typename T::X>" is false too.
 static bool concept_id_value(Eval* e, const Node& n, Value* out) {
@@ -1390,11 +1401,7 @@ static bool concept_id_value(Eval* e, const Node& n, Value* out) {
     args.init(&s->scratch, 8);
     Why why = Why::None;
     bool ok = read_template_args(s, less, e->env, &args, &why);
-    for (u32 i = 0; ok && i < args.count; ++i) {
-        const TArg& a = args.data[i];
-        const bool unformed = a.kind == ArgKind::Dependent ? static_cast<Why>(a.value) == Why::Substitution
-                                                           : a.kind == ArgKind::Type && a.type != 0 && is_unresolved(s, a.type) && unresolved_why(s, a.type) == Why::Substitution;
-        if (!unformed) continue;
+    if (ok && any_arg_failed(s, args.data, args.count)) {
         ok = false;
         why = Why::Substitution;
     }
@@ -11025,6 +11032,9 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             // the whole ("-1 < (b ? (char16_t)256 : 0ul)": unsigned long, so -1 is no less).
             bool truth = false;
             if (!condition_value(e, c, n.first, &truth, depth)) return false;
+            // (The arm not taken has the template's arguments put into it all the same, as the operand "&&" leaves out.)
+            const u32 left_out = truth ? no : yes;
+            if (left_out != 0 && e->env.inst != 0 && e->frame == nullptr && e->calls == 0 && unevaluated_invalid(s, left_out, e->env)) return fail(e, Why::Substitution);
             if (no == 0 && truth) {
                 *out = c;  // (GNU's "a ?: b": a.)
             } else if (!eval(e, no == 0 ? yes : truth ? yes : no, out, depth + 1)) {
@@ -11961,6 +11971,18 @@ bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     if (known) return true;
     *why = e.why == Why::None ? Why::Constant : e.why;
     return false;
+}
+
+bool template_args_invalid(Sema* s, u32 less, Env env) {
+    if (!tok_is(s, less, Tok::Less) || skip_template_args(s, less) == 0) return false;
+    Temp temp = temp_begin(&s->scratch);
+    Array<TArg> args = {};
+    args.init(&s->scratch, 8);
+    Why why = Why::None;
+    const bool ok = read_template_args(s, less, env, &args, &why);
+    const bool invalid = ok ? any_arg_failed(s, args.data, args.count) : why == Why::Substitution;
+    temp_end(temp);
+    return invalid;
 }
 
 bool eval_arg_node(Sema* s, u32 node, Env env, Value* out, Why* why) {

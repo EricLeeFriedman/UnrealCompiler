@@ -454,6 +454,8 @@ bool number_expression(Sema* s, u32 node);
 bool eval_number_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 // The same of a condition, "if constexpr (c)" or "noexcept(c)": a bool, of an object by its explicit conversion function too.
 bool eval_truth_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+// Whether one of the arguments written from the "<" at `less` certainly cannot be formed in env.
+bool template_args_invalid(Sema* s, u32 less, Env env);
 
 // Reports Parser::static_asserts[index] where it is false with the arguments of the instance `env` is in.
 void check_instance_assert(Sema* s, u32 index, Env env);

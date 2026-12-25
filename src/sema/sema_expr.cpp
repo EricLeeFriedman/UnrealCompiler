@@ -6036,6 +6036,8 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     if (named_concept(t->s->p, decl) != 0) {
         // "C<int>" as a value: whether the concept holds. (Also of one a using-declaration
         // brings in, "using ranges::forward_range;".)
+        // (In a template, its arguments must be formed, whatever the value: "false && C<typename T::x>".)
+        if (t->env.inst != 0 && t->s->unevaluated != 0 && template_args_invalid(t->s, n.tok + 1, t->env)) t->invalid = true;
         Expr e = {};
         e.type = type_builtin(t->s, Builtin::Bool);
         e.category = kPrvalue;
@@ -12477,6 +12479,12 @@ static void check_sign_compare(Typer* t, const Node& n, const Expr* operands) {
     // (An equality with an unsigned number that no negative one can collide with.)
     if (op == Tok::EqualEqual || op == Tok::ExclaimEqual) {
         if (!value_range(t, unsigned_node, operands[left_signed ? 1 : 0], 0, &range) || range.width < builtin_size(unsigned_type) * 8) return;
+    }
+    // ("u > -1", "u <= -1": of the largest number of the unsigned type, always false or always true, which is not this warning.)
+    if (op == (left_signed ? Tok::Less : Tok::Greater) || op == (left_signed ? Tok::GreaterEqual : Tok::LessEqual)) {
+        Value v = {};
+        Why why = Why::None;
+        if (eval_node(s, signed_node, t->env, &v, &why) && !v.is_unsigned && value_signed(v) == -1) return;
     }
     sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::SignCompare);
 }

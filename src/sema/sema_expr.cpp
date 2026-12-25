@@ -908,9 +908,18 @@ bool same_inst_args(Sema* s, u32 x, u32 y) {
 
 namespace {
 
+// Whether `fn` is written with a return type that its body says, "auto" or "decltype(auto)".
+static bool written_deduced(Sema* s, u32 fn) {
+    const QualType written = decl_type_written(s, fn);
+    const Type ft = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
+    return ft.kind == TypeKind::Function && ft.a != 0 && is_unresolved(s, ft.a) && unresolved_why(s, ft.a) == Why::Auto;
+}
+
 void want_body(Sema* s, u32 fn, u32 inst) {
     const Parser* p = s->p;
     if (s->unevaluated != 0 || s->returns_asked != 0 || inst == 0) return;
+    // (A template's own body uses nothing. What may be needed to read it is instantiated all the same.)
+    if (s->in_pattern != 0 && !function_is_constexpr(s, fn) && !written_deduced(s, fn)) return;
     fn = function_definition(s, fn, inst);
     if (p->decls.data[fn].init == 0 || p->nodes.data[p->decls.data[fn].init].kind != NodeKind::Body) return;
     // One body for each list of arguments: the instances deduction makes are not shared.
@@ -21031,14 +21040,23 @@ static Str annotate_expression(void* context, u32 node, u32 function, const u32*
     node &= ~kBodyUnevaluated;
     a->s->report_muted += a->undecided;
     a->s->returns_asked += operand;
+    annotation_begin(a, function);
+    // (A friend function defined in a class template is one too.)
+    const Decl& own = a->s->p->decls.data[function];
+    bool pattern = a->typer.in_template || (a->inst == 0 && (own.flags & kDeclFriend) && own.parent != 0 && scope_is_templated(a->s->p, a->s->p->decls.data[own.parent].own_scope));
+    for (u32 i = 0; i < lambda_count && !pattern; ++i) pattern = lambda_generic(a->s, lambdas[i], 0) != 0;
+    a->s->in_pattern += pattern ? 1 : 0;
     Str word = annotate_expression_word(context, node, function, lambdas, lambda_count, scratch);
+    a->s->in_pattern -= pattern ? 1 : 0;
     a->s->returns_asked -= operand;
     a->s->report_muted -= a->undecided;
     if ((node & kBodyCondition) || a->s->p->nodes.data[node].kind != NodeKind::New) return word;
     // "new T(a)": after the expression's type, the constructor.
     u64 start = scratch->pos;
     put_text(scratch, word);
+    a->s->in_pattern += pattern ? 1 : 0;
     Str made = annotate_construction(a->s, &a->typer, node, scratch);
+    a->s->in_pattern -= pattern ? 1 : 0;
     if (made.len == 0) return word;
     // annotate_construction wrote its text after ours, or returned a literal.
     const char* base = reinterpret_cast<const char*>(scratch->base);

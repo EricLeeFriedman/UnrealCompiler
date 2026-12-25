@@ -15494,6 +15494,11 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             type = type_array(s, type, v.bits, false);
         }
     }
+    if (!array && canonical_type(s, type).kind == TypeKind::Array) {
+        // "new A" of "using A = T[3]" is "new T[3]", [expr.new]/6: an array's allocation, and a pointer to its first element.
+        array = true;
+        type = canonical_type(s, type).a;
+    }
     // "new (x) T" where x is not a pointer to the memory: an operator new of the program's
     // takes x after the size ("new (Array) T", by Unreal's operator new(size_t, TArray&)).
     // It is found as a call "operator new(size, x)" would find it, and noted for the node.
@@ -17889,7 +17894,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 if (object != 0 && !is_unresolved(s, object) && canonical_type(s, object).kind == TypeKind::Record && class_value_inits(s, object) == 0) return 0;
                 QualType made = !initialized && written != 0 ? node_type(t, written) : 0;
                 if (made != 0 && !is_unresolved(s, made) && canonical_type(s, made).kind == TypeKind::Builtin && canonical_type(s, made).builtin == Builtin::Void) return 0;
-                if (made != 0 && !is_unresolved(s, made) && (qt_quals(canonical(s, made)) & kQualConst)) {
+                if (made != 0 && !is_unresolved(s, made) && (object_qualifiers(s, made) & kQualConst)) {
                     TypeKind mk = canonical_type(s, made).kind;
                     if (mk == TypeKind::Builtin || mk == TypeKind::Pointer || mk == TypeKind::MemberPointer || mk == TypeKind::Enum) return 0;
                     if ((mk == TypeKind::Record || mk == TypeKind::Array) && const_default_inits(s, made, 0) == 0) return 0;
@@ -21085,7 +21090,7 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, Arena* scratch) {
             NodeKind kind = p->nodes.data[child].kind;
             if (kind == NodeKind::ParenInit || kind == NodeKind::InitList) init = child;
         }
-        elements = init != 0 && tok_is(s, p->nodes.data[init].tok - 1, Tok::RSquare);
+        elements = init != 0 && (tok_is(s, p->nodes.data[init].tok - 1, Tok::RSquare) || body_new_array(t, node) != 0);
         r = constructor_for(t, type, init, true, 0);
     } else {
         if (canonical_type(s, type).kind != TypeKind::Record) return Str{};
@@ -24226,6 +24231,21 @@ u32 local_anonymous_class(const Parser* p, u32 field) {
         c = d.parent;
     }
     return 0;
+}
+
+QualType body_new_array(Typer* t, u32 node) {
+    const Parser* p = t->s->p;
+    u32 type_node = 0;
+    for (u32 child = p->nodes.data[node].first; child != 0; child = p->nodes.data[child].next) {
+        const NodeKind kind = p->nodes.data[child].kind;
+        if (kind == NodeKind::Type) {
+            type_node = child;
+        } else if (kind != NodeKind::NewPlacement && kind != NodeKind::ParenInit && kind != NodeKind::InitList) {
+            return 0;  // (a bound)
+        }
+    }
+    const QualType made = node_type(t, type_node);
+    return made != 0 && !is_unresolved(t->s, made) && canonical_type(t->s, made).kind == TypeKind::Array ? made : 0;
 }
 
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst) {

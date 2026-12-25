@@ -1192,6 +1192,8 @@ bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
 // Whether the call at `node` names an allocation function by "operator new" and the like with no
 // declaration in sight, or none that takes these arguments: one every translation unit has.
 bool body_implicit_allocation(Typer* t, u32 node);
+// The array type that the New at `node` names with no bound of its own, "new A" of "using A = int[3]". 0 if it is not one.
+QualType body_new_array(Typer* t, u32 node);
 // Whether a function's declaration is written constexpr or consteval.
 bool function_is_constexpr(const Sema* s, u32 fn);
 // The closure whose function the Call at `node` calls: a lambda's object called, or that of a

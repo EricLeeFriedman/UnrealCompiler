@@ -1,0 +1,43 @@
+// "new A" where A names an array type is "new T[n]": the array's allocation, a pointer to its first element,
+// as many elements as the type has, and each made from its initializer or as none is given.
+using A = int[3]; typedef int B[2][3]; using S = char[6];
+int made = 0, gone = 0;
+struct C { int v; C() : v(++made) {} C(int x) : v(x) { ++made; } ~C() { ++gone; } };
+struct Z { int a = 7; int b; };
+struct Own { int x; static void* operator new(unsigned long long n); static void* operator new[](unsigned long long n); static void operator delete(void*); static void operator delete[](void*); };
+int singles = 0, arrays = 0; alignas(16) char pool[256];
+void* Own::operator new(unsigned long long) { ++singles; return pool; } void* Own::operator new[](unsigned long long n) { arrays += (int)n; return pool; }
+void Own::operator delete(void*) { singles -= 100; } void Own::operator delete[](void*) { arrays += 1000; }
+inline void* operator new(unsigned long long, void* p) noexcept { return p; }
+using CA = C[3]; using CB = C[2][2]; using ZA = Z[4]; using OA = Own[5];
+template <class T> auto mk() { return new T; } template <class T> auto mkv() { return new T(); } template <class T> auto mk2(int n) { return new T[n]; }
+template <class T, class U> constexpr bool same = false; template <class T> constexpr bool same<T, T> = true;
+static_assert(same<decltype(new A), int*>); static_assert(same<decltype(new B), int (*)[3]>); static_assert(same<decltype(new A[2]), int (*)[3]>); static_assert(same<decltype(mk<A>()), int*>);
+int sum(int* p, int n) { int r = 0; for (int i = 0; i < n; ++i) r = r * 10 + p[i]; return r; }
+unsigned hash = 2166136261u;
+void note(int x) { hash = (hash ^ unsigned(x)) * 16777619u; }
+int run() {
+    int* a = new A{1, 2, 3}; note(sum(a, 3)); delete[] a;
+    a = new A(); note(sum(a, 3)); delete[] a;
+    a = new A{4}; note(sum(a, 3)); delete[] a;
+    a = new A{}; note(sum(a, 3)); delete[] a;
+    a = mk<A>(); a[0] = a[1] = a[2] = 5; note(sum(a, 3)); delete[] a;
+    a = mkv<A>(); note(sum(a, 3)); delete[] a;
+    int (*b)[3] = new B{{1, 2, 3}, {4, 5, 6}}; note(sum(b[0], 6)); delete[] b;
+    b = new B(); note(sum(b[0], 6)); delete[] b;
+    b = new B; b[1][2] = 9; note(b[1][2]); delete[] b;
+    b = mk2<A>(3); b[2][2] = 8; note(b[2][2]); delete[] b;
+    char* s = new S{"hello"}; for (char* q = s; *q; ++q) note(*q); delete[] s;
+    s = new S{"hi"}; note(s[1]); note(s[2]); note(s[5]); delete[] s;
+    C* c = new CA; note(c[0].v); note(c[2].v); delete[] c; note(made); note(gone);
+    c = new CA{10, 20}; note(c[0].v); note(c[1].v); note(c[2].v); delete[] c; note(made); note(gone);
+    C (*d)[2] = new CB; note(d[1][1].v); delete[] d; note(made); note(gone);
+    Z* z = new ZA; note(z[0].a); note(z[3].a); delete[] z;
+    z = new ZA{{1, 2}, {3}}; note(z[0].b); note(z[1].a); note(z[1].b); note(z[2].a); delete[] z;
+    Own* o = new OA; note(singles); note(arrays); delete[] o; note(singles); note(arrays);
+    alignas(16) char room[64]; for (char& x : room) x = 1;
+    a = new (room) A(); note(sum(a, 3));
+    a = new (room) A; note(sum(a, 3));
+    a = new (room) A{6, 7, 8}; note(sum(a, 3));
+    return int(hash);
+}

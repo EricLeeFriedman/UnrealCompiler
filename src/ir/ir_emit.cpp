@@ -16283,10 +16283,17 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
             bound = child;
         }
     }
+    // ("new A" of "using A = int[3]" is "new int[3]": the bound is the type's. In memory given, what is there is the
+    // whole array, made as an object of that type.)
+    const QualType named_array = bound == 0 ? body_new_array(&e->typer, node) : 0;
+    const Type array_type = named_array != 0 ? canonical_type(s, named_array) : Type{};
+    const bool bounded = named_array != 0 && placement == 0 && !(array_type.flags & kTypeIncomplete);
+    if (named_array != 0 && placement != 0) made = canonical(s, named_array) & ~kQualMask;
+    const bool with_bound = bound != 0 || bounded;
     // "new X[n][4]" of a class: n * 4 objects of it, made and counted as "new X[n * 4]" would
     // make them, so delete[] through any pointer to its arrays ends each.
     u64 per = 1;
-    if (bound != 0 && placement == 0 && !has_init && canonical_type(s, made).kind == TypeKind::Array) {
+    if (with_bound && placement == 0 && !has_init && canonical_type(s, made).kind == TypeKind::Array) {
         u64 count = 0;
         QualType element = innermost_element(s, made, &count);
         if (canonical_type(s, element).kind == TypeKind::Record && count != 0) {
@@ -16327,7 +16334,7 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
     u64 listed_count = 0;
     if (bound == 0 && has_init) {
         u32 open = p->nodes.data[init].tok;
-        listed = open >= 2 && tok_is(s, open - 1, Tok::RSquare) && tok_is(s, open - 2, Tok::LSquare);
+        listed = (open >= 2 && tok_is(s, open - 1, Tok::RSquare) && tok_is(s, open - 2, Tok::LSquare)) || (named_array != 0 && !bounded && placement == 0);
         for (u32 item = listed ? p->nodes.data[init].first : 0; item != 0; item = p->nodes.data[item].next) {
             NodeKind item_kind = p->nodes.data[item].kind;
             PackUse use = {};
@@ -16346,7 +16353,7 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
             }
         }
     }
-    bool array = bound != 0 || listed;
+    bool array = with_bound || listed;
     u64 size = 0;
     u32 align = 0;
     Why why = Why::None;
@@ -16359,24 +16366,26 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
         const Node& in = p->nodes.data[init];
         empty_init = in.first == in.last && p->nodes.data[in.first].kind == NodeKind::Pack && body_pack_use(&e->typer, in.first, &use) && use.count == 0;
     }
-    bool plain_array = canonical_type(s, made).kind == TypeKind::Array && !is_array_of_objects(s, made, bound != 0) && empty_init &&
-                       ((bound == 0 && placement != 0 && (!has_init || p->nodes.data[init].kind == NodeKind::ParenInit)) || (bound != 0 && placement == 0 && (!has_init || p->nodes.data[init].kind == NodeKind::ParenInit)));
+    bool plain_array = canonical_type(s, made).kind == TypeKind::Array && !is_array_of_objects(s, made, with_bound) && empty_init &&
+                       ((bound == 0 && placement != 0 && (!has_init || p->nodes.data[init].kind == NodeKind::ParenInit)) || (with_bound && placement == 0 && (!has_init || p->nodes.data[init].kind == NodeKind::ParenInit)));
     // "new char[n][4]{{'a'}, "bc"}" and "new int[n][2]{1, 2, 3}": as many rows as the initializers
     // make, each as a variable of the row's type takes them, and zeros after.
     // (Rows of characters that are all string literals are copied one literal at a time, below.)
-    bool text_rows = canonical_type(s, made).kind == TypeKind::Array && bound != 0 && placement == 0 && !empty_init;
+    bool text_rows = canonical_type(s, made).kind == TypeKind::Array && with_bound && placement == 0 && !empty_init;
     for (u32 item = text_rows ? p->nodes.data[init].first : 0; item != 0 && text_rows; item = p->nodes.data[item].next) text_rows = literal_for_array(e, item, made) != 0;
     // "new (p) int[2][2]{{1, 2}, {3}}": rows of numbers placed in memory given.
     u64 placed_each = 0;
     const bool placed_rows = canonical_type(s, made).kind == TypeKind::Array && bound != 0 && placement != 0 && has_init && !empty_init && p->nodes.data[init].kind == NodeKind::InitList &&
                              canonical_type(s, innermost_element(s, made, &placed_each)).kind != TypeKind::Record;
-    u64 rows = canonical_type(s, made).kind == TypeKind::Array && bound != 0 && placement == 0 && !empty_init && !text_rows ? rows_initialized(e, init, made) : 0;
+    // ("new (p) A{1, 2}" of an array's alias: the array in memory given, as a variable of that type takes the list.)
+    const bool placed_whole = named_array != 0 && placement != 0 && !empty_init;
+    u64 rows = canonical_type(s, made).kind == TypeKind::Array && with_bound && placement == 0 && !empty_init && !text_rows ? rows_initialized(e, init, made) : 0;
     const bool by_rows = rows != 0;
-    if ((canonical_type(s, made).kind == TypeKind::Array && !plain_array && !by_rows && !text_rows && !placed_rows) || !sema_size_align(s, made, &size, &align, &why) || size == 0) return fail(e, "new of this type");
+    if ((canonical_type(s, made).kind == TypeKind::Array && !plain_array && !by_rows && !text_rows && !placed_rows && !placed_whole) || !sema_size_align(s, made, &size, &align, &why) || size == 0) return fail(e, "new of this type");
     Scalar sc = scalar_of(s, made);
     bool is_class = canonical_type(s, made).kind == TypeKind::Record;
     if (is_class && plain_layout(s, made) == nullptr) return fail(e, "new of a class that is not plain");
-    if (!is_class && !plain_array && !by_rows && !text_rows && !placed_rows && (sc.kind == kNone || sc.kind == kVoid)) return fail(e, "new of this type");
+    if (!is_class && !plain_array && !by_rows && !text_rows && !placed_rows && !placed_whole && (sc.kind == kNone || sc.kind == kVoid)) return fail(e, "new of this type");
     Val v = {};
     v.type = typed.type;
     v.scalar = Scalar{kPointer, 64, false};
@@ -16468,6 +16477,10 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
             Val given = rvalue(e, where);
             if (e->why != nullptr) return Val{};
             v.text = given.text;
+            if (placed_whole) {
+                if (array_items_into(e, p->nodes.data[init].first, v.text, made, false) != 0) return fail(e, "new of an array with initializers");
+                return e->why == nullptr ? v : Val{};
+            }
             if (plain_array) {
                 // (Objects: each made by its constructor if that does something; else zeros, if value-initialized.)
                 u64 total = 0;
@@ -16493,6 +16506,8 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
                 }
                 return v;
             }
+        } else if (placed_whole) {
+            return fail(e, "new with these placement arguments");
         } else if (by_allocator) {
             // An operator new of the program's, given the size and what is written: the
             // memory is what it returns.
@@ -16602,6 +16617,8 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
             Str written = {};  // the bound as the program has it, digits where it is a constant
             if (listed) {
                 elements = written = number_text(e, listed_count);
+            } else if (bounded) {
+                elements = written = number_text(e, array_type.b);
             } else {
                 Val count = rvalue(e, bound);
                 written = count.text;

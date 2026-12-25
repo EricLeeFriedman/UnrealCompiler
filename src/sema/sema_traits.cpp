@@ -1665,6 +1665,11 @@ static Answer converts_unchecked(Sema* s, QualType from, QualType to, Why* why) 
                 Expr value = expr_of_declared(s, from, false);
                 int judged = value.type != 0 ? expr_converts(s, value, ct) : -1;
                 if (judged == 1 && converted_object_not_copied(s, plain_to, from, false, why)) return Answer::No;
+                if (judged == 1) {
+                    // (A constructor and a conversion function that take it alike: neither is chosen.)
+                    const OverloadResult r = resolve_constructor(s, plain_to, &value, 1, true, false);
+                    if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous) return Answer::No;
+                }
                 return judged < 0 ? Answer::Unknown : answer(judged == 1);
             }
         }

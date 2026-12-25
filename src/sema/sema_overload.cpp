@@ -907,8 +907,9 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
             int fits = !contextual && d.target != 0 && has_keyword(s, d.target, Kw::explicit_) && !explicit_is_conditional(s, d.target) ? 0 : deduce_conversion(s, x, env, wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef ? wanted.a : to, &made);
             if (fits == 1 && !contextual && never_implicit(s, d.target, made)) fits = 0;
             const QualType made_type = fits == 1 && (category != 0 || object_quals != 0) ? decl_type(s, d.target, made) : 0;
-            const u32 made_flags = made_type != 0 && !is_unresolved(s, made_type) ? canonical_type(s, made_type).flags : 0;
-            if (made_flags != 0) {
+            const Type made_function = made_type != 0 && !is_unresolved(s, made_type) ? canonical_type(s, made_type) : Type{};
+            const u32 made_flags = made_function.flags;
+            if (made_function.kind == TypeKind::Function && !has_explicit_object_param(p, d.target)) {
                 // (As for a function that is no template, below: by what its qualifiers let the object be.)
                 const bool any_object = (made_flags & kTypeConst) != 0 && (made_flags & kTypeVolatile) == 0;
                 if (category == kLvalue && (made_flags & kTypeRefRValue)) continue;
@@ -4849,6 +4850,15 @@ OverloadResult choose(Set* set) {
             b_better = b_better || order > 0;
         }
         if (crossed && a_better && b_better) out.surely_ambiguous = true;
+        // (Or a constructor and a conversion function that take an object of another class alike, "Y(X&&)" and "X::operator Y()": neither is
+        // better, where both are templates or neither is.)
+        const Candidate& maker = a.implicit == kImplicitConversion ? b : a;
+        const Candidate& function = a.implicit == kImplicitConversion ? a : b;
+        if (two && function.implicit == kImplicitConversion && !function.loses_ties && maker.implicit == kImplicitNone && maker.decl != 0 && !maker.inherited &&
+            maker.is_template == function.is_template && maker.conv_count == 1 && function.conv_count == 1 && maker.conv[0].rank == Rank::Exact &&
+            function.conv[0].rank == Rank::Exact && compare_conv(maker.conv[0], function.conv[0]) == 0) {
+            out.surely_ambiguous = true;
+        }
         // (Or two functions that are no templates, each argument converted alike, better than
         // every other candidate: a stream's member "operator<<(unsigned long long)" and a
         // namespace's "operator<<(std::ostream&, unsigned long long)", as abseil's
@@ -7321,10 +7331,11 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
                 // as the functions that are not templates are chosen: the instance's own type
                 // holds the qualifier.)
                 QualType made_type = decl_type(s, d.target, made);
-                u32 made_flags = made_type != 0 && !is_unresolved(s, made_type) ? canonical_type(s, made_type).flags : 0;
+                const Type made_function = made_type != 0 && !is_unresolved(s, made_type) ? canonical_type(s, made_type) : Type{};
+                const u32 made_flags = made_function.flags;
                 if (rvalue && (made_flags & kTypeRefLValue) && (!(made_flags & kTypeConst) || (made_flags & kTypeVolatile))) continue;
                 if (lvalue && (made_flags & kTypeRefRValue)) continue;
-                if (is_const && (made_flags & kTypeRefRValue) && !(made_flags & kTypeConst)) continue;
+                if (is_const && made_function.kind == TypeKind::Function && !(made_flags & kTypeConst) && !has_explicit_object_param(p, d.target)) continue;
                 // (For an rvalue "operator T() &&" before "operator T() const&", whichever is declared first.)
                 if (rvalue && (made_flags & kTypeRefLValue)) {
                     if (for_lvalues == 0) {

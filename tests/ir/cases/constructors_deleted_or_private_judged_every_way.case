@@ -1,0 +1,348 @@
+using N = decltype(nullptr);
+template <class T>
+T&& dv() noexcept;
+struct S {
+    S(const char*);
+    S(N) = delete;
+    S(const S&);
+};
+class V {
+    V(int);
+
+   public:
+    V(char*);
+    V(const V&);
+    static int s(int);
+    template <class T>
+    static auto in(T t) -> decltype(V(t), 1);
+};
+struct D {
+    D(int) = delete;
+    D(char*);
+};
+class W {
+    W(int);
+    friend struct FW;
+
+   public:
+    W(char*);
+};
+struct FW {
+    template <class T>
+    static constexpr bool q = requires(T t) { W(t); };
+};
+struct A {
+    D d;
+};
+struct E {
+    explicit E(int);
+    E(double) = delete;
+};
+struct DD : D {
+    using D::D;
+};
+struct Q {
+    Q(S, int = 0);
+    Q(int, S);
+};
+struct C {
+    operator char*() = delete;
+    operator int();
+};
+struct Cx {
+    explicit operator int() = delete;
+    operator char*();
+};
+template <class T, class... X>
+concept p1 = requires { T(dv<X>()...); };
+template <class T, class... X>
+concept p2 = requires { T{dv<X>()...}; };
+template <class T, class... X>
+concept p3 = requires { new T(dv<X>()...); };
+template <class T, class... X>
+concept p4 = requires { new T{dv<X>()...}; };
+template <class T, class X>
+concept p5 = requires { static_cast<T>(dv<X>()); };
+template <class T, class X>
+concept p6 = requires { (T)(dv<X>()); };
+template <class T, class X>
+concept p7 = requires(void (*f)(T)) { f(dv<X>()); };
+template <class T, class X>
+concept p8 = requires(void (*f)(T)) { f({dv<X>()}); };
+template <class T, class... X>
+concept p9 = requires { T({dv<X>()...}); };
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told((p1<S, N>));
+    told((p2<S, N>));
+    told((p3<S, N>));
+    told((p4<S, N>));
+    told((p6<S, N>));
+    told((p7<S, N>));
+    told((p8<S, N>));
+    told((p7<const S&, N>));
+    told(__is_constructible(S, N));
+    told(__is_convertible(N, S));
+    told((p1<S, char*>));
+    told((p2<S, char*>));
+    told((p3<S, char*>));
+    told((p4<S, char*>));
+    told((p5<S, char*>));
+    told((p6<S, char*>));
+    told((p7<S, char*>));
+    told((p8<S, char*>));
+    told((p7<const S&, char*>));
+    told(__is_constructible(S, char*));
+    told(__is_convertible(char*, S));
+    told((p2<V, int>));
+    told((p3<V, int>));
+    told((p4<V, int>));
+    told((p5<V, int>));
+    told((p6<V, int>));
+    told((p7<V, int>));
+    told((p8<V, int>));
+    told((p7<const V&, int>));
+    told(__is_constructible(V, int));
+    told(__is_convertible(int, V));
+    told((p1<V, char*>));
+    told((p2<V, char*>));
+    told((p3<V, char*>));
+    told((p4<V, char*>));
+    told((p5<V, char*>));
+    told((p6<V, char*>));
+    told((p7<V, char*>));
+    told((p8<V, char*>));
+    told((p7<const V&, char*>));
+}
+static void part1() {
+    told(__is_constructible(V, char*));
+    told(__is_convertible(char*, V));
+    told((p1<D, int>));
+    told((p2<D, int>));
+    told((p3<D, int>));
+    told((p4<D, int>));
+    told((p6<D, int>));
+    told((p7<D, int>));
+    told((p8<D, int>));
+    told((p7<const D&, int>));
+    told(__is_constructible(D, int));
+    told(__is_convertible(int, D));
+    told((p1<D, char*>));
+    told((p2<D, char*>));
+    told((p3<D, char*>));
+    told((p4<D, char*>));
+    told((p5<D, char*>));
+    told((p6<D, char*>));
+    told((p7<D, char*>));
+    told((p8<D, char*>));
+    told((p7<const D&, char*>));
+    told(__is_constructible(D, char*));
+    told(__is_convertible(char*, D));
+    told((p8<W, int>));
+    told(__is_constructible(W, int));
+    told(__is_convertible(int, W));
+    told((p1<W, char*>));
+    told((p2<W, char*>));
+    told((p3<W, char*>));
+    told((p4<W, char*>));
+    told((p5<W, char*>));
+    told((p6<W, char*>));
+    told((p7<W, char*>));
+    told((p8<W, char*>));
+    told((p7<const W&, char*>));
+    told(__is_constructible(W, char*));
+    told(__is_convertible(char*, W));
+    told((p1<E, int>));
+    told((p2<E, int>));
+    told((p3<E, int>));
+}
+static void part2() {
+    told((p4<E, int>));
+    told((p5<E, int>));
+    told((p6<E, int>));
+    told((p7<E, int>));
+    told((p8<E, int>));
+    told((p7<const E&, int>));
+    told(__is_constructible(E, int));
+    told(__is_convertible(int, E));
+    told((p1<E, double>));
+    told((p2<E, double>));
+    told((p3<E, double>));
+    told((p4<E, double>));
+    told((p6<E, double>));
+    told((p7<E, double>));
+    told((p8<E, double>));
+    told((p7<const E&, double>));
+    told(__is_constructible(E, double));
+    told(__is_convertible(double, E));
+    told((p1<DD, int>));
+    told((p3<DD, int>));
+    told((p6<DD, int>));
+    told((p7<DD, int>));
+    told((p8<DD, int>));
+    told((p7<const DD&, int>));
+    told(__is_constructible(DD, int));
+    told(__is_convertible(int, DD));
+    told((p1<DD, char*>));
+    told((p3<DD, char*>));
+    told((p4<DD, char*>));
+    told((p5<DD, char*>));
+    told((p6<DD, char*>));
+    told((p7<DD, char*>));
+    told((p8<DD, char*>));
+    told((p7<const DD&, char*>));
+    told(__is_constructible(DD, char*));
+    told(__is_convertible(char*, DD));
+    told((p1<Q, S>));
+    told((p2<Q, S>));
+    told((p3<Q, S>));
+    told((p4<Q, S>));
+}
+static void part3() {
+    told((p5<Q, S>));
+    told((p6<Q, S>));
+    told((p7<Q, S>));
+    told((p8<Q, S>));
+    told((p7<const Q&, S>));
+    told(__is_constructible(Q, S));
+    told(__is_convertible(S, Q));
+    told((p1<Q, N>));
+    told((p2<Q, N>));
+    told((p3<Q, N>));
+    told((p4<Q, N>));
+    told((p6<Q, N>));
+    told((p7<Q, N>));
+    told((p8<Q, N>));
+    told((p7<const Q&, N>));
+    told(__is_constructible(Q, N));
+    told(__is_convertible(N, Q));
+    told((p1<Q, char*>));
+    told((p2<Q, char*>));
+    told((p3<Q, char*>));
+    told((p4<Q, char*>));
+    told((p5<Q, char*>));
+    told((p6<Q, char*>));
+    told((p7<Q, char*>));
+    told((p8<Q, char*>));
+    told((p7<const Q&, char*>));
+    told(__is_constructible(Q, char*));
+    told(__is_convertible(char*, Q));
+    told((p1<char*, C>));
+    told((p3<char*, C>));
+    told((p5<char*, C>));
+    told((p6<char*, C>));
+    told((p7<char*, C>));
+    told((p7<const char*&, C>));
+    told(__is_constructible(char*, C));
+    told(__is_convertible(C, char*));
+    told((p1<int, C>));
+    told((p3<int, C>));
+    told((p4<int, C>));
+    told((p5<int, C>));
+}
+static void part4() {
+    told((p6<int, C>));
+    told((p7<int, C>));
+    told((p8<int, C>));
+    told((p7<const int&, C>));
+    told(__is_constructible(int, C));
+    told(__is_convertible(C, int));
+    told((p1<int, Cx>));
+    told((p3<int, Cx>));
+    told((p5<int, Cx>));
+    told((p6<int, Cx>));
+    told((p7<int, Cx>));
+    told((p8<int, Cx>));
+    told((p7<const int&, Cx>));
+    told(__is_constructible(int, Cx));
+    told(__is_convertible(Cx, int));
+    told((p1<char*, Cx>));
+    told((p3<char*, Cx>));
+    told((p4<char*, Cx>));
+    told((p5<char*, Cx>));
+    told((p6<char*, Cx>));
+    told((p7<char*, Cx>));
+    told((p8<char*, Cx>));
+    told((p7<const char*&, Cx>));
+    told(__is_constructible(char*, Cx));
+    told(__is_convertible(Cx, char*));
+    told((p7<D, C>));
+    told((p8<D, C>));
+    told((p7<const D&, C>));
+    told(__is_constructible(D, C));
+    told(__is_convertible(C, D));
+    told((p1<D, Cx>));
+    told((p2<D, Cx>));
+    told((p3<D, Cx>));
+    told((p4<D, Cx>));
+    told((p5<D, Cx>));
+    told((p6<D, Cx>));
+    told((p7<D, Cx>));
+    told((p8<D, Cx>));
+    told((p7<const D&, Cx>));
+    told(__is_constructible(D, Cx));
+}
+static void part5() {
+    told(__is_convertible(Cx, D));
+    told((p1<D, D&>));
+    told((p2<D, D&>));
+    told((p3<D, D&>));
+    told((p4<D, D&>));
+    told((p5<D, D&>));
+    told((p6<D, D&>));
+    told((p7<D, D&>));
+    told((p8<D, D&>));
+    told((p7<const D&, D&>));
+    told(__is_constructible(D, D&));
+    told(__is_convertible(D&, D));
+    told((p1<V, V>));
+    told((p2<V, V>));
+    told((p3<V, V>));
+    told((p4<V, V>));
+    told((p5<V, V>));
+    told((p6<V, V>));
+    told((p7<V, V>));
+    told((p8<V, V>));
+    told((p7<const V&, V>));
+    told(__is_constructible(V, V));
+    told(__is_convertible(V, V));
+    told((p1<W, const W&>));
+    told((p2<W, const W&>));
+    told((p3<W, const W&>));
+    told((p4<W, const W&>));
+    told((p5<W, const W&>));
+    told((p6<W, const W&>));
+    told((p7<W, const W&>));
+    told((p8<W, const W&>));
+    told((p7<const W&, const W&>));
+    told(__is_constructible(W, const W&));
+    told(__is_convertible(const W&, W));
+    told((p1<Q, int, N>));
+    told((p1<Q, int, char*>));
+    told((p2<Q, int, N>));
+    told((p3<Q, int, N>));
+    told((p3<Q, int, char*>));
+    told((p4<Q, int, N>));
+}
+static void part6() {
+    told((p2<A, int>));
+    told((p2<A, char*>));
+    told((p4<A, int>));
+    told((p9<Q, int, N>));
+    told(__is_constructible(Q, int, N));
+    told(__is_constructible(Q, int, char*));
+    told(FW::q<int>);
+    told(FW::q<char*>);
+}
+int run() {
+    part0();
+    part1();
+    part2();
+    part3();
+    part4();
+    part5();
+    part6();
+    return static_cast<int>(answers);
+}

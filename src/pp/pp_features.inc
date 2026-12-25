@@ -601,6 +601,7 @@ const Feature kHasAttribute[] = {
     {"test_typestate", 1},
     {"thiscall", 1},
     {"trivial_abi", 1},
+    {"type_visibility", 1},
     {"uninitialized", 1},
     {"unused", 1},
     {"used", 1},

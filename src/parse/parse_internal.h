@@ -148,6 +148,8 @@ enum class NameFilter : u8 { None, BeforeScope, Namespace, Tag };
 // with that one's: after "N::", N's scope in `qualifier`; else 0, from the current scope. And that a class's bases declare more
 // than one member of the name.
 void note_name_rivals(Parser* p, u32 name, u32 tok, u32 found, u32 qualifier, NameFilter filter);
+// Keeps the name at `tok` for Parser::outside_names, where a class may have a member of that name.
+void note_outside_name(Parser* p, u32 name, u32 tok, u32 cls);
 NameKind classify(const Parser* p, u32 decl);
 // The scope `decl` stands for before "::". 0 if there is none to look in; `*dependent` then
 // says whether that is because it depends on template parameters.

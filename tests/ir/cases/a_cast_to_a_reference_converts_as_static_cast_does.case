@@ -1,0 +1,47 @@
+struct A { int a; };
+struct E { int b; int v[2]; E(const A& x) : b(x.a * 10), v{x.a, 7} {} E(const E& o) : b(o.b + 1), v{0, 0} {} ~E() { b = -7; v[1] = -8; } };
+struct T { int b; T(int x) : b(x + 1) {} T(const A& x) : b(x.a * 10) {} };
+struct W { int w; int n; A k; operator int&() { return n; } operator const A&() { return k; } };
+struct X { int w; int n; explicit operator short() const { return (short)n; } };
+struct D : A { int d; };
+struct H { int p; D d; operator D&() { return d; } };
+struct N { int n; };
+using RE = E&&;
+using CT = const T&;
+struct R { int v[3]; R(const A& a) : v{a.a, a.a + 1, a.a + 2} {} ~R() { v[0] = v[1] = v[2] = 0; } const int* begin() const { return v; } const int* end() const { return v + 3; } };
+A ga{5};
+const E& ge = (const E&)ga;
+const E& gs = static_cast<const E&>(ga);
+int by(const E& e) { return e.b; }
+int run() {
+    A a{3};
+    int bad = 0;
+    const E& c = (const E&)a;
+    const E& s = static_cast<const E&>(a);
+    E&& r = (E&&)a;
+    E&& f = RE(a);
+    if (c.b != 30 || s.b != 30 || r.b != 30 || f.b != 30) bad |= 1;
+    const int& part = static_cast<const E&>(a).b;
+    const int& element = ((const E&)a).v[1];
+    if (part != 30 || element != 7) bad |= 2;
+    const E q(a);
+    const E& either = a.a == 3 ? static_cast<const E&>(a) : q;
+    const E& other = a.a == 4 ? static_cast<const E&>(a) : q;
+    if (either.b != 30 || other.b != 30) bad |= 4;
+    int number = 3;
+    if (((const T&)number).b != 4 || CT(number).b != 4) bad |= 8;
+    W w{1, 2, {3}};
+    if ((int&)w != 2 || (const int&)w != 2 || ((const A&)w).a != 3) bad |= 16;
+    if (((A&)w).a != 1) bad |= 32;  // (its function gives a const A: the object's own bytes)
+    X x{1, 2};
+    if ((const short&)x != 2 || static_cast<const short&>(x) != 2) bad |= 64;
+    H h{1, {{4}, 5}};
+    if (((A&)h).a != 4 || ((const A&)h).a != 4) bad |= 128;
+    if (((const N&)a).n != 3 || ((N&)number).n != 3) bad |= 256;  // (no conversion: the same bytes)
+    int sum = 0;
+    for (int i : (const R&)a) sum += i;
+    for (int i : static_cast<const R&>(a)) sum += i;
+    if (sum != 24) bad |= 512;
+    if (by((const E&)a) != 30 || ge.b != 50 || gs.b != 50) bad |= 1024;
+    return bad;
+}

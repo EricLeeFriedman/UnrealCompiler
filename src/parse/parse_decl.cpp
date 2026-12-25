@@ -857,6 +857,8 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
             bump(p);
         }
         bool known = false;
+        bool seen = false;  // its scope is found
+        const u32 base_first = p->pos;
         if (at_kw(p, Kw::decltype_)) {
             // (The operand kept, for semantic analysis to type: "struct has_load : decltype(test<T>(0)) {}".)
             u32 decltype_tok = p->pos;
@@ -880,6 +882,7 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
                 bool dependent = false;
                 u32 base_scope = qualifier_scope(p, n.decl, &dependent);
                 if (base_scope != 0) {
+                    seen = true;
                     const bool depends = (n.flags & kNameHasTemplateArgs) && tokens_depend(p, name_first, p->pos);
                     // (The explicit specialization these arguments name, where there is one: the scope of the template itself
                     // finds the members of every one, the last declared first.)
@@ -895,6 +898,10 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
             }
         }
         if (!known && class_scope != 0) p->scopes.data[class_scope].flags |= kScopeDependentBase;
+        if (!seen && class_scope != 0) {
+            p->scopes.data[class_scope].reserved |= kScopeUnseenBase;
+            if (!tokens_depend(p, base_first, p->pos)) p->scopes.data[class_scope].reserved |= kScopeUnseenMember;
+        }
         eat(p, Tok::Ellipsis);
         if (!eat(p, Tok::Comma)) break;
     }
@@ -1546,6 +1553,7 @@ bool parse_pointer_operators(Parser* p, bool* any) {
         if (at_ident(p) || k == Tok::ColonColon) {
             // A pointer to member: X::*.
             if (k != Tok::ColonColon && peek(p).kind != Tok::ColonColon && peek(p).kind != Tok::Less) return true;
+            const bool looking = p->tentative != 0;
             Mark mark = look_begin(p);
             NameInfo n = {};
             bool ok = parse_name(p, &n, kNameDeclarator | kNameWantType) && at(p, Tok::ColonColon) && peek(p).kind == Tok::Star;
@@ -1553,9 +1561,17 @@ bool parse_pointer_operators(Parser* p, bool* any) {
                 look_end(p, mark);
                 return true;
             }
+            if (looking) {
+                look_keep(p, mark);
+            } else {
+                // (Read again: looking ahead records nothing of a template argument that is an expression, "D<2>::*".)
+                look_end(p, mark);
+                const u32 node = p->node;
+                if (!parse_name(p, &n, kNameDeclarator | kNameWantType)) return false;
+                p->node = node;
+            }
             bump(p);
             bump(p);
-            look_keep(p, mark);
             *any = true;
             continue;
         }
@@ -3011,6 +3027,9 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
                     NameInfo n = {};
                     ok = parse_name(p, &n, kNameNoGuess);
                     if (!ok) break;
+                    // (One with no name is declared at the last token of its constraint, "template <C<A>>": which is the current one
+                    // where its '>' was split off a ">>".)
+                    first_tok = (cur(p).flags & kPpSplitGreater) ? p->pos : p->pos - 1;
                 } else {
                     bump(p);
                 }

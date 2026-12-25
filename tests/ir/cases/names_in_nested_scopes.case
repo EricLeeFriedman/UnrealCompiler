@@ -1,0 +1,92 @@
+// Which declaration a name finds, where namespaces, using-directives, using-declarations, hidden friends and dependent bases meet.
+// A namespace and its inline namespaces are looked in before what their using-directives name.
+namespace n0 {
+namespace a { int f(...) { return 1; } }
+namespace b {
+int f(int) { return 2; }
+namespace c {
+using namespace a;
+int f(double) { return 3; }
+inline namespace d { int f(char) { return 4; } using b::f; }
+}
+}
+namespace e { using namespace a; inline namespace g { template<class T> int f(T*) { return 5; } struct X { char c[6]; }; } }
+namespace h { struct X { char c[7]; }; }
+namespace e { using namespace h; }
+namespace i { using a::f; using namespace e; }
+static int t1() { return b::c::f('x') * 100 + b::c::f(1.0) * 10 + b::c::f(1); }
+static int t2() { return e::f((int*)0) * 10 + sizeof(e::X); }
+static int t3() { return i::f(1); }
+namespace j { template<class T> int f(T) { return 8; } using namespace e::g; int u() { return f((int*)0); } }
+namespace k { using b::f; inline namespace l { template<class T> int f(T*) { return 9; } } }
+static int t4() { return j::u() * 100 + j::f((int*)0) * 10 + k::f(1) + k::f((int*)0); }
+}
+// What a using-directive names counts as declared in the nearest namespace around both.
+namespace n1 {
+namespace m { struct X { char c[9]; }; int f(int) { return 1; } typedef int Y[8]; constexpr int k = 7; }
+namespace n {
+struct X { char c[2]; };
+int f(long) { return 3; }
+constexpr int k = 4;
+namespace o {
+using namespace m;
+int u1() { return sizeof(X) * 1000 + f(1) * 100 + k * 10 + (sizeof(Y) == 32); }
+namespace p { using namespace o; int u2() { return sizeof(X) * 10 + (f)(1); } }
+}
+}
+static int t1() { return n::o::u1(); }
+static int t2() { return n::o::p::u2(); }
+}
+// A using-declaration in a block is where the lookup stops, the arguments' namespaces aside.
+namespace n2 {
+namespace a { int f(char) { return 1; } struct S {}; int g(...) { return 2; } }
+namespace b { int f(double) { return 3; } struct U { friend int g(U) { return 5; } }; }
+int f(unsigned) { return 6; }
+template<class T> int g(T) { return 7; }
+static int t1() { using a::f; return f(3u); }
+static int t2() { using a::f; using b::f; return f(1.0) * 10 + f('c'); }
+static int t3() { using a::g; return g(1) * 10 + g(b::U()); }
+template<class T> struct H { T v; int f() { using ::n2::a::f; return f(v); } int g() { using b::f; using a::f; return f(v); } };
+static int t5() { using a::g; return (g)(b::U()) * 10 + (g)(1); }
+static int t4() { H<char> c = {'c'}; H<double> d = {1.0}; return c.f() * 100 + c.g() * 10 + d.g(); }
+}
+// A function declared only as a friend does not stop the lookup, whether or not the call finds it.
+namespace n3 {
+int f(...) { return 1; }
+template<class T> int g(T) { return 2; }
+namespace a {
+struct S { friend int f(S) { return 3; } friend int g(S) { return 4; } };
+int t1(S* s) { return f(s) * 1000 + f(*s) * 100 + g(s) * 10 + g(*s); }
+int u2() { S s; return t1(&s); }
+}
+static int t2() { return a::u2(); }
+}
+// A base that depends on the template's parameters is looked in last, for a function nothing else can be called as.
+namespace n4 {
+namespace a { struct S {}; int f(S) { return 1; } struct R {}; }
+int g(a::S) { return 2; }
+struct B { int f(a::S) { return 3; } int f(a::R) { return 4; } static int g(int) { return 5; } int g(a::S) { return 6; } };
+template<class T> struct M : T {
+int s() { return f(a::S()) * 1000 + f(a::R()) * 100 + g(a::S()) * 10 + g(7); }
+};
+struct E : B { using B::f; };
+static int t1() { M<B> m; M<E> e; return m.s() * 2 + e.s(); }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n1::t1());
+    h = add(h, n1::t2());
+    h = add(h, n2::t1());
+    h = add(h, n2::t2());
+    h = add(h, n2::t3());
+    h = add(h, n2::t4());
+    h = add(h, n2::t5());
+    h = add(h, n3::t2());
+    h = add(h, n4::t1());
+    return static_cast<int>(h & 0x7fffffffu);
+}

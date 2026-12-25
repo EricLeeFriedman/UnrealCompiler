@@ -160,33 +160,46 @@ started). Before measuring compile times, run a round without `--incremental`.
 ## The compiler the timings are measured with
 
 Compile times for the headline come from the shipping build of our compiler: Release with
-link-time optimization (`build.py --lto`) and profile-guided optimization
-trained on the editor's unity files. `tools/bench/pgo.py` builds it in one go:
+link-time optimization (`build.py --lto`) and profile-guided optimization. `tools/bench/pgo.py` builds it in one go, and
+that is how the published package is built:
 
 ```
-python tools/bench/pgo.py --build-dir build/shipping-pgo --jobs train-jobs.txt [--windows-root R] \
-    [--compiler clang-cl --llvm-profdata <LLVM>/bin/llvm-profdata.exe]
+python tools/bench/pgo.py --build-dir build/shipping-pgo [--compiler clang-cl] [--jobs train-jobs.txt]
 ```
 
-It builds the instrumented `ucc-frontend` (`build.py --pgo generate`), runs it on the training compiles with
-`--ir --no-debug-info` as the build does, then builds again from what it wrote (`--pgo use`):
+It builds an instrumented `ucc-frontend` and `ucc-backend` (`build.py --pgo generate`), compiles the training files with them,
+then builds everything again from what they wrote (`--pgo use`):
 
+- The training files are public ones that the repository has: half of our own sources, the cases of `tests/ir/cases`, and
+  `tools/bench/pgo_training.cpp`, which uses the standard library as large programs do. So each release records its
+  own profile, of the code it is made from, and nothing recorded is kept that could be out of date. `--jobs` trains on other files.
 - clang and clang-cl merge their `.profraw` files with `llvm-profdata`, which must come from the
   same LLVM as the compiler.
 - MSVC (`/GENPROFILE`, then `/USEPROFILE`) and gcc read their `.pgc` and `.gcda` files where the
   training left them, in the same build directory.
 
+A profile changes only how our compiler itself is laid out and inlined, not what it writes: the modules and objects are the same bytes.
+
 `tools/bench/time_jobs.py` then times builds against each other on other compiles, the same
 compiles for each build, and checks that their IR is byte-identical. Train and evaluate on
 different files.
 
-Measured on Linux (gcc 13; this machine's clang has no profile runtime): trained on 60 of the 179
-runnable editor unity files and evaluated on the other 119, LTO+PGO took 251 s against 269 s for
-LTO alone (−6.5%), with identical IR. `-march=x86-64-v3` (AVX2) on top gained 1.5%, within the
-noise, so build.py leaves it out.
+Measured on Linux (clang 18, ThinLTO, processor time) on Unreal Engine 5.8 editor unity files, none of them trained on: 14
+for the frontend and 36 modules for the optimizer and code generator, with identical modules and objects.
 
-The published package ([packaging.md](packaging.md)) is built by clang-cl with `--lto` and without a
-profile. On a GitHub Windows runner, compiling our own 78 source files (the least of 3 runs, our
+| Profile | Frontend | Optimizer and code generator |
+|---|---|---|
+| none | 14.4 s | 20.4 s |
+| of our public files, as the package has it | 13.3 s (−7%) | 19.3 s (−6%) |
+
+With the checks that `ucc.exe` makes of source files (`--check-sources`), which the training makes too, the same 14 files
+took 18.1 s without the profile and 16.1 s with it (−11%).
+
+Training on nine engine unity files instead gave the frontend 9%, against 8% for our public files in the same run.
+`-march=x86-64-v3` (AVX2) on top gained 1.5% with gcc, within the noise, so build.py leaves it out.
+
+The published package ([packaging.md](packaging.md)) is built by clang-cl with `--lto` and a profile.
+On a GitHub Windows runner, compiling our own 78 source files (the least of 3 runs, our
 frontend alone):
 
 | Built by | Frontend |
@@ -196,10 +209,7 @@ frontend alone):
 | clang-cl, `--lto` | 4.70 s |
 | clang-cl, `--lto` and PGO trained on the same 78 files | 4.26 s |
 
-The last one is flattered by being trained on what it is timed with. With gcc on Linux, a profile
-trained on our own sources did not make the Unreal files faster (32 files, 3% slower than no
-optimization at link time and no profile), and the editor's sources cannot be used in public CI, so
-the package has none.
+The last one is flattered by being trained on what it is timed with; the table before it is not.
 
 `tools/bench/llvm_ab.py` times the LLVM step itself with two or more clang builds on the same
 modules (the largest of a build's `<work>/ll`), in turns, and checks their objects are the same

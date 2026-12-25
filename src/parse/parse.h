@@ -191,7 +191,9 @@ enum class NodeKind : u8 {
     Compound,         // extra: its "}"
     Null,
     DeclStmt,      // declarations [ref, extra) of Parser::decls were made by it; it has no
-                   // children, and `last` is the declaration its own are written inside
+                   // children, and `last` is the declaration its own are written inside. `op` 1: a
+                   // static_assert, which declares nothing: ref and extra are both its index in
+                   // Parser::static_asserts
     Label,
     Case,          // the value (two for a GNU range), then the statement
     Default,
@@ -255,6 +257,11 @@ enum : u8 {
     kScopeAccessMask = 3 << 6,
 };
 
+// Scope::reserved of a class: bases whose scope the parser does not have, "T" and "typename T::Base", which only semantic analysis
+// can look in, once it knows an instance's.
+inline constexpr u16 kScopeUnseenBase = 1;    // the class has such a base, itself or through its bases
+inline constexpr u16 kScopeUnseenMember = 2;  // and an unqualified name written in it may be a member of one: a base that does not
+                                              // depend on the parameters of a template the class is in, [temp.dep]/3
 // Scope::reserved of a lambda's parameter scope.
 inline constexpr u16 kScopeOfLambda = 2;
 inline constexpr u16 kScopeOfRequires = 3;  // the parameters of a requires-expression
@@ -309,6 +316,15 @@ struct NameRival {
     u32 other;
 };
 UC_ASSERT_PLAIN_DATA(NameRival);
+
+// An unqualified name written in a class with a base the parser cannot look in (kScopeUnseenMember) and found further out, or in no
+// scope: "g" in "struct Mix<Base> : Base {}; struct D : Mix<Base> { int f() { return g(); } };" with a g() of the namespace's. Semantic
+// analysis looks in the class of scope `cls`, and in those around it, first.
+struct OutsideName {
+    u32 tok;
+    u32 cls;
+};
+UC_ASSERT_PLAIN_DATA(OutsideName);
 
 struct ParseStats {
     u64 tokens;
@@ -474,6 +490,12 @@ struct PackChange {
     u32 value;
 };
 UC_ASSERT_PLAIN_DATA(PackChange);
+// The sema warnings (kWarn bits) that are off from token `tok` on.
+struct DiagChange {
+    u32 tok;
+    u64 off;
+};
+UC_ASSERT_PLAIN_DATA(DiagChange);
 
 // The scopes a name is declared in, the first three of them, and how many there are: most names
 // are declared in one or two scopes, and an unqualified lookup asks every scope around it.
@@ -522,6 +544,8 @@ struct Parser {
     Array<StaticAssertNote> static_asserts;
     Array<u32> skipped_groups;      // the first tokens, "(", of the __if_exists and __if_not_exists whose groups were stepped over
     Array<NameRival> rivals;
+    Array<OutsideName> outside_names;
+    u32 lookup_unseen;              // the innermost class with kScopeUnseenMember the last unqualified lookup left without finding the name
     Array<u32> guesses;             // the first tokens a guess was made at, for looking into them
     // For semantic analysis:
     Arena ref_arena;                // tok_ref alone, likewise
@@ -550,11 +574,11 @@ struct Parser {
                                     //   on the classes after it (0: best_case, the class's own)
     Array<PackChange> vtordisps;    // #pragma vtordisp, in token order: its mode + 1
     Array<u32> pragma_unused;       // the identifiers named by #pragma unused(a, b), or in an unread __if_exists statement
-    Array<PackChange> diag_changes; // #pragma clang/GCC diagnostic and MSVC warning, in token order: the warnings turned off
-                                    //   after it (bit 0: -Wdeprecated-declarations, C4996)
-    u32 diag_off;                   // the same after the tokens taken so far, and what pushes kept
+    Array<DiagChange> diag_changes; // #pragma clang/GCC diagnostic and MSVC warning, in token order: the warnings turned off
+                                    //   after it (kWarn bits; MSVC's C4996 is -Wdeprecated-declarations)
+    u64 diag_off;                   // the same after the tokens taken so far, and what pushes kept
     u32 diag_depth;
-    u32 diag_stack[32];
+    u64 diag_stack[32];
     Array<PackChange> optimize_changes; // #pragma clang optimize off and MSVC's optimize("", off), in token order: 1, functions
                                     //   defined after it are not optimized (bit 0 clang's, bit 1 MSVC's)
     u32 optimize_off;               // the same after the tokens taken so far
@@ -651,12 +675,17 @@ Str parse_print_declarations(Parser* p, Arena* arena, bool kinds);
 // nothing; and about each DeclStmt, for what follows that word.
 // (And before the condition of a statement or of "c ? a : b", with that node and this bit.)
 const u32 kBodyCondition = 0x80000000u;
+// (And with this bit for one inside an operand that is not evaluated, "noexcept(f())".)
+const u32 kBodyUnevaluated = 0x40000000u;
 using BodyAnnotation = Str (*)(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch);
-Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullptr, void* context = nullptr, const u8* wanted = nullptr);
 // Which branch of the "if constexpr" at `node` is taken: 1 the first, 2 the other (or none,
 // if it has no else), 0 if that is not known. The branch not taken is written as clang has it
 // in an instance, as an empty "Compound", and the function is asked nothing about what is in it.
+// 3 and 4 are the same two for a function that is no template: both branches are written and asked
+// about, the one not taken as an operand that is not evaluated. 5: neither is known to be taken, and both are such operands.
 using BodyBranch = int (*)(void* context, u32 node, u32 function);
+Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullptr, void* context = nullptr, const u8* wanted = nullptr,
+                       BodyBranch branch = nullptr);
 // The same line for one function that has a body, whatever it is inside.
 Str parse_print_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annotate, void* context, BodyBranch branch = nullptr);
 
@@ -664,8 +693,8 @@ Str parse_print_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annot
 void parse_token_place(Parser* p, u32 tok, Str* file, u32* line);
 // The same, but for a token that a macro's body has, where the macro was used: what a debugger steps to.
 void parse_token_use(Parser* p, u32 tok, Str* file, u32* line);
-// The warnings #pragma diagnostic / #pragma warning have turned off at token `tok` (bit 0: -Wdeprecated-declarations).
-u32 parse_warnings_off_at(const Parser* p, u32 tok);
+// The warnings #pragma diagnostic / #pragma warning have turned off at token `tok`, as kWarn bits.
+u64 parse_warnings_off_at(const Parser* p, u32 tok);
 
 // Whether a function defined at token `tok` is one "#pragma clang optimize off" (Unreal's UE_DISABLE_OPTIMIZATION) or
 // "#pragma optimize("", off)" says not to optimize.

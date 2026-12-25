@@ -1,0 +1,17 @@
+// A requires-expression is false where no built-in operator or member takes the operands: "x.q" of an array or a
+// pointer to member, "x + 1" of a pointer to member, "x + x" of arrays.
+struct c_b {};
+template <class X> int c_member() {
+    if constexpr (requires(X x) { x.q; }) return 1; else return 2;
+}
+template <class X> int c_add_one() {
+    if constexpr (requires(X x) { x + 1; }) return 1; else return 2;
+}
+template <class X> int c_add_self() {
+    if constexpr (requires(X x) { x + x; }) return 1; else return 2;
+}
+
+int run() {
+    return c_member<int[3]>() + c_member<const int(&)[3]>() * 10 + c_member<int c_b::*>() * 100 + c_add_one<int c_b::*>() * 1000 +
+           c_add_one<int[3]>() * 10000 + c_add_self<int[3]>() * 100000 + c_add_self<int*>() * 1000000 + c_add_self<int>() * 10000000;
+}

@@ -1,0 +1,15 @@
+// Class template argument deduction: a constructor template that takes the arguments exactly is chosen over a
+// constructor that converts them.
+template <class T> struct c_s {
+    int k = 0;
+    c_s(long, T&&) : k(1) {}
+    template <class X> c_s(T, X) : k(4) {}
+};
+template <class A> int c_which(c_s<A>) { return int(sizeof(A)); }
+
+int run() {
+    int x = 0;
+    c_s a(x, 'a');
+    c_s b(2L, 'a');
+    return c_which(a) * 10 + a.k + (c_which(b) * 10 + b.k) * 100;
+}

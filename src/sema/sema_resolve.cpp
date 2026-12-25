@@ -1328,15 +1328,15 @@ static QualType apply_type_transform(Sema* s, Str name, QualType operand) {
     const bool is_ref = ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef;
     QualType referred = is_ref ? canonical(s, ct.a) : whole;
     const Type rt = canonical_type(s, referred);
-    if (is("__remove_const")) return whole & ~kQualConst;
-    if (is("__remove_volatile")) return whole & ~kQualVolatile;
-    if (is("__remove_cv")) return whole & ~(kQualConst | kQualVolatile);
+    if (is("__remove_const")) return without_quals(s, whole, kQualConst);
+    if (is("__remove_volatile")) return without_quals(s, whole, kQualVolatile);
+    if (is("__remove_cv")) return without_quals(s, whole, kQualConst | kQualVolatile);
     if (is("__remove_reference") || is("__remove_reference_t")) return referred;
-    if (is("__remove_cvref")) return referred & ~(kQualConst | kQualVolatile);
-    if (is("__remove_pointer")) return rt.kind == TypeKind::Pointer ? canonical(s, rt.a) : referred;
-    if (is("__remove_extent")) return rt.kind == TypeKind::Array ? canonical(s, rt.a) : referred;
+    if (is("__remove_cvref")) return without_quals(s, referred, kQualConst | kQualVolatile);
+    if (is("__remove_pointer")) return ct.kind == TypeKind::Pointer ? canonical(s, ct.a) : whole;
+    if (is("__remove_extent")) return ct.kind == TypeKind::Array ? canonical(s, ct.a) : whole;
     if (is("__remove_all_extents")) {
-        QualType x = referred;
+        QualType x = whole;
         for (u32 steps = 0; steps < 16 && type_of(s, x).kind == TypeKind::Array; ++steps) x = canonical(s, type_of(s, x).a);
         return x;
     }
@@ -1353,7 +1353,10 @@ static QualType apply_type_transform(Sema* s, Str name, QualType operand) {
     }
     if (is("__decay")) {
         if (rt.kind == TypeKind::Array) return type_pointer(s, canonical(s, rt.a));
-        if (rt.kind == TypeKind::Function) return type_pointer(s, referred);
+        if (rt.kind == TypeKind::Function) {
+            // (One no pointer can point to, "int(int) const", is itself.)
+            return rt.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue) ? referred : type_pointer(s, referred);
+        }
         return referred & ~(kQualConst | kQualVolatile);
     }
     if (is("__make_signed") || is("__make_unsigned")) {
@@ -1846,6 +1849,7 @@ bool member_pointer_at(Reader* r, u32* cls_end, u32* after) {
     u32 t = r->pos;
     if (tok_is(s, t, Tok::ColonColon)) ++t;
     while (t < r->end) {
+        if (kw_at(s, t) == Kw::template_ && t + 1 < r->end) ++t;
         if (!is_name_token(tok_at(s, t))) return false;
         ++t;
         if (t < r->end && tok_is(s, t, Tok::Less)) {
@@ -2160,9 +2164,12 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
         Kw k = kw_of(tok);
         if (tok.kind == Tok::Star) {
             ++r->pos;
-            // (A pointer to a function with a qualifier, "void() const": no type, in a substitution a failure.)
+            // (A pointer to a function with a qualifier, "void() const", or to a reference, "T*" of a T that is one: no type, in a
+            // substitution a failure. The latter not in a pattern a pack is expanded in, as below; outside a substitution it is kept, for
+            // the check of declarations to report.)
             const Type& pointee = canonical_type(s, base);
-            if (!is_unresolved(s, base) && pointee.kind == TypeKind::Function && (pointee.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue))) {
+            const bool to_ref = (r->env.inst != 0 || s->pack_subs.count != 0) && (pointee.kind == TypeKind::LValueRef || pointee.kind == TypeKind::RValueRef) && !tok_is(s, r->pos, Tok::Ellipsis);
+            if (!is_unresolved(s, base) && (to_ref || (pointee.kind == TypeKind::Function && (pointee.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue))))) {
                 base = type_unresolved(s, Why::Substitution, t);
                 read_pointer_quals(r);
                 continue;

@@ -384,7 +384,6 @@ SemaCXX/attr-extension-diags.cpp
 SemaCXX/attr-nodebug.cpp
 SemaCXX/attr-notail.cpp
 SemaCXX/bitfield.cpp
-SemaCXX/bool-increment-SFINAE.cpp
 SemaCXX/builtin-exception-spec.cpp
 SemaCXX/builtin-ptrtomember-overload.cpp
 SemaCXX/builtin-std-move-nobuiltin.cpp

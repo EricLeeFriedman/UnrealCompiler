@@ -27,7 +27,9 @@ constexpr u32 MOST_INSTS = 32;  // in a block that asks
 
 // The register that argument `o`, of type `t`, comes in, or NO_REG when it is something else, or not so simple.
 Reg comes_in(FnCg* c, Operand o, TypeId t) {
-    if (!is_value(o) || op_payload(o) - 1 >= min_of(c->f->arg_count, 4u) || c->insts[op_payload(o) - 1].type != t) return NO_REG;
+    if (!is_value(o) || op_payload(o) - 1 >= min_of(c->f->arg_count, 4u)) return NO_REG;
+    const TypeId is = c->insts[op_payload(o) - 1].type;
+    if (is != t && !((is == T_PTR && t == T_I64) || (is == T_I64 && t == T_PTR))) return NO_REG;
     const u32 n = op_payload(o) - 1;
     for (u32 k = 0; k <= n; k++) {
         const Inst& arg = c->insts[k];

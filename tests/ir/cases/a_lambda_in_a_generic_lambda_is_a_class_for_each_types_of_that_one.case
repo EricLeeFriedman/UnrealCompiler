@@ -1,0 +1,26 @@
+// A lambda inside a lambda with "auto" parameters is a class for each call of that one, and what is made for it (a function
+// template's instance, a static variable) is named by those types: the same in every file, for the linker keeps one of a name.
+template <class F> __declspec(noinline) int call(F&& f) { return f(1); }
+template <class G> __declspec(noinline) int twice(G g) { return g('a') * 1000 + g(1.0); }
+inline auto shared = [](auto x) { return call([x](int i) { return (int)sizeof(x) * 17 + i; }); };
+static auto own = [](auto x) { return call([x](int i) { return (int)sizeof(x) * 19 + i; }); };
+template <class T> inline auto of = [](auto x) {
+  return call([x](int i) { static int n = (int)sizeof(T) * 100; n += i; return n + (int)sizeof(x); });
+};
+struct M {
+  int made = twice([](auto x) { return call([x](int i) { return (int)sizeof(x) * 3 + i; }); });
+};
+inline int defaulted(int k = twice([](auto x) { return call([x](int i) { return (int)sizeof(x) * 5 + i; }); })) { return k; }
+inline int written(int w) {
+  auto g = [w](auto x, auto... more) {
+    return call([x, w](int i) { return (int)sizeof(x) * 10 + w + i; }) + call([=](int i) { static int n; n += i; return n * 100 + (int)(sizeof(more) + ... + 0); });
+  };
+  return g('a') + g(1.0) * 3 + g('a', 2) * 5 + g(1.0, 'c', 2.0) * 7;
+}
+int run() {
+  int r = shared('a') + shared(1.0) * 3 + own('a') * 5 + own(1.0) * 7;
+  r = r * 3 + of<int>('a') + of<int>(1.0) * 3 + of<char>('a') * 5 + of<int>('b') * 7;
+  r = r * 3 + M().made;
+  r = r * 3 + defaulted();
+  return r * 3 + written(2) + written(3);
+}

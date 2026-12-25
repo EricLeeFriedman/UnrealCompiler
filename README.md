@@ -32,7 +32,8 @@ runs a UBT build's whole action list with whatever compiler the build uses
   and writes the COFF object with its unwind tables and CodeView debug info.
 - **Fallbacks** keep every build completing. LLVM's `-O2` backend, from the bundled clang-cl
   package, still compiles Shipping builds and any module our backend can't take. Any file our
-  frontend can't finish goes to the bundled clang-cl for a full compile. Objects from all three
+  frontend can't finish goes to the bundled clang-cl for a full compile, and so does a source file it
+  finds an error or a warning in, so the messages you see are clang's. Objects from all three
   routes link together.
 - **Linking** is UBT's own link actions, run with LLVM's `lld-link.exe` from the same package.
 

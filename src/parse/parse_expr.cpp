@@ -366,7 +366,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
         if (!expect(p, Tok::ColonColon, "expected '::' after __super")) return false;
         qualified = true;
         dependent = true;
-    } else if ((mode & (kNameWantType | kNameDeclarator)) != 0 && at_kw(p, Kw::decltype_) && !(mode & kNameAfterDependent)) {
+    } else if ((mode & (kNameWantType | kNameDeclarator | kNameMember)) != 0 && at_kw(p, Kw::decltype_) && !(mode & kNameAfterDependent)) {
         // "typename decltype(x)::type", or "friend void decltype(x)::f()". (The operand is parsed, and kept for the type, as
         // "decltype(x)::type" without "typename" is.)
         u32 decltype_tok = p->pos;
@@ -546,6 +546,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
             }
             // Also while looking ahead: a reading that is kept with look_keep is not parsed again.
             p->tok_ref.data[out->name_tok] = decl;
+            if (decl != 0 && !qualified && p->lookup_unseen != 0 && !(mode & (kNameDeclarator | kNameTag))) note_outside_name(p, name, out->name_tok, p->lookup_unseen);
             if (decl != 0 && !(mode & (kNameDeclarator | kNameTag))) {
                 const NameFilter filter = at(p, Tok::ColonColon) ? NameFilter::BeforeScope : (mode & kNameNamespace) ? NameFilter::Namespace : NameFilter::None;
                 note_name_rivals(p, name, out->name_tok, decl, qualified ? ctx : 0, filter);
@@ -1859,7 +1860,11 @@ bool parse_lambda(Parser* p) {
             ok = parse_type_id(p, DeclCtx::TypeOnly);
             p->scope = saved_scope;
         } else if (at_kw(p, Kw::requires_)) {
+            // (It may name the parameters, "[](auto& a) requires requires { a.f(); } {...}".)
+            u32 saved_scope = p->scope;
+            if (d.proto_scope != 0) p->scope = d.proto_scope;
             ok = parse_requires_clause(p);
+            p->scope = saved_scope;
         } else {
             break;
         }

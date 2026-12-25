@@ -1,0 +1,286 @@
+template <class A, class B>
+inline constexpr bool sm = __is_same(A, B);
+using nul = decltype(nullptr);
+template <class T>
+T&& d1(int);
+template <class T>
+T d1(long);
+template <class T>
+decltype(d1<T>(0)) dv() noexcept;
+template <class A, class B>
+concept conv = __is_convertible(A, B) && requires { static_cast<B>(dv<A>()); };
+template <class A, class B>
+int cc() {
+    return conv<A, B> * 8 + conv<const A, B> * 4 + conv<A, const B> * 2 + conv<const A, const B> + 16 * __is_convertible(A, B);
+}
+template <class A, class... B>
+int ct() {
+    return __is_constructible(A, B...) * 2 + __is_nothrow_constructible(A, B...);
+}
+class NCq {
+    NCq(NCq&);
+
+   public:
+    NCq();
+};
+class NCr {
+   public:
+    NCr();
+
+   private:
+    NCr(const NCr&);
+};
+struct NCs {
+    NCs(NCs&) = delete;
+};
+struct NCt {
+    NCt(const NCt&) = delete;
+    NCt(NCt&&) = default;
+};
+struct NCu {
+   protected:
+    NCu(const NCu&);
+};
+template <class T>
+struct ET {
+    explicit operator T();
+};
+struct ER {
+    explicit operator int&();
+};
+struct ECR {
+    explicit operator const int&();
+};
+struct IT {
+    operator int();
+};
+struct EX {
+    explicit operator int&&();
+};
+struct na {
+    na& operator=(const na&) = delete;
+};
+struct pa {
+   private:
+    pa& operator=(const pa&);
+};
+struct im {
+    im& operator=(im&&) = default;
+};
+struct ok {};
+struct ra {
+    int& r;
+};
+struct ka {
+    const int k = 1;
+};
+struct ma {
+    na n;
+};
+template <class T, class = void>
+inline constexpr bool ca = false;
+template <class T>
+inline constexpr bool ca<T, decltype((void)(dv<T&>() = dv<const T&>()))> = true;
+template <class T>
+using ca_t = decltype(dv<T&>() = dv<T const&>());
+template <class T, template <class> class O, class = void>
+struct det {
+    enum { value = 0 };
+};
+template <class...>
+using vt = void;
+template <class T, template <class> class O>
+struct det<T, O, vt<O<T>>> {
+    enum { value = 1 };
+};
+template <class T>
+int ass() {
+    return ca<T> + 2 * det<T, ca_t>::value + 4 * __is_assignable(T&, const T&) + 8 * __is_assignable(T&, T) + 16 * __is_assignable(T, T);
+}
+template <class T>
+struct ND {
+    ~ND() noexcept(sm<T, int>);
+};
+template <class T>
+struct NE {
+    NE() noexcept(sizeof(T) == 4);
+    ~NE() noexcept(false);
+};
+struct HN {
+    ND<double> d;
+};
+struct HI {
+    ND<int> d;
+};
+struct ON {
+    ~ON() noexcept(sizeof(int) == 5);
+};
+struct SI {
+    long long a, b;
+    friend bool operator==(const SI&, const SI&) = default;
+};
+struct SJ {
+    int a;
+    bool operator==(const SJ&) const = default;
+};
+struct SK {
+    SI i;
+    bool operator==(const SK&) const = default;
+};
+struct TE {
+    bool operator==(const TE&) const;
+};
+struct SL {
+    TE t;
+    bool operator==(const SL&) const = default;
+};
+template <class T>
+int ne() {
+    const T* a = 0;
+    return noexcept(*a == *a) + 2 * noexcept(*a != *a);
+}
+struct A {
+    double d;
+    char f0();
+    char f1() const;
+    char f2(int) volatile;
+    char f3(int, int) const volatile;
+};
+struct S2 {};
+template <class M>
+struct mf {
+    M m;
+    template <class... A>
+    auto operator()(A&&... a) const -> decltype(inv(m, static_cast<A&&>(a)...));
+};
+template <class M, class O, class... As>
+auto inv(M m, O&& o, As&&... a) -> decltype((static_cast<O&&>(o).*m)(static_cast<As&&>(a)...));
+template <class M, class O>
+auto inv(M m, O&& o) -> decltype(static_cast<O&&>(o).*m);
+template <class M, class O, class... As>
+auto inv(M m, O&& o, As&&... a) -> decltype(((*static_cast<O&&>(o)).*m)(static_cast<As&&>(a)...));
+template <class M, class O>
+auto inv(M m, O&& o) -> decltype((*static_cast<O&&>(o)).*m);
+template <class F, class... A>
+concept cal = requires(F f) { f(dv<A>()...); };
+template <class V, class F, class... A>
+inline constexpr bool cbv = false;
+template <class F, class... A>
+inline constexpr bool cbv<decltype((void)dv<F>()(dv<A>()...)), F, A...> = true;
+template <class F, class... X>
+int cl() {
+    return cbv<void, F, A, X...> + 2 * cbv<void, F, const A, X...> + 4 * cbv<void, F, A&, X...> + 8 * cbv<void, F, const A&, X...> + 16 * cbv<void, F, A*, X...> +
+           32 * cbv<void, F, const A*, X...> + 64 * cbv<void, F, volatile A&, X...> + 128 * cbv<void, F, volatile A*, X...> + 256 * cbv<void, F, S2*, X...> +
+           512 * cbv<void, F, S2, X...> + 1024 * cbv<void, F, int, X...> + 2048 * cbv<void, F, nul, X...>;
+}
+using F = void();
+using Fc = int(int) const;
+template <class T>
+using Tdec = __decay(T);
+template <class T>
+using Trcv = __remove_cvref(T);
+template <class T>
+using Tap = __add_pointer(T);
+template <class T>
+using Tal = __add_lvalue_reference(T);
+template <class T>
+using Tar = __add_rvalue_reference(T);
+template <class T>
+using Trc = __remove_const(T);
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(__is_array(char[0]));
+    told(__is_bounded_array(int[0]));
+    told((sm<Tdec<Fc>, Fc>));
+    told(sm<Tdec<int(int)&>, int(int)&>);
+    told(sm<Tdec<int(int) noexcept>, int (*)(int) noexcept>);
+    told((sm<Trcv<Fc>, Fc>));
+    told((sm<Tap<Fc>, Fc>));
+    told((sm<Tal<Fc>, Fc>));
+    told((sm<Tar<Fc>, Fc>));
+    told((sm<Trc<Fc>, Fc>));
+    told(cc<F, F&>());
+    told(cc<F&, F&>());
+    told(cc<nul, nul>());
+    told(cc<F, F*>());
+    told(cc<F&, F*>());
+    told(cc<F, F>());
+    told(cc<F&, F&&>());
+    told(cc<NCq&, NCq>());
+    told(cc<NCq, NCq>());
+    told(cc<const NCq&, NCq>());
+    told(cc<NCr&, NCr>());
+    told(cc<const NCr&, NCr>());
+    told(cc<NCr, NCr>());
+    told(cc<NCs&, NCs>());
+    told(cc<NCt&, NCt>());
+    told(cc<NCt, NCt>());
+    told(cc<const NCt, NCt>());
+    told(cc<NCu, NCu>());
+    told(ct<NCq, NCq&>());
+    told(ct<NCr, NCr&>());
+    told(ct<NCr, NCr>());
+    told(ct<NCu, const NCu&>());
+    told(ct<NCt, NCt>());
+    told(ct<const int&, ET<int>>());
+    told(ct<int&, ET<int>>());
+    told(ct<int&&, ET<int>>());
+    told(ct<int, ET<int>>());
+    told(ct<const int&, ER>());
+    told(ct<int&, ER>());
+    told(ct<int&, ER&>());
+}
+static void part1() {
+    told(ct<int&&, ER>());
+    told(ct<const int&, ECR>());
+    told(ct<int&, ECR>());
+    told(ct<const double&, ET<int>>());
+    told(ct<const int&, IT>());
+    told(ct<const double&, IT>());
+    told(ct<int&&, EX>());
+    told(ct<const int&, EX>());
+    told(ct<int&&, ECR>());
+    told(ass<na>());
+    told(ass<pa>());
+    told(ass<im>());
+    told(ass<ok>());
+    told(ass<ra>());
+    told(ass<ka>());
+    told(ass<ma>());
+    told(ass<int>());
+    told(ass<const int>());
+    told(__is_nothrow_destructible(ND<int>));
+    told(__is_nothrow_destructible(ND<double>));
+    told(__is_nothrow_destructible(NE<int>));
+    told(__is_nothrow_destructible(HN));
+    told(__is_nothrow_destructible(HI));
+    told(__is_nothrow_destructible(ON));
+    told(ct<ND<int>>());
+    told(ct<ND<double>>());
+    told(ct<NE<int>>());
+    told(ct<HN>());
+    told(ne<SI>());
+    told(ne<SJ>());
+    told(ne<SK>());
+    told(ne<SL>());
+    told(ne<TE>());
+    told(ne<int>());
+    told(cl<mf<double A::*>>());
+    told(cl<mf<double A::*>, char>());
+    told(cl<mf<char (A::*)()>>());
+    told(cl<mf<char (A::*)()>, int>());
+    told(cl<mf<char (A::*)() const>>());
+    told(cl<mf<char (A::*)(int) volatile>, int>());
+}
+static void part2() {
+    told(cl<mf<char (A::*)(int) volatile>>());
+    told(cl<mf<char (A::*)(int, int) const volatile>, int, int>());
+}
+int run() {
+    part0();
+    part1();
+    part2();
+    return static_cast<int>(answers);
+}

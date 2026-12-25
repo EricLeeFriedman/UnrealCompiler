@@ -60,15 +60,16 @@ Entity entity_of(const BasePlace& base) { return Entity{base.decl, base.inst}; }
 // ---- bases ----------------------------------------------------------------------------------
 
 // The direct bases of class definition `def` in `inst`, read from its base clause.
-static bool read_bases_bound(Sema* s, u32 def, u32 inst, BaseSpec* out, u32 cap, u32* count, Why* why);
+static bool read_bases_bound(Sema* s, u32 def, u32 inst, BaseSpec* out, u32 cap, u32* count, Why* why, bool known_only);
 bool read_bases(Sema* s, u32 def, u32 inst, BaseSpec* out, u32 cap, u32* count, Why* why) {
     // (Of a class of a generic lambda's body, "struct S : Tag<decltype(x)>... {}": with the types of its call.)
     const u32 call_subs = bind_call_subs(s, inst);
-    const bool read = read_bases_bound(s, def, inst, out, cap, count, why);
+    const bool read = read_bases_bound(s, def, inst, out, cap, count, why, false);
     s->pack_subs.truncate(s->pack_subs.count - call_subs);
     return read;
 }
-static bool read_bases_bound(Sema* s, u32 def, u32 inst, BaseSpec* out, u32 cap, u32* count, Why* why) {
+// With `known_only`, without the bases whose types are not known.
+static bool read_bases_bound(Sema* s, u32 def, u32 inst, BaseSpec* out, u32 cap, u32* count, Why* why, bool known_only) {
     *count = 0;
     const DeclSyntax* sx = syntax_or_null(s, def);
     if (sx == nullptr || sx->spec_end == 0) return fail(why, Why::Syntax);
@@ -136,6 +137,7 @@ static bool read_bases_bound(Sema* s, u32 def, u32 inst, BaseSpec* out, u32 cap,
                 type = read_type_name_at(s, &at, name_end, env);
                 pack_end(s, found);
             }
+            if (known_only && (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record)) continue;
             if (is_unresolved(s, type)) return fail(why, unresolved_why(s, type));
             const Type c = canonical_type(s, type);
             if (c.kind == TypeKind::Closure && !is_virtual) {
@@ -296,6 +298,57 @@ void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, 
             find_overridden(s, base, base_inst, fn, out, unknown, depth + 1);
         }
     }
+}
+
+namespace {
+
+// The virtual functions named as `method` that the bases of class definition `cls` show: on each way up, those of the first
+// class that declares the name. False once one of them is hidden by every function of that name in `own`.
+bool finds_hidden(Sema* s, u32 cls, u32 inst, u32 own, u32 name, u32 depth) {
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    Why why = Why::None;
+    if (depth > 64 || !class_bases(s, cls, inst, &bases, &count, &why)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        u32 base = 0;
+        u32 base_inst = 0;
+        if (bases[i].decl == 0 || !class_pattern(s, bases[i].decl, bases[i].inst, &base, &base_inst, &why) || base == cls) continue;
+        const u32 first = member_functions(s, base, name);
+        if (first == 0) {
+            if (finds_hidden(s, base, base_inst, own, name, depth + 1)) return true;
+            continue;
+        }
+        for (u32 at = first; at != 0; at = s->member_fn_list.data[at - 1].next) {
+            const u32 m = s->member_fn_list.data[at - 1].decl;
+            bool unknown = false;
+            if (!(method_facts(s, m, base_inst, &unknown) & kFactVirtual) || unknown) continue;
+            bool overridden = false;
+            for (u32 mine = member_functions(s, own, name); mine != 0 && !overridden && !unknown; mine = s->member_fn_list.data[mine - 1].next) {
+                overridden = same_signature(s, Entity{s->member_fn_list.data[mine - 1].decl, 0}, Entity{m, base_inst}, &unknown);
+            }
+            if (!overridden && !unknown) return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+bool hides_virtual(Sema* s, u32 cls, u32 method) {
+    const u32 name = s->p->decls.data[method].name;
+    // ("using Base::f;" brings the hidden ones back.)
+    for (u32 m = s->p->decls.data[cls].first_child; m != 0; m = s->p->decls.data[m].next) {
+        if (s->p->decls.data[m].name == name && s->p->decls.data[m].kind != DeclKind::Function) return false;
+    }
+    // (One that overrides something itself is meant, as clang takes it.)
+    Temp temp = temp_begin(&s->scratch);
+    Array<Entity> overridden = {};
+    overridden.init(&s->scratch);
+    bool unknown = false;
+    find_overridden(s, cls, 0, Entity{method, 0}, &overridden, &unknown, 0);
+    const bool overrides = overridden.count != 0 || unknown;
+    temp_end(temp);
+    return !overrides && finds_hidden(s, cls, 0, cls, name, 0);
 }
 
 namespace {
@@ -1301,6 +1354,13 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
 }
 
 }  // namespace
+
+u32 independent_bases(Sema* s, u32 def, BaseSpec* out, u32 cap) {
+    u32 count = 0;
+    Why why = Why::None;
+    read_bases_bound(s, def, 0, out, cap, &count, &why, true);
+    return count;
+}
 
 u8 function_facts(Sema* s, u32 fn, u32 inst, bool* unknown) { return method_facts(s, fn, inst, unknown); }
 

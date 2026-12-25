@@ -16,7 +16,6 @@ namespace uc::be {
 
 namespace {
 
-constexpr u32 CALLEE_SAVED = reg_bit(RBX) | reg_bit(RBP) | reg_bit(RSI) | reg_bit(RDI) | reg_bit(R12) | reg_bit(R13) | reg_bit(R14) | reg_bit(R15) | 0xFFC00000u;
 constexpr u32 ALL_GPRS = 0xFFFF & ~(reg_bit(RSP) | reg_bit(RBP)), ALL_XMMS = 0xFFFF0000u;
 constexpr u32 MAX_OPERANDS = 40;
 

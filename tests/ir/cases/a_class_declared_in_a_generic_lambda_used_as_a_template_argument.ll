@@ -53,7 +53,7 @@ L0:
   call void @"?Add@?$Arr@USortable@?1???$?RH@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@AEBHH@Z@@@QEAAXAEBUSortable@?1???$?RH@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@AEBHH@Z@@Z"(ptr %v36, ptr %m1)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m2, ptr align 1 %m3, i64 1, i1 false)
   %t12 = load i8, ptr %m2, align 1
-  call void @"??$Sort@V<lambda_2_1>@?1??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?RH@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@AEBHH@Z@@@QEAAXV<lambda_2_1>@?1??Go@Reg@@QEAAHXZ@@Z"(ptr %v36, i8 %t12)
+  call void @"??$Sort@V<lambda_2_d5048e7b7538a491>@?1??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?RH@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@AEBHH@Z@@@QEAAXV<lambda_2_d5048e7b7538a491>@?1??Go@Reg@@QEAAHXZ@@Z"(ptr %v36, i8 %t12)
   store i32 0, ptr %v39, align 4
   br label %L1
 L1:
@@ -134,7 +134,7 @@ L0:
   call void @"?Add@?$Arr@USortable@?1???$?RJ@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@AEBJH@Z@@@QEAAXAEBUSortable@?1???$?RJ@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@AEBJH@Z@@Z"(ptr %v36, ptr %m1)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m2, ptr align 1 %m3, i64 1, i1 false)
   %t12 = load i8, ptr %m2, align 1
-  call void @"??$Sort@V<lambda_2_2>@?1??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?RJ@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@AEBJH@Z@@@QEAAXV<lambda_2_2>@?1??Go@Reg@@QEAAHXZ@@Z"(ptr %v36, i8 %t12)
+  call void @"??$Sort@V<lambda_2_22f6cb2a5150a7fd>@?1??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?RJ@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@AEBJH@Z@@@QEAAXV<lambda_2_22f6cb2a5150a7fd>@?1??Go@Reg@@QEAAHXZ@@Z"(ptr %v36, i8 %t12)
   store i32 0, ptr %v39, align 4
   br label %L1
 L1:
@@ -233,7 +233,7 @@ L0:
   ret i1 %t4
 }
 
-define linkonce_odr dso_local void @"??$Sort@V<lambda_2_1>@?1??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?RH@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@AEBHH@Z@@@QEAAXV<lambda_2_1>@?1??Go@Reg@@QEAAHXZ@@Z"(ptr %this, i8 %a0) comdat {
+define linkonce_odr dso_local void @"??$Sort@V<lambda_2_d5048e7b7538a491>@?1??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?RH@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@AEBHH@Z@@@QEAAXV<lambda_2_d5048e7b7538a491>@?1??Go@Reg@@QEAAHXZ@@Z"(ptr %this, i8 %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v20 = alloca [1 x i8], align 1
@@ -284,7 +284,7 @@ L4:
   ret void
 }
 
-$"??$Sort@V<lambda_2_1>@?1??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?RH@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@AEBHH@Z@@@QEAAXV<lambda_2_1>@?1??Go@Reg@@QEAAHXZ@@Z" = comdat any
+$"??$Sort@V<lambda_2_d5048e7b7538a491>@?1??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?RH@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@AEBHH@Z@@@QEAAXV<lambda_2_d5048e7b7538a491>@?1??Go@Reg@@QEAAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local void @"?Add@?$Arr@USortable@?1???$?RJ@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@AEBJH@Z@@@QEAAXAEBUSortable@?1???$?RJ@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@AEBJH@Z@@Z"(ptr %this, ptr %a0) comdat {
 L0:
@@ -322,7 +322,7 @@ L0:
   ret i1 %t4
 }
 
-define linkonce_odr dso_local void @"??$Sort@V<lambda_2_2>@?1??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?RJ@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@AEBJH@Z@@@QEAAXV<lambda_2_2>@?1??Go@Reg@@QEAAHXZ@@Z"(ptr %this, i8 %a0) comdat {
+define linkonce_odr dso_local void @"??$Sort@V<lambda_2_22f6cb2a5150a7fd>@?1??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?RJ@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@AEBJH@Z@@@QEAAXV<lambda_2_22f6cb2a5150a7fd>@?1??Go@Reg@@QEAAHXZ@@Z"(ptr %this, i8 %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v20 = alloca [1 x i8], align 1
@@ -373,7 +373,7 @@ L4:
   ret void
 }
 
-$"??$Sort@V<lambda_2_2>@?1??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?RJ@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@AEBJH@Z@@@QEAAXV<lambda_2_2>@?1??Go@Reg@@QEAAHXZ@@Z" = comdat any
+$"??$Sort@V<lambda_2_22f6cb2a5150a7fd>@?1??Go@Reg@@QEAAHXZ@@?$Arr@USortable@?1???$?RJ@<lambda_1>@?1??Go@Reg@@QEAAHXZ@QEBA@AEBJH@Z@@@QEAAXV<lambda_2_22f6cb2a5150a7fd>@?1??Go@Reg@@QEAAHXZ@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

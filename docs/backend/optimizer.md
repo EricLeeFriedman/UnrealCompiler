@@ -1,8 +1,7 @@
 # The optimizer
 
 What stands between our backend's code and LLVM `-O2`'s, and the plan for closing it to the target of
-[speed-benchmarks.md](speed-benchmarks.md): 1.25 times LLVM's time over the counted kernels, no kernel
-over 2 times, at a small part of LLVM's compile time.
+[speed-benchmarks.md](speed-benchmarks.md): no kernel over 1.01 times LLVM's time, at a small part of LLVM's compile time.
 
 ## Where the time goes
 
@@ -63,7 +62,7 @@ The same benchmark with our optimizer (`ours-opt`), and with our optimizer befor
 | Geometric mean, counted | 4.02x | 1.14x | 1.48x | 1.09x |
 
 With the first passes alone `ours-opt` was at 3.11. Vectors in registers, values that have a register only where
-they are live, and loops that test at their end brought it to 1.09 and 1.14 in two runs, inside the gate of 1.25.
+they are live, and loops that test at their end brought it to 1.09 and 1.14 in two runs.
 (The programs run in turn, three rounds, and the best time counts; one after another, a slow moment of the machine
 moved a kernel by a third.) The kernels in parentheses are not counted: there `-O2` makes vector code of plain loops,
 which we do not.
@@ -86,7 +85,8 @@ tables. A function is rewritten by appending a new version of its three ranges a
 mutually recursive functions at a time. When a function is reached, everything it could inline has
 already been made small, so the size that decides inlining is the size that is copied, and no pass
 runs on the same code at two levels. Functions at the same height do not depend on each other and
-can be done at once.
+can be done at once. In a group, those that say `__forceinline` come first, and who is done later takes them in: Unreal's allocator is such a
+group, as what it reports to allocates.
 
 For each function:
 
@@ -126,7 +126,8 @@ For each function:
      loaded from beside each other are one load (`load_whole`). What is written to a slot nothing reads is not written;
    - *bits moved around*: shifts and masks that turn a number around, or its bytes, are one instruction
      (`move_bits`): each byte of an `or` is followed to where it came from, so it does not matter in what order it was written. So is the well-known sum
-     of masks and shifts that counts the ones of a number where the processor may be asked (`count_ones`);
+     of masks and shifts that counts the ones of a number where the processor may be asked (`count_ones`), and the ones below the lowest, or a search for
+     the lowest or highest one, of a number that is not zero there (`find_bit`);
    - *branches*: what a branch found out answers the compares after it (`answer`): the opposite one, one with its operands
      the other way around, one of the same number with another constant. A compare of a phi has an answer when it has the same one on
      every way to it (`answer_on_ways`): a loop over the chain of a hash bucket goes on only with an index that is one, so what was found needs no test. A branch on a known condition goes one way, and blocks no longer reached are never
@@ -170,6 +171,12 @@ compares something itself, because then the branch takes the comparison as it is
 constants whose one use makes another number of it is a phi of those numbers (`compute_before`): a flag that is widened,
 compared and negated to mask something.
 
+**Blocks that do the same** (`join_equal` in `opt_flow.cpp`). Two short blocks whose instructions do the same with the same values, and that go on to the
+same, become one; a branch that chose between them falls away. A program writes such blocks to say something about one of them (a branch hint on
+the way an array grows), and they come out of what is copied into a function twice. It takes 2% of the code out of our own compiler's
+largest file. It is done once for each function, in the first round after ways were copied, because each time costs a look at all its values. A block
+that stops for a debugger stays as it is.
+
 **Ways that are known** (`opt_thread.cpp`). After cleaning, a block of a few instructions that decides where to go on by
 something that is known on the way to it (a phi of constants, a number that says which cleanup it was, a test that was
 made before) is copied to the end of the blocks that know, and each goes where it leads. This is what a `return` or
@@ -190,7 +197,7 @@ numbers (two instructions together, no load, division or call) for at most two p
 instruction (`minss`), also when one of them is a constant. A side may compare two floats, so `x < low ? low : x < high ? x : high` of three variables,
 which chooses one of their addresses, chooses one of their numbers and leaves none in memory. What is made on
 a side that was not taken promises nothing, so it loses its `nsw` and `nuw`. Two tests for some
-bits of a number, the sign being one, are one too: `(f & 1) || (f & 4)`. A choice that is all that is left of a side is sought
+bits of a number, the sign being one, are one too: `(f & 1) || (f & 4)`. A choice whose condition a branch has decided is one of its two values on the way out of the block and in other choices (`on_the_way`), so a flag that is set where a loop is left costs nothing in the loop. A choice that is all that is left of a side is sought
 again, so `x < low ? low : x > high ? high : x` has no branch. Two ranges in one condition (`is letter`, either case) are
 each one test (`join_tests`), and `a != 0 || b != 0` is one test of `a | b`. A load that both sides of a branch start with is made once, before it
 (`load_early`): both ways would have made it, so it cannot fault where neither did.
@@ -256,6 +263,10 @@ way back to its start. An address that is only computed in the loop is known by 
 and else may be anywhere. A block from which no way comes back, as one with a check that fails and ends the program, is not asked. More than 64 writes, and nothing is known.
 The table of a hash map is found once for a lookup and what is done with the element.
 
+**Loaded again after a call** (`pass_call`, `opt_rebuild.cpp`). A number of floating point or a vector that memory is known to hold is loaded again
+when a call lies between, though the call does not write it: a register that calls keep has to be saved and restored whole, which is two more trips to
+memory than the load. This is so for a call that writes nothing, like `sin`, too. When a loop is entered in between, the value stays in its register, as it is saved once for all rounds.
+
 **The same on both ways** (`one_computation`, `opt_rebuild.cpp`). What each way into a block computes from the same operands is computed
 once, where they meet, and needs no phi. When it was the address of a member of a slot, the slot may become values then, so the
 function is rebuilt once more. A block that starts with the pad of a handler or a clean-up keeps its phi: nothing else may come before the pad.
@@ -289,7 +300,9 @@ the instruction that takes it, if there is one; the generator then has one regis
 **Only where it is wanted** (`opt_sink.cpp`). A value whose uses are all behind one block, which only some ways lead to, is computed
 there, before the first of them: arithmetic, and a load over which nothing may write. It is not computed for nothing on the other ways, and does not keep a
 register until then. Not into a loop, and not when it would keep two values in its place. An address a constant distance
-from another (`&Array.Num`) is worked out in each block that needs it, when the other is there anyway. With this and what is said above of remainders
+from another (`&Array.Num`) is worked out in each block that needs it, when the other is there anyway.
+A comparison that a branch asks, and whose answer other blocks want as a number, is made again in those: next to the branch it is only in the flags.
+Where a variable of the thread is (three loads) is found out where it is needed, so it is not kept over a call. With this and what is said above of remainders
 and hash buckets, the main bodies of the functions of 173 of Unreal's modules have 0.6% more instructions than `-O2`'s; it was 2.2%.
 
 In a loop, the step of a counter or a pointer goes behind the last use of what it steps from. `*Text++` has the step first, so both were wanted
@@ -319,7 +332,7 @@ its counter is sure to reach its end (`comes_to_an_end`): that is what is left o
 one number to branch on. A loop's counter that starts at no less than zero and is only added to is never negative (`counts_up`), which
 answers the first of them. That is said of a phi when it is written, so where the counter was still in memory and something
 asks for its sign the function is rebuilt once more (`tests_a_counter`). A phi also says the largest it can be when that is a small number: of what it chooses between, or of a counter
-by the test that ends its loop (`PHI_MOST_SHIFT`). So `check(Index >= 0 && Index < 3)` in a vector's operator goes where the index is a choice of 0, 1 and 2. Some bits of a number that was cut off and widened again are taken from the number itself (`widen_mask`).
+by the test that ends its loop (`PHI_MOST_SHIFT`). So `check(Index >= 0 && Index < 3)` in a vector's operator goes where the index is a choice of 0, 1 and 2. Some bits of a number that was cut off and widened again are taken from the number itself (`widen_mask`), and a small number that has a constant added before it is widened is widened first (`widen_first`).
 
 **Addresses worked out once** (`opt_address.cpp`). An instruction can name a variable and a constant distance from it, but
 not with an index as well: that address takes an instruction of its own, and one kind of port. Such an address becomes a value, made
@@ -329,13 +342,27 @@ one that is named for a single load or store stays where it is, because the inst
 constant distance that an index is added to counts as such an address (`Tables[2][i]`), so the tables of a CRC are read through one register. A
 transform multiplication over two arrays took half the time, and `hash` went from 1.14 to 1.01 times `-O2`'s.
 
+**Far from zero** (`ask_distance` in `opt_lanes.cpp`). `x < -c | x > c` on vectors is `|x| > c`: the sign is taken off with one `and`, and
+one comparison is left. So is `x >= -c & x <= c`. It took `integrate.simd` from 1.05 to 0.95 times `-O2`'s time on the cloud machine.
+
 **Halves wanted twice** (`opt_lanes.cpp`). `movddup` puts 8 bytes from memory in both halves of a register and is no more than a load.
 When a vector of doubles is loaded, and a shuffle takes one half of it twice while something else wants it whole, as the product of two
 quaternions does, it is loaded a second time for these shuffles, and each of them reads memory itself. Nothing may write memory in between.
 
+**Counted shifted** (`opt_scale` in `opt_widen.cpp`). A counter that is only wanted shifted by a constant, as the group of a hash table that is
+wanted times 16, is counted that way: its steps and masks are shifted too, and what it starts with is shifted once before the loop. So one
+register does for the counter and what is made of it. Where a debugger would show the counter it says that the value is not there.
+
+**Fewer at once** (`opt_order.cpp`). A block that wants more numbers and vectors at once than there are registers is put in an order that wants
+fewer, because the code generator takes the program's order and would write some to the frame. The inverse of a matrix, written with vectors, wants
+19 at once in the program's order and 12 in another. The order is searched from the end of the block, with the eight best tails kept side by side, and
+taken when it is at least twice as good. Stores and calls stay in their order and no load moves over one. It is the last pass, and most
+functions have no such block.
+
 **Numbers packed** (`opt_pack.cpp`). What is done alike to two doubles or four floats that lie next to each other is done to all of them at
 once, as `-O2` does: X and Y of a vector of three doubles are loaded, scaled, added and stored in one register, and Z by itself. It starts from
-stores to neighbouring places, those that follow each other most closely first, and from sums of two products, and goes from there to what the
+stores to neighbouring places, those that follow each other most closely first, and from sums of two products (where a block has both, each is tried first,
+and the better one is done: the products may be lanes of what is stored, and may be worth packing only together with it), and goes from there to what the
 values are made of, as long as that is the same operation, loads of neighbouring places, constants, or one value for all. Anything else is put
 together from single numbers. A number that something else wants as well is taken out again. The instructions are counted with and without this, copies of
 registers and loads that are part of an operation included, and it is done when there are fewer. The sum in `x - n * (x | n)` costs more by itself, but it
@@ -354,7 +381,8 @@ finished, as in a function that is copied into another single members are easier
 bytes of them, and to 32 in a round when little is done and there are at most four in a vector: a copy, a fill, bytes made characters of 16 bits
 or the other way, a sum, `a[i] = a[i] * k + b[i]`. How often it goes around has to be known when it starts, from a counter or an address
 that goes to a limit which stays the same. Everything in it is then a number or address that grows by the same amount in each round, something worked out from elements that lie
-next to each other, or a sum of such (also with `&`, `|` or `^`; not of floating-point numbers, whose order matters). Anything else, a call or a second way out
+next to each other, or a sum of such (also with `&`, `|` or `^`; not of floating-point numbers, whose order matters), or a flag that
+a round can only set (`Any |= C > 127`), which is as wide as what it asks about there. Anything else, a call or a second way out
 of the loop among it, and it stays as it is. Numbers that are narrower than the widest take the first part of a register.
 - *What is asked first*: whether there are enough rounds, and for two arrays that nothing is known of whether they are far enough apart: when both go
   on by the same, by a subtraction and one compare. A "no" goes to the loop as it was, which also does the rounds that are left over.
@@ -430,7 +458,7 @@ without our code generator, and a fault can be placed on one side or the other. 
 checked that every value is made before it is used on every way there (`--opt-check` for `compile`).
 
 The files: `opt.cpp` (the order, what is known of functions, what is dropped), `opt_inline.cpp`, `opt_rebuild.cpp`,
-`opt_fold.cpp`, `opt_vector.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_sink.cpp`, `opt_address.cpp`, `opt_compare.cpp`, `opt_lanes.cpp`, `opt_loops.cpp`, `opt_pack.cpp`, `opt_clean.cpp`, `opt_join.cpp`, `opt_tail.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
+`opt_fold.cpp`, `opt_vector.cpp`, `opt_unroll.cpp`, `opt_flow.cpp`, `opt_thread.cpp`, `opt_widen.cpp`, `opt_hoist.cpp`, `opt_sink.cpp`, `opt_address.cpp`, `opt_compare.cpp`, `opt_lanes.cpp`, `opt_loops.cpp`, `opt_order.cpp`, `opt_pack.cpp`, `opt_clean.cpp`, `opt_join.cpp`, `opt_tail.cpp`; `opt_body.h` is what they share. `tests/backend/opt_test.py` runs the small
 modules made for each pass, with each pass off and with several limits.
 
 ## Variables for the debugger
@@ -448,7 +476,7 @@ known from there on. So do the notes of code that is gone, in what comes after i
   `debug_info_test.py` compares it.
 - **A pass that copies code calls `carry_over`**, with the map from old values to new ones. One that changes a value in
   place, so that it is another number, makes it a new one or forgets its notes (`forget_notes`).
-- When in doubt a variable is not known. `variable_test.py` finds what is shown and wrong.
+- When in doubt a variable is not known. `variable_test.py` finds what is shown and wrong, and fails when far fewer are known than now (`--placed`).
 
 Of the variables in 50 of our own source files 77% have a place somewhere; of LLVM's at `-O2`, 69%. It takes 40%
 more time to optimize and generate the code, 28% more for all of the backend, and makes objects a third larger.

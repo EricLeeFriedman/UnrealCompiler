@@ -1,0 +1,54 @@
+// "co_return {a, b};": the object return_value takes, made from the list.
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> {
+  void* p = nullptr;
+  static coroutine_handle from_address(void* a) noexcept { coroutine_handle h; h.p = a; return h; }
+  void* address() const noexcept { return p; }
+  void resume() const { __builtin_coro_resume(p); }
+  bool done() const { return __builtin_coro_done(p); }
+  void destroy() const { __builtin_coro_destroy(p); }
+};
+template <class P> struct coroutine_handle {
+  void* p = nullptr;
+  static coroutine_handle from_promise(P& pr) noexcept { coroutine_handle h; h.p = __builtin_coro_promise(&pr, alignof(P), true); return h; }
+  static coroutine_handle from_address(void* a) noexcept { coroutine_handle h; h.p = a; return h; }
+  operator coroutine_handle<>() const noexcept { return coroutine_handle<>::from_address(p); }
+  void* address() const noexcept { return p; }
+  P& promise() const { return *static_cast<P*>(__builtin_coro_promise(p, alignof(P), false)); }
+  void resume() const { __builtin_coro_resume(p); }
+  bool done() const { return __builtin_coro_done(p); }
+  void destroy() const { __builtin_coro_destroy(p); }
+};
+struct suspend_always { bool await_ready() const noexcept { return false; } void await_suspend(coroutine_handle<>) const noexcept {} void await_resume() const noexcept {} };
+struct suspend_never { bool await_ready() const noexcept { return true; } void await_suspend(coroutine_handle<>) const noexcept {} void await_resume() const noexcept {} };
+}
+struct Pair { int a; int b; };
+static int live = 0;
+struct Held { int v; Held(int v) : v(v) { ++live; } Held(const Held& o) : v(o.v) { ++live; } ~Held() { --live; } };
+static int result = 0;
+static int value_of(const Pair& p) { return p.a * 10 + p.b; }
+static int value_of(const Held& h) { return h.v; }
+static int value_of(long long v) { return (int)v; }
+template <class T> struct Task {
+  struct promise_type {
+    Task get_return_object() { return Task{std::coroutine_handle<promise_type>::from_promise(*this)}; }
+    std::suspend_never initial_suspend() noexcept { return {}; }
+    std::suspend_always final_suspend() noexcept { return {}; }
+    void return_value(T v) noexcept { result = result * 100 + value_of(v); }
+    void unhandled_exception() {}
+  };
+  std::coroutine_handle<promise_type> h;
+};
+Task<Pair> pair(int n) { co_return {n, n + 1}; }
+Task<Pair> nothing() { co_return {}; }
+Task<Held> held(int n) { co_return {n}; }
+Task<long long> number(int n) { co_return {n}; }
+int run() {
+  pair(2).h.destroy();
+  nothing().h.destroy();
+  held(7).h.destroy();
+  number(9).h.destroy();
+  return result + live * 1000000000;
+}

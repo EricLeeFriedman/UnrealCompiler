@@ -1,55 +1,106 @@
 // The warnings sema can report, each off until a -W flag turns it on, as for clang-cl: -W<name>,
-// -Wno-<name> and the groups -Wall, -Wextra, -Weverything and -Wunused. /W0 to /W4 change nothing.
+// -Wno-<name> and the groups -Wall, -Wextra, -Weverything and -Wunused. clang-cl's /W levels are the
+// driver's to read (server/cc_args.cpp).
 // Here, apart from sema.h, so the driver can read the flags without linking sema.
 #ifndef UC_SEMA_WARNINGS_H
 #define UC_SEMA_WARNINGS_H
 
+#include "pp/pp.h"
 #include "base/core.h"
 
 namespace uc {
 
-enum : u32 {
-    kWarnUnusedVariable = 1u << 0,
+enum : u64 {
+    kWarnUnusedVariable = u64{1} << 0,
     // The implicit copy constructor of a class that declares a copy assignment operator or a destructor
     // (not in -Wall here): of one that is user-declared but not user-provided (= default, = delete), and of one user-provided.
-    kWarnDeprecatedCopyDeclared = 1u << 2,
-    kWarnDeprecatedCopyProvided = 1u << 3,
-    kWarnDeprecatedDtorDeclared = 1u << 4,
-    kWarnDeprecatedDtorProvided = 1u << 5,
-    kWarnDeprecatedDeclarations = 1u << 13,  // -Wdeprecated-declarations: a use of what is marked deprecated
+    kWarnDeprecatedCopyDeclared = u64{1} << 2,
+    kWarnDeprecatedCopyProvided = u64{1} << 3,
+    kWarnDeprecatedDtorDeclared = u64{1} << 4,
+    kWarnDeprecatedDtorProvided = u64{1} << 5,
+    kWarnDeprecatedDeclarations = u64{1} << 13,  // -Wdeprecated-declarations: a use of what is marked deprecated
     kWarnDeprecated = kWarnDeprecatedDeclarations | kWarnDeprecatedCopyDeclared | kWarnDeprecatedCopyProvided | kWarnDeprecatedDtorDeclared | kWarnDeprecatedDtorProvided,
-    kWarnImplicitFallthrough = 1u << 1,
-    kWarnIgnoredAttributes = 1u << 7,  // -Wignored-attributes: an attribute put where it does nothing
-    kWarnReturnType = 1u << 9,  // -Wreturn-type: "return;" in a function that returns a value (an error in clang unless this is turned off)
-    kWarnUnusedLabel = 1u << 11,      // -Wunused-label
-    kWarnUnusedParameter = 1u << 12,  // -Wunused-parameter: -Wextra and -Weverything turn it on
-    kWarnNarrowingOff = 1u << 10,  // -Wno-c++11-narrowing (the only one of these that is on without a flag): a list's narrowing is not an error
-    kWarnUnusedValue = 1u << 8,  // -Wunused-value: an expression statement whose value is not used
-    kWarnFormat = 1u << 6,  // -Wformat: printf-like calls
-    kWarnTautologicalCompare = 1u << 15,  // -Wtautological-compare (on in clang, so in -Wall and the harness): a comparison of an object with itself
-    kWarnSignCompare = 1u << 14,  // -Wsign-compare: comparing a signed integer that may be negative with an unsigned one (-Wextra; -Wall in C++)
-    kWarnInaccessibleBase = 1u << 16,  // -Winaccessible-base (on in clang, so in -Wall and the harness): a direct base that is also a base of another base
-    kWarnUnusedResult = 1u << 17,  // -Wunused-result (on in clang): a discarded result marked nodiscard or warn_unused_result
-    kWarnUnusedButSetVariable = 1u << 18,   // -Wunused-but-set-variable: a local that is given values and never read
-    kWarnUnusedButSetParameter = 1u << 19,  // -Wunused-but-set-parameter: the same of a parameter (-Wextra)
-    kWarnUnusedComparison = 1u << 20,  // -Wunused-comparison (on in clang): "x == 1;", a comparison whose result is thrown away
-    kWarnDeleteNonVirtualDtor = 1u << 22,          // -Wdelete-non-abstract-non-virtual-dtor (-Wall): "delete" of a polymorphic class
-    kWarnDeleteAbstractNonVirtualDtor = 1u << 23,  // -Wdelete-abstract-non-virtual-dtor (on in clang)
-    kWarnShadow = 1u << 21,  // -Wshadow: a local or parameter that hides another variable or a member
-    kWarnAll = kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor | kWarnUnusedComparison | kWarnUnusedButSetVariable | kWarnUnusedResult | kWarnUnusedVariable | kWarnFormat | kWarnTautologicalCompare | kWarnInaccessibleBase,  // (-Wall, -Wextra)
-    kWarnEverything = kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor | kWarnShadow | kWarnUnusedComparison | kWarnUnusedButSetVariable | kWarnUnusedButSetParameter | kWarnUnusedResult | kWarnUnusedVariable | kWarnImplicitFallthrough | kWarnDeprecated | kWarnFormat | kWarnIgnoredAttributes | kWarnUnusedValue | kWarnReturnType | kWarnUnusedLabel | kWarnUnusedParameter | kWarnSignCompare | kWarnTautologicalCompare | kWarnInaccessibleBase,
+    kWarnImplicitFallthrough = u64{1} << 1,
+    kWarnIgnoredAttributes = u64{1} << 7,  // -Wignored-attributes: an attribute put where it does nothing
+    kWarnReturnType = u64{1} << 9,  // -Wreturn-type: "return;" in a function that returns a value (an error in clang unless this is turned off)
+    kWarnUnusedLabel = u64{1} << 11,      // -Wunused-label
+    kWarnUnusedParameter = u64{1} << 12,  // -Wunused-parameter: -Wextra and -Weverything turn it on
+    kWarnNarrowingOff = u64{1} << 10,  // -Wno-c++11-narrowing (the only one of these that is on without a flag): a list's narrowing is not an error
+    kWarnUnusedValue = u64{1} << 8,  // -Wunused-value: an expression statement whose value is not used
+    kWarnFormat = u64{1} << 6,  // -Wformat: printf-like calls
+    kWarnTautologicalCompare = u64{1} << 15,  // -Wtautological-compare (on in clang, so in -Wall and the harness): a comparison of an object with itself
+    kWarnSignCompare = u64{1} << 14,  // -Wsign-compare: comparing a signed integer that may be negative with an unsigned one (-Wextra; -Wall in C++)
+    kWarnInaccessibleBase = u64{1} << 16,  // -Winaccessible-base (on in clang, so in -Wall and the harness): a direct base that is also a base of another base
+    kWarnUnusedResult = u64{1} << 17,  // -Wunused-result (on in clang): a discarded result marked nodiscard or warn_unused_result
+    kWarnUnusedButSetVariable = u64{1} << 18,   // -Wunused-but-set-variable: a local that is given values and never read
+    kWarnUnusedButSetParameter = u64{1} << 19,  // -Wunused-but-set-parameter: the same of a parameter (-Wextra)
+    kWarnUnusedComparison = u64{1} << 20,  // -Wunused-comparison (on in clang): "x == 1;", a comparison whose result is thrown away
+    kWarnDeleteNonVirtualDtor = u64{1} << 22,          // -Wdelete-non-abstract-non-virtual-dtor (-Wall): "delete" of a polymorphic class
+    kWarnDeleteAbstractNonVirtualDtor = u64{1} << 23,  // -Wdelete-abstract-non-virtual-dtor (on in clang)
+    kWarnUndef = u64{1} << 24,  // -Wundef: a name that is no macro in "#if", which is then 0 (the preprocessor's)
+    kWarnMacroRedefined = u64{1} << 26,  // -Wmacro-redefined (on in clang)
+    kWarnExtraTokens = u64{1} << 27,     // -Wextra-tokens (on in clang)
+    kWarnReorder = u64{1} << 25,  // -Wreorder-ctor (-Wall): member initializers not in the order of the members
+    kWarnParentheses = u64{1} << 28,  // -Wparentheses (on in clang): "if (a = b)" and a dangling else, of what it holds
+    kWarnShadow = u64{1} << 21,  // -Wshadow: a local or parameter that hides another variable or a member
+    // -Wreturn-stack-address, -Wsizeof-pointer-memaccess, -Wdynamic-class-memaccess, -Wmismatched-new-delete, -Wdivision-by-zero,
+    // -Wshift-count-overflow, -Wstring-plus-int, -Wempty-body (on in clang)
+    kWarnReturnStackAddress = u64{1} << 29,
+    kWarnSizeofPointerMemaccess = u64{1} << 30,
+    kWarnDynamicClassMemaccess = u64{1} << 31,
+    kWarnMismatchedNewDelete = u64{1} << 32,
+    kWarnDivisionByZero = u64{1} << 33,
+    kWarnShiftCountOverflow = u64{1} << 34,
+    kWarnStringPlusInt = u64{1} << 35,
+    kWarnEmptyBody = u64{1} << 36,
+    // -Winfinite-recursion, -Wself-assign, -Wrange-loop-construct, -Woverloaded-virtual (-Wall)
+    kWarnInfiniteRecursion = u64{1} << 37,
+    kWarnSelfAssign = u64{1} << 38,
+    kWarnRangeLoopConstruct = u64{1} << 39,
+    kWarnOverloadedVirtual = u64{1} << 40,
+    // -Wunreachable-code; and, under -Wunreachable-code-aggressive alone, a "break" or a "return" never reached
+    kWarnUnreachableCode = u64{1} << 41,
+    kWarnUnreachableJump = u64{1} << 42,
+    // (The parts of -Wparentheses that have flags of their own.)
+    kWarnLogicalNotParentheses = u64{1} << 43,
+    kWarnBitwiseParentheses = u64{1} << 44,
+    kWarnShiftParentheses = u64{1} << 45,
+    kWarnSizeofDiv = u64{1} << 46,  // -Wsizeof-pointer-div, -Wsizeof-array-div
+    kWarnSizeofArrayArgument = u64{1} << 47,
+    kWarnStringCompare = u64{1} << 48,
+    kWarnSwitchBool = u64{1} << 49,
+    kWarnSelfMove = u64{1} << 50,  // -Wself-move (-Wall)
+    kWarnSelfAssignField = u64{1} << 51,  // -Wself-assign-field (on in clang; "-Wself-assign" has it too)
+    kWarnStatementDefaults = kWarnReturnStackAddress | kWarnSizeofPointerMemaccess | kWarnDynamicClassMemaccess | kWarnMismatchedNewDelete | kWarnDivisionByZero |
+                             kWarnShiftCountOverflow | kWarnStringPlusInt | kWarnEmptyBody |
+                             kWarnSelfAssignField | kWarnLogicalNotParentheses | kWarnShiftParentheses | kWarnSizeofDiv | kWarnSizeofArrayArgument | kWarnStringCompare | kWarnSwitchBool,
+    kWarnStatementAll = kWarnInfiniteRecursion | kWarnSelfAssign | kWarnRangeLoopConstruct | kWarnOverloadedVirtual | kWarnSelfMove | kWarnBitwiseParentheses,
+    // What clang has on with no flag, of these.
+    kWarnClangDefault = kWarnStatementDefaults | kWarnParentheses | kWarnMacroRedefined | kWarnExtraTokens | kWarnDeprecatedDeclarations | kWarnDeleteAbstractNonVirtualDtor | kWarnInaccessibleBase | kWarnReturnType | kWarnUnusedResult | kWarnUnusedComparison | kWarnTautologicalCompare | kWarnFormat | kWarnUnusedValue | kWarnIgnoredAttributes,
+    kWarnAll = kWarnStatementAll | kWarnParentheses | kWarnReorder | kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor | kWarnUnusedComparison | kWarnUnusedButSetVariable | kWarnUnusedResult | kWarnUnusedVariable | kWarnFormat | kWarnTautologicalCompare | kWarnInaccessibleBase,  // (-Wall, -Wextra)
+    kWarnEverything = kWarnStatementDefaults | kWarnStatementAll | kWarnParentheses | kWarnReorder | kWarnUndef | kWarnMacroRedefined | kWarnExtraTokens | kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor | kWarnShadow | kWarnUnusedComparison | kWarnUnusedButSetVariable | kWarnUnusedButSetParameter | kWarnUnusedResult | kWarnUnusedVariable | kWarnImplicitFallthrough | kWarnDeprecated | kWarnFormat | kWarnIgnoredAttributes | kWarnUnusedValue | kWarnReturnType | kWarnUnusedLabel | kWarnUnusedParameter | kWarnSignCompare | kWarnTautologicalCompare | kWarnInaccessibleBase,
 };
 
+// The preprocessor's warnings among `warnings` (PpOptions::warnings).
+inline u32 sema_pp_warnings(u64 warnings) {
+    return ((warnings & kWarnUndef) ? kPpWarnUndef : 0u) | ((warnings & kWarnMacroRedefined) ? kPpWarnMacroRedefined : 0u) | ((warnings & kWarnExtraTokens) ? kPpWarnExtraTokens : 0u);
+}
+
 // `flag` is one command-line argument ("-Wunused-variable", "-Wno-unused"); returns `warnings` with it applied.
-inline u32 sema_apply_warning_flag(u32 warnings, Str flag) {
+inline u64 sema_apply_warning_flag(u64 warnings, Str flag) {
     struct Named {
         const char* name;
-        u32 bits;
+        u64 bits;
     };
     static const Named kNamed[] = {
         {"unused-variable", kWarnUnusedVariable}, {"unused", kWarnUnusedVariable | kWarnUnusedValue | kWarnUnusedLabel | kWarnUnusedResult | kWarnUnusedButSetVariable | kWarnUnusedComparison}, {"unused-comparison", kWarnUnusedComparison}, {"unused-but-set-variable", kWarnUnusedButSetVariable}, {"unused-but-set-parameter", kWarnUnusedButSetParameter}, {"unused-result", kWarnUnusedResult}, {"unused-label", kWarnUnusedLabel}, {"unused-parameter", kWarnUnusedParameter}, {"unused-value", kWarnUnusedValue | kWarnUnusedResult | kWarnUnusedComparison}, {"return-type", kWarnReturnType}, {"format", kWarnFormat}, {"format-insufficient-args", kWarnFormat},
         {"format-extra-args", kWarnFormat}, {"sign-compare", kWarnSignCompare}, {"tautological-compare", kWarnTautologicalCompare}, {"self-compare", kWarnTautologicalCompare}, {"all", kWarnAll | kWarnUnusedLabel}, {"extra", kWarnAll | kWarnUnusedLabel | kWarnUnusedParameter | kWarnUnusedButSetParameter | kWarnSignCompare}, {"everything", kWarnEverything},
-        {"implicit-fallthrough", kWarnImplicitFallthrough}, {"shadow", kWarnShadow},
+        {"implicit-fallthrough", kWarnImplicitFallthrough}, {"shadow", kWarnShadow}, {"undef", kWarnUndef}, {"parentheses", kWarnParentheses | kWarnLogicalNotParentheses | kWarnBitwiseParentheses | kWarnShiftParentheses}, {"dangling-else", kWarnParentheses},
+        {"logical-not-parentheses", kWarnLogicalNotParentheses}, {"bitwise-op-parentheses", kWarnBitwiseParentheses}, {"shift-op-parentheses", kWarnShiftParentheses},
+        {"unreachable-code", kWarnUnreachableCode}, {"unreachable-code-aggressive", kWarnUnreachableCode | kWarnUnreachableJump}, {"unreachable-code-break", kWarnUnreachableJump}, {"unreachable-code-return", kWarnUnreachableJump},
+        {"sizeof-pointer-div", kWarnSizeofDiv}, {"sizeof-array-div", kWarnSizeofDiv}, {"sizeof-array-argument", kWarnSizeofArrayArgument}, {"string-compare", kWarnStringCompare}, {"switch-bool", kWarnSwitchBool},
+        {"self-move", kWarnSelfMove}, {"move", kWarnSelfMove}, {"self-assign-field", kWarnSelfAssignField}, {"reorder", kWarnReorder}, {"reorder-ctor", kWarnReorder}, {"macro-redefined", kWarnMacroRedefined}, {"extra-tokens", kWarnExtraTokens},
+        {"return-stack-address", kWarnReturnStackAddress}, {"sizeof-pointer-memaccess", kWarnSizeofPointerMemaccess}, {"dynamic-class-memaccess", kWarnDynamicClassMemaccess}, {"mismatched-new-delete", kWarnMismatchedNewDelete}, {"division-by-zero", kWarnDivisionByZero}, {"shift-count-overflow", kWarnShiftCountOverflow}, {"string-plus-int", kWarnStringPlusInt}, {"empty-body", kWarnEmptyBody}, {"infinite-recursion", kWarnInfiniteRecursion}, {"self-assign", kWarnSelfAssign | kWarnSelfAssignField}, {"range-loop-construct", kWarnRangeLoopConstruct}, {"overloaded-virtual", kWarnOverloadedVirtual},
         {"delete-non-virtual-dtor", kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor},
         {"delete-non-abstract-non-virtual-dtor", kWarnDeleteNonVirtualDtor}, {"delete-abstract-non-virtual-dtor", kWarnDeleteAbstractNonVirtualDtor}, {"ignored-attributes", kWarnIgnoredAttributes}, {"inaccessible-base", kWarnInaccessibleBase},
         {"deprecated", kWarnDeprecated}, {"deprecated-declarations", kWarnDeprecatedDeclarations}, {"deprecated-copy", kWarnDeprecatedCopyDeclared | kWarnDeprecatedCopyProvided},

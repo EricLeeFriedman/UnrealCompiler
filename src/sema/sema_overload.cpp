@@ -286,6 +286,9 @@ bool explicit_is_conditional(Sema* s, u32 fn) {
     return tok != 0 && tok_is(s, tok + 1, Tok::LParen);
 }
 
+// Whether `fn` makes no implicit conversion in `inst`: it is explicit, or that is not known.
+static bool never_implicit(Sema* s, u32 fn, u32 inst) { return has_keyword(s, fn, Kw::explicit_) && explicit_in(s, fn, inst) != 0; }
+
 // How many classes up from `derived` its base `base` is: 0 if they are the same class, -1 if
 // it is not a base, -2 if that cannot be told.
 int base_distance(Sema* s, Entity derived, Entity base, u32 depth) {
@@ -627,7 +630,7 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
                 unknown = true;  // a constructor template: what it takes is deduced
                 continue;
             }
-            if (has_keyword(s, x, Kw::explicit_)) continue;
+            if (never_implicit(s, x, of_env)) continue;
             QualType type = decl_type(s, x, of_env);
             if (type == 0 || is_unresolved(s, type)) {
                 unknown = true;
@@ -898,10 +901,12 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
                 if (pattern != 0 && canonical_type(s, pattern).kind == TypeKind::LValueRef) continue;
             }
             u32 made = 0;
-            int fits = !contextual && d.target != 0 && has_keyword(s, d.target, Kw::explicit_) ? 0 : deduce_conversion(s, x, env, wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef ? wanted.a : to, &made);
+            int fits = !contextual && d.target != 0 && has_keyword(s, d.target, Kw::explicit_) && !explicit_is_conditional(s, d.target) ? 0 : deduce_conversion(s, x, env, wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef ? wanted.a : to, &made);
+            if (fits == 1 && !contextual && never_implicit(s, d.target, made)) fits = 0;
             const QualType made_type = fits == 1 && (category != 0 || object_quals != 0) ? decl_type(s, d.target, made) : 0;
-            const u32 made_flags = made_type != 0 && !is_unresolved(s, made_type) ? canonical_type(s, made_type).flags : 0;
-            if (made_flags != 0) {
+            const Type made_function = made_type != 0 && !is_unresolved(s, made_type) ? canonical_type(s, made_type) : Type{};
+            const u32 made_flags = made_function.flags;
+            if (made_function.kind == TypeKind::Function && !has_explicit_object_param(p, d.target)) {
                 // (As for a function that is no template, below: by what its qualifiers let the object be.)
                 const bool any_object = (made_flags & kTypeConst) != 0 && (made_flags & kTypeVolatile) == 0;
                 if (category == kLvalue && (made_flags & kTypeRefRValue)) continue;
@@ -2131,6 +2136,23 @@ static bool starts_aggregate(Sema* s, const Expr& item, QualType type) {
     return true;
 }
 
+// Asked of its validity, "f<T>({std::declval<U>()})": whether the constructor that makes the parameter's class from the list's one
+// initializer is deleted, or not there. The list is still converted to it, and the call is then ill-formed.
+static bool list_not_constructed(Sema* s, const Expr& arg, QualType target, bool is_ref) {
+    if (s->unevaluated == 0 || s->copy_probe != 0 || arg.list_count != 1 || arg.list_inner != 0 || arg.designated != 0 || is_ref || arg.type == 0 || is_unresolved(s, arg.type)) return false;
+    if (canonical_type(s, arg.type).builtin == Builtin::Void || canonical_type(s, target).kind != TypeKind::Record) return false;
+    ++s->copy_probe;
+    const Expr element = list_element(s, arg);
+    bool none = class_constructible_from(s, target & ~kQualMask, element) == 0;
+    if (!none) {
+        // (Or an explicit one is chosen, [over.match.list]: ill-formed as well.)
+        const OverloadResult made = constructors_for(s, target & ~kQualMask, &element, 1, false, true, false);
+        none = made.kind == Overload::Chosen && made.implicit == kImplicitNone && made.list_element == 0 && explicit_in(s, made.decl, made.inst) == 1;
+    }
+    --s->copy_probe;
+    return none;
+}
+
 Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
     if (arg.is_list) {
         // A list in braces: an object of the parameter's class, made by a constructor or
@@ -2263,11 +2285,17 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                         }
                     }
                 }
+                if (convert(s, list_element(s, arg), target, true, false, 0).rank == Rank::None) return conv_of(Rank::None);
                 return conv_of(Rank::Unknown);
             }
-            Conv c = convert(s, element, target, false, false, 0);
+            // (By a conversion function of its class too.)
+            const bool object = canonical_type(s, arg.type).kind == TypeKind::Record;
+            Conv c = convert(s, object ? list_element(s, arg) : element, target, object, false, 0);
             if (c.to_bool) return conv_of(Rank::Unknown);
             return c;
+        }
+        if (arg.list_count == 1 && !is_ref && target_kind == TypeKind::Enum && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).kind == TypeKind::Record) {
+            return convert(s, list_element(s, arg), target, true, false, 0);
         }
         if (arg.list_count == 1 && is_ref && target_kind == TypeKind::Pointer && arg.type != 0 && !is_unresolved(s, arg.type) &&
             canonical_type(s, arg.type).kind == TypeKind::Pointer) {
@@ -2547,7 +2575,9 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             Why why = Why::None;
             if ((et.a == rc.a && et.d == rc.d) || (is_base_of(s, Entity{rc.a, rc.d}, Entity{et.a, et.d}, &derived, &why, 0) && derived)) {
                 Expr element = list_element(s, arg);
-                return convert(s, element, to, false, false, 0);
+                Conv c = convert(s, element, to, false, false, 0);
+                if (c.rank != Rank::None && list_not_constructed(s, arg, target, is_ref)) c.deleted_copy = true;
+                return c;
             }
         }
         if (arg.list_count == 1 && arg.list_lists == 0 && arg.list_nested == 0 && arg.designated == 0 && arg.type != 0 && !is_unresolved(s, arg.type) &&
@@ -2741,6 +2771,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         c.rref = tc.kind == TypeKind::RValueRef;
         // (Lists among its initializers: whether they fit was not looked into past their number.)
         c.list_not_judged = arg.list_count > 1 && arg.list_lists != 0;
+        if (list_not_constructed(s, arg, target, is_ref)) c.deleted_copy = true;
         return c;
     }
     if (arg.type == 0 || to == 0 || arg.is_null || arg.bit_width != 0 || arg.category > kXvalue || arg.address_set != 0) return convert(s, arg, to, true, false, 0);
@@ -2807,6 +2838,7 @@ struct Set {
     Sema* s;
     Array<Candidate> list;
     u32 declared;      // how many declarations were looked at, whether or not they can take the arguments
+    u32 visible;       // and how many of those are not friends found through their class alone: what unqualified lookup stops at
     const TArg* written;  // the template arguments the call writes, "f<int>(x)"
     u32 written_count;
     Str suffix;        // for a literal operator: the suffix it must be declared with
@@ -2819,6 +2851,10 @@ struct Set {
     bool shifted;      // the explicit object function being added is given its object as its first argument
     u8 phase;          // which declarations are added now: 0 all, 1 those before `before`, 2 those from it on
     bool adl_all;      // the arguments' namespaces are looked in whole, whatever `before` is
+    bool no_adl;       // a name in parentheses, "(f)(x)": the arguments' namespaces are not looked in
+    u32 block_using;   // the using-declaration in the function's body that unqualified lookup stops at, 0 for none
+    u32 latest;        // while `before` is 0: OverloadResult::latest
+    u32 latest_far;    //   and latest_far of what is added
     bool overflow;     // more candidates than are looked at: nothing is decided
     bool copy_init;    // constructors for "T x = a": one that is explicit is not a candidate
     bool no_class;     // an operator none of whose operands is of a class (takes_enumeration)
@@ -3451,21 +3487,22 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
     set->list.push(c);
 }
 
-// Whether the class a friend `decl` is declared in is written around token `tok`.
+// Whether the class a friend `decl` is declared in, or one that class is written in, is written around token `tok`: a member's body
+// finds the friends of a class nested further down too.
 static bool friend_class_encloses(Sema* s, u32 decl, u32 tok) {
     const Parser* p = s->p;
-    u32 cls = p->decls.data[decl].parent;
-    while (cls != 0 && p->decls.data[cls].kind != DeclKind::Class) cls = p->decls.data[cls].parent;
-    const DeclSyntax* sx = cls != 0 ? syntax_or_null(s, cls) : nullptr;
-    return sx != nullptr && sx->spec_end != 0 && sx->spec_end < tok && tok < sx->decl_end;
+    for (u32 cls = p->decls.data[decl].parent; cls != 0; cls = p->decls.data[cls].parent) {
+        if (p->decls.data[cls].kind != DeclKind::Class) continue;
+        const DeclSyntax* sx = syntax_or_null(s, cls);
+        if (sx != nullptr && sx->spec_end != 0 && sx->spec_end < tok && tok < sx->decl_end) return true;
+    }
+    return false;
 }
 
 // The declarations of `name` in one scope, each function once: a function declared again has
 // the same type, and its default arguments may be on either declaration, so the one with the
 // fewest required parameters is kept.
 // `friend_defs` are the definitions of the classes whose friends are found.
-static u32 qualifier_scope(Sema* s, u32 name_tok);
-static void add_reached_candidates(Set* set, u32 qualifier, u32 done, u32 name, const Expr* args, u32 argc);
 
 // Whether base `base` of a class is one of those that "using Q::f...;" names, Q being the tokens [first, end): not one that is
 // written beside the pack, "struct A : B, Ts... { using Ts::operator()...; };". True too where the pack cannot be read here.
@@ -3591,6 +3628,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
             if (again) continue;
         }
         ++set->declared;
+        if (!is_friend || friends_too) ++set->visible;
         if (d.kind == DeclKind::UsingDecl && set->using_depth < 64) {
             // "using Base::f;" in a class: the base's functions of that name are candidates
             // here, called on this class's object. The first base that has the name is taken
@@ -3646,7 +3684,8 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                         continue;
                     }
                 }
-            } else if (d.target != 0 && !decl_is_dependent(s, x)) {
+            } else if (d.target != 0 && (p->scopes.data[p->decls.data[d.target].scope].kind == ScopeKind::Namespace || !decl_is_dependent(s, x))) {
+                // (One in a function template's body too, of a namespace's function.)
                 found = d.target;
                 follow = true;
             }
@@ -3677,12 +3716,16 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 // (What a using-declaration in a namespace names is found as it would be
                 // there: a function declared only as a friend, still through its class alone.)
                 bool in_class = p->scopes.data[scope].kind == ScopeKind::Class;
-                add_scope_candidates(set, found, found_inst, object, args, argc, reversed, in_class || friends_too, in_class ? nullptr : friend_defs,
-                                     in_class ? 0 : friend_def_count);
-                // ("using foo::f;" names the functions of that name that "foo" reaches too.)
-                if (!in_class && d.target != 0 && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Namespace) {
-                    u32 qualifier = qualifier_scope(s, d.tok);
-                    if (qualifier != 0) add_reached_candidates(set, qualifier, p->decls.data[found].scope, d.name, args, argc);
+                // (What it names in a namespace is all that "foo::f" finds there.)
+                u32 all[kMostNamespaces] = {};
+                const bool of_namespace = !in_class && d.target != 0 && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Namespace;
+                const u32 all_count = of_namespace ? qualified_functions(s, d.tok, d.name, found, all) : 0;
+                for (u32 i = 0; i < all_count; ++i) {
+                    add_scope_candidates(set, all[i], 0, object, args, argc, reversed, friends_too, friend_defs, friend_def_count);
+                }
+                if (all_count == 0) {
+                    add_scope_candidates(set, found, found_inst, object, args, argc, reversed, in_class || friends_too, in_class ? nullptr : friend_defs,
+                                         in_class ? 0 : friend_def_count);
                 }
                 --set->using_depth;
                 if (p->scopes.data[scope].kind == ScopeKind::Class) {
@@ -3739,7 +3782,8 @@ void linked_scopes(const Parser* p, u32 scope, u32* out, u32* count, u32 cap, bo
         u32 linked = p->links.data[l].scope;
         if (p->scopes.data[linked].kind != ScopeKind::Namespace) continue;
         u32 owner = p->scopes.data[linked].owner;
-        if (inline_only && (owner == 0 || !(p->decls.data[owner].flags & kDeclInline))) continue;
+        // (Its own: one that a using-directive names, "using namespace std::literals;", is not.)
+        if (inline_only && (p->scopes.data[linked].parent != scope || owner == 0 || !(p->decls.data[owner].flags & kDeclInline))) continue;
         linked_scopes(p, linked, out, count, cap, inline_only);
     }
 }
@@ -3754,19 +3798,40 @@ static u32 qualifier_scope(Sema* s, u32 name_tok) {
     return d != 0 && p->decls.data[d].kind == DeclKind::Namespace ? p->decls.data[d].own_scope : 0;
 }
 
-// The functions named `name` in the namespaces that the namespace at `qualifier` reaches by
-// using-directives and inline namespaces, beside those in the scope `done`: qualified lookup
-// follows them ([namespace.qual]/2), so "foo::f" finds the functions of "using namespace foo1;"
-// and "using foo::f;" brings them in too.
-static void add_reached_candidates(Set* set, u32 qualifier, u32 done, u32 name, const Expr* args, u32 argc) {
-    const Parser* p = set->s->p;
-    u32 level[32] = {};
-    u32 level_count = 0;
-    linked_scopes(p, qualifier, level, &level_count, 32, false);
-    for (u32 i = 0; i < level_count; ++i) {
-        if (level[i] == done) continue;
-        const u32* found = p->names.find((u64{level[i]} << 32) | name);
-        if (found != nullptr && *found != 0) add_scope_candidates(set, *found, 0, nullptr, args, argc, false, false, nullptr, 0);
+// The latest declaration of `name` in namespace scope `scope` that is written before token `before` and is not a function
+// declared only as a friend, 0 if there is none.
+static u32 declared_there(const Parser* p, u32 scope, u32 name, u32 before) {
+    const u32* found = p->names.find((u64{scope} << 32) | name);
+    for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.tok >= before) continue;
+        if ((d.flags & kDeclFriend) && (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate)) continue;
+        return x;
+    }
+    return 0;
+}
+
+// Qualified lookup of `name` in the namespace of scope `scope`, [namespace.qual]/2: the latest declaration in each namespace that
+// has one, of the namespace and its inline namespaces, and only where none of them has, of those their using-directives name, each
+// looked in the same way. Appended to `out`; `visited` are the namespaces looked in.
+static void lookup_in_namespace(const Parser* p, u32 scope, u32 name, u32 before, u32* visited, u32* visited_count, u32* out, u32* count) {
+    for (u32 i = 0; i < *visited_count; ++i) {
+        if (visited[i] == scope) return;
+    }
+    const u32 from = *visited_count;
+    linked_scopes(p, scope, visited, visited_count, kMostNamespaces, true);
+    const u32 to = *visited_count;
+    const u32 had = *count;
+    for (u32 i = from; i < to && *count < kMostNamespaces; ++i) {
+        if (u32 found = declared_there(p, visited[i], name, before)) out[(*count)++] = found;
+    }
+    if (*count != had) return;
+    for (u32 i = from; i < to; ++i) {
+        for (u32 l = p->scopes.data[visited[i]].first_link; l != 0; l = p->links.data[l].next) {
+            const u32 linked = p->links.data[l].scope;
+            if (p->scopes.data[linked].kind != ScopeKind::Namespace || p->links.data[l].tok >= before) continue;
+            lookup_in_namespace(p, linked, name, before, visited, visited_count, out, count);
+        }
     }
 }
 
@@ -4050,16 +4115,37 @@ static u32 block_directives(Sema* s, u32 from, u32 before, u32* out, u32 cap) {
     return count;
 }
 
+// Whether block-scope function declaration `fn` declares a function a namespace around it declares, before token `limit` unless that is 0.
+static bool redeclares_namespace_function(Sema* s, u32 fn, u32 limit) {
+    const Parser* p = s->p;
+    const QualType type = decl_type(s, fn, 0);
+    u32 scope = p->decls.data[fn].scope;
+    while (scope != 0) {
+        if (p->scopes.data[scope].kind == ScopeKind::Namespace) {
+            const u32* found = p->names.find((u64{scope} << 32) | p->decls.data[fn].name);
+            for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+                if (x == fn || p->decls.data[x].kind != DeclKind::Function || p->decls.data[x].scope != scope || (limit != 0 && p->decls.data[x].tok >= limit)) continue;
+                const QualType other = decl_type(s, x, 0);
+                if (type != 0 && other != 0 && canonical(s, other) == canonical(s, type)) return true;
+            }
+        }
+        scope = p->scopes.data[scope].parent;
+    }
+    return false;
+}
+
 // The declarations named by the using-declarations of operator `name` written in function `from`'s
 // body before token `before`, in a block still open there ("using N::operator<<; os << value;"),
-// appended to `out`: how many.
-static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 name, Str suffix, u32* out, u32 cap) {
+// appended to `out`: how many. (`limit`: the namespaces' declarations looked at are those before it, all if it is 0.)
+static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 limit, u32 name, Str suffix, u32* out, u32 cap) {
     const Parser* p = s->p;
     if (s->local_operator_usings == 0) {
         s->local_operator_usings = 1;
         for (u32 x = 1; x < p->decls.count; ++x) {
             const Decl& d = p->decls.data[x];
-            if (d.kind != DeclKind::UsingDecl || !(d.flags & kDeclLocal) || d.name < kNameSpecial || d.target == 0) continue;
+            // (And the operator functions declared in a body, "extern void operator!(T);".)
+            const bool declared = d.kind == DeclKind::Function && d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::Function;
+            if ((!declared && (d.kind != DeclKind::UsingDecl || !(d.flags & kDeclLocal) || d.target == 0)) || d.name < kNameSpecial) continue;
             s->operator_usings.push(BlockUsing{x, 0, 0, 0});
             s->local_operator_usings = 2;
         }
@@ -4070,9 +4156,26 @@ static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 name, Str su
         const Decl& d = p->decls.data[s->operator_usings.data[i].decl];
         if (d.parent != from || d.name != name || d.tok >= before) continue;
         if (suffix.len != 0 && !has_literal_suffix(s, s->operator_usings.data[i].decl, suffix)) continue;
-        if (using_reaches(s, &s->operator_usings.data[i], before)) out[count++] = d.target;
+        if (!using_reaches(s, &s->operator_usings.data[i], before)) continue;
+        if (d.kind != DeclKind::Function) {
+            out[count++] = d.target;
+        } else if (!redeclares_namespace_function(s, s->operator_usings.data[i].decl, limit)) {
+            out[count++] = s->operator_usings.data[i].decl;
+        }
     }
     return count;
+}
+
+// Notes how late the candidates from `first` on are declared (Set::latest). `far`: in a namespace that is none of the arguments'.
+static void note_latest(Set* set, u32 first, bool far) {
+    const Parser* p = set->s->p;
+    for (u32 i = first; i < set->list.count; ++i) {
+        const Candidate& c = set->list.data[i];
+        const u32 decl = c.tmpl != 0 ? c.tmpl : c.decl;
+        const u32 tok = decl != 0 ? p->decls.data[decl].tok : 0;
+        if (tok > set->latest) set->latest = tok;
+        if (far && tok > set->latest_far) set->latest_far = tok;
+    }
 }
 
 void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u32 argc, bool reversed) {
@@ -4085,9 +4188,9 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     assoc.class_count = 0;
     assoc.scope_count = 0;
     assoc.unknown = false;
-    for (u32 i = 0; i < argc; ++i) associate_type(s, &assoc, args[i].type, 0);
+    for (u32 i = 0; i < argc && !set->no_adl; ++i) associate_type(s, &assoc, args[i].type, 0);
     // (An overloaded name given as an argument brings in the namespaces of every function it names.)
-    for (u32 i = 0; i < s->adl_extra_count; ++i) associate_type(s, &assoc, s->adl_extra[i], 0);
+    for (u32 i = 0; i < s->adl_extra_count && !set->no_adl; ++i) associate_type(s, &assoc, s->adl_extra[i], 0);
     s->adl_extra_count = 0;
     if (assoc.unknown) set->overflow = true;
     set->friend_classes = assoc.classes;
@@ -4104,7 +4207,11 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     // A using-declaration of the operator in the function's body: unqualified lookup finds what it
     // names in the block and goes no further, so the namespaces' own declarations are hidden.
     u32 named[8] = {};
-    u32 named_count = block_operator_usings(s, from, set->before != 0 ? set->before : set->directives_at, name, set->suffix, named, 8);
+    u32 named_count = block_operator_usings(s, from, set->before != 0 ? set->before : set->directives_at, set->before, name, set->suffix, named, 8);
+    // (Or of a function called by its name: all those of that block.)
+    if (named_count == 0 && set->block_using != 0) {
+        add_scope_candidates(set, set->block_using, 0, nullptr, args, argc, reversed, false, assoc.defs, assoc.class_count);
+    }
     for (u32 i = 0; i < named_count; ++i) {
         if (p->decls.data[named[i]].kind == DeclKind::UsingDecl) continue;
         add_scope_candidates(set, named[i], 0, nullptr, args, argc, reversed, false, assoc.defs, assoc.class_count);
@@ -4112,7 +4219,7 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     // (From a namespace itself, for what is written in it outside every function, a static_assert's condition: its own scope.)
     const bool in_namespace = from != 0 && (from == p->global_decl || p->decls.data[from].kind == DeclKind::Namespace);
     const u32 innermost = in_namespace ? p->decls.data[from].own_scope : from != 0 ? p->decls.data[from].scope : 0;
-    for (u32 sc = named_count == 0 ? innermost : 0; sc != 0; sc = p->scopes.data[sc].parent) {
+    for (u32 sc = named_count == 0 && set->block_using == 0 ? innermost : 0; sc != 0; sc = p->scopes.data[sc].parent) {
         if (p->scopes.data[sc].kind != ScopeKind::Namespace) continue;
         u32 level[32] = {};
         u32 level_count = 0;
@@ -4130,15 +4237,30 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
             if (around == sc) linked_scopes(p, local[i], level, &level_count, 32, false);
         }
         bool any = false;
+        u32 earliest = 0;
         for (u32 i = 0; i < level_count; ++i) {
             const u32* found = p->names.find((u64{level[i]} << 32) | name);
             if (found == nullptr || *found == 0) continue;
-            u32 before = set->declared;
+            const u32 before = set->visible;
+            const u32 added = set->list.count;
             add_scope_candidates(set, *found, 0, nullptr, args, argc, reversed, false, assoc.defs, assoc.class_count);
-            if (set->declared != before) any = true;
+            if (set->visible != before) any = true;
             if (seen_count < 96) seen[seen_count++] = level[i];
+            if (set->before != 0) continue;
+            bool far = true;
+            for (u32 k = 0; k < assoc.scope_count && far; ++k) far = assoc.scopes[k] != level[i];
+            note_latest(set, added, far);
+            for (u32 x = set->visible != before && p->scopes.data[sc].parent != 0 ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+                const Decl& d = p->decls.data[x];
+                if (d.scope == level[i] && !(d.flags & kDeclFriend) && (earliest == 0 || d.tok < earliest)) earliest = d.tok;
+            }
         }
-        if (any) break;
+        if (any) {
+            // (Before the first of these, lookup goes on to the namespaces around this one.)
+            if (earliest > set->latest) set->latest = earliest;
+            if (earliest > set->latest_far) set->latest_far = earliest;
+            break;
+        }
     }
     // The arguments' namespaces: for a call in a template's instance, all that is declared in
     // them, since the instance is made after the template is written.
@@ -4150,7 +4272,9 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
         set->phase = done ? 2 : set->before != 0 && !set->adl_all ? 1 : 0;
         const u32* found = p->names.find((u64{assoc.scopes[i]} << 32) | name);
         if (found == nullptr || *found == 0) continue;
+        const u32 added = set->list.count;
         add_scope_candidates(set, *found, 0, nullptr, args, argc, reversed, false, assoc.defs, assoc.class_count);
+        if (set->before == 0) note_latest(set, added, false);
         if (!done && seen_count < 96) seen[seen_count++] = assoc.scopes[i];
     }
     set->phase = 0;
@@ -4704,6 +4828,15 @@ OverloadResult choose(Set* set) {
             b_better = b_better || order > 0;
         }
         if (crossed && a_better && b_better) out.surely_ambiguous = true;
+        // (Or a constructor and a conversion function that take an object of another class alike, "Y(X&&)" and "X::operator Y()": neither is
+        // better, where both are templates or neither is.)
+        const Candidate& maker = a.implicit == kImplicitConversion ? b : a;
+        const Candidate& function = a.implicit == kImplicitConversion ? a : b;
+        if (two && function.implicit == kImplicitConversion && !function.loses_ties && maker.implicit == kImplicitNone && maker.decl != 0 && !maker.inherited &&
+            maker.is_template == function.is_template && maker.conv_count == 1 && function.conv_count == 1 && maker.conv[0].rank == Rank::Exact &&
+            function.conv[0].rank == Rank::Exact && compare_conv(maker.conv[0], function.conv[0]) == 0) {
+            out.surely_ambiguous = true;
+        }
         // (Or two functions that are no templates, each argument converted alike, better than
         // every other candidate: a stream's member "operator<<(unsigned long long)" and a
         // namespace's "operator<<(std::ostream&, unsigned long long)", as abseil's
@@ -4718,7 +4851,8 @@ OverloadResult choose(Set* set) {
         }
         if (plain_pair) out.surely_ambiguous = true;
     }
-    if (maybe == 0 && viable > 1 && !out.surely_ambiguous) {
+    // (Not where one is the best and only its result is not known yet: "auto size()" beside "auto size() const".)
+    if (maybe == 0 && viable > 1 && best == ~0u && !out.surely_ambiguous) {
         // (One argument that two of them take through one conversion function template, made
         // for a different type for each, nothing converted after it: no other conversion of that
         // argument by a constructor or conversion function can beat those, FVariant's "operator
@@ -4953,9 +5087,11 @@ u32 surrogate_function(Sema* s, const Expr& object, const Expr* args, u32 argc, 
     return found;
 }
 
-OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed) {
-    u32 operator_at = s->operator_tok;
-    s->operator_tok = 0;
+static void find_makers(Sema* s, OverloadResult* chosen, const Expr* args, u32 argc, u32 skip);
+
+// resolve_operator's answer for an operator at token `operator_at` (0: not known), of what is declared before `before` where that is
+// not 0. `adl_all`: and of all the operands' namespaces declare.
+static OverloadResult operator_result(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed, u32 operator_at, u32 before, bool adl_all) {
     OverloadResult out = {};
     out.kind = Overload::Unknown;
     out.why = kWhyArgument;
@@ -4971,13 +5107,14 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     u32 scope = function != 0 ? p->decls.data[function].scope : 0;
     while (scope != 0 && p->scopes.data[scope].kind != ScopeKind::Namespace) scope = p->scopes.data[scope].parent;
     u64 key = hash_u64((u64{name} << 32) | scope) ^ (with_reversed ? 0x9E3779B97F4A7C15ull : 0);
+    if (before != 0) key = hash_u64(key ^ (u64{before} << 1) ^ (adl_all ? 1 : 0) ^ 0xB5297A4D3F84D5B5ull);
     // (And on the using-directives of the blocks around it: gtest's "using namespace
     // ::testing::internal2; *os << value;".)
     u32 local[16] = {};
     u32 local_count = block_directives(s, function, operator_at, local, 16);
     for (u32 i = 0; i < local_count; ++i) key = hash_u64(key ^ (u64{local[i]} << 24) ^ 0xD6E8FEB86659FD93ull);
     u32 using_named[8] = {};
-    u32 using_count = block_operator_usings(s, function, operator_at, name, Str{}, using_named, 8);
+    u32 using_count = block_operator_usings(s, function, operator_at, before, name, Str{}, using_named, 8);
     for (u32 i = 0; i < using_count; ++i) key = hash_u64(key ^ (u64{using_named[i]} << 20) ^ 0x7C0F3A5B91D2E864ull);
     for (u32 i = 0; i < count; ++i) {
         u64 operand = (u64{canonical(s, operands[i].type)} << 16) | (u64{operands[i].bit_width} << 4) | (u64{operands[i].category} << 1) | u64{operands[i].is_null};
@@ -4998,6 +5135,8 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     set.s = s;
     set.list.init(&s->scratch, 32);
     set.directives_at = local_count != 0 || using_count != 0 ? operator_at : 0;
+    set.before = before;
+    set.adl_all = adl_all;
     bool members_only = name == kNameOperatorCall || name == kNameOperatorSubscript || name == kNameOperatorTok + static_cast<u32>(Tok::Equal) ||
                         name == kNameOperatorTok + static_cast<u32>(Tok::Arrow);
     bool any_class = false;
@@ -5012,6 +5151,9 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     }
     if (!any_class) keep_enum_operators(&set, operands, count);
     out = choose(&set);
+    find_makers(s, &out, operands, count, out.decl != 0 && s->p->scopes.data[s->p->decls.data[out.decl].scope].kind == ScopeKind::Class && !has_explicit_object_param(s->p, out.decl) ? 1 : 0);
+    out.latest = set.latest;
+    out.latest_far = set.latest_far;
     temp_end(temp);
     // Not an answer that is unknown inside a concept's question, where depth can cut one short.
     // Nor one for which a candidate was left out because its own concept was being asked about
@@ -5026,7 +5168,53 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     return out;
 }
 
+OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed) {
+    const u32 operator_at = s->operator_tok;
+    const bool adl_all = s->operator_adl_all;
+    s->operator_tok = 0;
+    s->operator_adl_all = false;
+    // (The answer all declarations give is the one remembered for every place. Only where a later one took part in it are
+    // those declared before the operator asked by themselves.)
+    const OverloadResult all = operator_result(s, function, name, operands, count, with_reversed, operator_at, 0, false);
+    if (operator_at == 0 || operator_at >= (adl_all ? all.latest_far : all.latest)) return all;
+    return operator_result(s, function, name, operands, count, with_reversed, operator_at, operator_at, adl_all);
+}
+
 static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr* args, u32 argc, u32 base_depth);
+
+// Of the function chosen for `args`: whether one of them is converted to its parameter by a constructor or conversion function that is
+// deleted, or by one that is not public. (`skip`: how many of `args` are no arguments of a parameter, the object of a member operator.)
+static void find_makers(Sema* s, OverloadResult* chosen, const Expr* args, u32 argc, u32 skip) {
+    if (chosen->kind != Overload::Chosen || chosen->worst != 3 || chosen->deleted_arg || chosen->decl == 0 || chosen->reversed) return;
+    const QualType type = decl_type(s, chosen->decl, chosen->inst);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type ft = canonical_type(s, type);
+    for (u32 i = skip; i < argc && i - skip < ft.c && ft.kind == TypeKind::Function; ++i) {
+        const u32 maker = conversion_maker(s, args[i], s->type_lists.data[ft.b + i - skip], false, &chosen->deleted_arg);
+        if (chosen->deleted_arg) return;
+        const u8 access = maker != 0 ? s->p->decls.data[maker].reserved & kDeclAccessMask : u8{0};
+        if (access == kDeclPrivate || access == kDeclProtected) chosen->hidden_maker = maker;
+    }
+}
+
+u32 qualified_functions(Sema* s, u32 name_tok, u32 name, u32 first, u32* out) {
+    const u32 qualifier = qualifier_scope(s, name_tok);
+    if (qualifier == 0) return 0;
+    u32 visited[kMostNamespaces] = {};
+    u32 visited_count = 0;
+    u32 count = 0;
+    lookup_in_namespace(s->p, qualifier, name, name_tok, visited, &visited_count, out, &count);
+    // (Where what the parser found is none of them, or what a using-declaration among them names: nothing known here.)
+    for (u32 i = 0; i < count; ++i) {
+        u32 named = out[i];
+        for (u32 steps = 0; steps < 8 && named != 0; ++steps) {
+            const Decl& d = s->p->decls.data[named];
+            if (d.scope == s->p->decls.data[first].scope) return count;
+            named = d.kind == DeclKind::UsingDecl ? d.target : 0;
+        }
+    }
+    return 0;
+}
 
 OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst, const Expr* object, const Expr* args, u32 argc,
                             bool unqualified, const TArg* written, u32 written_count) {
@@ -5051,7 +5239,11 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
     set.before = s->lookup_before;
     set.adl_all = s->lookup_adl_all;
     set.contrived = contrived;
+    set.block_using = s->lookup_block_using;
+    set.no_adl = s->lookup_no_adl;
+    s->lookup_no_adl = false;
     s->lookup_before = 0;
+    s->lookup_block_using = 0;
     if (unqualified) {
         // The name is looked up again from the function the call is in: the parser's lookup
         // takes a function declared only as a friend for visible, which it is not, and stops
@@ -5065,32 +5257,8 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
             ScopeKind where = p->scopes.data[p->decls.data[named].scope].kind;
             named = where == ScopeKind::Block || where == ScopeKind::Function ? p->decls.data[named].target : 0;
         }
-        bool also = s->lookup_also != 0 && s->lookup_also == named;
-        s->lookup_also = 0;
-        if ((set.declared == 0 || also) && !set.overflow && named != 0 && p->scopes.data[p->decls.data[named].scope].kind == ScopeKind::Namespace) {
+        if (set.declared == 0 && !set.overflow && named != 0 && p->scopes.data[p->decls.data[named].scope].kind == ScopeKind::Namespace) {
             add_scope_candidates(&set, named, 0, nullptr, args, argc, false, false, nullptr, 0);
-        }
-        // (A using-declaration in the function, "using bar::f;", names what "bar" reaches too.)
-        u32 using_tok = s->lookup_name_tok;
-        s->lookup_name_tok = 0;
-        if (using_tok != 0 && named != 0 && p->scopes.data[p->decls.data[named].scope].kind == ScopeKind::Namespace) {
-            u32 qualifier = qualifier_scope(s, using_tok);
-            if (qualifier != 0) add_reached_candidates(&set, qualifier, p->decls.data[named].scope, name, args, argc);
-        }
-        // ("using std::swap; using impl::swap;" in one block: what each names, [namespace.udecl]/10.)
-        const u32 using_decl = s->lookup_using;
-        s->lookup_using = 0;
-        for (u32 x = using_decl != 0 ? p->decls.data[using_decl].prev_named : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
-            if (p->decls.data[x].scope != p->decls.data[using_decl].scope || p->decls.data[x].kind != DeclKind::UsingDecl) continue;
-            u32 other = p->decls.data[x].target;
-            for (u32 hops = 0; hops < 8 && other != 0 && p->decls.data[other].kind == DeclKind::UsingDecl && p->decls.data[other].target != 0; ++hops) other = p->decls.data[other].target;
-            if (other == 0 || p->scopes.data[p->decls.data[other].scope].kind != ScopeKind::Namespace) continue;
-            bool added = named != 0 && p->decls.data[other].scope == p->decls.data[named].scope;
-            for (u32 i = 0; i < set.list.count && !added; ++i) added = p->decls.data[set.list.data[i].decl].scope == p->decls.data[other].scope;
-            if (added) continue;
-            add_scope_candidates(&set, other, 0, nullptr, args, argc, false, false, nullptr, 0);
-            const u32 qualifier = qualifier_scope(s, p->decls.data[x].tok);
-            if (qualifier != 0) add_reached_candidates(&set, qualifier, p->decls.data[other].scope, name, args, argc);
         }
     } else {
         // A member, or a qualified name: the declarations where lookup found it. A friend
@@ -5100,7 +5268,13 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
         if (name == kNameLiteralOperator && s->lookup_name_tok != 0) set.suffix = named_suffix(s, s->lookup_name_tok);
         const Env super_env = {s->lookup_super_inst, s->lookup_super_of};
         s->lookup_super_of = 0;
-        add_scope_candidates(&set, first, inst, object, args, argc, false, is_member, nullptr, 0);
+        // (Of a namespace: all that qualified lookup finds, in its inline namespaces or through its using-directives.)
+        u32 all[kMostNamespaces] = {};
+        const bool of_namespace = first != 0 && !is_member && s->lookup_name_tok != 0 && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Namespace;
+        const u32 all_count = of_namespace ? qualified_functions(s, s->lookup_name_tok, p->decls.data[first].name, first, all) : 0;
+        s->lookup_name_tok = 0;
+        for (u32 i = 0; i < all_count; ++i) add_scope_candidates(&set, all[i], 0, object, args, argc, false, false, nullptr, 0);
+        if (all_count == 0) add_scope_candidates(&set, first, inst, object, args, argc, false, is_member, nullptr, 0);
         // (A call of an object: its surrogate call functions are in the one set with its operator(), [over.call.object].)
         if (name == kNameOperatorCall && object != nullptr && object->type != 0) {
             const Type oc = canonical_type(s, object->type);
@@ -5115,11 +5289,7 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
                 if (others[i].decl != first || others[i].inst != inst) add_scope_candidates(&set, others[i].decl, others[i].inst, object, args, argc, false, is_member, nullptr, 0);
             }
         }
-        u32 qualifier = s->lookup_name_tok != 0 ? qualifier_scope(s, s->lookup_name_tok) : 0;
-        s->lookup_name_tok = 0;
-        if (first != 0 && !is_member && qualifier != 0 && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Namespace) {
-            add_reached_candidates(&set, qualifier, p->decls.data[first].scope, p->decls.data[first].name, args, argc);
-        } else if (first != 0 && !is_member && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Namespace) {
+        if (all_count == 0 && first != 0 && !is_member && p->scopes.data[p->decls.data[first].scope].kind == ScopeKind::Namespace) {
             // The functions of that name in the namespace's inline namespaces are its own too:
             // "std::hypot" with "hypot(double, double, double)" declared in std and the
             // two-argument ones in the inline namespace that "using ::hypot;" is in.
@@ -5133,6 +5303,7 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
         }
     }
     out = choose(&set);
+    if (s->unevaluated != 0 && !has_explicit_object_param(s->p, out.decl)) find_makers(s, &out, args, argc, 0);
     out.template_seen = set.template_seen;
     temp_end(temp);
     return out;
@@ -5743,7 +5914,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 if (d.kind != DeclKind::Function) continue;
                 // (An explicit one makes no argument's conversion, "explicit TStructTypeBitSet(
                 // std::initializer_list<...>)" beside a TConstArrayView.)
-                if (copy_init && has_keyword(s, x, Kw::explicit_)) continue;
+                if (copy_init && never_implicit(s, x, bases[level].env)) continue;
                 QualType type = decl_type(s, x, bases[level].env);
                 if (type == 0 || is_unresolved(s, type)) continue;
                 const Type ft = canonical_type(s, type);
@@ -6110,6 +6281,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         }
     }
     out = choose(&set);
+    if (!copy_init) find_makers(s, &out, args, argc, 0);
     if (out.kind == Overload::AllReturn) out.kind = Overload::Unknown;  // they all return nothing: which one is the question
     if (told && out.kind != Overload::Chosen && !out.surely_ambiguous) {
         // (Not decided so: by the constructors alone, and what makes the object looks at the functions then.)
@@ -6430,7 +6602,7 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
                     // pointer satisfy, basic_const_iterator's "operator _Other()" of a constant
                     // iterator: none to a number or a pointer.)
                     if (written.kind == TypeKind::Param && !converts_to_some_scalar(s, x, env)) continue;
-                    if (d.target == 0 || explicit_too || !has_keyword(s, d.target, Kw::explicit_)) templates = true;
+                    if (d.target == 0 || explicit_too || !has_keyword(s, d.target, Kw::explicit_) || explicit_is_conditional(s, d.target)) templates = true;
                     continue;
                 }
             } else {
@@ -7125,22 +7297,23 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
     for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 128; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
-        if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && (explicit_too || !has_keyword(s, d.target, Kw::explicit_))) {
+        if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && (explicit_too || !has_keyword(s, d.target, Kw::explicit_) || explicit_is_conditional(s, d.target))) {
             u32 made = 0;
             // (A deleted one is no conversion, and a function that is not a template is chosen
             // before it: "explicit operator Order()" beside "template <class O> explicit
             // operator O() const = delete".)
             const DeclSyntax* template_syntax = syntax_or_null(s, d.target);
             if (template_syntax != nullptr && (template_syntax->extra & kSyntaxDeleted)) continue;
-            if (chosen == 0 && deduce_conversion(s, x, env, to, &made) == 1) {
+            if (chosen == 0 && deduce_conversion(s, x, env, to, &made) == 1 && (explicit_too || !never_implicit(s, d.target, made))) {
                 // (For an rvalue, not "operator T() &" and for an lvalue, not "operator T() &&",
                 // as the functions that are not templates are chosen: the instance's own type
                 // holds the qualifier.)
                 QualType made_type = decl_type(s, d.target, made);
-                u32 made_flags = made_type != 0 && !is_unresolved(s, made_type) ? canonical_type(s, made_type).flags : 0;
+                const Type made_function = made_type != 0 && !is_unresolved(s, made_type) ? canonical_type(s, made_type) : Type{};
+                const u32 made_flags = made_function.flags;
                 if (rvalue && (made_flags & kTypeRefLValue) && (!(made_flags & kTypeConst) || (made_flags & kTypeVolatile))) continue;
                 if (lvalue && (made_flags & kTypeRefRValue)) continue;
-                if (is_const && (made_flags & kTypeRefRValue) && !(made_flags & kTypeConst)) continue;
+                if (is_const && made_function.kind == TypeKind::Function && !(made_flags & kTypeConst) && !has_explicit_object_param(p, d.target)) continue;
                 // (For an rvalue "operator T() &&" before "operator T() const&", whichever is declared first.)
                 if (rvalue && (made_flags & kTypeRefLValue)) {
                     if (for_lvalues == 0) {
@@ -7154,7 +7327,7 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
             }
             continue;
         }
-        if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || (!explicit_too && has_keyword(s, x, Kw::explicit_))) continue;
+        if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || (!explicit_too && never_implicit(s, x, env))) continue;
         QualType target = conversion_target(s, x, env);
         if (target == 0 || is_unresolved(s, target)) return 0;
         Type tc = canonical_type(s, target);
@@ -7261,7 +7434,7 @@ static u32 conversion_to_base(Sema* s, QualType from, QualType to, bool from_con
     bool chosen_const = false;
     for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 128; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
-        if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || has_keyword(s, x, Kw::explicit_)) continue;
+        if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || never_implicit(s, x, env)) continue;
         QualType type = decl_type(s, x, env);
         QualType target = conversion_target(s, x, env);
         if (type == 0 || target == 0 || is_unresolved(s, type) || is_unresolved(s, target)) continue;
@@ -7730,6 +7903,7 @@ bool class_made_two_ways(Sema* s, const Expr& object, QualType to) {
     }
     if (only == nullptr) return false;
     const OverloadResult r = resolve_constructor(s, canonical(s, to) & ~kQualMask, &object, 1, true, false);
+    if (r.kind != Overload::Chosen && r.weighed && r.why == kWhyAmbiguous && r.surely_ambiguous) return true;
     if (r.kind != Overload::Chosen || r.decl == 0 || r.implicit != kImplicitNone || r.inst != made.d || (p->decls.data[r.decl].flags & kDeclTemplated)) return false;
     const QualType type = decl_type(s, r.decl, r.inst);
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
@@ -7784,6 +7958,84 @@ bool class_conversion_several(Sema* s, const Expr& object) {
     return only != 0 && class_conversion_tied(s, object, only, false);
 }
 
+// Whether the conversion function of the class itself that converts an `object` to `to`, a type and no reference, is one that is
+// deleted: those of that type compared by how they take the object alone. Not told, false, where one has a ref-qualifier or a requires-clause.
+bool class_conversion_deleted(Sema* s, QualType object, QualType to, bool explicit_too) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, object);
+    const u32 quals = qt_quals(canonical(s, object));
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+    const u32 scope = p->decls.data[def].own_scope;
+    const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
+    bool best_deleted = false;
+    u32 best = 0;
+    u32 best_quals = 0;
+    for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
+        const DeclSyntax* syntax = syntax_or_null(s, x);
+        const QualType type = decl_type(s, x, env);
+        const QualType target = conversion_target(s, x, env);
+        if (syntax == nullptr || type == 0 || target == 0 || is_unresolved(s, type) || is_unresolved(s, target)) return false;
+        const Type given = canonical_type(s, target);
+        const QualType made = given.kind == TypeKind::LValueRef || given.kind == TypeKind::RValueRef ? canonical(s, given.a) : canonical(s, target);
+        if (((made ^ canonical(s, to)) & ~kQualMask) != 0) continue;
+        const u32 flags = canonical_type(s, type).flags;
+        if ((flags & (kTypeRefLValue | kTypeRefRValue)) != 0 || has_trailing_requires(s, x) || has_explicit_object_param(p, x)) return false;
+        if (((quals & kQualConst) && !(flags & kTypeConst)) || ((quals & kQualVolatile) && !(flags & kTypeVolatile))) continue;
+        if (!explicit_too && explicit_in(s, x, env) != 0) continue;
+        if (best != 0 && compare_object(flags, best_quals) >= 0) continue;
+        best = x;
+        best_quals = flags;
+        best_deleted = (syntax->extra & kSyntaxDeleted) != 0;
+    }
+    return best_deleted;
+}
+
+u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too, bool* deleted) {
+    *deleted = false;
+    if (value.type == 0 || value.is_list || value.address_set != 0 || is_unresolved(s, value.type) || to == 0 || is_unresolved(s, to)) return 0;
+    const QualType object = canonical(s, value.type);
+    const Type tt = canonical_type(s, to);
+    const QualType target = (tt.kind == TypeKind::LValueRef || tt.kind == TypeKind::RValueRef ? canonical(s, tt.a) : canonical(s, to)) & ~kQualMask;
+    const Type oc = type_of(s, object);
+    const Type tc = type_of(s, target);
+    if (tc.kind != TypeKind::Record && oc.kind != TypeKind::Record) return 0;
+    u32 maker = 0;
+    if (tc.kind == TypeKind::Record) {
+        if (oc.kind == TypeKind::Record) {
+            bool derived = false;
+            Why why = Why::None;
+            if ((oc.a == tc.a && oc.d == tc.d) || !is_base_of(s, Entity{tc.a, tc.d}, Entity{oc.a, oc.d}, &derived, &why, 0) || derived) return 0;
+        }
+        const OverloadResult made = constructors_for(s, target, &value, 1, !explicit_too, false, false);
+        // (Its copy constructor, by a conversion function to it: that one is looked for below.)
+        if (made.kind == Overload::Chosen && !made.tied && made.implicit == kImplicitNone && made.worst != 3) maker = made.decl;
+    }
+    if (maker == 0) {
+        if (oc.kind != TypeKind::Record) return 0;
+        if (class_conversion_deleted(s, object, target, explicit_too)) {
+            *deleted = true;
+            return 0;
+        }
+        u32 inst = 0;
+        const QualType given = type_reference(s, object, value.category != kLvalue);
+        if (tc.kind == TypeKind::Record) {
+            maker = class_converter(s, given, target, &inst, explicit_too, Bound::Value);
+        } else {
+            maker = class_conversion_to(s, given, target, &inst, explicit_too);
+            if (maker == 0) maker = class_scalar_function(s, object, false, &inst);
+        }
+        if (maker == 0) return 0;
+    }
+    const DeclSyntax* syntax = syntax_or_null(s, maker);
+    *deleted = syntax != nullptr && (syntax->extra & kSyntaxDeleted) != 0;
+    return maker;
+}
+
 // Whether a class has an explicit and an implicit conversion function to `to` that its object binds alike, so that
 // converting it to `to` directly finds both and neither is better.
 bool class_conversion_ambiguous(Sema* s, QualType from, QualType to) {
@@ -7791,6 +8043,65 @@ bool class_conversion_ambiguous(Sema* s, QualType from, QualType to) {
     bool ambiguous = false;
     conversion_search(s, from, to, &inst, true, &ambiguous);
     return ambiguous;
+}
+
+int reference_from_temporary(Sema* s, const Expr& value, QualType to, bool explicit_too) {
+    const Type reference = canonical_type(s, to);
+    const Type from = canonical_type(s, value.type);
+    if (from.kind != TypeKind::Record || (reference.kind != TypeKind::LValueRef && reference.kind != TypeKind::RValueRef)) return -1;
+    const QualType wanted = canonical(s, reference.a);
+    const Type wt = canonical_type(s, wanted);
+    Temp temp = temp_begin(&s->scratch);
+    ConversionChoice* list = push_array<ConversionChoice>(&s->scratch, kMostConversions);
+    u32 count = 0;
+    if (!gather_conversions(s, from, to, explicit_too, list, &count)) {
+        temp_end(temp);
+        return -1;
+    }
+    const u32 quals = qt_quals(canonical(s, value.type));
+    const bool lvalue = value.category == kLvalue;
+    int result = 1;
+    // (An lvalue reference is first bound to what a function returns as an lvalue. An rvalue reference, or one to const where there is none
+    // such, to what is returned as an rvalue, by reference or as an object: [dcl.init.ref]/5.)
+    for (u32 pass = reference.kind == TypeKind::LValueRef ? 0 : 1; pass < 2; ++pass) {
+        u32 best = kMostConversions;
+        bool several = false;
+        for (u32 i = 0; i < count; ++i) {
+            const ConversionChoice& f = list[i];
+            const Type gives = canonical_type(s, f.gives);
+            const bool refers = gives.kind == TypeKind::LValueRef || gives.kind == TypeKind::RValueRef;
+            const QualType given = canonical(s, refers ? gives.a : f.gives);
+            const Type gt = canonical_type(s, given);
+            const bool as_lvalue = gives.kind == TypeKind::LValueRef || (refers && gt.kind == TypeKind::Function);
+            if (as_lvalue != (pass == 0) || (f.is_explicit && !explicit_too)) continue;
+            // (Of the type wanted or a class derived from it, with no more qualifiers. A number returned has none.)
+            const u32 given_quals = refers || gt.kind == TypeKind::Record ? qt_quals(given) : 0;
+            if ((given_quals & ~qt_quals(wanted)) != 0) continue;
+            bool related = (given & ~kQualMask) == (wanted & ~kQualMask);
+            if (!related && gt.kind == TypeKind::Record && wt.kind == TypeKind::Record) related = base_distance(s, Entity{gt.a, gt.d}, Entity{wt.a, wt.d}, 0) > 0;
+            if (!related) continue;
+            const u32 takes = ((f.flags & kTypeConst) ? u32{kQualConst} : 0u) | ((f.flags & kTypeVolatile) ? u32{kQualVolatile} : 0u);
+            if ((quals & ~takes) != 0 || ((f.flags & kTypeRefLValue) && !lvalue && takes != kQualConst) || ((f.flags & kTypeRefRValue) && lvalue)) continue;
+            // (A base's to the same type is hidden.)
+            bool hidden = false;
+            for (u32 k = 0; k < i; ++k) hidden = hidden || (canonical(s, list[k].gives) == canonical(s, f.gives) && (list[k].cls.decl != f.cls.decl || list[k].cls.inst != f.cls.inst));
+            if (hidden) continue;
+            const int order = best == kMostConversions ? -1 : compare_object(f.flags, list[best].flags);
+            if (order < 0) {
+                best = i;
+                several = false;
+            } else if (order == 0) {
+                const Type other = canonical_type(s, list[best].gives);
+                several = several || refers != (other.kind == TypeKind::LValueRef || other.kind == TypeKind::RValueRef);
+            }
+        }
+        if (best == kMostConversions) continue;
+        const Type gives = canonical_type(s, list[best].gives);
+        result = several ? -1 : gives.kind == TypeKind::LValueRef || gives.kind == TypeKind::RValueRef ? 0 : 1;
+        break;
+    }
+    temp_end(temp);
+    return result;
 }
 
 u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst) { return conversion_to_base(s, from, to, from_const, false, inst); }

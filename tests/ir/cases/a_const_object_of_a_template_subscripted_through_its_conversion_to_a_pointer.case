@@ -1,0 +1,3 @@
+template <class T> struct TP { T* p; operator T*() const { return p; } int operator[](int i) { return 9; } };
+int f(const TP<int>& s) { return s[1]; }
+int run() { int x[2] = {4, 5}; TP<int> t = {x}; return f(t) * 10 + t[1]; }

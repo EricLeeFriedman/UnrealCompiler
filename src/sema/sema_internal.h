@@ -29,6 +29,8 @@ bool inheritance_model(Sema* s, QualType cls, u32* model);
 bool null_data_member_is_zero(Sema* s, QualType type);
 inline constexpr u64 kNullDataMember = ~u64{0};  // the evaluator's null of one, and a template argument's
 QualType type_array(Sema* s, QualType element, u64 bound, bool incomplete);
+// `type` without these qualifiers: an array's are its elements'.
+QualType without_quals(Sema* s, QualType type, u32 remove);
 QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count, u16 flags, u32 d = 0);
 QualType type_without_noexcept(Sema* s, QualType type);  // the canonical function type with its noexcept dropped; any other type canonical
 QualType type_record(Sema* s, u32 class_decl, u32 inst);
@@ -253,7 +255,16 @@ Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, 
 // it, overload resolution chooses among the functions of them all.
 constexpr u32 kMostSuperBases = 16;
 bool super_bases(Sema* s, Env env, const BaseSpec** bases, u32* count, Why* why);  // those bases
+// The bases of class `def`, a template as it is written, that do not depend on the template's parameters: how many, up to `cap`.
+u32 independent_bases(Sema* s, u32 def, BaseSpec* out, u32 cap);
+// Looks the names in Parser::outside_names up in the bases of their classes, and has the tokens and nodes name what is found there.
+void find_base_names(Sema* s);
 Found lookup_super(Sema* s, Env env, u32 name, Entity* found, u32 cap, u32* count, Why* why);
+// The functions named `name` that the qualified name at `name_tok`, "foo::f", finds where "foo" is a namespace: the latest
+// declaration in each namespace that has one, to `out`, and how many. 0 if "foo" is none, or if `first`, which the parser found, is
+// not among them.
+constexpr u32 kMostNamespaces = 32;
+u32 qualified_functions(Sema* s, u32 name_tok, u32 name, u32 first, u32* out);
 // Whether `decl` is a member of an explicit specialization of a class template, and the declaration `of` is not in that one.
 // The parser looks in every specialization of the template that a class inherits from, "struct D : A<char> { type x; };", so
 // that a name it found there may be another specialization's: it is to be looked up again in the bases as they are.
@@ -299,6 +310,9 @@ bool class_bases(Sema* s, u32 def, u32 inst, const BaseSpec** out, u32* count, W
 // The type conversion function `fn` converts to, read in `inst`: what is written after
 // "operator". 0 if `fn` is not written that way.
 QualType conversion_target(Sema* s, u32 fn, u32 inst);
+// The conversion function "operator T" written at `op_tok` names, of class `cls` or of a base:
+// the one to the type written. *none is set where the class and its bases certainly have none to it.
+bool conversion_written(Sema* s, Env env, u32 op_tok, Entity cls, u32* decl, u32* inst, bool* none = nullptr);
 // kFactVirtual and kFactOverrides of member function `fn`, as declared in its class, in the
 // class's instance: virtual if it says so or if it overrides a virtual function of a base.
 // *unknown is set if a base or a signature that could decide it is not known.
@@ -311,8 +325,14 @@ u32 member_functions(Sema* s, u32 cls, u32 name);
 void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, bool* unknown, u32 depth);
 // Reports what is wrong with each declaration whatever it is used for (sema_members.cpp).
 void check_declared(Sema* s);
+// The first declaration, node and token that the checks look at. With SemaOptions::source_files_only what comes from a precompiled header's image is
+// not looked at: the compile that makes the header checks it.
+inline u32 checks_begin(const Sema* s) { return s->options.source_files_only && s->p->looked_over > 1 ? s->p->looked_over : 1; }
+inline u32 checks_begin_nodes(const Sema* s) { return checks_begin(s) > 1 ? s->p->looked_nodes : 1; }
+inline u32 checks_begin_tokens(const Sema* s) { return checks_begin(s) > 1 ? s->p->looked_tokens : 0; }
 // sema_statements.cpp
 void check_statement_mistakes(Sema* s, u32 decl);
+void check_hidden_virtual(Sema* s, u32 decl);
 void check_const_variable_given_value(Sema* s, u32 decl);
 // The bases from the class `type` down to `home` (a tag key), whose constructor of instance `inst` the class inherits by
 // using-declarations: how many, in `path`. 0 if it does not, or they are more than `cap`.
@@ -417,6 +437,9 @@ bool number_expression(Sema* s, u32 node);
 bool eval_number_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 // The same of a condition, "if constexpr (c)" or "noexcept(c)": a bool, of an object by its explicit conversion function too.
 bool eval_truth_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+
+// Reports Parser::static_asserts[index] where it is false with the arguments of the instance `env` is in.
+void check_instance_assert(Sema* s, u32 index, Env env);
 // The declaration and class instance a name node names, as a constant expression reads it.
 bool resolve_name_node(Sema* s, u32 node, Env env, u32* decl, u32* inst);
 u32 init_capture_source(const Parser* p, u32 decl);
@@ -890,6 +913,12 @@ bool param_pack_count(Sema* s, u32 param, u32 inst, u32* count);  // how many a 
 // Whether the concept a template type parameter is written with, "template <C T>", holds for
 // the type `argument` deduced for it: 1, 0, or -1 if that is not evaluated.
 int param_constraint_holds(Sema* s, u32 param, const TArg& argument, Env env);
+// The same of the type constraint written before token `end`, "C<int>" of "C<int> auto x" with `end` the "auto".
+int constraint_before_holds(Sema* s, u32 end, const TArg& argument, Env env);
+// Whether the requires-clause whose "requires" is token `tok` holds in `env`: 1, 0, -1 if not told.
+int requires_clause_holds(Sema* s, u32 tok, Env env);
+// The token after the constraint-expression of the clause at `req`, or 0 if it is not read so.
+u32 clause_expression_end(const Sema* s, u32 req);
 // What function `fn`, declared to return "auto" or "decltype(auto)" with no type after "->",
 // returns in `inst`: the type of what its body returns first, as auto has it (an array is a
 // pointer, a reference is what it refers to, qualifiers go) or as decltype has it (a reference
@@ -952,6 +981,11 @@ int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn);
 // Whether class `type` has a pure virtual function that is not overridden.
 bool class_is_abstract(Sema* s, QualType type);
 bool class_deletes_without_virtual_destructor(Sema* s, u32 decl, u32 inst);
+// Whether the class has a vtable; false where that cannot be told.
+bool class_is_dynamic(Sema* s, u32 decl, u32 inst);
+// Whether function `method` of class definition `cls` hides a virtual function of a base: one of its name that no function of
+// the class overrides. False where that cannot be told.
+bool hides_virtual(Sema* s, u32 cls, u32 method);
 
 // A range-based for, "for (T x : r) body", as the statements it stands for:
 //   auto&& range = r; auto it = begin; auto end = end;
@@ -1092,11 +1126,13 @@ bool coroutine_deallocation(Typer* t, const Coroutine& co, CoCall* out, bool* si
 // for co_yield (by yield_value) and 2 for what initial_suspend or final_suspend returns (no
 // await_transform).
 bool coroutine_await(Typer* t, const Coroutine& co, Expr operand, u32 how, CoAwait* out);
+// Type::b of the class of the lambda at `node`, one of Typer::lambdas, as it is there.
+u32 body_closure_bind(Typer* t, u32 node);
 // "co_await x" or "co_yield x" at `node`.
 bool body_co_await(Typer* t, u32 node, CoAwait* out);
 // "co_return x;" at `node`: the promise's return_value given x, or return_void for none or one of
-// type void.
-bool body_co_return(Typer* t, u32 node, CoCall* out);
+// type void. *moved is set where x is a variable about to end, taken as an rvalue.
+bool body_co_return(Typer* t, u32 node, CoCall* out, bool* moved);
 // The type of the variable `decl` declared with auto ("auto x = init;", "const auto& x = init;"),
 // a reference type for a reference; 0 if it is not one of the forms followed.
 QualType body_auto_type(Typer* t, u32 decl);
@@ -1294,7 +1330,8 @@ struct OverloadResult {
     u8 why;       // not Chosen: kWhy, what stood in the way
     bool reversed;  // Chosen, by resolve_operator: the function takes the operands the other way round
     bool far;       // Chosen: no argument fits exactly or by a promotion
-    bool deleted_arg;  // Chosen: some argument is a class taken by value that its deleted copy constructor cannot make
+    bool deleted_arg;  // Chosen: some argument is a class taken by value that its deleted copy constructor cannot make, or is
+                       // converted by a constructor or conversion function that is deleted
     bool all_far;   // not Chosen, by resolve_operator: of every candidate, viable or maybe, the same
     bool template_seen;  // by resolve_call and resolve_literal_operator: a template of the name was looked at
     bool each_user; // not Chosen, by resolve_operator: every candidate, viable or maybe, takes some operand
@@ -1310,6 +1347,7 @@ struct OverloadResult {
     Expr value;
     u32 decl;   // Chosen: the function, and the instance it is in
     u32 inst;
+    u32 hidden_maker;  // Chosen: a private or protected constructor or conversion function that some argument is converted by
     QualType list_element;  // Chosen, by resolve_constructor for braces: not 0 if it is the constructor
                             // that takes a std::initializer_list of this type, which the arguments fill
     bool surely_none;  // by resolve_constructor, kind not Chosen: a class that declares constructors, all seen, none
@@ -1323,6 +1361,9 @@ struct OverloadResult {
                       // that make this one were candidates too
     u32 converter;    // ... and this one of them is the best, made or found in `converter_inst`; the rest is the
     u32 converter_inst;  // constructor that would take what it makes, which is not called (Unknown if none can)
+    u32 latest;       // by resolve_operator, of a look at every declaration wherever it is: an operator written after this token is
+                      // given the same answer by those declared before it
+    u32 latest_far;   // ... and one for which the operands' namespaces are looked in whole is after this token
 };
 UC_ASSERT_PLAIN_DATA(OverloadResult);
 
@@ -1393,6 +1434,9 @@ int class_list_value_inits(Sema* s, QualType cls);
 int class_value_inits(Sema* s, QualType cls);
 // The first token of the expression at `node`.
 u32 first_token(const Parser* p, u32 node, u32 depth);
+// Whether a conversion function makes the object itself, by returning one of its class: no constructor is called, so the copy or
+// move constructor in `r` may be deleted or out of reach.
+bool made_by_conversion(Sema* s, const OverloadResult& r);
 int constructor_usable(Sema* s, const OverloadResult& r);
 OverloadResult body_constructor(Typer* t, QualType type, u32 init, bool direct);
 // The literal operator a literal with `suffix` calls from inside `function`, by unqualified
@@ -1554,6 +1598,13 @@ enum class Bound : u8 {
 // class_conversion_to for an object of an unrelated class `to` (`from`: a reference to it, or its class where it is an lvalue),
 // but 0 where a constructor of `to` is better than each conversion function.
 u32 class_converter(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too, Bound bound);
+bool class_conversion_deleted(Sema* s, QualType object, QualType to, bool explicit_too);
+// The constructor or conversion function that `value` is converted to `to` by, implicitly or, `explicit_too`, not: 0 where none is or it
+// is not told. `deleted`: it certainly is one declared "= delete", which may not be the one returned.
+u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too, bool* deleted);
+// Whether the reference `to`, made from an object of a class that is converted to what it refers to, is bound to a temporary (1) or to what a
+// conversion function returns a reference to (0). -1 if not told. (`explicit_too`: "T& r(object)".)
+int reference_from_temporary(Sema* s, const Expr& value, QualType to, bool explicit_too);
 bool class_conversion_ambiguous(Sema* s, QualType from, QualType to);
 // Whether an object of a class is certainly converted to `to`, a number, an enumeration, a pointer or an lvalue reference to
 // one, by no best conversion function: two are equally good, or the best is of a base that the class has twice.
@@ -1594,7 +1645,10 @@ bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst);
 // as __is_assignable says: 1, 0, or -1 where that is not decided.
 int assignable_types(Sema* s, QualType target, QualType source);
 bool class_may_use(Sema* s, Entity cls, u32 user);
+bool class_end_barred(Sema* s, QualType type, u32 user);
 int constructing_throws(Sema* s, const QualType* types, u32 count);
+// Whether "to = from" of two objects of one class may throw, by the assignment operator it takes: 1, 0, or -1 if not told.
+int assigning_throws(Sema* s, const Expr& to, const Expr& from);
 // Whether `type` is trivial (__is_trivial): 1, 0, or -1 where that is not decided.
 int type_is_trivial(Sema* s, QualType type);
 

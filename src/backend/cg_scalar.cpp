@@ -90,7 +90,7 @@ void gen_shift(FnCg* c, u32 i, const Inst& inst) {
     i64 moved = 0;
     const bool constant = const_int(c, inst.a, inst.type, &moved) && ti.bits >= 32;
     // (It has its sign above its width, which is what "ashr" moves in; "lshr" wants zeroes there.)
-    if (inst.op == OP_LSHR && ti.bits < 64) moved &= (i64{1} << ti.bits) - 1;
+    if (inst.op == OP_LSHR && ti.bits < 64) moved &= static_cast<i64>((u64{1} << ti.bits) - 1);
     Reg x = constant ? RCX : operand();
     consume(c, inst.a);
     consume(c, inst.b);
@@ -651,7 +651,10 @@ Flags gen_compare(FnCg* c, const Inst& cmp) {
             return fl;
         }
         Operand p = swap ? cmp.b : cmp.a, q = swap ? cmp.a : cmp.b;
-        Reg x = use_reg(c, p, cmp.type);
+        // (A constant that a loop keeps in a register is compared there.)
+        Reg x = NO_REG;
+        if (fp_constant(c, p) && !fp_constant(c, q)) x = c->m->consts[op_payload(p)].bits ? pool_value(c, pool_operand(c, p, cmp.type)).reg : kept_zero(c);
+        if (x == NO_REG) x = use_reg(c, p, cmp.type);
         if (fp_constant(c, q)) {
             x_ro(c, fp_compare(ti.size), x, pool_value(c, pool_operand(c, q, cmp.type)));
         } else if (is_memory(c, q)) {
@@ -760,11 +763,19 @@ Flags gen_compare(FnCg* c, const Inst& cmp) {
     return one(int_cond(predicate));
 }
 
+bool in_flags(const FnCg* c, Operand o) {
+    if (!is_value(o)) return false;
+    const u32 at = op_payload(o) - 1;
+    if (!(c->values[at].flags & VF_DEFERRED)) return false;
+    return c->insts[at].op == OP_EXTRACTVALUE || (c->asked == at + 1 && c->block_of[at] == c->block);
+}
+
 Flags gen_condition(FnCg* c, Operand o) {
     if (is_value(o)) {
         Value* v = value_of(c, o);
         if (v->flags & VF_DEFERRED) {
             v->uses = 0;
+            if (in_flags(c, o) && c->asked == op_payload(o)) return one(c->asked_if);
             const Inst& made = c->insts[op_payload(o) - 1];
             return made.op == OP_EXTRACTVALUE ? one(CC_E) : gen_compare(c, made);  // (what the cmpxchg before it left in the flags)
         }

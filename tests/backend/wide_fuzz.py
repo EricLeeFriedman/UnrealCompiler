@@ -30,7 +30,7 @@ could overflow (the generator keeps the range of every expression) is done on un
 conversions of floats are guarded, and NaNs count as one value, since which NaN an operation gives is not promised.
 
 The reference is LLVM -O0. A program that differs while LLVM's -O2 object differs from the reference too is reported as
-"disputed" and not counted against us. A failure stays in <work>/<seed>; `--reduce` cuts it down to a small program
+"disputed" and not counted against us, and so is a mixed one that differs with both halves made by LLVM. A failure stays in <work>/<seed>; `--reduce` cuts it down to a small program
 (small.cpp there). Exit status 1 if there is one.
 """
 import argparse
@@ -1421,6 +1421,11 @@ def compare(args, folder, text, backends, frontends, wraps=False):
             if result(args, [os.path.join(folder, "llvm-O2.obj")])[:2] != expected[:2]:
                 same = result(args, [os.path.join(folder, "llvm-O2.obj")])[:2] == got[:2]
                 return "disputed", "LLVM -O2 differs from -O0 too" + (" and agrees with us" if same else ""), frontend, backend
+            if mixed:
+                # (LLVM's half may be wrong only now that the functions it calls are in another module: our half is made by LLVM then.)
+                build(args, "llvm-O0", obj + ".ll", obj + ".llvm.obj")
+                if result(args, [obj + ".llvm.obj", obj + ".rest.obj"])[:2] != expected[:2]:
+                    return "disputed", "LLVM's half differs too when LLVM makes the other one", frontend, backend
             lines = [(a, b) for a, b in zip(expected[1].splitlines(), got[1].splitlines()) if a != b]
             return "different", f"exit status {got[0]}; first line that differs: {lines[0] if lines else 'none'}. {got[2][:300]}", frontend, backend
     return "same", "", "", ""

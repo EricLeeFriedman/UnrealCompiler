@@ -1,0 +1,88 @@
+struct Nc {};
+struct Lt {
+    bool operator<(const Lt&) const;
+};
+template <class F, class... A>
+concept inv = requires(F f, A... a) { f(a...); };
+template <class T>
+int ff() {
+    auto s = [](const auto& t)
+        requires requires { t < t; }
+    { return 1; };
+    return inv<decltype(s), T>;
+}
+inline int gg() {
+    auto s = [](const auto& t)
+        requires requires { t < t; }
+    { return 1; };
+    return inv<decltype(s), Nc> * 2 + inv<decltype(s), int>;
+}
+inline constexpr auto s5 = [](const auto& t)
+    requires requires { t < t; }
+{ return 1; };
+struct M {
+    static constexpr auto s = [](const auto& t)
+        requires requires { t < t; }
+    { return 1; };
+};
+template <class T>
+struct MT {
+    static constexpr auto s = [](const auto& t, T)
+        requires requires(T u) {
+            t < t;
+            u < u;
+        }
+    { return 1; };
+};
+template <class T>
+int gn() {
+    auto o = [](auto k) {
+        auto s = [](const auto& t, T u)
+            requires requires {
+                t < t;
+                u < u;
+            }
+        { return 1; };
+        return inv<decltype(s), decltype(k), T> + 0;
+    };
+    return o(T{}) * 4 + o(1) * 2 + o(Nc{});
+}
+template <class T>
+int gz() {
+    auto s = [](auto... x)
+        requires(requires { x < x; } && ...)
+    { return 1; };
+    return inv<decltype(s), T, int> + 2 * inv<decltype(s), int, int> + 4 * inv<decltype(s)> + 8 * inv<decltype(s), int, T>;
+}
+template <class T>
+int go() {
+    auto s = []<class U>(U x)
+        requires(sizeof(U) > 1 && !requires { x < x; })
+    { return 1; };
+    return inv<decltype(s), T> + 2 * inv<decltype(s), int> + 4 * inv<decltype(s), char>;
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(ff<Nc>());
+    told(ff<int>());
+    told(gg());
+    told(inv<decltype(s5), Nc>);
+    told(inv<decltype(s5), int>);
+    told(inv<decltype(M::s), Nc>);
+    told(inv<decltype(M::s), Lt>);
+    told(inv<decltype(MT<int>::s), Nc, int>);
+    told(inv<decltype(MT<Nc>::s), int, Nc>);
+    told(inv<decltype(MT<int>::s), int, int>);
+    told(gn<int>());
+    told(gn<Nc>());
+    told(gz<Nc>());
+    told(gz<int>());
+    told(go<Nc>());
+    told(go<int>());
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

@@ -424,7 +424,7 @@ struct SemaOptions {
     // clang's rule but not always clang's order. 1: printed between "`[" and "]`", for a
     // comparison that accepts both.
     u32 mark_defaulted_values;
-    u32 warnings;  // the kWarn bits of the warnings that are on: none unless -W flags turn them on
+    u64 warnings;  // the kWarn bits of the warnings that are on: none unless -W flags turn them on
     // 0: what clang-cl accepts is accepted, with its -fms-compatibility and -fms-extensions, as Unreal
     // is built. 1: the standard's rules, as clang has them without those two.
     u32 strict;
@@ -519,6 +519,8 @@ struct ClosureBind {
     u32 own_values[4];  // Typer::own_values there, "[]<class... T>(T... a)" around it
     TArg own_value_args[4];
     u32 own_value_count;
+    u64 mark;  // what tells its class from the others of the lambda in names: closure_mark, 0 until one is written
+    bool own_mark;  //   with the file's mark: another file cannot tell that it is the same
 };
 UC_ASSERT_PLAIN_DATA(ClosureBind);
 
@@ -588,6 +590,7 @@ enum class DiagCode : u16 {
     NotCaptured,
     AutoWithoutInitializer,
     ReturnTypesDiffer,
+    MemberNotCalled,
     NoValueReturned,
     FieldWithoutObject,
     CaseRepeated,
@@ -599,6 +602,34 @@ enum class DiagCode : u16 {
     MemberWithoutValue,
     UsingNamespaceDeclaration,
     ReturnWithoutValue,
+    FallsOffEnd,
+    AssignmentAsCondition,
+    DanglingElse,
+    InfiniteRecursion,
+    ReturnStackAddress,
+    SizeofPointerMemaccess,
+    DynamicClassMemaccess,
+    SelfAssign,
+    MismatchedNewDelete,
+    RangeLoopConstruct,
+    OverloadedVirtual,
+    ZeroDivisor,
+    ShiftPastWidth,
+    StringPlusInt,
+    EmptyBody,
+    UnreachableCode,
+    UnreachableJump,
+    LogicalNotParentheses,
+    BitwiseParentheses,
+    ShiftParentheses,
+    ComparisonChain,
+    SizeofPointerDiv,
+    SizeofArrayDiv,
+    SizeofArrayArgument,
+    StringCompare,
+    SwitchBool,
+    SelfMove,
+    SelfAssignField,
     OperatorAsParameterName,
     NonStaticMemberTemplate,
     ThreadLocalNotGlobal,
@@ -625,6 +656,7 @@ enum class DiagCode : u16 {
     UnusedButSetParameter,
     UnusedComparison,
     DeleteNonVirtualDtor,
+    ReorderCtor,
     DeleteAbstractNonVirtualDtor,
     ShadowedLocal,
     ShadowedMember,
@@ -796,6 +828,8 @@ struct Sema {
     u32 report_muted;  // above 0: sema_report drops what it is given (a body typed only to deduce what a candidate returns)
     u32 returns_asked;                  // not 0 while a body is typed only to know what its function returns (deduced_return): what it calls is
                                         //   not used by that, as debug information asks of functions that nothing calls
+    u32 in_pattern;                     // not 0 while a template's own body, or a generic lambda's, is read: it uses only what must be instantiated to
+                                        //   read it (a constexpr function, one whose return type is deduced)
     Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body
                                   //   here: the bodies to instantiate, in the order they were asked for
     HashMap<u32, u64> decltype_lambdas; // a Lambda node written in "decltype(...)" to that decltype's place in
@@ -851,10 +885,8 @@ struct Sema {
                                             // is made and of each argument, in operator_result_words too
     HashMap<u64, u64> models;           // a hash of a concept class and template arguments to what
                                         //   requires_member_models said of them, + 1
-    u32 lookup_also;                    // for the next resolve_call: functions a using-declaration inside the
-                                        //   calling function names, candidates beside what lookup finds
-    u32 lookup_using;                   // for the next resolve_call: that using-declaration, beside which its block may have
-                                        //   others of the name
+    u32 lookup_block_using;             // for the next resolve_call: the using-declaration inside the calling function
+                                        //   that unqualified lookup finds, and goes no further than. 0: none
     u32 lookup_name_tok;                // for the next resolve_call: the token of a qualified callee's name, whose
                                         //   namespace's using-directives qualified lookup follows. 0: none
     u32 lookup_super_inst;              // for the next resolve_call, of "__super::name": the function the call is in (0: no such
@@ -866,6 +898,8 @@ struct Sema {
     bool through_virtual;                       // the member lookup_in_class found was reached through a virtual base
     u32 operator_tok;                   // for the next resolve_operator: the operator's token, for the
                                         //   using-directives of the blocks open there. 0: none counted
+    bool lookup_no_adl;                 // for the next resolve_call: the name is in parentheses, so they are not
+    bool operator_adl_all;              // with operator_tok: the operands' namespaces are looked in whole, as in a template's instance
     bool lookup_adl_all;                // with lookup_before: the arguments' namespaces are looked in
     QualType adl_extra[8];              // for the next unqualified call's lookup: more types whose namespaces are looked in too (the
     u32 adl_extra_count;                //   function types of an overloaded name given as an argument), taken and cleared by it
@@ -965,6 +999,7 @@ struct Sema {
     SemaStats stats;
     Array<SemaDiag> diags;        // what sema_report was given: empty unless the program is wrong
     u32 error_count;              // the errors among them
+    HashMap<u32, u32> declared_free;   // the names declared somewhere that is no class (built with declared_names)
     HashMap<u32, u32> declared_first;  // the first token any declaration of a name is at (built with declared_names)
     HashMap<u32, u32> declared_names;  // every name some declaration has, by identifier: built the first time a name is
     u32 open_records[64];            // the records init_fields is making now, to stop one that makes itself
@@ -992,6 +1027,7 @@ bool sema_writes_gnu_attribute(Sema* s, Str word);
 // looked those up by scope, so a use it left unresolved is outside them).
 bool sema_name_is_declared_outside_blocks(Sema* s, u32 ident);
 // Whether every declaration of the name is after token `tok` (and there is one): not found where `tok` is used.
+bool sema_name_only_in_classes(Sema* s, u32 ident);  // every declaration of it is a member of a class
 bool sema_name_declared_only_after(Sema* s, u32 ident, u32 tok);
 // Our own wording for a diagnostic.
 const char* sema_diag_text(DiagCode code);
@@ -1113,10 +1149,10 @@ bool sema_mangle_constant(Sema* s, u32 decl, Arena* out);
 // `fn`: "?v@?1??f@@YAHXZ@4HA". `type` is its type where the caller knows it ("static auto v =
 // ...", deduced in the body), else 0. False if it has none here (a type not named yet).
 // With `lambda`, one declared in the body of the lambda at that node (in `fn`), named in its
-// call operator as clang names it: "?v@?1???R<lambda_1>@?0??f@@YAHXZ@QEBA?A?<auto>@@XZ@4HA".
+// call operator as clang names it: "?v@?1???R<lambda_1>@?0??f@@YAHXZ@QEBA?A?<auto>@@XZ@4HA". `bind`: Type::b of its class.
 // The name of the template parameter object `arg` (a kArgParamObject) is, "??__N" and its value: written to `out`. False if not known.
 bool sema_mangle_parameter_object(Sema* s, const TArg& arg, Arena* out);
-bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type, Arena* out, u32 lambda = 0);
+bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type, Arena* out, u32 lambda = 0, u32 bind = 0);
 // A line with sema_mangle's name for each function and variable of a namespace or a class that
 // it can name, of each class template's specialization that was instantiated, and of each
 // function template's specialization a call resolved to. For checking against clang's names.

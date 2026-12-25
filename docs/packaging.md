@@ -23,7 +23,7 @@ new engine version.
    each C++ and C file to its object. Our own backend turns the module into machine code in Development and Debug builds. For
    Shipping, and for a module ours does not compile, LLVM's clang-cl does (`toolchain\llvm\bin\clang-cl.exe`, run as
    clang with `--driver-mode=gcc`). Whatever ours cannot
-   finish (a file it does not handle yet) goes to that LLVM clang-cl, so a build
+   finish (a file it does not handle yet), and any file it finds an error or a warning in, goes to that LLVM clang-cl, so a build
    always completes. Precompiled headers are ours too ([build-scheduler.md](build-scheduler.md#precompiled-headers-on-the-frontend-route)). Every compile adds a line to `frontend.log`.
 4. **The build scheduler** (optional): a small UBT executor, `UccBuildExecutor.cs`, hands the
    build's actions to `ucc-build`, which schedules them ([build-scheduler.md](build-scheduler.md)).
@@ -141,6 +141,7 @@ package's format does not change.
 | `Compiler=Ucc` | our compiler |
 | `backend = llvm` in `ucc.cfg`, or `UCC_BACKEND=llvm` for one build | our frontend with LLVM's code for every configuration; `auto` is the package's default |
 | `UCC_FRONTEND=0` | the same toolchain, every compile by LLVM's clang-cl (for comparisons) |
+| `UCC_CHECK=all`, `UCC_CHECK=off` | our frontend looks for errors and warnings in headers too (much slower), or in nothing; by default it looks at source files ([speed-decisions.md](speed-decisions.md#checking-only-source-files)) |
 | `UCC_BUILD_DISABLE=1` | UBT's own executor for that build, not `ucc-build` |
 | `UCC_BUILD_ARGS=...` | more `ucc-build` options, e.g. `--jobs 20` |
 | `UCC_BUILD_LOCAL=1` | `ucc-build` on this machine only, even when UBA would distribute the build through Horde ([distributed-builds.md](distributed-builds.md)) |
@@ -174,7 +175,9 @@ python tools\package\make_package.py --build-dir build\release --zip dist\Unreal
 
 `--llvm` is an LLVM 20 install (default `%ProgramFiles%\LLVM`). `--dest` replaces an existing
 package there, and refuses to touch a folder that is not one. The version is the commit's date
-and short hash unless `--version` is given.
+and short hash unless `--version` is given. The published package is also built with link-time optimization and from a
+recorded profile, which makes the compiler itself faster; `tools/bench/pgo.py` does that in place of `build.py`
+([full-build.md](full-build.md#the-compiler-the-timings-are-measured-with)).
 
 ## Other compilers
 

@@ -1,0 +1,11 @@
+// A class that writes its own "<=>" still finds the "==" of its base's defaulted one.
+namespace std { struct strong_ordering { signed char v; static const strong_ordering less, equal, equivalent, greater; friend constexpr bool operator<(strong_ordering a, int) { return a.v < 0; } friend constexpr bool operator==(strong_ordering a, int) { return a.v == 0; } };
+inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0}, strong_ordering::equivalent{0}, strong_ordering::greater{1}; }
+template <class T> struct ab { T* p; std::strong_ordering operator<=>(ab const&) const = default; };
+struct ac { int p = 1; std::strong_ordering operator<=>(ac const&) const = default; };
+template <class B = ac> struct it : B { std::strong_ordering operator<=>(it const&) const; };
+struct it2 : ac { std::strong_ordering operator<=>(it2 const&) const; };
+struct it3 : ac { }; struct it4 : ab<int> {}; template <class B> struct it5 : B {}; template <class B = ac> class it6 : public B { public: std::strong_ordering operator<=>(it6 const&) const; };
+template <class T> concept eq = requires(const T& a, const T& b) { a == b; }; template <class T> concept lt = requires(const T& a, const T& b) { a < b; };
+template <class T> int k() { return eq<T> + 2 * lt<T>; }
+int run() { it2 a, b; b.p = 2; int r = k<it<ab<int>>>(); r = r * 4 + k<it<>>(); r = r * 4 + k<it2>(); r = r * 4 + k<it3>(); r = r * 4 + k<it4>(); r = r * 4 + k<it5<ab<int>>>(); r = r * 4 + k<it5<ac>>(); r = r * 4 + k<it6<ac>>();  r = r * 4 + k<it6<ab<int>>>(); return r * 4 + (a == b) + 2 * (a == a); }

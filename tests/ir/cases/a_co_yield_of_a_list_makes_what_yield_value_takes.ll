@@ -8,8 +8,8 @@ L0:
   %m2 = alloca [1 x i8], align 1
   %m3 = alloca [8 x i8], align 8
   %m4 = alloca [8 x i8], align 8
-  %m5 = alloca [8 x i8], align 4
-  %m6 = alloca [1 x i8], align 1
+  %m5 = alloca [1 x i8], align 1
+  %m6 = alloca [8 x i8], align 4
   %m7 = alloca [8 x i8], align 8
   %m8 = alloca [8 x i8], align 8
   %m9 = alloca [1 x i8], align 1
@@ -57,15 +57,15 @@ L9:
   %t7 = icmp slt i32 %t5, %t6
   br i1 %t7, label %L10, label %L12
 L10:
-  call void @llvm.memset.p0.i64(ptr align 4 %m5, i8 0, i64 8, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 4 %m6, i8 0, i64 8, i1 false)
   %t8 = load i32, ptr %v79, align 4
-  store i32 %t8, ptr %m5, align 4
-  %t9 = getelementptr inbounds i8, ptr %m5, i64 4
+  store i32 %t8, ptr %m6, align 4
+  %t9 = getelementptr inbounds i8, ptr %m6, i64 4
   %t10 = load i32, ptr %v79, align 4
   %t11 = add nsw i32 %t10, 1
   store i32 %t11, ptr %t9, align 4
-  call void @"?yield_value@promise_type@Gen@@QEAA?AUsuspend_always@std@@AEBUPair@@@Z"(ptr %m1, ptr sret([1 x i8]) align 1 %m6, ptr %m5)
-  %t12 = call zeroext i1 @"?await_ready@suspend_always@std@@QEBA_NXZ"(ptr %m6)
+  call void @"?yield_value@promise_type@Gen@@QEAA?AUsuspend_always@std@@AEBUPair@@@Z"(ptr %m1, ptr sret([1 x i8]) align 1 %m5, ptr %m6)
+  %t12 = call zeroext i1 @"?await_ready@suspend_always@std@@QEBA_NXZ"(ptr %m5)
   br i1 %t12, label %L14, label %L13
 L13:
   %t13 = call token @llvm.coro.save(ptr null)
@@ -73,7 +73,7 @@ L13:
   store i64 %t14, ptr %m7, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m8, ptr align 8 %m7, i64 8, i1 false)
   %t15 = load i64, ptr %m8, align 8
-  call void @"?await_suspend@suspend_always@std@@QEBAXU?$coroutine_handle@X@2@@Z"(ptr %m6, i64 %t15)
+  call void @"?await_suspend@suspend_always@std@@QEBAXU?$coroutine_handle@X@2@@Z"(ptr %m5, i64 %t15)
   %t16 = call i8 @llvm.coro.suspend(token %t13, i1 false)
   switch i8 %t16, label %L3 [
     i8 0, label %L14
@@ -82,7 +82,7 @@ L13:
 L15:
   br label %L2
 L14:
-  call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m6)
+  call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m5)
   br label %L11
 L11:
   %t17 = load i32, ptr %v79, align 4

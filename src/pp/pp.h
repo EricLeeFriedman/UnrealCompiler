@@ -178,7 +178,15 @@ u32 pp_file_line(PpSession* session, PpFile* file, u32 offset);
 
 // ---- one translation unit --------------------------------------------------------------------
 
+// The preprocessor's own warnings.
+enum : u32 {
+    kPpWarnUndef = 1,           // -Wundef
+    kPpWarnMacroRedefined = 2,  // -Wmacro-redefined
+    kPpWarnExtraTokens = 4,     // -Wextra-tokens
+};
+
 struct PpOptions {
+    u32 warnings;  // the kPpWarn bits of the warnings that are on
     Str cwd;                     // absolute; relative paths below are relative to it
     Str main_file;
     Slice<Str> include_dirs;     // searched in order for both "x" and <x>
@@ -205,6 +213,8 @@ bool pp_is_c23(const PpOptions& options);
 // Whether the translation unit is C++17 or earlier: C++, and the "#define _MSVC_LANG" of its predefines gives less than 202002. (Not
 // __cplusplus, which is 199711 in every C++ unless /Zc:__cplusplus is given. With neither it is C++20.)
 bool pp_before_cxx20(const PpOptions& options);
+
+enum : u8 { kPpUndefAsAsked, kPpUndefIgnored, kPpUndefWarning, kPpUndefError };  // (the first: by PpOptions::warnings)
 
 struct PpDiag {
     u32 loc;
@@ -343,6 +353,15 @@ struct Pp {
     HashIndex include_cache_index;
     Array<PpSavedMacro> saved_macros;
     Array<PpDiag> diags;
+    Array<PpDiag> warnings;   // -Wundef's, the first 64
+    u32 warning_count;
+    u32 condition_loc;        // of the "#if" or "#elif" being evaluated
+    u32 warnings_off;         // the kPpWarn bits, other than -Wundef's, that "#pragma clang diagnostic ignored" has off
+    u8 warnings_off_stack[32];  // warnings_off at each "push"
+    u64 warnings_as_errors;   // a bit for each of `warnings` that "#pragma clang diagnostic error" makes an error
+    u64 undef_stack;          // undef_says at each "push" of "#pragma clang diagnostic", two bits each
+    u32 undef_depth;          // the "push"es
+    u8 undef_says;            // kPpUndef...: what those pragmas say of -Wundef here
     Array<PpUnknownQuery> unknown_queries;
     PpFile predefines;
 

@@ -1,6 +1,7 @@
 // The parser's foundations: keywords, the token array, scopes, declarations and name lookup.
 #include <cstring>
 
+#include "sema/warnings.h"
 #include "parse/parse_internal.h"
 
 namespace uc {
@@ -251,10 +252,11 @@ void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
     const bool clang = spelled_as(p, t[0], "clang") || spelled_as(p, t[0], "GCC");
     const bool msvc = spelled_as(p, t[0], "warning");
     if (!clang && !msvc) return;
-    u32 old = p->diag_off;
+    const u64 old = p->diag_off;
     bool push = false;
     bool pop = false;
-    int set = -1;  // 1: turned off, 0: on again
+    int set = -1;    // 1: turned off, 0: on again
+    u64 named = 0;   // the warnings it is about
     if (clang) {
         if (!spelled_as(p, t[1], "diagnostic") || count < 3) return;
         push = spelled_as(p, t[2], "push");
@@ -262,11 +264,16 @@ void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
         const bool ignored = spelled_as(p, t[2], "ignored");
         if ((ignored || spelled_as(p, t[2], "warning") || spelled_as(p, t[2], "error") || spelled_as(p, t[2], "fatal")) && count > 3 && t[3].kind == Tok::StringLiteral) {
             u64 mark = p->arena.pos;
-            Str text = pp_spelling(p->pp, &p->arena, t[3]);
-            bool names = false;
-            for (u64 i = 0; i + 11 <= text.len; ++i) names = names || memcmp(text.data + i, "Wdeprecated", 11) == 0;
+            const Str text = pp_spelling(p->pp, &p->arena, t[3]);
+            // (The bits that "-Wno-X" turns off, of the name between the quotes.)
+            if (text.len > 4 && text.data[1] == '-' && text.data[2] == 'W') {
+                char* off = push_array<char>(&p->arena, text.len + 3);
+                std::memcpy(off, "-Wno-", 5);
+                std::memcpy(off + 5, text.data + 3, text.len - 4);
+                named = ~sema_apply_warning_flag(~u64{0}, Str{off, text.len + 1});
+            }
             p->arena.pos = mark;
-            if (names) set = ignored ? 1 : 0;
+            if (named != 0) set = ignored ? 1 : 0;
         }
     } else if (t[1].kind == Tok::LParen && count > 2) {
         push = spelled_as(p, t[2], "push");
@@ -281,15 +288,18 @@ void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
                 names = names || (text.len == 4 && memcmp(text.data, "4996", 4) == 0);
                 p->arena.pos = mark;
             }
-            if (names) set = off ? 1 : 0;
+            if (names) {
+                named = kWarnDeprecatedDeclarations;
+                set = off ? 1 : 0;
+            }
         }
     }
     if (push && p->diag_depth < 32) p->diag_stack[p->diag_depth++] = p->diag_off;
     if (pop && p->diag_depth > 0) p->diag_off = p->diag_stack[--p->diag_depth];
-    if (set == 1) p->diag_off |= 1;
-    if (set == 0) p->diag_off &= ~1u;
+    if (set == 1) p->diag_off |= named;
+    if (set == 0) p->diag_off &= ~named;
     if (p->diag_off != old) {
-        PackChange change = {p->toks.count, p->diag_off};
+        DiagChange change = {p->toks.count, p->diag_off};
         p->diag_changes.push(change);
     }
 }
@@ -326,9 +336,9 @@ bool parse_optimize_off_at(const Parser* p, u32 tok) {
     return off != 0;
 }
 
-u32 parse_warnings_off_at(const Parser* p, u32 tok) {
-    u32 off = 0;
-    for (u64 i = 0; i < p->diag_changes.count && p->diag_changes.data[i].tok <= tok; ++i) off = p->diag_changes.data[i].value;
+u64 parse_warnings_off_at(const Parser* p, u32 tok) {
+    u64 off = 0;
+    for (u64 i = 0; i < p->diag_changes.count && p->diag_changes.data[i].tok <= tok; ++i) off = p->diag_changes.data[i].off;
     return off;
 }
 
@@ -484,6 +494,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->static_asserts.init(&p->arena);
     p->skipped_groups.init(&p->arena);
     p->rivals.init(&p->arena);
+    p->outside_names.init(&p->arena);
     p->guesses.init(&p->arena);
     p->tok_ref.data = push_array_zero<u32>(&p->ref_arena, p->toks.count);
     p->tok_ref.count = p->toks.count;
@@ -1072,6 +1083,10 @@ void scope_link(Parser* p, u32 from, u32 to, bool dependent, bool is_virtual) {
     for (u32 l = p->scopes.data[from].first_link; l != 0; l = p->links.data[l].next) {
         if (p->links.data[l].scope == to) return;
     }
+    if (p->scopes.data[from].kind == ScopeKind::Class && p->scopes.data[to].kind == ScopeKind::Class && (p->scopes.data[to].reserved & kScopeUnseenBase)) {
+        p->scopes.data[from].reserved |= kScopeUnseenBase;
+        if (!dependent) p->scopes.data[from].reserved |= kScopeUnseenMember;
+    }
     ScopeLink link = {to, p->scopes.data[from].first_link, p->pos, dependent ? 1u : 0u, is_virtual ? 1u : 0u};
     p->scopes.data[from].first_link = p->links.push(link);
     if (p->scopes.data[from].kind == ScopeKind::Class && (link.next != 0 || (p->scopes.data[to].flags & kScopeSeveralBases))) p->scopes.data[from].flags |= kScopeSeveralBases;
@@ -1353,6 +1368,19 @@ static u32 lookup_virtual(Parser* p, u32 scope, u32 name, bool inner) {
     return 0;
 }
 
+// `name` in the inline namespaces of the namespace of `scope`, and in theirs: declared there it is that namespace's own, which hides
+// what a using-directive brings in, [namespace.qual]/2.
+static u32 lookup_inline_namespaces(Parser* p, u32 scope, u32 name, u32 depth) {
+    for (u32 l = p->scopes.data[scope].first_link; l != 0 && depth < 32; l = p->links.data[l].next) {
+        const u32 linked = p->links.data[l].scope;
+        const u32 owner = p->scopes.data[linked].owner;
+        if (p->scopes.data[linked].kind != ScopeKind::Namespace || p->scopes.data[linked].parent != scope || owner == 0 || !(p->decls.data[owner].flags & kDeclInline)) continue;
+        if (u32 found = lookup_local(p, linked, name)) return found;
+        if (u32 found = lookup_inline_namespaces(p, linked, name, depth + 1)) return found;
+    }
+    return 0;
+}
+
 static u32 lookup_linked(Parser* p, u32 scope, u32 name, bool inner = false) {
     Scope* s = &p->scopes.data[scope];
     if (s->stamp == p->stamp) return 0;
@@ -1360,12 +1388,55 @@ static u32 lookup_linked(Parser* p, u32 scope, u32 name, bool inner = false) {
     if (u32 found = lookup_local(p, scope, name)) return found;
     if (s->flags & kScopeDependentBase) p->lookup_dependent = true;
     if (s->flags & kScopeVirtualBase) return lookup_virtual(p, scope, name, inner);
+    if (s->kind == ScopeKind::Namespace && s->first_link != 0) {
+        if (u32 found = lookup_inline_namespaces(p, scope, name, 0)) return found;
+    }
     for (u32 l = s->first_link; l != 0; l = p->links.data[l].next) {
         // (An unqualified name is not looked up in a base that depends on a template parameter, [temp.dep]/3: a name
         // the enclosing scopes declare is that one. Found nowhere, it is looked up again in the instance.)
         // (Only the bases of the classes the name is written in: the bases of a base are as that base's instance has them.)
         if (!inner && p->lookup_skip_dependent && p->links.data[l].dependent) continue;
         if (u32 found = lookup_linked(p, p->links.data[l].scope, name, true)) return found;
+    }
+    return 0;
+}
+
+// Whether scope `inner` is `outer` or in it.
+static bool scope_is_within(const Parser* p, u32 inner, u32 outer) {
+    while (inner != 0 && inner != outer) inner = p->scopes.data[inner].parent;
+    return inner == outer;
+}
+
+// Namespaces whose names an unqualified lookup under way finds further out than the using-directive that names them.
+struct DeferredNamespaces {
+    u32 scope[32];  // 0 once looked in
+    u32 count;
+};
+UC_ASSERT_PLAIN_DATA(DeferredNamespaces);
+
+static void defer_namespace(DeferredNamespaces* deferred, u32 scope) {
+    if (deferred->count < 32) deferred->scope[deferred->count++] = scope;
+}
+
+// `name` in namespace `scope` for an unqualified lookup that has come to namespace `level`: in it and in those its inline and
+// unnamed namespaces and its using-directives bring in that are inside `level`. A using-directive's other namespaces are as if
+// declared in a namespace around `level`, [namespace.udir]/2, and wait in `deferred`: "X" in "struct X; namespace n
+// { struct X; namespace o { using namespace ::m; X x; } }" is n's, whatever m has.
+static u32 lookup_at_level(Parser* p, u32 scope, u32 level, u32 name, DeferredNamespaces* deferred) {
+    if (p->scopes.data[scope].stamp == p->stamp) return 0;
+    p->scopes.data[scope].stamp = p->stamp;
+    if (u32 found = lookup_local(p, scope, name)) return found;
+    if (p->scopes.data[scope].first_link == 0) return 0;
+    if (u32 found = lookup_inline_namespaces(p, scope, name, 0)) return found;
+    for (u32 l = p->scopes.data[scope].first_link; l != 0; l = p->links.data[l].next) {
+        const u32 to = p->links.data[l].scope;
+        if (p->scopes.data[to].kind != ScopeKind::Namespace) {
+            if (u32 found = lookup_linked(p, to, name)) return found;
+        } else if (scope_is_within(p, to, level)) {
+            if (u32 found = lookup_at_level(p, to, level, name, deferred)) return found;
+        } else {
+            defer_namespace(deferred, to);
+        }
     }
     return 0;
 }
@@ -1387,24 +1458,18 @@ u32 lookup_member(Parser* p, u32 scope, u32 name) {
     return lookup_linked(p, scope, name);
 }
 
-// Whether scope `inner` is `outer` or in it.
-static bool scope_is_within(const Parser* p, u32 inner, u32 outer) {
-    while (inner != 0 && inner != outer) inner = p->scopes.data[inner].parent;
-    return inner == outer;
-}
-
 u32 lookup_unqualified(Parser* p, u32 name) {
     ++p->stats.lookups;
     ++p->stamp;
     p->lookup_dependent = false;
     p->lookup_skip_dependent = true;
+    p->lookup_unseen = 0;
     u32 written_in = 0;
     // A using-directive in a block makes the namespace's names as if declared in the nearest
     // namespace around both the function and that namespace, [basic.lookup.unqual], so after the
     // scopes between: the members of the class a member function is of come before them, and so do
     // the names of namespace a::c after "using namespace a::b;" in a function there.
-    u32 deferred[16] = {};
-    u32 deferred_count = 0;
+    DeferredNamespaces deferred = {};
     bool in_body = false;  // past a block: in a function's body
     for (u32 scope = p->scope; scope != 0;) {
         Scope* here = &p->scopes.data[scope];
@@ -1414,26 +1479,21 @@ u32 lookup_unqualified(Parser* p, u32 name) {
             if (u32 found = lookup_local(p, scope, name)) return found;
             for (u32 l = here->first_link; l != 0; l = p->links.data[l].next) {
                 u32 to = p->links.data[l].scope;
-                if (p->scopes.data[to].kind == ScopeKind::Namespace && deferred_count < 16) {
-                    deferred[deferred_count++] = to;
+                if (p->scopes.data[to].kind == ScopeKind::Namespace) {
+                    defer_namespace(&deferred, to);
                     continue;
                 }
                 if (u32 found = lookup_linked(p, to, name)) return found;
             }
         } else {
-            if (here->kind == ScopeKind::Namespace && deferred_count != 0) {
-                if (u32 found = lookup_linked(p, scope, name)) return found;
-                u32 kept = 0;
-                for (u32 i = 0; i < deferred_count; ++i) {
-                    if (!scope_is_within(p, deferred[i], scope)) {
-                        deferred[kept++] = deferred[i];
-                        continue;
-                    }
-                    if (u32 found = lookup_linked(p, deferred[i], name)) return found;
+            if (here->kind == ScopeKind::Namespace) {
+                if (u32 found = lookup_at_level(p, scope, scope, name, &deferred)) return found;
+                for (u32 i = 0; i < deferred.count; ++i) {
+                    if (deferred.scope[i] == 0 || !scope_is_within(p, deferred.scope[i], scope)) continue;
+                    if (u32 found = lookup_at_level(p, deferred.scope[i], scope, name, &deferred)) return found;
+                    deferred.scope[i] = 0;
                 }
-                deferred_count = kept;
-            }
-            if (u32 found = lookup_linked(p, scope, name)) {
+            } else if (u32 found = lookup_linked(p, scope, name)) {
                 // (A member of a base that depends on the template's parameters is not found
                 // where a template parameter of that name is, [temp.local]: "IndexSize" in
                 // "template <int IndexSize> class TBufferArchive : public TMemoryWriter<IndexSize>,
@@ -1446,6 +1506,7 @@ u32 lookup_unqualified(Parser* p, u32 name) {
             }
         }
         const Scope& s = p->scopes.data[scope];
+        if (s.kind == ScopeKind::Class && (s.reserved & kScopeUnseenMember) && p->lookup_unseen == 0) p->lookup_unseen = scope;
         // A member defined outside its class: the template parameters written there come next.
         // (But a member of its class hides one that is its class's, [temp.local]/7: "P" in
         // "template <class O, class P> int H<O, P>::F() { return Size<P>(); }" is H's member
@@ -1489,8 +1550,9 @@ u32 lookup_unqualified(Parser* p, u32 name) {
         if (s.lexical != 0 && written_in == 0) written_in = s.lexical;
         scope = s.parent;
     }
-    for (u32 i = 0; i < deferred_count; ++i) {
-        if (u32 found = lookup_linked(p, deferred[i], name)) return found;
+    for (u32 i = 0; i < deferred.count; ++i) {
+        if (deferred.scope[i] == 0) continue;
+        if (u32 found = lookup_linked(p, deferred.scope[i], name)) return found;
     }
     // Last, where the qualified name was written: a friend declaration names its own class's
     // members and parameters.
@@ -1618,6 +1680,14 @@ static void note_member_rivals(Parser* p, u32 name, u32 tok, u32 found, u32 hold
         }
         if (qualifier != 0) return;
     }
+}
+
+void note_outside_name(Parser* p, u32 name, u32 tok, u32 cls) {
+    // (Also while looking ahead, whose reading may be kept: a name kept twice is looked up twice.)
+    if (name >= p->name_scopes.count) return;
+    const NameScopes& in = p->name_scopes.data[name];
+    // (Or one of several classes' name, which each has as a member: declared in more than a scope and that class.)
+    if (in.type_member || in.value_member || in.count > 2) p->outside_names.push(OutsideName{tok, cls});
 }
 
 void note_name_rivals(Parser* p, u32 name, u32 tok, u32 found, u32 qualifier, NameFilter filter) {

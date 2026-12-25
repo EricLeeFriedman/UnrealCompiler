@@ -173,7 +173,9 @@ static u32 simple_alias_target(Parser* p, u32 t, u32 end) {
 
 // The declaration the name written at *at ("N::C", "::N::C" or "C") names, looked up from
 // `scope`, with *at moved past it; 0 if it is not such a name or names nothing known.
-static u32 written_name(Parser* p, u32* at, u32 end, u32 scope) {
+// *instance: for a member of a class template, "Ints::entry" of "using Ints = List<int>;", what the name before it
+// is, which says of which instance.
+static u32 written_name(Parser* p, u32* at, u32 end, u32 scope, u32* instance) {
     u32 t = *at;
     bool global = t < end && p->toks.data[t].kind == Tok::ColonColon;
     if (global) ++t;
@@ -181,6 +183,8 @@ static u32 written_name(Parser* p, u32* at, u32 end, u32 scope) {
     u32 found = 0;
     if (global) {
         found = lookup_member(p, 1, p->toks.data[t].ident);
+    } else if (t + 1 < end && p->toks.data[t + 1].kind == Tok::ColonColon && p->tok_ref.data[t] != 0) {
+        found = p->tok_ref.data[t];  // (as parsed: "attr::Kind" is not of a variable attr nearer by)
     } else {
         u32 saved = p->scope;
         p->scope = scope;
@@ -190,7 +194,9 @@ static u32 written_name(Parser* p, u32* at, u32 end, u32 scope) {
     for (++t; found != 0 && t + 1 < end && p->toks.data[t].kind == Tok::ColonColon && is_ident(p->toks.data[t + 1]); t += 2) {
         bool dependent = false;
         u32 inner = qualifier_scope(p, found, &dependent);
+        const u32 of = found;
         found = inner != 0 ? lookup_member(p, inner, p->toks.data[t + 1].ident) : 0;
+        if (*instance == 0 && found != 0 && p->scopes.data[inner].owner != 0 && (p->decls.data[p->scopes.data[inner].owner].flags & kDeclTemplated)) *instance = of;
     }
     if (found != 0) *at = t;
     return found;
@@ -269,9 +275,11 @@ static bool same_arguments(Parser* p, u32 a, u32 a_end, u32 a_scope, u32 b, u32 
         if (!same_tokens(p, x, x + 1, y, y + 1)) {
             u32 a_past = a;
             u32 b_past = b;
-            u32 named_a = is_ident(p->toks.data[a]) ? written_name(p, &a_past, a_end, a_scope) : 0;
-            u32 named_b = named_a != 0 && is_ident(p->toks.data[b]) ? written_name(p, &b_past, b_end, b_scope) : 0;
-            if (named_b == 0 || !same_entity(p, named_a, named_b)) return false;
+            u32 a_instance = 0;
+            u32 b_instance = 0;
+            u32 named_a = is_ident(p->toks.data[a]) ? written_name(p, &a_past, a_end, a_scope, &a_instance) : 0;
+            u32 named_b = named_a != 0 && is_ident(p->toks.data[b]) ? written_name(p, &b_past, b_end, b_scope, &b_instance) : 0;
+            if (named_b == 0 || a_instance != b_instance || !same_entity(p, named_a, named_b)) return false;
             a = a_past;
             b = b_past;
             argument_starts = false;

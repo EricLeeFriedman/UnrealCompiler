@@ -70,6 +70,8 @@ BANNED_PATTERNS = [
                 r"allocator|function|string|wstring|vector|map|set|unordered_map|unordered_set|deque|list|"
                 r"any|thread|jthread|async|stringstream|ostringstream|to_string)\b"),
      "uses std::{0}, which allocates"),
+    (re.compile(r"\b(stable_sort|stable_partition|inplace_merge)\s*\("),
+     "calls std::{0}(), which allocates a buffer; use std::sort with the position as the last key"),
     (re.compile(r"\bdelete\b(?!\s*;)(?!\s*\))"), "uses delete; arenas are reset, never freed"),
     (re.compile(r"\b(throw|try|catch|dynamic_cast|typeid)\b"), "uses {0}; exceptions and RTTI are off"),
 ]
@@ -217,6 +219,7 @@ SELF_TEST_BAD = [
     ("HeapAlloc(GetProcessHeap(), 0, 16);", "calls HeapAlloc()"),
     ("char* s = _strdup(x);", "calls _strdup()"),
     ("int* a = (int*)alloca(n);", "calls alloca()"),
+    ("std::stable_sort(a, b, less);", "calls std::stable_sort()"),
 ]
 
 SELF_TEST_GOOD = [

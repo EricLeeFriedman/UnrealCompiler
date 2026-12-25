@@ -521,10 +521,19 @@ u16 library_flags(const Module* m, u32 s) {
         for (u64 k = 0; k < type.count && alike; k++) alike = types[k] == t;
         if (alike) return SYM_NOUNWIND | SYM_NOMEM | SYM_PURE;
     }
+    // What compares or looks through strings: what it returns, the pointers it is given, and whether a number comes last.
+    struct Reading { const char* name; TypeId result; u8 pointers, others; TypeId other; };
+    static constexpr Reading reading[] = {{"memcmp", T_I32, 2, 1, T_I64}, {"strcmp", T_I32, 2, 0, 0}, {"strncmp", T_I32, 2, 1, T_I64}, {"wcscmp", T_I32, 2, 0, 0},
+                                          {"wcsncmp", T_I32, 2, 1, T_I64}, {"strchr", T_PTR, 1, 1, T_I32}, {"strrchr", T_PTR, 1, 1, T_I32}, {"strstr", T_PTR, 2, 0, 0}};
+    for (const Reading& r : reading) {
+        if (name.len != strlen(r.name) || memcmp(name.data, r.name, name.len) != 0) continue;
+        if (type.count != 1u + r.pointers + r.others || types[0] != r.result || types[1] != T_PTR || types[2] != (r.pointers == 2 ? TypeId{T_PTR} : r.other)) return 0;
+        return r.pointers + r.others < 3 || types[3] == r.other ? SYM_NOUNWIND | SYM_READS : 0;
+    }
     if (type.count != 2) return 0;
     if (str_eq(name, str_lit("sqrt")) || str_eq(name, str_lit("fabs"))) return types[0] == T_DOUBLE && types[1] == T_DOUBLE ? SYM_NOUNWIND | SYM_MATH : 0;
     if (str_eq(name, str_lit("sqrtf")) || str_eq(name, str_lit("fabsf"))) return types[0] == T_FLOAT && types[1] == T_FLOAT ? SYM_NOUNWIND | SYM_MATH : 0;
-    if (str_eq(name, str_lit("strlen")) || str_eq(name, str_lit("wcslen"))) return types[0] == T_I64 && types[1] == T_PTR ? SYM_NOUNWIND | SYM_LENGTH : 0;
+    if (str_eq(name, str_lit("strlen")) || str_eq(name, str_lit("wcslen"))) return types[0] == T_I64 && types[1] == T_PTR ? SYM_NOUNWIND | SYM_LENGTH | SYM_READS : 0;
     return 0;
 }
 

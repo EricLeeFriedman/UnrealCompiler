@@ -11,7 +11,7 @@
 #include "pp/pp.h"
 #include "sema/sema.h"
 #include "server/cc_share.h"
-#include "server/client.h"
+#include "server/errf.h"
 
 #include <cstdio>
 #include <cstring>

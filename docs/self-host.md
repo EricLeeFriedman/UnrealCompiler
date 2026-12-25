@@ -86,8 +86,7 @@ Any other value is an error. What to know when it is on:
 - **Changing it rebuilds what it changes.** Unreal Build Tool records a version for each compile, and the setting is
   part of it for `Compiler=Ucc` (`UccPackage.CompileVersion`), so the next build compiles everything with the other backend.
   Another build tool does not know of it: rebuild there.
-- **It is the compile's own setting.** The frontend does not run in the compile server, so a server
-  started without the variable does not matter, and nothing kept between compiles (the predefined macros,
+- **It is the compile's own setting.** Nothing kept between compiles (the predefined macros,
   precompiled header images, a split compile's modules) depends on it.
 
 ## What our compiler does and does not do here

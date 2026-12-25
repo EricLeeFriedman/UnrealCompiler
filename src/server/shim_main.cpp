@@ -1,15 +1,12 @@
 // ucc-shim: the driver UBT runs in place of the compiler (installed as clang-cl.exe).
 //
-// It does no compiling. It forwards its command line, working directory, environment and output
-// handles to the compile server, waits, and exits with the compiler's exit code. If the server
-// cannot be reached it runs the real compiler itself, so a build never fails because of the
-// server.
+// It runs the real compiler with the command line it was given and exits with its exit code. The
+// compiler inherits the working directory, environment and output handles.
 //
-// The command line is forwarded as UBT wrote it, with two exceptions: when ucc.cfg sets
+// The command line is passed on as UBT wrote it, with two exceptions: when ucc.cfg sets
 // pch_debug_info, a compile that creates a precompiled header gets kPchDebugInfoArg (args.h)
 // added; and when a forced include has a .pch our frontend wrote beside it, which clang cannot
-// read, the forced includes are passed to clang itself (cc_without_our_pchs). Both hold on every
-// path, the direct ones included, so a compile is the same whether or not the server was reachable.
+// read, the forced includes are passed to clang itself (cc_without_our_pchs).
 //
 // With `frontend = 1` in ucc.cfg, a compile of a .cpp file to an object (or to a precompiled
 // header and its object) is compiled by our frontend and LLVM instead (cc_compile.h), in a
@@ -19,10 +16,6 @@
 // of ucc made it (cc_refresh_pch_image), as ucc-build asks before a build.
 //
 // Settings come from ucc.cfg next to this executable (see config.h). Environment switches:
-//   UCC_DISABLE=1         skip the server and run the real compiler directly
-//   UCC_REQUIRE_SERVER=1  fail instead of falling back (benchmarks use this so a silent fallback
-//                         cannot be mistaken for a server measurement)
-//   UCC_ENDPOINT=NAME     override the pipe name
 //   UCC_VERBOSE=1         print one line per compile on stderr
 //   UCC_FRONTEND=0        no frontend route, whatever ucc.cfg says
 //   UCC_BACKEND=ours      the frontend route makes the object with our own backend instead of LLVM,
@@ -47,8 +40,6 @@
 // (Horde), with its detours in every process: it sees each file a compile reads and writes, sends
 // the reads from the machine that started the build and the writes back to it
 // (docs/distributed-builds.md). There the shim:
-//   - compiles directly, never through the compile server, whose compilers UBA cannot see and
-//     which a remote agent does not have;
 //   - keeps the files it hands to its children (the module our frontend gives LLVM, the
 //     predefines' and clang-cl's response files) out of the temporary folder: UBA keeps each
 //     process's temporary files to itself, so a child would not find them there;
@@ -62,18 +53,16 @@
 #include "server/args.h"
 #include "server/cc_compile.h"
 #include "server/cc_share.h"
-#include "server/client.h"
 #include "server/config.h"
+#include "server/errf.h"
 #include "server/os.h"
-#include "server/protocol.h"
 #include "server/worker.h"
 
 #include <cstring>
 
 namespace uc::ucc {
 
-static const i32 kShimFailure = 125;                    // our own failures, distinct from compiler exit codes
-static const u32 kBusyTimeoutMs = 10 * 60 * 1000;       // every worker busy: wait, it is real work
+static const i32 kShimFailure = 125;  // our own failures, distinct from compiler exit codes
 
 static bool env_flag(Arena* arena, const char* name) {
     OsStr value = os_getenv(arena, name);
@@ -126,13 +115,9 @@ struct Shim {
     Config config;
     OsStr compiler;
     OsStr frontend_log;  // empty: no log
-    OsStr endpoint;
-    ClientInfo info;
-    StdioRelay relay;
     OsStr clang_rsp;     // the response file without_our_pchs wrote, deleted at exit; empty if none
     bool verbose;
     bool profile;  // UCC_PROFILE: phase records beside the objects (docs/profiling.md)
-    bool require_server;
     bool uba;  // under Unreal Build Accelerator (see above)
     u32 backend;  // UCC_BACKEND, or ucc.cfg: kCcBackend*
     be::OptSettings optimizer;  // UCC_BACKEND_OPT
@@ -591,27 +576,17 @@ static Bytes without_our_pchs(Shim* shim, Bytes native) {
     return os_args_from_list(arena, {&arg, 1});
 }
 
-[[noreturn]] static void finish(Shim* shim, i32 code) {
-    os_stdio_relay_finish(&shim->relay);
-    if (!shim->clang_rsp.empty()) os_delete_file(shim->clang_rsp);
-    os_exit(code);
-}
-
-[[noreturn]] static void compile_directly(Shim* shim, const char* why) {
-    os_stdio_relay_finish(&shim->relay);
-    if (shim->require_server) {
-        if (!shim->clang_rsp.empty()) os_delete_file(shim->clang_rsp);
-        errf("ucc: %s, and UCC_REQUIRE_SERVER is set\n", why);
-        os_exit(kShimFailure);
-    }
-    if (shim->verbose) errf("ucc: %s; running the compiler directly\n", why);
+// Runs the real compiler on `args` and exits with its exit code.
+[[noreturn]] static void run_real_compiler(Shim* shim, Bytes args) {
+    u64 started = os_now_ns();
     u32 os_error = 0;
-    i32 code = os_run_direct(shim->arena, shim->compiler, shim->info.args, &os_error);
+    i32 code = os_run_direct(shim->arena, shim->compiler, args, &os_error);
     if (!shim->clang_rsp.empty()) os_delete_file(shim->clang_rsp);
     if (code == -1 && os_error) {
         errf("ucc: cannot run %s (error %u)\n", os_to_utf8(shim->arena, shim->compiler), os_error);
         os_exit(kShimFailure);
     }
+    if (shim->verbose) errf("ucc: %s exited with %d after %.1f ms\n", os_to_utf8(shim->arena, shim->compiler), code, (os_now_ns() - started) / 1e6);
     os_exit(code);
 }
 
@@ -626,7 +601,6 @@ static int shim_main(int argc, char** argv) {
     shim.started_ns = os_now_ns();
     shim.verbose = env_flag(&arena, "UCC_VERBOSE");
     shim.profile = env_flag(&arena, "UCC_PROFILE");
-    shim.require_server = env_flag(&arena, "UCC_REQUIRE_SERVER");
     shim.uba = env_flag(&arena, "UCC_UBA") || (!env_off(&arena, "UCC_UBA") && os_uba_detours_loaded());
 
     OsStr dir = os_exe_dir(&arena);
@@ -688,67 +662,9 @@ static int shim_main(int argc, char** argv) {
     if (shim.stage == kCcStageLlvm || (shim.config.frontend && !env_off(&arena, "UCC_FRONTEND"))) try_frontend(&shim);
     else if (shim.stage == kCcStageIr) forget_module(&arena, object_of(&shim));
 
-    shim.endpoint = os_getenv(&arena, "UCC_ENDPOINT");
-    if (shim.endpoint.empty() && shim.config.endpoint.size) shim.endpoint = os_from_utf8(&arena, shim.config.endpoint);
-    if (shim.endpoint.empty()) shim.endpoint = os_default_endpoint(&arena);
-
-    os_client_capture(&arena, argc, argv, &shim.info, &shim.relay);
-    shim.info.args = shim.args;
-    shim.info.args = without_our_pchs(&shim, shim.info.args);
-    if (shim.config.pch_debug_info && args_create_pch(&arena, shim.info.args))
-        shim.info.args = args_append(&arena, shim.info.args, kPchDebugInfoArg);
-
-    if (env_flag(&arena, "UCC_DISABLE")) {
-        shim.require_server = false;
-        compile_directly(&shim, "UCC_DISABLE is set");
-    }
-    if (shim.uba) {
-        shim.require_server = false;
-        compile_directly(&shim, "Unreal Build Accelerator runs this compile");
-    }
-
-    RequestFields fields = {};
-    fields.kind = RequestKind::Compile;
-    fields.char_size = kOsCharSize;
-    fields.compiler = shim.compiler.bytes_with_nul();
-    fields.cwd = shim.info.cwd.bytes_with_nul();
-    fields.args = shim.info.args;
-    fields.env = shim.info.env;
-    fields.stdout_handle = shim.info.stdout_handle;
-    fields.stderr_handle = shim.info.stderr_handle;
-    fields.client_pid = os_pid();
-    fields.priority_class = shim.info.priority_class;
-    Bytes request = encode_request(&arena, fields);
-
-    Reply reply = {};
-    Exchange result = exchange(&arena, shim.endpoint, request, true, kBusyTimeoutMs, &reply);
-    if (result == Exchange::NoServer) {
-        if (shim.config.server.size == 0) compile_directly(&shim, "no server is running and ucc.cfg names none to start");
-        OsStr server = resolve_config_path(&arena, shim.config.server);
-        if (!os_start_server(&arena, server, shim.endpoint)) compile_directly(&shim, "the server could not be started");
-        // Only the first compiles of a cold start wait here, for as long as the server takes to open its pipe.
-        u64 deadline = os_now_ns() + static_cast<u64>(shim.config.start_timeout_ms) * 1000000ull;
-        do {
-            os_sleep_ms(1);
-            result = exchange(&arena, shim.endpoint, request, true, kBusyTimeoutMs, &reply);
-        } while (result == Exchange::NoServer && os_now_ns() < deadline);
-        if (result == Exchange::NoServer) compile_directly(&shim, "the server did not come up in time");
-    }
-    if (result == Exchange::ConnectFailed) compile_directly(&shim, "the server refused the connection");
-    if (result == Exchange::IoFailed) compile_directly(&shim, "the server went away mid-compile");
-
-    Status status = static_cast<Status>(reply.header.status);
-    if (status != Status::Ok) compile_directly(&shim, status_name(status));
-
-    if (reply.text.size) os_write_stderr(reply.text);
-    if (shim.verbose) {
-        double total_ms = static_cast<double>(os_now_ns() - shim.started_ns) / 1e6;
-        double child_ms = static_cast<double>(reply.header.child_ns) / 1e6;
-        double server_us = static_cast<double>(reply.header.server_ns - reply.header.child_ns) / 1e3;
-        errf("ucc: via server, exit %d, compiler %.1f ms, server overhead %.0f us, shim total %.1f ms\n",
-             reply.header.exit_code, child_ms, server_us, total_ms);
-    }
-    finish(&shim, reply.header.exit_code);
+    Bytes args = without_our_pchs(&shim, shim.args);
+    if (shim.config.pch_debug_info && args_create_pch(&arena, args)) args = args_append(&arena, args, kPchDebugInfoArg);
+    run_real_compiler(&shim, args);
 }
 
 }  // namespace uc::ucc

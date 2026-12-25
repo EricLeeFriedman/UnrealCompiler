@@ -74,7 +74,7 @@ class Fixture:
         path = self.root / (name + ".json")
         path.write_text(json.dumps({"Environment": {}, "Actions": actions}), encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if not k.startswith("UCC_")}
-        env.update(UCC_TEST_PREDEFINES=str(PREDEFINES), UCC_DISABLE="1", SOURCE_DATE_EPOCH="0")
+        env.update(UCC_TEST_PREDEFINES=str(PREDEFINES), SOURCE_DATE_EPOCH="0")
         if backend:
             env.update(UCC_BACKEND=backend)
         report = self.root / (name + ".report.json")
@@ -162,7 +162,7 @@ def cut_short(t):
     path = t.root / "long.json"
     path.write_text(json.dumps({"Environment": {}, "Actions": actions}), encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if not k.startswith("UCC_")}
-    env.update(UCC_TEST_PREDEFINES=str(PREDEFINES), UCC_DISABLE="1", UCC_BACKEND="ours")
+    env.update(UCC_TEST_PREDEFINES=str(PREDEFINES), UCC_BACKEND="ours")
 
     def in_use():  # a program some process runs cannot be opened for writing
         try:

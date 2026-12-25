@@ -77,7 +77,7 @@ parts are, what is not generated yet, and how it is tested.
   memory (`lanes_from_memory`): a lane twice is one `movddup`, and so is a number that is put in both lanes of a vector (`INSERT_BOTH`). So is a vector of 8 bytes that is wanted twice (`takes_half`).
 - **Numbers changed in memory.** `x += y`, `-=`, `&=`, `|=` and `^=` of an integer in memory are one instruction, which the store makes:
   when what is stored is only for it, one operand was loaded from the same address, only for this, and nothing in between
-  writes memory (`only_changes_memory` in `cg_analyze.cpp`, `change_in_memory` in `cg_memory.cpp`).
+  writes memory (`find_update` in `cg_analyze.cpp`, `gen_update` in `cg_memory.cpp`).
 - **Division of 64 bits** by a number that is not a constant looks first whether both fit in 32, which takes many
   processors a fraction of the time.
 - **Compare-and-swap.** When all that is used of a `cmpxchg` is taken from it by the `extractvalue`s right after it, they

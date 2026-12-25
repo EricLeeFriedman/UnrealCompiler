@@ -3,8 +3,8 @@
 The pure tests run anywhere:
     python -m unittest discover -s tools/ubt
 
-The end-to-end test needs the built server, shim and fake compiler. build.py test passes them in through
-UCC_TEST_SERVER, UCC_TEST_SHIM and UCC_TEST_COMPILER; without those it is skipped.
+The end-to-end test needs the built shim and fake compiler. build.py test passes them in through
+UCC_TEST_SHIM and UCC_TEST_COMPILER; without those it is skipped.
 """
 from __future__ import annotations
 
@@ -12,11 +12,9 @@ import io
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
-import uuid
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -61,39 +59,30 @@ class PureTests(unittest.TestCase):
                          ("different", ["a.d"]))
 
     def test_summary_overhead(self):
-        def row(direct, shim, server, result="identical"):
+        def row(direct, shim, result="identical"):
             return {"file": "f.cpp", "exit_code": 0, "ok": result != "MISMATCH", "shim_result": result,
-                    "server_result": result, "shim_problems": "", "server_problems": "",
-                    "_times": {"direct": direct, "shim": shim, "server": server}}
-        rows = [row([0.100, 0.102, 0.098], [0.105, 0.106, 0.104], [0.106, 0.108, 0.107]),
-                row([0.200, 0.200, 0.200], [0.203, 0.203, 0.203], [0.206, 0.206, 0.206])]
-        s = pc.summarize(rows, {"compiles": "10", "overhead_us_total": "1000"},
-                         {"compiles": "18", "overhead_us_total": "1800"})
+                    "shim_problems": "", "_times": {"direct": direct, "shim": shim}}
+        rows = [row([0.100, 0.102, 0.098], [0.105, 0.106, 0.104]),
+                row([0.200, 0.200, 0.200], [0.203, 0.203, 0.203])]
+        s = pc.summarize(rows)
         self.assertEqual(s["commands"], 2)
-        self.assertEqual(s["server_results"], {"identical": 2})
-        self.assertAlmostEqual(s["server_overhead_ms"]["mean"], 6.5, places=3)
+        self.assertEqual(s["shim_results"], {"identical": 2})
         self.assertAlmostEqual(s["shim_overhead_ms"]["mean"], 4.0, places=3)
-        self.assertAlmostEqual(s["server_overhead_percent_of_compile_time"], 100 * 13 / 300, places=2)
-        self.assertEqual(s["server_internal"], {**s["server_internal"], "compiles": 8, "overhead_us_mean": 100.0})
+        self.assertAlmostEqual(s["shim_overhead_percent_of_compile_time"], 100 * 8 / 300, places=2)
         self.assertEqual(s["mismatches"], [])
 
 
-@unittest.skipUnless(os.environ.get("UCC_TEST_SHIM"), "needs the built server, shim and fake compiler (run via build.py test)")
+@unittest.skipUnless(os.environ.get("UCC_TEST_SHIM"), "needs the built shim and fake compiler (run via build.py test)")
 class EndToEndTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="ucc-pc-")).resolve()
-        self.server = Path(os.environ["UCC_TEST_SERVER"]).resolve()
         self.compiler = Path(os.environ["UCC_TEST_COMPILER"]).resolve()
         bin_dir = self.root / "toolchain" / "bin"
         bin_dir.mkdir(parents=True)
         shutil.copy2(os.environ["UCC_TEST_SHIM"], bin_dir / f"clang-cl{EXE}")
-        (bin_dir / "ucc.cfg").write_text(f"real_compiler = {self.compiler}\nserver = {self.server}\n"
-                                         "start_timeout_ms = 10000\n", encoding="utf-8")
-        self.endpoint = (rf"\\.\pipe\ucc-pc-test-{os.getpid()}-{uuid.uuid4().hex[:8]}" if os.name == "nt"
-                         else str(self.root / "ucc.sock"))
+        (bin_dir / "ucc.cfg").write_text(f"real_compiler = {self.compiler}\n", encoding="utf-8")
 
     def tearDown(self):
-        subprocess.run([str(self.server), "--stop", "--endpoint", self.endpoint], capture_output=True)
         shutil.rmtree(self.root, ignore_errors=True)
 
     def check(self, flags_per_file):
@@ -110,7 +99,7 @@ class EndToEndTests(unittest.TestCase):
         buf = io.StringIO()
         with redirect_stdout(buf):
             code = pc.main(["--commands", str(db), "--toolchain", str(self.root / "toolchain"), "--sample", "0",
-                            "--reps", "2", "--endpoint", self.endpoint, "--out", str(self.root / "results")])
+                            "--reps", "2", "--out", str(self.root / "results")])
         summary = json.loads((self.root / "results" / "summary.json").read_text())
         return code, summary, buf.getvalue()
 
@@ -119,18 +108,15 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(code, 0, log)
         self.assertEqual(summary["commands"], 4)
         self.assertEqual(summary["failed_compiles"], 1)  # a failing compile must fail the same way
-        self.assertEqual(summary["server_results"], {"identical": 3, "timestamp-only": 1})
         self.assertEqual(summary["shim_results"], {"identical": 3, "timestamp-only": 1})
         self.assertEqual(summary["mismatches"], [])
-        # 4 commands x (1 compare run + 2 timed runs) went through the server.
-        self.assertEqual(summary["server_internal"]["compiles"], 12)
         self.assertIn("RESULT: identical outputs", log)
         self.assertTrue((self.root / "results" / "results.csv").is_file())
 
     def test_unstable_compiler_is_reported_not_blamed(self):
         code, summary, log = self.check({"a": "", "u": "--unstable"})
         self.assertEqual(code, 0, log)
-        self.assertEqual(summary["server_results"], {"identical": 1, "not-reproducible": 1})
+        self.assertEqual(summary["shim_results"], {"identical": 1, "not-reproducible": 1})
 
 
 if __name__ == "__main__":

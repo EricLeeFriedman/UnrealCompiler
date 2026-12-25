@@ -1,6 +1,6 @@
 # tools/ubt
 
-How UBT sends compiles to our server. Three steps, each usable on its own; step 1 is done.
+How UBT sends compiles to our compiler. Three steps, each usable on its own; step 1 is done.
 
 ## 1. Pose as clang-cl, no engine changes (done)
 
@@ -23,7 +23,7 @@ powershell -ExecutionPolicy Bypass -File tools\ubt\install-toolchain.ps1        
 powershell -ExecutionPolicy Bypass -File tools\ubt\install-toolchain.ps1 -Check   # report only
 ```
 
-It copies the built shim and server in, copies the real `lld-link.exe`, links `lib` to the real
+It copies the built shim in, copies the real `lld-link.exe`, links `lib` to the real
 LLVM `lib` with a junction and writes `ucc.cfg`. Run it again after every rebuild.
 
 To build through it: set `LLVM_CUSTOM_PATH` to the folder and pass
@@ -36,8 +36,8 @@ stock UBT builds through our frontend with only the compiler swapped. `frontend_
 its objects against `tools/bench/full_build.py`'s. See
 [docs/build-scheduler.md](../../docs/build-scheduler.md#our-frontend-in-a-stock-ubt-build).
 
-`passthrough_check.py` verifies that outputs through the server match a direct compile and measures
-the overhead per compile. See [docs/compile-server.md](../../docs/compile-server.md).
+`passthrough_check.py` verifies that outputs through the shim match a direct compile and measures
+the overhead per compile. See [docs/driver.md](../../docs/driver.md).
 
 ClangCustom differs from `-Compiler=Clang` in two places in UBT, both at link time
 (`VCToolChain.AppendLinkArguments`), so compare `ucc` against the `clang-custom` benchmark
@@ -45,9 +45,7 @@ toolchain, not against `clang`.
 
 ## 2. Custom toolchain in UBT (C#), not started
 
-Subclass the Windows toolchain so actions carry PCH relationships, module and include paths,
-letting the server build snapshots before the TUs that need them. This is also what lets MSVC
-`cl.exe` actions go through the server.
+Subclass the Windows toolchain so actions carry PCH relationships, module and include paths.
 
 ## 3. Build scheduler (`ucc-build`), in use
 
@@ -55,9 +53,7 @@ letting the server build snapshots before the TUs that need them. This is also w
 ([docs/packaging.md](../../docs/packaging.md)) and hands every build's actions
 to `ucc-build`, which takes the whole action list of a build from UBT's `-WriteOutdatedActions` export,
 works out groups of translation units with identical settings, PCH use and priorities, and runs
-the actions itself. With `--server` it sends every compile to the compile server, which still
-runs the command UBT wrote; handing groups to our frontend there is what comes once it writes
-object files. `compare_with_ubt.py` times it against
+the actions itself. `compare_with_ubt.py` times it against
 UBT's own executor on the same action file, and `build_report.py` summarises where a run's time
 went from its `--report` file. See
 [docs/build-scheduler.md](../../docs/build-scheduler.md).

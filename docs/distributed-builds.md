@@ -13,7 +13,7 @@ machine that started the build. On top of that:
 
 1. `ucc.exe` notices UBA and behaves in the ways UBA needs (below), whoever runs it.
 2. `ucc-build` is a UBA host itself (`--uba`): it keeps its own scheduling (history-based order,
-   memory brake, the compile server and our frontend on this machine) and hands the compiles no
+   memory brake, our frontend on this machine) and hands the compiles no
    local slot has taken to Horde agents through `UbaHost.dll`. `UccBuildExecutor` uses it for a
    build UBT would distribute.
 3. Next, after measuring: teach UBA that `ucc.exe` is a clang-cl-style compiler, so it prefetches
@@ -60,7 +60,6 @@ process it runs, locally or on an agent. `UCC_UBA=1` or `0` overrides the check.
 
 | Without UBA | Under UBA | Why |
 |---|---|---|
-| The compile server, when one is running or `ucc.cfg` names one | Always compiles in this process tree | UBA cannot see what the server's processes read and write, and an agent has no server |
 | One line appended to `frontend.log` | One file per object in `frontend-uba\` beside `frontend.log`, named by a hash of the object's path | An append from an agent sends the whole log to the agent and back, and concurrent compiles on different agents would overwrite each other's lines. A compile run again replaces its file |
 
 Files the driver hands to its children stay where they are without UBA: our module beside the
@@ -89,7 +88,7 @@ does from C++. No UBA code is compiled into `ucc-build` (`src/exec/uba.h`).
   disk, this process's environment for remote processes. If another UBA host on the machine holds
   that storage, `ucc-build` uses `<storage>-ucc-build` instead.
 - **Local actions** run exactly as without `--uba`: the scheduler's job slots, the memory brake,
-  the compile server, our frontend. When one succeeds, its outputs are registered with the
+  our frontend. When one succeeds, its outputs are registered with the
   session (`SessionServer_RegisterNewFile`), so an agent that reads a PCH or generated file later
   gets the new contents. UBT does the same for actions it runs without detours.
 - **Remote actions.** The scheduler (`RemoteRunner` in `src/exec/run.h`) gets up to 576 remote
@@ -105,8 +104,8 @@ does from C++. No UBA code is compiled into `ucc-build` (`src/exec/uba.h`).
   the memory it is expected to peak at over the memory an agent has per logical processor
   (`uba_remote_weight`), at least 1 and at most 8:
   - The expected peak is the one the history file recorded for the action (`ProcessHandle_GetPeakMemory`
-    on an agent; a local run's job peak can only raise it, since a compile the compile server ran
-    shows only the small process that handed it over), or its module's average for a new file.
+    on an agent; a local run's job peak can only raise it, since a compile that a worker
+    did has none of its own), or its module's average for a new file.
     A compile never measured expects 3 GB: the first build on a machine has no history, and with
     weight 1 for every compile an agent with 24 logical processors and 63 GB killed 480 compiles
     (a third of what it was sent) in one clean editor build.

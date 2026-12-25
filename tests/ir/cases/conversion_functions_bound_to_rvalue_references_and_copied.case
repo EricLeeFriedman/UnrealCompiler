@@ -1,0 +1,39 @@
+// A "B&&" takes what gives an rvalue; an object made takes what the object picks of all that give one of a derived class,
+// "operator D&()" before "operator D() const"; an argument is not converted to "B&&" where that one gives an lvalue.
+struct B {
+    int b;
+    B(int x = 0) : b(x) {}
+    B(const B& o) : b(o.b + 100) {}
+    B(B&& o) : b(o.b + 1000) {}
+};
+struct D : B {
+    D(int x = 0) : B(x) {}
+    D(const D& o) : B(o.b + 1) {}
+    D(D&& o) : B(o.b + 2) {}
+};
+D gd(5);
+struct L2 {
+    operator D&() & { return gd; }
+    operator const D&() const& { return gd; }
+    operator D() && { return D(7); }
+};
+struct L3 {
+    operator D() const { return D(3); }
+    operator D&() { return gd; }
+};
+template <class T> T c_make() { return T(); }
+int c_rvalue(B&& x) { return x.b; }
+int c_value(B x) { return x.b; }
+int c_which(const B&) { return 1; }
+int c_which(B&&) { return 2; }
+
+int run() {
+    L3 c;
+    int n = c_rvalue(c_make<L2>());
+    n = n * 31 + c_value(c);
+    n = n * 31 + c_value(c_make<L3>());
+    n = n * 31 + c_which(c);
+    B x = c;
+    B&& y = c;
+    return n * 31 + x.b * 3 + y.b;
+}

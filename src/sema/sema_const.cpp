@@ -9664,7 +9664,7 @@ static bool convert_operand(Eval* e, u32 node, const Value* have, Tok op, Value*
         if (d.kind != DeclKind::Function || d.init == 0 || chosen != 0) return fail(e, Why::Constant);
         const DeclSyntax* sx = syntax_or_null(s, x);
         for (u32 t = sx != nullptr ? sx->spec_first : 0; sx != nullptr && t < sx->spec_end; ++t) {
-            if (kw_at(s, t) == Kw::explicit_) return fail(e, Why::Constant);
+            if (kw_at(s, t) == Kw::explicit_ && op != Tok::Question) return fail(e, Why::Constant);
         }
         QualType ft = decl_type(s, x, inst);
         if (ft == 0 || is_unresolved(s, ft) || canonical_type(s, ft).kind != TypeKind::Function) return fail(e, Why::Constant);
@@ -9677,11 +9677,24 @@ static bool convert_operand(Eval* e, u32 node, const Value* have, Tok op, Value*
     Eval probe = *e;
     if (!held && (!eval(&probe, node, &object, depth) || !is_record_value(s, object))) {
         Why layout_why = Why::None;
-        const RecordLayout* layout = param ? layout_of(s, c.a, c.d, &layout_why) : nullptr;
+        // (A variable's too, "IC<true> t; constexpr int v = t ? 5 : 6;", but not what a reference refers to.)
+        const bool named_object = param || (named.kind == NodeKind::Name && named.ref != 0 && type != 0 && canonical_type(s, type).kind == TypeKind::Record);
+        const RecordLayout* layout = named_object ? layout_of(s, c.a, c.d, &layout_why) : nullptr;
         if (layout == nullptr || !(layout->flags & kLayoutEmpty)) return fail(e, probe.why == Why::None ? Why::Constant : probe.why);
         if (!construct(e, type_record(s, c.a, c.d), nullptr, nullptr, 0, &object, depth)) return false;
     }
     return run_function(e, chosen, inst, fn_type, nullptr, 0, object, out, depth);
+}
+
+// The value of the condition at `node`, "t ? 1 : 2": of an object of an empty class that is no constant itself, what its conversion
+// function gives, which reads none of it.
+static bool eval_condition(Eval* e, u32 node, Value* out, u32 depth) {
+    Eval converting = *e;
+    if (eval(e, node, out, depth)) return true;
+    while (e->s->p->nodes.data[node].kind == NodeKind::Paren && e->s->p->nodes.data[node].first != 0) node = e->s->p->nodes.data[node].first;
+    if (!param_or_variable(e->s->p, e->s->p->nodes.data[node]) || !convert_operand(&converting, node, nullptr, Tok::Question, out, depth) || is_record_value(e->s, *out)) return false;
+    *e = converting;
+    return true;
 }
 
 // Whether object `v`, the value of the expression at `node`, stands for a pointer to it: "this", or what was made from it.
@@ -9698,7 +9711,7 @@ static bool stands_for_pointer(Eval* e, u32 node, const Value& v, u32 depth) {
 // class's conversion gives (convert_operand). Where neither is, the reason its own has none.
 static bool eval_operand(Eval* e, u32 node, Tok op, Value* out, u32 depth) {
     Sema* s = e->s;
-    if (op == Tok::AmpAmp || op == Tok::PipePipe) return eval(e, node, out, depth);
+    if (op == Tok::AmpAmp || op == Tok::PipePipe) return eval_condition(e, node, out, depth);
     Eval own = *e;
     bool made = eval(&own, node, out, depth);
     if (made && (!is_record_value(s, *out) || stands_for_pointer(&own, node, *out, depth))) {
@@ -10901,7 +10914,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 return true;
             }
             Value v = {};
-            if (!eval(e, n.first, &v, depth + 1)) return false;
+            if (!(static_cast<Tok>(n.op) == Tok::Exclaim ? eval_condition(e, n.first, &v, depth + 1) : eval(e, n.first, &v, depth + 1))) return false;
             if (static_cast<Tok>(n.op) == Tok::Exclaim && is_record_value(s, v)) {
                 // ("!std::is_same<V, ESkip>()": of the bool its conversion function gives.)
                 bool truth = false;
@@ -11025,7 +11038,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
         }
         case NodeKind::Conditional: {
             Value c = {};
-            if (!eval(e, n.first, &c, depth + 1)) return false;
+            if (!eval_condition(e, n.first, &c, depth + 1)) return false;
             u32 yes = s->p->nodes.data[n.first].next;
             u32 no = yes != 0 ? s->p->nodes.data[yes].next : 0;
             // Only the branch taken has to be a constant. A number is converted to the type of
@@ -11829,6 +11842,11 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                     const Value object = v;
                     ok = scalar_value(&e, object, init, type, direct, &v, 1);
                 }
+                if (!ok && (kind == TypeKind::Builtin || kind == TypeKind::Enum) && param_or_variable(p, p->nodes.data[init])) {
+                    // (Of an object that is no constant but of an empty class, "constexpr bool v = t;".)
+                    Eval of_object = {s, Env{inst, decl}, Why::None, nullptr, 0};
+                    ok = convert_operand(&of_object, init, nullptr, direct ? Tok::Question : Tok::None, &v, 1) && !is_record_value(s, v);
+                }
                 u64 have = 0;
                 if (ok && kind == TypeKind::Array && v.object != 0 && v.bits == 0 && addressable_array_var(s, decl, inst)) {
                     // (An array from a literal, "constexpr char S[] = "ab";": its own storage, not the literal's.)
@@ -12063,7 +12081,10 @@ bool eval_number_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
 }
 
 bool eval_truth_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
-    if (!eval_node(s, node, env, out, why)) return false;
+    if (!eval_node(s, node, env, out, why)) {
+        Eval of_object = {s, env, Why::None, nullptr, 0};
+        return param_or_variable(s->p, s->p->nodes.data[node]) && convert_operand(&of_object, node, nullptr, Tok::Question, out, 0) && !own_kind(s, *out) && out->object == 0;
+    }
     if (!is_record_value(s, *out)) return true;
     Eval e = {s, env, Why::None, nullptr, 0};
     bool truth = false;

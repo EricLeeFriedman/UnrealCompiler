@@ -1,0 +1,174 @@
+template <bool v>
+struct IC {
+    constexpr operator bool() const { return v; }
+    static constexpr int k = v + 3;
+    constexpr int m() const { return v + 7; }
+};
+int ax1() {
+    IC<true> t;
+    constexpr int v = t ? 5 : 6;
+    static_assert(v == 5);
+    return v;
+}
+int ax2() {
+    IC<true> t;
+    constexpr int v = t ? 5 : 6;
+    int a[v];
+    return sizeof(a);
+}
+int ax3() {
+    IC<true> t;
+    constexpr int v = t ? 5 : 6;
+    return [&] { return v; }();
+}
+int ax4() {
+    IC<true> t;
+    constexpr int v = t ? 5 : 6;
+    return [] { return v; }();
+}
+int ax5() {
+    IC<true> t;
+    constexpr int v = t.m();
+    return [] { return v; }();
+}
+int ax6() {
+    IC<true> t;
+    constexpr int v = t.k;
+    return [] { return v; }();
+}
+int ax7() {
+    IC<true> t;
+    constexpr int v = sizeof(t);
+    return [] { return v; }();
+}
+int ax8() {
+    int q = 3;
+    constexpr int v = sizeof(q);
+    return [] { return v; }();
+}
+template <class T>
+int bx1(T t) {
+    constexpr int v = sizeof(t);
+    return [] { return v; }();
+}
+template <class T>
+int bx2(T t) {
+    constexpr int v = t;
+    return [] { return v; }();
+}
+template <class T>
+int bx3(T t) {
+    constexpr int v = sizeof(T);
+    return [] { return v; }();
+}
+template <class T>
+int bx4(T t) {
+    constexpr int v = t;
+    struct L {
+        static int f() { return v; }
+    };
+    return L::f();
+}
+int bx5() {
+    IC<true> t;
+    constexpr int v = t;
+    struct L {
+        static int f() { return v + 1; }
+    };
+    return L::f();
+}
+int cx1() {
+    return [](auto t) {
+        constexpr int v = sizeof(t);
+        return v;
+    }(2);
+}
+int cx2() {
+    return [](auto t) {
+        constexpr int v = sizeof(t);
+        return [] { return v; }();
+    }(2);
+}
+int cx3() {
+    return [](auto t) {
+        constexpr int v = sizeof(t);
+        int a[v];
+        return (int)sizeof(a);
+    }(2);
+}
+int cx4() {
+    return [](auto t) {
+        constexpr int v = t ? 5 : 6;
+        int a[v];
+        return (int)sizeof(a);
+    }(IC<true>{});
+}
+int cx5() {
+    return [](auto t) {
+        constexpr int v = t ? 5 : 6;
+        if constexpr (v == 5)
+            return 1;
+        else
+            return 2;
+    }(IC<true>{});
+}
+int cx6() {
+    return [](auto t) {
+        using T = decltype(t);
+        constexpr int v = sizeof(T);
+        return [] { return v; }();
+    }(2);
+}
+int cx7() {
+    return [](auto t) {
+        constexpr int v = decltype(t){} ? 5 : 6;
+        return [] { return v; }();
+    }(IC<true>{});
+}
+int cx8() {
+    return [](auto t) {
+        constexpr int v = t;
+        return [&](auto u) { return v + u; }(1);
+    }(IC<true>{});
+}
+int cx9() {
+    return [](auto t) {
+        constexpr int v = t;
+        constexpr int w = v + 1;
+        return [&](auto u) {
+            constexpr int z = w + v;
+            return z + u;
+        }(1);
+    }(IC<true>{});
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(ax1());
+    told(ax2());
+    told(ax3());
+    told(ax4());
+    told(ax5());
+    told(ax6());
+    told(ax7());
+    told(ax8());
+    told(bx1(1));
+    told(bx2(IC<true>{}));
+    told(bx3('a'));
+    told(bx4(IC<true>{}));
+    told(bx5());
+    told(cx1());
+    told(cx2());
+    told(cx3());
+    told(cx4());
+    told(cx5());
+    told(cx6());
+    told(cx7());
+    told(cx8());
+    told(cx9());
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

@@ -572,6 +572,25 @@ u32 inherited_constructor_path(Sema* s, QualType type, u32 home, u32 inst, QualT
 
 namespace {
 
+// Whether class definition `def` (of `env`) declares a constructor with the parameters of `inherited`, which hides that one of
+// a base, explicit or not ([namespace.udecl]).
+static bool own_constructor_takes_the_same(Sema* s, u32 def, u32 env, const Type& inherited) {
+    const u32 scope = s->p->decls.data[def].own_scope;
+    const u32* found = scope != 0 ? s->p->names.find((u64{scope} << 32) | kNameConstructor) : nullptr;
+    for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 128; x = s->p->decls.data[x].prev_named, ++steps) {
+        const Decl& d = s->p->decls.data[x];
+        if (d.scope != scope || d.kind != DeclKind::Function) continue;
+        const QualType type = decl_type(s, x, env);
+        if (type == 0 || is_unresolved(s, type)) continue;
+        const Type ft = canonical_type(s, type);
+        if (ft.kind != TypeKind::Function || ft.c != inherited.c || (ft.flags & kTypeVariadic) != (inherited.flags & kTypeVariadic)) continue;
+        bool same = true;
+        for (u32 i = 0; i < ft.c && same; ++i) same = canonical(s, s->type_lists.data[ft.b + i]) == canonical(s, s->type_lists.data[inherited.b + i]);
+        if (same) return true;
+    }
+    return false;
+}
+
 Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth) {
     const Parser* p = s->p;
     u32 def = 0;
@@ -688,6 +707,7 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
             if (base_self != 0) {
                 const Type ft0 = canonical_type(s, first);
                 if ((ft0.kind == TypeKind::LValueRef || ft0.kind == TypeKind::RValueRef) && (canonical(s, ft0.a) & ~kQualMask) == base_self) continue;
+                if (own_constructor_takes_the_same(s, def, env, ft)) continue;
             }
             Conv c = convert(s, arg, first, false, false, depth + 1);
             if (c.rank == Rank::Unknown) unknown = true;
@@ -737,8 +757,9 @@ UC_ASSERT_PLAIN_DATA(ConversionsHidden);
 
 // The conversion functions of class `from` and of its bases, [class.conv.fct]/5: one of a base is hidden by one of
 // the derived class that converts to the same type. `hiding` of those in `out` are of classes derived from this one. False where
-// the whole set is not told, for a template too unless `without_templates` says that those are no matter.
-static bool conversion_functions_from(Sema* s, Entity from, bool without_templates, bool in_virtual, ConversionFound* out, u32* count, ConversionsHidden* unseen, const u32* hiding, u32 hiding_count, u32 depth) {
+// the whole set is not told, for a template too unless `without_templates` says that those are no matter. With
+// `hiding_alone` the set only says what is hidden, so a "&", "&&" or deleted one is in it like any other.
+static bool conversion_functions_from(Sema* s, Entity from, bool without_templates, bool hiding_alone, bool in_virtual, ConversionFound* out, u32* count, ConversionsHidden* unseen, const u32* hiding, u32 hiding_count, u32 depth) {
     const Parser* p = s->p;
     u32 def = 0;
     u32 env = 0;
@@ -758,14 +779,14 @@ static bool conversion_functions_from(Sema* s, Entity from, bool without_templat
         if (d.kind == DeclKind::Function && (d.flags & kDeclTemplated) && without_templates) continue;
         if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || has_trailing_requires(s, x) || has_explicit_object_param(p, x)) return false;
         const DeclSyntax* syntax = syntax_or_null(s, x);
-        if (syntax == nullptr || (syntax->extra & kSyntaxDeleted)) return false;
+        if (syntax == nullptr || (!hiding_alone && (syntax->extra & kSyntaxDeleted))) return false;
         QualType type = decl_type(s, x, env);
         QualType target = conversion_target(s, x, env);
         int is_explicit = explicit_in(s, x, env);
         if (type == 0 || target == 0 || is_unresolved(s, type) || is_unresolved(s, target) || is_explicit < 0) return false;
         const Type ft = canonical_type(s, type);
         if (ft.kind != TypeKind::Function) return false;
-        if (ft.flags & (kTypeRefLValue | kTypeRefRValue)) {
+        if (!hiding_alone && (ft.flags & (kTypeRefLValue | kTypeRefRValue))) {
             // (Hidden whatever it binds: "operator D() &&" of a base, by "operator D() const" of the class.)
             bool hidden = false;
             for (u32 i = 0; i < hiding_count; ++i) hidden = hidden || out[hiding[i]].target == canonical(s, target);
@@ -798,15 +819,15 @@ static bool conversion_functions_from(Sema* s, Entity from, bool without_templat
     for (u32 i = 0; i < base_count; ++i) {
         BaseSpec base = bases[i];
         if (base.decl == 0) return false;
-        if (!conversion_functions_from(s, Entity{base.decl, base.inst}, without_templates, in_virtual || base.is_virtual, out, count, unseen, below, below_count, depth + 1)) return false;
+        if (!conversion_functions_from(s, Entity{base.decl, base.inst}, without_templates, hiding_alone, in_virtual || base.is_virtual, out, count, unseen, below, below_count, depth + 1)) return false;
     }
     return true;
 }
 
 // The same for the whole class. One of a virtual base is hidden if it is on any way there, and is there once however many lead to it.
-static bool all_conversion_functions(Sema* s, Entity from, bool without_templates, ConversionFound* out, u32* count) {
+static bool all_conversion_functions(Sema* s, Entity from, bool without_templates, ConversionFound* out, u32* count, bool hiding_alone = false) {
     ConversionsHidden unseen = {};
-    if (!conversion_functions_from(s, from, without_templates, false, out, count, &unseen, nullptr, 0, 0)) return false;
+    if (!conversion_functions_from(s, from, without_templates, hiding_alone, false, out, count, &unseen, nullptr, 0, 0)) return false;
     u32 kept = 0;
     for (u32 i = 0; i < *count; ++i) {
         ConversionFound one = out[i];
@@ -1006,7 +1027,7 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
     if (visible == nullptr && (count > 1 || (count != 0 && found != nullptr))) {
         // (Of several classes: those that no other hides, where they are told.)
         u32 told = 0;
-        if (all_conversion_functions(s, from, true, own_visible, &told)) {
+        if (all_conversion_functions(s, from, true, own_visible, &told, true)) {
             visible = own_visible;
             visible_count = told;
         }
@@ -1818,6 +1839,14 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target, object_category(arg), fq);
         Conv made = conv_of(unknown ? Rank::Unknown : any ? Rank::User : Rank::None);
         made.user_at_best = unknown;
+        if (made.rank == Rank::User && by_constructor != Rank::User) {
+            // (Not where the function the object picks of them all gives an lvalue, "operator D&()" before "operator D()
+            // const" for an argument to "B&&": as clang has it.)
+            u32 inst = 0;
+            const u32 part = class_conversion_to_part(s, canonical(s, from) & ~kQualMask, canonical(s, target) & ~kQualMask, (fq & kQualConst) != 0, arg.category != kLvalue, &inst);
+            const QualType gives = part != 0 ? conversion_target(s, part, inst) : 0;
+            if (gives != 0 && !is_unresolved(s, gives) && canonical_type(s, gives).kind == TypeKind::LValueRef) return conv_of(Rank::None);
+        }
         if (made.rank == Rank::User && pick_fn == ~0u) made.user_several = true;
         made.is_ref = true;
         made.rref = true;
@@ -2190,7 +2219,7 @@ static bool list_not_constructed(Sema* s, const Expr& arg, QualType target, bool
 }
 
 // Whether `cls` has constructors from a std::initializer_list, its own and those it takes from its bases, all of them
-// explicit, and no other that could take `argc` arguments but to copy or move it: an argument in braces is then made by none.
+// explicit, and no other that is not and could take `argc` arguments but to copy or move it: an argument in braces is then made by none.
 static bool only_explicit_list_constructors(Sema* s, QualType cls, const Expr& given, u32 argc) {
     const Type c = canonical_type(s, cls);
     u32 def = 0;
@@ -2223,8 +2252,9 @@ static bool only_explicit_list_constructors(Sema* s, QualType cls, const Expr& g
             const QualType held = first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef ? canonical(s, first.a) : canonical(s, s->type_lists.data[ft.b]);
             const QualType element = std_list_element(s, held);
             if (element == 0) {
-                // (Another may take them: not where the one element converts to its first parameter by nothing.)
-                if ((canonical(s, held) & ~kQualMask) != (canonical(s, cls) & ~kQualMask) && (ft.c >= argc || (ft.flags & kTypeVariadic)) &&
+                // (Another may take them: not an explicit one, which makes no argument, nor where the one element
+                // converts to its first parameter by nothing.)
+                if (!never_implicit(s, x, of_env) && (canonical(s, held) & ~kQualMask) != (canonical(s, cls) & ~kQualMask) && (ft.c >= argc || (ft.flags & kTypeVariadic)) &&
                     (argc != 1 || expr_converts(s, given, canonical(s, s->type_lists.data[ft.b])) != 0)) {
                     return false;
                 }
@@ -3360,8 +3390,10 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         set->overflow = true;
         return;
     }
-    // (One a using-declaration brings in stays with clang-cl.)
-    if (reversed && set->reversed_equal && set->using_depth == 0 && unequal_beside(s, decl, inst, object)) return;
+    // (An operator== tried swapped is none beside its operator!=. One a using-declaration brings in stays with clang-cl.
+    // Of a template it is asked once its arguments are deduced: few of the many operator== templates get that far.)
+    const bool may_be_none = reversed && set->reversed_equal && set->using_depth == 0;
+    if (may_be_none && p->decls.data[decl].kind == DeclKind::Function && unequal_beside(s, decl, inst, object)) return;
     // (Most of a Candidate is its conversions, read only below conv_count: zeroing them all took
     // about 4% of the frontend's instructions on large unity files.)
     Candidate c;  // plain-data-ok: all but `conv` is zeroed on the next line, and conv is read only below conv_count
@@ -3499,7 +3531,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
             r = deduce_call(s, decl, inst, set->written, set->written_count, args, argc, &made);
             if (set->written_count == 0 && s->models_cut == cut_before) s->deductions.put(key, (u64{made} << 2) | static_cast<u64>(r + 1));
         }
-        if (r == 0) return;
+        if (r == 0 || (may_be_none && unequal_beside(s, decl, inst, object))) return;
         if (r == 1) {
             // (A member template of a class template's instance too: two of one class are
             // ordered by their own parameters, the class's standing for themselves.)
@@ -6929,6 +6961,15 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         u32 converter_inst = 0;
         u32 converter = class_conversion_to(s, args[0].type, self, &converter_inst, false);
         if (converter != 0 && (s->p->decls.data[converter].flags & kDeclTemplated)) converter = 0;
+        // (Where the one the object picks gives an lvalue of a class derived from this one, "operator D&()" before "operator D()
+        // const": the copy constructor takes that, not the move.)
+        bool lvalue_given = false;
+        if (converter == 0) {
+            u32 part_inst = 0;
+            const u32 part = class_conversion_to_part(s, canonical(s, args[0].type) & ~kQualMask, self, (qt_quals(canonical(s, args[0].type)) & kQualConst) != 0, args[0].category != kLvalue, &part_inst);
+            const QualType gives = part != 0 ? conversion_target(s, part, part_inst) : 0;
+            lvalue_given = gives != 0 && !is_unresolved(s, gives) && canonical_type(s, gives).kind == TypeKind::LValueRef;
+        }
         u32 kept = 0;
         for (u32 i = 0; i < set.list.count; ++i) {
             const Candidate& cand = set.list.data[i];
@@ -6942,6 +6983,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 }
             }
             if (!to_self && cand.conv_count != 0 && cand.conv[0].rank == Rank::User) continue;
+            if (lvalue_given && to_self && cand.conv_count != 0 && cand.conv[0].rank == Rank::User && cand.conv[0].rref) continue;
             if (!to_self && converter != 0 && cand.is_template && cand.state == kViable && cand.conv_count != 0) {
                 // (A constructor template no better for s than the conversion function, a
                 // function that is no template, loses to it: "TAttribute(const OtherType&)"
@@ -7287,7 +7329,7 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
         const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
         u32 steps = 0;
         if (next != 0 && found != nullptr && !looked && (some_before || count > next + 1)) {
-            visible_known = all_conversion_functions(s, Entity{c.a, c.d}, true, visible, &visible_count);
+            visible_known = all_conversion_functions(s, Entity{c.a, c.d}, true, visible, &visible_count, true);
             looked = true;
         }
         some_before = some_before || found != nullptr;
@@ -7589,7 +7631,7 @@ static bool gather_conversions(Sema* s, const Type& fc, QualType to, bool direct
     }
     ConversionFound visible[kConversionsKept] = {};
     u32 visible_count = 0;
-    if (known && class_count > 1 && count > 1 && all_conversion_functions(s, Entity{fc.a, fc.d}, true, visible, &visible_count)) {
+    if (known && class_count > 1 && count > 1 && all_conversion_functions(s, Entity{fc.a, fc.d}, true, visible, &visible_count, true)) {
         u32 kept = 0;
         for (u32 i = 0; i < count; ++i) {
             if (!list[i].is_template && !conversion_is_among(s, visible, visible_count, list[i].fn, list[i].inst)) continue;
@@ -8041,6 +8083,7 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
     u32 by_template = 0;
     u32 by_template_inst = 0;
     u32 by_template_flags = 0;
+    bool hides = false;
     for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 128; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
@@ -8078,13 +8121,21 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
             }
             continue;
         }
-        if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || (!explicit_too && never_implicit(s, x, env))) continue;
+        if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
+        const bool skipped = !explicit_too && never_implicit(s, x, env);
         QualType target = conversion_target(s, x, env);
-        if (target == 0 || is_unresolved(s, target)) return 0;
+        if (target == 0 || is_unresolved(s, target)) {
+            if (skipped) continue;
+            return 0;
+        }
         Type tc = canonical_type(s, target);
         QualType made = canonical(s, target);
         if (tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef) made = canonical(s, tc.a);
         if ((made & ~kQualMask) != wanted) continue;
+        if (skipped) {
+            hides = true;  // (no part of the conversion, but it hides a base's to the same type)
+            continue;
+        }
         // (Not one whose constraints the class does not satisfy, "explicit operator bool()
         // requires requires { ranges::empty(_Cast()); }" of view_interface.)
         if (has_trailing_requires(s, x) && trailing_clause_holds(s, x, env) == 0) continue;
@@ -8132,6 +8183,7 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
     }
     if (chosen == 0) chosen = deleted;
     if (chosen != 0) return is_const && chosen != deleted && !(chosen_flags & kTypeConst) ? 0 : chosen;
+    if (hides) return 0;
     // (Or a base's: "struct TAuto : TID<T> {}" converts as TID<T> does.)
     const BaseSpec* bases = nullptr;
     u32 base_count = 0;
@@ -8170,11 +8222,16 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
     return 0;
 }
 
+const u8 kGivesLRef = 1;
+const u8 kGivesRRef = 2;
+const u8 kGivesValue = 4;
+
 // A conversion function of class `from` that gives a reference to an object of a class derived
 // from `to` (Eigen's sparse evaluator, "operator const Derived&() const", bound to a
 // "const SparseCompressedBase<Derived>&"): one const-qualified for a const object, else the
 // one that is not, if the class has it. 0 if there is none.
-static u32 conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, bool by_value, u32* inst) {
+// `gives`: which of them by what they return, kGives... of one or more.
+static u32 conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u8 gives, u32* inst) {
     const Parser* p = s->p;
     const Type fc = canonical_type(s, from);
     const Type tc = canonical_type(s, to);
@@ -8186,7 +8243,7 @@ static u32 conversion_to_base(Sema* s, QualType from, QualType to, bool from_con
     u32 scope = p->decls.data[def].own_scope;
     const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
     u32 chosen = 0;
-    bool chosen_const = false;
+    u32 chosen_flags = 0;
     for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 128; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || never_implicit(s, x, env)) continue;
@@ -8195,19 +8252,23 @@ static u32 conversion_to_base(Sema* s, QualType from, QualType to, bool from_con
         if (type == 0 || target == 0 || is_unresolved(s, type) || is_unresolved(s, target)) continue;
         const Type ft = canonical_type(s, type);
         const Type rt = canonical_type(s, target);
-        // (A reference to a class derived from `to`, or with `by_value` the class itself returned.)
-        if (ft.kind != TypeKind::Function || (by_value ? rt.kind != TypeKind::Record : (rt.kind != TypeKind::LValueRef && rt.kind != TypeKind::RValueRef))) continue;
-        bool is_const = (ft.flags & kTypeConst) != 0;
-        if (from_const && !is_const) continue;
+        // (A reference to a class derived from `to`, or the class itself returned.)
+        const u8 given = rt.kind == TypeKind::LValueRef ? kGivesLRef : rt.kind == TypeKind::RValueRef ? kGivesRRef : rt.kind == TypeKind::Record ? kGivesValue : u8{0};
+        if (ft.kind != TypeKind::Function || !(gives & given)) continue;
+        const bool by_value = given == kGivesValue;
+        // ("operator D() const &" for an lvalue, "operator D() &&" for an rvalue, which a "const &" one takes too.)
+        const u32 flags = object_flags(s, x, ft);
+        if (from_const && !(flags & kTypeConst)) continue;
+        if (rvalue ? (flags & kTypeRefLValue) != 0 && !(flags & kTypeConst) : (flags & kTypeRefRValue) != 0) continue;
         const Type held = by_value ? rt : canonical_type(s, rt.a);
         bool derived = false;
         // (Not one that returns a `to` itself: class_conversion_to and class_converter judge those.)
         if (by_value && held.kind == TypeKind::Record && tag_key(s, held.a) == tag_key(s, tc.a) && held.d == tc.d) continue;
         if (held.kind != TypeKind::Record || !is_base_of(s, Entity{tc.a, tc.d}, Entity{held.a, held.d}, &derived, &why, 0) || !derived) continue;
         // (Declared again where it is defined: the latest stands for it.)
-        if (chosen != 0 && (is_const == chosen_const || is_const)) continue;
+        if (chosen != 0 && compare_object(flags, chosen_flags) >= 0) continue;
         chosen = x;
-        chosen_const = is_const;
+        chosen_flags = flags;
     }
     *inst = env;
     if (chosen != 0) return chosen;
@@ -8218,7 +8279,7 @@ static u32 conversion_to_base(Sema* s, QualType from, QualType to, bool from_con
     for (u32 i = 0; i < base_count; ++i) {
         if (bases[i].decl == def) continue;
         u32 base_inst = 0;
-        u32 in_base = conversion_to_base(s, type_record(s, tag_key(s, bases[i].decl), bases[i].inst), to, from_const, by_value, &base_inst);
+        u32 in_base = conversion_to_base(s, type_record(s, tag_key(s, bases[i].decl), bases[i].inst), to, from_const, rvalue, gives, &base_inst);
         if (in_base != 0) {
             *inst = base_inst;
             return in_base;
@@ -8917,13 +8978,26 @@ static bool holds_part(Sema* s, QualType from, QualType to) {
     return is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &derived, &why, 0) && derived;
 }
 
-u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst) {
-    return holds_part(s, from, to) ? 0 : conversion_to_base(s, from, to, from_const, false, inst);
+u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst) {
+    return holds_part(s, from, to) ? 0 : conversion_to_base(s, from, to, from_const, rvalue, kGivesLRef | kGivesRRef, inst);
+}
+
+// The same, of those that return an lvalue reference. 0 if there is none for the object.
+u32 class_conversion_to_lvalue_base(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst) {
+    return holds_part(s, from, to) ? 0 : conversion_to_base(s, from, to, from_const, rvalue, kGivesLRef, inst);
 }
 
 // The conversion function of `from` that returns an object of a class derived from `to`, by value.
-u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, u32* inst) {
-    return holds_part(s, from, to) ? 0 : conversion_to_base(s, from, to, from_const, true, inst);
+u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst) {
+    return holds_part(s, from, to) ? 0 : conversion_to_base(s, from, to, from_const, rvalue, kGivesValue, inst);
+}
+
+u32 class_conversion_to_part(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst) {
+    return holds_part(s, from, to) ? 0 : conversion_to_base(s, from, to, from_const, rvalue, kGivesLRef | kGivesRRef | kGivesValue, inst);
+}
+
+u32 class_conversion_to_rvalue_part(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst) {
+    return holds_part(s, from, to) ? 0 : conversion_to_base(s, from, to, from_const, rvalue, kGivesRRef | kGivesValue, inst);
 }
 
 QualType conversion_target(Sema* s, u32 fn, u32 inst) {

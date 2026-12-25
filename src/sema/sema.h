@@ -917,6 +917,7 @@ struct Sema {
                                         //   using-directives of the blocks open there. 0: none counted
     bool lookup_no_adl;                 // for the next resolve_call: the name is in parentheses, so they are not
     bool operator_adl_all;              // with operator_tok: the operands' namespaces are looked in whole, as in a template's instance
+    u32 operator_node;                  //   and the expression, if known: not where it does not depend on the template
     bool lookup_adl_all;                // with lookup_before: the arguments' namespaces are looked in whole
     bool lookup_settled;                // with lookup_before, in a template's instance: only where nothing declared before it takes the arguments, as
                                         //   cl.exe and clang-cl leave such a call for the instance. Taken and cleared by it

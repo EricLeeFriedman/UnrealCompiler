@@ -9984,8 +9984,6 @@ static void report_object_call(Typer* t, u32 tok, u32 function, u32 inst, u32 qu
     sema_report(s, tok, DiagSeverity::Error, DiagCode::ObjectNotAllowed);
 }
 
-static bool surely_independent(Sema* s, u32 node, u32 depth);
-
 // Whether no argument of the call `n`, written in a template, depends on its parameters: the call is then settled where it is written,
 // [temp.nondep], and what is declared after it is not found through the arguments' namespaces either. False where that is not told.
 static bool arguments_surely_independent(Sema* s, const Node& n) {
@@ -9994,40 +9992,6 @@ static bool arguments_surely_independent(Sema* s, const Node& n) {
         if (!surely_independent(s, c, 0)) return false;
     }
     return true;
-}
-
-// Whether the expression or Type `node` is told not to depend on a template's parameters.
-static bool surely_independent(Sema* s, u32 node, u32 depth) {
-    const Parser* p = s->p;
-    if (depth > 16) return false;
-    const Node& n = p->nodes.data[node];
-    switch (n.kind) {
-        case NodeKind::Number: case NodeKind::Char: case NodeKind::String: case NodeKind::Bool: case NodeKind::Nullptr: return true;
-        case NodeKind::Name: {
-            if (n.ref == 0) return false;
-            const Decl& d = p->decls.data[n.ref];
-            if (d.kind == DeclKind::Enumerator || d.kind == DeclKind::Function || d.kind == DeclKind::Var) return !decl_is_dependent(s, n.ref);
-            return false;
-        }
-        case NodeKind::Type:
-            // (Fundamental types and classes, enums and typedefs of no template.)
-            for (u32 tok = n.tok; tok < n.extra; ++tok) {
-                if (p->toks.data[tok].kind != Tok::Identifier || kw_at(s, tok) != Kw::none) continue;
-                const u32 decl = p->tok_ref.data[tok];
-                if (decl == 0) return false;
-                const DeclKind kind = p->decls.data[decl].kind;
-                if (kind != DeclKind::Class && kind != DeclKind::Enum && kind != DeclKind::Typedef && kind != DeclKind::Namespace) return false;
-                if (decl_is_dependent(s, decl)) return false;
-            }
-            return true;
-        case NodeKind::Paren: case NodeKind::Unary: case NodeKind::Postfix: case NodeKind::Binary: case NodeKind::Conditional: case NodeKind::Construct:
-        case NodeKind::CStyleCast: case NodeKind::NamedCast: case NodeKind::Call: case NodeKind::InitList: case NodeKind::Subscript:
-            for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
-                if (!surely_independent(s, c, depth + 1)) return false;
-            }
-            return true;
-        default: return false;
-    }
 }
 
 // For the next resolve_call, of the call `n`: whether what is declared after it counts in its arguments' namespaces.
@@ -11577,6 +11541,7 @@ void note_operator(Typer* t, u32 fn, u32 inst, u8 why, bool reversed = false) {
 static OverloadResult typed_operator(Typer* t, u32 name, const Expr* operands, u32 count, bool with_reversed) {
     t->s->operator_tok = t->op_tok;
     t->s->operator_adl_all = t->body_inst != 0 || t->env.inst != 0 || t->judging;
+    t->s->operator_node = t->op_node != 0 && t->s->p->nodes.data[t->op_node].tok == t->op_tok ? t->op_node : 0;
     return resolve_operator(t->s, t->function, name, operands, count, with_reversed);
 }
 
@@ -17013,6 +16978,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             }
             t->op_key = node_key(t, node);
             t->op_tok = n.tok;
+            t->op_node = node;
             Expr e = unary_expr(t, n, depth);
             t->op_key = 0;
             t->op_tok = 0;
@@ -17037,6 +17003,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             Tok op = static_cast<Tok>(n.op);
             t->op_key = node_key(t, node);
             t->op_tok = n.tok;
+            t->op_node = node;
             Expr e = operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, 0);
             t->op_key = 0;
             t->op_tok = 0;
@@ -17045,6 +17012,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         case NodeKind::Binary: {
             t->op_key = node_key(t, node);
             t->op_tok = n.tok;
+            t->op_node = node;
             Expr e = binary_expr(t, n, depth);
             t->op_key = 0;
             t->op_tok = 0;
@@ -17070,6 +17038,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             // the built-in one.)
             t->op_key = node_key(t, node);
             t->op_tok = n.tok;
+            t->op_node = node;
             Expr e = operator_expr(t, Tok::Comma, kNameOperatorTok + static_cast<u32>(Tok::Comma), operands, 2, 0);
             t->op_key = 0;
             t->op_tok = 0;

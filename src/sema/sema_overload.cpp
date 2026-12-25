@@ -5463,11 +5463,19 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     const bool adl_all = s->operator_adl_all;
     s->operator_tok = 0;
     s->operator_adl_all = false;
+    const u32 node = s->operator_node;
+    s->operator_node = 0;
     // (The answer all declarations give is the one remembered for every place. Only where a later one took part in it are
     // those declared before the operator asked by themselves.)
     const OverloadResult all = operator_result(s, function, name, operands, count, with_reversed, operator_at, 0, false);
-    if (operator_at == 0 || operator_at >= (adl_all ? all.latest_far : all.latest)) return all;
-    return operator_result(s, function, name, operands, count, with_reversed, operator_at, operator_at, adl_all);
+    if (operator_at == 0 || operator_at >= all.latest) return all;
+    // (In a template's instance, one that does not depend on the template is settled where it is written, [temp.nondep].)
+    const bool in_whole = adl_all && (node == 0 || !surely_independent(s, node, 0));
+    if (in_whole && operator_at >= all.latest_far) return all;
+    const OverloadResult settled = operator_result(s, function, name, operands, count, with_reversed, operator_at, operator_at, in_whole);
+    // (Where no operator function is chosen there, clang-cl looks again in the instance.)
+    if (in_whole || !adl_all || settled.kind != Overload::None) return settled;
+    return operator_result(s, function, name, operands, count, with_reversed, operator_at, operator_at, true);
 }
 
 static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr* args, u32 argc, u32 base_depth);

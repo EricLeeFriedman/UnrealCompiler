@@ -1,0 +1,28 @@
+// An operator in a template whose operands do not depend on it calls what is declared before it ([temp.nondep]), as a call does;
+// where that is a built-in one, clang-cl looks again in the instance.
+struct A { int v; }; struct B : A { };
+int operator+(const A&, int) { return 1; }
+int operator-(const A&, long) { return 2; }
+int operator!(const A&) { return 3; }
+int operator<<(const A&, const char*) { return 4; }
+B gb;
+struct C { operator int() const { return 5; } }; C gc;
+template<class T> int h1(T) { return gb + 1; }
+template<class T> int h2(T) { return B() - 1L; }
+template<class T> int h3(T) { return !gb; }
+template<class T> int h4(T) { return A{1} << "x"; }
+template<class T> int h5(T t) { return t + 1; }
+template<class T> int h7(T) { return gc + 1; }
+struct D { D& operator+=(const A&) { return *this; } int v = 0; }; D gd;
+template<class T> int h9(T) { D d; d += gb; return d.v; }
+int operator+(const B&, int) { return 11; }
+int operator-(const B&, long) { return 12; }
+int operator!(const B&) { return 13; }
+int operator<<(A&&, const char*) { return 14; }
+int operator%(const B&, int) { return 16; }
+int operator+(const C&, int) { return 17; }
+int operator==(const B&, const B&) { return 18; }
+int run() {
+    if (h1(0) != 1 || h2(0) != 2 || h3(0) != 3 || h4(0) != 4) return 1;
+    return h5(gb) * 100 + h7(0) + h9(0);
+}

@@ -6087,7 +6087,10 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         if (!names_deducible(s, param, 0)) continue;
         // (A parameter the written arguments settle: "f<T>(x)" for "const TBox<T>&" takes
         // whatever converts to that.)
-        if (written_count != 0 && !names_beyond_written(&d, param, written_count, 0)) continue;
+        // (All of them where every parameter is written and none is a pack, which arguments may add to: whatever the parameter names.)
+        bool all_written = written_count >= d.count;
+        for (u32 k = 0; k < d.count && all_written; ++k) all_written = (p->decls.data[d.params[k]].flags & kDeclPack) == 0;
+        if (all_written || (written_count != 0 && !names_beyond_written(&d, param, written_count, 0))) continue;
         {
             // (A pointer or a pointer to a member that names parameters still to deduce, given an
             // object of a class: deduction fails, [temp.deduct.call]/4. No conversion is
@@ -6846,7 +6849,8 @@ u32 owner_inst(Sema* s, u32 decl, u32 inst, bool* outside) {
     // (So is what the body of a partial specialization's member defined outside it declares:
     // that body is placed among the class template's own, "C<T, void>::f() { enum {...}; }",
     // and its instance's class was made from the partial specialization.)
-    if ((p->decls.data[decl].flags & kDeclLocal) && inst != 0) {
+    // (And a member of a class the body declares, "struct L { R x; };" with R of the member template it is in.)
+    if (inst != 0 && ((p->decls.data[decl].flags & kDeclLocal) || (!plain && in_function_body(p, decl)))) {
         u32 lender = scope_lent_by(s, cls);
         u32 primary = lender != 0 ? lender : (p->decls.data[cls].flags & kDeclSpecialization) ? 0 : cls;
         for (u32 i = inst; i != 0; i = s->insts.data[i].parent) {
@@ -7502,7 +7506,17 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
 }
 
 bool find_packs(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u32* found, u32* count) {
-    return find_packs_in(s, first, end, env, out, cap, found, count, false);
+    if (find_packs_in(s, first, end, env, out, cap, found, count, false)) return true;
+    // ("typename tuple_element<I, tuple<Args...>>::type..." of I and Args of different lengths: Args is the inner expansion's.)
+    if (*found < 2) return false;
+    u32 outer[8] = {};
+    u32 outer_found = 0;
+    u32 outer_count = 0;
+    if (cap > 8 || !find_packs_in(s, first, end, env, outer, cap, &outer_found, &outer_count, true)) return false;
+    for (u32 i = 0; i < outer_found; ++i) out[i] = outer[i];
+    *found = outer_found;
+    *count = outer_count;
+    return true;
 }
 
 bool find_base_packs(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u32* found, u32* count) {

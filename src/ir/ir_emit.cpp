@@ -19854,6 +19854,18 @@ void object_into(Emit* e, u32 node, Str to, QualType type) { construct_into(e, t
 // Fills the object of class `type` at `to` from the expression at `node` where no constructor
 // is called: a list of initializers fills an aggregate, a call writes its result there, and
 // another object's bytes are copied.
+// The layout of the plain class `from`, or null. (It may hold a lambda the expression about to be generated writes, "Action a =
+// DoAll(f, [&] { ... });", which is laid out first.)
+static const RecordLayout* whole_layout(Emit* e, QualType from) {
+    const RecordLayout* whole = plain_layout(e->s, from);
+    if (whole != nullptr) return whole;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (sema_size_align(e->s, from, &size, &align, &why) || why != Why::Closure || !closures_in_args(e, from, 0)) return nullptr;
+    return plain_layout(e->s, from);
+}
+
 // Makes an object of class `type` at `to` from the value at `node` (`source` its type, of
 // class `from`) by conversion function `converter` of that class, in `converter_inst`.
 void converted_into(Emit* e, u32 node, const Expr& source, QualType from, QualType type, u32 converter, u32 converter_inst, Str to) {
@@ -19868,7 +19880,7 @@ void converted_into(Emit* e, u32 node, const Expr& source, QualType from, QualTy
     Val object = {};
     if (source.category == kPrvalue) {
         // (A temporary of the class converted, ended with the full expression.)
-        const RecordLayout* whole = plain_layout(s, from);
+        const RecordLayout* whole = whole_layout(e, from);
         if (whole == nullptr) {
             fail(e, "an object of a class that is not plain");
             return;
@@ -19968,7 +19980,7 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         bool down = false;
         if (from != 0 && from != (canonical(s, type) & ~kQualMask) && canonical_type(s, from).kind == TypeKind::Record &&
             class_offset(s, from, canonical(s, type) & ~kQualMask, &offset, &down) && !down) {
-            const RecordLayout* whole = plain_layout(s, from);
+            const RecordLayout* whole = whole_layout(e, from);
             if (whole == nullptr) {
                 fail(e, "an object of a class that is not plain");
                 return;

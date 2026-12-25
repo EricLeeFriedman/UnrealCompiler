@@ -16795,7 +16795,14 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     // members.)
                     OverloadResult chosen = constructor_for(t, target, node, false, 0);
                     if (chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone) return 1;
-                    return constructor_usable(s, chosen);
+                    const int usable = constructor_usable(s, chosen);
+                    if (usable >= 0 || chosen.why != kWhyNoCandidate) return usable;
+                    // (None found: whether none surely takes them, "-> decltype(T(a, b))" of two overloads, one for each constructor T may have.)
+                    Typer there = *t;
+                    there.judging = true;
+                    there.invalid = false;
+                    type_expr(&there, node, depth + 1);
+                    return there.invalid ? 0 : -1;
                 }
                 if (target == 0) {
                     // ("zip_view<all_t<const A>>(a)" where all_t has no type: the type itself

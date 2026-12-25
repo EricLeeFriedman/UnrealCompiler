@@ -17625,6 +17625,23 @@ static int scalar_cast(Typer* t, const Expr& from, QualType to) {
     return -1;
 }
 
+// Whether "a == b", one of them a lambda, is certainly not the built-in one: that takes a lambda only as a pointer to its function, which
+// one that captures or is generic does not convert to by itself, and compares the pointer with one to a function or with a null pointer.
+static bool closure_not_compared(Sema* s, const Expr& a, const Expr& b) {
+    if (a.type == 0 || b.type == 0 || is_unresolved(s, a.type) || is_unresolved(s, b.type)) return false;
+    const Type ac = canonical_type(s, a.type);
+    const Type bc = canonical_type(s, b.type);
+    if (ac.kind != TypeKind::Closure && bc.kind != TypeKind::Closure) return false;
+    const Type& closure = ac.kind == TypeKind::Closure ? ac : bc;
+    const Expr& other = ac.kind == TypeKind::Closure ? b : a;
+    const Type& oc = ac.kind == TypeKind::Closure ? bc : ac;
+    if (!lambda_captures_nothing(s, closure.a)) return true;
+    if (oc.kind == TypeKind::Closure && !lambda_captures_nothing(s, oc.a)) return true;
+    if (other.is_null || (oc.kind == TypeKind::Builtin && oc.builtin == Builtin::NullPtr)) return false;
+    if (oc.kind == TypeKind::Pointer) return canonical_type(s, oc.a).kind != TypeKind::Function;
+    return oc.kind == TypeKind::Enum || oc.kind == TypeKind::MemberPointer || (oc.kind == TypeKind::Builtin && oc.builtin != Builtin::Void);
+}
+
 // Whether "delete x" is valid of `value`, which is: 1, 0, or -1 where that is not told.
 static int delete_valid(Typer* t, const Expr& value, bool array) {
     Sema* s = t->s;
@@ -17933,6 +17950,13 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             }
             Expr e = type_expr(t, node, 0);
             if (t->invalid) return 0;
+            if (e.type == 0 && n.kind == NodeKind::Binary && left.type != 0 && (static_cast<Tok>(n.op) == Tok::EqualEqual || static_cast<Tok>(n.op) == Tok::ExclaimEqual)) {
+                const Expr pair[2] = {left, type_expr(t, p->nodes.data[n.first].next, 0)};
+                if (closure_not_compared(s, pair[0], pair[1]) && typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::EqualEqual), pair, 2, true).kind == Overload::None &&
+                    (static_cast<Tok>(n.op) == Tok::EqualEqual || typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::ExclaimEqual), pair, 2, false).kind == Overload::None)) {
+                    return 0;
+                }
+            }
             if (e.type != 0 && n.kind == NodeKind::Binary && left.type != 0) {
                 // "a == b" and "a < b" of two pointers: ill-formed where neither converts to the
                 // other ("Base* == Other*", "int* == float*"). (Pointees that are themselves

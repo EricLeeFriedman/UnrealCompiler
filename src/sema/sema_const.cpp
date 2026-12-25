@@ -1387,13 +1387,19 @@ static bool eval_constraint(Sema* s, u32 node, Env env, Value* out, Why* why, u3
     u32 right = n.first != 0 ? p->nodes.data[n.first].next : 0;
     if (depth < 64 && (op == Tok::AmpAmp || op == Tok::PipePipe) && right != 0) {
         Value a = {};
-        if (!eval_constraint(s, n.first, env, &a, why, depth + 1)) return false;
-        bool either = op == Tok::PipePipe;
+        const bool either = op == Tok::PipePipe;
+        Value b = {};
+        if (!eval_constraint(s, n.first, env, &a, why, depth + 1)) {
+            // (One that is not told decides nothing where the other settles it, "X && false".)
+            Why other = Why::None;
+            if (!eval_constraint(s, right, env, &b, &other, depth + 1) || is_true(s, b) != either) return false;
+            *out = bool_value(s, either);
+            return true;
+        }
         if (is_true(s, a) == either) {
             *out = bool_value(s, either);
             return true;
         }
-        Value b = {};
         if (!eval_constraint(s, right, env, &b, why, depth + 1)) return false;
         *out = bool_value(s, is_true(s, b));
         return true;

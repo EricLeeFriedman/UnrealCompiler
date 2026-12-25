@@ -29077,6 +29077,7 @@ static void capture_this(Emit* e, const LambdaInfo& info, Str closure) {
         if (!sema_size_align(s, info.this_class, &bytes, &align, &copy_why)) return (void)fail(e, "a lambda that captures a copy of *this");
         if (!bytes_type(s, info.this_class, 0)) {
             // (A class with a copy constructor of its own: the closure's copy is made by it.)
+            e->copy_nonconst = !body_this_is_const(&e->typer);
             copy_object(e, field, self, info.this_class, false, 0);
             if (e->why != nullptr) return;
         } else {
@@ -29198,6 +29199,8 @@ Val lambda_expr(Emit* e, u32 node) {
                 if (cc.kind == TypeKind::Closure) {
                     copy_closure(e, field, address, c.type & ~kQualMask);
                 } else {
+                    // (Copied as an object that is not const, "S(S&)" beside "S(const S&)", where the name is none here.)
+                    e->copy_nonconst = !(qt_quals(c.type) & kQualConst) && !body_name_is_const(&e->typer, c.decl, c.type);
                     copy_object(e, field, address, c.type & ~kQualMask, false, 0);
                 }
                 continue;

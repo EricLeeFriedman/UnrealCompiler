@@ -1,0 +1,30 @@
+// A lambda copies what it captures as the name is where the lambda is written: "S(S&)" for an object that is not const, "S(const S&)" for one
+// that is, or that a lambda around it which is not mutable holds a copy of; the same of "*this".
+struct S {
+    int k;
+    S() : k(0) {}
+    S(const S&) : k(1) {}
+    S(S&) : k(4) {}
+};
+struct Z {
+    S s;
+    int f() { auto a = [*this] { return s.k; }; return a(); }
+    int g() const { auto a = [*this] { return s.k; }; return a(); }
+};
+int run() {
+    S one;
+    const S constant;
+    auto both = [constant, one] { return constant.k * 10 + one.k; };
+    if (both() != 14) return 1;
+    auto changing = [one]() mutable { return one.k; };
+    auto made = [n = one] { return n.k; };
+    if (changing() != 4 || made() != 4) return 2;
+    Z z;
+    if (z.f() != 4 || z.g() != 1) return 3;
+    auto by_reference = [&one] { return [one] { return one.k; }(); };
+    auto copied = [one] { return [one] { return one.k; }(); };
+    auto copied_mutable = [one]() mutable { return [one] { return one.k; }(); };
+    auto by_init = [n = one] { return [n] { return n.k; }(); };
+    if (by_reference() != 4 || copied() != 1 || copied_mutable() != 4) return 4;
+    return by_init() == 1 ? 0 : 5;
+}

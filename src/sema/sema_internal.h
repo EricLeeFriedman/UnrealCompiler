@@ -1145,6 +1145,8 @@ QualType body_closure_result(Typer* t, u32 lambda);
 bool body_is_init_capture(Sema* s, u32 decl);
 // Whether "*this" is a const object where the typer is: in a const member function.
 bool body_this_is_const(const Typer* t);
+// Whether local `decl`, of `type`, is const where it is named here: in a lambda that holds a copy of it and is not mutable.
+bool body_name_is_const(Typer* t, u32 decl, QualType type);
 bool init_capture_by_reference(Sema* s, u32 decl);
 // Whether a lambda's parameters end in a C ellipsis, "[X](...) { ... }".
 bool lambda_c_variadic(Sema* s, u32 lambda);

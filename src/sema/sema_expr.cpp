@@ -22849,6 +22849,11 @@ bool init_capture_by_reference(Sema* s, u32 decl) {
     return tok_is(s, before, Tok::Amp);
 }
 
+bool body_name_is_const(Typer* t, u32 decl, QualType type) {
+    const Expr named = is_init_capture(t->s, decl) ? init_capture(t, decl, 0) : captured(t, decl, lvalue(type), 0);
+    return named.type == 0 || (qt_quals(canonical(t->s, named.type)) & kQualConst) != 0;
+}
+
 bool body_this_is_const(const Typer* t) { return this_is_const(t); }
 
 bool body_is_init_capture(Sema* s, u32 decl) { return is_init_capture(s, decl); }

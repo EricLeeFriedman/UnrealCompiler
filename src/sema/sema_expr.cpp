@@ -9984,6 +9984,60 @@ static void report_object_call(Typer* t, u32 tok, u32 function, u32 inst, u32 qu
     sema_report(s, tok, DiagSeverity::Error, DiagCode::ObjectNotAllowed);
 }
 
+static bool surely_independent(Sema* s, u32 node, u32 depth);
+
+// Whether no argument of the call `n`, written in a template, depends on its parameters: the call is then settled where it is written,
+// [temp.nondep], and what is declared after it is not found through the arguments' namespaces either. False where that is not told.
+static bool arguments_surely_independent(Sema* s, const Node& n) {
+    const Parser* p = s->p;
+    for (u32 c = n.first != 0 ? p->nodes.data[n.first].next : 0; c != 0; c = p->nodes.data[c].next) {
+        if (!surely_independent(s, c, 0)) return false;
+    }
+    return true;
+}
+
+// Whether the expression or Type `node` is told not to depend on a template's parameters.
+static bool surely_independent(Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    if (depth > 16) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Number: case NodeKind::Char: case NodeKind::String: case NodeKind::Bool: case NodeKind::Nullptr: return true;
+        case NodeKind::Name: {
+            if (n.ref == 0) return false;
+            const Decl& d = p->decls.data[n.ref];
+            if (d.kind == DeclKind::Enumerator || d.kind == DeclKind::Function || d.kind == DeclKind::Var) return !decl_is_dependent(s, n.ref);
+            return false;
+        }
+        case NodeKind::Type:
+            // (Fundamental types and classes, enums and typedefs of no template.)
+            for (u32 tok = n.tok; tok < n.extra; ++tok) {
+                if (p->toks.data[tok].kind != Tok::Identifier || kw_at(s, tok) != Kw::none) continue;
+                const u32 decl = p->tok_ref.data[tok];
+                if (decl == 0) return false;
+                const DeclKind kind = p->decls.data[decl].kind;
+                if (kind != DeclKind::Class && kind != DeclKind::Enum && kind != DeclKind::Typedef && kind != DeclKind::Namespace) return false;
+                if (decl_is_dependent(s, decl)) return false;
+            }
+            return true;
+        case NodeKind::Paren: case NodeKind::Unary: case NodeKind::Postfix: case NodeKind::Binary: case NodeKind::Conditional: case NodeKind::Construct:
+        case NodeKind::CStyleCast: case NodeKind::NamedCast: case NodeKind::Call: case NodeKind::InitList: case NodeKind::Subscript:
+            for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
+                if (!surely_independent(s, c, depth + 1)) return false;
+            }
+            return true;
+        default: return false;
+    }
+}
+
+// For the next resolve_call, of the call `n`: whether what is declared after it counts in its arguments' namespaces.
+static void look_in_argument_namespaces(const Typer* t, const Node& n) {
+    Sema* s = t->s;
+    const bool in_instance = t->body_inst != 0 || t->judging;
+    s->lookup_settled = in_instance && arguments_surely_independent(s, n);
+    s->lookup_adl_all = in_instance && !s->lookup_settled;
+}
+
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -10369,7 +10423,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                     for (u32 m = 0; m < fn_count; ++m) s->adl_extra[m] = types[m];
                     s->adl_extra_count = fn_count;
                     s->lookup_before = target->tok;
-                    s->lookup_adl_all = t->body_inst != 0 || t->judging;
+                    look_in_argument_namespaces(t, n);
                     OverloadResult one = resolve_call(s, t->function, 0, name.ident, 0, nullptr, adl_args, argc, true, nullptr, 0);
                     s->adl_extra_count = 0;
                     if (one.kind == Overload::Chosen) {
@@ -10380,7 +10434,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 if (chosen_count != 1) return unknown();
             }
             s->lookup_before = target->tok;
-            s->lookup_adl_all = t->body_inst != 0 || t->judging;
+            look_in_argument_namespaces(t, n);
             if (overloaded_arg != ~0u) {
                 // (r is the one call chosen above.)
             } else if (written_less != 0) {
@@ -10848,7 +10902,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                     if (arg_is_dependent(s, written.data[w])) written_dependent = true;
                 }
                 s->lookup_before = with_adl ? target->tok : 0;
-                s->lookup_adl_all = t->body_inst != 0 || t->judging;
+                look_in_argument_namespaces(t, n);
                 s->lookup_block_using = with_adl ? block_using : 0;
                 s->lookup_no_adl = with_adl && callee.kind == NodeKind::Paren;
                 s->contrived_object = qualified_member;
@@ -10859,7 +10913,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             temp_end(temp);
         } else {
             s->lookup_before = with_adl ? target->tok : 0;
-            s->lookup_adl_all = t->body_inst != 0 || t->judging;
+            look_in_argument_namespaces(t, n);
             s->lookup_block_using = with_adl ? block_using : 0;
             s->lookup_no_adl = with_adl && callee.kind == NodeKind::Paren;
             s->contrived_object = qualified_member;

@@ -338,14 +338,27 @@ bool declared_with(Sema* s, u32 decl, Kw word) {
     return false;
 }
 
-bool put_scopes(Mangler* m, u32 sc, u32 inst) {
+// The declaration of the namespace of scope `sc` that `decl` is written in: where it is opened as a member of an inline namespace and
+// from around that one, the one or the other. The first of the namespace where `decl` is 0.
+static u32 namespace_written(const Parser* p, u32 sc, u32 decl) {
+    for (u32 at = decl, steps = 0; at != 0 && steps < 256; at = p->decls.data[at].parent, ++steps) {
+        if (p->decls.data[at].kind == DeclKind::Namespace && p->decls.data[at].own_scope == sc) return at;
+    }
+    return p->scopes.data[sc].owner;
+}
+
+// (`within`: what is named, declared in scope `sc`; 0 where that is not told.)
+bool put_scopes(Mangler* m, u32 sc, u32 inst, u32 within) {
     Sema* s = m->s;
     const Parser* p = s->p;
     for (u32 steps = 0; sc != 0 && p->scopes.data[sc].parent != 0; ++steps) {
         const Scope& scope = p->scopes.data[sc];
         if (steps > 64 || scope.owner == 0) return false;
         if (scope.kind != ScopeKind::Namespace && scope.kind != ScopeKind::Class) return false;
-        const Decl& owner = p->decls.data[scope.owner];
+        const u32 opened = scope.kind == ScopeKind::Namespace && (scope.reserved & kScopeOpenedAround) ? namespace_written(p, sc, within) : scope.owner;
+        const Decl& owner = p->decls.data[opened];
+        // (A class as its first declaration says, which is what another object file may have of it.)
+        within = scope.kind == ScopeKind::Class ? tag_key(s, opened) : opened;
         if (owner.name == kNameAnonNamespace && scope.kind == ScopeKind::Namespace) {
             put_file_mark(m);
             sc = owner.scope;
@@ -407,7 +420,7 @@ bool put_scopes(Mangler* m, u32 sc, u32 inst) {
 }
 
 // The names of what `decl` is declared inside.
-bool put_scope(Mangler* m, u32 decl, u32 inst) { return put_scopes(m, m->s->p->decls.data[decl].scope, inst); }
+bool put_scope(Mangler* m, u32 decl, u32 inst) { return put_scopes(m, m->s->p->decls.data[decl].scope, inst, decl); }
 
 // 1 to 10 are the digits 0 to 9; other numbers are hexadecimal in the letters A to P, then
 // "@". (This writes one with no sign: a floating number's bits.)
@@ -2272,7 +2285,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                     }
                     if (!found) return false;
                     put_lambda_name(m, 0, number, c.b);
-                    return put_scopes(m, p->decls.data[owner].own_scope, c.d);
+                    return put_scopes(m, p->decls.data[owner].own_scope, c.d, 0);
                 }
                 if (owner == 0 || p->decls.data[owner].kind != DeclKind::Class || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization)) || c.d != 0) return false;
                 u32 field = 0;
@@ -2665,7 +2678,7 @@ bool mangle_function(Mangler* m, u32 fn) {
         put(m, str_from_cstr(code));
     }
     if (m->part_home == fn && shared_namespace(p, placed_scope) && (tmpl != 0 ? sema_static_template(s, fn, m->inst) : declared_with(s, fn, Kw::static_))) put_own_mark(m);
-    if (!put_scopes(m, placed_scope, around)) return false;
+    if (!put_scopes(m, placed_scope, around, is_member || !(p->scopes.data[placed_scope].reserved & kScopeOpenedAround) ? fn : tmpl != 0 ? first_template_declaration(s, fn, m->inst) : first_declaration(s, fn))) return false;
     bool special = d.name == kNameConstructor || d.name == kNameDestructor;
     if (!is_member) {
         put(m, 'Y');
@@ -3173,7 +3186,13 @@ bool mangle_variable(Mangler* m, u32 var) {
             for (u32 steps = 0; placed != 0 && p->scopes.data[placed].kind != ScopeKind::Namespace && steps < 256; ++steps) placed = p->scopes.data[placed].parent;
             if (placed == 0) return false;
         }
-        if (!put_scopes(m, placed, m->inst)) return false;
+        u32 first = var;
+        if (p->scopes.data[placed].reserved & kScopeOpenedAround) {
+            u32 all[16] = {};
+            const u32 count = sema_redeclarations(s, var, all, 16);
+            for (u32 i = 0; i < count; ++i) first = all[i] < first ? all[i] : first;
+        }
+        if (!put_scopes(m, placed, m->inst, first)) return false;
     }
     if (p->scopes.data[d.scope].kind == ScopeKind::Class) {
         u8 access = d.reserved & kDeclAccessMask;
@@ -3519,7 +3538,7 @@ bool sema_mangle_special(Sema* s, QualType record, u32 kind, bool is_virtual, Ar
     put(&m, str_from_cstr(code));
     // The class's name and the scopes around it, as a member's.
     QualType function = type_function(s, result, params, count, 0);
-    bool ok = put_scopes(&m, p->decls.data[def].own_scope, env);
+    bool ok = put_scopes(&m, p->decls.data[def].own_scope, env, 0);
     if (ok) {
         put(&m, is_virtual ? 'U' : 'Q');
         put(&m, 'E');

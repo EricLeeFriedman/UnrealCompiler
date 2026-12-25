@@ -1412,11 +1412,27 @@ static bool scope_is_within(const Parser* p, u32 inner, u32 outer) {
 struct DeferredNamespaces {
     u32 scope[32];  // 0 once looked in
     u32 count;
+    u32 followed;  // of the first how many the namespaces they name themselves are among these
 };
 UC_ASSERT_PLAIN_DATA(DeferredNamespaces);
 
 static void defer_namespace(DeferredNamespaces* deferred, u32 scope) {
+    for (u32 i = 0; i < deferred->count; ++i) {
+        if (deferred->scope[i] == scope) return;
+    }
     if (deferred->count < 32) deferred->scope[deferred->count++] = scope;
+}
+
+// Adds the namespaces that those in `deferred` name in using-directives: they count as named where the first directive is written,
+// [namespace.udir]/4, so some may be declared nearer than the one that names them.
+static void follow_deferred(const Parser* p, DeferredNamespaces* deferred) {
+    for (; deferred->followed < deferred->count; ++deferred->followed) {
+        const u32 from = deferred->scope[deferred->followed];
+        for (u32 l = from != 0 ? p->scopes.data[from].first_link : 0; l != 0; l = p->links.data[l].next) {
+            const u32 to = p->links.data[l].scope;
+            if (p->scopes.data[to].kind == ScopeKind::Namespace && p->scopes.data[to].stamp != p->stamp) defer_namespace(deferred, to);
+        }
+    }
 }
 
 // `name` in namespace `scope` for an unqualified lookup that has come to namespace `level`: in it and in those its inline and
@@ -1489,10 +1505,12 @@ u32 lookup_unqualified(Parser* p, u32 name) {
         } else {
             if (here->kind == ScopeKind::Namespace) {
                 if (u32 found = lookup_at_level(p, scope, scope, name, &deferred)) return found;
+                follow_deferred(p, &deferred);
                 for (u32 i = 0; i < deferred.count; ++i) {
                     if (deferred.scope[i] == 0 || !scope_is_within(p, deferred.scope[i], scope)) continue;
                     if (u32 found = lookup_at_level(p, deferred.scope[i], scope, name, &deferred)) return found;
                     deferred.scope[i] = 0;
+                    follow_deferred(p, &deferred);
                 }
             } else if (u32 found = lookup_linked(p, scope, name)) {
                 // (A member of a base that depends on the template's parameters is not found

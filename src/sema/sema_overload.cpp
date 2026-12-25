@@ -3984,6 +3984,12 @@ static u32 qualifier_scope(Sema* s, u32 name_tok) {
     const Parser* p = s->p;
     if (name_tok < 2 || !tok_is(s, name_tok - 1, Tok::ColonColon)) return 0;
     u32 d = p->tok_ref.data[name_tok - 2];
+    // ("::f": the global one. Not "T::f", "A<int>::f", "decltype(x)::f" or "__super::f"; "(int)::f(1)" and "a > ::f(1)" are not told from those.) (The global scope is the first.)
+    const PpToken& before = p->toks.data[name_tok - 2];
+    if (d == 0 && (before.kind != Tok::Identifier || (kw_at(s, name_tok - 2) != Kw::none && kw_at(s, name_tok - 2) != Kw::super)) && before.kind != Tok::RParen &&
+        before.kind != Tok::Greater && before.kind != Tok::GreaterGreater) {
+        return 1;
+    }
     for (u32 steps = 0; d != 0 && steps < 4 && p->decls.data[d].kind == DeclKind::NamespaceAlias; ++steps) d = p->decls.data[d].target;
     return d != 0 && p->decls.data[d].kind == DeclKind::Namespace ? p->decls.data[d].own_scope : 0;
 }
@@ -4025,36 +4031,62 @@ static void lookup_in_namespace(const Parser* p, u32 scope, u32 name, u32 before
     }
 }
 
-// For unqualified lookup at namespace `level`: `scope` and the namespaces its using-directives
-// and inline and unnamed namespaces bring in that are inside `level`, appended to `out`. One a
-// using-directive names that is not inside `level` is as if declared in the nearest namespace
-// around both ([namespace.udir]/2): appended to `later`, with that namespace's scope as `inst`.
-// ("using namespace BlueprintDslTest;" in namespace Scope, beside Scope's unnamed namespace's
-// PrintOf: BlueprintDslTest::PrintOf is as if global, hidden by the unnamed one's.)
-static void nearby_scopes(const Parser* p, u32 level, u32 scope, u32* out, u32* count, u32 cap, Entity* later, u32* later_count, u32 later_cap, u32 before) {
-    for (u32 i = 0; i < *count; ++i) {
-        if (out[i] == scope) return;
+// The namespaces of an unqualified lookup as it goes outwards: those it has come to, and those using-directives further in name, which
+// are as if declared in the nearest namespace around both ([namespace.udir]/2).
+struct NamespaceLevels {
+    u32 level[32];  // the scopes looked in at the present one
+    u32 level_count;
+    Entity later[32];  // `decl` a namespace's scope, `inst` the scope of the namespace its names are looked up in
+    u32 later_count;
+    bool blocks_seen;  // whether the using-directives of the function's blocks are among them
+};
+UC_ASSERT_PLAIN_DATA(NamespaceLevels);
+
+// Adds namespace `scope`, named by a using-directive in namespace `from` or that itself, and those its using-directives and inline
+// and unnamed namespaces bring in, as if each of those directives were written in `from` too ([namespace.udir]/4): to the present
+// level what is inside `from`, to `later` the others. ("using namespace BlueprintDslTest;" in namespace Scope, beside Scope's
+// unnamed namespace's PrintOf: BlueprintDslTest::PrintOf is as if global, hidden by the unnamed one's.) Not by a directive
+// written after token `before`, unless that is 0.
+static void add_namespace(const Parser* p, u32 from, u32 scope, NamespaceLevels* n, u32 before) {
+    u32 around = from;
+    for (; around != 0; around = p->scopes.data[around].parent) {
+        u32 in = scope;
+        while (in != 0 && in != around) in = p->scopes.data[in].parent;
+        if (in == around) break;
     }
-    if (*count == cap) return;
-    out[(*count)++] = scope;
+    if (around == from || around == 0) {
+        for (u32 i = 0; i < n->level_count; ++i) {
+            if (n->level[i] == scope) return;
+        }
+        if (n->level_count == 32) return;
+        n->level[n->level_count++] = scope;
+    } else {
+        for (u32 i = 0; i < n->later_count; ++i) {
+            if (n->later[i].decl == scope) return;
+        }
+        if (n->later_count == 32) return;
+        n->later[n->later_count++] = Entity{scope, around};
+    }
     for (u32 l = p->scopes.data[scope].first_link; l != 0; l = p->links.data[l].next) {
-        u32 linked = p->links.data[l].scope;
+        const u32 linked = p->links.data[l].scope;
         if (p->scopes.data[linked].kind != ScopeKind::Namespace) continue;
-        // (A using-directive written after the call does not count for it.)
         if (before != 0 && p->links.data[l].tok >= before) continue;
-        u32 around = level;
-        for (; around != 0; around = p->scopes.data[around].parent) {
-            u32 in = linked;
-            while (in != 0 && in != around) in = p->scopes.data[in].parent;
-            if (in == around) break;
-        }
-        if (around == level || around == 0) {
-            nearby_scopes(p, level, linked, out, count, cap, later, later_count, later_cap, before);
-            continue;
-        }
+        add_namespace(p, from, linked, n, before);
+    }
+}
+
+// The lookup comes to namespace `sc`: n->level is what is looked in there. `blocks` are the namespaces that using-directives in the
+// function's blocks name.
+static void next_level(const Parser* p, u32 sc, const u32* blocks, u32 block_count, NamespaceLevels* n, u32 before) {
+    n->level_count = 0;
+    add_namespace(p, sc, sc, n, before);
+    for (u32 i = 0; i < block_count && !n->blocks_seen; ++i) add_namespace(p, sc, blocks[i], n, before);
+    n->blocks_seen = true;
+    for (u32 i = 0; i < n->later_count; ++i) {
+        if (n->later[i].inst != sc) continue;
         bool known = false;
-        for (u32 i = 0; i < *later_count && !known; ++i) known = later[i].decl == linked;
-        if (!known && *later_count < later_cap) later[(*later_count)++] = Entity{linked, around};
+        for (u32 k = 0; k < n->level_count && !known; ++k) known = n->level[k] == n->later[i].decl;
+        if (!known && n->level_count < 32) n->level[n->level_count++] = n->later[i].decl;
     }
 }
 
@@ -4390,10 +4422,9 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     u32 local_count = block_directives(s, from, set->before != 0 ? set->before : set->directives_at, local, 16);
     // Unqualified lookup: of what is declared before the call, where that is known.
     set->phase = set->before != 0 ? 1 : 0;
-    // (Not for an instance's calls: the directives written before the point it is made at count there.)
-    const u32 limit = set->adl_all ? 0 : set->before;
-    Entity later[16] = {};  // `decl` a namespace's scope, `inst` the scope of the namespace its names are looked up in
-    u32 later_count = 0;
+    // (For an instance's calls too: only their arguments' namespaces are looked in where it is made, [temp.dep.candidate].)
+    const u32 limit = set->before;
+    NamespaceLevels levels = {};
     // A using-declaration of the operator in the function's body: unqualified lookup finds what it
     // names in the block and goes no further, so the namespaces' own declarations are hidden.
     u32 named[8] = {};
@@ -4411,38 +4442,24 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     const u32 innermost = in_namespace ? p->decls.data[from].own_scope : from != 0 ? p->decls.data[from].scope : 0;
     for (u32 sc = named_count == 0 && set->block_using == 0 ? innermost : 0; sc != 0; sc = p->scopes.data[sc].parent) {
         if (p->scopes.data[sc].kind != ScopeKind::Namespace) continue;
-        u32 level[32] = {};
-        u32 level_count = 0;
-        nearby_scopes(p, sc, sc, level, &level_count, 32, later, &later_count, 16, limit);
-        // (And those of namespaces a using-directive further in names, which are as if declared
-        // here, the nearest namespace around both.)
-        for (u32 i = 0; i < later_count; ++i) {
-            if (later[i].inst == sc) nearby_scopes(p, sc, later[i].decl, level, &level_count, 32, later, &later_count, 16, limit);
-        }
-        // (A using-directive in the function's body: the namespace's names are as if declared
-        // in the nearest namespace around both the function and it.)
-        for (u32 i = 0; i < local_count; ++i) {
-            u32 around = local[i];
-            while (around != 0 && around != sc) around = p->scopes.data[around].parent;
-            if (around == sc) linked_scopes(p, local[i], level, &level_count, 32, false);
-        }
+        next_level(p, sc, local, local_count, &levels, limit);
         bool any = false;
         u32 earliest = 0;
-        for (u32 i = 0; i < level_count; ++i) {
-            const u32* found = p->names.find((u64{level[i]} << 32) | name);
+        for (u32 i = 0; i < levels.level_count; ++i) {
+            const u32* found = p->names.find((u64{levels.level[i]} << 32) | name);
             if (found == nullptr || *found == 0) continue;
             const u32 before = set->visible;
             const u32 added = set->list.count;
             add_scope_candidates(set, *found, 0, nullptr, args, argc, reversed, false, assoc.defs, assoc.class_count);
             if (set->visible != before) any = true;
-            if (seen_count < 96) seen[seen_count++] = level[i];
+            if (seen_count < 96) seen[seen_count++] = levels.level[i];
             if (set->before != 0) continue;
             bool far = true;
-            for (u32 k = 0; k < assoc.scope_count && far; ++k) far = assoc.scopes[k] != level[i];
+            for (u32 k = 0; k < assoc.scope_count && far; ++k) far = assoc.scopes[k] != levels.level[i];
             note_latest(set, added, far);
             for (u32 x = set->visible != before && p->scopes.data[sc].parent != 0 ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
                 const Decl& d = p->decls.data[x];
-                if (d.scope == level[i] && !(d.flags & kDeclFriend) && (earliest == 0 || d.tok < earliest)) earliest = d.tok;
+                if (d.scope == levels.level[i] && !(d.flags & kDeclFriend) && (earliest == 0 || d.tok < earliest)) earliest = d.tok;
             }
         }
         if (any) {
@@ -5421,25 +5438,17 @@ u32 namespace_overload_heads(Sema* s, u32 scope, u32 name, u32* heads, u32 cap) 
     for (u32 from = s->name_from;; from = 0) {
         u32 local[16] = {};
         const u32 local_count = from != 0 ? block_directives(s, from, s->name_before, local, 16) : 0;
+        NamespaceLevels levels = {};
         for (u32 sc = from != 0 ? p->decls.data[from].scope : scope; sc != 0; sc = p->scopes.data[sc].parent) {
             if (p->scopes.data[sc].kind != ScopeKind::Namespace) continue;
-            u32 level[32] = {};
-            u32 level_count = 0;
-            Entity later[16] = {};
-            u32 later_count = 0;
-            nearby_scopes(p, sc, sc, level, &level_count, 32, later, &later_count, 16, 0);
-            for (u32 i = 0; i < local_count; ++i) {
-                u32 around = local[i];
-                while (around != 0 && around != sc) around = p->scopes.data[around].parent;
-                if (around == sc) linked_scopes(p, local[i], level, &level_count, 32, false);
-            }
+            next_level(p, sc, local, local_count, &levels, 0);
             u32 count = 0;
             bool holds_scope = false;
-            for (u32 i = 0; i < level_count && count < cap; ++i) {
-                const u32* found = p->names.find((u64{level[i]} << 32) | name);
+            for (u32 i = 0; i < levels.level_count && count < cap; ++i) {
+                const u32* found = p->names.find((u64{levels.level[i]} << 32) | name);
                 if (found == nullptr || *found == 0) continue;
                 heads[count++] = *found;
-                holds_scope = holds_scope || level[i] == scope;
+                holds_scope = holds_scope || levels.level[i] == scope;
             }
             if (count == 0) continue;
             if (holds_scope || from == 0) return count;
@@ -5945,6 +5954,9 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
     set.contrived = contrived;
     set.block_using = s->lookup_block_using;
     set.no_adl = s->lookup_no_adl;
+    const bool settled = s->lookup_settled;
+    s->lookup_settled = false;
+    const u32 extra_count = s->adl_extra_count;
     s->lookup_no_adl = false;
     s->lookup_before = 0;
     s->lookup_block_using = 0;
@@ -6010,6 +6022,15 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
     if (s->unevaluated != 0 && !has_explicit_object_param(s->p, out.decl)) find_makers(s, &out, args, argc, 0);
     out.template_seen = set.template_seen;
     temp_end(temp);
+    if (settled && unqualified && out.kind == Overload::None) {
+        s->lookup_before = set.before;
+        s->lookup_adl_all = true;
+        s->lookup_block_using = set.block_using;
+        s->lookup_no_adl = set.no_adl;
+        s->contrived_object = contrived;
+        s->adl_extra_count = extra_count;
+        return resolve_call(s, function, first, name, inst, object, args, argc, unqualified, written, written_count);
+    }
     return out;
 }
 

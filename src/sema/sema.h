@@ -917,7 +917,9 @@ struct Sema {
                                         //   using-directives of the blocks open there. 0: none counted
     bool lookup_no_adl;                 // for the next resolve_call: the name is in parentheses, so they are not
     bool operator_adl_all;              // with operator_tok: the operands' namespaces are looked in whole, as in a template's instance
-    bool lookup_adl_all;                // with lookup_before: the arguments' namespaces are looked in
+    bool lookup_adl_all;                // with lookup_before: the arguments' namespaces are looked in whole
+    bool lookup_settled;                // with lookup_before, in a template's instance: only where nothing declared before it takes the arguments, as
+                                        //   cl.exe and clang-cl leave such a call for the instance. Taken and cleared by it
     QualType adl_extra[8];              // for the next unqualified call's lookup: more types whose namespaces are looked in too (the
     u32 adl_extra_count;                //   function types of an overloaded name given as an argument), taken and cleared by it
     bool contrived_object;              // a call with no object, "T::f(x)" where there is no "this": a member function that takes one fits it as any

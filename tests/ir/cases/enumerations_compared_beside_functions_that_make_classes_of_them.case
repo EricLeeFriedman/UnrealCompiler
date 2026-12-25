@@ -1,0 +1,145 @@
+enum class V : unsigned char { a, b, c };
+enum U { u1, u2 };
+enum class W { w };
+enum X : short { x1, x2 };
+enum class O { p, q };
+struct K {
+    int k;
+    K(V v) : k((int)v + 10) {}
+    K(U v) : k((int)v + 20) {}
+    K(X v) : k(30 + v) {}
+    K(O v) : k(40 + (int)v) {}
+};
+int cnt = 0;
+bool operator==(const K& l, const V& r) {
+    cnt += 1;
+    return l.k == (int)r;
+}
+bool operator<(const K&, const K&) {
+    cnt += 2;
+    return true;
+}
+bool operator==(V l, W r) {
+    cnt += 4;
+    return true;
+}
+bool operator==(O l, O r) {
+    cnt += 8;
+    return false;
+}
+bool operator<(const O& l, const O& r) {
+    cnt += 16;
+    return true;
+}
+bool operator!=(O, O) {
+    cnt += 1024;
+    return true;
+}
+int operator+(K, U) {
+    cnt += 32;
+    return 5;
+}
+int operator|(U a, U b) {
+    cnt += 64;
+    return 6;
+}
+int operator&(X a, int b) {
+    cnt += 128;
+    return 7;
+}
+bool operator==(X, int) {
+    cnt += 256;
+    return true;
+}
+bool operator>(U, X) {
+    cnt += 512;
+    return true;
+}
+bool operator>=(const K&, U) {
+    cnt += 2048;
+    return true;
+}
+template <class A, class B>
+int eq(A a, B b) {
+    if constexpr (requires { a == b; }) {
+        cnt = 0;
+        int r = a == b;
+        return cnt * 10 + r;
+    } else
+        return -1;
+}
+template <class A, class B>
+int lt(A a, B b) {
+    if constexpr (requires { a < b; }) {
+        cnt = 0;
+        int r = a < b;
+        return cnt * 10 + r;
+    } else
+        return -1;
+}
+int c(int x) {
+    int r = cnt * 10 + x;
+    cnt = 0;
+    return r;
+}
+V v = V::b;
+U u = u2;
+X x = x2;
+O o = O::q;
+W w = W::w;
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(c(v == v));
+    told(c(v == V::a));
+    told(c(v != v));
+    told(c(v < v));
+    told(c(o == o));
+    told(c(o != o));
+    told(c(o > o));
+    told(c(u == u));
+    told(c(u == 1));
+    told(c(u < u));
+    told(c(u | u));
+    told(c(u | 1));
+    told(c(x & x));
+    told(c(x & 1));
+    told(c(x & u));
+    told(c(x == 1));
+    told(c(x == x));
+    told(c(x == u));
+    told(c(x > u));
+    told(c(u > x));
+    told(c(u > u));
+    told(c(u >= u));
+    told(c(u >= x));
+    told(c(v > v));
+    told(c(K(v) == v));
+    told(c(v == w));
+    told(c(K(u) + u));
+    told(c(x < x));
+    told(c(x == short(1)));
+    told(c(1 == x));
+    told(c(o == O::p));
+    told(c(u < 2.5));
+    told(c((eq(v, v))));
+    told(c((eq(o, o))));
+    told(c((eq(x, x))));
+    told(c((eq(x, 1))));
+    told(c((eq(v, w))));
+    told(c((eq(w, v))));
+    told(c((eq(u, x))));
+    told(c((lt(u, u))));
+}
+static void part1() {
+    told(c((lt(v, v))));
+    told(c((lt(v, w))));
+    told(c((lt(o, o))));
+    told(c((eq(v, 1))));
+}
+int run() {
+    part0();
+    part1();
+    return static_cast<int>(answers);
+}

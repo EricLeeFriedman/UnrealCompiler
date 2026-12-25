@@ -1,0 +1,51 @@
+template <class T>
+T&& dv();
+template <class T, class U>
+concept common = requires { false ? dv<T>() : dv<U>(); };
+auto l1 = [](int& i) { return &i; };
+auto l2 = [](int& i) { return &i; };
+auto l3 = [](auto i) { return i; };
+auto l4 = [z = 1](int& i) { return &i + z; };
+auto l5 = [z = 1](int& i) { return &i + z; };
+using L1 = decltype(l1);
+using L2 = decltype(l2);
+using L3 = decltype(l3);
+using L4 = decltype(l4);
+using L5 = decltype(l5);
+using fp = int* (*)(int&);
+struct S {};
+struct T {
+    T(int);
+};
+struct F {
+    F(L1);
+};
+enum class En { a };
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 2 + answer; }
+int run() {
+    told(common<int, L1>);
+    told(common<const int&, const L1&>);
+    told(common<const L1&, const int&>);
+    told(common<L1, L1>);
+    told(common<L1, const L1&>);
+    told(common<L1, L2>);
+    told(common<L1&, fp>);
+    told(common<L1, decltype(nullptr)>);
+    told(common<L1, int*>);
+    told(common<double, L1>);
+    told(common<En, L1>);
+    told(common<L1, int S::*>);
+    told(common<L1, S>);
+    told(common<T, L1>);
+    told(common<L1, F>);
+    told(common<L3, int>);
+    told(common<L4, int>);
+    told(common<L4, L1>);
+    told(common<L4, L5>);
+    told(common<L4, bool>);
+    told(common<L4, fp>);
+    told(common<L4, S>);
+    told(common<L4, L4>);
+    return static_cast<int>(answers);
+}

@@ -1,0 +1,28 @@
+// An operator= that a class is given, assigned what is, or converts to, an object of a class
+// derived from it: that object's part, moved where it is not an lvalue.
+int n = 0;
+struct B1 {
+    int m1 = 6;
+    B1& operator=(const B1& o) { n = n * 10 + 1; m1 = o.m1 + 3; return *this; }
+    B1& operator=(B1&& o) { n = n * 10 + 2; m1 = o.m1 + 4; return *this; }
+};
+struct B2 : B1 { int m2 = 8; };
+struct D : B2 {};
+struct WL { D d; operator D&() { return d; } };
+struct WC { D d; operator const D&() const { return d; } };
+struct WR { D d; operator D&&() { return static_cast<D&&>(d); } };
+struct WV { operator D() const { return D(); } };
+
+int run() {
+    B2 x;
+    D d;
+    WL l; WC c; WR r; WV v;
+    x = D();
+    x = static_cast<D&&>(d);
+    x = d;
+    x = r;
+    x = l;
+    x = c;
+    x = v;
+    return n * 100 + x.m1;
+}

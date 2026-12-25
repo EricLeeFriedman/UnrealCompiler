@@ -1,0 +1,32 @@
+// Numbers and enumerations with operators of a class made from them: the built-in operator is the better for them alone.
+enum class V : unsigned char { A, B };
+enum U { UA, UB };
+enum N : short { NA, NB };
+struct T {
+    long v;
+    T(V x) : v(long(x)) {}
+    T(double d) : v(long(d)) {}
+    T(U u) : v(u + 10) {}
+    T(N n) : v(n + 20) {}
+};
+int operator==(const T &, V) { return 100; }
+int operator+(const T &, short) { return 200; }
+int operator+(const T &, int) { return 300; }
+int operator+(const T &, long long) { return 400; }
+int operator==(const T &, U) { return 500; }
+int operator<(const T &, N) { return 600; }
+int operator-(const T &, U) { return 700; }
+int operator*(double, const T &) { return 800; }
+int run() {
+    int i = 3;
+    short h = 4;
+    long long q = 5;
+    double d = 2;
+    U u = UB;
+    N n = NB;
+    V v = V::B;
+    const V cv = V::B;
+    int r = (v == cv) + (u == UB) * 2 + (n < NA) * 4 + (d + i > 4) * 8;
+    r = r * 3 + (i + i) + (i + q) + (d * i) + (i + h);
+    return r + (T(1.0) + h) + (T(2.0) + i) + (T(3.0) == v) + (T(1.0) - u);
+}

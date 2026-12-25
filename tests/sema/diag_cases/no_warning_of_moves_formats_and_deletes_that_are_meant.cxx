@@ -28,3 +28,9 @@ void look(const S&);
 void looked_at() { look(std::move(S())); const S& r = std::move(S()); }
 __attribute__((format_arg(1))) const char* translated(const char*);
 void shown_translated() { printf(translated("x")); }
+constexpr const char* literal_from() { return "x"; }
+void shown_constexpr() { printf(literal_from()); }
+template<class U> void seen(const U&) {}
+struct Looks { Looks(const S&); void operator<<(const S&); };
+void not_built_in_place(Looks& l) { seen(std::move(S())); Looks k(std::move(S())); l << std::move(S()); }
+void moved_local_into_places(S s, Looks& l) { auto f = [z = std::move(s)] {}; f(); throw std::move(s); }

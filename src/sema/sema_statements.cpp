@@ -554,6 +554,21 @@ void check_empty_body(BugWalk* w, u32 node) {
     if (blank) sema_report(s, tok, DiagSeverity::Warning, DiagCode::EmptyBody);
 }
 
+// Whether anything in the statement at `node` can be jumped to from outside it: a label at any depth, or a "case" or
+// "default" that is not of a "switch" inside it.
+bool jumped_into(BugWalk* w, u32 node, bool in_switch, u32 depth) {
+    const Parser* p = w->s->p;
+    if (node == 0 || depth > 200) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Label || (!in_switch && (n.kind == NodeKind::Case || n.kind == NodeKind::Default))) return true;
+    if (n.kind == NodeKind::Lambda || n.kind == NodeKind::Type) return false;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (jumped_into(w, child, in_switch || n.kind == NodeKind::Switch, depth + 1)) return true;
+        if (child == n.last) break;
+    }
+    return false;
+}
+
 // Whether the statement at `node` certainly does not go on to what follows it: it jumps, or every way through it does.
 bool leaves(BugWalk* w, u32 node, u32 depth) {
     const Parser* p = w->s->p;
@@ -566,8 +581,7 @@ bool leaves(BugWalk* w, u32 node, u32 depth) {
             bool left = false;
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
                 // (A label may be jumped to.)
-                const NodeKind kind = p->nodes.data[child].kind;
-                if (kind == NodeKind::Label || kind == NodeKind::Case || kind == NodeKind::Default) left = false;
+                if (left && jumped_into(w, child, false, depth + 1)) left = false;
                 left = left || leaves(w, child, depth + 1);
             }
             return left;
@@ -589,7 +603,7 @@ void check_unreachable(BugWalk* w, const Node& block) {
     bool left = false;
     for (u32 child = block.first; child != 0; child = p->nodes.data[child].next) {
         const Node& n = p->nodes.data[child];
-        if (n.kind == NodeKind::Label || n.kind == NodeKind::Case || n.kind == NodeKind::Default) left = false;
+        if (left && jumped_into(w, child, false, 0)) left = false;
         if (left && n.kind != NodeKind::Null && n.kind != NodeKind::Compound) {
             u32 first = n.tok;
             for (u32 at = child, steps = 0; at != 0 && steps < 64; at = p->nodes.data[at].first, ++steps) {
@@ -633,6 +647,22 @@ u32 sizeof_of(BugWalk* w, u32 node) {
     return unparenthesized(p, n.first);
 }
 
+// Whether what stands under a "!" is a truth value already, which clang takes to be negated on purpose: "!!x == y".
+bool is_truth_value(BugWalk* w, u32 node, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    node = unparenthesized(p, node);
+    const Node& n = p->nodes.data[node];
+    const Type type = value_type(w, node);
+    if (type.kind == TypeKind::Builtin && type.builtin == Builtin::Bool) return true;
+    if (depth > 20) return false;
+    if (n.kind == NodeKind::Unary && tok_is(s, n.tok, Tok::Plus)) return is_truth_value(w, n.first, depth + 1);
+    if (n.kind == NodeKind::Binary && (tok_is(s, n.tok, Tok::Amp) || tok_is(s, n.tok, Tok::Pipe) || tok_is(s, n.tok, Tok::Caret))) {
+        return is_truth_value(w, n.first, depth + 1) && is_truth_value(w, n.last, depth + 1);
+    }
+    return (n.kind == NodeKind::Comma || n.kind == NodeKind::Assign) && is_truth_value(w, n.last, depth + 1);
+}
+
 // Slips of precedence and of "sizeof", and a comparison with a string literal.
 void check_operators(BugWalk* w, const Node& n) {
     Sema* s = w->s;
@@ -644,7 +674,7 @@ void check_operators(BugWalk* w, const Node& n) {
         const Node& left = p->nodes.data[n.first];
         if ((s->options.warnings & kWarnLogicalNotParentheses) && left.kind == NodeKind::Unary && tok_is(s, left.tok, Tok::Exclaim) && written_here(p, left.tok)) {
             const Type right = value_type(w, n.last);
-            if (is_integer(right) && !(right.kind == TypeKind::Builtin && right.builtin == Builtin::Bool) && is_integer(value_type(w, left.first))) {
+            if (is_integer(right) && !(right.kind == TypeKind::Builtin && right.builtin == Builtin::Bool) && is_integer(value_type(w, left.first)) && !is_truth_value(w, left.first, 0)) {
                 sema_report(s, left.tok, DiagSeverity::Warning, DiagCode::LogicalNotParentheses);
             }
         }

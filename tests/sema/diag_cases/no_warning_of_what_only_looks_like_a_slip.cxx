@@ -35,3 +35,25 @@ void k5() { do { return; } while (0); g(); }
 void k6() { return; typedef int T; }
 #define BRK break
 void k7(int x) { switch (x) { case 1: return; BRK; default: break; } }
+
+void negated_on_purpose(int x, int y, bool b) {
+    if (!!x == y) y = 0;
+    if (!b == x) y = 0;
+    if (!(x > 1) == y) y = 0;
+    if (!(b & b) == y) y = 0;
+    if (!+b == y) y = 0;
+}
+
+void reached_by_a_label(int x) {
+    if (x > 1) goto l;
+    if (x) return; else return; { l: x = 0; }
+}
+void reached_in_a_block(int x) { if (x) goto l; return; { l: x = 0; } x = 1; }
+void reached_in_a_loop(int x) { if (x) goto l; return; for (;;) { l: x = 0; } }
+void reached_by_a_case(int x) {
+    switch (x) {
+    case 1: return;
+        while (x) { case 2: x = 0; }
+        x = 1;
+    }
+}

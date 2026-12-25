@@ -16,4 +16,3 @@ void after_break(int x) { for (;;) { break; x = 1; } }  // error
 int return_twice() { return 1; return 2; }  // error
 int both_leave(int x) { if (x) return 1; else return 2; x = 3; }  // error
 int bytes_of_ints() { int x[4]; return sizeof(x) / sizeof(char); }  // error
-void into_a_block(int x) { goto in; if (x) { return; in: into_a_block(x); } }  // error

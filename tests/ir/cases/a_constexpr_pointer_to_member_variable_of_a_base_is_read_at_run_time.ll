@@ -49,55 +49,52 @@ L0:
   store i32 %t34, ptr %v33, align 4
   %t35 = load i32, ptr %v33, align 4
   %t36 = mul nsw i32 %t35, 10
-  %t37 = icmp eq i32 8, 0
-  %t38 = add i32 8, 16
-  %t39 = select i1 %t37, i32 0, i32 %t38
-  %t40 = sext i32 %t39 to i64
-  %t41 = getelementptr inbounds i8, ptr @"?d1@@3UD@@A", i64 %t40
-  %t42 = load i16, ptr %t41, align 2
-  %t43 = sext i16 %t42 to i32
-  %t44 = add nsw i32 %t36, %t43
-  store i32 %t44, ptr %v33, align 4
-  %t45 = load i32, ptr %v33, align 4
-  %t46 = mul nsw i32 %t45, 10
-  %t47 = insertvalue { ptr, i32 } zeroinitializer, ptr @"?u@B2@@QEBAHXZ", 0
-  %t48 = extractvalue { ptr, i32 } %t47, 0
-  %t49 = extractvalue { ptr, i32 } %t47, 1
-  %t50 = add i32 %t49, 16
-  %t51 = insertvalue { ptr, i32 } %t47, i32 %t50, 1
-  %t52 = icmp eq ptr %t48, null
-  %t53 = select i1 %t52, { ptr, i32 } zeroinitializer, { ptr, i32 } %t51
-  %t54 = extractvalue { ptr, i32 } %t53, 0
-  %t55 = extractvalue { ptr, i32 } %t53, 1
-  %t56 = sext i32 %t55 to i64
-  %t57 = getelementptr inbounds i8, ptr @"?d1@@3UD@@A", i64 %t56
-  %t58 = call i32 %t54(ptr %t57)
-  %t59 = add nsw i32 %t46, %t58
-  store i32 %t59, ptr %v33, align 4
-  %t60 = insertvalue { ptr, i32 } zeroinitializer, ptr @"??_9B2@@$BA@AA", 0
-  %t61 = extractvalue { ptr, i32 } %t60, 0
-  %t62 = extractvalue { ptr, i32 } %t60, 1
-  %t63 = add i32 %t62, 16
-  %t64 = insertvalue { ptr, i32 } %t60, i32 %t63, 1
-  %t65 = icmp eq ptr %t61, null
-  %t66 = select i1 %t65, { ptr, i32 } zeroinitializer, { ptr, i32 } %t64
-  store { ptr, i32 } %t66, ptr %v34, align 8
-  %t67 = load i32, ptr %v33, align 4
-  %t68 = mul nsw i32 %t67, 2
-  %t69 = load { ptr, i32 }, ptr %v34, align 8
-  %t70 = extractvalue { ptr, i32 } %t69, 0
-  %t71 = extractvalue { ptr, i32 } %t69, 1
-  %t72 = sext i32 %t71 to i64
-  %t73 = getelementptr inbounds i8, ptr @"?d0@@3UD@@B", i64 %t72
-  %t74 = call i32 %t70(ptr %t73)
-  %t75 = srem i32 %t74, 100
-  %t76 = add nsw i32 %t68, %t75
-  %t77 = icmp eq i32 0, 0
-  %t78 = zext i1 %t77 to i32
-  %t79 = add nsw i32 %t76, %t78
-  store i32 %t79, ptr %v33, align 4
-  %t80 = load i32, ptr %v33, align 4
-  ret i32 %t80
+  %t37 = sext i32 24 to i64
+  %t38 = getelementptr inbounds i8, ptr @"?d1@@3UD@@A", i64 %t37
+  %t39 = load i16, ptr %t38, align 2
+  %t40 = sext i16 %t39 to i32
+  %t41 = add nsw i32 %t36, %t40
+  store i32 %t41, ptr %v33, align 4
+  %t42 = load i32, ptr %v33, align 4
+  %t43 = mul nsw i32 %t42, 10
+  %t44 = insertvalue { ptr, i32 } zeroinitializer, ptr @"?u@B2@@QEBAHXZ", 0
+  %t45 = extractvalue { ptr, i32 } %t44, 0
+  %t46 = extractvalue { ptr, i32 } %t44, 1
+  %t47 = add i32 %t46, 16
+  %t48 = insertvalue { ptr, i32 } %t44, i32 %t47, 1
+  %t49 = icmp eq ptr %t45, null
+  %t50 = select i1 %t49, { ptr, i32 } zeroinitializer, { ptr, i32 } %t48
+  %t51 = extractvalue { ptr, i32 } %t50, 0
+  %t52 = extractvalue { ptr, i32 } %t50, 1
+  %t53 = sext i32 %t52 to i64
+  %t54 = getelementptr inbounds i8, ptr @"?d1@@3UD@@A", i64 %t53
+  %t55 = call i32 %t51(ptr %t54)
+  %t56 = add nsw i32 %t43, %t55
+  store i32 %t56, ptr %v33, align 4
+  %t57 = insertvalue { ptr, i32 } zeroinitializer, ptr @"??_9B2@@$BA@AA", 0
+  %t58 = extractvalue { ptr, i32 } %t57, 0
+  %t59 = extractvalue { ptr, i32 } %t57, 1
+  %t60 = add i32 %t59, 16
+  %t61 = insertvalue { ptr, i32 } %t57, i32 %t60, 1
+  %t62 = icmp eq ptr %t58, null
+  %t63 = select i1 %t62, { ptr, i32 } zeroinitializer, { ptr, i32 } %t61
+  store { ptr, i32 } %t63, ptr %v34, align 8
+  %t64 = load i32, ptr %v33, align 4
+  %t65 = mul nsw i32 %t64, 2
+  %t66 = load { ptr, i32 }, ptr %v34, align 8
+  %t67 = extractvalue { ptr, i32 } %t66, 0
+  %t68 = extractvalue { ptr, i32 } %t66, 1
+  %t69 = sext i32 %t68 to i64
+  %t70 = getelementptr inbounds i8, ptr @"?d0@@3UD@@B", i64 %t69
+  %t71 = call i32 %t67(ptr %t70)
+  %t72 = srem i32 %t71, 100
+  %t73 = add nsw i32 %t65, %t72
+  %t74 = icmp eq i32 0, 0
+  %t75 = zext i1 %t74 to i32
+  %t76 = add nsw i32 %t73, %t75
+  store i32 %t76, ptr %v33, align 4
+  %t77 = load i32, ptr %v33, align 4
+  ret i32 %t77
 }
 
 define linkonce_odr dso_local i32 @"?u@B2@@QEBAHXZ"(ptr %this) comdat {

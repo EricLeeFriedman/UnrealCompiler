@@ -28443,7 +28443,9 @@ Str sema_print_expression_types(Sema* s, Arena* arena) { return check_and_print(
 
 void sema_check(Sema* s, Arena* scratch) {
     Temp temp = temp_begin(scratch);
+    s->only_checking = true;
     check_and_print(s, scratch, true);
+    s->only_checking = false;
     temp_end(temp);
 }
 

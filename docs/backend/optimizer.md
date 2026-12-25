@@ -1,8 +1,7 @@
 # The optimizer
 
 What stands between our backend's code and LLVM `-O2`'s, and the plan for closing it to the target of
-[speed-benchmarks.md](speed-benchmarks.md): 1.25 times LLVM's time over the counted kernels, no kernel
-over 2 times, at a small part of LLVM's compile time.
+[speed-benchmarks.md](speed-benchmarks.md): no kernel over 1.01 times LLVM's time, at a small part of LLVM's compile time.
 
 ## Where the time goes
 
@@ -63,7 +62,7 @@ The same benchmark with our optimizer (`ours-opt`), and with our optimizer befor
 | Geometric mean, counted | 4.02x | 1.14x | 1.48x | 1.09x |
 
 With the first passes alone `ours-opt` was at 3.11. Vectors in registers, values that have a register only where
-they are live, and loops that test at their end brought it to 1.09 and 1.14 in two runs, inside the gate of 1.25.
+they are live, and loops that test at their end brought it to 1.09 and 1.14 in two runs.
 (The programs run in turn, three rounds, and the best time counts; one after another, a slow moment of the machine
 moved a kernel by a third.) The kernels in parentheses are not counted: there `-O2` makes vector code of plain loops,
 which we do not.

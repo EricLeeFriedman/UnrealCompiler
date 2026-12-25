@@ -171,58 +171,57 @@ L0:
   %v46 = getelementptr inbounds i8, ptr %ret, i64 0
   %v47 = alloca i32, align 4
   %t0 = sext i32 4 to i64
-  %t1 = mul i64 %t0, 12
-  %t2 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t1)
-  call void @llvm.memset.p0.i64(ptr align 1 %t2, i8 0, i64 %t1, i1 false)
-  %t3 = call ptr @"??0?$Owner@$$BY0A@UInfo@@@@QEAA@PEAUInfo@@@Z"(ptr %v46, ptr %t2)
+  %t1 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 48)
+  call void @llvm.memset.p0.i64(ptr align 1 %t1, i8 0, i64 48, i1 false)
+  %t2 = call ptr @"??0?$Owner@$$BY0A@UInfo@@@@QEAA@PEAUInfo@@@Z"(ptr %v46, ptr %t1)
   store i32 0, ptr %v47, align 4
   br label %L1
 L1:
-  %t4 = load i32, ptr %v47, align 4
-  %t5 = icmp slt i32 %t4, 4
-  br i1 %t5, label %L2, label %L4
+  %t3 = load i32, ptr %v47, align 4
+  %t4 = icmp slt i32 %t3, 4
+  br i1 %t4, label %L2, label %L4
 L2:
   call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 12, i1 false)
-  %t6 = trunc i32 0 to i8
-  %t7 = load i8, ptr %m0, align 1
-  %t8 = and i8 %t7, -8
-  %t9 = and i8 %t6, 7
-  %t10 = shl i8 %t9, 0
-  %t11 = or i8 %t8, %t10
-  store i8 %t11, ptr %m0, align 1
-  %t12 = getelementptr inbounds i8, ptr %m0, i64 4
-  %t13 = zext i1 true to i8
-  %t14 = load i8, ptr %t12, align 1
-  %t15 = and i8 %t14, -2
-  %t16 = and i8 %t13, 1
-  %t17 = shl i8 %t16, 0
-  %t18 = or i8 %t15, %t17
-  store i8 %t18, ptr %t12, align 1
-  %t19 = getelementptr inbounds i8, ptr %m0, i64 8
-  %t20 = load i32, ptr %v47, align 4
-  %t21 = trunc i32 %t20 to i8
-  %t22 = load i8, ptr %t19, align 1
-  %t23 = and i8 %t22, -16
-  %t24 = and i8 %t21, 15
-  %t25 = shl i8 %t24, 0
-  %t26 = or i8 %t23, %t25
-  store i8 %t26, ptr %t19, align 1
-  %t27 = getelementptr inbounds i8, ptr %m0, i64 8
-  %t28 = trunc i32 1 to i8
-  %t29 = load i8, ptr %t27, align 1
-  %t30 = and i8 %t29, -49
-  %t31 = and i8 %t28, 3
-  %t32 = shl i8 %t31, 4
-  %t33 = or i8 %t30, %t32
-  store i8 %t33, ptr %t27, align 1
-  %t34 = load i32, ptr %v47, align 4
-  %t35 = call ptr @"??A?$Owner@$$BY0A@UInfo@@@@QEBAAEAUInfo@@H@Z"(ptr %v46, i32 %t34)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t35, ptr align 4 %m0, i64 12, i1 false)
+  %t5 = trunc i32 0 to i8
+  %t6 = load i8, ptr %m0, align 1
+  %t7 = and i8 %t6, -8
+  %t8 = and i8 %t5, 7
+  %t9 = shl i8 %t8, 0
+  %t10 = or i8 %t7, %t9
+  store i8 %t10, ptr %m0, align 1
+  %t11 = getelementptr inbounds i8, ptr %m0, i64 4
+  %t12 = zext i1 true to i8
+  %t13 = load i8, ptr %t11, align 1
+  %t14 = and i8 %t13, -2
+  %t15 = and i8 %t12, 1
+  %t16 = shl i8 %t15, 0
+  %t17 = or i8 %t14, %t16
+  store i8 %t17, ptr %t11, align 1
+  %t18 = getelementptr inbounds i8, ptr %m0, i64 8
+  %t19 = load i32, ptr %v47, align 4
+  %t20 = trunc i32 %t19 to i8
+  %t21 = load i8, ptr %t18, align 1
+  %t22 = and i8 %t21, -16
+  %t23 = and i8 %t20, 15
+  %t24 = shl i8 %t23, 0
+  %t25 = or i8 %t22, %t24
+  store i8 %t25, ptr %t18, align 1
+  %t26 = getelementptr inbounds i8, ptr %m0, i64 8
+  %t27 = trunc i32 1 to i8
+  %t28 = load i8, ptr %t26, align 1
+  %t29 = and i8 %t28, -49
+  %t30 = and i8 %t27, 3
+  %t31 = shl i8 %t30, 4
+  %t32 = or i8 %t29, %t31
+  store i8 %t32, ptr %t26, align 1
+  %t33 = load i32, ptr %v47, align 4
+  %t34 = call ptr @"??A?$Owner@$$BY0A@UInfo@@@@QEBAAEAUInfo@@H@Z"(ptr %v46, i32 %t33)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t34, ptr align 4 %m0, i64 12, i1 false)
   br label %L3
 L3:
-  %t36 = load i32, ptr %v47, align 4
-  %t37 = add nsw i32 %t36, 1
-  store i32 %t37, ptr %v47, align 4
+  %t35 = load i32, ptr %v47, align 4
+  %t36 = add nsw i32 %t35, 1
+  store i32 %t36, ptr %v47, align 4
   br label %L1
 L4:
   ret void

@@ -1578,6 +1578,8 @@ bool conversion_binds_better(Sema* s, QualType cls, u32 a, u32 a_inst, u32 b, u3
 int value_conversion(Sema* s, QualType from, QualType to, bool direct, u32* fn, u32* inst, QualType* holder);
 // Whether `object`, of a class whose conversion functions are all known, is converted to `to`, a number, an enumeration or a pointer, by none.
 bool class_converts_to_no(Sema* s, const Expr& object, QualType to, bool direct);
+// The same as value_conversion, but 0 where two are as good or the one chosen is deleted too, and what the function gives in *value.
+int class_makes_value(Sema* s, const Expr& object, QualType to, bool direct, Expr* value);
 // Of the conversion functions to the type `found` gives in its class, "a.operator T()": the one an object with qualifiers `quals`,
 // an rvalue or not, calls. `found` itself where that is not decided here.
 u32 conversion_named(Sema* s, u32 found, u32 inst, u32 quals, bool rvalue);
@@ -1609,7 +1611,8 @@ u32 class_converter(Sema* s, QualType from, QualType to, u32* inst, bool explici
 bool class_conversion_deleted(Sema* s, QualType object, QualType to, bool explicit_too);
 // The constructor or conversion function that `value` is converted to `to` by, implicitly or, `explicit_too`, not: 0 where none is or it
 // is not told. `deleted`: it certainly is one declared "= delete", which may not be the one returned.
-u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too, bool* deleted);
+// `ambiguous`: a constructor and a conversion function take it, and neither is better.
+u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too, bool* deleted, bool* ambiguous);
 // Whether the reference `to`, made from an object of a class that is converted to what it refers to, is bound to a temporary (1) or to what a
 // conversion function returns a reference to (0). -1 if not told. (`explicit_too`: "T& r(object)".)
 int reference_from_temporary(Sema* s, const Expr& value, QualType to, bool explicit_too);

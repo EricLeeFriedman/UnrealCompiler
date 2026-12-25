@@ -1685,4 +1685,7 @@ bool vector_swizzle_lanes(Str name, u32 lanes, u32* picked, u32* count);
 // The number a Number token spells, if it is a plain integer.
 bool token_integer(const Sema* s, u32 tok, u64* out);
 
+// Whether each of a template-id's arguments is known: none dependent, unsupported or a pack's expansion.
+bool template_args_known(const Sema* s, const TArg* args, u32 count);
+
 }  // namespace uc

@@ -24143,6 +24143,11 @@ static void check_types_accessible(Sema* s, u32 decl) {
     const u32 ranges[2][2] = {{x->spec_first, x->spec_end}, {x->decl_first, x->decl_end}};
     for (u32 r = 0; r < 2; ++r) {
         for (u32 at = ranges[r][0]; at < ranges[r][1] && at < p->toks.count; ++at) {
+            if (r == 0 && p->toks.data[at].kind == Tok::LBrace) {
+                // (The body of "struct S {...} x;", whose members are looked at themselves, with S's access and not x's.)
+                at = closing_bracket(s, at, ranges[r][1]);
+                continue;
+            }
             const u32 ref = p->tok_ref.data[at];
             if (ref == 0 || at < 2) continue;
             const Decl& named = p->decls.data[ref];

@@ -1,0 +1,29 @@
+// is_constructible and is_convertible of pointers to members of a base and a derived class.
+struct B {
+    bool c() const;
+    int k;
+};
+struct E2 : B {};
+struct Z {};
+struct V : virtual B {};
+typedef bool (E2::*F)() const;
+typedef bool (B::*G)() const;
+typedef int E2::*P;
+typedef int B::*Q;
+typedef bool (B::*GN)() const noexcept;
+template <class T> T &&dv();
+struct H {
+    F f;
+    H(const F &x) : f(x) {}
+};
+int take(H);
+int take(int);
+char pick(const F &);
+int pick(...);
+int run() {
+    return __is_constructible(F, G) + 2 * __is_constructible(G, F) + 4 * __is_convertible_to(G, F) +
+           8 * __is_constructible(P, Q) + 16 * __is_convertible_to(Q, P) + 32 * __is_convertible_to(G, bool(Z::*)() const) +
+           64 * __is_constructible(F, GN) + 128 * __is_nothrow_constructible(F, G) + 256 * __is_assignable(F &, G) +
+           512 * __is_convertible_to(G, const F &) + 1024 * __is_convertible_to(G, H) + 2048 * __is_constructible(H, G) +
+           8192 * sizeof(pick(&E2::c));
+}

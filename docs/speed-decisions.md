@@ -184,6 +184,18 @@ same bytes with and without them; run that check before suspecting them.
 - **Measured:** not yet on a full build: the one data point is 20 fixed jobs on a 14-core,
   20-thread machine, 7% faster than 14 ([build-scheduler.md](build-scheduler.md)).
 
+### Checking only source files
+- **What it does:** the error and warning checks of a compile look at declarations and bodies written in source files
+  (the file compiled, whatever its name, and `.cpp`, `.c`, `.cc`, `.cxx`, `.cp`, `.c++` files), not in headers.
+  A function a header's macro writes where a source file uses it counts as the source file's.
+- **When it is on:** every compile of ours through `ucc.exe`.
+- **Turn it off:** `UCC_CHECK=all` checks headers too. (`UCC_CHECK=off` checks nothing.)
+- **Effect on the output:** output-neutral: it only decides which files are handed to clang-cl for their messages.
+- **Risks:** an error or warning in a header's code that code generation does not meet, a header template's instance
+  included, is not reported. A plain `clang-cl` compile reports it.
+- **Measured:** on 40 engine files (frontend and our backend, object written) the checks add about 11% to a compile
+  with this, against about 90% for checking everything.
+
 ## Off by default
 
 ### Each inline function once per DLL (`--share-inline`)
@@ -244,6 +256,16 @@ several threads.
 - **Risks:** correctness: something one compile leaves in the process could change the next one's object; every arena of a compile is
   given back, and a process whose compile did not succeed ends. Behaviour: a file with an error is tried once more. Binary size: none.
 - **Measured:** [build-scheduler.md](build-scheduler.md#workers).
+
+### What the optimizer does not do twice
+- **What it does:** a pass that needs a function's blocks as a graph (what leads where, what dominates what) uses the one that the pass
+  before it made, when that one changed nothing. Functions nothing refers to any more once they are copied into their callers are dropped before the last
+  passes, not after them: three of four functions of the engine's unity files, with a third of the code.
+- **When it is on:** always.
+- **Turn it off:** there is no switch. (`--no-pass=d` drops nothing.)
+- **Effect on the output:** none: objects are byte-identical.
+- **Risks:** correctness: a pass that changed blocks and says it did not would leave the next one a graph of what was there before. `opt_body.h` has the rule.
+- **Measured:** with operands visited in place and COMDATs found by name in a table, 13% less processor time in the backend on 36 of the engine's unity files.
 
 ### Our own backend in place of LLVM
 - **What it does:** our backend ([backend/codegen.md](backend/codegen.md)) makes the object from our

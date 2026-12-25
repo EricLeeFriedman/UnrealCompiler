@@ -37,23 +37,19 @@ bool shows_a_slot(Opt* o, const View& v) {
             const u8 which = m->symbols.data[op_payload(call_words(v.extra, inst)->callee)].intrinsic;
             if (which == I_MEMCPY || which == I_MEMMOVE || which == I_MEMSET || which == I_LIFETIME || which == I_DBG) continue;
         }
-        o->slots.clear();
-        inst_operand_slots(m, const_cast<u32*>(v.extra), const_cast<Inst*>(&inst), &o->slots);
-        for (const Operand* slot : o->slots) {
-            if (in_a_slot(v, *slot)) return true;
-        }
+        bool given = false;
+        each_operand(v.extra, &inst, [&](const Operand* slot) { given = given || in_a_slot(v, *slot); });
+        if (given) return true;
     }
     return false;
 }
 
 // Whether something but `call`'s own argument in the same place uses one of the arguments that came on the stack.
-bool uses_stack_arguments(Opt* o, const View& v) {
+bool uses_stack_arguments(const View& v) {
     for (u32 i = v.arg_count; i < v.inst_count; i++) {
-        o->slots.clear();
-        inst_operand_slots(o->m, const_cast<u32*>(v.extra), const_cast<Inst*>(&v.insts[i]), &o->slots);
-        for (const Operand* slot : o->slots) {
-            if (is_value(*slot) && op_payload(*slot) > 4 && op_payload(*slot) <= v.arg_count) return true;
-        }
+        bool used = false;
+        each_operand(v.extra, &v.insts[i], [&](const Operand* slot) { used |= is_value(*slot) && op_payload(*slot) > 4 && op_payload(*slot) <= v.arg_count; });
+        if (used) return true;
     }
     return false;
 }
@@ -88,7 +84,7 @@ bool can_take_over(Opt* o, const View& v, const Function& f, const Inst& inst, T
         writes |= k >= 4 && args[k].value != op_value(k + 1);
     }
     if (result && !same_result) return false;
-    return !writes || !uses_stack_arguments(o, v);
+    return !writes || !uses_stack_arguments(v);
 }
 
 // Whether a block does nothing but return, at most a value that depends on where one comes from.

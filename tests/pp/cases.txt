@@ -395,6 +395,16 @@ __LINE__
 ---- inc/a.h
 __LINE__ __FILE__ __INCLUDE_LEVEL__ __BASE_FILE__
 
+==== line_directive_reads_the_escapes_of_its_file
+#line 5 "a\\b\"q"
+__FILE__
+#line __LINE__ __FILE__
+__LINE__ __FILE__
+#line __LINE__ __FILE__
+__LINE__ __FILE__
+# 9 "D:\\q\101\x42\t."
+__LINE__ __FILE__
+
 ==== counter_and_date
 __COUNTER__ __COUNTER__
 #define C __COUNTER__
@@ -641,3 +651,17 @@ a __BASE_FILE__
 __has_cpp_attribute(nodiscard) __has_cpp_attribute(no_such_attribute_xyz) __has_attribute(noinline) __has_c_attribute(nodiscard)
 #define ASK(x) __has_cpp_attribute(x)
 ASK(nodiscard) ASK(deprecated)
+
+==== a_comma_from_an_argument_separates_after_one_call
+#define COMMA ,
+#define SECOND(a, b, ...) b
+#define ONE(x) <x>
+#define SAME(x) x
+#define CALL(args) SAME(SECOND args)
+#define HAS_COMMA(...) CALL((__VA_ARGS__, 1, 0))
+#define TWO(a, b) a | b
+#define PASS(x) ONE(x)
+#define PASTED(x) TWO x
+HAS_COMMA(COMMA) HAS_COMMA(1) HAS_COMMA() HAS_COMMA(a COMMA b)
+PASS(COMMA) SAME(PASTED((COMMA)))
+SAME(PASTED((1 COMMA 2)))

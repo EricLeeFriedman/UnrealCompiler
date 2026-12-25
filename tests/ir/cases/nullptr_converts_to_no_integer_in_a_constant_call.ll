@@ -6,19 +6,9 @@ L0:
   %t0 = mul nsw i32 1, 1000
   %t1 = mul nsw i32 1, 100
   %t2 = add nsw i32 %t0, %t1
-  %t3 = call i32 @"??$t1@$$T@@YA?AW4is@@$$T@Z"(ptr null)
-  %t4 = mul nsw i32 %t3, 10
-  %t5 = add nsw i32 %t2, %t4
-  %t6 = add nsw i32 %t5, 2
-  ret i32 %t6
+  %t3 = mul nsw i32 1, 10
+  %t4 = add nsw i32 %t2, %t3
+  %t5 = add nsw i32 %t4, 2
+  ret i32 %t5
 }
-
-define linkonce_odr dso_local i32 @"??$t1@$$T@@YA?AW4is@@$$T@Z"(ptr %a0) comdat {
-L0:
-  %v22 = alloca ptr, align 8
-  store ptr %a0, ptr %v22, align 8
-  ret i32 1
-}
-
-$"??$t1@$$T@@YA?AW4is@@$$T@Z" = comdat any
 

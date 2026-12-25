@@ -74,14 +74,12 @@ void find_uses(Sink* s, Body* b) {
     for (u32 pass = 0; pass < 2; pass++) {
         for (u32 i = s->in.arg_count; i < n; i++) {
             if (s->block_of[i] == OPT_NONE) continue;
-            o->slots.clear();
-            inst_operand_slots(o->m, b->extra.data, &b->insts.data[i], &o->slots);
-            for (const Operand* slot : o->slots) {
-                if (!is_value(*slot)) continue;
+            each_operand(b->extra.data, &b->insts.data[i], [&](const Operand* slot) {
+                if (!is_value(*slot)) return;
                 const u32 made = op_payload(*slot) - 1;
                 if (pass) s->uses[s->first_use[made + 1]++] = i;
                 else s->first_use[made + 2]++;
-            }
+            });
         }
         if (pass) break;
         for (u32 i = 0; i <= n; i++) s->first_use[i + 1] += s->first_use[i];
@@ -140,17 +138,14 @@ bool is_wanted(const Sink* s, u32 made, u32 i, u32 to) {
 
 // Whether the operands of `inst` make it no dearer to keep them than to keep it: at most one that nothing else wants from place `to` on.
 bool keeps_no_more(const Sink* s, u32 i, u32 to) {
-    Opt* o = s->o;
     Inst inst = s->in.insts[i];
     u32 only_here = 0;
-    o->slots.clear();
-    inst_operand_slots(o->m, const_cast<u32*>(s->in.extra), &inst, &o->slots);
-    for (const Operand* slot : o->slots) {
-        if (!is_value(*slot)) continue;
+    each_operand(s->in.extra, &inst, [&](const Operand* slot) {
+        if (!is_value(*slot)) return;
         const u32 made = op_payload(*slot) - 1;
-        if (s->in.insts[made].op == OP_ALLOCA) continue;  // (an address in the frame)
+        if (s->in.insts[made].op == OP_ALLOCA) return;  // (an address in the frame)
         only_here += !is_wanted(s, made, i, to);
-    }
+    });
     return only_here <= 1;
 }
 
@@ -442,11 +437,9 @@ bool opt_sink(Opt* o, Body* b, Body* out) {
     for (u32 at = 0; at < out->blocks.count; at++) {
         const Block& block = out->blocks.data[at];
         for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
-            o->slots.clear();
-            inst_operand_slots(o->m, out->extra.data, &out->insts.data[i], &o->slots);
             const bool phi = out->insts.data[i].op == OP_PHI;
-            for (Operand* slot : o->slots) {
-                if (!is_value(*slot)) continue;
+            each_operand(out->extra.data, &out->insts.data[i], [&](Operand* slot) {
+                if (!is_value(*slot)) return;
                 const u32 made = op_payload(*slot) - 1;
                 *slot = moved[made] ? moved[made] : map[made];
                 // (A phi uses it at the end of the way that brings it, which is the word after it.)
@@ -454,7 +447,7 @@ bool opt_sink(Opt* o, Body* b, Body* out) {
                 for (u32 k = s->others[made]; k; k = s->written.data[k - 1].other) {
                     if (s->written.data[k - 1].place == place) *slot = s->written.data[k - 1].value;
                 }
-            }
+            });
         }
     }
     carry_over(o, in, out, map, nullptr);

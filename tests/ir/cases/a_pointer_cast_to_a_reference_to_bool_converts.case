@@ -1,0 +1,30 @@
+// A pointer, a pointer to a member or an array cast to a reference to a const bool, or to "bool&&": a temporary says whether it is
+// null. And a conditional of pointers to arrays of unknown bound, one of const elements.
+struct S { int a; int f() { return 1; } };
+extern int some[];
+extern const int others[];
+template <class T, class U> struct Same { static const int value = 0; };
+template <class T> struct Same<T, T> { static const int value = 1; };
+
+int run() {
+    int x = 1;
+    int* p = &x;
+    int* n = nullptr;
+    int S::*m = &S::a;
+    int S::*mn = nullptr;
+    int (S::*mf)() = &S::f;
+    int a[2] = {};
+    using Asked = const bool&;
+    const bool& b1 = (const bool&)p;
+    const bool& b2 = static_cast<const bool&>(n);
+    bool&& b3 = (bool&&)m;
+    const bool& b4 = (const bool&)mn;
+    const bool& b5 = (const bool&)mf;
+    const bool& b6 = (const bool&)a;
+    Asked b7 = Asked(p);
+    p = nullptr;
+    auto one = x ? &some : &others;
+    return (b1 && !b2 && b3 && !b4 && b5 && b6 && b7 && Same<decltype(one), const int(*)[]>::value) ? (*one)[0] - 3 : 1;
+}
+int some[] = {3};
+const int others[] = {4};

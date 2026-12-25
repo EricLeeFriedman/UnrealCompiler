@@ -112,13 +112,11 @@ void find_lost(CarryNotes* k) {
     }
     while (work.count) {
         const u32 b = work.pop();
-        k->o->block_slots.clear();
-        inst_successor_slots(const_cast<u32*>(k->in.extra), const_cast<Inst*>(&block_end(k->in, b)), &k->o->block_slots);
-        for (const u32* to : k->o->block_slots) {
+        each_successor(k->in.extra, &block_end(k->in, b), [&](const u32* to) {
             bool more = false;
             for (u32 e = 0; e < k->lost[b].count; e++) more |= lose(*to, k->lost[b].data[e]);
             if (more && !k->runs[*to]) work.push(*to);
-        }
+        });
     }
 }
 
@@ -248,10 +246,9 @@ void order_blocks(Opt* o, const View& v, Array<u32>* order) {
     u32 depth = 0, done = 0;
     auto enter = [&](u32 block) {
         seen[block] = 1;
-        o->block_slots.clear();
-        inst_successor_slots(const_cast<u32*>(v.extra), const_cast<Inst*>(&block_end(v, block)), &o->block_slots);
-        stack[depth++] = Visit{block, successors.count + o->block_slots.count, successors.count};
-        for (u32* slot : o->block_slots) successors.push(*slot);
+        const u32 first = successors.count;
+        each_successor(v.extra, &block_end(v, block), [&](const u32* to) { successors.push(*to); });
+        stack[depth++] = Visit{block, successors.count, first};
     };
     enter(0);
     while (depth) {
@@ -274,7 +271,13 @@ void order_blocks(Opt* o, const View& v, Array<u32>* order) {
     order->truncate(done);
 }
 
-void read_graph(Opt* o, const View& v, Graph* g) {
+void read_graph(Opt* o, const View& v, Graph* out) {
+    Graph* g = &o->graph;
+    if (o->graph_of == v.blocks) {
+        *out = *g;
+        return;
+    }
+    o->graph_of = v.blocks;
     g->order.init(o->scratch, v.block_count);
     order_blocks(o, v, &g->order);
     u32 n = g->n = g->order.count;
@@ -287,13 +290,11 @@ void read_graph(Opt* o, const View& v, Graph* g) {
     succs.init(o->scratch, n * 2 + 8);
     for (u32 b = 0; b < n; b++) {
         g->first_succ[b] = succs.count;
-        o->block_slots.clear();
-        inst_successor_slots(const_cast<u32*>(v.extra), const_cast<Inst*>(&block_end(v, g->order.data[b])), &o->block_slots);
-        for (u32* slot : o->block_slots) {
+        each_successor(v.extra, &block_end(v, g->order.data[b]), [&](u32* slot) {
             u32 s = g->place[*slot];
             succs.push(s);
             g->first_pred[s + 2]++;
-        }
+        });
     }
     g->first_succ[n] = succs.count;
     g->succs = succs.data;
@@ -344,6 +345,7 @@ void read_graph(Opt* o, const View& v, Graph* g) {
         next[b] = g->pre[b] + 1;
         g->walk[g->pre[b]] = b;
     }
+    *out = *g;
 }
 
 bool fixed_alloca(Opt* o, const Inst& inst, u64* size) {
@@ -612,11 +614,9 @@ void use_given(Driver* d, u32 index) {
     }
     if (!any) return;
     for (u32 i = f.arg_count; i < f.inst_count; i++) {
-        o->slots.clear();
-        inst_operand_slots(m, function_extra(m, &f), &m->insts.data[f.first_inst + i], &o->slots);
-        for (Operand* slot : o->slots) {
+        each_operand(function_extra(m, &f), &m->insts.data[f.first_inst + i], [&](Operand* slot) {
             if (is_value(*slot) && op_payload(*slot) <= f.arg_count && op_payload(*slot) <= MOST_GIVEN && given[op_payload(*slot) - 1]) *slot = given[op_payload(*slot) - 1];
-        }
+        });
     }
 }
 
@@ -650,16 +650,14 @@ void look_at(Driver* d, u32 index, Array<u32>* callees) {
         }
         if (inst.op == OP_INDIRECTBR) skip = true;
         if (inst.op == OP_VA_ARG) inlinable = false;
-        o->slots.clear();
-        inst_operand_slots(m, const_cast<u32*>(extra), const_cast<Inst*>(&inst), &o->slots);
         const CallWords* call = is_call(inst) ? call_words(extra, inst) : nullptr;
-        for (Operand* slot : o->slots) {
-            if (op_kind(*slot) == OPK_VALUE || op_kind(*slot) == OPK_IMM) continue;
+        each_operand(extra, &inst, [&](const Operand* slot) {
+            if (op_kind(*slot) == OPK_VALUE || op_kind(*slot) == OPK_IMM) return;
             visit_symbols(m, *slot, [&](u32 symbol) {
                 d->uses[symbol]++;
                 if (!call || slot != &call->callee) d->called_only[symbol] = 0;
             });
-        }
+        });
         if (!call) continue;
         if (inst.sub == TAIL_MUSTTAIL) inlinable = false;
         if (call->fn_attrs && (m->fn_attrs.data[call->fn_attrs].flags & FA_RETURNS_TWICE)) skip = true;
@@ -803,9 +801,7 @@ bool only_reads(Opt* o, const Function& f) {
             const Block& block = m->blocks.data[f.first_block + b];
             Inst* end = &const_cast<Module*>(m)->insts.data[f.first_inst + block.first_inst + block.inst_count - 1];
             bool found = end->op == OP_RET || end->op == OP_UNREACHABLE;
-            o->block_slots.clear();
-            inst_successor_slots(const_cast<u32*>(extra), end, &o->block_slots);
-            for (const u32* slot : o->block_slots) found |= (returns >> *slot & 1) != 0;
+            each_successor(extra, end, [&](const u32* slot) { found |= (returns >> *slot & 1) != 0; });
             if (!found) continue;
             returns |= u64{1} << b;
             changed = true;
@@ -894,9 +890,7 @@ void learn(Driver* d, u32 index) {
     for (u32 b = 0; b < f.block_count && !memory; b++) {
         const Block& block = m->blocks.data[f.first_block + b];
         Inst end = m->insts.data[f.first_inst + block.first_inst + block.inst_count - 1];
-        o->block_slots.clear();
-        inst_successor_slots(const_cast<u32*>(extra), &end, &o->block_slots);
-        for (const u32* slot : o->block_slots) memory |= *slot <= b;
+        each_successor(extra, &end, [&](const u32* slot) { memory |= *slot <= b; });
     }
     if (!memory && !unwinds && !edge_out && !f.coro_frame && opt_on(o, OPT_REUSE) && body_is_known(s)) o->sym[f.symbol] |= traps ? SYM_NOMEM : SYM_NOMEM | SYM_PURE;
     if (d->uses[f.symbol] == 1 && d->called_only[f.symbol] && (s.linkage == L_INTERNAL || s.linkage == L_PRIVATE)) info->only_once = 1;
@@ -960,6 +954,7 @@ void optimize_function(Driver* d, u32 index) {
     if (!o->info[index].skip) {
         Temp temp = temp_begin(o->scratch);
         o->function = index;
+        o->graph_of = nullptr;
         o->slots.init(o->scratch, 64);
         o->block_slots.init(o->scratch, 64);
         use_given(d, index);
@@ -1016,6 +1011,7 @@ void pack_function(Opt* o, u32 index) {
     const Array<u32*> block_slots = o->block_slots;
     o->block_slots.init(o->scratch, 64);
     o->function = index;
+    o->graph_of = nullptr;
     follow(o, *f);
     Body looped = {}, packed = {};
     if (opt_loops(o, function_view(o->m, *f), &looped)) {
@@ -1081,11 +1077,9 @@ void drop_unused(Driver* d) {
             u32* extra = function_extra(m, &f);
             if (f.personality) visit_symbols(m, f.personality, refer);
             for (u32 i = f.arg_count; i < f.inst_count; i++) {
-                o->slots.clear();
-                inst_operand_slots(m, extra, &m->insts.data[f.first_inst + i], &o->slots);
-                for (Operand* slot : o->slots) {
+                each_operand(extra, &m->insts.data[f.first_inst + i], [&](Operand* slot) {
                     if (op_kind(*slot) == OPK_GLOBAL || op_kind(*slot) == OPK_CONST) visit_symbols(m, *slot, refer);
-                }
+                });
             }
         }
         if (s.comdat) {
@@ -1117,6 +1111,7 @@ void drop_unused(Driver* d) {
             continue;
         }
         s->body = kept;
+        o->info[kept] = o->info[i];
         m->functions.data[kept++] = f;
     }
     m->functions.truncate(kept);
@@ -1228,6 +1223,7 @@ void opt_module(Module* m, const OptOptions& options, Arena* scratch, OptStats* 
     order_functions(d);
     for (u32 index : d->order) optimize_function(d, index);
     for (u32 i = 1; i < m->functions.count; i++) stats->insts_after += m->functions.data[i].inst_count;
+    drop_unused(d);  // (first, as most functions are gone when they are copied into all their callers)
     d->opt.slots.init(scratch, 256);
     for (u32 i = 1; i < m->functions.count; i++) {
         if (d->opt.info[i].skip) continue;
@@ -1235,7 +1231,6 @@ void opt_module(Module* m, const OptOptions& options, Arena* scratch, OptStats* 
         opt_join(&d->opt, m->functions.data[i], function_view(m, m->functions.data[i]));
         if (!d->opt.info[i].has_pads) opt_tail(&d->opt, m->functions.data[i], function_view(m, m->functions.data[i]));
     }
-    drop_unused(d);
     temp_end(temp);
 }
 

@@ -1,0 +1,28 @@
+// What a class can do is worked out from its members once for each class: a class that holds two of the next one down, 30 deep, would
+// otherwise be walked a billion times.
+template<int N> struct Leaf { Leaf<N - 1> a; Leaf<N - 1> b; };
+template<> struct Leaf<0> { };
+template<int N> struct Pair {
+    Pair<N - 1> a;
+    Pair<N - 1> b;
+    Pair(const Pair&) = default;
+    Pair(Pair&&) = default;
+    Pair& operator=(const Pair&) = default;
+    Pair& operator=(Pair&&) = default;
+    Pair() = default;
+};
+template<> struct Pair<0> {
+    Pair& operator=(const Pair&) noexcept { return *this; }
+    Pair() {}
+    Pair(Pair&&) noexcept {}
+    Pair(const Pair&) {}
+};
+template<class T> constexpr int answers() {
+    return __is_assignable(T&, const T&) + __is_assignable(T&, T&&) * 2 + __is_nothrow_assignable(T&, T&&) * 4 + __is_trivially_assignable(T&, T&&) * 8 +
+           __is_nothrow_constructible(T, T&&) * 16 + __is_trivially_copyable(T) * 32 + __is_nothrow_constructible(T, const T&) * 64 + __is_nothrow_constructible(T) * 128;
+}
+int run() {
+    if (answers<Leaf<30>>() != 255) return answers<Leaf<30>>();
+    if (answers<Pair<30>>() != 23) return answers<Pair<30>>();
+    return 0;
+}

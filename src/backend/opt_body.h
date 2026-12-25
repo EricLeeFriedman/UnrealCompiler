@@ -1,6 +1,7 @@
 // Inside the optimizer: a function while it is being rewritten, and what the files opt*.cpp call in each other.
 #pragma once
 
+#include "backend/ir_walk.h"
 #include "backend/opt.h"
 #include "base/hash_index.h"
 #include "base/hash.h"
@@ -73,6 +74,17 @@ struct FnInfo {
 };
 UC_ASSERT_PLAIN_DATA(FnInfo);
 
+// Which block leads to which, and which are on every way to another. A block is its place in `order`, 0 being the entry.
+struct Graph {
+    Array<u32> order;   // blocks of the view that can be reached, in reverse postorder
+    u32* place;         // by block of the view, or OPT_NONE
+    u32 n;
+    u32 *first_pred, *preds, *first_succ, *succs;
+    u32 *idom, *pre, *below;  // below: how many blocks it dominates, itself included
+    u32* walk;          // places, each after the one that dominates it
+};
+UC_ASSERT_PLAIN_DATA(Graph);
+
 struct Opt {
     Module* m;
     Arena* scratch;      // of the function being rewritten
@@ -88,6 +100,8 @@ struct Opt {
     Operand* replaced;        // by instruction opt_rebuild wrote: the value to use instead, or 0
     Array<Operand*> slots;    // of the instruction at hand
     Array<u32*> block_slots;
+    Graph graph;              // what read_graph made last, in `scratch`
+    const Block* graph_of;    // the blocks it is of, or null
     // By constant: the first one looked at that is the same, plus one; 0 when it was not looked at yet (one_constant).
     Array<u32> same_const;
     HashIndex const_index;    // the first ones
@@ -174,16 +188,8 @@ inline bool is_call(const Inst& inst) { return inst.op == OP_CALL || inst.op == 
 
 // Reverse postorder of the blocks that can be reached.
 void order_blocks(Opt* o, const View& v, Array<u32>* order);
-// Which block leads to which, and which are on every way to another. A block is its place in `order`, 0 being the entry.
-struct Graph {
-    Array<u32> order;   // blocks of the view that can be reached, in reverse postorder
-    u32* place;         // by block of the view, or OPT_NONE
-    u32 n;
-    u32 *first_pred, *preds, *first_succ, *succs;
-    u32 *idom, *pre, *below;  // below: how many blocks it dominates, itself included
-    u32* walk;          // places, each after the one that dominates it
-};
-UC_ASSERT_PLAIN_DATA(Graph);
+// The graph of a body, which is the one the last call made when that was for the same body: passes that find nothing to do leave the
+// next one what they read. A pass may not change the graph, nor the blocks of what it read when it returns false.
 void read_graph(Opt* o, const View& v, Graph* g);
 inline bool dominates(const Graph* g, u32 a, u32 b) { return g->pre[b] - g->pre[a] < g->below[a]; }
 // The function a call calls, as SYM_* say it is known, or 0 for one through a pointer.

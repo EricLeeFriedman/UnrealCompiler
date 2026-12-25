@@ -15,6 +15,7 @@
 // See docs/frontend.md.
 #pragma once
 
+#include "base/hash_index.h"
 #include "parse/parse.h"
 #include "sema/warnings.h"
 
@@ -130,7 +131,6 @@ struct Type {
     u32 c;
     u32 d;
     QualType canonical;  // the type without typedefs, qualifiers included
-    u32 next;            // the next type with the same hash
 };
 UC_ASSERT_PLAIN_DATA(Type);
 
@@ -428,6 +428,10 @@ struct SemaOptions {
     // 0: what clang-cl accepts is accepted, with its -fms-compatibility and -fms-extensions, as Unreal
     // is built. 1: the standard's rules, as clang has them without those two.
     u32 strict;
+    // 1: the checks of what is written look only at declarations and bodies in source files, not headers: what
+    // ucc.exe asks for, where checking every header's bodies again would nearly double a compile. 0: everything.
+    u32 source_files_only;
+    Str main_file;  // with source_files_only: the file compiled, a source file whatever it is named; empty for none
 };
 
 
@@ -583,6 +587,7 @@ enum class DiagCode : u16 {
     ObjectNotAllowed,
     NotCaptured,
     AutoWithoutInitializer,
+    ReturnTypesDiffer,
     NoValueReturned,
     FieldWithoutObject,
     CaseRepeated,
@@ -728,7 +733,7 @@ struct Sema {
     Arena inst_arena;
     Arena targ_arena;
     Array<Type> types;            // [0] unused
-    HashMap<u64, u32> type_hash;  // a type's hash to the latest type with it
+    HashIndex type_hash;         // of `types`, by type_key
     Array<QualType> type_lists;   // function parameter types
     Array<DeclInfo> info;         // by declaration, then one for each (declaration, instance) asked about
     HashMap<u64, u32> info_index; // instance << 32 | declaration to its DeclInfo
@@ -789,6 +794,8 @@ struct Sema {
     Entity returns_deducing[kMaxReturnsDeducing];
     u32 returns_deducing_count;
     u32 report_muted;  // above 0: sema_report drops what it is given (a body typed only to deduce what a candidate returns)
+    u32 returns_asked;                  // not 0 while a body is typed only to know what its function returns (deduced_return): what it calls is
+                                        //   not used by that, as debug information asks of functions that nothing calls
     Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body
                                   //   here: the bodies to instantiate, in the order they were asked for
     HashMap<u32, u64> decltype_lambdas; // a Lambda node written in "decltype(...)" to that decltype's place in
@@ -846,6 +853,8 @@ struct Sema {
                                         //   requires_member_models said of them, + 1
     u32 lookup_also;                    // for the next resolve_call: functions a using-declaration inside the
                                         //   calling function names, candidates beside what lookup finds
+    u32 lookup_using;                   // for the next resolve_call: that using-declaration, beside which its block may have
+                                        //   others of the name
     u32 lookup_name_tok;                // for the next resolve_call: the token of a qualified callee's name, whose
                                         //   namespace's using-directives qualified lookup follows. 0: none
     u32 lookup_super_inst;              // for the next resolve_call, of "__super::name": the function the call is in (0: no such
@@ -903,6 +912,8 @@ struct Sema {
                                         //   deduce_call made of them: instance << 2 | its result + 1
     HashMap<u64, u32> assignable_members;  // a class, its instance and how it is assigned (members_assignable) to what its
                                            //   members' assignments answered: Answer + 1, or 4 while it is being worked out
+    HashMap<u64, u64> class_answers;       // a hash of a question about a class and its types (class_answer_key) to Answer + 1, and with
+                                           //   one that is not known << 2 the count of instances then
     HashMap<u64, u32> moved_members;       // a class and a question about moving it (moved_by_members) to the answer
     HashMap<u64, u32> deduction_insts;  // function template << 32 | the instance it is a member of, to an
                                         //   instance with none of the template's own arguments (deduce_call)
@@ -944,6 +955,7 @@ struct Sema {
                                     //   (needs_destruction in ir_emit.cpp): 1 no, 2 yes
     HashMap<u64, u32> own_specials[5];  // a class definition | instance << 32 to own_special's answer in ir_emit.cpp,
                                         //   for each of the functions it is asked for
+    HashMap<u64, u32> special_shapes[2];  // the same key to what special_shape in ir_emit.cpp says of its constructors, and of its operator=
     HashMap<u32, u32> trait_ids;  // an identifier to the type trait it names
     u32 depth;                    // instantiations in progress, to stop a runaway
     // Expressions, by Node, once asked about (sema_expr.cpp).

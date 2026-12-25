@@ -1,0 +1,25 @@
+// operator-> a template, const and not, by the object's constness.
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> {
+    using type = T;
+};
+template <bool B, class T = void> using eit = typename enable_if<B, T>::type;
+template <class T> T &&dv();
+struct St {
+    int k;
+};
+struct It {
+    St *p;
+    St *operator->() const { return p; }
+};
+template <class U> struct fall {
+    U I;
+    template <typename T = U> decltype(dv<T>().operator->()) operator->() { return I.operator->(); }
+    template <typename T = U> decltype(dv<const T>().operator->()) operator->() const { return I.operator->(); }
+};
+int run() {
+    St s{1};
+    fall<It> f{&s};
+    const fall<It> *h = &f;
+    return f->k + (*h)->k * 2;
+}

@@ -1,0 +1,26 @@
+// A cast of a pointer to a reference of another pointer type it converts to implicitly makes a
+// temporary with the converted value: a base's at its offset, "void*", a decayed array. Unrelated
+// pointer types are the object's bytes, as reinterpret_cast reads them.
+struct B { int x; };
+struct A { int y; };
+struct D : A, B {};
+D gd;
+D* gp = &gd;
+B* const& global_base = (B* const&)gp;
+const void* const& global_void = static_cast<const void* const&>(gp);
+int run() {
+  D d;
+  D* p = &d;
+  int a[3] = {1, 2, 3};
+  B* const& base = (B* const&)p;
+  const void* const& anything = (const void* const&)p;
+  B*&& moved = static_cast<B*&&>(p);
+  const int* const& first = (const int* const&)a;
+  float* const& other = (float* const&)p;
+  int total = (global_base == static_cast<B*>(&gd)) + (global_void == &gd) * 2;
+  total += (base == static_cast<B*>(&d)) * 4 + (anything == &d) * 8 + (moved == static_cast<B*>(&d)) * 16 + (first == a) * 32;
+  p = nullptr;
+  gp = nullptr;
+  total += (base == nullptr) * 64 + (anything == nullptr) * 128 + (other == nullptr) * 256 + (global_base == nullptr) * 512;
+  return total;
+}

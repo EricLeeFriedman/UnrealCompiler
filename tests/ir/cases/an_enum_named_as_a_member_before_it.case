@@ -1,0 +1,31 @@
+// A class or enum declared after a member or function of its name does not hide it.
+struct Rec {
+    int Type;
+    void f();
+    enum Type { D = 0, E = 5 };
+    struct f {
+        int q;
+    };
+};
+void g();
+struct g {
+    int a;
+};
+int run() {
+    Rec r{};
+    enum Rec::Type t = Rec::E;
+    struct Rec::f z {
+        3
+    };
+    struct g y {
+        4
+    };
+    int loc = 2;
+    struct loc {
+        int b;
+    };
+    struct loc w {
+        1
+    };
+    return r.Type + t + z.q + y.a + loc + w.b;
+}

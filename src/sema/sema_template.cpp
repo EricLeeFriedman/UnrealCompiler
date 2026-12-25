@@ -39,6 +39,8 @@ const TemplateInfo* info_or_null(const Sema* s, u32 key) {
     return slot != nullptr ? &s->templates.data[*slot] : nullptr;
 }
 
+}  // namespace
+
 // Whether a specialization's class, or a variable's, has template parameters of its own: it
 // is partial, not explicit.
 bool has_own_params(const Sema* s, u32 decl) {
@@ -51,6 +53,8 @@ bool has_own_params(const Sema* s, u32 decl) {
     }
     return false;
 }
+
+namespace {
 
 // Whether explicit specialization `cls` lends its scope to its class template, which is only
 // declared: "A<T>::" qualifiers then lead into it, for the partial specializations' members too.
@@ -2647,8 +2651,7 @@ u32 param_constraint_word(const Sema* s, u32 param, u32* args, u32* args_end) {
         int depth = 0;
         for (u32 steps = 0; tok > 0 && steps < 256; ++steps, --tok) {
             Tok k = tok_at(s, tok).kind;
-            if (k == Tok::Greater) depth += 1;
-            if (k == Tok::GreaterGreater) depth += 2;
+            depth += static_cast<int>(angles_closed(tok_at(s, tok)));
             if (k == Tok::Less) depth -= 1;
             if (depth == 0) break;
         }
@@ -4718,7 +4721,7 @@ int reference_qualifier_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false
 // template parameter of each standing for the one at its place in the other ("template <typename
 // N> requires (std::is_integral_v<N>)" declared and then defined).
 static bool clauses_alike(Sema* s, u32 a_tok, u32 a_end, const Deduction& da, u32 b_tok, u32 b_end, const Deduction& db,
-                          const u32* a_names = nullptr, const u32* b_names = nullptr, u32 name_count = 0) {
+                          const u32* a_own = nullptr, const u32* b_own = nullptr, u32 own_count = 0) {
     const Parser* p = s->p;
     if (a_end <= a_tok || b_end <= b_tok || a_end - a_tok > 1024 || b_end - b_tok > 1024) return false;
     // (What may be written between the clause and the name in one declaration and not in
@@ -4736,13 +4739,20 @@ static bool clauses_alike(Sema* s, u32 a_tok, u32 a_end, const Deduction& da, u3
         if (x.kind != y.kind) return false;
         if (x.kind == Tok::Identifier) {
             if (x.ident == y.ident) continue;
+            // (A name after "::" is another scope's, no parameter: "std::deque<T>& deque" and "std::list<T>& list".)
+            if (tok_is(s, i - 1, Tok::ColonColon) || tok_is(s, j - 1, Tok::ColonColon)) return false;
             bool matched = false;
             for (u32 k = 0; k < da.count && !matched; ++k) {
                 matched = p->decls.data[da.params[k]].name == x.ident && p->decls.data[db.params[k]].name == y.ident;
             }
             // (The names of the function's own parameters, which a declaration may spell
             // differently from its definition: the one at that place in the other.)
-            for (u32 k = 0; k < name_count && !matched; ++k) matched = a_names[k] == x.ident && b_names[k] == y.ident;
+            // (From where each is declared on: "deque<T>& deque" and "list<T>& list" differ in their types.)
+            for (u32 k = 0; k < own_count && !matched; ++k) {
+                const Decl& own_x = p->decls.data[a_own[k]];
+                const Decl& own_y = p->decls.data[b_own[k]];
+                matched = own_x.name == x.ident && own_y.name == y.ident && i >= own_x.tok && j >= own_y.tok;
+            }
             if (!matched) return false;
         } else if (x.kind >= Tok::Number && x.kind <= Tok::Utf32StringLiteral) {
             Temp temp = temp_begin(&s->scratch);
@@ -4796,23 +4806,45 @@ static bool params_written_alike(Sema* s, u32 a_fn, u32 b_fn, const Deduction& d
     if (!tok_is(s, a_open, Tok::LParen) || !tok_is(s, b_open, Tok::LParen)) return untold;
     u32 a_close = skip_group(s, a_open, a_open + 1024);
     u32 b_close = skip_group(s, b_open, b_open + 1024);
-    if (a_close <= a_open || b_close <= b_open || a_close - a_open != b_close - b_open) return untold;
-    u32 a_names[32] = {};
-    u32 b_names[32] = {};
-    u32 names = 0;
-    for (u32 ca = p->decls.data[a_fn].first_child, cb = p->decls.data[b_fn].first_child; ca != 0 && cb != 0 && names < 32;) {
+    if (a_close <= a_open || b_close <= b_open) return untold;
+    if (a_close - a_open != b_close - b_open) {
+        // (A parameter named in one and not in the other, "in(Q0, A& a)" beside "in(Q1, A&)": certainly not alike where one's type
+        // is as many tokens as the other's and not the same ones.)
+        for (u32 ca = p->decls.data[a_fn].first_child, cb = p->decls.data[b_fn].first_child; ca != 0 && cb != 0;) {
+            if (p->decls.data[ca].kind != DeclKind::Param) {
+                ca = p->decls.data[ca].next;
+            } else if (p->decls.data[cb].kind != DeclKind::Param) {
+                cb = p->decls.data[cb].next;
+            } else {
+                const DeclSyntax* x = syntax_or_null(s, ca);
+                const DeclSyntax* y = syntax_or_null(s, cb);
+                if (x == nullptr || y == nullptr) return untold;
+                if (x->spec_end > x->spec_first && x->spec_end - x->spec_first == y->spec_end - y->spec_first &&
+                    !clauses_alike(s, x->spec_first, x->spec_end, da, y->spec_first, y->spec_end, db)) {
+                    return false;
+                }
+                ca = p->decls.data[ca].next;
+                cb = p->decls.data[cb].next;
+            }
+        }
+        return untold;
+    }
+    u32 a_own[32] = {};
+    u32 b_own[32] = {};
+    u32 own_count = 0;
+    for (u32 ca = p->decls.data[a_fn].first_child, cb = p->decls.data[b_fn].first_child; ca != 0 && cb != 0 && own_count < 32;) {
         if (p->decls.data[ca].kind != DeclKind::Param) {
             ca = p->decls.data[ca].next;
         } else if (p->decls.data[cb].kind != DeclKind::Param) {
             cb = p->decls.data[cb].next;
         } else {
-            a_names[names] = p->decls.data[ca].name;
-            b_names[names++] = p->decls.data[cb].name;
+            a_own[own_count] = ca;
+            b_own[own_count++] = cb;
             ca = p->decls.data[ca].next;
             cb = p->decls.data[cb].next;
         }
     }
-    return clauses_alike(s, a_open, a_close, da, b_open, b_close, db, a_names, b_names, names);
+    return clauses_alike(s, a_open, a_close, da, b_open, b_close, db, a_own, b_own, own_count);
 }
 
 static bool same_by_position(Sema* s, QualType x, QualType y, const Deduction& da, const Deduction& db, u32 depth);
@@ -6054,7 +6086,10 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         if (!names_deducible(s, param, 0)) continue;
         // (A parameter the written arguments settle: "f<T>(x)" for "const TBox<T>&" takes
         // whatever converts to that.)
-        if (written_count != 0 && !names_beyond_written(&d, param, written_count, 0)) continue;
+        // (All of them where every parameter is written and none is a pack, which arguments may add to: whatever the parameter names.)
+        bool all_written = written_count >= d.count;
+        for (u32 k = 0; k < d.count && all_written; ++k) all_written = (p->decls.data[d.params[k]].flags & kDeclPack) == 0;
+        if (all_written || (written_count != 0 && !names_beyond_written(&d, param, written_count, 0))) continue;
         {
             // (A pointer or a pointer to a member that names parameters still to deduce, given an
             // object of a class: deduction fails, [temp.deduct.call]/4. No conversion is
@@ -6227,6 +6262,19 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             TypeKind wanted_kind = type_of(s, wanted).kind;
             TypeKind given_kind = canonical_type(s, actual.type).kind;
             if (wanted_kind == TypeKind::Record && given_kind != TypeKind::Record) return 0;
+            // (A function, or a pointer to one or to a member that is one, from one that takes another number of parameters: "R (*)()"
+            // given "int f(int*)". Neither with a pack, nor variadic.)
+            {
+                const Type given = canonical_type(s, actual.type);
+                const bool points = wanted_kind == TypeKind::Pointer || wanted_kind == TypeKind::MemberPointer;
+                const Type to = points ? canonical_type(s, type_of(s, wanted).a) : type_of(s, wanted);
+                const Type from = given.kind == TypeKind::Pointer || given.kind == TypeKind::MemberPointer ? canonical_type(s, given.a) : given;
+                if (to.kind == TypeKind::Function && from.kind == TypeKind::Function && to.c != from.c && !((to.flags | from.flags) & (kTypeVariadic | kTypeNoProto))) {
+                    bool pack = false;
+                    for (u32 k = 0; k < to.c && !pack; ++k) pack = type_of(s, canonical(s, s->type_lists.data[to.b + k])).kind == TypeKind::PackExpansion;
+                    if (!pack) return 0;
+                }
+            }
             // (A pointer to a function of one calling convention from a function of another:
             // "R (__vectorcall *)(A...)" given a function that is not __vectorcall, or the other way.)
             if (wanted_kind == TypeKind::Pointer && (given_kind == TypeKind::Function || given_kind == TypeKind::Pointer)) {
@@ -6800,7 +6848,8 @@ u32 owner_inst(Sema* s, u32 decl, u32 inst, bool* outside) {
     // (So is what the body of a partial specialization's member defined outside it declares:
     // that body is placed among the class template's own, "C<T, void>::f() { enum {...}; }",
     // and its instance's class was made from the partial specialization.)
-    if ((p->decls.data[decl].flags & kDeclLocal) && inst != 0) {
+    // (And a member of a class the body declares, "struct L { R x; };" with R of the member template it is in.)
+    if (inst != 0 && ((p->decls.data[decl].flags & kDeclLocal) || (!plain && in_function_body(p, decl)))) {
         u32 lender = scope_lent_by(s, cls);
         u32 primary = lender != 0 ? lender : (p->decls.data[cls].flags & kDeclSpecialization) ? 0 : cls;
         for (u32 i = inst; i != 0; i = s->insts.data[i].parent) {
@@ -7456,7 +7505,17 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
 }
 
 bool find_packs(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u32* found, u32* count) {
-    return find_packs_in(s, first, end, env, out, cap, found, count, false);
+    if (find_packs_in(s, first, end, env, out, cap, found, count, false)) return true;
+    // ("typename tuple_element<I, tuple<Args...>>::type..." of I and Args of different lengths: Args is the inner expansion's.)
+    if (*found < 2) return false;
+    u32 outer[8] = {};
+    u32 outer_found = 0;
+    u32 outer_count = 0;
+    if (cap > 8 || !find_packs_in(s, first, end, env, outer, cap, &outer_found, &outer_count, true)) return false;
+    for (u32 i = 0; i < outer_found; ++i) out[i] = outer[i];
+    *found = outer_found;
+    *count = outer_count;
+    return true;
 }
 
 bool find_base_packs(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u32* found, u32* count) {

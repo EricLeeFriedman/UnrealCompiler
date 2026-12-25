@@ -332,6 +332,21 @@ static u32 hidden_type(const Parser* p, u32 decl) {
     return decl;
 }
 
+// The function or variable that hides the class or enum that `decl`, a using-declaration, brings in: "void X(int); using A::X;", where A::X
+// is a class. `decl` itself where it is anything else.
+static u32 hiding_value(const Parser* p, u32 decl) {
+    const u32 scope = p->decls.data[decl].scope;
+    for (u32 at = decl, steps = 0; at != 0 && steps < 64; at = p->decls.data[at].prev_named, ++steps) {
+        if (p->decls.data[at].scope != scope) continue;
+        u32 of = at;
+        for (u32 through = 0; through < 32 && of != 0 && p->decls.data[of].kind == DeclKind::UsingDecl; ++through) of = p->decls.data[of].target;
+        if (of == 0) break;
+        if (names_value(p->decls.data[of].kind)) return at;
+        if (p->decls.data[of].kind != DeclKind::Class && p->decls.data[of].kind != DeclKind::Enum) break;
+    }
+    return decl;
+}
+
 bool parse_name(Parser* p, NameInfo* out, u32 mode) {
     *out = {};
     u32 ctx = 0;  // the scope to look the next component up in, when `qualified` and not `dependent`
@@ -525,6 +540,9 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                         }
                     }
                 }
+            }
+            if (decl != 0 && p->decls.data[decl].kind == DeclKind::UsingDecl && !at(p, Tok::ColonColon) && !(mode & (kNameDeclarator | kNameTag | kNameNamespace))) {
+                decl = hiding_value(p, decl);
             }
             // Also while looking ahead: a reading that is kept with look_keep is not parsed again.
             p->tok_ref.data[out->name_tok] = decl;
@@ -997,7 +1015,9 @@ bool parse_primary(Parser* p) {
             u32 made = node_new(p, NodeKind::String, p->pos);
             Str suffix = {};
             Tok prefixed = Tok::StringLiteral;  // the kind of the first literal with a prefix
+            u32 length = 0;
             while (is_string_literal(tk(p)) || at_kw(p, Kw::func_name)) {
+                length += cur(p).length;
                 if (is_string_literal(tk(p)) && tk(p) != Tok::StringLiteral) {
                     if (prefixed != Tok::StringLiteral && prefixed != tk(p) && p->tentative == 0) fail(p, "adjacent string literals have different prefixes");
                     prefixed = tk(p);
@@ -1013,6 +1033,7 @@ bool parse_primary(Parser* p) {
                 }
                 bump(p);
             }
+            if (length > p->longest_text) p->longest_text = length;
             if (made != 0) p->nodes.data[made].extra = p->pos;
             p->node = made;
             return true;

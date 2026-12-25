@@ -14,7 +14,7 @@ u64 type_key(TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, u32 c, u32
     h = hash_u64(h ^ ((u64{b} << 32) | c));
     if (d != 0) h = hash_u64(h ^ (u64{d} << 20));
     if (count != 0) h = hash_bytes(params, u64{count} * sizeof(QualType), h);
-    return h == ~0ull ? 0 : h;
+    return h;
 }
 
 bool same_type(const Sema* s, const Type& t, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, u32 c, u32 d,
@@ -33,12 +33,8 @@ bool part_unresolved(const Sema* s, QualType t) { return t != 0 && is_unresolved
 QualType make(Sema* s, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, u32 c, const QualType* params, u32 count,
               QualType canonical_of, u32 d = 0) {
     u64 key = type_key(kind, builtin, flags, a, b, c, d, params, count);
-    u32* head = s->type_hash.find(key);
-    if (head != nullptr) {
-        for (u32 i = *head; i != 0; i = s->types.data[i].next) {
-            if (same_type(s, s->types.data[i], kind, builtin, flags, a, b, c, d, params, count)) return i << 4;
-        }
-    }
+    const u32 found = s->type_hash.find(key, [&](u32 i) { return same_type(s, s->types.data[i], kind, builtin, flags, a, b, c, d, params, count); });
+    if (found != HashIndex::kNone) return found << 4;
     Type t = {};
     t.kind = kind;
     t.builtin = builtin;
@@ -51,12 +47,11 @@ QualType make(Sema* s, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, 
         t.b = s->type_lists.count;
         if (count != 0) s->type_lists.append(params, count);
     }
-    t.next = head != nullptr ? *head : 0;
     // (A type is named by its index shifted past the four qualifier bits: past 2^28 types the name
     // would wrap and mean another type, a miscompile, so that is fatal.)
     if (s->types.count >= (u32{1} << 28)) UC_FATAL("too many types: a type's index no longer fits beside its qualifier bits");
     u32 index = s->types.push(t);
-    s->type_hash.put(key, index);
+    s->type_hash.add(key, index);
     ++s->stats.types;
     Type* made = &s->types.data[index];
     made->canonical = canonical_of != 0 ? canonical_of : index << 4;
@@ -847,6 +842,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UsingNamespaceDeclaration: return "a using-declaration that names a namespace";
         case DiagCode::BaseNotAccessible: return "a conversion to or from a private or protected base where it is not accessible";
         case DiagCode::AutoWithoutInitializer: return "a variable declared 'auto' has no initializer to deduce its type from";
+        case DiagCode::ReturnTypesDiffer: return "this 'return' deduces another type than an earlier one does";
         case DiagCode::NotCaptured: return "a local variable is used in a lambda that does not capture it";
         case DiagCode::ObjectNotAllowed: return "the member function's const, volatile, '&' or '&&' qualifiers do not allow this object";
         case DiagCode::ValueReturnedFromVoid: return "a value is returned from a function that returns none";
@@ -1047,6 +1043,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->class_words.init(&s->arena, 1 << 10);
     s->destroyed.init(&s->arena, 1 << 10);
     for (HashMap<u64, u32>& known : s->own_specials) known.init(&s->arena);
+    for (HashMap<u64, u32>& known : s->special_shapes) known.init(&s->arena);
     s->trait_ids.init(&s->arena, 1 << 8);
     s->spec_insts.init(&s->arena);
     s->written_types.init(&s->arena);
@@ -1089,6 +1086,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->deduction_insts.init(&s->arena);
     s->deductions.init(&s->arena, 1 << 10);
     s->assignable_members.init(&s->arena, 1 << 8);
+    s->class_answers.init(&s->arena, 1 << 8);
     s->moved_members.init(&s->arena, 1 << 8);
     s->lambda_functions.init(&s->arena, 1 << 8);
     s->argument_lambdas.init(&s->arena, 1 << 4);

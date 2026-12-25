@@ -157,6 +157,8 @@ bool never_defined_class(Sema* s, QualType type);
 // A class written "template <> struct A<int>": a specialization with no parameters of its own,
 // outside every template.
 bool is_explicit_specialization(const Sema* s, u32 class_decl);
+// Whether the class `decl` is declared with template parameters of its own.
+bool has_own_params(const Sema* s, u32 decl);
 // Whether class `class_decl` is a partial specialization for the template's own parameters, "template <class T> struct A<T> {};".
 bool specializes_nothing(Sema* s, u32 class_decl);
 // A class template only ever declared, and defined by its partial specializations, lends the
@@ -244,6 +246,7 @@ bool using_member_function(Sema* s, u32* decl, u32* inst);
 // The same, whichever of the base's functions of that name it finds first (for the set of them
 // a pointer is chosen from): false if the base declares no function of that name.
 bool using_base_function(Sema* s, u32* decl, u32* inst);
+u32 using_qualifier_start(const Sema* s, u32 tok);  // where the qualifier of a using-declaration's name at `tok` begins, or `tok`
 // A name that the classes around `env.of` inherit: looked for in their bases, as they are in `env.inst`.
 Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, Why* why);
 // "__super::name" in a member of a class: what each of the class's own bases has of that name, at most `cap`, in `found`. As MSVC has
@@ -458,7 +461,10 @@ bool copies_by_constructor(Sema* s, QualType type);
 bool assigns_by_operator(Sema* s, QualType type);  // the same of assigning one, by an operator=
 // Whether a const object of class `type` is copied, not only one that is not: false of "T(T&)".
 bool copies_from_const(Sema* s, QualType type);
+bool copied_from_nonconst(Sema* s, QualType type, bool assign);
+bool returned_as_lvalue(Sema* s, QualType type);
 // Whether class `type` is an aggregate, as __is_aggregate says. False where not told.
+bool class_not_aggregate(Sema* s, QualType type);  // (certainly none)
 bool class_is_aggregate(Sema* s, QualType type);
 // A template argument that is the address of a function template's instance, "&f<A>", of a
 // member function, "&C::f", or a constant holding one: *out a Value with kArgFunction. False if the node is neither.
@@ -492,6 +498,7 @@ bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst);
 // (*declares only for a copy or a move assignment, one that takes the class itself. *templates
 // if it declares any other operator=, a template or one that takes something else: the class
 // is still given its copy and move assignments beside those, for an object of the class.)
+bool template_takes_better(Sema* s, u32 function, const Expr* operands, QualType self, bool can_move);
 bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, bool* templates);
 // Whether std::is_constructible<cls, the type of `arg`> holds, as arg is an expression: 1 or 0, -1 if not decided.
 int class_constructible_from(Sema* s, QualType cls, const Expr& arg);
@@ -1138,6 +1145,10 @@ u32 body_capture_mode(Sema* s, u32 lambda, u32 name);
 bool body_variable_instance(Typer* t, u32 node, u32* pattern, u32* inst);
 QualType body_closure_result(Typer* t, u32 lambda);
 bool body_is_init_capture(Sema* s, u32 decl);
+// Whether "*this" is a const object where the typer is: in a const member function.
+bool body_this_is_const(const Typer* t);
+// Whether local `decl`, of `type`, is const where it is named here: in a lambda that holds a copy of it and is not mutable.
+bool body_name_is_const(Typer* t, u32 decl, QualType type);
 bool init_capture_by_reference(Sema* s, u32 decl);
 // Whether a lambda's parameters end in a C ellipsis, "[X](...) { ... }".
 bool lambda_c_variadic(Sema* s, u32 lambda);
@@ -1182,6 +1193,7 @@ QualType body_named_class(Typer* t, u32 node);
 u32 member_qualifier_start(Sema* s, u32 after);
 QualType class_or_base_named(Sema* s, Entity cls, u32 ident);
 bool body_name(Typer* t, u32 node, u32* decl, u32* inst);  // the declaration a Name node names
+Found used_base_member(Sema* s, u32 decl, u32 inst, u32* found, u32* found_inst);  // what a class's using-declaration names in a base
 // A member found as a using-declaration alone in its class, "using Base::m;": *decl and *inst made the base's.
 void base_members_of_using(Sema* s, u32* decl, u32* inst);
 // The declaration of member function `fn` inside its class: itself, or for a definition
@@ -1581,6 +1593,7 @@ bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst);
 // Whether a value of type `source` can be assigned to `target` (a reference type for an lvalue),
 // as __is_assignable says: 1, 0, or -1 where that is not decided.
 int assignable_types(Sema* s, QualType target, QualType source);
+bool class_may_use(Sema* s, Entity cls, u32 user);
 int constructing_throws(Sema* s, const QualType* types, u32 count);
 // Whether `type` is trivial (__is_trivial): 1, 0, or -1 where that is not decided.
 int type_is_trivial(Sema* s, QualType type);

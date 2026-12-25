@@ -1,0 +1,45 @@
+// noexcept(B::f(derived)), as std::variant's move constructor asks.
+template <class T> inline constexpr bool nm = __is_nothrow_constructible(T, T);
+template <bool... B> inline constexpr bool all = (B && ...);
+struct St {
+    St();
+    St(St &&) noexcept;
+    St(const St &);
+    ~St();
+};
+struct Z {
+    Z();
+    Z(const Z &);
+    Z(Z &&);
+};
+template <class... T> struct VB {
+    void Cf(const VB &) noexcept(false) {}
+    void Cf(VB &&) noexcept(all<nm<T>...>) {}
+};
+template <class... T> struct DL : VB<T...> {
+    using VB<T...>::VB;
+};
+template <class B> struct NC : B {
+    using B::B;
+    NC() = default;
+    NC(const NC &r) noexcept(noexcept(B::Cf(static_cast<const B &>(r)))) {}
+    NC(NC &&) = default;
+};
+template <class B, class... T> struct NM : NC<B> {
+    using M = NC<B>;
+    using M::M;
+    NM() = default;
+    NM(const NM &) = default;
+    NM(NM &&r) noexcept(noexcept(M::Cf(static_cast<B &&>(r)))) { M::Cf(static_cast<B &&>(r)); }
+};
+template <class B, class... T> struct NM2 : B {
+    NM2() = default;
+    NM2(NM2 &&r) noexcept(noexcept(B::Cf(static_cast<B &&>(r)))) {}
+};
+template <class B, class... T> struct NM3 : NC<B> {
+    using M = NC<B>;
+    NM3() = default;
+    NM3(NM3 &&r) noexcept(noexcept(M::Cf(static_cast<B &&>(r)))) {}
+};
+template <class T> int k() { return __is_nothrow_constructible(T, T); }
+int run() { return k<NC<DL<St>>>() + k<NM<DL<St>, St>>() * 2 + k<NM<DL<Z>, Z>>() * 4 + k<NM3<DL<St>, St>>() * 8; }

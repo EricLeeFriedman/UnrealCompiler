@@ -5,6 +5,7 @@
 #pragma once
 
 #include "backend/codegen.h"
+#include "backend/ir_walk.h"
 #include "backend/x64.h"
 
 namespace uc::be {
@@ -285,7 +286,6 @@ struct FnCg {
     u32 taken;           // registers this instruction took for itself: free again after it
     u32 inst;            // the instruction being generated
     u32 skip;            // how many after it were generated with it
-    Array<Operand*> operands;  // (for looking ahead)
     u32 saved;           // callee-saved registers the function uses
     Array<u32> aliases;  // values that alias a variable's register, since the start of the block
     Array<i32> free_slots[2];     // of 8 and 16 bytes

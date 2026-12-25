@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?text@@3QBDB" = internal constant [6 x i8] c"Hello\00", align 1
 
-@"?dynamic_view@@3V?$View@$$CBD$0A@@@B" = internal constant <{ ptr, [8 x i8] }> <{ ptr @.str.1, [8 x i8] c"\06\00\00\00\00\00\00\00" }>, align 8
+@"?dynamic_view@@3V?$View@$$CBD$0A@@@B" = internal constant <{ ptr, [8 x i8] }> <{ ptr @"?text@@3QBDB", [8 x i8] c"\06\00\00\00\00\00\00\00" }>, align 8
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
@@ -26,6 +26,4 @@ L0:
 }
 
 @.str.0 = private unnamed_addr constant [6 x i8] c"Hello\00", align 1
-
-@.str.1 = private unnamed_addr constant [6 x i8] c"Hello\00", align 1
 

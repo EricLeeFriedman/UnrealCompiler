@@ -1,0 +1,10 @@
+// An object made of lambdas passed to the generic one: it converts to no int.
+template <class H, class T> struct P : H, T {
+    using H::operator();
+    using T::operator();
+};
+template <class A, class B> P(A, B) -> P<A, B>;
+int run() {
+    P p{[](int i) { return i; }, [](auto x) { return int(sizeof(x)) + 1; }};
+    return p(p) + p("abc") * 10 + p(4) * 100;
+}

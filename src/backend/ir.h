@@ -589,7 +589,7 @@ bool small_i128(const Module* m, Operand o, i64* out);
 
 // The same as places to write, for a pass that copies an instruction and gives the copy other operands: `extra`
 // is the function's extra words, `inst` an instruction whose extra words are in it.
-void inst_operand_slots(Module* m, u32* extra, Inst* inst, Array<Operand*>* out);
+void inst_operand_slots(u32* extra, Inst* inst, Array<Operand*>* out);
 void inst_successor_slots(u32* extra, Inst* inst, Array<u32*>* out);
 // The field of `inst` that says where its extra words start, and how many it has; null when it has none.
 u32* inst_extra_field(const Module* m, const u32* extra, Inst* inst, u32* count);

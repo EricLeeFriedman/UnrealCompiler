@@ -137,11 +137,9 @@ bool opt_address(Opt* o, Body* b, Body* out) {
         u32* used = push_array_zero<u32>(o->scratch, in.inst_count);  // how often, and by which address operand
         u32* by = push_array_zero<u32>(o->scratch, in.inst_count);
         for (u32 i = in.arg_count; i < in.inst_count; i++) {
-            o->slots.clear();
-            inst_operand_slots(m, b->extra.data, &b->insts.data[i], &o->slots);
-            for (const Operand* slot : o->slots) {
+            each_operand(b->extra.data, &b->insts.data[i], [&](const Operand* slot) {
                 if (is_value(*slot)) used[op_payload(*slot) - 1]++;
-            }
+            });
             const u8 op = in.insts[i].op;
             const Operand address = op == OP_LOAD ? in.insts[i].a : op == OP_STORE ? in.insts[i].b : 0;
             if (is_value(address)) by[op_payload(address) - 1] = i;
@@ -267,11 +265,9 @@ bool opt_address(Opt* o, Body* b, Body* out) {
     for (u32 i = in.arg_count; i < out->insts.count; i++) {
         if (from[i] == OPT_NONE) continue;
         Inst* inst = &out->insts.data[i];
-        o->slots.clear();
-        inst_operand_slots(m, out->extra.data, inst, &o->slots);
-        for (Operand* slot : o->slots) {
+        each_operand(out->extra.data, inst, [&](Operand* slot) {
             if (is_value(*slot)) *slot = map[op_payload(*slot) - 1];
-        }
+        });
         if (from[i]) *base_of(out, i) = address[from[i] - 1];
         else if (i && from[i - 1] && from[i - 1] != OPT_NONE && uses[from[i - 1] - 1].addend) *base_of(out, i) = op_value(i);  // (the distance added just before)
     }

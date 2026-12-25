@@ -188,11 +188,9 @@ void drop_widening(FnCg* c) {
     Array<Operand*> slots = {};
     slots.init(c->scratch);
     for (u32 i = c->f->arg_count; i < n && widened; i++) {
-        slots.clear();
-        inst_operand_slots(c->m, c->extra, const_cast<Inst*>(&c->insts[i]), &slots);
-        for (Operand* slot : slots) {
+        each_operand(c->extra, &c->insts[i], [&](Operand* slot) {
             if (is_value(*slot) && (clean[op_payload(*slot) - 1] & WIDENED)) *slot = c->insts[op_payload(*slot) - 1].a;
-        }
+        });
     }
     temp_end(temp);
 }
@@ -378,23 +376,21 @@ void widen_loads(FnCg* c) {
     Array<Operand*> slots = {};
     slots.init(c->scratch);
     for (u32 i = c->f->arg_count; i < n; i++) {
-        slots.clear();
-        inst_operand_slots(c->m, c->extra, const_cast<Inst*>(&c->insts[i]), &slots);
-        for (Operand* slot : slots) {
-            if (!is_value(*slot)) continue;
+        each_operand(c->extra, &c->insts[i], [&](Operand* slot) {
+            if (!is_value(*slot)) return;
             const u32 made = op_payload(*slot) - 1;
             const Inst& inst = c->insts[made];
             const bool zeroes = is_byte(inst);
-            if (!zeroes && (inst.op != OP_SEXT || (inst.type != T_I32 && inst.type != T_I64))) continue;
+            if (!zeroes && (inst.op != OP_SEXT || (inst.type != T_I32 && inst.type != T_I64))) return;
             const u32 at = loaded(inst);
             if (zeroes) {
                 if (at && in_one_part(c, at, made)) *slot = inst.a;
-                continue;
+                return;
             }
             // (One of 32 bits that is kept in 64 has zeroes above it, not its sign.)
-            if (!at || !(c->insts[at].flags & LOAD_SIGNED) || !in_one_part(c, at, made) || (inst.type == T_I32 && c->values[made].size == 8)) continue;
+            if (!at || !(c->insts[at].flags & LOAD_SIGNED) || !in_one_part(c, at, made) || (inst.type == T_I32 && c->values[made].size == 8)) return;
             *slot = inst.a;
-        }
+        });
     }
     temp_end(temp);
 }
@@ -624,11 +620,9 @@ void drop_names(FnCg* c) {
     Array<Operand*> slots = {};
     slots.init(c->scratch);
     for (u32 i = c->f->arg_count; i < n && names; i++) {
-        slots.clear();
-        inst_operand_slots(c->m, c->extra, const_cast<Inst*>(&c->insts[i]), &slots);
-        for (Operand* slot : slots) {
+        each_operand(c->extra, &c->insts[i], [&](Operand* slot) {
             while (is_value(*slot) && names[op_payload(*slot) - 1]) *slot = names[op_payload(*slot) - 1];
-        }
+        });
     }
     u8* uses = nullptr;  // by instruction: how many things use it, up to 2
     for (u32 i = c->f->arg_count; i < n; i++) {
@@ -641,11 +635,9 @@ void drop_names(FnCg* c) {
             uses = push_array_zero<u8>(c->scratch, n);
             for (u32 k = c->f->arg_count; k < n; k++) {
                 if (names && names[k]) continue;
-                slots.clear();
-                inst_operand_slots(c->m, c->extra, const_cast<Inst*>(&c->insts[k]), &slots);
-                for (const Operand* slot : slots) {
+                each_operand(c->extra, &c->insts[k], [&](const Operand* slot) {
                     if (is_value(*slot)) uses[op_payload(*slot) - 1] = static_cast<u8>(min_of(uses[op_payload(*slot) - 1] + 1, 2));
-                }
+                });
             }
         }
         widen_at_once(c, i, uses);

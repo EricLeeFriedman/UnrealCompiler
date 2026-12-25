@@ -35891,14 +35891,16 @@ static bool takes_nonconst(Sema* s, u32 fn, u32 inst) {
     return taken.kind == TypeKind::LValueRef && !(qt_quals(canonical(s, taken.a)) & kQualConst);
 }
 
-static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_virtual, IrStats* stats, bool exported, bool strong = false) {
+// (`complete`: the name of the function that ends a whole object of a class with virtual bases, "??_D", to be made in
+// the destructor's place.)
+static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_virtual, IrStats* stats, bool exported, bool strong = false, Str complete = Str{}) {
     Sema* s = m->s;
     ++stats->functions;
     u64 name_at = arena_pos(m->scratch);
     // (One declared "= default" in a class template: its instance's, "virtual ~TCommands() = default;".)
     u32 decl_inst = decl != 0 && canonical_type(s, type).kind == TypeKind::Record ? canonical_type(s, type).d : 0;
-    bool named = decl != 0 ? sema_mangle(s, decl, decl_inst, m->scratch) : sema_mangle_special(s, type, kind, is_virtual, m->scratch);
-    Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
+    bool named = complete.len != 0 || (decl != 0 ? sema_mangle(s, decl, decl_inst, m->scratch) : sema_mangle_special(s, type, kind, is_virtual, m->scratch));
+    Str name = complete.len != 0 ? complete : Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
     if (!named || name.len == 0) {
         putf(m->out, "; not generated: a special member of an exported class: a function with no mangled name yet\n\n");
         return;
@@ -35937,7 +35939,7 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
     bool flagged = constructor && layout != nullptr && layout->vbase_count != 0;
     // (A virtual destructor that overrides only a virtual base's is given "this" at that base's
     // table.)
-    u64 shift = destructor && is_virtual && layout != nullptr ? deleter_shift(s, layout) : 0;
+    u64 shift = destructor && is_virtual && layout != nullptr && complete.len == 0 ? deleter_shift(s, layout) : 0;
     // (`strong`: one defaulted outside its class, "X::X(X&&) = default;", which this object file
     // alone defines.)
     // (Exported where its class or its declaration says so, "class CORE_API FOutputDevice".)
@@ -36005,6 +36007,11 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
         case kSpecialCopyAssign:
         case kSpecialMoveAssign: copy_object(e, str_lit("%this"), str_lit("%other"), type, true, 0); break;
         case kSpecialDestructor:
+            if (complete.len != 0) {
+                e->special_body = false;
+                destroy_object(e, str_lit("%this"), type, 0);
+                break;
+            }
             // (Not the virtual bases: "??_D" ends those.)
             e->special_body = false;
             e->part = true;
@@ -36068,7 +36075,7 @@ static void put_rva(Arena* out, Str name) {
 // The function that copies (kSpecialCopy) or ends (kSpecialDestructor) an object of class
 // `type`, for the tables: empty if that is a copy of the bytes or nothing. The program's own is
 // called by its name; one the class is given without declaring it is made here.
-static Str eh_special(Emit* e, QualType type, u32 kind) {
+static Str eh_special(Emit* e, QualType type, u32 kind, Str complete = Str{}) {
     Sema* s = e->s;
     Module* m = e->m;
     Why why = Why::None;
@@ -36081,7 +36088,7 @@ static Str eh_special(Emit* e, QualType type, u32 kind) {
     if (kind == kSpecialDestructor ? !needs_destruction(s, type, 0) : special_trivial(s, &layout, kind, 0)) return Str{};
     DeclaredSpecials declared = declared_specials(s, &layout);
     u32 own = declared.decl[kind];
-    if (own != 0 && !declared.defaulted[kind]) {
+    if (own != 0 && !declared.defaulted[kind] && complete.len == 0) {
         u64 at = arena_pos(m->scratch);
         if (!sema_mangle(s, own, layout.inst, m->scratch)) {
             fail(e, "a thrown object whose copy or destructor has no mangled name yet");
@@ -36109,7 +36116,7 @@ static Str eh_special(Emit* e, QualType type, u32 kind) {
         fail(e, "a thrown object whose copy or destructor has no mangled name yet");
         return Str{};
     }
-    Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
+    Str name = complete.len != 0 ? complete : Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
     // (Made after this function: its text goes where the module is being written.)
     IrStats ignored = {};
     u64 here = arena_pos(m->out);
@@ -36117,7 +36124,7 @@ static Str eh_special(Emit* e, QualType type, u32 kind) {
     char* saved = static_cast<char*>(arena_push(m->scratch, fn_len + 1, 1));
     std::memcpy(saved, m->out->base + e->fn_start, fn_len);
     arena_reset_to(m->out, e->fn_start);
-    emit_special(m, type & ~kQualMask, kind, own, is_virtual, &ignored, false);
+    emit_special(m, type & ~kQualMask, kind, own, is_virtual, &ignored, false, false, complete);
     u64 special_len = arena_pos(m->out) - e->fn_start;
     char* special = static_cast<char*>(arena_push(m->scratch, special_len + 1, 1));
     std::memcpy(special, m->out->base + e->fn_start, special_len);
@@ -36560,6 +36567,14 @@ static bool eh_throw_info(Emit* e, QualType thrown, QualType* made_out, u64* siz
         align = layout.align;
         Str copy = eh_special(e, type, kSpecialCopy);
         destructor = eh_special(e, type, kSpecialDestructor);
+        if (e->why == nullptr && layout.vbase_count != 0 && destructor.len > 10) {
+            // (A class with virtual bases: the runtime ends the whole object with "??_D", as "??1" ends all but
+            // those. Its name is the class's of "??1C@@UEAA@XZ".)
+            const u64 at = arena_pos(m->scratch);
+            putf(m->scratch, "??_D%.*sQEAAXXZ", static_cast<int>(destructor.len - 10), destructor.data + 3);
+            const Str complete = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
+            destructor = eh_special(e, type, kSpecialDestructor, complete);
+        }
         if (e->why != nullptr) return false;
         EhPlace whole = {0, -1, 0};
         list[count++] = eh_catchable(e, type, whole, layout.vbase_count != 0 ? 4 : 0, copy, layout.size);

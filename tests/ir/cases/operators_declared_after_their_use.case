@@ -22,6 +22,11 @@ int after(A a) { return a / 1; }
 template <class T> int late(T t) { return t + 1; }
 struct K { A a{1}; int f() { return a + 1; } int g = a + 1; };
 struct M { int v; friend int operator+(M, long) { return 1; } int f() { return *this + 1; } friend int operator+(M, int) { return 2; } };
+struct Whole {
+    int f() { return Part{3} + 1 + twice(Part{3}); }
+    friend int operator-(Whole, int) { return Part{4} + 1; }
+    struct Part { int v; friend int operator+(Part p, int) { return p.v; } friend int twice(Part p) { return p.v * 2; } };
+};
 enum E { e1 = 1, e2 = 2 };
 int either() { return e1 | e2; }
 int run() {
@@ -40,6 +45,7 @@ int run() {
     if (m.f() != 2) bad |= 32;  // (its class's friends are all declared where its members are defined)
     if (late(a) != 2 || late(b) != 2) bad |= 64;  // (a template's instance finds those declared before it is used too)
     if (Outer::In::near(a) != 3 || Outer::In::after(a) != 4) bad |= 128;
+    if (Whole{}.f() != 9 || Whole{} - 1 != 4) bad |= 512;  // (a class nested in it further down)
     if (either() != 3) bad |= 256;
     return bad;
 }

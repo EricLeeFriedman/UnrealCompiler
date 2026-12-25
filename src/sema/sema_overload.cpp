@@ -3453,13 +3453,16 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
     set->list.push(c);
 }
 
-// Whether the class a friend `decl` is declared in is written around token `tok`.
+// Whether the class a friend `decl` is declared in, or one that class is written in, is written around token `tok`: a member's body
+// finds the friends of a class nested further down too.
 static bool friend_class_encloses(Sema* s, u32 decl, u32 tok) {
     const Parser* p = s->p;
-    u32 cls = p->decls.data[decl].parent;
-    while (cls != 0 && p->decls.data[cls].kind != DeclKind::Class) cls = p->decls.data[cls].parent;
-    const DeclSyntax* sx = cls != 0 ? syntax_or_null(s, cls) : nullptr;
-    return sx != nullptr && sx->spec_end != 0 && sx->spec_end < tok && tok < sx->decl_end;
+    for (u32 cls = p->decls.data[decl].parent; cls != 0; cls = p->decls.data[cls].parent) {
+        if (p->decls.data[cls].kind != DeclKind::Class) continue;
+        const DeclSyntax* sx = syntax_or_null(s, cls);
+        if (sx != nullptr && sx->spec_end != 0 && sx->spec_end < tok && tok < sx->decl_end) return true;
+    }
+    return false;
 }
 
 // The declarations of `name` in one scope, each function once: a function declared again has

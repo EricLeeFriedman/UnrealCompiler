@@ -125,14 +125,14 @@ L0:
 define internal i32 @"lambda.1"(ptr %closure, i32 %a0) {
 L0:
   %m0 = alloca [4 x i8], align 4
-  %v84 = alloca ptr, align 8
-  %v88 = alloca i32, align 4
+  %v98 = alloca ptr, align 8
+  %v102 = alloca i32, align 4
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   %r0 = load ptr, ptr %c0, align 8
-  store ptr %r0, ptr %v84, align 8
-  store i32 %a0, ptr %v88, align 4
-  %t0 = load i32, ptr %v88, align 4
-  %t1 = load ptr, ptr %v84, align 8
+  store ptr %r0, ptr %v98, align 8
+  store i32 %a0, ptr %v102, align 4
+  %t0 = load i32, ptr %v102, align 4
+  %t1 = load ptr, ptr %v98, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %t1, i64 4, i1 false)
   %t2 = load i32, ptr %m0, align 4
   %t3 = call i32 @"??H@YAHUA@@J@Z"(i32 %t2, i32 %t0)
@@ -154,23 +154,25 @@ L0:
   %m10 = alloca [4 x i8], align 4
   %m11 = alloca [4 x i8], align 4
   %m12 = alloca [4 x i8], align 4
-  %v84 = alloca [4 x i8], align 4
-  %v85 = alloca [4 x i8], align 4
-  %v86 = alloca i32, align 4
-  %v87 = alloca [8 x i8], align 8
-  %v89 = alloca [8 x i8], align 4
-  %v90 = alloca [4 x i8], align 4
-  %t0 = call ptr @"??0A@@QEAA@H@Z"(ptr %v84, i32 1)
-  call void @llvm.memset.p0.i64(ptr align 4 %v85, i8 0, i64 4, i1 false)
-  store i32 1, ptr %v85, align 4
-  store i32 0, ptr %v86, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %v84, i64 4, i1 false)
+  %m13 = alloca [1 x i8], align 1
+  %m14 = alloca [1 x i8], align 1
+  %v98 = alloca [4 x i8], align 4
+  %v99 = alloca [4 x i8], align 4
+  %v100 = alloca i32, align 4
+  %v101 = alloca [8 x i8], align 8
+  %v103 = alloca [8 x i8], align 4
+  %v104 = alloca [4 x i8], align 4
+  %t0 = call ptr @"??0A@@QEAA@H@Z"(ptr %v98, i32 1)
+  call void @llvm.memset.p0.i64(ptr align 4 %v99, i8 0, i64 4, i1 false)
+  store i32 1, ptr %v99, align 4
+  store i32 0, ptr %v100, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %v98, i64 4, i1 false)
   %t1 = load i32, ptr %m0, align 4
   %t2 = call i32 @"??H@YAHUA@@J@Z"(i32 %t1, i32 1)
   %t3 = icmp ne i32 %t2, 1
   br i1 %t3, label %L2, label %L1
 L1:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m1, ptr align 4 %v84, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m1, ptr align 4 %v98, i64 4, i1 false)
   %t4 = load i32, ptr %m1, align 4
   %t5 = call i32 @"??6@YAHUA@@J@Z"(i32 %t4, i32 1)
   %t6 = icmp ne i32 %t5, 1
@@ -179,7 +181,7 @@ L2:
   %t7 = phi i1 [ true, %L0 ], [ %t6, %L1 ]
   br i1 %t7, label %L4, label %L3
 L3:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m2, ptr align 4 %v84, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m2, ptr align 4 %v98, i64 4, i1 false)
   %t8 = load i32, ptr %m2, align 4
   %t9 = call zeroext i1 @"??8@YA_NUA@@J@Z"(i32 %t8, i32 1)
   %t10 = xor i1 %t9, true
@@ -188,7 +190,7 @@ L4:
   %t11 = phi i1 [ true, %L2 ], [ %t10, %L3 ]
   br i1 %t11, label %L6, label %L5
 L5:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m3, ptr align 4 %v84, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m3, ptr align 4 %v98, i64 4, i1 false)
   %t12 = load i32, ptr %m3, align 4
   %t13 = call i32 @"??Q@YAHUA@@J@Z"(i32 %t12, i32 1)
   %t14 = icmp ne i32 %t13, 1
@@ -197,7 +199,7 @@ L6:
   %t15 = phi i1 [ true, %L4 ], [ %t14, %L5 ]
   br i1 %t15, label %L8, label %L7
 L7:
-  %t16 = call ptr @"??0C@@QEAA@AEBUA@@@Z"(ptr %m4, ptr %v84)
+  %t16 = call ptr @"??0C@@QEAA@AEBUA@@@Z"(ptr %m4, ptr %v98)
   %t17 = call i32 @"??G@YAHAEBUC@@@Z"(ptr %m4)
   %t18 = icmp ne i32 %t17, 1
   br label %L8
@@ -205,28 +207,28 @@ L8:
   %t19 = phi i1 [ true, %L6 ], [ %t18, %L7 ]
   br i1 %t19, label %L9, label %L10
 L9:
-  %t20 = load i32, ptr %v86, align 4
+  %t20 = load i32, ptr %v100, align 4
   %t21 = or i32 %t20, 1
-  store i32 %t21, ptr %v86, align 4
+  store i32 %t21, ptr %v100, align 4
   br label %L10
 L10:
-  %t22 = call ptr @"??Y@YAAEAUA@@AEAU0@J@Z"(ptr %v84, i32 1)
-  %t23 = load i32, ptr %v84, align 4
+  %t22 = call ptr @"??Y@YAAEAUA@@AEAU0@J@Z"(ptr %v98, i32 1)
+  %t23 = load i32, ptr %v98, align 4
   %t24 = icmp ne i32 %t23, 2
   br i1 %t24, label %L11, label %L12
 L11:
-  %t25 = load i32, ptr %v86, align 4
+  %t25 = load i32, ptr %v100, align 4
   %t26 = or i32 %t25, 2
-  store i32 %t26, ptr %v86, align 4
+  store i32 %t26, ptr %v100, align 4
   br label %L12
 L12:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m5, ptr align 4 %v85, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m5, ptr align 4 %v99, i64 4, i1 false)
   %t27 = load i32, ptr %m5, align 4
   %t28 = call i32 @"??HN@@YAHUB@0@J@Z"(i32 %t27, i32 1)
   %t29 = icmp ne i32 %t28, 1
   br i1 %t29, label %L14, label %L13
 L13:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m6, ptr align 4 %v85, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m6, ptr align 4 %v99, i64 4, i1 false)
   %t30 = load i32, ptr %m6, align 4
   %t31 = call i32 @"??D@YAHUB@N@@J@Z"(i32 %t30, i32 1)
   %t32 = icmp ne i32 %t31, 1
@@ -235,33 +237,33 @@ L14:
   %t33 = phi i1 [ true, %L12 ], [ %t32, %L13 ]
   br i1 %t33, label %L15, label %L16
 L15:
-  %t34 = load i32, ptr %v86, align 4
+  %t34 = load i32, ptr %v100, align 4
   %t35 = or i32 %t34, 4
-  store i32 %t35, ptr %v86, align 4
+  store i32 %t35, ptr %v100, align 4
   br label %L16
 L16:
-  store ptr %v84, ptr %m7, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v87, ptr align 8 %m7, i64 8, i1 false)
-  %t36 = call i32 @"lambda.1"(ptr %v87, i32 1)
+  store ptr %v98, ptr %m7, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v101, ptr align 8 %m7, i64 8, i1 false)
+  %t36 = call i32 @"lambda.1"(ptr %v101, i32 1)
   %t37 = icmp ne i32 %t36, 1
   br i1 %t37, label %L17, label %L18
 L17:
-  %t38 = load i32, ptr %v86, align 4
+  %t38 = load i32, ptr %v100, align 4
   %t39 = or i32 %t38, 8
-  store i32 %t39, ptr %v86, align 4
+  store i32 %t39, ptr %v100, align 4
   br label %L18
 L18:
-  %t40 = call ptr @"??0A@@QEAA@H@Z"(ptr %v89, i32 1)
-  %t41 = getelementptr inbounds i8, ptr %v89, i64 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m8, ptr align 4 %v89, i64 4, i1 false)
+  %t40 = call ptr @"??0A@@QEAA@H@Z"(ptr %v103, i32 1)
+  %t41 = getelementptr inbounds i8, ptr %v103, i64 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m8, ptr align 4 %v103, i64 4, i1 false)
   %t42 = load i32, ptr %m8, align 4
   %t43 = call i32 @"??H@YAHUA@@J@Z"(i32 %t42, i32 1)
   store i32 %t43, ptr %t41, align 4
-  %t44 = call i32 @"?f@K@@QEAAHXZ"(ptr %v89)
+  %t44 = call i32 @"?f@K@@QEAAHXZ"(ptr %v103)
   %t45 = icmp ne i32 %t44, 1
   br i1 %t45, label %L20, label %L19
 L19:
-  %t46 = getelementptr inbounds i8, ptr %v89, i64 4
+  %t46 = getelementptr inbounds i8, ptr %v103, i64 4
   %t47 = load i32, ptr %t46, align 4
   %t48 = icmp ne i32 %t47, 1
   br label %L20
@@ -269,29 +271,29 @@ L20:
   %t49 = phi i1 [ true, %L18 ], [ %t48, %L19 ]
   br i1 %t49, label %L21, label %L22
 L21:
-  %t50 = load i32, ptr %v86, align 4
+  %t50 = load i32, ptr %v100, align 4
   %t51 = or i32 %t50, 16
-  store i32 %t51, ptr %v86, align 4
+  store i32 %t51, ptr %v100, align 4
   br label %L22
 L22:
-  call void @llvm.memset.p0.i64(ptr align 4 %v90, i8 0, i64 4, i1 false)
-  store i32 1, ptr %v90, align 4
-  %t52 = call i32 @"?f@M@@QEAAHXZ"(ptr %v90)
+  call void @llvm.memset.p0.i64(ptr align 4 %v104, i8 0, i64 4, i1 false)
+  store i32 1, ptr %v104, align 4
+  %t52 = call i32 @"?f@M@@QEAAHXZ"(ptr %v104)
   %t53 = icmp ne i32 %t52, 2
   br i1 %t53, label %L23, label %L24
 L23:
-  %t54 = load i32, ptr %v86, align 4
+  %t54 = load i32, ptr %v100, align 4
   %t55 = or i32 %t54, 32
-  store i32 %t55, ptr %v86, align 4
+  store i32 %t55, ptr %v100, align 4
   br label %L24
 L24:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m9, ptr align 4 %v84, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m9, ptr align 4 %v98, i64 4, i1 false)
   %t56 = load i32, ptr %m9, align 4
   %t57 = call i32 @"??$late@UA@@@@YAHUA@@@Z"(i32 %t56)
   %t58 = icmp ne i32 %t57, 2
   br i1 %t58, label %L26, label %L25
 L25:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m10, ptr align 4 %v85, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m10, ptr align 4 %v99, i64 4, i1 false)
   %t59 = load i32, ptr %m10, align 4
   %t60 = call i32 @"??$late@UB@N@@@@YAHUB@N@@@Z"(i32 %t59)
   %t61 = icmp ne i32 %t60, 2
@@ -300,18 +302,18 @@ L26:
   %t62 = phi i1 [ true, %L24 ], [ %t61, %L25 ]
   br i1 %t62, label %L27, label %L28
 L27:
-  %t63 = load i32, ptr %v86, align 4
+  %t63 = load i32, ptr %v100, align 4
   %t64 = or i32 %t63, 64
-  store i32 %t64, ptr %v86, align 4
+  store i32 %t64, ptr %v100, align 4
   br label %L28
 L28:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m11, ptr align 4 %v84, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m11, ptr align 4 %v98, i64 4, i1 false)
   %t65 = load i32, ptr %m11, align 4
   %t66 = call i32 @"?near@In@Outer@@YAHUA@@@Z"(i32 %t65)
   %t67 = icmp ne i32 %t66, 3
   br i1 %t67, label %L30, label %L29
 L29:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m12, ptr align 4 %v84, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m12, ptr align 4 %v98, i64 4, i1 false)
   %t68 = load i32, ptr %m12, align 4
   %t69 = call i32 @"?after@In@Outer@@YAHUA@@@Z"(i32 %t68)
   %t70 = icmp ne i32 %t69, 4
@@ -320,105 +322,122 @@ L30:
   %t71 = phi i1 [ true, %L28 ], [ %t70, %L29 ]
   br i1 %t71, label %L31, label %L32
 L31:
-  %t72 = load i32, ptr %v86, align 4
+  %t72 = load i32, ptr %v100, align 4
   %t73 = or i32 %t72, 128
-  store i32 %t73, ptr %v86, align 4
+  store i32 %t73, ptr %v100, align 4
   br label %L32
 L32:
-  %t74 = call i32 @"?either@@YAHXZ"()
-  %t75 = icmp ne i32 %t74, 3
-  br i1 %t75, label %L33, label %L34
+  %t74 = call i32 @"?f@Whole@@QEAAHXZ"(ptr %m13)
+  %t75 = icmp ne i32 %t74, 9
+  br i1 %t75, label %L34, label %L33
 L33:
-  %t76 = load i32, ptr %v86, align 4
-  %t77 = or i32 %t76, 256
-  store i32 %t77, ptr %v86, align 4
+  %t76 = load i8, ptr %m14, align 1
+  %t77 = call i32 @"??G@YAHUWhole@@H@Z"(i8 %t76, i32 1)
+  %t78 = icmp ne i32 %t77, 4
   br label %L34
 L34:
-  %t78 = load i32, ptr %v86, align 4
-  ret i32 %t78
+  %t79 = phi i1 [ true, %L32 ], [ %t78, %L33 ]
+  br i1 %t79, label %L35, label %L36
+L35:
+  %t80 = load i32, ptr %v100, align 4
+  %t81 = or i32 %t80, 512
+  store i32 %t81, ptr %v100, align 4
+  br label %L36
+L36:
+  %t82 = call i32 @"?either@@YAHXZ"()
+  %t83 = icmp ne i32 %t82, 3
+  br i1 %t83, label %L37, label %L38
+L37:
+  %t84 = load i32, ptr %v100, align 4
+  %t85 = or i32 %t84, 256
+  store i32 %t85, ptr %v100, align 4
+  br label %L38
+L38:
+  %t86 = load i32, ptr %v100, align 4
+  ret i32 %t86
 }
 
 define dso_local i32 @"??H@YAHUA@@H@Z"(i32 %a0, i32 %a1) {
 L0:
-  %v91 = alloca [4 x i8], align 4
-  %v92 = alloca i32, align 4
-  store i32 %a0, ptr %v91, align 4
-  store i32 %a1, ptr %v92, align 4
+  %v105 = alloca [4 x i8], align 4
+  %v106 = alloca i32, align 4
+  store i32 %a0, ptr %v105, align 4
+  store i32 %a1, ptr %v106, align 4
   ret i32 2
 }
 
 define dso_local i32 @"??6@YAHUA@@H@Z"(i32 %a0, i32 %a1) {
 L0:
-  %v94 = alloca [4 x i8], align 4
-  %v95 = alloca i32, align 4
-  store i32 %a0, ptr %v94, align 4
-  store i32 %a1, ptr %v95, align 4
+  %v108 = alloca [4 x i8], align 4
+  %v109 = alloca i32, align 4
+  store i32 %a0, ptr %v108, align 4
+  store i32 %a1, ptr %v109, align 4
   ret i32 2
 }
 
 define dso_local zeroext i1 @"??8@YA_NUA@@H@Z"(i32 %a0, i32 %a1) {
 L0:
-  %v97 = alloca [4 x i8], align 4
-  %v98 = alloca i32, align 4
-  store i32 %a0, ptr %v97, align 4
-  store i32 %a1, ptr %v98, align 4
+  %v111 = alloca [4 x i8], align 4
+  %v112 = alloca i32, align 4
+  store i32 %a0, ptr %v111, align 4
+  store i32 %a1, ptr %v112, align 4
   ret i1 false
 }
 
 define dso_local ptr @"??Y@YAAEAUA@@AEAU0@H@Z"(ptr %a0, i32 %a1) {
 L0:
-  %v100 = alloca ptr, align 8
-  %v101 = alloca i32, align 4
-  store ptr %a0, ptr %v100, align 8
-  store i32 %a1, ptr %v101, align 4
-  %t0 = load ptr, ptr %v100, align 8
+  %v114 = alloca ptr, align 8
+  %v115 = alloca i32, align 4
+  store ptr %a0, ptr %v114, align 8
+  store i32 %a1, ptr %v115, align 4
+  %t0 = load ptr, ptr %v114, align 8
   %t1 = load i32, ptr %t0, align 4
   %t2 = add nsw i32 %t1, 2
   store i32 %t2, ptr %t0, align 4
-  %t3 = load ptr, ptr %v100, align 8
+  %t3 = load ptr, ptr %v114, align 8
   ret ptr %t3
 }
 
 define dso_local i32 @"??Q@YAHUA@@H@Z"(i32 %a0, i32 %a1) {
 L0:
-  %v103 = alloca [4 x i8], align 4
-  %v104 = alloca i32, align 4
-  store i32 %a0, ptr %v103, align 4
-  store i32 %a1, ptr %v104, align 4
+  %v117 = alloca [4 x i8], align 4
+  %v118 = alloca i32, align 4
+  store i32 %a0, ptr %v117, align 4
+  store i32 %a1, ptr %v118, align 4
   ret i32 2
 }
 
 define dso_local i32 @"??G@YAHAEBUA@@@Z"(ptr %a0) {
 L0:
-  %v106 = alloca ptr, align 8
-  store ptr %a0, ptr %v106, align 8
+  %v120 = alloca ptr, align 8
+  store ptr %a0, ptr %v120, align 8
   ret i32 2
 }
 
 define dso_local i32 @"??HN@@YAHUB@0@H@Z"(i32 %a0, i32 %a1) {
 L0:
-  %v109 = alloca [4 x i8], align 4
-  %v110 = alloca i32, align 4
-  store i32 %a0, ptr %v109, align 4
-  store i32 %a1, ptr %v110, align 4
+  %v123 = alloca [4 x i8], align 4
+  %v124 = alloca i32, align 4
+  store i32 %a0, ptr %v123, align 4
+  store i32 %a1, ptr %v124, align 4
   ret i32 2
 }
 
 define dso_local i32 @"??DN@@YAHUB@0@H@Z"(i32 %a0, i32 %a1) {
 L0:
-  %v112 = alloca [4 x i8], align 4
-  %v113 = alloca i32, align 4
-  store i32 %a0, ptr %v112, align 4
-  store i32 %a1, ptr %v113, align 4
+  %v126 = alloca [4 x i8], align 4
+  %v127 = alloca i32, align 4
+  store i32 %a0, ptr %v126, align 4
+  store i32 %a1, ptr %v127, align 4
   ret i32 2
 }
 
 define dso_local i32 @"??U@YA?AW4E@@W40@0@Z"(i32 %a0, i32 %a1) {
 L0:
-  %v115 = alloca i32, align 4
-  %v116 = alloca i32, align 4
-  store i32 %a0, ptr %v115, align 4
-  store i32 %a1, ptr %v116, align 4
+  %v129 = alloca i32, align 4
+  %v130 = alloca i32, align 4
+  store i32 %a0, ptr %v129, align 4
+  store i32 %a1, ptr %v130, align 4
   ret i32 1
 }
 
@@ -524,6 +543,42 @@ L0:
 
 $"??$late@UB@N@@@@YAHUB@N@@@Z" = comdat any
 
+define linkonce_odr dso_local i32 @"?f@Whole@@QEAAHXZ"(ptr %this) comdat {
+L0:
+  %m0 = alloca [4 x i8], align 4
+  %m1 = alloca [4 x i8], align 4
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 4, i1 false)
+  store i32 3, ptr %m0, align 4
+  %t0 = load i32, ptr %m0, align 4
+  %t1 = call i32 @"??H@YAHUPart@Whole@@H@Z"(i32 %t0, i32 1)
+  call void @llvm.memset.p0.i64(ptr align 4 %m1, i8 0, i64 4, i1 false)
+  store i32 3, ptr %m1, align 4
+  %t2 = load i32, ptr %m1, align 4
+  %t3 = call i32 @"?twice@@YAHUPart@Whole@@@Z"(i32 %t2)
+  %t4 = add nsw i32 %t1, %t3
+  ret i32 %t4
+}
+
+$"?f@Whole@@QEAAHXZ" = comdat any
+
+define linkonce_odr dso_local i32 @"??G@YAHUWhole@@H@Z"(i8 %a0, i32 %a1) comdat {
+L0:
+  %m0 = alloca [4 x i8], align 4
+  %v82 = alloca [1 x i8], align 1
+  %v83 = alloca i32, align 4
+  store i8 %a0, ptr %v82, align 1
+  store i32 %a1, ptr %v83, align 4
+  call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 4, i1 false)
+  store i32 4, ptr %m0, align 4
+  %t0 = load i32, ptr %m0, align 4
+  %t1 = call i32 @"??H@YAHUPart@Whole@@H@Z"(i32 %t0, i32 1)
+  ret i32 %t1
+}
+
+$"??G@YAHUWhole@@H@Z" = comdat any
+
 define linkonce_odr dso_local i32 @"??H@YAHUM@@H@Z"(i32 %a0, i32 %a1) comdat {
 L0:
   %v76 = alloca [4 x i8], align 4
@@ -534,6 +589,29 @@ L0:
 }
 
 $"??H@YAHUM@@H@Z" = comdat any
+
+define linkonce_odr dso_local i32 @"??H@YAHUPart@Whole@@H@Z"(i32 %a0, i32 %a1) comdat {
+L0:
+  %v88 = alloca [4 x i8], align 4
+  %v89 = alloca i32, align 4
+  store i32 %a0, ptr %v88, align 4
+  store i32 %a1, ptr %v89, align 4
+  %t0 = load i32, ptr %v88, align 4
+  ret i32 %t0
+}
+
+$"??H@YAHUPart@Whole@@H@Z" = comdat any
+
+define linkonce_odr dso_local i32 @"?twice@@YAHUPart@Whole@@@Z"(i32 %a0) comdat {
+L0:
+  %v91 = alloca [4 x i8], align 4
+  store i32 %a0, ptr %v91, align 4
+  %t0 = load i32, ptr %v91, align 4
+  %t1 = mul nsw i32 %t0, 2
+  ret i32 %t1
+}
+
+$"?twice@@YAHUPart@Whole@@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

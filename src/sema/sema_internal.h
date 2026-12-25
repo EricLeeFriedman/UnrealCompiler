@@ -462,6 +462,7 @@ bool assigns_by_operator(Sema* s, QualType type);  // the same of assigning one,
 // Whether a const object of class `type` is copied, not only one that is not: false of "T(T&)".
 bool copies_from_const(Sema* s, QualType type);
 bool copied_from_nonconst(Sema* s, QualType type, bool assign);
+bool returned_as_lvalue(Sema* s, QualType type);
 // Whether class `type` is an aggregate, as __is_aggregate says. False where not told.
 bool class_not_aggregate(Sema* s, QualType type);  // (certainly none)
 bool class_is_aggregate(Sema* s, QualType type);
@@ -497,6 +498,7 @@ bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst);
 // (*declares only for a copy or a move assignment, one that takes the class itself. *templates
 // if it declares any other operator=, a template or one that takes something else: the class
 // is still given its copy and move assignments beside those, for an object of the class.)
+bool template_takes_better(Sema* s, u32 function, const Expr* operands, QualType self, bool can_move);
 bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, bool* templates);
 // Whether std::is_constructible<cls, the type of `arg`> holds, as arg is an expression: 1 or 0, -1 if not decided.
 int class_constructible_from(Sema* s, QualType cls, const Expr& arg);

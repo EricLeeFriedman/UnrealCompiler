@@ -32,8 +32,7 @@ u32 using_qualifier_start(const Sema* s, u32 tok) {
         const Tok kind = tok_at(s, first - 1).kind;
         if (word == Kw::using_ || word == Kw::typename_ || (kind == Tok::Comma && nested == 0)) return first;
         if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) return tok;
-        if (kind == Tok::Greater || kind == Tok::RParen) ++nested;
-        if (kind == Tok::GreaterGreater) nested += 2;
+        nested += kind == Tok::RParen ? 1 : angles_closed(tok_at(s, first - 1));
         if ((kind == Tok::Less || kind == Tok::LParen) && nested > 0) --nested;
     }
     return tok;

@@ -5562,6 +5562,29 @@ static void report_enclosing_local(Typer* t, const Node& n, u32 decl) {
     }
 }
 
+// From an opening bracket: the token of the bracket that closes it, or `end`.
+static u32 closing_bracket(Sema* s, u32 t, u32 end) {
+    u32 depth = 0;
+    for (; t < end; ++t) {
+        switch (tok_at(s, t).kind) {
+            case Tok::LParen: case Tok::LSquare: case Tok::LBrace: ++depth; break;
+            case Tok::RParen: case Tok::RSquare: case Tok::RBrace:
+                if (--depth == 0) return t;
+                break;
+            default: break;
+        }
+    }
+    return end;
+}
+
+// Whether the token is written in the lambda. (Typer::lambdas has one that is not around the other where a call in the one
+// asks for the return type of the other, whose body is then typed.)
+static bool token_in_lambda(Sema* s, u32 lambda, u32 tok) {
+    const Node& n = s->p->nodes.data[lambda];
+    if (tok < n.tok || n.last == 0) return tok >= n.tok;
+    return tok <= closing_bracket(s, s->p->nodes.data[n.last].tok, s->p->toks.count);
+}
+
 // A local variable or parameter used in a lambda declared inside its scope that neither names
 // it in its captures nor has a capture default ([expr.prim.lambda.capture]/7). Not one that
 // may be usable in a constant expression (const, constexpr, a reference), which needs no capture.
@@ -5576,7 +5599,7 @@ static void report_uncaptured(Typer* t, const Node& n, u32 decl) {
     for (u32 i = t->lambda_count; i > 0 && captured_by_all; --i) {
         const u32 lambda = t->lambdas[i - 1];
         if (d.tok > p->nodes.data[lambda].tok) break;  // declared inside it
-        captured_by_all = capture_mode(s, lambda, d.name) != 0;
+        captured_by_all = capture_mode(s, lambda, d.name) != 0 || !token_in_lambda(s, lambda, n.tok);
     }
     if (captured_by_all || in_unevaluated_words(s, n.tok)) return;
     if (d.kind == DeclKind::Var && (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::thread_local_) ||
@@ -11885,19 +11908,6 @@ Expr class_assignment(Sema* s, const Expr& a, const Expr& b) {
     return lvalue(self);
 }
 
-// Whether "a = b", two objects of class `self`, calls an operator= template of the class over the copy or move assignment it is given:
-// one that binds b without the const the copy's "const X&" adds, "template <class U> X& operator=(U&&)" given an lvalue that is not
-// const. (`can_move`: the class is given a move assignment, which takes what is no lvalue as well as any template.)
-static bool template_takes_better(Sema* s, u32 function, const Expr* operands, QualType self, bool can_move) {
-    if (operands[1].category == kLvalue ? (qt_quals(canonical(s, operands[1].type)) & kQualConst) != 0 : can_move) return false;
-    const OverloadResult r = resolve_operator(s, function, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
-    const QualType type = r.kind == Overload::Chosen && r.decl != 0 ? decl_type(s, r.decl, r.inst) : 0;
-    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-    if (ft.kind != TypeKind::Function || ft.c == 0) return false;
-    const Type taken = canonical_type(s, s->type_lists.data[ft.b + ft.c - 1]);
-    return (taken.kind == TypeKind::LValueRef || taken.kind == TypeKind::RValueRef) && canonical(s, taken.a) == self;
-}
-
 // Whether class `def` declares a constructor.
 static bool declares_constructor(Sema* s, u32 def) {
     u32 scope = s->p->decls.data[def].own_scope;
@@ -11905,6 +11915,22 @@ static bool declares_constructor(Sema* s, u32 def) {
 }
 
 }  // namespace
+
+// Whether "a = b", two objects of class `self`, calls an operator= template of the class over the copy or move assignment it is given:
+// one that binds b without the const the copy's "const X&" adds, "template <class U> X& operator=(U&&)" given an lvalue that is not
+// const, or that takes a const b about to end by "const X&&". (`can_move`: the class is given a move assignment, which takes what is no
+// lvalue and not const as well as any template.)
+bool template_takes_better(Sema* s, u32 function, const Expr* operands, QualType self, bool can_move) {
+    const bool of_const = (qt_quals(canonical(s, operands[1].type)) & kQualConst) != 0;
+    if (operands[1].category == kLvalue ? of_const : can_move && !of_const) return false;
+    const OverloadResult r = resolve_operator(s, function, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
+    const QualType type = r.kind == Overload::Chosen && r.decl != 0 ? decl_type(s, r.decl, r.inst) : 0;
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c == 0) return false;
+    const Type taken = canonical_type(s, s->type_lists.data[ft.b + ft.c - 1]);
+    if (operands[1].category != kLvalue && taken.kind == TypeKind::RValueRef) return (canonical(s, taken.a) & ~kQualMask) == self;
+    return (taken.kind == TypeKind::LValueRef || taken.kind == TypeKind::RValueRef) && canonical(s, taken.a) == self;
+}
 
 // At "operator": the operator function's name (see operator_name_at), for the code generator.
 u32 operator_function_name(Sema* s, u32 tok) {
@@ -13910,7 +13936,8 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                             Why base_why = Why::None;
                             if (!is_base_of(s, Entity{sc.a, sc.d}, Entity{rc.a, rc.d}, &derived, &base_why, 0)) derived = false;
                         }
-                        if (operands[1].category == kLvalue && (same || derived)) {
+                        const bool of_const = (qt_quals(canonical(s, operands[1].type)) & kQualConst) != 0;
+                        if ((operands[1].category == kLvalue && (same || derived)) || (same && of_const)) {
                             note = (u64{0xFFFFFFFBu} << 32) | qt_index(self);
                         } else if (same || !is_class) {
                             note = (u64{can_move ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(self);
@@ -15541,10 +15568,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 // that differ in what they take. Then it is chosen below, for the generator.)
                 const u64* chosen_fn = s->callees.find(node_key(t, node));
                 bool chosen = chosen_fn != nullptr;
-                const u32 chosen_decl = chosen ? static_cast<u32>(*chosen_fn) : 0;
+                const u32 chosen_decl = chosen && (*chosen_fn >> 32) < 0xFFFFFFF0u ? static_cast<u32>(*chosen_fn) : 0;
                 // (An object that function may not be called on, a const one, is what its conversion function to a pointer gives.)
                 Expr pointed = {};
-                if (quick.type != 0 && chosen && index.type != 0 && qt_quals(canonical(s, object.type)) != 0 &&
+                if (quick.type != 0 && chosen_decl != 0 && index.type != 0 && qt_quals(canonical(s, object.type)) != 0 &&
                     object_refused(s, chosen_decl, qt_quals(canonical(s, object.type)), object.category) &&
                     class_operand_conversion(s, object, false, &pointed, OperandWanted{0, true, false}) == 1) {
                     s->callees.remove(node_key(t, node));
@@ -19440,7 +19467,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             // A value of the class itself: the object is that value, no constructor between.
             if (value.category == kPrvalue && (canonical(s, value.type) & ~kQualMask) == self) return none;
             const u8 named_as = value.category;
-            if (t->returned == init && moved_when_returned(t, init, value, depth)) value.category = kXvalue;
+            if (t->returned == init && moved_when_returned(t, init, value, depth) && !((canonical(s, value.type) & ~kQualMask) == self && returned_as_lvalue(s, self))) value.category = kXvalue;
             args[argc++] = value;
             copy_init = !direct;
             if (copy_init) {
@@ -20384,21 +20411,6 @@ static void report_member_name_in_two_bases(Sema* s, const Typer* t, const Node&
     if (scope != 0 && (p->scopes.data[scope].kind != ScopeKind::Class || p->scopes.data[scope].owner == t->cls)) return;
     const Type self = canonical_type(s, t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0));
     if (self.kind == TypeKind::Record && member_in_unrelated_bases(s, self.a, self.d, name.ident)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberInTwoBases);
-}
-
-// From an opening bracket: the token of the bracket that closes it, or `end`.
-static u32 closing_bracket(Sema* s, u32 t, u32 end) {
-    u32 depth = 0;
-    for (; t < end; ++t) {
-        switch (tok_at(s, t).kind) {
-            case Tok::LParen: case Tok::LSquare: case Tok::LBrace: ++depth; break;
-            case Tok::RParen: case Tok::RSquare: case Tok::RBrace:
-                if (--depth == 0) return t;
-                break;
-            default: break;
-        }
-    }
-    return end;
 }
 
 // An expression that stands where no other is typed around it, or a list of them, "(a, b)" or "{a, b}".
@@ -23621,7 +23633,8 @@ static void check_discarded(Typer* t, u32 node, u32 depth, bool comparisons = tr
             const Type result = canonical_type(s, made.type);
             if (result.kind == TypeKind::Builtin && result.builtin == Builtin::Void) return;
             const u64* chosen = s->callees.find(node_key(t, node));
-            u32 fn = chosen != nullptr ? static_cast<u32>(*chosen) : 0;
+            // (No function's number where the high half is a mark: an assignment the class is given holds the class's type.)
+            u32 fn = chosen != nullptr && (*chosen >> 32) < 0xFFFFFFF0u ? static_cast<u32>(*chosen) : 0;
             if (fn >= p->decls.count || p->decls.data[fn].kind != DeclKind::Function) fn = 0;
             if (fn == 0) {
                 // A call through a variable, "[[nodiscard]] int (*fp)();".
@@ -24148,6 +24161,11 @@ static void check_types_accessible(Sema* s, u32 decl) {
     const u32 ranges[2][2] = {{x->spec_first, x->spec_end}, {x->decl_first, x->decl_end}};
     for (u32 r = 0; r < 2; ++r) {
         for (u32 at = ranges[r][0]; at < ranges[r][1] && at < p->toks.count; ++at) {
+            if (r == 0 && p->toks.data[at].kind == Tok::LBrace) {
+                // (The body of "struct S {...} x;", whose members are looked at themselves, with S's access and not x's.)
+                at = closing_bracket(s, at, ranges[r][1]);
+                continue;
+            }
             const u32 ref = p->tok_ref.data[at];
             if (ref == 0 || at < 2) continue;
             const Decl& named = p->decls.data[ref];

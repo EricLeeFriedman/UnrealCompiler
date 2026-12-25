@@ -3360,8 +3360,10 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         set->overflow = true;
         return;
     }
-    // (One a using-declaration brings in stays with clang-cl.)
-    if (reversed && set->reversed_equal && set->using_depth == 0 && unequal_beside(s, decl, inst, object)) return;
+    // (An operator== tried swapped is none beside its operator!=. One a using-declaration brings in stays with clang-cl.
+    // Of a template it is asked once its arguments are deduced: few of the many operator== templates get that far.)
+    const bool may_be_none = reversed && set->reversed_equal && set->using_depth == 0;
+    if (may_be_none && p->decls.data[decl].kind == DeclKind::Function && unequal_beside(s, decl, inst, object)) return;
     // (Most of a Candidate is its conversions, read only below conv_count: zeroing them all took
     // about 4% of the frontend's instructions on large unity files.)
     Candidate c;  // plain-data-ok: all but `conv` is zeroed on the next line, and conv is read only below conv_count
@@ -3499,7 +3501,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
             r = deduce_call(s, decl, inst, set->written, set->written_count, args, argc, &made);
             if (set->written_count == 0 && s->models_cut == cut_before) s->deductions.put(key, (u64{made} << 2) | static_cast<u64>(r + 1));
         }
-        if (r == 0) return;
+        if (r == 0 || (may_be_none && unequal_beside(s, decl, inst, object))) return;
         if (r == 1) {
             // (A member template of a class template's instance too: two of one class are
             // ordered by their own parameters, the class's standing for themselves.)

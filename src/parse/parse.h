@@ -676,7 +676,7 @@ using BodyAnnotation = Str (*)(void* context, u32 node, u32 function, const u32*
 // if it has no else), 0 if that is not known. The branch not taken is written as clang has it
 // in an instance, as an empty "Compound", and the function is asked nothing about what is in it.
 // 3 and 4 are the same two for a function that is no template: both branches are written and asked
-// about, the one not taken as an operand that is not evaluated.
+// about, the one not taken as an operand that is not evaluated. 5: neither is known to be taken, and both are such operands.
 using BodyBranch = int (*)(void* context, u32 node, u32 function);
 Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullptr, void* context = nullptr, const u8* wanted = nullptr,
                        BodyBranch branch = nullptr);

@@ -635,6 +635,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                     if (kw_at(s, t) == Kw::noexcept_ && tok_is(s, t + 1, Tok::LParen) && kw_at(s, t + 2) == Kw::false_) dtor |= kClassThrowingDtor;
                     if (kw_at(s, t) == Kw::throw_ && tok_is(s, t + 1, Tok::LParen) && !tok_is(s, t + 2, Tok::RParen)) dtor |= kClassThrowingDtor;  // ("throw(int)")
                 }
+                // (By a condition, "~scope_exit() noexcept(is_nothrow_invocable_v<F>)": where it is told and says so.)
+                if (noexcept_condition(s, c) != 0 && noexcept_in(s, c, inst) == 0) dtor |= kClassThrowingDtor;
                 if ((member.reserved & kDeclAccessMask) == kDeclProtected) dtor |= kClassProtectedDtor;
                 if (provided) dtor |= kClassNonTrivialDtor;
                 if (extra & kSyntaxVirtual) dtor |= kClassVirtualDtor | kClassNonTrivialDtor | kClassPolymorphic;
@@ -1662,7 +1664,11 @@ Answer converts(Sema* s, QualType from, QualType to, Why* why) {
                 return Answer::No;
             }
             // (The one chosen "= delete": the conversion is ill-formed, "Immobile" from "Immobile".)
-            if (made.kind == Overload::Chosen && made.decl != 0 && made.implicit == kImplicitNone && chosen_deleted(s, made.decl)) return Answer::No;
+            // (Or one that is not public, asked from outside the class.)
+            if (made.kind == Overload::Chosen && made.decl != 0 && made.implicit == kImplicitNone) {
+                const u8 access = s->p->decls.data[made.decl].reserved & kDeclAccessMask;
+                if (chosen_deleted(s, made.decl) || (s->access_inside == 0 && (access == kDeclPrivate || access == kDeclProtected))) return Answer::No;
+            }
             if (made.kind == Overload::Chosen) return Answer::Yes;
             // (From an object of the class or one derived from it only its constructors are
             // candidates, [dcl.init]/16.6.2: none takes it where every one was seen, as of a
@@ -4114,7 +4120,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             if (count == 2 && is_ref) {
                 // A reference from one argument: it binds as it would be given the argument.
                 result = converts(s, types[1], types[0], why);
-                if (result == Answer::No && trait == Trait::IsConstructible) {
+                if (result == Answer::No && trait != Trait::IsTriviallyConstructible) {
                     // (Direct initialization also uses an explicit conversion function whose result
                     // binds the reference, "explicit operator int&() const", [over.match.ref].)
                     const Type from = canonical_type(s, types[1]);
@@ -4122,7 +4128,9 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                     u32 converter_inst = 0;
                     u32 converter = canonical_type(s, class_type).kind == TypeKind::Record ? class_conversion_to(s, types[1], canonical_type(s, types[0]).a, &converter_inst, true) : 0;
                     // (Not a template's: "operator T()" deduces T from the referee and makes a value, no reference.)
-                    if (converter != 0 && !(s->p->decls.data[converter].flags & kDeclTemplated) && s->p->decls.data[converter].kind != DeclKind::FunctionTemplate) {
+                    const bool of_template = converter != 0 && (s->p->decls.data[converter].kind == DeclKind::FunctionTemplate ||
+                                                                (converter_inst != 0 && s->insts.data[converter_inst].pattern == converter));
+                    if (converter != 0 && !of_template) {
                         QualType made = conversion_target(s, converter, converter_inst);
                         if (made != 0 && !is_unresolved(s, made) && (canonical_type(s, made).kind == TypeKind::LValueRef || canonical_type(s, made).kind == TypeKind::RValueRef)) {
                             // (It binds where it gives no more qualified object, and a reference of the kind that binds:
@@ -4133,6 +4141,28 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                             bool kind_ok = want.kind == TypeKind::RValueRef ? got.kind == TypeKind::RValueRef : (got.kind == TypeKind::LValueRef || const_target);
                             if (kind_ok && (qt_quals(canonical(s, got.a)) & ~qt_quals(canonical(s, want.a))) == 0) result = Answer::Yes;
                         }
+                        // (Or it binds to the value one makes of the very type referred to, "std::is_constructible_v<const int&, X>" by
+                        // "explicit operator int()".)
+                        const Type want = canonical_type(s, types[0]);
+                        const QualType referred = canonical(s, want.a);
+                        const u32 want_quals = qt_quals(referred);
+                        if (result == Answer::No && made != 0 && (want.kind == TypeKind::RValueRef || ((want_quals & kQualConst) && !(want_quals & kQualVolatile))) &&
+                            (canonical(s, made) & ~kQualMask) == (referred & ~kQualMask) && (qt_quals(canonical(s, made)) & ~want_quals) == 0) {
+                            result = Answer::Yes;
+                        }
+                    }
+                }
+                if (result == Answer::Yes && trait == Trait::IsNothrowConstructible) {
+                    // (Without throwing: by the conversion function of the class it is given, where one makes what it binds to.)
+                    const Type from = canonical_type(s, types[1]);
+                    const QualType class_type = from.kind == TypeKind::LValueRef || from.kind == TypeKind::RValueRef ? canonical(s, from.a) : canonical(s, types[1]);
+                    const QualType target = canonical(s, c0.a) & ~kQualMask;
+                    if (canonical_type(s, class_type).kind == TypeKind::Record && type_of(s, target).kind != TypeKind::Record) {
+                        u32 converter_inst = 0;
+                        u32 converter = class_conversion_to(s, types[1], target, &converter_inst, true);
+                        if (converter == 0) converter = class_scalar_function(s, class_type, false, &converter_inst);
+                        const int no_throw = converter != 0 ? nothrow_in(s, converter, converter_inst) : -1;
+                        if (no_throw != 1) result = no_throw == 0 ? Answer::No : Answer::Unknown;
                     }
                 }
                 break;

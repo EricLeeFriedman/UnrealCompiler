@@ -1353,7 +1353,10 @@ static QualType apply_type_transform(Sema* s, Str name, QualType operand) {
     }
     if (is("__decay")) {
         if (rt.kind == TypeKind::Array) return type_pointer(s, canonical(s, rt.a));
-        if (rt.kind == TypeKind::Function) return type_pointer(s, referred);
+        if (rt.kind == TypeKind::Function) {
+            // (One no pointer can point to, "int(int) const", is itself.)
+            return rt.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue) ? referred : type_pointer(s, referred);
+        }
         return referred & ~(kQualConst | kQualVolatile);
     }
     if (is("__make_signed") || is("__make_unsigned")) {

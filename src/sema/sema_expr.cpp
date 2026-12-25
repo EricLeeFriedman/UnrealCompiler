@@ -12018,11 +12018,21 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
             oc = canonical_type(s, pointer);
         }
         if (op == Tok::ArrowStar) {
-            if (oc.kind != TypeKind::Pointer) return unknown();  // (a class's own operator->* is not followed)
+            if (oc.kind != TypeKind::Pointer) {  // (a class's own operator->* is not followed)
+                if (oc.kind == TypeKind::Builtin || oc.kind == TypeKind::Enum || oc.kind == TypeKind::MemberPointer) t->invalid = true;
+                return unknown();
+            }
             object_quals = qt_quals(canonical(s, oc.a));
             oc = canonical_type(s, oc.a);
         }
-        if (oc.kind != TypeKind::Record && oc.kind != TypeKind::Closure) return unknown();
+        if (oc.kind != TypeKind::Record && oc.kind != TypeKind::Closure) {
+            // (What is no object has no members, "(p.*m)()" of a pointer p.)
+            if (oc.kind == TypeKind::Builtin || oc.kind == TypeKind::Enum || oc.kind == TypeKind::Pointer || oc.kind == TypeKind::MemberPointer || oc.kind == TypeKind::Array ||
+                oc.kind == TypeKind::Function) {
+                t->invalid = true;
+            }
+            return unknown();
+        }
         // (An object of a class that is neither the member's class nor derived from it has no such member; of classes that are
         // not instances of templates, which a partial specialization names two ways.)
         const Type mcls = type_of(s, canonical(s, mc.b));
@@ -15486,6 +15496,8 @@ Expr fold_expr(Typer* t, u32 node, u32 depth) {
     return made;
 }
 
+int expr_valid(Typer* t, u32 node, u32 depth);
+
 // The operator being decided is the innermost one: an operand's own typing keeps its key apart.
 Expr type_expr_uncached(Typer* t, u32 node, u32 depth) {
     u64 outer = t->op_key;
@@ -15975,6 +15987,11 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             Expr e = assign_expr(t, n, depth);
             t->op_key = 0;
             t->op_tok = 0;
+            // (Asked of its validity, "decltype(a = b)": not one where the operator= of the class is deleted or not to be used from here.)
+            if (t->judging && e.type != 0 && !t->invalid && n.op == static_cast<u32>(Tok::Equal)) {
+                const QualType left = type_expr(t, n.first, depth + 1).type;
+                if (left != 0 && canonical_type(s, left).kind == TypeKind::Record && expr_valid(t, node, depth + 1) == 0) t->invalid = true;
+            }
             return e;
         }
         case NodeKind::Conditional: {
@@ -17684,6 +17701,54 @@ static int lambda_noexcept_for_call(Typer* t, u32 lambda, u32 call, QualType clo
     return result;
 }
 
+static int function_throws(Sema* s, u32 fn, u32 inst, u32 depth);
+
+// Whether the comparison operator `fn` declared "= default" may throw: as the comparisons of the class's bases and members it is made of
+// do ([except.spec]/11). 0, 1 or -1 as function_throws has them.
+static int defaulted_comparison_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
+    const Parser* p = s->p;
+    const QualType type = depth < 8 ? decl_type(s, fn, inst) : 0;
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c == 0) return -1;
+    Type cls = canonical_type(s, s->type_lists.data[ft.b]);
+    if (cls.kind == TypeKind::LValueRef) cls = canonical_type(s, cls.a);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (cls.kind != TypeKind::Record || !class_pattern(s, cls.a, cls.d, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why)) return -1;
+    // (An operator!= asks operator==, and so do the parts of it.)
+    const u32 not_equal = kNameOperatorTok + static_cast<u32>(Tok::ExclaimEqual);
+    const u32 name = p->decls.data[fn].name == not_equal ? kNameOperatorTok + static_cast<u32>(Tok::EqualEqual) : p->decls.data[fn].name;
+    int result = 0;
+    auto compare = [&](QualType part) {
+        if (part == 0 || is_unresolved(s, part)) {
+            result = result == 1 ? 1 : -1;
+            return;
+        }
+        Type pt = canonical_type(s, part);
+        while (pt.kind == TypeKind::Array) {
+            part = pt.a;
+            pt = canonical_type(s, part);
+        }
+        if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) pt = canonical_type(s, part = pt.a);
+        if (pt.kind == TypeKind::Builtin || pt.kind == TypeKind::Pointer || pt.kind == TypeKind::MemberPointer) return;
+        int one = -1;
+        if (pt.kind == TypeKind::Record) {
+            const Expr operands[2] = {lvalue(canonical(s, part) | kQualConst), lvalue(canonical(s, part) | kQualConst)};
+            const OverloadResult r = resolve_operator(s, 0, name, operands, 2, false);
+            if (r.kind == Overload::Chosen && r.decl != 0) one = function_throws(s, r.decl, r.inst, depth + 1);
+        }
+        if (one != 0 && result != 1) result = one;
+    };
+    for (u32 i = 0; i < base_count; ++i) compare(bases[i].decl != 0 ? type_record(s, tag_key(s, bases[i].decl), bases[i].inst) : 0);
+    for (u32 x = p->decls.data[def].first_child; x != 0; x = p->decls.data[x].next) {
+        if (p->decls.data[x].kind == DeclKind::Field) compare(decl_type(s, x, env));
+    }
+    return result;
+}
+
 // Whether calling function `fn` (in `inst`) may throw, by its exception specification: 0 if it
 // certainly does not, 1 if it may, -1 if not told.
 static int function_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
@@ -17695,6 +17760,12 @@ static int function_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
     if (d.name == kNameDestructor || d.name == kNameOperatorDelete || d.name == kNameOperatorDeleteArray) return -1;
     const DeclSyntax* sx = syntax_or_null(s, fn);
     if (sx == nullptr) return -1;
+    // (A comparison declared "= default" that does not say itself: as its parts' are.)
+    if ((sx->extra & (kSyntaxDefaulted | kSyntaxDeleted)) == kSyntaxDefaulted && declared_noexcept(s, fn) == 0 && !declared_may_throw(s, fn) && !declared_nothrow_spec(s, fn) &&
+        (d.name == kNameOperatorTok + static_cast<u32>(Tok::EqualEqual) || d.name == kNameOperatorTok + static_cast<u32>(Tok::ExclaimEqual) ||
+         d.name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship))) {
+        return defaulted_comparison_throws(s, fn, inst, depth);
+    }
     for (u32 tok = sx->decl_first; tok + 1 < sx->decl_end + 2 && tok + 1 < s->p->toks.count; ++tok) {
         if (tok >= sx->decl_end) break;
         if (tok_is(s, tok, Tok::Equal) && kw_at(s, tok + 1) == Kw::default_) return -1;
@@ -20676,7 +20747,7 @@ static void annotation_begin(Annotation* a, u32 function) {
 // Which branch of an "if constexpr" in an instance's body is taken: its condition's value
 // with the instance's arguments. 0 where that is not a constant here: inside a generic
 // lambda, or a condition this stage cannot evaluate. In a function that is no template both are
-// read, and the one not taken uses nothing: 3 or 4.
+// read, and the one not taken uses nothing: 3 or 4, or 5 where neither may count as taken.
 static int annotate_branch(void* context, u32 node, u32 function) {
     Annotation* a = static_cast<Annotation*>(context);
     Sema* s = a->s;
@@ -20691,8 +20762,9 @@ static int annotate_branch(void* context, u32 node, u32 function) {
     Value value = {};
     Why why = Why::None;
     if (!eval_truth_node(s, condition, a->typer.env, &value, &why)) {
+        // (Its condition is told in no instance here, in a generic lambda: neither is known to use anything.)
         if (!plain) a->undecided = true;
-        return 0;
+        return plain ? 5 : 0;
     }
     return (value.bits != 0 ? 1 : 2) + (plain ? 2 : 0);
 }

@@ -668,6 +668,8 @@ struct Emit {
     u64 slots_at;          //   slots go: a lambda's function is written before the one it is in
     u32 captured[64];      // a lambda's function: the variables it captures, whose slot holds the
     u32 captured_count;    //   address of the variable (or of the closure's copy of it)
+    u32 scanned[kMaxLambdaDepth];  // while a lambda's captures are looked for: the lambdas inside it whose bodies are gone through
+    u32 scanned_count;
     const ClosureCall* closure;  // set for one call: it is of a closure, not of a declared function
     u32 guards;                  // how many static locals of the function are made the first time through
     StaticMaking* static_making; // the innermost static local whose constant value is being written
@@ -29410,8 +29412,37 @@ void list_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
     }
 }
 
-// The variables the lambda at `lambda` names from around it, found in its body (and in the
-// bodies of the lambdas inside it, which capture from it what they capture from further out).
+// Whether the expression at `node` may be the object of a constant number of the function around the lambda at `lambda`.
+static bool may_name_constant(Emit* e, u32 lambda, u32 node, u32 depth) {
+    const Parser* p = e->s->p;
+    if (node == 0 || depth > kTreeDepth) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Name) {
+        return n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Var && (p->decls.data[n.ref].flags & kDeclLocal) && p->decls.data[n.ref].tok < p->nodes.data[lambda].tok &&
+               has_specifier(e->s, n.ref, Kw::constexpr_);
+    }
+    if (n.kind == NodeKind::Paren) return may_name_constant(e, lambda, n.first, depth + 1);
+    if (n.kind == NodeKind::Comma) return may_name_constant(e, lambda, n.last, depth + 1);
+    if (n.kind == NodeKind::CStyleCast || n.kind == NodeKind::NamedCast) return n.last != 0 && may_name_constant(e, lambda, n.last, depth + 1);
+    if (n.kind != NodeKind::Conditional || n.first == 0) return false;
+    const u32 yes = p->nodes.data[n.first].next;
+    return may_name_constant(e, lambda, yes, depth + 1) || (yes != 0 && may_name_constant(e, lambda, p->nodes.data[yes].next, depth + 1));
+}
+
+// The body of the lambda whose captures are looked for is typed in that lambda and the ones inside it that are gone through (what
+// a "[=]" one copies is const there, and what is typed is kept for when the body is generated). What Typer::lambda_count was.
+static u32 typed_inside_begin(Emit* e, u32 lambda) {
+    Typer* t = &e->typer;
+    const u32 before = t->lambda_count;
+    if (before + 1 + e->scanned_count > kMaxLambdaDepth) {
+        fail(e, "lambdas nested this deep");
+        return before;
+    }
+    t->lambdas[t->lambda_count++] = lambda;
+    for (u32 i = 0; i < e->scanned_count; ++i) t->lambdas[t->lambda_count++] = e->scanned[i];
+    return before;
+}
+
 // The constant numbers whose objects the expression at `node` may be, as the operand of "&" or what a reference is bound to
 // ("&v", "const int& r = b ? v : w"): captured, where one that is only read is not.
 static void capture_places(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
@@ -29422,6 +29453,13 @@ static void capture_places(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) 
     if (n.kind == NodeKind::Paren) capture_places(e, lambda, n.first, first, depth + 1);
     if ((n.kind == NodeKind::InitList || n.kind == NodeKind::ParenInit) && n.first == n.last) capture_places(e, lambda, n.first, first, depth + 1);
     if (n.kind == NodeKind::Comma) capture_places(e, lambda, n.last, first, depth + 1);
+    // (A cast to a reference, "(const int&)v".)
+    if ((n.kind == NodeKind::CStyleCast || n.kind == NodeKind::NamedCast) && may_name_constant(e, lambda, node, 0)) {
+        const u32 outside = typed_inside_begin(e, lambda);
+        const u8 category = body_expr(&e->typer, node).category;
+        e->typer.lambda_count = outside;
+        if (category == kLvalue) capture_places(e, lambda, n.last, first, depth + 1);
+    }
     if (n.kind == NodeKind::Conditional && n.first != 0) {
         const u32 yes = p->nodes.data[n.first].next;
         capture_places(e, lambda, yes, first, depth + 1);
@@ -29429,6 +29467,47 @@ static void capture_places(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) 
     }
 }
 
+// What is given to function `fn` (0: one not known here) in `inst`, whose parameters from `param` on take `arg` and the
+// expressions after it: captured where the parameter is a reference, "std::max(kA, kB)", which may outlive the call.
+static void capture_given(Emit* e, u32 lambda, u32 fn, u32 inst, u32 param, u32 arg, u32 first, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const QualType type = fn != 0 ? expr_decl_type(s, fn, inst) : 0;
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    for (u32 at = param; arg != 0; arg = p->nodes.data[arg].next, ++at) {
+        if (!may_name_constant(e, lambda, arg, 0)) continue;
+        if (ft.kind == TypeKind::Function && (at >= ft.c || !is_reference(s, s->type_lists.data[ft.b + at]))) continue;
+        capture_places(e, lambda, arg, first, depth);
+    }
+}
+
+// Whether any of the expressions from `arg` on may be the object of such a constant.
+static bool any_names_constant(Emit* e, u32 lambda, u32 arg) {
+    for (; arg != 0; arg = e->s->p->nodes.data[arg].next) {
+        if (may_name_constant(e, lambda, arg, 0)) return true;
+    }
+    return false;
+}
+
+// What the initializer at `init` gives a constructor of class `type`: the constants a reference parameter is bound to.
+static void capture_constructed(Emit* e, u32 lambda, QualType type, u32 init, bool direct, u32 first, u32 depth) {
+    Sema* s = e->s;
+    const Node& n = s->p->nodes.data[init];
+    const bool list = n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList || n.kind == NodeKind::Construct;
+    if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return;
+    const u32 outside = typed_inside_begin(e, lambda);
+    const OverloadResult r = body_constructor(&e->typer, canonical(s, type) & ~kQualMask, init, direct);
+    e->typer.lambda_count = outside;
+    if (r.kind != Overload::Chosen || r.decl == 0) return;
+    // (A Construct's first child is its type.)
+    if (list) return capture_given(e, lambda, r.decl, r.inst, 0, n.kind == NodeKind::Construct ? s->p->nodes.data[n.first].next : n.first, first, depth);
+    const QualType made = expr_decl_type(s, r.decl, r.inst);
+    const Type ft = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
+    if (ft.kind == TypeKind::Function && ft.c != 0 && is_reference(s, s->type_lists.data[ft.b])) capture_places(e, lambda, init, first, depth);
+}
+
+// The variables the lambda at `lambda` names from around it, found in its body (and in the
+// bodies of the lambdas inside it, which capture from it what they capture from further out).
 void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -29448,10 +29527,41 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
     }
     if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp) capture_places(e, lambda, n.first, first, depth);
     if (n.kind == NodeKind::Return && tok_is(s, first_token(p, p->nodes.data[lambda].last, 0) - 1, Tok::Amp)) capture_places(e, lambda, n.first, first, depth);
-    if (n.kind == NodeKind::Call && n.first != 0) {
-        // (An argument may be bound to a reference: a name alone is given as a temporary there.)
-        for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
-            if (p->nodes.data[arg].kind == NodeKind::Conditional) capture_places(e, lambda, arg, first, depth);
+    if (n.kind == NodeKind::Call && n.first != 0 && any_names_constant(e, lambda, p->nodes.data[n.first].next)) {
+        u32 fn = 0;
+        u32 inst = 0;
+        const u32 outside = typed_inside_begin(e, lambda);
+        if (!body_callee(&e->typer, node, &fn, &inst)) fn = 0;
+        e->typer.lambda_count = outside;
+        // (An operator() written "(this S self, ...)" takes the object first.)
+        capture_given(e, lambda, fn, inst, fn != 0 && has_explicit_object_param(p, fn) ? 1 : 0, p->nodes.data[n.first].next, first, depth);
+    }
+    if ((n.kind == NodeKind::Binary || n.kind == NodeKind::Subscript || n.kind == NodeKind::Assign) && n.first != 0 && any_names_constant(e, lambda, n.first)) {
+        // (An operand of an operator function, "v * kScale" by "operator*(const V&, const float&)".)
+        u32 fn = 0;
+        u32 inst = 0;
+        const u32 outside = typed_inside_begin(e, lambda);
+        const bool chosen = body_callee(&e->typer, node, &fn, &inst) && fn != 0;
+        const bool reversed = chosen && body_operator_reversed(&e->typer, node);
+        e->typer.lambda_count = outside;
+        if (chosen) {
+            const bool member = home_scope(p, fn).kind == ScopeKind::Class && !has_specifier(s, member_declaration(s, fn, inst), Kw::static_) && !has_explicit_object_param(p, fn);
+            const u32 second = p->nodes.data[n.first].next;
+            if (reversed) {
+                capture_given(e, lambda, 0, 0, 0, n.first, first, depth);
+            } else {
+                capture_given(e, lambda, fn, inst, 0, member ? second : n.first, first, depth);
+            }
+        }
+    }
+    if (n.kind == NodeKind::Construct && n.first != 0 && p->nodes.data[n.first].next != 0) {
+        const u32 given = p->nodes.data[n.first].next;
+        const bool list = p->nodes.data[given].kind == NodeKind::InitList;
+        if (any_names_constant(e, lambda, list ? p->nodes.data[given].first : given)) {
+            const u32 outside = typed_inside_begin(e, lambda);
+            const Expr made = body_expr(&e->typer, node);
+            e->typer.lambda_count = outside;
+            capture_constructed(e, lambda, made.type, list ? given : node, true, first, depth);
         }
     }
     if (n.kind == NodeKind::DeclStmt) {
@@ -29459,10 +29569,27 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {
             const Decl& d = p->decls.data[decl];
             if (d.kind == DeclKind::Var && d.init != 0 && (tok_is(s, d.tok - 1, Tok::Amp) || tok_is(s, d.tok - 1, Tok::AmpAmp))) capture_places(e, lambda, d.init, first, depth);
+            if (d.kind == DeclKind::Var && d.init != 0) {
+                const NodeKind written = p->nodes.data[d.init].kind;
+                const bool list = written == NodeKind::ParenInit || written == NodeKind::InitList;
+                if (list ? any_names_constant(e, lambda, p->nodes.data[d.init].first) : may_name_constant(e, lambda, d.init, 0)) {
+                    capture_constructed(e, lambda, declared_type(e, decl), d.init, list && !tok_is(s, first_token(p, d.init, 0) - 1, Tok::Equal), first, depth);
+                }
+            }
             if ((d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition) && d.init != 0) find_captures(e, lambda, d.init, first, depth + 1);
         }
     }
-    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) find_captures(e, lambda, child, first, depth + 1);
+    const bool inside = n.kind == NodeKind::Lambda;
+    for (u32 child = n.first; child != 0 && e->why == nullptr; child = p->nodes.data[child].next) {
+        const bool body = inside && child == n.last;
+        if (body && e->scanned_count == kMaxLambdaDepth) {
+            fail(e, "lambdas nested this deep");
+            return;
+        }
+        if (body) e->scanned[e->scanned_count++] = node;
+        find_captures(e, lambda, child, first, depth + 1);
+        if (body) --e->scanned_count;
+    }
 }
 
 // Declaration `decl`, named in the lambda at `lambda` (in its body or capture list): captured,

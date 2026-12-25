@@ -1,0 +1,13 @@
+// A "const volatile" variable has no value the compiler may use: each use of it is a read, [expr.const]/5.9.
+// Its initializer was put in place of the read, as for a const one that is not volatile.
+const volatile int Seen = 8;
+const volatile auto Deduced = 7;
+volatile const auto Turned = 9;
+struct Held { static inline const volatile int Member = 12; };
+const volatile bool Ready = true;
+int Copied = Seen;
+int Read() { return Seen + Deduced; }
+int Twice() { return Seen && Seen > 3 ? Turned : 0; }
+int Local() { static const volatile int Inside = 13; return Inside; }
+int Waits() { if (Ready) return Held::Member; return 1; }
+int run() { return (((Copied * 31 + Read()) * 31 + Twice()) * 31 + Local()) * 31 + Waits(); }

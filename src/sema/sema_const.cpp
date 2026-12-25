@@ -11710,6 +11710,13 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 if (word == Kw::constexpr_ || (is_auto && word == Kw::const_ && d.tok == syntax->spec_end)) is_const = true;
             }
         }
+        // (A volatile one is read each time, [expr.const]/5.9: "const volatile int Seen = 8;" has no value here.)
+        if (is_auto) {
+            const DeclSyntax* syntax = syntax_or_null(s, decl);
+            for (u32 t = syntax != nullptr ? syntax->spec_first : 0; is_const && t < syntax->spec_end; ++t) is_const = kw_at(s, t) != Kw::volatile_;
+        } else if (type != 0 && !is_unresolved(s, type) && (qt_quals(canonical(s, type)) & kQualVolatile)) {
+            is_const = false;
+        }
         if (type == 0 || (is_unresolved(s, type) && !is_auto)) {
             reason = type != 0 ? unresolved_why(s, type) : Why::Syntax;
         } else if (!is_const) {

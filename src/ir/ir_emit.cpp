@@ -9536,7 +9536,9 @@ static bool is_arithmetic_scalar(Scalar sc) {
 }
 
 // "static_cast<const unsigned&>(an int)", or to "long long&&", also as a C cast and as "R(x)" and "R{x}" of a reference type R: the
-// value goes in a temporary of the type. Integer, bool and floating types only, which are never reference-related.
+// value goes in a temporary of the type. Integers, bools and floating numbers, which are never reference-related, and a
+// pointer that converts to another one, "(const void* const&)base": to "void*", to a base's (at its offset), from an array
+// or a function, or a pointer to a member of a base's to one of the class's.
 static bool static_cast_makes_temporary(Emit* e, u32 node, QualType from, const Expr& typed) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
@@ -9551,7 +9553,18 @@ static bool static_cast_makes_temporary(Emit* e, u32 node, QualType from, const 
         const Type source = canonical_type(s, from);
         if (canonical_type(s, to).kind == TypeKind::Enum || (source.kind == TypeKind::Enum && expr_is_scoped_enum(s, source))) return false;
     }
-    return takes && from != to && is_arithmetic_scalar(scalar_of(s, from)) && is_arithmetic_scalar(scalar_of(s, to));
+    if (!takes || from == to) return false;
+    if (is_arithmetic_scalar(scalar_of(s, from)) && is_arithmetic_scalar(scalar_of(s, to))) return true;
+    const TypeKind target = canonical_type(s, to).kind;
+    const TypeKind source = canonical_type(s, from).kind;
+    if (target != TypeKind::Pointer && target != TypeKind::MemberPointer) return false;
+    if (source == TypeKind::Record || source == TypeKind::Enum) return false;  // (by a conversion function, below)
+    // (Types that differ in qualifiers only are bound as they are. A cast that no implicit conversion does, to a derived
+    // class's or to an unrelated one, is a reinterpret_cast of the object.)
+    Expr given = {};
+    given.type = from;
+    given.category = kLvalue;
+    return !similar_types(s, from, to) && expr_converts(s, given, to) == 1;
 }
 
 // Whether `node`, through parentheses and on the right of a comma, is such a cast.
@@ -20346,7 +20359,17 @@ Val cast_expr(Emit* e, u32 node) {
             u32 align = 0;
             Why why = Why::None;
             if (!sema_size_align(s, to, &size, &align, &why)) return fail(e, "a static_cast to a reference to another type");
-            Val value = convert(e, load(e, object), to, true);
+            Val operand_value = {};
+            const TypeKind source = canonical_type(s, from).kind;
+            if (source == TypeKind::Array || source == TypeKind::Function) {
+                // (The address of the array's first element, or of the function.)
+                operand_value.text = object.text;
+                operand_value.type = type_pointer(s, source == TypeKind::Array ? canonical_type(s, from).a : from);
+                operand_value.scalar = scalar_of(s, operand_value.type);
+            } else {
+                operand_value = load(e, object);
+            }
+            Val value = convert(e, operand_value, to, true);
             if (e->why != nullptr) return Val{};
             // (Bound in a static variable's initializer, it lasts as long as that: the module's.)
             v.text = e->static_members.len != 0 ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);

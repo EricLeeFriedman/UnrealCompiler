@@ -7782,11 +7782,14 @@ static bool given_assignment_pointer(Emit* e, u32 node, QualType target, Val* ou
     if (p->nodes.data[node].kind != NodeKind::Unary || static_cast<Tok>(p->nodes.data[node].op) != Tok::Amp || p->nodes.data[node].first == 0) return false;
     const u32 named = p->nodes.data[node].first;
     const Node& n = p->nodes.data[named];
+    if (n.kind != NodeKind::Name) return false;
     u32 decl = 0;
     u32 inst = 0;
-    if (n.kind != NodeKind::Name || n.extra == 0 || !body_name(&e->typer, named, &decl, &inst) || p->decls.data[decl].kind != DeclKind::Function ||
-        p->decls.data[decl].name != kNameOperatorTok + static_cast<u32>(Tok::Equal) || takes_own_class(s, decl, inst, mc.b)) {
-        return false;
+    if (body_name(&e->typer, named, &decl, &inst)) {
+        if (p->decls.data[decl].kind != DeclKind::Function || p->decls.data[decl].name != kNameOperatorTok + static_cast<u32>(Tok::Equal) || takes_own_class(s, decl, inst, mc.b)) return false;
+    } else {
+        // (None is declared, "&D::operator=" of a class and bases with no "operator=" of their own: D's, which it is given.)
+        if (n.extra == n.tok || kw_at(s, n.tok) != Kw::operator_ || tok_at(s, n.tok + 1).kind != Tok::Equal) return false;
     }
     const Str name = eh_special(e, canonical(s, mc.b) & ~kQualMask, taken.kind == TypeKind::RValueRef ? kSpecialMoveAssign : kSpecialCopyAssign, Str{}, true);
     if (e->why != nullptr) return false;

@@ -35,3 +35,5 @@ const char* p7() { return "abc" + kE; }  // error
 void quiet(int x) { x = x; }
 #pragma clang diagnostic pop
 void loud(int x) { x = x; }  // error
+void one_line(int x) { if (x) ; }  // error
+void commented(int x) { if (x) /* why */ ; }  // error

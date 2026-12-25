@@ -98,7 +98,6 @@ char p6(int x) { return "abc"[x]; }
 void e1(int x) { if (x) NOTHING; }
 void e2(int x) { if (x)
     ; }
-void e3(int x) { if (x) ; }
 void e4(int x) { while (x--); }
 void e5(int x) { for (; x; --x); }
 #define DO_NOTHING(x) ;
@@ -154,3 +153,9 @@ struct O1 { virtual void d(int*); virtual void d(long*); };
 struct O2 : O1 { void d(int*) override; };
 struct O3 { virtual void g(int); virtual void g(long); };
 struct O4 : O3 { void g(int) override; void g(float);  };  // error
+void g1(int x) { if (x) {}
+  else;
+}
+void g2(int x) { if (x) x = 1; else; }
+void g3(int x) { if (x) ; else x = 1; }
+void g4(int x) { if (x) NOTHING ; }

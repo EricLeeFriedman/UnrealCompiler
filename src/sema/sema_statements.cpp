@@ -485,7 +485,8 @@ void check_self_assignment(BugWalk* w, const Node& n) {
     if (c.kind == TypeKind::Builtin || c.kind == TypeKind::Enum || c.kind == TypeKind::Pointer) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::SelfAssign);
 }
 
-// A ";" right against what comes before it: "if (x);", "else;".
+// A ";" alone on the line of the ")" before it: "if (x) ;". Not after a macro that expands to nothing, which only the
+// text between the two shows.
 void check_empty_body(BugWalk* w, u32 node) {
     Sema* s = w->s;
     const Parser* p = s->p;
@@ -493,7 +494,32 @@ void check_empty_body(BugWalk* w, u32 node) {
     const u32 tok = p->nodes.data[node].tok;
     if (tok == 0 || !tok_is(s, tok, Tok::Semi) || !written_here(p, tok) || !written_here(p, tok - 1)) return;
     const PpToken& before = p->toks.data[tok - 1];
-    if (p->toks.data[tok].loc == before.loc + before.length) sema_report(s, tok, DiagSeverity::Warning, DiagCode::EmptyBody);
+    const u32 end = before.loc + before.length;
+    const u32 at = p->toks.data[tok].loc;
+    if (at < end || at - end > 256) return;
+    PpToken gap = before;
+    gap.loc = end;
+    gap.length = at - end;
+    const u64 mark = s->scratch.pos;
+    const Str text = pp_spelling(p->pp, &s->scratch, gap);
+    bool blank = true;
+    bool comment = false;
+    for (u64 i = 0; i < text.len && blank; ++i) {
+        const char c = text.data[i];
+        if (comment) {
+            if (c == '*' && i + 1 < text.len && text.data[i + 1] == '/') {
+                comment = false;
+                ++i;
+            }
+        } else if (c == '/' && i + 1 < text.len && text.data[i + 1] == '*') {
+            comment = true;
+            ++i;
+        } else {
+            blank = c == ' ' || c == '\t';
+        }
+    }
+    s->scratch.pos = mark;
+    if (blank) sema_report(s, tok, DiagSeverity::Warning, DiagCode::EmptyBody);
 }
 
 // "for (const T x : range)" where each x is a copy of an element that a reference would name.
@@ -557,8 +583,8 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
                 u32 condition = n.first;
                 if (n.reserved & 1) condition = p->nodes.data[condition].next;
                 const u32 then = p->nodes.data[condition].next;
-                check_empty_body(w, then);
-                if (n.reserved & 2) check_empty_body(w, n.last);
+                // (clang says nothing of one with an "else", nor of an empty "else".)
+                if (!(n.reserved & 2)) check_empty_body(w, then);
             }
             break;
         case NodeKind::Switch: check_empty_body(w, n.last); break;

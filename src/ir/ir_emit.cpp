@@ -2686,7 +2686,12 @@ Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
         QualType to_class = canonical(s, canonical_type(s, to).b) & ~kQualMask;
         u64 offset = 0;
         bool down = false;
-        if (from_class != to_class && (!class_offset(s, to_class, from_class, &offset, &down) || down)) return fail(e, "a pointer to a member of a class that is not a base, as one of this kind");
+        // (Back to a base's by a cast, "static_cast<int A::*>(p)" of an "int DA::*": less by as much.)
+        bool back = false;
+        if (from_class != to_class && (!class_offset(s, to_class, from_class, &offset, &down) || down)) {
+            back = is_explicit && v.scalar.kind != kMember && class_offset(s, from_class, to_class, &offset, &down) && !down;
+            if (!back) return fail(e, "a pointer to a member of a class that is not a base, as one of this kind");
+        }
         if (from_class == to_class) offset = 0;
         if (v.scalar.kind == kMember && (v.scalar.bits != made.scalar.bits || (offset != 0 && made.scalar.bits != (made.scalar.lane_float ? 3 : 2)))) return fail(e, "a pointer to a member of this kind as one of another");
         // (Kept from where entry 0 of the vbtable leads, in the virtual model.)
@@ -2697,7 +2702,7 @@ Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
             made.text = of_virtual && from_class != to_class ? virtual_member_moved(e, v, made.scalar, from_class, to_class, static_cast<i64>(offset) - static_cast<i64>(start)) : v.text;
             return made;
         }
-        const long long delta = static_cast<long long>(offset) - static_cast<long long>(start);
+        const long long delta = (back ? -static_cast<long long>(offset) : static_cast<long long>(offset)) - static_cast<long long>(start);
         ensure_block(e);
         const char* ty = reg_type(made.scalar);
         Str built = temp_name(e);

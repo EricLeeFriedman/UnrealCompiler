@@ -3,7 +3,7 @@
 
     loop_fuzz.py UCC_BACKEND UCC_OBJRUN [--seeds A B] [--seconds N] [-j N] [--clang clang] [--work DIR] [--keep]
 
-Each program has some functions of one loop: elements of 8 to 64 bits, loaded, worked out and stored, or added up, with a
+Each program has some functions of one loop: elements of 8 to 64 bits, loaded, worked out and stored, or added up, or a flag set for some, with a
 counter or an address that goes up or down to a limit. Each is called with arrays that are apart, the same, or overlap by a few
 bytes, and for every number of rounds from none to more than two of the vectors' loop. All memory is added up after
 each call. What LLVM makes of it without optimizing is what is right; ours is compared as it is, and with one pass less.
@@ -108,6 +108,10 @@ class Program:
                 name = f"t{len(sums)}"
                 sums.append((type, name))
                 lines.insert(r.randrange(len(lines) + 1), f"{name} = ({type})({name} {r.choice('++-|&^')} {self.value(type, r.randrange(3))});")
+        if r.random() < 0.25:  # (a flag that a round can only set)
+            of = r.choice(self.arrays)
+            sums.append(("bool", "any"))
+            lines.insert(r.randrange(len(lines) + 1), f"any |= {self.value(of, r.randrange(2))} {r.choice(['<', '>', '==', '!='])} {self.value(of, 0)};")
         last = r.choice(self.arrays) if r.random() < 0.15 else ""
         if last:  # (what the last round had is wanted after the loop)
             sums.append((last, "last"))

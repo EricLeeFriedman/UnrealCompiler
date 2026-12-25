@@ -8045,6 +8045,65 @@ bool class_conversion_ambiguous(Sema* s, QualType from, QualType to) {
     return ambiguous;
 }
 
+int reference_from_temporary(Sema* s, const Expr& value, QualType to, bool explicit_too) {
+    const Type reference = canonical_type(s, to);
+    const Type from = canonical_type(s, value.type);
+    if (from.kind != TypeKind::Record || (reference.kind != TypeKind::LValueRef && reference.kind != TypeKind::RValueRef)) return -1;
+    const QualType wanted = canonical(s, reference.a);
+    const Type wt = canonical_type(s, wanted);
+    Temp temp = temp_begin(&s->scratch);
+    ConversionChoice* list = push_array<ConversionChoice>(&s->scratch, kMostConversions);
+    u32 count = 0;
+    if (!gather_conversions(s, from, to, explicit_too, list, &count)) {
+        temp_end(temp);
+        return -1;
+    }
+    const u32 quals = qt_quals(canonical(s, value.type));
+    const bool lvalue = value.category == kLvalue;
+    int result = 1;
+    // (An lvalue reference is first bound to what a function returns as an lvalue. An rvalue reference, or one to const where there is none
+    // such, to what is returned as an rvalue, by reference or as an object: [dcl.init.ref]/5.)
+    for (u32 pass = reference.kind == TypeKind::LValueRef ? 0 : 1; pass < 2; ++pass) {
+        u32 best = kMostConversions;
+        bool several = false;
+        for (u32 i = 0; i < count; ++i) {
+            const ConversionChoice& f = list[i];
+            const Type gives = canonical_type(s, f.gives);
+            const bool refers = gives.kind == TypeKind::LValueRef || gives.kind == TypeKind::RValueRef;
+            const QualType given = canonical(s, refers ? gives.a : f.gives);
+            const Type gt = canonical_type(s, given);
+            const bool as_lvalue = gives.kind == TypeKind::LValueRef || (refers && gt.kind == TypeKind::Function);
+            if (as_lvalue != (pass == 0) || (f.is_explicit && !explicit_too)) continue;
+            // (Of the type wanted or a class derived from it, with no more qualifiers. A number returned has none.)
+            const u32 given_quals = refers || gt.kind == TypeKind::Record ? qt_quals(given) : 0;
+            if ((given_quals & ~qt_quals(wanted)) != 0) continue;
+            bool related = (given & ~kQualMask) == (wanted & ~kQualMask);
+            if (!related && gt.kind == TypeKind::Record && wt.kind == TypeKind::Record) related = base_distance(s, Entity{gt.a, gt.d}, Entity{wt.a, wt.d}, 0) > 0;
+            if (!related) continue;
+            const u32 takes = ((f.flags & kTypeConst) ? u32{kQualConst} : 0u) | ((f.flags & kTypeVolatile) ? u32{kQualVolatile} : 0u);
+            if ((quals & ~takes) != 0 || ((f.flags & kTypeRefLValue) && !lvalue && takes != kQualConst) || ((f.flags & kTypeRefRValue) && lvalue)) continue;
+            // (A base's to the same type is hidden.)
+            bool hidden = false;
+            for (u32 k = 0; k < i; ++k) hidden = hidden || (canonical(s, list[k].gives) == canonical(s, f.gives) && (list[k].cls.decl != f.cls.decl || list[k].cls.inst != f.cls.inst));
+            if (hidden) continue;
+            const int order = best == kMostConversions ? -1 : compare_object(f.flags, list[best].flags);
+            if (order < 0) {
+                best = i;
+                several = false;
+            } else if (order == 0) {
+                const Type other = canonical_type(s, list[best].gives);
+                several = several || refers != (other.kind == TypeKind::LValueRef || other.kind == TypeKind::RValueRef);
+            }
+        }
+        if (best == kMostConversions) continue;
+        const Type gives = canonical_type(s, list[best].gives);
+        result = several ? -1 : gives.kind == TypeKind::LValueRef || gives.kind == TypeKind::RValueRef ? 0 : 1;
+        break;
+    }
+    temp_end(temp);
+    return result;
+}
+
 u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst) { return conversion_to_base(s, from, to, from_const, false, inst); }
 
 // The conversion function of `from` that returns an object of a class derived from `to`, by value.

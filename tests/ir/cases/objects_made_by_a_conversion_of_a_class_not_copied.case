@@ -1,0 +1,362 @@
+void* operator new(decltype(sizeof(0)), void*) noexcept;
+template <class T>
+T&& dv() noexcept;
+template <class T, class A>
+concept N = requires(void* p, A&& a) { ::new (p) T(static_cast<A&&>(a)); };
+template <class T, class A>
+concept F = requires(A&& a) { T(static_cast<A&&>(a)); };
+template <class T, class A>
+concept B = requires(A&& a) { T{static_cast<A&&>(a)}; };
+template <class T, class A>
+concept Z = requires(A&& a) { static_cast<T>(static_cast<A&&>(a)); };
+template <class T, class A>
+concept H = requires(void (*f)(T), A&& a) { f(static_cast<A&&>(a)); };
+template <class T>
+struct Fr {
+    operator T() const;
+};
+template <class T>
+struct Fe {
+    explicit operator T() const;
+};
+template <class T>
+struct Fx {
+    operator T&&() const;
+};
+template <class T>
+struct Fl {
+    operator T&() const;
+};
+template <class T>
+struct Fc {
+    operator const T() const;
+};
+template <class T>
+struct Fd : T {
+    operator int() const;
+};
+template <class T>
+struct Fn {
+    operator T();
+};
+struct An {
+    template <class T>
+    operator T() const;
+};
+struct S {
+    S(int);
+    S(const S&) = delete;
+};
+struct S1 {
+    explicit S1(int);
+    S1(const S1&) = delete;
+};
+struct S2 {
+    S2(const S2&) = delete;
+};
+struct S3 {
+    S3(int);
+};
+struct S4 {
+    S4(S4&&) = delete;
+};
+class S5 {
+    S5(const S5&);
+};
+struct S6 {
+    S6(S6&);
+    S6(int);
+};
+struct S7 {
+    S7(S7&&);
+    S7(const S7&) = delete;
+};
+struct S8 : S7 {
+    S7 a;
+};
+struct S9 {
+    const S2 m;
+    int k;
+};
+class Sd {
+    ~Sd();
+
+   public:
+    Sd(int);
+};
+template <class T, class A>
+int v0() {
+    return N<T, A>;
+}
+template <class T, class A>
+int v1() {
+    return F<T, A>;
+}
+template <class T, class A>
+int v2() {
+    return B<T, A>;
+}
+template <class T, class A>
+int v3() {
+    return Z<T, A>;
+}
+template <class T, class A>
+int v4() {
+    return H<T, A>;
+}
+template <class T, class A>
+int v5() {
+    return __is_constructible(T, A);
+}
+template <class T, class A>
+int v6() {
+    return __is_convertible_to(A, T);
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(v0<S, Fr<S>>());
+    told(v1<S, Fr<S>>());
+    told(v2<S, Fr<S>>());
+    told(v3<S, Fr<S>>());
+    told(v4<S, Fr<S>>());
+    told(v5<S, Fr<S>>());
+    told(v6<S, Fr<S>>());
+    told(v0<S, Fx<S>>());
+    told(v1<S, Fx<S>>());
+    told(v2<S, Fx<S>>());
+    told(v5<S, Fx<S>>());
+    told(v6<S, Fx<S>>());
+    told(v0<S, Fl<S>>());
+    told(v1<S, Fl<S>>());
+    told(v2<S, Fl<S>>());
+    told(v5<S, Fl<S>>());
+    told(v6<S, Fl<S>>());
+    told(v0<S, S>());
+    told(v1<S, S>());
+    told(v2<S, S>());
+    told(v4<S, S>());
+    told(v5<S, S>());
+    told(v6<S, S>());
+    told(v0<S1, Fr<S1>>());
+    told(v1<S1, Fr<S1>>());
+    told(v2<S1, Fr<S1>>());
+    told(v3<S1, Fr<S1>>());
+    told(v4<S1, Fr<S1>>());
+    told(v5<S1, Fr<S1>>());
+    told(v6<S1, Fr<S1>>());
+    told(v0<S1, Fx<S1>>());
+    told(v1<S1, Fx<S1>>());
+    told(v2<S1, Fx<S1>>());
+    told(v5<S1, Fx<S1>>());
+    told(v6<S1, Fx<S1>>());
+    told(v0<S1, Fl<S1>>());
+    told(v1<S1, Fl<S1>>());
+    told(v2<S1, Fl<S1>>());
+    told(v5<S1, Fl<S1>>());
+    told(v6<S1, Fl<S1>>());
+}
+static void part1() {
+    told(v0<S1, S1>());
+    told(v1<S1, S1>());
+    told(v2<S1, S1>());
+    told(v4<S1, S1>());
+    told(v5<S1, S1>());
+    told(v6<S1, S1>());
+    told(v0<S2, Fr<S2>>());
+    told(v1<S2, Fr<S2>>());
+    told(v2<S2, Fr<S2>>());
+    told(v3<S2, Fr<S2>>());
+    told(v4<S2, Fr<S2>>());
+    told(v5<S2, Fr<S2>>());
+    told(v6<S2, Fr<S2>>());
+    told(v0<S2, Fx<S2>>());
+    told(v1<S2, Fx<S2>>());
+    told(v2<S2, Fx<S2>>());
+    told(v5<S2, Fx<S2>>());
+    told(v6<S2, Fx<S2>>());
+    told(v0<S2, Fl<S2>>());
+    told(v1<S2, Fl<S2>>());
+    told(v2<S2, Fl<S2>>());
+    told(v5<S2, Fl<S2>>());
+    told(v6<S2, Fl<S2>>());
+    told(v0<S2, S2>());
+    told(v1<S2, S2>());
+    told(v2<S2, S2>());
+    told(v4<S2, S2>());
+    told(v5<S2, S2>());
+    told(v6<S2, S2>());
+    told(v0<S3, Fr<S3>>());
+    told(v1<S3, Fr<S3>>());
+    told(v2<S3, Fr<S3>>());
+    told(v3<S3, Fr<S3>>());
+    told(v4<S3, Fr<S3>>());
+    told(v5<S3, Fr<S3>>());
+    told(v6<S3, Fr<S3>>());
+    told(v0<S3, Fx<S3>>());
+    told(v1<S3, Fx<S3>>());
+    told(v2<S3, Fx<S3>>());
+    told(v3<S3, Fx<S3>>());
+}
+static void part2() {
+    told(v4<S3, Fx<S3>>());
+    told(v5<S3, Fx<S3>>());
+    told(v6<S3, Fx<S3>>());
+    told(v0<S3, Fl<S3>>());
+    told(v1<S3, Fl<S3>>());
+    told(v2<S3, Fl<S3>>());
+    told(v3<S3, Fl<S3>>());
+    told(v4<S3, Fl<S3>>());
+    told(v5<S3, Fl<S3>>());
+    told(v6<S3, Fl<S3>>());
+    told(v0<S3, S3>());
+    told(v1<S3, S3>());
+    told(v2<S3, S3>());
+    told(v3<S3, S3>());
+    told(v4<S3, S3>());
+    told(v5<S3, S3>());
+    told(v6<S3, S3>());
+    told(v0<S4, Fr<S4>>());
+    told(v1<S4, Fr<S4>>());
+    told(v2<S4, Fr<S4>>());
+    told(v3<S4, Fr<S4>>());
+    told(v4<S4, Fr<S4>>());
+    told(v5<S4, Fr<S4>>());
+    told(v6<S4, Fr<S4>>());
+    told(v0<S4, Fx<S4>>());
+    told(v1<S4, Fx<S4>>());
+    told(v2<S4, Fx<S4>>());
+    told(v5<S4, Fx<S4>>());
+    told(v6<S4, Fx<S4>>());
+    told(v0<S4, Fl<S4>>());
+    told(v1<S4, Fl<S4>>());
+    told(v2<S4, Fl<S4>>());
+    told(v5<S4, Fl<S4>>());
+    told(v6<S4, Fl<S4>>());
+    told(v0<S4, S4>());
+    told(v1<S4, S4>());
+    told(v2<S4, S4>());
+    told(v4<S4, S4>());
+    told(v5<S4, S4>());
+    told(v6<S4, S4>());
+}
+static void part3() {
+    told(v0<S5, Fr<S5>>());
+    told(v1<S5, Fr<S5>>());
+    told(v2<S5, Fr<S5>>());
+    told(v3<S5, Fr<S5>>());
+    told(v4<S5, Fr<S5>>());
+    told(v5<S5, Fr<S5>>());
+    told(v6<S5, Fr<S5>>());
+    told(v0<S5, Fe<S5>>());
+    told(v1<S5, Fe<S5>>());
+    told(v2<S5, Fe<S5>>());
+    told(v3<S5, Fe<S5>>());
+    told(v4<S5, Fe<S5>>());
+    told(v5<S5, Fe<S5>>());
+    told(v6<S5, Fe<S5>>());
+    told(v0<S5, Fx<S5>>());
+    told(v1<S5, Fx<S5>>());
+    told(v2<S5, Fx<S5>>());
+    told(v3<S5, Fx<S5>>());
+    told(v5<S5, Fx<S5>>());
+    told(v6<S5, Fx<S5>>());
+    told(v0<S5, Fl<S5>>());
+    told(v1<S5, Fl<S5>>());
+    told(v2<S5, Fl<S5>>());
+    told(v3<S5, Fl<S5>>());
+    told(v5<S5, Fl<S5>>());
+    told(v6<S5, Fl<S5>>());
+    told(v0<S5, Fc<S5>>());
+    told(v1<S5, Fc<S5>>());
+    told(v2<S5, Fc<S5>>());
+    told(v3<S5, Fc<S5>>());
+    told(v4<S5, Fc<S5>>());
+    told(v5<S5, Fc<S5>>());
+    told(v6<S5, Fc<S5>>());
+    told(v0<S5, Fn<S5>>());
+    told(v1<S5, Fn<S5>>());
+    told(v2<S5, Fn<S5>>());
+    told(v3<S5, Fn<S5>>());
+    told(v4<S5, Fn<S5>>());
+    told(v5<S5, Fn<S5>>());
+    told(v6<S5, Fn<S5>>());
+}
+static void part4() {
+    told(v0<S5, An>());
+    told(v1<S5, An>());
+    told(v2<S5, An>());
+    told(v3<S5, An>());
+    told(v4<S5, An>());
+    told(v5<S5, An>());
+    told(v6<S5, An>());
+    told(v0<S5, S5>());
+    told(v1<S5, S5>());
+    told(v2<S5, S5>());
+    told(v3<S5, S5>());
+    told(v5<S5, S5>());
+    told(v6<S5, S5>());
+    told(v0<S6, Fr<S6>>());
+    told(v1<S6, Fr<S6>>());
+    told(v2<S6, Fr<S6>>());
+    told(v3<S6, Fr<S6>>());
+    told(v4<S6, Fr<S6>>());
+    told(v5<S6, Fr<S6>>());
+    told(v6<S6, Fr<S6>>());
+    told(v0<S6, Fx<S6>>());
+    told(v1<S6, Fx<S6>>());
+    told(v2<S6, Fx<S6>>());
+    told(v5<S6, Fx<S6>>());
+    told(v6<S6, Fx<S6>>());
+    told(v0<S6, Fl<S6>>());
+    told(v1<S6, Fl<S6>>());
+    told(v2<S6, Fl<S6>>());
+    told(v3<S6, Fl<S6>>());
+    told(v4<S6, Fl<S6>>());
+    told(v5<S6, Fl<S6>>());
+    told(v6<S6, Fl<S6>>());
+    told(v0<S6, S6>());
+    told(v1<S6, S6>());
+    told(v2<S6, S6>());
+    told(v3<S6, S6>());
+    told(v5<S6, S6>());
+    told(v6<S6, S6>());
+    told(v0<S7, Fr<S7>>());
+    told(v1<S7, Fr<S7>>());
+}
+static void part5() {
+    told(v2<S7, Fr<S7>>());
+    told(v3<S7, Fr<S7>>());
+    told(v4<S7, Fr<S7>>());
+    told(v5<S7, Fr<S7>>());
+    told(v6<S7, Fr<S7>>());
+    told(v0<S7, Fx<S7>>());
+    told(v1<S7, Fx<S7>>());
+    told(v2<S7, Fx<S7>>());
+    told(v3<S7, Fx<S7>>());
+    told(v4<S7, Fx<S7>>());
+    told(v5<S7, Fx<S7>>());
+    told(v6<S7, Fx<S7>>());
+    told(v0<S7, Fl<S7>>());
+    told(v1<S7, Fl<S7>>());
+    told(v2<S7, Fl<S7>>());
+    told(v5<S7, Fl<S7>>());
+    told(v6<S7, Fl<S7>>());
+    told(v0<S7, S7>());
+    told(v1<S7, S7>());
+    told(v2<S7, S7>());
+    told(v3<S7, S7>());
+    told(v4<S7, S7>());
+    told(v5<S7, S7>());
+    told(v6<S7, S7>());
+}
+int run() {
+    part0();
+    part1();
+    part2();
+    part3();
+    part4();
+    part5();
+    return static_cast<int>(answers);
+}

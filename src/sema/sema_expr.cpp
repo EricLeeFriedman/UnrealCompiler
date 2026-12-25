@@ -241,6 +241,7 @@ static bool cast_by_unusable(Typer* t, const Expr& value, QualType to) {
 static bool constructor_barred(Typer* t, const OverloadResult& r) {
     if (r.kind != Overload::Chosen) return false;
     if (constructor_usable(t->s, r) == 0) return true;
+    if (made_by_conversion(t->s, r)) return member_access_denied(t, r.converter, 0);
     return (r.decl != 0 && r.implicit == kImplicitNone && member_access_denied(t, r.decl, 0)) || (r.hidden_maker != 0 && member_access_denied(t, r.hidden_maker, 0));
 }
 

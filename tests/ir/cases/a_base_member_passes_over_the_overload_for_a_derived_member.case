@@ -1,0 +1,11 @@
+// "h<&A::a>" has no match in the template of "int D::*": the converted constant expression does not convert it.
+struct A { int a = 3; int b = 4; };
+struct D : A { int d = 5; };
+template <int D::* M> int h(D& d, int) { return d.*M + 100; }
+template <int A::* M> int h(D& d, long) { return d.*M + 200; }
+template <int D::* M> int g(D& d) { return d.*M; }
+constexpr int D::* K = &A::b;
+int run() {
+    D d;
+    return h<&A::a>(d, 0) * 10000 + h<&D::d>(d, 0) * 100 + g<K>(d) * 10 + g<static_cast<int D::*>(&A::a)>(d);
+}

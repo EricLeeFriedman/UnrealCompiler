@@ -1068,6 +1068,14 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 *why = Why::Substitution;
                 return false;
             }
+            if (in.reserved == kArgMember && type != 0 && in.type != 0 && !is_unresolved(s, type) && !is_unresolved(s, in.type) &&
+                canonical_type(s, type).kind == TypeKind::MemberPointer && canonical_type(s, in.type).kind == TypeKind::MemberPointer &&
+                (canonical(s, canonical_type(s, type).b) & ~kQualMask) != (canonical(s, canonical_type(s, in.type).b) & ~kQualMask) && !same_member_pointer(s, type, in.type)) {
+                // One class's member for another's: a converted constant expression does not convert it, "&A::m" of a base A
+                // for "int D::*" ([expr.const]).
+                *why = Why::Substitution;
+                return false;
+            }
             if ((in.reserved == 0 || in.reserved == kArgFloating) && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record) {
                 // A number for a parameter of class type: the object its constructor makes of it.
                 TArg made = {};
@@ -5868,8 +5876,9 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
         }
         if (param_kind == DeclKind::TemplateValueParam && written[i].kind == ArgKind::Value &&
-            (written[i].reserved == kArgLambda || (written[i].reserved == kArgObject && canonical_type(s, written[i].type).kind == TypeKind::Closure))) {
-            // A lambda's closure, or the pointer to a function it converts to: as the parameter's type has it.
+            (written[i].reserved == kArgLambda || written[i].reserved == kArgMember || (written[i].reserved == kArgObject && canonical_type(s, written[i].type).kind == TypeKind::Closure))) {
+            // A lambda's closure, or the pointer to a function it converts to, and a data member's pointer: as the
+            // parameter's type has it.
             Why why = Why::None;
             if (!convert_arg(s, tmpl, parent, d.params[i], d.slots, i, written[i], &d.slots[i], &why)) return 0;
             if (d.slots[i].kind == ArgKind::Dependent) return -1;

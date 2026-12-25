@@ -192,6 +192,9 @@ for the frontend and 36 modules for the optimizer and code generator, with ident
 | none | 14.4 s | 20.4 s |
 | of our public files, as the package has it | 13.3 s (−7%) | 19.3 s (−6%) |
 
+With the checks that `ucc.exe` makes of source files (`--check-sources`), which the training makes too, the same 14 files
+took 18.1 s without the profile and 16.1 s with it (−11%).
+
 Training on nine engine unity files instead gave the frontend 9%, against 8% for our public files in the same run.
 `-march=x86-64-v3` (AVX2) on top gained 1.5% with gcc, within the noise, so build.py leaves it out.
 

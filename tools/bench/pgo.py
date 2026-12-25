@@ -8,7 +8,7 @@ This is how the published package is built (.github/workflows/ci.yml). On Window
 pgo-msvc.bat run it in a Visual Studio x64 environment.
 
 1. Builds ucc-frontend and ucc-backend with link-time optimization and --pgo generate: instrumented.
-2. Compiles the training files with them: the frontend with --ir, the backend with --opt. Without --jobs these are
+2. Compiles the training files with them: the frontend with --ir and ucc.exe's checks, the backend with --opt. Without --jobs these are
    public files that are here anyway, so every release records its own profile, of the code it is made from: half of our own
    sources, the cases of tests/ir/cases, and pgo_training.cpp, which has what our sources do not (the standard library's
    classes, exceptions, virtual functions), once from a precompiled header's image. INCLUDE has the headers' folders, as a
@@ -143,7 +143,7 @@ def main() -> int:
         jobs = work / f"jobs{n}.txt"
         jobs.write_text("\n".join(line for line, _ in items) + "\n", encoding="utf-8")
         root = ["--windows-root", args.windows_root] if args.windows_root else []
-        good = len(re.findall(r"^job .* errors 0$", execute([frontend, "--jobs", jobs, "--ir", *flags, *root]), re.M))
+        good = len(re.findall(r"^job .* errors 0$", execute([frontend, "--jobs", jobs, "--ir", "--check-sources", *flags, *root]), re.M))
         for line, optimized in items:
             module = Path(line.split("\t")[-1] + ".ll")
             if optimized and module.exists():

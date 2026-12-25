@@ -26,3 +26,11 @@ void Free() {
 struct FMember {
     void Go() { auto F = [this] {}; }
 };
+struct FFail { FFail(); FFail(FFail&&); FFail(const FFail&) = delete; };
+template<class T> struct TResult { TResult(FFail); TResult(const T&); };
+TResult<int> Try(bool Early) {
+    auto First = FFail();
+    if (Early) return First;
+    FFail Second;
+    return (Second);
+}

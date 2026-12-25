@@ -11703,10 +11703,13 @@ static void report_class_not_made(Typer* t, QualType to, u32 value_node, const E
         return;
     }
     if (expr_converts(s, value, canonical(s, to) & ~kQualMask) != 0) return;
-    // ("return x;" of a local or a parameter is first taken as an rvalue, [class.copy.elision].)
-    const u32 named = s->p->nodes.data[value_node].kind == NodeKind::Name ? s->p->nodes.data[value_node].ref : 0;
+    // ("return x;" and "return (x);" of a local or a parameter is first taken as an rvalue, [class.copy.elision]: one declared
+    // "auto" too.)
+    u32 inner = value_node;
+    while (s->p->nodes.data[inner].kind == NodeKind::Paren && s->p->nodes.data[inner].first != 0) inner = s->p->nodes.data[inner].first;
+    const u32 named = s->p->nodes.data[inner].kind == NodeKind::Name ? s->p->nodes.data[inner].ref : 0;
     const QualType held = returned && named != 0 ? decl_type(s, named, 0) : 0;
-    if (held != 0 && !is_unresolved(s, held) && canonical_type(s, held).kind != TypeKind::LValueRef && value.category == kLvalue) {
+    if (held != 0 && (is_unresolved(s, held) || canonical_type(s, held).kind != TypeKind::LValueRef) && value.category == kLvalue) {
         Expr moved = value;
         moved.category = kXvalue;
         if (expr_converts(s, moved, canonical(s, to) & ~kQualMask) != 0) return;

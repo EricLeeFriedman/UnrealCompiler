@@ -5862,6 +5862,7 @@ static bool declared_static(Sema* s, u32 fn) {
     return any;
 }
 
+static void report_uncalled_member(Typer* t, const Node& n, u32 decl);
 static void report_this_uncaptured(Typer* t, const Node& n, u32 decl) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -6046,6 +6047,11 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     report_enclosing_local(t, n, decl);
     report_uncaptured(t, n, decl);
     report_this_uncaptured(t, n, decl);
+    // ("if (IsDead)" in a member function: a member function named alone and not called.)
+    if (named_kind == DeclKind::Function && n.kind == NodeKind::Name && (n.extra == 0 || n.extra == n.tok) && !tok_is(t->s, n.tok - 1, Tok::Amp)) {
+        const u32 home = t->s->p->decls.data[decl].scope;
+        if (home != 0 && t->s->p->scopes.data[home].kind == ScopeKind::Class && !(t->s->p->decls.data[decl].flags & kDeclFriend)) report_uncalled_member(t, n, decl);
+    }
     t->use_tok = n.tok;
     Expr named = decl_expr(t, decl, inst, depth);
     t->use_tok = 0;
@@ -7351,8 +7357,9 @@ static void report_arrow_on_object(Typer* t, const Node& n, u32 depth) {
     u32 found = 0;
     u32 found_inst = 0;
     Why why = Why::None;
-    if (c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void) ||
-        (plain_class(s, object.type) && lookup_in_class(s, c.a, c.d, kNameOperatorTok + static_cast<u32>(Tok::Arrow), &found, &found_inst, &why, 0) == Found::No)) {
+    // (A pointer to a pointer, "c->m" of "UComp**", has no members either.)
+    if (c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void) || (c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Pointer) ||
+        ((plain_class(s, object.type) || (c.kind == TypeKind::Record && c.d != 0 && class_defined(s, c.a, c.d) && !(s->insts.data[c.d].flags & (kInstDependent | kInstRaw)))) && lookup_in_class(s, c.a, c.d, kNameOperatorTok + static_cast<u32>(Tok::Arrow), &found, &found_inst, &why, 0) == Found::No)) {
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ArrowOnObject);
     }
 }

@@ -108,8 +108,8 @@ def main(frontend, work):
     (work / "h.job").write_text(head + "main headers.cxx\n" + pre + "pack 8\n")
     (work / "h.txt").write_text("%s/h.job\t%s/h\n" % (w, w))
     code, out, err = call("--jobs", w + "/h.txt", "--ir", "--check-sources", "-Wshadow", "-Wunused-variable", "-Wunused-parameter", "-Wunused-but-set-variable")
-    if not has(out, r"headers\.cxx\(3\)") or has(out, r"headers\.h\("):
-        fail("--check-sources should warn of headers.cxx line 3 and of nothing in headers.h:\n" + out + err)
+    if not has(out, r"headers\.cxx\(4\)") or not has(out, r"included\.cpp\(2\)") or has(out, r"headers\.h\("):
+        fail("--check-sources should warn of headers.cxx line 4 and included.cpp line 2, and of nothing in headers.h:\n" + out + err)
 
     # --pch-types with the image: the module goes over only the prefix's declarations the image
     # lists, debug information or not. The code is the same, and what main.cpp uses is described.

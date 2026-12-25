@@ -6886,6 +6886,8 @@ u32 member_qualifier_start(Sema* s, u32 after) {
 static u32 closure_param_count(const Typer* t, QualType closure);
 
 static bool range_has_member(Sema* s, const Expr& over, Str word);
+static void report_captures(Typer* t, u32 lambda);
+static void report_declared_returns(Typer* t, Typer* body, u32 lambda);
 
 namespace {
 
@@ -15701,6 +15703,8 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     QualType first = 0;
                     report_return_types(s, &inside_body, n.last, &first, 0);
                 }
+                report_captures(t, node);
+                report_declared_returns(t, &inside_body, node);
             }
             if (t->function != 0 && s->lambda_functions.find(node) == nullptr) {
                 // (The function it is written in: a variable's initializer is typed as the
@@ -24624,6 +24628,70 @@ static void check_definition_complete(Sema* s, u32 decl) {
         if (c.a != 0 && !decl_is_dependent(s, c.a) && class_is_abstract(s, canonical(s, type_record(s, tag_key(s, c.a), c.d)) & ~kQualMask)) {
             sema_report(s, p->decls.data[param].tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
         }
+    }
+}
+
+// "[] () -> T { return x; }": each value returned converts to the type written, as a function's does.
+static void report_declared_returns(Typer* t, Typer* body, u32 lambda) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Node n = p->nodes.data[lambda];
+    u32 tok = skip_group(s, n.tok, p->toks.count);
+    if (tok_is(s, tok, Tok::LParen)) tok = skip_group(s, tok, p->toks.count);
+    const u32 limit = p->nodes.data[n.last].tok;
+    while (tok < limit && !tok_is(s, tok, Tok::Arrow)) ++tok;
+    if (tok >= limit) return;
+    for (u32 k = tok; k < limit; ++k) {
+        if (kw_at(s, k) == Kw::auto_ || kw_at(s, k) == Kw::decltype_) return;
+    }
+    const QualType made = closure_result(t, lambda);
+    if (made == 0 || is_unresolved(s, made)) return;
+    const Type r = canonical_type(s, made);
+    if (r.kind == TypeKind::Record || r.kind == TypeKind::Enum || r.kind == TypeKind::Pointer) check_return_values(s, body, made, n.last, 0);
+}
+
+// What a lambda's captures may not be: one name twice, "[x, x]"; a copy beside "=" or a reference beside
+// "&"; a variable of no automatic storage, "[g]" of a global or a static.
+static void report_captures(Typer* t, u32 lambda) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const u32 open = p->nodes.data[lambda].tok;
+    const u32 end = skip_group(s, open, p->toks.count);
+    u32 seen[32] = {};
+    u32 count = 0;
+    Tok by_default = Tok::None;
+    for (u32 tok = open + 1; tok + 1 < end; ++tok) {
+        // (Each capture: up to the next comma of the introducer's own.)
+        u32 next = tok;
+        while (next + 1 < end && !tok_is(s, next, Tok::Comma)) {
+            const Tok k = tok_at(s, next).kind;
+            next = k == Tok::LParen || k == Tok::LBrace || k == Tok::LSquare ? skip_group(s, next, end) : next + 1;
+        }
+        const bool amp = tok_is(s, tok, Tok::Amp);
+        const u32 name = amp || tok_is(s, tok, Tok::Ellipsis) ? tok + 1 : tok;
+        if (tok == open + 1 && next == tok + 1 && (amp || tok_is(s, tok, Tok::Equal))) {
+            by_default = tok_at(s, tok).kind;
+        } else if (name < next) {
+            const PpToken& word = tok_at(s, name);
+            if (word.kind == Tok::Identifier && word.reserved == 0) {
+                const bool simple = next == name + 1 || (next == name + 2 && tok_is(s, name + 1, Tok::Ellipsis));
+                bool wrong = false;
+                for (u32 i = 0; i < count; ++i) wrong = wrong || seen[i] == word.ident;
+                if (count < 32) seen[count++] = word.ident;
+                if (simple) {
+                    wrong = wrong || (by_default == Tok::Amp && amp) || (by_default == Tok::Equal && !amp);
+                    const u32 decl = p->tok_ref.data[name];
+                    if (decl != 0 && decl < p->decls.count && p->decls.data[decl].kind == DeclKind::Var) {
+                        const Decl& d = p->decls.data[decl];
+                        const ScopeKind home = p->scopes.data[d.scope].kind;
+                        wrong = wrong || home == ScopeKind::Namespace || has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_);
+                    }
+                }
+                if (wrong) sema_report(s, name, DiagSeverity::Error, DiagCode::BadCapture);
+            }
+        }
+        if (next + 1 >= end) break;
+        tok = next;
     }
 }
 

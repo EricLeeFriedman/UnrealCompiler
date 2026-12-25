@@ -872,6 +872,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::NoRange: return "there is no \"begin\" for a range-based for over this";
         case DiagCode::BindingCount: return "the number of names does not match the parts of what is decomposed";
         case DiagCode::TemplateArguments: return "the template cannot take these arguments";
+        case DiagCode::BadCapture: return "this cannot be captured, or is captured twice";
         case DiagCode::ObjectNotAllowed: return "the member function's const, volatile, '&' or '&&' qualifiers do not allow this object";
         case DiagCode::ValueReturnedFromVoid: return "a value is returned from a function that returns none";
         case DiagCode::FieldWithoutObject: return "a member that is not static is named where there is no object";

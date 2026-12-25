@@ -1038,7 +1038,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::BoolNegatedBitwise: return "\"~\" of a bool is never false; \"!\" was likely meant";
         case DiagCode::DeleteIncomplete: return "delete of a pointer to void or to a class that is not defined";
         case DiagCode::SelfMove: return "a variable moved into itself";
-        case DiagCode::EmptyBody: return "a \";\" alone as the body of an \"if\" or \"switch\"";
+        case DiagCode::EmptyBody: return "a \";\" alone as the body of an \"if\", \"switch\" or loop";
         case DiagCode::DanglingElse: return "an else that can be read as belonging to either of two ifs";
         case DiagCode::FallsOffEnd: return "a function that returns a value can reach its end without returning one";
         case DiagCode::ReturnWithoutValue: return "a return statement with no value in a function that does not return void";

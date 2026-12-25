@@ -156,6 +156,11 @@ bool inst_complete(Sema* s, u32 inst, Why* why);
 bool class_pattern(Sema* s, u32 decl, u32 inst, u32* def, u32* member_inst, Why* why);
 // Whether the type is, or is an array of, a class the translation unit never defines.
 bool never_defined_class(Sema* s, QualType type);
+// Whether "sizeof(type)", or with `align` "alignof(type)", is certainly ill-formed in C++: void, a function, an array of unknown bound or a
+// class never defined, or a reference to one.
+bool type_has_no_size(Sema* s, QualType type, bool align);
+// Whether the expression at `node` is a variable's name, "extern int a[];", which another declaration may give its bound.
+bool variable_with_bound_elsewhere(const Parser* p, u32 node);
 // A class written "template <> struct A<int>": a specialization with no parameters of its own,
 // outside every template.
 bool is_explicit_specialization(const Sema* s, u32 class_decl);
@@ -208,6 +213,8 @@ u32 param_constraint_word(const Sema* s, u32 param, u32* args = nullptr, u32* ar
 // is `a`, 1 if `b` ([temp.func.order]: it is the more constrained). 0 otherwise, or where both
 // have constraints (which subsumes which is not worked out).
 int function_template_constraint_order(Sema* s, u32 a, u32 b, u32 argc);
+// Whether the first `argc` parameters of two function templates are each deduced from the other's, and refer alike.
+bool function_templates_alike(Sema* s, u32 a, u32 b, u32 argc);
 // Whether two function templates are certainly as specialized as each other for a call with
 // `argc` arguments: each deducible from the other, and neither more constrained.
 bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc);
@@ -279,6 +286,10 @@ bool find_base_packs(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u3
 // Makes element `index` of each of those packs what the pack's name stands for, until pack_end.
 void pack_begin(Sema* s, const u32* packs, u32 found, Env env, u32 index);
 void pack_end(Sema* s, u32 found);
+// Whether each of `packs` is bound to arguments that end with another pack's expansion, "X..." given to an alias's "A...", and to as many
+// before it (*leading). forwarded_begin then has each stand for that expansion's pattern, until pack_end.
+bool packs_forwarded(Sema* s, const u32* packs, u32 found, Env env, u32* leading);
+void forwarded_begin(Sema* s, const u32* packs, u32 found, Env env);
 // The elements of packs being expanded, put aside while another declaration's initializer is
 // read: it is not in that expansion, and expands the packs it names itself. packs_aside_end puts
 // them back.

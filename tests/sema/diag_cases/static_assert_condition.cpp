@@ -2,7 +2,7 @@
 void take(int*);
 constexpr int one() { return 1; }
 static_assert(one() == 1);
-static_assert(sizeof(take) > 0);
+static_assert(sizeof(take(nullptr), 0) > 0);
 static_assert((take(1), true)); // error
 struct S {
     static_assert((take(2.5), true)); // error

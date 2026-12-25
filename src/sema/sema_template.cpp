@@ -1552,7 +1552,7 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
             return deduce_type(d, pt.a, at.a, depth + 1);
         }
         case TypeKind::MemberPointer:
-            return at.kind == TypeKind::MemberPointer && pq == aq && deduce_type(d, pt.a, at.a, depth + 1) && deduce_type(d, pt.b, at.b, depth + 1);
+            return at.kind == TypeKind::MemberPointer && pq == aq && deduce_type(d, pt.a, at.a, depth + 1) && deduce_type(d, pt.b & ~kQualMask, at.b, depth + 1);
         case TypeKind::Function: {
             const u16 mask = kTypeVariadic | kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue;
             if (at.kind != TypeKind::Function || ((at.flags ^ pt.flags) & mask) != 0) return false;
@@ -2050,31 +2050,60 @@ bool better_spec(Sema* s, const Match& m, const Match& best) {
     return defined == best_defined && spec_written_noexcept(s, best.spec) && !spec_written_noexcept(s, m.spec);
 }
 
-// Whether a partial specialization's arguments are each a type parameter or builtin type with any pointers, a
-// reference and qualifiers around it, and nothing constrains its parameters.
-static bool spec_is_plain(Sema* s, const Match& m) {
-    if (leading_requires(s, m.spec) != 0) return false;
-    Deduction d = {};
-    deduction_begin(s, &d, m.spec);
-    for (u32 i = 0; i < d.count; ++i) {
-        if (is_constrained_param(s, d.params[i])) return false;
-    }
-    for (u32 i = 0; i < m.pattern.count; ++i) {
-        const TArg& arg = s->targs.data[m.pattern.first + i];
-        if (arg.kind != ArgKind::Type) return false;
-        Type t = canonical_type(s, arg.type);
-        for (u32 steps = 0; steps < 32 && (t.kind == TypeKind::Pointer || t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef); ++steps) {
-            t = canonical_type(s, t.a);
+bool type_is_told(Sema* s, QualType type, u32 depth);
+
+// Whether nothing in a template argument is an expression or a member of a parameter, so that a deduction from it, or of it, that fails has
+// really failed.
+static bool arg_is_told(Sema* s, TArg arg, u32 depth) {
+    switch (arg.kind) {
+        case ArgKind::Type: return type_is_told(s, arg.type, depth + 1);
+        case ArgKind::Value: case ArgKind::ValueParam: case ArgKind::Template: return true;
+        case ArgKind::Expansion: return arg_is_told(s, s->targs.data[arg.value], depth + 1);
+        case ArgKind::Pack: {
+            bool told = depth <= 32;
+            for (u32 i = 0; i < pack_count(arg) && told; ++i) told = arg_is_told(s, s->targs.data[pack_first(arg) + i], depth + 1);
+            return told;
         }
-        if (t.kind != TypeKind::Param && t.kind != TypeKind::Builtin) return false;
+        default: return false;
     }
-    return true;
+}
+
+bool type_is_told(Sema* s, QualType type, u32 depth) {
+    if (type == 0 || depth > 32) return false;
+    if (!is_unresolved(s, type)) return true;
+    const Type t = canonical_type(s, type);
+    switch (t.kind) {
+        case TypeKind::Param: return true;
+        case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array: case TypeKind::PackExpansion: return type_is_told(s, t.a, depth + 1);
+        case TypeKind::DependentArray: return t.b != 0 && type_is_told(s, t.a, depth + 1);
+        case TypeKind::MemberPointer: return type_is_told(s, t.a, depth + 1) && type_is_told(s, t.b, depth + 1);
+        case TypeKind::Function: {
+            bool told = !(t.flags & kTypeNoexceptParam) && type_is_told(s, t.a, depth + 1);
+            for (u32 i = 0; i < t.c && told; ++i) told = type_is_told(s, s->type_lists.data[t.b + i], depth + 1);
+            return told;
+        }
+        case TypeKind::Record: {
+            if (t.d == 0) return false;
+            const Inst in = s->insts.data[t.d];
+            bool told = in.parent == 0;
+            for (u32 i = 0; i < in.arg_count && told; ++i) told = arg_is_told(s, s->targs.data[in.first_arg + i], depth + 1);
+            return told;
+        }
+        default: return false;
+    }
+}
+
+// Whether a partial specialization's arguments are all told.
+static bool spec_is_told(Sema* s, const Match& m) {
+    bool told = true;
+    for (u32 i = 0; i < m.pattern.count && told; ++i) told = arg_is_told(s, s->targs.data[m.pattern.first + i], 0);
+    return told;
 }
 
 // Whether of two specializations that match neither is certainly the more specialized: neither can be deduced from
-// the other, told only of those plain enough that a deduction that fails has really failed.
+// the other, which decides before their constraints do.
 static bool specs_surely_tied(Sema* s, const Match& a, const Match& b) {
-    return spec_is_plain(s, a) && spec_is_plain(s, b) && !at_least_as_specialized(s, a, b) && !at_least_as_specialized(s, b, a);
+    return spec_is_told(s, a) && spec_is_told(s, b) && !at_least_as_specialized(s, a, b) && !at_least_as_specialized(s, b, a);
 }
 
 // The instance the qualifier of `member`, "template <> struct A<int>::N", names; 0 if it names none.
@@ -2262,11 +2291,17 @@ static QualType with_pattern_pointee_quals(Sema* s, QualType pattern, QualType f
 }
 
 // `from` with the qualifiers `pattern` has added, level by level through pointers, [conv.qual]:
-// below a level that gains one, each level above must be const. 0 where that does not hold.
+// below a level that gains one, each level above must be const. 0 where that does not hold. (An array is no level: its qualifiers
+// are its elements'. A function has none.)
 static QualType with_pattern_quals(Sema* s, QualType from, QualType pattern, u32 depth) {
     const Type ft = canonical_type(s, from);
     const Type pt = canonical_type(s, pattern);
     u32 quals = qt_quals(canonical(s, pattern)) | qt_quals(canonical(s, from));
+    if (ft.kind == TypeKind::Function) return canonical(s, from);
+    if (depth <= 8 && ft.kind == TypeKind::Array && (pt.kind == TypeKind::Array || pt.kind == TypeKind::DependentArray)) {
+        const QualType element = with_pattern_quals(s, ft.a, pt.a, depth + 1);
+        return element != 0 ? type_array(s, element, ft.b, (ft.flags & kTypeIncomplete) != 0) : 0;
+    }
     if (depth > 8 || ft.kind != TypeKind::Pointer || pt.kind != TypeKind::Pointer) return canonical(s, from) | quals;
     QualType inner = with_pattern_quals(s, ft.a, pt.a, depth + 1);
     if (inner == 0 || (inner != canonical(s, ft.a) && !(quals & kQualConst))) return 0;
@@ -2346,9 +2381,10 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
     const Type ppt = type_of(s, pattern);
     const Type fpt = type_of(s, from);
     if (ppt.kind == TypeKind::Pointer && fpt.kind == TypeKind::Pointer) {
-        // "const T*" from "int*". (Not from a pointer to a function, whose type takes no "const", CWG 1584.)
-        QualType pointee = canonical(s, fpt.a) | (type_of(s, canonical(s, fpt.a)).kind == TypeKind::Function ? 0 : qt_quals(canonical(s, ppt.a)));
-        if (deduce_type(d, pattern, type_pointer(s, pointee) | qt_quals(from), 0)) return true;
+        // "const T*" from "int*", "const T* const*" from "int**" and "const T (*)[3]" from "int (*)[3]". (Not from a pointer to a
+        // function, whose type takes no "const", CWG 1584.)
+        const QualType pointee = with_pattern_quals(s, fpt.a, ppt.a, 0);
+        if (pointee != 0 && deduce_type(d, pattern, type_pointer(s, pointee) | qt_quals(from), 0)) return true;
         std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
     }
     if (ppt.kind == TypeKind::MemberPointer && fpt.kind == TypeKind::MemberPointer && qt_quals(canonical(s, ppt.a)) != 0) {
@@ -4993,6 +5029,8 @@ static bool same_by_position(Sema* s, QualType x, QualType y, const Deduction& d
 // Whether results `x` and `y` of two function templates are certainly different types: each a builtin type or a parameter of the
 // template, or made of pointers and references to one, and not alike by position.
 static bool certainly_other(Sema* s, QualType x, QualType y, const Deduction& da, const Deduction& db) {
+    // (Or no type of the two names a parameter.)
+    if (x != 0 && y != 0 && !is_unresolved(s, x) && !is_unresolved(s, y)) return canonical(s, x) != canonical(s, y);
     const QualType sides[2] = {x, y};
     for (const QualType side : sides) {
         Type c = side != 0 ? canonical_type(s, side) : Type{};
@@ -5023,7 +5061,7 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
     if (!same_template_params(s, a, b)) return false;
     // (Member function templates that differ in "const", "volatile", "&" or "&&" after their
     // parameters are overloads, not one template declared twice.)
-    const u16 qualifiers = kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue;
+    const u16 qualifiers = kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue | kTypeVariadic;
     if ((at.flags & qualifiers) != (bt.flags & qualifiers)) return false;
     Deduction da = {};
     Deduction db = {};
@@ -5212,20 +5250,13 @@ static bool constraint_has_own_atom(const Sema* s, u32 node, u32 depth) {
     return n.kind != NodeKind::Name;
 }
 
-// Whether the first `argc` parameter types of function `fn`, as written, are each a type parameter or builtin type
-// with any pointers, a reference and qualifiers around it.
-static bool parameters_are_plain(Sema* s, u32 fn, u32 argc) {
-    QualType written = decl_type_written(s, fn);
+// Whether the first `argc` parameter types of function `fn`, as written, are each told: see type_is_told.
+static bool parameters_are_told(Sema* s, u32 fn, u32 argc) {
+    const QualType written = decl_type_written(s, fn);
     const Type ft = written != 0 ? canonical_type(s, written) : Type{};
-    if (ft.kind != TypeKind::Function || ft.c < argc || (ft.flags & kTypeVariadic)) return false;
-    for (u32 i = 0; i < argc; ++i) {
-        Type t = canonical_type(s, s->type_lists.data[ft.b + i]);
-        for (u32 steps = 0; steps < 32 && (t.kind == TypeKind::Pointer || t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef); ++steps) {
-            t = canonical_type(s, t.a);
-        }
-        if (t.kind != TypeKind::Param && t.kind != TypeKind::Builtin) return false;
-    }
-    return true;
+    bool told = ft.kind == TypeKind::Function && ft.c >= argc;
+    for (u32 i = 0; i < argc && told; ++i) told = type_is_told(s, s->type_lists.data[ft.b + i], 0);
+    return told;
 }
 
 bool names_undeduced(Deduction* d, QualType t, u32 depth);
@@ -5267,6 +5298,33 @@ static bool value_type_may_order(Sema* s, Deduction* d, u32 fn, u32 argc) {
     return false;
 }
 
+// Whether two function templates are not compared by their constraints, [temp.func.order]/6: their parameters, the template's or the
+// function's, differ in number, kind or type ("f(T)" and "f(T&&)"), so that neither is the more specialized whatever is required.
+static bool constraints_not_compared(Sema* s, u32 a_fn, const Deduction* da, u32 b_fn, const Deduction* db) {
+    const Parser* p = s->p;
+    if (da->count != db->count) return true;
+    for (u32 i = 0; i < da->count; ++i) {
+        const Decl& x = p->decls.data[da->params[i]];
+        const Decl& y = p->decls.data[db->params[i]];
+        if (x.kind != y.kind || (x.flags & kDeclPack) != (y.flags & kDeclPack)) return true;
+    }
+    const Type at = canonical_type(s, decl_type_written(s, a_fn));
+    const Type bt = canonical_type(s, decl_type_written(s, b_fn));
+    if (at.c != bt.c) return true;
+    for (u32 i = 0; i < at.c; ++i) {
+        const QualType x = canonical(s, s->type_lists.data[at.b + i]);
+        const QualType y = canonical(s, s->type_lists.data[bt.b + i]);
+        if (x == y) continue;
+        if (!is_unresolved(s, x) || !is_unresolved(s, y)) return true;
+        const Type xt = type_of(s, x);
+        const Type yt = type_of(s, y);
+        const bool x_refers = xt.kind == TypeKind::LValueRef || xt.kind == TypeKind::RValueRef;
+        const bool y_refers = yt.kind == TypeKind::LValueRef || yt.kind == TypeKind::RValueRef;
+        if ((x_refers || y_refers) && (xt.kind != yt.kind || qt_quals(canonical(s, xt.a)) != qt_quals(canonical(s, yt.a)))) return true;
+    }
+    return false;
+}
+
 bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     const Parser* p = s->p;
     u32 a_fn = p->decls.data[a].target;
@@ -5276,16 +5334,15 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     const bool from_b = deducible_from(s, a, b, argc);
     const bool from_a = deducible_from(s, b, a, argc);
     // (Each deducible from the other, or neither: "f(T*, U)" and "f(T, U*)". Neither is only told where every
-    // parameter type is made of the template's parameters, pointers, references and builtin types, so that a
-    // deduction that fails has really failed.)
+    // parameter type is told, so that a deduction that fails has really failed.)
     // (Or one is, but for a parameter whose reference is the more qualified in the other: see function_template_order. The one that is not is
-    // told by parameters the other has that are plain.)
+    // told by the other's parameters.)
     if (from_a != from_b) {
-        if (function_template_order(s, a, b, argc) != 0 || !parameters_are_plain(s, from_b ? a_fn : b_fn, argc)) return false;
+        if (function_template_order(s, a, b, argc) != 0 || !parameters_are_told(s, from_b ? a_fn : b_fn, argc)) return false;
     } else if (reference_qualifier_order(s, a, b, argc) != 0) {
         return false;
     }
-    if (!from_a && !from_b && (!parameters_are_plain(s, a_fn, argc) || !parameters_are_plain(s, b_fn, argc))) return false;
+    if (!from_a && !from_b && (!parameters_are_told(s, a_fn, argc) || !parameters_are_told(s, b_fn, argc))) return false;
     Deduction da = {};
     Deduction db = {};
     deduction_begin(s, &da, a);
@@ -5314,6 +5371,7 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
         }
     }
     if (value_type_may_order(s, &da, a_fn, argc) || value_type_may_order(s, &db, b_fn, argc)) return false;
+    if (!(from_a && from_b) || constraints_not_compared(s, a_fn, &da, b_fn, &db)) return true;
     if (constrained) return function_constraints_apart(s, a_fn, &da, b_fn, &db);
     // Neither constrained, or each by a requires-clause with a part of its own, which the
     // other's does not imply.
@@ -5336,16 +5394,10 @@ int function_template_constraint_order(Sema* s, u32 a, u32 b, u32 argc) {
     Deduction db = {};
     deduction_begin(s, &da, a);
     deduction_begin(s, &db, b);
-    if (da.count != db.count) return 0;
-    // (Nor are two compared by their constraints of which one has more parameters, "f(T)" and "f(T, int = 0)", [temp.func.order]/6.)
-    if (canonical_type(s, decl_type_written(s, a_fn)).c != canonical_type(s, decl_type_written(s, b_fn)).c) return 0;
+    if (constraints_not_compared(s, a_fn, &da, b_fn, &db)) return 0;
     bool a_constrained = leading_requires(s, a_fn) != 0 || trailing_requires(s, a_fn) != 0;
     bool b_constrained = leading_requires(s, b_fn) != 0 || trailing_requires(s, b_fn) != 0;
     for (u32 i = 0; i < da.count; ++i) {
-        // (Template heads alike but for their constraints: parameters of the same kinds.)
-        const Decl& x = p->decls.data[da.params[i]];
-        const Decl& y = p->decls.data[db.params[i]];
-        if (x.kind != y.kind || (x.flags & kDeclPack) != (y.flags & kDeclPack)) return 0;
         a_constrained = a_constrained || is_constrained_param(s, da.params[i]);
         b_constrained = b_constrained || is_constrained_param(s, db.params[i]);
     }
@@ -5353,6 +5405,10 @@ int function_template_constraint_order(Sema* s, u32 a, u32 b, u32 argc) {
     if (!deducible_from(s, a, b, argc) || !deducible_from(s, b, a, argc) || reference_qualifier_order(s, a, b, argc) != 0) return 0;
     if (a_constrained && b_constrained) return function_constraints_order(s, a_fn, &da, b_fn, &db);
     return a_constrained ? -1 : 1;
+}
+
+bool function_templates_alike(Sema* s, u32 a, u32 b, u32 argc) {
+    return deducible_from(s, a, b, argc) && deducible_from(s, b, a, argc) && reference_qualifier_order(s, a, b, argc) == 0;
 }
 
 int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap) {
@@ -6556,7 +6612,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             bool null = actual.is_null || (given_kind == TypeKind::Builtin && canonical_type(s, actual.type).builtin == Builtin::NullPtr);
             if (wanted_kind == TypeKind::Pointer && !null && (given_kind == TypeKind::Record || given_kind == TypeKind::Enum || given_kind == TypeKind::Builtin)) return 0;
         }
-        if (written_count == 0) return -1;
+        if (written_count == 0) return is_unresolved(s, actual.type) ? -1 : 0;
     }
     // A parameter nothing was deduced for takes its default argument; one that has none
     // cannot be deduced, and the template does not take the call.
@@ -7735,6 +7791,30 @@ void pack_begin(Sema* s, const u32* packs, u32 found, Env env, u32 index) {
 
 void pack_end(Sema* s, u32 found) { s->pack_subs.truncate(s->pack_subs.count - found); }
 
+bool packs_forwarded(Sema* s, const u32* packs, u32 found, Env env, u32* leading) {
+    bool forwarded = found != 0 && found <= 8;
+    *leading = 0;
+    for (u32 i = 0; i < found && forwarded; ++i) {
+        TArg bound = {};
+        forwarded = find_binding(s, env.inst, packs[i], &bound) && bound.kind == ArgKind::Pack && pack_count(bound) >= 1 &&
+                    s->targs.data[pack_first(bound) + pack_count(bound) - 1].kind == ArgKind::Expansion && (i == 0 || pack_count(bound) - 1 == *leading);
+        *leading = forwarded ? pack_count(bound) - 1 : 0;
+        for (u32 k = 0; k + 1 < pack_count(bound) && forwarded; ++k) forwarded = s->targs.data[pack_first(bound) + k].kind != ArgKind::Expansion;
+    }
+    return forwarded;
+}
+
+void forwarded_begin(Sema* s, const u32* packs, u32 found, Env env) {
+    for (u32 i = 0; i < found; ++i) {
+        TArg bound = {};
+        find_binding(s, env.inst, packs[i], &bound);
+        PackSub sub = {};
+        sub.param = packs[i];
+        sub.arg = s->targs.data[s->targs.data[pack_first(bound) + pack_count(bound) - 1].value];
+        s->pack_subs.push(sub);
+    }
+}
+
 PacksAside packs_aside_begin(Sema* s) {
     PacksAside aside = {};
     aside.temp = temp_begin(&s->scratch);
@@ -8158,16 +8238,8 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
             // that pattern, so the expansion names the other's parameters and not this one's.
             // (Or to arguments before that expansion, "F, R..." given to "Vs..." of "template
             // <size_t... Vs> using XS = IS<size_t, Vs...>": the pattern for each of them first.)
-            bool forwarded = found != 0 && found <= 8;
             u32 leading = 0;
-            for (u32 i = 0; i < found && forwarded; ++i) {
-                TArg bound = {};
-                forwarded = find_binding(s, env.inst, packs[i], &bound) && bound.kind == ArgKind::Pack && pack_count(bound) >= 1 &&
-                            s->targs.data[pack_first(bound) + pack_count(bound) - 1].kind == ArgKind::Expansion &&
-                            (i == 0 || pack_count(bound) - 1 == leading);
-                leading = forwarded ? pack_count(bound) - 1 : 0;
-                for (u32 k = 0; k + 1 < pack_count(bound) && forwarded; ++k) forwarded = s->targs.data[pack_first(bound) + k].kind != ArgKind::Expansion;
-            }
+            const bool forwarded = packs_forwarded(s, packs, found, env, &leading);
             for (u32 k = 0; k < leading && forwarded; ++k) {
                 pack_begin(s, packs, found, env, k);
                 TArg one = {};
@@ -8176,14 +8248,7 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
                 if (!ok) return false;
                 out->push(one);
             }
-            for (u32 i = 0; i < found && forwarded; ++i) {
-                TArg bound = {};
-                find_binding(s, env.inst, packs[i], &bound);
-                PackSub sub = {};
-                sub.param = packs[i];
-                sub.arg = s->targs.data[s->targs.data[pack_first(bound) + pack_count(bound) - 1].value];
-                s->pack_subs.push(sub);
-            }
+            if (forwarded) forwarded_begin(s, packs, found, env);
             TArg pattern = {};
             bool read = read_one_arg(s, first, stop, env, &pattern, why);
             if (forwarded) pack_end(s, found);

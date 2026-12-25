@@ -11086,6 +11086,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             u64 size = 0;
             u32 align = 0;
             Why why = Why::None;
+            if (!s->p->lang_c && !(c.kind != NodeKind::Type && variable_with_bound_elsewhere(s->p, child)) && type_has_no_size(s, type, n.kind == NodeKind::Alignof)) return fail(e, Why::Substitution);
             if (s->p->lang_c && unit_sized(s, type)) {
                 // GNU C: void and a function are one byte, as pointer arithmetic on them takes them.
                 size = 1;

@@ -2651,8 +2651,7 @@ u32 param_constraint_word(const Sema* s, u32 param, u32* args, u32* args_end) {
         int depth = 0;
         for (u32 steps = 0; tok > 0 && steps < 256; ++steps, --tok) {
             Tok k = tok_at(s, tok).kind;
-            if (k == Tok::Greater) depth += 1;
-            if (k == Tok::GreaterGreater) depth += 2;
+            depth += static_cast<int>(angles_closed(tok_at(s, tok)));
             if (k == Tok::Less) depth -= 1;
             if (depth == 0) break;
         }

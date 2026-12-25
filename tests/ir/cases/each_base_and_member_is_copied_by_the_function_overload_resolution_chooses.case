@@ -1,0 +1,38 @@
+// Each base and member is copied, moved or assigned by the function chosen for the kind of object it is made from: const or not, about to end or not.
+namespace n0 {
+int g; void lg(int k){ g = g*3+k; }
+struct L { int v = 1; L(){} L(L& o):v(o.v){lg(1);} L(const L&) = default; L(const L&& o):v(o.v){lg(2);} L& operator=(L& o){v=o.v;lg(3);return *this;} L& operator=(const L& o){v=o.v;lg(4);return *this;} L& operator=(const L&& o){v=o.v;lg(5);return *this;} };
+struct T { int v = 1; T(){} T(const T& o):v(o.v){lg(6);} template<class U> T(U&&){lg(7);} T& operator=(const T& o){v=o.v;lg(8);return *this;} template<class U> T& operator=(U&&){lg(9);return *this;} };
+struct C { L a; const L b; T c; C(){} C(C&)=default; C(const C&)=default; };
+struct D { L a; T c; };
+struct E : T { int w = 0; ~E(){lg(10);} };
+static int t1(){ g=0; const C a; C b(a); return g; }
+static int t2(){ g=0; C a; C b(a); return g; }
+static int t3(){ g=0; D a; D b(static_cast<const D&&>(a)); return g; }
+static int t4(){ g=0; D a, b; const D c; a = c; b = static_cast<const D&&>(a); return g; }
+static int t5(){ g=0; D a, b; b = static_cast<D&&>(a); return g; }
+static int t6(){ g=0; { E a, b; b.w=2; a = static_cast<E&&>(b); lg(a.w); } return g; }
+}
+namespace n1 {
+int g; void lg(int k){ g = g*3+k; }
+struct L { int v=1; L(){} L(const L&){lg(1);} L(L&){lg(2);} L(L&&){lg(4);} ~L(){lg(3);} };
+struct A { L m; A(){} A(A&)=default; };
+struct B { A a; L m; };
+A fa(A x){return x;}
+B fb(B x){return x;}
+static int t1(){ g=0; {A a; fa(a);} return g; }
+static int t2(){ g=0; {B a; fb(a);} return g; }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    h = add(h, n0::t6());
+    h = add(h, n1::t1());
+    h = add(h, n1::t2());
+    return static_cast<int>(h & 0x7fffffffu);
+}

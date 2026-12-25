@@ -11881,19 +11881,6 @@ Expr class_assignment(Sema* s, const Expr& a, const Expr& b) {
     return lvalue(self);
 }
 
-// Whether "a = b", two objects of class `self`, calls an operator= template of the class over the copy or move assignment it is given:
-// one that binds b without the const the copy's "const X&" adds, "template <class U> X& operator=(U&&)" given an lvalue that is not
-// const. (`can_move`: the class is given a move assignment, which takes what is no lvalue as well as any template.)
-static bool template_takes_better(Sema* s, u32 function, const Expr* operands, QualType self, bool can_move) {
-    if (operands[1].category == kLvalue ? (qt_quals(canonical(s, operands[1].type)) & kQualConst) != 0 : can_move) return false;
-    const OverloadResult r = resolve_operator(s, function, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
-    const QualType type = r.kind == Overload::Chosen && r.decl != 0 ? decl_type(s, r.decl, r.inst) : 0;
-    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-    if (ft.kind != TypeKind::Function || ft.c == 0) return false;
-    const Type taken = canonical_type(s, s->type_lists.data[ft.b + ft.c - 1]);
-    return (taken.kind == TypeKind::LValueRef || taken.kind == TypeKind::RValueRef) && canonical(s, taken.a) == self;
-}
-
 // Whether class `def` declares a constructor.
 static bool declares_constructor(Sema* s, u32 def) {
     u32 scope = s->p->decls.data[def].own_scope;
@@ -11901,6 +11888,22 @@ static bool declares_constructor(Sema* s, u32 def) {
 }
 
 }  // namespace
+
+// Whether "a = b", two objects of class `self`, calls an operator= template of the class over the copy or move assignment it is given:
+// one that binds b without the const the copy's "const X&" adds, "template <class U> X& operator=(U&&)" given an lvalue that is not
+// const, or that takes a const b about to end by "const X&&". (`can_move`: the class is given a move assignment, which takes what is no
+// lvalue and not const as well as any template.)
+bool template_takes_better(Sema* s, u32 function, const Expr* operands, QualType self, bool can_move) {
+    const bool of_const = (qt_quals(canonical(s, operands[1].type)) & kQualConst) != 0;
+    if (operands[1].category == kLvalue ? of_const : can_move && !of_const) return false;
+    const OverloadResult r = resolve_operator(s, function, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
+    const QualType type = r.kind == Overload::Chosen && r.decl != 0 ? decl_type(s, r.decl, r.inst) : 0;
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c == 0) return false;
+    const Type taken = canonical_type(s, s->type_lists.data[ft.b + ft.c - 1]);
+    if (operands[1].category != kLvalue && taken.kind == TypeKind::RValueRef) return (canonical(s, taken.a) & ~kQualMask) == self;
+    return (taken.kind == TypeKind::LValueRef || taken.kind == TypeKind::RValueRef) && canonical(s, taken.a) == self;
+}
 
 // At "operator": the operator function's name (see operator_name_at), for the code generator.
 u32 operator_function_name(Sema* s, u32 tok) {
@@ -13906,7 +13909,8 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                             Why base_why = Why::None;
                             if (!is_base_of(s, Entity{sc.a, sc.d}, Entity{rc.a, rc.d}, &derived, &base_why, 0)) derived = false;
                         }
-                        if (operands[1].category == kLvalue && (same || derived)) {
+                        const bool of_const = (qt_quals(canonical(s, operands[1].type)) & kQualConst) != 0;
+                        if ((operands[1].category == kLvalue && (same || derived)) || (same && of_const)) {
                             note = (u64{0xFFFFFFFBu} << 32) | qt_index(self);
                         } else if (same || !is_class) {
                             note = (u64{can_move ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(self);
@@ -19430,7 +19434,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             // A value of the class itself: the object is that value, no constructor between.
             if (value.category == kPrvalue && (canonical(s, value.type) & ~kQualMask) == self) return none;
             const u8 named_as = value.category;
-            if (t->returned == init && moved_when_returned(t, init, value, depth)) value.category = kXvalue;
+            if (t->returned == init && moved_when_returned(t, init, value, depth) && !((canonical(s, value.type) & ~kQualMask) == self && returned_as_lvalue(s, self))) value.category = kXvalue;
             args[argc++] = value;
             copy_init = !direct;
             if (copy_init) {

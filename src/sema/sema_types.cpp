@@ -1048,6 +1048,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->class_words.init(&s->arena, 1 << 10);
     s->destroyed.init(&s->arena, 1 << 10);
     for (HashMap<u64, u32>& known : s->own_specials) known.init(&s->arena);
+    for (HashMap<u64, u32>& known : s->special_shapes) known.init(&s->arena);
     s->trait_ids.init(&s->arena, 1 << 8);
     s->spec_insts.init(&s->arena);
     s->written_types.init(&s->arena);

@@ -594,6 +594,15 @@ Operand lanes_read(FnCg* c, const Inst& inst) {
     return one_shuffle(c, inst, &s) && ((s.twice && has_feature(c, FA_SSSE3)) || is_aligned_16(c, c->insts[op_payload(o) - 1])) ? o : 0;
 }
 
+Operand loaded_twice(FnCg* c, const Inst& inst, i32* at) {
+    if (inst.op != OP_SHUFFLEVECTOR || !is_memory(c, c->extra[inst.a]) || !has_feature(c, FA_SSSE3) || !lanes_read(c, inst)) return 0;
+    OneShuffle one = {};
+    one_shuffle(c, inst, &one);
+    if (!one.twice) return 0;
+    *at = static_cast<i32>(8 * one.element);
+    return c->extra[inst.a];
+}
+
 void gen_shuffle(FnCg* c, u32 i, const Inst& inst) {
     const u32* x = c->extra + inst.a;
     if (is_memory(c, x[0]) && lanes_read(c, inst)) {

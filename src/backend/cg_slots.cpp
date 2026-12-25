@@ -28,8 +28,6 @@ struct Sharing {
     u32* slot_of;    // by instruction: the slot that it is, or a constant distance or an index into one, plus one
     u64* meets;      // by slot, a set: those in use at some time with it
     u64* now;        // those in use
-    Array<Operand*> operands;
-    Array<u32*> targets;
 };
 
 // Follows one block from `now`. `note`: writes down which slots meet.
@@ -53,11 +51,9 @@ void follow(Sharing* s, const Block& block, bool note) {
             else s->now[(slot - 1) / 64] &= ~(u64{1} << (slot - 1) % 64);
             continue;
         }
-        s->operands.clear();
-        inst_operand_slots(c->m, const_cast<u32*>(c->extra), inst, &s->operands);
-        for (const Operand* o : s->operands) {
+        each_operand(c->extra, inst, [&](const Operand* o) {
             if (is_value(*o) && s->slot_of[op_payload(*o) - 1]) start(s->slot_of[op_payload(*o) - 1] - 1);
-        }
+        });
     }
 }
 
@@ -81,8 +77,6 @@ void share_slots(FnCg* c, Slice<SharedSlot> slots) {
     s.slot_of = push_array_zero<u32>(c->scratch, c->f->inst_count);
     s.meets = push_array_zero<u64>(c->scratch, u64{words} * n);
     s.now = push_array<u64>(c->scratch, words);
-    s.operands.init(c->scratch, 64);
-    s.targets.init(c->scratch, 16);
     for (u32 k = 0; k < n; k++) s.slot_of[slots[k].inst] = k + 1;
     u32* position = push_array<u32>(c->scratch, c->f->block_count);
     for (u32 k = 0; k < c->order_count; k++) {
@@ -103,10 +97,8 @@ void share_slots(FnCg* c, Slice<SharedSlot> slots) {
             const Block& b = c->blocks[c->order[k]];
             arrive(k);
             follow(&s, b, false);
-            s.targets.clear();
-            inst_successor_slots(const_cast<u32*>(c->extra), const_cast<Inst*>(&c->insts[b.first_inst + b.inst_count - 1]), &s.targets);
-            for (const u32* target : s.targets) {
-                if (*target == NO_BLOCK) continue;
+            each_successor(c->extra, &c->insts[b.first_inst + b.inst_count - 1], [&](const u32* target) {
+                if (*target == NO_BLOCK) return;
                 const u32 to = position[*target];
                 u64* there = arrives + u64{to} * words;
                 for (u32 w = 0; w < words; w++) {
@@ -114,7 +106,7 @@ void share_slots(FnCg* c, Slice<SharedSlot> slots) {
                     there[w] |= s.now[w];
                     changed |= to <= k;
                 }
-            }
+            });
         }
     }
     for (u32 k = 0; k < c->order_count; k++) {

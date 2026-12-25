@@ -11208,8 +11208,9 @@ Val assign_expr(Emit* e, u32 node) {
                 return target;
             }
             // (From something else its class can be made from, "Type = Name": a temporary of
-            // the class is made from it, and that is copied.)
-            Str converted = converted_for_reference(e, n.last, to.type, true);
+            // the class is made from it, and that is copied; or what a conversion function gives a reference to.)
+            const bool move_chosen = body_assignment_moves(&e->typer, node);
+            Str converted = converted_for_reference(e, n.last, move_chosen ? to.type : to.type | kQualConst, move_chosen);
             if (e->why != nullptr) return Val{};
             if (converted.len != 0) {
                 Val target = expr(e, n.first);
@@ -12122,7 +12123,7 @@ Val conditional_made(Emit* e, u32 node, Str into) {
                 v.text = holder;
             }
             // (An object of a class derived from the result's: its part that is the result.)
-            if (e->why == nullptr && v.is_lvalue && operand_type.type != 0 && canonical_type(s, operand_type.type).kind == TypeKind::Record) v.text = reference_to(e, v, typed.type & ~kQualMask);
+            if (e->why == nullptr && v.is_lvalue && operand_type.type != 0 && canonical_type(s, operand_type.type).kind == TypeKind::Record) v.text = reference_to(e, v, typed.category == kLvalue ? typed.type : typed.type | kQualConst);
             if (e->why == nullptr && v.text.len == 0) return fail(e, "a conditional of an object whose base is not at a known place");
             values[i] = v.text;
         } else if (made.len != 0 && closures) {

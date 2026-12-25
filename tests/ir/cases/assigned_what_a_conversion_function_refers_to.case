@@ -1,0 +1,12 @@
+struct P{int x[14];}; struct Q { Q(); Q(const Q&); Q& operator=(const Q&); ~Q(); };
+P& g(); Q& h();
+struct I1 { operator const P&() const; operator const Q&() const; };
+struct I2 { operator P&(); operator const P&() const; operator Q&(); operator const Q&() const;};
+template<class T> struct I { operator const T&() const; operator T&(); T& Get(); I(const I& o) { Get() = o; } };
+struct I3 { template<class T> operator const T&() const; };
+void f1(const I1& o){ g() = o; }
+void f2(const I2& o){ g() = o; }
+void f3(I2& o){ g() = o; }
+void f4(const I1& o){ h() = o; }
+void f5(const I2& o){ h() = o; }
+template struct I<P>; template struct I<Q>;

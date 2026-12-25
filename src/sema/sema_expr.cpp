@@ -21701,7 +21701,13 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, Arena* scratch) {
             report_ambiguous_constructor(s, t, d.tok, r);
             report_deleted_constructor(s, t, d.tok, r);
         }
-        if (d.init == 0 || p->nodes.data[d.init].kind == NodeKind::ParenInit) report_private_constructor(s, t, d.tok, type, r);
+        bool copied = false;
+        // ("T b = a;" of a T that is there already: a copy, by the constructor chosen.)
+        if (d.init != 0 && !direct && p->nodes.data[d.init].kind == NodeKind::Name) {
+            const Expr value = type_expr(t, d.init, 0);
+            copied = value.type != 0 && !is_unresolved(s, value.type) && value.category != kPrvalue && ((canonical(s, value.type) ^ canonical(s, type)) & ~kQualMask) == 0;
+        }
+        if (d.init == 0 || p->nodes.data[d.init].kind == NodeKind::ParenInit || copied) report_private_constructor(s, t, d.tok, type, r);
         // ("T t = s;", "T t(s);" and "T t{s};" of a class that cannot be copied.)
         if (d.init != 0) {
             const Node& init = p->nodes.data[d.init];

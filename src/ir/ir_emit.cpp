@@ -5501,7 +5501,7 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to);
 bool default_does_nothing(Emit* e, QualType type, u32 depth);
 void bind_member(Emit* e, QualType field_type, u32 init, Str address);
 Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type, bool within);
-void closure_into(Emit* e, u32 init, Str address, QualType type);
+void closure_into(Emit* e, u32 init, Str address, QualType type, bool part = false);
 void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth);
 void make_elements(Emit* e, QualType element, Str array, u64 count, u64 element_size);
 void array_into(Emit* e, u32 list, Str to, QualType type);
@@ -18551,7 +18551,9 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                 // past the end of the object.)
                 expr(e, first_item);
             } else {
-                closure_into(e, first_item, offset_address(e, to, base.offset), base.inst);
+                const Str at = offset_address(e, to, base.offset);
+                closure_into(e, first_item, at, base.inst, true);
+                if (e->why == nullptr && needs_destruction(s, base.inst, 0)) made_part(e, at, 0, base.inst & ~kQualMask);
             }
             first_item = p->nodes.data[first_item].next;
             continue;
@@ -18881,8 +18883,9 @@ static Val closure_made(Emit* e, u32 node, Str to) {
 }
 
 // A member that is a lambda's closure, at `address`, a copy of the closure `init` names
-// ("TPass{Lambda}", ": Lambda(InLambda)"): its bytes.
-void closure_into(Emit* e, u32 init, Str address, QualType type) {
+// ("TPass{Lambda}", ": Lambda(InLambda)"): its bytes. `part`: a base, which is moved from the temporary that `init` makes, not made
+// in place (CWG 2403).
+void closure_into(Emit* e, u32 init, Str address, QualType type, bool part) {
     Sema* s = e->s;
     const Parser* p = s->p;
     if (e->why != nullptr) return;
@@ -18895,14 +18898,14 @@ void closure_into(Emit* e, u32 init, Str address, QualType type) {
         return;
     }
     Expr typed = body_expr(&e->typer, init);
-    Val from = closure_made(e, init, address);
+    Val from = closure_made(e, init, part ? Str{} : address);
     if (e->why != nullptr) return;
     if (!from.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, type & ~kQualMask)) {
         fail(e, "a member that is a lambda's closure made from something else");
         return;
     }
     if (str_eq(from.text, address)) return;
-    if (closure_with_objects(e->m, s, type) != nullptr && e->temp_count != 0 && str_eq(e->stacks.temp_at[e->temp_count - 1], from.text) &&
+    if (!part && closure_with_objects(e->m, s, type) != nullptr && e->temp_count != 0 && str_eq(e->stacks.temp_at[e->temp_count - 1], from.text) &&
         e->stacks.temp_flag[e->temp_count - 1].len == 0) {
         // The lambda written here: the objects it holds are the member's now, and the
         // temporary is not ended.
@@ -28982,7 +28985,7 @@ void member_initializers(Emit* e, u32 fn) {
                 if (empty) {
                     expr(e, p->nodes.data[init].first);
                 } else {
-                    closure_into(e, init, offset_address(e, self, base.offset), base.inst);
+                    closure_into(e, init, offset_address(e, self, base.offset), base.inst, true);
                 }
                 flush_temps(e);
                 if (of_pack) body_pack_end(&e->typer, each, pack_before);

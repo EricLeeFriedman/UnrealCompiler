@@ -1,0 +1,169 @@
+struct Q {
+    int* p;
+    ~Q() { ++*p; }
+    Q(int* q) : p(q) {}
+    Q(const Q& o) : p(o.p) {}
+};
+template <class F>
+struct Dv : F {
+    Dv(F f) : F(f) {}
+};
+template <class... F>
+struct Ov : F... {
+    using F::operator()...;
+};
+template <class... F>
+Ov(F...) -> Ov<F...>;
+template <class F>
+struct O1 : F {};
+template <class F>
+O1(F) -> O1<F>;
+template <class F>
+struct M1 {
+    F f;
+};
+template <class F>
+M1(F) -> M1<F>;
+int a1() {
+    int n = 0;
+    {
+        Q q(&n);
+        auto l = [q](int) { return 1; };
+    }
+    return n;
+}
+int a2() {
+    int n = 0;
+    {
+        Q q(&n);
+        auto l = [q](int) { return 1; };
+        { Dv d(l); }
+    }
+    return n;
+}
+int a3() {
+    int n = 0;
+    {
+        Q q(&n);
+        auto l = [q](int) { return 1; };
+        Ov o{l};
+    }
+    return n;
+}
+int a4() {
+    int n = 0;
+    {
+        Q q(&n);
+        Ov o{[q](char) { return 2; }};
+    }
+    return n;
+}
+int a5() {
+    int n = 0;
+    {
+        Q q(&n);
+        auto l = [q](int) { return 1; };
+        Ov o{l, [q](char) { return 2; }};
+    }
+    return n;
+}
+int a6() {
+    int n = 0;
+    {
+        Q q(&n);
+        Ov o{[q](int) { return 1; }, [q](char) { return 2; }};
+    }
+    return n;
+}
+int a7() {
+    int n = 0;
+    {
+        Q q(&n);
+        O1 o{[q](char) { return 2; }};
+    }
+    return n;
+}
+int a8() {
+    int n = 0;
+    {
+        Q q(&n);
+        M1 o{[q](char) { return 2; }};
+    }
+    return n;
+}
+int a9() {
+    int n = 0;
+    {
+        Q q(&n);
+        O1 o{[q](char) { return 2; }};
+        auto p = o;
+    }
+    return n;
+}
+int b1() {
+    int n = 0;
+    {
+        Q q(&n);
+        auto l = [q](int) { return 1; };
+        O1<decltype(l)> o{l};
+        O1<decltype(l)> p(o);
+        O1<decltype(l)> r = (O1<decltype(l)>&&)p;
+    }
+    return n;
+}
+int b2() {
+    int n = 0;
+    {
+        Q q(&n);
+        auto l = [q](int) { return 1; };
+        auto* o = new O1<decltype(l)>{l};
+        delete o;
+    }
+    return n;
+}
+int b3() {
+    int n = 0;
+    {
+        Q q(&n);
+        auto l = [q](int) { return 1; };
+        (void)O1<decltype(l)>{l};
+        n += 100;
+    }
+    return n;
+}
+
+template <class F>
+struct D3 : F {
+    template <class G>
+    D3(G* g, int* n) : F((*g)(n)) {}
+};
+auto mkl(int* n) {
+    return [q = Q(n)] {};
+}
+int b5() {
+    int n = 0;
+    { D3<decltype(mkl(0))> d(&mkl, &n); }
+    return n;
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(b5());
+    told(a1());
+    told(a2());
+    told(a3());
+    told(a4());
+    told(a5());
+    told(a6());
+    told(a7());
+    told(a8());
+    told(a9());
+    told(b1());
+    told(b2());
+    told(b3());
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

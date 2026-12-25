@@ -14049,9 +14049,37 @@ static bool signatures_differ(Sema* s, QualType a, QualType b) {
     return canonical(s, fa.a) != canonical(s, fb.a);
 }
 
+// Every declaration of the names that functions and variables among those checked have: found by going over all declarations,
+// which only a name its scope's own list doesn't tell of needs.
+struct NamedDecls {
+    HashMap<u32, u32> first;  // by name, the first declaration
+    u32* next;                // by declaration, the next of its name; null until filled
+};
+UC_ASSERT_PLAIN_DATA(NamedDecls);
+
+static void named_decls_fill(Sema* s, Arena* arena, Slice<u32> checked, NamedDecls* named) {
+    const Parser* p = s->p;
+    const u32 names = strtab_count(&p->pp->session->idents);
+    u8* wanted = push_array_zero<u8>(arena, names);
+    for (u32 decl : checked) {
+        const Decl& d = p->decls.data[decl];
+        if ((d.kind == DeclKind::Function || d.kind == DeclKind::Var) && d.name < names) wanted[d.name] = 1;
+    }
+    named->first.init(arena);
+    named->next = push_array_zero<u32>(arena, p->decls.count);
+    for (u32 decl = p->decls.count; decl-- > 1;) {
+        const u32 name = p->decls.data[decl].name;
+        if (name < names && !wanted[name]) continue;
+        bool added = false;
+        u32* first = named->first.find_or_add(name, 0, &added);
+        named->next[decl] = *first;
+        *first = decl;
+    }
+}
+
 // "int A::f() {...}" or "int N::x = 1;" where the class or namespace declares nothing of that name, or, of a class that
 // is no template's, functions that all take other parameters.
-static void check_defined_member(Sema* s, u32 decl, HashMap<u32, u32>* named, const u32* next_named) {
+static void check_defined_member(Sema* s, Arena* arena, u32 decl, Slice<u32> checked, NamedDecls* named) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if ((d.kind != DeclKind::Function && d.kind != DeclKind::Var) || p->lang_c || d.name == 0 || d.scope == 0 || d.name == kNameDeductionGuide) return;
@@ -14073,8 +14101,9 @@ static void check_defined_member(Sema* s, u32 decl, HashMap<u32, u32>* named, co
         if (compared && o.kind == DeclKind::FunctionTemplate) continue;
         found = !compared || o.kind != DeclKind::Function || !signatures_differ(s, type, decl_type(s, before, 0));
     }
-    const u32* first = named->find(d.name);
-    for (u32 other = first != nullptr ? *first : 0; other != 0 && !found; other = next_named[other]) {
+    if (!found && named->next == nullptr) named_decls_fill(s, arena, checked, named);
+    const u32* first = !found ? named->first.find(d.name) : nullptr;
+    for (u32 other = first != nullptr ? *first : 0; other != 0 && !found; other = named->next[other]) {
         const Decl& o = p->decls.data[other];
         if (other == decl || !declares_in(s, o.scope, d.scope)) continue;
         if (o.kind == DeclKind::UsingDecl ? !(d.flags & kDeclSpecialization) : declarator_is_qualified(s, o)) continue;
@@ -27574,7 +27603,8 @@ static bool in_generic_lambda(Sema* s, u32 scope) {
     return false;
 }
 
-static void check_static_assert(Sema* s, const StaticAssertNote& note) {
+// `written_here`: in a file that is checked for all mistakes.
+static void check_static_assert(Sema* s, const StaticAssertNote& note, bool written_here) {
     const Parser* p = s->p;
     u32 scope = note.scope;
     u32 owner = 0;
@@ -27593,6 +27623,12 @@ static void check_static_assert(Sema* s, const StaticAssertNote& note) {
     Typer t = {};
     typer_begin(s, &t, owner);
     if (t.in_template) return;
+    // (What a header states, where only source files are checked, is only to be true.)
+    if (!written_here && !p->lang_c) {
+        Value stated = {};
+        Why unread = Why::None;
+        if (eval_number_node(s, note.node, t.env, &stated, &unread) && stated.object == 0 && stated.bits != 0) return;
+    }
     type_expr(&t, note.node, 0);
     type_operands(&t, note.node, 0);
     if (t.invalid) return;
@@ -27633,7 +27669,7 @@ static void lay_out_class_of(Sema* s, QualType type) {
 
 // The static_asserts among the members of the class template instances the program needs whole: those laid out. (Not every one
 // whose definition was chosen: a class named as an argument is asked about too.)
-static void check_class_asserts(Sema* s, const u8* here) {
+static void check_class_asserts(Sema* s, Slice<u32> checked) {
     const Parser* p = s->p;
     if (p->lang_c || p->static_asserts.count == 0) return;
     const u64 mark = s->scratch.pos;
@@ -27650,8 +27686,9 @@ static void check_class_asserts(Sema* s, const u8* here) {
         *head = i + 1;
     }
     // (Where no code was generated, nothing is laid out yet: the classes of variables and of the members that are called.)
-    for (u32 decl = 1; first.count != 0 && decl < p->decls.count; ++decl) {
-        if (here[decl] && p->decls.data[decl].kind == DeclKind::Var && !decl_is_dependent(s, decl) && !only_declares_variable(s, decl)) lay_out_class_of(s, decl_type(s, decl, 0));
+    for (u32 decl : checked) {
+        if (first.count == 0) break;
+        if (p->decls.data[decl].kind == DeclKind::Var && !decl_is_dependent(s, decl) && !only_declares_variable(s, decl)) lay_out_class_of(s, decl_type(s, decl, 0));
     }
     for (u32 i = 0; first.count != 0 && i < s->body_insts.count; ++i) {
         const Entity body = s->body_insts.data[i];
@@ -28205,27 +28242,36 @@ struct Checked {
 };
 UC_ASSERT_PLAIN_DATA(Checked);
 
+// Whether a file is a source file: kept from one place to the next, which is mostly in the same file.
+struct SourceFile {
+    Str last;
+    u32 near;
+    bool is_source;
+};
+UC_ASSERT_PLAIN_DATA(SourceFile);
+
+// Whether the token `tok` is written in a source file.
+// (Where a macro was used, not where it is written: a function a header's macro writes in a source file is that file's.)
+static bool in_source_file(Sema* s, u32 tok, SourceFile* in) {
+    // (The endings cc_args.cpp takes for C and C++, in either case.)
+    static constexpr Str kSources[] = {str_lit(".cpp"), str_lit(".c"), str_lit(".cc"), str_lit(".cxx"), str_lit(".cp"), str_lit(".c++")};
+    const Str file = parse_token_use_file(s->p, tok, &in->near);
+    if (file.data != in->last.data || file.len != in->last.len) {
+        in->is_source = str_eq(file, s->options.main_file);
+        for (const Str& end : kSources) in->is_source = in->is_source || ends_in_either_case(file, end);
+        in->last = file;
+    }
+    return in->is_source;
+}
+
 static Checked decls_to_check(Sema* s, Arena* arena) {
     const u32 count = s->p->decls.count;
     u8* here = push_array_zero<u8>(arena, count);
     Array<u32> decls = {};
     decls.init(arena, count - checks_begin(s));
-    // (The endings cc_args.cpp takes for C and C++, in either case.)
-    static constexpr Str kSources[] = {str_lit(".cpp"), str_lit(".c"), str_lit(".cc"), str_lit(".cxx"), str_lit(".cp"), str_lit(".c++")};
-    Str last = {};  // (one after the other is mostly in the same file)
-    u32 near = 0;
-    bool source = true;
+    SourceFile in = {};
     for (u32 decl = checks_begin(s); decl < count; ++decl) {
-        if (s->options.source_files_only) {
-            // (Where a macro was used, not where it is written: a function a header's macro writes in a source file is that file's.)
-            const Str file = parse_token_use_file(s->p, s->p->decls.data[decl].tok, &near);
-            if (file.data != last.data || file.len != last.len) {
-                source = str_eq(file, s->options.main_file);
-                for (const Str& end : kSources) source = source || ends_in_either_case(file, end);
-                last = file;
-            }
-        }
-        if (!source) continue;
+        if (s->options.source_files_only && !in_source_file(s, s->p->decls.data[decl].tok, &in)) continue;
         here[decl] = 1;
         decls.push(decl);
     }
@@ -28260,8 +28306,10 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (const NameRival& rival : p->rivals) {
         if (rival.tok >= checks_begin_tokens(s)) check_name_rival(s, rival);
     }
+    SourceFile in = {};
     for (const StaticAssertNote& note : p->static_asserts) {
-        if (note.node >= checks_begin_nodes(s)) check_static_assert(s, note);
+        if (note.node < checks_begin_nodes(s)) continue;
+        check_static_assert(s, note, !s->options.source_files_only || in_source_file(s, first_token(p, note.node, 0), &in));
     }
     for (u32 decl : checked.decls) check_constant_operands(s, decl);
     for (u32 decl : checked.decls) check_unknown_type(s, decl);
@@ -28290,26 +28338,9 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_missing_noexcept(s, decl);
     check_declared(s);
     {
-        // (Every declaration of the names that check_defined_member looks for.)
         const u64 mark = arena->pos;
-        const u32 names = strtab_count(&p->pp->session->idents);
-        u8* wanted = push_array_zero<u8>(arena, names);
-        for (u32 decl : checked.decls) {
-            const Decl& d = p->decls.data[decl];
-            if ((d.kind == DeclKind::Function || d.kind == DeclKind::Var) && d.name < names) wanted[d.name] = 1;
-        }
-        HashMap<u32, u32> named = {};
-        named.init(arena);
-        u32* next_named = push_array_zero<u32>(arena, p->decls.count);
-        for (u32 decl = p->decls.count; decl-- > 1;) {
-            const u32 name = p->decls.data[decl].name;
-            if (name < names && !wanted[name]) continue;
-            bool added = false;
-            u32* first = named.find_or_add(name, 0, &added);
-            next_named[decl] = *first;
-            *first = decl;
-        }
-        for (u32 decl : checked.decls) check_defined_member(s, decl, &named, next_named);
+        NamedDecls named = {};
+        for (u32 decl : checked.decls) check_defined_member(s, arena, decl, checked.decls, &named);
         arena_reset_to(arena, mark);
     }
     for (u32 decl : checked.decls) check_decltype_alias(s, decl);
@@ -28394,7 +28425,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         *static_cast<char*>(arena_push(arena, 1, 1)) = ' ';
         parse_print_body(s->p, arena, body.decl, annotate_expression, &a, annotate_branch);
     }
-    check_class_asserts(s, checked.here);
+    check_class_asserts(s, checked.decls);
     check_names_declared(s);  // (last: what a check above says about a name says more)
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }

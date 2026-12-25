@@ -496,6 +496,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->skipped_groups.init(&p->arena);
     p->rivals.init(&p->arena);
     p->virtual_names.init(&p->arena);
+    p->typedefs.init(&p->arena);
     p->outside_names.init(&p->arena);
     p->guesses.init(&p->arena);
     p->tok_ref.data = push_array_zero<u32>(&p->ref_arena, p->toks.count);
@@ -1219,6 +1220,7 @@ static u32 add_decl(Parser* p, DeclKind kind, u32 name, u32 tok, u32 scope, u16 
         }
         parent->last_child = id;
     }
+    if (kind == DeclKind::Typedef || kind == DeclKind::AliasTemplate) p->typedefs.push(id);
     p->decls.push(d);
     ++p->stats.declarations;
     return id;
@@ -1243,6 +1245,7 @@ u32 declare_hidden(Parser* p, DeclKind kind, u32 name, u32 scope, u32 target) {
     u32* slot = name_slot(p, scope, name);
     d.prev_named = *slot;
     *slot = id;
+    if (kind == DeclKind::Typedef) p->typedefs.push(id);
     p->decls.push(d);
     return id;
 }

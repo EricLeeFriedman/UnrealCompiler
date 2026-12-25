@@ -1,6 +1,6 @@
 // What the shim reads from a compile's arguments, and the one change it makes to them.
 //
-// Arguments are in the form os_client_capture leaves them (RequestFields::args): on Windows the
+// Arguments are in the form os_args gives them: on Windows the
 // raw command-line tail with its terminator, on POSIX a NUL-separated list.
 #pragma once
 

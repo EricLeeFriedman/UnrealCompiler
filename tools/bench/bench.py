@@ -403,22 +403,6 @@ def forget_makefiles(cfg: Dict[str, Any], proj: Dict[str, Any], v: Vars, runner:
         path.unlink()
 
 
-def capture_server_stats(cfg: Dict[str, Any], v: Vars, toolchain: str, step_dir: Path,
-                         runner: Runner) -> Dict[str, Any]:
-    """For toolchains that go through the compile server: save its counters after the step."""
-    stats_cmd = cfg["toolchains"][toolchain].get("stats_command")
-    if not stats_cmd or runner.dry_run:
-        return {}
-    try:
-        res = subprocess.run([v.expand(a) for a in stats_cmd], capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.SubprocessError) as exc:
-        runner.say(f"  server stats unavailable: {exc}")
-        return {}
-    (step_dir / "server-stats.txt").write_text(res.stdout, encoding="utf-8")
-    stats = dict(line.split("=", 1) for line in res.stdout.split() if "=" in line)
-    return {"server_stats": stats} if stats else {}
-
-
 class Summary:
     def __init__(self, out: Path):
         self.csv_path = out / "summary.csv"
@@ -463,7 +447,6 @@ def run_step(cfg, v, runner, summary, combo, step_dir: Path, name: str, rep: int
             if parsed["actions"] or parsed["ubt_totals"]:
                 break
     collected = collect(cfg, v, toolchain, since, step_dir, runner)
-    collected.update(capture_server_stats(cfg, v, toolchain, step_dir, runner))
     if not runner.dry_run and parsed.get("msvc_frontend_s") is None:
         # Only if someone turns UBT's -Timing back on for MSVC: it routes /Bt+ output into
         # per-TU .timing files instead of the log. The default config prints /Bt+ to the log.
@@ -885,7 +868,7 @@ def cmd_compile_db(args, cfg) -> int:
 
 # --------------------------------------------------------------------------- quick
 
-QUICK_FIELDS = ["toolchain", "kind", "rep", "exit_code", "wall_s", "cpu_s", "server_cpu_s", "machine_cpu_s",
+QUICK_FIELDS = ["toolchain", "kind", "rep", "exit_code", "wall_s", "cpu_s", "machine_cpu_s",
                 "other_cores", "noisy", "actions", "failed", "command_hash", "dir"]
 
 
@@ -935,16 +918,8 @@ def quick_capture(cfg: Dict[str, Any], v: Vars, runner: Runner, toolchain: str, 
     return capture
 
 
-def server_commands(cfg: Dict[str, Any], v: Vars, toolchain: str) -> Optional[Dict[str, List[str]]]:
-    """The run, ping and stop commands of a toolchain's compile server, or None if it has none."""
-    srv = cfg["toolchains"][toolchain].get("server")
-    if not srv:
-        return None
-    return {k: [v.expand(a) for a in srv[k]] for k in ("run", "ping", "stop")}
-
-
 def quick_setup(capture: Dict[str, Any], env: Dict[str, str], jobs: int, cache: Path, runner: Runner,
-                force: bool, server: Optional[quick.Server] = None) -> Optional[Dict[str, Any]]:
+                force: bool) -> Optional[Dict[str, Any]]:
     """Build the PCHs and generated headers the sample needs, unless the cache has them."""
     stamp = cache / "setup.done"
     if not force and stamp.exists() and stamp.read_text(encoding="utf-8") == capture["command_hash"]:
@@ -953,7 +928,7 @@ def quick_setup(capture: Dict[str, Any], env: Dict[str, str], jobs: int, cache: 
     if stamp.exists():
         stamp.unlink()
     quick.delete_outputs(capture["setup"])
-    res = quick.run_setup(capture, env, jobs, server)
+    res = quick.run_setup(capture, env, jobs)
     if not res["failed"]:
         stamp.write_text(capture["command_hash"], encoding="utf-8")
     return res
@@ -1000,7 +975,7 @@ def cmd_quick(args, cfg) -> int:
         quick.write_action_rows(step, actions, res["results"])
         row = {"toolchain": toolchain, "kind": kind, "rep": rep, "exit_code": 1 if res["failed"] else 0,
                "command_hash": info["command_hashes"][toolchain], "dir": str(step.relative_to(out)),
-               **{k: res.get(k) for k in ("wall_s", "cpu_s", "server_cpu_s", "machine_cpu_s", "actions", "failed")}}
+               **{k: res.get(k) for k in ("wall_s", "cpu_s", "machine_cpu_s", "actions", "failed")}}
         rows.append(row)
         runner.say(f"  {toolchain} {kind} {rep or ''}: wall {res['wall_s']} s, CPU {res['cpu_s']} s"
                    + (f", {res['failed']} FAILED (see {step})" if res["failed"] else ""))
@@ -1018,21 +993,14 @@ def cmd_quick(args, cfg) -> int:
         print(f"!! {exc}")
         return 1
 
-    # UBT ran unrestricted above. From here every compiler inherits this process's affinity,
-    # including the compile servers started below and the compilers they run.
+    # UBT ran unrestricted above. From here every compiler inherits this process's affinity.
     if quick.set_affinity(affinity):
         runner.say(f"Compiling {jobs} at a time on processors {hex(affinity)}"
                    + (" (performance cores only)" if pin else ""))
-    servers: Dict[str, quick.Server] = {}
     try:
         for tc in list(captures):
-            srv = server_commands(cfg, v, tc)
-            if srv:
-                runner.say(f"- {tc}: starting its compile server")
-                servers[tc] = quick.start_server(srv["run"], srv["ping"], srv["stop"], envs[tc])
-        for tc in list(captures):
             res = quick_setup(captures[tc], envs[tc], jobs, cache_root / tc, runner,
-                              args.rebuild_setup or args.recapture, servers.get(tc))
+                              args.rebuild_setup or args.recapture)
             if res is not None:
                 record(tc, "setup", 0, res, res["ran"])
                 if res["failed"]:
@@ -1043,17 +1011,12 @@ def cmd_quick(args, cfg) -> int:
         for rep in range(1 - warmup, repeat + 1):
             for tc, capture in captures.items():
                 quick.delete_outputs(capture["sample"])
-                res = quick.run_batch(capture["sample"], envs[tc], jobs, servers.get(tc))
+                res = quick.run_batch(capture["sample"], envs[tc], jobs)
                 kind, number = ("measured", rep) if rep >= 1 else ("warmup", rep + warmup)
                 record(tc, kind, number, res, capture["sample"])
-                extra = capture_server_stats(cfg, v, tc, out / tc / f"{kind}-{number}", runner)
-                rows[-1].update(extra)
     except quick.QuickError as exc:
         print(f"!! {exc}")
         return 1
-    finally:
-        for tc, server in servers.items():
-            quick.stop_server(server, server_commands(cfg, v, tc)["stop"])
 
     quick.mark_noisy(rows, float(q.get("noisy_extra_cores", 2.0)))
     stats = quick.summarize(rows)

@@ -840,7 +840,7 @@ static void test_history(Arena* arena) {
     results[3].state = ActionState::Failed;
     results[2].peak_bytes = 3000ull << 20;  // as an agent measured it
     results[2].remote = true;
-    results[0].peak_bytes = 100ull << 20;  // here, maybe through the compile server: does not lower it
+    results[0].peak_bytes = 100ull << 20;  // here, maybe in a worker: does not lower it
     Text fresh = {};
     text_init(&fresh, arena);
     put_history(&fresh, g, results, text_str(&old));

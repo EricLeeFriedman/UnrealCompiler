@@ -72,8 +72,8 @@ COMPONENTS = {
                                         "sema_resolve.cpp", "sema_template.cpp", "sema_expr.cpp", "x86_builtins.cpp",
                                         "sema_overload.cpp", "sema_traits.cpp", "sema_types.cpp")], ["parse"]),
     "ir": (["src/ir/ir_emit.cpp"], ["sema"]),
-    "server_core": (["src/server/" + f for f in ("args.cpp", "cc_args.cpp", "client.cpp", "config.cpp", "os_posix.cpp",
-                                                 "os_win32.cpp", "protocol.cpp")], ["base"]),
+    "server_core": (["src/server/" + f for f in ("args.cpp", "cc_args.cpp", "config.cpp", "errf.cpp", "os_posix.cpp",
+                                                 "os_win32.cpp")], ["base"]),
     "cc": (["src/server/cc_compile.cpp", "src/server/cc_share.cpp"], ["server_core", "sema", "ir", "backend"]),
     # Our own backend (docs/backend.md): the IR, its reader, printer and verifier.
     "backend": (["src/backend/" + f for f in ("ir.cpp", "ir_print.cpp", "ir_read.cpp", "ir_verify.cpp", "interp.cpp", "coff.cpp", "codeview.cpp", "codeview_types.cpp", "blake3.cpp", "metadata.cpp", "coro.cpp",
@@ -110,13 +110,11 @@ NO_CLOBBERED = ["-Wno-clobbered"]  # CHECK_FATAL uses setjmp on purpose; gcc's c
 TEST_MAIN = ["tests/base/test_main.cpp"]
 
 PROGRAMS = [
-    # The compiler: the driver UBT runs (installed as ucc.exe), the compile server and the build scheduler.
+    # The compiler: the driver UBT runs (installed as ucc.exe) and the build scheduler.
     # (Loaded at its preferred address, as ucc-frontend is: a precompiled header's image, src/parse/pch.h,
     # holds pointers into the program.)
     Program("ucc-shim", ["src/server/shim_main.cpp"], ["cc", "heap_guard"], version=("ucc", "ucc.exe"), stack=BIG_STACK,
             fixed_base=True),
-    Program("ucc-server", ["src/server/server_main.cpp"], ["server_core", "heap_guard"],
-            version=("ucc-server", "ucc-server.exe")),
     Program("ucc-build", ["src/exec/main.cpp"], ["exec_core", "heap_guard"], version=("ucc-build", "ucc-build.exe")),
     # The backend as a program, for tests and measurements.
     Program("ucc-backend", ["src/backend/backend_main.cpp"], ["backend"]),
@@ -145,7 +143,7 @@ PROGRAMS = [
     Program("uc_backend_tests", TEST_MAIN + ["tests/backend/test_ir.cpp"], ["backend", "heap_guard"],
             includes=["tests/base"], gcc_flags=NO_CLOBBERED),
     Program("uc_exec_test", ["tests/exec/exec_test.cpp"], ["exec_core", "heap_guard"]),
-    Program("ucc_protocol_test", ["tests/server/protocol_test.cpp"], ["server_core", "heap_guard"]),
+    Program("ucc_args_test", ["tests/server/args_test.cpp"], ["server_core", "heap_guard"]),
     # Stands in for clang-cl in the end-to-end tests: records how it was run and writes an "object".
     Program("ucc_fake_compiler", ["tests/server/fake_compiler.cpp"], [], tool=True),
     # The `data` speed benchmark (docs/backend/speed-benchmarks.md). Built here to test its answers, not to time it.
@@ -457,7 +455,7 @@ def ucc_environment(tc, args, out):
     if log.exists():
         log.unlink()
     env = {"UCC_REAL_COMPILER": real, "UCC_CLANG": str(Path(real).with_name("clang" + EXE)),
-           "UCC_FRONTEND_LOG": str(log), "UCC_CACHE_DIR": str(out / "ucc-cache"), "UCC_DISABLE": "1"}
+           "UCC_FRONTEND_LOG": str(log), "UCC_CACHE_DIR": str(out / "ucc-cache")}
     env["UCC_BACKEND"] = args.backend
     if args.keep_ir:
         env["UCC_KEEP_IR"] = "1"
@@ -515,8 +513,7 @@ def tests(bin_dir, info, out):
     t["ir.debug_info"] = ([py, str(REPO / "tests/ir/debug_info_test.py"), b("ucc-frontend"), str(out / "tests" / "ir_debug_info")], {})
     t["sema.diag"] = ([py, str(REPO / "tests/sema/diag_test.py"), b("ucc-frontend")], {})
     t["exec.unit"] = ([b("uc_exec_test")], {})
-    t["exec.end_to_end"] = ([py, str(REPO / "tests/exec/end_to_end_test.py"), "--ucc-build", b("ucc-build"),
-                             "--ucc-server", b("ucc-server")], {})
+    t["exec.end_to_end"] = ([py, str(REPO / "tests/exec/end_to_end_test.py"), "--ucc-build", b("ucc-build")], {})
     t["exec.workers"] = ([py, str(REPO / "tests/exec/worker_test.py"), "--ucc-build", b("ucc-build"), "--shim", b("ucc-shim"),
                           "--compiler", b("ucc_fake_compiler")], {})
     t["objrun"] = ([py, str(REPO / "tests/objrun/objrun_test.py"), b("ucc-objrun"), "--backend", b("ucc-backend")], {"skip": "SKIPPED:", "timeout": 300})
@@ -524,13 +521,12 @@ def tests(bin_dir, info, out):
     t["bench.vector"] = ([py, str(REPO / "tests/bench/data_bench_test.py"), b("vector_bench"), "--program", "vector", "--objrun", b("ucc-objrun"),
                           "--backend", b("ucc-backend")],
                          {"timeout": 600})
-    t["ucc_protocol"] = ([b("ucc_protocol_test")], {})
-    t["ucc_end_to_end"] = ([py, str(REPO / "tests/server/end_to_end_test.py"), "--server", b("ucc-server"),
-                            "--shim", b("ucc-shim"), "--compiler", b("ucc_fake_compiler")], {})
-    t["ucc_backend_switch"] = ([py, str(REPO / "tests/server/backend_switch_test.py"), "--server", b("ucc-server"), "--shim", b("ucc-shim"),
+    t["ucc_args"] = ([b("ucc_args_test")], {})
+    t["ucc_end_to_end"] = ([py, str(REPO / "tests/server/end_to_end_test.py"), "--shim", b("ucc-shim"), "--compiler", b("ucc_fake_compiler")], {})
+    t["ucc_backend_switch"] = ([py, str(REPO / "tests/server/backend_switch_test.py"), "--shim", b("ucc-shim"),
                                 "--compiler", b("ucc_fake_compiler"), "--objrun", b("ucc-objrun")], {})
     t["ucc_passthrough_check"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/ubt"), "-v"],
-                                  {"env": {"UCC_TEST_SERVER": b("ucc-server"), "UCC_TEST_SHIM": b("ucc-shim"),
+                                  {"env": {"UCC_TEST_SHIM": b("ucc-shim"),
                                            "UCC_TEST_COMPILER": b("ucc_fake_compiler"),
                                            "UCC_TEST_FRONTEND": b("ucc-frontend"), "UCC_TEST_BUILD": b("ucc-build")}})
     t["profile.tool"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/profile"), "-v"],

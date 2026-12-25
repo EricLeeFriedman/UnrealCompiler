@@ -2,7 +2,7 @@
 
 #include "base/hash.h"
 #include "server/os.h"
-#include "server/protocol.h"
+#include "server/os.h"
 
 #include <cstring>
 

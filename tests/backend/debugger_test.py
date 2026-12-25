@@ -279,7 +279,7 @@ def make(args, folder, backend, linker, debug, source=SOURCE, result=MAIN_RESULT
     folder.mkdir(parents=True)
     (folder / "prog.cpp").write_text(source, encoding="ascii", newline="\n")
     env = dict(os.environ, UCC_REAL_COMPILER=args.clang_cl, UCC_CLANG=os.path.join(os.path.dirname(args.clang_cl), "clang.exe"),
-               UCC_FRONTEND_LOG=str(folder / "frontend.log"), UCC_CACHE_DIR=str(folder / "cache"), UCC_DISABLE="1", UCC_BACKEND=backend, UCC_KEEP_IR="1")
+               UCC_FRONTEND_LOG=str(folder / "frontend.log"), UCC_CACHE_DIR=str(folder / "cache"), UCC_BACKEND=backend, UCC_KEEP_IR="1")
     code, out = run([args.ucc, "/nologo", "/c", "/Od", "/Z7", "/EHsc", "/MD", "/std:c++20", "prog.cpp", "/Foprog.obj"], cwd=folder, env=env)
     log = (folder / "frontend.log").read_text(encoding="utf-8", errors="replace") if (folder / "frontend.log").exists() else ""
     if code or not log.startswith("ours") and "\tours" not in log and "ours\t" not in log:

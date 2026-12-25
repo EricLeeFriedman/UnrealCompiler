@@ -5,9 +5,9 @@ The compiler lives here.
 - `base/`: the memory core. Arenas, per-thread scratch arenas, arena-backed arrays, hash
   tables and string interning, and the guard that proves nothing uses the heap. Everything
   else builds on it. See [docs/memory.md](../docs/memory.md).
-- `server/`: the compile server and the driver shim UBT runs (`ucc.exe` under
+- `server/`: the driver shim UBT runs (`ucc.exe` under
   `Compiler=Ucc`, `clang-cl.exe` in the drop-in toolchain). See
-  [docs/compile-server.md](../docs/compile-server.md).
+  [docs/driver.md](../docs/driver.md).
 - `exec/`: the build scheduler, `ucc-build`. It takes every action of an Unreal Build Tool build
   up front, groups translation units with identical settings, and runs the actions. See
   [docs/build-scheduler.md](../docs/build-scheduler.md).
@@ -25,7 +25,7 @@ The compiler lives here.
   [docs/frontend.md](../docs/frontend.md).
 
 Together these compile whole Unreal Engine 5.8 editor builds ([docs/full-build.md](../docs/full-build.md)).
-Still to come: our own IR and optimizer in place of LLVM, and the server's snapshot store.
+Still to come: our own IR and optimizer in place of LLVM.
 
 Rules for all code under `src/`: no heap (arenas only), no exceptions, no RTTI, plain-data
 types with no constructors or destructors, data referred to by 32-bit index or `Id<Tag>`

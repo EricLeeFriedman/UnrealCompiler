@@ -34,7 +34,7 @@ preprocessor's job, and it works from these tokens.
 
 A `Token` is 12 bytes: the byte offset and length of its span in the file, a kind, and flags.
 It holds no pointer and no copy of its text, so a header's token array depends only on the
-header's bytes. That is what will let the server lex each header once and share the result
+header's bytes. That is what lets a process lex each header once and share the result
 between every translation unit that includes it.
 
 The flags record what the preprocessor needs from the white space the lexer drops: whether the
@@ -1415,7 +1415,7 @@ clang does and ours leaves out, so the two numbers say little yet.
 ## Code generation (`src/ir`)
 
 `ir_emit_module` writes a translation unit's LLVM module as text: what clang's own front end
-would hand LLVM for the same source, so the compile server can give LLVM the module and skip
+would hand LLVM for the same source, so the driver can give LLVM the module and skip
 clang's front end. (An IR of our own between the tree and LLVM, for an optimizer of our own,
 is a later step; nothing here needs it yet.)
 

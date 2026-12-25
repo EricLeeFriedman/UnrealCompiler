@@ -18,8 +18,8 @@ were hot across every compiler process at once. docs/profiling.md describes the 
       a phase (or the whole) grew by more than PCT percent and MS milliseconds.
 
 Sampling is the operating system's profiler, recording every process of the build at once:
-perf on Linux (`perf record -g`, following every process the build starts; --system-wide for a
-compile server that was already running), Windows Performance Recorder on Windows (`wpr -start
+perf on Linux (`perf record -g`, following every process the build starts; --system-wide for
+the whole machine), Windows Performance Recorder on Windows (`wpr -start
 CPU`, the whole machine, from an elevated prompt), turned into stacks with xperf when it is
 installed (Windows Performance Toolkit; found on PATH or in its default folder). Either way the stacks of every process are merged by
 process name, so the flame graph is one for the whole build.
@@ -58,7 +58,7 @@ PHASE_NOTES = {
     "backend": "our own backend, in place of LLVM (UCC_BACKEND=ours)",
     "frontend_other": "the rest of our frontend process",
     "llvm": "LLVM: -O2 and code generation (clang)",
-    "shim": "process starts, the shim, the compile server",
+    "shim": "process starts, the shim",
     "clang_cl_fallback": "clang-cl after our frontend gave up",
     "clang_cl": "compiles our frontend did not take",
     "link": "links",
@@ -651,7 +651,7 @@ def main(argv=None) -> int:
     r = sub.add_parser("run", parents=[common, check], help="run a build through ucc-build and profile it")
     r.add_argument("--sample", action="store_true", help="also sample every process (perf, or WPR on Windows)")
     r.add_argument("--frequency", type=int, default=999, help="perf: samples per second (default 999)")
-    r.add_argument("--system-wide", action="store_true", help="perf: the whole machine (a compile server started before the build)")
+    r.add_argument("--system-wide", action="store_true", help="perf: the whole machine, not only what the build starts")
     r.add_argument("--baseline", help="an earlier profile.json to check this one against")
     r.add_argument("command", nargs=argparse.REMAINDER)
     r.set_defaults(fn=cmd_run)

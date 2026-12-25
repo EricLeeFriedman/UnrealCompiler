@@ -126,7 +126,7 @@ def run_drop_in(a: Dict[str, Any], name: str, work: Path, shim: str) -> Dict[str
             stale.unlink()
     rsp = out / f"{name}.rsp"
     rsp.write_text(subprocess.list2cmdline(redirect_outputs(args, str(obj), str(dep))), encoding="utf-8")
-    env = dict(os.environ, SOURCE_DATE_EPOCH=SOURCE_DATE_EPOCH, UCC_VERBOSE="1", UCC_DISABLE="1")
+    env = dict(os.environ, SOURCE_DATE_EPOCH=SOURCE_DATE_EPOCH, UCC_VERBOSE="1")
     env.pop("UCC_FRONTEND", None)
     r = subprocess.run([shim, f"@{rsp}"], cwd=cwd, capture_output=True, text=True, errors="replace", env=env)
     ours = "compiled by our frontend" in r.stderr

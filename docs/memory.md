@@ -57,7 +57,7 @@ The plan's arena lifetimes map onto this directly:
 
 | Arena | Owner | Reset |
 |---|---|---|
-| Server | the process | never |
+| Process | the process | never |
 | Snapshot | the snapshot store | destroyed when its inputs change |
 | TU | one worker | `arena_reset` after each compile |
 | Scratch | one thread (`thread_arenas`) | by `scratch_end`, which pairs with each `scratch_begin` |
@@ -149,13 +149,13 @@ Coverage of the runtime guard by platform:
 Direct OS calls (`VirtualAlloc`, `HeapAlloc`) are not intercepted. Arena commits are counted by
 `os_mem_stats()` instead, and the lint rejects the heap APIs by name.
 
-In a server, call `heap_seal()` once the worker threads exist and their arenas are reserved:
+In a program with worker threads, call `heap_seal()` once the worker threads exist and their arenas are reserved:
 
 ```cpp
 int main() {
     start_workers();      // each worker: thread_arenas_init(), arena_init(...) for its TU arena
     uc::heap_seal();
-    serve();
+    run();
 }
 ```
 

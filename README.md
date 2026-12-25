@@ -25,8 +25,7 @@ runs a UBT build's whole action list with whatever compiler the build uses
 - **Executors** are UBT's own concept: the class that runs a build's actions.
   `UccBuildExecutor` is the one we add. It does nothing but hand every action to
   **`ucc-build.exe`**, our build scheduler, which sees the whole build at once and runs the
-  actions with the most work waiting on them first. `ucc-build` can also send compiles to `ucc-server`,
-  a compile server that stays up between builds.
+  actions with the most work waiting on them first.
 - **`ucc.exe`** is the compiler UBT runs. For a C++ or C file, precompiled headers included, it starts
   itself again with `--ucc-frontend`, which runs our frontend and hands the IR to **our backend**.
   The backend optimizes with a short, fixed list of passes, generates x64 machine code in one pass,
@@ -75,9 +74,9 @@ forth with your usual compiler afterwards only relinks.
 
 | Path | What lives there |
 |---|---|
-| `src/` | The compiler, compile server, build scheduler and driver |
+| `src/` | The compiler, build scheduler and driver |
 | `src/base/` | Arenas, arrays, hash tables and the other building blocks ([docs/memory.md](docs/memory.md)) |
-| `src/server/` | The driver UBT runs (`ucc.exe` under `Compiler=Ucc`, `clang-cl.exe` in the drop-in toolchain), and the compile server (`ucc-server`) |
+| `src/server/` | The driver UBT runs (`ucc.exe` under `Compiler=Ucc`, `clang-cl.exe` in the drop-in toolchain) ([docs/driver.md](docs/driver.md)) |
 | `src/exec/` | The build scheduler (`ucc-build`): runs the whole action list of a UBT build ([docs/build-scheduler.md](docs/build-scheduler.md)) |
 | `src/lex/` | The lexer |
 | `tools/lex/` | Compares our lexer with clang's on engine source |

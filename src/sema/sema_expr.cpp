@@ -11416,10 +11416,12 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     }
     bool any_class = false;
     bool any_enum = false;
+    bool any_closure = false;
     for (u32 i = 0; i < count; ++i) {
         TypeKind kind = canonical_type(s, operands[i].type).kind;
         any_class = any_class || kind == TypeKind::Record;
         any_enum = any_enum || kind == TypeKind::Enum;
+        any_closure = any_closure || kind == TypeKind::Closure;
     }
     bool postfix = count == 2 && (op == Tok::PlusPlus || op == Tok::MinusMinus);
     bool to_bool = op == Tok::Exclaim || op == Tok::AmpAmp || op == Tok::PipePipe;
@@ -11521,6 +11523,14 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             if (never_defined_class(s, canonical(s, pc.a))) t->invalid = true;
         }
     }
+    if (!any_class && !any_enum && any_closure && t->judging && !postfix && (builtin.type == 0 || to_bool)) {
+        // (Judged, a lambda: by the pointer to its function that it converts to.)
+        BestOperator best = {};
+        const int fits = operator_fits(s, t->function, op, name, operands, count, &best);
+        if (fits == 0) t->invalid = true;
+        if (fits == 1 && best.built_in && (compares || to_bool)) return prvalue(truth_type(s));
+        return builtin;
+    }
     if (!any_class && !any_enum) {
         const bool steps = op == Tok::PlusPlus || op == Tok::MinusMinus;
         const bool adds = count == 2 && (op == Tok::Plus || op == Tok::Minus || op == Tok::PlusEqual || op == Tok::MinusEqual);
@@ -11538,9 +11548,14 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     // (Judged: whether one of all the candidates is the best. Not asked where a function takes each operand as it is, which no built-in operator
     // does for a class; but one of "==" may do so with its operands swapped as well.)
     const bool surely_best = any_class && r.kind == Overload::Chosen && r.worst == 1 && op != Tok::EqualEqual && op != Tok::ExclaimEqual;
-    if (t->judging && !postfix && !surely_best && operator_fits(s, t->function, op, name, operands, count, nullptr) == 0) {
-        t->invalid = true;
-        return unknown();
+    if (t->judging && !postfix && !surely_best) {
+        BestOperator best = {};
+        const int fits = operator_fits(s, t->function, op, name, operands, count, &best);
+        if (fits == 0) {
+            t->invalid = true;
+            return unknown();
+        }
+        if (fits == 1 && best.built_in && any_closure && (compares || to_bool)) return prvalue(truth_type(s));
     }
     // (Unreal's template operator== of UEOps.h for "SharedPtr != nullptr", beside a friend
     // operator!= of another class.)
@@ -16054,7 +16069,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             Expr index = comma_index.type != 0 ? comma_index : type_expr(t, index_node, depth + 1);
             if (object.type == 0) return unknown();
             const Type oc = canonical_type(s, object.type);
-            if (t->judging && index.type != 0 && !p->lang_c && (oc.kind == TypeKind::Record || canonical_type(s, index.type).kind == TypeKind::Record)) {
+            if (t->judging && index.type != 0 && !p->lang_c && (oc.kind == TypeKind::Record || oc.kind == TypeKind::Closure || canonical_type(s, index.type).kind == TypeKind::Record)) {
                 const Expr operands[2] = {object, index};
                 if (operator_fits(s, t->function, Tok::LSquare, kNameOperatorSubscript, operands, 2, nullptr) == 0) {
                     t->invalid = true;

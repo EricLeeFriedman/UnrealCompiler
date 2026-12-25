@@ -5326,6 +5326,12 @@ static bool operand_types(Sema* s, const Expr& operand, OperandTypes* out) {
     u32 count = 0;
     if (c.kind == TypeKind::Record) {
         if (!all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count)) return false;
+    } else if (c.kind == TypeKind::Closure) {
+        // (A lambda: a pointer to its function. None of one that captures something, nor of a generic one, whose conversion function is a template.)
+        if (!tok_is(s, s->p->nodes.data[c.a].tok + 1, Tok::RSquare)) return true;
+        const QualType function = closure_function_type(s, canonical(s, operand.type) & ~kQualMask);
+        if (function == 0) return lambda_generic(s, c.a, c.d) == 1;
+        found[count++].target = type_pointer(s, function);
     } else {
         found[count++].target = canonical(s, operand.type);
     }
@@ -5464,6 +5470,18 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
         const QualType type = all.types[i];
         const Type t = type_of(s, type);
         const bool null = t.kind == TypeKind::Builtin && t.builtin == Builtin::NullPtr;
+        // (A pointer to void does not take a class that gives a pointer to a function.)
+        const Type to = t.kind == TypeKind::Pointer ? canonical_type(s, t.a) : Type{};
+        bool only_functions = false;
+        for (const OperandTypes& side : sides) {
+            u32 functions = 0;
+            for (u32 k = 0; k < side.count; ++k) {
+                const Type own = type_of(s, side.types[k]);
+                functions += own.kind == TypeKind::Pointer && canonical_type(s, own.a).kind == TypeKind::Function;
+            }
+            only_functions = only_functions || functions == side.count;
+        }
+        if (only_functions && to.kind == TypeKind::Builtin && to.builtin == Builtin::Void) continue;
         if (compares && (t.kind == TypeKind::Pointer || t.kind == TypeKind::Enum || (equal && (null || t.kind == TypeKind::MemberPointer)))) add_built_in(set, operands, type, type, false);
         if (op == Tok::Minus && objects(type)) add_built_in(set, operands, type, type, false);
         if (steps && objects(type)) add_built_in(set, operands, type, distance, false);
@@ -5501,7 +5519,10 @@ int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands,
     set.list.init(&s->scratch, 64);
     set.adl_all = true;
     bool any_class = false;
-    for (u32 i = 0; i < count; ++i) any_class = any_class || canonical_type(s, operands[i].type).kind == TypeKind::Record;
+    for (u32 i = 0; i < count; ++i) {
+        const TypeKind kind = canonical_type(s, operands[i].type).kind;
+        any_class = any_class || kind == TypeKind::Record || kind == TypeKind::Closure;
+    }
     set.no_class = !any_class;
     const bool members_only = op == Tok::LSquare;
     const u32 names = op == Tok::ExclaimEqual ? 2 : 1;

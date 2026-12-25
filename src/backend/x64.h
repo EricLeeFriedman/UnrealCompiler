@@ -21,6 +21,7 @@ constexpr Reg
     NO_REG = 0xFF;
 constexpr bool is_xmm(Reg r) { return r >= XMM0 && r <= XMM15; }
 constexpr u32 reg_bit(Reg r) { return 1u << r; }
+constexpr u32 CALLEE_SAVED = reg_bit(RBX) | reg_bit(RBP) | reg_bit(RSI) | reg_bit(RDI) | reg_bit(R12) | reg_bit(R13) | reg_bit(R14) | reg_bit(R15) | 0xFFC00000u;  // (xmm6 to xmm15 too)
 
 enum MemKind : u8 {
     MEM_BASE = 0,   // [base + index << scale + disp]; base or index may be NO_REG. With a `ref`, that variable's place in

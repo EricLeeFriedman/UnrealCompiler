@@ -641,11 +641,13 @@ bool is_free_to_call(FnCg* c, Reg r) {
     return true;
 }
 
-// Whether variables have `r`, which calls change, in this block, but none from where instruction `i` makes its value to where that is
-// used last: it may be in `r` as long.
+// Whether variables have `r` in this block, but none from where instruction `i` makes its value to where that is used last: it may be
+// in `r` as long. One that calls keep must have been a variable's just before, in this block: then it is saved, and nothing else has it.
 bool is_free_until_used(FnCg* c, Reg r, u32 i) {
-    const u32 lent = c->values[i].cls == C_XMM ? TEMP_XMMS : TEMP_GPRS;
-    if (!c->lent || !c->last_use || !(c->lent[c->at] & lent & reg_bit(r)) || (c->values[i].flags & VF_CROSS)) return false;
+    const bool xmm = c->values[i].cls == C_XMM;
+    if (!c->last_use || !c->piece_heads || (r >= XMM0) != xmm || (c->values[i].flags & VF_CROSS)) return false;
+    bool ours = c->lent && (c->lent[c->at] & (xmm ? TEMP_XMMS : TEMP_GPRS) & reg_bit(r));
+    if (!ours && !(reg_bit(r) & CALLEE_SAVED)) return false;
     const u32 last = c->last_use[i];
     if (last <= i || i != c->inst) return false;
     for (u32 k = c->piece_heads[c->at]; k; k = c->pieces[k].next) {
@@ -655,8 +657,9 @@ bool is_free_until_used(FnCg* c, Reg r, u32 i) {
         if (piece.first > last) continue;
         const bool starts_later = piece.first == last && c->vars[piece.var].inst == last && reads_first(c, last);
         if (piece.way || !(ended || starts_later)) return false;
+        ours |= ended;
     }
-    return true;
+    return ours;
 }
 
 Reg def_reg(FnCg* c, u32 i, Reg prefer) {
@@ -905,7 +908,7 @@ void enter_block(FnCg* c) {
     }
     c->leaving = 0;
     c->temps = (c->temps | LENT) & ~(c->lent ? c->lent[c->at] & LENT : 0);
-    for (u32 left = c->temps | LENT; left; left &= left - 1) {
+    for (u32 left = c->temps | LENT | CALLEE_SAVED; left; left &= left - 1) {
         u32 r = static_cast<u32>(std::countr_zero(left));
         if (!c->owner[r]) continue;
         Value* v = &c->values[c->owner[r] - 1];

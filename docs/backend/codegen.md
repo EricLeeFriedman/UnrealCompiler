@@ -256,6 +256,10 @@ Whatever two parts use is in the frame. If the function itself makes it, once, i
 (`doubled`): it is written to the frame when it is made, and only the funclets read it from there. So is a variable of the program that only a funclet uses, as it
 may hold something from the last time the funclet ran.
 
+**A number made in place.** What an instruction makes of a variable that ends there is made in the variable's own register, if no
+variable has that register until the new number is used last (`is_free_until_used`). Without that, a loop like
+`h = (h ^ w[i]) * k` would copy `h` out of its register and back in every round.
+
 **A value leaves its register to another.** Registers go to the variables with the most uses first, each for all of its life. When all
 have had their turn, `make_room` looks at those that got none. If one is live where a value sits in a register that is made once and
 hardly used there, or in what comes after (`away`), then that value is written to the frame when it is made, is read from there in

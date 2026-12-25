@@ -197,7 +197,7 @@ numbers (two instructions together, no load, division or call) for at most two p
 instruction (`minss`), also when one of them is a constant. A side may compare two floats, so `x < low ? low : x < high ? x : high` of three variables,
 which chooses one of their addresses, chooses one of their numbers and leaves none in memory. What is made on
 a side that was not taken promises nothing, so it loses its `nsw` and `nuw`. Two tests for some
-bits of a number, the sign being one, are one too: `(f & 1) || (f & 4)`. A choice that is all that is left of a side is sought
+bits of a number, the sign being one, are one too: `(f & 1) || (f & 4)`. A choice whose condition a branch has decided is one of its two values on the way out of the block and in other choices (`on_the_way`), so a flag that is set where a loop is left costs nothing in the loop. A choice that is all that is left of a side is sought
 again, so `x < low ? low : x > high ? high : x` has no branch. Two ranges in one condition (`is letter`, either case) are
 each one test (`join_tests`), and `a != 0 || b != 0` is one test of `a | b`. A load that both sides of a branch start with is made once, before it
 (`load_early`): both ways would have made it, so it cannot fault where neither did.

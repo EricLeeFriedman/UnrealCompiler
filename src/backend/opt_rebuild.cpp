@@ -2321,6 +2321,38 @@ void enter_memory(Rebuild* r, u32 b, bool header, bool irregular) {
     if (header && r->known_count) keep_over_loop(r, b);
 }
 
+// What a condition is where another one is `truth`: 2 true, 1 false, 0 when that does not say.
+u32 said_by(const Rebuild* r, Operand condition, Operand known, bool truth) {
+    if (condition == known) return truth ? 2 : 1;
+    if (!is_value(condition) || !is_value(known)) return 0;
+    const Inst &x = r->out->insts.data[op_payload(condition) - 1], &y = r->out->insts.data[op_payload(known) - 1];
+    if (x.op == OP_ICMP) return follows(r, x, y, truth);
+    if (x.op != OP_FCMP || y.op != OP_FCMP || x.type != y.type || x.a != y.a || x.b != y.b || (x.sub != y.sub && x.sub != opposite(y.sub))) return 0;
+    return truth == (x.sub == y.sub) ? 2 : 1;
+}
+
+// A value on the way out of this block, by a branch whose condition `tested` is `taken` there (0: no such branch). A choice that the branches
+// have made by then is the one of its two values: "found" that is set where a loop is left, on the way that goes on.
+Operand on_the_way(Rebuild* r, Operand v, Operand tested, bool taken) {
+    constexpr u32 MOST = 8;
+    if (tested && v == tested) return op_imm(taken);
+    for (u32 steps = 0; steps < 4 && is_value(v); steps++) {
+        const Inst& choice = r->out->insts.data[op_payload(v) - 1];
+        const u32* x = r->out->extra.data + choice.b;
+        if (choice.op != OP_SELECT || x[2] != T_I1 || !is_value(choice.a) || !opt_on(r->o, OPT_BRANCH)) break;
+        u32 is = r->sides.data[op_payload(choice.a) - 1].truth;
+        if (!is && tested) is = said_by(r, choice.a, tested, taken);
+        const u32 count = r->undo_truths.count;
+        for (u32 k = count; k > 0 && count - k < MOST && !is; k--) {
+            const u32 at = r->undo_truths.data[k - 1].what;
+            if (const u8 truth = r->sides.data[at].truth) is = said_by(r, choice.a, op_value(at + 1), truth == 2);
+        }
+        if (!is || !opt_may(r->o, OPT_BRANCH)) break;
+        v = known_now(r, x[is == 2 ? 0 : 1]);
+    }
+    return v;
+}
+
 // The edge from this block to `s` is written: the values its phis have by it.
 void arrive(Rebuild* r, u32 s) {
     u32 e = r->arrived[s]++, width = 1 + r->phi_count[s];
@@ -2331,6 +2363,7 @@ void arrive(Rebuild* r, u32 s) {
     // (What the branch asks is known on each of its two ways.)
     const Inst& end = r->out->insts.last();
     const Operand tested = end.op == OP_CONDBR && end.b != end.type && is_value(end.a) ? end.a : 0;
+    const bool taken = end.b == r->g.order.data[s];
     for (u32 k = 0; k < r->in_phis[s]; k++) {
         const Inst& phi = r->in.insts[first + k];
         const u32* x = r->in.extra + phi.a;
@@ -2339,10 +2372,9 @@ void arrive(Rebuild* r, u32 s) {
             for (hint = 0; hint < phi.b && x[2 * hint + 1] != block;) hint++;
         }
         UC_CHECK(hint < phi.b);
-        edge[1 + k] = get(r, x[2 * hint]);
-        if (tested && edge[1 + k] == tested) edge[1 + k] = op_imm(end.b == r->g.order.data[s] ? 1 : 0);
+        edge[1 + k] = on_the_way(r, get(r, x[2 * hint]), tested, taken);
     }
-    for (u32 k = r->in_phis[s]; k < r->phi_count[s]; k++) edge[1 + k] = known_now(r, r->current[r->part_phis[r->first_part_phi[s] + k - r->in_phis[s]]]);
+    for (u32 k = r->in_phis[s]; k < r->phi_count[s]; k++) edge[1 + k] = on_the_way(r, known_now(r, r->current[r->part_phis[r->first_part_phi[s] + k - r->in_phis[s]]]), tested, taken);
 }
 
 void leave(Rebuild* r) {
@@ -2999,6 +3031,16 @@ void write_inst(Rebuild* r, u32 i) {
                 }
             }
             r->map[i] = copy_settled(r, i);
+            return;
+        }
+        case OP_SELECT: {
+            // (Between what other choices are here.)
+            const u32 before = r->out->extra.count, at = copy(r, i);
+            for (u32 k = 0; k < 2; k++) {
+                const u32 x = r->out->insts.data[at].b + k;
+                r->out->extra.data[x] = on_the_way(r, r->out->extra.data[x], 0, false);
+            }
+            r->map[i] = settle(r, at, before);
             return;
         }
         case OP_ICMP: {

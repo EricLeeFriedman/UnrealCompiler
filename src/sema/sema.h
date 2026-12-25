@@ -588,6 +588,8 @@ enum class DiagCode : u16 {
     ValueReturnedFromVoid,
     ObjectNotAllowed,
     NotCaptured,
+    NoRange,
+    BindingCount,
     AutoWithoutInitializer,
     ReturnTypesDiffer,
     MemberNotCalled,

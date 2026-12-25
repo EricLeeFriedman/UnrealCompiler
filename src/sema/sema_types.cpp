@@ -765,6 +765,9 @@ static void name_tables_begin(Sema* s) {
     s->declared_names.init(&s->arena, 1 << 12);
     s->declared_first.init(&s->arena, 1 << 12);
     s->declared_free.init(&s->arena, 1 << 12);
+    // (A "using enum" may bring a scoped enumeration's names to anywhere.)
+    bool using_enum = false;
+    for (u32 i = 1; i < p->scopes.count && !using_enum; ++i) using_enum = (p->scopes.data[i].flags & kScopeUsingEnum) != 0;
     for (u32 d = 1; d < p->decls.count; ++d) {
         const Decl& decl = p->decls.data[d];
         if (decl.name == 0) continue;
@@ -773,7 +776,16 @@ static void name_tables_begin(Sema* s) {
         // 2: only variables and parameters of blocks and functions so far; 1: anything else.
         const bool local = declared_in_block(p, decl);
         // (A friend may be found by the types of a call's arguments, from anywhere.)
-        if (decl.scope == 0 || p->scopes.data[decl.scope].kind != ScopeKind::Class || (decl.flags & kDeclFriend)) s->declared_free.put(decl.name, 1);
+        bool scoped_name = false;
+        if (!using_enum && decl.kind == DeclKind::Enumerator && decl.scope != 0 && p->scopes.data[decl.scope].kind == ScopeKind::Enum) {
+            // ("enum class E { Idle }": "Idle" alone names nothing outside it.)
+            const u32 name_tok = p->decls.data[p->scopes.data[decl.scope].owner].tok;
+            if (name_tok >= 2 && p->toks.data[name_tok - 2].reserved != 0 && p->toks.data[name_tok - 1].reserved != 0) {
+                const Kw key = kw_at(s, name_tok - 1);
+                scoped_name = (key == Kw::class_ || key == Kw::struct_) && kw_at(s, name_tok - 2) == Kw::enum_;
+            }
+        }
+        if (decl.scope == 0 || (p->scopes.data[decl.scope].kind != ScopeKind::Class && !scoped_name) || (decl.flags & kDeclFriend)) s->declared_free.put(decl.name, 1);
         const u32* have = s->declared_names.find(decl.name);
         if (have == nullptr || (!local && *have == 2)) s->declared_names.put(decl.name, local ? 2 : 1);
     }
@@ -867,6 +879,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ReturnTypesDiffer: return "this 'return' deduces another type than an earlier one does";
         case DiagCode::MemberNotCalled: return "a member function is named and not called";
         case DiagCode::NotCaptured: return "a local variable is used in a lambda that does not capture it";
+        case DiagCode::NoRange: return "there is no \"begin\" for a range-based for over this";
+        case DiagCode::BindingCount: return "the number of names does not match the parts of what is decomposed";
         case DiagCode::ObjectNotAllowed: return "the member function's const, volatile, '&' or '&&' qualifiers do not allow this object";
         case DiagCode::ValueReturnedFromVoid: return "a value is returned from a function that returns none";
         case DiagCode::FieldWithoutObject: return "a member that is not static is named where there is no object";

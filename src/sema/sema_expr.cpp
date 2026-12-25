@@ -18002,6 +18002,7 @@ static int function_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
          d.name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship))) {
         return defaulted_comparison_throws(s, fn, inst, depth);
     }
+    if ((sx->extra & (kSyntaxDefaulted | kSyntaxDeleted)) == kSyntaxDefaulted && declared_noexcept(s, fn) == 0 && !declared_may_throw(s, fn) && !declared_nothrow_spec(s, fn)) return -1;
     for (u32 tok = sx->decl_first; tok + 1 < sx->decl_end + 2 && tok + 1 < s->p->toks.count; ++tok) {
         if (tok >= sx->decl_end) break;
         if (tok_is(s, tok, Tok::Equal) && kw_at(s, tok + 1) == Kw::default_) return -1;
@@ -18100,6 +18101,15 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 return result;
             }
             int found = callee_of(&fn, &inst);
+            if (n.kind == NodeKind::Assign && static_cast<Tok>(n.op) == Tok::Equal && n.first != 0 && (found <= 0 || (inst != ~0u && function_throws(s, fn, inst, depth) < 0))) {
+                // (An assignment operator that the class is given, or that is declared "= default": as is_nothrow_assignable tells.)
+                const int throws = assigning_throws(s, type_expr(t, n.first, 0), type_expr(t, p->nodes.data[n.first].next, 0));
+                if (throws == 1) return 1;
+                if (throws == 0) {
+                    for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) child(c);
+                    return result;
+                }
+            }
             if (found < 0) return -1;
             // (A built-in operator only where no operand could have an operator function of its
             // own: the table names no function for some that do, a class's copy assignment. An

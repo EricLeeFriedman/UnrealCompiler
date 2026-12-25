@@ -20806,6 +20806,7 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
             if (e->why != nullptr) return;
             const bool was = e->moving;
             e->moving = gives != 0 && canonical_type(s, gives).kind == TypeKind::RValueRef;
+            if (gives != 0) copy_source(e, canonical_type(s, gives).a, e->moving ? kXvalue : kLvalue, true);
             copy_object(e, to, part, type, false, 0);
             e->moving = was;
             return;

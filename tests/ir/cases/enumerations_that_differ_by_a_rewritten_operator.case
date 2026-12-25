@@ -1,0 +1,83 @@
+enum class V : unsigned char { a, b, c };
+enum X : short { x1, x2 };
+enum class O { p, q };
+enum U { u1, u2 };
+struct K {
+    int k;
+    K(V v) : k((int)v + 10) {}
+};
+struct K2 {
+    int k;
+    K2(O v) : k((int)v + 10) {}
+    operator O() const { return O::p; }
+};
+int cnt = 0;
+bool operator==(const K& l, const K& r) {
+    cnt += 1;
+    return l.k == r.k;
+}
+bool operator==(X, int) {
+    cnt += 2;
+    return true;
+}
+bool operator==(const K2&, const O&) {
+    cnt += 4;
+    return true;
+}
+bool operator==(U, U) {
+    cnt += 8;
+    return false;
+}
+int c(int x) {
+    int r = cnt * 10 + x;
+    cnt = 0;
+    return r;
+}
+V v = V::b;
+X x = x2;
+O o = O::q;
+U u = u1;
+K k(v);
+K2 k2(o);
+template <class A, class B>
+int ne(A a, B b) {
+    if constexpr (requires { a != b; }) {
+        cnt = 0;
+        int r = a != b;
+        return cnt * 10 + r;
+    } else
+        return -1;
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(c(v != v));
+    told(c(v != V::a));
+    told(c(k != v));
+    told(c(v != k));
+    told(c(k != k));
+    told(c(x != x));
+    told(c(x != 1));
+    told(c(x != x1));
+    told(c(1 != x));
+    told(c(o != o));
+    told(c(k2 != o));
+    told(c(o != k2));
+    told(c(k2 != k2));
+    told(c(u != u));
+    told(c(u != 1));
+    told(c(u != x));
+    told(ne(v, v));
+    told(ne(x, x));
+    told(ne(x, 1));
+    told(ne(o, o));
+    told(ne(k2, o));
+    told(ne(u, u));
+    told(ne(u, 1));
+    told(ne(u, x));
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

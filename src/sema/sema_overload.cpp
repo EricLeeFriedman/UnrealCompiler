@@ -5590,12 +5590,12 @@ static void add_built_in(Set* set, const Expr* operands, QualType a, QualType b,
     const QualType types[2] = {a, b};
     // (Not one with the parameters of an operator function that is no member and no template, [over.match.oper]/3.3.)
     for (const Candidate& c : set->list) {
-        if (c.built_in || c.is_template || c.has_object || c.decl == 0 || c.reversed || c.rewritten) continue;
+        if (c.built_in || c.is_template || c.has_object || c.decl == 0) continue;
         const QualType type = decl_type(s, c.decl, c.inst);
         const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
         if (ft.kind != TypeKind::Function || ft.c != (b != 0 ? 2u : 1u)) continue;
         bool same = true;
-        for (u32 i = 0; i < ft.c; ++i) same = same && canonical(s, s->type_lists.data[ft.b + i]) == canonical(s, types[i]);
+        for (u32 i = 0; i < ft.c; ++i) same = same && canonical(s, s->type_lists.data[ft.b + i]) == canonical(s, types[c.reversed ? ft.c - 1 - i : i]);
         if (same) return;
     }
     for (u32 i = 0; i < 2 && types[i] != 0; ++i) {

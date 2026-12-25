@@ -11988,18 +11988,18 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     }
     if (r.kind == Overload::None && rewritten != 0) {
         OverloadResult other = typed_operator(t, rewritten, operands, count, true);
-        if (other.kind == Overload::Unknown) {
-            note_operator(t, 0, 0, other.why);
-            return unknown();
-        }
         // (Unless it needs a conversion that is worse than the built-in operator's, "c != 1.5" of a class that converts to bool beside an
-        // operator==(A&&, const long&).)
-        if (other.kind == Overload::Chosen && possible == 1 && any_class && other.user_operands != 0) {
+        // operator==(A&&, const long&), or "k != k" of an enumeration beside operator==(const Type&, const Kind&).)
+        if (possible == 1 && (any_class ? other.kind == Overload::Chosen && other.user_operands != 0 : any_enum && other.kind != Overload::None)) {
             BestOperator best = {};
             if (operator_fits(s, t->function, op, name, operands, count, &best) == 1 && best.built_in) {
                 note_operator(t, 0, 0, kWhyNone);
                 return builtin;
             }
+        }
+        if (other.kind == Overload::Unknown) {
+            note_operator(t, 0, 0, other.why);
+            return unknown();
         }
         if (other.kind == Overload::Chosen) judge_result(t, other);
         // "a != b" by operator==, or "a == b" by the operator== of b: that function is called.

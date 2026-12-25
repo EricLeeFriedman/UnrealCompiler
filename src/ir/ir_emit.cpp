@@ -16838,9 +16838,14 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
         } else {
             ensure_block(e);
             memory.text = temp_name(e);
-            putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64 %u)\n", S(memory.text), bytes);
-            e->m->uses_new = true;
-            give_back_if_thrown(e, made, false, global, 0, 0, 0, memory.text, Str{});
+            if (closure_align > 16) {
+                putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_KW4align_val_t@std@@@Z\"(i64 %u, i64 %u)\n", S(memory.text), bytes, closure_align);
+                e->m->uses_new_aligned = true;
+            } else {
+                putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64 %u)\n", S(memory.text), bytes);
+                e->m->uses_new = true;
+            }
+            give_back_if_thrown(e, made, false, global, closure_align, 0, 0, memory.text, number_text(e, bytes));
         }
         if (e->why != nullptr) return Val{};
         closure_into(e, init, memory.text, made);

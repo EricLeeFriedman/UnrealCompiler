@@ -1,0 +1,37 @@
+// "new F(f)" of a closure that holds an object whose copy may throw: the memory is given back with its size, and is aligned as the
+// closure is.
+static int made = 0;
+struct Counted {
+    int value;
+    Counted(int v) : value(v) { made += 1; }
+    Counted(const Counted& o) : value(o.value) { made += 10; }
+    Counted(Counted&& o) : value(o.value) {
+        o.value = 0;
+        made += 100;
+    }
+    ~Counted() { made += 1000; }
+};
+struct alignas(64) Wide { int value; };
+template <class F> int copied(F& f) {
+    F* p = new F(f);
+    int r = (*p)(1);
+    delete p;
+    return r;
+}
+template <class F> int moved(F f) {
+    F* p = new F(F(static_cast<F&&>(f)));
+    F* q = new F{static_cast<F>(*p)};
+    int r = (*p)(1) * 100 + (*q)(2) + (reinterpret_cast<unsigned long long>(p) % alignof(F) != 0);
+    delete p;
+    delete q;
+    return r;
+}
+int run() {
+    int r = 0;
+    {
+        auto holds = [c = Counted(7)](int i) { return c.value * 10 + i; };
+        r = copied(holds) * 3 + moved(holds);
+    }
+    auto wide = [w = Wide{5}](int i) { return w.value + i; };
+    return r * 7 + made + copied(wide) + moved(wide);
+}

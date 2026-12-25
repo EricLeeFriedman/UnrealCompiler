@@ -6329,7 +6329,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 if (!points && !taken_elsewhere && actual.type != 0 && !is_unresolved(s, actual.type)) return 0;
                 // (Nor a pointer to a pointer, to a member pointer, to an array or to a function from a pointer to
                 // another kind of thing: "U**" or "T C::**" given an "int (*)[3]".)
-                if (wanted_kind == TypeKind::Pointer && given_kind == TypeKind::Pointer) {
+                if (given_kind == wanted_kind) {
                     const TypeKind inner_wanted = canonical_type(s, type_of(s, wanted).a).kind;
                     const TypeKind inner_given = canonical_type(s, canonical_type(s, actual.type).a).kind;
                     const bool compound = inner_wanted == TypeKind::Pointer || inner_wanted == TypeKind::MemberPointer || inner_wanted == TypeKind::Array ||

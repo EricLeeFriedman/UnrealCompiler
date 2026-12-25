@@ -6,6 +6,8 @@ template <class U> int c_f(U**) { return 3; }
 template <class T> int c_f(const T*) { return 6; }
 template <class T> int c_g(const T*) { return 1; }
 template <class T> int c_g(T c_b::**) { return 2; }
+template <class U> int c_h(U c_b::* c_b::*) { return 4; }
+template <class T> int c_h(const T&) { return 5; }
 template <class T> struct c_s {
     int k = 0;
     c_s(T&) : k(2) {}
@@ -20,5 +22,6 @@ int run() {
     c_s p(c);
     c_s q{c};
     c_s r(y);
-    return c_f(&a) + c_g(&x) * 10 + p.k * 100 + q.k * 1000 + r.k * 10000 + int(sizeof(q)) * 100000;
+    int c_b::* m = nullptr;
+    return c_h(m) * 1000000 + c_f(&a) + c_g(&x) * 10 + p.k * 100 + q.k * 1000 + r.k * 10000 + int(sizeof(q)) * 100000;
 }

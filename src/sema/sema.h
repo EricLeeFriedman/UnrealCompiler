@@ -842,7 +842,7 @@ struct Sema {
     HashMap<u64, u32> overload_index;   // a scope << 32 | a name to its functions in overload_list, + 1, for
     Array<u32> overload_list;           //   sema_redeclarations: how many, then for each its declaration
                                         //   and canonical type (0 where not known when listed)
-    HashMap<u64, u64> conversions[3];  // by value category: argument type << 32 | parameter type to the
+    HashMap<u64, u64> conversions[4];  // by value category, and string literals: argument type << 32 | parameter type to the
                                        //   implicit conversion sequence between them (sema_overload.cpp)
     HashMap<u64, u32> operator_results;  // a hash of an operator's name, the namespace it is used in and
                                          //   its operands' types, to where resolve_operator's answer is kept

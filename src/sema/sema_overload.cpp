@@ -76,6 +76,7 @@ struct Conv {
     u8 depth;        // derived-to-base: how many classes up, 0 if none
     bool to_bool;    // a pointer to bool
     bool to_void;    // a pointer to "void*"
+    bool drops_const;  // a string literal to "char*", which C++11 has no more: accepted, and worse than any other conversion
     bool from_null;  // a null pointer constant to a pointer (set by convert_value alone: only two conversion functions' results differ in it)
     bool to_initializer_list;  // a list in braces made a std::initializer_list: it beats any other conversion of the list, [over.ics.rank]/3.1
     bool list_not_judged;       // ... from elements whose conversions are not all known: its rank is a guess
@@ -130,6 +131,8 @@ static bool told_user(const Conv& a, const Conv& b) {
 
 // -1 if `a` is the better conversion, 1 if `b` is, 0 if neither.
 int compare_conv(const Conv& a, const Conv& b) {
+    // (Even than the "..." of a function, as clang has it.)
+    if (a.drops_const != b.drops_const && a.rank != Rank::Unknown && b.rank != Rank::Unknown) return a.drops_const ? 1 : -1;
     // (Of two standard conversions of a list, the one that makes a std::initializer_list is
     // better whatever their ranks, [over.ics.rank]/3.1.)
     if (a.to_initializer_list != b.to_initializer_list && a.rank <= Rank::Conversion && b.rank <= Rank::Conversion) return a.to_initializer_list ? -1 : 1;
@@ -1242,6 +1245,12 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         Conv made = conv_of(unknown ? Rank::Unknown : any ? Rank::User : Rank::None);
         made.user_at_best = unknown;
         if (made.rank == Rank::User && pick_fn == ~0u) made.user_several = true;
+        if (made.rank == Rank::User && arg.is_string) {
+            // (By a constructor that takes a "char*" alone: no better than that.)
+            Expr plain = arg;
+            plain.is_string = false;
+            made.drops_const = constructor_conversion(s, plain, t, depth) == Rank::None;
+        }
         return made;
     }
     if (f.kind == TypeKind::Record) {
@@ -1351,8 +1360,12 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
             const Type fpt = type_of(s, fp);
             const Type tpt = type_of(s, tp);
             if ((fp & ~kQualMask) == (tp & ~kQualMask)) {
-                // A narrow string literal also converts to "char*", ranked below the const one.
-                if (!adds) return conv_of(arg.is_string && !(tq & kQualConst) && fq == kQualConst ? Rank::Conversion : Rank::None);
+                // A string literal also converts to "char*", worse than all else.
+                if (!adds) {
+                    Conv c = conv_of(arg.is_string && !(tq & kQualConst) && fq == kQualConst ? Rank::Conversion : Rank::None);
+                    c.drops_const = true;
+                    return c;
+                }
                 Conv c = conv_of(Rank::Exact);
                 c.qualifies = true;
                 c.pointee_told = true;
@@ -2744,7 +2757,8 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         return c;
     }
     if (arg.type == 0 || to == 0 || arg.is_null || arg.bit_width != 0 || arg.category > kXvalue || arg.address_set != 0) return convert(s, arg, to, true, false, 0);
-    HashMap<u64, u64>* cache = &s->conversions[arg.category];
+    // (A string literal converts to "char*", or by a constructor that takes one, where another array of its type does not.)
+    HashMap<u64, u64>* cache = &s->conversions[arg.is_string ? 3 : arg.category];
     u64 key = (u64{arg.type} << 32) | to;
     if (const u64* known = cache->find(key)) {
         u64 bits = *known;
@@ -2762,6 +2776,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         c.function = (bits >> 31 & 1) != 0;
         c.pointee_told = (bits >> 32 & 1) != 0;
         c.ref_made = (bits >> 60 & 1) != 0;
+        c.drops_const = (bits >> 61 & 1) != 0;
         c.pointee_quals = static_cast<u16>((bits >> 43) & 0xFFFF);
         c.promotes_to_underlying = (bits >> 40 & 1) != 0;
         c.deleted_copy = (bits >> 41 & 1) != 0;
@@ -2772,8 +2787,9 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
     if (c.user_fn != 0 || c.from_closure) return c;  // (what tells it from another is more than is kept)
     u64 bits = static_cast<u64>(c.rank) | (u64{c.ref_quals} << 8) | (u64{c.depth} << 16) | (u64{c.perfect} << 24) | (u64{c.is_ref} << 25) |
                (u64{c.rref} << 26) | (u64{c.qualifies} << 27) | (u64{c.to_bool} << 28) | (u64{c.to_void} << 29) | (u64{c.user_at_best} << 30) |
-               (u64{c.function} << 31) | (u64{c.pointee_told} << 32) | (u64{c.pointee_quals} << 43) | (u64{c.promotes_to_underlying} << 40) | (u64{c.deleted_copy} << 41) | (u64{c.user_several} << 42) | (u64{c.ref_made} << 60);
-    s->conversions[arg.category].put(key, bits);
+               (u64{c.function} << 31) | (u64{c.pointee_told} << 32) | (u64{c.pointee_quals} << 43) | (u64{c.promotes_to_underlying} << 40) | (u64{c.deleted_copy} << 41) | (u64{c.user_several} << 42) | (u64{c.ref_made} << 60) |
+               (u64{c.drops_const} << 61);
+    s->conversions[arg.is_string ? 3 : arg.category].put(key, bits);
     return c;
 }
 

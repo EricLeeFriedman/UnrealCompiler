@@ -514,10 +514,10 @@ static bool floating_of_text(Sema* s, Str text, Value* out) {
 bool is_closure_value(const Sema* s, const Value& v);
 bool is_record_value(const Sema* s, const Value& v);
 
-// A pointer to a data member: its `bits` are the member's offset, and all ones where it is null, whatever its class makes of
-// null in memory (see null_data_member_is_zero).
 static bool plain_base_offset(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth);
 
+// A pointer to a data member: its `bits` are the member's offset, and all ones where it is null, whatever its class makes of
+// null in memory (see null_data_member_is_zero).
 bool data_member_value(const Sema* s, const Value& v) {
     if (v.object != 0 || v.type == 0 || is_unresolved(s, v.type)) return false;
     const Type& c = canonical_type(s, v.type);

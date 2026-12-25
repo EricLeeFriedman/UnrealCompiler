@@ -5172,21 +5172,37 @@ static OverloadResult operator_result(Sema* s, u32 function, u32 name, const Exp
 // followed: the head of each namespace's chain of them at the first level that has any. How many, up to `cap`.
 u32 namespace_overload_heads(Sema* s, u32 scope, u32 name, u32* heads, u32 cap) {
     const Parser* p = s->p;
-    for (u32 sc = scope; sc != 0; sc = p->scopes.data[sc].parent) {
-        if (p->scopes.data[sc].kind != ScopeKind::Namespace) continue;
-        u32 level[32] = {};
-        u32 level_count = 0;
-        Entity later[16] = {};
-        u32 later_count = 0;
-        nearby_scopes(p, sc, sc, level, &level_count, 32, later, &later_count, 16, 0);
-        u32 count = 0;
-        for (u32 i = 0; i < level_count && count < cap; ++i) {
-            const u32* found = p->names.find((u64{level[i]} << 32) | name);
-            if (found != nullptr && *found != 0) heads[count++] = *found;
+    // (Named in a function's body: from the namespace around the function, with what its blocks' directives bring. Only
+    // where that finds what is in `scope`: the name asked of may not be the last one typed.)
+    for (u32 from = s->name_from;; from = 0) {
+        u32 local[16] = {};
+        const u32 local_count = from != 0 ? block_directives(s, from, s->name_before, local, 16) : 0;
+        for (u32 sc = from != 0 ? p->decls.data[from].scope : scope; sc != 0; sc = p->scopes.data[sc].parent) {
+            if (p->scopes.data[sc].kind != ScopeKind::Namespace) continue;
+            u32 level[32] = {};
+            u32 level_count = 0;
+            Entity later[16] = {};
+            u32 later_count = 0;
+            nearby_scopes(p, sc, sc, level, &level_count, 32, later, &later_count, 16, 0);
+            for (u32 i = 0; i < local_count; ++i) {
+                u32 around = local[i];
+                while (around != 0 && around != sc) around = p->scopes.data[around].parent;
+                if (around == sc) linked_scopes(p, local[i], level, &level_count, 32, false);
+            }
+            u32 count = 0;
+            bool holds_scope = false;
+            for (u32 i = 0; i < level_count && count < cap; ++i) {
+                const u32* found = p->names.find((u64{level[i]} << 32) | name);
+                if (found == nullptr || *found == 0) continue;
+                heads[count++] = *found;
+                holds_scope = holds_scope || level[i] == scope;
+            }
+            if (count == 0) continue;
+            if (holds_scope || from == 0) return count;
+            break;
         }
-        if (count != 0) return count;
+        if (from == 0) return 0;
     }
-    return 0;
 }
 
 OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed) {

@@ -21313,6 +21313,8 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
 bool body_property(Typer* t, u32 node, PropertyUse* out) { return find_property(t, node, out); }
 bool property_accessor(Typer* t, const PropertyUse& use, const Expr* value, PropertyCall* out) { return call_accessor(t, use, value, out); }
 
+u32 body_closure_bind(Typer* t, u32 node) { return closure_bind(t, node); }
+
 bool body_range_for(Typer* t, u32 node, RangeFor* out) { return range_for_info(t, node, out, 0); }
 
 // ---- coroutines ------------------------------------------------------------------------------

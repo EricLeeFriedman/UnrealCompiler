@@ -25,20 +25,29 @@ define i64 @ones_of_40(i40 %by) noinline {
   ret i64 %e
 }
 
+define i64 @ones_of_63(i63 %by) noinline {
+  %r = lshr i63 -1, %by
+  %e = zext i63 %r to i64
+  ret i64 %e
+}
+
 define i32 @main() {
   %a = call i64 @ones(i57 50)
   %b = call i64 @with_its_sign(i57 4)
   %c = call i32 @ones_of_32(i32 28)
   %d = call i64 @ones_of_40(i40 36)
+  %f = call i64 @ones_of_63(i63 60)
   %a1 = xor i64 %a, 127
   %b1 = xor i64 %b, -4
   %c1 = xor i32 %c, 15
   %d1 = xor i64 %d, 15
+  %f1 = xor i64 %f, 7
   %c2 = zext i32 %c1 to i64
   %r1 = or i64 %a1, %b1
   %r2 = or i64 %c2, %d1
   %r3 = or i64 %r1, %r2
-  %n = icmp ne i64 %r3, 0
+  %r4 = or i64 %r3, %f1
+  %n = icmp ne i64 %r4, 0
   %r = zext i1 %n to i32
   ret i32 %r
 }

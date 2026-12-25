@@ -21,6 +21,7 @@ constexpr Reg
     NO_REG = 0xFF;
 constexpr bool is_xmm(Reg r) { return r >= XMM0 && r <= XMM15; }
 constexpr u32 reg_bit(Reg r) { return 1u << r; }
+constexpr u32 CALLEE_SAVED = reg_bit(RBX) | reg_bit(RBP) | reg_bit(RSI) | reg_bit(RDI) | reg_bit(R12) | reg_bit(R13) | reg_bit(R14) | reg_bit(R15) | 0xFFC00000u;  // (xmm6 to xmm15 too)
 
 enum MemKind : u8 {
     MEM_BASE = 0,   // [base + index << scale + disp]; base or index may be NO_REG. With a `ref`, that variable's place in
@@ -165,6 +166,8 @@ struct Asm {
     Array<Fixup> fixups;
     Array<u32> incoming;       // offsets of the displacements of MEM_INCOMING operands
     Array<u32> labels;         // where each label was bound (~0: not yet)
+    u8* copied;                // the end of the last copy of a whole register: one back right after it is not made
+    Reg copied_to, copied_from;
 };
 UC_ASSERT_PLAIN_DATA(Asm);
 
@@ -179,7 +182,7 @@ inline void put8(Asm* a, u32 v) { *a->p++ = static_cast<u8>(v); }
 inline void put32(Asm* a, u32 v) { memcpy(a->p, &v, 4); a->p += 4; }
 
 inline u32 asm_label(Asm* a) { return a->labels.push(~0u) | LABEL_BIT; }
-inline void asm_bind(Asm* a, u32 label) { a->labels[label & ~LABEL_BIT] = asm_at(a); }
+inline void asm_bind(Asm* a, u32 label) { a->copied = nullptr; a->labels[label & ~LABEL_BIT] = asm_at(a); }
 
 // `op reg, rm`: the operand size is in the Enc (see x_size).
 void x_rr(Asm* a, Enc e, Reg reg, Reg rm);
@@ -193,7 +196,15 @@ constexpr Enc x_size(Enc e, u32 size) { return size == 8 ? e | E_W : size == 2 ?
 // The Enc of an instruction whose byte form is `opcode` and whose wider form is `opcode + 1`.
 constexpr Enc x_wide(u32 opcode, u32 size) { return size == 1 ? (opcode | E_BREG | E_BRM) : x_size(opcode + 1, size); }
 
-inline void mov_rr(Asm* a, u32 size, Reg to, Reg from) { x_rr(a, size == 8 ? 0x8B | E_W : 0x8B, to, from); }  // size 4 or 8
+// Size 4 or 8.
+inline void mov_rr(Asm* a, u32 size, Reg to, Reg from) {
+    if (size == 8 && a->copied == a->p && to == a->copied_from && from == a->copied_to) return;
+    x_rr(a, size == 8 ? 0x8B | E_W : 0x8B, to, from);
+    if (size != 8) return;
+    a->copied = a->p;
+    a->copied_to = to;
+    a->copied_from = from;
+}
 inline void mov_rm(Asm* a, u32 size, Reg to, const Mem& m) { x_rm(a, x_wide(0x8A, size), to, m); }
 inline void mov_mr(Asm* a, u32 size, const Mem& m, Reg from) { x_rm(a, x_wide(0x88, size), from, m); }
 void mov_ri(Asm* a, Reg to, u64 value);  // does not touch the flags

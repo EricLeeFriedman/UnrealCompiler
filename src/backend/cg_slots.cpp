@@ -78,10 +78,8 @@ void share_slots(FnCg* c, Slice<SharedSlot> slots) {
     s.meets = push_array_zero<u64>(c->scratch, u64{words} * n);
     s.now = push_array<u64>(c->scratch, words);
     for (u32 k = 0; k < n; k++) s.slot_of[slots[k].inst] = k + 1;
-    u32* position = push_array<u32>(c->scratch, c->f->block_count);
     for (u32 k = 0; k < c->order_count; k++) {
         const Block& b = c->blocks[c->order[k]];
-        position[c->order[k]] = k;
         for (u32 i = b.first_inst; i < b.first_inst + b.inst_count; i++) {
             const Inst& inst = c->insts[i];
             const Operand base = inst.op == OP_PTRADD ? inst.a : inst.op == OP_GEP ? c->extra[inst.a] : 0;
@@ -97,9 +95,9 @@ void share_slots(FnCg* c, Slice<SharedSlot> slots) {
             const Block& b = c->blocks[c->order[k]];
             arrive(k);
             follow(&s, b, false);
-            each_successor(c->extra, &c->insts[b.first_inst + b.inst_count - 1], [&](const u32* target) {
-                if (*target == NO_BLOCK) return;
-                const u32 to = position[*target];
+            // (Not to a block that a condition which is known never leads to: that has no code, and no place in the order.)
+            visit_successors(c, c->insts[b.first_inst + b.inst_count - 1], [&](u32 target) {
+                const u32 to = c->position[target];
                 u64* there = arrives + u64{to} * words;
                 for (u32 w = 0; w < words; w++) {
                     if (!(s.now[w] & ~there[w])) continue;

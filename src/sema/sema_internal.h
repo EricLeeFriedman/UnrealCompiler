@@ -320,6 +320,11 @@ u32 member_functions(Sema* s, u32 cls, u32 name);
 void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, bool* unknown, u32 depth);
 // Reports what is wrong with each declaration whatever it is used for (sema_members.cpp).
 void check_declared(Sema* s);
+// The first declaration, node and token that the checks look at. With SemaOptions::source_files_only what comes from a precompiled header's image is
+// not looked at: the compile that makes the header checks it.
+inline u32 checks_begin(const Sema* s) { return s->options.source_files_only && s->p->looked_over > 1 ? s->p->looked_over : 1; }
+inline u32 checks_begin_nodes(const Sema* s) { return checks_begin(s) > 1 ? s->p->looked_nodes : 1; }
+inline u32 checks_begin_tokens(const Sema* s) { return checks_begin(s) > 1 ? s->p->looked_tokens : 0; }
 // sema_statements.cpp
 void check_statement_mistakes(Sema* s, u32 decl);
 void check_const_variable_given_value(Sema* s, u32 decl);

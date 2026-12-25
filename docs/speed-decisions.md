@@ -132,6 +132,19 @@ same bytes with and without them; run that check before suspecting them.
   table call did not, which once exposed a missing definition in a link. Behaviour: none known.
 - **Measured:** not measured on its own.
 
+### Our compiler built from a recorded profile
+- **What it does:** the published `ucc.exe` is built twice: once to record which of its code runs while it compiles files of
+  this repository, then again with clang laying out and inlining the code by that record (`tools/bench/pgo.py`).
+- **When it is on:** in every published package. `build.py` alone does not do it.
+- **Turn it off:** build with `python build.py --config release --lto`; nothing in a package can switch it.
+- **Effect on the output:** output-neutral: the same source, so the same modules and objects. The modules of 14 Unreal Engine
+  unity files and the objects of 36 were compared with and without it, and the package's job runs all tests on the profiled programs.
+- **Risks:** correctness: undefined behaviour in our own code can show itself with other inlining, as with any change of compiler flags.
+  Behaviour: two builds of one commit can differ in their machine code, because the counts of parallel runs differ a little.
+  Binary size: only of the compiler itself, not of what it builds.
+- **Measured:** 7% less processor time in the frontend and 6% in the optimizer and code generator, on engine files it was not
+  trained on ([full-build.md](full-build.md#the-compiler-the-timings-are-measured-with)).
+
 ### The LLVM step's flags
 - **What it does:** the module is compiled at `-O2` for the build's `/Ox`, for SSE 4.2 (Unreal's
   minimum) plus the instruction sets the compile asks for, with each function and variable in its
@@ -188,13 +201,16 @@ same bytes with and without them; run that check before suspecting them.
 - **What it does:** the error and warning checks of a compile look at declarations and bodies written in source files
   (the file compiled, whatever its name, and `.cpp`, `.c`, `.cc`, `.cxx`, `.cp`, `.c++` files), not in headers.
   A function a header's macro writes where a source file uses it counts as the source file's.
+  What comes from a precompiled header's image is not checked at all in the compiles that use it: the compile that makes
+  the header checks it, once.
 - **When it is on:** every compile of ours through `ucc.exe`.
 - **Turn it off:** `UCC_CHECK=all` checks headers too. (`UCC_CHECK=off` checks nothing.)
 - **Effect on the output:** output-neutral: it only decides which files are handed to clang-cl for their messages.
 - **Risks:** an error or warning in a header's code that code generation does not meet, a header template's instance
   included, is not reported. A plain `clang-cl` compile reports it.
-- **Measured:** on 40 engine files (frontend and our backend, object written) the checks add about 11% to a compile
-  with this, against about 90% for checking everything.
+- **Measured:** 24 of the engine's unity files with their precompiled headers, processor time on a 4-core machine: the
+  checks take 2.3 s beside 24 s for the rest of the frontend. They took 9.5 s when they went over the precompiled
+  headers' declarations too.
 
 ## Off by default
 

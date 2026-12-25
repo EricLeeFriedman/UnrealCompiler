@@ -1,19 +1,21 @@
 # Speed benchmarks: the code-quality target
 
-Our backend may make code that runs slower than LLVM's, in exchange for compiling it much faster.
-This page says how much slower is allowed, on what, and how it is measured.
+Our backend compiles much faster than LLVM. This page says how close the speed of its code has to come to
+LLVM's all the same, on what, and how it is measured.
 
 ## The target
 
-On each benchmark program below, built by our backend at its fast level:
+On each benchmark program below, built by our backend at its fast level, **no kernel takes more than 1.01 times
+as long as in the same program from LLVM `-O2`** (clang-cl as Unreal runs it). That holds for the geometric mean, and
+for the kernel that uses threads, which is kept out of the mean. (A plain loop that also has a form with intrinsics is shown and
+not held to it: there LLVM makes vector code of the loop, which we do not.)
 
-1. the geometric mean of the kernels' times is at most **1.25 times** that of the same program
-   from LLVM `-O2`, and
-2. no single counted kernel takes more than **2 times** as long, and
-3. a kernel that uses threads, which is kept out of the mean, is within 1.25 times by itself.
-
-Decided 2026-12-24: this is what we work towards, and nothing waits for it. At its
+Decided 2026-12-25. The first target, of 2026-12-18, was 1.25 times over the mean and 2 times for a single kernel; it was
+set when the optimizer looked like much more work than it was. This is what we work towards, and nothing waits for it. At its
 debug level our backend should be no slower than LLVM `-O0`.
+
+A difference of 1% is less than what two runs of one program differ by, so a verdict takes many runs: see
+[Measuring](#measuring).
 
 Every kernel must also compute the same answer in every build: a kernel prints a checksum of what
 it wrote, and a different checksum fails the comparison before any time is looked at.
@@ -35,9 +37,7 @@ Why:
 - The gap that matters to us is the one the programs do show: `-O0` is 3.3 times slower on
   `ue-core` and 2.9 times on `data`. Our debug level sits at one end of it and our fast level
   must get near the other, so a backend that is short of the target shows up clearly.
-- The target itself does not depend on the dropped check. 1.25 times is measured against the
-  reference build, and MSVC and clang-cl are 3% apart on `ue-core`, so the bar has room that
-  neither production compiler uses.
+- The target itself does not depend on the dropped check: it is measured against the reference build.
 - A workload built only to show the small middle difference would cost time and say nothing new
   about what our backend has to do.
 
@@ -156,10 +156,17 @@ python tools/backend/speed_bench.py compare results --candidate ours
 python tools/backend/speed_bench.py compare results --separates llvm-O0
 ```
 
-`run` runs the program twice and keeps `results/<build>/run-<n>.json`: each kernel's checksum and
+`run` runs the program twice, or `--runs` times, and keeps `results/<build>/run-<n>.json`: each kernel's checksum and
 the time of every repetition. `compare` prints each kernel against the reference, the noise (how
-far apart a kernel's two runs are) and the verdicts, and exits with 1 if one fails. It reads only
-the recorded files, so they can be compared again on any machine. The builds to compare are stock
+far apart a kernel's runs are) and the verdicts, and exits with 1 if one fails. It reads only
+the recorded files, so they can be compared again on any machine.
+
+**To tell 1%**, run the builds in turn, so that a slow quarter of an hour of the machine falls on all of them, and often enough:
+`run --add --runs 1` for one build and then the other, ten times over. After each ratio `compare` prints twice its standard
+error, and one of the verdicts is that this is below 1% for every kernel. If it is not, `--add` more runs. The error halves with
+four times the runs.
+
+The builds to compare are stock
 MSVC, stock clang-cl at `-O2` (the reference) and ours; LLVM `-O0` and `-O1` are for calibration.
 The tool's tests are `tools/backend/test_speed_bench.py`.
 
@@ -182,7 +189,7 @@ is a laptop: Intel Core i9-12900HK, 14 cores (6 fast), 64 GB, Windows.
 
 Every kernel gives the same answer in every run and from both compilers, `math`'s number to the
 last bit. The two production compilers are within 14% of each other on every kernel and 3% apart
-overall, so a bar of 1.25 times leaves room that neither of them uses. The program built and
+overall. The program built and
 linked with both compilers as written; only the kernels' sizes were set on this run.
 
 ## What LLVM's own levels show on `ue-core`
@@ -263,8 +270,7 @@ written.
 What this says:
 
 - **MSVC is 1.05 times clang-cl on the counted kernels**, and its slowest counted kernel is
-  `bits.simd` at 1.23 times. Like `ue-core` (1.03 times), the two production compilers sit well
-  inside the 1.25 bar.
+  `bits.simd` at 1.23 times. On `ue-core` it is 1.03 times.
 - **Every kernel separates `-O0` from `-O2` by more than its noise**, the check
   [decided on](#decision-the-benchmarks-are-checked-at--o0-against--o2). `-O0` is 4.5 times slower overall and 7 to 17 times on the kernels written with
   intrinsics.

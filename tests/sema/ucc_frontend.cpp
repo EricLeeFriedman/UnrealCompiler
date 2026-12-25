@@ -282,17 +282,19 @@ int main(int argc, char** argv) {
                 arena_reset(&share_arena);
                 job_ir_options.share_index = &share_arena;
             }
+            PpOptions job_options = job.options;
+            job_options.warn_undef = (warnings & kWarnUndef) != 0;
             job_ir_options.default_libs = job.default_libs;
             if (pch_in != nullptr && pass == 0 && &job == &jobs.data[0] && image_ok) {
                 bool torn = false;
-                from_pch = pch_read(pch_in, job.options, job.pack, 0, &torn);
+                from_pch = pch_read(pch_in, job_options, job.pack, 0, &torn);
                 if (torn) {
                     fprintf(stderr, "ucc-frontend: %s ends early\n", pch_in);
                     return 2;
                 }
                 if (from_pch) {
                     file_tree_forget_listings(&session.tree);  // (files made since the image)
-                    from_pch = pp_enter_main(&pp, job.options);
+                    from_pch = pp_enter_main(&pp, job_options);
                     if (pch_obj) job_ir_options.prefix_decls = parser.decls.count;
                     if (pch_types) job_ir_options.prefix_types = parser.decls.count;
                 } else {
@@ -303,7 +305,7 @@ int main(int argc, char** argv) {
             // precompiled header's object describes its types: the first forced include parsed
             // apart, then the rest.
             bool split = pch_types && !from_pch && job.options.forced_includes.count != 0;
-            PpOptions first_options = job.options;
+            PpOptions first_options = job_options;
             if (split) {
                 first_options.prefix_only = true;
                 first_options.prefix_includes = 1;
@@ -323,7 +325,7 @@ int main(int argc, char** argv) {
             bool ok = parse_translation_unit_tokens(&parser);
             if (split && ok && pp.error_count == 0 && parser.error_count == 0) {
                 job_ir_options.prefix_types = parser.decls.count;
-                ok = pp_enter_main(&pp, job.options);
+                ok = pp_enter_main(&pp, job_options);
                 if (ok) {
                     pp_run(&pp);
                     parser_append(&parser);
@@ -391,6 +393,12 @@ int main(int argc, char** argv) {
                     printf(k == tok ? " [%.*s]" : " %.*s", static_cast<int>(spelled.len), spelled.data);
                 }
                 printf("\n");
+            }
+            for (u32 i = 0; i < pp.warnings.count; ++i) {
+                Str file = str_lit("?");
+                u32 line = 0;
+                pp_presumed(&pp, pp.warnings.data[i].loc, &file, &line);
+                printf("  warning %.*s(%u): %.*s\n", static_cast<int>(file.len), file.data, line, static_cast<int>(pp.warnings.data[i].message.len), pp.warnings.data[i].message.data);
             }
             for (u32 i = 0; i < sema.diags.count; ++i) {
                 Str file = {};

@@ -241,6 +241,7 @@ Value parse_unary(Expr* e, bool evaluate) {
                 advance(e);
                 return value;
             }
+            if (evaluate && t.ident != kPpName_true_ && t.ident != kPpName_false_) pp_warn_undef(e->pp, t.ident);
             // true is 1 (in C++, and in C from C23 on, which has the word); every other identifier left after expansion is 0.
             value.bits = t.ident == kPpName_true_ && (!e->pp->options.lang_c || pp_is_c23(e->pp->options)) ? 1 : 0;
             advance(e);

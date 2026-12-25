@@ -13,6 +13,9 @@ void pp_lex(Pp* pp, PpToken* out, bool expand);
 // Records an error. `detail`, if not empty, is appended after ": ".
 void pp_error(Pp* pp, u32 loc, const char* message, Str detail = {});
 
+// -Wundef: `ident` is no macro and is evaluated as 0 in the "#if" at pp->condition_loc.
+void pp_warn_undef(Pp* pp, u32 ident);
+
 inline bool pp_is_macro(const Pp* pp, u32 ident) {
     return ident < pp->macro_of.count && pp->macro_of.data[ident] != 0;
 }

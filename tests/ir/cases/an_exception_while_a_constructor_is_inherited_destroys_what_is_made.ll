@@ -48,6 +48,9 @@ L0:
   %v64 = alloca i32, align 4
   %v66 = alloca [12 x i8], align 4
   %v67 = alloca i32, align 4
+  %e0 = getelementptr inbounds i8, ptr %v66, i64 1
+  %e1 = getelementptr inbounds i8, ptr %v66, i64 2
+  %e2 = getelementptr inbounds i8, ptr %v66, i64 8
   store i32 %a0, ptr %v64, align 4
   store i32 0, ptr @"?log@@3HA", align 4
   %t0 = load i32, ptr %v64, align 4
@@ -108,11 +111,11 @@ L4:
   cleanupret from %cl4 unwind label %L3
 L5:
   %cl5 = cleanuppad within none []
-  call void @"??1B@@QEAA@XZ"(ptr %t5) [ "funclet"(token %cl5) ]
+  call void @"??1B@@QEAA@XZ"(ptr %e0) [ "funclet"(token %cl5) ]
   cleanupret from %cl5 unwind label %L4
 L6:
   %cl6 = cleanuppad within none []
-  call void @"??1C@@QEAA@XZ"(ptr %t8) [ "funclet"(token %cl6) ]
+  call void @"??1C@@QEAA@XZ"(ptr %e1) [ "funclet"(token %cl6) ]
   cleanupret from %cl6 unwind label %L5
 L7:
   %cl7 = cleanuppad within none []
@@ -120,7 +123,7 @@ L7:
   cleanupret from %cl7 unwind label %L6
 L8:
   %cl8 = cleanuppad within none []
-  call void @"??1M@@QEAA@XZ"(ptr %t12) [ "funclet"(token %cl8) ]
+  call void @"??1M@@QEAA@XZ"(ptr %e1) [ "funclet"(token %cl8) ]
   cleanupret from %cl8 unwind label %L6
 L10:
   %cl10 = cleanuppad within none []
@@ -136,6 +139,11 @@ L0:
   %v70 = alloca [4 x i8], align 4
   %v71 = alloca [20 x i8], align 4
   %v72 = alloca i32, align 4
+  %e0 = getelementptr inbounds i8, ptr %v71, i64 4
+  %e1 = getelementptr inbounds i8, ptr %v71, i64 5
+  %e2 = getelementptr inbounds i8, ptr %e0, i64 2
+  %e3 = getelementptr inbounds i8, ptr %e0, i64 8
+  %e4 = getelementptr inbounds i8, ptr %v71, i64 16
   store i32 %a0, ptr %v68, align 4
   store i32 0, ptr @"?log@@3HA", align 4
   %t0 = load i32, ptr %v68, align 4
@@ -218,15 +226,15 @@ L5:
   cleanupret from %cl5 unwind label %L4
 L6:
   %cl6 = cleanuppad within none []
-  call void @"??1A@@QEAA@XZ"(ptr %t5) [ "funclet"(token %cl6) ]
+  call void @"??1A@@QEAA@XZ"(ptr %e0) [ "funclet"(token %cl6) ]
   cleanupret from %cl6 unwind label %L5
 L7:
   %cl7 = cleanuppad within none []
-  call void @"??1B@@QEAA@XZ"(ptr %t8) [ "funclet"(token %cl7) ]
+  call void @"??1B@@QEAA@XZ"(ptr %e1) [ "funclet"(token %cl7) ]
   cleanupret from %cl7 unwind label %L6
 L8:
   %cl8 = cleanuppad within none []
-  call void @"??1C@@QEAA@XZ"(ptr %t12) [ "funclet"(token %cl8) ]
+  call void @"??1C@@QEAA@XZ"(ptr %e2) [ "funclet"(token %cl8) ]
   cleanupret from %cl8 unwind label %L7
 L9:
   %cl9 = cleanuppad within none []
@@ -234,18 +242,16 @@ L9:
   cleanupret from %cl9 unwind label %L8
 L10:
   %cl10 = cleanuppad within none []
-  call void @"??1M@@QEAA@XZ"(ptr %t16) [ "funclet"(token %cl10) ]
+  call void @"??1M@@QEAA@XZ"(ptr %e2) [ "funclet"(token %cl10) ]
   cleanupret from %cl10 unwind label %L8
 L12:
   %cl12 = cleanuppad within none []
-  call void @"??1D@@QEAA@XZ"(ptr %t9) [ "funclet"(token %cl12) ]
+  call void @"??1D@@QEAA@XZ"(ptr %e0) [ "funclet"(token %cl12) ]
   cleanupret from %cl12 unwind label %L5
 L14:
   %cl14 = cleanuppad within none []
-  %t27 = getelementptr inbounds i8, ptr %v71, i64 16
-  call void @"??1G@@QEAA@XZ"(ptr %t27) [ "funclet"(token %cl14) ]
-  %t28 = getelementptr inbounds i8, ptr %v71, i64 4
-  call void @"??1D@@QEAA@XZ"(ptr %t28) [ "funclet"(token %cl14) ]
+  call void @"??1G@@QEAA@XZ"(ptr %e4) [ "funclet"(token %cl14) ]
+  call void @"??1D@@QEAA@XZ"(ptr %e0) [ "funclet"(token %cl14) ]
   call void @"??1F@@QEAA@XZ"(ptr %v71) [ "funclet"(token %cl14) ]
   cleanupret from %cl14 unwind label %L3
 }

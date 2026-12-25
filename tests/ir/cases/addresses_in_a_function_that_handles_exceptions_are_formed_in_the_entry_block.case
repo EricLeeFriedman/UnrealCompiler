@@ -1,0 +1,29 @@
+// A function that handles exceptions forms each constant address into its locals in the entry
+// block, so that LLVM cannot copy the block that forms one and leave a "phi ptr" on a cleanup.
+#define _CPPUNWIND 1
+
+int alive = 0;
+struct L {
+    int v;
+    L(int x) : v(x) { ++alive; }
+    ~L() { --alive; }
+};
+struct P { L a; L b; };
+
+int run() {
+    int sum = 0;
+    for (int i = 0; i < 4; ++i) {
+        try {
+            P p{L(i), L(i + 1)};
+            try {
+                if (i & 1) throw p.b.v;
+                sum += p.a.v;
+            } catch (int x) {
+                sum += x * 10 + p.b.v * 100;
+            }
+        } catch (...) {
+            sum = -1;
+        }
+    }
+    return sum * 16 + alive;
+}

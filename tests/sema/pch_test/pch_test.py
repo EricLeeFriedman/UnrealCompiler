@@ -105,6 +105,12 @@ def main(frontend, work):
     if without[0] != with_image[0]:
         fail("mistakes.cxx has other mistakes from the image. Without:\n%s\nWith it:\n%s" % (without[1], with_image[1]))
 
+    (work / "h.job").write_text(head + "main headers.cxx\n" + pre + "pack 8\n")
+    (work / "h.txt").write_text("%s/h.job\t%s/h\n" % (w, w))
+    code, out, err = call("--jobs", w + "/h.txt", "--ir", "--check-sources", "-Wshadow", "-Wunused-variable", "-Wunused-parameter", "-Wunused-but-set-variable")
+    if not has(out, r"headers\.cxx\(4\)") or not has(out, r"included\.cpp\(2\)") or has(out, r"headers\.h\("):
+        fail("--check-sources should warn of headers.cxx line 4 and included.cpp line 2, and of nothing in headers.h:\n" + out + err)
+
     # --pch-types with the image: the module goes over only the prefix's declarations the image
     # lists, debug information or not. The code is the same, and what main.cpp uses is described.
     run("--jobs", w + "/pch_types.txt", "--ir", "--pch-types", "--pch", w + "/t.pch")

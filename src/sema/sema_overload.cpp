@@ -6823,7 +6823,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         Conv after = {};
         if (class_giver(s, args[0], self, true, false, 0, &chosen, &after) == Giver::One && after.depth != 0) {
             const Expr given = expr_of_declared(s, chosen.target, false);
-            out = constructors_in(s, cls, &given, 1, true, false, sure, false, Weighed::Not);
+            out = constructors_in(s, cls, &given, 1, false, false, sure, false, Weighed::Not);  // (directly, [dcl.init]/17.6.3: an explicit one too)
             out.weighed = out.kind == Overload::Chosen;
             return out;
         }
@@ -9214,7 +9214,13 @@ u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too,
         // (Not of "T x(object)", which a constructor of T makes.)
         const bool refers = tt.kind == TypeKind::LValueRef || tt.kind == TypeKind::RValueRef;
         const Giver one = oc.kind == TypeKind::Record && (refers || !explicit_too) ? class_giver(s, value, to, true, explicit_too, 0, &chosen, &after) : Giver::Untold;
-        if (one == Giver::One) return chosen.decl;
+        if (one == Giver::One) {
+            // (An object is made of what a reference refers to, or of the part of a derived class: "f(x)" of "void f(S);" and "operator S&()".)
+            const Type gives = canonical_type(s, chosen.target);
+            const bool same = gives.kind == TypeKind::Record && gives.a == tc.a && gives.d == tc.d;
+            if (!refers && !same && class_constructible_from(s, target, expr_of_declared(s, chosen.target, false)) == 0) *deleted = true;
+            return chosen.decl;
+        }
         if (one != Giver::Untold) {
             *ambiguous = true;
             return 0;

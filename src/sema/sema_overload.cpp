@@ -5273,7 +5273,7 @@ static void find_makers(Sema* s, OverloadResult* chosen, const Expr* args, u32 a
     for (u32 i = skip; i < argc && i - skip < ft.c && ft.kind == TypeKind::Function; ++i) {
         bool ambiguous = false;
         const u32 maker = conversion_maker(s, args[i], s->type_lists.data[ft.b + i - skip], false, &chosen->deleted_arg, &ambiguous);
-        if (ambiguous && s->unevaluated != 0) chosen->deleted_arg = true;
+        if (ambiguous) chosen->deleted_arg = true;
         if (chosen->deleted_arg) return;
         const u8 access = maker != 0 ? s->p->decls.data[maker].reserved & kDeclAccessMask : u8{0};
         if (access == kDeclPrivate || access == kDeclProtected) chosen->hidden_maker = maker;

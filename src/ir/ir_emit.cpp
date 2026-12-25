@@ -20041,7 +20041,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         }
     }
     // ("T x({a, b})" where a copy or move constructor is chosen for the braces: x is made from them, with no temporary and no copy.)
-    if (argc == 1 && r.list_element == 0 && !part && !delegate && p->nodes.data[args[0]].kind == NodeKind::InitList && (init == 0 || p->nodes.data[init].kind != NodeKind::InitList) &&
+    if (argc == 1 && r.list_element == 0 && r.implicit != kImplicitAggregate && !part && !delegate && p->nodes.data[args[0]].kind == NodeKind::InitList && (init == 0 || p->nodes.data[init].kind != NodeKind::InitList) &&
         takes_own_class(s, r.decl, r.inst, type)) {
         // ("T x({y})" of an object of the class or of one derived from it: the parameter binds to y. One that the braces make,
         // "T x({T(1)})", is moved from. Anything else makes x itself from the braces.)

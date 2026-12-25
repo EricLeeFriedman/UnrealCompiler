@@ -3206,6 +3206,16 @@ Expr init_capture(Typer* t, u32 decl, u32 depth) {
     return captured(t, decl, result, owner + 1);
 }
 
+// Whether the object of a class at `node`, converted to the number `to` by a constexpr function that reads nothing of it, is not zero:
+// 1 or 0, or -1 if it is no such object.
+static int object_holds(Typer* t, u32 node, QualType to) {
+    Sema* s = t->s;
+    const Expr e = type_expr(t, node, 0);
+    bool held = false;
+    if (e.type == 0 || is_unresolved(s, e.type) || canonical_type(s, e.type).kind != TypeKind::Record) return -1;
+    return object_condition(s, e.type, canonical(s, to) & ~kQualMask, t->env, &held) ? held : -1;
+}
+
 // Whether the condition of an "if constexpr" holds: 1 or 0, or -1 if it is not told.
 static int branch_condition(Typer* t, u32 condition) {
     Sema* s = t->s;
@@ -3219,9 +3229,23 @@ static int branch_condition(Typer* t, u32 condition) {
         for (u32 decl = n.ref; decl < n.extra; ++decl) {
             if (p->decls.data[decl].parent == n.last && p->decls.data[decl].kind == DeclKind::Var) var = decl;
         }
-        return var != 0 && decl_value(s, var, t->env.inst, &value, &why) ? value.bits != 0 : -1;
+        if (var == 0) return -1;
+        if (decl_value(s, var, t->env.inst, &value, &why)) return value.bits != 0;
+        // (A number from a class whose constexpr conversion reads nothing of the object.)
+        const QualType declared = decl_type(s, var, t->env.inst);
+        if (declared == 0 || is_unresolved(s, declared) || p->decls.data[var].init == 0) return -1;
+        const TypeKind kind = canonical_type(s, declared).kind;
+        return kind == TypeKind::Builtin || kind == TypeKind::Enum ? object_holds(t, p->decls.data[var].init, declared) : -1;
     }
     if (eval_truth_node(s, condition, t->env, &value, &why)) return value.bits != 0;
+    // (A variable or parameter of such a class, "if constexpr (v)".)
+    u32 named = condition;
+    while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
+    const u32 decl = p->nodes.data[named].kind == NodeKind::Name ? p->nodes.data[named].ref : 0;
+    if (decl != 0 && (p->decls.data[decl].kind == DeclKind::Var || p->decls.data[decl].kind == DeclKind::Param)) {
+        const int holds = object_holds(t, named, type_builtin(s, Builtin::Bool));
+        if (holds >= 0) return holds;
+    }
     // ("requires { m.f(); }" naming what the body has: judged as the body types it.)
     return body_requires(t, condition);
 }

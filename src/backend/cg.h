@@ -853,6 +853,7 @@ bool intrinsic_takes_signs(u32 which);  // one that gives the highest bits of a 
 bool x86_takes_signs(u32 entry);
 // True for one that does nothing with its arguments, which are then not uses.
 bool intrinsic_ignores_arguments(u32 which);
+bool intrinsic_gives_argument(u32 which);  // (the first one, as it is)
 
 // ---- inline assembly (cg_asm.cpp) -----------------------------------------------------------------
 

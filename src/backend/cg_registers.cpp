@@ -397,6 +397,7 @@ u32 registers_named(FnCg* c, const Inst& inst) {
             const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
             const u32 which = called_intrinsic(c, call);
             if (which && (intrinsic_ignores_arguments(which) || copied_in_place(c, call, which))) return 0;
+            if (which && intrinsic_gives_argument(which) && type_info(c, inst.type).kind == TY_PTR) return 0;
             if (const u32 named = intrinsic_x86_registers(which); named != ~0u) return named;
             const u32 kind = which && call->arg_count ? intrinsic_lane_kind(which) : u32{LN_NONE};
             if (kind == LN_NONE) return LENT;

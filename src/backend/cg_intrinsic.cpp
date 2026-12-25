@@ -528,6 +528,8 @@ bool intrinsic_ignores_arguments(u32 which) {
     return special == IN_NOTHING || special == IN_ZERO;
 }
 
+bool intrinsic_gives_argument(u32 which) { return entry_of(which).special == IN_SAME; }
+
 u8 intrinsic_lane_kind(u32 which) {
     const Entry e = entry_of(which);
     return e.special == IN_LANE ? e.op : u8{LN_NONE};

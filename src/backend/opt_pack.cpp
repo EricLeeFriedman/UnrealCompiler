@@ -657,8 +657,8 @@ void find_given(Packer* p, TypeId elem, Array<Start>* starts) {
     }
 }
 
-// Where packs of `elem` may start in the block.
-void find_starts(Packer* p, TypeId elem, Array<Start>* starts) {
+// Where packs of `elem` may start in the block. Returns how many of them are not stores: those come first.
+u32 find_starts(Packer* p, TypeId elem, Array<Start>* starts) {
     starts->clear();
     p->stores.clear();
     for (u32 i = max_of(p->first, p->in.arg_count); i < p->end; i++) {
@@ -709,6 +709,7 @@ void find_starts(Packer* p, TypeId elem, Array<Start>* starts) {
         starts->data[at] = start;
     }
     if (p->phis) find_given(p, elem, starts);
+    return products;
 }
 
 // Phis that were packed in the hope that what they are given is a pack as well, but is not, are phis again.
@@ -1017,6 +1018,8 @@ bool opt_pack(Opt* o, const View& in, Body* out) {
     p->phis = !m->functions.data[o->function].personality && p->order.count > 1;
     Array<Start> starts = {};
     starts.init(o->scratch, 32);
+    Array<Start> stores_first = {};
+    stores_first.init(o->scratch, 32);
     for (u32 k = p->order.count; k-- > 0;) {
         const Block& block = in.blocks[p->order.data[k]];
         p->block = k;
@@ -1025,9 +1028,25 @@ bool opt_pack(Opt* o, const View& in, Body* out) {
         p->base = p->packs.count;
         // (A block with both, doubles and floats, has the first of them done.)
         for (p->lanes = 2; p->lanes <= MOST_LANES && p->packs.count == p->base; p->lanes += 2) {
-            find_starts(p, p->lanes == 2 ? T_DOUBLE : T_FLOAT, &starts);
+            const u32 products = find_starts(p, p->lanes == 2 ? T_DOUBLE : T_FLOAT, &starts);
             if (!starts.count) continue;
             find_packs(p, starts);
+            // (The products of a sum may be lanes as well of what is stored next to each other: both ways are tried then.)
+            if (products && products < starts.count && p->packs.count != p->base) {
+                i32 one = 0, other = 0;
+                u32 no = 0;
+                count_packs(p, &one, &no);
+                take_back(p, p->base);
+                stores_first.clear();
+                stores_first.append(starts.data + products, starts.count - products);
+                stores_first.append(starts.data, products);
+                find_packs(p, stores_first);
+                if (p->packs.count != p->base) count_packs(p, &other, &no);
+                if (other >= one) {
+                    take_back(p, p->base);
+                    find_packs(p, starts);
+                }
+            }
             if (p->packs.count == p->base) continue;
             i32 more = 0;
             u32 wrong = 0;

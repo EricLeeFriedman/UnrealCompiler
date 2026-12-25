@@ -2327,6 +2327,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
             c.line_from = asm_at(&c.a);  // (a breakpoint on the loop's first line is hit in every round)
         }
         c.block_start[c.block] = asm_at(&c.a);
+        c.a.copied = nullptr;
         if (c.at) enter_block(&c);
         if (c.eh) enter_pad(&c);
         if ((c.block_flags[c.block] & BF_SHADOW) && terminator(&c, c.block).op != OP_CATCHSWITCH) gen_phis_shadow(&c, c.block);

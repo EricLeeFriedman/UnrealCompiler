@@ -80,6 +80,10 @@ parts are, what is not generated yet, and how it is tested.
   writes memory (`only_changes_memory` in `cg_analyze.cpp`, `change_in_memory` in `cg_memory.cpp`).
 - **Division of 64 bits** by a number that is not a constant looks first whether both fit in 32, which takes many
   processors a fraction of the time.
+- **What an update leaves.** `dec dword [m]` leaves the zero flag, so `if (--P->Used == 0)` is that and a jump (`find_update`). A comparison of
+  what a number was before a constant was added to it (`Old == 1`) becomes one of the sum with zero first (`ask_for_zero`).
+- **Addresses and numbers.** A pointer and the 64-bit number it is cast to are one value with one register (`drop_address_casts`), and an address
+  less a number is one subtraction. A copy of a register right after the copy the other way is not made (`mov_rr`).
 - **Compare-and-swap.** When all that is used of a `cmpxchg` is taken from it by the `extractvalue`s right after it, they
   are made with it (`takers_of` in `cg_memory.cpp`), and its result is never in memory. When only the jump after it asks whether it was done, the processor's flag answers that (`asked_by_jump`). An `atomicrmw` whose old value
   nobody uses is one instruction with `lock`.

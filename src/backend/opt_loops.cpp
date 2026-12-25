@@ -36,8 +36,10 @@ struct Part {
     u8 size;        // K_VECTOR: bytes of an element, or for i1 of what was compared
     u8 op;          // K_SUM: OP_ADD, OP_OR, OP_XOR or OP_AND
     bool wanted;    // K_STEADY: in the vectors' loop
+    bool flag;      // K_SUM: whether something was found in any round, which `found` says of one
     u16 uses;       // in the loop
     i64 step;       // K_STEADY, modulo its width
+    Operand found;
     Operand start;      // its value in the first round, once it has been written
     Operand round;      // K_STEADY: in the vectors' loop, for the first element of a round
     Operand next;       // K_STEADY, a phi: the same after a round of vectors
@@ -269,6 +271,27 @@ bool find_sum(Vectors* v, u32 k) {
     return true;
 }
 
+// Whether the phi `k` is a flag that a round can only set: "Any |= C > 127", which is a byte from round to round.
+bool find_flag(Vectors* v, u32 k) {
+    const TypeId type = inst_at(v, k).type;
+    const Operand next = given(v, k, true), phi = op_value(v->first + k + 1);
+    if (!is_inside(v, next) || !int_bits(v->m, type) || v->parts[k].uses != 1) return false;
+    const Inst& number = inst_at(v, index_of(v, next));
+    if (number.op != OP_ZEXT || number.b != T_I1 || part_of(v, next)->uses != 1 || !is_inside(v, number.a)) return false;
+    const Inst& either = inst_at(v, index_of(v, number.a));
+    if (either.op != OP_OR || part_of(v, number.a)->uses != 1) return false;
+    for (const Operand before : {either.a, either.b}) {
+        if (!is_inside(v, before) || part_of(v, before)->uses != 1) continue;
+        const Inst& cut = inst_at(v, index_of(v, before));
+        if (cut.op != OP_TRUNC || cut.a != phi) continue;
+        Part* p = &v->parts[k];
+        p->found = before == either.a ? either.b : either.a;
+        p->flag = is_inside(v, p->found);
+        return p->flag;
+    }
+    return false;
+}
+
 // Reads the branch at the loop's end.
 bool find_end(Vectors* v) {
     Module* m = v->m;
@@ -439,7 +462,7 @@ bool look_at_loop(Vectors* v, u32 b, Array<Question>* questions) {
             if (inst.op != OP_LOAD && inst.op != OP_STORE && find_step(v, k, &p->step)) p->kind = K_STEADY;
         } else if (distance(v, given(v, k, true), op_value(v->first + k + 1), &p->step)) {
             p->kind = K_STEADY;
-        } else if (find_sum(v, k)) {
+        } else if (find_sum(v, k) || find_flag(v, k)) {
             p->kind = K_SUM;
         } else {
             return false;
@@ -450,7 +473,12 @@ bool look_at_loop(Vectors* v, u32 b, Array<Question>* questions) {
     for (u32 k = 0; k + 1 < v->count; k++) {
         const Inst& inst = inst_at(v, k);
         if (inst.op == OP_STORE && !want(v, inst.a, inst.type)) return false;
-        if (v->parts[k].kind == K_SUM && !want(v, given(v, k, true), inst.type)) return false;
+        if (v->parts[k].flag) {
+            v->parts[k].size = static_cast<u8>(want(v, v->parts[k].found, T_I1));
+            if (!v->parts[k].size) return false;
+        } else if (v->parts[k].kind == K_SUM && !want(v, given(v, k, true), inst.type)) {
+            return false;
+        }
         if (inst.op == OP_STORE) widest = max_of(widest, lane_size(inst.type));
     }
     u32 vectors = 0;
@@ -952,8 +980,9 @@ void write_loop(Vectors* v, const Array<Question>& questions) {
         const TypeId type = inst_at(v, k).type;
         if (p->kind == K_STEADY && p->wanted && is_counted(inst_at(v, k))) p->round = put_phi(k, 0, type, p->start);
         if (p->kind != K_SUM) continue;
-        const Operand nothing = steps(v, type, p->op == OP_AND ? -1 : 0, 0);
-        for (u32 c = 0; c < v->copies; c++) p->vec[c] = put_phi(k, c, vector_of(v, type), nothing);
+        const TypeId of = p->flag ? int_lane(p->size) : type;
+        const Operand nothing = steps(v, of, p->op == OP_AND ? -1 : 0, 0);
+        for (u32 c = 0; c < v->copies; c++) p->vec[c] = put_phi(k, c, vector_of(v, of), nothing);
     }
     for (u32 c = 0; c < v->copies; c++) {
         for (u32 k = 0; k + 1 < v->count; k++) {
@@ -969,6 +998,10 @@ void write_loop(Vectors* v, const Array<Question>& questions) {
             next = moved(v, type, p.round, int_operand(m, type == T_PTR ? T_I64 : type, static_cast<i64>(static_cast<u64>(p.step) * chunk)));
             v->parts[phi.k].next = next;
             if (phi.k == ends_by) last = next;
+        } else if (p.flag) {
+            const TypeId vector = vector_of(v, int_lane(p.size));
+            const Operand found = put(v, OP_SEXT, vector, part_of(v, p.found)->vec[phi.copy], type_vector(m, T_I1, 16 / p.size));
+            next = part_of(v, given(v, phi.k, true))->vec[phi.copy] = put(v, OP_OR, vector, p.vec[phi.copy], found);
         } else {
             next = part_of(v, given(v, phi.k, true))->vec[phi.copy];
         }
@@ -986,19 +1019,26 @@ void write_loop(Vectors* v, const Array<Question>& questions) {
             reached[k] = p.next ? p.next : behind(k);
             continue;
         }
-        const TypeId type = inst_at(v, k).type, vector = vector_of(v, type);
+        const TypeId type = inst_at(v, k).type, of = p.flag ? int_lane(p.size) : type, vector = vector_of(v, of);
+        const u8 op = p.flag ? u8{OP_OR} : p.op;
         const Part& next = *part_of(v, given(v, k, true));
         Operand sum = next.vec[0];
-        for (u32 c = 1; c < v->copies; c++) sum = put(v, p.op, vector, sum, next.vec[c]);
+        for (u32 c = 1; c < v->copies; c++) sum = put(v, op, vector, sum, next.vec[c]);
         // (Halves onto each other, as numbers of 32 bits at least, which any processor moves around in one step.)
-        for (u32 n = v->lanes / 2; n; n /= 2) sum = put(v, p.op, vector, sum, shuffle(v, vector, sum, n, v->lanes, n, 1));
+        for (u32 n = v->lanes / 2; n; n /= 2) sum = put(v, op, vector, sum, shuffle(v, vector, sum, n, v->lanes, n, 1));
         const u32 x = out->extra.count;
         u32* words = out->extra.push_n(3);
         words[0] = vector;
         words[1] = op_imm(0);
         words[2] = T_I64;
-        reached[k] = put(v, OP_EXTRACTELEMENT, type, sum, x);
+        reached[k] = put(v, OP_EXTRACTELEMENT, of, sum, x);
         i64 is = 0;
+        if (p.flag) {
+            reached[k] = put(v, OP_ZEXT, type, compare(v, P_NE, of, reached[k], int_operand(m, of, 0)), T_I1);
+            const Operand start_flag = reckon(v, OP_AND, type, given(v, k, false), int_operand(m, type, 1));
+            reached[k] = reckon(v, OP_OR, type, reached[k], start_flag);
+            continue;
+        }
         if (!int_value(m, given(v, k, false), type, &is) || is != (p.op == OP_AND ? -1 : 0)) reached[k] = put(v, p.op, type, reached[k], given(v, k, false));
     }
     if (v->straight_out && !known) put_question(v, compare(v, P_EQ, T_I64, done, rounds), straight, v->b);

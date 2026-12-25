@@ -287,7 +287,9 @@ the instruction that takes it, if there is one; the generator then has one regis
 **Only where it is wanted** (`opt_sink.cpp`). A value whose uses are all behind one block, which only some ways lead to, is computed
 there, before the first of them: arithmetic, and a load over which nothing may write. It is not computed for nothing on the other ways, and does not keep a
 register until then. Not into a loop, and not when it would keep two values in its place. An address a constant distance
-from another (`&Array.Num`) is worked out in each block that needs it, when the other is there anyway. With this and what is said above of remainders
+from another (`&Array.Num`) is worked out in each block that needs it, when the other is there anyway.
+A comparison that a branch asks, and whose answer other blocks want as a number, is made again in those: next to the branch it is only in the flags.
+Where a variable of the thread is (three loads) is found out where it is needed, so it is not kept over a call. With this and what is said above of remainders
 and hash buckets, the main bodies of the functions of 173 of Unreal's modules have 0.6% more instructions than `-O2`'s; it was 2.2%.
 
 In a loop, the step of a counter or a pointer goes behind the last use of what it steps from. `*Text++` has the step first, so both were wanted
@@ -333,7 +335,8 @@ quaternions does, it is loaded a second time for these shuffles, and each of the
 
 **Numbers packed** (`opt_pack.cpp`). What is done alike to two doubles or four floats that lie next to each other is done to all of them at
 once, as `-O2` does: X and Y of a vector of three doubles are loaded, scaled, added and stored in one register, and Z by itself. It starts from
-stores to neighbouring places, those that follow each other most closely first, and from sums of two products, and goes from there to what the
+stores to neighbouring places, those that follow each other most closely first, and from sums of two products (where a block has both, each is tried first,
+and the better one is done: the products may be lanes of what is stored), and goes from there to what the
 values are made of, as long as that is the same operation, loads of neighbouring places, constants, or one value for all. Anything else is put
 together from single numbers. A number that something else wants as well is taken out again. The instructions are counted with and without this, copies of
 registers and loads that are part of an operation included, and it is done when there are fewer. The sum in `x - n * (x | n)` costs more by itself, but it
@@ -352,7 +355,8 @@ finished, as in a function that is copied into another single members are easier
 bytes of them, and to 32 in a round when little is done and there are at most four in a vector: a copy, a fill, bytes made characters of 16 bits
 or the other way, a sum, `a[i] = a[i] * k + b[i]`. How often it goes around has to be known when it starts, from a counter or an address
 that goes to a limit which stays the same. Everything in it is then a number or address that grows by the same amount in each round, something worked out from elements that lie
-next to each other, or a sum of such (also with `&`, `|` or `^`; not of floating-point numbers, whose order matters). Anything else, a call or a second way out
+next to each other, or a sum of such (also with `&`, `|` or `^`; not of floating-point numbers, whose order matters), or a flag that
+a round can only set (`Any |= C > 127`), which is as wide as what it asks about there. Anything else, a call or a second way out
 of the loop among it, and it stays as it is. Numbers that are narrower than the widest take the first part of a register.
 - *What is asked first*: whether there are enough rounds, and for two arrays that nothing is known of whether they are far enough apart: when both go
   on by the same, by a subtraction and one compare. A "no" goes to the loop as it was, which also does the rounds that are left over.

@@ -76,6 +76,25 @@ void case_label(StatementWalk* w, SwitchLabels* labels, u32 node) {
 
 void statements(StatementWalk* w, u32 node, SwitchLabels* labels, bool past, u32 depth);
 
+// -Wparentheses, of the "if", "while", "do" or "for" at `n`: "=" as its condition without a second pair of
+// parentheses, and an "else" after an "if" that stands without braces in another "if" with none.
+void check_parentheses(StatementWalk* w, const Node& n) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings & kWarnParentheses)) return;
+    u32 condition = n.first;
+    if (n.kind == NodeKind::Do) condition = n.last;
+    else if (n.kind == NodeKind::For) condition = p->nodes.data[n.first].next;
+    else if (n.kind == NodeKind::If ? (n.reserved & 1) != 0 : n.reserved != 0) condition = p->nodes.data[condition].next;
+    if (condition == 0) return;
+    const Node& c = p->nodes.data[condition];
+    if (c.kind == NodeKind::Assign && tok_is(s, c.tok, Tok::Equal)) sema_report(s, c.tok, DiagSeverity::Warning, DiagCode::AssignmentAsCondition);
+    if (n.kind == NodeKind::If && !(n.reserved & 2)) {
+        const Node& then = p->nodes.data[n.last];
+        if (then.kind == NodeKind::If && (then.reserved & 2)) sema_report(s, then.tok, DiagSeverity::Warning, DiagCode::DanglingElse);
+    }
+}
+
 void switch_statement(StatementWalk* w, const Node& n, u32 depth) {
     Sema* s = w->s;
     const Parser* p = s->p;
@@ -158,6 +177,7 @@ void statements(StatementWalk* w, u32 node, SwitchLabels* labels, bool past, u32
                 break;
             case NodeKind::Body: case NodeKind::Compound: case NodeKind::If: case NodeKind::While: case NodeKind::Do: case NodeKind::For:
             case NodeKind::Handler: case NodeKind::SehTry: case NodeKind::SehExcept: case NodeKind::SehFinally:
+                if (a.kind == NodeKind::If || a.kind == NodeKind::While || a.kind == NodeKind::Do || a.kind == NodeKind::For) check_parentheses(w, a);
                 // ("if constexpr": one branch is not taken.)
                 if (a.kind != NodeKind::If || a.op == 0) statements(w, a.first, labels, past, depth + 1);
                 break;

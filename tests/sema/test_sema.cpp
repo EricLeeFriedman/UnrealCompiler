@@ -963,6 +963,7 @@ TEST(warning_flags_turn_warnings_on_and_off_in_order) {
     w = sema_apply_warning_flag(w, str_lit("-Wno-delete-non-virtual-dtor"));
     w = sema_apply_warning_flag(w, str_lit("-Wno-unused-but-set-variable"));
     w = sema_apply_warning_flag(w, str_lit("-Wno-reorder"));
+    w = sema_apply_warning_flag(w, str_lit("-Wno-parentheses"));
     CHECK_EQ(w, 0u);
     w = sema_apply_warning_flag(w, str_lit("-Wunused"));
     CHECK((w & kWarnUnusedVariable) != 0);

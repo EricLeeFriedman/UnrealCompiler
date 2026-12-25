@@ -4355,6 +4355,22 @@ bool function_ends_in_pack(Sema* s, u32 tmpl) {
     return false;
 }
 
+// Of two function templates that take the arguments alike: -1 where `b` ends in a pack that `a` has no parameter for, 1 the other way,
+// "f(T)" and "f(T, X...)", [temp.deduct.partial]/11. 0 where neither does, or one is not deduced from the other.
+static int pack_order(Sema* s, const Candidate& a, const Candidate& b) {
+    const bool a_pack = function_ends_in_pack(s, a.tmpl);
+    if (a_pack == function_ends_in_pack(s, b.tmpl)) return 0;
+    const u32 a_fn = s->p->decls.data[a.tmpl].target;
+    const u32 b_fn = s->p->decls.data[b.tmpl].target;
+    if (a_fn != 0 && b_fn != 0) {
+        const u32 a_count = canonical_type(s, decl_type_written(s, a_fn)).c;
+        const u32 b_count = canonical_type(s, decl_type_written(s, b_fn)).c;
+        if (a_pack ? a_count <= b_count : b_count <= a_count) return 0;
+    }
+    if (!a.tmpl_of_instance && !b.tmpl_of_instance && !function_templates_alike(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u))) return 0;
+    return a_pack ? 1 : -1;
+}
+
 // The parameters of a function template's function, up to `cap`: how many.
 static u32 template_params_of(Sema* s, u32 tmpl, u32* out, u32 cap) {
     const Parser* p = s->p;
@@ -4637,9 +4653,8 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
         // (Of two that take the call alike, one whose parameters end in a pack, given nothing for
         // it, is the less specialized: "Logf(const F&)" before "Logf(const F&, Types...)",
         // whatever constrains them: only parameters of the same types are compared by that, [temp.func.order]/6.)
-        bool a_pack = function_ends_in_pack(s, a.tmpl);
-        bool b_pack = function_ends_in_pack(s, b.tmpl);
-        if (a_pack != b_pack) return a_pack ? 1 : -1;
+        order = pack_order(s, a, b);
+        if (order != 0) return order;
         // (Alike but that one is constrained and the other is not: the constrained one.)
         order = function_template_constraint_order(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
         if (order != 0) return order;
@@ -4676,6 +4691,19 @@ static QualType converted_to(Sema* s, const Candidate& c, u32 i) {
     const bool reference = param.kind == TypeKind::LValueRef || param.kind == TypeKind::RValueRef;
     const QualType to = reference ? param.a : s->type_lists.data[ft.b + i];
     return is_unresolved(s, to) ? 0 : canonical(s, to) & ~kQualMask;
+}
+
+// Whether two candidates, each a function template, are certainly as good as each other for the arguments and as specialized.
+static bool templates_tied(Sema* s, const Candidate& a, const Candidate& b) {
+    bool tied = a.is_template && b.is_template && a.tmpl != 0 && b.tmpl != 0 && !a.reversed && !b.reversed && a.has_object == b.has_object &&
+                (!a.has_object || s->p->decls.data[a.tmpl].scope == s->p->decls.data[b.tmpl].scope) && !a.static_object && !b.static_object && !a.tmpl_of_instance &&
+                !b.tmpl_of_instance && !a.inherited && !b.inherited && a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.conv_count == b.conv_count &&
+                pack_order(s, a, b) == 0;
+    for (u32 i = 0; i < a.conv_count && tied; ++i) {
+        const Rank rank = a.conv[i].rank;
+        tied = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion) && !a.conv[i].list_not_judged && compare_conv(a.conv[i], b.conv[i]) == 0;
+    }
+    return tied && function_templates_surely_tied(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
 }
 
 // Whether conversion `i` of `a` and of `b`, each by a constructor or a conversion function, are certainly by different functions:
@@ -4827,7 +4855,7 @@ OverloadResult choose(Set* set) {
         // Two templates of a namespace, alike for these arguments, better than every other
         // candidate and certainly as specialized as each other: "CoerceToPointer<T>(Other)" of
         // two "(const U&)" ones (ObjectPtr.h).
-        u32 pair[2] = {};
+        u32 pair[8] = {};  // those none beats
         u32 found = 0;
         bool two = true;
         for (u32 i = 0; i < set->list.count && two; ++i) {
@@ -4837,9 +4865,19 @@ OverloadResult choose(Set* set) {
                 if (k != i && set->list.data[k].state == kViable) beaten = compare_candidates(s, set->list.data[k], set->list.data[i]) < 0;
             }
             if (beaten) continue;
-            if (found == 2) two = false;
+            if (found == 8) two = false;
             if (two) pair[found++] = i;
         }
+        // (None is the best where each is beaten or as good as another one.)
+        bool each_tied = two;
+        for (u32 i = 0; i < found && each_tied; ++i) {
+            bool tied = false;
+            for (u32 k = 0; k < set->list.count && !tied; ++k) {
+                tied = k != pair[i] && set->list.data[k].state == kViable && templates_tied(s, set->list.data[pair[i]], set->list.data[k]);
+            }
+            each_tied = tied;
+        }
+        if (each_tied) out.surely_ambiguous = true;
         two = two && found == 2;
         for (u32 i = 0; i < set->list.count && two; ++i) {
             if (i == pair[0] || i == pair[1] || set->list.data[i].state != kViable) continue;
@@ -4847,14 +4885,6 @@ OverloadResult choose(Set* set) {
         }
         const Candidate& a = set->list.data[pair[0]];
         const Candidate& b = set->list.data[pair[1]];
-        bool tied = two && a.is_template && b.is_template && a.tmpl != 0 && b.tmpl != 0 && !a.reversed && !b.reversed && a.has_object == b.has_object &&
-                    (!a.has_object || s->p->decls.data[a.tmpl].scope == s->p->decls.data[b.tmpl].scope) && !a.static_object && !b.static_object && !a.tmpl_of_instance && !b.tmpl_of_instance && !a.inherited && !b.inherited && a.implicit == kImplicitNone && b.implicit == kImplicitNone &&
-                    a.conv_count == b.conv_count && function_ends_in_pack(s, a.tmpl) == function_ends_in_pack(s, b.tmpl);
-        for (u32 i = 0; i < a.conv_count && tied; ++i) {
-            Rank rank = a.conv[i].rank;
-            tied = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion) && !a.conv[i].list_not_judged && compare_conv(a.conv[i], b.conv[i]) == 0;
-        }
-        if (tied && function_templates_surely_tied(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u))) out.surely_ambiguous = true;
         // (Or two functions each better for a different argument, "f(T&, const U&)" and "f(const T&, U&)" of two ints, or
         // "f(void*, int)" and "f(T*, long)": the conversions decide before whether one is a template, or the more
         // specialized, is asked, [over.match.best]/2.)

@@ -1,0 +1,139 @@
+// Function templates taken or not as their parameters are deduced: aliases with packs, qualifiers below pointers, constraints, sizes.
+namespace d1 {
+template<class T> struct Box{}; template<class...T> struct Tup{}; template<int N> struct Tag{ static constexpr int v=N; };
+template<class T> T&& dv() noexcept; struct MC{int d; int f(int);};
+template<class R,class...A> using Fn=R(*)(A...);
+template<class...X> Tag<3> f1(Tup<Box<X>...>&&);
+template<class T,class U> Tag<3> f2(const Tup<U,T>(&)[3]);
+template<class T,class...X> Tag<1> f3(Fn<T,X...>&&);
+template<class T,class...X> Tag<1> f4(Fn<T,X...>);
+template<class T,class...X> Tag<1> f5(T(*)(X...));
+template<class T,class...X> Tag<1> f6(T(*&&)(X...));
+template<class U,class...X> Tag<1> f7(Fn<U,X...>,...);
+template<class T,class U> Tag<1> f8(T(U::*)(T,int));
+template<class T,class U> Tag<1> f9(Tup<U,T>(T::*)(U));
+template<class U> Tag<1> f10(const U* p);
+template<class U> Tag<1> f11(U(*)(U)noexcept);
+template<class U,class T> Tag<1> f12(U T::* U::*);
+template<class A> constexpr int w(){ return (requires{ f1(dv<A>()); } ? 1 : 0)|(requires{ f2(dv<A>()); } ? 1 : 0)<<1|(requires{ f3(dv<A>()); } ? 1 : 0)<<2|(requires{ f4(dv<A>()); } ? 1 : 0)<<3|(requires{ f5(dv<A>()); } ? 1 : 0)<<4|(requires{ f6(dv<A>()); } ? 1 : 0)<<5|(requires{ f7(dv<A>()); } ? 1 : 0)<<6|(requires{ f8(dv<A>()); } ? 1 : 0)<<7|(requires{ f9(dv<A>()); } ? 1 : 0)<<8|(requires{ f10(dv<A>()); } ? 1 : 0)<<9|(requires{ f11(dv<A>()); } ? 1 : 0)<<10|(requires{ f12(dv<A>()); } ? 1 : 0)<<11; }
+typedef int FT(int); typedef int FN(int) noexcept; typedef int A3[3];
+int t0() { return w<Tup<int>>(); }
+int t1() { return w<A3&>(); }
+int t2() { return w<FT*>(); }
+int t3() { return w<FT&>(); }
+int t4() { return w<FN*>(); }
+int t5() { return w<int(MC::*)(int)>(); }
+int t6() { return w<int MC::*>(); }
+int t7() { return w<FN&>(); }
+}
+namespace d2 {
+template<class R,class...A> using Fn=R(*)(A...);
+template<class R,class...A> using FR=R(A...);
+template<class...A> using Fv=void(*)(A...);
+template<class R,class...A> using F2=R(*)(int,A...);
+template<class R,class...A> using F3=R(*)(A*...);
+template<class T,class...X> constexpr int f1(Fn<T,X...>) { return sizeof...(X)+1; }
+template<class T,class...X> constexpr int f2(FR<T,X...>*) { return sizeof...(X)+1; }
+template<class...X> constexpr int f3(Fv<X...>) { return sizeof...(X)+1; }
+template<class T,class...X> constexpr int f4(F2<T,X...>) { return sizeof...(X)+1; }
+template<class T,class...X> constexpr int f5(F3<T,X...>) { return sizeof...(X)+1; }
+template<class T,class...X> constexpr int f6(Fn<T,int,X...>) { return sizeof...(X)+1; }
+template<class T,class...X> constexpr int f7(Fn<T,X*...>) { return sizeof...(X)+1; }
+template<class T> constexpr int f8(Fn<T,T,int>) { return 1; }
+template<class F> struct S { static constexpr int v=9; }; template<class T,class...X> struct S<Fn<T,X...>> { static constexpr int v=sizeof...(X); };
+int g(int,char){return 0;} void h(int,int*){} int k(int*,char*){return 0;} int m(int,int){return 0;}
+int t0() { return f1(g); }
+int t1() { return f2(g); }
+int t2() { return f3(h); }
+int t3() { return f4(g); }
+int t4() { return f5(k); }
+int t5() { return f6(g); }
+int t6() { return f7(k); }
+int t7() { return f8(m); }
+int t8() { return S<int(*)(int,char)>::v; }
+int t9() { return f1<int,int,char>(g)+f1<int>(g); }
+}
+namespace d3 {
+template<class T> constexpr int f1(const T(*)[3]) { return sizeof(T); }
+template<class T> constexpr int f2(const T*const*) { return sizeof(T); }
+template<class T> constexpr int f3(const T*const*const*) { return sizeof(T); }
+template<class T> constexpr int f4(T*const*) { return sizeof(T); }
+template<class T,int N> constexpr int f5(const T(*)[N]) { return N; }
+template<class T> constexpr int f6(const volatile T*const volatile*) { return sizeof(T); }
+template<class T> constexpr int f7(const T**) { return sizeof(T); }
+template<class T> constexpr int f8(const T*const&) { return sizeof(T); }
+template<class T> constexpr int f9(const T*&&) { return sizeof(T); }
+template<class T> constexpr int f10(const T*const(*)[2]) { return sizeof(T); }
+template<class T> constexpr int f11(const T(*const*)[3]) { return sizeof(T); }
+template<class T,class C> constexpr int f12(const T*const C::*) { return sizeof(T); }
+template<class T> T&& dv() noexcept; struct MC{};
+template<class A> constexpr int w(){ return (requires{ f1(dv<A>()); }<<1)|(requires{ f2(dv<A>()); }<<2)|(requires{ f3(dv<A>()); }<<3)|(requires{ f4(dv<A>()); }<<4)|(requires{ f5(dv<A>()); }<<5)|(requires{ f6(dv<A>()); }<<6)|(requires{ f7(dv<A>()); }<<7)|(requires{ f8(dv<A>()); }<<8)|(requires{ f9(dv<A>()); }<<9)|(requires{ f10(dv<A>()); }<<10)|(requires{ f11(dv<A>()); }<<11)|(requires{ f12(dv<A>()); }<<12); }
+typedef int A3[3]; typedef const int CA3[3]; typedef int A23[2][3]; typedef int*P2[2];
+int t0() { return w<A3*>(); }
+int t1() { return w<CA3*>(); }
+int t2() { return w<A23&>(); }
+int t3() { return w<int**>(); }
+int t4() { return w<int***>(); }
+int t5() { return w<const int**>(); }
+int t6() { return w<int*const*>(); }
+int t7() { return w<P2*>(); }
+int t8() { return w<int*>(); }
+int t9() { return w<int*&>(); }
+int t10() { return w<A3**>(); }
+int t11() { return w<int*MC::*>(); }
+int t12() { return w<volatile int**>(); }
+}
+namespace sf {
+typedef int F(int); struct I;
+template<class T> concept S1=sizeof(T)>0; template<class T> concept A1=alignof(T)>0; template<class T> concept S2=requires{ sizeof(T); }; template<class T> concept S3=requires(T& x){ sizeof(x); };
+template<class T, int=sizeof(T)> constexpr int h(int){return 1;} template<class T> constexpr int h(...){return 0;}
+template<class T> constexpr int w = S1<T>|A1<T><<1|S2<T><<2|h<T>(0)<<3;
+int t0(){ return w<F>; }
+int t1(){ return w<int>; }
+int t2(){ return w<I>; }
+int t3(){ return w<void>; }
+int t4(){ return w<int[]>; }
+int t5(){ return w<F&>; }
+int t6(){ return S3<F>|S3<int> <<1|S3<int[]><<2; }
+}
+int run() {
+    if (d1::t0() != 0) return 1;
+    if (d1::t1() != 512) return 2;
+    if (d1::t2() != 124) return 3;
+    if (d1::t3() != 88) return 4;
+    if (d1::t4() != 1148) return 5;
+    if (d1::t5() != 0) return 6;
+    if (d1::t6() != 0) return 7;
+    if (d1::t7() != 1112) return 8;
+    if (d2::t0() != 3) return 9;
+    if (d2::t1() != 3) return 10;
+    if (d2::t2() != 3) return 11;
+    if (d2::t3() != 2) return 12;
+    if (d2::t4() != 3) return 13;
+    if (d2::t5() != 2) return 14;
+    if (d2::t6() != 3) return 15;
+    if (d2::t7() != 1) return 16;
+    if (d2::t8() != 2) return 17;
+    if (d2::t9() != 6) return 18;
+    if (d3::t0() != 802) return 19;
+    if (d3::t1() != 802) return 20;
+    if (d3::t2() != 34) return 21;
+    if (d3::t3() != 852) return 22;
+    if (d3::t4() != 860) return 23;
+    if (d3::t5() != 980) return 24;
+    if (d3::t6() != 852) return 25;
+    if (d3::t7() != 1824) return 26;
+    if (d3::t8() != 768) return 27;
+    if (d3::t9() != 256) return 28;
+    if (d3::t10() != 2900) return 29;
+    if (d3::t11() != 4096) return 30;
+    if (d3::t12() != 852) return 31;
+    if (sf::t0() != 0) return 32;
+    if (sf::t1() != 15) return 33;
+    if (sf::t2() != 0) return 34;
+    if (sf::t3() != 0) return 35;
+    if (sf::t4() != 2) return 36;
+    if (sf::t5() != 0) return 37;
+    if (sf::t6() != 2) return 38;
+    return 0;
+}

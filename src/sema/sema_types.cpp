@@ -1078,7 +1078,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UnusedResult: return "the result is thrown away, and the function or its type says it must be used";
         case DiagCode::DeprecatedCopy: return "the implicit copy constructor of this class is deprecated: it declares a copy assignment operator or a destructor";
         case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
-        case DiagCode::IncompleteType: return "sizeof or alignof of a class that is never defined";
+        case DiagCode::IncompleteType: return "sizeof or alignof of a type that has no size";
         case DiagCode::IncompletePointee: return "arithmetic on a pointer to a class that is never defined";
         case DiagCode::IncompleteCast: return "a value of a class that is never defined is made";
         case DiagCode::TypedefConflicting: return "a typedef is declared again as another type";

@@ -12665,6 +12665,23 @@ bool never_defined_class(Sema* s, QualType type) {
     return tag_definition(s, c.a) == 0;
 }
 
+bool variable_with_bound_elsewhere(const Parser* p, u32 node) {
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    const u32 decl = p->nodes.data[node].kind == NodeKind::Name ? p->nodes.data[node].ref : 0;
+    return decl != 0 && p->decls.data[decl].kind == DeclKind::Var;
+}
+
+bool type_has_no_size(Sema* s, QualType type, bool align) {
+    if (type == 0 || is_unresolved(s, type)) return false;
+    Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) {
+        type = c.a;
+        c = canonical_type(s, type);
+    }
+    if (c.kind == TypeKind::Array && (c.flags & kTypeIncomplete) && !align) return true;
+    return c.kind == TypeKind::Function || (c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) || never_defined_class(s, type);
+}
+
 namespace {
 
 // Whether every operator= class `self` declares that is no template takes the class itself (by
@@ -16601,10 +16618,9 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     never_defined_class(s, of) && canonical_type(s, of).kind == TypeKind::Record) {
                     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
                 }
-                const Type oc = of != 0 ? canonical_type(s, of) : Type{};
-                // (Judged: of what has no size, void, a function and an array of unknown bound.)
-                const bool no_size = t->judging && ((oc.kind == TypeKind::Builtin && oc.builtin == Builtin::Void) || oc.kind == TypeKind::Function || (oc.kind == TypeKind::Array && (oc.flags & kTypeIncomplete) && n.kind == NodeKind::Sizeof));
-                if (no_size || (of != 0 && is_unresolved(s, of) && unresolved_why(s, of) == Why::Substitution)) {
+                const bool no_size = !p->lang_c && type_has_no_size(s, of, n.kind == NodeKind::Alignof);
+                if (no_size && as_written(t) && !never_defined_class(s, of)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
+                if ((no_size && t->judging) || (of != 0 && is_unresolved(s, of) && unresolved_why(s, of) == Why::Substitution)) {
                     t->invalid = true;
                     return unknown();
                 }
@@ -16613,10 +16629,16 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 ++s->unevaluated;
                 QualType got = type_expr(t, n.first, depth + 1).type;
                 --s->unevaluated;
-                if (t->invalid || got == 0) {
+                if (t->invalid || got == 0 || (!p->lang_c && !variable_with_bound_elsewhere(p, n.first) && type_has_no_size(s, got, n.kind == NodeKind::Alignof))) {
                     t->invalid = true;
                     return unknown();
                 }
+            } else if (n.kind == NodeKind::Sizeof && n.first != 0 && as_written(t)) {
+                // (Of a function's name.)
+                u32 named = n.first;
+                while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
+                const u32 decl = p->nodes.data[named].kind == NodeKind::Name ? p->nodes.data[named].ref : 0;
+                if (decl != 0 && p->decls.data[decl].kind == DeclKind::Function) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
             }
             return prvalue(type_builtin(s, Builtin::ULongLong));
         }
@@ -18573,12 +18595,9 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             // "sizeof(as)", "sizeof(T)": the operand, an expression or a type.
             const Node operand = n.first != 0 ? p->nodes.data[n.first] : Node{};
             if (operand.kind != NodeKind::Type) {
-                const int operand_ok = expr_valid(t, n.first, depth + 1);
-                const Expr of = operand_ok > 0 && n.kind == NodeKind::Sizeof && !p->lang_c ? type_expr(t, n.first, 0) : Expr{};
-                const Type oc = of.type != 0 && !is_unresolved(s, of.type) ? canonical_type(s, of.type) : Type{};
-                // (What has no size: void, a function and an array of unknown bound.)
-                const bool no_size = oc.kind == TypeKind::Function || (oc.kind == TypeKind::Array && (oc.flags & kTypeIncomplete)) || (oc.kind == TypeKind::Builtin && oc.builtin == Builtin::Void);
-                return no_size ? 0 : operand_ok;
+                const int valid = expr_valid(t, n.first, depth + 1);
+                if (valid == 0 || s->p->lang_c || variable_with_bound_elsewhere(p, n.first)) return valid;
+                return type_has_no_size(s, type_expr(t, n.first, depth + 1).type, n.kind == NodeKind::Alignof) ? 0 : valid;
             }
             Expr e = type_expr(t, node, 0);
             if (t->invalid) return 0;

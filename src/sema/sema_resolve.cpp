@@ -2132,6 +2132,23 @@ QualType read_function(Reader* r, u32 open, u32 close, QualType ret, u16 flags) 
                         if (count < cap) params[count++] = adjust_parameter(s, type);
                         flags |= kTypeVariadic;
                     } else {
+                        // (A pack given another's expansion, "Fn<T, X...>" of "using Fn = R (*)(A...)": the parameters for the arguments
+                        // before it, and the expansion of what it stands for.)
+                        u32 leading = 0;
+                        const bool forwarded = packs_forwarded(s, packs, found, r->env, &leading);
+                        for (u32 i = 0; i < leading; ++i) {
+                            pack_begin(s, packs, found, r->env, i);
+                            bool again = false;
+                            const QualType one = read_parameter(r, start, stop, &again);
+                            pack_end(s, found);
+                            if (count < cap) params[count++] = adjust_parameter(s, one);
+                        }
+                        if (forwarded) {
+                            forwarded_begin(s, packs, found, r->env);
+                            bool again = false;
+                            type = read_parameter(r, start, stop, &again);
+                            pack_end(s, found);
+                        }
                         if (count < cap) params[count++] = type_pack_expansion(s, adjust_parameter(s, type));
                     }
                 }

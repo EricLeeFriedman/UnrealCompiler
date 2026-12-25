@@ -2916,9 +2916,9 @@ Val given_converted(Emit* e, Val given, QualType to) {
     return convert(e, made.is_lvalue ? load(e, made) : made, wanted, false);
 }
 
-// `to_lvalue`: the reference is an lvalue one, which is bound to what a conversion function gives as an lvalue where one
+// `bound`: the kind of reference, where told. An lvalue one, which is bound to what a conversion function gives as an lvalue where one
 // does, before one that gives an rvalue ([dcl.init.ref]/5).
-Str reference_to(Emit* e, Val object, QualType referred, bool to_lvalue = false) {
+Str reference_to(Emit* e, Val object, QualType referred, TypeKind bound = TypeKind::Unresolved) {
     Sema* s = e->s;
     if (e->why != nullptr) return Str{};
     QualType from = canonical(s, object.type) & ~kQualMask;
@@ -2959,8 +2959,17 @@ Str reference_to(Emit* e, Val object, QualType referred, bool to_lvalue = false)
             Str place = virtual_base_part(e, object.text, from, to);
             if (place.len != 0 || e->why != nullptr) return place;
             // (Or a reference to one of a class derived from this one: its part of that.)
-            converter = to_lvalue ? class_conversion_to_lvalue_base(s, from, to, (canonical(s, object.type) & kQualConst) != 0, object.rvalue || !object.is_lvalue, &converter_inst) : 0;
-            if (converter == 0) converter = class_conversion_to_base(s, from, to, (canonical(s, object.type) & kQualConst) != 0, object.rvalue || !object.is_lvalue, &converter_inst);
+            const bool from_const = (canonical(s, object.type) & kQualConst) != 0;
+            const bool moved = object.rvalue || !object.is_lvalue;
+            // (An rvalue reference takes none that gives an lvalue.)
+            converter = bound == TypeKind::LValueRef ? class_conversion_to_lvalue_base(s, from, to, from_const, moved, &converter_inst) : 0;
+            if (bound == TypeKind::RValueRef) {
+                converter = class_conversion_to_rvalue_part(s, from, to, from_const, moved, &converter_inst);
+                const QualType gives = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
+                if (gives != 0 && !is_reference(s, gives)) converter = 0;  // (a value: below)
+            } else if (converter == 0) {
+                converter = class_conversion_to_base(s, from, to, from_const, moved, &converter_inst);
+            }
             target = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
             if (target != 0) {
                 Val made = call_given(e, 0, converter, converter_inst, target, &object, 1, Str{});
@@ -12539,8 +12548,19 @@ static u32 conversion_to_derived_object(Emit* e, const Expr& given, QualType ref
         return 0;
     }
     u32 fn = class_converter(s, referred_by(s, given), to, inst, direct, bound);
-    if (fn == 0) fn = class_conversion_to_derived_value(s, from, to, (canonical(s, given.type) & kQualConst) != 0, given.category != kLvalue, inst);
-    if (fn == 0 && referred_too) fn = class_conversion_to_base(s, from, to, (canonical(s, given.type) & kQualConst) != 0, given.category != kLvalue, inst);
+    const bool from_const = (canonical(s, given.type) & kQualConst) != 0;
+    const bool moved = given.category != kLvalue;
+    // (An object made: of all that give one of a derived class, the one the object picks, and none where that gives an lvalue,
+    // which the copy takes. An rvalue reference takes none that gives an lvalue.)
+    if (fn == 0 && bound == Bound::Value) {
+        fn = class_conversion_to_part(s, from, to, from_const, moved, inst);
+        const QualType gives = fn != 0 ? conversion_target(s, fn, *inst) : 0;
+        if (gives != 0 && !is_unresolved(s, gives) && canonical_type(s, gives).kind == TypeKind::LValueRef) return 0;
+    } else if (fn == 0 && bound == Bound::RRef) {
+        fn = class_conversion_to_rvalue_part(s, from, to, from_const, moved, inst);
+    } else if (fn == 0) {
+        fn = class_conversion_to_derived_value(s, from, to, from_const, moved, inst);
+    }
     QualType returned = fn != 0 ? conversion_target(s, fn, *inst) : 0;
     if (returned == 0 || is_unresolved(s, returned)) return 0;
     // (`referred_too`: also one that returns an rvalue reference, for an object to move from it.)
@@ -13258,7 +13278,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     store(e, made, holder);
                     referred.text = holder;
                 } else {
-                    referred.text = reference_to(e, referred, canonical_type(s, param).a, canonical_type(s, param).kind == TypeKind::LValueRef);
+                    referred.text = reference_to(e, referred, canonical_type(s, param).a, canonical_type(s, param).kind);
                     if (e->why != nullptr) return Val{};
                 }
                 referred.is_lvalue = false;
@@ -19350,7 +19370,7 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
         fail(e, "a member that is a reference bound to a temporary");
         return;
     }
-    Str bound = reference_to(e, object, canonical_type(s, field_type).a, canonical_type(s, field_type).kind == TypeKind::LValueRef);
+    Str bound = reference_to(e, object, canonical_type(s, field_type).a, canonical_type(s, field_type).kind);
     if (e->why != nullptr) return;
     ensure_block(e);
     putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(bound), S(address));
@@ -25344,7 +25364,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             fail(e, "a reference bound to a temporary");
             return;
         }
-        Str bound = reference_to(e, object, canonical_type(s, type).a, canonical_type(s, type).kind == TypeKind::LValueRef);
+        Str bound = reference_to(e, object, canonical_type(s, type).a, canonical_type(s, type).kind);
         if (e->why != nullptr) return;
         ensure_block(e);
         putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(bound), S(address));
@@ -27412,7 +27432,7 @@ void statement_inner(Emit* e, u32 node) {
                     fail(e, "a reference returned to a temporary");
                     return;
                 } else {
-                    bound = reference_to(e, object, canonical_type(s, e->result).a, canonical_type(s, e->result).kind == TypeKind::LValueRef);
+                    bound = reference_to(e, object, canonical_type(s, e->result).a, canonical_type(s, e->result).kind);
                 }
                 if (e->why != nullptr) return;
                 leave(e);

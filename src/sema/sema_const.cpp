@@ -13213,6 +13213,11 @@ bool constant_object_bytes(Sema* s, const Value& object, u8* out, u64 size) {
     return write_object(s, object.type, slots, length, &at, out, size, 0, 0, nullptr);
 }
 
+u32 constant_address_of_variable(const Sema* s, const Value& pointer) {
+    if (pointer.bits != 0 || !opaque_variable_block(s, pointer.object)) return 0;
+    return s->const_cells.data[(pointer.object & ~kValuePersist) - 1].object;
+}
+
 const Value* constant_object_slots(const Sema* s, u32 object, u32* length) {
     if (!(object & kValuePersist)) return nullptr;
     u32 base = (object & ~kValuePersist) - 1;

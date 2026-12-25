@@ -410,6 +410,8 @@ bool constant_object_bytes(Sema* s, const Value& object, u8* out, u64 size);
 // the order its bases, members and elements come, and how many there are. Null if `object`
 // is not one kept there.
 const Value* constant_object_slots(const Sema* s, u32 object, u32* length);
+// The variable whose start `pointer`, a slot of such an object, is the address of ("P{&n}"): 0 for any other pointer.
+u32 constant_address_of_variable(const Sema* s, const Value& pointer);
 // The bytes of variable `decl` (of class type `type`, `size` bytes), where constant evaluation
 // makes the object its initializer does: by a constexpr constructor, say. False if it does not.
 bool constant_variable_bytes(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size);

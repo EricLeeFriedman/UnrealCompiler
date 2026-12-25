@@ -6032,6 +6032,17 @@ static int explicit_overloads_arg(Sema* s, u32 tmpl, u32 parent, u32 param, TArg
     return 1;
 }
 
+// "f<nullptr>()": the null pointer of the parameter's type. "f<5>()" of a char N, or of "template <class T, T... N>": a value of the
+// parameter's type, which "decltype(N)" and the "auto" parameter it is passed on to say.
+static void number_as_parameter(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, const TArg& in, TArg* out) {
+    if (in.kind != ArgKind::Value || in.reserved != 0) return;
+    const Type given = in.type != 0 ? canonical_type(s, in.type) : Type{};
+    if (in.type != 0 && (given.kind != TypeKind::Builtin || (given.builtin != Builtin::NullPtr && !builtin_is_integer(given.builtin)))) return;
+    const QualType type = value_param_type(s, tmpl, parent, param, bound, count);
+    TArg converted = {};
+    if (type != 0 && !is_unresolved(s, type) && convert_value(s, type, in, &converted)) *out = converted;
+}
+
 int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst_out) {
     const Parser* p = s->p;
     // (kDeduceAddress: the function's address is taken, "&f<A>": nothing is deduced from a call,
@@ -6094,6 +6105,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 if (pack_kind == DeclKind::TemplateValueParam) {
                     fits = written[k].kind == ArgKind::Dependent ? explicit_overloads_arg(s, tmpl, parent, d.params[i], d.slots, i, written[k], &element)
                                                                  : explicit_class_arg(s, tmpl, parent, d.params[i], d.slots, i, written[k], &element);
+                    if (fits == 1) number_as_parameter(s, tmpl, parent, d.params[i], d.slots, i, written[k], &element);
                 }
                 keep_auto_type(s, d.params[i], &element);
             }
@@ -6174,15 +6186,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             if (d.slots[i].kind == ArgKind::Dependent) return -1;
             continue;
         }
-        if (written[i].kind == ArgKind::Value && written[i].reserved == 0 && written[i].type != 0 && param_kind == DeclKind::TemplateValueParam) {
-            // "f<nullptr>()": the null pointer of the parameter's type. "f<5L>()" of an int N: an int, which "decltype(N)" says.
-            const Type given = canonical_type(s, written[i].type);
-            if (given.kind == TypeKind::Builtin && (given.builtin == Builtin::NullPtr || builtin_is_integer(given.builtin))) {
-                QualType type = value_param_type(s, tmpl, parent, d.params[i], d.slots, i);
-                TArg converted = {};
-                if (type != 0 && !is_unresolved(s, type) && convert_value(s, type, written[i], &converted)) d.slots[i] = converted;
-            }
-        }
+        if (param_kind == DeclKind::TemplateValueParam) number_as_parameter(s, tmpl, parent, d.params[i], d.slots, i, written[i], &d.slots[i]);
         if (param_kind == DeclKind::TemplateValueParam && written[i].kind == ArgKind::Value &&
             (written[i].reserved == kArgLambda || written[i].reserved == kArgMember || written[i].reserved == kArgFunction || (written[i].reserved == kArgObject && canonical_type(s, written[i].type).kind == TypeKind::Closure))) {
             // A lambda's closure, or the pointer to a function it converts to, a function's address and a member's: as the

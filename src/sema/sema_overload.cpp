@@ -3426,8 +3426,13 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         // OtherAllocator>&& Items" in TArray<T>::Insert.)
         Type in_inst = wt;
         bool any_list = false;
-        for (u32 i = 0; i < argc; ++i) any_list = any_list || args[i].is_list;
-        if (any_list && inst != 0 && wt.kind == TypeKind::Function) {
+        // (And with a null pointer, given to "A*" of the class's A: nothing is deduced from it there.)
+        bool any_null = false;
+        for (u32 i = 0; i < argc; ++i) {
+            any_list = any_list || args[i].is_list;
+            any_null = any_null || args[i].is_null || (args[i].type != 0 && canonical_type(s, args[i].type).kind == TypeKind::Builtin && canonical_type(s, args[i].type).builtin == Builtin::NullPtr);
+        }
+        if ((any_list || any_null) && inst != 0 && wt.kind == TypeKind::Function) {
             QualType there = decl_type(s, fn, inst);
             const Type tt = there != 0 ? type_of(s, type_of(s, there).canonical) : Type{};
             if (tt.kind == TypeKind::Function && tt.c == wt.c) in_inst = tt;
@@ -3439,7 +3444,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
             QualType written_param = s->type_lists.data[wt.b + i];
             if (args[i].address_set == 0 && !(inst != 0 && is_unresolved(s, written_param)) && template_param_rejects(s, written_param, args[i])) return;
             if (args[i].is_list && list_not_deduced(s, decl, in_inst, i)) return;
-            if (!args[i].is_list && args[i].address_set == 0 && null_not_deduced(s, s->type_lists.data[wt.b + i], args[i])) return;
+            if (!args[i].is_list && args[i].address_set == 0 && null_not_deduced(s, s->type_lists.data[in_inst.b + i], args[i])) return;
         }
         if (wt.kind == TypeKind::Function && wt.c != 0 && set->written_count == 0) {
             // A braced list given to a function parameter pack "TArgs&&... Args": nothing is
@@ -3638,11 +3643,10 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         if (i < ft.c) {
             QualType param = s->type_lists.data[ft.b + i];
             if (c.is_template && !deduced) {
-                if (template_param_rejects(s, param, args[i])) {
-                    return;
-                }
                 QualType known = !is_unresolved(s, param) ? param : ot2.kind == TypeKind::Function && ot2.c == ft.c ? s->type_lists.data[ot2.b + i] : 0;
                 if (known != 0 && is_unresolved(s, known)) known = 0;
+                // (One known there is judged below: "void (A::*)()" of the class's A takes a null pointer.)
+                if ((known == 0 || known == param) && template_param_rejects(s, param, args[i])) return;
                 conv = known != 0 && !args[i].is_list ? (set->no_user ? convert(s, args[i], known, false, false, 0) : convert_argument(s, args[i], known)) : conv_of(Rank::Unknown);
             } else {
                 conv = set->no_user ? convert(s, args[i], param, false, false, 0) : convert_argument(s, args[i], param);

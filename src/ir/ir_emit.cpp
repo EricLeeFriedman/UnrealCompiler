@@ -24551,6 +24551,35 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
     push_cleanup_call(e, Str{slot_text, static_cast<u64>(slot_len)}, name);
 }
 
+// "F arr[2] = {f, F(f)};" of closures: every element given.
+static void closure_array(Emit* e, u32 decl, QualType element, u32 count) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const u32 init = p->decls.data[decl].init;
+    u32 size = 0;
+    u32 align = 1;
+    if (!closure_size(e, element, &size, &align)) return;
+    u32 items = 0;
+    bool plain = init != 0 && p->nodes.data[init].kind == NodeKind::InitList;
+    for (u32 item = plain ? p->nodes.data[init].first : 0; item != 0; item = p->nodes.data[item].next, ++items) {
+        plain = plain && p->nodes.data[item].kind != NodeKind::Pack && p->nodes.data[item].kind != NodeKind::Designator;
+    }
+    if (!plain || items != count) {
+        fail(e, "an array of closures not given each of its elements");
+        return;
+    }
+    u32 at = 0;
+    for (u32 item = p->nodes.data[init].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next, ++at) {
+        ensure_block(e);
+        Str address = temp_name(e);
+        putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %%v%u, i64 %llu\n", S(address), decl, static_cast<unsigned long long>(at) * size);
+        closure_into(e, item, address, element & ~kQualMask);
+        if (e->why != nullptr) return;
+        if (closure_with_objects(e->m, s, element) != nullptr) push_clean(e, address, element & ~kQualMask);
+    }
+    flush_temps(e);
+}
+
 void declare_local_inner(Emit* e, u32 decl, bool made_now) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -24777,6 +24806,11 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         e->m->uses_memcpy = true;
         putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %%v%u, ptr align %u %.*s, i64 %u, i1 false)\n", align, decl, align, S(made.text), size);
         flush_temps(e);
+        return;
+    }
+    if (const Type whole = canonical_type(s, type); whole.kind == TypeKind::Array && canonical_type(s, whole.a).kind == TypeKind::Closure) {
+        // An array of closures, each made from its item, and ended with the block in turn.
+        closure_array(e, decl, whole.a, whole.b);
         return;
     }
     if (canonical_type(s, type).kind == TypeKind::Record) {
@@ -28010,6 +28044,10 @@ void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
                 // A variable that holds a lambda's closure: as large as what it captures.
                 if (!closure_size(e, type, &closure_bytes, &align)) return;
                 putf(e->out, "[%u x i8]", closure_bytes);
+            } else if (const Type whole = canonical_type(s, type); whole.kind == TypeKind::Array && canonical_type(s, whole.a).kind == TypeKind::Closure) {
+                // "F arr[2] = {f, F(f)};": closures one after another.
+                if (!closure_size(e, whole.a, &closure_bytes, &align)) return;
+                putf(e->out, "[%llu x i8]", static_cast<unsigned long long>(closure_bytes) * whole.b);
             } else if (u64 at = arena_pos(e->out); !put_object_type(s, e->out, type, &align)) {
                 // (A class with a member that is a lambda's closure, "TPass<decltype(l)>": the
                 // lambdas of the function laid out first, the class may be laid out then. Its

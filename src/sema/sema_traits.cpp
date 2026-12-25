@@ -3803,6 +3803,15 @@ int constructing_throws(Sema* s, const QualType* types, u32 count) {
     return v.bits != 0 ? 0 : 1;
 }
 
+int closure_copy_throws(Sema* s, QualType closure, bool move) {
+    const u32 facts = closure_facts(s, closure, 0);
+    if (facts & (kClassUnknown | kClassDeletedCopy)) return -1;
+    // (What a move of the objects held may throw is not told apart from their being movable at all.)
+    if (move && (facts & kClassNonTrivialMove)) return -1;
+    if (facts & kClassThrowingCopy) return 1;
+    return 0;
+}
+
 int assigning_throws(Sema* s, const Expr& to, const Expr& from) {
     if (to.type == 0 || from.type == 0 || is_unresolved(s, to.type) || is_unresolved(s, from.type) || to.is_list || from.is_list) return -1;
     if (canonical_type(s, to.type).kind != TypeKind::Record || (canonical(s, to.type) & ~kQualMask) != (canonical(s, from.type) & ~kQualMask)) return -1;
@@ -5531,6 +5540,9 @@ int ending_throws(Sema* s, QualType type) {
     Type c = canonical_type(s, type);
     while (c.kind == TypeKind::Array) c = canonical_type(s, c.a);
     if (c.kind == TypeKind::Closure) {
+        const u32 facts = closure_facts(s, type, 0);
+        if (facts & kClassThrowingDtor) return 1;
+        if (!(facts & (kClassUnknown | kClassDeletedDtor))) return 0;
         // (One that holds no objects, its captures all by reference ("[&Callback]", "[&]",
         // "[this]") or none: nothing to end. Others' captures are not looked into.)
         const Parser* p = s->p;

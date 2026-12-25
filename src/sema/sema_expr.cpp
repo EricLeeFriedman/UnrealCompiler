@@ -19133,6 +19133,20 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             // ("bool(x)" is a cast too, of its one argument.)
             if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::dynamic_cast_) return -1;
             Type to = canonical_type(s, typed.type);
+            if (typed.category == kPrvalue && to.kind == TypeKind::Closure) {
+                // "(L)l" and "L(l)": the closure copied or moved.
+                u32 source = n.kind == NodeKind::Construct && n.first != 0 ? p->nodes.data[n.first].next : n.last;
+                if (source == 0 || (n.kind == NodeKind::Construct && p->nodes.data[source].next != 0)) return -1;
+                if (p->nodes.data[source].kind == NodeKind::InitList && p->nodes.data[source].first == p->nodes.data[source].last) source = p->nodes.data[source].first;
+                const Expr from = source != 0 ? type_expr(t, source, 0) : Expr{};
+                if (from.type == 0 || (canonical(s, from.type) & ~kQualMask) != (canonical(s, typed.type) & ~kQualMask)) return -1;
+                // (A prvalue is the result itself, not copied.)
+                const int r = from.category == kPrvalue ? 0 : closure_copy_throws(s, typed.type, from.category == kXvalue);
+                if (r == 1) return 1;
+                if (r < 0) result = -1;
+                child(source);
+                return result;
+            }
             if (typed.category == kPrvalue && to.kind == TypeKind::Record) {
                 // A class made by the cast, "T(a, b)" or "T{a, b}": by the constructor it takes,
                 // as is_nothrow_constructible tells. (With braces, only where they take the

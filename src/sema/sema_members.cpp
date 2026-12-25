@@ -292,6 +292,13 @@ void check_function_form(Sema* s, u32 fn, const DeclSyntax& x, const Specifiers&
     if ((type.flags & object_flags) && !(d.flags & kDeclFriend) && (!member || (x.extra & kSyntaxStatic))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionQualifiers);
 }
 
+// Whether class `derived` has `base` as a base; so where that cannot be told.
+static bool derives_from(Sema* s, const Type& derived, const Type& base) {
+    bool is = false;
+    Why why = Why::None;
+    return !is_base_of(s, Entity{base.a, base.d}, Entity{derived.a, derived.d}, &is, &why, 0) || is;
+}
+
 // "= 0", "override" and "final" are for a virtual function, one that says so or that overrides one.
 void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
     const Parser* p = s->p;
@@ -302,13 +309,20 @@ void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
         if (asks != 0) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotVirtual);
         return;
     }
-    if (d.name == kNameConstructor || (x.extra & kSyntaxStatic)) return;
+    if (d.name == kNameConstructor) return;
     Temp temp = temp_begin(&s->scratch);
     Array<Entity> overridden = {};
     overridden.init(&s->scratch);
     bool unknown = false;
     find_overridden(s, d.parent, 0, Entity{fn, 0}, &overridden, &unknown, 0);
     DiagCode code = DiagCode::None;
+    // ("static void f();" where a base's "f" is virtual: what overrides it is no static member.)
+    if (x.extra & kSyntaxStatic) {
+        const bool hides = overridden.count != 0 && !unknown;
+        temp_end(temp);
+        if (hides) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticOverride);
+        return;
+    }
     if (overridden.count == 0 && !unknown && ((x.extra & kSyntaxOverride) || (asks != 0 && !(x.extra & kSyntaxVirtual)))) code = DiagCode::NotVirtual;
     for (u32 i = 0; i < overridden.count && code == DiagCode::None; ++i) {
         const Entity base = overridden.data[i];
@@ -326,6 +340,13 @@ void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
         const bool classes = ra.kind == rb.kind && (ra.kind == TypeKind::Pointer || ra.kind == TypeKind::LValueRef || ra.kind == TypeKind::RValueRef) && canonical_type(s, ra.a).kind == TypeKind::Record &&
                              canonical_type(s, rb.a).kind == TypeKind::Record;
         if (!classes) code = DiagCode::OverridesOtherReturn;
+        if (classes) {
+            // (The overrider's class is the other or derived from it: "AActor* f()" is not overridden by "UObject* f()".)
+            const Type mc = canonical_type(s, ra.a);
+            const Type tc = canonical_type(s, rb.a);
+            if ((mc.a != tc.a || mc.d != tc.d) && mc.d == 0 && tc.d == 0 && !decl_is_dependent(s, mc.a) && !decl_is_dependent(s, tc.a) &&
+                (p->decls.data[mc.a].flags & kDeclDefinition) && !derives_from(s, mc, tc)) code = DiagCode::OverridesOtherReturn;
+        }
     }
     temp_end(temp);
     if (code != DiagCode::None) sema_report(s, d.tok, DiagSeverity::Error, code);

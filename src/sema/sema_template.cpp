@@ -2971,6 +2971,12 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 for (u32 i = 0; i < argc && converts; ++i) {
                     if (args[i].type == 0) return 0;
                     converts = expr_converts(s, args[i], s->type_lists.data[ft.b + i]) != 0;
+                    // (The whole initializer, "S s{x};" taken first as a list: only for a std::initializer_list,
+                    // [over.match.list].)
+                    if (converts && args[i].list_whole) {
+                        const Type pt = canonical_type(s, s->type_lists.data[ft.b + i]);
+                        converts = initializer_list_element(s, pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef ? canonical(s, pt.a) : canonical(s, s->type_lists.data[ft.b + i])) != 0;
+                    }
                 }
                 if (!converts) continue;
                 QualType made = canonical(s, ft.a) & ~kQualMask;
@@ -3078,6 +3084,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
     const u32* constructors = p->names.find((u64{scope} << 32) | kNameConstructor);
     QualType result = 0;
     Type result_type = {};
+    Type result_bound = {};
     u32 steps = 0;
     if (names != nullptr && constructors != nullptr && *constructors != 0) return 0;
     for (u32 x = constructors != nullptr ? *constructors : 0; x != 0; x = p->decls.data[x].prev_named) {
@@ -3276,15 +3283,32 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 if (refused) continue;
             }
         }
+        // (The constructor's parameters as the class made has them, for which binds the arguments better.)
+        Type bound = {};
+        {
+            const Type mt = canonical_type(s, made);
+            u32 def = 0;
+            u32 member_inst = 0;
+            Why why = Why::None;
+            if (mt.kind == TypeKind::Record && class_pattern(s, mt.a, mt.d, &def, &member_inst, &why) && def == p->scopes.data[scope].owner) {
+                const QualType in_instance = decl_type(s, fn, member_inst);
+                if (in_instance != 0 && !is_unresolved(s, in_instance)) bound = canonical_type(s, in_instance);
+            }
+        }
+        const int binds = bound.kind == TypeKind::Function && result_bound.kind == TypeKind::Function ? binding_order(s, bound, result_bound, args, argc) : 0;
         if (result != 0 && canonical(s, result) != canonical(s, made)) {
-            // ("TScopeLock(LockType*)" beside "TScopeLock(LockType&)", given a pointer: the
-            // first, the more specialized.)
-            int order = guide_order(s, ft, result_type, argc);
+            // ("S(T)" beside "S(const T*)", given an int*: the first, which adds no qualifier. Then, of two that bind
+            // alike, "TScopeLock(LockType*)" beside "TScopeLock(LockType&)" given a pointer: the first, the more
+            // specialized.)
+            const int order = binds != 0 ? binds : guide_order(s, ft, result_type, argc);
             if (order == 0) return 0;
             if (order < 0) continue;
+        } else if (result != 0 && binds < 0) {
+            continue;
         }
         result = made;
         result_type = ft;
+        result_bound = bound;
     }
     if (result == 0 && argc != 0 && steps == 0) {
         // No constructor declared: an aggregate's guide takes its bases and then its fields in

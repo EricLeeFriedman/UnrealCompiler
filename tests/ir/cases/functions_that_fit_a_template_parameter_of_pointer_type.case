@@ -1,0 +1,215 @@
+template <class T>
+T&& dv() noexcept;
+struct A {
+    int f() { return 1; }
+    int g() noexcept { return 2; }
+    int h() const noexcept { return 3; }
+};
+struct D : A {
+    int d() noexcept { return 4; }
+    int e() { return 5; }
+};
+int fr() { return 6; }
+int fn() noexcept { return 7; }
+template <int (D::*p)()>
+struct XD {};
+template <int (D::*p)() noexcept>
+struct XDN {};
+template <int (A::*p)()>
+struct XA {};
+template <int (A::*p)() const>
+struct XC {};
+template <int (*p)()>
+struct F {};
+template <int (*p)() noexcept>
+struct FN {};
+template <int (&p)() noexcept>
+struct FR {};
+template <class T, T t>
+struct TT {};
+constexpr int (D::*cp)() = &A::f;
+constexpr int (D::*cq)() noexcept = &A::g;
+constexpr int (A::*ca)() = &A::g;
+constexpr int (*pf)() = &fn;
+constexpr int (*pn)() noexcept = &fn;
+template <auto p>
+concept xd = requires { typename XD<p>; };
+template <auto p>
+concept xdn = requires { typename XDN<p>; };
+template <auto p>
+concept xa = requires { typename XA<p>; };
+template <auto p>
+concept xc = requires { typename XC<p>; };
+template <auto p>
+concept xf = requires { typename F<p>; };
+template <auto p>
+concept xfn = requires { typename FN<p>; };
+template <auto p>
+concept xfr = requires { typename FR<*p>; };
+template <auto p>
+inline constexpr int al = xd<p> + 2 * xdn<p> + 4 * xa<p> + 8 * xc<p> + 16 * xf<p> + 32 * xfn<p>;
+int fi(int) { return 1; }
+long fl() { return 1; }
+int fv(...) { return 1; }
+A fa(A) { return A(); }
+void vf() {}
+template <class T>
+int ft() {
+    return 1;
+}
+template <class T>
+T fu(T) {
+    return T();
+}
+int ov() { return 1; }
+int ov(int) { return 1; }
+struct S {
+    static int s() { return 1; }
+    static int t(int) noexcept { return 1; }
+    int m(int) { return 1; }
+};
+template <int (*p)(int)>
+struct G {};
+template <A (*p)(A)>
+struct GA {};
+template <void (&p)()>
+struct GR {};
+template <int p()>
+struct GT {};
+template <auto p>
+concept xg = requires { typename G<p>; };
+template <auto p>
+concept xga = requires { typename GA<p>; };
+template <auto p>
+concept xgr = requires { typename GR<*p>; };
+template <auto p>
+concept xgt = requires { typename GT<p>; };
+template <auto p>
+inline constexpr int bl = al<p> + 64 * xg<p> + 128 * xga<p> + 512 * xgt<p>;
+template <int (*p)()>
+int c1(int) {
+    return 1;
+}
+template <auto p>
+int c1(...) {
+    return 2;
+}
+template <int (*p)() noexcept>
+int c2(int) {
+    return 1;
+}
+template <auto p>
+int c2(...) {
+    return 2;
+}
+template <int (A::*p)()>
+int c3(int) {
+    return 1;
+}
+template <auto p>
+int c3(...) {
+    return 2;
+}
+template <int (*p)(int)>
+int c4(int) {
+    return 1;
+}
+template <auto p>
+int c4(...) {
+    return 2;
+}
+template <int (&p)()>
+int c5(int) {
+    return 1;
+}
+template <int (&p)(int)>
+int c5(int) {
+    return 2;
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(al<&A::f>);
+    told(al<&A::g>);
+    told(al<&A::h>);
+    told(al<&D::d>);
+    told(al<&D::e>);
+    told(al<&D::f>);
+    told(al<cp>);
+    told(al<cq>);
+    told(al<fr>);
+    told(al<fn>);
+    told(al<pf>);
+    told(al<pn>);
+    told(bl<&fi>);
+    told(bl<&fl>);
+    told(bl<&fv>);
+    told(bl<&fa>);
+    told(bl<&vf>);
+    told(bl<&ft<int>>);
+    told(bl<&fu<int>>);
+    told(bl<&S::s>);
+    told(bl<&S::t>);
+    told(bl<&S::m>);
+    told(bl<fu<A>>);
+    told(bl<ft<A>>);
+    told(c1<fr>(1));
+    told(c1<&fn>(1));
+    told(c1<fi>(1));
+    told(c1<&fl>(1));
+    told(c1<&ft<int>>(1));
+    told(c1<fu<int>>(1));
+    told(c1<&S::s>(1));
+    told(c1<&S::t>(1));
+    told(c1<&A::f>(1));
+    told(c1<&A::g>(1));
+    told(c1<nullptr>(1));
+    told(c1<&S::m>(1));
+    told(c2<fr>(1));
+    told(c2<&fn>(1));
+    told(c2<fi>(1));
+    told(c2<&fl>(1));
+}
+static void part1() {
+    told(c2<&ft<int>>(1));
+    told(c2<fu<int>>(1));
+    told(c2<&S::s>(1));
+    told(c2<&S::t>(1));
+    told(c2<&A::f>(1));
+    told(c2<&A::g>(1));
+    told(c2<nullptr>(1));
+    told(c2<&S::m>(1));
+    told(c3<fr>(1));
+    told(c3<&fn>(1));
+    told(c3<fi>(1));
+    told(c3<&fl>(1));
+    told(c3<&ft<int>>(1));
+    told(c3<fu<int>>(1));
+    told(c3<&S::s>(1));
+    told(c3<&S::t>(1));
+    told(c3<&A::f>(1));
+    told(c3<&A::g>(1));
+    told(c3<nullptr>(1));
+    told(c3<&S::m>(1));
+    told(c4<fr>(1));
+    told(c4<&fn>(1));
+    told(c4<fi>(1));
+    told(c4<&fl>(1));
+    told(c4<&ft<int>>(1));
+    told(c4<fu<int>>(1));
+    told(c4<&S::s>(1));
+    told(c4<&S::t>(1));
+    told(c4<&A::f>(1));
+    told(c4<&A::g>(1));
+    told(c4<nullptr>(1));
+    told(c4<&S::m>(1));
+    told(c5<fr>(1));
+    told(c5<fi>(1));
+    told(c5<S::t>(1));
+}
+int run() {
+    part0();
+    part1();
+    return static_cast<int>(answers);
+}

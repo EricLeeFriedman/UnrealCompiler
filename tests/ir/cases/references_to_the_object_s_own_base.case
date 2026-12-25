@@ -1,0 +1,23 @@
+// A reference to a base of the object's own class is bound to its part, though the class has a conversion function to another class derived from that base.
+namespace im {
+struct Info { int a = 3; };
+struct View : Info { int b; View(const Info& i, int n) : Info(i), b(n) {} };
+struct Image : Info {
+    int raw = 4;
+    operator View() const { const Info& i = *this; return View(i, raw); }
+    operator View() { Info&& i = static_cast<Image&&>(*this); return View(i, raw + 1); }
+};
+struct Holds { const Info& r; Holds(const Image& m) : r(m) {} };
+static int reads(const Info& i) { return i.a; }
+int t0() { const Image m; View v = m; return v.a * 10 + v.b; }
+int t1() { Image m; View v = m; return v.a * 10 + v.b; }
+int t2() { Image m; Holds h(m); m.a = 8; return h.r.a + (&h.r == &m); }
+int t3() { Image m; m.a = 6; return reads(m); }
+}
+int run() {
+    if (im::t0() != 34) return 1;
+    if (im::t1() != 35) return 2;
+    if (im::t2() != 9) return 3;
+    if (im::t3() != 6) return 4;
+    return 0;
+}

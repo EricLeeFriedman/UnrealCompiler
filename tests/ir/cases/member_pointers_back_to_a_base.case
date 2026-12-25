@@ -1,0 +1,24 @@
+// A pointer to a member of a derived class cast back to one of its base, of a class first named as only declared
+namespace ti {
+struct A;
+typedef int A::*PA; typedef int (A::*FA)();
+PA ga; FA gf;
+struct Z { int z = 1; };
+struct A { int x = 3; int y = 4; int f() { return x * 10; } };
+struct DA : Z, A { int w = 5; int g() { return w + y; } };
+int t0() { DA d; int DA::*p = &DA::y; int A::*k = static_cast<int A::*>(p); A& a = d; return a.*k + (sizeof(k) << 4); }
+int t1() { DA d; int DA::*p = nullptr; int A::*k = static_cast<int A::*>(p); return (k == nullptr) + 2 * (k == &A::x); }
+int t2() { DA d; int DA::*p = static_cast<int DA::*>(&DA::w); int A::*k = static_cast<int A::*>(p); A& a = d; return a.*k; }
+int t3() { DA d; int (DA::*p)() = static_cast<int (DA::*)()>(&DA::g); FA k = static_cast<int (A::*)()>(p); A& a = d; return (a.*k)(); }
+int t4() { DA d; int (DA::*p)() = nullptr; FA k = static_cast<int (A::*)()>(p); return k == nullptr; }
+int t5() { DA d; int DA::*p = &DA::y; int A::*k = (int A::*)p; A& a = d; return a.*k; }
+}
+int run() {
+    if (ti::t0() != 132) return 1;
+    if (ti::t1() != 1) return 2;
+    if (ti::t2() != 5) return 3;
+    if (ti::t3() != 9) return 4;
+    if (ti::t4() != 1) return 5;
+    if (ti::t5() != 4) return 6;
+    return 0;
+}

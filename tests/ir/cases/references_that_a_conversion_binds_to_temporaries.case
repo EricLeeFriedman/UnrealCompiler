@@ -1,0 +1,590 @@
+struct L {
+    operator int() &;
+    operator int&&() &&;
+    operator const int&() &&;
+};
+struct L1 {
+    operator int&&() &&;
+    operator const int&() &&;
+};
+struct L2 {
+    operator int() &;
+    operator int&&() &&;
+};
+struct L3 {
+    operator int() &;
+    operator const int&() &&;
+};
+struct L4 {
+    operator int() const;
+    operator int&();
+};
+struct L5 {
+    operator const int&() const;
+    operator int&&();
+};
+struct L6 {
+    operator short&();
+    operator int();
+};
+struct B {};
+struct D : B {};
+struct L7 {
+    operator D&();
+};
+struct L8 {
+    operator D();
+    operator B&() const;
+};
+struct L9 {
+    explicit operator int&();
+    operator int();
+};
+struct La {
+    operator volatile int&();
+};
+struct Lb {
+    template <class T>
+    operator T&();
+};
+struct Lc {
+    template <class T>
+    operator T();
+};
+struct Bc {
+    Bc(int);
+    Bc(const D&);
+};
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(__is_constructible(const int&, L) << 0 | __is_convertible_to(L, const int&) << 1 | __reference_constructs_from_temporary(const int&, L) << 2);
+    told(__is_constructible(int&&, L) << 0 | __is_convertible_to(L, int&&) << 1 | __reference_constructs_from_temporary(int&&, L) << 2);
+    told(__is_constructible(int&, L) << 0 | __is_convertible_to(L, int&) << 1 | __reference_constructs_from_temporary(int&, L) << 2);
+    told(__is_constructible(const int&&, L) << 0 | __is_convertible_to(L, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, L) << 2);
+    told(__is_constructible(const B&, L) << 0 | __is_convertible_to(L, const B&) << 1 | __reference_constructs_from_temporary(const B&, L) << 2);
+    told(__is_constructible(B&&, L) << 0 | __is_convertible_to(L, B&&) << 1 | __reference_constructs_from_temporary(B&&, L) << 2);
+    told(__is_constructible(const long&, L) << 0 | __is_convertible_to(L, const long&) << 1 | __reference_constructs_from_temporary(const long&, L) << 2);
+    told(__is_constructible(const volatile int&, L) << 0 | __is_convertible_to(L, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L) << 2);
+    told(__is_constructible(const Bc&, L) << 0 | __is_convertible_to(L, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, L) << 2);
+    told(__is_constructible(const int&, L&) << 0 | __is_convertible_to(L&, const int&) << 1 | __reference_constructs_from_temporary(const int&, L&) << 2);
+    told(__is_constructible(int&&, L&) << 0 | __is_convertible_to(L&, int&&) << 1 | __reference_constructs_from_temporary(int&&, L&) << 2);
+    told(__is_constructible(int&, L&) << 0 | __is_convertible_to(L&, int&) << 1 | __reference_constructs_from_temporary(int&, L&) << 2);
+    told(__is_constructible(const int&&, L&) << 0 | __is_convertible_to(L&, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, L&) << 2);
+    told(__is_constructible(const B&, L&) << 0 | __is_convertible_to(L&, const B&) << 1 | __reference_constructs_from_temporary(const B&, L&) << 2);
+    told(__is_constructible(B&&, L&) << 0 | __is_convertible_to(L&, B&&) << 1 | __reference_constructs_from_temporary(B&&, L&) << 2);
+    told(__is_constructible(const long&, L&) << 0 | __is_convertible_to(L&, const long&) << 1 | __reference_constructs_from_temporary(const long&, L&) << 2);
+    told(__is_constructible(const volatile int&, L&) << 0 | __is_convertible_to(L&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L&) << 2);
+    told(__is_constructible(const Bc&, L&) << 0 | __is_convertible_to(L&, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, L&) << 2);
+    told(__is_constructible(const int&, L const&) << 0 | __is_convertible_to(L const&, const int&) << 1 |
+         __reference_constructs_from_temporary(const int&, L const&) << 2);
+    told(__is_constructible(int&&, L const&) << 0 | __is_convertible_to(L const&, int&&) << 1 | __reference_constructs_from_temporary(int&&, L const&) << 2);
+    told(__is_constructible(int&, L const&) << 0 | __is_convertible_to(L const&, int&) << 1 | __reference_constructs_from_temporary(int&, L const&) << 2);
+    told(__is_constructible(const int&&, L const&) << 0 | __is_convertible_to(L const&, const int&&) << 1 |
+         __reference_constructs_from_temporary(const int&&, L const&) << 2);
+    told(__is_constructible(const B&, L const&) << 0 | __is_convertible_to(L const&, const B&) << 1 | __reference_constructs_from_temporary(const B&, L const&) << 2);
+    told(__is_constructible(B&&, L const&) << 0 | __is_convertible_to(L const&, B&&) << 1 | __reference_constructs_from_temporary(B&&, L const&) << 2);
+    told(__is_constructible(const long&, L const&) << 0 | __is_convertible_to(L const&, const long&) << 1 |
+         __reference_constructs_from_temporary(const long&, L const&) << 2);
+    told(__is_constructible(const volatile int&, L const&) << 0 | __is_convertible_to(L const&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L const&) << 2);
+    told(__is_constructible(const Bc&, L const&) << 0 | __is_convertible_to(L const&, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, L const&) << 2);
+    told(__is_constructible(const int&, L1) << 0 | __is_convertible_to(L1, const int&) << 1 | __reference_constructs_from_temporary(const int&, L1) << 2);
+    told(__is_constructible(int&&, L1) << 0 | __is_convertible_to(L1, int&&) << 1 | __reference_constructs_from_temporary(int&&, L1) << 2);
+    told(__is_constructible(int&, L1) << 0 | __is_convertible_to(L1, int&) << 1 | __reference_constructs_from_temporary(int&, L1) << 2);
+    told(__is_constructible(const int&&, L1) << 0 | __is_convertible_to(L1, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, L1) << 2);
+    told(__is_constructible(const B&, L1) << 0 | __is_convertible_to(L1, const B&) << 1 | __reference_constructs_from_temporary(const B&, L1) << 2);
+    told(__is_constructible(B&&, L1) << 0 | __is_convertible_to(L1, B&&) << 1 | __reference_constructs_from_temporary(B&&, L1) << 2);
+    told(__is_constructible(const long&, L1) << 0 | __is_convertible_to(L1, const long&) << 1 | __reference_constructs_from_temporary(const long&, L1) << 2);
+    told(__is_constructible(const volatile int&, L1) << 0 | __is_convertible_to(L1, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L1) << 2);
+    told(__is_constructible(const Bc&, L1) << 0 | __is_convertible_to(L1, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, L1) << 2);
+    told(__is_constructible(const int&, L1&) << 0 | __is_convertible_to(L1&, const int&) << 1 | __reference_constructs_from_temporary(const int&, L1&) << 2);
+    told(__is_constructible(int&&, L1&) << 0 | __is_convertible_to(L1&, int&&) << 1 | __reference_constructs_from_temporary(int&&, L1&) << 2);
+    told(__is_constructible(int&, L1&) << 0 | __is_convertible_to(L1&, int&) << 1 | __reference_constructs_from_temporary(int&, L1&) << 2);
+    told(__is_constructible(const int&&, L1&) << 0 | __is_convertible_to(L1&, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, L1&) << 2);
+}
+static void part1() {
+    told(__is_constructible(const B&, L1&) << 0 | __is_convertible_to(L1&, const B&) << 1 | __reference_constructs_from_temporary(const B&, L1&) << 2);
+    told(__is_constructible(B&&, L1&) << 0 | __is_convertible_to(L1&, B&&) << 1 | __reference_constructs_from_temporary(B&&, L1&) << 2);
+    told(__is_constructible(const long&, L1&) << 0 | __is_convertible_to(L1&, const long&) << 1 | __reference_constructs_from_temporary(const long&, L1&) << 2);
+    told(__is_constructible(const volatile int&, L1&) << 0 | __is_convertible_to(L1&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L1&) << 2);
+    told(__is_constructible(const Bc&, L1&) << 0 | __is_convertible_to(L1&, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, L1&) << 2);
+    told(__is_constructible(const int&, L1 const&) << 0 | __is_convertible_to(L1 const&, const int&) << 1 |
+         __reference_constructs_from_temporary(const int&, L1 const&) << 2);
+    told(__is_constructible(int&&, L1 const&) << 0 | __is_convertible_to(L1 const&, int&&) << 1 | __reference_constructs_from_temporary(int&&, L1 const&) << 2);
+    told(__is_constructible(int&, L1 const&) << 0 | __is_convertible_to(L1 const&, int&) << 1 | __reference_constructs_from_temporary(int&, L1 const&) << 2);
+    told(__is_constructible(const int&&, L1 const&) << 0 | __is_convertible_to(L1 const&, const int&&) << 1 |
+         __reference_constructs_from_temporary(const int&&, L1 const&) << 2);
+    told(__is_constructible(const B&, L1 const&) << 0 | __is_convertible_to(L1 const&, const B&) << 1 | __reference_constructs_from_temporary(const B&, L1 const&) << 2);
+    told(__is_constructible(B&&, L1 const&) << 0 | __is_convertible_to(L1 const&, B&&) << 1 | __reference_constructs_from_temporary(B&&, L1 const&) << 2);
+    told(__is_constructible(const long&, L1 const&) << 0 | __is_convertible_to(L1 const&, const long&) << 1 |
+         __reference_constructs_from_temporary(const long&, L1 const&) << 2);
+    told(__is_constructible(const volatile int&, L1 const&) << 0 | __is_convertible_to(L1 const&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L1 const&) << 2);
+    told(__is_constructible(const Bc&, L1 const&) << 0 | __is_convertible_to(L1 const&, const Bc&) << 1 |
+         __reference_constructs_from_temporary(const Bc&, L1 const&) << 2);
+    told(__is_constructible(const int&, L2) << 0 | __is_convertible_to(L2, const int&) << 1 | __reference_constructs_from_temporary(const int&, L2) << 2);
+    told(__is_constructible(int&&, L2) << 0 | __is_convertible_to(L2, int&&) << 1 | __reference_constructs_from_temporary(int&&, L2) << 2);
+    told(__is_constructible(int&, L2) << 0 | __is_convertible_to(L2, int&) << 1 | __reference_constructs_from_temporary(int&, L2) << 2);
+    told(__is_constructible(const int&&, L2) << 0 | __is_convertible_to(L2, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, L2) << 2);
+    told(__is_constructible(const B&, L2) << 0 | __is_convertible_to(L2, const B&) << 1 | __reference_constructs_from_temporary(const B&, L2) << 2);
+    told(__is_constructible(B&&, L2) << 0 | __is_convertible_to(L2, B&&) << 1 | __reference_constructs_from_temporary(B&&, L2) << 2);
+    told(__is_constructible(const long&, L2) << 0 | __is_convertible_to(L2, const long&) << 1 | __reference_constructs_from_temporary(const long&, L2) << 2);
+    told(__is_constructible(const volatile int&, L2) << 0 | __is_convertible_to(L2, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L2) << 2);
+    told(__is_constructible(const Bc&, L2) << 0 | __is_convertible_to(L2, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, L2) << 2);
+    told(__is_constructible(const int&, L2&) << 0 | __is_convertible_to(L2&, const int&) << 1 | __reference_constructs_from_temporary(const int&, L2&) << 2);
+    told(__is_constructible(int&&, L2&) << 0 | __is_convertible_to(L2&, int&&) << 1 | __reference_constructs_from_temporary(int&&, L2&) << 2);
+    told(__is_constructible(int&, L2&) << 0 | __is_convertible_to(L2&, int&) << 1 | __reference_constructs_from_temporary(int&, L2&) << 2);
+    told(__is_constructible(const int&&, L2&) << 0 | __is_convertible_to(L2&, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, L2&) << 2);
+    told(__is_constructible(const B&, L2&) << 0 | __is_convertible_to(L2&, const B&) << 1 | __reference_constructs_from_temporary(const B&, L2&) << 2);
+    told(__is_constructible(B&&, L2&) << 0 | __is_convertible_to(L2&, B&&) << 1 | __reference_constructs_from_temporary(B&&, L2&) << 2);
+    told(__is_constructible(const long&, L2&) << 0 | __is_convertible_to(L2&, const long&) << 1 | __reference_constructs_from_temporary(const long&, L2&) << 2);
+    told(__is_constructible(const volatile int&, L2&) << 0 | __is_convertible_to(L2&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L2&) << 2);
+    told(__is_constructible(const Bc&, L2&) << 0 | __is_convertible_to(L2&, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, L2&) << 2);
+    told(__is_constructible(const int&, L2 const&) << 0 | __is_convertible_to(L2 const&, const int&) << 1 |
+         __reference_constructs_from_temporary(const int&, L2 const&) << 2);
+    told(__is_constructible(int&&, L2 const&) << 0 | __is_convertible_to(L2 const&, int&&) << 1 | __reference_constructs_from_temporary(int&&, L2 const&) << 2);
+    told(__is_constructible(int&, L2 const&) << 0 | __is_convertible_to(L2 const&, int&) << 1 | __reference_constructs_from_temporary(int&, L2 const&) << 2);
+    told(__is_constructible(const int&&, L2 const&) << 0 | __is_convertible_to(L2 const&, const int&&) << 1 |
+         __reference_constructs_from_temporary(const int&&, L2 const&) << 2);
+    told(__is_constructible(const B&, L2 const&) << 0 | __is_convertible_to(L2 const&, const B&) << 1 | __reference_constructs_from_temporary(const B&, L2 const&) << 2);
+    told(__is_constructible(B&&, L2 const&) << 0 | __is_convertible_to(L2 const&, B&&) << 1 | __reference_constructs_from_temporary(B&&, L2 const&) << 2);
+    told(__is_constructible(const long&, L2 const&) << 0 | __is_convertible_to(L2 const&, const long&) << 1 |
+         __reference_constructs_from_temporary(const long&, L2 const&) << 2);
+    told(__is_constructible(const volatile int&, L2 const&) << 0 | __is_convertible_to(L2 const&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L2 const&) << 2);
+}
+static void part2() {
+    told(__is_constructible(const Bc&, L2 const&) << 0 | __is_convertible_to(L2 const&, const Bc&) << 1 |
+         __reference_constructs_from_temporary(const Bc&, L2 const&) << 2);
+    told(__is_constructible(const int&, L3) << 0 | __is_convertible_to(L3, const int&) << 1 | __reference_constructs_from_temporary(const int&, L3) << 2);
+    told(__is_constructible(int&, L3) << 0 | __is_convertible_to(L3, int&) << 1 | __reference_constructs_from_temporary(int&, L3) << 2);
+    told(__is_constructible(const B&, L3) << 0 | __is_convertible_to(L3, const B&) << 1 | __reference_constructs_from_temporary(const B&, L3) << 2);
+    told(__is_constructible(B&&, L3) << 0 | __is_convertible_to(L3, B&&) << 1 | __reference_constructs_from_temporary(B&&, L3) << 2);
+    told(__is_constructible(const long&, L3) << 0 | __is_convertible_to(L3, const long&) << 1 | __reference_constructs_from_temporary(const long&, L3) << 2);
+    told(__is_constructible(const volatile int&, L3) << 0 | __is_convertible_to(L3, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L3) << 2);
+    told(__is_constructible(const Bc&, L3) << 0 | __is_convertible_to(L3, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, L3) << 2);
+    told(__is_constructible(const int&, L3&) << 0 | __is_convertible_to(L3&, const int&) << 1 | __reference_constructs_from_temporary(const int&, L3&) << 2);
+    told(__is_constructible(int&&, L3&) << 0 | __is_convertible_to(L3&, int&&) << 1 | __reference_constructs_from_temporary(int&&, L3&) << 2);
+    told(__is_constructible(int&, L3&) << 0 | __is_convertible_to(L3&, int&) << 1 | __reference_constructs_from_temporary(int&, L3&) << 2);
+    told(__is_constructible(const int&&, L3&) << 0 | __is_convertible_to(L3&, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, L3&) << 2);
+    told(__is_constructible(const B&, L3&) << 0 | __is_convertible_to(L3&, const B&) << 1 | __reference_constructs_from_temporary(const B&, L3&) << 2);
+    told(__is_constructible(B&&, L3&) << 0 | __is_convertible_to(L3&, B&&) << 1 | __reference_constructs_from_temporary(B&&, L3&) << 2);
+    told(__is_constructible(const long&, L3&) << 0 | __is_convertible_to(L3&, const long&) << 1 | __reference_constructs_from_temporary(const long&, L3&) << 2);
+    told(__is_constructible(const volatile int&, L3&) << 0 | __is_convertible_to(L3&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L3&) << 2);
+    told(__is_constructible(const Bc&, L3&) << 0 | __is_convertible_to(L3&, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, L3&) << 2);
+    told(__is_constructible(const int&, L3 const&) << 0 | __is_convertible_to(L3 const&, const int&) << 1 |
+         __reference_constructs_from_temporary(const int&, L3 const&) << 2);
+    told(__is_constructible(int&&, L3 const&) << 0 | __is_convertible_to(L3 const&, int&&) << 1 | __reference_constructs_from_temporary(int&&, L3 const&) << 2);
+    told(__is_constructible(int&, L3 const&) << 0 | __is_convertible_to(L3 const&, int&) << 1 | __reference_constructs_from_temporary(int&, L3 const&) << 2);
+    told(__is_constructible(const int&&, L3 const&) << 0 | __is_convertible_to(L3 const&, const int&&) << 1 |
+         __reference_constructs_from_temporary(const int&&, L3 const&) << 2);
+    told(__is_constructible(const B&, L3 const&) << 0 | __is_convertible_to(L3 const&, const B&) << 1 | __reference_constructs_from_temporary(const B&, L3 const&) << 2);
+    told(__is_constructible(B&&, L3 const&) << 0 | __is_convertible_to(L3 const&, B&&) << 1 | __reference_constructs_from_temporary(B&&, L3 const&) << 2);
+    told(__is_constructible(const long&, L3 const&) << 0 | __is_convertible_to(L3 const&, const long&) << 1 |
+         __reference_constructs_from_temporary(const long&, L3 const&) << 2);
+    told(__is_constructible(const volatile int&, L3 const&) << 0 | __is_convertible_to(L3 const&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L3 const&) << 2);
+    told(__is_constructible(const Bc&, L3 const&) << 0 | __is_convertible_to(L3 const&, const Bc&) << 1 |
+         __reference_constructs_from_temporary(const Bc&, L3 const&) << 2);
+    told(__is_constructible(const int&, L4) << 0 | __is_convertible_to(L4, const int&) << 1 | __reference_constructs_from_temporary(const int&, L4) << 2);
+    told(__is_constructible(int&&, L4) << 0 | __is_convertible_to(L4, int&&) << 1 | __reference_constructs_from_temporary(int&&, L4) << 2);
+    told(__is_constructible(int&, L4) << 0 | __is_convertible_to(L4, int&) << 1 | __reference_constructs_from_temporary(int&, L4) << 2);
+    told(__is_constructible(const int&&, L4) << 0 | __is_convertible_to(L4, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, L4) << 2);
+    told(__is_constructible(const B&, L4) << 0 | __is_convertible_to(L4, const B&) << 1 | __reference_constructs_from_temporary(const B&, L4) << 2);
+    told(__is_constructible(B&&, L4) << 0 | __is_convertible_to(L4, B&&) << 1 | __reference_constructs_from_temporary(B&&, L4) << 2);
+    told(__is_constructible(const long&, L4) << 0 | __is_convertible_to(L4, const long&) << 1 | __reference_constructs_from_temporary(const long&, L4) << 2);
+    told(__is_constructible(const volatile int&, L4) << 0 | __is_convertible_to(L4, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L4) << 2);
+    told(__is_constructible(const Bc&, L4) << 0 | __is_convertible_to(L4, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, L4) << 2);
+    told(__is_constructible(const int&, L4&) << 0 | __is_convertible_to(L4&, const int&) << 1 | __reference_constructs_from_temporary(const int&, L4&) << 2);
+    told(__is_constructible(int&&, L4&) << 0 | __is_convertible_to(L4&, int&&) << 1 | __reference_constructs_from_temporary(int&&, L4&) << 2);
+    told(__is_constructible(int&, L4&) << 0 | __is_convertible_to(L4&, int&) << 1 | __reference_constructs_from_temporary(int&, L4&) << 2);
+    told(__is_constructible(const int&&, L4&) << 0 | __is_convertible_to(L4&, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, L4&) << 2);
+    told(__is_constructible(const B&, L4&) << 0 | __is_convertible_to(L4&, const B&) << 1 | __reference_constructs_from_temporary(const B&, L4&) << 2);
+}
+static void part3() {
+    told(__is_constructible(B&&, L4&) << 0 | __is_convertible_to(L4&, B&&) << 1 | __reference_constructs_from_temporary(B&&, L4&) << 2);
+    told(__is_constructible(const long&, L4&) << 0 | __is_convertible_to(L4&, const long&) << 1 | __reference_constructs_from_temporary(const long&, L4&) << 2);
+    told(__is_constructible(const volatile int&, L4&) << 0 | __is_convertible_to(L4&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L4&) << 2);
+    told(__is_constructible(const Bc&, L4&) << 0 | __is_convertible_to(L4&, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, L4&) << 2);
+    told(__is_constructible(const int&, L4 const&) << 0 | __is_convertible_to(L4 const&, const int&) << 1 |
+         __reference_constructs_from_temporary(const int&, L4 const&) << 2);
+    told(__is_constructible(int&&, L4 const&) << 0 | __is_convertible_to(L4 const&, int&&) << 1 | __reference_constructs_from_temporary(int&&, L4 const&) << 2);
+    told(__is_constructible(int&, L4 const&) << 0 | __is_convertible_to(L4 const&, int&) << 1 | __reference_constructs_from_temporary(int&, L4 const&) << 2);
+    told(__is_constructible(const int&&, L4 const&) << 0 | __is_convertible_to(L4 const&, const int&&) << 1 |
+         __reference_constructs_from_temporary(const int&&, L4 const&) << 2);
+    told(__is_constructible(const B&, L4 const&) << 0 | __is_convertible_to(L4 const&, const B&) << 1 | __reference_constructs_from_temporary(const B&, L4 const&) << 2);
+    told(__is_constructible(B&&, L4 const&) << 0 | __is_convertible_to(L4 const&, B&&) << 1 | __reference_constructs_from_temporary(B&&, L4 const&) << 2);
+    told(__is_constructible(const long&, L4 const&) << 0 | __is_convertible_to(L4 const&, const long&) << 1 |
+         __reference_constructs_from_temporary(const long&, L4 const&) << 2);
+    told(__is_constructible(const volatile int&, L4 const&) << 0 | __is_convertible_to(L4 const&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L4 const&) << 2);
+    told(__is_constructible(const Bc&, L4 const&) << 0 | __is_convertible_to(L4 const&, const Bc&) << 1 |
+         __reference_constructs_from_temporary(const Bc&, L4 const&) << 2);
+    told(__is_constructible(const int&, L5) << 0 | __is_convertible_to(L5, const int&) << 1 | __reference_constructs_from_temporary(const int&, L5) << 2);
+    told(__is_constructible(int&&, L5) << 0 | __is_convertible_to(L5, int&&) << 1 | __reference_constructs_from_temporary(int&&, L5) << 2);
+    told(__is_constructible(int&, L5) << 0 | __is_convertible_to(L5, int&) << 1 | __reference_constructs_from_temporary(int&, L5) << 2);
+    told(__is_constructible(const int&&, L5) << 0 | __is_convertible_to(L5, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, L5) << 2);
+    told(__is_constructible(const B&, L5) << 0 | __is_convertible_to(L5, const B&) << 1 | __reference_constructs_from_temporary(const B&, L5) << 2);
+    told(__is_constructible(B&&, L5) << 0 | __is_convertible_to(L5, B&&) << 1 | __reference_constructs_from_temporary(B&&, L5) << 2);
+    told(__is_constructible(const long&, L5) << 0 | __is_convertible_to(L5, const long&) << 1 | __reference_constructs_from_temporary(const long&, L5) << 2);
+    told(__is_constructible(const volatile int&, L5) << 0 | __is_convertible_to(L5, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L5) << 2);
+    told(__is_constructible(const Bc&, L5) << 0 | __is_convertible_to(L5, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, L5) << 2);
+    told(__is_constructible(const int&, L5&) << 0 | __is_convertible_to(L5&, const int&) << 1 | __reference_constructs_from_temporary(const int&, L5&) << 2);
+    told(__is_constructible(int&&, L5&) << 0 | __is_convertible_to(L5&, int&&) << 1 | __reference_constructs_from_temporary(int&&, L5&) << 2);
+    told(__is_constructible(int&, L5&) << 0 | __is_convertible_to(L5&, int&) << 1 | __reference_constructs_from_temporary(int&, L5&) << 2);
+    told(__is_constructible(const int&&, L5&) << 0 | __is_convertible_to(L5&, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, L5&) << 2);
+    told(__is_constructible(const B&, L5&) << 0 | __is_convertible_to(L5&, const B&) << 1 | __reference_constructs_from_temporary(const B&, L5&) << 2);
+    told(__is_constructible(B&&, L5&) << 0 | __is_convertible_to(L5&, B&&) << 1 | __reference_constructs_from_temporary(B&&, L5&) << 2);
+    told(__is_constructible(const long&, L5&) << 0 | __is_convertible_to(L5&, const long&) << 1 | __reference_constructs_from_temporary(const long&, L5&) << 2);
+    told(__is_constructible(const volatile int&, L5&) << 0 | __is_convertible_to(L5&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L5&) << 2);
+    told(__is_constructible(const Bc&, L5&) << 0 | __is_convertible_to(L5&, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, L5&) << 2);
+    told(__is_constructible(const int&, L5 const&) << 0 | __is_convertible_to(L5 const&, const int&) << 1 |
+         __reference_constructs_from_temporary(const int&, L5 const&) << 2);
+    told(__is_constructible(int&&, L5 const&) << 0 | __is_convertible_to(L5 const&, int&&) << 1 | __reference_constructs_from_temporary(int&&, L5 const&) << 2);
+    told(__is_constructible(int&, L5 const&) << 0 | __is_convertible_to(L5 const&, int&) << 1 | __reference_constructs_from_temporary(int&, L5 const&) << 2);
+    told(__is_constructible(const int&&, L5 const&) << 0 | __is_convertible_to(L5 const&, const int&&) << 1 |
+         __reference_constructs_from_temporary(const int&&, L5 const&) << 2);
+    told(__is_constructible(const B&, L5 const&) << 0 | __is_convertible_to(L5 const&, const B&) << 1 | __reference_constructs_from_temporary(const B&, L5 const&) << 2);
+    told(__is_constructible(B&&, L5 const&) << 0 | __is_convertible_to(L5 const&, B&&) << 1 | __reference_constructs_from_temporary(B&&, L5 const&) << 2);
+    told(__is_constructible(const long&, L5 const&) << 0 | __is_convertible_to(L5 const&, const long&) << 1 |
+         __reference_constructs_from_temporary(const long&, L5 const&) << 2);
+    told(__is_constructible(const volatile int&, L5 const&) << 0 | __is_convertible_to(L5 const&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L5 const&) << 2);
+    told(__is_constructible(const Bc&, L5 const&) << 0 | __is_convertible_to(L5 const&, const Bc&) << 1 |
+         __reference_constructs_from_temporary(const Bc&, L5 const&) << 2);
+}
+static void part4() {
+    told(__is_constructible(const int&, L6) << 0 | __is_convertible_to(L6, const int&) << 1 | __reference_constructs_from_temporary(const int&, L6) << 2);
+    told(__is_constructible(int&&, L6) << 0 | __is_convertible_to(L6, int&&) << 1 | __reference_constructs_from_temporary(int&&, L6) << 2);
+    told(__is_constructible(int&, L6) << 0 | __is_convertible_to(L6, int&) << 1 | __reference_constructs_from_temporary(int&, L6) << 2);
+    told(__is_constructible(const int&&, L6) << 0 | __is_convertible_to(L6, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, L6) << 2);
+    told(__is_constructible(const B&, L6) << 0 | __is_convertible_to(L6, const B&) << 1 | __reference_constructs_from_temporary(const B&, L6) << 2);
+    told(__is_constructible(B&&, L6) << 0 | __is_convertible_to(L6, B&&) << 1 | __reference_constructs_from_temporary(B&&, L6) << 2);
+    told(__is_constructible(const long&, L6) << 0 | __is_convertible_to(L6, const long&) << 1 | __reference_constructs_from_temporary(const long&, L6) << 2);
+    told(__is_constructible(const volatile int&, L6) << 0 | __is_convertible_to(L6, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L6) << 2);
+    told(__is_constructible(const Bc&, L6) << 0 | __is_convertible_to(L6, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, L6) << 2);
+    told(__is_constructible(const int&, L6&) << 0 | __is_convertible_to(L6&, const int&) << 1 | __reference_constructs_from_temporary(const int&, L6&) << 2);
+    told(__is_constructible(int&&, L6&) << 0 | __is_convertible_to(L6&, int&&) << 1 | __reference_constructs_from_temporary(int&&, L6&) << 2);
+    told(__is_constructible(int&, L6&) << 0 | __is_convertible_to(L6&, int&) << 1 | __reference_constructs_from_temporary(int&, L6&) << 2);
+    told(__is_constructible(const int&&, L6&) << 0 | __is_convertible_to(L6&, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, L6&) << 2);
+    told(__is_constructible(const B&, L6&) << 0 | __is_convertible_to(L6&, const B&) << 1 | __reference_constructs_from_temporary(const B&, L6&) << 2);
+    told(__is_constructible(B&&, L6&) << 0 | __is_convertible_to(L6&, B&&) << 1 | __reference_constructs_from_temporary(B&&, L6&) << 2);
+    told(__is_constructible(const long&, L6&) << 0 | __is_convertible_to(L6&, const long&) << 1 | __reference_constructs_from_temporary(const long&, L6&) << 2);
+    told(__is_constructible(const volatile int&, L6&) << 0 | __is_convertible_to(L6&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L6&) << 2);
+    told(__is_constructible(const Bc&, L6&) << 0 | __is_convertible_to(L6&, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, L6&) << 2);
+    told(__is_constructible(const int&, L6 const&) << 0 | __is_convertible_to(L6 const&, const int&) << 1 |
+         __reference_constructs_from_temporary(const int&, L6 const&) << 2);
+    told(__is_constructible(int&&, L6 const&) << 0 | __is_convertible_to(L6 const&, int&&) << 1 | __reference_constructs_from_temporary(int&&, L6 const&) << 2);
+    told(__is_constructible(int&, L6 const&) << 0 | __is_convertible_to(L6 const&, int&) << 1 | __reference_constructs_from_temporary(int&, L6 const&) << 2);
+    told(__is_constructible(const int&&, L6 const&) << 0 | __is_convertible_to(L6 const&, const int&&) << 1 |
+         __reference_constructs_from_temporary(const int&&, L6 const&) << 2);
+    told(__is_constructible(const B&, L6 const&) << 0 | __is_convertible_to(L6 const&, const B&) << 1 | __reference_constructs_from_temporary(const B&, L6 const&) << 2);
+    told(__is_constructible(B&&, L6 const&) << 0 | __is_convertible_to(L6 const&, B&&) << 1 | __reference_constructs_from_temporary(B&&, L6 const&) << 2);
+    told(__is_constructible(const long&, L6 const&) << 0 | __is_convertible_to(L6 const&, const long&) << 1 |
+         __reference_constructs_from_temporary(const long&, L6 const&) << 2);
+    told(__is_constructible(const volatile int&, L6 const&) << 0 | __is_convertible_to(L6 const&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L6 const&) << 2);
+    told(__is_constructible(const Bc&, L6 const&) << 0 | __is_convertible_to(L6 const&, const Bc&) << 1 |
+         __reference_constructs_from_temporary(const Bc&, L6 const&) << 2);
+    told(__is_constructible(const int&, L7) << 0 | __is_convertible_to(L7, const int&) << 1 | __reference_constructs_from_temporary(const int&, L7) << 2);
+    told(__is_constructible(int&&, L7) << 0 | __is_convertible_to(L7, int&&) << 1 | __reference_constructs_from_temporary(int&&, L7) << 2);
+    told(__is_constructible(int&, L7) << 0 | __is_convertible_to(L7, int&) << 1 | __reference_constructs_from_temporary(int&, L7) << 2);
+    told(__is_constructible(const int&&, L7) << 0 | __is_convertible_to(L7, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, L7) << 2);
+    told(__is_constructible(const B&, L7) << 0 | __is_convertible_to(L7, const B&) << 1 | __reference_constructs_from_temporary(const B&, L7) << 2);
+    told(__is_constructible(B&&, L7) << 0 | __is_convertible_to(L7, B&&) << 1 | __reference_constructs_from_temporary(B&&, L7) << 2);
+    told(__is_constructible(const long&, L7) << 0 | __is_convertible_to(L7, const long&) << 1 | __reference_constructs_from_temporary(const long&, L7) << 2);
+    told(__is_constructible(const volatile int&, L7) << 0 | __is_convertible_to(L7, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L7) << 2);
+    told(__is_constructible(const Bc&, L7) << 0 | __is_convertible_to(L7, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, L7) << 2);
+    told(__is_constructible(const int&, L7&) << 0 | __is_convertible_to(L7&, const int&) << 1 | __reference_constructs_from_temporary(const int&, L7&) << 2);
+    told(__is_constructible(int&&, L7&) << 0 | __is_convertible_to(L7&, int&&) << 1 | __reference_constructs_from_temporary(int&&, L7&) << 2);
+    told(__is_constructible(int&, L7&) << 0 | __is_convertible_to(L7&, int&) << 1 | __reference_constructs_from_temporary(int&, L7&) << 2);
+    told(__is_constructible(const int&&, L7&) << 0 | __is_convertible_to(L7&, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, L7&) << 2);
+}
+static void part5() {
+    told(__is_constructible(const B&, L7&) << 0 | __is_convertible_to(L7&, const B&) << 1 | __reference_constructs_from_temporary(const B&, L7&) << 2);
+    told(__is_constructible(B&&, L7&) << 0 | __is_convertible_to(L7&, B&&) << 1 | __reference_constructs_from_temporary(B&&, L7&) << 2);
+    told(__is_constructible(const long&, L7&) << 0 | __is_convertible_to(L7&, const long&) << 1 | __reference_constructs_from_temporary(const long&, L7&) << 2);
+    told(__is_constructible(const volatile int&, L7&) << 0 | __is_convertible_to(L7&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L7&) << 2);
+    told(__is_constructible(const Bc&, L7&) << 0 | __is_convertible_to(L7&, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, L7&) << 2);
+    told(__is_constructible(const int&, L7 const&) << 0 | __is_convertible_to(L7 const&, const int&) << 1 |
+         __reference_constructs_from_temporary(const int&, L7 const&) << 2);
+    told(__is_constructible(int&&, L7 const&) << 0 | __is_convertible_to(L7 const&, int&&) << 1 | __reference_constructs_from_temporary(int&&, L7 const&) << 2);
+    told(__is_constructible(int&, L7 const&) << 0 | __is_convertible_to(L7 const&, int&) << 1 | __reference_constructs_from_temporary(int&, L7 const&) << 2);
+    told(__is_constructible(const int&&, L7 const&) << 0 | __is_convertible_to(L7 const&, const int&&) << 1 |
+         __reference_constructs_from_temporary(const int&&, L7 const&) << 2);
+    told(__is_constructible(const B&, L7 const&) << 0 | __is_convertible_to(L7 const&, const B&) << 1 | __reference_constructs_from_temporary(const B&, L7 const&) << 2);
+    told(__is_constructible(B&&, L7 const&) << 0 | __is_convertible_to(L7 const&, B&&) << 1 | __reference_constructs_from_temporary(B&&, L7 const&) << 2);
+    told(__is_constructible(const long&, L7 const&) << 0 | __is_convertible_to(L7 const&, const long&) << 1 |
+         __reference_constructs_from_temporary(const long&, L7 const&) << 2);
+    told(__is_constructible(const volatile int&, L7 const&) << 0 | __is_convertible_to(L7 const&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L7 const&) << 2);
+    told(__is_constructible(const Bc&, L7 const&) << 0 | __is_convertible_to(L7 const&, const Bc&) << 1 |
+         __reference_constructs_from_temporary(const Bc&, L7 const&) << 2);
+    told(__is_constructible(const int&, L8) << 0 | __is_convertible_to(L8, const int&) << 1 | __reference_constructs_from_temporary(const int&, L8) << 2);
+    told(__is_constructible(int&&, L8) << 0 | __is_convertible_to(L8, int&&) << 1 | __reference_constructs_from_temporary(int&&, L8) << 2);
+    told(__is_constructible(int&, L8) << 0 | __is_convertible_to(L8, int&) << 1 | __reference_constructs_from_temporary(int&, L8) << 2);
+    told(__is_constructible(const int&&, L8) << 0 | __is_convertible_to(L8, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, L8) << 2);
+    told(__is_constructible(const B&, L8) << 0 | __is_convertible_to(L8, const B&) << 1 | __reference_constructs_from_temporary(const B&, L8) << 2);
+    told(__is_constructible(B&&, L8) << 0 | __is_convertible_to(L8, B&&) << 1 | __reference_constructs_from_temporary(B&&, L8) << 2);
+    told(__is_constructible(const long&, L8) << 0 | __is_convertible_to(L8, const long&) << 1 | __reference_constructs_from_temporary(const long&, L8) << 2);
+    told(__is_constructible(const volatile int&, L8) << 0 | __is_convertible_to(L8, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L8) << 2);
+    told(__is_constructible(const Bc&, L8) << 0 | __is_convertible_to(L8, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, L8) << 2);
+    told(__is_constructible(const int&, L8&) << 0 | __is_convertible_to(L8&, const int&) << 1 | __reference_constructs_from_temporary(const int&, L8&) << 2);
+    told(__is_constructible(int&&, L8&) << 0 | __is_convertible_to(L8&, int&&) << 1 | __reference_constructs_from_temporary(int&&, L8&) << 2);
+    told(__is_constructible(int&, L8&) << 0 | __is_convertible_to(L8&, int&) << 1 | __reference_constructs_from_temporary(int&, L8&) << 2);
+    told(__is_constructible(const int&&, L8&) << 0 | __is_convertible_to(L8&, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, L8&) << 2);
+    told(__is_constructible(const B&, L8&) << 0 | __is_convertible_to(L8&, const B&) << 1 | __reference_constructs_from_temporary(const B&, L8&) << 2);
+    told(__is_constructible(B&&, L8&) << 0 | __is_convertible_to(L8&, B&&) << 1 | __reference_constructs_from_temporary(B&&, L8&) << 2);
+    told(__is_constructible(const long&, L8&) << 0 | __is_convertible_to(L8&, const long&) << 1 | __reference_constructs_from_temporary(const long&, L8&) << 2);
+    told(__is_constructible(const volatile int&, L8&) << 0 | __is_convertible_to(L8&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L8&) << 2);
+    told(__is_constructible(const Bc&, L8&) << 0 | __is_convertible_to(L8&, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, L8&) << 2);
+    told(__is_constructible(const int&, L8 const&) << 0 | __is_convertible_to(L8 const&, const int&) << 1 |
+         __reference_constructs_from_temporary(const int&, L8 const&) << 2);
+    told(__is_constructible(int&&, L8 const&) << 0 | __is_convertible_to(L8 const&, int&&) << 1 | __reference_constructs_from_temporary(int&&, L8 const&) << 2);
+    told(__is_constructible(int&, L8 const&) << 0 | __is_convertible_to(L8 const&, int&) << 1 | __reference_constructs_from_temporary(int&, L8 const&) << 2);
+    told(__is_constructible(const int&&, L8 const&) << 0 | __is_convertible_to(L8 const&, const int&&) << 1 |
+         __reference_constructs_from_temporary(const int&&, L8 const&) << 2);
+    told(__is_constructible(const B&, L8 const&) << 0 | __is_convertible_to(L8 const&, const B&) << 1 | __reference_constructs_from_temporary(const B&, L8 const&) << 2);
+    told(__is_constructible(B&&, L8 const&) << 0 | __is_convertible_to(L8 const&, B&&) << 1 | __reference_constructs_from_temporary(B&&, L8 const&) << 2);
+    told(__is_constructible(const long&, L8 const&) << 0 | __is_convertible_to(L8 const&, const long&) << 1 |
+         __reference_constructs_from_temporary(const long&, L8 const&) << 2);
+    told(__is_constructible(const volatile int&, L8 const&) << 0 | __is_convertible_to(L8 const&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L8 const&) << 2);
+}
+static void part6() {
+    told(__is_constructible(const Bc&, L8 const&) << 0 | __is_convertible_to(L8 const&, const Bc&) << 1 |
+         __reference_constructs_from_temporary(const Bc&, L8 const&) << 2);
+    told(__is_constructible(const int&, L9) << 0 | __is_convertible_to(L9, const int&) << 1 | __reference_constructs_from_temporary(const int&, L9) << 2);
+    told(__is_constructible(int&&, L9) << 0 | __is_convertible_to(L9, int&&) << 1 | __reference_constructs_from_temporary(int&&, L9) << 2);
+    told(__is_constructible(const int&&, L9) << 0 | __is_convertible_to(L9, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, L9) << 2);
+    told(__is_constructible(const B&, L9) << 0 | __is_convertible_to(L9, const B&) << 1 | __reference_constructs_from_temporary(const B&, L9) << 2);
+    told(__is_constructible(B&&, L9) << 0 | __is_convertible_to(L9, B&&) << 1 | __reference_constructs_from_temporary(B&&, L9) << 2);
+    told(__is_constructible(const long&, L9) << 0 | __is_convertible_to(L9, const long&) << 1 | __reference_constructs_from_temporary(const long&, L9) << 2);
+    told(__is_constructible(const Bc&, L9) << 0 | __is_convertible_to(L9, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, L9) << 2);
+    told(__is_constructible(const int&, L9&) << 0 | __is_convertible_to(L9&, const int&) << 1 | __reference_constructs_from_temporary(const int&, L9&) << 2);
+    told(__is_constructible(int&&, L9&) << 0 | __is_convertible_to(L9&, int&&) << 1 | __reference_constructs_from_temporary(int&&, L9&) << 2);
+    told(__is_constructible(const int&&, L9&) << 0 | __is_convertible_to(L9&, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, L9&) << 2);
+    told(__is_constructible(const B&, L9&) << 0 | __is_convertible_to(L9&, const B&) << 1 | __reference_constructs_from_temporary(const B&, L9&) << 2);
+    told(__is_constructible(B&&, L9&) << 0 | __is_convertible_to(L9&, B&&) << 1 | __reference_constructs_from_temporary(B&&, L9&) << 2);
+    told(__is_constructible(const long&, L9&) << 0 | __is_convertible_to(L9&, const long&) << 1 | __reference_constructs_from_temporary(const long&, L9&) << 2);
+    told(__is_constructible(const Bc&, L9&) << 0 | __is_convertible_to(L9&, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, L9&) << 2);
+    told(__is_constructible(const int&, L9 const&) << 0 | __is_convertible_to(L9 const&, const int&) << 1 |
+         __reference_constructs_from_temporary(const int&, L9 const&) << 2);
+    told(__is_constructible(int&&, L9 const&) << 0 | __is_convertible_to(L9 const&, int&&) << 1 | __reference_constructs_from_temporary(int&&, L9 const&) << 2);
+    told(__is_constructible(int&, L9 const&) << 0 | __is_convertible_to(L9 const&, int&) << 1 | __reference_constructs_from_temporary(int&, L9 const&) << 2);
+    told(__is_constructible(const int&&, L9 const&) << 0 | __is_convertible_to(L9 const&, const int&&) << 1 |
+         __reference_constructs_from_temporary(const int&&, L9 const&) << 2);
+    told(__is_constructible(const B&, L9 const&) << 0 | __is_convertible_to(L9 const&, const B&) << 1 | __reference_constructs_from_temporary(const B&, L9 const&) << 2);
+    told(__is_constructible(B&&, L9 const&) << 0 | __is_convertible_to(L9 const&, B&&) << 1 | __reference_constructs_from_temporary(B&&, L9 const&) << 2);
+    told(__is_constructible(const long&, L9 const&) << 0 | __is_convertible_to(L9 const&, const long&) << 1 |
+         __reference_constructs_from_temporary(const long&, L9 const&) << 2);
+    told(__is_constructible(const volatile int&, L9 const&) << 0 | __is_convertible_to(L9 const&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, L9 const&) << 2);
+    told(__is_constructible(const Bc&, L9 const&) << 0 | __is_convertible_to(L9 const&, const Bc&) << 1 |
+         __reference_constructs_from_temporary(const Bc&, L9 const&) << 2);
+    told(__is_constructible(int&&, La) << 0 | __is_convertible_to(La, int&&) << 1 | __reference_constructs_from_temporary(int&&, La) << 2);
+    told(__is_constructible(int&, La) << 0 | __is_convertible_to(La, int&) << 1 | __reference_constructs_from_temporary(int&, La) << 2);
+    told(__is_constructible(const int&&, La) << 0 | __is_convertible_to(La, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, La) << 2);
+    told(__is_constructible(const B&, La) << 0 | __is_convertible_to(La, const B&) << 1 | __reference_constructs_from_temporary(const B&, La) << 2);
+    told(__is_constructible(B&&, La) << 0 | __is_convertible_to(La, B&&) << 1 | __reference_constructs_from_temporary(B&&, La) << 2);
+    told(__is_constructible(const long&, La) << 0 | __is_convertible_to(La, const long&) << 1 | __reference_constructs_from_temporary(const long&, La) << 2);
+    told(__is_constructible(const volatile int&, La) << 0 | __is_convertible_to(La, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, La) << 2);
+    told(__is_constructible(const Bc&, La) << 0 | __is_convertible_to(La, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, La) << 2);
+    told(__is_constructible(int&&, La&) << 0 | __is_convertible_to(La&, int&&) << 1 | __reference_constructs_from_temporary(int&&, La&) << 2);
+    told(__is_constructible(int&, La&) << 0 | __is_convertible_to(La&, int&) << 1 | __reference_constructs_from_temporary(int&, La&) << 2);
+    told(__is_constructible(const int&&, La&) << 0 | __is_convertible_to(La&, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, La&) << 2);
+    told(__is_constructible(const B&, La&) << 0 | __is_convertible_to(La&, const B&) << 1 | __reference_constructs_from_temporary(const B&, La&) << 2);
+    told(__is_constructible(B&&, La&) << 0 | __is_convertible_to(La&, B&&) << 1 | __reference_constructs_from_temporary(B&&, La&) << 2);
+    told(__is_constructible(const long&, La&) << 0 | __is_convertible_to(La&, const long&) << 1 | __reference_constructs_from_temporary(const long&, La&) << 2);
+    told(__is_constructible(const volatile int&, La&) << 0 | __is_convertible_to(La&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, La&) << 2);
+    told(__is_constructible(const Bc&, La&) << 0 | __is_convertible_to(La&, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, La&) << 2);
+}
+static void part7() {
+    told(__is_constructible(const int&, La const&) << 0 | __is_convertible_to(La const&, const int&) << 1 |
+         __reference_constructs_from_temporary(const int&, La const&) << 2);
+    told(__is_constructible(int&&, La const&) << 0 | __is_convertible_to(La const&, int&&) << 1 | __reference_constructs_from_temporary(int&&, La const&) << 2);
+    told(__is_constructible(int&, La const&) << 0 | __is_convertible_to(La const&, int&) << 1 | __reference_constructs_from_temporary(int&, La const&) << 2);
+    told(__is_constructible(const int&&, La const&) << 0 | __is_convertible_to(La const&, const int&&) << 1 |
+         __reference_constructs_from_temporary(const int&&, La const&) << 2);
+    told(__is_constructible(const B&, La const&) << 0 | __is_convertible_to(La const&, const B&) << 1 | __reference_constructs_from_temporary(const B&, La const&) << 2);
+    told(__is_constructible(B&&, La const&) << 0 | __is_convertible_to(La const&, B&&) << 1 | __reference_constructs_from_temporary(B&&, La const&) << 2);
+    told(__is_constructible(const long&, La const&) << 0 | __is_convertible_to(La const&, const long&) << 1 |
+         __reference_constructs_from_temporary(const long&, La const&) << 2);
+    told(__is_constructible(const volatile int&, La const&) << 0 | __is_convertible_to(La const&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, La const&) << 2);
+    told(__is_constructible(const Bc&, La const&) << 0 | __is_convertible_to(La const&, const Bc&) << 1 |
+         __reference_constructs_from_temporary(const Bc&, La const&) << 2);
+    told(__is_constructible(int&&, Lb) << 0 | __is_convertible_to(Lb, int&&) << 1 | __reference_constructs_from_temporary(int&&, Lb) << 2);
+    told(__is_constructible(const int&&, Lb) << 0 | __is_convertible_to(Lb, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, Lb) << 2);
+    told(__is_constructible(B&&, Lb) << 0 | __is_convertible_to(Lb, B&&) << 1 | __reference_constructs_from_temporary(B&&, Lb) << 2);
+    told(__is_constructible(int&&, Lb&) << 0 | __is_convertible_to(Lb&, int&&) << 1 | __reference_constructs_from_temporary(int&&, Lb&) << 2);
+    told(__is_constructible(const int&&, Lb&) << 0 | __is_convertible_to(Lb&, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, Lb&) << 2);
+    told(__is_constructible(B&&, Lb&) << 0 | __is_convertible_to(Lb&, B&&) << 1 | __reference_constructs_from_temporary(B&&, Lb&) << 2);
+    told(__is_constructible(const int&, Lb const&) << 0 | __is_convertible_to(Lb const&, const int&) << 1 |
+         __reference_constructs_from_temporary(const int&, Lb const&) << 2);
+    told(__is_constructible(int&&, Lb const&) << 0 | __is_convertible_to(Lb const&, int&&) << 1 | __reference_constructs_from_temporary(int&&, Lb const&) << 2);
+    told(__is_constructible(int&, Lb const&) << 0 | __is_convertible_to(Lb const&, int&) << 1 | __reference_constructs_from_temporary(int&, Lb const&) << 2);
+    told(__is_constructible(const int&&, Lb const&) << 0 | __is_convertible_to(Lb const&, const int&&) << 1 |
+         __reference_constructs_from_temporary(const int&&, Lb const&) << 2);
+    told(__is_constructible(const B&, Lb const&) << 0 | __is_convertible_to(Lb const&, const B&) << 1 | __reference_constructs_from_temporary(const B&, Lb const&) << 2);
+    told(__is_constructible(B&&, Lb const&) << 0 | __is_convertible_to(Lb const&, B&&) << 1 | __reference_constructs_from_temporary(B&&, Lb const&) << 2);
+    told(__is_constructible(const long&, Lb const&) << 0 | __is_convertible_to(Lb const&, const long&) << 1 |
+         __reference_constructs_from_temporary(const long&, Lb const&) << 2);
+    told(__is_constructible(const volatile int&, Lb const&) << 0 | __is_convertible_to(Lb const&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, Lb const&) << 2);
+    told(__is_constructible(int&, Lc) << 0 | __is_convertible_to(Lc, int&) << 1 | __reference_constructs_from_temporary(int&, Lc) << 2);
+    told(__is_constructible(const volatile int&, Lc) << 0 | __is_convertible_to(Lc, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, Lc) << 2);
+    told(__is_constructible(int&, Lc&) << 0 | __is_convertible_to(Lc&, int&) << 1 | __reference_constructs_from_temporary(int&, Lc&) << 2);
+    told(__is_constructible(const volatile int&, Lc&) << 0 | __is_convertible_to(Lc&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, Lc&) << 2);
+    told(__is_constructible(const int&, Lc const&) << 0 | __is_convertible_to(Lc const&, const int&) << 1 |
+         __reference_constructs_from_temporary(const int&, Lc const&) << 2);
+    told(__is_constructible(int&&, Lc const&) << 0 | __is_convertible_to(Lc const&, int&&) << 1 | __reference_constructs_from_temporary(int&&, Lc const&) << 2);
+    told(__is_constructible(int&, Lc const&) << 0 | __is_convertible_to(Lc const&, int&) << 1 | __reference_constructs_from_temporary(int&, Lc const&) << 2);
+    told(__is_constructible(const int&&, Lc const&) << 0 | __is_convertible_to(Lc const&, const int&&) << 1 |
+         __reference_constructs_from_temporary(const int&&, Lc const&) << 2);
+    told(__is_constructible(const B&, Lc const&) << 0 | __is_convertible_to(Lc const&, const B&) << 1 | __reference_constructs_from_temporary(const B&, Lc const&) << 2);
+    told(__is_constructible(B&&, Lc const&) << 0 | __is_convertible_to(Lc const&, B&&) << 1 | __reference_constructs_from_temporary(B&&, Lc const&) << 2);
+    told(__is_constructible(const long&, Lc const&) << 0 | __is_convertible_to(Lc const&, const long&) << 1 |
+         __reference_constructs_from_temporary(const long&, Lc const&) << 2);
+    told(__is_constructible(const volatile int&, Lc const&) << 0 | __is_convertible_to(Lc const&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, Lc const&) << 2);
+    told(__is_constructible(const int&, D) << 0 | __is_convertible_to(D, const int&) << 1 | __reference_constructs_from_temporary(const int&, D) << 2);
+    told(__is_constructible(int&&, D) << 0 | __is_convertible_to(D, int&&) << 1 | __reference_constructs_from_temporary(int&&, D) << 2);
+    told(__is_constructible(int&, D) << 0 | __is_convertible_to(D, int&) << 1 | __reference_constructs_from_temporary(int&, D) << 2);
+    told(__is_constructible(const int&&, D) << 0 | __is_convertible_to(D, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, D) << 2);
+    told(__is_constructible(const B&, D) << 0 | __is_convertible_to(D, const B&) << 1 | __reference_constructs_from_temporary(const B&, D) << 2);
+}
+static void part8() {
+    told(__is_constructible(B&&, D) << 0 | __is_convertible_to(D, B&&) << 1 | __reference_constructs_from_temporary(B&&, D) << 2);
+    told(__is_constructible(const long&, D) << 0 | __is_convertible_to(D, const long&) << 1 | __reference_constructs_from_temporary(const long&, D) << 2);
+    told(__is_constructible(const volatile int&, D) << 0 | __is_convertible_to(D, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, D) << 2);
+    told(__is_constructible(const Bc&, D) << 0 | __is_convertible_to(D, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, D) << 2);
+    told(__is_constructible(const int&, D&) << 0 | __is_convertible_to(D&, const int&) << 1 | __reference_constructs_from_temporary(const int&, D&) << 2);
+    told(__is_constructible(int&&, D&) << 0 | __is_convertible_to(D&, int&&) << 1 | __reference_constructs_from_temporary(int&&, D&) << 2);
+    told(__is_constructible(int&, D&) << 0 | __is_convertible_to(D&, int&) << 1 | __reference_constructs_from_temporary(int&, D&) << 2);
+    told(__is_constructible(const int&&, D&) << 0 | __is_convertible_to(D&, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, D&) << 2);
+    told(__is_constructible(const B&, D&) << 0 | __is_convertible_to(D&, const B&) << 1 | __reference_constructs_from_temporary(const B&, D&) << 2);
+    told(__is_constructible(B&&, D&) << 0 | __is_convertible_to(D&, B&&) << 1 | __reference_constructs_from_temporary(B&&, D&) << 2);
+    told(__is_constructible(const long&, D&) << 0 | __is_convertible_to(D&, const long&) << 1 | __reference_constructs_from_temporary(const long&, D&) << 2);
+    told(__is_constructible(const volatile int&, D&) << 0 | __is_convertible_to(D&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, D&) << 2);
+    told(__is_constructible(const Bc&, D&) << 0 | __is_convertible_to(D&, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, D&) << 2);
+    told(__is_constructible(const int&, D const&) << 0 | __is_convertible_to(D const&, const int&) << 1 |
+         __reference_constructs_from_temporary(const int&, D const&) << 2);
+    told(__is_constructible(int&&, D const&) << 0 | __is_convertible_to(D const&, int&&) << 1 | __reference_constructs_from_temporary(int&&, D const&) << 2);
+    told(__is_constructible(int&, D const&) << 0 | __is_convertible_to(D const&, int&) << 1 | __reference_constructs_from_temporary(int&, D const&) << 2);
+    told(__is_constructible(const int&&, D const&) << 0 | __is_convertible_to(D const&, const int&&) << 1 |
+         __reference_constructs_from_temporary(const int&&, D const&) << 2);
+    told(__is_constructible(const B&, D const&) << 0 | __is_convertible_to(D const&, const B&) << 1 | __reference_constructs_from_temporary(const B&, D const&) << 2);
+    told(__is_constructible(B&&, D const&) << 0 | __is_convertible_to(D const&, B&&) << 1 | __reference_constructs_from_temporary(B&&, D const&) << 2);
+    told(__is_constructible(const long&, D const&) << 0 | __is_convertible_to(D const&, const long&) << 1 |
+         __reference_constructs_from_temporary(const long&, D const&) << 2);
+    told(__is_constructible(const volatile int&, D const&) << 0 | __is_convertible_to(D const&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, D const&) << 2);
+    told(__is_constructible(const Bc&, D const&) << 0 | __is_convertible_to(D const&, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, D const&) << 2);
+    told(__is_constructible(const int&, int) << 0 | __is_convertible_to(int, const int&) << 1 | __reference_constructs_from_temporary(const int&, int) << 2);
+    told(__is_constructible(int&&, int) << 0 | __is_convertible_to(int, int&&) << 1 | __reference_constructs_from_temporary(int&&, int) << 2);
+    told(__is_constructible(int&, int) << 0 | __is_convertible_to(int, int&) << 1 | __reference_constructs_from_temporary(int&, int) << 2);
+    told(__is_constructible(const int&&, int) << 0 | __is_convertible_to(int, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, int) << 2);
+    told(__is_constructible(const B&, int) << 0 | __is_convertible_to(int, const B&) << 1 | __reference_constructs_from_temporary(const B&, int) << 2);
+    told(__is_constructible(B&&, int) << 0 | __is_convertible_to(int, B&&) << 1 | __reference_constructs_from_temporary(B&&, int) << 2);
+    told(__is_constructible(const long&, int) << 0 | __is_convertible_to(int, const long&) << 1 | __reference_constructs_from_temporary(const long&, int) << 2);
+    told(__is_constructible(const volatile int&, int) << 0 | __is_convertible_to(int, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, int) << 2);
+    told(__is_constructible(const Bc&, int) << 0 | __is_convertible_to(int, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, int) << 2);
+    told(__is_constructible(const int&, int&) << 0 | __is_convertible_to(int&, const int&) << 1 | __reference_constructs_from_temporary(const int&, int&) << 2);
+    told(__is_constructible(int&&, int&) << 0 | __is_convertible_to(int&, int&&) << 1 | __reference_constructs_from_temporary(int&&, int&) << 2);
+    told(__is_constructible(int&, int&) << 0 | __is_convertible_to(int&, int&) << 1 | __reference_constructs_from_temporary(int&, int&) << 2);
+    told(__is_constructible(const int&&, int&) << 0 | __is_convertible_to(int&, const int&&) << 1 | __reference_constructs_from_temporary(const int&&, int&) << 2);
+    told(__is_constructible(const B&, int&) << 0 | __is_convertible_to(int&, const B&) << 1 | __reference_constructs_from_temporary(const B&, int&) << 2);
+    told(__is_constructible(B&&, int&) << 0 | __is_convertible_to(int&, B&&) << 1 | __reference_constructs_from_temporary(B&&, int&) << 2);
+    told(__is_constructible(const long&, int&) << 0 | __is_convertible_to(int&, const long&) << 1 | __reference_constructs_from_temporary(const long&, int&) << 2);
+    told(__is_constructible(const volatile int&, int&) << 0 | __is_convertible_to(int&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, int&) << 2);
+    told(__is_constructible(const Bc&, int&) << 0 | __is_convertible_to(int&, const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, int&) << 2);
+}
+static void part9() {
+    told(__is_constructible(const int&, int const&) << 0 | __is_convertible_to(int const&, const int&) << 1 |
+         __reference_constructs_from_temporary(const int&, int const&) << 2);
+    told(__is_constructible(int&&, int const&) << 0 | __is_convertible_to(int const&, int&&) << 1 | __reference_constructs_from_temporary(int&&, int const&) << 2);
+    told(__is_constructible(int&, int const&) << 0 | __is_convertible_to(int const&, int&) << 1 | __reference_constructs_from_temporary(int&, int const&) << 2);
+    told(__is_constructible(const int&&, int const&) << 0 | __is_convertible_to(int const&, const int&&) << 1 |
+         __reference_constructs_from_temporary(const int&&, int const&) << 2);
+    told(__is_constructible(const B&, int const&) << 0 | __is_convertible_to(int const&, const B&) << 1 |
+         __reference_constructs_from_temporary(const B&, int const&) << 2);
+    told(__is_constructible(B&&, int const&) << 0 | __is_convertible_to(int const&, B&&) << 1 | __reference_constructs_from_temporary(B&&, int const&) << 2);
+    told(__is_constructible(const long&, int const&) << 0 | __is_convertible_to(int const&, const long&) << 1 |
+         __reference_constructs_from_temporary(const long&, int const&) << 2);
+    told(__is_constructible(const volatile int&, int const&) << 0 | __is_convertible_to(int const&, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, int const&) << 2);
+    told(__is_constructible(const Bc&, int const&) << 0 | __is_convertible_to(int const&, const Bc&) << 1 |
+         __reference_constructs_from_temporary(const Bc&, int const&) << 2);
+    told(__is_constructible(int&, volatile int) << 0 | __is_convertible_to(volatile int, int&) << 1 | __reference_constructs_from_temporary(int&, volatile int) << 2);
+    told(__is_constructible(const B&, volatile int) << 0 | __is_convertible_to(volatile int, const B&) << 1 |
+         __reference_constructs_from_temporary(const B&, volatile int) << 2);
+    told(__is_constructible(B&&, volatile int) << 0 | __is_convertible_to(volatile int, B&&) << 1 | __reference_constructs_from_temporary(B&&, volatile int) << 2);
+    told(__is_constructible(const long&, volatile int) << 0 | __is_convertible_to(volatile int, const long&) << 1 |
+         __reference_constructs_from_temporary(const long&, volatile int) << 2);
+    told(__is_constructible(const volatile int&, volatile int) << 0 | __is_convertible_to(volatile int, const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, volatile int) << 2);
+    told(__is_constructible(const Bc&, volatile int) << 0 | __is_convertible_to(volatile int, const Bc&) << 1 |
+         __reference_constructs_from_temporary(const Bc&, volatile int) << 2);
+    told(__is_constructible(const int&, void()) << 0 | __is_convertible_to(void(), const int&) << 1 | __reference_constructs_from_temporary(const int&, void()) << 2);
+    told(__is_constructible(int&&, void()) << 0 | __is_convertible_to(void(), int&&) << 1 | __reference_constructs_from_temporary(int&&, void()) << 2);
+    told(__is_constructible(int&, void()) << 0 | __is_convertible_to(void(), int&) << 1 | __reference_constructs_from_temporary(int&, void()) << 2);
+    told(__is_constructible(const int&&, void()) << 0 | __is_convertible_to(void(), const int&&) << 1 | __reference_constructs_from_temporary(const int&&, void()) << 2);
+    told(__is_constructible(const B&, void()) << 0 | __is_convertible_to(void(), const B&) << 1 | __reference_constructs_from_temporary(const B&, void()) << 2);
+    told(__is_constructible(B&&, void()) << 0 | __is_convertible_to(void(), B&&) << 1 | __reference_constructs_from_temporary(B&&, void()) << 2);
+    told(__is_constructible(const long&, void()) << 0 | __is_convertible_to(void(), const long&) << 1 | __reference_constructs_from_temporary(const long&, void()) << 2);
+    told(__is_constructible(const volatile int&, void()) << 0 | __is_convertible_to(void(), const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, void()) << 2);
+    told(__is_constructible(const Bc&, void()) << 0 | __is_convertible_to(void(), const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, void()) << 2);
+    told(__is_constructible(const int&, int[2]) << 0 | __is_convertible_to(int[2], const int&) << 1 | __reference_constructs_from_temporary(const int&, int[2]) << 2);
+    told(__is_constructible(int&&, int[2]) << 0 | __is_convertible_to(int[2], int&&) << 1 | __reference_constructs_from_temporary(int&&, int[2]) << 2);
+    told(__is_constructible(int&, int[2]) << 0 | __is_convertible_to(int[2], int&) << 1 | __reference_constructs_from_temporary(int&, int[2]) << 2);
+    told(__is_constructible(const int&&, int[2]) << 0 | __is_convertible_to(int[2], const int&&) << 1 | __reference_constructs_from_temporary(const int&&, int[2]) << 2);
+    told(__is_constructible(const B&, int[2]) << 0 | __is_convertible_to(int[2], const B&) << 1 | __reference_constructs_from_temporary(const B&, int[2]) << 2);
+    told(__is_constructible(B&&, int[2]) << 0 | __is_convertible_to(int[2], B&&) << 1 | __reference_constructs_from_temporary(B&&, int[2]) << 2);
+    told(__is_constructible(const long&, int[2]) << 0 | __is_convertible_to(int[2], const long&) << 1 | __reference_constructs_from_temporary(const long&, int[2]) << 2);
+    told(__is_constructible(const volatile int&, int[2]) << 0 | __is_convertible_to(int[2], const volatile int&) << 1 |
+         __reference_constructs_from_temporary(const volatile int&, int[2]) << 2);
+    told(__is_constructible(const Bc&, int[2]) << 0 | __is_convertible_to(int[2], const Bc&) << 1 | __reference_constructs_from_temporary(const Bc&, int[2]) << 2);
+}
+int run() {
+    part0();
+    part1();
+    part2();
+    part3();
+    part4();
+    part5();
+    part6();
+    part7();
+    part8();
+    part9();
+    return static_cast<int>(answers);
+}

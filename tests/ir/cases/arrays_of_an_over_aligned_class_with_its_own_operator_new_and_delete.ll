@@ -19,32 +19,34 @@ L0:
   %t1 = zext i32 %t0 to i64
   %t2 = mul i64 %t1, 32
   %t3 = add i64 %t2, 32
-  %t5 = call ptr @"??_UBoth@@SAPEAX_KW4align_val_t@std@@@Z"(i64 %t3, i64 32)
-  store i64 %t1, ptr %t5, align 8
-  %t6 = getelementptr inbounds i8, ptr %t5, i64 32
+  %t4 = icmp ugt i64 %t1, 576460752303423486
+  %t5 = select i1 %t4, i64 -1, i64 %t3
+  %t6 = call ptr @"??_UBoth@@SAPEAX_KW4align_val_t@std@@@Z"(i64 %t5, i64 32)
+  %t7 = getelementptr inbounds i8, ptr %t6, i64 32
+  store i64 %t1, ptr %t6, align 8
   store i64 0, ptr %m0, align 8
   br label %L1
 L1:
-  %t7 = load i64, ptr %m0, align 8
-  %t8 = icmp ult i64 %t7, %t1
-  br i1 %t8, label %L2, label %L3
+  %t8 = load i64, ptr %m0, align 8
+  %t9 = icmp ult i64 %t8, %t1
+  br i1 %t9, label %L2, label %L3
 L2:
-  %t9 = getelementptr inbounds [32 x i8], ptr %t6, i64 %t7
-  %t10 = call ptr @"??0Both@@QEAA@XZ"(ptr %t9)
-  %t11 = add i64 %t7, 1
-  store i64 %t11, ptr %m0, align 8
+  %t10 = getelementptr inbounds [32 x i8], ptr %t7, i64 %t8
+  %t11 = call ptr @"??0Both@@QEAA@XZ"(ptr %t10)
+  %t12 = add i64 %t8, 1
+  store i64 %t12, ptr %m0, align 8
   br label %L1
 L3:
-  store ptr %t6, ptr %v39, align 8
-  %t12 = load i32, ptr %v38, align 4
-  %t13 = zext i32 %t12 to i64
-  %t14 = mul i64 %t13, 32
-  %t16 = call ptr @"??_UPlain@@SAPEAX_K@Z"(i64 %t14)
+  store ptr %t7, ptr %v39, align 8
+  %t13 = load i32, ptr %v38, align 4
+  %t14 = zext i32 %t13 to i64
+  %t15 = mul i64 %t14, 32
+  %t16 = call ptr @"??_UPlain@@SAPEAX_K@Z"(i64 %t15)
   store i64 0, ptr %m1, align 8
   br label %L4
 L4:
   %t17 = load i64, ptr %m1, align 8
-  %t18 = icmp ult i64 %t17, %t13
+  %t18 = icmp ult i64 %t17, %t14
   br i1 %t18, label %L5, label %L6
 L5:
   %t19 = getelementptr inbounds [32 x i8], ptr %t16, i64 %t17

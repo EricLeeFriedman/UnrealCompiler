@@ -1167,6 +1167,8 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
             if (!named) return 0;
             DeclKind kind = s->p->decls.data[found].kind;
             if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate) return 0;
+            // (Not with template arguments written, "f<A, B>()", which are not read here: a pack of them would be taken as empty.)
+            if (kind == DeclKind::FunctionTemplate && tok_is(s, callee.tok + 1, Tok::Less)) return 0;
             Expr args[8] = {};
             u32 argc = 0;
             for (u32 arg = callee.next; arg != 0; arg = s->p->nodes.data[arg].next) {
@@ -1385,13 +1387,19 @@ static bool eval_constraint(Sema* s, u32 node, Env env, Value* out, Why* why, u3
     u32 right = n.first != 0 ? p->nodes.data[n.first].next : 0;
     if (depth < 64 && (op == Tok::AmpAmp || op == Tok::PipePipe) && right != 0) {
         Value a = {};
-        if (!eval_constraint(s, n.first, env, &a, why, depth + 1)) return false;
-        bool either = op == Tok::PipePipe;
+        const bool either = op == Tok::PipePipe;
+        Value b = {};
+        if (!eval_constraint(s, n.first, env, &a, why, depth + 1)) {
+            // (One that is not told decides nothing where the other settles it, "X && false".)
+            Why other = Why::None;
+            if (!eval_constraint(s, right, env, &b, &other, depth + 1) || is_true(s, b) != either) return false;
+            *out = bool_value(s, either);
+            return true;
+        }
         if (is_true(s, a) == either) {
             *out = bool_value(s, either);
             return true;
         }
-        Value b = {};
         if (!eval_constraint(s, right, env, &b, why, depth + 1)) return false;
         *out = bool_value(s, is_true(s, b));
         return true;
@@ -7313,6 +7321,9 @@ static bool no_this_here(Sema* s, u32 of) {
     const Decl& d = p->decls.data[of];
     // (A concept's definition, "requires { typename C<T::size()>; }", has no object either.)
     if (d.kind == DeclKind::Class || d.kind == DeclKind::ClassTemplate || d.kind == DeclKind::Concept) return true;
+    // (Nor have a variable's or an alias's template and what a specialization of it requires.)
+    if (d.kind == DeclKind::VarTemplate || d.kind == DeclKind::AliasTemplate) return true;
+    if (d.kind == DeclKind::Var) return !(d.flags & kDeclLocal);
     if (d.kind != DeclKind::Function) return false;
     if (p->scopes.data[d.scope].kind != ScopeKind::Class || (d.flags & kDeclFriend)) return p->scopes.data[d.scope].kind == ScopeKind::Namespace;
     return is_static_member(s, of);
@@ -11088,6 +11099,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             u64 size = 0;
             u32 align = 0;
             Why why = Why::None;
+            if (!s->p->lang_c && !(c.kind != NodeKind::Type && variable_with_bound_elsewhere(s->p, child)) && type_has_no_size(s, type, n.kind == NodeKind::Alignof)) return fail(e, Why::Substitution);
             if (s->p->lang_c && unit_sized(s, type)) {
                 // GNU C: void and a function are one byte, as pointer arithmetic on them takes them.
                 size = 1;
@@ -11429,6 +11441,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
 
 bool enumerator_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
     const Parser* p = s->p;
+    decl = enumerator_for_instance(s, decl, inst);  // (named in a member of the template: the general one was found)
     u32 parent = p->decls.data[decl].parent;
     bool in_enum = parent != 0 && p->decls.data[parent].kind == DeclKind::Enum;
     QualType under = in_enum ? decl_type(s, parent, inst) : type_builtin(s, Builtin::Int);
@@ -12155,8 +12168,9 @@ static bool member_function_arg(Sema* s, u32 decl, u32 inst, TArg* out) {
     if (!sema_size_align(s, pointer, &size, &align, &why)) return false;
     if (size != 8) {
         // (Of a class with more than one base and no virtual one: the function and a "this"
-        // adjustment, which the generator works out, "&T::Reset" of a class with two bases.)
-        const RecordLayout* layout = size == 16 ? sema_type_layout(s, cls, &why) : nullptr;
+        // adjustment, which the generator works out, "&T::Reset" of a class with two bases. And two fields more, both zero, in the
+        // unspecified inheritance model.)
+        const RecordLayout* layout = size == 16 || size == 24 ? sema_type_layout(s, cls, &why) : nullptr;
         if (layout == nullptr || layout->vbase_count != 0) return false;
     }
     *out = {};
@@ -12543,7 +12557,10 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
         // (Or a member function's, "constexpr static void (S::*Function)() = &S::Put;".)
         if ((pt.kind != TypeKind::Pointer && pt.kind != TypeKind::MemberPointer) || canonical_type(s, pt.a).kind != TypeKind::Function) return false;
         if (p->nodes.data[d.init].kind == NodeKind::InitList) return false;
-        return function_address_to(s, d.init, Env{inst, decl}, canonical(s, pt.a) & ~kQualMask, out, depth + 1);
+        if (!function_address_to(s, d.init, Env{inst, decl}, canonical(s, pt.a) & ~kQualMask, out, depth + 1)) return false;
+        // (The variable's type: "int (D::*f)() = &B::g" holds B's function as a pointer into D.)
+        if (pt.kind == TypeKind::MemberPointer && out->kind == ArgKind::Value && out->reserved == kArgFunction) out->type = canonical(s, type) & ~kQualMask;
+        return true;
     }
     return false;
 }

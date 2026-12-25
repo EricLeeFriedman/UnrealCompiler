@@ -449,6 +449,8 @@ inline constexpr u8 kClassInstantiation = 1 << 7;
 // ... a member class defined for one instance of the class template around it, "template <>
 // struct A<int>::B { ... };": the B of that instance alone. Decl::target is the template's B.
 inline constexpr u8 kClassForInstance = 1 << 3;
+// ... the class of a member template defined for one instance, "template <> template <class U> struct A<int>::B { ... };".
+inline constexpr u8 kClassTemplateForInstance = 1 << 6;
 
 // Decl::reserved of a ClassTemplate: a specialization of it, explicit or partial, is declared,
 // which may declare members the template does not.
@@ -572,6 +574,7 @@ struct Parser {
     u32 pack_depth;                 //   and how many pushes are open (parser_append)
     Array<PackChange> ptms;         // #pragma pointers_to_members, in token order: the model + 1 it forces
                                     //   on the classes after it (0: best_case, the class's own)
+    Array<PackChange> early_members; // each "X::*" of a class X that is not defined there: its token and X's declaration
     Array<PackChange> vtordisps;    // #pragma vtordisp, in token order: its mode + 1
     Array<u32> pragma_unused;       // the identifiers named by #pragma unused(a, b), or in an unread __if_exists statement
     Array<DiagChange> diag_changes; // #pragma clang/GCC diagnostic and MSVC warning, in token order: the warnings turned off

@@ -1,0 +1,249 @@
+template <class T>
+T&& dv();
+template <class T, class U>
+concept eq = requires(const T& t, const U& u) { t == u; };
+template <class T, class U>
+concept qe = requires(const T& t, const U& u) { u == t; };
+template <class T, class U>
+concept ne = requires(const T& t, const U& u) { t != u; };
+template <class T, class U>
+concept lt = requires(const T& t, const U& u) { t < u; };
+auto l1 = [](int& i) { return &i; };
+auto l2 = [](int i) { return i; };
+int k;
+auto l3 = [](int& i) { return &i; };
+auto l4 = [](auto i) { return i; };
+auto l5 = [z = 1](int i) { return i; };
+struct Fp {
+    operator int*();
+};
+struct Fc {
+    operator int*() const;
+};
+using fp = int* (*)(int&);
+struct Ff {
+    operator fp() const;
+};
+struct E1 {
+    operator bool() const;
+};
+using L1 = decltype(l1);
+using L2 = decltype(l2);
+using L3 = decltype(l3);
+using L4 = decltype(l4);
+using L5 = decltype(l5);
+template <class T, class U>
+concept both = lt<T, U> && eq<T, U>;
+template <class T, class U>
+concept either = lt<T, U> || (sizeof(T) > 0);
+template <class T, class U>
+    requires(requires(T t, U u) { t < u; } && eq<T, U>)
+int f(T, U);
+template <class T, class U>
+concept fs = requires { f(dv<T>(), dv<U>()); };
+struct M {
+    int m;
+};
+enum class En { a };
+using mp = int M::*;
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told((eq<int, L1>));
+    told((eq<int, L4>));
+    told((eq<int, L5>));
+    told((eq<int*, L1>));
+    told((eq<int*, L4>));
+    told((eq<int*, L5>));
+    told((eq<mp, L1>));
+    told((eq<mp, L4>));
+    told((eq<mp, L5>));
+    told((eq<En, L1>));
+    told((eq<En, L4>));
+    told((eq<En, L5>));
+    told((eq<L1, int>));
+    told((eq<L1, int*>));
+    told((eq<L1, mp>));
+    told((eq<L1, En>));
+    told((eq<L1, double>));
+    told((eq<L1, L5>));
+    told((eq<L2, int>));
+    told((eq<L2, int*>));
+    told((eq<L2, mp>));
+    told((eq<L2, En>));
+    told((eq<L2, double>));
+    told((eq<L2, L5>));
+    told((eq<L4, int>));
+    told((eq<L4, int*>));
+    told((eq<L4, mp>));
+    told((eq<L4, En>));
+    told((eq<L4, double>));
+    told((eq<L4, L5>));
+    told((eq<L5, int>));
+    told((eq<L5, int*>));
+    told((eq<L5, mp>));
+    told((eq<L5, En>));
+    told((eq<L5, double>));
+    told((eq<L5, L5>));
+    told((ne<int, L1>));
+    told((ne<int, L4>));
+    told((ne<int, L5>));
+    told((ne<int*, L1>));
+}
+static void part1() {
+    told((ne<int*, L4>));
+    told((ne<int*, L5>));
+    told((ne<mp, L1>));
+    told((ne<mp, L4>));
+    told((ne<mp, L5>));
+    told((ne<En, L1>));
+    told((ne<En, L4>));
+    told((ne<En, L5>));
+    told((ne<L1, int>));
+    told((ne<L1, int*>));
+    told((ne<L1, mp>));
+    told((ne<L1, En>));
+    told((ne<L1, double>));
+    told((ne<L1, L5>));
+    told((ne<L2, int>));
+    told((ne<L2, int*>));
+    told((ne<L2, mp>));
+    told((ne<L2, En>));
+    told((ne<L2, double>));
+    told((ne<L2, L5>));
+    told((ne<L4, int>));
+    told((ne<L4, int*>));
+    told((ne<L4, mp>));
+    told((ne<L4, En>));
+    told((ne<L4, double>));
+    told((ne<L4, L5>));
+    told((ne<L5, int>));
+    told((ne<L5, int*>));
+    told((ne<L5, mp>));
+    told((ne<L5, En>));
+    told((ne<L5, double>));
+    told((ne<L5, L5>));
+    told((both<int, L1>));
+    told((both<int, L4>));
+    told((both<int, L5>));
+    told((both<int*, L1>));
+    told((both<int*, L4>));
+    told((both<int*, L5>));
+    told((both<mp, L1>));
+    told((both<mp, L4>));
+}
+static void part2() {
+    told((both<mp, L5>));
+    told((both<En, L1>));
+    told((both<En, L4>));
+    told((both<En, L5>));
+    told((both<L1, int>));
+    told((both<L1, int*>));
+    told((both<L1, mp>));
+    told((both<L1, En>));
+    told((both<L1, double>));
+    told((both<L1, L5>));
+    told((both<L2, int>));
+    told((both<L2, int*>));
+    told((both<L2, mp>));
+    told((both<L2, En>));
+    told((both<L2, double>));
+    told((both<L2, L5>));
+    told((both<L4, int>));
+    told((both<L4, int*>));
+    told((both<L4, mp>));
+    told((both<L4, En>));
+    told((both<L4, double>));
+    told((both<L4, L5>));
+    told((both<L5, int>));
+    told((both<L5, int*>));
+    told((both<L5, mp>));
+    told((both<L5, En>));
+    told((both<L5, double>));
+    told((both<L5, L5>));
+    told((either<int, L1>));
+    told((either<int, L4>));
+    told((either<int, L5>));
+    told((either<int*, L1>));
+    told((either<int*, L4>));
+    told((either<int*, L5>));
+    told((either<mp, L1>));
+    told((either<mp, L4>));
+    told((either<mp, L5>));
+    told((either<En, L1>));
+    told((either<En, L4>));
+    told((either<En, L5>));
+}
+static void part3() {
+    told((either<L1, int>));
+    told((either<L1, int*>));
+    told((either<L1, mp>));
+    told((either<L1, En>));
+    told((either<L1, double>));
+    told((either<L1, L5>));
+    told((either<L2, int>));
+    told((either<L2, int*>));
+    told((either<L2, mp>));
+    told((either<L2, En>));
+    told((either<L2, double>));
+    told((either<L2, L5>));
+    told((either<L4, int>));
+    told((either<L4, int*>));
+    told((either<L4, mp>));
+    told((either<L4, En>));
+    told((either<L4, double>));
+    told((either<L4, L5>));
+    told((either<L5, int>));
+    told((either<L5, int*>));
+    told((either<L5, mp>));
+    told((either<L5, En>));
+    told((either<L5, double>));
+    told((either<L5, L5>));
+    told((fs<int, L1>));
+    told((fs<int, L4>));
+    told((fs<int, L5>));
+    told((fs<int*, L1>));
+    told((fs<int*, L4>));
+    told((fs<int*, L5>));
+    told((fs<mp, L1>));
+    told((fs<mp, L4>));
+    told((fs<mp, L5>));
+    told((fs<En, L1>));
+    told((fs<En, L4>));
+    told((fs<En, L5>));
+    told((fs<L1, int>));
+    told((fs<L1, int*>));
+    told((fs<L1, mp>));
+    told((fs<L1, En>));
+}
+static void part4() {
+    told((fs<L1, double>));
+    told((fs<L1, L5>));
+    told((fs<L2, int>));
+    told((fs<L2, int*>));
+    told((fs<L2, mp>));
+    told((fs<L2, En>));
+    told((fs<L2, double>));
+    told((fs<L2, L5>));
+    told((fs<L4, int>));
+    told((fs<L4, int*>));
+    told((fs<L4, mp>));
+    told((fs<L4, En>));
+    told((fs<L4, double>));
+    told((fs<L4, L5>));
+    told((fs<L5, int>));
+    told((fs<L5, int*>));
+    told((fs<L5, mp>));
+    told((fs<L5, En>));
+    told((fs<L5, double>));
+    told((fs<L5, L5>));
+}
+int run() {
+    part0();
+    part1();
+    part2();
+    part3();
+    part4();
+    return static_cast<int>(answers);
+}

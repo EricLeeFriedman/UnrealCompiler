@@ -1,0 +1,14 @@
+// __has_feature(cxx_exceptions) and (cxx_rtti) say what the compile's own flags do.
+int run() {
+#if defined(__cpp_exceptions)
+    const int exceptions = 1;
+#else
+    const int exceptions = 0;
+#endif
+#if defined(__cpp_rtti)
+    const int rtti = 1;
+#else
+    const int rtti = 0;
+#endif
+    return int(__has_feature(cxx_exceptions) == exceptions) + int(__has_feature(cxx_rtti) == rtti) * 10;
+}

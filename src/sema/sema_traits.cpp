@@ -1534,8 +1534,9 @@ static bool converted_by_unusable(Sema* s, QualType from, QualType to, bool expl
     const Expr value = expr_of_declared(s, from, false);
     if (value.type == 0) return false;
     bool deleted = false;
-    const u32 maker = conversion_maker(s, value, to, explicit_too, &deleted);
-    if (deleted || maker == 0) return deleted;
+    bool ambiguous = false;
+    const u32 maker = conversion_maker(s, value, to, explicit_too, &deleted, &ambiguous);
+    if (deleted || maker == 0) return deleted || ambiguous;
     const u8 access = s->p->decls.data[maker].reserved & kDeclAccessMask;
     return s->access_inside == 0 && (access == kDeclPrivate || access == kDeclProtected);
 }
@@ -1640,6 +1641,7 @@ static Answer converts_unchecked(Sema* s, QualType from, QualType to, Why* why) 
             // that reference type is judged.
             Expr value = expr_of_declared(s, from, false);
             int judged = value.type != 0 ? expr_converts(s, value, ct) : -1;
+            if (judged == 1 && class_made_two_ways(s, value, ct)) return Answer::No;
             return judged < 0 ? Answer::Unknown : answer(judged == 1);
         }
         if (tt.kind == TypeKind::LValueRef && !const_ref) return Answer::No;
@@ -1741,7 +1743,8 @@ static Answer converts_unchecked(Sema* s, QualType from, QualType to, Why* why) 
             const Type bt = type_of(s, b);
             if ((a & ~kQualMask) == (b & ~kQualMask)) return Answer::Yes;
             if (noexcept_narrows(s, a, b)) return Answer::Yes;
-            if (bt.kind == TypeKind::Builtin && bt.builtin == Builtin::Void) return answer(at.kind != TypeKind::Function);
+            // (A pointer to a function too, as the Microsoft compiler and clang-cl have it.)
+            if (bt.kind == TypeKind::Builtin && bt.builtin == Builtin::Void) return Answer::Yes;
             if (at.kind == TypeKind::Record && bt.kind == TypeKind::Record) {
                 bool derived = false;
                 if (!is_base_of(s, Entity{bt.a, bt.d}, Entity{at.a, at.d}, &derived, why, 0)) return Answer::Unknown;
@@ -2519,6 +2522,7 @@ Answer assignable_by_conversion(Sema* s, QualType cls, QualType source) {
         bool templates = false;
         u32 facts = 0;
         if (assignment_members(s, cls, &declares, &can_move, &templates) && !declares) {
+            if (class_made_two_ways(s, operands[1], type_reference(s, cls | kQualConst, false))) return Answer::No;
             if (expr_converts(s, operands[1], cls) == 1) return class_assignable(s, cls, 0, true, false, 0, false) == Answer::Yes ? Answer::Yes : Answer::Unknown;
             if (class_facts(s, c.a, c.d, &facts, &why, 0) && !(facts & (kClassUnknown | kClassDeletedCopy | kClassReferenceOrConst | kClassMoveNoCopyAssign)) &&
                 converts(s, source, cls, &why) == Answer::No) {
@@ -2664,12 +2668,24 @@ bool class_is_abstract(Sema* s, QualType type) {
     return class_trait(s, Trait::IsAbstract, type, &why) == Answer::Yes;
 }
 
+bool made_by_conversion(Sema* s, const OverloadResult& r) {
+    const QualType given = r.converter != 0 ? conversion_target(s, r.converter, r.converter_inst) : 0;
+    return given != 0 && !is_unresolved(s, given) && canonical_type(s, given).kind == TypeKind::Record;
+}
+
 // What the constructor chosen for some arguments says of making the class from them: no where
 // none takes them or the one chosen is deleted, or, asked from `outside` the class (a trait), is
 // not public; yes where it is one the class declares. (One it does not declare: not told here,
 // since whether that is deleted is in the facts. Not public, asked from where it may be a
 // member or friend: not told.)
 static Answer chosen_constructor(Sema* s, const OverloadResult& r, bool outside) {
+    if (made_by_conversion(s, r)) {
+        const DeclSyntax* cx = syntax_or_null(s, r.converter);
+        if (cx != nullptr && (cx->extra & kSyntaxDeleted)) return Answer::No;
+        const u8 access = s->p->decls.data[r.converter].reserved & kDeclAccessMask;
+        if (access == kDeclPrivate || access == kDeclProtected) return outside ? Answer::No : s->access_inside != 0 ? Answer::Yes : Answer::Unknown;
+        return Answer::Yes;
+    }
     if (r.kind == Overload::None) return Answer::No;
     if (r.kind != Overload::Chosen || r.decl == 0 || r.implicit != kImplicitNone) return Answer::Unknown;
     const DeclSyntax* fx = syntax_or_null(s, r.decl);
@@ -2692,6 +2708,7 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
 // initializer. (Unknown otherwise.)
 static Answer implicit_default_by_members_walk(Sema* s, u32 decl, u32 inst, Why* why);
 
+static bool class_end_refused(Sema* s, QualType type, bool outside);
 static Answer implicit_default_by_members(Sema* s, u32 decl, u32 inst, Why* why) {
     const u64 key = class_answer_key(s, kAskDefaultByMembers, decl, inst);
     if (const u64* known = class_answer(s, key)) return static_cast<Answer>((*known & 3) - 1);
@@ -2710,18 +2727,28 @@ static Answer implicit_default_by_members_walk(Sema* s, u32 decl, u32 inst, Why*
     const BaseSpec* bases = nullptr;
     u32 base_count = 0;
     if (!class_bases(s, def, env, &bases, &base_count, why)) result = Answer::Unknown;
-    for (u32 i = 0; i < base_count && result == Answer::Yes; ++i) {
+    for (u32 i = 0; i < base_count && result != Answer::No; ++i) {
         QualType base = type_record(s, tag_key(s, bases[i].decl), bases[i].inst);
+        // (An abstract class never makes its virtual bases, which delete nothing of it then, [class.default.ctor]/2.)
+        if (bases[i].is_virtual && class_is_abstract(s, type_record(s, decl, inst))) {
+            result = Answer::Unknown;
+            continue;
+        }
         Answer made = base != 0 ? class_value_init(s, base, canonical_type(s, base), Trait::IsConstructible, why, false) : Answer::Unknown;
         // (A base no constructor makes from no arguments deletes it: "B() = delete;".)
-        if (made == Answer::No) return Answer::No;
+        if (made == Answer::No || (base != 0 && class_end_refused(s, base, false))) return Answer::No;
         if (bases[i].is_virtual || made != Answer::Yes) result = Answer::Unknown;
     }
     for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& member = p->decls.data[c];
         if (member.kind == DeclKind::Class && (member.reserved & kClassAnonymousMember)) result = Answer::Unknown;
-        if (member.kind != DeclKind::Field || member.init != 0) continue;
+        if (member.kind != DeclKind::Field) continue;
         QualType type = decl_type(s, c, env);
+        // (One that cannot be ended deletes it too.)
+        QualType ended = type;
+        while (ended != 0 && !is_unresolved(s, ended) && canonical_type(s, ended).kind == TypeKind::Array) ended = canonical_type(s, ended).a;
+        if (ended != 0 && !is_unresolved(s, ended) && class_end_barred(s, ended, def)) return Answer::No;
+        if (member.init != 0) continue;
         if (type == 0 || is_unresolved(s, type)) {
             result = Answer::Unknown;
             continue;
@@ -3834,6 +3861,8 @@ static bool class_end_refused(Sema* s, QualType type, bool outside) {
     u32 facts = 0;
     Why why = Why::None;
     if (c.kind != TypeKind::Record || !class_facts(s, c.a, c.d, &facts, &why, 0)) return false;
+    // (An abstract class's own destructor is not deleted by a virtual base's, which it never ends, [class.dtor]/7: not told then.)
+    if ((facts & kClassDeletedDtor) && (facts & kClassVirtualBases) && class_is_abstract(s, canonical(s, type) & ~kQualMask)) return false;
     return (facts & kClassDeletedDtor) != 0 || (outside && (facts & (kClassPrivateDtor | kClassProtectedDtor)) != 0);
 }
 
@@ -5194,35 +5223,42 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                 break;
             }
             const Type source = canonical_type(s, types[1]);
-            const bool glvalue = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef;
-            const Type from = glvalue ? canonical_type(s, source.a) : source;
-            const Answer made = converts(s, types[1], types[0], why);
+            // (A function is an lvalue, as what std::declval gives for one is.)
+            const bool function = source.kind == TypeKind::Function;
+            const bool glvalue = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef || function;
+            const QualType object = function || !glvalue ? types[1] : source.a;
+            const Type from = canonical_type(s, object);
+            // (A value of a type that is no class has no qualifiers of its own, [expr.type]/2: "const int&&" binds to a "volatile int" given.)
+            const bool plain_value = !glvalue && from.kind != TypeKind::Record && from.kind != TypeKind::Array;
+            const QualType given = plain_value ? canonical(s, types[1]) & ~kQualMask : types[1];
+            Answer made = converts(s, given, types[0], why);
             if (made == Answer::No && from.kind == TypeKind::Record && trait == Trait::ReferenceConstructsFromTemporary) {
                 // (An explicit conversion function may still make it, where it is not made at all.)
                 Value made_at_all = {};
-                if (trait_value(s, Trait::IsConstructible, types, 2, &made_at_all, why) && made_at_all.bits == 0) result = Answer::No;
-                break;
+                if (!trait_value(s, Trait::IsConstructible, types, 2, &made_at_all, why)) break;
+                if (made_at_all.bits != 0) made = Answer::Yes;
             }
             if (made != Answer::Yes) {
                 result = made;
                 break;
             }
-            if (!glvalue) {
-                // A prvalue: the reference binds to the object it materializes.
-                result = Answer::Yes;
-                break;
-            }
             const Type to = canonical_type(s, c0.a);
-            const QualType from_plain = canonical(s, source.a) & ~kQualMask;
+            const QualType from_plain = canonical(s, object) & ~kQualMask;
             const QualType to_plain = canonical(s, c0.a) & ~kQualMask;
             bool derived = false;
             if (from_plain == to_plain) {
-                result = Answer::No;
+                // (A prvalue: the reference binds to the object it materializes.)
+                result = answer(!glvalue);
             } else if (from.kind == TypeKind::Record && to.kind == TypeKind::Record &&
                        is_base_of(s, Entity{to.a, to.d}, Entity{from.a, from.d}, &derived, why, 0) && derived) {
                 // To a base of the argument's class: bound to the argument's base part.
-                result = Answer::No;
-            } else if (from.kind != TypeKind::Record && to.kind != TypeKind::Record) {
+                result = answer(!glvalue);
+            } else if (from.kind == TypeKind::Record) {
+                Expr value = expr_of_declared(s, canonical(s, object), false);
+                value.category = source.kind == TypeKind::LValueRef ? kLvalue : kXvalue;
+                const int temporary = value.type != 0 ? reference_from_temporary(s, value, types[0], trait == Trait::ReferenceConstructsFromTemporary) : -1;
+                if (temporary >= 0) result = answer(temporary != 0);
+            } else {
                 // Converted from one type to another: the reference binds to what was made.
                 result = Answer::Yes;
             }

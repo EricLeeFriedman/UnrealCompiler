@@ -2872,6 +2872,25 @@ static int guide_order(Sema* s, Type a, Type b, u32 argc) {
     return a_better ? 1 : -1;
 }
 
+// Parameter type `param` as deduction from `arg` makes it where it is still a member template's own parameter, "T",
+// "T&", "const T&" or "T&&": the argument's type so referred to. `param` itself where it is resolved; 0 where it is
+// unresolved some other way.
+static QualType as_deduced(Sema* s, QualType param, const Expr& arg) {
+    if (!is_unresolved(s, param)) return param;
+    const Type pt = canonical_type(s, param);
+    const bool ref = pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef;
+    const QualType bare = ref ? canonical(s, pt.a) : canonical(s, param);
+    if (type_of(s, bare).kind != TypeKind::Param || arg.type == 0 || is_unresolved(s, arg.type) || arg.is_list) return 0;
+    QualType from = canonical(s, arg.type);
+    if (!ref) {
+        const Type at = type_of(s, from);
+        if (at.kind == TypeKind::Array) from = type_pointer(s, at.a);
+        if (at.kind == TypeKind::Function) from = type_pointer(s, from);
+        return from & ~kQualMask;
+    }
+    return type_reference(s, from | qt_quals(bare), pt.kind == TypeKind::RValueRef && arg.category != kLvalue);
+}
+
 // Of two guides with their parameters deduced, which takes the arguments by better conversions, [over.match.best]/2.1: 1 if `a` does
 // ("span(array<T, N>&)" before "span(const array<T, N>&)" for an array that is not const; "G(T)" before "G(char)" for a double), -1 if
 // `b` does, else 0.
@@ -2879,7 +2898,10 @@ static int binding_order(Sema* s, const Type& a, const Type& b, const Expr* args
     bool a_better = false;
     bool b_better = false;
     for (u32 i = 0; i < argc && i < a.c && i < b.c; ++i) {
-        const int order = expr_conversion_order(s, args[i], s->type_lists.data[a.b + i], s->type_lists.data[b.b + i]);
+        const QualType x = as_deduced(s, s->type_lists.data[a.b + i], args[i]);
+        const QualType y = as_deduced(s, s->type_lists.data[b.b + i], args[i]);
+        if (x == 0 || y == 0) return 0;
+        const int order = expr_conversion_order(s, args[i], x, y);
         a_better = a_better || order > 0;
         b_better = b_better || order < 0;
     }
@@ -3306,7 +3328,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             Why why = Why::None;
             if (mt.kind == TypeKind::Record && class_pattern(s, mt.a, mt.d, &def, &member_inst, &why) && def == p->scopes.data[scope].owner) {
                 const QualType in_instance = decl_type(s, fn, member_inst);
-                if (in_instance != 0 && !is_unresolved(s, in_instance)) bound = canonical_type(s, in_instance);
+                if (in_instance != 0 && (d.kind == DeclKind::FunctionTemplate || !is_unresolved(s, in_instance))) bound = canonical_type(s, in_instance);
             }
         }
         const int binds = bound.kind == TypeKind::Function && result_bound.kind == TypeKind::Function ? binding_order(s, bound, result_bound, args, argc) : 0;

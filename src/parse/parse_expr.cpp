@@ -997,7 +997,9 @@ bool parse_primary(Parser* p) {
             u32 made = node_new(p, NodeKind::String, p->pos);
             Str suffix = {};
             Tok prefixed = Tok::StringLiteral;  // the kind of the first literal with a prefix
+            u32 length = 0;
             while (is_string_literal(tk(p)) || at_kw(p, Kw::func_name)) {
+                length += cur(p).length;
                 if (is_string_literal(tk(p)) && tk(p) != Tok::StringLiteral) {
                     if (prefixed != Tok::StringLiteral && prefixed != tk(p) && p->tentative == 0) fail(p, "adjacent string literals have different prefixes");
                     prefixed = tk(p);
@@ -1013,6 +1015,7 @@ bool parse_primary(Parser* p) {
                 }
                 bump(p);
             }
+            if (length > p->longest_text) p->longest_text = length;
             if (made != 0) p->nodes.data[made].extra = p->pos;
             p->node = made;
             return true;

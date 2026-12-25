@@ -32,7 +32,6 @@ enum class ActionKind : u8 {
 // How an action is carried out.
 enum class Route : u8 {
     Spawn,     // start `command_path` with `command_args`: clang-cl, cl, the linker, anything else
-    Server,    // the compile server runs the same command, in a process that stays up between builds
     Worker,    // our compiler compiles it in a process that stays for the build's other compiles (graph_route_to_workers)
     Stamp,     // an action it waits on wrote its outputs too (graph_ispc_once): give them the time of now
 };
@@ -187,11 +186,6 @@ IspcOnce graph_ispc_once(Graph* graph, bool merge);
 // is under it: there both commands run at once, and the C++ code is better off with its header early.
 constexpr u32 kIspcMergeMinActions = 500;
 
-// Sends every compile through the compile server (docs/compile-server.md). The server runs the
-// command UBT wrote, so the outputs are the same; it is the warm process our own compiler will
-// live in. Returns how many actions now go to the server.
-u32 graph_route_to_server(Graph* graph);
-
 // Has workers (server/worker.h) compile what one of `compilers`, the programs that are ours, was to: the
 // one with the most compiles, if it has at least `min_compiles`. Returns how many compiles, and
 // the program.
@@ -208,9 +202,7 @@ Str graph_clang_cl(const Graph* graph);
 // Hands every compile whose command is `clang_cl` to our frontend: the command becomes `shim`,
 // ucc-shim built with our frontend, with the same arguments. The shim compiles each C++ file to
 // its object itself and gives everything else to the real clang-cl, which the caller names to it
-// in UCC_REAL_COMPILER (docs/packaging.md). These compiles are started here, never sent to the
-// compile server, since the shim uses the server itself for what it passes on. Returns how many
-// compiles were handed over.
+// in UCC_REAL_COMPILER (docs/packaging.md). Returns how many compiles were handed over.
 u32 graph_route_to_frontend(Graph* graph, Str clang_cl, Str shim);
 
 // Splits the compiles of each link that our frontend runs into their halves, with the share step

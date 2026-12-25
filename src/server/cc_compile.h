@@ -48,8 +48,7 @@
 //
 // Our own backend (docs/self-host.md, "Through our own backend"). CcSettings::backend says who
 // makes the object from our module. It comes from ucc.cfg (`backend`), or from the compile's own environment
-// (UCC_BACKEND), which wins and which this process inherits: the compile server is not on this route, so what it was
-// started with does not matter. With kCcBackendAuto the frontend decides, by the macros the file was compiled
+// (UCC_BACKEND), which wins and which this process inherits. With kCcBackendAuto the frontend decides, by the macros the file was compiled
 // with (UE_BUILD_SHIPPING, UE_BUILD_TEST): nobody who runs the compile has to know the configuration. Nothing kept between compiles depends on it: the predefined macros and a precompiled
 // header's image are the same for both backends, and a split compile's module is too. The object is
 // the module's at -O0 whatever /O says, unless UCC_BACKEND_OPT or kCcBackendAuto turns our optimizer on for compiles

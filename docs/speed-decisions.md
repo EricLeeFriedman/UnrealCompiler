@@ -106,7 +106,7 @@ same bytes with and without them; run that check before suspecting them.
 - **Effect on the output:** changes the objects (debug sections only; code is the same).
 - **Risks:** behaviour: the debugger shows a type as incomplete if the PCH's object is not in the
   link. Correctness of the program: none. Binary size: objects and PDB input get smaller.
-- **Measured:** [compile-server.md](compile-server.md), [build-scheduler.md](build-scheduler.md).
+- **Measured:** [driver.md](driver.md), [build-scheduler.md](build-scheduler.md).
 
 ### Calls that cannot throw are plain calls
 - **What it does:** under `/EHsc`, a call to a function declared `noexcept`, to a destructor, or

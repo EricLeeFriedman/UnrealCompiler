@@ -4,8 +4,8 @@
   runner seals the heap around every test, so a heap allocation anywhere fails the suite. See
   [docs/memory.md](../docs/memory.md) for what is proven and how to run it.
 
-- `server/`: the wire protocol, the shim's argument handling, and the shim and server end to end
-  against a fake compiler.
+- `server/`: the shim's settings and argument handling, and the shim end to end against a
+  fake compiler.
 - `exec/`: the build scheduler: its JSON reader, the dependency graph and its analysis, the
   scheduling loop with a stand-in for process spawning, and `ucc-build` end to end with scripts
   as the tools.

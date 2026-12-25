@@ -92,7 +92,7 @@ Operand renamed(const Ordering* s, const Inst& inst) {
 
 const Array<Operand*>& operands_of(const Ordering* s, u32 i) {
     s->o->slots.clear();
-    inst_operand_slots(s->o->m, const_cast<u32*>(s->in.extra), const_cast<Inst*>(&s->in.insts[i]), &s->o->slots);
+    inst_operand_slots(const_cast<u32*>(s->in.extra), const_cast<Inst*>(&s->in.insts[i]), &s->o->slots);
     return s->o->slots;
 }
 
@@ -428,11 +428,9 @@ bool opt_order(Opt* o, const View& in, Body* out) {
         body_close(out);
     }
     for (u32 i = in.arg_count; i < out->insts.count; i++) {
-        o->slots.clear();
-        inst_operand_slots(o->m, out->extra.data, &out->insts.data[i], &o->slots);
-        for (Operand* slot : o->slots) {
+        each_operand(out->extra.data, &out->insts.data[i], [&](Operand* slot) {
             if (is_value(*slot)) *slot = map[op_payload(*slot) - 1];
-        }
+        });
     }
     carry_over(o, in, out, map, nullptr);
     notes_behind_values(out);

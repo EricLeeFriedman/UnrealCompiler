@@ -381,9 +381,7 @@ bool scale_counter(Widen* w, u32 phi, i64 by, u32* chain) {
     };
     for (u32 i = b->arg_count; i < n && fits; i++) {
         if (i == phi || chain[i] == mark || is_wanted_shift(insts[i])) continue;
-        o->slots.clear();
-        inst_operand_slots(o->m, b->extra.data, &insts[i], &o->slots);
-        for (const Operand* slot : o->slots) fits &= !is_count(*slot);
+        each_operand(b->extra.data, &insts[i], [&](const Operand* slot) { fits &= !is_count(*slot); });
     }
     for (const Operand followed : o->followed) fits &= !is_count(followed);
     // (An inner counter that starts at this one may have been shifted already.)

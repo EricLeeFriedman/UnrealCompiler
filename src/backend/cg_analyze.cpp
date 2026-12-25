@@ -1678,19 +1678,13 @@ void drop_address_casts(FnCg* c) {
     u32 first = c->f->arg_count;
     while (first < n && without_address_cast(c, op_value(first + 1)) == op_value(first + 1)) first++;
     if (first == n) return;
-    Temp temp = temp_begin(c->scratch);
-    Array<Operand*> slots = {};
-    slots.init(c->scratch);
     for (u32 i = c->f->arg_count; i < n; i++) {
-        slots.clear();
-        inst_operand_slots(c->m, c->extra, const_cast<Inst*>(&c->insts[i]), &slots);
-        for (Operand* slot : slots) {
+        each_operand(c->extra, &c->insts[i], [&](Operand* slot) {
             const Operand of = without_address_cast(c, *slot);
             // (In another part of the function it would be in the frame.)
             if (of != *slot && in_one_part(c, op_payload(of) - 1, i)) *slot = of;
-        }
+        });
     }
-    temp_end(temp);
 }
 
 Operand first_operand(FnCg* c, const Inst& inst) {

@@ -6945,6 +6945,16 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
         Why why = Why::None;
         if (!tok_is(s, n.tok - 1, Tok::ColonColon) || !read_qualifier(s, n.extra, n.tok - 1, t->env, &qualifier, &is_namespace, &why) || is_namespace || qualifier == 0) return;
         const Type q = canonical_type(s, qualifier);
+        if (q.kind == TypeKind::Enum && m->kind == DeclKind::Enum && n.tok >= 4 && tok_is(s, n.tok - 3, Tok::ColonColon) && tok_at(s, n.tok - 2).kind == Tok::Identifier &&
+            tok_at(s, n.tok - 2).ident == m->name) {
+            // ("C::K::one": the enumeration is named as a member of its class.)
+            const u32 cls = p->scopes.data[m->scope].owner;
+            if (cls != 0 && !(p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) && !decl_is_dependent(s, cls) &&
+                member_hidden(s, member, Entity{cls, 0}, nullptr, access_context(s, t))) {
+                sema_report(s, n.tok - 2, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+            }
+            return;
+        }
         if (q.kind != TypeKind::Record) return;  // ("Enum::one")
         named = Entity{q.a, q.d};
         object = named;

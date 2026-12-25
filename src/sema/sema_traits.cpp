@@ -5699,6 +5699,24 @@ bool implicit_default_deleted(Sema* s, QualType type) {
         const QualType mt = decl_type(s, m, env);
         if (mt != 0 && !is_unresolved(s, mt) && (canonical(s, mt) & kQualConst) && const_default_inits(s, mt, 0) == 0) return true;
     }
+    // (Or a base whose constructor taking nothing is private, its class having no friends.)
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (class_bases(s, c.a, c.d, &bases, &base_count, &why)) {
+        for (u32 i = 0; i < base_count; ++i) {
+            const BaseSpec base = bases[i];
+            if (base.decl == 0 || base.is_virtual) continue;
+            const OverloadResult r = resolve_constructor(s, canonical(s, type_record(s, base.decl, base.inst)) & ~kQualMask, nullptr, 0, false, false);
+            if (r.kind != Overload::Chosen || r.implicit != kImplicitNone || r.decl == 0 || (s->p->decls.data[r.decl].reserved & kDeclAccessMask) != kDeclPrivate) {
+                if (!class_bases(s, c.a, c.d, &bases, &base_count, &why)) break;
+                continue;
+            }
+            bool befriends = false;
+            for (u32 m = s->p->decls.data[base.decl].first_child; m != 0 && !befriends; m = s->p->decls.data[m].next) befriends = (s->p->decls.data[m].flags & kDeclFriend) != 0;
+            if (!befriends) return true;
+            if (!class_bases(s, c.a, c.d, &bases, &base_count, &why)) break;
+        }
+    }
     return implicit_default_by_members(s, c.a, c.d, &why) == Answer::No;
 }
 

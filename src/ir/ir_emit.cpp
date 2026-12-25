@@ -5424,7 +5424,10 @@ void params_destroyed_first_to_last(Emit* e, u32 from) {
 void destroy_down_to(Emit* e, u32 down_to) {
     const u32 alive = e->clean_count;
     u32 handlers = e->handler_depth;
+    const u32 regions = e->eh_region_count;
     for (u32 i = alive; i-- > down_to && e->why == nullptr;) {
+        // (What a destructor throws of an object made before a try or a handler that is left goes on from around that.)
+        while (!e->seh_personality && e->eh_region_count > 1 && i < e->eh_regions[e->eh_region_count - 1].base_clean) --e->eh_region_count;
         // (What was alive before a catch handler began is destroyed after the handler is left,
         // the exception object with it, [except.handle]: not in its funclet.)
         while (handlers != 0 && i < e->handler_clean[handlers - 1]) {
@@ -5471,6 +5474,7 @@ void destroy_down_to(Emit* e, u32 down_to) {
         destroy_object(e, e->clean_at[i], e->clean_type[i], 0);
     }
     e->eh_leaving = false;
+    e->eh_region_count = regions;
     if (e->clean_count != alive) {
         e->clean_count = alive;
         eh_mark(e);

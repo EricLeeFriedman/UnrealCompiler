@@ -583,6 +583,26 @@ static bool subobject_of(Sema* s, u32 node, Env env, Subobject* at, u32 depth, b
     if (node == 0 || depth > kMaxPlaceSteps) return false;
     if (n.kind == NodeKind::Name) {
         TArg root = {};
+        // ("&A[2]" of a parameter that is a reference: in what it was given.)
+        if (n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::TemplateValueParam && n.extra == n.tok && find_binding(s, env.inst, n.ref, &root) &&
+            root.kind == ArgKind::Value && declared_reference(s, n.ref, 0) && (root.reserved == kArgVariable || root.reserved == kArgSubobject) &&
+            canonical_type(s, root.type).kind != TypeKind::Pointer) {
+            *at = {};
+            if (root.reserved == kArgSubobject) {
+                const u32 head = static_cast<u32>(root.value);
+                at->var = s->targs.data[head].value;
+                at->type = s->targs.data[head].type;
+                at->offset = s->targs.data[head + 1].value;
+                at->count = s->targs.data[head].reserved2;
+                for (u32 i = 0; i < at->count; ++i) at->steps[i] = s->targs.data[head + 3 + i];
+                return true;
+            }
+            at->var = root.value;
+            at->type = canonical_type(s, root.type).kind == TypeKind::LValueRef ? canonical_type(s, root.type).a : root.type;
+            if (has_specifier(s, static_cast<u32>(root.value), Kw::constexpr_)) at->type |= kQualConst;
+            return true;
+        }
+        root = {};
         if (!static_variable_arg(s, node, env, &root, true) || root.reserved != kArgVariable) return false;
         *at = {};
         at->var = root.value;

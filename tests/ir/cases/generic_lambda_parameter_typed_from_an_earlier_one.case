@@ -1,0 +1,6 @@
+// "(auto x, decltype(x) y)": the later parameter's type is read with what the earlier one deduced, its default used or not.
+int run() {
+    auto g = [](auto x, decltype(x) y = {}) { return (int)(x + y) + (int)sizeof(y); };
+    auto h = [](auto x, decltype(x + 1) y) { return (int)sizeof(y) * 10 + x + (int)y; };
+    return g(1) * 1000000 + g(2, 3) * 10000 + g(4.5) * 100 + h('a', 2);
+}

@@ -1,0 +1,17 @@
+// A function's name as a value, its functions in the namespace and in ones a using-directive names: the one of the type
+// wanted is taken, not the one of the nearest namespace.
+namespace c_x {
+int c_foo(int) { return 1; }
+}
+int c_foo(float) { return 2; }
+template <class T> int c_foo(T*) { return 5; }
+using namespace c_x;
+int c_take(int (*p)(int)) { return p(0); }
+int (*c_get())(float) { return c_foo; }
+
+int run() {
+    int (*p)(int) = c_foo;
+    int (*q)(int*) = &c_foo;
+    int x = 0;
+    return p(0) + c_get()(0) * 10 + q(&x) * 100 + c_take(c_foo) * 1000 + c_foo(1) * 10000;
+}

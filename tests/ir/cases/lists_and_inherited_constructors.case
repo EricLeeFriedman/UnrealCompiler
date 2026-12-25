@@ -1,0 +1,222 @@
+// A list constructor that is inherited, copies made from a list, a constructor hidden by an explicit one, and "c ? x : 1" of a class that converts to any pointer
+namespace std { template <class E> struct initializer_list { const E* a; const E* b; const E* begin() const { return a; } const E* end() const { return b; } unsigned long long size() const { return b - a; } }; }
+namespace ta {
+static int n;
+struct A { int v = 2; A() { n = n * 10 + 1; } explicit A(std::initializer_list<int> l) : v((int)l.size()) { n = n * 10 + 2; } A(int a) : v(a) { n = n * 10 + 3; } };
+struct B : A { using A::A; int w = 7; };
+struct V : A { using A::A; virtual int f() { return w; } int w = 7; };
+struct M { int z; M() : z(9) { n = n * 10 + 4; } };
+struct C : B { using B::B; M m; int q = 5; };
+int t0() { n = 0; B x{1, 2, 3}; return x.v * 100 + x.w * 1000 + n; }
+int t1() { n = 0; B x{1}; return x.v * 100 + x.w * 1000 + n; }
+int t2() { n = 0; B x({1, 2, 3}); return x.v * 100 + x.w * 1000 + n; }
+int t3() { n = 0; V x{1, 2, 3}; V* p = &x; return x.v * 100 + p->f() * 1000 + n; }
+int t4() { n = 0; C x{1, 2, 3}; return x.v * 100 + (x.w + x.m.z + x.q) * 1000 + n; }
+int t5() { n = 0; auto* x = new C{1, 2, 3, 4}; return x->v * 100 + (x->w + x->m.z + x->q) * 1000 + n; }
+int t6() { n = 0; B x(4); return x.v * 100 + x.w * 1000 + n; }
+struct K { int v = 2; K() { n = n * 10 + 1; } K(const K& o) : v(o.v) { n = n * 10 + 2; } explicit K(int a) : v(a) { n = n * 10 + 4; } };
+struct K2 { int v = 2; K2() { n = n * 10 + 1; } K2(const K2& o) : v(o.v) { n = n * 10 + 2; } K2& operator=(const K2& o) { v = o.v; n = n * 10 + 5; return *this; } };
+int f(const K& k) { return k.v; }
+int g(K&& k) { return k.v; }
+int t7() { K a; n = 0; a = {a}; return n; }
+int t8() { K a; n = 0; f({a}); return n; }
+int t9() { K a; n = 0; g({static_cast<K&&>(a)}); return n; }
+int t10() { K2 a; n = 0; a = {a}; return n; }
+int t11() { K a; n = 0; const K& r = {a}; return n + (&r == &a) * 100; }
+int t12() { K a; n = 0; K&& r = {static_cast<K&&>(a)}; return n + (&r == &a) * 100; }
+}
+namespace tb {
+static int n;
+struct K { int v = 2; K() { n = n * 10 + 1; } K(const K& o) : v(o.v) { n = n * 10 + 2; } explicit K(int a) : v(a) { n = n * 10 + 4; } };
+struct D : K { int w = 3; D() {} };
+struct P { int v = 2; P() {} P(const P& o) : v(o.v) { n = n * 10 + 2; } P(P&& o) : v(o.v) { n = n * 10 + 3; } P& operator=(const P&) = default; P& operator=(P&&) = default; };
+struct S { char* s; int c; S() : s(nullptr), c(0) {} S(const S& o) : s(o.s), c(o.c + 1) { n = n * 10 + 2; } S(S&& o) : s(o.s), c(o.c + 2) { n = n * 10 + 3; } S& operator=(const S& o) { c = o.c + 10; return *this; } S& operator=(S&& o) { c = o.c + 20; return *this; } };
+struct H { S s; int k = 4; H() {} H(const H& o) : s(o.s), k(o.k) { n = n * 10 + 5; } H& operator=(const H&) = default; H& operator=(H&&) = default; };
+struct Ag { S s; int k; };
+K mk() { return K(5); }
+int t0() { K a, b(7); n = 0; a = {b}; return n + a.v * 100; }
+int t1() { K a; D d; d.v = 9; n = 0; a = {d}; return n + a.v * 100; }
+int t2() { K a; n = 0; a = {mk()}; return n + a.v * 100; }
+int t3() { K a; n = 0; a = {K(6)}; return n + a.v * 100; }
+int t4() { P a, b; b.v = 8; n = 0; a = {b}; return n + a.v * 100; }
+int t5() { P a, b; b.v = 8; n = 0; a = {static_cast<P&&>(b)}; return n + a.v * 100; }
+int t6() { H a, b; b.k = 8; n = 0; a = {b}; return n + a.k * 100 + a.s.c * 1000; }
+int t7() { H a, b; b.k = 8; n = 0; a = {static_cast<H&&>(b)}; return n + a.k * 100 + a.s.c * 1000; }
+int t8() { Ag a{}, b{}; b.k = 8; n = 0; a = {b}; return n + a.k * 100 + a.s.c * 1000; }
+int t9() { Ag a{}; const Ag b{S(), 5}; n = 0; a = {b}; a = {S(), 6}; return n + a.k * 100 + a.s.c * 1000; }
+int t10() { Ag a{}, b{}; b.k = 8; n = 0; a = {static_cast<Ag&&>(b)}; return n + a.k * 100 + a.s.c * 1000; }
+int t11() { K a; const volatile int k = 1; n = 0; a = K{k ? 3 : 4}; return n + a.v * 100; }
+}
+namespace tc {
+static int n;
+struct A { int v = 2; A() { n = n * 10 + 1; } A(const A& o) : v(o.v) { n = n * 10 + 2; } A(A&& o) : v(o.v + 1) { n = n * 10 + 3; } A(int a, int b) : v(a + b) { n = n * 10 + 4; } A(int a) : v(a) { n = n * 10 + 5; } ~A() { n = n * 10 + 9; } };
+struct B { int v = 2; B() { n = n * 10 + 1; } B(const B& o) : v(o.v) { n = n * 10 + 2; } B(int a, int b) : v(a + b) { n = n * 10 + 4; } };
+struct C { int v = 2; C() { n = n * 10 + 1; } C(const C& o) : v(o.v) { n = n * 10 + 2; } C(C&& o) : v(o.v) { n = n * 10 + 3; } template <class T> explicit C(T t) : v(sizeof t) { n = n * 10 + 6; } };
+struct M { A a; M() : a({3, 4}) {} };
+int t0() { n = 0; { A x({}); n += x.v * 100000; } return n; }
+int t1() { n = 0; { A x({1, 2}); n += x.v * 100000; } return n; }
+int t2() { n = 0; { B x({1, 2}); n += x.v * 100000; } return n; }
+int t3() { n = 0; { B x({}); n += x.v * 100000; } return n; }
+int t4() { n = 0; { C x({}); n += x.v * 100000; } return n; }
+int t5() { n = 0; { M x; n += x.a.v * 100000; } return n; }
+int t6() { n = 0; { auto* x = new A({1, 2}); n += x->v * 100000; delete x; } return n; }
+int t7() { n = 0; n += A({1, 2}).v * 100000; return n; }
+int t8() { n = 0; { A x({5}); n += x.v * 100000; } return n; }
+int t9() { n = 0; { A y; A x({y}); n += x.v * 100000; } return n; }
+int t10() { n = 0; { B y; B x({y}); n += x.v * 100000; } return n; }
+int t11() { n = 0; { C y; C x({y}); n += x.v * 100000; } return n; }
+int t12() { n = 0; { A y; A x({static_cast<A&&>(y)}); n += x.v * 100000; } return n; }
+struct D : A { D() : A({1, 2}) {} };
+int t13() { n = 0; { D x; n += x.v * 100000; } return n; }
+int t14() { n = 0; { A y; A x{{y}}; n += x.v * 100000; } return n; }
+}
+namespace td {
+static int n;
+struct A { int v = 2; A() {} A(const A& o) : v(o.v) { n = n * 10 + 2; } A(int a) : v(a) { n = n * 10 + 5; } operator double() const { n = n * 10 + 6; return v; } };
+struct B { int v = 2; operator int() const { n = n * 10 + 6; return v; } operator double() const { n = n * 10 + 7; return v; } };
+struct C { int v = 3; template <class T> operator T() const { n = n * 10 + sizeof(T); return T(); } };
+struct E { int v = 3; explicit E(int a) : v(a) { n = n * 10 + 5; } E() {} operator int() const { n = n * 10 + 6; return v; } };
+struct F { int v = 3; template <class T> F(T) { n = n * 10 + sizeof(T); } F() {} operator int() const { n = n * 10 + 6; return v; } };
+struct G { int v = 3; explicit operator int() const { n = n * 10 + 6; return v; } operator long() const { n = n * 10 + 7; return v; } };
+int q(int) { return 1; }
+int q(double) { return 2; }
+int q(long) { return 3; }
+int q(const A&) { return 4; }
+int t0() { B b; bool c = true; n = 0; return q(c ? b : 2.5) * 100 + n; }
+int t2() { C b; bool c = true; n = 0; return q(c ? b : 'a') * 100 + n; }
+int t3() { C b; bool c = true; n = 0; return q(c ? 7L : static_cast<C&&>(b)) * 100 + n; }
+int t4() { E b; bool c = true; n = 0; return q(c ? 1 : b) * 100 + n; }
+int t5() { G b; bool c = true; n = 0; return q(c ? b : 1) * 100 + n; }
+int t6() { C b; bool c = true; n = 0; return q(c ? b : 1) * 100 + n; }
+}
+namespace te {
+static int n;
+struct P { int v = 3; P() {} P(const P& o) : v(o.v) { n = n * 10 + 2; } P(double a) : v((int)a) { n = n * 10 + 5; } template <class T> operator T*() const { n = n * 10 + 7; return nullptr; } };
+struct Q { int v = 3; Q() {} Q(const Q& o) : v(o.v) { n = n * 10 + 2; } template <class T> Q(T t) : v(sizeof(t)) { n = n * 10 + 5; } template <class T> operator T*() const { n = n * 10 + 7; return nullptr; } };
+struct R { int v = 3; R() {} R(const R& o) : v(o.v) { n = n * 10 + 2; } R(double t) : v(sizeof(t)) { n = n * 10 + 5; } explicit operator bool() const { return true; } };
+struct S { int v = 3; S() {} S(const S& o) : v(o.v) { n = n * 10 + 2; } S(double t) : v(sizeof(t)) { n = n * 10 + 5; } operator int() & { n = n * 10 + 7; return 1; } };
+struct U { int v = 3; U() {} U(const U& o) : v(o.v) { n = n * 10 + 2; } U(int t) : v(sizeof(t)) { n = n * 10 + 5; } explicit operator int() const&& { n = n * 10 + 7; return 1; } };
+int q(int) { return 1; } int q(long) { return 2; } int q(void*) { return 3; }
+int q(const P&) { return 4; } int q(const Q&) { return 5; } int q(const R&) { return 6; } int q(const S&) { return 7; } int q(const U&) { return 8; }
+int t0() { P p; const P cp; Q x; const Q cx; R r; S s; U u; const U cu; volatile bool c = true, d = false; n = 0; int z = q(c ? 7L : static_cast<P&&>(p)); int y = n; n = 0; z = z * 100 + q(d ? 7L : static_cast<P&&>(p)); return z * 1000 + y * 10 + n; }
+int t1() { P p; const P cp; Q x; const Q cx; R r; S s; U u; const U cu; volatile bool c = true, d = false; n = 0; int z = q(c ? 1 : p); int y = n; n = 0; z = z * 100 + q(d ? 1 : p); return z * 1000 + y * 10 + n; }
+int t2() { P p; const P cp; Q x; const Q cx; R r; S s; U u; const U cu; volatile bool c = true, d = false; n = 0; int z = q(c ? cp : 1); int y = n; n = 0; z = z * 100 + q(d ? cp : 1); return z * 1000 + y * 10 + n; }
+int t3() { P p; const P cp; Q x; const Q cx; R r; S s; U u; const U cu; volatile bool c = true, d = false; n = 0; int z = q(c ? 'a' : x); int y = n; n = 0; z = z * 100 + q(d ? 'a' : x); return z * 1000 + y * 10 + n; }
+int t4() { P p; const P cp; Q x; const Q cx; R r; S s; U u; const U cu; volatile bool c = true, d = false; n = 0; int z = q(c ? 'a' : static_cast<Q&&>(x)); int y = n; n = 0; z = z * 100 + q(d ? 'a' : static_cast<Q&&>(x)); return z * 1000 + y * 10 + n; }
+int t5() { P p; const P cp; Q x; const Q cx; R r; S s; U u; const U cu; volatile bool c = true, d = false; n = 0; int z = q(c ? cx : 1); int y = n; n = 0; z = z * 100 + q(d ? cx : 1); return z * 1000 + y * 10 + n; }
+int t6() { P p; const P cp; Q x; const Q cx; R r; S s; U u; const U cu; volatile bool c = true, d = false; n = 0; int z = q(c ? r : 2.5); int y = n; n = 0; z = z * 100 + q(d ? r : 2.5); return z * 1000 + y * 10 + n; }
+int t7() { P p; const P cp; Q x; const Q cx; R r; S s; U u; const U cu; volatile bool c = true, d = false; n = 0; int z = q(c ? 'a' : static_cast<S&&>(s)); int y = n; n = 0; z = z * 100 + q(d ? 'a' : static_cast<S&&>(s)); return z * 1000 + y * 10 + n; }
+int t8() { P p; const P cp; Q x; const Q cx; R r; S s; U u; const U cu; volatile bool c = true, d = false; n = 0; int z = q(c ? u : true); int y = n; n = 0; z = z * 100 + q(d ? u : true); return z * 1000 + y * 10 + n; }
+int t9() { P p; const P cp; Q x; const Q cx; R r; S s; U u; const U cu; volatile bool c = true, d = false; n = 0; int z = q(c ? cu : true); int y = n; n = 0; z = z * 100 + q(d ? cu : true); return z * 1000 + y * 10 + n; }
+int t10() { P p; const P cp; Q x; const Q cx; R r; S s; U u; const U cu; volatile bool c = true, d = false; n = 0; int z = q(c ? static_cast<R&&>(r) : 1); int y = n; n = 0; z = z * 100 + q(d ? static_cast<R&&>(r) : 1); return z * 1000 + y * 10 + n; }
+}
+namespace tf {
+static int n;
+struct A { int v = 2; A() {} A(const A& o) : v(o.v) { n = n * 10 + 2; } A(int a) : v(a) { n = n * 10 + 5; } A(char a) : v(a) { n = n * 10 + 3; } A(short a, int b = 4) : v(b) { n = n * 10 + 1; } };
+struct B : A { using A::A; explicit B(int a) { n = n * 10 + 6; } B(double) { n = n * 10 + 7; } B(short, int) { n = n * 10 + 8; } };
+struct C : B { using B::B; C(double) { n = n * 10 + 9; } };
+struct D : A { using A::A; D(long) { n = n * 10 + 6; } template <class T> D(T) { n = n * 10 + 7; } };
+int f(B) { return 1; }
+int g(C) { return 1; }
+int t0() { n = 0; f(true); return n; }
+int t1() { n = 0; B b = 'a'; return n; }
+int t2() { n = 0; B b = short(3); return n; }
+int t3() { n = 0; g(true); return n; }
+int t4() { n = 0; C c = short(3); return n; }
+int t5() { n = 0; C c(1); return n; }
+int t6() { n = 0; D d = 'a'; D e = 5L; D g = 2.5f; return n; }
+}
+namespace tg {
+static int n;
+struct A { int v = 2; A() {} A(const A& o) : v(o.v) { n = n * 10 + 2; } A(int a) : v(a) { n = n * 10 + 5; } operator int() const { n = n * 10 + 6; return v; } };
+struct B { int v = 2; B() {} B(const B& o) : v(o.v) { n = n * 10 + 2; } template <class T> B(T t) : v(sizeof(t)) { n = n * 10 + 5; } operator int() const { n = n * 10 + 6; return v; } };
+struct C { int v = 2; C() {} C(const C& o) : v(o.v) { n = n * 10 + 2; } explicit C(int t) : v(t) { n = n * 10 + 5; } operator double() const { n = n * 10 + 6; return v; } };
+struct D { int v = 2; D() {} D(const D& o) : v(o.v) { n = n * 10 + 2; } D(const A& t) : v(t.v) { n = n * 10 + 5; } };
+int qa(const A&) { return 1; } int qa(int) { return 2; }
+int qb(const B&) { return 1; } int qb(int) { return 2; }
+int qc(C) { return 1; } int qc(int) { return 2; }
+int qd(const D&) { return 1; } int qd(int, int = 3) { return 2; }
+int qe(D) { return 1; } int qe(A&&) { return 2; }
+int qf(A) { return 1; } int qf(const C&) { return 2; }
+int t0() { A a; n = 0; int r = qa({a}); return r * 1000 + n; }
+int t1() { B a; n = 0; int r = qb({a}); return r * 1000 + n; }
+int t2() { C a; n = 0; int r = qc({a}); return r * 1000 + n; }
+int t4() { A a; n = 0; int r = qe({a}); return r * 1000 + n; }
+int t5() { A a; n = 0; int r = qf({a}); return r * 1000 + n; }
+int t6() { C a; n = 0; int r = qf({a}); return r * 1000 + n; }
+int t7() { D a; n = 0; int r = qd({a}); return r * 1000 + n; }
+}
+int run() {
+    if (ta::t0() != 7302) return 1;
+    if (ta::t1() != 7102) return 2;
+    if (ta::t2() != 7302) return 3;
+    if (ta::t3() != 7302) return 4;
+    if (ta::t4() != 21324) return 5;
+    if (ta::t5() != 21424) return 6;
+    if (ta::t6() != 7403) return 7;
+    if (ta::t7() != 0) return 8;
+    if (ta::t8() != 0) return 9;
+    if (ta::t9() != 0) return 10;
+    if (ta::t10() != 5) return 11;
+    if (ta::t11() != 100) return 12;
+    if (ta::t12() != 100) return 13;
+    if (tb::t0() != 700) return 14;
+    if (tb::t1() != 900) return 15;
+    if (tb::t2() != 504) return 16;
+    if (tb::t3() != 604) return 17;
+    if (tb::t4() != 800) return 18;
+    if (tb::t5() != 800) return 19;
+    if (tb::t6() != 10800) return 20;
+    if (tb::t7() != 20800) return 21;
+    if (tb::t8() != 10800) return 22;
+    if (tb::t9() != 20600) return 23;
+    if (tb::t10() != 20800) return 24;
+    if (tb::t11() != 304) return 25;
+    if (tc::t0() != 59) return 26;
+    if (tc::t1() != 3000049) return 27;
+    if (tc::t2() != 300004) return 28;
+    if (tc::t3() != 200001) return 29;
+    if (tc::t4() != 200001) return 30;
+    if (tc::t5() != 7000049) return 31;
+    if (tc::t6() != 3000049) return 32;
+    if (tc::t7() != 3000049) return 33;
+    if (tc::t8() != 5000059) return 34;
+    if (tc::t9() != 20001299) return 35;
+    if (tc::t10() != 200012) return 36;
+    if (tc::t11() != 200012) return 37;
+    if (tc::t12() != 30001399) return 38;
+    if (tc::t13() != 4004399) return 39;
+    if (tc::t14() != 20001299) return 40;
+    if (td::t0() != 207) return 41;
+    if (td::t2() != 101) return 42;
+    if (td::t3() != 300) return 43;
+    if (td::t4() != 100) return 44;
+    if (td::t5() != 107) return 45;
+    if (td::t6() != 104) return 46;
+    if (te::t0() != 404052) return 47;
+    if (te::t1() != 404052) return 48;
+    if (te::t2() != 404025) return 49;
+    if (te::t3() != 505052) return 50;
+    if (te::t4() != 505052) return 51;
+    if (te::t5() != 505025) return 52;
+    if (te::t6() != 606025) return 53;
+    if (te::t7() != 707052) return 54;
+    if (te::t8() != 808025) return 55;
+    if (te::t9() != 808025) return 56;
+    if (te::t10() != 606025) return 57;
+    if (tf::t0() != 7) return 58;
+    if (tf::t1() != 3) return 59;
+    if (tf::t2() != 7) return 60;
+    if (tf::t3() != 9) return 61;
+    if (tf::t4() != 9) return 62;
+    if (tf::t5() != 6) return 63;
+    if (tf::t6() != 367) return 64;
+    if (tg::t0() != 1000) return 65;
+    if (tg::t1() != 1000) return 66;
+    if (tg::t2() != 1002) return 67;
+    if (tg::t4() != 1005) return 68;
+    if (tg::t5() != 1002) return 69;
+    if (tg::t6() != 2000) return 70;
+    if (tg::t7() != 1000) return 71;
+    return 0;
+}

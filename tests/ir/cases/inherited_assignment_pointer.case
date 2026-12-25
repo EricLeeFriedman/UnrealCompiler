@@ -1,0 +1,42 @@
+// "&D::operator=" of a class whose base's operator= takes its argument by value: the copy assignment D is given; "__super::operator int()"; "->*" of classes, asked by a template.
+struct B {
+    int b;
+    int taken;
+    B& operator=(B o) { taken += 1; b = o.b; return *this; }
+    operator int() const { return b * 2; }
+};
+struct D : B {
+    int d;
+    operator int() const { return __super::operator int() + 1; }
+};
+struct S { int m; };
+struct P {
+    S* p;
+    int& operator->*(int S::*pm) { return p->*pm; }
+};
+template <class A, class M> concept Arrow = requires(A a, M m) { a->*m; };
+struct Inc;
+template <class A, class B> concept Difference = requires(A a, B b) { a - b; };
+template <class A, class B> concept Either = requires(A a, B b, bool q) { q ? a : b; };
+template <class A, class M> concept Equal = requires(A a, M m) { a == m; };
+
+void f() {}
+
+int run() {
+    D a{};
+    D from{};
+    from.b = 3;
+    from.d = 4;
+    D& (D::*assign)(const D&) = &D::operator=;
+    (a.*assign)(from);
+    B plain{};
+    plain.b = 5;
+    B into{};
+    into = plain;
+    int r = a.b * 100000 + a.d * 10000 + into.taken * 1000 + static_cast<int>(a);
+    r += Arrow<P, int S::*> * 100 + Arrow<S*, int S::*> * 200 + Arrow<S, int S::*> * 400;
+    r += Equal<void (*)(), void*> * 1000000 + Equal<int**, void**> * 2000000 + Equal<int*, void*> * 4000000;
+    r += Arrow<Inc*, int S::*> * 8000000 + Either<void*, int (*)()> * 16000000 + Difference<Inc*, Inc*> * 32000000;
+    r += Difference<int (*)[3], const int (*)[3]> * 64000000 + Difference<int (*)[], int (*)[]> * 128000000;
+    return r;
+}

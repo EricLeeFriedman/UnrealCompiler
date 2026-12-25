@@ -1,0 +1,13 @@
+// "R{c ? make(1).a : make(3).b, x}": the temporary the reference member is bound into lasts as long as the R.
+int h;
+void log(int a) { h = h * 31 + a; }
+struct T { int v; T(int x) : v(x) { log(v); } T(const T& o) : v(o.v) { log(50); } ~T() { log(v + 40); v = 0; } };
+struct P { T a; T b; };
+P make(int n) { return P{T(n), T(n + 1)}; }
+struct R { const T& r; T m; };
+void go(int c) { R g{c ? make(1).a : make(3).b, T(5)}; log(g.r.v); }
+void deeper(int c) { R g{c > 1 ? T(20) : c ? make(21).b : T(23), T(24)}; log(g.r.v); const T& s = R{c ? make(6).a : T(8), T(9)}.m; R k{c ? T(10) : T(11), T(12)}; log(s.v + k.r.v); }
+int run() {
+    for (int c = 0; c < 3; ++c) { go(c); log(60); deeper(c); log(61); }
+    return h;
+}

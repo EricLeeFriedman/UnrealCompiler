@@ -1387,13 +1387,19 @@ static bool eval_constraint(Sema* s, u32 node, Env env, Value* out, Why* why, u3
     u32 right = n.first != 0 ? p->nodes.data[n.first].next : 0;
     if (depth < 64 && (op == Tok::AmpAmp || op == Tok::PipePipe) && right != 0) {
         Value a = {};
-        if (!eval_constraint(s, n.first, env, &a, why, depth + 1)) return false;
-        bool either = op == Tok::PipePipe;
+        const bool either = op == Tok::PipePipe;
+        Value b = {};
+        if (!eval_constraint(s, n.first, env, &a, why, depth + 1)) {
+            // (One that is not told decides nothing where the other settles it, "X && false".)
+            Why other = Why::None;
+            if (!eval_constraint(s, right, env, &b, &other, depth + 1) || is_true(s, b) != either) return false;
+            *out = bool_value(s, either);
+            return true;
+        }
         if (is_true(s, a) == either) {
             *out = bool_value(s, either);
             return true;
         }
-        Value b = {};
         if (!eval_constraint(s, right, env, &b, why, depth + 1)) return false;
         *out = bool_value(s, is_true(s, b));
         return true;
@@ -1904,7 +1910,8 @@ bool eval_binary_fold(Eval* e, const Node& n, Value* out, u32 depth) {
     Value acc = {};
     if (!eval(e, pack_first ? n.last : n.first, &acc, depth + 1)) return false;
     bool logical = op == Tok::AmpAmp || op == Tok::PipePipe;
-    if (logical) acc = bool_value(s, is_true(s, acc));
+    // (Over no elements the fold is the other operand as it is, of its own type.)
+    if (logical && count != 0) acc = bool_value(s, is_true(s, acc));
     for (u32 k = 0; k < count; ++k) {
         // (A logical operator stops at the operand that decides it, which for "pack && ... &&
         // init" is the first element, so the elements are read from the first then too.)
@@ -1977,7 +1984,8 @@ bool eval_fold(Eval* e, const Node& n, Value* out, u32 depth) {
         bool ok = eval(e, n.first, &one, depth + 1);
         pack_step_end(e, o);
         if (!ok) return false;
-        if (op == Tok::AmpAmp || op == Tok::PipePipe) {
+        // (A unary fold over one element is that element, of its own type: "(... && xs)" of one int is the int.)
+        if ((op == Tok::AmpAmp || op == Tok::PipePipe) && count > 1) {
             bool truth = is_true(s, one);
             acc = bool_value(s, truth);
             if (truth == (op == Tok::PipePipe)) break;
@@ -11091,6 +11099,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             u64 size = 0;
             u32 align = 0;
             Why why = Why::None;
+            if (!s->p->lang_c && !(c.kind != NodeKind::Type && variable_with_bound_elsewhere(s->p, child)) && type_has_no_size(s, type, n.kind == NodeKind::Alignof)) return fail(e, Why::Substitution);
             if (s->p->lang_c && unit_sized(s, type)) {
                 // GNU C: void and a function are one byte, as pointer arithmetic on them takes them.
                 size = 1;
@@ -11432,6 +11441,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
 
 bool enumerator_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
     const Parser* p = s->p;
+    decl = enumerator_for_instance(s, decl, inst);  // (named in a member of the template: the general one was found)
     u32 parent = p->decls.data[decl].parent;
     bool in_enum = parent != 0 && p->decls.data[parent].kind == DeclKind::Enum;
     QualType under = in_enum ? decl_type(s, parent, inst) : type_builtin(s, Builtin::Int);
@@ -12158,8 +12168,9 @@ static bool member_function_arg(Sema* s, u32 decl, u32 inst, TArg* out) {
     if (!sema_size_align(s, pointer, &size, &align, &why)) return false;
     if (size != 8) {
         // (Of a class with more than one base and no virtual one: the function and a "this"
-        // adjustment, which the generator works out, "&T::Reset" of a class with two bases.)
-        const RecordLayout* layout = size == 16 ? sema_type_layout(s, cls, &why) : nullptr;
+        // adjustment, which the generator works out, "&T::Reset" of a class with two bases. And two fields more, both zero, in the
+        // unspecified inheritance model.)
+        const RecordLayout* layout = size == 16 || size == 24 ? sema_type_layout(s, cls, &why) : nullptr;
         if (layout == nullptr || layout->vbase_count != 0) return false;
     }
     *out = {};
@@ -12546,7 +12557,10 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
         // (Or a member function's, "constexpr static void (S::*Function)() = &S::Put;".)
         if ((pt.kind != TypeKind::Pointer && pt.kind != TypeKind::MemberPointer) || canonical_type(s, pt.a).kind != TypeKind::Function) return false;
         if (p->nodes.data[d.init].kind == NodeKind::InitList) return false;
-        return function_address_to(s, d.init, Env{inst, decl}, canonical(s, pt.a) & ~kQualMask, out, depth + 1);
+        if (!function_address_to(s, d.init, Env{inst, decl}, canonical(s, pt.a) & ~kQualMask, out, depth + 1)) return false;
+        // (The variable's type: "int (D::*f)() = &B::g" holds B's function as a pointer into D.)
+        if (pt.kind == TypeKind::MemberPointer && out->kind == ArgKind::Value && out->reserved == kArgFunction) out->type = canonical(s, type) & ~kQualMask;
+        return true;
     }
     return false;
 }

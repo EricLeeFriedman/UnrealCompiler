@@ -1,0 +1,64 @@
+// A function that takes a string literal as a "char*", which C++11 has no more, loses to one that does not, though its
+// other arguments or its object fit better.
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+template <class... A>
+void show(A... a) {
+    (told(a), ...);
+}
+
+struct Ob {
+    int operator[](char*) { return 1; }
+    int operator[](const void*) const { return 2; }
+    int operator+(char*) { return 1; }
+    int f(char*) { return 1; }
+    int f(const void*) const { return 2; }
+    Ob& operator<<(char*) {
+        told('c');
+        return *this;
+    }
+};
+int operator+(const Ob&, const void*) { return 2; }
+template <class T>
+Ob& operator<<(Ob& o, const T&) {
+    told('t');
+    return o;
+}
+int k(char*, int) { return 1; }
+int k(const char*, long) { return 2; }
+int k2(char*, const char*) { return 1; }
+int k2(const char*, char*) { return 2; }
+int k3(char*, char*) { return 1; }
+int k3(const char*, ...) { return 2; }
+struct S {
+    S(char*, int) { told('1'); }
+    S(const void*, long) { told('2'); }
+};
+struct T2 {
+    T2(char*) { told('3'); }
+    template <unsigned long long N>
+    T2(const char (&)[N]) {
+        told('4');
+    }
+};
+struct Co {
+    operator int() const { return 1; }
+};
+int m(char*, int) { return 1; }
+int m(const char*, Co) { return 2; }
+void part0() {
+    Ob ob;
+    show(ob["x"], ob + "x", ob.f("x"));
+    ob << "x";
+    show(k("x", 1), k3("x", "y"));
+    S s("x", 1);
+    T2 t("x");
+    S u{"x", 1};
+    show(m("x", Co{}));
+    show(k3((char*)"x", (char*)"y"));
+}
+
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

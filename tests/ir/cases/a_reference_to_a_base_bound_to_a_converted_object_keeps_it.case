@@ -1,0 +1,35 @@
+// "const P& c = w;" by "operator Q()", Q a P: the Q lasts as long as c does, and nothing is copied from it. In braces a P
+// is made of w first, [dcl.init.list]/3.10.
+int h;
+void log(int a) { h = h * 31 + a; }
+struct P {
+    int v;
+    P(int x) : v(x) { log(v); }
+    P(const P& o) : v(o.v) { log(20); }
+    ~P() { log(30 + v); v = 0; }
+};
+struct A { int a; A() : a(5) {} };
+struct Q : A, P { Q(int x) : P(x) {} ~Q() { log(40); } };
+struct B : virtual P { B(int x) : P(x) {} ~B() { log(41); } };
+struct W { operator Q() { return Q(6); } };
+struct X { operator B() { return B(7); } };
+struct R { const P& r; int n; };
+W mkw() { return W(); }
+int look(const P& p) { log(50); return p.v; }
+int later(P&& p) { log(51); return p.v; }
+int run() {
+    int sum = 0;
+    { static const P& t = mkw(); sum = sum * 3 + t.v; }
+    { const P& c = mkw(); log(60); sum = sum * 3 + c.v; }
+    { W w; P&& c = static_cast<W&&>(w); log(61); sum = sum * 3 + c.v; }
+    { W w; const P& c = static_cast<const P&>(w); log(62); sum = sum * 3 + c.v; }
+    { W w; const P& c = (const P&)w; log(63); sum = sum * 3 + c.v; }
+    { W w; const P& c{w}; log(64); sum = sum * 3 + c.v; }
+    { W w; R r{w, 1}; log(65); sum = sum * 3 + r.r.v; }
+    { W w; sum = sum * 3 + look(w) + later(mkw()) + look(static_cast<const P&>(w)) + look((const P&)w); log(66); }
+    { X x; const P& c = x; log(67); sum = sum * 3 + c.v; }
+    { X x; sum = sum * 3 + look(x); log(68); }
+    { W w; const A& c = w; log(69); sum = sum * 3 + c.a; }
+    { W w; P c(w); log(70); sum = sum * 3 + c.v; }
+    return h + sum;
+}

@@ -1,0 +1,31 @@
+// A unary "&&" or "||" fold over one element is that element, with no conversion to bool. And an object of a class derived from a
+// lambda's closure that holds objects ends them.
+int c_copied = 0;
+int c_gone = 0;
+struct C {
+    int v;
+    C(int x) : v(x) {}
+    C(const C& o) : v(o.v + 1) { ++c_copied; }
+    ~C() { c_gone = c_gone * 3 + v + 1; }
+};
+template <class... T> constexpr auto c_and(T... xs) { return (... && xs); }
+template <class... T> constexpr auto c_or(T... xs) { return (xs || ...); }
+template <class... T> constexpr auto c_init(T... xs) { return (3 && ... && xs); }
+static_assert(c_init() == 3 && sizeof(c_init()) == 4);
+static_assert(c_and(4) == 4 && c_or(7) == 7 && sizeof(c_and('c')) == 1 && c_and(4, 5) == true);
+template <class... B> struct c_over : B... { using B::operator()...; };
+template <class... B> c_over(B...) -> c_over<B...>;
+
+int c_bases() {
+    C c(4);
+    auto a = [c](int x) { return c.v + x; };
+    c_over o{a};
+    auto p = o;
+    return o(1) * 100 + p(2);
+}
+
+int run() {
+    int x = 9;
+    int r = c_bases();
+    return r * 100000 + c_gone * 100 + c_copied * 10 + c_and(x) * 1000 + c_or(3) + (c_and(2, 0) ? 7 : 1) + c_init() * 17;
+}

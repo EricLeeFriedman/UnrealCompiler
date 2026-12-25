@@ -1,0 +1,43 @@
+// "const P& p = w;" by a conversion function that returns a reference to a Q derived from P is bound to Q's P. "P p = w;"
+// by one that returns a Q by value or by "Q&&" moves the P from it, and copies it where it is const.
+int h;
+void log(int a) { h = h * 31 + a; }
+struct P {
+    int v;
+    P(int x) : v(x) {}
+    P(const P& o) : v(o.v + 100) { log(1); }
+    P(P&& o) : v(o.v + 200) { log(2); }
+};
+struct Q : P { Q(int x) : P(x) {} };
+struct W { operator Q() { return Q(1); } };
+struct K { operator const Q() { return Q(2); } };
+struct X { Q q{3}; operator Q&&() { return (Q&&)q; } };
+struct L { Q q{4}; operator Q&() { return q; } };
+struct C { Q q{5}; operator const Q&() const { return q; } };
+struct H { P p; int n; };
+struct M { P p = W(); P r; M() : r(W()) {} };
+struct R { const P& p; int n; };
+P by_value(P p) { return p; }
+P given_back(W w) { return w; }
+template <class T> int through(T&& t) { const P& p = t; return p.v; }
+int run() {
+    W w; K k; X x; L l; const C c;
+    { P p = w; log(p.v); }
+    { P p = k; log(p.v); }
+    { P p = x; log(p.v); }
+    { P p = l; log(p.v); }
+    { P p = c; log(p.v); }
+    { P p(w); log(p.v); }
+    { P p(x); log(p.v); }
+    log(by_value(w).v);
+    log(by_value(x).v);
+    log(given_back(w).v);
+    { H a{w, 1}; P b[2] = {w, x}; M m; log(a.p.v + b[0].v + b[1].v + m.p.v + m.r.v); }
+    { const P& p = l; log(&p == &l.q); }
+    { P& p = l; log(&p == &l.q); }
+    { const P& p = c; log(&p == &c.q); }
+    { P&& p = static_cast<X&&>(x); log(&p == &x.q); }
+    { R r{l, 1}; log(&r.p == &l.q); }
+    log(through(l) * 100 + through(c));
+    return h;
+}

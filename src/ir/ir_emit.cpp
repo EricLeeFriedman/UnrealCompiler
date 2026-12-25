@@ -145,7 +145,7 @@ struct Used {
     u32 inst;  // the instance the declaration is read in, or 0
     bool is_function;
     bool defined;
-    bool by_address;  // a table of virtual functions holds its address
+    bool by_address;  // a table of virtual functions or a pointer holds its address
     bool unwanted;    // noted only by a definition that was taken back: neither defined nor declared unless used again
     u8 throws;        // 1: declared not to throw, 2: it may, 0: not asked yet
 };
@@ -7653,7 +7653,8 @@ Val function_address(Emit* e, u32 decl, u32 fn_inst, QualType fn_type) {
     Sema* s = e->s;
     Str name = mangled(e, decl, fn_inst);
     if (name.len == 0) return fail(e, "a function with no mangled name yet, named as a value");
-    note_used(e->m, name, decl, fn_inst, true);
+    const u32 index = note_used(e->m, name, decl, fn_inst, true);
+    e->m->used.data[index].by_address = true;
     {
         // A function only this module can define is generated if it is used: now it is.
         u32 definition = definition_of(s, decl, fn_inst);
@@ -14524,6 +14525,13 @@ u32 complex_library(Str name) {
     return 0;
 }
 
+// An argument of a builtin function that takes a pointer: the pointer itself, a null one of "0" and "nullptr".
+static Val address_argument(Emit* e, u32 node) {
+    const Val v = rvalue(e, node);
+    if (e->why != nullptr || v.scalar.kind == kPointer) return v;
+    return convert(e, v, type_pointer(e->s, type_builtin(e->s, Builtin::Void)), false);
+}
+
 Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -14819,8 +14827,8 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         // memcpy and memmove: LLVM's own, giving the destination.
         bool memcpy = str_eq(rest, str_lit("memcpy")) || str_eq(rest, str_lit("__memcpy_chk"));
         if ((memcpy || str_eq(rest, str_lit("memmove")) || checked) && argc == (checked ? 4u : 3u)) {
-            Val to = rvalue(e, args[0]);
-            Val from = rvalue(e, args[1]);
+            Val to = address_argument(e, args[0]);
+            Val from = address_argument(e, args[1]);
             Val count = rvalue(e, args[2]);
             if (e->why != nullptr) return Val{};
             Str bytes = to_scalar(e, count, Scalar{kInt, 64, false}, false);
@@ -14853,7 +14861,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             if (argc != l.argc) break;
             Str texts[3] = {};
             for (u32 k = argc; k-- > 0;) {  // (last to first, as a call's arguments are)
-                Val a = rvalue(e, args[k]);
+                Val a = k < 2 ? address_argument(e, args[k]) : rvalue(e, args[k]);
                 if (e->why != nullptr) return Val{};
                 texts[k] = k < 2 ? a.text : to_scalar(e, a, Scalar{kInt, 64, false}, false);
                 if (e->why != nullptr) return Val{};
@@ -14873,7 +14881,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         // (address, whether for a write, how long to keep it): LLVM's prefetch of data, by
         // default for a read and kept as long as can be.
         // (The two are constants of the call, "1 - 1": LLVM wants them as immediate operands.)
-        Val address = rvalue(e, args[0]);
+        Val address = address_argument(e, args[0]);
         u64 hints[2] = {0, 3};
         for (u32 i = 1; i < argc && e->why == nullptr; ++i) {
             Value hint = {};
@@ -35962,7 +35970,7 @@ void declare_function(Module* m, const Used& used) {
     bool callable = result.how != kPassBad;
     for (u32 i = 0; callable && i < ft.c; ++i) callable = param_passing(m, s, s->type_lists.data[ft.b + i]).how != kPassBad;
     if (!callable) {
-        // Nothing here calls it, but a table may hold its address: any type does for that.
+        // Nothing here calls it, but a table or a pointer may hold its address, "&C::f" of "void f(Incomplete);": any type does for that.
         if (used.by_address) putf(m->out, "declare dso_local void @\"%.*s\"()\n\n", S(used.name));
         return;
     }

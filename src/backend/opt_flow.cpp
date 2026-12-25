@@ -408,7 +408,7 @@ bool does_same(SameBlocks* s, u32 x, u32 y, u32 first, u32 second) {
     const u32 *p_words = p_field ? b->extra.data + *p_field : nullptr, *q_words = q_field ? b->extra.data + *q_field : nullptr;
     // (Every word that is no operand is the same; an operand that is not may still be the same value.)
     o->slots.clear();
-    inst_operand_slots(o->m, b->extra.data, &p, &o->slots);
+    inst_operand_slots(b->extra.data, &p, &o->slots);
     auto is_operand = [&](const u32* word) {
         for (const Operand* slot : o->slots) {
             if (slot == word) return true;
@@ -541,11 +541,9 @@ bool join_equal(Jumps* j) {
                 }
                 continue;
             }
-            o->slots.clear();
-            inst_operand_slots(o->m, b->extra.data, inst, &o->slots);
-            for (const Operand* slot : o->slots) {
+            each_operand(b->extra.data, inst, [&](const Operand* slot) {
                 if (const Operand v = resolved(o, *slot); is_value(v) && s->block_of[op_payload(v) - 1] != k) s->outside[op_payload(v) - 1] = 1;
-            }
+            });
         }
     }
     if (o->followed.count && is_value(o->followed.data[0])) s->outside[op_payload(o->followed.data[0]) - 1] = 1;

@@ -95,11 +95,9 @@ void ask_distance(Opt* o, Body* b) {
         if (!uses) {
             uses = push_array_zero<u32>(o->scratch, b->insts.count);
             for (u32 k = b->arg_count; k < b->insts.count; k++) {
-                o->slots.clear();
-                inst_operand_slots(m, b->extra.data, &b->insts.data[k], &o->slots);
-                for (const Operand* slot : o->slots) {
+                each_operand(b->extra.data, &b->insts.data[k], [&](const Operand* slot) {
                     if (is_value(*slot)) uses[op_payload(*slot) - 1]++;
-                }
+                });
             }
         }
         u32 at[4] = {x.compare, x.widened, y.compare, y.widened};

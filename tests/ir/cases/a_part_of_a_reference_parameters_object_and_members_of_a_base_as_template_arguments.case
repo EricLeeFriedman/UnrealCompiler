@@ -1,0 +1,26 @@
+struct Z { int z; };
+struct B { int b; int c; int g() const { return b * 2; } int operator+(int x) const { return b + x; } int operator+(char x) const { return 1000 + x; } int operator()(int x) const { return x * 3; } int operator()(char x) const { return 100 + x; } };
+struct D : Z, B { int d; };
+struct S { int a[3]; int m; struct { int q[2]; } in; };
+S gs = {{1, 2, 3}, 4, {{5, 6}}};
+int ga[4] = {7, 8, 9, 10};
+constexpr const int D::*const M = &B::b;
+constexpr int D::*N = &B::c;
+template <int* P> int p() { return *P; }
+template <int (&A)[4]> int r() { return p<&A[2]>() + p<A>() * 100; }
+template <S& X> int t() { return p<&X.m>() + p<&X.a[1]>() * 100 + p<&X.in.q[1]>() * 10000; }
+template <const int D::*X> int c5(const D& d) { return d.*X; }
+template <auto X> int c6(const D& d) { return d.*X; }
+template <int (B::*X)(char) const> int c7(const B& b) { return (b.*X)(3); }
+template <int (B::*X)(int) const> int c8(const B& b) { return (b.*X)(3); }
+int run() {
+    D d;
+    d.z = 1;
+    d.b = 2;
+    d.c = 3;
+    d.d = 4;
+    int sum = r<ga>() + t<gs>() * 3;
+    sum += c5<M>(d) * 5 + c5<N>(d) * 7 + c6<N>(d) * 11;
+    sum += c7<&B::operator()>(d) + c8<&B::operator()>(d) * 13 + c7<&B::operator+>(d) * 17 + c8<&B::operator+>(d) * 19;
+    return sum;
+}

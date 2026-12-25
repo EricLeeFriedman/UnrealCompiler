@@ -1,0 +1,139 @@
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+#define P(...) told((int)(__VA_ARGS__));
+#define NL
+template <class T>
+T&& dv() noexcept;
+struct NC {
+    NC(const NC&) = delete;
+    NC(int);
+    NC& operator=(const NC&) = delete;
+};
+struct NCp {
+    NCp() = default;
+
+   private:
+    NCp(NCp&);
+};
+template <class T>
+struct ET {
+    explicit ET(T) {}
+};
+struct IT {
+    IT(const int&);
+};
+class PD {
+    PD(int);
+    ~PD();
+
+   public:
+    PD();
+};
+struct PrivD {
+    PrivD(int);
+
+   private:
+    ~PrivD();
+};
+struct TN {
+    TN() noexcept;
+    TN(const TN&) = default;
+    TN& operator=(const TN&) = default;
+};
+struct TNN {
+    TNN(const TNN&) noexcept(false) = default;
+    TNN(TNN&&) noexcept(false) = default;
+    TNN& operator=(const TNN&) noexcept(false) = default;
+    TNN& operator=(TNN&&) noexcept(false) = default;
+};
+struct na {
+    na& operator=(const na&) = delete;
+};
+struct Em {
+    void nc(const int&);
+    void c(const int&) const;
+    void v(const int&) volatile;
+};
+template <class T>
+void inv() {
+    P(__is_array(T)) P(__is_array(const T))
+}
+template <class A, class B>
+int cv() {
+    return __is_convertible_to(A, B) * 8 + __is_convertible_to(const A, B) * 4 + __is_convertible_to(A, const B) * 2 + __is_convertible_to(const A, const B);
+}
+template <class A, class... B>
+int ct() {
+    return __is_constructible(A, B...) * 2 + __is_nothrow_constructible(A, B...);
+}
+template <class T>
+int nt() {
+    return __is_nothrow_constructible(T, const T&) * 32 + __is_nothrow_constructible(T, T) * 16 + __is_nothrow_constructible(volatile T, const T&) * 8 +
+           __is_nothrow_assignable(T&, const T&) * 4 + __is_nothrow_assignable(T&, T) * 2 + __is_assignable(T&, const T&);
+}
+using F = void();
+using CF = int(int) const;
+
+static void part0() {
+    told(cv<F, F>());
+    told(cv<F, F&>());
+    told(cv<F&, F>());
+    told(cv<F&, F&>());
+    told(cv<F&, F*>());
+    told(cv<F*, F>());
+    told(cv<F, F*>());
+    told(cv<char[3], char[3]>());
+    told(cv<const int[3], int[3]>());
+    told(cv<int[3], int*>());
+    told(cv<int[3], int(&)[3]>());
+    told(cv<int(&)[3], int(&)[3]>());
+    told(cv<int(&)[3], const int(&)[3]>());
+    told(cv<int[3], const int*>());
+    told(cv<const int[3], int*>());
+    told(cv<const int(&)[3], int*>());
+    told(cv<NC&, NC>());
+    told(cv<NC, NC>());
+    told(cv<int, NC>());
+    told(cv<NC, NC&>());
+    told(cv<const int&, ET<int>>());
+    told(cv<int, ET<int>>());
+    told(cv<int, IT>());
+    told(cv<const int&, IT>());
+    told(cv<decltype(nullptr), decltype(nullptr)>());
+    told(cv<decltype(nullptr), int*>());
+    told(cv<decltype(nullptr), bool>());
+    told(cv<int, int*>());
+    told(cv<void, void>());
+    told(cv<int, void>());
+    told(cv<void, int>());
+    told(ct<PrivD, int>());
+    told(ct<PrivD>());
+    told(ct<PD, int>());
+    told(ct<PD>());
+    told(ct<NC, int>());
+    told(ct<NC, NC>());
+    told(ct<int&, int>());
+    told(ct<int&&, int>());
+    told(ct<int&&, int&>());
+}
+static void part1() {
+    told(ct<const int&, int>());
+    told(ct<void (&)(), void()>());
+    told(ct<void (&)(), void (&)()>());
+    told(ct<void()>());
+    told(ct<int[3]>());
+    told(ct<int[]>());
+    told(ct<int*, const int*>());
+    told(nt<TN>());
+    told(nt<TNN>());
+    told(nt<na>());
+    told(nt<int>());
+    told(nt<const int>());
+    told(nt<Em>());
+    told(nt<int*>());
+}
+int run() {
+    part0();
+    part1();
+    return static_cast<int>(answers);
+}

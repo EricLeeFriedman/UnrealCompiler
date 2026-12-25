@@ -1,0 +1,66 @@
+template <class T>
+T&& dv() noexcept;
+struct D {
+    D(int) = delete;
+    D(char*);
+};
+struct A {
+    D d;
+};
+struct A2 {
+    D d;
+    int e;
+};
+struct A3 {
+    int a;
+    char* b;
+};
+struct A4 {
+    A3 x;
+    int y;
+};
+struct D2 {
+    D2(char*);
+};
+struct A5 {
+    D2 d;
+};
+struct A6 : D2 {
+    int k;
+};
+struct A7 {
+    const char* p;
+};
+template <class T, class... X>
+concept p2 = requires { T{dv<X>()...}; };
+template <class T, class... X>
+concept p1 = requires { T(dv<X>()...); };
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told((p2<A, char*>));
+    told((p2<A, int>));
+    told((p2<A, D>));
+    told((p2<A5, char*>));
+    told((p2<A5, int>));
+    told((p2<A5, D2>));
+    told((p2<A2, char*, int>));
+    told((p2<A2, int, int>));
+    told((p2<A3, int, char*>));
+    told((p2<A3, int>));
+    told((p2<A3, char*>));
+    told((p2<A4, A3, int>));
+    told((p2<A7, char*>));
+    told((p2<A7, int>));
+    told((p1<A, char*>));
+    told((p1<A5, char*>));
+    told((p1<A7, char*>));
+    told((p1<A2, char*, int>));
+    told(__is_constructible(A5, char*));
+    told(__is_constructible(A, int));
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

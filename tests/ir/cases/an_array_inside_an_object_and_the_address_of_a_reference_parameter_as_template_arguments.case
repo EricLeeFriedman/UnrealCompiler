@@ -1,0 +1,17 @@
+// "f<g2[1]>" and "f<gs.b>" for "auto" or "int*" decay as arrays do; "&R" of a parameter that is a
+// reference is the address of what it was given, one type with the address written there.
+static int gi[3] = {1, 2, 3};
+static int g2[2][3] = {{1, 2, 3}, {4, 5, 6}};
+struct S { int a; int b[3]; };
+static S gs{4, {7, 8, 9}};
+template <auto P> int by_auto() { return *P; }
+template <int* P> int by_pointer() { return P[1]; }
+template <int* P> struct Inner { static int get() { return *P; } };
+template <int& R> struct Outer { static int get() { return Inner<&R>::get(); } };
+template <class A, class B> constexpr bool same = false;
+template <class A> constexpr bool same<A, A> = true;
+int run() {
+  int r = by_auto<g2[1]>() + by_auto<gs.b>() * 10 + by_pointer<g2[1]>() * 100 + by_pointer<gs.b>() * 1000;
+  r = r * 100 + Outer<gi[0]>::get() + Outer<gi[2]>::get() * 2 + Outer<gs.a>::get() * 3;
+  return r * 10 + same<Inner<&gs.a>, Inner<&gs.a>> + same<Inner<gi>, Inner<&gi[0]>>;
+}

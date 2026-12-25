@@ -1,0 +1,9 @@
+// A tuple's constructor whose explicit(condition) asks how its elements convert.
+struct Str { char* p = nullptr; Str() = default; Str(const Str&) {} Str(Str&&) noexcept {} Str& operator=(const Str&) { return *this; } Str& operator=(Str&&) noexcept { return *this; } ~Str() {} };
+struct Tag {}; template <class... A> struct Tup {};
+template <class T> struct V { T v; V() = default; template <class... A> explicit V(Tag, Tup<A...>) {} };
+template <class T> struct V2 { T v; V2() = default; template <class A> explicit V2(A) {} };
+template <class T> struct V3 { T v; V3() = default; template <class A> V3(A&&) {} };
+template <class T> struct V4 { T v; V4() = default; template <class A> V4(Tag, A&&) {} };
+template <class T> int k() { return __is_nothrow_assignable(T&, T) + 2 * __is_nothrow_assignable(T&, const T&) + 4 * __is_nothrow_constructible(T, T) + 8 * __is_nothrow_constructible(T, const T&) + 16 * __is_assignable(T&, T&); }
+int run() { return k<V<Str>>() + 32 * k<V2<Str>>() + 1024 * k<V3<Str>>() + 32768 * k<V4<Str>>(); }

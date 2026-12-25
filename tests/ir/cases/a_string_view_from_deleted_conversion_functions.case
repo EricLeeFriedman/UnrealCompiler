@@ -1,0 +1,175 @@
+using N = decltype(nullptr);
+template <class T>
+T&& dv() noexcept;
+template <class C>
+struct Tr {};
+template <class C, class T = Tr<C>>
+struct sv {
+    constexpr sv() noexcept;
+    constexpr sv(const sv&) noexcept = default;
+    constexpr sv(const C*);
+    constexpr sv(const C*, unsigned long long);
+    sv(N) = delete;
+    template <class R>
+        requires requires(R&& r) {
+            r.data();
+            r.size();
+        }
+    explicit constexpr sv(R&&);
+};
+template <class C, class T = Tr<C>>
+struct NC {
+    explicit NC(const C*);
+    operator sv<C, T>();
+    operator sv<C, T>() const = delete;
+};
+template <class C, class T = Tr<C>>
+struct CC {
+    explicit CC(const C*);
+    operator sv<C, T>() = delete;
+    operator sv<C, T>() const;
+};
+enum md { a1 };
+template <class C, class T = Tr<C>>
+struct sb {
+    sb();
+    explicit sb(md);
+    explicit sb(const C*, md = a1);
+    template <class U>
+        requires(__is_convertible(const U&, sv<C, T>))
+    explicit sb(const U& t, md = a1);
+    sb(const sb&) = delete;
+    template <class U>
+        requires(__is_convertible(const U&, sv<C, T>))
+    void str(const U&);
+};
+template <class S, class U>
+concept vs = requires(S s, const U& u) { s.str(u); };
+template <class S, class U>
+concept vs2 = requires(S s, U u) { s.str(u); };
+template <class T>
+void eat(T);
+template <class T, class... A>
+auto tci(int) -> decltype(eat<T>({dv<A>()...}), true);
+template <class T, class... A>
+long tci(...);
+template <class T, class... A>
+inline constexpr bool tc = __is_same(decltype(tci<T, A...>(0)), bool);
+struct CO {
+    CO(const CO&) = default;
+    CO(CO&&) = default;
+};
+struct MO {
+    MO(MO&&) = default;
+};
+struct NCO {
+    NCO(const NCO&) = delete;
+    NCO(NCO&&) = delete;
+};
+struct CF {
+    CF(int);
+};
+struct EF {
+    explicit EF(int);
+};
+struct DF {
+    DF(int) = delete;
+    DF(const DF&) = default;
+};
+template <class A, class B>
+struct pr {
+    A a;
+    B b;
+    pr(const pr&) = default;
+    pr(pr&&) = default;
+    template <class U, class V>
+        requires(__is_constructible(A, U) && __is_constructible(B, V))
+    explicit(!__is_convertible(U, A) || !__is_convertible(V, B)) pr(pr<U, V>&&);
+};
+template <class T>
+struct dc {
+    using t = __decay(T);
+};
+template <class T, class = void>
+struct ia {
+    enum { v = 0 };
+};
+template <class T>
+struct ia<T[]> {
+    enum { v = 1 };
+};
+template <class T, unsigned long long K>
+struct ia<T[K]> {
+    enum { v = 1 };
+};
+template <class T>
+inline constexpr bool ba = __is_bounded_array(T);
+template <class T>
+inline constexpr bool aa = __is_array(T);
+template <class F, class R, class... A>
+struct fn2;
+template <class T>
+int iv() {
+    return __is_array(T) + 2 * __is_array(const T) + 4 * __is_array(volatile T) + 8 * __is_array(const volatile T) + 16 * __is_bounded_array(T) +
+           32 * __is_bounded_array(const T);
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(__is_convertible(const NC<char>&, sv<char>));
+    told(__is_convertible(NC<char>, sv<char>));
+    told(__is_convertible(const NC<char>, sv<char>));
+    told(__is_convertible(const N&, sv<char>));
+    told(__is_convertible(N, sv<char>));
+    told(__is_convertible(const CC<char>&, sv<char>));
+    told(__is_convertible(CC<char>&, sv<char>));
+    told(__is_convertible(CC<char>, sv<char>));
+    told(__is_constructible(sv<char>, const NC<char>&));
+    told(__is_constructible(sv<char>, CC<char>&));
+    told(__is_constructible(sv<char>, N));
+    told(__is_constructible(sb<char>, NC<char>));
+    told(__is_constructible(sb<char>, NC<char>, md));
+    told(__is_constructible(sb<char>, const NC<char>, md));
+    told(__is_constructible(sb<char>, const CC<char>, md));
+    told(__is_constructible(sb<char>, N, md));
+    told(__is_constructible(sb<char>, CC<char>));
+    told((vs<sb<char>, NC<char>>));
+    told((vs<sb<char>, N>));
+    told((vs2<sb<char>, N>));
+    told((vs<sb<char>, CC<char>>));
+    told((vs<sb<char>, const char*>));
+    told((vs2<sb<char>, int>));
+    told((tc<sb<char>, NC<char>, md>));
+    told((tc<sb<char>, CC<char>, md>));
+    told((tc<sb<char>, const char*, md>));
+    told((tc<CO, CO>));
+    told((tc<MO, MO>));
+    told((tc<NCO, NCO>));
+    told((tc<CF, int>));
+    told((tc<EF, int>));
+    told((tc<DF, int>));
+    told((tc<pr<MO, int>, pr<MO, int>>));
+    told((tc<pr<MO, int>, pr<MO, int>&>));
+    told((tc<pr<NCO, int>, pr<NCO, int>>));
+    told((tc<pr<int, CF>, pr<int, int>>));
+    told((tc<pr<int, EF>, pr<int, int>>));
+    told((tc<pr<EF, int>, pr<int, int>>));
+    told((tc<pr<DF, int>, pr<int, int>>));
+    told(__is_constructible(pr<DF, int>, pr<int, int>));
+}
+static void part1() {
+    told(__is_constructible(pr<EF, int>, pr<int, int>));
+    told(__is_constructible(pr<NCO, int>, pr<NCO, int>));
+    told(ia<char[0]>::v);
+    told(ia<char[]>::v);
+    told(iv<int[3]>());
+    told(iv<int[]>());
+    told(__is_array(char[0]));
+    told(aa<char[0]>);
+}
+int run() {
+    part0();
+    part1();
+    return static_cast<int>(answers);
+}

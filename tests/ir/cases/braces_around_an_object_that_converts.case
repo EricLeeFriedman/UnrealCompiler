@@ -1,0 +1,72 @@
+struct Cx {
+    explicit operator int();
+    operator char*();
+};
+struct C1 {
+    operator char*();
+};
+struct C2 {
+    operator int();
+};
+struct C3 {
+    explicit operator char*();
+};
+struct C4 {
+    operator int() const;
+    operator char*() const;
+};
+enum E0 { e };
+struct C5 {
+    operator E0();
+};
+void f(char*);
+void g(int);
+void h(const char*);
+void k(E0);
+void m(bool);
+int o(char*);
+char o(...);
+int q(int);
+char q(...);
+template <class X>
+concept t1 = requires(X x) { f({x}); };
+template <class X>
+concept t2 = requires(X x) { g({x}); };
+template <class X>
+concept t3 = requires(X x) { h({x}); };
+template <class X>
+concept t4 = requires(X x) { k({x}); };
+template <class X>
+concept t5 = requires(X x) { m({x}); };
+template <class X>
+int t6() {
+    X x;
+    return sizeof(o({x}));
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(t1<Cx>);
+    told(t1<C1>);
+    told(t1<C2>);
+    told(t1<C3>);
+    told(t1<C4>);
+    told(t2<Cx>);
+    told(t2<C1>);
+    told(t2<C2>);
+    told(t2<C3>);
+    told(t2<C4>);
+    told(t3<Cx>);
+    told(t3<C1>);
+    told(t3<C2>);
+    told(t3<C3>);
+    told(t3<C4>);
+    told(t4<C5>);
+    told(t4<C2>);
+    told(t5<C3>);
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

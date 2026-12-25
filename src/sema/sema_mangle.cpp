@@ -670,6 +670,82 @@ static bool lambda_scope_walk(const Parser* p, u32 node, u32 lambda, u32* counte
     return false;
 }
 
+bool put_template_arg(Mangler* m, const TArg& arg, u32 depth);
+
+// What tells the class number `at` of Sema::closure_bind_list from the others of its lambda, those the lambda has where the
+// "auto" parameters around it have other types: a hash of the names of what they are here. A function of an inline
+// function is made in every file that calls it, and the linker keeps one by its name: no number of this file's alone will do.
+// Where a type has no name, or two classes would have one mark, it is such a number, and `own_mark` is set.
+static u64 closure_mark(Mangler* m, u32 at) {
+    Sema* s = m->s;
+    if (const u64 known = s->closure_bind_list.data[at - 1].mark; known != 0) return known;
+    const ClosureBind bind = s->closure_bind_list.data[at - 1];
+    const u64 begin = m->out->pos;
+    const u64 word = (u64{bind.pack_at} << 32) | (bind.count << 16) | bind.pack_count;
+    put(m, Str{reinterpret_cast<const char*>(&word), sizeof(word)});
+    // (Each with names and types numbered of its own.)
+    const auto write = [&](const TArg& arg) {
+        Mangler own = {};
+        own.s = s;
+        own.out = m->out;
+        return put_template_arg(&own, arg, 0);
+    };
+    const auto write_types = [&](u32 types, u32 count) {
+        bool all = true;
+        for (u32 i = 0; i < count && all; ++i) {
+            TArg arg = {};
+            arg.kind = ArgKind::Type;
+            arg.type = s->type_lists.data[types + i];
+            all = write(arg);
+        }
+        put(m, '@');
+        return all;
+    };
+    bool told = true;
+    for (u32 i = 0; i < bind.count && told; ++i) {
+        TArg arg = {};
+        arg.kind = ArgKind::Type;
+        arg.type = bind.types[i];
+        told = write(arg);
+    }
+    put(m, '@');
+    told = told && write_types(bind.pack_types, bind.pack_count);
+    for (u32 outer = bind.outer_packs; outer != 0 && told; outer = s->outer_packs.data[outer - 1].next) {
+        told = write_types(s->outer_packs.data[outer - 1].types, s->outer_packs.data[outer - 1].count);
+    }
+    for (u32 i = 0; i < bind.own_value_count && told; ++i) {
+        told = write(bind.own_value_args[i]);
+        put(m, '@');
+    }
+    u64 mark = told ? xxh3_64(m->out->base + begin, m->out->pos - begin) | 1 : at;
+    m->out->pos = begin;
+    if (told) {
+        const u64 key = hash_u64(mark ^ ((u64{bind.inst} << 32) | bind.lambda));
+        const u32* same = s->closure_binds.find(key);
+        told = same == nullptr;
+        if (told) s->closure_binds.put(key, at);
+    }
+    ClosureBind& kept = s->closure_bind_list.data[at - 1];
+    kept.mark = told ? mark : at;
+    kept.own_mark = !told;
+    return kept.mark;
+}
+
+// A lambda's class as a type, up to where it is written: "V<lambda_N>@", or "V<lambda_P_N>@" where `param` is not 0. Inside a
+// lambda with "auto" parameters, a class for each call of that one (`bind`, Type::b), told apart by the types it was typed with.
+static void put_lambda_name(Mangler* m, u32 param, u32 number, u32 bind) {
+    Sema* s = m->s;
+    char text[64] = {};
+    int len = param != 0 ? std::snprintf(text, sizeof(text), "<lambda_%u_%u", param, number) : std::snprintf(text, sizeof(text), "<lambda_%u", number);
+    if (bind != 0) len += std::snprintf(text + len, sizeof(text) - static_cast<u64>(len), "_%llx", static_cast<unsigned long long>(closure_mark(m, bind)));
+    text[len++] = '>';
+    char* kept = static_cast<char*>(arena_push(&s->arena, static_cast<u64>(len), 1));
+    std::memcpy(kept, text, static_cast<u64>(len));
+    put(m, 'V');
+    put_name(m, Str{kept, static_cast<u64>(len)});
+    if (bind != 0 && s->closure_bind_list.data[bind - 1].own_mark) put_own_mark(m);
+}
+
 // The text "?N?" that follows "<lambda_M>" for the lambda at `lambda` written in the body `root`.
 static void put_lambda_scope(Mangler* m, u32 root, u32 lambda) {
     u32 counter = 0;
@@ -1556,7 +1632,7 @@ static TArg auto_argument(Sema* s, u32 param, TArg arg) {
 // and "<auto>@" for each parameter whose type is "auto" (clang names each instance apart, from
 // its arguments, which the class is not told of here). For a class declared in its body, which
 // is one class for all of them.
-bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false) {
+bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false, u32 bind = 0) {
     Sema* s = m->s;
     const Parser* p = s->p;
     u32 arrow = 0;
@@ -1612,11 +1688,13 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false) {
         inst = in.parent;
     } else {
         put(m, is_generic ? str_lit("??$?R<auto>@") : str_lit("??R"));
+        // (The instance of a body around it for one call's types is no part of its class: `bind` is.)
+        while (bind != 0 && inst != 0 && s->insts.data[inst].call_params != 0) inst = s->insts.data[inst].parent;
     }
     // (Its names and types are numbered with those around it, as clang's are, and the ones it
     // adds count after it: "?Visit@V@?1???R<lambda_0>@?0??0P@@UEAA_NPEB_W_N@Z@QEBA?A?<auto>@@XZ@UEAA_N01@Z".)
     u64 at = m->out->pos;
-    if (!put_type(m, type_closure(s, lambda, inst), false) || m->out->pos <= at + 1) return false;
+    if (!put_type(m, type_closure(s, lambda, inst, bind), false) || m->out->pos <= at + 1) return false;
     // (The class's name without the "V" that makes it a type.)
     char* text = reinterpret_cast<char*>(m->out->base) + at;
     std::memmove(text, text + 1, m->out->pos - at - 1);
@@ -2098,12 +2176,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 // initializer, then the variable's name and where it is.
                 u32 number = 0;
                 if (!lambda_ordinal(p, fd.init, c.a, &number, 0) || fd.name == 0 || fd.name >= kNameSpecial) return false;
-                char text[24] = {};
-                int len = std::snprintf(text, sizeof(text), "<lambda_%u>", number);
-                char* kept = static_cast<char*>(arena_push(&s->arena, static_cast<u64>(len), 1));
-                std::memcpy(kept, text, static_cast<u64>(len));
-                put(m, 'V');
-                put_name(m, Str{kept, static_cast<u64>(len)});
+                put_lambda_name(m, 0, number, c.b);
                 if (c.d != 0 && s->insts.data[c.d].tmpl != 0 && p->decls.data[s->insts.data[c.d].tmpl].kind == DeclKind::VarTemplate) {
                     // (A variable template's specialization: its name with its arguments.)
                     if (!put_template_name(m, fd.name, c.d, true)) return false;
@@ -2140,13 +2213,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 }
                 if (found) {
                     bool member = p->scopes.data[fd.scope].kind == ScopeKind::Class || (fd.parent != 0 && p->decls.data[fd.parent].kind == DeclKind::FunctionTemplate && p->scopes.data[p->decls.data[fd.parent].scope].kind == ScopeKind::Class);
-                    char text[32] = {};
-                    int len = member ? std::snprintf(text, sizeof(text), "<lambda_%u_%u>", params - index, in_param)
-                                     : std::snprintf(text, sizeof(text), "<lambda_%u>", before + in_param - 1);
-                    char* kept = static_cast<char*>(arena_push(&s->arena, static_cast<u64>(len), 1));
-                    std::memcpy(kept, text, static_cast<u64>(len));
-                    put(m, 'V');
-                    put_name(m, Str{kept, static_cast<u64>(len)});
+                    put_lambda_name(m, member ? params - index : 0, member ? in_param : before + in_param - 1, c.b);
                     put(m, str_lit("?1?"));
                     if (!mangle_function_part(m, function, c.d)) return false;
                     put(m, '@');
@@ -2162,12 +2229,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 Mangler before = *m;
                 u64 before_pos = m->out->pos;
                 if (!lambda_ordinal(p, p->nodes.data[around].last, c.a, &number, 0, true)) return false;
-                char text[24] = {};
-                int len = std::snprintf(text, sizeof(text), "<lambda_%u>", number);
-                char* kept = static_cast<char*>(arena_push(&s->arena, static_cast<u64>(len), 1));
-                std::memcpy(kept, text, static_cast<u64>(len));
-                put(m, 'V');
-                put_name(m, Str{kept, static_cast<u64>(len)});
+                put_lambda_name(m, 0, number, c.b);
                 put_lambda_scope(m, p->nodes.data[around].last, c.a);
                 if (put_lambda_call(m, around, c.d)) {
                     put(m, '@');
@@ -2195,12 +2257,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                         if (cd.kind == DeclKind::Field && cd.init != 0) found = lambda_ordinal(p, cd.init, c.a, &number, 0);
                     }
                     if (!found) return false;
-                    char text[24] = {};
-                    int len = std::snprintf(text, sizeof(text), "<lambda_%u>", number);
-                    char* kept = static_cast<char*>(arena_push(&s->arena, static_cast<u64>(len), 1));
-                    std::memcpy(kept, text, static_cast<u64>(len));
-                    put(m, 'V');
-                    put_name(m, Str{kept, static_cast<u64>(len)});
+                    put_lambda_name(m, 0, number, c.b);
                     return put_scopes(m, p->decls.data[owner].own_scope, c.d);
                 }
                 if (owner == 0 || p->decls.data[owner].kind != DeclKind::Class || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization)) || c.d != 0) return false;
@@ -2211,23 +2268,13 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                     if (cd.kind == DeclKind::Field && cd.init != 0 && cd.name != 0 && cd.name < kNameSpecial && lambda_ordinal(p, cd.init, c.a, &number, 0)) field = child;
                 }
                 if (field == 0) return false;
-                char text[24] = {};
-                int len = std::snprintf(text, sizeof(text), "<lambda_%u>", number);
-                char* kept = static_cast<char*>(arena_push(&s->arena, static_cast<u64>(len), 1));
-                std::memcpy(kept, text, static_cast<u64>(len));
-                put(m, 'V');
-                put_name(m, Str{kept, static_cast<u64>(len)});
+                put_lambda_name(m, 0, number, c.b);
                 put_name(m, ident_text(s, p->decls.data[field].name));
                 return put_scope(m, field, 0);
             }
             // (Inside a lambda with "auto" parameters, a class for each call of that one: told
-            // apart by the types it was typed with, a name this file's alone.)
-            char text[32] = {};
-            int len = c.b != 0 ? std::snprintf(text, sizeof(text), "<lambda_%u_%u>", number, c.b) : std::snprintf(text, sizeof(text), "<lambda_%u>", number);
-            char* kept = static_cast<char*>(arena_push(&s->arena, static_cast<u64>(len), 1));
-            std::memcpy(kept, text, static_cast<u64>(len));
-            put(m, 'V');
-            put_name(m, Str{kept, static_cast<u64>(len)});
+            // apart by the types it was typed with, the same in every file.)
+            put_lambda_name(m, 0, number, c.b);
             put_lambda_scope(m, fd.init, c.a);
             if (!mangle_function_part(m, function, c.d)) return false;
             put(m, '@');
@@ -3280,7 +3327,7 @@ bool sema_mangle_parameter_object(Sema* s, const TArg& arg, Arena* out) {
     return true;
 }
 
-bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type, Arena* out, u32 lambda) {
+bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type, Arena* out, u32 lambda, u32 bind) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[var];
     // (A structured binding's object has no name: "$S1", "$S2"... in the order the function
@@ -3323,7 +3370,7 @@ bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type,
         if (tmpl != 0 && td.kind == DeclKind::FunctionTemplate && td.name == p->decls.data[fn].name && td.target != 0) named = td.target;
     }
     // (A lambda's: its call operator, "??R<lambda_1>@?0??f@@YAHXZ@QEBA?A?<auto>@@XZ", as clang has it.)
-    bool ok = lambda != 0 ? put_lambda_call(&m, lambda, inst) : mangle_function(&m, named);
+    bool ok = lambda != 0 ? put_lambda_call(&m, lambda, inst, false, bind) : mangle_function(&m, named);
     if (ok && type == 0) type = decl_type(s, var, inst);
     ok = ok && type != 0 && !is_unresolved(s, type);
     if (ok) {

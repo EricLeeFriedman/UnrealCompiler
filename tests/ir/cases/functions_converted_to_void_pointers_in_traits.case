@@ -1,0 +1,62 @@
+using F = void (*)(int);
+template <class A, class B>
+concept CA = requires(A a, B& b) { b = a; };
+template <class A, class B>
+concept CS = requires(A a) { static_cast<B>(a); };
+template <class A, class B>
+concept CI = requires(void (*f)(B), A a) { f(a); };
+template <class T>
+struct W {
+    T t;
+};
+struct K {
+    K(void*);
+};
+template <class T, class A>
+concept CN = requires(A a) { new T(a); };
+int o(void*);
+int o(...);
+int o2(const void*);
+int o2(bool);
+int o3(void*);
+F f0;
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(__is_convertible_to(F, void*));
+    told(__is_constructible(void*, F));
+    told(__is_constructible(void*, F&));
+    told(__is_trivially_constructible(void*, F&));
+    told(__is_trivially_constructible(void*, F));
+    told(__is_trivially_constructible(void*, const F&));
+    told(__is_nothrow_constructible(void*, F));
+    told(__is_assignable(void*&, F));
+    told(__is_assignable(void*&, F&));
+    told(__is_trivially_assignable(void*&, F&));
+    told(__is_trivially_assignable(void*&, const F&));
+    told(__is_nothrow_assignable(void*&, F));
+    told(__is_convertible_to(F, const void*));
+    told(__is_constructible(const void*, F));
+    told(__is_assignable(const void*&, F));
+    told(__is_convertible_to(void(int), void*));
+    told(__is_constructible(void*, void(int)));
+    told(__is_convertible_to(void (&)(int), void*));
+    told(__is_convertible_to(void*, F));
+    told(__is_constructible(F, void*));
+    told(__is_constructible(K, F));
+    told(__is_convertible_to(F, K));
+    told((CA<F, void*>));
+    told((CS<F, void*>));
+    told((CI<F, void*>));
+    told((CN<void*, F>));
+    told(__is_convertible_to(F, volatile void*));
+    told(__is_convertible_to(void (*)() noexcept, void*));
+    told(__is_convertible_to(F*, void*));
+    told(requires { o3(f0); });
+    told(sizeof(int[1 + (requires(F f) { (void*)f; })]));
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

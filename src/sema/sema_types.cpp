@@ -119,6 +119,13 @@ QualType type_array(Sema* s, QualType element, u64 bound, bool incomplete) {
     return make(s, TypeKind::Array, Builtin::None, flags, element, b, 0, nullptr, 0, c);
 }
 
+QualType without_quals(Sema* s, QualType type, u32 remove) {
+    const QualType whole = canonical(s, type);
+    const Type t = type_of(s, whole);
+    if (t.kind != TypeKind::Array) return whole & ~remove;
+    return type_array(s, without_quals(s, t.a, remove), t.b, (t.flags & kTypeIncomplete) != 0);
+}
+
 QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count, u16 flags, u32 d) {
     // The canonical type has no sugar, and no top-level qualifiers on its parameters.
     bool sugared = canonical(s, ret) != ret;
@@ -813,6 +820,7 @@ static void name_tables_begin(Sema* s) {
     s->declared_names_built = true;
     s->declared_names.init(&s->arena, 1 << 12);
     s->declared_first.init(&s->arena, 1 << 12);
+    s->declared_free.init(&s->arena, 1 << 12);
     for (u32 d = 1; d < p->decls.count; ++d) {
         const Decl& decl = p->decls.data[d];
         if (decl.name == 0) continue;
@@ -820,6 +828,8 @@ static void name_tables_begin(Sema* s) {
         if (first == nullptr || decl.tok < *first) s->declared_first.put(decl.name, decl.tok);
         // 2: only variables and parameters of blocks and functions so far; 1: anything else.
         const bool local = declared_in_block(p, decl);
+        // (A friend may be found by the types of a call's arguments, from anywhere.)
+        if (decl.scope == 0 || p->scopes.data[decl.scope].kind != ScopeKind::Class || (decl.flags & kDeclFriend)) s->declared_free.put(decl.name, 1);
         const u32* have = s->declared_names.find(decl.name);
         if (have == nullptr || (!local && *have == 2)) s->declared_names.put(decl.name, local ? 2 : 1);
     }
@@ -830,7 +840,10 @@ static void name_tables_begin(Sema* s) {
             const PpToken& tok = p->toks.data[t];
             depth += tok.kind == Tok::LBrace;
             if (tok.kind == Tok::RBrace && --depth == 0) break;
-            if (tok.kind == Tok::Identifier && tok.reserved == 0) s->declared_names.put(tok.ident, 1);
+            if (tok.kind == Tok::Identifier && tok.reserved == 0) {
+                s->declared_names.put(tok.ident, 1);
+                s->declared_free.put(tok.ident, 1);
+            }
         }
     }
 }
@@ -851,6 +864,12 @@ bool sema_name_is_declared_outside_blocks(Sema* s, u32 ident) {
     if (!sema_name_is_declared(s, ident)) return false;
     const u32* have = s->declared_names.find(ident);
     return have == nullptr || *have != 2;
+}
+
+bool sema_name_only_in_classes(Sema* s, u32 ident) {
+    if (s->p->module_unit != 0) return false;
+    name_tables_begin(s);
+    return s->declared_names.find(ident) != nullptr && s->declared_free.find(ident) == nullptr;
 }
 
 bool sema_name_declared_only_after(Sema* s, u32 ident, u32 tok) {
@@ -927,6 +946,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::BaseNotAccessible: return "a conversion to or from a private or protected base where it is not accessible";
         case DiagCode::AutoWithoutInitializer: return "a variable declared 'auto' has no initializer to deduce its type from";
         case DiagCode::ReturnTypesDiffer: return "this 'return' deduces another type than an earlier one does";
+        case DiagCode::MemberNotCalled: return "a member function is named and not called";
         case DiagCode::NotCaptured: return "a local variable is used in a lambda that does not capture it";
         case DiagCode::ObjectNotAllowed: return "the member function's const, volatile, '&' or '&&' qualifiers do not allow this object";
         case DiagCode::ValueReturnedFromVoid: return "a value is returned from a function that returns none";

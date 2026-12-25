@@ -1,0 +1,158 @@
+using N = decltype(nullptr);
+template <class T>
+T&& dv() noexcept;
+template <class A, class B>
+inline constexpr bool sm = __is_same(A, B);
+struct Emp {};
+struct ft {
+    explicit ft() = default;
+};
+struct ft2 {};
+template <class T, class = void>
+struct isa {
+    enum { v = 0 };
+};
+template <class T>
+struct isa<T, decltype((void)dv<T&>().allocate(1ull), (void)sizeof(typename T::value_type))> {
+    enum { v = 1 };
+};
+template <bool B, class T = int>
+struct ei {};
+template <class T>
+struct ei<true, T> {
+    using type = T;
+};
+template <bool B, class T = int>
+using ei_t = typename ei<B, T>::type;
+template <class T>
+struct al {
+    using value_type = T;
+    T* allocate(unsigned long long);
+};
+template <class T, class = void>
+struct iv {};
+template <class T>
+struct iv<T*> {
+    using t = T;
+};
+template <class T>
+struct ivi {};
+template <class T, class = void>
+struct isi {
+    enum { v = 0 };
+};
+template <class T>
+struct isi<T*> {
+    enum { v = 1 };
+};
+template <class I>
+using ivt = typename iv<I>::t;
+template <class T, class A = al<T>>
+struct dq {
+    dq();
+    explicit dq(const A&);
+    explicit dq(unsigned long long, const A& = A());
+    dq(unsigned long long, const T&, const A&);
+    template <class I, class = ei_t<isi<I>::v>>
+    dq(I, I);
+    template <class I, class = ei_t<isi<I>::v>>
+    dq(I, I, const A&);
+    template <class R>
+    dq(ft2, R&&, const A& = A());
+    dq(const dq&);
+    dq(dq&&);
+};
+template <class I, class A = al<ivt<I>>, class = ei_t<isi<I>::v>, class = ei_t<isa<A>::v>>
+dq(I, I) -> dq<ivt<I>, A>;
+template <class I, class A, class = ei_t<isi<I>::v>, class = ei_t<isa<A>::v>>
+dq(I, I, A) -> dq<ivt<I>, A>;
+template <class T>
+struct rg {
+    T* begin();
+    T* end();
+};
+template <class R, class A = al<int>, class = ei_t<isa<A>::v>>
+dq(ft2, R&&, A = A()) -> dq<int, A>;
+template <template <class...> class C, class... A, class = decltype(C(dv<A>()...))>
+long sa(int);
+template <template <class...> class C, class... A>
+char sa(...);
+template <template <class...> class C, class... A>
+inline constexpr bool aw = sizeof(sa<C, A...>(0)) == 1;
+template <class T, class = decltype(dq(dv<T>(), dv<T>(), Emp{}))>
+long sb(int);
+template <class T>
+char sb(...);
+using vf = void();
+template <class A, class B>
+concept cvt = __is_convertible(A, B) && requires { static_cast<B>(dv<A>()); };
+struct ITC {
+    ITC(const ITC&) = default;
+    ITC(ITC&&) = default;
+    ITC(int) {}
+};
+struct NCY {
+    NCY(int) {}
+    NCY(const NCY&) = delete;
+    NCY& operator=(const NCY&) = delete;
+};
+struct Dft {
+    Dft() = default;
+};
+struct AlC {
+    AlC(const AlC&);
+    template <class... A>
+    AlC(A&&...);
+};
+
+template <class A, class B>
+struct pr {
+    A a;
+    B b;
+    pr(const pr&) = default;
+    pr(pr&&) = default;
+    template <class U, class V, ei_t<__is_constructible(A, const U&) && __is_constructible(B, const V&)> = 0>
+    explicit(!__is_convertible(const U&, A) || !__is_convertible(const V&, B)) pr(const pr<U, V>&);
+};
+template <class T>
+void eat(T);
+template <class T, class... A>
+auto tci(int) -> decltype(eat<T>({dv<A>()...}), true);
+template <class T, class... A>
+long tci(...);
+template <class T, class... A>
+inline constexpr bool tc = sm<decltype(tci<T, A...>(0)), bool>;
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told((aw<dq, int*, int*>));
+    told((aw<dq, int*, int*, al<int>>));
+    told((aw<dq, Emp, Emp>));
+    told((aw<dq, al<int>>));
+    told((aw<dq, ft2, rg<int>>));
+    told((aw<dq, ft2, rg<int>, al<int>>));
+    told((aw<dq, int, int>));
+    told((cvt<vf, vf*>));
+    told((cvt<vf&, vf*>));
+    told((cvt<vf, vf&>));
+    told(cvt<vf, void (&&)()>);
+    told((cvt<N, bool>));
+    told((cvt<int, vf>));
+    told((cvt<const int[3], const int*>));
+    told(cvt<int(&)[2], int*>);
+    told((cvt<N, const N>));
+    told((tc<pr<ITC, int>, const pr<int, int>&>));
+    told((tc<pr<NCY, int>, const pr<int, int>&>));
+    told((tc<pr<NCY, int>, const pr<NCY, int>&>));
+    told((tc<pr<ITC, int>, pr<ITC, int>&>));
+    told(__is_constructible(pr<NCY, int>, const pr<NCY, int>&));
+    told((tc<pr<int, NCY>, const pr<int, int>&>));
+    told((tc<pr<int&, int>, const pr<int&, int>&>));
+    told((tc<pr<int&&, int>, const pr<int&&, int>&>));
+    told(__is_constructible(pr<int&&, int>, const pr<int&&, int>&));
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

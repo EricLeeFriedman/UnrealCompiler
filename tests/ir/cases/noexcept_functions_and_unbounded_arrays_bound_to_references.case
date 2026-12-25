@@ -1,0 +1,102 @@
+template <class T>
+T&& dv() noexcept;
+template <class A, class B>
+concept sc = requires { static_cast<B>(dv<A>()); };
+template <class A, class B>
+concept cc = requires { (B)(dv<A>()); };
+template <class B>
+void eat(B);
+template <class A, class B>
+concept im = requires { eat<B>(dv<A>()); };
+template <class A, class B>
+concept cs = requires { B(dv<A>()); };
+using F = void();
+using NF = void() noexcept;
+struct S {
+    void f();
+    void g() noexcept;
+};
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(__is_convertible(NF, F&));
+    told((sc<NF, F&>));
+    told((cc<NF, F&>));
+    told((im<NF, F&>));
+    told(__is_constructible(F&, NF));
+    told(__is_convertible(NF&, F&));
+    told((sc<NF&, F&>));
+    told((cc<NF&, F&>));
+    told((im<NF&, F&>));
+    told(__is_constructible(F&, NF&));
+    told(__is_convertible(NF&, F&&));
+    told((sc<NF&, F&&>));
+    told((cc<NF&, F&&>));
+    told((im<NF&, F&&>));
+    told(__is_constructible(F&&, NF&));
+    told(__is_convertible(F&, NF&));
+    told((im<F&, NF&>));
+    told(__is_constructible(NF&, F&));
+    told(__is_convertible(F&, NF&&));
+    told((im<F&, NF&&>));
+    told(__is_constructible(NF&&, F&));
+    told(__is_convertible(NF&, F*));
+    told((sc<NF&, F*>));
+    told((cc<NF&, F*>));
+    told((im<NF&, F*>));
+    told(__is_constructible(F*, NF&));
+    told(__is_convertible(F&, NF*));
+    told((im<F&, NF*>));
+    told(__is_convertible(NF*, F*));
+    told((sc<NF*, F*>));
+    told((cc<NF*, F*>));
+    told((im<NF*, F*>));
+    told(__is_constructible(F*, NF*));
+    told(__is_convertible(F*, NF*));
+    told((im<F*, NF*>));
+    told(__is_constructible(NF*, F*));
+    told(__is_convertible(NF*&, F* const&));
+    told((sc<NF*&, F* const&>));
+    told((cc<NF*&, F* const&>));
+    told((im<NF*&, F* const&>));
+}
+static void part1() {
+    told(__is_constructible(F* const&, NF*&));
+    told(__is_convertible(NF*&, F*&));
+    told((sc<NF*&, F*&>));
+    told((im<NF*&, F*&>));
+    told(__is_constructible(F*&, NF*&));
+    told(__is_convertible(void(S::*)() noexcept, void(S::*)()));
+    told(sc<void (S::*)() noexcept, void (S::*)()>);
+    told(cc<void (S::*)() noexcept, void (S::*)()>);
+    told(im<void (S::*)() noexcept, void (S::*)()>);
+    told(__is_constructible(void(S::*)(), void(S::*)() noexcept));
+    told(__is_convertible(void(S::*)(), void(S::*)() noexcept));
+    told(im<void (S::*)(), void (S::*)() noexcept>);
+    told(__is_constructible(void(S::*)() noexcept, void(S::*)()));
+    told(__is_convertible(NF&, const F&));
+    told((sc<NF&, const F&>));
+    told((cc<NF&, const F&>));
+    told((im<NF&, const F&>));
+    told(__is_constructible(const F&, NF&));
+    told(__is_convertible(int(&)[3], int(&)[]));
+    told(sc<int(&)[3], int(&)[]>);
+    told(cc<int(&)[3], int(&)[]>);
+    told(im<int(&)[3], int(&)[]>);
+    told(__is_constructible(int(&)[], int(&)[3]));
+    told(__is_convertible(int(&)[], int(&)[3]));
+    told(sc<int(&)[], int(&)[3]>);
+    told(im<int(&)[], int(&)[3]>);
+    told(__is_constructible(int(&)[3], int(&)[]));
+    told(__is_convertible(int(&)[3], const int(&)[3]));
+    told(sc<int(&)[3], const int(&)[3]>);
+    told(cc<int(&)[3], const int(&)[3]>);
+    told(im<int(&)[3], const int(&)[3]>);
+    told(__is_constructible(const int(&)[3], int(&)[3]));
+}
+int run() {
+    part0();
+    part1();
+    return static_cast<int>(answers);
+}

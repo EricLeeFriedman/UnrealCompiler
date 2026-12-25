@@ -3027,6 +3027,9 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
                     NameInfo n = {};
                     ok = parse_name(p, &n, kNameNoGuess);
                     if (!ok) break;
+                    // (One with no name is declared at the last token of its constraint, "template <C<A>>": which is the current one
+                    // where its '>' was split off a ">>".)
+                    first_tok = (cur(p).flags & kPpSplitGreater) ? p->pos : p->pos - 1;
                 } else {
                     bump(p);
                 }

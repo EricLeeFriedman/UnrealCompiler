@@ -47,7 +47,7 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %m1, i64 8, i1 false)
   %t9 = load i64, ptr %m0, align 4
   %t10 = load ptr, ptr %v39, align 8
-  call void @"??$sort26@V<lambda_2_1>@?1??nested26@@YAHAEBUWeights26@@@Z@@@YAXPEAHV<lambda_2_1>@?1??nested26@@YAHAEBUWeights26@@@Z@@Z"(ptr %t10, i64 %t9)
+  call void @"??$sort26@V<lambda_2_3a33c435cd385b45>@?1??nested26@@YAHAEBUWeights26@@@Z@@@YAXPEAHV<lambda_2_3a33c435cd385b45>@?1??nested26@@YAHAEBUWeights26@@@Z@@Z"(ptr %t10, i64 %t9)
   ret void
 }
 
@@ -224,7 +224,7 @@ L0:
 
 $"??AWeights26@@QEBAHH@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$sort26@V<lambda_2_1>@?1??nested26@@YAHAEBUWeights26@@@Z@@@YAXPEAHV<lambda_2_1>@?1??nested26@@YAHAEBUWeights26@@@Z@@Z"(ptr %a0, i64 %a1) comdat {
+define linkonce_odr dso_local void @"??$sort26@V<lambda_2_3a33c435cd385b45>@?1??nested26@@YAHAEBUWeights26@@@Z@@@YAXPEAHV<lambda_2_3a33c435cd385b45>@?1??nested26@@YAHAEBUWeights26@@@Z@@Z"(ptr %a0, i64 %a1) comdat {
 L0:
   %m0 = alloca [8 x i8], align 4
   %v24 = alloca ptr, align 8
@@ -235,7 +235,7 @@ L0:
   store i64 %a1, ptr %v25, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %v25, i64 8, i1 false)
   %t0 = load i64, ptr %m0, align 4
-  call void @"??$wrap26@V<lambda_2_1>@?1??nested26@@YAHAEBUWeights26@@@Z@@@YA?AU?$Wrap26@V<lambda_2_1>@?1??nested26@@YAHAEBUWeights26@@@Z@@@V<lambda_2_1>@?1??nested26@@YAHAEBUWeights26@@@Z@@Z"(ptr sret([8 x i8]) align 4 %v28, i64 %t0)
+  call void @"??$wrap26@V<lambda_2_3a33c435cd385b45>@?1??nested26@@YAHAEBUWeights26@@@Z@@@YA?AU?$Wrap26@V<lambda_2_3a33c435cd385b45>@?1??nested26@@YAHAEBUWeights26@@@Z@@@V<lambda_2_3a33c435cd385b45>@?1??nested26@@YAHAEBUWeights26@@@Z@@Z"(ptr sret([8 x i8]) align 4 %v28, i64 %t0)
   %t1 = load ptr, ptr %v24, align 8
   %t2 = sext i32 0 to i64
   %t3 = mul i64 %t2, 4
@@ -244,7 +244,7 @@ L0:
   %t6 = sext i32 1 to i64
   %t7 = mul i64 %t6, 4
   %t8 = getelementptr inbounds i8, ptr %t5, i64 %t7
-  %t9 = call zeroext i1 @"??R?$Wrap26@V<lambda_2_1>@?1??nested26@@YAHAEBUWeights26@@@Z@@@QEBA_NAEAH0@Z"(ptr %v28, ptr %t8, ptr %t4)
+  %t9 = call zeroext i1 @"??R?$Wrap26@V<lambda_2_3a33c435cd385b45>@?1??nested26@@YAHAEBUWeights26@@@Z@@@QEBA_NAEAH0@Z"(ptr %v28, ptr %t8, ptr %t4)
   br i1 %t9, label %L1, label %L2
 L1:
   %t10 = load ptr, ptr %v24, align 8
@@ -274,7 +274,7 @@ L2:
   ret void
 }
 
-$"??$sort26@V<lambda_2_1>@?1??nested26@@YAHAEBUWeights26@@@Z@@@YAXPEAHV<lambda_2_1>@?1??nested26@@YAHAEBUWeights26@@@Z@@Z" = comdat any
+$"??$sort26@V<lambda_2_3a33c435cd385b45>@?1??nested26@@YAHAEBUWeights26@@@Z@@@YAXPEAHV<lambda_2_3a33c435cd385b45>@?1??nested26@@YAHAEBUWeights26@@@Z@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0Obj26@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
 L0:
@@ -382,7 +382,7 @@ L1:
 
 $"??1Obj26@@QEAA@XZ" = comdat any
 
-define linkonce_odr dso_local void @"??$wrap26@V<lambda_2_1>@?1??nested26@@YAHAEBUWeights26@@@Z@@@YA?AU?$Wrap26@V<lambda_2_1>@?1??nested26@@YAHAEBUWeights26@@@Z@@@V<lambda_2_1>@?1??nested26@@YAHAEBUWeights26@@@Z@@Z"(ptr sret([8 x i8]) align 4 %ret, i64 %a0) comdat {
+define linkonce_odr dso_local void @"??$wrap26@V<lambda_2_3a33c435cd385b45>@?1??nested26@@YAHAEBUWeights26@@@Z@@@YA?AU?$Wrap26@V<lambda_2_3a33c435cd385b45>@?1??nested26@@YAHAEBUWeights26@@@Z@@@V<lambda_2_3a33c435cd385b45>@?1??nested26@@YAHAEBUWeights26@@@Z@@Z"(ptr sret([8 x i8]) align 4 %ret, i64 %a0) comdat {
 L0:
   %v20 = alloca [8 x i8], align 4
   store i64 %a0, ptr %v20, align 4
@@ -391,9 +391,9 @@ L0:
   ret void
 }
 
-$"??$wrap26@V<lambda_2_1>@?1??nested26@@YAHAEBUWeights26@@@Z@@@YA?AU?$Wrap26@V<lambda_2_1>@?1??nested26@@YAHAEBUWeights26@@@Z@@@V<lambda_2_1>@?1??nested26@@YAHAEBUWeights26@@@Z@@Z" = comdat any
+$"??$wrap26@V<lambda_2_3a33c435cd385b45>@?1??nested26@@YAHAEBUWeights26@@@Z@@@YA?AU?$Wrap26@V<lambda_2_3a33c435cd385b45>@?1??nested26@@YAHAEBUWeights26@@@Z@@@V<lambda_2_3a33c435cd385b45>@?1??nested26@@YAHAEBUWeights26@@@Z@@Z" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??R?$Wrap26@V<lambda_2_1>@?1??nested26@@YAHAEBUWeights26@@@Z@@@QEBA_NAEAH0@Z"(ptr %this, ptr %a0, ptr %a1) comdat {
+define linkonce_odr dso_local zeroext i1 @"??R?$Wrap26@V<lambda_2_3a33c435cd385b45>@?1??nested26@@YAHAEBUWeights26@@@Z@@@QEBA_NAEAH0@Z"(ptr %this, ptr %a0, ptr %a1) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v16 = alloca ptr, align 8
@@ -410,7 +410,7 @@ L0:
   ret i1 %t5
 }
 
-$"??R?$Wrap26@V<lambda_2_1>@?1??nested26@@YAHAEBUWeights26@@@Z@@@QEBA_NAEAH0@Z" = comdat any
+$"??R?$Wrap26@V<lambda_2_3a33c435cd385b45>@?1??nested26@@YAHAEBUWeights26@@@Z@@@QEBA_NAEAH0@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$call26@V<lambda_1>@?1???$pass26@V<lambda_1>@?2??holds26@@YAHXZ@@@YAHV1?2??holds26@@YAHXZ@@Z@@@YAHV<lambda_1>@?1???$pass26@V<lambda_1>@?2??holds26@@YAHXZ@@@YAHV0?2??holds26@@YAHXZ@@Z@@Z"(ptr %a0) comdat {
 L0:

@@ -1,0 +1,60 @@
+template <class T>
+T&& dv() noexcept;
+struct MO {
+    MO(MO&&) = default;
+    MO(const MO&) = delete;
+};
+struct M2 {
+    M2(M2&&) = default;
+};
+struct M3 {
+    M3(const M3&) = delete;
+};
+struct M4 {
+    MO a;
+};
+struct M5 {
+    M5(M5&&) = default;
+    M5(const M5&) = delete;
+    M5(int);
+};
+template <class T>
+void eat(T);
+template <class T, class A>
+auto t2(int) -> decltype(eat<T>({dv<A>()}), true);
+template <class T, class A>
+long t2(...);
+template <class T, class... A>
+auto t3(int) -> decltype(eat<T>({dv<A>()...}), true);
+template <class T, class... A>
+long t3(...);
+template <class T, class... A>
+concept t4 = requires { eat<T>({dv<A>()...}); };
+template <class T, class... A>
+auto t5(int) -> decltype(eat<T>({dv<A>()...}), true);
+template <class T, class... A>
+char (&t5(...))[7];
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(sizeof(t2<MO, const MO&>(0)));
+    told(sizeof(t2<M5, const M5&>(0)));
+    told(sizeof(t2<M3, const M3&>(0)));
+    told(sizeof(t2<M4, const M4&>(0)));
+    told(sizeof(t2<M5, M5>(0)));
+    told(sizeof(t3<MO, const MO&>(0)));
+    told(sizeof(t3<M5, const M5&>(0)));
+    told(sizeof(t3<M3, const M3&>(0)));
+    told(sizeof(t3<M4, const M4&>(0)));
+    told(sizeof(t3<M5, M5>(0)));
+    told(sizeof(t5<MO, const MO&>(0)));
+    told(sizeof(t5<M3, const M3&>(0)));
+    told((t4<MO, const MO&>));
+    told((t4<M3, const M3&>));
+    told((t4<M4, const M4&>));
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

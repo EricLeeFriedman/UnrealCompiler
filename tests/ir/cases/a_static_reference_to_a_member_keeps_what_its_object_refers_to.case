@@ -1,0 +1,25 @@
+// "static const T& s = R{make().a, x}.m;": the R lasts as long as s does, and so what its reference member is bound to by the
+// braces, a part of a temporary too.
+int h;
+void log(int a) { h = h * 31 + a; }
+struct T {
+    int v;
+    T(int x) : v(x) { log(v); }
+    ~T() { v = 0; log(40); }
+};
+struct P { T a; T b; };
+struct R { const T& r; T m; };
+struct O { const R& inner; T n; };
+P make(int n) { return P{T(n), T(n + 1)}; }
+int look(int k) {
+    static const T& s = R{make(1).a, T(3)}.m;
+    static const R& whole = R{make(4).b, T(6)};
+    static const T& deep = O{R{make(7).a, T(9)}, T(10)}.n;
+    log(50);
+    return s.v * 100 + whole.r.v * 10 + deep.v + k;
+}
+int run() {
+    log(look(0));
+    log(look(1));
+    return h;
+}

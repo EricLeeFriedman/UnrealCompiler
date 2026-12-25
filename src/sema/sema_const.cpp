@@ -514,6 +514,8 @@ static bool floating_of_text(Sema* s, Str text, Value* out) {
 bool is_closure_value(const Sema* s, const Value& v);
 bool is_record_value(const Sema* s, const Value& v);
 
+static bool plain_base_offset(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth);
+
 // A pointer to a data member: its `bits` are the member's offset, and all ones where it is null, whatever its class makes of
 // null in memory (see null_data_member_is_zero).
 bool data_member_value(const Sema* s, const Value& v) {
@@ -798,6 +800,21 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         // for "int (M::*)[2]"): itself (a data member's offset, or a null one).
         *ok = true;
         return v;
+    }
+    if (c.kind == TypeKind::MemberPointer && canonical_type(s, c.a).kind != TypeKind::Function && v.object == 0 && data_member_value(s, v) && is_true(s, v)) {
+        // A base's data member as one of a derived class, "constexpr int D::* m = &B::b;": the offset grows by where the base is.
+        const Type from = canonical_type(s, v.type);
+        Why why = Why::None;
+        Sema* laying = const_cast<Sema*>(s);  // (a class is laid out when first asked for)
+        const RecordLayout* base = sema_type_layout(laying, canonical(s, from.b) & ~kQualMask, &why);
+        const RecordLayout* derived = sema_type_layout(laying, canonical(s, c.b) & ~kQualMask, &why);
+        u64 offset = 0;
+        if (base != nullptr && derived != nullptr && same_but_qualifiers(s, from.a, c.a) && plain_base_offset(laying, derived, base, &offset, 0)) {
+            *ok = true;
+            Value moved = make_value(v.bits + offset, 64, false);
+            moved.type = type_of(s, t).canonical;
+            return moved;
+        }
     }
     if (c.kind == TypeKind::MemberPointer && null_constant(s, v)) {
         *ok = true;
@@ -1150,6 +1167,8 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
             if (!named) return 0;
             DeclKind kind = s->p->decls.data[found].kind;
             if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate) return 0;
+            // (Not with template arguments written, "f<A, B>()", which are not read here: a pack of them would be taken as empty.)
+            if (kind == DeclKind::FunctionTemplate && tok_is(s, callee.tok + 1, Tok::Less)) return 0;
             Expr args[8] = {};
             u32 argc = 0;
             for (u32 arg = callee.next; arg != 0; arg = s->p->nodes.data[arg].next) {
@@ -4828,10 +4847,23 @@ static bool construct_base(Eval* e, QualType base_type, u32 mi, u32 base_slot, u
     return construct_base_from(e, base_type, args, typed, argc, base_slot, depth);
 }
 
+// Whether a base of class `type`, or an object handed on to another constructor, is given a temporary of its own class,
+// "B(B(4))", that a constructor written copies or moves: it is not made in place as other objects are (CWG 2403).
+static bool copied_from_temporary(Sema* s, QualType type, const Expr* typed, u32 argc) {
+    return argc == 1 && typed[0].type != 0 && typed[0].category == kPrvalue && ((canonical(s, typed[0].type) ^ canonical(s, type)) & ~kQualMask) == 0 &&
+           copies_by_constructor(s, type);
+}
+
 // Base `base_type` of the object a constructor makes, at `base_slot` of it: made by the
 // constructor that takes `args`, and copied into place.
 static bool construct_base_from(Eval* e, QualType base_type, const Value* args, const Expr* typed, u32 argc, u32 base_slot, u32 depth) {
     Value made = {};
+    Expr temporary = {};
+    if (copied_from_temporary(e->s, base_type, typed, argc)) {
+        temporary = typed[0];
+        temporary.category = kXvalue;
+        typed = &temporary;
+    }
     if (!construct(e, base_type, args, typed, argc, &made, depth + 1)) return false;
     Value part = e->this_value;
     part.bits += base_slot;
@@ -5293,6 +5325,7 @@ static bool construct_delegated(Eval* e, QualType record, u32 mi, u32 depth) {
     }
     Value made = {};
     e->made_from_places = places;
+    if (ok && copied_from_temporary(s, record, typed, argc)) typed[0].category = kXvalue;
     ok = ok && construct(e, record, args, typed, argc, &made, depth + 1);
     e->made_from_places = nullptr;
     temp_end(temp);
@@ -7280,6 +7313,9 @@ static bool no_this_here(Sema* s, u32 of) {
     const Decl& d = p->decls.data[of];
     // (A concept's definition, "requires { typename C<T::size()>; }", has no object either.)
     if (d.kind == DeclKind::Class || d.kind == DeclKind::ClassTemplate || d.kind == DeclKind::Concept) return true;
+    // (Nor have a variable's or an alias's template and what a specialization of it requires.)
+    if (d.kind == DeclKind::VarTemplate || d.kind == DeclKind::AliasTemplate) return true;
+    if (d.kind == DeclKind::Var) return !(d.flags & kDeclLocal);
     if (d.kind != DeclKind::Function) return false;
     if (p->scopes.data[d.scope].kind != ScopeKind::Class || (d.flags & kDeclFriend)) return p->scopes.data[d.scope].kind == ScopeKind::Namespace;
     return is_static_member(s, of);
@@ -11819,7 +11855,11 @@ int param_constraint_holds(Sema* s, u32 param, const TArg& argument, Env env) {
     // "template <C T>" and "template <C<A> T>": the concept's name is what stands before the
     // parameter's name, or before the arguments written for it.
     // (Or before the "auto" a parameter was invented for, "C auto x".)
-    u32 end = d.name != 0 || kw_at(s, d.tok) == Kw::auto_ ? d.tok : d.tok + 1;
+    return constraint_before_holds(s, d.name != 0 || kw_at(s, d.tok) == Kw::auto_ ? d.tok : d.tok + 1, argument, env);
+}
+
+int constraint_before_holds(Sema* s, u32 end, const TArg& argument, Env env) {
+    const Parser* p = s->p;
     if (end == 0) return -1;
     u32 last = end - 1;
     if (tok_is(s, last, Tok::Ellipsis) && last > 0) --last;
@@ -11830,6 +11870,7 @@ int param_constraint_holds(Sema* s, u32 param, const TArg& argument, Env env) {
         // whose ">>" closes both).
         for (u32 tok = last, steps = 0; tok > 0 && steps < 256; --tok, ++steps) {
             if (!tok_is(s, tok, Tok::Less)) continue;
+            if (kw_at(s, tok - 1) == Kw::template_) break;  // (the head's own, "template <C<A>>")
             u32 after = skip_template_args(s, tok);
             if (after == last || after == last + 1) less = tok;
         }
@@ -11997,12 +12038,33 @@ bool eval_node_converted(Sema* s, u32 node, Env env, Value* out, Why* why) {
     return false;
 }
 
+// "&C::operator+", "&C::operator int": the member function of class C the name is of.
+static bool operator_member_named(Sema* s, const Node& n, Env env, u32* decl, u32* inst, bool* conversion) {
+    if (n.extra == 0 || n.extra == n.tok) return false;
+    u32 end = n.tok;
+    while (end > n.extra && !tok_is(s, end - 1, Tok::ColonColon)) --end;
+    if (end <= n.extra + 1) return false;
+    const u32 ident = operator_name_at(s, n.tok);
+    *conversion = ident == 0 && kw_at(s, end) == Kw::operator_ && n.tok >= end && n.tok - end <= 8 && operator_name_at(s, end) == 0;
+    if (ident == 0 && !*conversion) return false;
+    QualType type = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, n.extra, end - 1, env, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record) return false;
+    if (*conversion) return conversion_written(s, env, end, Entity{c.a, c.d}, decl, inst);
+    return lookup_in_class(s, c.a, c.d, ident, decl, inst, &why, 0) == Found::Yes;
+}
+
 bool overloads_arg(Sema* s, u32 node, Env env, TArg* out) {
     const Parser* p = s->p;
+    bool address_of = false;
     for (u32 steps = 0; node != 0 && steps < 4; ++steps) {
         const Node& at = p->nodes.data[node];
         bool around = (at.kind == NodeKind::Paren || (at.kind == NodeKind::Unary && static_cast<Tok>(at.op) == Tok::Amp)) && at.first != 0;
         if (!around) break;
+        if (at.kind == NodeKind::Unary) address_of = true;
         node = at.first;
     }
     if (node == 0 || p->nodes.data[node].kind != NodeKind::Name) return false;
@@ -12011,7 +12073,13 @@ bool overloads_arg(Sema* s, u32 node, Env env, TArg* out) {
     Eval e = {s, env, Why::None, nullptr, 0};
     u32 decl = 0;
     u32 inst = 0;
-    if (!resolve_name(&e, n, &decl, &inst) || decl == 0) return false;
+    bool conversion = false;
+    // ("&C::operator+" of several: no plain name to look up.)
+    if (address_of && operator_member_named(s, n, env, &decl, &inst, &conversion)) {
+        if (conversion) return false;
+    } else if (!resolve_name(&e, n, &decl, &inst) || decl == 0) {
+        return false;
+    }
     if (p->decls.data[decl].kind == DeclKind::FunctionTemplate || (p->decls.data[decl].kind == DeclKind::Function && (p->decls.data[decl].flags & kDeclTemplated))) {
         // (A template among them, "template <A1, A2> static auto Atan2(A1, A2)" beside the
         // float and double ones: one of those that are not templates stands for the set.)
@@ -12188,6 +12256,18 @@ bool overload_of_type(Sema* s, TArg set, QualType target, bool member, TArg* out
     return true;
 }
 
+// A pointer to the conversion function `decl`, whose type has no result of its own: it gives what
+// the function converts to.
+static bool conversion_member_arg(Sema* s, u32 decl, u32 inst, TArg* out) {
+    if (s->p->decls.data[decl].kind != DeclKind::Function || !member_function_arg(s, decl, inst, out)) return false;
+    const QualType to = conversion_target(s, decl, inst);
+    const Type pointer = canonical_type(s, out->type);
+    const Type function = canonical_type(s, pointer.a);
+    if (to == 0 || is_unresolved(s, to) || function.kind != TypeKind::Function) return false;
+    out->type = type_member_pointer(s, type_function(s, to, nullptr, 0, function.flags), pointer.b);
+    return true;
+}
+
 bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth) { return function_address_to(s, node, env, 0, out, depth); }
 
 bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out, u32 depth) {
@@ -12206,7 +12286,11 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
     Eval e = {s, env, Why::None, nullptr, 0};
     u32 decl = 0;
     u32 inst = 0;
-    if (!resolve_name(&e, n, &decl, &inst) || decl == 0) {
+    bool conversion = false;
+    if (address_of && operator_member_named(s, n, env, &decl, &inst, &conversion)) {
+        // ("&C::operator T" names one function of its several.)
+        if (conversion) return conversion_member_arg(s, decl, inst, out);
+    } else if (!resolve_name(&e, n, &decl, &inst) || decl == 0) {
         // (A member of a class that is no template, named in that class's own body before it
         // is complete, "&UStruct::SuperStruct": the one the parser found.)
         u32 found = n.ref;

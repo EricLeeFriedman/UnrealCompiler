@@ -1,0 +1,57 @@
+// A reference member set in braces to a temporary through a cast, as its base or to its member: the temporary lasts as long as the
+// variable, a global, a static one or a local one.
+static unsigned seen = 0;
+static void note(int what) { seen = seen * 31 + what; }
+struct P {
+    int v;
+    P(int x) : v(x) { note(v); }
+    ~P() {
+        note(v + 1000);
+        v = -1;
+    }
+};
+struct Q : P {
+    int w = 1;
+    Q(int x) : P(x), w(x * 2) {}
+};
+struct R {
+    const P& r;
+    int k;
+};
+struct S {
+    R a;
+    const int& i;
+};
+R g1{static_cast<const P&>(P(1)), 1};
+R g2{(const P&)P(2), 1};
+R g3{static_cast<P&&>(P(3)), 1};
+R g4{Q(5), 1};
+R g5{static_cast<const Q&>(Q(6)), 1};
+S g6{{static_cast<const P&>(P(7)), 1}, P(8).v};
+S g7{{P(9), 1}, static_cast<const Q&>(Q(10)).w};
+R g8[2] = {{(const P&)P(11), 1}, {(P&&)P(12), 2}};
+R g9{(0, P(13)), 1};
+const R& g10 = R{static_cast<const P&>(P(14)), 1};
+int run() {
+    const int globals[] = {g1.r.v, g2.r.v, g3.r.v, g4.r.v, g5.r.v, g6.a.r.v, g6.i, g7.a.r.v, g7.i, g8[0].r.v, g8[1].r.v, g9.r.v, g10.r.v};
+    for (int each : globals) note(each);
+    {
+        R a{static_cast<const P&>(P(21)), 1};
+        R b{Q(22), 1};
+        S c{{static_cast<P&&>(P(24)), 1}, static_cast<const Q&>(Q(25)).w};
+        R d[2] = {{(const P&)P(26), 1}, {(P&&)P(27), 2}};
+        R* made = new R{static_cast<const P&>(P(29)), 1};
+        note(a.r.v + b.r.v + c.a.r.v + c.i + d[0].r.v + d[1].r.v + made->k);
+        delete made;
+    }
+    static R a{static_cast<const P&>(P(31)), 1};
+    static R b{Q(32), 1};
+    static S c{{static_cast<P&&>(P(34)), 1}, static_cast<const Q&>(Q(35)).w};
+    static R d[2] = {{(const P&)P(36), 1}, {(P&&)P(37), 2}};
+    static const R& e = R{static_cast<const P&>(P(40)), 1};
+    static const int& f = static_cast<const Q&>(Q(41)).w;
+    static int ended = R{P(42), 1}.r.v;
+    const int statics[] = {a.r.v, b.r.v, c.a.r.v, c.i, d[0].r.v, d[1].r.v, e.r.v, f, ended};
+    for (int each : statics) note(each);
+    return static_cast<int>(seen);
+}

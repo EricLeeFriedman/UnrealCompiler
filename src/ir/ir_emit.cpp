@@ -9502,7 +9502,9 @@ static bool is_arithmetic_scalar(Scalar sc) {
 }
 
 // "static_cast<const unsigned&>(an int)", or to "long long&&", also as a C cast and as "R(x)" and "R{x}" of a reference type R: the
-// value goes in a temporary of the type. Integer, bool and floating types only, which are never reference-related.
+// value goes in a temporary of the type. Integers, bools and floating numbers, which are never reference-related, and a
+// pointer that converts to another one, "(const void* const&)base": to "void*", to a base's (at its offset), from an array
+// or a function, or a pointer to a member of a base's to one of the class's; or a pointer that converts to bool.
 static bool static_cast_makes_temporary(Emit* e, u32 node, QualType from, const Expr& typed) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
@@ -9517,7 +9519,19 @@ static bool static_cast_makes_temporary(Emit* e, u32 node, QualType from, const 
         const Type source = canonical_type(s, from);
         if (canonical_type(s, to).kind == TypeKind::Enum || (source.kind == TypeKind::Enum && expr_is_scoped_enum(s, source))) return false;
     }
-    return takes && from != to && is_arithmetic_scalar(scalar_of(s, from)) && is_arithmetic_scalar(scalar_of(s, to));
+    if (!takes || from == to) return false;
+    if (is_arithmetic_scalar(scalar_of(s, from)) && is_arithmetic_scalar(scalar_of(s, to))) return true;
+    const TypeKind target = canonical_type(s, to).kind;
+    const TypeKind source = canonical_type(s, from).kind;
+    const bool asks_null = scalar_of(s, to).kind == kBool && (source == TypeKind::Pointer || source == TypeKind::MemberPointer || source == TypeKind::Array);
+    if (target != TypeKind::Pointer && target != TypeKind::MemberPointer && !asks_null) return false;
+    if (source == TypeKind::Record || source == TypeKind::Enum) return false;  // (by a conversion function, below)
+    // (Types that differ in qualifiers only are bound as they are. A cast that no implicit conversion does, to a derived
+    // class's or to an unrelated one, is a reinterpret_cast of the object.)
+    Expr given = {};
+    given.type = from;
+    given.category = kLvalue;
+    return !similar_types(s, from, to) && expr_converts(s, given, to) == 1;
 }
 
 // Whether `node`, through parentheses and on the right of a comma, is such a cast.
@@ -20305,7 +20319,17 @@ Val cast_expr(Emit* e, u32 node) {
             u32 align = 0;
             Why why = Why::None;
             if (!sema_size_align(s, to, &size, &align, &why)) return fail(e, "a static_cast to a reference to another type");
-            Val value = convert(e, load(e, object), to, true);
+            Val operand_value = {};
+            const TypeKind source = canonical_type(s, from).kind;
+            if (source == TypeKind::Array || source == TypeKind::Function) {
+                // (The address of the array's first element, or of the function.)
+                operand_value.text = object.text;
+                operand_value.type = type_pointer(s, source == TypeKind::Array ? canonical_type(s, from).a : from);
+                operand_value.scalar = scalar_of(s, operand_value.type);
+            } else {
+                operand_value = load(e, object);
+            }
+            Val value = convert(e, operand_value, to, true);
             if (e->why != nullptr) return Val{};
             // (Bound in a static variable's initializer, it lasts as long as that: the module's.)
             v.text = e->static_members.len != 0 ? static_member_temporary(e, size, align) : temp_slot(e, static_cast<u32>(size), align);
@@ -32803,6 +32827,20 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
             wide.kind = kInt;
             wide.bits = 64;
             u64 address = constant_bits(value, wide);
+            // ("B* b = (D*)16;": converted to the base's pointer, at its place in the object. A null one stays null.)
+            const Expr made = body_expr(&e->typer, cast);
+            const Type mc = made.type != 0 && !is_unresolved(s, made.type) ? canonical_type(s, made.type) : Type{};
+            const Type wanted = canonical_type(s, type);
+            if (address != 0 && mc.kind == TypeKind::Pointer && wanted.kind == TypeKind::Pointer) {
+                const QualType derived = canonical(s, mc.a) & ~kQualMask;
+                const QualType base = canonical(s, wanted.a) & ~kQualMask;
+                if (derived != base && canonical_type(s, derived).kind == TypeKind::Record && canonical_type(s, base).kind == TypeKind::Record) {
+                    u64 base_at = 0;
+                    bool down = false;
+                    if (in_virtual_base(s, derived, base)) return false;
+                    if (class_offset(s, derived, base, &base_at, &down) && !down) address += base_at;
+                }
+            }
             for (u32 i = 0; i < bytes; ++i) image->bytes[offset + i] = static_cast<u8>(address >> (8 * i));
             return true;
         }

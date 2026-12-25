@@ -9175,7 +9175,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             NodeKind init_kind = d.init != 0 ? p->nodes.data[d.init].kind : NodeKind::None;
             bool plain_init = d.init != 0 && init_kind != NodeKind::ParenInit && init_kind != NodeKind::InitList;
             const RecordLayout* layout = sc.kind == kNone ? plain_layout(s, declared) : nullptr;
-            bool number = sc.kind == kVector || sc.kind == kInt || sc.kind == kFloat || sc.kind == kBool || sc.kind == kPointer;
+            // (A pointer to member is a value too: "constexpr int (D::*F)() const = &B::f;".)
+            bool number = sc.kind == kVector || sc.kind == kInt || sc.kind == kFloat || sc.kind == kBool || sc.kind == kPointer ||
+                          ((sc.kind == kPair || sc.kind == kMember) && canonical_type(s, declared).kind == TypeKind::MemberPointer);
             // ("static constexpr float EPS{1e-8f};": a number's one initializer in braces or
             // parentheses is its initializer.)
             u32 number_init = d.init;
@@ -9314,7 +9316,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 Val made = {};
                 if (number && !plain_init && sc.kind == kVector && init_kind == NodeKind::InitList) {
                     made = vector_from_list(e, declared & ~kQualMask, d.init);
-                } else if (number && sc.kind == kPointer && closure_init(e, number_init)) {
+                } else if (number && sc.kind == kPointer &&
+                           (closure_init(e, number_init) || canonical_type(s, body_expr(&e->typer, number_init).type).kind == TypeKind::Closure)) {
+                    // (A lambda, or an object one made, "constexpr int (*F)(int) = L;".)
                     made = rvalue_for(e, number_init, declared & ~kQualMask);
                 } else if (number) {
                     made = convert(e, rvalue(e, number_init), declared & ~kQualMask, false);

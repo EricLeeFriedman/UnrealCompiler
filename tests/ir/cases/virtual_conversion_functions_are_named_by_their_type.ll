@@ -336,7 +336,7 @@ $"??_GVh@@UEAAPEAXI@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??_GVg@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
-  %start = getelementptr inbounds i8, ptr %this, i64 -24
+  %start = getelementptr i8, ptr %this, i64 -24
   %t0 = getelementptr inbounds i8, ptr %start, i64 24
   call void @"??1Vf@@UEAA@XZ"(ptr %t0)
   %keep = icmp eq i32 %flags, 0
@@ -618,7 +618,7 @@ $"??BVm@@UEBAPEAUP@@XZ" = comdat any
 define linkonce_odr dso_local i64 @"??BVg@@UEBA_JXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -24
+  %this.start = getelementptr i8, ptr %this, i64 -24
   store ptr %this.start, ptr %this.addr, align 8
   %t0 = sext i32 12 to i64
   ret i64 %t0
@@ -629,7 +629,7 @@ $"??BVg@@UEBA_JXZ" = comdat any
 define linkonce_odr dso_local zeroext i1 @"??BVg@@UEBA_NXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -24
+  %this.start = getelementptr i8, ptr %this, i64 -24
   store ptr %this.start, ptr %this.addr, align 8
   ret i1 true
 }
@@ -639,7 +639,7 @@ $"??BVg@@UEBA_NXZ" = comdat any
 define linkonce_odr dso_local void @"??BVg@@UEBA?AUCl@@XZ"(ptr %this, ptr sret([4 x i8]) align 4 %ret) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -24
+  %this.start = getelementptr i8, ptr %this, i64 -24
   store ptr %this.start, ptr %this.addr, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %ret, i8 0, i64 4, i1 false)
   store i32 15, ptr %ret, align 4

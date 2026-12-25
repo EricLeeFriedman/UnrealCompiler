@@ -1,0 +1,2 @@
+struct A{int a=1;};struct B{virtual int g(){return b;}int b=2;};struct D:A,virtual B{int d=3;}; D d; void*v=(B*)&d; B*b=(D*)(void*)&d; struct E:A,B{}; E e; char*ch=(char*)(B*)&e; void*vv=static_cast<B*>(&e); const void*cv=(const B*)&e; A&ra=*(E*)(void*)&e; B&rb=*(E*)(void*)&e; bool bo=(B*)&e; unsigned long long ad=(unsigned long long)(B*)&e-(unsigned long long)&e;
+int run(){return b->g()+((B*)v)->g()*10+(int)(ch-(char*)&e)*100+(int)((char*)vv-(char*)&e)+(int)((const char*)cv-(char*)&e)*3+ra.a+rb.g()*7+bo+(int)ad*1000;}

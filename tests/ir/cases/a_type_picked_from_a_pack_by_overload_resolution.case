@@ -1,0 +1,13 @@
+// The Nth type of a pack, by a deduced parameter after as many that take anything.
+typedef unsigned long long size_t;
+template <size_t... Is> struct Seq { using type = Seq; };
+template <size_t> struct Ignore { Ignore(...); };
+template <typename> struct Impl;
+template <size_t... I> struct Impl<Seq<I...>> { template <typename R> static R Apply(Ignore<0 * I>..., R (*)(), ...); };
+template <int N, typename... T> struct Elem;
+template <typename... T> struct Elem<0, T...> { using type = decltype(Impl<Seq<>>::Apply(static_cast<T (*)()>(nullptr)...)); };
+template <typename... T> struct Elem<1, T...> { using type = decltype(Impl<typename Seq<0>::type>::Apply(static_cast<T (*)()>(nullptr)...)); };
+template <typename... T> struct Elem<2, T...> { using type = decltype(Impl<Seq<0, 1>>::Apply(static_cast<T (*)()>(nullptr)...)); };
+struct A { char a[3]; };
+A x0(Elem<1, int, A, short>::type* p) { return *p; }
+int run() { return sizeof(Elem<0, A, char>::type) + 10 * sizeof(Elem<1, char, A>::type) + 100 * sizeof(Elem<2, char, int, A, short>::type); }

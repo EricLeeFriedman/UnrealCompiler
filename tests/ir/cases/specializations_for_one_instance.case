@@ -1,0 +1,107 @@
+// Specializations written for one instance of a class template: member templates (full and partial), member classes
+// and member variable templates, through a partial specialization too.
+namespace c_primary {
+template <class T> struct S { template <class U> int t(U) { return 2; } };
+template <> template <> int S<char*>::t<int>(int) { return 7; } int run() { S<char*> a; S<int*> b; return a.t(1) * 100 + b.t(1) * 10 + a.t('c'); }
+}
+namespace c_partial {
+template <class T> struct S { }; template <class T> struct S<T*> { template <class U> int t(U) { return 2; } };
+template <> template <> int S<char*>::t<int>(int) { return 7; } int run() { S<char*> a; S<int*> b; return a.t(1) * 100 + b.t(1) * 10 + a.t('c'); }
+}
+namespace c_partial_cls_ref {
+template <class T> struct S { }; template <class T> struct S<T&> { template <class U> static int t() { return 2; } };
+template <> template <> int S<char&>::t<int>() { return 7; } int run() { return S<char&>::t<int>() * 10 + S<char&>::t<char>(); }
+}
+namespace c_tmpl {
+template <class T> struct S { template <class U> int t(U) { return 1; } }; template <class T> struct S<T*> { template <class U> int t(U) { return 2; } };
+template <> template <class U> int S<char*>::t(U) { return 7; } int run() { S<char*> a; S<int*> b; return a.t(1) * 10 + b.t(1); }
+}
+namespace c_tmpl_only_partial {
+template <class T> struct S { }; template <class T> struct S<T*> { template <class U> int t(U) { return 2; } };
+template <> template <class U> int S<char*>::t(U) { return 7; } int run() { S<char*> a; S<int*> b; return a.t(1) * 10 + b.t(1); }
+}
+namespace c_full_member_template {
+template <class T> struct S { }; template <class T> struct S<T*> { template <class U> int t(U) { return 2; } };
+template <> template <> int S<char*>::t<int>(int) { return 7; } int run() { S<char*> a; S<int*> b; return a.t(1) * 100 + b.t(1) * 10 + a.t('c'); }
+}
+namespace c_static_member_fn {
+template <class T> struct S { static int f() { return 1; } }; template <class T> struct S<T*> { static int f() { return 2; } }; template <> int S<char*>::f() { return 7; }
+int run() { return S<char*>::f() * 10 + S<int*>::f(); }
+}
+namespace c_static_data {
+template <class T> struct S { static const int k; }; template <class T> struct S<T*> { static const int k; }; template <class T> const int S<T*>::k = 2; template <> const int S<char*>::k = 7;
+int run() { return S<char*>::k * 10 + S<int*>::k; }
+}
+namespace c_nested_class {
+template <class T> struct S { struct N { int f() { return 1; } }; }; template <class T> struct S<T*> { struct N { int f() { return 2; } }; }; template <> struct S<char*>::N { int f() { return 7; } };
+int run() { S<char*>::N a; S<int*>::N b; return a.f() * 10 + b.f(); }
+}
+namespace c_nested_class_primary {
+template <class T> struct S { struct N { int f() { return 1; } }; }; template <> struct S<char>::N { int f() { return 7; } };
+int run() { S<char>::N a; S<int>::N b; return a.f() * 10 + b.f(); }
+}
+namespace c_nested_member {
+template <class T> struct S { struct N { int f(); }; }; template <class T> struct S<T*> { struct N { int f(); }; }; template <class T> int S<T*>::N::f() { return 2; } template <> int S<char*>::N::f() { return 7; }
+int run() { S<char*>::N a; S<int*>::N b; return a.f() * 10 + b.f(); }
+}
+namespace c_conversion {
+template <class T> struct S { operator int() { return 1; } }; template <class T> struct S<T*> { operator int() { return 2; } }; template <> S<char*>::operator int() { return 7; }
+int run() { S<char*> a; S<int*> b; return a * 10 + b; }
+}
+namespace c_operator {
+template <class T> struct S { int operator()() { return 1; } }; template <class T> struct S<T*> { int operator()() { return 2; } }; template <> int S<char*>::operator()() { return 7; }
+int run() { S<char*> a; S<int*> b; return a() * 10 + b(); }
+}
+namespace c_static_template_var {
+template <class T> struct S { template <class U> static int k() { return 1; } }; template <class T> struct S<T*> { template <class U> static int k() { return 2; } };
+template <> template <class U> int S<char*>::k() { return 7; } int run() { return S<char*>::k<int>() * 10 + S<int*>::k<int>(); }
+}
+namespace c_data_in_spec_class {
+template <class T> struct S { struct N { int v; static const int k = 1; int f() { return v + k; } }; }; template <> struct S<char>::N { int v; int w; static const int k = 5; int f() { return v + w + k; } };
+int run() { S<char>::N a = {1, 2}; S<int>::N b = {3}; return a.f() * 100 + b.f() * 10 + S<char>::N::k + (int)sizeof(a); }
+}
+namespace c_spec_outofline {
+template <class T> struct S { struct N { int f() { return 1; } }; }; template <> struct S<char>::N { int f(); }; int S<char>::N::f() { return 7; }
+int run() { S<char>::N a; S<int>::N b; return a.f() * 10 + b.f(); }
+}
+namespace c_spec_ctor {
+int g; template <class T> struct S { struct N { N() { g = g * 10 + 1; } ~N() { g = g * 10 + 2; } }; }; template <> struct S<char>::N { N() { g = g * 10 + 3; } ~N() { g = g * 10 + 4; } };
+int run() { { S<char>::N a; S<int>::N b; } return g; }
+}
+namespace c_nm_plain {
+template <class T> struct S { struct N { int f(); }; }; template <class T> int S<T>::N::f() { return 2; } template <> int S<char*>::N::f() { return 7; }
+int run() { S<char*>::N a; S<int*>::N b; return a.f() * 10 + b.f(); }
+}
+namespace c_msp {
+extern "C" int printf(const char*, ...);
+template <class T> struct S { template <class U> int t(U) { return 1; } struct N { int q() { return 1; } template <class V> int w(V) { return 1; } }; static int s; template <class U> static U v; int f(); template <int I> int k() { return I; } enum { e = 1 }; };
+template <class T> int S<T>::s = 1; template <class T> template <class U> U S<T>::v = 1; template <class T> int S<T>::f() { return 1; }
+template <class T> struct S<T*> { template <class U> int t(U) { return 2; } int f(); static int s; template <class U> static U v; template <int I> int k() { return I + 1; } operator int() { return 3; } template <class V> struct R { int g() { return 4; } }; ~S() {} S() {} S(int) : z(1) {} int z = 0; };
+template <class T> int S<T*>::s = 2; template <class T> template <class U> U S<T*>::v = 2; template <class T> int S<T*>::f() { return 2; }
+template <> template <class U> int S<char*>::t(U) { return 7; } template <> template <int I> int S<char*>::k() { return I * 2; } template <> int S<char*>::s = 8; template <> template <class U> U S<char*>::v = 9; template <> int S<char*>::f() { return 5; } template <> S<char*>::operator int() { return 6; } template <> S<char*>::S(int) : z(5) {}
+template <> template <class U> int S<char>::t(U) { return 17; } template <> int S<char>::s = 18; template <> int S<char>::N::q() { return 19; } template <> template <class U> U S<char>::v = 11;
+int run() { S<char*> a; S<int*> b; S<char> c; S<int> d; S<char*> e(1); S<char>::N n; long r = 0; int v[] = {a.t(1), a.k<3>(), a.s, a.v<int>, a.f(), (int)a, e.z, b.t(1), b.k<3>(), b.s, b.v<int>, b.f(), (int)b, c.t(1), c.k<3>(), c.s, c.v<int>, c.f(), n.q(), n.w(1), d.t(1), d.s, d.f(), S<int*>::R<int>().g()}; for (int x : v) printf("%d ", x); return (int)r; }
+}
+int run() {
+    unsigned h = 0;
+    h = h * 31 + c_primary::run();
+    h = h * 31 + c_partial::run();
+    h = h * 31 + c_partial_cls_ref::run();
+    h = h * 31 + c_tmpl::run();
+    h = h * 31 + c_tmpl_only_partial::run();
+    h = h * 31 + c_full_member_template::run();
+    h = h * 31 + c_static_member_fn::run();
+    h = h * 31 + c_static_data::run();
+    h = h * 31 + c_nested_class::run();
+    h = h * 31 + c_nested_class_primary::run();
+    h = h * 31 + c_nested_member::run();
+    h = h * 31 + c_conversion::run();
+    h = h * 31 + c_operator::run();
+    h = h * 31 + c_static_template_var::run();
+    h = h * 31 + c_data_in_spec_class::run();
+    h = h * 31 + c_spec_outofline::run();
+    h = h * 31 + c_spec_ctor::run();
+    h = h * 31 + c_nm_plain::run();
+    h = h * 31 + c_msp::run();
+    return (int)(h % 1000000007u);
+}

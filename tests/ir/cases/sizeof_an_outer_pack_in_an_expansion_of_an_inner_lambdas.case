@@ -1,0 +1,15 @@
+extern "C" int printf(const char*, ...);
+int run() {
+    auto f = [](auto... a) {
+        return [=](auto... b) {
+            int x[] = {(b + (int)sizeof...(a))...};
+            int y[] = {((int)sizeof...(a) + b * 2)...};
+            int s = 0;
+            for (int v : x) s = s * 10 + v;
+            for (int v : y) s = s * 10 + v;
+            return s * 10 + (int)(sizeof x / sizeof *x) + (int)sizeof...(a);
+        };
+    };
+    printf("%d %d\n", f(1, 2, 3)(1, 2), f(4)(1, 1, 1));
+    return 0;
+}

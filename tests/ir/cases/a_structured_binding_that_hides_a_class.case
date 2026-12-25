@@ -1,0 +1,9 @@
+// A class is found by 'Triple::' though a structured binding of the same name hides it.
+struct Triple { enum Arch { Unknown, A }; enum class K { X }; Arch a; Arch getArch() const { return a; } static int n; static int get() { return 4; } using T = int; };
+int Triple::n = 3;
+struct Pair { int first; int second; };
+int f(Pair q) { auto [Triple, V] = q; ::Triple t{::Triple::A}; if (t.getArch() == Triple::Arch::Unknown) return Triple; if (t.getArch() == Triple::A) return V + Triple::n + Triple::get(); return 9; }
+template <class X> int g(X x) { for (auto [Triple, V] : x.v) { ::Triple t{::Triple::A}; if (t.getArch() == Triple::Unknown) return Triple; } return sizeof(x); }
+struct Q { Pair v[2]; };
+int h(int Triple) { Triple::T z = Triple; return z; }
+int run() { Q q = {{{1, 2}, {3, 4}}}; return f({1, 2}) * 100 + g(q) + h(5); }

@@ -549,7 +549,7 @@ $"??_GVB@@UEAAPEAXI@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??_GM1@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
-  %start = getelementptr inbounds i8, ptr %this, i64 -40
+  %start = getelementptr i8, ptr %this, i64 -40
   %t0 = getelementptr inbounds i8, ptr %start, i64 40
   call void @"??1VB@@UEAA@XZ"(ptr %t0)
   %keep = icmp eq i32 %flags, 0
@@ -565,7 +565,7 @@ $"??_GM1@@UEAAPEAXI@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??_GDiamond@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
-  %start = getelementptr inbounds i8, ptr %this, i64 -64
+  %start = getelementptr i8, ptr %this, i64 -64
   %t0 = getelementptr inbounds i8, ptr %start, i64 40
   %t1 = getelementptr inbounds i8, ptr %start, i64 64
   call void @"??1VB@@UEAA@XZ"(ptr %t1)
@@ -582,7 +582,7 @@ $"??_GDiamond@@UEAAPEAXI@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??_GLeaf@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
-  %start = getelementptr inbounds i8, ptr %this, i64 -72
+  %start = getelementptr i8, ptr %this, i64 -72
   %t0 = getelementptr inbounds i8, ptr %start, i64 40
   %t1 = getelementptr inbounds i8, ptr %start, i64 72
   call void @"??1VB@@UEAA@XZ"(ptr %t1)
@@ -599,7 +599,7 @@ $"??_GLeaf@@UEAAPEAXI@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??_GM2@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
-  %start = getelementptr inbounds i8, ptr %this, i64 -16
+  %start = getelementptr i8, ptr %this, i64 -16
   %t0 = getelementptr inbounds i8, ptr %start, i64 16
   call void @"??1VB@@UEAA@XZ"(ptr %t0)
   %keep = icmp eq i32 %flags, 0
@@ -664,7 +664,7 @@ $"?P@Pad@@UEAAHXZ" = comdat any
 define linkonce_odr dso_local ptr @"?Me@M1@@UEAAPEAU1@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -40
+  %this.start = getelementptr i8, ptr %this, i64 -40
   store ptr %this.start, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   ret ptr %t0
@@ -675,7 +675,7 @@ $"?Me@M1@@UEAAPEAU1@XZ" = comdat any
 define linkonce_odr dso_local ptr @"?MeRef@M1@@UEAAAEAU1@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -40
+  %this.start = getelementptr i8, ptr %this, i64 -40
   store ptr %this.start, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   ret ptr %t0
@@ -686,7 +686,7 @@ $"?MeRef@M1@@UEAAAEAU1@XZ" = comdat any
 define linkonce_odr dso_local i32 @"?Q@M1@@UEAAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -40
+  %this.start = getelementptr i8, ptr %this, i64 -40
   store ptr %this.start, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 24
@@ -710,7 +710,7 @@ $"?Q@M1@@UEAAHXZ" = comdat any
 define linkonce_odr dso_local ptr @"?Me@Diamond@@UEAAPEAU1@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -64
+  %this.start = getelementptr i8, ptr %this, i64 -64
   store ptr %this.start, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   ret ptr %t0
@@ -721,7 +721,7 @@ $"?Me@Diamond@@UEAAPEAU1@XZ" = comdat any
 define linkonce_odr dso_local i32 @"?Q@Diamond@@UEAAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -64
+  %this.start = getelementptr i8, ptr %this, i64 -64
   store ptr %this.start, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 56
@@ -744,7 +744,7 @@ $"?Q@Diamond@@UEAAHXZ" = comdat any
 define linkonce_odr dso_local i32 @"?Q@Leaf@@UEAAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -72
+  %this.start = getelementptr i8, ptr %this, i64 -72
   store ptr %this.start, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 64

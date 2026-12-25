@@ -1,0 +1,16 @@
+// "f(F<T>)" given what is no specialization that F could be: only f(...) takes it
+template <template <class> class F, class T> int f(const F<T>&) { return 1; } int f(...) { return 2; }
+template <template <class, class> class F, class T, class U> int g(const F<T, U>&) { return 1; } int g(...) { return 2; }
+template <template <class> class F, class T> int h(const F<T>*) { return 1; } int h(...) { return 2; }
+template <template <int> class F, int N> int k(const F<N>&) { return 1; } int k(...) { return 2; }
+template <template <class...> class F, class... T> int v(const F<T...>&) { return 1; } int v(...) { return 2; }
+template <class T> struct One { struct In {}; T t; }; template <class T, class U = int> struct Two { T t; U u; }; template <int N> struct Num {}; template <class T, int N = 1> struct Mix {}; template <class... T> struct Pk {};
+struct Der : One<int> {}; struct Plain {}; struct DerIn : One<int>::In {}; template <class T> struct DerT : One<T> { T u; };
+int run() { One<int> a{}; Two<int> b{}; Num<3> n; Mix<int> m; Der d{}; Plain p; One<int>::In in; DerIn di; DerT<int> dt{}; Pk<int> pk; Pk<int, char> pk2; Pk<> pk0;
+  int r = 0;
+  r = r * 3 + f(a); r = r * 3 + f(p); r = r * 3 + f(in); r = r * 3 + f(di); r = r * 3 + f(d); r = r * 3 + f(dt); r = r * 3 + f(m); r = r * 3 + f(n); 
+  int q = 0;
+  q = q * 3 + g(a); q = q * 3 + g(b); q = q * 3 + g(in); q = q * 3 + g(m); q = q * 3 + g(p); q = q * 3 + h(&d); q = q * 3 + h(&in); q = q * 3 + h(&p); q = q * 3 + f(pk2); 
+  int z = 0;
+  z = z * 3 + k(n); z = z * 3 + k(a); z = z * 3 + k(m); z = z * 3 + k(in); z = z * 3 + v(a); z = z * 3 + v(b); z = z * 3 + v(m); z = z * 3 + v(pk2); z = z * 3 + v(in); z = z * 3 + f(pk0);
+  return r + q * 7 + z * 101; }

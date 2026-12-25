@@ -1013,13 +1013,18 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
             if (arg.reserved == kArgFunction) {
                 // A function's address: "$1" and the function's whole name. For a parameter
                 // declared "auto", "$M" and the type it turned out to have come first.
+                // (A member function's: "$H", "$I" or "$J" where its class has the multiple, the virtual or the unspecified inheritance
+                // model, and after the name the pointer's other fields, one to three, each zero.)
+                u32 model = 0;
+                if (vt.kind == TypeKind::MemberPointer && !inheritance_model(s, vt.b, &model)) return false;
                 if (m->auto_value) {
                     put(m, str_lit("$M"));
                     if (!put_type(m, canonical(s, arg.type), false)) return false;
-                    put(m, '1');
                 } else {
-                    put(m, str_lit("$1"));
+                    put(m, '$');
                 }
+                put(m, "1HIJ"[model]);
+                const Str fields = Str{"A@A@A@", u64{model} * 2};
                 u32 fn = static_cast<u32>(arg.value);
                 u32 fn_inst = static_cast<u32>(arg.value >> 32);
                 const Decl& fd = s->p->decls.data[fn];
@@ -1040,6 +1045,7 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                         put(m, str_lit("$B"));
                         put_number(m, static_cast<i64>(slot) * 8);
                         put(m, str_lit("AA"));
+                        put(m, fields);
                         return true;
                     }
                 }
@@ -1050,6 +1056,7 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 const bool named = mangle_function(m, fn);
                 m->inst = outer_inst;
                 m->part_home = outer_part;
+                put(m, fields);
                 return named;
             }
             if (m->auto_value && (vt.kind == TypeKind::Builtin || vt.kind == TypeKind::Enum || arg.type == 0) && arg.reserved != kArgFloating) {
@@ -1101,7 +1108,14 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
             }
             if (vt.kind == TypeKind::MemberPointer && arg.reserved == 0) {
                 // A null pointer to a member: a data member's is -1 ("$0?0") but for some classes, a member function's zero ("$0A@").
-                const bool zero = type_of(s, canonical(s, vt.a)).kind == TypeKind::Function || null_data_member_is_zero(s, arg.type);
+                // (Of a class with the multiple or the virtual inheritance model "$HA@" and "$IA@A@".)
+                u32 model = 0;
+                const bool function = type_of(s, canonical(s, vt.a)).kind == TypeKind::Function;
+                if (function && !m->auto_value && inheritance_model(s, vt.b, &model) && (model == 1 || model == 2)) {
+                    put(m, model == 1 ? str_lit("$HA@") : str_lit("$IA@A@"));
+                    return true;
+                }
+                const bool zero = function || null_data_member_is_zero(s, arg.type);
                 // (For a parameter declared "auto", "$M" and its type first.)
                 put(m, m->auto_value ? str_lit("$M") : str_lit("$0"));
                 if (m->auto_value) {
@@ -1757,6 +1771,41 @@ static Type written_function(Sema* s, QualType type, TypeKind kind, const Type& 
     return written;
 }
 
+// What qualifies a member a pointer to a member points to: an array's are its element's.
+u32 member_qualifiers(Sema* s, QualType member) {
+    for (u32 depth = 0; type_of(s, member).kind == TypeKind::Array && depth < 16; ++depth) member = canonical(s, type_of(s, member).a);
+    return qt_quals(member);
+}
+
+// An array pointed to: "AY", how many bounds it has, each bound, the element, with "$$C" and its
+// qualifiers before one that has them. ("A" is not written for a member's: its own letter is.)
+bool put_array_pointed(Mangler* m, QualType array, bool of_member) {
+    Sema* s = m->s;
+    u64 bounds[8] = {};
+    u32 count = 0;
+    QualType element = array;
+    for (;;) {
+        const Type ec = type_of(s, element);
+        if (ec.kind != TypeKind::Array) break;
+        // (Only the first bound can be left out: "T (&)[]", written as a bound of 0.)
+        if (count == 8 || ((ec.flags & kTypeIncomplete) && count != 0)) return false;
+        bounds[count++] = (ec.flags & kTypeIncomplete) ? 0 : ec.b;
+        element = canonical(s, ec.a);
+    }
+    put(m, of_member ? str_lit("Y") : str_lit("AY"));
+    put_number(m, count);
+    for (u32 i = 0; i < count; ++i) put_number(m, static_cast<i64>(bounds[i]));
+    // (An element that is a pointer says its qualifiers in its own letter: "D* const (&)[13]" is
+    // "AEAY0N@QEAUD@@".)
+    const TypeKind element_kind = type_of(s, element).kind;
+    if (element_kind == TypeKind::Pointer || element_kind == TypeKind::MemberPointer) return put_type(m, element, false);
+    if (qt_quals(element) & (kQualConst | kQualVolatile)) {
+        put(m, str_lit("$$C"));
+        put(m, qualifier_code(qt_quals(element)));
+    }
+    return put_type(m, element & ~kQualMask, false);
+}
+
 bool put_type(Mangler* m, QualType type, bool is_parameter) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -1818,33 +1867,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             }
             put(m, 'E');  // a 64-bit pointer
             if (qt_quals(q) & kQualRestrict) put(m, 'I');  // __restrict
-            if (pc.kind == TypeKind::Array) {
-                // An array pointed to: "AY", how many bounds it has, each bound, the element,
-                // with "$$C" and its qualifiers before one that has them.
-                u64 bounds[8] = {};
-                u32 count = 0;
-                QualType element = pointee;
-                for (;;) {
-                    const Type ec = type_of(s, element);
-                    if (ec.kind != TypeKind::Array) break;
-                    // (Only the first bound can be left out: "T (&)[]", written as a bound of 0.)
-                    if (count == 8 || ((ec.flags & kTypeIncomplete) && count != 0)) return false;
-                    bounds[count++] = (ec.flags & kTypeIncomplete) ? 0 : ec.b;
-                    element = canonical(s, ec.a);
-                }
-                put(m, str_lit("AY"));
-                put_number(m, count);
-                for (u32 i = 0; i < count; ++i) put_number(m, static_cast<i64>(bounds[i]));
-                // (An element that is a pointer says its qualifiers in its own letter:
-                // "D* const (&)[13]" is "AEAY0N@QEAUD@@".)
-                const TypeKind element_kind = type_of(s, element).kind;
-                if (element_kind == TypeKind::Pointer || element_kind == TypeKind::MemberPointer) return put_type(m, element, false);
-                if (qt_quals(element) & (kQualConst | kQualVolatile)) {
-                    put(m, str_lit("$$C"));
-                    put(m, qualifier_code(qt_quals(element)));
-                }
-                return put_type(m, element & ~kQualMask, false);
-            }
+            if (pc.kind == TypeKind::Array) return put_array_pointed(m, pointee, false);
             put(m, qualifier_code(qt_quals(pointee)));
             // A pointer pointed to says its own qualifiers again, in its letter.
             // (What it points to as written, with the same qualifiers: see written_function.)
@@ -1869,7 +1892,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 put(m, '8');
             } else {
                 put(m, 'E');
-                u32 mq = qt_quals(member);
+                u32 mq = member_qualifiers(s, member);
                 put(m, static_cast<char>('Q' + ((mq & kQualConst) ? 1 : 0) + ((mq & kQualVolatile) ? 2 : 0)));
             }
             // (The class as a type is named with a letter for its key first, which is not written here.)
@@ -1880,6 +1903,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             char* text = reinterpret_cast<char*>(m->out->base) + at;
             std::memmove(text, text + 1, end - at - 1);
             arena_reset_to(m->out, end - 1);
+            if (mc.kind == TypeKind::Array) return put_array_pointed(m, member, true);
             if (!function) return put_type(m, member & ~kQualMask, false);
             put(m, 'E');
             // (A reference qualifier, "void (C::*)() const&": 'G' for &, 'H' for &&, before how "this" is qualified.)
@@ -3122,7 +3146,7 @@ bool mangle_variable(Mangler* m, u32 var) {
         // A pointer to a member: "E", "Q" (or what qualifies a member object) and the class
         // again, "?mp@@3PEQM@N@@HEQ12@" as clang-cl names it.
         QualType member = canonical(s, c.a);
-        u32 mq = type_of(s, member).kind == TypeKind::Function ? 0 : qt_quals(member);
+        u32 mq = type_of(s, member).kind == TypeKind::Function ? 0 : member_qualifiers(s, member);
         put(m, 'E');
         put(m, static_cast<char>('Q' + ((mq & kQualConst) ? 1 : 0) + ((mq & kQualVolatile) ? 2 : 0)));
         // (The class as a type is named with a letter for its key first, which is not written here.)
@@ -3473,6 +3497,16 @@ static u32 partial_member_declaration(Sema* s, u32 fn, u32 inst) {
 
 u32 member_declaration(Sema* s, u32 fn, u32 inst) {
     const Parser* p = s->p;
+    // (A member template's instance that the program specializes itself, "template <> template <> int
+    // S<char *>::t<int>()": declared, "static" and all, as the template's own function is.)
+    if (inst != 0 && (p->decls.data[fn].flags & kDeclSpecialization) && specialized_member_inst(s, fn) != 0) {
+        const u32 tmpl = s->insts.data[inst].tmpl;
+        const Decl& td = p->decls.data[tmpl];
+        if (tmpl != 0 && td.kind == DeclKind::FunctionTemplate && td.name == p->decls.data[fn].name && td.target != 0 &&
+            p->scopes.data[td.scope].kind == ScopeKind::Class) {
+            return member_declaration(s, td.target, inst);
+        }
+    }
     const Scope& scope = p->scopes.data[p->decls.data[fn].scope];
     if (scope.kind != ScopeKind::Class || scope.owner == 0) return fn;
     // (A member of a partial specialization defined outside it, "template <class T> int

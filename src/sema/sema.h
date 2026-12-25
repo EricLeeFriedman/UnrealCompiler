@@ -488,6 +488,17 @@ UC_ASSERT_PLAIN_DATA(BlockUsing);
 // typed: what its body is typed with wherever its class is called (Sema::closure_binds).
 constexpr u32 kMaxAutoBound = 16;  // the "auto" parameters of the lambdas around one that are bound at once
 
+// The "auto" pack of a lambda around the one whose pack Typer::auto_pack is, "a" of
+// "[](auto... a) { return [](auto... b) { ... }; }" in b's: the parameter, where its elements'
+// types are in Sema::type_lists and how many, and 1 + the next one out in Sema::outer_packs, or 0.
+struct OuterPack {
+    u32 param;
+    u32 types;
+    u32 count;
+    u32 next;
+};
+UC_ASSERT_PLAIN_DATA(OuterPack);
+
 struct ClosureBind {
     u32 lambda;
     u32 inst;
@@ -500,6 +511,10 @@ struct ClosureBind {
     u32 pack_param;  // the "auto... xs" of a lambda around it that it names, 0 for none:
     u32 pack_types;  //   where its elements' types are in Sema::type_lists, and how many
     u32 pack_count;
+    u32 outer_packs;  // Typer::outer_packs there
+    u32 own_values[4];  // Typer::own_values there, "[]<class... T>(T... a)" around it
+    TArg own_value_args[4];
+    u32 own_value_count;
 };
 UC_ASSERT_PLAIN_DATA(ClosureBind);
 
@@ -566,6 +581,8 @@ enum class DiagCode : u16 {
     BaseNotAccessible,
     ValueReturnedFromVoid,
     ObjectNotAllowed,
+    NotCaptured,
+    AutoWithoutInitializer,
     NoValueReturned,
     FieldWithoutObject,
     CaseRepeated,
@@ -786,6 +803,11 @@ struct Sema {
     Array<Entity> outside_list;         // those definitions: `decl`, and in `inst` the one before it of the
                                         //   same name, + 1
     bool outside_built;
+    HashMap<u32, u32> member_class_next;   // by name: those member classes, defined for one instance of a class template,
+                                           //   not yet asked whose instance that is, as outside_list's index + 1
+    HashMap<u32, u32> member_class_next_all;  // and all of them (and the member enumerations), by name
+    HashMap<u64, u32> member_class_insts;  // member_class_key to the definition, of those asked
+    bool member_classes_built;
     HashMap<u64, u32> special_defs;     // a scope << 32 | a name to the latest explicit specialization of a
                                         //   function template declared there with that name: its place + 1
     Array<Entity> special_list;         //   in special_list, as outside_defs. Filled the first time one is
@@ -826,6 +848,8 @@ struct Sema {
                                         //   calling function names, candidates beside what lookup finds
     u32 lookup_name_tok;                // for the next resolve_call: the token of a qualified callee's name, whose
                                         //   namespace's using-directives qualified lookup follows. 0: none
+    u32 lookup_super_inst;              // for the next resolve_call, of "__super::name": the function the call is in (0: no such
+    u32 lookup_super_of;                //   call) and its instance; the functions of every base are candidates
     u32 lookup_before;                  // for the next resolve_call: the call's token; functions declared
                                         //   after it are not found by unqualified lookup. 0: no limit
     IncompleteClass incomplete[kMaxIncomplete];  // while type aliases written in classes are read: those
@@ -898,6 +922,7 @@ struct Sema {
                                          //   instance it is typed in and the types they had (hashed), to 1 + its
                                          //   ClosureBind in closure_bind_list
     Array<ClosureBind> closure_bind_list;
+    Array<OuterPack> outer_packs;
     Array<Value> const_cells;     // objects of classes and arrays that constants hold, past the call that
                                   //   made them: each a cell holding its length and type, then its slots
     HashMap<u64, u32> const_blocks;  // a hash of a block's type and slots to the latest of

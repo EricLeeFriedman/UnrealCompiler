@@ -1,0 +1,31 @@
+// A set of functions given to a constructor: to its reference to a function, beside a template's "const G&", and to a class made from one of them.
+struct Sum { int v; template <class... A> void operator()(A... a) { ((v = v * 7 % 100003 + a), ...); } };
+int f1(int) { return 1; } int f1(double) { return 2; } int f1(const char*) { return 3; }
+template <class T> T f2(T v) { return v + 1; } int f2(int v) { return v + 20; }
+struct P { int r; P(int (*g)(double)) : r(g(1)) {} };
+struct R { int r; R(int (&g)(const char*)) : r(g("")) {} };
+struct E { int r; explicit E(int (*g)(double)) : r(g(1)) {} };
+struct Two { int r; Two(int (*g)(double), int (&h)(int)) : r(g(1) * 10 + h(1)) {} };
+struct D : R { D() : R(f1) {} D(int) : R{f1} {} };
+struct M { P p; R q; M() : p(f1), q(f1) {} };
+template <class F> struct Fn; template <class Re, class... A> struct Fn<Re(A...)> { Re (*g)(A...); template <class G> Fn(const G& x) : g(x) {} Fn(Re (&x)(A...)) : g(x) {} };
+int use(P p) { return p.r; }
+int use2(const R& p) { return p.r; }
+int over(P p) { return p.r; } int over(int) { return 100; } int over(const char*) { return 101; }
+int over2(E) { return 5; } int over2(P) { return 6; }
+int over3(int (*g)(int)) { return g(1); } int over3(P) { return 7; }
+P ret() { return f1; }
+struct C { static int s(int) { return 40; } static int s(double) { return 41; } int m(P p, int k = 3) { return p.r + k; } };
+int run() {
+    Sum sum = {};
+    sum(use(f1), use2(f1), use(&f1), use((f1)));
+    sum(over(f1), over2(f1), over3(f1));
+    Two t(f1, f1); Two t2{&f1, f1}; auto* t3 = new Two(f1, f1);
+    sum(t.r, t2.r, t3->r, Two(f1, f1).r);
+    D d; D d2(1); M m; sum(d.r, d2.r, m.p.r, m.q.r);
+    Fn<int(double)> fn(f1); sum(fn.g(1));
+    E e(f1); sum(e.r, ret().r);
+    P s(C::s); P s2 = C::s; sum(s.r, s2.r, C().m(f1));
+    P q[2] = {f1, f1}; sum(q[1].r);
+    return sum.v;
+}

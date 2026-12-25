@@ -1,0 +1,5 @@
+extern "C" int printf(const char*, ...);
+static auto mk(int x) { return [x]() { return x; }; } auto n = mk(mk(1)()); static auto k = mk(2)(); static auto mk2(int x) { return [x](int y) { return x + y; }; } int q = mk2(3)(4); static auto r = mk2(mk2(1)(1)); static auto pair() { int a = 2; return [=](auto b) { return a + b; }; } auto s = pair()(5); auto t = mk(mk(mk(9)())())();
+template<class... A> static auto List(A... a) { return [=] { return (0 + ... + a); }; } auto u = List(1, 2)(); static auto v = List(List(3)(), 4);
+struct S { static inline int w = mk(8)(); };
+int run() { return n() * 1 + k * 10 + q * 100 + r(1) * 1000 + s * 10000 + t * 100000 + u * 1000000 + v() * 10000000 + S::w * 100000000; }

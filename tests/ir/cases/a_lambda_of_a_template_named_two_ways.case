@@ -1,0 +1,14 @@
+// A lambda in a function template whose argument is written in two ways: one instance, one closure type
+namespace N { struct Item { int v; }; struct Other { int v; }; }
+typedef N::Item Alias;
+template <class F> struct hold { F f; int operator()(int a) const { return f(a); } };
+template <class F> hold<F> mk(F f) { return hold<F>{f}; }
+template <class T> auto make(int k) { T t{k}; return mk([t](int a) { return a * static_cast<int>(sizeof(T)) + t.v; }); }
+template <class T> int& counter() { static int n = 0; return n; }
+int f1() { auto h = make<N::Item>(1); return h(2); }
+int f2() { using namespace N; auto h = make<Item>(2); return h(3); }
+int f3() { auto h = make<Alias>(3); return h(4); }
+template <class A, class B> struct same { static const int value = 0; }; template <class A> struct same<A, A> { static const int value = 1; };
+int f4() { using namespace N; auto h = make<Alias>(4); return h(5) + 100 * same<decltype(h), decltype(make<Item>(5))>::value; }
+int f5() { using namespace N; ++counter<Item>(); ++counter<Alias>(); ++counter<N::Other>(); return counter<N::Item>(); }
+int run() { return f1() + f2() * 100 + f3() * 10000 + f4() * 1000000 + f5(); }

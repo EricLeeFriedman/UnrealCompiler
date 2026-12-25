@@ -1,0 +1,27 @@
+// A value parameter's type deduced from the type of an "auto" parameter's number, and a number of another type not
+// taken for a partial specialization's parameter.
+namespace c_nttp_a {
+template <auto V> struct K {}; template <class T, T V> int f(K<V>) { return sizeof(T); } int run() { K<1LL> b; return f(b); }
+}
+namespace c_nttp_b {
+template <class T, T V> struct K {}; template <class T, T V> int f(K<T, V>) { return sizeof(T); } int run() { K<long long, 1> b; return f(b); }
+}
+namespace c_nttp_c {
+template <auto V> struct K {}; template <auto V> int f(K<V>) { return sizeof(V); } int run() { K<'a'> b; return f(b); }
+}
+namespace c_nttp_d {
+template <auto V> struct K {}; template <class T> struct S { static const int k = 1; }; template <class T, T V> struct S<K<V>> { static const int k = sizeof(T) + 10; }; int run() { return S<K<'a'>>::k; }
+}
+namespace c_nttp_value_type_partial {
+template <auto V> struct K {}; template <class T> struct S { static const int k = 0; }; template <int V> struct S<K<V>> { static const int k = 1; }; template <char V> struct S<K<V>> { static const int k = 2; };
+int run() { return S<K<1>>::k * 100 + S<K<'a'>>::k * 10 + S<K<1u>>::k; }
+}
+int run() {
+    unsigned h = 0;
+    h = h * 31 + c_nttp_a::run();
+    h = h * 31 + c_nttp_b::run();
+    h = h * 31 + c_nttp_c::run();
+    h = h * 31 + c_nttp_d::run();
+    h = h * 31 + c_nttp_value_type_partial::run();
+    return (int)(h % 1000000007u);
+}

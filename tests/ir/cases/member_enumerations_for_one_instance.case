@@ -1,0 +1,41 @@
+// Scoped member enumerations defined for one instance of a class template, and surrogate call functions ranked by
+// their arguments alone.
+namespace c_surr_conv_arg {
+struct X{operator int()const{return 6;}}; typedef int(&R1)(int); typedef int(&&R2)(const X&); int f1(int a){return a;} int f2(const X&){return 9;} struct F{operator R1(){return f1;} operator R2()const{return static_cast<R2>(f2);}}; struct L{operator R1(){return f1;}};
+int run(){F f;L l;return f(2)*100+f(X{})*10+l(X{})+l('a');}
+}
+namespace c_enum_classes {
+template<class T>struct S{enum class E:short;enum F:unsigned char;struct N;union U;}; template<>enum class S<int>::E:short{a=3,b}; template<>enum class S<char>::E:short{b=7,a}; template<class T>enum class S<T>::E:short{a=1,b=2}; template<class T>struct S<T>::N{static constexpr int v=1;}; template<>struct S<int>::N{static constexpr int v=2;}; template<class T>union S<T>::U{int i;}; template<>union S<int>::U{double d[2];};
+int run(){return (int)S<int>::E::a*1000+(int)S<char>::E::a*100+(int)S<long>::E::b*10+S<int>::N::v*3+S<char>::N::v+(int)sizeof(S<int>::U)+(int)sizeof(S<char>::U);}
+}
+namespace c_member_template_class_partial {
+template<class T>struct S{template<class U,class V>struct M{static constexpr int v=1;};template<class U>struct M<U,U>{static constexpr int v=2;};}; template<>template<class U,class V>struct S<int>::M{static constexpr int v=3;}; template<>template<class U>struct S<int>::M<U,U*>{static constexpr int v=4;}; template<>template<>struct S<char>::M<int,int>{static constexpr int v=5;};
+int run(){return S<char>::M<int,char>::v+S<char>::M<char,char>::v*10+S<int>::M<int,char>::v*100+S<int>::M<int,int*>::v*1000+S<char>::M<int,int>::v*10000;}
+}
+namespace c_en_a {
+template<class T>struct S{enum class E:short;}; template<>enum class S<int>::E:short{a=3,b}; template<>enum class S<char>::E:short{b=7,a}; template<class T>enum class S<T>::E:short{a=1,b=2};
+int run(){return (int)S<int>::E::a;}
+}
+namespace c_en_b {
+template<class T>struct S{enum class E:short;}; template<>enum class S<int>::E:short{a=3,b}; template<>enum class S<char>::E:short{b=7,a}; template<class T>enum class S<T>::E:short{a=1,b=2};
+int run(){return (int)S<char>::E::a;}
+}
+namespace c_en_c {
+template<class T>struct S{enum class E:short;}; template<>enum class S<int>::E:short{a=3,b}; template<>enum class S<char>::E:short{b=7,a}; template<class T>enum class S<T>::E:short{a=1,b=2};
+int run(){return (int)S<long>::E::b;}
+}
+namespace c_en_sizes {
+template<class T>struct S{enum F:unsigned char;struct N;union U;}; template<class T>struct S<T>::N{static constexpr int v=1;}; template<>struct S<int>::N{static constexpr int v=2;}; template<class T>union S<T>::U{int i;}; template<>union S<int>::U{double d[2];};
+int run(){return S<int>::N::v*3+S<char>::N::v+(int)sizeof(S<int>::U)+(int)sizeof(S<char>::U);}
+}
+int run() {
+    unsigned h = 0;
+    h = h * 31 + c_surr_conv_arg::run();
+    h = h * 31 + c_enum_classes::run();
+    h = h * 31 + c_member_template_class_partial::run();
+    h = h * 31 + c_en_a::run();
+    h = h * 31 + c_en_b::run();
+    h = h * 31 + c_en_c::run();
+    h = h * 31 + c_en_sizes::run();
+    return (int)(h % 1000000007u);
+}

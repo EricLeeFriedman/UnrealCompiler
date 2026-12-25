@@ -1,0 +1,29 @@
+// "(F)f" and "static_cast<F>(f)" of a closure: another of its type, copied or moved.
+int c_n = 0;
+struct C {
+    int v;
+    C(int x) : v(x) {}
+    C(const C& o) : v(o.v + 1) { ++c_n; }
+    C(C&& o) : v(o.v + 2) { c_n += 10; }
+    ~C() { c_n = c_n * 3 + v; }
+};
+template <class T> T&& c_move(T& t) { return static_cast<T&&>(t); }
+template <class F> int c_both(F f) { return ((F)f)() + static_cast<F>(f)() * 100; }
+
+int run() {
+    int r = 0;
+    {
+        C c(4);
+        auto l = [c] { return c.v; };
+        using F = decltype(l);
+        r += c_both(l);
+        r = r * 10 + ((F)c_move(l))() + static_cast<F>(c_move(l))() * 3;
+        bool b = false;
+        auto m = b ? l : static_cast<F>(l);
+        F* p = new F((F)m);
+        r = r * 10 + (*p)() + m();
+        delete p;
+    }
+    auto plain = [](int i) { return i + 1; };
+    return (r + static_cast<decltype(plain)>(plain)(3) + ((decltype(plain))plain)(4)) * 1000 + c_n;
+}

@@ -3758,7 +3758,10 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
             if (c.is_template && (own.tmpl == 0 || own.inst == 0 || !same_template_params(s, own.tmpl, c.tmpl))) continue;
             QualType other = expr_decl_type(s, own.decl, own.inst);
             const Type of = other != 0 && !is_unresolved(s, other) ? canonical_type(s, other) : Type{};
-            if (of.kind != TypeKind::Function || of.c != ft.c || (of.flags ^ ft.flags) & ~kTypeNoexcept) continue;
+            // (One with a ref-qualifier beside one with none is hidden too, [basic.scope.scope]/3: "f() &" by "f()".)
+            constexpr u32 kRefs = kTypeRefLValue | kTypeRefRValue;
+            const bool one_plain = (of.flags & kRefs) == 0 || (ft.flags & kRefs) == 0;
+            if (of.kind != TypeKind::Function || of.c != ft.c || (of.flags ^ ft.flags) & ~(kTypeNoexcept | (one_plain ? kRefs : 0u))) continue;
             hidden = true;
             for (u32 a = 0; a < ft.c && hidden; ++a) hidden = canonical(s, s->type_lists.data[ft.b + a]) == canonical(s, s->type_lists.data[of.b + a]);
         }
@@ -4466,11 +4469,6 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
 }
 
 static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Candidate& b) {
-    // One function, as written and with its operands swapped ("a == b" by a base's member
-    // operator==, where each operand becomes the base once as the object and once as the
-    // argument): the operator as written. (Of a member template, the instance deduced alike
-    // both ways, "template <bool O> bool operator==(const TMVVMFieldVariant<O>&) const".)
-    if (a.decl != 0 && a.decl == b.decl && same_instance(s, a.inst, b.inst) && a.reversed != b.reversed && a.implicit == b.implicit) return a.reversed ? 1 : -1;
     bool a_better = false;
     bool b_better = false;
     u32 n = min_of(a.conv_count, b.conv_count);
@@ -4488,6 +4486,11 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
         if (c > 0) b_better = true;
     }
     if (a_better != b_better) return a_better ? -1 : 1;
+    // One function, as written and with its operands swapped ("a == b" by a base's member
+    // operator==, where each operand becomes the base once as the object and once as the
+    // argument), neither the better for every operand: the operator as written. (Of a member template, the instance deduced alike
+    // both ways, "template <bool O> bool operator==(const TMVVMFieldVariant<O>&) const".)
+    if (a.decl != 0 && a.decl == b.decl && same_instance(s, a.inst, b.inst) && a.reversed != b.reversed && a.implicit == b.implicit) return a.reversed ? 1 : -1;
     if (a_better) return 0;
     // (Where an object is made "T x(s)" or "T{s}", a constructor before a conversion function of s's class, whichever is a template: as
     // cl.exe and clang-cl have it, CWG 2327.)

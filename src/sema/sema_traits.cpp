@@ -2555,6 +2555,12 @@ bool class_deletes_without_virtual_destructor(Sema* s, u32 decl, u32 inst) {
     return (facts & kClassPolymorphic) != 0;
 }
 
+bool class_is_dynamic(Sema* s, u32 decl, u32 inst) {
+    u32 facts = 0;
+    Why why = Why::None;
+    return class_facts(s, decl, inst, &facts, &why, 0) && !(facts & kClassUnknown) && (facts & (kClassPolymorphic | kClassVirtualBases)) != 0;
+}
+
 // Whether `base` is a virtual base of `derived`: named virtual somewhere on the way down to it.
 // False where the bases are not known, with `why` said.
 bool is_virtual_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth) {

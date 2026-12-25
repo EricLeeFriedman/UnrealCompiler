@@ -91,7 +91,8 @@ void check_parentheses(StatementWalk* w, const Node& n) {
     if (c.kind == NodeKind::Assign && tok_is(s, c.tok, Tok::Equal)) sema_report(s, c.tok, DiagSeverity::Warning, DiagCode::AssignmentAsCondition);
     if (n.kind == NodeKind::If && !(n.reserved & 2)) {
         const Node& then = p->nodes.data[n.last];
-        if (then.kind == NodeKind::If && (then.reserved & 2)) sema_report(s, then.tok, DiagSeverity::Warning, DiagCode::DanglingElse);
+        // (Where a macro writes the "if", clang says it elsewhere: left alone.)
+        if (then.kind == NodeKind::If && (then.reserved & 2) && (p->toks.data[then.tok].flags & kPpFileLoc)) sema_report(s, then.tok, DiagSeverity::Warning, DiagCode::DanglingElse);
     }
 }
 
@@ -187,54 +188,93 @@ void statements(StatementWalk* w, u32 node, SwitchLabels* labels, bool past, u32
     }
 }
 
-// Whether `node` is a condition that is always true: "true" or a number other than 0.
-bool always_true(const Parser* p, u32 node) {
+// What a condition is whatever the program does, as clang sees it: 1, 0, or -1 for one that is not constant.
+// ("x || true" and "x && false" are constant too.)
+int constant_truth(Typer* t, u32 node, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 64) return -1;
     const Node& n = p->nodes.data[node];
-    if (n.kind != NodeKind::Bool && n.kind != NodeKind::Number) return false;
-    const Str spelled = pp_spelling(p->pp, const_cast<Arena*>(&p->arena), p->toks.data[n.tok]);
-    return !str_eq(spelled, str_lit("false")) && !str_eq(spelled, str_lit("0"));
+    if (n.kind == NodeKind::DeclStmt) return -1;
+    if (n.kind == NodeKind::Paren) return constant_truth(t, n.first, depth + 1);
+    if (n.kind == NodeKind::Unary && tok_is(s, n.tok, Tok::Exclaim)) {
+        const int inner = constant_truth(t, n.first, depth + 1);
+        return inner < 0 ? -1 : 1 - inner;
+    }
+    if (n.kind == NodeKind::Binary && (tok_is(s, n.tok, Tok::PipePipe) || tok_is(s, n.tok, Tok::AmpAmp))) {
+        const int decides = tok_is(s, n.tok, Tok::PipePipe) ? 1 : 0;
+        const int left = constant_truth(t, n.first, depth + 1);
+        const int right = constant_truth(t, n.last, depth + 1);
+        if (left == decides || right == decides) return decides;
+        return left < 0 || right < 0 ? -1 : 1 - decides;
+    }
+    Value value = {};
+    Why why = Why::None;
+    if (!eval_truth_node(s, node, t->env, &value, &why)) return -1;
+    return value.bits != 0 ? 1 : 0;
 }
 
 // Whether control certainly can leave the statement `node` at its end, as far as its shape tells. False where that
 // is not sure: a call may be of a function that does not return, a switch may name every value.
-bool surely_completes(const Parser* p, u32 node, u32 depth) {
+bool surely_completes(Typer* t, u32 node, u32 depth) {
+    const Parser* p = t->s->p;
     if (node == 0 || depth > 200) return false;
     const Node& n = p->nodes.data[node];
     switch (n.kind) {
         case NodeKind::Null: case NodeKind::DeclStmt: case NodeKind::Assign: case NodeKind::Postfix: case NodeKind::RangeFor: return true;
-        case NodeKind::Body: return n.op == 0 && surely_completes(p, n.last, depth + 1);
-        case NodeKind::Compound: {
-            // The last that does something: a ";" after a switch or a return, a macro's leftover, changes nothing.
-            u32 last = 0;
+        case NodeKind::Unary: return tok_is(t->s, n.tok, Tok::PlusPlus) || tok_is(t->s, n.tok, Tok::MinusMinus);
+        case NodeKind::Body: return n.op == 0 && surely_completes(t, n.last, depth + 1);
+        case NodeKind::Compound:
+            // Every one of them: one that does not go on leaves the end unreached.
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
-                if (p->nodes.data[child].kind != NodeKind::Null) last = child;
+                if (!surely_completes(t, child, depth + 1)) return false;
             }
-            if (last == 0) return true;
-            for (u32 child = n.first; child != last; child = p->nodes.data[child].next) {
-                const NodeKind kind = p->nodes.data[child].kind;
-                if (kind == NodeKind::Return || kind == NodeKind::Throw || kind == NodeKind::Goto || kind == NodeKind::Label) return false;
-            }
-            return surely_completes(p, last, depth + 1);
-        }
+            return true;
         case NodeKind::If: {
             if (n.op != 0) return false;
             u32 condition = n.first;
             if (n.reserved & 1) condition = p->nodes.data[condition].next;
             const u32 then = p->nodes.data[condition].next;
-            if (n.reserved & 2) return surely_completes(p, then, depth + 1) || surely_completes(p, n.last, depth + 1);
-            return !always_true(p, condition) || surely_completes(p, then, depth + 1);
+            const bool has_else = (n.reserved & 2) != 0;
+            const int truth = constant_truth(t, condition, 0);
+            if (truth == 1) return surely_completes(t, then, depth + 1);
+            if (truth == 0) return !has_else || surely_completes(t, n.last, depth + 1);
+            return !has_else || surely_completes(t, then, depth + 1) || surely_completes(t, n.last, depth + 1);
         }
         case NodeKind::While: {
             u32 condition = n.first;
             if (n.reserved) condition = p->nodes.data[condition].next;
-            return condition != n.last && !always_true(p, condition);
+            return condition != n.last && constant_truth(t, condition, 0) != 1;
         }
         case NodeKind::For: {
             const u32 condition = p->nodes.data[n.first].next;
-            return p->nodes.data[condition].kind != NodeKind::None && !always_true(p, condition);
+            return p->nodes.data[condition].kind != NodeKind::None && constant_truth(t, condition, 0) != 1;
         }
         default: return false;
     }
+}
+
+// Whether the function body at `body` is a coroutine's, which may reach its end.
+bool is_coroutine(Sema* s, u32 body) {
+    const Parser* p = s->p;
+    const Node& block = p->nodes.data[p->nodes.data[body].last];
+    for (u32 tok = block.tok; tok < block.extra && tok < p->toks.count; ++tok) {
+        const PpToken& word = p->toks.data[tok];
+        if (word.kind != Tok::Identifier) continue;
+        const Str text = strtab_get(&p->pp->session->idents, StrId{word.ident});
+        if (str_eq(text, str_lit("co_await")) || str_eq(text, str_lit("co_return")) || str_eq(text, str_lit("co_yield"))) return true;
+    }
+    return false;
+}
+
+// "main" and Windows' other names for it, which return 0 at their end.
+bool is_entry_point(const Parser* p, u32 name) {
+    static constexpr Str kNames[] = {str_lit("main"), str_lit("wmain"), str_lit("WinMain"), str_lit("wWinMain")};
+    for (const Str& word : kNames) {
+        StrId id = {};
+        if (strtab_find(&p->pp->session->idents, word, &id) && name == id.value) return true;
+    }
+    return false;
 }
 
 }  // namespace
@@ -260,11 +300,9 @@ void check_statement_mistakes(Sema* s, u32 decl) {
         w.gives_value = !w.gives_nothing && r.kind != TypeKind::None && !has_specifier(s, decl, Kw::auto_) && !has_specifier(s, decl, Kw::decltype_);
     }
     statements(&w, d.init, nullptr, false, 0);
-    // -Wreturn-type: the end of a function that returns a value is reached. ("main" returns 0 there.)
-    if (w.gives_value && (s->options.warnings & kWarnReturnType) && !p->lang_c && surely_completes(p, d.init, 0)) {
-        StrId main_name = {};
-        const bool is_main = strtab_find(&p->pp->session->idents, str_lit("main"), &main_name) && d.name == main_name.value;
-        if (!is_main) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::FallsOffEnd);
+    // -Wreturn-type: the end of a function that returns a value is reached.
+    if (w.gives_value && (s->options.warnings & kWarnReturnType) && !p->lang_c && surely_completes(&t, d.init, 0) && !is_entry_point(p, d.name) && !is_coroutine(s, d.init)) {
+        sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::FallsOffEnd);
     }
 }
 

@@ -1,5 +1,6 @@
 // The warnings sema can report, each off until a -W flag turns it on, as for clang-cl: -W<name>,
-// -Wno-<name> and the groups -Wall, -Wextra, -Weverything and -Wunused. /W0 to /W4 change nothing.
+// -Wno-<name> and the groups -Wall, -Wextra, -Weverything and -Wunused. clang-cl's /W levels are the
+// driver's to read (server/cc_args.cpp).
 // Here, apart from sema.h, so the driver can read the flags without linking sema.
 #ifndef UC_SEMA_WARNINGS_H
 #define UC_SEMA_WARNINGS_H

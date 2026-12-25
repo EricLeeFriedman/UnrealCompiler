@@ -1154,7 +1154,11 @@ static u32 last_value_named(const Parser* p, u32 latest, u32 scope) {
     u32 last = 0;
     for (u32 x = latest; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
-        const bool value = d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Enumerator || d.kind == DeclKind::Function;
+        // (Or a using-declaration of one.)
+        u32 of = x;
+        for (u32 through = 0; through < 32 && of != 0 && p->decls.data[of].kind == DeclKind::UsingDecl; ++through) of = p->decls.data[of].target;
+        const DeclKind kind = of != 0 ? p->decls.data[of].kind : DeclKind::UsingDecl;
+        const bool value = kind == DeclKind::Var || kind == DeclKind::Field || kind == DeclKind::Enumerator || kind == DeclKind::Function;
         if (!value || d.scope != scope || (d.flags & kDeclFriend)) break;
         last = x;
     }

@@ -1,0 +1,28 @@
+// What a using-declaration names hides a struct of that name declared after it in the same scope too ([basic.scope.hiding]/2).
+namespace U { enum { X = 1, Y = 3 }; int V = 2; int F() { return 4; } struct T { int q = 6; }; }
+namespace M { using ::U::X; struct X { int m = 7; }; int t1() { return X; }  int t2() { struct X x; return x.m; } }
+namespace M2 { struct X { int m = 7; }; using ::U::X;  int t3() { return X; }  int t4() { struct X x; return x.m; } }
+namespace M3 { using ::U::V; struct V { int m = 8; }; int t5() { return V; }  int t6() { struct V x; return x.m; } }
+namespace M4 { using ::U::F; struct F { int m = 9; }; int t7() { return F(); }  int t8() { struct F x; return x.m; } }
+namespace M5 { struct F { int m = 9; }; using ::U::F; int t9() { return F(); }  }
+struct B1 { static int Z; int W() { return 5; } }; int B1::Z = 11;
+struct D1 : B1 { using B1::Z; struct Z { int m = 12; }; using B1::W; struct W { int m = 3; }; int g() { return Z + W(); } int h() { struct Z z; return z.m; } };
+int t10() { D1 d; return d.g(); } int t11() { D1 d; return d.h() + d.W() + D1::Z; }
+namespace M6 { int T = 5; using ::U::T; int t12() { return T; } int t13() { struct T t; return t.q; } }
+int run() {
+    int all = 0;
+    all = all * 3 + M::t1();
+    all = all * 3 + M::t2();
+    all = all * 3 + M2::t3();
+    all = all * 3 + M2::t4();
+    all = all * 3 + M3::t5();
+    all = all * 3 + M3::t6();
+    all = all * 3 + M4::t7();
+    all = all * 3 + M4::t8();
+    all = all * 3 + M5::t9();
+    all = all * 3 + t10();
+    all = all * 3 + t11();
+    all = all * 3 + M6::t12();
+    all = all * 3 + M6::t13();
+    return all;
+}

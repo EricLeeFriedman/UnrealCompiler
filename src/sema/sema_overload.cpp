@@ -3918,6 +3918,9 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                     set->using_class = in_a_class ? class_as_named(s, p->scopes.data[scope].owner, inst) : Entity{};
                 }
                 ++set->using_depth;
+                // (One after the call, looked for in the arguments' namespaces: what it names may be declared before the call.)
+                const u8 phase = set->phase;
+                if (phase == 2) set->phase = 0;
                 // (What a using-declaration in a namespace names is found as it would be
                 // there: a function declared only as a friend, still through its class alone.)
                 bool in_class = p->scopes.data[scope].kind == ScopeKind::Class;
@@ -3933,6 +3936,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                                          in_class ? 0 : friend_def_count);
                 }
                 --set->using_depth;
+                set->phase = phase;
                 if (p->scopes.data[scope].kind == ScopeKind::Class) {
                     for (u32 i = before; i < set->list.count; ++i) set->list.data[i].inherited = true;
                     any_inherited = any_inherited || set->list.count != before;

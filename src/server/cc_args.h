@@ -45,7 +45,7 @@ Slice<Str> cc_split(Arena* arena, Str text);
 // CommandLineToArgvW) gives them back: for a response file, and for a command line on Windows.
 Str cc_join(Arena* arena, Slice<Str> args);
 
-// The arguments as os_client_capture leaves them (Windows: the command-line tail, split as above;
+// The arguments as os_args gives them (Windows: the command-line tail, split as above;
 // POSIX: the NUL-separated list).
 Slice<Str> cc_args_from_native(Arena* arena, Bytes args);
 

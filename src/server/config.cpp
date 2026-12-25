@@ -30,7 +30,6 @@ static bool parse_u32(Bytes value, u32* out) {
 
 Config parse_config(Bytes text) {
     Config cfg = {};
-    cfg.start_timeout_ms = kDefaultStartTimeoutMs;
     const u8* at = text.data;
     const u8* end = text.data + text.size;
     if (text.size >= 3 && at[0] == 0xEF && at[1] == 0xBB && at[2] == 0xBF) at += 3;  // UTF-8 BOM
@@ -53,11 +52,7 @@ Config parse_config(Bytes text) {
         Bytes value = trim(eq + 1, stop);
 
         if (key_is(key, "real_compiler")) cfg.real_compiler = value;
-        else if (key_is(key, "server")) cfg.server = value;
-        else if (key_is(key, "endpoint")) cfg.endpoint = value;
-        else if (key_is(key, "start_timeout_ms")) {
-            if (!parse_u32(value, &cfg.start_timeout_ms) && !cfg.error_line) cfg.error_line = line_no;
-        } else if (key_is(key, "pch_debug_info")) {
+        else if (key_is(key, "pch_debug_info")) {
             if (!parse_u32(value, &cfg.pch_debug_info) && !cfg.error_line) cfg.error_line = line_no;
         } else if (key_is(key, "frontend")) {
             if (!parse_u32(value, &cfg.frontend) && !cfg.error_line) cfg.error_line = line_no;

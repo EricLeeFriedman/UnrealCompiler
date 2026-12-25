@@ -3,7 +3,7 @@
 #include "base/atomic.h"
 #include "base/heap_guard.h"
 #include "exec/text.h"
-#include "server/client.h"
+#include "server/errf.h"
 #include "server/os.h"
 
 namespace uc::exec {

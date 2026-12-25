@@ -214,7 +214,7 @@ class DryRunTests(unittest.TestCase):
         self.assertTrue(any(os.sep + "prime" + os.sep in k for k in keys))
         self.assertTrue(all("-Timing" not in c and "CompilerArguments" not in c for c in commands.values()))
 
-    def test_server_toolchains(self):
+    def test_shim_toolchains(self):
         code, log, commands, _ = self.run_bench("--projects", "blank", "--toolchains", "clang-custom,ucc",
                                                 "--unity", "on", "--scenarios", "full")
         self.assertEqual(code, 0)
@@ -228,8 +228,6 @@ class DryRunTests(unittest.TestCase):
                 self.assertIn(flag, text)  # a toolchain's own flags never replace the local-only ones
             self.assertIn("set LLVM_CUSTOM_PATH=", text)
         self.assertIn(str(bench.REPO_ROOT / "ucc-toolchain"), os.path.normpath(ucc.splitlines()[0].split("=", 1)[1]))
-        self.assertIn("set UCC_REQUIRE_SERVER=1", ucc)
-        self.assertNotIn("UCC_REQUIRE_SERVER", base)
         self.assertEqual(ucc.splitlines()[-1].replace("ucc-unity-on", "X"),
                          base.splitlines()[-1].replace("clang-custom-unity-on", "X"))
         self.assertIn("collect time-trace-engine", log)  # clang-family collectors apply
@@ -453,13 +451,8 @@ class QuickConfigTests(unittest.TestCase):
         self.assertEqual(bench.quick.unexpected_compilers(sample[:1], r"D:\ucc-toolchain\bin\clang-cl.exe"),
                          [r"C:\Program Files\LLVM\bin\clang-cl.exe"])
 
-    def test_server_toolchains(self):
+    def test_shim_toolchains(self):
         cfg = bench.load_config(None)
-        v = bench.Vars(Path("UE"))
-        self.assertIsNone(bench.server_commands(cfg, v, "clang-custom"))
-        srv = bench.server_commands(cfg, v, "ucc")
-        self.assertTrue(srv["run"][0].endswith("ucc-server.exe") and "{repo}" not in srv["run"][0])
-        self.assertEqual(srv["stop"][-1], "--stop")
         # Both go through the same clang-cl name, so each must say which one it expects.
         for tc in ("clang-custom", "ucc"):
             self.assertTrue(cfg["toolchains"][tc]["compiler_exe"].endswith("/bin/clang-cl.exe"))

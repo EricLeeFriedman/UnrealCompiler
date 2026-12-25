@@ -156,8 +156,8 @@ void put_history(Text* text, Graph* graph, Slice<ActionResult> results, Str old_
         written.find_or_add(key, 0, &added);
         if (!added) continue;  // two actions with one key: the first one's time stands
         u64 ms = results[i].wall_ns / 1000000;
-        // The peak an agent measured. One measured here can be far too low: a compile the
-        // compile server ran shows only the small process that handed it over. So a local
+        // The peak an agent measured. One measured here can be too low: a compile that a worker
+        // did (server/worker.h) has none of its own. So a local
         // measurement never lowers what an earlier build recorded, which weighs the action for
         // agents (uba_remote_weight).
         u64 peak_mb = results[i].peak_bytes >> 20;

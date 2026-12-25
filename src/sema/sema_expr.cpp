@@ -6385,19 +6385,23 @@ static void add_to_context(AccessContext* c, u32 decl) {
     }
 }
 
+// Adds what the declarations in `c` are written in.
+static void add_around(const Parser* p, AccessContext* c) {
+    for (u32 i = 0; i < c->count; ++i) {
+        const Decl& d = p->decls.data[c->decls[i]];
+        add_to_context(c, d.parent);
+        for (u32 scope = d.scope; scope != 0; scope = p->scopes.data[scope].parent) add_to_context(c, p->scopes.data[scope].owner);
+    }
+}
+
 // (Of a declaration instead: with it as `t`'s function.)
 static AccessContext access_context(const Sema* s, const Typer* t) {
-    const Parser* p = s->p;
     AccessContext c = {};
     c.whole = true;
     add_to_context(&c, t->function);
     add_to_context(&c, t->cls);
     add_to_context(&c, t->env.of);
-    for (u32 i = 0; i < c.count; ++i) {
-        const Decl& d = p->decls.data[c.decls[i]];
-        add_to_context(&c, d.parent);
-        for (u32 scope = d.scope; scope != 0; scope = p->scopes.data[scope].parent) add_to_context(&c, p->scopes.data[scope].owner);
-    }
+    add_around(s->p, &c);
     return c;
 }
 
@@ -6686,6 +6690,15 @@ static bool report_base_access(Typer* t, u32 tok, Entity derived, Entity base) {
 }
 
 }  // namespace
+
+// Whether the functions class `user` is given may use what is private in class `cls`: one in it, or a friend, or one that may be.
+bool class_may_use(Sema* s, Entity cls, u32 user) {
+    AccessContext c = {};
+    c.whole = true;
+    add_to_context(&c, user);
+    add_around(s->p, &c);
+    return !c.whole || in_class_or_friend(s, cls, c);
+}
 
 // The type that a member's qualifier of one name stands for by the object's class `cls` alone, "Base" of "this->Base::f()": a typedef
 // it has, the class itself or a base. 0 if none.
@@ -8701,6 +8714,28 @@ static void report_not_assignable(Typer* t, u32 tok, const Expr& to, const Expr&
     const int assignable = assignable_types(s, type_reference(s, self, false), source);
     --s->access_inside;
     if (assignable == 0 && !may_assign_constant(s, Entity{c.a, c.d}, false, 0)) sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+}
+
+// "a = b" of a const object of a class none of whose operator= takes one, and of a lambda that captures or of a lambda and something
+// that is not it: errors where report_not_assignable tells them.
+static void report_never_assigned(Typer* t, u32 tok, const Expr& to, const Expr& from) {
+    Sema* s = t->s;
+    if (s->p->lang_c || t->in_template || t->judging || s->unevaluated != 0 || (t->body_inst != 0 && (s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)))) return;
+    if (to.type == 0 || is_unresolved(s, to.type)) return;
+    const QualType whole = canonical(s, to.type);
+    const Type c = canonical_type(s, whole);
+    const bool constant = (qt_quals(whole) & kQualConst) != 0;
+    if (c.kind == TypeKind::Closure) {
+        const Type g = from.type != 0 && !is_unresolved(s, from.type) ? canonical_type(s, from.type) : Type{};
+        const bool other = g.kind != TypeKind::None && g.kind != TypeKind::Record && (canonical(s, from.type) & ~kQualMask) != (whole & ~kQualMask);
+        if (constant) sema_report(s, tok, DiagSeverity::Error, DiagCode::AssignToConst);
+        else if (other) sema_report(s, tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+        else if (!lambda_captures_nothing(s, c.a)) sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+        return;
+    }
+    if (!constant || c.kind != TypeKind::Record || !class_defined(s, c.a, c.d) || (c.d != 0 && (s->insts.data[c.d].flags & (kInstDependent | kInstRaw)))) return;
+    if (assigns_const_object(s, Entity{c.a, c.d}) || class_uses_base_assignment(s, whole & ~kQualMask)) return;
+    sema_report(s, tok, DiagSeverity::Error, DiagCode::AssignToConst);
 }
 
 // "FVector::operator=(InVec)", or "operator=(InVec)" in a member function: the copy assignment
@@ -13654,6 +13689,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     // (The operator's token, where the using-directives of the blocks around it are found: "using
     // namespace UE::MovieScene; Field |= Type;". Typing the operands set it to theirs.)
     t->op_tok = n.tok;
+    if (op == Tok::Equal && !put) report_never_assigned(t, n.tok, operands[0], operands[1]);
     if (op == Tok::Equal && operands[1].type == 0 && ca.kind == TypeKind::Pointer) {
         // "p = f" where several functions are f: the one of the type p points to.
         u32 chosen = 0;
@@ -19979,9 +20015,9 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, Arena* scratch) {
         }
         r = constructor_for(t, type, node, false, 0);
     }
-    if (r.kind == Overload::None) return Str{};
     // (Not "new T[2]{a, b}", whose braces are the elements'.)
     if (!elements) report_no_constructor(s, t, n.tok, r);
+    if (r.kind == Overload::None) return Str{};
     report_ambiguous_constructor(s, t, n.tok, r);
     report_private_constructor(s, t, n.tok, type, r);
     if (r.kind != Overload::Chosen) {
@@ -24975,7 +25011,7 @@ static void check_parts_made(Sema* s, u32 decl) {
         if (init.kind != NodeKind::MemInit) continue;
         QualType made = 0;
         if (init.ref != 0 && p->decls.data[init.ref].kind == DeclKind::Field) made = decl_type(s, init.ref, 0);
-        else if (init.extra == init.tok + 1 && p->tok_ref.data[init.tok] != 0 && p->decls.data[p->tok_ref.data[init.tok]].kind == DeclKind::Class) made = type_record(s, tag_key(s, p->tok_ref.data[init.tok]), 0);
+        else made = read_type_id(s, init.tok, init.extra, t.env);
         if (made == 0 || is_unresolved(s, made) || canonical_type(s, made).kind != TypeKind::Record) continue;
         // ("member{t}": from the list in its braces; "member({t})" gives a constructor one.)
         const bool braces = init.first != 0 && p->nodes.data[init.first].kind == NodeKind::InitList && p->nodes.data[init.first].next == 0 && !tok_is(s, p->nodes.data[init.first].tok - 1, Tok::LParen);

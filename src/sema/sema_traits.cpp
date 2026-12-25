@@ -1893,7 +1893,7 @@ static bool chosen_deleted(Sema* s, u32 fn) {
     return fx != nullptr && (fx->extra & kSyntaxDeleted);
 }
 
-Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, bool object, u32 depth, bool as_base);
+Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, bool object, u32 depth, bool as_base, u32 holder = 0);
 
 // Whether class `cls` (canonical) declares an operator= that is a template or brought in from a base, which may take an object of the
 // class better than the one it is given does.
@@ -2050,7 +2050,7 @@ static Answer members_assignable_walk(Sema* s, u32 def, u32 env, bool rvalue, bo
     if (!class_bases(s, def, env, &bases, &base_count, &why)) return Answer::Unknown;
     for (u32 i = 0; i < base_count; ++i) {
         if (bases[i].is_virtual) return Answer::Unknown;
-        Answer base = class_assignable(s, canonical(s, type_record(s, bases[i].decl, bases[i].inst)) & ~kQualMask, 0, rvalue, false, depth + 1, true);
+        Answer base = class_assignable(s, canonical(s, type_record(s, bases[i].decl, bases[i].inst)) & ~kQualMask, 0, rvalue, false, depth + 1, true, def);
         if (base == Answer::No) return no;
         if (base == Answer::Unknown) result = Answer::Unknown;
     }
@@ -2086,7 +2086,7 @@ static Answer members_assignable_walk(Sema* s, u32 def, u32 env, bool rvalue, bo
             }
             QualType inner = whole;
             while (type_of(s, inner).kind == TypeKind::Array) inner = canonical(s, type_of(s, inner).a);
-            Answer a = class_assignable(s, inner & ~kQualMask, 0, rvalue, false, depth + 1, false);
+            Answer a = class_assignable(s, inner & ~kQualMask, 0, rvalue, false, depth + 1, false, def);
             if (a == Answer::No) return no;
             if (a == Answer::Unknown) result = Answer::Unknown;
             continue;
@@ -2120,7 +2120,8 @@ static Answer members_assignable(Sema* s, u32 def, u32 env, bool rvalue, bool ot
 // operator= with no "&" takes: answered only for a class that declares none.) Answered only where that is
 // certain: by the operator= the class declares, or by the one it is given, which is deleted
 // where it declares a move constructor or a member or base cannot be assigned in the same way.
-Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, bool object, u32 depth, bool as_base) {
+// (`holder`: the definition of the class whose member or base it is, whose own operator= assigns it.)
+Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, bool object, u32 depth, bool as_base, u32 holder) {
     const Parser* p = s->p;
     const Type c = type_of(s, cls);
     u32 def = 0;
@@ -2223,7 +2224,10 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
         // (A base's protected one is the derived class's to call, as its own operator= does:
         // TDelegate's defaulted move beside TDelegateRegistration's protected one.)
         // (Asked from outside the class, as a trait asks: none. Of a member or base, whose holder may be a friend: not told.)
-        if (access == kDeclPrivate || (access == kDeclProtected && !as_base)) return depth == 0 && s->access_inside == 0 ? Answer::No : Answer::Unknown;
+        if (access == kDeclPrivate || (access == kDeclProtected && !as_base)) {
+            if (depth == 0) return s->access_inside == 0 ? Answer::No : Answer::Unknown;
+            return holder != 0 && !class_may_use(s, Entity{c.a, c.d}, holder) ? Answer::No : Answer::Unknown;
+        }
         const DeclSyntax* fx = syntax_or_null(s, r.decl);
         if (fx != nullptr && (fx->extra & kSyntaxDeleted)) return Answer::No;
         if (!(fx != nullptr && (fx->extra & kSyntaxDefaulted))) return Answer::Yes;
@@ -2251,6 +2255,12 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
         bool moves = rvalue && !copy_ctor && !move_ctor && !destructor;
         if (!moves && move_ctor) return others ? Answer::Unknown : Answer::No;
         rvalue = moves;
+        if (moves && !others) {
+            // (Ignored where it would be deleted, as one defaulted above.)
+            const Answer moved = members_assignable(s, def, env, true, false, depth);
+            if (moved != Answer::No) return moved;
+            rvalue = false;
+        }
     }
     // Given or defaulted: every base and member assigned in the same way.
     return members_assignable(s, def, env, rvalue, others, depth);
@@ -5160,6 +5170,12 @@ bool copied_from_nonconst(Sema* s, QualType type, bool assign) {
     if (!assign) return class_has(s, type, kClassCopyNonConst);
     const Type c = canonical_type(s, type);
     return c.kind == TypeKind::Record && class_has(s, type, kClassNonTrivialCopyAssign) && assigned_from_non_const_alone(s, Entity{c.a, c.d}, false, 0);
+}
+
+bool class_not_aggregate(Sema* s, QualType type) {
+    Value aggregate = {};
+    Why why = Why::None;
+    return trait_value(s, Trait::IsAggregate, &type, 1, &aggregate, &why) && aggregate.bits == 0;
 }
 
 bool class_is_aggregate(Sema* s, QualType type) {

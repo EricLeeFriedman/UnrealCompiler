@@ -745,6 +745,7 @@ void emit_clear(Emit* e) { std::memset(static_cast<void*>(e), 0, offsetof(Emit, 
 }  // namespace
 
 static bool eh_throw_info(Emit* e, QualType thrown, QualType* made_out, u64* size_out, u32* align_out, Str* ti_out);  // (below, with throw)
+static Str eh_special(Emit* e, QualType type, u32 kind, Str complete = Str{}, bool even_trivial = false);
 
 void eh_mark(Emit* e);  // (with the try statements, below)
 void eh_written_as(Emit* e, u32 code);
@@ -7757,6 +7758,52 @@ Val function_bound(Emit* e, u32 init, QualType referred) {
     return rvalue_for(e, init, type_pointer(e->s, function_type), false);
 }
 
+Val member_wrap(Emit* e, Scalar held, Val function, u64 adjust, u32 entry, QualType type);
+
+// "&D::operator=" where the lookup finds a base's alone, given to a pointer that takes a D, "D& (D::*)(const D&)": the
+// copy or move assignment D is given, which hides the base's. False, and nothing made, for any other expression.
+static bool given_assignment_pointer(Emit* e, u32 node, QualType target, Val* out) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (target == 0 || is_unresolved(s, target)) return false;
+    const Type mc = canonical_type(s, target);
+    if (mc.kind != TypeKind::MemberPointer) return false;
+    const Type assigned = canonical_type(s, mc.a);
+    if (assigned.kind != TypeKind::Function || assigned.c != 1) return false;
+    const Type taken = canonical_type(s, s->type_lists.data[assigned.b]);
+    if ((taken.kind != TypeKind::LValueRef && taken.kind != TypeKind::RValueRef) || (canonical(s, taken.a) & ~kQualMask) != (canonical(s, mc.b) & ~kQualMask)) return false;
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    // ("static_cast<D& (D::*)(const D&)>(&D::operator=)": the cast says the type it is given to.)
+    const Node& cast = p->nodes.data[node];
+    if (cast.kind == NodeKind::NamedCast && kw_at(s, cast.tok) == Kw::static_cast_ && cast.first != 0 && p->nodes.data[cast.first].next != 0) {
+        node = p->nodes.data[cast.first].next;
+        while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    }
+    if (p->nodes.data[node].kind != NodeKind::Unary || static_cast<Tok>(p->nodes.data[node].op) != Tok::Amp || p->nodes.data[node].first == 0) return false;
+    const u32 named = p->nodes.data[node].first;
+    const Node& n = p->nodes.data[named];
+    u32 decl = 0;
+    u32 inst = 0;
+    if (n.kind != NodeKind::Name || n.extra == 0 || !body_name(&e->typer, named, &decl, &inst) || p->decls.data[decl].kind != DeclKind::Function ||
+        p->decls.data[decl].name != kNameOperatorTok + static_cast<u32>(Tok::Equal) || takes_own_class(s, decl, inst, mc.b)) {
+        return false;
+    }
+    const Str name = eh_special(e, canonical(s, mc.b) & ~kQualMask, taken.kind == TypeKind::RValueRef ? kSpecialMoveAssign : kSpecialCopyAssign, Str{}, true);
+    if (e->why != nullptr) return false;
+    if (name.len == 0) {
+        fail(e, "a pointer to an assignment operator a class is given that cannot be named");
+        return false;
+    }
+    const u64 at = arena_pos(e->scratch);
+    putf(e->scratch, "@\"%.*s\"", S(name));
+    Val made = {};
+    made.text = Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
+    made.type = target;
+    made.scalar = Scalar{kPointer, 64, false};
+    *out = member_wrap(e, scalar_of(s, target), made, 0, 0, target);
+    return true;
+}
+
 Val rvalue_for(Emit* e, u32 node, QualType target, bool direct) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -7776,6 +7823,8 @@ Val rvalue_for(Emit* e, u32 node, QualType target, bool direct) {
         zero.text = zero_text(s, target, scalar);
         return zero;
     }
+    Val assignment = {};
+    if (e->why == nullptr && given_assignment_pointer(e, node, target, &assignment)) return assignment;
     Expr typed = e->why == nullptr ? body_expr(&e->typer, node) : Expr{};
     if (typed.type != 0 && canonical_type(s, typed.type).kind == TypeKind::Closure && target != 0 && !is_unresolved(s, target) &&
         canonical_type(s, target).kind == TypeKind::Pointer) {
@@ -36468,7 +36517,7 @@ static void put_rva(Arena* out, Str name) {
 // The function that copies (kSpecialCopy) or ends (kSpecialDestructor) an object of class
 // `type`, for the tables: empty if that is a copy of the bytes or nothing. The program's own is
 // called by its name; one the class is given without declaring it is made here.
-static Str eh_special(Emit* e, QualType type, u32 kind, Str complete = Str{}) {
+static Str eh_special(Emit* e, QualType type, u32 kind, Str complete, bool even_trivial) {
     Sema* s = e->s;
     Module* m = e->m;
     Why why = Why::None;
@@ -36478,7 +36527,7 @@ static Str eh_special(Emit* e, QualType type, u32 kind, Str complete = Str{}) {
         return Str{};
     }
     const RecordLayout layout = *found;
-    if (kind == kSpecialDestructor ? !needs_destruction(s, type, 0) : special_trivial(s, &layout, kind, 0)) return Str{};
+    if (kind == kSpecialDestructor ? !needs_destruction(s, type, 0) : !even_trivial && special_trivial(s, &layout, kind, 0)) return Str{};
     DeclaredSpecials declared = declared_specials(s, &layout);
     u32 own = declared.decl[kind];
     if (own != 0 && !declared.defaulted[kind] && complete.len == 0) {

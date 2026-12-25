@@ -9826,7 +9826,19 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             // class to the type written, called on *this. "Base::operator bool()": Base's.
             if (!t->this_known) return unknown();
             Type own = canonical_type(s, t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0));
-            if (!plain) {
+            u32 fn = 0;
+            u32 fn_inst = 0;
+            if (!plain && is_super_name(s, *target)) {
+                // "__super::operator int()": of the first of the class's own bases that has one to that type.
+                const BaseSpec* bases = nullptr;
+                u32 count = 0;
+                Why why = Why::None;
+                if (!super_bases(s, t->env, &bases, &count, &why)) return unknown();
+                for (u32 i = 0; i < count && fn == 0; ++i) {
+                    if (!conversion_written(s, t->env, target->tok, Entity{bases[i].decl, bases[i].inst}, &fn, &fn_inst)) fn = 0;
+                }
+                if (fn == 0) return unknown();
+            } else if (!plain) {
                 QualType qualifier = 0;
                 bool is_namespace = false;
                 Why why = Why::None;
@@ -9836,9 +9848,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 }
                 own = canonical_type(s, qualifier);
             }
-            u32 fn = 0;
-            u32 fn_inst = 0;
-            if (own.kind != TypeKind::Record || !conversion_written(s, t->env, target->tok, Entity{own.a, own.d}, &fn, &fn_inst)) return unknown();
+            if (fn == 0 && (own.kind != TypeKind::Record || !conversion_written(s, t->env, target->tok, Entity{own.a, own.d}, &fn, &fn_inst))) return unknown();
             QualType converts_to = conversion_target(s, fn, fn_inst);
             if (converts_to == 0 || is_unresolved(s, converts_to)) return unknown();
             judge_chosen(t, fn);
@@ -12118,6 +12128,11 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
             user_member_op = false;
         }
     }
+    // (A class with an operator->* for a pointer to a member, "operator->*(int S::*)": that one, not the built-in.)
+    if (op == Tok::ArrowStar && !user_member_op && canonical_type(s, operands[0].type).kind == TypeKind::Record &&
+        typed_operator(t, kNameOperatorTok + static_cast<u32>(op), operands, 2, false).kind != Overload::None) {
+        user_member_op = true;
+    }
     if ((op == Tok::ArrowStar || op == Tok::PeriodStar) && !user_member_op) {
         // "p->*m" and "o.*m": the member m points to, of the object. A member function so
         // named can only be called, and is typed as the function it is.
@@ -12134,10 +12149,20 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
             u32 own = 0;
             u32 own_inst = 0;
             Why own_why = Why::None;
-            if (lookup_in_class(s, oc.a, oc.d, kNameOperatorTok + static_cast<u32>(Tok::ArrowStar), &own, &own_inst, &own_why, 0) != Found::No) return unknown();
+            if (lookup_in_class(s, oc.a, oc.d, kNameOperatorTok + static_cast<u32>(Tok::ArrowStar), &own, &own_inst, &own_why, 0) != Found::No) {
+                // (None takes these, and the class converts to no pointer: a template that asks is told no.)
+                u32 converted = 0;
+                if (t->judging && class_pointer_function(s, canonical(s, operands[0].type), &converted) == 0 &&
+                    typed_operator(t, kNameOperatorTok + static_cast<u32>(op), operands, 2, false).kind == Overload::None) {
+                    t->invalid = true;
+                }
+                return unknown();
+            }
             u32 inst = 0;
             u32 fn = class_pointer_function(s, canonical(s, operands[0].type), &inst);
             QualType pointer = fn != 0 ? conversion_target(s, fn, inst) : 0;
+            // (A class with no operator->* and no conversion to a pointer has no "->*".)
+            if (fn == 0 && t->judging) t->invalid = true;
             if (pointer == 0 || is_unresolved(s, pointer)) return unknown();
             if (canonical_type(s, pointer).kind == TypeKind::LValueRef || canonical_type(s, pointer).kind == TypeKind::RValueRef) pointer = canonical_type(s, pointer).a;
             oc = canonical_type(s, pointer);
@@ -17403,6 +17428,9 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     QualType ra = canonical(s, rc.a) & ~kQualMask;
                     const Type lp = canonical_type(s, la);
                     const Type rp = canonical_type(s, ra);
+                    // (A pointer to a function is no "void*": "&f == v" is MSVC's extension, and a template that asks is told no.)
+                    const auto is_void = [](const Type& t2) { return t2.kind == TypeKind::Builtin && t2.builtin == Builtin::Void; };
+                    if ((is_void(lp) && rp.kind == TypeKind::Function) || (is_void(rp) && lp.kind == TypeKind::Function)) return 0;
                     bool plain = la != ra && lp.kind != TypeKind::Pointer && rp.kind != TypeKind::Pointer && lp.kind != TypeKind::MemberPointer &&
                                  rp.kind != TypeKind::MemberPointer && !(lp.kind == TypeKind::Builtin && lp.builtin == Builtin::Void) &&
                                  !(rp.kind == TypeKind::Builtin && rp.builtin == Builtin::Void);
@@ -17417,6 +17445,22 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     bool l_void = lp.kind == TypeKind::Builtin && lp.builtin == Builtin::Void;
                     bool r_void = rp.kind == TypeKind::Builtin && rp.builtin == Builtin::Void;
                     if (l_deep != r_deep && !l_void && !r_void && !is_unresolved(s, la) && !is_unresolved(s, ra)) return 0;
+                    // (Two pointers to pointers that differ in more than cv, "int** == void**".)
+                    if (lp.kind == TypeKind::Pointer && rp.kind == TypeKind::Pointer && !is_unresolved(s, la) && !is_unresolved(s, ra)) {
+                        QualType x = la;
+                        QualType y = ra;
+                        while (canonical_type(s, x).kind == TypeKind::Pointer && canonical_type(s, y).kind == TypeKind::Pointer) {
+                            x = canonical(s, canonical_type(s, x).a) & ~kQualMask;
+                            y = canonical(s, canonical_type(s, y).a) & ~kQualMask;
+                        }
+                        if (x != y && canonical_type(s, x).kind != TypeKind::Function) return 0;
+                    }
+                }
+                // (Members of two types that are no functions, "int B::* == double B::*".)
+                if (lc.kind == TypeKind::MemberPointer && rc.kind == TypeKind::MemberPointer && !is_unresolved(s, left.type) && !is_unresolved(s, right.type)) {
+                    const QualType lm = canonical(s, lc.a) & ~kQualMask;
+                    const QualType rm = canonical(s, rc.a) & ~kQualMask;
+                    if (lm != rm && canonical_type(s, lm).kind != TypeKind::Function && canonical_type(s, rm).kind != TypeKind::Function) return 0;
                 }
             }
             if (n.kind == NodeKind::Binary && left.type != 0) {

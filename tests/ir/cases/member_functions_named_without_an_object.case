@@ -1,0 +1,173 @@
+typedef decltype(sizeof(0)) size_t;
+template <class T, class U>
+constexpr bool same = false;
+template <class T>
+constexpr bool same<T, T> = true;
+template <class T>
+T dv();
+struct N1 {
+    int siz();
+    int v;
+    using me = N1;
+    template <class T, class = decltype(T::siz())>
+    static constexpr int in(int) {
+        return 1;
+    }
+    template <class T>
+    static constexpr int in(...) {
+        return 0;
+    }
+    auto t1() -> decltype(siz());
+    auto t2() -> decltype(N1::siz()) { return 1; }
+    int t3() { return sizeof(N1::siz()); }
+    static auto t4() -> int;
+    int arr[sizeof(int)];
+};
+struct D1 : N1 {
+    auto u1() -> decltype(N1::siz()) { return 1; }
+    int u2() {
+        using X = decltype(N1::siz());
+        X x = 3;
+        auto l = [this] { return sizeof(N1::siz()); };
+        return x + l();
+    }
+    template <class T>
+    auto u3(T) -> decltype(T::siz()) {
+        return 5;
+    }
+    int u4();
+    template <class T>
+    int u5() {
+        using X = decltype(T::siz());
+        return sizeof(X);
+    }
+};
+struct Mx {
+    static int siz();
+    int siz(int);
+};
+struct My {
+    int siz() const;
+    static int siz(int);
+};
+struct F1 {
+    int siz;
+};
+struct F2 {
+    static constexpr int siz = 3;
+};
+template <class T, class = decltype(T::siz())>
+constexpr int a1(int) {
+    return 1;
+}
+template <class T>
+constexpr int a1(...) {
+    return 0;
+}
+template <class T, class = decltype(T::siz(1))>
+constexpr int a2(int) {
+    return 1;
+}
+template <class T>
+constexpr int a2(...) {
+    return 0;
+}
+template <class T, class = decltype(T::siz)>
+constexpr int a3(int) {
+    return 1;
+}
+template <class T>
+constexpr int a3(...) {
+    return 0;
+}
+template <class T, class = decltype(&T::siz)>
+constexpr int a4(int) {
+    return 1;
+}
+template <class T>
+constexpr int a4(...) {
+    return 0;
+}
+template <class T, class = decltype(dv<T>().T::siz())>
+constexpr int a5(int) {
+    return 1;
+}
+template <class T>
+constexpr int a5(...) {
+    return 0;
+}
+template <class T>
+auto a6(int) -> decltype(T::siz(), 1) {
+    return 1;
+}
+template <class T>
+int a6(...) {
+    return 0;
+}
+struct S9 {
+    static int siz();
+};
+template <class T>
+constexpr bool a7 = requires { T::siz; };
+template <class T>
+constexpr bool a8 = requires { &T::siz; };
+template <class T>
+constexpr bool a9 = requires { *T::siz; };
+struct St {
+    static int siz();
+};
+int St::siz() { return 1; }
+struct O2 {
+    static int siz();
+    static int siz(int);
+};
+struct Tm {
+    template <class T>
+    static int siz();
+};
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(a1<N1>(0));
+    told(a1<D1>(0));
+    told(a1<Mx>(0));
+    told(a1<My>(0));
+    told(a1<F1>(0));
+    told(a1<F2>(0));
+    told(a2<N1>(0));
+    told(a2<Mx>(0));
+    told(a2<My>(0));
+    told(a3<N1>(0));
+    told(a3<Mx>(0));
+    told(a3<F1>(0));
+    told(a3<F2>(0));
+    told(a4<N1>(0));
+    told(a4<Mx>(0));
+    told(a4<F1>(0));
+    told(a5<N1>(0));
+    told(a5<D1>(0));
+    told(a5<My>(0));
+    told(a6<N1>(0));
+    told(a6<Mx>(0));
+    told(N1{}.t3());
+    told(D1{}.u5<N1>());
+    told(N1::in<N1>(0));
+    told(N1::in<Mx>(0));
+    told(sizeof(decltype(dv<D1>().u3(N1{}))));
+    told(sizeof(decltype(dv<D1>().u1())));
+    told(a7<N1>);
+    told(a7<Mx>);
+    told(a7<F1>);
+    told(a8<N1>);
+    told(a9<N1>);
+    told(a9<S9>);
+    told(a7<St>);
+    told(a7<O2>);
+    told(a7<Tm>);
+    told(a7<F2>);
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

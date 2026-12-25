@@ -353,6 +353,7 @@ inline u32 checks_begin_tokens(const Sema* s) { return checks_begin(s) > 1 ? s->
 // sema_statements.cpp
 void check_statement_mistakes(Sema* s, u32 decl);
 void check_hidden_virtual(Sema* s, u32 decl);
+void check_initializer_moves(Sema* s, u32 decl);
 void check_const_variable_given_value(Sema* s, u32 decl);
 // The bases from the class `type` down to `home` (a tag key), whose constructor of instance `inst` the class inherits by
 // using-declarations: how many, in `path`. 0 if it does not, or they are more than `cap`.
@@ -457,6 +458,8 @@ bool number_expression(Sema* s, u32 node);
 bool eval_number_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 // The same of a condition, "if constexpr (c)" or "noexcept(c)": a bool, of an object by its explicit conversion function too.
 bool eval_truth_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+// Whether one of the arguments written from the "<" at `less` certainly cannot be formed in env.
+bool template_args_invalid(Sema* s, u32 less, Env env);
 
 // Reports Parser::static_asserts[index] where it is false with the arguments of the instance `env` is in.
 void check_instance_assert(Sema* s, u32 index, Env env);
@@ -509,6 +512,8 @@ bool returned_as_lvalue(Sema* s, QualType type);
 // Whether class `type` is an aggregate, as __is_aggregate says. False where not told.
 bool class_not_aggregate(Sema* s, QualType type);  // (certainly none)
 bool class_is_aggregate(Sema* s, QualType type);
+// Whether the class `type` has a default constructor, its own or the one it is given, deleted or not; false if that is not known.
+bool class_has_default_constructor(Sema* s, QualType type);
 // A template argument that is the address of a function template's instance, "&f<A>", of a
 // member function, "&C::f", or a constant holding one: *out a Value with kArgFunction. False if the node is neither.
 bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth);
@@ -880,6 +885,8 @@ bool body_fold_use(Typer* t, u32 fold_node, FoldUse* out);
 // A requires-expression written in the body `t` types ("if constexpr (requires { m.f(); })"):
 // whether every requirement holds there, as far as that is certain: 1, 0, or -1.
 int body_requires(Typer* t, u32 node);
+// Whether the constraint of a nested requirement holds where the names it has are what `env` says: 1, 0, or -1.
+int nested_requirement_holds(Sema* s, u32 node, Env env);
 // A declaration's type read now, not remembered: for one whose type depends on what is bound
 // for this reading (a lambda's "auto" parameters, through Sema::pack_subs).
 QualType decl_type_fresh(Sema* s, u32 decl, u32 inst);
@@ -1423,6 +1430,8 @@ struct BestOperator {
     bool built_in;
 };
 UC_ASSERT_PLAIN_DATA(BestOperator);
+// Whether a class has a conversion function template that is not explicit, or that is not told.
+bool may_convert_by_template(Sema* s, QualType type);
 // Whether operator `op` (its function's name `name`) takes the operands, one of which is of a class or an enumeration: 1, and then
 // `*chosen` says by which; 0 where none does or several do alike; -1 where that is not known. `chosen` may be null.
 int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands, u32 count, BestOperator* chosen);
@@ -1621,6 +1630,8 @@ u32 conversion_named(Sema* s, u32 found, u32 inst, u32 quals, bool rvalue);
 u32 class_pointer_function(Sema* s, QualType cls, u32* inst);
 // Whether class `cls` certainly converts to no pointer: false where it does, by one function or several, or that is not known.
 bool class_converts_to_no_pointer(Sema* s, QualType cls);
+// The same of numbers: false where it converts to one, or to a bool, or that is not known.
+bool class_converts_to_no_number(Sema* s, QualType cls);
 // The conversion function to a pointer or reference to function whose function takes these arguments, a surrogate call
 // function ([over.call.object]), ranked among all of the class's and its bases' as overload resolution ranks. 0 where
 // there is none or it is not told.
@@ -1655,6 +1666,8 @@ bool class_conversion_ambiguous(Sema* s, QualType from, QualType to);
 // one, by no best conversion function: two are equally good, or the best is of a base that the class has twice.
 // (`direct`: "T x(object)" and a condition, which take an explicit function to that type too.)
 bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct);
+// How many explicit conversion functions of the class of `object` give a reference that a reference `to` binds to directly.
+u32 explicit_reference_conversions(Sema* s, const Expr& object, QualType to);
 // The same of "delete object", which takes whichever pointer the class converts to: it converts to more than one, [conv]/5.
 bool class_conversion_several(Sema* s, const Expr& object);
 // The same of "switch (object)", which takes whichever integer or enumeration the class converts to.
@@ -1701,6 +1714,8 @@ bool class_end_barred(Sema* s, QualType type, u32 user);
 int constructing_throws(Sema* s, const QualType* types, u32 count);
 // Whether "to = from" of two objects of one class may throw, by the assignment operator it takes: 1, 0, or -1 if not told.
 int assigning_throws(Sema* s, const Expr& to, const Expr& from);
+// Whether copying (or moving) a closure may throw: 0, 1, or -1 if not told.
+int closure_copy_throws(Sema* s, QualType closure, bool move);
 // Whether `type` is trivial (__is_trivial): 1, 0, or -1 where that is not decided.
 int type_is_trivial(Sema* s, QualType type);
 

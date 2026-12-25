@@ -1,0 +1,35 @@
+// "b = w" where w's conversion function gives an object of a class derived from the one
+// assigned to: the operator takes that object's part, and no temporary of the class is made.
+struct B {
+    int v = 1;
+    B() {}
+    B(int a) : v(a) {}
+    B(const B& o) : v(o.v + 100) {}
+    B(B&& o) : v(o.v + 200) {}
+    B& operator=(const B&) = default;
+    B& operator=(B&&) = default;
+};
+struct D : B { D() : B(5) {} };
+struct N { int v = 2; N() {} N(int a) : v(a) {} };
+struct M : N { M() : N(6) {} };
+struct W { operator D&() const { static D d; return d; } };
+struct X { operator D() const { return D(); } };
+struct Z { operator D&&() const { static D d; return static_cast<D&&>(d); } };
+struct P { operator M&() const { static M m; return m; } };
+struct Q { operator M() const { return M(); } };
+
+int run() {
+    B a, b, c, d[2];
+    W w; X x; Z z; P p; Q q;
+    a = w;
+    b = x;
+    c = z;
+    d[1] = static_cast<W&&>(w);
+    N n, m, k;
+    n = p;
+    m = q;
+    k = n = p;
+    B* ptr = &d[0];
+    *ptr = X();
+    return (a.v + b.v * 2 + c.v * 3 + d[1].v * 5 + d[0].v * 7) * 100 + n.v + m.v * 3 + k.v * 5;
+}

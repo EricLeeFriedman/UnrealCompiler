@@ -1,0 +1,376 @@
+template <class T>
+T&& mv(T& t) {
+    return static_cast<T&&>(t);
+}
+int log_ = 0;
+void L(int x) { log_ = log_ * 10 + x; }
+struct B {
+    int v;
+    B(int x = 0) : v(x) {}
+    B(const B& o) : v(o.v) { L(1); }
+    B(B&& o) : v(o.v) {
+        o.v = -1;
+        L(2);
+    }
+    B& operator=(const B& o) {
+        v = o.v;
+        L(3);
+        return *this;
+    }
+    B& operator=(B&& o) {
+        v = o.v;
+        o.v = -1;
+        L(4);
+        return *this;
+    }
+    ~B() { L(5); }
+};
+struct A0 {
+    int pad = 7;
+};
+struct D : A0, B {
+    D(int x = 0) : B(x) {}
+};
+struct D2 : D {
+    D2(int x) : D(x) {}
+};
+struct WR {
+    mutable D d;
+    operator D&() const { return d; }
+};
+struct WV {
+    int x;
+    operator D() const { return D(x); }
+};
+struct WX {
+    mutable D d;
+    operator D&&() const { return mv(d); }
+};
+struct WC {
+    D d;
+    operator const D&() const { return d; }
+};
+struct WCV {
+    int x;
+    operator const D() const { return D(x); }
+};
+struct W2 {
+    mutable D2 d;
+    operator D2&() const { return d; }
+};
+struct M {
+    B b;
+    int z = 1;
+};
+struct MD : M {
+    int y = 2;
+};
+struct MW {
+    mutable MD m;
+    operator MD&() const { return m; }
+};
+struct MX {
+    mutable MD m;
+    operator MD&&() const { return mv(m); }
+};
+struct I {
+    int v;
+    I(int x = 0) : v(x) {}
+    I& operator=(int x) {
+        v = x + 100;
+        return *this;
+    }
+    operator int() const { return v; }
+};
+struct ID : I {
+    ID(int x) : I(x) {}
+};
+struct IW {
+    mutable ID d;
+    operator ID&() const { return d; }
+};
+struct IB {
+    B b;
+    IB& operator=(int) {
+        L(9);
+        return *this;
+    }
+    operator int() const { return 1; }
+};
+struct IBD : IB {};
+struct IBW {
+    mutable IBD d;
+    operator IBD&() const { return d; }
+};
+struct IBX {
+    mutable IBD d;
+    operator IBD&&() const { return mv(d); }
+};
+struct T {
+    int v = 0;
+    T() {}
+    template <class U>
+    T(const U&) {
+        v = 50;
+    }
+    T(const T&) = default;
+    T& operator=(const T& o) {
+        v = o.v;
+        L(6);
+        return *this;
+    }
+};
+struct TD : T {};
+struct TW {
+    mutable TD d;
+    operator TD&() const { return d; }
+};
+struct V0 {
+    int q = 3;
+    virtual ~V0() {}
+};
+struct VB : virtual V0, B {
+    VB(int x) : B(x) {}
+};
+struct VW {
+    mutable VB d;
+    operator VB&() const { return d; }
+};
+template <class X, class Y>
+int as(X x, Y& y) {
+    log_ = 0;
+    x = y;
+    int l = log_;
+    log_ = 0;
+    return l * 100 + x.v;
+}
+template <class X, class Y>
+int asr(X x, Y y) {
+    log_ = 0;
+    x = mv(y);
+    int l = log_;
+    log_ = 0;
+    return l * 100 + x.v;
+}
+template <class X, class Y>
+int nm(X x, Y& y) {
+    log_ = 0;
+    x.operator=(y);
+    int l = log_;
+    log_ = 0;
+    return l * 100 + x.v;
+}
+template <class X, class Y>
+int ini(Y& y) {
+    log_ = 0;
+    X x = y;
+    int l = log_;
+    log_ = 0;
+    return l * 100 + x.v;
+}
+template <class X, class Y>
+int inid(Y& y) {
+    log_ = 0;
+    X x(y);
+    int l = log_;
+    log_ = 0;
+    return l * 100 + x.v;
+}
+template <class X, class Y>
+int inib(Y& y) {
+    log_ = 0;
+    X x{y};
+    int l = log_;
+    log_ = 0;
+    return l * 100 + x.v;
+}
+template <class X, class Y>
+int refb(Y& y) {
+    log_ = 0;
+    const X& x = y;
+    int l = log_;
+    int v = x.v;
+    log_ = 0;
+    return l * 100 + v;
+}
+template <class X, class Y>
+int refl(Y& y) {
+    log_ = 0;
+    const X& x{y};
+    int l = log_;
+    int v = x.v;
+    log_ = 0;
+    return l * 100 + v;
+}
+template <class Y>
+int mm(Y& y) {
+    M m;
+    log_ = 0;
+    m = y;
+    int l = log_;
+    log_ = 0;
+    return l * 1000 + m.b.v * 10 + m.z;
+}
+template <class Y>
+int ib(Y& y) {
+    IB m;
+    log_ = 0;
+    m = y;
+    int l = log_;
+    log_ = 0;
+    return l * 1000 + m.b.v;
+}
+template <class Y>
+int ibr(Y y) {
+    IB m;
+    log_ = 0;
+    m = mv(y);
+    int l = log_;
+    log_ = 0;
+    return l * 1000 + m.b.v;
+}
+struct Ho {
+    const B& r;
+    Ho(const WR& w) : r(w) {}
+};
+struct H3 {
+    D d;
+    B b;
+    H3& operator=(const H3&) = default;
+    int go(WR& w) {
+        log_ = 0;
+        b = w;
+        d.B::operator=(w);
+        int l = log_;
+        log_ = 0;
+        return l * 100 + b.v + d.v;
+    }
+};
+int cs(bool c, WR& w, B& b) {
+    B x;
+    log_ = 0;
+    x = c ? static_cast<B&>(static_cast<D&>(w)) : b;
+    int l = log_;
+    log_ = 0;
+    return l * 100 + x.v;
+}
+const volatile auto cva = 3;
+const auto ca = 4;
+auto const ca2 = 5;
+static const auto ca3 = 6u;
+static WR wr{D(11)};
+static WV wv{12};
+static WX wx{D(13)};
+static WC wc{D(14)};
+static W2 w2{D2(15)};
+static WCV wcv{16};
+static const WR cwr{D(17)};
+static D d(18);
+static const D cd(19);
+static VW vw{VB(21)};
+static MW mw;
+static MX mx;
+static I i(24);
+static ID id(25);
+static IW iw{ID(26)};
+static IBD ibd;
+static IBW ibw;
+static IBX ibx;
+static TW tw;
+static TD td;
+static const IBD cibd;
+
+struct SetUp {
+    SetUp() {
+        mw.m.b.v = 22;
+        mx.m.b.v = 23;
+        ibd.b.v = 27;
+        ibw.d.b.v = 28;
+        ibx.d.b.v = 29;
+        tw.d.v = 30;
+        td.v = 31;
+    }
+} setup_;
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(as(B(), wr));
+    told(as(B(), wv));
+    told(wx.d.v);
+    told(as(B(), wx));
+    told(wx.d.v);
+    told(as(B(), wc));
+    told(as(B(), w2));
+    told(as(B(), cwr));
+    told(as(B(), d));
+    told(as(B(), cd));
+    told(as(B(), vw));
+    told(asr(B(), wr));
+    told(asr(B(), wv));
+    told(asr(B(), d));
+    told(asr(B(), cd));
+    told(asr(B(), wc));
+    told(nm(B(), wr));
+    told(nm(B(), wv));
+    told(nm(B(), wc));
+    told(nm(B(), w2));
+    told(nm(B(), d));
+    told(nm(B(), cd));
+    told(nm(B(), vw));
+    told(ini<B>(wr));
+    told(ini<B>(wv));
+    told(ini<B>(wc));
+    told(ini<B>(w2));
+    told(ini<B>(cwr));
+    told(ini<B>(vw));
+    told(inid<B>(wr));
+    told(inid<B>(wv));
+    told(inid<B>(wc));
+    told(inib<B>(wr));
+    told(inib<B>(wv));
+    told(inib<B>(w2));
+    told(refb<B>(wr));
+    told(refb<B>(wv));
+    told(refb<B>(wc));
+    told(refl<B>(wr));
+    told(refl<B>(d));
+}
+static void part1() {
+    told(refl<B>(wv));
+    told(refl<B>(wc));
+    told(refl<D>(wr));
+    told(refl<D>(wv));
+    told(refl<D>(d));
+    told(mm(mw));
+    told(mm(mx));
+    told(mx.m.b.v);
+    told(mm(mw.m));
+    told(ib(ibd));
+    told(ib(cibd));
+    told(ib(ibw));
+    told(ib(ibx));
+    told(ibx.d.b.v);
+    told(ibr(ibd));
+    told(ibr(ibw));
+    told(as(I(), i));
+    told(as(I(), id));
+    told(as(I(), iw));
+    told(nm(I(), id));
+    told(nm(I(), iw));
+    told(as(T(), tw));
+    told(as(T(), td));
+    told(nm(T(), tw));
+    told(nm(T(), td));
+    told(asr(I(), id));
+    told(Ho(wr).r.v);
+    told(&Ho(wr).r == &static_cast<B&>(wr.d));
+    told(H3{D(1), B(2)}.go(wr));
+    told(cs(true, wr, d));
+    told(cva + ca + ca2 + (int)ca3);
+}
+int run() {
+    part0();
+    part1();
+    return static_cast<int>(answers);
+}

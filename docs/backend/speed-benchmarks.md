@@ -351,6 +351,66 @@ The tool compiles with `-fno-strict-aliasing`, as clang-cl does unless it is tol
 A loop's time can change by a fifth with where in a cache line it happens to be, for LLVM's code and for ours. So the
 tool moves the code by 16 bytes from round to round and takes the mean of the places: compare with `--rounds 4`, or a multiple.
 
-## Not measured yet
+## Our backend on Windows
 
-- Our backend on Windows, on either program.
+Our optimized code (`main` at bc05b295) against clang-cl 20.1.8, 16 runs of each in turn on 2026-12-25, on the laptop of the
+[`ue-core` table](#ue-core-msvc-against-clang-cl). Below 1 ours is faster. After each ratio, twice its standard error. All answers are the same.
+
+| `ue-core` | clang-cl, ms | Ours |
+|---|---|---|
+| `arrays` | 477.8 | 0.872x ±0.003 |
+| `maps` | 482.5 | 1.037x ±0.012 |
+| `strings` | 512.2 | 1.039x ±0.009 |
+| `math` | 519.6 | 1.016x ±0.009 |
+| `calls` | 529.8 | 1.039x ±0.007 |
+| `allocator` | 517.8 | 1.001x ±0.006 |
+| `serialization` | 524.6 | 1.034x ±0.007 |
+| (`tasks`) | 245.3 | 1.023x ±0.011 |
+| Geometric mean | | 1.004x |
+
+| `data` | clang-cl, ms | Ours |
+|---|---|---|
+| (`transform`) | 358.7 | 1.011x ±0.028 |
+| (`integrate`) | 601.8 | 1.017x ±0.009 |
+| (`cull`) | 430.9 | 1.034x ±0.009 |
+| (`blend`) | 916.2 | 1.003x ±0.008 |
+| `transform.simd` | 386.8 | 0.962x ±0.034 |
+| `integrate.simd` | 176.0 | 0.988x ±0.035 |
+| `cull.simd` | 102.8 | 1.000x ±0.015 |
+| `blend.simd` | 304.3 | 1.019x ±0.038 |
+| (`bits`) | 331.7 | 1.011x ±0.015 |
+| `bits.simd` | 333.0 | 1.016x ±0.013 |
+| `sort` | 379.1 | 1.010x ±0.010 |
+| `hash` | 417.6 | 0.980x ±0.015 |
+| `sweep` | 602.6 | 0.895x ±0.012 |
+| `tokenize` | 500.6 | 1.031x ±0.012 |
+| Geometric mean, counted kernels | | 0.988x |
+
+| `vector` | clang-cl, ms | Ours |
+|---|---|---|
+| `quats` | 275.3 | 1.003x ±0.008 |
+| `rotate` | 294.8 | 1.012x ±0.020 |
+| `compose` | 314.9 | 1.003x ±0.011 |
+| `inverse` | 295.0 | 0.996x ±0.017 |
+| `skin` | 223.6 | 0.912x ±0.014 |
+| `boxes` | 308.3 | 0.981x ±0.011 |
+| `angles` | 289.0 | 1.008x ±0.015 |
+| `colors` | 299.7 | 0.929x ±0.008 |
+| `text` | 302.3 | 0.955x ±0.006 |
+| `groups` | 305.3 | 0.980x ±0.010 |
+| `halves` | 292.2 | 0.970x ±0.011 |
+| `narrow` | 297.7 | 0.992x ±0.011 |
+| `moves` | 334.8 | 0.963x ±0.009 |
+| Geometric mean | | 0.977x |
+
+What this says:
+
+- **The target is met by each program's mean and not by every kernel.** Over 1.01 by more than their error are `maps`,
+  `strings`, `calls`, `serialization` and `tasks`, by 2 to 4%, and `tokenize`.
+- **Where the code happens to be is worth as much as what is left.** With functions and loops at 32 bytes instead of 16,
+  `calls` takes 2.6% less time and `strings` 4.4% more; at 64 bytes `serialization` takes 1.9% less and `allocator` 1.1% more. No setting is
+  better for all, so they stay at 16. (16 runs of each against each other.)
+- **`tokenize` is not settled.** The same program was at 1.031 in this sitting and at 1.011 in the next.
+- Three files of Core had to be compiled with two warnings off, or clang-cl would have made them (#1846).
+
+What could still be done is listed in #1598.

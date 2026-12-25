@@ -1,0 +1,172 @@
+int g = 5;
+const int cg = 7;
+bool gb = false;
+int arr[6] = {1, 2, 3, 4, 5, 6};
+int* gp = arr;
+struct R {
+    operator int&() const { return g; }
+};
+struct RB {
+    operator bool&() const { return gb; }
+};
+struct RP {
+    operator int*&() const { return gp; }
+};
+struct I {
+    operator int() const { return 3; }
+};
+struct IL {
+    operator int() const { return 1; }
+    operator long() const { return 2; }
+};
+struct Fl {
+    operator float() const { return 2.5f; }
+};
+struct TC {
+    template <class T>
+    operator T() const {
+        return T(sizeof(T));
+    }
+};
+struct TP {
+    template <class T>
+    operator T*() const {
+        return (T*)arr;
+    }
+};
+struct PC {
+    operator const char*() const { return "a"; }
+};
+struct PV {
+    operator void*() const { return arr; }
+};
+struct N {
+    operator decltype(nullptr)() const { return nullptr; }
+};
+struct F1 {
+    int v;
+    F1(int x) : v(x) {}
+    friend F1& operator+=(F1& a, F1 b) {
+        a.v += b.v * 2;
+        return a;
+    }
+    operator int&() { return v; }
+};
+struct F2 {
+    operator int&() const { return g; }
+    int operator+=(long) const { return 100; }
+};
+struct Q {
+    operator int() const { return 1; }
+    friend int operator+(Q, double) { return 50; }
+};
+template <class A, class B>
+int eq(A a, B b) {
+    if constexpr (requires { a == b; })
+        return a == b;
+    else
+        return 9;
+}
+template <class A, class B>
+int pe(A a, B b) {
+    if constexpr (requires { a += b; }) {
+        a += b;
+        return 1;
+    } else
+        return 9;
+}
+template <class A>
+int pp(A a) {
+    if constexpr (requires { ++a; }) {
+        ++a;
+        return 1;
+    } else
+        return 9;
+}
+template <class A, class B>
+int an(A a, B b) {
+    if constexpr (requires { a&& b; })
+        return a && b;
+    else
+        return 9;
+}
+template <class A, class B>
+int lt(A a, B b) {
+    return requires { a < b; } ? 1 : 2;
+}
+template <class A, class B>
+int cm(A a, B b) {
+    return requires(bool c) { c ? a : b; } ? 1 : 2;
+}
+int s(int x) {
+    int r = g * 10 + x;
+    g = 5;
+    gp = arr;
+    gb = false;
+    return r;
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(s(R() += 2));
+    told(s(R() -= I()));
+    told(s(R() <<= I()));
+    told(s(R() *= 2.5));
+    told(s((RP() += 2) - arr));
+    told(s((RP() += I()) - arr));
+    told(s(pe(RP(), Fl())));
+    told(s(pe(RP(), 1.5)));
+    told(s(++R()));
+    told(s(*++RP()));
+    told(s(pp(RB())));
+    told(s(RB() += 2));
+    told(s(pp(I())));
+    told(s(pe(R(), TC())));
+    told(s(pe(R(), IL())));
+    told(s(pe(1, TP())));
+    told(s(pe(true, gp)));
+    told(s(pe(gp, 2L)));
+    told(eq(PC(), PV()));
+    told(eq(PV(), PC()));
+    told(eq(PV(), (const void*)arr));
+    told(eq(TP(), (int*)arr));
+    told(eq(TP(), (void*)arr));
+    told(eq(TC(), 4));
+    told(eq(TC(), PC()));
+    told(eq(N(), PV()));
+    told(eq(N(), TP()));
+    told(eq(TP(), PV()));
+    told(eq(I(), TC()));
+    told(F1(3) += 4);
+    told(F1(3) += F1(1));
+    told(pe(F2(), 1));
+    told(F2() += 1L);
+    told(pe(F2(), 1.5));
+    told(Q() + 1.0);
+    told(I() + Fl());
+    told(I() == Fl());
+    told(an(TC(), true));
+    told(an(TP(), 1));
+    told(an(IL(), 1));
+}
+static void part1() {
+    told(an(TC(), IL()));
+    told(lt(PC(), nullptr));
+    told(lt(gp, N()));
+    told(lt(PC(), PC()));
+    told(lt(TC(), 1));
+    told(lt(TC(), gp));
+    told(lt(TP(), gp));
+    told(lt(PC(), PV()));
+    told(cm(I(), PC()));
+    told(pe(1, gp));
+    told(pe(1, nullptr));
+    told(pe(gp, gp));
+    told(pe(I(), 1));
+}
+int run() {
+    part0();
+    part1();
+    return static_cast<int>(answers);
+}

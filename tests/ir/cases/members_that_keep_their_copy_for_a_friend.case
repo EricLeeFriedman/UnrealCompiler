@@ -1,0 +1,36 @@
+// A class whose member keeps its copy, move, assignment and destructor private for it, a friend: its own implicit ones
+// use them, as they are its members, so a trait says that it copies, moves, is assigned and is destroyed.
+class Serial {
+    friend struct Keyed;
+    friend struct Nested;
+    template <class> friend struct Any;
+    Serial(const Serial& o) : v(o.v + 1) {}
+    Serial(Serial&& o) : v(o.v + 2) {}
+    Serial& operator=(const Serial& o) { v = o.v + 4; return *this; }
+    ~Serial() {}
+public:
+    Serial() : v(0) {}
+    int v;
+};
+struct Keyed { Serial s; };
+struct Nested { struct In { Serial s; }; In in[2]; };
+template <class T> struct Any { Serial s; T t; };
+struct Stranger { Serial s; Stranger(); };
+struct Later;
+class Early { Early(const Early&) {} friend Later; public: Early() {} };
+struct Later { Early e; };
+template <class T> constexpr int asked() {
+    return __is_constructible(T, const T&) + 2 * __is_constructible(T, T&&) + 4 * __is_assignable(T&, const T&) + 8 * __is_destructible(T);
+}
+int of_a_friend = asked<Keyed>();
+int of_one_inside_a_friend = asked<Nested>();
+int of_a_friend_template = asked<Any<int>>();
+int of_a_stranger = asked<Stranger>();
+int of_a_friend_named_alone = asked<Later>();
+int of_the_member = asked<Serial>();
+int copied(const Keyed& k) { Keyed c = k; Keyed d(static_cast<Keyed&&>(c)); d = k; return d.s.v; }
+int run() {
+    Keyed k;
+    return copied(k) + 100 * of_a_friend + 1000 * of_one_inside_a_friend + 10000 * of_a_friend_template + 100000 * of_a_friend_named_alone +
+           of_a_stranger + of_the_member;
+}

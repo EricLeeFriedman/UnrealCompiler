@@ -416,8 +416,9 @@ L0:
   %t3 = load atomic volatile i32, ptr %t2 acquire, align 4
   %t4 = load atomic volatile i32, ptr @"?w@n14@@3HC" acquire, align 4
   %t5 = add nsw i32 %t3, %t4
-  %t6 = add nsw i32 %t5, 3
-  ret i32 %t6
+  %t6 = load atomic volatile i32, ptr @"?v@n14@@3HD" acquire, align 4
+  %t7 = add nsw i32 %t5, %t6
+  ret i32 %t7
 }
 
 define dso_local i32 @"?run@n15@@YAHXZ"() {

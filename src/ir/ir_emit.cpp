@@ -17600,8 +17600,10 @@ Val call_expr(Emit* e, u32 node) {
                 const bool converted = op == Tok::ArrowStar && held.type != 0 && canonical_type(s, held.type).kind == TypeKind::Record && !body_callee(&e->typer, through, &user_fn, &user_inst) &&
                                        class_operand_conversion(s, held, false, &as_member, member_wanted) == 1;
                 if (converted) held = as_member;
-                if (held.type != 0 && canonical_type(s, held.type).kind == TypeKind::MemberPointer) {
-                    const Type mc = canonical_type(s, held.type);
+                // (A data member that is a pointer to function is read, and called as any other: below.)
+                const Type mc = held.type != 0 ? canonical_type(s, held.type) : Type{};
+                const TypeKind member_kind = mc.kind == TypeKind::MemberPointer ? canonical_type(s, mc.a).kind : TypeKind::None;
+                if (mc.kind == TypeKind::MemberPointer && member_kind != TypeKind::Pointer) {
                     Scalar held_scalar = scalar_of(s, held.type);
                     if (canonical_type(s, mc.a).kind != TypeKind::Function || (held_scalar.kind != kPointer && held_scalar.kind != kPair && held_scalar.kind != kMember)) {
                         return fail(e, "a call through a pointer to a member of this kind");

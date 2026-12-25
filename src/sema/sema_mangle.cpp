@@ -2016,7 +2016,8 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             std::memmove(text, text + 1, end - at - 1);
             arena_reset_to(m->out, end - 1);
             if (mc.kind == TypeKind::Array) return put_array_pointed(m, member, true);
-            if (!function) return put_type(m, member & ~kQualMask, false);
+            // (A pointer says its own qualifiers again, in its letter: "int* const S::*" is "PERS@@QEAH".)
+            if (!function) return put_type(m, mc.kind == TypeKind::Pointer || mc.kind == TypeKind::MemberPointer ? member : member & ~kQualMask, false);
             put(m, 'E');
             // (A reference qualifier, "void (C::*)() const&": 'G' for &, 'H' for &&, before how "this" is qualified.)
             if (mc.flags & kTypeRefLValue) put(m, 'G');

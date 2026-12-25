@@ -8404,6 +8404,22 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
 
 }  // namespace
 
+// "I<const int&, n>" of "template <class T, T X>": a constant after a type that is a reference, whose argument at token `first` was
+// read as its value: the variable itself (convert_arg makes it its value for a parameter that is not a reference).
+static void reference_given_before(Sema* s, u32 first, Env env, u32 first_out, const Array<TArg>& args, TArg* one) {
+    bool given = false;
+    for (u32 i = first_out; i < args.count && !given; ++i) {
+        const TArg& before = args.data[i];
+        if (before.kind != ArgKind::Type || before.type == 0 || is_unresolved(s, before.type)) continue;
+        const TypeKind kind = canonical_type(s, before.type).kind;
+        given = kind == TypeKind::LValueRef || kind == TypeKind::RValueRef;
+    }
+    const u32* node = given ? s->p->targ_nodes.find(first) : nullptr;
+    if (node == nullptr || *node == 0) return;
+    TArg variable = {};
+    if (static_variable_arg(s, *node, env, &variable, true) || subobject_arg(s, *node, env, true, &variable)) *one = variable;
+}
+
 bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) {
     u32 end = template_args_end(s, less);
     if (end == 0 || end <= less) {
@@ -8436,6 +8452,7 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
         if (!expansion) {
             TArg one = {};
             if (!read_one_arg(s, first, stop, env, &one, why)) return false;
+            if (one.kind == ArgKind::Value && one.reserved == 0 && s->p->has_reference_parameters == 0) reference_given_before(s, first, env, first_out, *out, &one);
             if (one.kind == ArgKind::Dependent) {
                 // (Functions of several types by one name: kept, for the parameter given them.)
                 const u32* named = s->p->targ_nodes.find(first);

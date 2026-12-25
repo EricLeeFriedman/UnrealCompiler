@@ -1198,6 +1198,8 @@ bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
 // Whether the call at `node` names an allocation function by "operator new" and the like with no
 // declaration in sight, or none that takes these arguments: one every translation unit has.
 bool body_implicit_allocation(Typer* t, u32 node);
+// The array type that the New at `node` names with no bound of its own, "new A" of "using A = int[3]". 0 if it is not one.
+QualType body_new_array(Typer* t, u32 node);
 // Whether a function's declaration is written constexpr or consteval.
 bool function_is_constexpr(const Sema* s, u32 fn);
 // The closure whose function the Call at `node` calls: a lambda's object called, or that of a
@@ -1575,6 +1577,8 @@ u32 conversion_named(Sema* s, u32 found, u32 inst, u32 quals, bool rvalue);
 // The one conversion function of class `cls` to a pointer that is not explicit, with the instance
 // it is a member in ("Ref == nullptr" beside its operator bool); 0 if none or several.
 u32 class_pointer_function(Sema* s, QualType cls, u32* inst);
+// Whether class `cls` certainly converts to no pointer: false where it does, by one function or several, or that is not known.
+bool class_converts_to_no_pointer(Sema* s, QualType cls);
 // The conversion function to a pointer or reference to function whose function takes these arguments, a surrogate call
 // function ([over.call.object]), ranked among all of the class's and its bases' as overload resolution ranks. 0 where
 // there is none or it is not told.

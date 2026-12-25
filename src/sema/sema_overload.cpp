@@ -7309,6 +7309,12 @@ u32 class_number_function(Sema* s, QualType cls, bool explicit_too, u32* inst) {
     return scalar_conversion(s, cls, explicit_too, kConvertNumbers, &fn, inst) == 1 ? fn : 0;
 }
 
+bool class_converts_to_no_pointer(Sema* s, QualType cls) {
+    u32 fn = 0;
+    u32 inst = 0;
+    return scalar_conversion(s, cls, false, kConvertPointers, &fn, &inst) == 0;
+}
+
 u32 class_pointer_function(Sema* s, QualType cls, u32* inst) {
     u32 fn = 0;
     return scalar_conversion(s, cls, false, kConvertPointers, &fn, inst) == 1 ? fn : 0;

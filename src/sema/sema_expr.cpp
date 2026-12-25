@@ -15809,7 +15809,9 @@ Expr cast_expr(Typer* t, const Node& n) {
         // is deleted that is ill-formed, a conversion function of e's class no way round it.)
         Expr object = type_expr(t, operand, 1);
         if (t->invalid) return unknown();
-        if (object.type != 0 && !is_unresolved(s, object.type)) {
+        // (A value of the class: the object itself, no constructor called.)
+        const bool itself = object.category == kPrvalue && object.type != 0 && (canonical(s, object.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask);
+        if (object.type != 0 && !is_unresolved(s, object.type) && !itself) {
             OverloadResult made = constructors_for(s, canonical(s, type) & ~kQualMask, &object, 1, false, false, true);
             if (made.kind == Overload::Chosen && constructor_usable(s, made) == 0) {
                 t->invalid = true;
@@ -18229,6 +18231,10 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 const int made = scalar_cast(t, from, target);
                 if (made >= 0) return made;
             }
+            if (from.type != 0 && from.category == kPrvalue && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Record &&
+                (canonical(s, from.type) & ~kQualMask) == (canonical(s, target) & ~kQualMask)) {
+                return end_barred(t, target) ? 0 : 1;  // (the object itself, no constructor called)
+            }
             Expr to = type_expr(t, node, 0);
             if (t->invalid) return 0;
             if (from.type == 0 || to.type == 0) return -1;
@@ -18532,6 +18538,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             if (from.type != 0 && !is_unresolved(s, from.type) && written != 0 && !is_unresolved(s, written) && canonical_type(s, written).kind == TypeKind::Record) {
                 // (A class from one value, "FStringView(s)": by a constructor chosen for it, or
                 // ill-formed where none takes it, "A(p)" of a pointer and an "A(int)" alone.)
+                if (from.category == kPrvalue && (canonical(s, from.type) & ~kQualMask) == (canonical(s, written) & ~kQualMask)) return end_barred(t, written) ? 0 : 1;
                 OverloadResult made_result = constructors_for(s, canonical(s, written) & ~kQualMask, &from, 1, false, false, true);
                 Overload made = made_result.kind;
                 // (A class with no constructor of its own, one value: its first member made from it, C++20; not where it

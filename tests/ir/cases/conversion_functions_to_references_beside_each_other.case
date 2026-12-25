@@ -1,0 +1,94 @@
+struct B {
+    int b;
+};
+struct S : B {
+    int v;
+    S() : v(1) {}
+    S(const S& o) : v(o.v + 10) {}
+    S(S&& o) : v(o.v + 100) {}
+};
+struct D : S {
+    D() { v = 5; }
+    D(const D& o) : S(o) {}
+    D(D&& o) : S(static_cast<S&&>(o)) {}
+};
+S s;
+D d;
+struct A1 {
+    operator S&() { return s; }
+    operator const S&() const { return s; }
+};
+struct A2 {
+    operator const S&() { return s; }
+    operator D&() const { return d; }
+};
+struct A3 {
+    operator const S&() const { return s; }
+    operator D&&() { return static_cast<D&&>(d); }
+};
+struct A4 {
+    operator D() const { return d; }
+    operator const S&&() { return static_cast<const S&&>(s); }
+};
+struct A5 {
+    operator S&() { return s; }
+    operator const S&() { return s; }
+};
+struct A6 {
+    operator const S&&() { return static_cast<const S&&>(s); }
+    operator const S&() { return s; }
+};
+struct A7 {
+    operator const S() { return s; }
+};
+struct A8 {
+    operator S() { return s; }
+    operator S&&() { return static_cast<S&&>(s); }
+};
+int cref(const S& x) { return x.v * 10 + 1; }
+int rref(S&& x) { return x.v * 10 + 2; }
+int crref(const S&& x) { return x.v * 10 + 3; }
+int value(S x) { return x.v * 10 + 4; }
+int part(B&& x) { return static_cast<S&&>(x).v * 10 + 7; }
+int both(const S& x) { return x.v * 10 + 5; }
+int both(S&& x) { return x.v * 10 + 6; }
+template <class A>
+static constexpr int asked() {
+    int n = 0;
+    n = n * 2 + requires(A& a) { cref(a); };
+    n = n * 2 + requires(A& a) { rref(a); };
+    n = n * 2 + requires(A& a) { crref(a); };
+    n = n * 2 + requires(A& a) { value(a); };
+    n = n * 2 + requires(A& a) { part(a); };
+    n = n * 2 + requires(A& a) { both(a); };
+    n = n * 2 + requires(A& a) { static_cast<S&&>(a); };
+    n = n * 2 + requires(A& a) { static_cast<S>(a); };
+    n = n * 2 + requires(A& a) { S(a); };
+    n = n * 2 + __is_constructible(S, A&);
+    n = n * 2 + __is_convertible_to(A&, const S&);
+    n = n * 2 + __is_convertible_to(A&, S&&);
+    return n * 2 + __is_convertible_to(A&, S);
+}
+int a1() { return asked<A1>(); }
+int a2() { return asked<A2>(); }
+int a3() { return asked<A3>(); }
+int a4() { return asked<A4>(); }
+int a5() { return asked<A5>(); }
+int a6() { return asked<A6>(); }
+int a7() { return asked<A7>(); }
+int a8() { return asked<A8>(); }
+int calls1(A1& a) { return cref(a); }
+int calls2(A2& a) { return cref(a); }
+int calls3(A3& a) { return cref(a) * 1000 + rref(a) * 10 + part(a); }
+int calls4(A4& a) { return crref(a) * 1000 + rref(a); }
+int made4(A4& a) { return S(a).v; }
+const S& bound2(A2& a) { return a; }
+S&& bound3(A3& a) { return static_cast<S&&>(a); }
+int run() {
+    A1 a1;
+    A2 a2;
+    A3 a3;
+    A4 a4;
+    int all = calls1(a1) + calls2(a2) + calls3(a3) + calls4(a4) + made4(a4) + bound2(a2).v + bound3(a3).v;
+    return all + asked<A1>() + asked<A2>() + asked<A3>() + asked<A4>() + asked<A5>() + asked<A6>() + asked<A7>() + asked<A8>();
+}

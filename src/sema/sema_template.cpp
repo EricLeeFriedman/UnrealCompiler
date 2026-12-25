@@ -2770,7 +2770,10 @@ u32 leading_requires(const Sema* s, u32 decl) {
             // clause: passed over, for the clause's.)
             u32 at = tok > 0 && kw_at(s, tok - 1) == Kw::requires_ ? tok - 1 : tok;
             if (s->p->requires_clauses.find(at) != nullptr) return at;
-            if (first_seen == 0) first_seen = at;
+            // (After "=", "(" or an operator it begins an expression, "template <class T, bool B = requires { T{}; }>", and no clause.)
+            const Tok before = at > 0 ? tok_at(s, at - 1).kind : Tok::None;
+            const bool in_expression = before == Tok::Equal || before == Tok::LParen || before == Tok::AmpAmp || before == Tok::PipePipe || before == Tok::Exclaim || before == Tok::Comma;
+            if (first_seen == 0 && !in_expression) first_seen = at;
             tok = at;
             continue;
         }
@@ -6918,10 +6921,12 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     for (u32 i = 0; i < d.count; ++i) {
         if (!is_constrained_param(s, d.params[i])) continue;
         int fits = param_constraint_holds(s, d.params[i], d.slots[i], Env{inst, fn});
+        if (fits < 0) s->clause_untold = true;
         if (fits != 1) return fits;
     }
     int holds = clause_holds(s, leading_requires(s, fn), Env{inst, fn});
     if (holds == 1) holds = clause_holds(s, trailing_requires(s, fn), Env{inst, fn});
+    s->clause_untold = holds < 0;
     if (holds != 1) return holds;
     QualType made = decl_type(s, fn, inst);
     if (made == 0) return -1;

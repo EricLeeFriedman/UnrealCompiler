@@ -943,6 +943,7 @@ struct Sema {
                                         //   whole, as for a call in a template's instance
     bool list_whole;                    // braces being given whole, as one list, to a class's constructors
                                         //   (list_template_constructor): not again inside that
+    bool clause_untold;                 // the last deduce_call answered "not told" because of the template's constraints
     u32 models_cut;                     // how many times a concept was asked about inside its own
                                         // question, and whatever asked was left out for it
     u64 eval_stack;                     // where the stack was when the outermost constexpr call being run

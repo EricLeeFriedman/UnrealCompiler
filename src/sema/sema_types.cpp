@@ -658,6 +658,12 @@ static u64 warning_bit(DiagCode code) {
         case DiagCode::SwitchBool: return kWarnSwitchBool;
         case DiagCode::SelfMove: return kWarnSelfMove;
         case DiagCode::SelfAssignField: return kWarnSelfAssignField;
+        case DiagCode::FormatSecurity: return kWarnFormatSecurity;
+        case DiagCode::PessimizingMove: return kWarnPessimizingMove;
+        case DiagCode::RedundantMove: return kWarnRedundantMove;
+        case DiagCode::CharSubscript: return kWarnCharSubscripts;
+        case DiagCode::BoolNegatedBitwise: return kWarnBoolOperation;
+        case DiagCode::DeleteIncomplete: return kWarnDeleteIncomplete;
         case DiagCode::DeprecatedCopy: return kWarnDeprecated;
         case DiagCode::DeprecatedDeclaration: return kWarnDeprecatedDeclarations;
         default: return 0;
@@ -916,6 +922,12 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::StringCompare: return "a comparison with a string literal compares addresses";
         case DiagCode::SwitchBool: return "a \"switch\" over a bool";
         case DiagCode::SelfAssignField: return "a member assigned to itself";
+        case DiagCode::FormatSecurity: return "a format that is not a string literal";
+        case DiagCode::PessimizingMove: return "std::move here keeps the object from being built in place";
+        case DiagCode::RedundantMove: return "std::move here does what would be done without it";
+        case DiagCode::CharSubscript: return "an array index of type char, which may be negative";
+        case DiagCode::BoolNegatedBitwise: return "\"~\" of a bool is never false; \"!\" was likely meant";
+        case DiagCode::DeleteIncomplete: return "delete of a pointer to a class that is not defined";
         case DiagCode::SelfMove: return "a variable moved into itself";
         case DiagCode::EmptyBody: return "a \";\" alone as the body of an \"if\" or \"switch\"";
         case DiagCode::DanglingElse: return "an else that can be read as belonging to either of two ifs";

@@ -674,7 +674,7 @@ void check_operators(BugWalk* w, const Node& n) {
         const Node& left = p->nodes.data[n.first];
         if ((s->options.warnings & kWarnLogicalNotParentheses) && left.kind == NodeKind::Unary && tok_is(s, left.tok, Tok::Exclaim) && written_here(p, left.tok)) {
             const Type right = value_type(w, n.last);
-            if (is_integer(right) && !(right.kind == TypeKind::Builtin && right.builtin == Builtin::Bool) && is_integer(value_type(w, left.first)) && !is_truth_value(w, left.first, 0)) {
+            if (is_integer(right) && !is_truth_value(w, n.last, 0) && is_integer(value_type(w, left.first)) && !is_truth_value(w, left.first, 0)) {
                 sema_report(s, left.tok, DiagSeverity::Warning, DiagCode::LogicalNotParentheses);
             }
         }
@@ -730,20 +730,71 @@ void check_sizeof_argument(BugWalk* w, const Node& n) {
     if (tok_is(s, p->decls.data[of.ref].tok + 1, Tok::LSquare)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::SizeofArrayArgument);
 }
 
+// The argument of "std::move(x)" at `node`; 0 if it is not that.
+u32 std_move_argument(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const Node& call = p->nodes.data[node];
+    if (call.kind != NodeKind::Call || call.first == 0) return 0;
+    const Node& callee = p->nodes.data[call.first];
+    if (callee.kind != NodeKind::Name || p->toks.data[callee.tok].kind != Tok::Identifier || !str_eq(ident_text(s, p->toks.data[callee.tok].ident), str_lit("move"))) return 0;
+    const u32 std_tok = callee.tok >= 2 ? callee.tok - 2 : 0;
+    if (std_tok == 0 || p->toks.data[std_tok].kind != Tok::Identifier || !str_eq(ident_text(s, p->toks.data[std_tok].ident), str_lit("std"))) return 0;
+    const u32 arg = p->nodes.data[call.first].next;
+    return arg != 0 && p->nodes.data[arg].next == 0 ? arg : 0;
+}
+
 // "x = std::move(x)".
 void check_self_move(BugWalk* w, const Node& n) {
     Sema* s = w->s;
     const Parser* p = s->p;
     if (!(s->options.warnings & kWarnSelfMove) || !tok_is(s, n.tok, Tok::Equal) || !written_here(p, n.tok)) return;
     const Node& left = p->nodes.data[n.first];
-    const Node& call = p->nodes.data[n.last];
-    if (left.kind != NodeKind::Name || left.ref == 0 || call.kind != NodeKind::Call || call.first == 0) return;
-    const Node& callee = p->nodes.data[call.first];
-    if (callee.kind != NodeKind::Name || p->toks.data[callee.tok].kind != Tok::Identifier || !str_eq(ident_text(s, p->toks.data[callee.tok].ident), str_lit("move"))) return;
-    const u32 std_tok = callee.tok >= 2 ? callee.tok - 2 : 0;
-    if (std_tok == 0 || p->toks.data[std_tok].kind != Tok::Identifier || !str_eq(ident_text(s, p->toks.data[std_tok].ident), str_lit("std"))) return;
-    const u32 arg = p->nodes.data[call.first].next;
-    if (arg != 0 && p->nodes.data[arg].next == 0 && p->nodes.data[arg].kind == NodeKind::Name && p->nodes.data[arg].ref == left.ref) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::SelfMove);
+    if (left.kind != NodeKind::Name || left.ref == 0) return;
+    const u32 arg = std_move_argument(w, n.last);
+    if (arg != 0 && p->nodes.data[arg].kind == NodeKind::Name && p->nodes.data[arg].ref == left.ref) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::SelfMove);
+}
+
+// "std::move" around what would be moved, or built in place, without it: `value` initialises an object of `type`.
+// `returned`: it is what the function returns.
+void check_move(BugWalk* w, u32 value, QualType type, bool returned) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings & (kWarnPessimizingMove | kWarnRedundantMove)) || value == 0 || type == 0 || is_unresolved(s, type)) return;
+    if (canonical_type(s, type).kind != TypeKind::Record) return;
+    const u32 call = unparenthesized(p, value);
+    const u32 arg = std_move_argument(w, call);
+    if (arg == 0 || !written_here(p, p->nodes.data[call].tok)) return;
+    const Expr given = body_expr(w->t, arg);
+    if (given.type == 0 || is_unresolved(s, given.type) || (canonical(s, given.type) & kQualVolatile)) return;
+    if ((canonical(s, given.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask)) return;
+    const u32 at = p->nodes.data[p->nodes.data[call].first].tok;
+    if (given.category == kPrvalue) {
+        sema_report(s, at, DiagSeverity::Warning, DiagCode::PessimizingMove);
+    } else if (returned && !(canonical(s, given.type) & kQualConst) && p->nodes.data[arg].kind == NodeKind::Name && local_of(w, arg, 0) != 0) {
+        const bool parameter = p->decls.data[p->nodes.data[arg].ref].kind == DeclKind::Param;
+        sema_report(s, at, DiagSeverity::Warning, parameter ? DiagCode::RedundantMove : DiagCode::PessimizingMove);
+    }
+}
+
+// "~b" of a bool, and "a[c]" with a plain "char" for the index.
+void check_bool_and_char(BugWalk* w, const Node& n) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (n.kind == NodeKind::Unary) {
+        if (!(s->options.warnings & kWarnBoolOperation) || !tok_is(s, n.tok, Tok::Tilde) || !written_here(p, n.tok) || n.first == 0) return;
+        const Type type = value_type(w, n.first);
+        if (type.kind == TypeKind::Builtin && type.builtin == Builtin::Bool) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::BoolNegatedBitwise);
+    } else {
+        if (!(s->options.warnings & kWarnCharSubscripts) || n.first == 0 || n.last == 0 || n.first == n.last) return;
+        const Type base = value_type(w, n.first);
+        const Type index = value_type(w, n.last);
+        u64 known = 0;
+        if ((base.kind == TypeKind::Pointer || base.kind == TypeKind::Array) && index.kind == TypeKind::Builtin && index.builtin == Builtin::Char && !integer_literal(w, n.last, &known) &&
+            p->nodes.data[unparenthesized(p, n.last)].kind != NodeKind::Char && written_here(p, n.tok)) {
+            sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::CharSubscript);
+        }
+    }
 }
 
 // "for (const T x : range)" where each x is a copy of an element that a reference would name.
@@ -799,7 +850,10 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::DeclStmt:
             for (u32 x = n.ref; x < n.extra && x < p->decls.count; ++x) {
                 const Decl& v = p->decls.data[x];
-                if (v.kind == DeclKind::Var && v.parent == n.last && v.init != 0) bug_walk(w, v.init, guarded, depth + 1);
+                if (v.kind == DeclKind::Var && v.parent == n.last && v.init != 0) {
+                    check_move(w, v.init, decl_type(s, x, 0), false);
+                    bug_walk(w, v.init, guarded, depth + 1);
+                }
             }
             return;
         case NodeKind::If:
@@ -823,9 +877,16 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
             break;
         }
         case NodeKind::RangeFor: check_range_copy(w, node); break;
-        case NodeKind::Return: check_returned_address(w, n.first); break;
+        case NodeKind::Return: check_returned_address(w, n.first); check_move(w, n.first, w->result, true); break;
         case NodeKind::Call: check_memory_call(w, n); break;
-        case NodeKind::Delete: if (s->options.warnings & kWarnMismatchedNewDelete) check_delete(w, n); break;
+        case NodeKind::Delete:
+            if (s->options.warnings & kWarnMismatchedNewDelete) check_delete(w, n);
+            if ((s->options.warnings & kWarnDeleteIncomplete) && written_here(p, n.tok) && n.first != 0) {
+                const Type type = value_type(w, n.first);
+                if (type.kind == TypeKind::Pointer && type.a != 0 && !is_unresolved(s, type.a) && never_defined_class(s, type.a)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::DeleteIncomplete);
+            }
+            break;
+        case NodeKind::Unary: case NodeKind::Subscript: check_bool_and_char(w, n); break;
         case NodeKind::Compound: check_unreachable(w, n); break;
         case NodeKind::Binary: check_arithmetic(w, n, guarded); check_operators(w, n); break;
         case NodeKind::Assign: check_arithmetic(w, n, guarded); check_self_assignment(w, n); check_self_move(w, n); break;

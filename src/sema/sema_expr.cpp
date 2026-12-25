@@ -8271,7 +8271,7 @@ static u32 printf_format_index(Sema* s, u32 fn) {
 static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr* arg_types, u32 argc) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (!(s->options.warnings & kWarnFormat)) return;
+    if (!(s->options.warnings & (kWarnFormat | kWarnFormatSecurity))) return;
     u32 format_at = printf_format_index(s, fn);
     bool scan = format_at != ~0u && (format_at & kScanfFlag) != 0;
     format_at &= ~kScanfFlag;
@@ -8279,6 +8279,20 @@ static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr
     u32 lit = arg_nodes[format_at];
     while (p->nodes.data[lit].kind == NodeKind::Paren && p->nodes.data[lit].first != 0) lit = p->nodes.data[lit].first;
     const Node& ln = p->nodes.data[lit];
+    // -Wformat-security: nothing but a format, and that is what a variable holds. (A constant may be
+    // a literal.)
+    if (!scan && format_at + 1 == argc && (s->options.warnings & kWarnFormatSecurity) && ln.kind == NodeKind::Name && ln.ref != 0 && ln.ref < p->decls.count &&
+        (p->decls.data[ln.ref].kind == DeclKind::Var || p->decls.data[ln.ref].kind == DeclKind::Param)) {
+        const QualType type = decl_type(s, ln.ref, 0);
+        if (type != 0 && !is_unresolved(s, type) && !(canonical(s, type) & kQualConst)) {
+            const Type c = canonical_type(s, type);
+            if (c.kind == TypeKind::Pointer || (c.kind == TypeKind::Array && c.a != 0 && !is_unresolved(s, c.a) && !(canonical(s, c.a) & kQualConst))) {
+                sema_report(s, ln.tok, DiagSeverity::Warning, DiagCode::FormatSecurity);
+            }
+        }
+        return;
+    }
+    if (!(s->options.warnings & kWarnFormat)) return;
     if (ln.kind != NodeKind::String || ln.extra <= ln.tok || ln.extra - ln.tok > 8) return;
     char text[512];
     u32 len = 0;
@@ -10106,7 +10120,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 !t->in_template && t->body_inst == 0 && !p->lang_c) {
                 sema_report(s, target->tok, DiagSeverity::Error, DiagCode::MemberWithoutObject);
             }
-            if ((s->options.warnings & kWarnFormat) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && use_count == 0 && listed == argc &&
+            if ((s->options.warnings & (kWarnFormat | kWarnFormatSecurity)) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && use_count == 0 && listed == argc &&
                 target->kind == NodeKind::Name && p->decls.data[fn].kind == DeclKind::Function && printf_format_index(s, fn) != ~0u) {
                 u32 arg_nodes[kMaxCallArgs] = {};
                 Expr typed[kMaxCallArgs] = {};
@@ -10526,7 +10540,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         // (No rule left out that would decide it: an error.)
         sema_report(s, target->tok, DiagSeverity::Error, DiagCode::AmbiguousCall);
     }
-    if (r.kind == Overload::Chosen && (s->options.warnings & kWarnFormat) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && target->kind == NodeKind::Name &&
+    if (r.kind == Overload::Chosen && (s->options.warnings & (kWarnFormat | kWarnFormatSecurity)) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && target->kind == NodeKind::Name &&
         set_n == 0 && templates_at == ~0u && !any_list && written_less == 0 && use_count == 0 && argc <= kMaxCallArgs && p->decls.data[r.decl].kind == DeclKind::Function) {
         u32 arg_nodes[kMaxCallArgs] = {};
         for (u32 i = 0; i < argc; ++i) arg_nodes[i] = written_args[i].node;

@@ -1,0 +1,10 @@
+// A number or an enumerator makes no object through a class that a constructor takes: one conversion of a class's own at most.
+template <class T> struct is_e { static constexpr bool value = false; }; template <bool B, class T = void> struct en {}; template <class T> struct en<true, T> { typedef T type; };
+struct ec { int v; ec() : v(0) {} template <class E, typename en<is_e<E>::value, int>::type = 0> ec(E e) : v(int(e)) {} };
+enum class er { a = 3 }; template <> struct is_e<er> { static constexpr bool value = true; };
+struct C1 { C1() = default; C1(ec) {} };
+struct C2 { C2() = default; C2(const ec&) {} };
+struct S { S(int) {} }; struct C3 { C3(S) {} };
+template <class T> struct EO { int w; template <class E> EO(E e, typename en<is_e<E>::value, void*>::type = nullptr) : w(1) {} EO(ec) : w(2) {}
+  template <class O> EO(O&& v, typename en<__is_convertible_to(O, T)>::type* = nullptr) : w(3) {} };
+int run() { EO<C1> a(er::a); EO<C1> b(C1{}); return (__is_convertible_to(er, C1) ? 1 : 0) + (__is_convertible_to(er, C2) ? 2 : 0) + (__is_convertible_to(int, C3) ? 4 : 0) + (__is_convertible_to(er, ec) ? 8 : 0) + a.w * 16 + b.w * 256; }

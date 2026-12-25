@@ -1372,6 +1372,7 @@ void count_temporaries(FnCg* c, const u32* last_use) {
             if (last_use[i] <= i) continue;  // (a use in the block comes later; one of a value with none is 0)
             // (What drops the bits above a value is the same register when nothing else reads it.)
             if (c->insts[i].op == OP_TRUNC && is_value(c->insts[i].a) && last_use[op_payload(c->insts[i].a) - 1] == last_use[i] && value_of(c, c->insts[i].a)->uses == 1) continue;
+            if (const u32 var = c->values[i].var; var && c->vars[var].only_wanted) continue;  // (in the register of what it becomes)
             const u32 n = c->values[i].cls == C_XMM;
             ends[n][last_use[i]]++;
             most[n] = max_of(most[n], ++live[n]);
@@ -1496,7 +1497,7 @@ void find_live_ranges(Analysis* an) {
         add(from, c->position[c->block_of[from]], true);
     }
     // By instruction: where a temporary, which is a value without a variable, is used last.
-    u32* last_use = an->exact && c->vars.count > 1 ? push_array_zero<u32>(c->scratch, c->f->inst_count) : nullptr;
+    u32* last_use = an->exact ? push_array_zero<u32>(c->scratch, c->f->inst_count) : nullptr;
     // The use of a folded address is a use of its parts.
     auto use = [&](auto& self, Operand o, u32 position, u32 at, u32 other) -> void {
         if (!is_value(o)) return;
@@ -1559,7 +1560,7 @@ void find_live_ranges(Analysis* an) {
         }
     }
     c->last_use = last_use;
-    if (last_use) count_temporaries(c, last_use);
+    if (last_use && c->vars.count > 1) count_temporaries(c, last_use);
     // Live around the loops it is used in: a value made before a loop and used in it lives to the
     // loop's end; what a variable of the program holds may come from any round of any loop it is in.
     for (u32 n = 1; n < c->vars.count; n++) {

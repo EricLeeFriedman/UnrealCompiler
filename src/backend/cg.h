@@ -60,6 +60,15 @@ UC_ASSERT_PLAIN_DATA(Value);
 constexpr i32 NO_SLOT = -1;
 constexpr i32 INCOMING_SLOT = INT32_MIN;  // plus an offset: not in the function's frame, but among the arguments its caller put on the stack
 constexpr bool is_incoming(i32 slot) { return slot < INCOMING_SLOT / 2; }
+// Nor is one of these: the value is read again where it was loaded from (FnCg::loaded_from).
+constexpr bool is_loaded_again(i32 slot) { return slot < NO_SLOT && !is_incoming(slot); }
+constexpr i32 loaded_slot(u32 index) { return NO_SLOT - 1 - static_cast<i32>(index); }
+struct LoadedFrom {
+    Mem m;
+    bool aligned;  // to 16
+    bool twice;    // eight bytes, for both halves of the register
+};
+UC_ASSERT_PLAIN_DATA(LoadedFrom);
 
 // base + index << scale + disp
 struct Fold {
@@ -239,9 +248,10 @@ struct FnCg {
     u32* block_of;       // by instruction: its block
     Reg* passed_in;      // by instruction: the register + 1 a call wants a temporary in, or 0; null when there is none
     Array<Fold> folds;
+    Array<LoadedFrom> loaded_from;
     Array<Var> vars;     // entry 0: none
     Array<Overaligned> overaligned;
-    const VarPiece* pieces;          // where the variables that are values have their registers, when they have them only there; or null
+    VarPiece* pieces;                // where the variables that are values have their registers, when they have them only there; or null
     const u32* piece_heads;       // by position: the last of the block's in `pieces`, each naming the one before it; 0: none
     Array<LoopConst> loop_consts;    // those of a loop one after the other, by where it starts
     u32 loop_const, loop_const_end;  // those of the loop of the block being generated
@@ -405,6 +415,7 @@ enum UseKind : u8 { USE_PLAIN = 0, USE_ADDRESS /* of a load or store */, USE_STO
 // Whether an instruction is a call of a function. It takes what it passes from wherever that is, all at once, and what
 // it returns goes from rax or xmm0 to where it is wanted: such a value may be in any register up to it, or from it on.
 bool is_plain_call(FnCg* c, const Inst& inst);
+u32 registers_named(FnCg* c, const Inst& inst);
 // Whether the function's arguments are in rcx, rdx, r8, r9 or the xmm registers of the same places, in their order.
 bool arguments_are_simple(FnCg* c);
 constexpr Reg ARG_GPR[4] = {RCX, RDX, R8, R9}, ARG_XMM[4] = {XMM0, XMM1, XMM2, XMM3};
@@ -480,10 +491,13 @@ inline Reg home_reg(const FnCg* c, const Value* v) {
 }
 inline Reg frame_base(const FnCg* c) { return c->dynamic_stack || c->part ? RBP : RSP; }
 inline Mem frame_mem(const FnCg* c, i32 offset) {
+    if (is_loaded_again(offset)) return c->loaded_from.data[NO_SLOT - 1 - offset].m;
     Mem m = mem_base(frame_base(c), is_incoming(offset) ? offset - INCOMING_SLOT : offset);
     if (is_incoming(offset)) m.kind = MEM_INCOMING;
     return m;
 }
+// Whether an instruction that wants 16 bytes at a multiple of 16 may not read them there.
+inline bool is_loaded_unaligned(const FnCg* c, i32 slot) { return is_loaded_again(slot) && !c->loaded_from.data[NO_SLOT - 1 - slot].aligned; }
 // A place of 8 or 16 bytes (or `size`, rounded up) until the end of this instruction.
 i32 temp_slot(FnCg* c, u32 size);
 
@@ -581,6 +595,8 @@ void gen_store(FnCg* c, u32 i, const Inst& inst);
 bool is_memory(FnCg* c, Operand o);
 bool is_deferred(FnCg* c, Operand o, u8 op);  // whether `o` is an instruction of this kind that its use makes
 Mem use_loaded(FnCg* c, Operand o);
+// The load of which `inst`, a shuffle, reads eight bytes, `at` bytes from its start, for both halves of a register; or 0.
+Operand loaded_twice(FnCg* c, const Inst& inst, i32* at);
 void gen_alloca(FnCg* c, u32 i, const Inst& inst);
 void gen_ptradd(FnCg* c, u32 i, const Inst& inst);
 void gen_gep(FnCg* c, u32 i, const Inst& inst);

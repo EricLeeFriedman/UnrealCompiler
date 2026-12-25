@@ -1,0 +1,2 @@
+struct A{int a=1;};struct B{int b=2;};struct D:A,B{int d=3;}; D d; D ds[3]; B* p=(D*)(void*)&d; B* q=(D*)(char*)ds+1; B* r=static_cast<D*>(static_cast<void*>(&ds[1])); const B* s=(const D*)(void*)&ds[2]; B* t=(D*)0; B* u=reinterpret_cast<D*>(&d);
+int run(){return p->b*100+(int)((char*)p-(char*)&d)*1000+(int)((char*)q-(char*)ds)*10000+(int)((char*)r-(char*)ds)+(int)((char*)s-(char*)ds)*7+(t==0)+(u->b);}

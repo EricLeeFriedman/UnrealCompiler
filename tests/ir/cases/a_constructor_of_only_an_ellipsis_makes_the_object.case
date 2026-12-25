@@ -1,0 +1,17 @@
+// "Any(...)" takes one argument that the copy and the move constructor take only as an Any made of it: one object is made.
+extern "C" int printf(const char*, ...);
+static int made;
+struct Any { int k; Any(...) : k(1) { ++made; } Any(const Any& a) : k(a.k + 10) { made += 100; } };
+struct Moved { int k; Moved(...) : k(2) { ++made; } Moved(Moved&& a) : k(a.k + 1000) { made += 100; } };
+struct Plain { int k; Plain(...) : k(3) { ++made; } };
+template<class... T> struct Of : T... { Of() : T([] {})... {} };
+struct Holds { Plain p; Any a; Holds() : p(4), a("x") {} };
+static int take(Any a) { return a.k; }
+static int look(const Plain& p) { return p.k; }
+int run() {
+    Any a(1); Any b = 2; Any c{3}; Any d([] {}); Moved m(1); Plain p(nullptr); Plain q = {5}; Of<Plain> o; Holds h;
+    Any* n = new Any(7); auto t = Any(8);
+    int k = a.k + b.k + c.k + d.k + m.k + p.k + q.k + o.k + h.p.k + h.a.k + n->k + t.k + take(1) + look(2.5);
+    delete n;
+    return k * 1000 + made;
+}

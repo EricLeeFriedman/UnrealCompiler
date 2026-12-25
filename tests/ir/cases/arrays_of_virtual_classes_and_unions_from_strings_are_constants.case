@@ -1,0 +1,5 @@
+struct V { virtual int f() const { return a; } int a = 2; virtual ~V() = default; }; struct P { virtual int g() const { return 5; } };
+extern V va[2]; extern P pa[2][2]; int early = va[1].f() + pa[1][1].g() * 10;
+V va[2]; P pa[2][2]; V vb[2] = {}; V vc[3] = {V{}};
+union U { float f; char c[4]; }; U u = {.c = "abc"}; extern U u2; char early_c = u2.c[1]; U u2 = {.c = "xyz"};
+int run() { return early + vb[1].f() * 100 + vc[2].f() * 1000 + u.c[2] * 10000 + early_c * 1000000; }

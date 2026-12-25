@@ -1,0 +1,19 @@
+// Braced lists given to a class with constructors from an array, two pointers and a std::initializer_list.
+namespace std { template <class T> class initializer_list { const T* a; const T* b; public: constexpr initializer_list(const T* f, const T* l) : a(f), b(l) {} constexpr const T* begin() const { return a; } constexpr unsigned long long size() const { return b - a; } }; }
+typedef unsigned long long size_t;
+struct Type { int k; }; struct IT : Type {}; struct AT : Type {};
+template <class A, class B> struct same { static const bool v = false; }; template <class A> struct same<A,A> { static const bool v = true; };
+template <bool B, class T = void> struct enable {}; template <class T> struct enable<true, T> { using type = T; };
+template <class T> struct ArrayRef {
+  const T* d = nullptr; size_t n = 0;
+  ArrayRef() = default;
+  ArrayRef(const T& one) : d(&one), n(1) {}
+  constexpr ArrayRef(const T* p, size_t l) : d(p), n(l) {}
+  constexpr ArrayRef(const T* b, const T* e) : d(b), n(e - b) {}
+  template <size_t N> constexpr ArrayRef(const T (&a)[N]) : d(a), n(N) {}
+  constexpr ArrayRef(std::initializer_list<T> l) : d(l.begin()), n(l.size()) {}
+  template <typename U> ArrayRef(const ArrayRef<U*>& a, typename enable<same<U*const*, T const*>::v>::type* = nullptr) : d(a.d), n(a.n) {}
+};
+struct ST { static int get(ArrayRef<Type*> a, bool p = false) { int r = 0; for (size_t i = 0; i < a.n; ++i) r = r * 3 + a.d[i]->k; return r; }
+  template <class... T> static int get(Type* a, T*... b) { return ST::get(ArrayRef<Type*>({a, b...})); } };
+int run() { IT i; i.k = 1; AT a; a.k = 2; return ST::get(&i) + ST::get(&i, &a) * 10 + ST::get(&i, &a, &i,&i,&i,&i,&i,&i,&i,&i,&i,&i, &i, &i, &i, &i, &i, &i,&i); }

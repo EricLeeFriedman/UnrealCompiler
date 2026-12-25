@@ -1,0 +1,23 @@
+// A pointer to a member that is an array gains the qualifiers of the array's elements as one to any other member does, for a variable,
+// for an argument and as the traits ask.
+struct Block { int first; int row[3]; int square[2][2]; int* links[2]; };
+struct Big : Block { int last; };
+const int (Block::*row)[3] = &Block::row;
+const int (Big::*row_of_big)[3] = &Block::row;
+const int (Block::*square)[2][2] = &Block::square;
+const int* const (Block::*links)[2] = &Block::links;
+int given(const int (Block::*)[3]) { return 1; }
+int given(...) { return 2; }
+int nearer(int (Block::*)[3]) { return 3; }
+int nearer(const int (Block::*)[3]) { return 4; }
+int other_bound(const int (Block::*)[2]) { return 5; }
+int other_bound(...) { return 6; }
+int no_const_between(const int* (Block::*)[2]) { return 7; }
+int no_const_between(...) { return 8; }
+int run() {
+    Big b = {{1, {2, 3, 4}, {{5, 6}, {7, 8}}, {&b.first, &b.row[1]}}, 9};
+    if ((b.*row)[1] != 3 || (b.*row_of_big)[2] != 4 || (b.*square)[1][0] != 7 || *(b.*links)[1] != 3) return 1;
+    const int gains = __is_convertible(int (Block::*)[3], const int (Block::*)[3]);
+    const int loses = __is_convertible(const int (Block::*)[3], int (Block::*)[3]);
+    return given(&Block::row) * 1000 + nearer(&Block::row) * 100 + other_bound(&Block::row) * 10 + no_const_between(&Block::links) + gains * 20000 + loses * 40000;
+}

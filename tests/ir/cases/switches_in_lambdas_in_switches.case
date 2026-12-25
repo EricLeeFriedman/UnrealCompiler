@@ -1,0 +1,50 @@
+// The case labels of a switch in a lambda or a generic lambda, itself in a case of another switch,
+// whose own go on after it.
+int f(int n) {
+    int r = 0;
+    switch (n) {
+        case 1: {
+            auto pick = [&](int k) {
+                switch (k) {
+                    case 1:
+                    case 2: return 10;
+                    case 5: return 20;
+                    default: return 30;
+                }
+            };
+            r += pick(1) + pick(5) + pick(9);
+        }
+            [[fallthrough]];
+        case 2:
+        case 3: r += 100; break;
+        case 4: {
+            auto generic = [](auto k) {
+                switch (k) {
+                    case 4: return 7;
+                    default: return 8;
+                }
+            };
+            r += generic(4L) + generic(5);
+            break;
+        }
+        default:
+            r = 1;
+            switch (n) {
+                case 9: r = 2;
+                case 10: r += 5; break;
+                default: r += 50;
+            }
+    }
+    return r;
+}
+
+int run() {
+    int bad = 0;
+    if (f(1) != 160) bad |= 1;
+    if (f(3) != 100) bad |= 2;
+    if (f(4) != 15) bad |= 4;
+    if (f(9) != 7) bad |= 8;
+    if (f(10) != 6) bad |= 16;
+    if (f(70) != 51) bad |= 32;
+    return bad;
+}

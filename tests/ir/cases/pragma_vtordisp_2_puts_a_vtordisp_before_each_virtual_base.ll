@@ -60,11 +60,11 @@ L0:
   %t44 = getelementptr inbounds i8, ptr %t43, i64 8
   %t45 = load i32, ptr %t44, align 4
   %t46 = add nsw i32 %t38, %t45
-  %t47 = getelementptr inbounds i8, ptr %v56, i64 8
+  %t47 = getelementptr i8, ptr %v56, i64 8
   call void @"??1After@@UEAA@XZ"(ptr %t47)
   %t48 = getelementptr inbounds i8, ptr %v56, i64 8
   call void @"??1Ios@@UEAA@XZ"(ptr %t48)
-  %t49 = getelementptr inbounds i8, ptr %v55, i64 136
+  %t49 = getelementptr i8, ptr %v55, i64 136
   call void @"??1StringOut@@UEAA@XZ"(ptr %t49)
   %t50 = getelementptr inbounds i8, ptr %v55, i64 136
   call void @"??1Ios@@UEAA@XZ"(ptr %t50)
@@ -74,11 +74,11 @@ L0:
   call void @"??1Ios@@UEAA@XZ"(ptr %t52)
   %t53 = getelementptr inbounds i8, ptr %v52, i64 24
   call void @"??1Ios@@UEAA@XZ"(ptr %t53)
-  %t54 = getelementptr inbounds i8, ptr %v51, i64 16
+  %t54 = getelementptr i8, ptr %v51, i64 16
   call void @"??1Out@@UEAA@XZ"(ptr %t54)
   %t55 = getelementptr inbounds i8, ptr %v51, i64 16
   call void @"??1Ios@@UEAA@XZ"(ptr %t55)
-  %t56 = getelementptr inbounds i8, ptr %v50, i64 8
+  %t56 = getelementptr i8, ptr %v50, i64 8
   call void @"??1Plain@@UEAA@XZ"(ptr %t56)
   %t57 = getelementptr inbounds i8, ptr %v50, i64 8
   call void @"??1Ios@@UEAA@XZ"(ptr %t57)
@@ -516,7 +516,7 @@ $"??$base_at@UAfter@@@@YA_JAEAUAfter@@@Z" = comdat any
 define linkonce_odr dso_local void @"??1After@@UEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -8
+  %this.start = getelementptr i8, ptr %this, i64 -8
   store ptr %this.start, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %t0, align 8
@@ -550,7 +550,7 @@ $"??1Ios@@UEAA@XZ" = comdat any
 define linkonce_odr dso_local void @"??1StringOut@@UEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -136
+  %this.start = getelementptr i8, ptr %this, i64 -136
   store ptr %this.start, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %t0, align 8
@@ -572,7 +572,7 @@ L0:
   br label %L1
 L1:
   %t15 = load ptr, ptr %this.addr, align 8
-  %t16 = getelementptr inbounds i8, ptr %t15, i64 16
+  %t16 = getelementptr i8, ptr %t15, i64 16
   call void @"??1Out@@UEAA@XZ"(ptr %t16)
   ret void
 }
@@ -582,7 +582,7 @@ $"??1StringOut@@UEAA@XZ" = comdat any
 define linkonce_odr dso_local void @"??1Out@@UEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -16
+  %this.start = getelementptr i8, ptr %this, i64 -16
   store ptr %this.start, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %t0, align 8
@@ -612,7 +612,7 @@ $"??1Out@@UEAA@XZ" = comdat any
 define linkonce_odr dso_local void @"??1Plain@@UEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -8
+  %this.start = getelementptr i8, ptr %this, i64 -8
   store ptr %this.start, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %t0, align 8
@@ -729,7 +729,7 @@ $"??_GIos@@UEAAPEAXI@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??_GNoCtor@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
-  %start = getelementptr inbounds i8, ptr %this, i64 -24
+  %start = getelementptr i8, ptr %this, i64 -24
   %t0 = getelementptr inbounds i8, ptr %start, i64 24
   call void @"??1Ios@@UEAA@XZ"(ptr %t0)
   %keep = icmp eq i32 %flags, 0
@@ -745,7 +745,7 @@ $"??_GNoCtor@@UEAAPEAXI@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??_GStill@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
-  %start = getelementptr inbounds i8, ptr %this, i64 -24
+  %start = getelementptr i8, ptr %this, i64 -24
   %t0 = getelementptr inbounds i8, ptr %start, i64 24
   call void @"??1Ios@@UEAA@XZ"(ptr %t0)
   %keep = icmp eq i32 %flags, 0
@@ -761,8 +761,8 @@ $"??_GStill@@UEAAPEAXI@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??_GPlain@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
-  %start = getelementptr inbounds i8, ptr %this, i64 -8
-  %t0 = getelementptr inbounds i8, ptr %start, i64 8
+  %start = getelementptr i8, ptr %this, i64 -8
+  %t0 = getelementptr i8, ptr %start, i64 8
   call void @"??1Plain@@UEAA@XZ"(ptr %t0)
   %t1 = getelementptr inbounds i8, ptr %start, i64 8
   call void @"??1Ios@@UEAA@XZ"(ptr %t1)
@@ -779,8 +779,8 @@ $"??_GPlain@@UEAAPEAXI@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??_GOut@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
-  %start = getelementptr inbounds i8, ptr %this, i64 -16
-  %t0 = getelementptr inbounds i8, ptr %start, i64 16
+  %start = getelementptr i8, ptr %this, i64 -16
+  %t0 = getelementptr i8, ptr %start, i64 16
   call void @"??1Out@@UEAA@XZ"(ptr %t0)
   %t1 = getelementptr inbounds i8, ptr %start, i64 16
   call void @"??1Ios@@UEAA@XZ"(ptr %t1)
@@ -797,7 +797,7 @@ $"??_GOut@@UEAAPEAXI@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??_GOff@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
-  %start = getelementptr inbounds i8, ptr %this, i64 -8
+  %start = getelementptr i8, ptr %this, i64 -8
   %t0 = getelementptr inbounds i8, ptr %start, i64 8
   call void @"??1Ios@@UEAA@XZ"(ptr %t0)
   %keep = icmp eq i32 %flags, 0
@@ -813,8 +813,8 @@ $"??_GOff@@UEAAPEAXI@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??_GStringOut@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
-  %start = getelementptr inbounds i8, ptr %this, i64 -136
-  %t0 = getelementptr inbounds i8, ptr %start, i64 136
+  %start = getelementptr i8, ptr %this, i64 -136
+  %t0 = getelementptr i8, ptr %start, i64 136
   call void @"??1StringOut@@UEAA@XZ"(ptr %t0)
   %t1 = getelementptr inbounds i8, ptr %start, i64 136
   call void @"??1Ios@@UEAA@XZ"(ptr %t1)
@@ -831,8 +831,8 @@ $"??_GStringOut@@UEAAPEAXI@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??_GAfter@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
-  %start = getelementptr inbounds i8, ptr %this, i64 -8
-  %t0 = getelementptr inbounds i8, ptr %start, i64 8
+  %start = getelementptr i8, ptr %this, i64 -8
+  %t0 = getelementptr i8, ptr %start, i64 8
   call void @"??1After@@UEAA@XZ"(ptr %t0)
   %t1 = getelementptr inbounds i8, ptr %start, i64 8
   call void @"??1Ios@@UEAA@XZ"(ptr %t1)

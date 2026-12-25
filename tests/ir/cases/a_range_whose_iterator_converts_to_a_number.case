@@ -1,0 +1,4 @@
+// A range-based for whose iterators are compared as the numbers they convert to.
+struct NodeId { int Id; NodeId() : Id(-1) {} NodeId(int i) : Id(i) {} operator int() const { return Id; } NodeId& operator++() { return ++Id, *this; } NodeId& operator*() { return *this; } };
+struct Tree { NodeId begin() const { return 0; } NodeId end() const { return 4; } };
+int run() { Tree t; int n = 0; for (NodeId x : t) n = n * 10 + x; return n; }

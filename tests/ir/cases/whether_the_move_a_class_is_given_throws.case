@@ -1,0 +1,22 @@
+// The same for abstract bases, bases with protected copies and final classes.
+struct S { int* p; S(); };
+struct G1 { virtual int f() = 0; }; struct H1 { int f() { return 0; } };
+struct K1 : G1 { int f() override { return 0; } };
+struct O1 { O1(); O1(const S&); };
+struct O2 { O2(); template <class D> O2& operator=(const D&); };
+template <class T> struct C { protected: C(const C&) = default; public: C(); };
+template <class T> struct O3 : C<T> {};
+struct O4 : S {}; struct O5 { S s; protected: O5(const O5&) = default; }; struct O6 : O5 {};
+struct G2 { protected: G2(const G2&) = default; virtual int f() = 0; }; struct K2 : G2 { int f(); };
+struct K3 final : K1 {};
+struct D5 { int x; protected: D5(const D5&) = default; ~D5() = default; public: D5(); }; struct E5 : D5 {};
+bool q0() { return __is_nothrow_constructible(K1, K1); }
+bool q1() { return __is_nothrow_constructible(O1, O1); }
+bool q2() { return __is_nothrow_constructible(O2, O2); }
+bool q3() { return __is_nothrow_constructible(O3<int>, O3<int>); }
+bool q4() { return __is_nothrow_constructible(O4, O4); }
+bool q5() { return __is_nothrow_constructible(O6, O6); }
+bool q6() { return __is_nothrow_constructible(K2, K2); }
+bool q7() { return __is_nothrow_constructible(K3, K3); }
+bool q8() { return __is_nothrow_constructible(E5, E5); }
+int run() { return 1*q0()+2*q1()+4*q2()+8*q3()+16*q4()+32*q5()+64*q6()+128*q7()+256*q8(); }

@@ -1,19 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-define internal void @"global.init.0"() {
-L0:
-  store i8 52, ptr @"?$RT1@plain@@3V?$initializer_list@D@std@@B", align 1
-  %t0 = getelementptr inbounds i8, ptr @"?$RT1@plain@@3V?$initializer_list@D@std@@B", i64 1
-  store i8 50, ptr %t0, align 1
-  store ptr @"?$RT1@plain@@3V?$initializer_list@D@std@@B", ptr @"?plain@@3V?$initializer_list@D@std@@B", align 8
-  %t1 = getelementptr inbounds i8, ptr @"?plain@@3V?$initializer_list@D@std@@B", i64 8
-  %t2 = getelementptr inbounds i8, ptr @"?$RT1@plain@@3V?$initializer_list@D@std@@B", i64 2
-  store ptr %t2, ptr %t1, align 8
-  ret void
-}
-
-@"?plain@@3V?$initializer_list@D@std@@B" = internal global [16 x i8] zeroinitializer, align 8
+@"?plain@@3V?$initializer_list@D@std@@B" = internal constant <{ ptr, ptr }> <{ ptr @"?$RT1@plain@@3V?$initializer_list@D@std@@B", ptr getelementptr (i8, ptr @"?$RT1@plain@@3V?$initializer_list@D@std@@B", i64 2) }>, align 8
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
@@ -79,36 +67,15 @@ L0:
 
 $"?begin@?$initializer_list@D@std@@QEBAPEBDXZ" = comdat any
 
-define internal void @"global.init.ordered"() {
-L0:
-  call void @"global.init.0"()
-  call void @"??__E?$ilist42@D@@3V?$initializer_list@D@std@@B@@YAXXZ"()
-  ret void
-}
-
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
-
-$"?$RT1@plain@@3V?$initializer_list@D@std@@B" = comdat any
-
-@"?$RT1@plain@@3V?$initializer_list@D@std@@B" = linkonce_odr dso_local global [2 x i8] zeroinitializer, comdat, align 1
+@"?$RT1@plain@@3V?$initializer_list@D@std@@B" = internal global [2 x i8] c"42", align 1
 
 $"?$RT1@?$ilist42@D@@3V?$initializer_list@D@std@@B" = comdat any
 
-@"?$RT1@?$ilist42@D@@3V?$initializer_list@D@std@@B" = linkonce_odr dso_local global [2 x i8] zeroinitializer, comdat, align 1
+@"?$RT1@?$ilist42@D@@3V?$initializer_list@D@std@@B" = linkonce_odr dso_local global [2 x i8] c"42", comdat, align 1
 
-define internal void @"??__E?$ilist42@D@@3V?$initializer_list@D@std@@B@@YAXXZ"() {
-L0:
-  store i8 52, ptr @"?$RT1@?$ilist42@D@@3V?$initializer_list@D@std@@B", align 1
-  %t0 = getelementptr inbounds i8, ptr @"?$RT1@?$ilist42@D@@3V?$initializer_list@D@std@@B", i64 1
-  store i8 50, ptr %t0, align 1
-  store ptr @"?$RT1@?$ilist42@D@@3V?$initializer_list@D@std@@B", ptr @"??$ilist42@D@@3V?$initializer_list@D@std@@B", align 8
-  %t1 = getelementptr inbounds i8, ptr @"??$ilist42@D@@3V?$initializer_list@D@std@@B", i64 8
-  %t2 = getelementptr inbounds i8, ptr @"?$RT1@?$ilist42@D@@3V?$initializer_list@D@std@@B", i64 2
-  store ptr %t2, ptr %t1, align 8
-  ret void
-}
+$"??$ilist42@D@@3V?$initializer_list@D@std@@B" = comdat any
 
-@"??$ilist42@D@@3V?$initializer_list@D@std@@B" = internal global [16 x i8] zeroinitializer, align 8
+@"??$ilist42@D@@3V?$initializer_list@D@std@@B" = linkonce_odr dso_local constant <{ ptr, ptr }> <{ ptr @"?$RT1@?$ilist42@D@@3V?$initializer_list@D@std@@B", ptr getelementptr (i8, ptr @"?$RT1@?$ilist42@D@@3V?$initializer_list@D@std@@B", i64 2) }>, comdat, align 8
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

@@ -1,0 +1,13 @@
+// __is_assignable of classes with unions beside a class that has its own operator=.
+struct Gi { int a; int b; };
+struct Mi { short a; short b; };
+union Ex { int k; Mi m; };
+struct V0 { union { int s; Gi g; } St; int w; };
+struct V1 : V0 { char c; union { int k; Mi m; } Ge; };
+struct S { int* p; S& operator=(const S& o) { p = o.p; return *this; } S(const S&); ~S(); };
+struct A1 { V1 i; S s; };
+struct A2 { V0 i; S s; };
+struct A3 { Ex i; S s; };
+struct A4 : V1 { S s; };
+struct A5 { Gi g[2]; S s; };
+int run() { return __is_assignable(A1&, const A1&) + 2 * __is_assignable(A2&, const A2&) + 4 * __is_assignable(A3&, const A3&) + 8 * __is_assignable(A4&, const A4&) + 16 * __is_assignable(A5&, const A5&); }

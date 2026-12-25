@@ -1,0 +1,25 @@
+// "struct Tag", first named in a template's body and never defined: a trait that asks whether it is complete says no, in
+// each instance as outside a template.
+struct Group { static constexpr int number() { return 3; } };
+struct Fallback { using Home = Group; static constexpr int number() { return 100; } };
+template <class...> using void_type = void;
+template <class S, class = void> struct Found { using Type = Fallback; };
+template <class S> struct Found<S, void_type<decltype(sizeof(S))>> { using Type = S; };
+template <class S = Fallback, class G = typename S::Home> int stat(const char* name, unsigned hash) { return S::number() + G::number() + name[0] + hash; }
+template <class S = Fallback, class G = typename S::Home> int stat(const char* name, bool on, unsigned hash) { return on ? stat<S, G>(name, hash) : 0; }
+#define STAT(X) stat<typename Found<struct Tag_##X>::Type>(#X, 1)
+struct Tag_Known { using Home = Group; static constexpr int number() { return 1000; } };
+template <class T> int in_function(T t) { return STAT(One) + static_cast<int>(t); }
+template <class T> struct Holder {
+    int in_member() { return STAT(Two); }
+    int in_lambda() { auto ask = [this] { return STAT(Three); }; return ask(); }
+};
+template <class T> int of_known(T) { return STAT(Known); }
+template <class T> int defined_here(T) {
+    struct Tag_Here { using Home = Group; static constexpr int number() { return 50; } };
+    return STAT(Here);
+}
+int run() {
+    Holder<int> h;
+    return in_function(1) + in_function(2.0f) + h.in_member() + h.in_lambda() + of_known(0) + defined_here(0) + STAT(Four);
+}

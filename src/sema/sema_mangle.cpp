@@ -672,6 +672,7 @@ static bool lambda_scope_walk(const Parser* p, u32 node, u32 lambda, u32* counte
     return false;
 }
 
+bool put_array_element(Mangler* m, QualType element, u32 quals);
 bool put_template_arg(Mangler* m, const TArg& arg, u32 depth);
 
 // What tells the class number `at` of Sema::closure_bind_list from the others of its lambda, those the lambda has where the
@@ -967,11 +968,7 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 put(m, str_lit("$$BY"));
                 put_number(m, count);
                 for (u32 i = 0; i < count; ++i) put_number(m, static_cast<i64>(bounds[i]));
-                if (quals & (kQualConst | kQualVolatile)) {
-                    put(m, str_lit("$$C"));
-                    put(m, qualifier_code(quals));
-                }
-                return put_type(m, element & ~kQualMask, false);
+                return put_array_element(m, element, quals);
             }
             if (kind == TypeKind::Function) {
                 // A function type, "TFunctionRef<void (int)>": "$$A6" and the function. One
@@ -1876,6 +1873,18 @@ u32 member_qualifiers(Sema* s, QualType member) {
     return qt_quals(member);
 }
 
+// The element of an array whose bounds are written, with qualifiers `quals`: "$$C" and them before it, or in its own letter
+// where it is a pointer ("D* const (&)[13]" is "AEAY0N@QEAUD@@").
+bool put_array_element(Mangler* m, QualType element, u32 quals) {
+    const TypeKind kind = type_of(m->s, element).kind;
+    if (kind == TypeKind::Pointer || kind == TypeKind::MemberPointer) return put_type(m, element | (quals & (kQualConst | kQualVolatile)), false);
+    if (quals & (kQualConst | kQualVolatile)) {
+        put(m, str_lit("$$C"));
+        put(m, qualifier_code(quals));
+    }
+    return put_type(m, element & ~kQualMask, false);
+}
+
 // An array pointed to: "AY", how many bounds it has, each bound, the element, with "$$C" and its
 // qualifiers before one that has them. ("A" is not written for a member's: its own letter is.)
 bool put_array_pointed(Mangler* m, QualType array, bool of_member) {
@@ -1894,15 +1903,7 @@ bool put_array_pointed(Mangler* m, QualType array, bool of_member) {
     put(m, of_member ? str_lit("Y") : str_lit("AY"));
     put_number(m, count);
     for (u32 i = 0; i < count; ++i) put_number(m, static_cast<i64>(bounds[i]));
-    // (An element that is a pointer says its qualifiers in its own letter: "D* const (&)[13]" is
-    // "AEAY0N@QEAUD@@".)
-    const TypeKind element_kind = type_of(s, element).kind;
-    if (element_kind == TypeKind::Pointer || element_kind == TypeKind::MemberPointer) return put_type(m, element, false);
-    if (qt_quals(element) & (kQualConst | kQualVolatile)) {
-        put(m, str_lit("$$C"));
-        put(m, qualifier_code(qt_quals(element)));
-    }
-    return put_type(m, element & ~kQualMask, false);
+    return put_array_element(m, element, qt_quals(element));
 }
 
 bool put_type(Mangler* m, QualType type, bool is_parameter) {
@@ -2530,9 +2531,8 @@ void put_array_pointer(Mangler* m, u32 quals) {
     put(m, "ABCD"[cv]);
 }
 
-// The type of a variable that is an array of arrays, `q`: "PA" (of const elements, "QA"), "Y",
-// how many bounds follow the first and each of them, the element (after "$$CB" if it is
-// const), and "A".
+// The type of a variable that is an array of arrays, `q`: "PA" (of const elements "QA", volatile "RA", both "SA"), "Y",
+// how many bounds follow the first and each of them, the element with its qualifiers, and "A".
 bool put_array_of_arrays(Mangler* m, QualType q) {
     Sema* s = m->s;
     u64 bounds[8] = {};
@@ -2547,12 +2547,12 @@ bool put_array_of_arrays(Mangler* m, QualType q) {
         bounds[count++] = ec.b;
         element = canonical(s, ec.a);
     }
-    if (type_of(s, element).kind == TypeKind::Function || (quals & kQualVolatile)) return false;
-    put(m, (quals & kQualConst) ? str_lit("QAY") : str_lit("PAY"));
+    if (type_of(s, element).kind == TypeKind::Function) return false;
+    put(m, "PQRS"[(quals & kQualConst ? 1u : 0u) | (quals & kQualVolatile ? 2u : 0u)]);
+    put(m, str_lit("AY"));
     put_number(m, count);
     for (u32 i = 0; i < count; ++i) put_number(m, static_cast<i64>(bounds[i]));
-    if (quals & kQualConst) put(m, str_lit("$$CB"));
-    if (!put_type(m, element & ~kQualMask, false)) return false;
+    if (!put_array_element(m, element, quals)) return false;
     put(m, 'A');
     return true;
 }

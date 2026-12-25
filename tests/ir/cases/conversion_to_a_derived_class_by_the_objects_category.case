@@ -42,6 +42,7 @@ int run() {
     n = n * 31 + h.v + i.v * 3 + j.v * 5 + k.v * 7;
     n = n * 31 + c_const(r) + c_const(c_move(r)) * 3 + c_const(R()) * 5 + c_rvalue(R()) * 7;
     a = r;
-    b = c_move(r);
+    const R cr{};
+    b = cr;
     return n * 31 + a.v + b.v * 3;
 }

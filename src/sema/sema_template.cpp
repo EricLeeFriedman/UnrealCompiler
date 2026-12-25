@@ -5876,8 +5876,9 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
         }
         if (param_kind == DeclKind::TemplateValueParam && written[i].kind == ArgKind::Value &&
-            (written[i].reserved == kArgLambda || written[i].reserved == kArgMember || (written[i].reserved == kArgObject && canonical_type(s, written[i].type).kind == TypeKind::Closure))) {
-            // A lambda's closure, or the pointer to a function it converts to, and a data member's pointer: as the
+            (written[i].reserved == kArgLambda || written[i].reserved == kArgMember ||
+             (written[i].reserved == kArgFunction && written[i].type != 0 && !is_unresolved(s, written[i].type) && canonical_type(s, written[i].type).kind == TypeKind::MemberPointer) || (written[i].reserved == kArgObject && canonical_type(s, written[i].type).kind == TypeKind::Closure))) {
+            // A lambda's closure, or the pointer to a function it converts to, and a member's pointer: as the
             // parameter's type has it.
             Why why = Why::None;
             if (!convert_arg(s, tmpl, parent, d.params[i], d.slots, i, written[i], &d.slots[i], &why)) return 0;

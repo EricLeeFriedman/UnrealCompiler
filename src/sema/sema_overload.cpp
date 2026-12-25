@@ -4488,6 +4488,8 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
     if (a.decl != 0 && a.decl == b.decl && same_instance(s, a.inst, b.inst) && a.reversed != b.reversed && a.implicit == b.implicit) return a.reversed ? 1 : -1;
     bool a_better = false;
     bool b_better = false;
+    bool a_drops = false;
+    bool b_drops = false;
     u32 n = min_of(a.conv_count, b.conv_count);
     for (u32 i = 0; i < n; ++i) {
         // (The object of a call of a static member is compared with nothing, [over.match.best]/2:
@@ -4501,7 +4503,11 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
         int c = compare_conv(ca, cb);
         if (c < 0) a_better = true;
         if (c > 0) b_better = true;
+        if (ca.drops_const && !cb.drops_const) a_drops = true;
+        if (cb.drops_const && !ca.drops_const) b_drops = true;
     }
+    // (One that takes a string literal as a "char*", which C++11 has no more, loses to one that does not, whatever their other arguments.)
+    if (a_drops != b_drops) return a_drops ? 1 : -1;
     if (a_better != b_better) return a_better ? -1 : 1;
     if (a_better) return 0;
     // (Where an object is made "T x(s)" or "T{s}", a constructor before a conversion function of s's class, whichever is a template: as

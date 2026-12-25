@@ -1027,10 +1027,10 @@ bool opt_pack(Opt* o, const View& in, Body* out) {
             if (!starts.count) continue;
             find_packs(p, starts);
             // (The products of a sum may be lanes as well of what is stored next to each other: both ways are tried then.)
-            if (products && products < starts.count && p->packs.count != p->base) {
+            if (products && products < starts.count) {
                 i32 one = 0, other = 0;
                 u32 no = 0;
-                count_packs(p, &one, &no);
+                if (p->packs.count != p->base) count_packs(p, &one, &no);
                 take_back(p, p->base);
                 stores_first.clear();
                 stores_first.append(starts.data + products, starts.count - products);

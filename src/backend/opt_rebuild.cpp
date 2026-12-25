@@ -61,7 +61,9 @@ struct Copy {
 // home: the place it is in; slot: of an alloca, plus one; truth: 1 false, 2 true, here; half: the last instruction that takes
 // the lower 32 of its 64 bits, plus one.
 struct Side { u32 home, slot; u8 truth; u32 half; };
-struct Known { Operand base, object, value; TypeId type; i64 offset, ahead; u64 size; };  // what is in memory. Of type T_VOID: zeroes, any number of them
+struct Known { Operand base, object, value; TypeId type; i64 offset, ahead; u64 size; u32 kept; };  // what is in memory. Of type T_VOID: zeroes, any number of them
+// Known::kept, of a value that was loaded: a call came since; or it is known where a loop starts that it was loaded before.
+enum : u32 { KEPT_OVER_CALL = 1, KEPT_OVER_LOOP = 2 };
 struct Snapshot { const Known* known; u32 count; };
 struct Undo { u32 what; u32 old; };
 struct HeaderPhi { u32 inst, place, index; };
@@ -980,6 +982,27 @@ bool widen_mask(Rebuild* r, u32 at) {
     return true;
 }
 
+// A small number without a sign and a constant, added and then widened, the last instruction: "Digit - '0'" as part of a longer one. The
+// sum goes over no end, so the number is what is widened, which it is already where it was loaded.
+bool widen_first(Rebuild* r, u32 at) {
+    Body* out = r->out;
+    Module* m = r->m;
+    const Inst wide = out->insts.data[at];
+    const u32 bits = int_bits(m, wide.type), narrow = int_bits(m, wide.b);
+    i64 more = 0;
+    if (!is_value(wide.a) || bits > 64 || narrow < 16) return false;
+    const Inst sum = out->insts.data[op_payload(wide.a) - 1];
+    if (sum.op != OP_ADD || !is_value(sum.a) || !int_value(m, sum.b, wide.b, &more) || more >= i64{1} << (narrow - 2) || (wide.op == OP_ZEXT && more < 0)) return false;
+    const Inst small = out->insts.data[op_payload(sum.a) - 1];
+    if (small.op != OP_ZEXT || !int_bits(m, small.b) || int_bits(m, small.b) > narrow - 2 || !opt_may(r->o, OPT_FOLD)) return false;
+    body_truncate(out, at);
+    r->sides.truncate(at);
+    Inst added = make_inst(OP_ADD, wide.type, make(r, OP_ZEXT, wide.type, small.a, small.b), int_operand(m, wide.type, more));
+    added.flags = F_NSW;
+    put(r, added);
+    return true;
+}
+
 // "(x | some) & others", the last instruction, as "(x & others) | (some & others)": constants that follow each other,
 // as where one bit-field after another is written, then come together.
 bool mask_first(Rebuild* r, u32 at) {
@@ -1144,6 +1167,36 @@ bool move_bits(Rebuild* r, u32 at) {
     return true;
 }
 
+// `x` where `o` is `(x & -x) - 1`, the bits below the lowest of `x` that is one; or 0.
+Operand below_lowest_of(const Module* m, const Inst* insts, Operand o, TypeId t) {
+    const auto made = [&](Operand v, u8 op) -> const Inst* {
+        const Inst* x = is_value(v) ? &insts[op_payload(v) - 1] : nullptr;
+        return x && x->op == op && x->type == t ? x : nullptr;
+    };
+    i64 k = 0;
+    const Inst *more = made(o, OP_ADD), *less = made(o, OP_SUB);
+    const Inst* below = more ? more : less;
+    const Inst* bit = below && int_value(m, below->b, t, &k) && k == (more ? -1 : 1) ? made(below->a, OP_AND) : nullptr;
+    for (u32 side = 0; bit && side < 2; side++) {
+        const Operand of = side ? bit->b : bit->a;
+        const Inst* minus = made(side ? bit->a : bit->b, OP_SUB);
+        if (minus && minus->b == of && int_value(m, minus->a, t, &k) && k == 0) return of;
+    }
+    return 0;
+}
+
+// A call of LLVM's own for how many of the bits of `x` are one, or, with `lowest`, how many below the lowest one are zero.
+u32 put_count(Rebuild* r, TypeId t, Operand x, bool lowest, bool never_zero) {
+    CallWords words = {};
+    words.callee = op_global(lowest ? zeroes_symbol(r->o, t) : intrinsic_symbol(r->o, "ctpop", t, 1));
+    words.arg_count = lowest ? 2 : 1;
+    const u32 first = r->out->extra.count;
+    r->out->extra.append(reinterpret_cast<const u32*>(&words), CALL_WORDS);
+    const CallArg args[2] = {{x, t, 0}, {op_imm(never_zero), T_I1, 0}};
+    r->out->extra.append(reinterpret_cast<const u32*>(args), words.arg_count * CALL_ARG_WORDS);
+    return put(r, make_inst(OP_CALL, t, first, 0));
+}
+
 // The last step, a shift, of how a program counts the bits of a number that are one without the instruction for it: the ones of each two bits, of
 // each four and of each eight, and a product that adds those up. It is that instruction; and where the number is the bits below the lowest that is
 // one, `(x & -x) - 1`, what finds that bit.
@@ -1191,26 +1244,10 @@ bool count_ones(Rebuild* r, u32 at) {
     if (!x) return false;
     const u32 attrs = m->symbols.data[m->functions.data[r->o->function].symbol].attrs;
     if (!((attrs ? m->fn_attrs.data[attrs].flags : u32{FA_BUILD_FEATURES}) & FA_POPCNT) || !opt_may(r->o, OPT_FOLD)) return false;
-    bool lowest = false;
-    if (const Inst* below = made(x, OP_ADD); below && int_value(m, below->b, t, &k) && k == -1) {
-        const Inst* bit = made(below->a, OP_AND);
-        for (u32 side = 0; bit && side < 2 && !lowest; side++) {
-            const Operand of = side ? bit->b : bit->a;
-            const Inst* minus = made(side ? bit->a : bit->b, OP_SUB);
-            lowest = minus && minus->b == of && int_value(m, minus->a, t, &k) && k == 0;
-            if (lowest) x = of;
-        }
-    }
+    const Operand lowest = below_lowest_of(m, out->insts.data, x, t);
     body_truncate(out, at);
     r->sides.truncate(at);
-    CallWords words = {};
-    words.callee = op_global(lowest ? zeroes_symbol(r->o, t) : intrinsic_symbol(r->o, "ctpop", t, 1));
-    words.arg_count = lowest ? 2 : 1;
-    const u32 first = out->extra.count;
-    out->extra.append(reinterpret_cast<const u32*>(&words), CALL_WORDS);
-    const CallArg args[2] = {{x, t, 0}, {op_imm(0), T_I1, 0}};
-    out->extra.append(reinterpret_cast<const u32*>(args), words.arg_count * CALL_ARG_WORDS);
-    put(r, make_inst(OP_CALL, t, first, 0));
+    put_count(r, t, lowest ? lowest : x, lowest != 0, false);
     return true;
 }
 
@@ -1349,7 +1386,7 @@ Operand settle(Rebuild* r, u32 at, u32 extra_before) {
     Operand value = 0;
     const u8 op = out->insts.data[at].op;
     if (opt_on(r->o, OPT_FOLD)) {
-        if (((op == OP_AND || op == OP_OR || op == OP_XOR) && join_bits(r, at)) || ((op == OP_OR || op == OP_ADD || op == OP_XOR || op == OP_TRUNC) && move_bits(r, at)) || (op == OP_ICMP && (compare_in_place(r, at) || use_low_bits(r, at))) || (op == OP_LSHR && count_ones(r, at)) || (op >= OP_SHL && op <= OP_ASHR && use_low_bits(r, at)) || (op == OP_AND && mask_first(r, at)) || (op == OP_ZEXT && widen_mask(r, at)) || ((op == OP_AND || op == OP_OR) && join_tests(r, at))) at = out->insts.count - 1;
+        if (((op == OP_AND || op == OP_OR || op == OP_XOR) && join_bits(r, at)) || ((op == OP_OR || op == OP_ADD || op == OP_XOR || op == OP_TRUNC) && move_bits(r, at)) || (op == OP_ICMP && (compare_in_place(r, at) || use_low_bits(r, at))) || (op == OP_LSHR && count_ones(r, at)) || (op >= OP_SHL && op <= OP_ASHR && use_low_bits(r, at)) || (op == OP_AND && mask_first(r, at)) || (op == OP_ZEXT && widen_mask(r, at)) || ((op == OP_ZEXT || op == OP_SEXT) && widen_first(r, at)) || ((op == OP_AND || op == OP_OR) && join_tests(r, at))) at = out->insts.count - 1;
         for (u32 tries = 0; tries < 4 && !value; tries++) {
             Inst before = out->insts.data[at];
             value = fold_inst(r->o, out, &out->insts.data[at]);
@@ -1676,6 +1713,17 @@ Operand load_either(Rebuild* r, TypeId type, Operand address, u16 flags) {
     return settle(r, put(r, make_inst(OP_SELECT, type, known_now(r, choice.a), before)), before);
 }
 
+// A call is written. A float or a vector that was loaded is loaded again after it: a register that calls keep for it would be saved and
+// restored, which is more. (Not in a loop that it was loaded before.)
+void pass_call(Rebuild* r) {
+    const Module* m = r->m;
+    for (u32 k = 0; k < r->known_count; k++) {
+        Known& known = r->known[k];
+        if (known.kept || !is_value(known.value) || r->out->insts.data[op_payload(known.value) - 1].op != OP_LOAD) continue;
+        if (known.type == T_FLOAT || known.type == T_DOUBLE || m->types.data[known.type].kind == TY_VECTOR) known.kept = KEPT_OVER_CALL;
+    }
+}
+
 Operand load(Rebuild* r, TypeId type, Operand address, u16 flags) {
     Module* m = r->m;
     if (flags & MEM_SPECIAL) {
@@ -1692,6 +1740,13 @@ Operand load(Rebuild* r, TypeId type, Operand address, u16 flags) {
             const Known known = r->known[k];
             if (known.type == T_VOID || known.base != w.base || known.offset != w.offset || known.size != w.size) continue;
             if (known.type != type && (!is_plain(m, known.type) || !is_plain(m, type)) && !(known.type == T_I1 && type == T_I8) && !(known.type == T_I8 && type == T_I1)) continue;
+            if (known.kept == KEPT_OVER_CALL && known.type == type) {
+                const u32 at = put(r, make_inst(OP_LOAD, type, address, 0));
+                r->out->insts.data[at].flags = flags;
+                r->known[k].value = op_value(at + 1);
+                r->known[k].kept = 0;
+                return op_value(at + 1);
+            }
             r->o->stats->changes++;
             return known_now(r, convert(r, known.value, known.type, type));
         }
@@ -2286,7 +2341,7 @@ void enter_memory(Rebuild* r, u32 b, bool header, bool irregular) {
     const Operand* edge = r->incoming + r->first_incoming[b];
     Snapshot first = r->snapshots[edge[0]];
     for (u32 k = 0; k < first.count; k++) {
-        const Known& known = first.known[k];
+        Known known = first.known[k];
         bool everywhere = true;
         for (u32 e = 1; e < edges && everywhere; e++) {
             const Snapshot& other = r->snapshots[edge[u64{e} * width]];
@@ -2294,6 +2349,7 @@ void enter_memory(Rebuild* r, u32 b, bool header, bool irregular) {
             for (u32 j = 0; j < other.count && !everywhere; j++) {
                 const Known& x = other.known[j];
                 everywhere = x.base == known.base && x.offset == known.offset && x.size == known.size && x.type == known.type && x.value == known.value;
+                if (everywhere) known.kept |= x.kept;
             }
         }
         if (everywhere) {
@@ -2304,7 +2360,40 @@ void enter_memory(Rebuild* r, u32 b, bool header, bool irregular) {
             made++;
         }
     }
+    for (u32 k = 0; k < r->known_count && header; k++) r->known[k].kept = KEPT_OVER_LOOP;
     if (header && r->known_count) keep_over_loop(r, b);
+}
+
+// What a condition is where another one is `truth`: 2 true, 1 false, 0 when that does not say.
+u32 said_by(const Rebuild* r, Operand condition, Operand known, bool truth) {
+    if (condition == known) return truth ? 2 : 1;
+    if (!is_value(condition) || !is_value(known)) return 0;
+    const Inst &x = r->out->insts.data[op_payload(condition) - 1], &y = r->out->insts.data[op_payload(known) - 1];
+    if (x.op == OP_ICMP) return follows(r, x, y, truth);
+    if (x.op != OP_FCMP || y.op != OP_FCMP || x.type != y.type || x.a != y.a || x.b != y.b || (x.sub != y.sub && x.sub != opposite(y.sub))) return 0;
+    return truth == (x.sub == y.sub) ? 2 : 1;
+}
+
+// A value on the way out of this block, by a branch whose condition `tested` is `taken` there (0: no such branch). A choice that the branches
+// have made by then is the one of its two values: "found" that is set where a loop is left, on the way that goes on.
+Operand on_the_way(Rebuild* r, Operand v, Operand tested, bool taken) {
+    constexpr u32 MOST = 8;
+    if (tested && v == tested) return op_imm(taken);
+    for (u32 steps = 0; steps < 4 && is_value(v); steps++) {
+        const Inst& choice = r->out->insts.data[op_payload(v) - 1];
+        const u32* x = r->out->extra.data + choice.b;
+        if (choice.op != OP_SELECT || x[2] != T_I1 || !is_value(choice.a) || !opt_on(r->o, OPT_BRANCH)) break;
+        u32 is = r->sides.data[op_payload(choice.a) - 1].truth;
+        if (!is && tested) is = said_by(r, choice.a, tested, taken);
+        const u32 count = r->undo_truths.count;
+        for (u32 k = count; k > 0 && count - k < MOST && !is; k--) {
+            const u32 at = r->undo_truths.data[k - 1].what;
+            if (const u8 truth = r->sides.data[at].truth) is = said_by(r, choice.a, op_value(at + 1), truth == 2);
+        }
+        if (!is || !opt_may(r->o, OPT_BRANCH)) break;
+        v = known_now(r, x[is == 2 ? 0 : 1]);
+    }
+    return v;
 }
 
 // The edge from this block to `s` is written: the values its phis have by it.
@@ -2317,6 +2406,7 @@ void arrive(Rebuild* r, u32 s) {
     // (What the branch asks is known on each of its two ways.)
     const Inst& end = r->out->insts.last();
     const Operand tested = end.op == OP_CONDBR && end.b != end.type && is_value(end.a) ? end.a : 0;
+    const bool taken = end.b == r->g.order.data[s];
     for (u32 k = 0; k < r->in_phis[s]; k++) {
         const Inst& phi = r->in.insts[first + k];
         const u32* x = r->in.extra + phi.a;
@@ -2325,10 +2415,9 @@ void arrive(Rebuild* r, u32 s) {
             for (hint = 0; hint < phi.b && x[2 * hint + 1] != block;) hint++;
         }
         UC_CHECK(hint < phi.b);
-        edge[1 + k] = get(r, x[2 * hint]);
-        if (tested && edge[1 + k] == tested) edge[1 + k] = op_imm(end.b == r->g.order.data[s] ? 1 : 0);
+        edge[1 + k] = on_the_way(r, get(r, x[2 * hint]), tested, taken);
     }
-    for (u32 k = r->in_phis[s]; k < r->phi_count[s]; k++) edge[1 + k] = known_now(r, r->current[r->part_phis[r->first_part_phi[s] + k - r->in_phis[s]]]);
+    for (u32 k = r->in_phis[s]; k < r->phi_count[s]; k++) edge[1 + k] = on_the_way(r, known_now(r, r->current[r->part_phis[r->first_part_phi[s] + k - r->in_phis[s]]]), tested, taken);
 }
 
 void leave(Rebuild* r) {
@@ -2443,6 +2532,40 @@ bool write_copy(Rebuild* r, u32 i) {
     if (is_value(args[2].value)) r->found_more |= in_slot(args[0].value) || (!is_set && in_slot(args[1].value));
     store(r, type, moved, get(r, args[0].value), align_flags(m, args[0].attrs, 0));
     return true;
+}
+
+// The bits below the lowest one, counted, are how far that is from the end; and how far it is, or the highest, is asked in one
+// instruction of a number that is not zero, by the branches that led here. The call with its operands as they are here, or 0.
+Operand find_bit(Rebuild* r, const Inst& inst, u32 symbol) {
+    const TypeId t = inst.type;
+    if (t != T_I32 && t != T_I64) return 0;
+    const Module* m = r->m;
+    const CallArg* args = call_args(r->in.extra, inst);
+    Operand from = args[0].value;
+    const bool ones = named(m, symbol, "llvm.ctpop.");
+    if (ones) {
+        from = below_lowest_of(m, r->in.insts, from, t);
+        if (!from) return 0;
+    } else if (!(named(m, symbol, "llvm.cttz.") || named(m, symbol, "llvm.ctlz.")) || args[1].value != op_imm(0)) {
+        return 0;
+    }
+    const Operand x = get(r, from);
+    Inst test = make_inst(OP_ICMP, t, x, op_imm(0));
+    test.sub = P_NE;
+    bool never_zero = false;
+    if (opt_on(r->o, OPT_BRANCH) && is_value(x)) {
+        never_zero = answer(r, test) == op_imm(1);
+        test.a = from;
+        if (!never_zero) never_zero = answer_on_ways(r, test) == op_imm(1);
+    }
+    if ((!ones && !never_zero) || !opt_may(r->o, OPT_FOLD)) return 0;
+    const u32 before = r->out->extra.count;
+    if (ones || named(m, symbol, "llvm.cttz.")) return settle(r, put_count(r, t, x, true, never_zero), before);
+    CallWords words = *call_words(r->in.extra, inst);
+    const CallArg now[2] = {{x, t, 0}, {op_imm(1), T_I1, 0}};
+    r->out->extra.append(reinterpret_cast<const u32*>(&words), CALL_WORDS);
+    r->out->extra.append(reinterpret_cast<const u32*>(now), 2 * CALL_ARG_WORDS);
+    return settle(r, put(r, make_inst(OP_CALL, t, before, 0)), before);
 }
 
 // What one of LLVM's functions on the bits of a number makes of constants, or 0.
@@ -2598,6 +2721,10 @@ void write_call(Rebuild* r, u32 i) {
                 r->map[i] = known;
                 return;
             }
+            if (const Operand found = find_bit(r, inst, symbol)) {
+                r->map[i] = found;
+                return;
+            }
         }
         if (intrinsic == I_OTHER && named(m, symbol, "llvm.is.constant.") && !is_value(get(r, args[0].value))) {
             r->map[i] = op_imm(1);
@@ -2611,6 +2738,7 @@ void write_call(Rebuild* r, u32 i) {
                         int_value(m, args[3].value, T_I1, &is_volatile) && !is_volatile;
     if (zeroes && zero_there(r, where_is(r, get(r, args[0].value), static_cast<u64>(bytes))) && opt_may(r->o, OPT_FORWARD)) return;
     u32 before = r->out->extra.count, at = copy(r, i);
+    if (!(flags & SYM_INTRINSIC)) pass_call(r);
     if (flags & SYM_NOMEM) {
         r->map[i] = flags & SYM_PURE ? settle(r, at, before) : op_value(at + 1);
         return;
@@ -2947,6 +3075,16 @@ void write_inst(Rebuild* r, u32 i) {
                 }
             }
             r->map[i] = copy_settled(r, i);
+            return;
+        }
+        case OP_SELECT: {
+            // (Between what other choices are here.)
+            const u32 before = r->out->extra.count, at = copy(r, i);
+            for (u32 k = 0; k < 2; k++) {
+                const u32 x = r->out->insts.data[at].b + k;
+                r->out->extra.data[x] = on_the_way(r, r->out->extra.data[x], 0, false);
+            }
+            r->map[i] = settle(r, at, before);
             return;
         }
         case OP_ICMP: {

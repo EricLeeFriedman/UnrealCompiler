@@ -987,6 +987,19 @@ Operand fold_icmp(Folder* f) {
             return fold_icmp(f);
         }
     }
+    if (x->op == OP_SELECT && t != T_I1) {
+        // A choice of two numbers compares as one of them does, or as the condition says.
+        const u32* sides = f->b->extra.data + x->b;
+        i64 yes = 0, no = 0;
+        if (sides[2] == T_I1 && int_value(m, sides[0], t, &yes) && int_value(m, sides[1], t, &no)) {
+            const bool is = compare_ints(inst->sub, yes, b);
+            if (is == compare_ints(inst->sub, no, b)) return op_imm(is);
+            if (is) return x->a;
+            *inst = make_inst(OP_XOR, T_I1, x->a, op_imm(1));
+            f->inst = inst;
+            return fold_int(f);
+        }
+    }
     if (const u64 most = most_of(f, inst->a, t, 0), all = mask_of(bits); !equality && t != T_I1 && most != all) {
         // All the numbers it can be are on one side of this one.
         const u64 with = static_cast<u64>(b) & all;

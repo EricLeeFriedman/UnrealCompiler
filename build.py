@@ -552,7 +552,7 @@ def tests(bin_dir, info, out):
     t["backend.range"] = ([py, str(REPO / "tests/backend/range_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_range")], {"skip": "SKIPPED:"})
     t["backend.slots"] = ([py, str(REPO / "tests/backend/slot_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_slots")], {"skip": "SKIPPED:"})
     t["backend.variables"] = ([py, str(REPO / "tests/backend/variable_test.py"), b("ucc-frontend"), b("ucc-backend"), b("ucc-objrun"),
-                               str(out / "tests" / "backend_variables")], {"skip": "SKIPPED:"})
+                               str(out / "tests" / "backend_variables"), "--placed", "40"], {"skip": "SKIPPED:"})
     t["backend.packs"] = ([py, str(REPO / "tests/backend/pack_fuzz.py"), b("ucc-frontend"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_packs")],
                           {"skip": "SKIPPED:"})
     t["backend.loops"] = ([py, str(REPO / "tests/backend/loop_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_loops")], {"skip": "SKIPPED:"})

@@ -191,7 +191,9 @@ enum class NodeKind : u8 {
     Compound,         // extra: its "}"
     Null,
     DeclStmt,      // declarations [ref, extra) of Parser::decls were made by it; it has no
-                   // children, and `last` is the declaration its own are written inside
+                   // children, and `last` is the declaration its own are written inside. `op` 1: a
+                   // static_assert, which declares nothing: ref and extra are both its index in
+                   // Parser::static_asserts
     Label,
     Case,          // the value (two for a GNU range), then the statement
     Default,
@@ -667,6 +669,8 @@ Str parse_print_declarations(Parser* p, Arena* arena, bool kinds);
 // nothing; and about each DeclStmt, for what follows that word.
 // (And before the condition of a statement or of "c ? a : b", with that node and this bit.)
 const u32 kBodyCondition = 0x80000000u;
+// (And with this bit for one inside an operand that is not evaluated, "noexcept(f())".)
+const u32 kBodyUnevaluated = 0x40000000u;
 using BodyAnnotation = Str (*)(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch);
 Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullptr, void* context = nullptr, const u8* wanted = nullptr);
 // Which branch of the "if constexpr" at `node` is taken: 1 the first, 2 the other (or none,

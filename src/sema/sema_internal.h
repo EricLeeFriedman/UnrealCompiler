@@ -426,6 +426,9 @@ bool number_expression(Sema* s, u32 node);
 bool eval_number_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 // The same of a condition, "if constexpr (c)" or "noexcept(c)": a bool, of an object by its explicit conversion function too.
 bool eval_truth_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+
+// Reports Parser::static_asserts[index] where it is false with the arguments of the instance `env` is in.
+void check_instance_assert(Sema* s, u32 index, Env env);
 // The declaration and class instance a name node names, as a constant expression reads it.
 bool resolve_name_node(Sema* s, u32 node, Env env, u32* decl, u32* inst);
 u32 init_capture_source(const Parser* p, u32 decl);

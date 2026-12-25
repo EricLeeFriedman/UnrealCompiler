@@ -1,0 +1,10 @@
+// A constructor template never keeps the implicit move constructor away, nor makes a member's move throw.
+template <class T> struct Box { T t; Box() = default; Box(const Box& o) : t(o.t) {} Box(Box&& o) noexcept : t(static_cast<T&&>(o.t)) {}
+ Box& operator=(const Box& o) noexcept(__is_nothrow_assignable(T&, const T&)) requires (__is_assignable(T&, const T&)) { t = o.t; return *this; }
+ Box& operator=(Box&& o) noexcept requires (sizeof(T) == 4 && __is_trivially_assignable(T&, T)) = default;
+ Box& operator=(Box&& o) noexcept(__is_nothrow_assignable(T&, T)) requires (__is_assignable(T&, T)) { t = static_cast<T&&>(o.t); return *this; } };
+struct Str { char* p = nullptr; Str() = default; Str(const Str&) {} Str(Str&&) noexcept {} Str& operator=(const Str&) { return *this; } Str& operator=(Str&&) noexcept { return *this; } ~Str() {} };
+struct Mo { Mo() = default; Mo(Mo&&) noexcept {} Mo& operator=(Mo&&) noexcept { return *this; } };
+template <class D> struct Vi {}; template <class T> struct R : Vi<R<T>> { [[no_unique_address]] Box<T> v; int b; }; template <class T> struct R2 { [[msvc::no_unique_address]] Box<T> v; int b; }; template <class T> struct R3 { Box<T> v; };
+template <class T> int k() { return __is_nothrow_assignable(T&, T) + 2 * __is_nothrow_assignable(T&, const T&) + 4 * __is_assignable(T&, T) + 8 * __is_assignable(T&, const T&); }
+int run() { return k<Box<Str>>() + 16 * k<R<Str>>() + 256 * k<R2<Str>>() + 4096 * k<R3<Str>>() + 65536 * k<R<Mo>>() + 1048576 * k<R3<Mo>>() + 16777216 * k<R<int>>(); }

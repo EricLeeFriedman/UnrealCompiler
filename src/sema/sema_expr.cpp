@@ -6870,6 +6870,38 @@ static bool checked_here(Typer* t);
 static bool plain_class(Sema* s, QualType type);
 static void report_class_not_made(Typer* t, QualType to, u32 value_node, const Expr& value, bool returned);
 static void report_condition(Typer* t, u32 node, bool integral);
+static void report_void_condition(Typer* t, u32 node);
+// The "return"s of a body whose type "auto" deduces must all deduce one type ([dcl.spec.auto]/8).
+// *first is what the first one seen does. A value whose type is not known says nothing.
+static void report_return_types(Sema* s, Typer* t, u32 node, QualType* first, u32 depth) {
+    const Parser* p = s->p;
+    for (; node != 0; node = p->nodes.data[node].next) {
+        const Node& n = p->nodes.data[node];
+        switch (n.kind) {
+            case NodeKind::Return: {
+                QualType made = type_builtin(s, Builtin::Void);
+                if (n.first != 0) {
+                    if (p->nodes.data[n.first].kind == NodeKind::InitList) continue;
+                    const Expr value = type_expr(t, n.first, 0);
+                    if (value.type == 0 || is_unresolved(s, value.type) || value.is_list) continue;
+                    made = canonical(s, decayed(s, value)) & ~kQualMask;
+                    if (is_unresolved(s, made)) continue;
+                }
+                if (*first == 0) *first = made;
+                else if (*first != made) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ReturnTypesDiffer);
+                continue;
+            }
+            case NodeKind::Body: case NodeKind::Compound: case NodeKind::If: case NodeKind::Switch: case NodeKind::While: case NodeKind::Do:
+            case NodeKind::For: case NodeKind::RangeFor: case NodeKind::Label: case NodeKind::Case: case NodeKind::Default: case NodeKind::Try:
+            case NodeKind::Handler:
+                if (n.kind == NodeKind::If && n.op != 0) continue;  // (if constexpr: one branch is not taken)
+                if (depth < 100) report_return_types(s, t, n.first, first, depth + 1);
+                break;
+            default: continue;
+        }
+    }
+}
+
 
 Expr member_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     {
@@ -10683,6 +10715,7 @@ static void report_condition(Typer* t, u32 node, bool integral) {
     Sema* s = t->s;
     const Parser* p = s->p;
     if (node == 0 || !checked_here(t) || p->lang_c) return;
+    report_void_condition(t, node);
     // (Only a name or a member written as the condition: typing a call here would be ahead of its turn.)
     u32 written = node;
     for (u32 steps = 0; steps < 8 && p->nodes.data[written].kind == NodeKind::Paren && p->nodes.data[written].first != 0; ++steps) written = p->nodes.data[written].first;
@@ -10703,6 +10736,36 @@ static void report_condition(Typer* t, u32 node, bool integral) {
         if (!switch_refuses(s, value.type)) return;
     } else if (!(c.kind == TypeKind::Enum && expr_is_scoped_enum(s, c))) {
         return;
+    }
+    sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::NotACondition);
+}
+
+// "if (f())" and "!f()" where "f" returns nothing: a value of type void is no condition. Told from the
+// declarations alone, so the call is not typed ahead of its turn: a function called by its name, every
+// declaration of which returns void. (With arguments, only a class's member: a namespace the arguments'
+// types are of may have another function of the name.)
+static void report_void_condition(Typer* t, u32 node) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (node == 0 || !checked_here(t) || p->lang_c) return;
+    for (u32 steps = 0; steps < 8 && p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0; ++steps) node = p->nodes.data[node].first;
+    const Node& call = p->nodes.data[node];
+    if (call.kind != NodeKind::Call || call.first == 0) return;
+    const Node& callee = p->nodes.data[call.first];
+    if (callee.kind != NodeKind::Name || callee.ref == 0 || callee.ref >= p->decls.count) return;
+    const u32 scope = p->decls.data[callee.ref].scope;
+    if (p->decls.data[callee.ref].kind != DeclKind::Function || (callee.next != 0 && p->scopes.data[scope].kind != ScopeKind::Class)) return;
+    u32 steps = 0;
+    for (u32 x = callee.ref; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope) continue;
+        if (++steps > 64 || d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization))) return;
+        const QualType type = decl_type(s, x, 0);
+        if (type == 0 || is_unresolved(s, type)) return;
+        const Type f = canonical_type(s, type);
+        if (f.kind != TypeKind::Function) return;
+        const Type made = canonical_type(s, f.a);
+        if (made.kind != TypeKind::Builtin || made.builtin != Builtin::Void) return;
     }
     sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::NotACondition);
 }
@@ -14977,6 +15040,19 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 Typer inside_body = *t;
                 inside_body.lambdas[inside_body.lambda_count++] = node;
                 report_uncaptured_operands(&inside_body, n.last, 0);
+                // (A lambda that does not say what it returns, and is not generic.)
+                u32 tok = skip_group(s, n.tok, p->toks.count);
+                if (tok_is(s, tok, Tok::LParen)) tok = skip_group(s, tok, p->toks.count);
+                bool deduced = !tok_is(s, skip_group(s, n.tok, p->toks.count), Tok::Less);
+                for (u32 limit = p->nodes.data[n.last].tok; deduced && tok < limit; ++tok) deduced = !tok_is(s, tok, Tok::Arrow);
+                for (u32 param = n.ref, k = 0; deduced && param != 0 && k < n.op; param = p->decls.data[param].next, ++k) {
+                    const QualType type = expr_decl_type(s, param, 0);
+                    deduced = type != 0 && !is_unresolved(s, type);
+                }
+                if (deduced) {
+                    QualType first = 0;
+                    report_return_types(s, &inside_body, n.last, &first, 0);
+                }
             }
             if (t->function != 0 && s->lambda_functions.find(node) == nullptr) {
                 // (The function it is written in: a variable's initializer is typed as the
@@ -15282,6 +15358,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             Expr e = unary_expr(t, n, depth);
             t->op_key = 0;
             t->op_tok = 0;
+            if (op == Tok::Exclaim) report_void_condition(t, n.first);
             return e;
         }
         case NodeKind::Postfix: {
@@ -15313,6 +15390,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             Expr e = binary_expr(t, n, depth);
             t->op_key = 0;
             t->op_tok = 0;
+            if (static_cast<Tok>(n.op) == Tok::AmpAmp || static_cast<Tok>(n.op) == Tok::PipePipe) {
+                report_void_condition(t, n.first);
+                report_void_condition(t, n.first != 0 ? p->nodes.data[n.first].next : 0);
+            }
             return e;
         }
         case NodeKind::StmtExpr: {
@@ -23823,7 +23904,18 @@ static void check_returns(Sema* s, u32 decl) {
     QualType ft = decl_type(s, decl, 0);
     if (ft == 0 || is_unresolved(s, ft)) return;
     const Type f = canonical_type(s, ft);
-    if (f.kind != TypeKind::Function || f.a == 0 || is_unresolved(s, f.a)) return;
+    if (f.kind != TypeKind::Function || f.a == 0) return;
+    // ("auto f()" alone: not "auto&", "auto*", "decltype(auto)" or a trailing return type.)
+    bool deduced = d.tok != 0 && kw_at(s, d.tok - 1) == Kw::auto_;
+    for (u32 tok = d.tok + 1, limit = p->nodes.data[d.init].tok; deduced && tok < limit; ++tok) deduced = !tok_is(s, tok, Tok::Arrow);
+    if (deduced) {
+        Typer body = {};
+        typer_begin_body(s, &body, decl);
+        QualType first = 0;
+        if (!body.in_template) report_return_types(s, &body, d.init, &first, 0);
+        return;
+    }
+    if (is_unresolved(s, f.a)) return;
     const Type r = canonical_type(s, f.a);
     if (r.kind != TypeKind::Record && r.kind != TypeKind::Enum && r.kind != TypeKind::Pointer && r.kind != TypeKind::LValueRef && r.kind != TypeKind::RValueRef && r.kind != TypeKind::MemberPointer &&
         !(r.kind == TypeKind::Builtin && r.builtin != Builtin::Void)) return;

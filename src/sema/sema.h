@@ -583,6 +583,7 @@ enum class DiagCode : u16 {
     ObjectNotAllowed,
     NotCaptured,
     AutoWithoutInitializer,
+    ReturnTypesDiffer,
     NoValueReturned,
     FieldWithoutObject,
     CaseRepeated,

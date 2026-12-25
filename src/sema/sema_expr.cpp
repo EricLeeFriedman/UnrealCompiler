@@ -6166,9 +6166,14 @@ static bool conversion_named(Typer* t, u32 op_tok, Entity cls, u32* decl, u32* i
     const Parser* p = s->p;
     u32 end = op_tok + 1;
     u32 limit = p->toks.count;
-    // (The type's end: the call's "(", or, of an address "&A::operator T", what ends the expression.)
-    while (end < limit && !tok_is(s, end, Tok::LParen) && !tok_is(s, end, Tok::Semi) && !tok_is(s, end, Tok::RParen) && !tok_is(s, end, Tok::Comma)) {
+    // (The type's end: the first token that no conversion-type-id holds, the call's "(" or, after an
+    // address "&A::operator T", what goes on with the expression.)
+    while (end < limit) {
         u32 after = tok_is(s, end, Tok::Less) ? skip_template_args(s, end) : 0;
+        if (after == 0 && !tok_is(s, end, Tok::Identifier) && !tok_is(s, end, Tok::ColonColon) && !tok_is(s, end, Tok::Star) && !tok_is(s, end, Tok::Amp) &&
+            !tok_is(s, end, Tok::AmpAmp)) {
+            break;
+        }
         end = after != 0 ? after : end + 1;
         if (end > op_tok + 64) return false;
     }
@@ -11544,7 +11549,9 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                 // (Of an explicit specialization, "&ms<char>::f": the instance its arguments name.)
                 u32 specialized = is_explicit_specialization(s, parent) ? specialization_inst(s, parent) : 0;
                 if (specialized == 0 && is_explicit_specialization(s, parent)) return unknown();
-                Expr member_type = from_template ? type_expr(t, n.first, depth + 1) : decl_expr(t, decl, inst, depth);
+                // (A conversion function the type named chose among the class's: its own type, not the set of its name.)
+                const bool conversion = d.kind == DeclKind::Function && d.name == kNameConversion;
+                Expr member_type = from_template ? type_expr(t, n.first, depth + 1) : conversion ? lvalue(expr_decl_type(s, decl, inst)) : decl_expr(t, decl, inst, depth);
                 if (from_template && member_type.type == 0) {
                     // (Of several member function templates, the one the call it is given to
                     // chose, "BindUObject(this, &C::F<P...>)".)
@@ -11560,7 +11567,7 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                     member_type = lvalue(canonical(s, declared));
                 }
                 if (member_type.type == 0 || is_unresolved(s, member_type.type)) return unknown();
-                if (d.kind == DeclKind::Function && d.name == kNameConversion) {
+                if (conversion) {
                     // (A conversion function's type has no result of its own: it gives what it converts to.)
                     const QualType converts_to = conversion_target(s, decl, inst);
                     const Type ft = canonical_type(s, member_type.type);

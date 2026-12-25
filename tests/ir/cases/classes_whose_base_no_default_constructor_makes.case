@@ -1,0 +1,309 @@
+namespace std {
+using size_t = decltype(sizeof(0));
+template <class E>
+class initializer_list {
+    const E* b;
+    const E* e;
+
+   public:
+    constexpr initializer_list() : b(0), e(0) {}
+};
+}  // namespace std
+struct IL {
+    IL(std::initializer_list<int>);
+    IL(int, int);
+};
+struct A1 : virtual IL {
+    using IL::IL;
+};
+struct A2 : virtual IL {};
+struct A3 : IL {
+    using IL::IL;
+};
+struct A4 : IL {};
+struct A5 {
+    IL m;
+};
+struct I1 {
+    I1(int);
+};
+struct A6 : virtual I1 {
+    using I1::I1;
+};
+struct I2 {
+    I2(int = 0);
+};
+struct A7 : virtual I2 {
+    using I2::I2;
+};
+struct I3 {
+    I3(std::initializer_list<int>, int = 0);
+};
+struct A8 : I3 {
+    using I3::I3;
+};
+template <class T>
+constexpr bool nw = requires { new T; };
+template <class T>
+constexpr bool nv = requires { new T(); };
+template <class T>
+constexpr bool nb = requires { new T{}; };
+template <class T>
+constexpr bool dc = __is_constructible(T);
+template <class T>
+constexpr bool tv = requires { T(); };
+template <class T>
+constexpr bool tb = requires { T{}; };
+struct B1 : I1 {};
+struct B2 : I1 {
+    using I1::I1;
+};
+struct B3 : I1 {
+    B3() = default;
+};
+struct B4 : I1 {
+    B4() : I1(1) {}
+};
+struct B5 : B4 {};
+struct Tc {
+    template <class... T>
+    Tc(T...);
+};
+struct B6 : Tc {};
+struct B7 : virtual Tc {
+    int x;
+};
+struct B8 : I1 {
+    B8(int);
+    B8() = delete;
+};
+template <class T>
+struct B9 : T {
+    int y = 0;
+};
+struct Pc {
+   protected:
+    Pc(int);
+    Pc() {}
+};
+struct C1 : Pc {};
+struct C2 : I2 {};
+struct C3 : I1 {
+    using I1::I1;
+    I2 q;
+};
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(nw<IL>);
+    told(nv<IL>);
+    told(nb<IL>);
+    told(dc<IL>);
+    told(tv<IL>);
+    told(nw<A1>);
+    told(nv<A1>);
+    told(nb<A1>);
+    told(dc<A1>);
+    told(tv<A1>);
+    told(tb<A1>);
+    told(nw<A2>);
+    told(nv<A2>);
+    told(nb<A2>);
+    told(dc<A2>);
+    told(tv<A2>);
+    told(tb<A2>);
+    told(nw<A3>);
+    told(nv<A3>);
+    told(nb<A3>);
+    told(dc<A3>);
+    told(tv<A3>);
+    told(tb<A3>);
+    told(nw<A4>);
+    told(nv<A4>);
+    told(nb<A4>);
+    told(dc<A4>);
+    told(tv<A4>);
+    told(nw<A5>);
+    told(nv<A5>);
+    told(nb<A5>);
+    told(dc<A5>);
+    told(tv<A5>);
+    told(nw<A6>);
+    told(nv<A6>);
+    told(nb<A6>);
+    told(dc<A6>);
+    told(tv<A6>);
+    told(tb<A6>);
+    told(nw<A7>);
+}
+static void part1() {
+    told(nv<A7>);
+    told(nb<A7>);
+    told(dc<A7>);
+    told(tv<A7>);
+    told(tb<A7>);
+    told(nw<A8>);
+    told(nv<A8>);
+    told(nb<A8>);
+    told(dc<A8>);
+    told(tv<A8>);
+    told(tb<A8>);
+    told(nw<B1>);
+    told(nv<B1>);
+    told(nb<B1>);
+    told(dc<B1>);
+    told(tv<B1>);
+    told(tb<B1>);
+    told(__is_trivially_constructible(B1));
+    told(__is_nothrow_constructible(B1));
+    told(__is_aggregate(B1));
+    told(__is_constructible(B1, int));
+    told(nw<B2>);
+    told(nv<B2>);
+    told(nb<B2>);
+    told(dc<B2>);
+    told(tv<B2>);
+    told(tb<B2>);
+    told(__is_trivially_constructible(B2));
+    told(__is_nothrow_constructible(B2));
+    told(__is_aggregate(B2));
+    told(__is_constructible(B2, int));
+    told(nw<B3>);
+    told(nv<B3>);
+    told(nb<B3>);
+    told(dc<B3>);
+    told(tv<B3>);
+    told(tb<B3>);
+    told(__is_trivially_constructible(B3));
+    told(__is_nothrow_constructible(B3));
+    told(__is_aggregate(B3));
+}
+static void part2() {
+    told(__is_constructible(B3, int));
+    told(nw<B4>);
+    told(nv<B4>);
+    told(nb<B4>);
+    told(dc<B4>);
+    told(tv<B4>);
+    told(tb<B4>);
+    told(__is_trivially_constructible(B4));
+    told(__is_nothrow_constructible(B4));
+    told(__is_aggregate(B4));
+    told(__is_constructible(B4, int));
+    told(nw<B5>);
+    told(nv<B5>);
+    told(nb<B5>);
+    told(dc<B5>);
+    told(tv<B5>);
+    told(tb<B5>);
+    told(__is_trivially_constructible(B5));
+    told(__is_nothrow_constructible(B5));
+    told(__is_aggregate(B5));
+    told(__is_constructible(B5, int));
+    told(nw<B6>);
+    told(nv<B6>);
+    told(nb<B6>);
+    told(dc<B6>);
+    told(tv<B6>);
+    told(tb<B6>);
+    told(__is_trivially_constructible(B6));
+    told(__is_nothrow_constructible(B6));
+    told(__is_aggregate(B6));
+    told(__is_constructible(B6, int));
+    told(nw<B7>);
+    told(nv<B7>);
+    told(nb<B7>);
+    told(__is_trivially_constructible(B7));
+    told(__is_nothrow_constructible(B7));
+    told(__is_aggregate(B7));
+    told(__is_constructible(B7, int));
+    told(nw<B8>);
+    told(nv<B8>);
+}
+static void part3() {
+    told(nb<B8>);
+    told(dc<B8>);
+    told(tv<B8>);
+    told(tb<B8>);
+    told(__is_trivially_constructible(B8));
+    told(__is_nothrow_constructible(B8));
+    told(__is_aggregate(B8));
+    told(__is_constructible(B8, int));
+    told(nw<B9<I1>>);
+    told(nv<B9<I1>>);
+    told(nb<B9<I1>>);
+    told(dc<B9<I1>>);
+    told(tv<B9<I1>>);
+    told(tb<B9<I1>>);
+    told(__is_trivially_constructible(B9<I1>));
+    told(__is_nothrow_constructible(B9<I1>));
+    told(__is_aggregate(B9<I1>));
+    told(__is_constructible(B9<I1>, int));
+    told(nw<B9<I2>>);
+    told(nv<B9<I2>>);
+    told(nb<B9<I2>>);
+    told(dc<B9<I2>>);
+    told(tv<B9<I2>>);
+    told(tb<B9<I2>>);
+    told(__is_trivially_constructible(B9<I2>));
+    told(__is_nothrow_constructible(B9<I2>));
+    told(__is_aggregate(B9<I2>));
+    told(__is_constructible(B9<I2>, int));
+    told(nw<B9<Tc>>);
+    told(nv<B9<Tc>>);
+    told(nb<B9<Tc>>);
+    told(dc<B9<Tc>>);
+    told(tv<B9<Tc>>);
+    told(tb<B9<Tc>>);
+    told(__is_trivially_constructible(B9<Tc>));
+    told(__is_nothrow_constructible(B9<Tc>));
+    told(__is_aggregate(B9<Tc>));
+    told(__is_constructible(B9<Tc>, int));
+    told(nw<B9<Pc>>);
+    told(nv<B9<Pc>>);
+}
+static void part4() {
+    told(dc<B9<Pc>>);
+    told(tv<B9<Pc>>);
+    told(__is_trivially_constructible(B9<Pc>));
+    told(__is_nothrow_constructible(B9<Pc>));
+    told(__is_aggregate(B9<Pc>));
+    told(__is_constructible(B9<Pc>, int));
+    told(nw<C1>);
+    told(nv<C1>);
+    told(dc<C1>);
+    told(tv<C1>);
+    told(__is_trivially_constructible(C1));
+    told(__is_nothrow_constructible(C1));
+    told(__is_aggregate(C1));
+    told(__is_constructible(C1, int));
+    told(nw<C2>);
+    told(nv<C2>);
+    told(nb<C2>);
+    told(dc<C2>);
+    told(tv<C2>);
+    told(tb<C2>);
+    told(__is_trivially_constructible(C2));
+    told(__is_nothrow_constructible(C2));
+    told(__is_aggregate(C2));
+    told(__is_constructible(C2, int));
+    told(nw<C3>);
+    told(nv<C3>);
+    told(nb<C3>);
+    told(dc<C3>);
+    told(tv<C3>);
+    told(tb<C3>);
+    told(__is_trivially_constructible(C3));
+    told(__is_nothrow_constructible(C3));
+    told(__is_aggregate(C3));
+    told(__is_constructible(C3, int));
+}
+int run() {
+    part0();
+    part1();
+    part2();
+    part3();
+    part4();
+    return static_cast<int>(answers);
+}

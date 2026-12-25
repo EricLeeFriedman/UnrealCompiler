@@ -1,0 +1,36 @@
+// "x.operator=(w)" and "(&x)->operator=(D())" of the operator= the class is given, with a derived
+// temporary, an object that converts to a derived class, and beside a declared operator=(int).
+struct B { int v = 1; B() {} };
+struct D : B { D() { v = 5; } };
+struct N { int m = 3; N& operator=(int n) { m = n; return *this; } operator int() const { return m; } };
+struct E : N { E() { m = 40; } };
+struct WL { D d; operator D&() { return d; } };
+struct WC { D d; operator const D&() const { return d; } };
+struct WR { D d; operator D&&() { return static_cast<D&&>(d); } };
+struct XL { E e; operator E&() { return e; } };
+struct XC { E e; operator const E&() const { return e; } };
+struct V { int v = 2; V& operator=(V o) { v = o.v + 10; return *this; } };
+struct F : V { F() { v = 7; } };
+struct YC { F f; operator const F&() const { return f; } };
+
+int run() {
+    B a, b, c;
+    D d;
+    WL l; WC w; WR r;
+    a.operator=(D());
+    (&b)->operator=(l);
+    c.operator=(d);
+    c.operator=(w);
+    a.operator=(static_cast<WR&&>(r));
+    N n, m, k;
+    E e;
+    XL x; XC y;
+    n.operator=(x);
+    m.operator=(y);
+    k.operator=(e);
+    V u, t;
+    YC z;
+    u = YC();
+    (&t)->operator=(z);
+    return (a.v + b.v * 3 + c.v * 5) * 10000 + n.m + m.m * 2 + k.m * 3 + u.v * 100 + t.v * 1000;
+}

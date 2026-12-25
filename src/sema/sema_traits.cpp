@@ -509,6 +509,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
         if (base & kClassMoveNoCopyAssign) facts |= kClassDeletedCopyAssign;
         // A base that declares a move and no copy has its copy deleted, and so has the class's.
         if (base & kClassMoveNoCopy) facts |= kClassDeletedCopy;
+        // (One no constructor of which takes no arguments, as a member of such a class: implicit_default_by_members says.)
+        if ((base & kClassUserCtor) && !(base & kClassDefaultCtor)) facts |= kClassDeletedDefault | kClassNonTrivialDefault;
         // A base's private destructor deletes the class's own, unless the base befriends it.
         if (base & kClassPrivateDtor) {
             u32 base_def = 0;
@@ -607,7 +609,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                     if (inner & (kClassNonTrivialCopyAssign | kClassMoveNoCopyAssign)) facts |= kClassDeletedCopyAssign;
                 }
                 // So does a member's that is not public.
-                if (inner & (kClassPrivateDtor | kClassProtectedDtor)) facts |= kClassDeletedDtor;
+                if ((inner & (kClassPrivateDtor | kClassProtectedDtor)) && !class_may_use(s, cls, def)) facts |= kClassDeletedDtor;
                 if (inner & kClassNotStandardLayout) facts |= kClassNotStandardLayout;
                 // A member with no usable default constructor takes the class's away.
                 // (Not one given an initializer where it is declared, "W A{TEXTVIEW(...)};": that makes it.)
@@ -2359,10 +2361,11 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
         u8 access = d.reserved & kDeclAccessMask;
         // (A base's protected one is the derived class's to call, as its own operator= does:
         // TDelegate's defaulted move beside TDelegateRegistration's protected one.)
-        // (Asked from outside the class, as a trait asks: none. Of a member or base, whose holder may be a friend: not told.)
+        // (Asked from outside the class, as a trait asks: none. Of a member or base: its holder's to call where it is a friend.)
         if (access == kDeclPrivate || (access == kDeclProtected && !as_base)) {
             if (depth == 0) return s->access_inside == 0 ? Answer::No : Answer::Unknown;
-            return holder != 0 && !class_may_use(s, Entity{c.a, c.d}, holder) ? Answer::No : Answer::Unknown;
+            if (holder == 0) return Answer::Unknown;
+            if (!class_may_use(s, Entity{c.a, c.d}, holder)) return Answer::No;
         }
         const DeclSyntax* fx = syntax_or_null(s, r.decl);
         if (fx != nullptr && (fx->extra & kSyntaxDeleted)) return Answer::No;
@@ -3621,6 +3624,14 @@ static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls, bool from_
             Value one = {};
             if (!trait_value(s, variant ? plain : assign ? Trait::IsAssignable : Trait::IsConstructible, types, 2, &one, &why)) return Answer::Unknown;
             all = one.bits != 0;
+            if (!all && class_may_use(s, held, def)) {
+                // (Asked from outside: the class itself may use what is not public.)
+                ++s->access_inside;
+                const bool told = trait_value(s, variant ? plain : assign ? Trait::IsAssignable : Trait::IsConstructible, types, 2, &one, &why);
+                --s->access_inside;
+                if (!told) return Answer::Unknown;
+                all = one.bits != 0;
+            }
             if (!all && base && !assign && class_is_abstract(s, whole)) {
                 // (An abstract base is made as a part of the class, though no object of its own is: by the constructor that takes it.)
                 const Expr from = expr_of_declared(s, types[1], false);
@@ -5646,6 +5657,15 @@ bool copies_trivially(Sema* s, QualType type) {
            !(facts & (kClassUnknown | kClassNonTrivialCopy | kClassNonTrivialMove | kClassDeletedCopy | kClassNonTrivialDtor | kClassDeletedDtor));
 }
 
+// Whether the class `type` has a default constructor, its own or the one it is given, deleted or not.
+bool class_has_default_constructor(Sema* s, QualType type) {
+    const Type c = canonical_type(s, type);
+    u32 facts = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || !class_facts(s, c.a, c.d, &facts, &why, 0) || (facts & kClassUnknown)) return false;
+    return (facts & kClassDefaultCtor) || !(facts & kClassUserCtor);
+}
+
 // Whether "T()" of a class is well-formed, asked from where the class's members may be: 1 where
 // it certainly is, 0 where it is not, -1 if not told.
 int class_value_inits(Sema* s, QualType cls) {
@@ -5687,6 +5707,24 @@ bool implicit_default_deleted(Sema* s, QualType type) {
         if (member.kind != DeclKind::Field || member.init != 0 || member.name == 0) continue;
         const QualType mt = decl_type(s, m, env);
         if (mt != 0 && !is_unresolved(s, mt) && (canonical(s, mt) & kQualConst) && const_default_inits(s, mt, 0) == 0) return true;
+    }
+    // (Or a base whose constructor taking nothing is private, its class having no friends.)
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (class_bases(s, c.a, c.d, &bases, &base_count, &why)) {
+        for (u32 i = 0; i < base_count; ++i) {
+            const BaseSpec base = bases[i];
+            if (base.decl == 0 || base.is_virtual) continue;
+            const OverloadResult r = resolve_constructor(s, canonical(s, type_record(s, base.decl, base.inst)) & ~kQualMask, nullptr, 0, false, false);
+            if (r.kind != Overload::Chosen || r.implicit != kImplicitNone || r.decl == 0 || (s->p->decls.data[r.decl].reserved & kDeclAccessMask) != kDeclPrivate) {
+                if (!class_bases(s, c.a, c.d, &bases, &base_count, &why)) break;
+                continue;
+            }
+            bool befriends = false;
+            for (u32 m = s->p->decls.data[base.decl].first_child; m != 0 && !befriends; m = s->p->decls.data[m].next) befriends = (s->p->decls.data[m].flags & kDeclFriend) != 0;
+            if (!befriends) return true;
+            if (!class_bases(s, c.a, c.d, &bases, &base_count, &why)) break;
+        }
     }
     return implicit_default_by_members(s, c.a, c.d, &why) == Answer::No;
 }

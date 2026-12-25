@@ -1,0 +1,69 @@
+// CWG 2137, as clang 20 has it (clang/test/CXX/drs/cwg21xx.cpp): one object in braces is copied
+// straight away for an aggregate only. Any other class tries its std::initializer_list constructors.
+namespace std {
+template <class E>
+struct initializer_list {
+  const E* a;
+  unsigned long long n;
+  unsigned long long size() const { return n; }
+};
+}  // namespace std
+struct Own {
+  int k;
+  Own(int) : k(0) {}
+  Own(const Own&) : k(1) {}
+  Own(Own&&) : k(2) {}
+  Own(std::initializer_list<Own> l) : k(10 + static_cast<int>(l.size())) {}
+};
+struct E;
+struct Other {
+  int k;
+  Other() : k(0) {}
+  Other(const Other&) : k(1) {}
+  Other(Other&&) : k(2) {}
+  Other(std::initializer_list<E>);
+};
+struct E {
+  int z;
+  E(const Other&) : z(0) {}
+};
+Other::Other(std::initializer_list<E>) : k(20) {}
+struct Plain {
+  int k;
+  Plain() : k(0) {}
+  Plain(const Plain&) : k(1) {}
+  Plain(Plain&&) : k(2) {}
+  Plain(std::initializer_list<int>) : k(30) {}
+};
+struct Aggregate : Plain {};
+int by_own(Own x) { return x.k; }
+int by_other(Other x) { return x.k; }
+int by_plain(Plain x) { return x.k; }
+Own own_of(Own& q) { return {q}; }
+int run() {
+  Own q(1);
+  Other v;
+  Plain p;
+  Aggregate pd;
+  Own a{q};
+  Own b = {q};
+  Other d{v};
+  Other e = {v};
+  Plain g{p};
+  Plain h{Plain()};
+  Plain i{pd};
+  Own* n = new Own{q};
+  int sum = a.k;
+  sum = sum * 31 + b.k;
+  sum = sum * 31 + d.k;
+  sum = sum * 31 + e.k;
+  sum = sum * 31 + g.k;
+  sum = sum * 31 + h.k;
+  sum = sum * 31 + i.k;
+  sum = sum * 31 + n->k;
+  sum = sum * 31 + by_own({q});
+  sum = sum * 31 + by_other({v});
+  sum = sum * 31 + by_plain({p});
+  sum = sum * 31 + own_of(q).k;
+  return sum;
+}

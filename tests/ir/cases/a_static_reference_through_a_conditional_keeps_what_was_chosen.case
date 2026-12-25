@@ -1,0 +1,33 @@
+// A reference of static storage bound through "?:" to a part of an object made there keeps the
+// object the condition chose, and only that one is ended with the program.
+int alive = 0;
+struct L {
+    int v;
+    L(int x) : v(x) { ++alive; }
+    ~L() { --alive; v = 0; }
+};
+struct P { L a; L b; };
+P make(int n) { return P{L(n), L(n + 1)}; }
+struct R { const L& r; int m; };
+
+L global(9);
+
+int nested(int c) { static const L& s = c > 1 ? make(1).a : c > 0 ? make(3).b : global; return s.v; }
+int member_of(int c) { static const int& s = (c ? make(11).a : make(13).b).v; return s; }
+int held(int c) { static const R& s = R{c ? make(21).a : make(23).b, 5}; return s.r.v + s.m; }
+int object(int c) { static const R s{c ? make(31).a : make(33).b, 7}; return s.r.v + s.m; }
+
+int clobber() {
+    volatile int a[64];
+    for (int i = 0; i < 64; ++i) a[i] = -1;
+    return a[63] + 1;
+}
+
+int run() {
+    int sum = 0;
+    for (int i = 0; i < 3; ++i) {
+        sum = sum * 31 + nested(1) + member_of(0) * 100 + held(1) * 1000 + object(0) * 100000;
+        sum += clobber();
+    }
+    return sum * 16 + alive;
+}

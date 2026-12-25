@@ -1,0 +1,31 @@
+// "T x = a", an argument, "return a" and "for (T x : r)" copy-initialize: a template constructor that is explicit is not
+// asked, though it takes "T&" better than "T(const T&)" does. "T(a)" and "T x(a)" ask it.
+struct Part { int v; Part() : v(1) {} Part(const Part& o) : v(o.v + 10) {} };
+struct View {
+    Part part;
+    int by = 0;
+    View() {}
+    template <typename T> explicit View(T&& value) : by(1000) {}
+};
+struct Whole { View view; };
+View made() { return View(); }
+int seen(View v) { return v.by + v.part.v; }
+View returned(View& v) { return v; }
+View chosen(View& v, bool first) { return first ? v : made(); }
+View either(View& a, View& b, bool first) { return first ? a : b; }
+int run() {
+    View a;
+    int sum = seen(a);
+    View b = a;
+    sum += seen(b);
+    sum += returned(a).by + chosen(a, true).by + chosen(a, false).by + either(a, b, false).by;
+    View two[2] = {a, b};
+    sum += two[0].by + two[1].by;
+    for (View each : two) sum += each.by + each.part.v;
+    Whole whole = {a};
+    sum += whole.view.by;
+    View direct(a);
+    View braced{a};
+    sum += direct.by + braced.by + View(a).by + static_cast<View>(a).by;
+    return sum;
+}

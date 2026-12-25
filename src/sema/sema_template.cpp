@@ -5336,6 +5336,43 @@ int template_hides_brought(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst
     return type_is_told(s, at.a, 0) && type_is_told(s, bt.a, 0) ? 0 : -1;
 }
 
+bool takes_alike(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst) {
+    const Parser* p = s->p;
+    const bool templates = p->decls.data[a].kind == DeclKind::FunctionTemplate;
+    if (templates != (p->decls.data[b].kind == DeclKind::FunctionTemplate)) return false;
+    const u32 a_fn = templates ? p->decls.data[a].target : a;
+    const u32 b_fn = templates ? p->decls.data[b].target : b;
+    if (a_fn == 0 || b_fn == 0 || p->decls.data[a_fn].kind != DeclKind::Function || p->decls.data[b_fn].kind != DeclKind::Function) return false;
+    const QualType a_type = expr_decl_type(s, a_fn, a_inst);
+    const QualType b_type = expr_decl_type(s, b_fn, b_inst);
+    if (a_type == 0 || b_type == 0) return false;
+    const Type at = canonical_type(s, a_type);
+    const Type bt = canonical_type(s, b_type);
+    if (at.kind != TypeKind::Function || bt.kind != TypeKind::Function || at.c != bt.c) return false;
+    if (!templates) {
+        for (u32 i = 0; i < at.c; ++i) {
+            const QualType x = s->type_lists.data[at.b + i];
+            const QualType y = s->type_lists.data[bt.b + i];
+            if (is_unresolved(s, x) || is_unresolved(s, y) || (canonical(s, x) & ~kQualMask) != (canonical(s, y) & ~kQualMask)) return false;
+        }
+        return true;
+    }
+    if (!same_template_params(s, a, b)) return false;
+    Deduction da = {};
+    Deduction db = {};
+    deduction_begin(s, &da, a);
+    deduction_begin(s, &db, b);
+    for (u32 i = 0; i < at.c; ++i) {
+        const QualType x = canonical(s, s->type_lists.data[at.b + i]);
+        const QualType y = canonical(s, s->type_lists.data[bt.b + i]);
+        if (!same_by_position(s, x & ~kQualMask, y & ~kQualMask, da, db, 0)) return false;
+    }
+    const u32 a_clause = leading_requires(s, a_fn);
+    const u32 b_clause = leading_requires(s, b_fn);
+    if ((a_clause != 0) != (b_clause != 0)) return false;
+    return a_clause == 0 || clauses_alike(s, a_clause, p->decls.data[a_fn].tok, da, b_clause, p->decls.data[b_fn].tok, db);
+}
+
 // Whether functions `a` and `b`, of two templates or two members of one class template, with the template's parameters in `da`
 // and `db`, are certainly one function: written alike from the specifiers to the end of the declarator, each template parameter
 // standing for the one at its place in the other.

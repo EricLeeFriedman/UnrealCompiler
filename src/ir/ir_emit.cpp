@@ -588,6 +588,8 @@ struct Emit {
                            //   object, whose virtual bases are not this one's to make or end
     bool copy_nonconst;    // set while the parts of a class whose implicit copy takes "C&" are copied: their source is not const
     bool move_const;       // set for one object: it is copied from a const one that is about to end (`moving` is not set)
+    bool no_explicit;      // set for one object: it is copy-initialized, which no constructor that is explicit does
+    bool direct_value;     // the object value_into is asked to make next is initialized directly, "T(x)": explicit constructors too
     bool special_body;     // set for one object of a class with virtual bases: it is the special member
                            //   being generated itself, made member by member and not by a call of it
     InheritedCall* inherited;  // set for one call of a constructor an object's class inherits: the bases made before it
@@ -3908,6 +3910,7 @@ void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assi
     }
     e->copy_nonconst = false;
     e->move_const = false;
+    e->no_explicit = false;
     // (An empty class has no bytes of its own: its one byte may be another member's, under
     // [[no_unique_address]], "UE_NO_UNIQUE_ADDRESS FEmpty bIsSet = {};" of TOptional, whose
     // value it would overwrite. Nothing is written, as clang has it.)
@@ -4269,9 +4272,9 @@ static u32 special_shape(Sema* s, const RecordLayout* layout, bool assign) {
 }
 
 // What copies or moves an object of class `layout`, `type`, from one that is about to end (`moving`), one that is not const, or neither;
-// `move_const`: from a const one that is about to end. False where the class has no more to choose from than own_special tells, or
+// `move_const`: from a const one that is about to end; `no_explicit`: by no explicit constructor. False where the class has no more to choose from than own_special tells, or
 // where the choice is not known.
-static bool special_chosen(Sema* s, const RecordLayout* layout, QualType type, bool assign, bool moving, bool nonconst, bool move_const, SpecialChoice* out) {
+static bool special_chosen(Sema* s, const RecordLayout* layout, QualType type, bool assign, bool moving, bool nonconst, bool move_const, bool no_explicit, SpecialChoice* out) {
     const u32 shape = special_shape(s, layout, assign);
     if (!(shape & kShapeSeveral) && !((shape & kShapeTemplates) && (moving || nonconst || move_const))) return false;
     const QualType self = canonical(s, type) & ~kQualMask;
@@ -4294,7 +4297,7 @@ static bool special_chosen(Sema* s, const RecordLayout* layout, QualType type, b
         }
         r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), given, 2, false);
     } else {
-        r = resolve_constructor(s, self, given + 1, 1, false, false);
+        r = resolve_constructor(s, self, given + 1, 1, no_explicit, false);
     }
     if (r.kind != Overload::Chosen) return false;
     if (r.implicit == kImplicitCopy || r.implicit == kImplicitMove) {
@@ -4321,8 +4324,10 @@ static bool special_chosen(Sema* s, const RecordLayout* layout, QualType type, b
 }
 
 // What object the next one copied or moved is made from, or assigned: one of type `from` that an expression of category `category`
-// names. A const one is not moved, but may be told from an lvalue.
-static void copy_source(Emit* e, QualType from, u8 category) {
+// names. A const one is not moved, but may be told from an lvalue. It is copy-initialized ("T x = a", an argument, "return a"),
+// unless `direct`: then an explicit constructor may be the one that takes the object.
+static void copy_source(Emit* e, QualType from, u8 category, bool direct = false) {
+    e->no_explicit = !direct;
     if (from == 0 || category == kPrvalue) return;
     if (qt_quals(canonical(e->s, from)) & kQualConst) {
         e->move_const = category != kLvalue;
@@ -4343,6 +4348,7 @@ void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
     e->part_call = false;
     e->copy_nonconst = false;
     e->move_const = false;
+    e->no_explicit = false;
     if (e->why != nullptr) return;
     Str name = called_function(e, fn, inst);
     if (name.len == 0) {
@@ -4419,9 +4425,11 @@ void call_special(Emit* e, QualType type, u32 kind, Str to, Str from, bool part)
     SpecialChoice choice = {};
     const bool nonconst = e->copy_nonconst;
     const bool move_const = e->move_const;
+    const bool no_explicit = e->no_explicit;
     e->copy_nonconst = false;
     e->move_const = false;
-    const bool chosen = kind != kSpecialDefault && special_chosen(s, &layout, type, assign, moving, nonconst, move_const, &choice);
+    e->no_explicit = false;
+    const bool chosen = kind != kSpecialDefault && special_chosen(s, &layout, type, assign, moving, nonconst, move_const, no_explicit, &choice);
     if (chosen && choice.decl != 0) {
         e->copy_nonconst = nonconst;
         e->move_const = move_const;
@@ -4776,10 +4784,12 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
     bool body = e->special_body;
     bool source_nonconst = e->copy_nonconst;
     const bool move_const = e->move_const;
+    const bool no_explicit = e->no_explicit;
     e->part = false;
     e->special_body = false;
     e->copy_nonconst = false;
     e->move_const = false;
+    e->no_explicit = false;
     if (e->why != nullptr) return;
     const Type array = canonical_type(s, type);
     if (array.kind == TypeKind::Array && depth <= kMaxObjectNesting) {
@@ -4801,6 +4811,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
             Str out_of = offset_address(e, from, u64{i} * element_size);
             e->copy_nonconst = source_nonconst;
             e->move_const = move_const;
+            e->no_explicit = no_explicit;
             copy_object(e, into, out_of, element, assign, depth + 1);
             if (!assign && i + 1 < array.b) made_part(e, into, 0, element);
         }
@@ -4818,6 +4829,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
         u32 kind = assign ? (e->moving ? kSpecialMoveAssign : kSpecialCopyAssign) : (e->moving ? kSpecialMove : kSpecialCopy);
         e->copy_nonconst = source_nonconst;
         e->move_const = move_const;
+        e->no_explicit = no_explicit;
         call_special(e, type, kind, to, from, part);
         return;
     }
@@ -4828,7 +4840,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
     // (Not in the body of that one itself, one defaulted outside its class, "X::X(X&&) = default;":
     // that is member by member.)
     SpecialChoice choice = {};
-    const bool chosen = !body && special_chosen(s, &layout, type, assign, e->moving, source_nonconst, move_const, &choice);
+    const bool chosen = !body && special_chosen(s, &layout, type, assign, e->moving, source_nonconst, move_const, no_explicit, &choice);
     if (chosen && choice.decl != 0) {
         e->copy_nonconst = source_nonconst;
         e->move_const = move_const;
@@ -4857,6 +4869,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
         if (declared.decl[move] == 0 && !implicitly_declared(declared, move) && !declared.deleted[copy]) {
             e->part = part;
             e->moving = false;
+            e->no_explicit = no_explicit;
             copy_object(e, to, from, type, assign, depth);
             e->moving = true;
             return;
@@ -9350,7 +9363,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             v.is_lvalue = true;
             return v;
         }
-        if (const_object && !variable_is_extern(s, decl) && !elsewhere && !kept) {
+        // (Not of a volatile one, which is read each time.)
+        const bool value_known = const_object && !(qt_quals(canonical(s, declared)) & kQualVolatile);
+        if (value_known && !variable_is_extern(s, decl) && !elsewhere && !kept) {
             Value value = {};
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);
@@ -11053,6 +11068,36 @@ static Str list_assigned(Emit* e, u32 list, QualType type, bool* of_lvalue) {
     return made;
 }
 
+static bool conversion_to_derived_reference(Emit* e, const Expr& given, QualType referred, bool rvalue, bool direct);
+static u32 conversion_to_derived_object(Emit* e, const Expr& given, QualType referred, Bound bound, bool direct, bool referred_too, u32* inst, QualType* made);
+
+// "b = w" where w's conversion function gives an object of a class derived from the one
+// assigned to, "operator D&() const" or "operator D() const": the operator's reference is bound
+// to that object's part, and no temporary of the class is made of it. `moves`: the operator
+// that moves. `handled`: whether the assignment is such a one.
+static Val assigned_part(Emit* e, u32 node, QualType type, const RecordLayout* layout, u64 part_at, bool moves, bool* handled) {
+    Sema* s = e->s;
+    const Node& n = s->p->nodes.data[node];
+    const Expr given = body_expr(&e->typer, n.last);
+    u32 inst = 0;
+    QualType whole = 0;
+    *handled = given.type != 0 && (conversion_to_derived_reference(e, given, type, false, false) ||
+                                   conversion_to_derived_object(e, given, type, Bound::LRef, false, false, &inst, &whole) != 0);
+    if (!*handled) return Val{};
+    Val from = with_address(e, expr(e, n.last));
+    if (e->why != nullptr) return Val{};
+    const Str part = reference_to(e, from, type);
+    if (e->why != nullptr) return Val{};
+    Val target = expr(e, n.first);
+    if (e->why != nullptr) return Val{};
+    if (!target.is_lvalue) return fail(e, "an assignment to this");
+    if (part_at != 0) target.text = offset_address(e, target.text, part_at);
+    e->moving = moves || body_assignment_moves(&e->typer, node);
+    copy_bytes(e, target.text, part, layout, true);
+    e->moving = false;
+    return target;
+}
+
 Val assign_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -11115,6 +11160,11 @@ Val assign_expr(Emit* e, u32 node) {
                 copy_bytes(e, left.text, part, layout, true);
                 e->moving = false;
                 return left;
+            }
+            if (moves && layout != nullptr && !bytes_class(s, layout, 0) && given.type != 0) {
+                bool by_part = false;
+                const Val assigned = assigned_part(e, node, to.type, layout, 0, true, &by_part);
+                if (by_part) return assigned;
             }
             if (moves && layout != nullptr && !bytes_class(s, layout, 0) && given.type != 0) {
                 // (From something else the class is made from: a temporary of the class, moved from.)
@@ -11195,6 +11245,11 @@ Val assign_expr(Emit* e, u32 node) {
                 copy_bytes(e, target.text, made, plain_layout(s, to.type), true);
                 e->moving = false;
                 return target;
+            }
+            {
+                bool by_part = false;
+                const Val given = assigned_part(e, node, to.type, layout, part_at, false, &by_part);
+                if (by_part) return given;
             }
             // (From something else its class can be made from, "Type = Name": a temporary of
             // the class is made from it, and that is copied.)
@@ -12096,7 +12151,14 @@ Val conditional_made(Emit* e, u32 node, Str into) {
                 const Type operand_class = canonical_type(s, operand_type.type);
                 const Type to = canonical_type(s, typed.type);
                 if (to.kind != TypeKind::Record || !is_base_of(s, Entity{to.a, to.d}, Entity{operand_class.a, operand_class.d}, &derived, &why, 0) || !derived) {
-                    return fail(e, "a conditional of lvalues of two classes, one converted by a conversion function");
+                    // (An operand of another class, "c ? proxy : value": what its conversion function returns a reference to.)
+                    values[i] = converted_for_reference(e, operands[i], typed.type, typed.category == kXvalue, false);
+                    if (e->why != nullptr) return Val{};
+                    if (values[i].len == 0) return fail(e, "a conditional of lvalues of two classes, one converted by a conversion function");
+                    ensure_block(e);
+                    from[i] = e->block;
+                    branch(e, end);
+                    continue;
                 }
             }
             Val v = with_address(e, expr(e, operands[i]));
@@ -17383,7 +17445,17 @@ Val call_expr(Emit* e, u32 node) {
         const u32 given = p->nodes.data[n.first].next;
         const Expr given_as = body_expr(&e->typer, given);
         Val from = {};
-        if (given_as.type != 0 && (canonical_type(s, given_as.type).kind != TypeKind::Record || !class_offset(s, canonical(s, given_as.type) & ~kQualMask, assigned, &from_offset, &down) || down)) {
+        u32 part_inst = 0;
+        QualType whole_made = 0;
+        if (given_as.type != 0 && (conversion_to_derived_reference(e, given_as, assigned, false, false) ||
+                                   conversion_to_derived_object(e, given_as, assigned, Bound::LRef, false, false, &part_inst, &whole_made) != 0)) {
+            // (An object whose conversion function gives one of a class derived from it: that one's part.)
+            const Val whole = with_address(e, expr(e, given));
+            if (e->why != nullptr) return Val{};
+            from.text = reference_to(e, whole, assigned);
+            from.type = assigned;
+            from.is_lvalue = true;
+        } else if (given_as.type != 0 && (canonical_type(s, given_as.type).kind != TypeKind::Record || !class_offset(s, canonical(s, given_as.type) & ~kQualMask, assigned, &from_offset, &down) || down)) {
             // (Something else, which a constructor of the class makes a temporary of.)
             const RecordLayout* layout = plain_layout(s, assigned);
             if (layout == nullptr) return fail(e, "an assignment by name from something else");
@@ -18075,9 +18147,16 @@ Val operator_call(Emit* e, u32 node) {
     }
     if (negated) {
         bool member = home_scope(p, callee).kind == ScopeKind::Class && !has_specifier(s, member_declaration(s, callee, callee_inst), Kw::static_);
+        // (Called for what it gives, which may be an int; the expression, "!" of that, is a bool.)
+        const QualType fn_type = expr_decl_type(s, callee, callee_inst);
+        const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
+        if (ft.kind != TypeKind::Function || ft.a == 0 || is_unresolved(s, ft.a)) return fail(e, "an operator== of a type not known, turned around");
+        e->call_type = ft.a;
         Val equal = member ? emit_call(e, node, callee, callee_inst, operands[0], false, operands + 1, 1, false) : emit_call(e, node, callee, callee_inst, 0, false, operands, 2, false);
         if (e->why != nullptr) return Val{};
-        if (equal.scalar.kind != kBool) return fail(e, "an operator== that does not give a bool, turned around");
+        if (equal.scalar.kind != kBool && equal.scalar.kind != kInt) return fail(e, "an operator== that gives no number, turned around");
+        equal = convert(e, equal, type_builtin(s, Builtin::Bool), false);
+        if (e->why != nullptr) return Val{};
         ensure_block(e);
         Val differs = equal;
         differs.text = temp_name(e);
@@ -19124,7 +19203,7 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
         const bool from_other = written.type != 0 && !binds && canonical_type(s, from).kind == TypeKind::Record;
         u32 converter_inst = 0;
         u32 converter = 0;
-        if (from_other) {
+        if (from_other && init_list == 0 && p->nodes.data[init].kind != NodeKind::InitList) {
             // An object of another class whose conversion function returns a reference to one
             // of this class: what that returns is referred to, not a temporary copy of it that
             // ends with the constructor ("Key(InKey)" of TSet's TBaseKeyIterator, given a
@@ -19755,6 +19834,8 @@ static bool inherited_into(Emit* e, QualType type, const OverloadResult& r, cons
     }
     return false;
 }
+
+static bool conversion_to_derived_reference(Emit* e, const Expr& given, QualType referred, bool rvalue, bool direct);
 
 void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     Sema* s = e->s;
@@ -20596,7 +20677,7 @@ void converted_into(Emit* e, u32 node, const Expr& source, QualType from, QualTy
             const bool was = e->moving;
             const bool constant = (qt_quals(referred_whole) & kQualConst) != 0;
             e->moving = !constant;
-            copy_source(e, referred_whole, kXvalue);
+            copy_source(e, referred_whole, kXvalue, true);  // (What a conversion function gives initializes the object directly, [dcl.init.general]/16.6.3.)
             copy_object(e, to, part, wanted, false, 0);
             e->moving = was;
             return;
@@ -20624,7 +20705,7 @@ void converted_into(Emit* e, u32 node, const Expr& source, QualType from, QualTy
         }
         const bool was = e->moving;
         e->moving = returned.kind == TypeKind::RValueRef;
-        copy_source(e, returned.a, e->moving ? kXvalue : kLvalue);
+        copy_source(e, returned.a, e->moving ? kXvalue : kLvalue, true);
         copy_object(e, to, referred.text, type & ~kQualMask, false, 0);
         e->moving = was;
         return;
@@ -20639,7 +20720,9 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
     // (Whether this object is moved from what it is given: asked for by whoever calls, and
     // not passed on to what the expression itself makes.)
     bool moving = e->move_value;
+    const bool direct = e->direct_value;
     e->move_value = false;
+    e->direct_value = false;
     if (e->why != nullptr) return;
     const RecordLayout* layout = plain_layout(s, type);
     if (layout == nullptr) {
@@ -20677,6 +20760,7 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
                 if (same ? only.category == kPrvalue && p->nodes.data[item].kind == NodeKind::Construct : layout->vbase_count != 0) {
                     construct_into(e, type, item, false, to);
                 } else {
+                    e->direct_value = direct || n.kind == NodeKind::ParenInit;
                     value_into(e, n.first, to, type);
                 }
                 return;
@@ -20719,8 +20803,25 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
             // by its constructor that moves.)
             bool was = e->moving;
             e->moving = source.category != kLvalue;
-            copy_source(e, source.type, source.category);
+            copy_source(e, source.type, source.category, direct);
             copy_object(e, to, offset_address(e, made, offset), type, false, 0);
+            e->moving = was;
+            return;
+        }
+        // (An object whose conversion function gives a reference to one of a class derived from
+        // this one: a copy of its part, moved where the reference is an rvalue one.)
+        if (from != 0 && from != (canonical(s, type) & ~kQualMask) && conversion_to_derived_reference(e, source, type, false, false)) {
+            u32 part_inst = 0;
+            const u32 to_part = class_conversion_to_base(s, from, canonical(s, type) & ~kQualMask, (canonical(s, source.type) & kQualConst) != 0, &part_inst);
+            const QualType gives = to_part != 0 ? conversion_target(s, to_part, part_inst) : 0;
+            const Val whole = with_address(e, expr(e, node));
+            if (e->why != nullptr) return;
+            const Str part = reference_to(e, whole, type);
+            if (e->why != nullptr) return;
+            const bool was = e->moving;
+            e->moving = gives != 0 && canonical_type(s, gives).kind == TypeKind::RValueRef;
+            if (gives != 0) copy_source(e, canonical_type(s, gives).a, e->moving ? kXvalue : kLvalue, true);
+            copy_object(e, to, part, type, false, 0);
             e->moving = was;
             return;
         }
@@ -20755,12 +20856,14 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         if (after == 0) {
             copy_bytes(e, to, Str{}, layout);
         } else if (p->nodes.data[after].kind == NodeKind::InitList && p->nodes.data[after].next == 0) {
+            e->direct_value = true;
             value_into(e, after, to, type);
         } else {
             // "T(x)": x, where it is of the class; else, and "T(a, b)", by its constructor.
             Expr only = p->nodes.data[after].next == 0 && p->nodes.data[after].kind != NodeKind::Pack ? body_expr(&e->typer, after) : Expr{};
             // (An xvalue of it is moved from, by the constructor chosen for it.)
             if (only.type != 0 && only.category != kXvalue && canonical(s, only.type & ~kQualMask) == canonical(s, type & ~kQualMask)) {
+                e->direct_value = true;
                 value_into(e, after, to, type);
             } else if (body_constructor(&e->typer, type, node, false).kind != Overload::None) {
                 construct_into(e, type, node, false, to);
@@ -20786,7 +20889,7 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         }
         e->moving = moving;
         const Expr source = as_returned(e, node, typed);
-        copy_source(e, source.type, source.category);
+        copy_source(e, source.type, source.category, direct);
         copy_bytes(e, to, part, plain_layout(s, type));
         e->moving = false;
         return;
@@ -20821,7 +20924,7 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
     // (An object no name is given to is moved from, never copied as bytes: it ends too.)
     e->moving = moving || typed.category == kPrvalue;
     typed = as_returned(e, node, typed);
-    copy_source(e, typed.type, typed.category);
+    copy_source(e, typed.type, typed.category, direct);
     copy_bytes(e, to, from.text, layout, false, is_volatile(e, from));
     e->moving = false;
 }
@@ -21758,7 +21861,7 @@ static void co_try_end(Emit* e, u32 node) {
 // An object of class `type` made at `to` by moving the one at `from`, by the constructor a
 // move chooses: a coroutine's copy of a parameter passed by address, a range-based for's
 // variable from the "V&&" that "*it" gives.
-static void move_construct(Emit* e, u32 node, QualType type, Str from, Str to) {
+static void move_construct(Emit* e, u32 node, QualType type, Str from, Str to, bool copy_init = false) {
     Sema* s = e->s;
     QualType cls = canonical(s, type) & ~kQualMask;
     if (canonical_type(s, cls).kind != TypeKind::Record) {
@@ -21768,7 +21871,7 @@ static void move_construct(Emit* e, u32 node, QualType type, Str from, Str to) {
     Expr given = {};
     given.type = cls;
     given.category = kXvalue;
-    OverloadResult r = resolve_constructor(s, cls, &given, 1, false, false);
+    OverloadResult r = resolve_constructor(s, cls, &given, 1, copy_init, false);
     if (r.kind == Overload::Chosen && r.decl != 0 && r.implicit == kImplicitNone) {
         const DeclSyntax* rx = syntax_or_null(s, r.decl);
         if (rx != nullptr && (rx->extra & kSyntaxDefaulted)) r.implicit = kImplicitMove;
@@ -21782,6 +21885,7 @@ static void move_construct(Emit* e, u32 node, QualType type, Str from, Str to) {
         e->call_given_count = 1;
         emit_call(e, node, r.decl, r.inst, 0, false, nullptr, 0, false, to);
     } else if (r.kind == Overload::Chosen && (r.implicit == kImplicitCopy || r.implicit == kImplicitMove)) {
+        e->no_explicit = copy_init;
         call_special(e, cls, r.implicit == kImplicitMove ? kSpecialMove : kSpecialCopy, to, from, false);
     } else {
         fail(e, "a move of an object of a class that is not moved");
@@ -25053,7 +25157,9 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             const bool direct = written == NodeKind::ParenInit || written == NodeKind::InitList;
             // (Or by one that returns an object, "const FName& Name = FLazyName(...)" through
             // FLazyName's "operator FName() const".)
-            u32 converter = from_class && from != referred && !(class_offset(s, from, referred, &offset, &down) && !down) ?
+            // (Not from braces, "const A& r = {x}" of an x not of the class: an A made from the
+            // list, [dcl.init.list]/3.10.)
+            u32 converter = from_class && written != NodeKind::InitList && from != referred && !(class_offset(s, from, referred, &offset, &down) && !down) ?
                                 class_converter(s, referred_by(s, given), referred, &converter_inst, direct, rt.kind == TypeKind::RValueRef ? Bound::RRef : Bound::LRef) : 0;
             QualType converts_to = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
             bool by_value = converts_to != 0 && !is_unresolved(s, converts_to) && !is_reference(s, converts_to);
@@ -25315,6 +25421,72 @@ static u32 reference_cast_of_temporary(Emit* e, u32 node) {
     return alike ? operand : 0;
 }
 
+// Whether what `node` names is, on some path through its "?:", a part of an object made here.
+static bool may_be_part_of_temporary(Emit* e, u32 node, u32 depth) {
+    const Parser* p = e->s->p;
+    for (u32 steps = 0; node != 0 && steps < 64; ++steps) {
+        const Node& n = p->nodes.data[node];
+        if (reference_cast_of_temporary(e, node) != 0) return true;
+        if (n.kind == NodeKind::Paren || (n.kind == NodeKind::Member && n.op != static_cast<u16>(Tok::Arrow)) || n.kind == NodeKind::Subscript) {
+            node = n.first;
+        } else if (n.kind == NodeKind::Comma && is_builtin_comma(e, node)) {
+            node = n.last;
+        } else if (n.kind == NodeKind::Conditional) {
+            const u32 second = p->nodes.data[n.first].next;
+            const u32 third = second != 0 ? p->nodes.data[second].next : 0;
+            const Expr typed = body_expr(&e->typer, node);
+            if (third == 0 || depth >= 16 || typed.type == 0 || typed.category == kPrvalue) return typed.type != 0 && typed.category == kPrvalue;
+            return may_be_part_of_temporary(e, second, depth + 1) || may_be_part_of_temporary(e, third, depth + 1);
+        } else {
+            const Expr typed = body_expr(&e->typer, node);
+            return typed.type != 0 && typed.category == kPrvalue && !is_throw_operand(p, node);
+        }
+    }
+    return false;
+}
+
+// "c ? A().m : b" bound to a reference of static storage: the object of the operand that is
+// chosen is made a variable of the module, and ended with the program only if it was made.
+static Str static_part_of_conditional(Emit* e, u32 node, QualType referred_type, bool within) {
+    const Parser* p = e->s->p;
+    const u32 first = p->nodes.data[node].first;
+    const u32 second = p->nodes.data[first].next;
+    const u32 operands[2] = {second, p->nodes.data[second].next};
+    Str bit = condition(e, first);
+    if (e->why != nullptr) return Str{};
+    const u32 labels[2] = {e->labels, e->labels + 1};
+    const u32 end = e->labels + 2;
+    e->labels += 3;
+    branch_if(e, bit, labels[0], labels[1]);
+    Str values[2] = {};
+    u32 from[2] = {};
+    ++e->conditional;
+    for (u32 i = 0; i < 2 && e->why == nullptr; ++i) {
+        begin_block(e, labels[i]);
+        if (is_throw_operand(p, operands[i])) {
+            expr(e, operands[i]);
+            values[i] = str_lit("null");
+        } else {
+            values[i] = static_member_of_temporary(e, operands[i], referred_type, within);
+            if (e->why == nullptr && values[i].len == 0) {
+                const Val v = with_address(e, expr(e, operands[i]));
+                if (e->why == nullptr && !v.is_lvalue) fail(e, "a static reference bound to a conditional whose operand has no place");
+                if (e->why == nullptr) values[i] = reference_to(e, v, referred_type);
+            }
+        }
+        if (e->why != nullptr) break;
+        ensure_block(e);
+        from[i] = e->block;
+        branch(e, end);
+    }
+    --e->conditional;
+    if (e->why != nullptr) return Str{};
+    begin_block(e, end);
+    Str chosen = temp_name(e);
+    putf(e->out, "  %.*s = phi ptr [ %.*s, %%L%u ], [ %.*s, %%L%u ]\n", S(chosen), S(values[0]), from[0], S(values[1]), from[1]);
+    return chosen;
+}
+
 // A reference of static storage bound to a part of an object made here, "static const T& R =
 // Pr{8, T{8}}.y;", "const int& r = IA{1, 2}[1];": the whole object is made a variable of the
 // module (static_member_temporary) that lives as long as the reference ([class.temporary]/6),
@@ -25347,15 +25519,24 @@ Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type, bool w
             break;
         }
     }
+    const auto chosen_at_run_time = [&](u32 node) {
+        if (p->nodes.data[node].kind != NodeKind::Conditional) return false;
+        const Expr typed = body_expr(&e->typer, node);
+        return typed.type != 0 && typed.category != kPrvalue && may_be_part_of_temporary(e, node, 0);
+    };
+    if (top != 0 && chosen_at_run_time(top)) {
+        for (u32 i = 0; i < lefts && e->why == nullptr; ++i) expr(e, left[i]);
+        return static_part_of_conditional(e, top, referred_type, within);
+    }
     u32 base = top;
-    bool nested = false;  // (a comma under them: the part of what follows it is made as this is, and taken from there)
+    bool nested = false;  // (a comma or "?:" under them: what it chooses is made as this is, and the part taken from there)
     for (u32 steps = 0; base != 0 && steps < 64; ++steps) {
         const Node& n = p->nodes.data[base];
         if (n.kind == NodeKind::Paren && n.first != 0) {
             base = n.first;
             continue;
         }
-        if (n.kind == NodeKind::Comma && is_builtin_comma(e, base)) {
+        if ((n.kind == NodeKind::Comma && is_builtin_comma(e, base)) || chosen_at_run_time(base)) {
             nested = true;
             break;
         }
@@ -26024,7 +26205,7 @@ static void element_made_into(Emit* e, u32 node, QualType element_type, Val* ele
         if (canonical_type(s, target).kind == TypeKind::RValueRef) {
             move_construct(e, node, to_class, referred.text, into);
         } else {
-            copy_source(e, canonical_type(s, target).a, kLvalue);
+            copy_source(e, canonical_type(s, target).a, kLvalue, true);
             copy_object(e, into, referred.text, to_class, false, 0);
         }
         return;
@@ -26428,7 +26609,7 @@ void range_for_statement(Emit* e, u32 node) {
                 if (e->why != nullptr) return;
                 if (rf.element.category == kXvalue) {
                     // ("*it" gives "V&&", generator<V&&>'s: the variable is moved from it.)
-                    move_construct(e, node, held, from, slot);
+                    move_construct(e, node, held, from, slot, true);
                 } else {
                     copy_source(e, element.type, kLvalue);
                     copy_object(e, slot, from, held & ~kQualMask, false, 0);
@@ -28405,7 +28586,7 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
         }
         // (So is a constexpr one of a namespace, "constexpr FLazyName HLSLSourceID = ...;": const.)
         // (A reference is no const object: "constexpr int& r = x;" is seen by other object files.)
-        bool namespace_constexpr = has_specifier(s, decl, Kw::constexpr_) && s->p->scopes.data[d.scope].kind == ScopeKind::Namespace &&
+        bool namespace_constexpr = !(quals & kQualVolatile) && has_specifier(s, decl, Kw::constexpr_) && s->p->scopes.data[d.scope].kind == ScopeKind::Namespace &&
                                    !(type != 0 && !is_unresolved(s, type) && is_reference(s, type));
         // (Not in C, where a const variable has external linkage like any other.)
         if ((((quals & kQualConst) && !(quals & kQualVolatile)) || namespace_constexpr) && !variable_is_extern(s, decl) && !sema_declspec(s, decl, str_lit("dllexport")) &&

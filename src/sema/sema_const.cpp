@@ -1186,6 +1186,9 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
             }
             OverloadResult r = resolve_call(s, 0, found, s->p->decls.data[found].name, inst, nullptr, args, argc, false, nullptr, 0);
             if (r.kind != Overload::Chosen && r.kind != Overload::AllReturn) return 0;
+            // ("T::f()" of a member function that is not static: whether there is an object is the typer's to say.)
+            const bool qualified = callee.extra != 0 && callee.extra < callee.tok && s->p->scopes.data[s->p->decls.data[found].scope].kind == ScopeKind::Class;
+            if (qualified && (r.kind != Overload::Chosen || r.decl == 0 || !is_static_member(s, r.decl))) return 0;
             return r.value.type;
         }
         default: return 0;
@@ -1375,6 +1378,17 @@ bool resolve_name(Eval* e, const Node& n, u32* out_decl, u32* out_inst) {
 
 bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out);
 
+// Whether an argument certainly cannot be formed, "typename T::Spec" of a T that has no Spec.
+static bool any_arg_failed(const Sema* s, const TArg* args, u32 count) {
+    for (u32 i = 0; i < count; ++i) {
+        const TArg& a = args[i];
+        if (a.kind == ArgKind::Dependent && static_cast<Why>(a.value) == Why::Substitution) return true;
+        if (a.kind == ArgKind::Type && a.type != 0 && is_unresolved(s, a.type) && unresolved_why(s, a.type) == Why::Substitution) return true;
+        if (a.kind == ArgKind::Pack && any_arg_failed(s, s->targs.data + pack_first(a), pack_count(a))) return true;
+    }
+    return false;
+}
+
 // "C<T, 3>": the concept's expression with the arguments for its parameters. Arguments that cannot be formed
 // make it fail, whatever the concept does with them, so that "!C<typename T::X>" is false too.
 static bool concept_id_value(Eval* e, const Node& n, Value* out) {
@@ -1387,11 +1401,7 @@ static bool concept_id_value(Eval* e, const Node& n, Value* out) {
     args.init(&s->scratch, 8);
     Why why = Why::None;
     bool ok = read_template_args(s, less, e->env, &args, &why);
-    for (u32 i = 0; ok && i < args.count; ++i) {
-        const TArg& a = args.data[i];
-        const bool unformed = a.kind == ArgKind::Dependent ? static_cast<Why>(a.value) == Why::Substitution
-                                                           : a.kind == ArgKind::Type && a.type != 0 && is_unresolved(s, a.type) && unresolved_why(s, a.type) == Why::Substitution;
-        if (!unformed) continue;
+    if (ok && any_arg_failed(s, args.data, args.count)) {
         ok = false;
         why = Why::Substitution;
     }
@@ -1661,6 +1671,18 @@ int requirement_holds(Eval* e, const Node& r) {
     if (found == Found::Unknown) {
         fail(e, why == Why::None ? Why::Constraint : why);
         return -1;
+    }
+    if (p->decls.data[decl].kind == DeclKind::FunctionTemplate) return 0;
+    if (p->decls.data[decl].kind == DeclKind::Function) {
+        // (A member function that is not static is only called or has its address taken, and of several no one is meant.)
+        // (One defined outside the class is there twice.)
+        const QualType own = canonical(s, decl_type(s, decl, inst));
+        bool several = false;
+        for (u32 x = p->decls.data[decl].prev_named; x != 0 && !several; x = p->decls.data[x].prev_named) {
+            const DeclKind other = p->decls.data[x].kind;
+            several = p->decls.data[x].scope == p->decls.data[decl].scope && (other == DeclKind::FunctionTemplate || (other == DeclKind::Function && canonical(s, decl_type(s, x, inst)) != own));
+        }
+        if (several || !is_static_member(s, decl)) return 0;
     }
     if (r.op != 2 || r.ref == 0) return 1;
     // "{ e } -> C<A>": C<decltype((e)), A> must hold. The member's declared type says what
@@ -11010,6 +11032,9 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             // the whole ("-1 < (b ? (char16_t)256 : 0ul)": unsigned long, so -1 is no less).
             bool truth = false;
             if (!condition_value(e, c, n.first, &truth, depth)) return false;
+            // (The arm not taken has the template's arguments put into it all the same, as the operand "&&" leaves out.)
+            const u32 left_out = truth ? no : yes;
+            if (left_out != 0 && e->env.inst != 0 && e->frame == nullptr && e->calls == 0 && unevaluated_invalid(s, left_out, e->env)) return fail(e, Why::Substitution);
             if (no == 0 && truth) {
                 *out = c;  // (GNU's "a ?: b": a.)
             } else if (!eval(e, no == 0 ? yes : truth ? yes : no, out, depth + 1)) {
@@ -11680,8 +11705,17 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
             // constexpr makes it const too.
             const DeclSyntax* syntax = syntax_or_null(s, decl);
             for (u32 t = syntax != nullptr ? syntax->spec_first : 0; syntax != nullptr && t < syntax->spec_end; ++t) {
-                if (kw_at(s, t) == Kw::constexpr_) is_const = true;
+                const Kw word = kw_at(s, t);
+                // ("const auto Mask = A | B;" of a body: the variable itself is const where nothing is declared between the two.)
+                if (word == Kw::constexpr_ || (is_auto && word == Kw::const_ && d.tok == syntax->spec_end)) is_const = true;
             }
+        }
+        // (A volatile one is read each time, [expr.const]/5.9: "const volatile int Seen = 8;" has no value here.)
+        if (is_auto) {
+            const DeclSyntax* syntax = syntax_or_null(s, decl);
+            for (u32 t = syntax != nullptr ? syntax->spec_first : 0; is_const && t < syntax->spec_end; ++t) is_const = kw_at(s, t) != Kw::volatile_;
+        } else if (type != 0 && !is_unresolved(s, type) && (qt_quals(canonical(s, type)) & kQualVolatile)) {
+            is_const = false;
         }
         if (type == 0 || (is_unresolved(s, type) && !is_auto)) {
             reason = type != 0 ? unresolved_why(s, type) : Why::Syntax;
@@ -11946,6 +11980,18 @@ bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     if (known) return true;
     *why = e.why == Why::None ? Why::Constant : e.why;
     return false;
+}
+
+bool template_args_invalid(Sema* s, u32 less, Env env) {
+    if (!tok_is(s, less, Tok::Less) || skip_template_args(s, less) == 0) return false;
+    Temp temp = temp_begin(&s->scratch);
+    Array<TArg> args = {};
+    args.init(&s->scratch, 8);
+    Why why = Why::None;
+    const bool ok = read_template_args(s, less, env, &args, &why);
+    const bool invalid = ok ? any_arg_failed(s, args.data, args.count) : why == Why::Substitution;
+    temp_end(temp);
+    return invalid;
 }
 
 bool eval_arg_node(Sema* s, u32 node, Env env, Value* out, Why* why) {

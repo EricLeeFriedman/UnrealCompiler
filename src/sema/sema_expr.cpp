@@ -26115,9 +26115,17 @@ static void check_types_accessible(Sema* s, u32 decl) {
             // One named by its class, or a private one named alone, found in a base; the class no
             // template and no other name of it.
             const bool qualified = tok_is(s, at - 1, Tok::ColonColon);
-            if (!qualified && (ref == decl || declared_access(named) != MemberAccess::Private || p->scopes.data[named.scope].kind != ScopeKind::Class || tok_is(s, at - 1, Tok::Period) || tok_is(s, at - 1, Tok::Arrow))) continue;
+            if (!qualified && (ref == decl || at == d.tok || declared_access(named) != MemberAccess::Private || p->scopes.data[named.scope].kind != ScopeKind::Class || tok_is(s, at - 1, Tok::Period) || tok_is(s, at - 1, Tok::Arrow))) continue;
             const u32 cls = !qualified ? p->scopes.data[named.scope].owner : tok_at(s, at - 2).kind == Tok::Identifier ? p->tok_ref.data[at - 2] : 0;
             if (cls == 0 || p->decls.data[cls].kind != DeclKind::Class || (p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, cls)) continue;
+            // (Named alone inside the class, or a class nested in it, it is a member of that code's own.)
+            bool inside = false;
+            u32 steps = 0;
+            for (u32 scope = d.scope; !qualified && !inside && scope != 0 && steps < 64; ++steps) {
+                inside = p->scopes.data[scope].owner == cls;
+                scope = p->scopes.data[scope].lexical != 0 ? p->scopes.data[scope].lexical : p->scopes.data[scope].parent;
+            }
+            if (inside) continue;
             Typer t = {};
             t.function = decl;
             if (member_hidden(s, ref, Entity{cls, 0}, nullptr, access_context(s, &t))) sema_report(s, at, DiagSeverity::Error, DiagCode::MemberNotAccessible);

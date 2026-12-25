@@ -63,3 +63,8 @@ void Copies() {
     COwner B = A; // error
     COwner& R = A;
 }
+class CNest {
+    struct FTimer {};
+    struct FFrame { FTimer* Timers; FTimer One; void F() { FTimer T; } };
+    struct FOuter { struct FDeep { FTimer T; }; };
+};

@@ -1373,8 +1373,34 @@ bool resolve_name(Eval* e, const Node& n, u32* out_decl, u32* out_inst) {
     return true;
 }
 
-// An id-expression: an enumerator, a constant variable, a template value parameter, or a
-// variable template's specialization.
+bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out);
+
+// "C<T, 3>": the concept's expression with the arguments for its parameters. Arguments that cannot be formed
+// make it fail, whatever the concept does with them, so that "!C<typename T::X>" is false too.
+static bool concept_id_value(Eval* e, const Node& n, Value* out) {
+    Sema* s = e->s;
+    const u32 concept_decl = named_concept(s->p, n.ref);
+    const u32 less = n.tok + 1;
+    if (!tok_is(s, less, Tok::Less) || skip_template_args(s, less) == 0) return fail(e, Why::Constraint);
+    Temp temp = temp_begin(&s->scratch);
+    Array<TArg> args = {};
+    args.init(&s->scratch, 8);
+    Why why = Why::None;
+    bool ok = read_template_args(s, less, e->env, &args, &why);
+    for (u32 i = 0; ok && i < args.count; ++i) {
+        const TArg& a = args.data[i];
+        const bool unformed = a.kind == ArgKind::Dependent ? static_cast<Why>(a.value) == Why::Substitution
+                                                           : a.kind == ArgKind::Type && a.type != 0 && is_unresolved(s, a.type) && unresolved_why(s, a.type) == Why::Substitution;
+        if (!unformed) continue;
+        ok = false;
+        why = Why::Substitution;
+    }
+    const bool held = ok && eval_concept(e, concept_decl, args.data, args.count, out);
+    temp_end(temp);
+    if (!ok) return fail(e, why == Why::None ? Why::Constraint : why);
+    return held;
+}
+
 // A constraint's value ([temp.constr.normal]): the operands of "&&" and "||", in parentheses or
 // not, are constraints themselves; any other expression is an atomic one, false where
 // substituting the arguments into it fails ("std::is_empty_v<typename T::Spec>" of a T that has
@@ -1682,6 +1708,8 @@ static bool placeholder_object(Eval* e, u32 decl, Value* out, u32 depth) {
     return true;
 }
 
+// An id-expression: an enumerator, a constant variable, a template value parameter, or a
+// variable template's specialization.
 bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -1699,20 +1727,7 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
             }
         }
     }
-    if (u32 concept_decl = named_concept(p, n.ref)) {
-        // "C<T, 3>": the concept's expression with the arguments for its parameters.
-        u32 less = name_tok + 1;
-        if (!tok_is(s, less, Tok::Less) || skip_template_args(s, less) == 0) return fail(e, Why::Constraint);
-        Temp temp = temp_begin(&s->scratch);
-        Array<TArg> args = {};
-        args.init(&s->scratch, 8);
-        Why why = Why::None;
-        bool ok = read_template_args(s, less, e->env, &args, &why);
-        bool held = ok && eval_concept(e, concept_decl, args.data, args.count, out);
-        temp_end(temp);
-        if (!ok) return fail(e, why == Why::None ? Why::Constraint : why);
-        return held;
-    }
+    if (named_concept(p, n.ref) != 0) return concept_id_value(e, n, out);
     u32 decl = 0;
     u32 inst = 0;
     if (!resolve_name(e, n, &decl, &inst)) return false;

@@ -1,0 +1,41 @@
+// A pack written out in part or in whole, given the address of a function whose parameters name it in another
+// template's arguments: the function says the rest.
+template <class T> struct Ref { T* p; };
+struct X {};
+struct Y {};
+struct Z {};
+template <class R, class... P> int made(Ref<R> (*f)(Ref<P>...)) { return sizeof...(P); }
+template <class... P> int taken(void (*)(Ref<P>...)) { return 10 + sizeof...(P); }
+template <class A, class... P> int pointers(A (*)(P*...), int) { return 20 + sizeof...(P); }
+template <class T, class... P> int after(T, Ref<P>*...) { return 30 + sizeof...(P); }
+struct W {
+    template <class R, class... P> int with(Ref<R> (*)(Ref<P>...)) { return 40 + sizeof...(P); }
+    template <class... P> int member(void (W::*)(Ref<P>...)) { return 50 + sizeof...(P); }
+    void of(Ref<X>, Ref<Y>) {}
+    static void statics(Ref<X>, Ref<Y>) {}
+};
+Ref<Z> make(Ref<X>, Ref<Y>) { return {}; }
+void two(Ref<X>, Ref<Y>) {}
+int both(X*, Y*) { return 1; }
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+int run() {
+    W w;
+    Ref<X> x{};
+    Ref<Y> y{};
+    told(made<Z, X, Y>(&make));
+    told(made<Z, X>(&make));
+    told(made<Z>(make));
+    told(taken<X, Y>(&two));
+    told(taken<X>(&two));
+    told(taken<X, Y>(&W::statics));
+    told(pointers<int, X, Y>(&both, 1));
+    told(pointers<int, X>(&both, 1));
+    told(after<int, X>(1, &x, &y));
+    told(after<int, X, Y>(1, &x, nullptr));
+    told(w.with<Z, X, Y>(&make));
+    told(w.with<Z, X>(&make));
+    told(w.member<X, Y>(&W::of));
+    told(w.member<X>(&W::of));
+    return static_cast<int>(answers);
+}

@@ -1389,7 +1389,7 @@ bool bind_slot(Deduction* d, int slot, const TArg& arg) {
     // (A pack whose first elements are written, "accept_tuple<int>(t3)" of a tuple<int, float,
     // double>: the deduced pack, if it starts with them, [temp.arg.explicit]/9.)
     if (slot < 64 && (d->written_packs & (u64{1} << slot)) && have->kind == ArgKind::Pack && arg.kind == ArgKind::Pack && pack_count(arg) >= pack_count(*have)) {
-        if (!args_equal(d->s, d->s->targs.data + pack_first(*have), pack_count(*have), d->s->targs.data + pack_first(arg), pack_count(*have))) return false;
+        if (!same_args(d->s, d->s->targs.data + pack_first(*have), pack_count(*have), d->s->targs.data + pack_first(arg), pack_count(*have))) return false;
         *have = arg;
         d->written_packs &= ~(u64{1} << slot);
         return true;
@@ -1872,6 +1872,7 @@ void deduction_begin(Sema* s, Deduction* d, u32 spec) {
     // (Each field: a Deduction may be in scratch memory that is not zeroed.)
     d->class_params = false;
     d->written_packs = 0;
+    d->written_types = 0;
     d->from_bound = 0;
     d->ordering = false;
 }
@@ -2436,6 +2437,7 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         TArg before[kMaxParams];  // plain-data-ok: copied from the slots on the next line
         TArg made[kMaxParams];    // plain-data-ok: copied from the slots where a function fits
         std::memcpy(static_cast<void*>(before), d->slots, sizeof(before));
+        const u64 written_packs = d->written_packs;
         const u32 count = s->type_lists.data[arg.address_inst];
         u32 fits = 0;
         for (u32 i = 0; i < count; ++i) {
@@ -2445,6 +2447,7 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
             one.category = refers ? kLvalue : kPrvalue;
             if (deduce_from_argument(d, param, one) && ++fits == 1) std::memcpy(static_cast<void*>(made), d->slots, sizeof(made));
             std::memcpy(static_cast<void*>(d->slots), before, sizeof(before));
+            d->written_packs = written_packs;
         }
         if (fits == 1) std::memcpy(static_cast<void*>(d->slots), made, sizeof(made));
         return fits != 0;
@@ -2482,8 +2485,10 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
     }
     TArg saved[kMaxParams];  // plain-data-ok: copied from the slots on the next line
     std::memcpy(static_cast<void*>(saved), d->slots, sizeof(saved));
+    const u64 written_packs = d->written_packs;
     if (deduce_type(d, pattern, from, 0)) return true;
     std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
+    d->written_packs = written_packs;
     const Type ppt = type_of(s, pattern);
     const Type fpt = type_of(s, from);
     if (ppt.kind == TypeKind::Pointer && fpt.kind == TypeKind::Pointer) {
@@ -2492,6 +2497,7 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         const QualType pointee = with_pattern_quals(s, fpt.a, ppt.a, 0);
         if (pointee != 0 && deduce_type(d, pattern, type_pointer(s, pointee) | qt_quals(from), 0)) return true;
         std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
+        d->written_packs = written_packs;
     }
     if (ppt.kind == TypeKind::MemberPointer && fpt.kind == TypeKind::MemberPointer && qt_quals(canonical(s, ppt.a)) != 0) {
         // "const E S::*" from "V C::*": likewise, a qualification added to the member's type, and
@@ -2499,6 +2505,7 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         QualType member = with_pattern_quals(s, fpt.a, ppt.a, 0);
         if (member != 0 && deduce_type(d, pattern, type_member_pointer(s, member, fpt.b) | qt_quals(from), 0)) return true;
         std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
+        d->written_packs = written_packs;
     }
     // "void (T::*)()" from "&C::f" of a noexcept function: the function pointer conversion, to members too, [temp.deduct.call]/4.
     if (ppt.kind == TypeKind::MemberPointer && fpt.kind == TypeKind::MemberPointer) {
@@ -2555,6 +2562,7 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
                                 first_base = here;
                             } else {
                                 std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
+                                d->written_packs = written_packs;
                                 d->ambiguous_base = true;
                                 return false;
                             }
@@ -2564,6 +2572,7 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
                         d->other_base = bases[i].inst;
                     }
                     std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
+                    d->written_packs = written_packs;
                 }
                 if (count < 64) stack[count++] = Entity{bases[i].decl, bases[i].inst};
             }

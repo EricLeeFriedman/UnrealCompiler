@@ -63,6 +63,9 @@ int signs_known(u64 size, unsigned n, int i, bool wide, unsigned char byte, Bits
     count += n / 2 == i;
     count += n % 16 == i;
     count += (wide ? 1u : 2u) == i;
+    count += n > -1;
+    count += size <= -1;
+    count += -1 >= n;
     return count;
 }
 
@@ -82,5 +85,23 @@ int signs_not_known(u64 size, unsigned n, int i, bool wide, unsigned char byte, 
     count += (n | 1) == i;  // error
     count += n < (i | byte);  // error
     count += n < -i;  // error
+    count += n < -1;  // error
+    count += n > -2;  // error
+    return count;
+}
+
+// A const auto of a body has its initializer's value, as a const int has.
+enum Mask { MixedBits = 8, OtherBits = 512 };
+
+int auto_that_is_const(unsigned mask, const int* at) {
+    int count = 0;
+    const auto want = MixedBits | OtherBits;
+    auto const same = MixedBits | OtherBits;
+    count += mask == want;
+    count += mask < same;
+    auto changes = MixedBits | OtherBits;
+    count += mask < changes;  // error
+    const auto* pointer = at;
+    count += mask < *pointer;  // error
     return count;
 }

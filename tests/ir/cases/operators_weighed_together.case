@@ -1,0 +1,84 @@
+// Which operator takes its operands, and whether one does, as a requires-expression asks: operator functions, those that "!=" is rewritten to and
+// built-in operators are weighed together, and an operator== beside an operator!= of the same parameters is not tried with its operands swapped.
+int g; enum E{e0}; template<class T> T&& dv() noexcept;
+#define Q(n,X,Y,e) template<class A_,class B_> constexpr int w##n(){ if constexpr(requires(A_ a,B_ b){ e; }) return 1; else return 0; } constexpr int q##n = w##n<X, Y>();
+template<int N> struct W;
+template<> struct W<1> { W(int); }; bool operator==(double, const W<1>&); struct A1{}; 
+Q(1,W<1>&,const A1&,a==b)
+struct B2 { operator const char*(); bool operator==(const bool&) const; };
+Q(2,B2,B2,dv<A_>()==dv<B_>())
+struct W4 { W4(int); operator int() const; bool operator<<(const W4&) const; };
+Q(4,W4&,long,a<<b)
+struct C5 { operator int(); }; Q(5,long,C5&,a[b])
+struct C7 { explicit operator E() const; }; Q(7,C7&,decltype(nullptr),a&&b)
+struct C8 { operator bool(); }; Q(8,C8&,W4&,a[b])
+struct W9 { operator double(); bool operator[](bool); }; Q(9,W9&,const char*,a[b])
+struct W10 { explicit operator const char*() const; }; struct B10 { explicit operator bool() const; }; Q(10,B10,const W10&,a&&b)
+struct A11{}; struct C11 : A11 { operator int() const; bool operator==(double) const; }; Q(11,const C11&,C11&,a==b)
+Q(15,int&,decltype(nullptr),dv<A_>()==dv<B_>())
+struct W17 { operator int() const; }; struct A17 {}; struct B17 : A17 { operator double(); }; bool operator<<(const B17&, bool); Q(17,B17&,W17&,a<<b)
+template<class T> struct W25; struct B25{}; struct C25 : B25 { bool operator==(const W25<int>&); }; template<class T> struct W25 { W25(const C25&); }; Q(25,C25&,C25&,a==b)
+struct A29 { operator E() const; bool operator[](int*&) const; }; Q(29,A29&,decltype(nullptr),dv<A_>()[dv<B_>()])
+Q(30,long,double,a<<b) Q(31,double,decltype(nullptr),dv<A_>()==dv<B_>()) Q(32,decltype(nullptr),int&,dv<A_>()<dv<B_>()) Q(33,decltype(nullptr),double,a+=b)
+
+struct C1f { bool operator==(const C1f&); bool operator!=(const C1f&); }; Q(101,C1f&,C1f&,a==b) Q(102,const C1f&,C1f&,a==b) Q(103,const C1f&,C1f&,a!=b)
+struct A2f{}; struct B2f { bool operator==(A2f) const; bool operator!=(A2f) const; }; Q(104,A2f,B2f,a==b) Q(105,B2f,A2f,a==b) Q(106,A2f,B2f,a!=b)
+struct B3f { bool operator==(A2f) const; bool operator!=(const A2f&) const; }; Q(107,A2f,B3f,a==b)
+struct B4f { template<class T> bool operator==(T) const; template<class T> bool operator!=(T) const; }; Q(108,int,B4f,a==b) Q(109,B4f,B4f,a==b)
+struct B5f { template<class T> bool operator==(T) const; template<class U> bool operator!=(const U&) const; }; Q(110,int,B5f,a==b) Q(111,B5f,B5f,a==b)
+struct B6f { friend bool operator==(B6f,int); friend bool operator!=(B6f,int); }; Q(112,int,B6f,a==b)
+struct B7f { friend bool operator==(B7f,int); }; bool operator!=(B7f,int); Q(113,int,B7f,a==b)
+struct B8f {}; bool operator==(B8f,int); bool operator!=(B8f,int); Q(114,int,B8f,a==b) Q(115,int,B8f,a!=b)
+namespace N { struct B9f {}; template<class T> bool operator==(B9f,T); template<class T> bool operator!=(B9f,T); } Q(116,int,N::B9f,a==b) Q(117,int,N::B9f,a!=b)
+template<class T> struct Wf { bool operator==(T*) const; bool operator!=(T*) const; }; Q(118,int*,Wf<int>,a==b)
+struct D10f : B2f { using B2f::operator==; }; Q(119,A2f,D10f,a==b) struct D11f : B2f { bool operator!=(int) const; }; Q(120,A2f,D11f,a==b)
+template<class T> struct W1f { friend bool operator==(const W1f&, T*) { return true; } friend bool operator!=(const W1f&, T*) { return true; } }; Q(121,int*,W1f<int>,a==b)
+template<class T> struct W2f {}; template<class T> bool operator==(const W2f<T>&, T*); template<class T> bool operator!=(const W2f<T>&, T*); Q(122,int*,W2f<int>,a==b)
+template<class T> struct W3f {}; template<class T> bool operator==(const W3f<T>&, T*); template<class T> bool operator!=(const W3f<T>&, const T*); Q(123,int*,W3f<int>,a==b)
+template<class T> concept Any=true; template<class T> struct W4f {}; template<Any T> bool operator==(const W4f<T>&, T*); template<class T> bool operator!=(const W4f<T>&, T*); Q(124,int*,W4f<int>,a==b)
+struct C12f { bool operator==(const C12f&); bool operator!=(const C12f&) const; }; Q(125,C12f&,C12f&,a==b) Q(126,const C12f&,C12f&,a==b)
+struct A13f { bool operator==(const A13f&) const; }; struct B13f : A13f { bool operator==(const B13f&) const; bool operator!=(const B13f&) const; }; Q(127,A13f,B13f,a==b) Q(128,B13f,A13f,a==b)
+struct D14f : B2f {}; Q(129,A2f,D14f,a==b) struct D15f : B2f { using B2f::operator==; using B2f::operator!=; }; Q(130,A2f,D15f,a==b) struct D16f : B2f { using B2f::operator!=; }; Q(131,A2f,D16f,a==b)
+
+// As written: which function is called.
+struct A40 { A40(int) {} };
+struct C40 { operator bool() { return true; } };
+bool operator==(A40&&, const long&) { g = 1; return true; }
+int t1() { g = 0; C40 c; bool r = c != 1.5; return g * 10 + r; }  // the built-in operator
+struct A41 { operator E() const { return e0; } };
+struct B41 { friend bool operator==(const B41&, const int&) { g = 1; return true; } };
+bool operator!=(B41, bool) { g = 2; return true; }
+int t2() { g = 0; B41 b; A41 a; bool r = b != a; return g * 10 + r; }  // operator==, whose conversion is a promotion
+struct C42 { operator double() const { return 2; } bool operator==(const C42&) { g = 1; return false; } bool operator!=(const C42&) { g = 2; return false; } };
+int t3() { g = 0; const C42 a; C42 b; bool r = a == b; return g * 10 + r; }  // the built-in operator, not b == a
+int t4() { g = 0; C42 a; const C42 b; bool r = a == b; return g * 10 + r; }
+// An enumeration of the underlying type bool is promoted to bool, which is better than to int.
+enum TrueFalse : bool {};
+enum YesNo : bool {};
+bool operator==(YesNo, YesNo) { g = 1; return true; }
+bool operator==(bool, YesNo) { g = 2; return true; }
+bool operator==(YesNo, bool) { g = 3; return true; }
+Q(140, TrueFalse&, YesNo&, a == b)
+int t5() { g = 0; return (TrueFalse() == YesNo()) * 10 + g; }
+int pick(bool) { return 1; }
+int pick(int) { return 2; }
+int among(bool) { return 1; }
+int among(long) { return 2; }
+int t6() { return pick(TrueFalse()) * 10 + among(YesNo()); }
+
+int run() {
+    if (t5() != 12 || t6() != 11 || q140 != 1) return 5;
+    if (t1() != 1) return 1;
+    if (t2() != 10) return 2;
+    if (t3() != 1) return 3;
+    if (t4() != 10) return 4;
+    if (q1 != 0 || q2 != 0 || q4 != 0 || q5 != 0 || q7 != 0 || q8 != 0) return 10;
+    if (q9 != 0 || q10 != 0 || q11 != 0 || q15 != 0 || q17 != 0 || q25 != 0) return 11;
+    if (q29 != 0 || q30 != 0 || q31 != 0 || q32 != 0 || q33 != 0 || q101 != 1) return 12;
+    if (q102 != 0 || q103 != 0 || q104 != 0 || q105 != 1 || q106 != 0 || q107 != 1) return 13;
+    if (q108 != 0 || q109 != 1 || q110 != 1 || q111 != 1 || q112 != 1 || q113 != 0) return 14;
+    if (q114 != 0 || q115 != 0 || q116 != 0 || q117 != 0 || q118 != 0 || q119 != 1) return 15;
+    if (q120 != 1 || q121 != 1 || q122 != 0 || q123 != 1 || q124 != 1 || q125 != 1) return 16;
+    if (q126 != 0 || q127 != 1 || q128 != 1 || q129 != 0 || q130 != 1 || q131 != 1) return 17;
+    return 0;
+}

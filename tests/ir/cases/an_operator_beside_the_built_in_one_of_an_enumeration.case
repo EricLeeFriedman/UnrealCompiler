@@ -1,0 +1,53 @@
+// "l.ValueType == r" of one enumeration: the built-in operator, not one that makes a class of an operand.
+enum class V : unsigned char { Void, F1, F2, Struct, Object };
+enum class EName : unsigned { None, A };
+struct StructT {
+    int n;
+};
+struct MinName {
+    int i;
+};
+struct Name {
+    int i;
+    constexpr Name() : i(0) {}
+    Name(EName e) : i(int(e)) {}
+    Name(EName e, int n) : i(n) {}
+    explicit Name(MinName m) : i(m.i) {}
+    Name(const char *s) : i(s[0]) {}
+    template <int N> Name(const wchar_t (&s)[N]) : i(N) {}
+    bool operator==(Name o) const { return i == o.i; }
+    bool operator==(EName e) const { return i == int(e); }
+    bool operator!=(Name o) const { return i != o.i; }
+    bool IsNone() const { return i == 0; }
+};
+struct FType {
+    FType() : ValueType(V::Void) {}
+    FType(V in) : ValueType(in) {}
+    FType(const StructT *in) : StructType(in), ValueType(in ? V::Struct : V::Void) {}
+    FType(Name in) : ObjectType(in), ValueType(!in.IsNone() ? V::Object : V::Void) {}
+    bool IsStruct() const { return ValueType == V::Struct; }
+    inline operator V() const { return ValueType; }
+    inline operator bool() const { return ValueType != V::Void; }
+    inline bool operator!() const { return ValueType == V::Void; }
+    const StructT *StructType = nullptr;
+    Name ObjectType;
+    V ValueType;
+};
+inline bool operator==(const FType &l, const FType &r) {
+    if (l.ValueType != r.ValueType)
+        return false;
+    if (l.ValueType == V::Object && l.ObjectType != r.ObjectType)
+        return false;
+    return l.StructType == r.StructType;
+}
+inline bool operator!=(const FType &l, const FType &r) { return !operator==(l, r); }
+inline bool operator==(const FType &l, const V &r) { return !l.IsStruct() && l.ValueType == r; }
+inline bool operator!=(const FType &l, const V &r) { return !operator==(l, r); }
+inline bool operator==(const V &l, const FType &r) { return !r.IsStruct() && l == r.ValueType; }
+inline bool operator!=(const V &l, const FType &r) { return !operator==(l, r); }
+int run() {
+    FType a(V::F1), b(V::F2);
+    StructT s{1};
+    FType c(&s);
+    return (a == b) + 2 * (a == V::F1) + 4 * (V::F2 == b) + 8 * (a != V::F1) + 16 * (c == V::Struct) + 32 * (c != b);
+}

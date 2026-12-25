@@ -1164,7 +1164,8 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   (a literal), `-Wstring-plus-int`, `-Wempty-body` (a `;` on the line of the `)`, of a `switch` or an `if` with no `else`), and `-Wreturn-type` of a
   lambda that writes a built-in type. A divisor may also be a `const` variable that is 0. Not in templates.
 - **Slips and dead code**, not in templates: `-Wunreachable-code` (the statement after a `return`, `break`,
-  `continue`, `goto`, `throw`, or an `if` whose two sides do; not one a macro wrote) with `-aggressive` also a dead
+  `continue`, `goto`, `throw`, or an `if` whose two sides do; not one a macro wrote, and as in clang only in the file
+  compiled, not in what it includes, so not in a unity file's sources) with `-aggressive` also a dead
   `break` or `return`, the `-parentheses` of `!a == b`, `a & b | c`, `a << b + c` and `a < b < c`, `-Wself-assign-field`,
   `-Wself-move` (`std::move`), `-Wsizeof-pointer-div`, `-Wsizeof-array-div`, `-Wsizeof-array-argument`,
   `-Wstring-compare` and `-Wswitch-bool`.

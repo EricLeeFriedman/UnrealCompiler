@@ -1,0 +1,22 @@
+// An atomic constraint is not satisfied where the arguments cannot be put into the whole of it,
+// also into an operand that its value does not depend on.
+template <class A, class B> concept Same = __is_same(A, B);
+template <class T> concept HasX = requires { typename T::x; };
+template <class... Ts> concept Ints = (__is_same(Ts, int) && ...);
+struct Y { using x = int; };
+struct N {};
+template <class T> concept Both = !(HasX<T> && Same<typename T::x, char>);
+template <class T> concept Either = !(!HasX<T> || Same<typename T::x, int>) == false;
+template <class T> concept Arm = (HasX<T> ? Same<typename T::x, int> : true);
+template <class T> concept InPack = !Ints<char, typename T::x>;
+template <class T> concept Apart = !HasX<T> || !Same<typename T::x, char>;
+template <class T> requires (!(HasX<T> && Same<typename T::x, char>)) int f(T) { return 1; }
+int f(...) { return 2; }
+template <class T> int g(T) requires (HasX<T> ? Same<typename T::x, int> : true) { return 1; }
+int g(...) { return 2; }
+template <class T> constexpr int bits = (T(Both<Y>) + T(Both<N>) * 2) * 1000 + (T(Either<Y>) + T(Either<N>) * 2) * 100 + (T(Arm<Y>) + T(Arm<N>) * 2) * 10 + T(InPack<Y>) + T(InPack<N>) * 2;
+int run() {
+    Y y;
+    N n;
+    return (bits<int> * 10 + (Apart<Y> ? 1 : 0) + (Apart<N> ? 2 : 0)) * 10000 + f(y) * 1000 + f(n) * 100 + g(y) * 10 + g(n);
+}

@@ -1,0 +1,19 @@
+// A template whose parameters certainly cannot be deduced from the arguments is no candidate, and the other is chosen.
+template <class...> struct c_v {};
+template <class T, class U> struct c_w {};
+struct c_b {};
+template <class T> int c_f(c_v<c_w<T, T>>) { return 2; }
+template <class T> int c_f(const T&) { return 3; }
+template <class T> int c_g(c_w<int, T>*) { return 4; }
+template <class T> int c_g(const T*) { return 5; }
+template <class T, int N, class... P> int c_h(const c_v<T*, T>&, P...) { return 6; }
+template <class T> int c_h(const T&) { return 7; }
+
+int run() {
+    c_v<int> v;
+    c_v<int, int> two;
+    int c_b::* m = nullptr;
+    int* p = nullptr;
+    c_w<int, char> w;
+    return c_f(v) + c_g(&m) * 10 + c_g(&p) * 100 + c_g(&w) * 1000 + c_h(static_cast<c_v<int, int>&&>(two)) * 10000;
+}

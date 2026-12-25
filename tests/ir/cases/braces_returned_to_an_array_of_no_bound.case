@@ -1,0 +1,10 @@
+// "return {u};" of a function returning a reference to an array of unknown bound binds to u.
+struct c_a { int v; };
+using c_t = c_a[];
+c_a c_u[2]{};
+c_t& c_get() { return {c_u}; }
+c_a (&c_other())[] { return {c_u}; }
+
+int run() {
+    return int(&c_get()[0] == &c_u[0]) + int(&c_other()[1] == &c_u[1]) * 10;
+}

@@ -1,0 +1,9 @@
+// "auto size()" beside "auto size() const": the better one is chosen though what it returns is still being worked out.
+template <class T> concept sized = requires(T& t) { t.n(); };
+struct A { int n() const { return 3; } }; template <class F> int ap(F f) { return f(1, 2); }
+template <class... V> struct Z { 
+ auto size() requires (sized<V> && ...) { return ap([](auto... x) { return (x + ...); }); }
+ auto size() const requires (sized<const V> && ...) { return ap([](auto... x) { return (x + ...); }); } };
+template <class T> concept c1 = requires(T t) { t.size(); };
+template <class T> int k() { return c1<T>; }
+int run() { return k<Z<A>>() + 2 * k<const Z<A>>() + 4 * k<Z<A, A>>() + 8 * k<Z<int>>() + Z<A>().size() * 16; }

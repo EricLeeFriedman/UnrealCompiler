@@ -1,0 +1,108 @@
+using N = decltype(nullptr);
+template <class A, class B>
+inline constexpr bool sm = __is_same(A, B);
+template <class A, class B>
+concept same = sm<A, B> && sm<B, A>;
+template <class T>
+constexpr int c1() {
+    return 0;
+}
+template <same<bool>>
+constexpr int c1() {
+    return 1;
+}
+template <class T>
+constexpr int c2() {
+    return 0;
+}
+template <same<bool> T>
+constexpr int c2() {
+    return 1;
+}
+template <class T>
+int c3() {
+    return 0;
+}
+template <same<bool> T>
+int c3() {
+    return 1;
+}
+template <class T>
+int c4(T) {
+    return 0;
+}
+template <same<bool> T>
+int c4(T) {
+    return 1;
+}
+template <class T>
+constexpr int c5() {
+    return 0;
+}
+template <class T>
+    requires same<T, bool>
+constexpr int c5() {
+    return 1;
+}
+template <same<bool>>
+constexpr int c6() {
+    return 1;
+}
+template <same<bool>>
+constexpr int c7() {
+    return 1;
+}
+template <class T>
+constexpr int c7() {
+    return 0;
+}
+template <class T>
+constexpr int c8(T) {
+    return 0;
+}
+template <same<bool> U>
+constexpr int c8(U) {
+    return 1;
+}
+template <class T>
+constexpr int c9() {
+    return 0;
+}
+template <same<bool> U>
+constexpr int c9() {
+    return 1;
+}
+template <same<N> V>
+constexpr int c9() {
+    return 2;
+}
+template <same<bool>>
+constexpr int d1(int) {
+    return 1;
+}
+template <same<int>>
+constexpr int d1(int) {
+    return 2;
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(c1<bool>());
+    told(c2<bool>());
+    told(c3<bool>());
+    told(c4(true));
+    told(c5<bool>());
+    told(c6<bool>());
+    told(c7<bool>());
+    told(c8(true));
+    told(c9<bool>());
+    told(c9<N>());
+    told(c9<int>());
+    told(d1<bool>(1));
+    told(d1<int>(1));
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

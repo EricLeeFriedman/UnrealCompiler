@@ -1691,6 +1691,25 @@ LIBCXX_NOT_COUNTED = (
     ("numerics/bit/bit.cast/bit_cast.pass.cpp", "bit_cast<double>(std::int64_t) needs sizeof(std::int64_t) == 8, but the machine's C library says long for it and the data model here is Windows's (long is 4 bytes); clang rejects that mix too"),
     ("localization/codecvt_unicode.pass.cpp", "the machine's headers give wchar_t 2 bytes and libc++, told it is not Windows, takes it for 4: 0x110000 in a list of wchar_t narrows, which clang rejects too"),
 )
+# The same, for what clang refuses at the same line, since the machine's headers are written for a 64-bit
+# long and the data model and ABI here are Windows's: (what the whole path matches, why).
+LIBCXX_NOT_COUNTED_LIKE = (
+    (r"std/numerics/rand/rand\.eng/rand\.eng\.(mers|sub)/(assign|copy|ctor_result_type|ctor_sseq|default|discard|eval|io|seed_result_type|seed_sseq|values)\.pass\.cpp"
+     r"|std/numerics/rand/rand\.adapt/rand\.adapt\.disc/(assign|copy|ctor_result_type|ctor_sseq|default|discard|eval|io|seed_result_type|seed_sseq|values)\.pass\.cpp"
+     r"|std/numerics/rand/rand\.adapt/rand\.adapt\.ibits/(assign|copy|ctor_result_type|ctor_sseq|default|discard|io|seed_result_type|seed_sseq|values)\.pass\.cpp"
+     r"|std/numerics/rand/rand\.predef/(mt19937_64|ranlux48|ranlux48_base)\.pass\.cpp"
+     r"|std/algorithms/alg\.sorting/alg\.sort/sort/pstl\.sort\.pass\.cpp"
+     r"|libcxx/algorithms/robust_against_cpp20_hostile_iterators\.compile\.pass\.cpp",
+     "an engine of 48 or 64 bits over uint_fast64_t or uint64_t, which the machine's C library says is unsigned long: 32 bits here"),
+    (r"std/containers/container\.adaptors/flat\.(multi)?map/op_compare\.pass\.cpp|std/language\.support/cmp/cmp\.alg/(compare_strong_order_fallback|strong_order)\.pass\.cpp",
+     "std::strong_order of a double needs sizeof(int64_t) == 8, but the machine's C library says long for it: 4 bytes here"),
+    (r"std/algorithms/robust_against_adl\.compile\.pass\.cpp", "libc++ takes an unsigned long to be as large as a pointer: 4 bytes here"),
+    (r"std/utilities/meta/meta\.unary\.prop\.query/alignment_of\.pass\.cpp", "takes sizeof(std::intptr_t) for a pointer's alignment, and the machine's C library says long for it: 4 bytes here"),
+    (r"std/utilities/meta/meta\.trans/meta\.trans\.other/underlying_type\.pass\.cpp",
+     "an enumeration without a fixed type may be unsigned for it, and is always an int in Windows's ABI (the test says so where _WIN32 is defined)"),
+    (r"std/containers/views/mdspan/mdspan/types\.pass\.cpp|libcxx/ranges/range\.adaptors/range\.move\.wrap/no_unique_address\.pass\.cpp",
+     "needs [[no_unique_address]] to take no room, which Windows's ABI ignores"),
+)
 # What the harness makes of the machine: not Windows, as libc++'s own configuration reads it.
 LIBCXX_PREDEFINES = """#undef _MSC_VER
 #undef _MSC_FULL_VER
@@ -1785,6 +1804,9 @@ def run_libcxx_test(args, relative):
     text = open(path, encoding="utf-8", errors="replace").read()
     for tail, reason in LIBCXX_NOT_COUNTED:
         if relative.endswith(tail):
+            return "not-counted", reason
+    for pattern, reason in LIBCXX_NOT_COUNTED_LIKE:
+        if re.fullmatch(pattern, relative):
             return "not-counted", reason
     std, flags, why = libcxx_standard(text)
     if std is None:

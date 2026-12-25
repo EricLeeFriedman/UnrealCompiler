@@ -1,0 +1,138 @@
+template <class T>
+T&& dv();
+template <class...>
+using vt = void;
+struct Tag {
+    explicit Tag() = default;
+};
+struct Tag2 {};
+template <class T>
+struct Sm {
+    Sm();
+    Sm(const Sm&, bool = false);
+    Sm(Sm&&, bool);
+    ~Sm();
+    int* p;
+};
+template <class T>
+struct Sf;
+template <class T>
+struct Fu : Sm<T> {
+    Fu() = default;
+    Fu(Fu&& o) noexcept;
+    Fu(Tag, const Sm<T>&) noexcept;
+    Fu(const Fu&) = delete;
+};
+template <class T>
+struct F2 : Sm<T> {
+    F2() = default;
+    F2(F2&& o) noexcept;
+    F2(Tag2, const Sm<T>&) noexcept;
+    F2(const F2&) = delete;
+};
+struct F3 {
+    F3(F3&&);
+    F3(Tag, int);
+};
+struct F4 {
+    F4(F4&&);
+    F4(const F4&);
+    F4(int, int);
+};
+struct F5 {
+    F5(Tag, int);
+};
+struct F6 {
+    F6(int*, int);
+};
+struct F7 {
+    F7(F7&&);
+    F7(Tag2, int);
+};
+template <class A, class B>
+struct Pr {
+    A a;
+    B b;
+    Pr(const A&, const B&);
+    template <class U, class V>
+    Pr(U&&, V&&);
+};
+template <class V, class T, class... A>
+constexpr bool im = false;
+template <class T, class... A>
+constexpr bool im<vt<decltype(T(dv<A>()..., {}))>, T, A...> = true;
+template <class T, class... A>
+constexpr bool ic = im<void, T, A...>;
+template <class T, class A>
+constexpr bool r1 = requires { T(dv<A>(), {}); };
+template <class T, class A>
+constexpr bool r2 = requires(A&& a) { new T((A&&)a, {}); };
+template <class T, class A>
+constexpr bool r3 = requires(A&& a) { T{(A&&)a, {}}; };
+template <class T, class A>
+constexpr bool r4 = requires(void (*f)(T), A&& a) { f({(A&&)a, {}}); };
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told((ic<Fu<int>, Fu<int>>));
+    told((r4<Fu<int>, Fu<int>>));
+    told((ic<Fu<int>, const Fu<int>&>));
+    told((r4<Fu<int>, const Fu<int>&>));
+    told((ic<Fu<int>, Tag>));
+    told((r2<Fu<int>, Tag>));
+    told((r4<Fu<int>, Tag>));
+    told((ic<Fu<int>, Tag&>));
+    told((r2<Fu<int>, Tag&>));
+    told((r4<Fu<int>, Tag&>));
+    told((ic<Fu<int>, int>));
+    told((r4<Fu<int>, int>));
+    told((ic<F2<int>, F2<int>>));
+    told((r4<F2<int>, F2<int>>));
+    told((ic<F2<int>, const F2<int>&>));
+    told((r4<F2<int>, const F2<int>&>));
+    told((ic<F2<int>, Tag2>));
+    told((r2<F2<int>, Tag2>));
+    told((r4<F2<int>, Tag2>));
+    told((ic<F2<int>, int>));
+    told((r4<F2<int>, int>));
+    told((ic<F3, F3>));
+    told((r4<F3, F3>));
+    told((ic<F3, Tag>));
+    told((r2<F3, Tag>));
+    told((r4<F3, Tag>));
+    told((ic<F3, int>));
+    told((r4<F3, int>));
+    told((ic<F4, F4>));
+    told((r4<F4, F4>));
+    told((ic<F4, F4&>));
+    told((r4<F4, F4&>));
+    told((ic<F4, int>));
+    told((r2<F4, int>));
+    told((r4<F4, int>));
+    told((ic<F5, F5>));
+    told((r4<F5, F5>));
+    told((ic<F5, int>));
+    told((r4<F5, int>));
+    told((ic<F6, F6>));
+}
+static void part1() {
+    told((r4<F6, F6>));
+    told((ic<F6, int*>));
+    told((r2<F6, int*>));
+    told((r4<F6, int*>));
+    told((ic<F6, int>));
+    told((r4<F6, int>));
+    told((ic<F6, char*>));
+    told((r4<F6, char*>));
+    told((ic<F7, F7>));
+    told((r4<F7, F7>));
+    told((ic<Pr<double*, int>, double*>));
+    told((r2<Pr<double*, int>, double*>));
+    told((r4<Pr<double*, int>, double*>));
+}
+int run() {
+    part0();
+    part1();
+    return static_cast<int>(answers);
+}

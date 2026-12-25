@@ -1,0 +1,77 @@
+template <class T>
+T&& dv() noexcept;
+struct A {
+    double d;
+    char f0();
+};
+struct S2 {};
+template <class M, class O, class... As>
+auto iny(M m, O&& o, As&&... a) -> decltype(((*static_cast<O&&>(o)).*m)(static_cast<As&&>(a)...));
+template <class M, class O>
+auto inx(M m, O&& o) -> decltype((*static_cast<O&&>(o)).*m);
+template <class M>
+struct mi {
+    M m;
+    template <class X>
+    auto operator()(X&& a) const -> decltype(inx(m, static_cast<X&&>(a)));
+};
+template <class M>
+struct mj {
+    M m;
+    template <class... X>
+    auto operator()(X&&... a) const -> decltype(inx(m, static_cast<X&&>(a)...));
+};
+template <class M>
+struct my {
+    M m;
+    template <class... X>
+    auto operator()(X&&... a) const -> decltype(iny(m, static_cast<X&&>(a)...));
+};
+template <class F, class... X>
+inline constexpr bool cr = requires { dv<F>()(dv<X>()...); };
+template <class M, class... X>
+inline constexpr bool cx = requires { inx(dv<M>(), dv<X>()...); };
+template <class M, class... X>
+inline constexpr bool cy = requires { iny(dv<M>(), dv<X>()...); };
+using D = double A::*;
+using G = char (A::*)();
+using N = decltype(nullptr);
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told((cx<D, A*>));
+    told((cx<D, int>));
+    told((cx<D, S2*>));
+    told((cx<D, N>));
+    told((cy<G, A*>));
+    told((cy<G, int>));
+    told((cy<G, S2*>));
+    told((cy<G, N>));
+    told((cy<G, A*, int>));
+    told((cr<mi<D>, A*>));
+    told((cr<mi<D>, S2*>));
+    told((cr<mi<D>, A>));
+    told((cr<mi<D>, int>));
+    told((cr<mi<D>, N>));
+    told((cr<mj<D>, A*>));
+    told((cr<mj<D>, S2*>));
+    told((cr<mj<D>, A>));
+    told((cr<mj<D>, int>));
+    told((cr<mj<D>, N>));
+    told((cr<my<D>, A*>));
+    told((cr<my<D>, S2*>));
+    told((cr<my<D>, A>));
+    told((cr<my<D>, int>));
+    told((cr<my<D>, N>));
+    told((cr<my<G>, A*>));
+    told((cr<my<G>, S2*>));
+    told((cr<my<G>, A>));
+    told((cr<my<G>, int>));
+    told((cr<my<G>, N>));
+    told((cr<my<G>, A*, int>));
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

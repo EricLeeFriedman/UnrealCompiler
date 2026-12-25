@@ -1,0 +1,26 @@
+// "if constexpr" in a lambda: what the branch not taken names is not used, so no instance of it is made, whether the lambda is
+// generic, in a template or neither.
+template <class A, class B> inline constexpr bool same = __is_same(A, B);
+template <class T> int refuses() {
+    static_assert(sizeof(T) == 0);
+    return 0;
+}
+static int generic() {
+    return [](auto x) {
+        if constexpr (same<decltype(x), char>) return 1;
+        else return refuses<decltype(x)>();
+    }('a');
+}
+template <class T> int in_template() {
+    return [] {
+        if constexpr (same<T, char>) return 2;
+        else return refuses<T>();
+    }();
+}
+static int plain() {
+    return [] {
+        if constexpr (same<char, char>) return 3;
+        else return refuses<char>();
+    }();
+}
+int run() { return plain() * 100 + generic() * 10 + in_template<char>(); }

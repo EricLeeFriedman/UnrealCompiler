@@ -1,0 +1,72 @@
+// "B(make())" and "B(B(1))" for a base with virtual bases, and "D(make())" for the whole object: the value is an object of its own that is moved there.
+// Made in the base's place it would write its virtual bases over what comes after the base.
+static unsigned seen = 0;
+static void note(int what) { seen = seen * 31 + what; }
+struct V {
+    int a = 1;
+    ~V() { note(1); }
+};
+struct B : virtual V {
+    int b;
+    B(int x) : b(x) {}
+    B(const B& o) : V(o), b(o.b + 100) { note(2); }
+    ~B() { note(b); }
+    virtual int f() { return 1; }
+};
+B make_b(int x) {
+    B b(x);
+    b.a = x * 10;
+    return b;
+}
+struct Converts {
+    operator B() const { return B(30); }
+};
+struct D : B {
+    int d = 7;
+    D() : B(make_b(2)) {}
+    D(int) : B(static_cast<B>(B(3))) {}
+    D(char) : B(B(4)) {}
+    D(long) : B((B)make_b(5)) {}
+    D(const Converts& c) : B(c) {}
+    D(short) : D(make(6)) {}
+    static D make(int x) {
+        D d;
+        d.d = x;
+        return d;
+    }
+    int f() override { return 2; }
+};
+struct E : D {
+    int e = 9;
+    E() : D(static_cast<D>(make(8))) {}
+    E(int) : D(make(8)) {}
+    E(char) : D(short(1)) {}
+};
+struct Fixed {
+    int f;
+    Fixed(int x) : f(x) {}
+    Fixed(const Fixed&) = delete;
+};
+struct Made {
+    Fixed m;
+    Made() : m(Fixed(5)) {}
+};
+static int whole(D& d) { return d.a * 1000 + d.b * 100 + d.d * 10 + d.f(); }
+int run() {
+    {
+        D a;
+        D b(1);
+        D c('a');
+        D d(1L);
+        D e(Converts{});
+        D f(short(1));
+        E g;
+        E h(1);
+        E i('a');
+        D* all[] = {&a, &b, &c, &d, &e, &f, &g, &h, &i};
+        for (D* each : all) note(whole(*each));
+        note(g.e + h.e + i.e);
+    }
+    note(Made().m.f);
+    return static_cast<int>(seen);
+}

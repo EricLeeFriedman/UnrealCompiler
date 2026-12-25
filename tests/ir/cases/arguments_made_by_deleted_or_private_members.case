@@ -1,0 +1,193 @@
+using N = decltype(nullptr);
+template <class T>
+T&& dv() noexcept;
+template <class A, class B>
+inline constexpr bool sm = __is_same(A, B);
+struct S {
+    S(const char*);
+    S(N) = delete;
+    S(const S&);
+};
+struct S1 {
+    S1(const char*);
+    S1(N) = delete;
+};
+struct S2 {
+    S2(int);
+    S2(char) = delete;
+};
+class S3 {
+    S3(int);
+
+   public:
+    S3(char*);
+};
+template <class T>
+struct S4 {
+    S4(const T*);
+    S4(N) = delete;
+    S4(S4&&);
+    S4(const S4&);
+};
+struct C1 {
+    operator S() = delete;
+};
+struct C2 {
+    operator int() = delete;
+};
+class C3 {
+    operator int();
+};
+struct B {
+    void a(const S&);
+    void a(S&&);
+    void b(S);
+    void c(const S&);
+    void d(const S1&);
+    void e(S1&&);
+    void f(S2);
+    void g(const S2&);
+    void h(S3);
+    void i(const S3&);
+    void j(const S4<char>&);
+    void j(S4<char>&&);
+    template <class A>
+    void k(const S4<A>&);
+    void k(S4<char>&&);
+    void l(int);
+    void m(const int&);
+};
+template <class T>
+concept qa = requires(B b, T t) { b.a(t); };
+template <class T>
+concept qb = requires(B b, T t) { b.b(t); };
+template <class T>
+concept qc = requires(B b, T t) { b.c(t); };
+template <class T>
+concept qd = requires(B b, T t) { b.d(t); };
+template <class T>
+concept qe = requires(B b, T t) { b.e(t); };
+template <class T>
+concept qf = requires(B b, T t) { b.f(t); };
+template <class T>
+concept qg = requires(B b, T t) { b.g(t); };
+template <class T>
+concept qh = requires(B b, T t) { b.h(t); };
+template <class T>
+concept qi = requires(B b, T t) { b.i(t); };
+template <class T>
+concept qj = requires(B b, T t) { b.j(t); };
+template <class T>
+concept qk = requires(B b, T t) { b.k(t); };
+template <class T>
+concept ql = requires(B b, T t) { b.l(t); };
+template <class T>
+concept qm = requires(B b, T t) { b.m(t); };
+void fa(const S&);
+void fb(S&&, int = 0);
+template <class T>
+concept ra = requires(T t) { fa(t); };
+template <class T>
+concept rb = requires(T t) { fb(t); };
+void (*pf)(const S&);
+template <class T>
+concept rc = requires(T t) { pf(t); };
+struct Fo {
+    void operator()(const S&);
+};
+template <class T>
+concept rd = requires(Fo f, T t) { f(t); };
+struct Ct {
+    Ct(const S&);
+};
+template <class T>
+concept re = requires(T t) { Ct(t, 0); };
+template <class T>
+concept rf = requires(T t) { Ct(t); };
+template <class T>
+concept rg = requires(T t) { new Ct(t); };
+struct Op {
+    void operator+(const S&);
+};
+template <class T>
+concept rh = requires(Op o, T t) { o + t; };
+struct Ox {
+    void operator[](const S&);
+};
+template <class T>
+concept ri = requires(Ox o, T t) { o[t]; };
+struct Oa {
+    Oa& operator=(const S&);
+};
+template <class T>
+concept rj = requires(Oa o, T t) { o = t; };
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(qa<N>);
+    told(qb<N>);
+    told(qc<N>);
+    told(qd<N>);
+    told(qe<N>);
+    told(qa<const char*>);
+    told(qb<char*>);
+    told(qc<char*>);
+    told(qd<char*>);
+    told(qe<char*>);
+    told(qf<int>);
+    told(qf<char>);
+    told(qf<short>);
+    told(qg<char>);
+    told(qg<int>);
+    told(qh<int>);
+    told(qh<char*>);
+    told(qi<int>);
+    told(qi<char*>);
+    told(qj<N>);
+    told(qj<char*>);
+    told(qk<N>);
+    told(qk<char*>);
+    told(qk<S4<int>>);
+    told(qa<C1>);
+    told(qb<C1>);
+    told(qc<C1>);
+    told(ql<C2>);
+    told(qm<C2>);
+    told(ql<C3>);
+    told(qm<C3>);
+    told(qf<C2>);
+    told(ra<N>);
+    told(rb<N>);
+    told(rc<N>);
+    told(rd<N>);
+    told(re<N>);
+    told(rf<N>);
+    told(rg<N>);
+    told(rh<N>);
+}
+static void part1() {
+    told(ri<N>);
+    told(rj<N>);
+    told(ra<char*>);
+    told(rb<char*>);
+    told(rc<char*>);
+    told(rd<char*>);
+    told(rf<char*>);
+    told(rg<char*>);
+    told(rh<char*>);
+    told(ri<char*>);
+    told(rj<char*>);
+    told(__is_convertible(N, S));
+    told(__is_convertible(N, const S&));
+    told(__is_convertible(N, S&&));
+    told(__is_constructible(Ct, N));
+    told(__is_constructible(S, N));
+    told(__is_constructible(S, char*));
+    told(__is_assignable(Oa, N));
+}
+int run() {
+    part0();
+    part1();
+    return static_cast<int>(answers);
+}

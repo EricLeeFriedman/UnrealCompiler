@@ -1,0 +1,23 @@
+// "R r(a, b)" of an aggregate: a temporary bound to a reference member ends with the full-expression, where braces keep it.
+int h;
+void log(int a) { h = h * 31 + a; }
+struct T {
+    int v;
+    T(int x) : v(x) { log(v); }
+    T() : v(9) {}
+    ~T() { log(10 + v); }
+};
+struct R { const T& r; T m; };
+int run() {
+    {
+        R a(T(1), T(2));
+        log(30);
+        R b = R(T(3), T(4));
+        log(31);
+        R c(T(5));
+        log(32);
+        R d{T(6), T(7)};
+        log(33);
+    }
+    return h;
+}

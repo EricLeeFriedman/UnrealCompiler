@@ -1,0 +1,48 @@
+// Which pairs of types "<=>", "<" and "==" compare: enumerations, pointers, member pointers, nullptr, arrays, and whole numbers whose value could change.
+namespace std { struct strong_ordering; struct partial_ordering { signed char v; static const partial_ordering less, equivalent, greater, unordered; friend constexpr bool operator<(partial_ordering a, int) { return a.v < 0; } friend constexpr bool operator==(partial_ordering a, int) { return a.v == 0; } };
+inline constexpr partial_ordering partial_ordering::less{-1}, partial_ordering::equivalent{0}, partial_ordering::greater{1}, partial_ordering::unordered{2};
+struct strong_ordering { signed char v; static const strong_ordering less, equal, equivalent, greater; friend constexpr bool operator<(strong_ordering a, int) { return a.v < 0; } friend constexpr bool operator==(strong_ordering a, int) { return a.v == 0; } };
+inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0}, strong_ordering::equivalent{0}, strong_ordering::greater{1}; }
+struct S { int f(); int m; }; enum class E { a }; enum F { b }; enum F2 { c }; struct D : S {};
+template <class T, class U> concept c3 = requires(T const& t, U const& u) { t <=> u; };
+template <class T, class U> concept lt = requires(T const& t, U const& u) { t < u; };
+template <class T, class U> concept eq = requires(T const& t, U const& u) { t == u; };
+template <class T, class U> int k() { return c3<T, U> + 2 * lt<T, U> + 4 * eq<T, U>; }
+typedef decltype(nullptr) N;
+static unsigned sum = 0;
+static void add(int v) { sum = sum * 31 + v; }
+int run() {
+    add(k<int S::*, int S::*>());
+    add(k<N, N>());
+    add(k<N, int*>());
+    add(k<int*, N>());
+    add(k<E, E>());
+    add(k<E, int>());
+    add(k<F, int>());
+    add(k<F, double>());
+    add(k<int S::*, N>());
+    add(k<F, F>());
+    add(k<F, F2>());
+    add(k<bool, bool>());
+    add(k<bool, int>());
+    add(k<bool, double>());
+    add(k<int, unsigned>());
+    add(k<int*, void*>());
+    add(k<int*, long*>());
+    add(k<S, S>());
+    add(k<S*, D*>());
+    add(k<S*, int>());
+    add(k<int[2], int[2]>());
+    add(k<int*, int[2]>());
+    add(k<float, float>());
+    add(k<char16_t, char>());
+    add(k<unsigned, wchar_t>());
+    add(k<unsigned, char16_t>());
+    add(k<unsigned, short>());
+    add(k<unsigned, char8_t>());
+    add(k<bool, unsigned>());
+    add(k<unsigned long long, int>());
+    add(k<unsigned long long, unsigned short>());
+    add(k<signed char, unsigned>());
+    return sum % 1000000007;
+}

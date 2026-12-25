@@ -1,0 +1,29 @@
+// Class template argument deduction: of two constructors' guides the one that binds the arguments better,
+// "c_s(T)" before "c_s(const T*)" given an int*; a written guide that converts them loses to a constructor that does not;
+// and a braced initializer taken first as a list is for a std::initializer_list parameter alone.
+template <class T> struct c_s {
+    T t{};
+    int k;
+    c_s(const T*) : k(1) {}
+    c_s(T) : k(2) {}
+};
+c_s(char) -> c_s<int>;
+template <class T> struct c_u {
+    T t{};
+    c_u(T) {}
+};
+c_u(int) -> c_u<long long>;
+
+int run() {
+    int x = 0;
+    double d = 0;
+    long l = 0;
+    const int c = 0;
+    c_s a(&x);
+    c_s b{static_cast<double&&>(d)};
+    c_u e{static_cast<long&&>(l)};
+    c_u f{c};
+    c_s g('a');
+    return a.k + int(sizeof(a.t)) * 10 + b.k * 100 + int(sizeof(b.t)) * 1000 + int(sizeof(e.t)) * 10000 + int(sizeof(f.t)) * 100000 +
+           int(sizeof(g.t)) * 1000000;
+}

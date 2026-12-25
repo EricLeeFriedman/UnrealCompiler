@@ -1,0 +1,37 @@
+// "static_cast<T>(T(a))", "T((f(), T(b)))" and "new T(static_cast<T>(x))" make the object once, and "T(x)" of an xvalue
+// moves it.
+void* operator new(decltype(sizeof 0), void* p) noexcept { return p; }
+int h;
+void log(int a) { h = h * 31 + a; }
+struct T {
+    int v;
+    T(int x) : v(x) { log(1); }
+    T(const T& o) : v(o.v) { log(2); }
+    T(T&& o) : v(o.v) { log(3); }
+    ~T() { log(4 + v); }
+};
+struct P { T a; };
+// (Parentheses around the one argument of another class's constructor change nothing.)
+struct U { int k; U(T t) : k(t.v * 10) {} };
+T make(int n) { return T(n); }
+P pair(int n) { return P{T(n)}; }
+int run() {
+    {
+        T a = static_cast<T>(make(1));
+        T b = T(static_cast<T>(make(2)));
+        T c = static_cast<T>((log(20), T(3)));
+        T d = T(pair(4).a);
+        T e = static_cast<T>(T(pair(5).a));
+        T f((log(21), static_cast<T>(T(6))));
+        T g = static_cast<T>(T(static_cast<T&&>(a)));
+        alignas(T) char room[sizeof(T)];
+        T* i = new (room) T(static_cast<T>(pair(7).a));
+        T* j = new (room) T(T((log(22), T(8))));
+        T k = static_cast<T>(static_cast<T>(b));
+        U u((T(9)));
+        U* w = new (room) U((T(10)));
+        log(u.k + w->k);
+        log(c.v + d.v + e.v + f.v + g.v + i->v + j->v + k.v);
+    }
+    return h;
+}

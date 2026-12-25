@@ -1,0 +1,218 @@
+template <class T>
+T&& dv() noexcept;
+template <class T, bool a, bool b, bool c, bool d>
+struct C;
+// N: conversion functions as templates; Np: plain ones
+template <class T, bool cc, bool nc>
+struct N {
+    N() = default;
+    N(const N&) = default;
+    template <bool a, bool b, bool c, bool d>
+    operator C<T, a, b, c, d>()
+        requires(nc)
+    {
+        return {};
+    }
+    template <bool a, bool b, bool c, bool d>
+    operator C<T, a, b, c, d>() const
+        requires(cc)
+    {
+        return {};
+    }
+};
+template <class T, bool a, bool b, bool c, bool d>
+struct C {
+    C() = default;
+    C(const C&) = default;
+    template <bool x, bool y>
+    C(const N<T, x, y>&)
+        requires(a)
+    {}
+    template <bool x, bool y>
+    C(N<T, x, y>&&)
+        requires(b)
+    {}
+    template <bool x, bool y>
+    C& operator=(const N<T, x, y>&)
+        requires(c)
+    {
+        return *this;
+    }
+    template <bool x, bool y>
+    C& operator=(N<T, x, y>&&)
+        requires(d)
+    {
+        return *this;
+    }
+};
+struct Y;
+template <bool cc, bool nc>
+struct M {
+    operator Y()
+        requires(nc);
+    operator Y() const
+        requires(cc);
+};
+struct Y {
+    Y();
+    Y(const Y&);
+};
+template <int k>
+struct Z;
+template <int k>
+struct Q {
+    operator Z<k>();
+    operator Z<k>() const;
+};
+template <int k>
+struct Qc {
+    operator Z<k>() const;
+};
+template <int k>
+struct Qn {
+    operator Z<k>();
+};
+template <int k>
+struct Z {
+    Z();
+    Z(const Z&);
+    Z(const Q<k>&)
+        requires((k & 1) != 0);
+    Z(Q<k>&&)
+        requires((k & 2) != 0);
+    Z(Q<k>&)
+        requires((k & 4) != 0);
+    Z(Qc<k>)
+        requires((k & 1) != 0);
+    Z(Qc<k>&&)
+        requires((k & 2) != 0);
+    Z(Qn<k>&)
+        requires((k & 1) != 0);
+    Z(const Qn<k>&)
+        requires((k & 2) != 0);
+    Z(Qn<k>&&)
+        requires((k & 4) != 0);
+};
+template <class A, class B>
+concept K1 = __is_constructible(B, A);
+template <class A, class B>
+concept K2 = __is_convertible_to(A, B);
+template <class A, class B>
+concept K3 = requires(B& b, A&& a) { b = (A&&)a; };
+template <class A, class B>
+concept K4 = requires(A&& a) { static_cast<B>((A&&)a); };
+template <class A, class B>
+concept K6 = requires(A&& a) { B{(A&&)a}; };
+template <class A, class B>
+int w() {
+    return K1<A, B> | K2<A, B> << 1 | K4<A, B> << 3 | K6<A, B> << 5;
+}
+template <class A, class B>
+int v() {
+    return w<A, B>() | w<const A&, B>() << 6 | w<A&, B>() << 12 | w<const A, B>() << 18;
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(v<N<int, 0, 0>, C<int, 0, 0, 0, 0>>());
+    told(v<N<int, 0, 0>, C<int, 1, 0, 0, 0>>());
+    told(v<N<int, 0, 0>, C<int, 0, 1, 0, 0>>());
+    told(v<N<int, 0, 0>, C<int, 1, 1, 0, 0>>());
+    told(v<N<int, 0, 0>, C<int, 0, 0, 1, 0>>());
+    told(v<N<int, 0, 0>, C<int, 1, 0, 1, 0>>());
+    told(v<N<int, 0, 0>, C<int, 0, 1, 1, 0>>());
+    told(v<N<int, 0, 0>, C<int, 1, 1, 1, 0>>());
+    told(v<N<int, 0, 0>, C<int, 0, 0, 0, 1>>());
+    told(v<N<int, 0, 0>, C<int, 1, 0, 0, 1>>());
+    told(v<N<int, 0, 0>, C<int, 0, 1, 0, 1>>());
+    told(v<N<int, 0, 0>, C<int, 1, 1, 0, 1>>());
+    told(v<N<int, 0, 0>, C<int, 0, 0, 1, 1>>());
+    told(v<N<int, 0, 0>, C<int, 1, 0, 1, 1>>());
+    told(v<N<int, 0, 0>, C<int, 0, 1, 1, 1>>());
+    told(v<N<int, 0, 0>, C<int, 1, 1, 1, 1>>());
+    told(v<M<0, 0>, Y>());
+    told(v<N<int, 1, 0>, C<int, 0, 0, 0, 0>>());
+    told(v<N<int, 1, 0>, C<int, 1, 0, 0, 0>>());
+    told(v<N<int, 1, 0>, C<int, 0, 1, 0, 0>>());
+    told(v<N<int, 1, 0>, C<int, 1, 1, 0, 0>>());
+    told(v<N<int, 1, 0>, C<int, 0, 0, 1, 0>>());
+    told(v<N<int, 1, 0>, C<int, 1, 0, 1, 0>>());
+    told(v<N<int, 1, 0>, C<int, 0, 1, 1, 0>>());
+    told(v<N<int, 1, 0>, C<int, 1, 1, 1, 0>>());
+    told(v<N<int, 1, 0>, C<int, 0, 0, 0, 1>>());
+    told(v<N<int, 1, 0>, C<int, 1, 0, 0, 1>>());
+    told(v<N<int, 1, 0>, C<int, 0, 1, 0, 1>>());
+    told(v<N<int, 1, 0>, C<int, 1, 1, 0, 1>>());
+    told(v<N<int, 1, 0>, C<int, 0, 0, 1, 1>>());
+    told(v<N<int, 1, 0>, C<int, 1, 0, 1, 1>>());
+    told(v<N<int, 1, 0>, C<int, 0, 1, 1, 1>>());
+    told(v<N<int, 1, 0>, C<int, 1, 1, 1, 1>>());
+    told(v<M<1, 0>, Y>());
+    told(v<N<int, 0, 1>, C<int, 0, 0, 0, 0>>());
+    told(v<N<int, 0, 1>, C<int, 1, 0, 0, 0>>());
+    told(v<N<int, 0, 1>, C<int, 0, 1, 0, 0>>());
+    told(v<N<int, 0, 1>, C<int, 1, 1, 0, 0>>());
+    told(v<N<int, 0, 1>, C<int, 0, 0, 1, 0>>());
+    told(v<N<int, 0, 1>, C<int, 1, 0, 1, 0>>());
+}
+static void part1() {
+    told(v<N<int, 0, 1>, C<int, 0, 1, 1, 0>>());
+    told(v<N<int, 0, 1>, C<int, 1, 1, 1, 0>>());
+    told(v<N<int, 0, 1>, C<int, 0, 0, 0, 1>>());
+    told(v<N<int, 0, 1>, C<int, 1, 0, 0, 1>>());
+    told(v<N<int, 0, 1>, C<int, 0, 1, 0, 1>>());
+    told(v<N<int, 0, 1>, C<int, 1, 1, 0, 1>>());
+    told(v<N<int, 0, 1>, C<int, 0, 0, 1, 1>>());
+    told(v<N<int, 0, 1>, C<int, 1, 0, 1, 1>>());
+    told(v<N<int, 0, 1>, C<int, 0, 1, 1, 1>>());
+    told(v<N<int, 0, 1>, C<int, 1, 1, 1, 1>>());
+    told(v<M<0, 1>, Y>());
+    told(v<N<int, 1, 1>, C<int, 0, 0, 0, 0>>());
+    told(v<N<int, 1, 1>, C<int, 1, 0, 0, 0>>());
+    told(v<N<int, 1, 1>, C<int, 0, 1, 0, 0>>());
+    told(v<N<int, 1, 1>, C<int, 1, 1, 0, 0>>());
+    told(v<N<int, 1, 1>, C<int, 0, 0, 1, 0>>());
+    told(v<N<int, 1, 1>, C<int, 1, 0, 1, 0>>());
+    told(v<N<int, 1, 1>, C<int, 0, 1, 1, 0>>());
+    told(v<N<int, 1, 1>, C<int, 1, 1, 1, 0>>());
+    told(v<N<int, 1, 1>, C<int, 0, 0, 0, 1>>());
+    told(v<N<int, 1, 1>, C<int, 1, 0, 0, 1>>());
+    told(v<N<int, 1, 1>, C<int, 0, 1, 0, 1>>());
+    told(v<N<int, 1, 1>, C<int, 1, 1, 0, 1>>());
+    told(v<N<int, 1, 1>, C<int, 0, 0, 1, 1>>());
+    told(v<N<int, 1, 1>, C<int, 1, 0, 1, 1>>());
+    told(v<N<int, 1, 1>, C<int, 0, 1, 1, 1>>());
+    told(v<N<int, 1, 1>, C<int, 1, 1, 1, 1>>());
+    told(v<M<1, 1>, Y>());
+    told(v<Q<0>, Z<0>>());
+    told(v<Qc<0>, Z<0>>());
+    told(v<Qn<0>, Z<0>>());
+    told(v<Q<1>, Z<1>>());
+    told(v<Qc<1>, Z<1>>());
+    told(v<Qn<1>, Z<1>>());
+    told(v<Q<2>, Z<2>>());
+    told(v<Qc<2>, Z<2>>());
+    told(v<Qn<2>, Z<2>>());
+    told(v<Q<3>, Z<3>>());
+    told(v<Qn<3>, Z<3>>());
+    told(v<Q<4>, Z<4>>());
+}
+static void part2() {
+    told(v<Qc<4>, Z<4>>());
+    told(v<Qn<4>, Z<4>>());
+    told(v<Q<5>, Z<5>>());
+    told(v<Qc<5>, Z<5>>());
+    told(v<Qn<5>, Z<5>>());
+    told(v<Q<6>, Z<6>>());
+    told(v<Qc<6>, Z<6>>());
+    told(v<Qn<6>, Z<6>>());
+    told(v<Q<7>, Z<7>>());
+    told(v<Qn<7>, Z<7>>());
+}
+int run() {
+    part0();
+    part1();
+    part2();
+    return static_cast<int>(answers);
+}

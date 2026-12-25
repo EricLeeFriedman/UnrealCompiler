@@ -48,54 +48,52 @@ L0:
   %t7 = getelementptr inbounds i8, ptr %v61, i64 4
   store i32 2, ptr %t7, align 4
   %t8 = call ptr @"??0Nc@@QEAA@H@Z"(ptr %v62, i32 5)
-  call void @llvm.memset.p0.i64(ptr align 4 %v63, i8 0, i64 4, i1 false)
-  store i32 6, ptr %v63, align 4
-  %t9 = call ptr @"??0W@@QEAA@XZ"(ptr %v64)
+  %t9 = call ptr @"??0Nc@@QEAA@H@Z"(ptr %v63, i32 6)
+  %t10 = call ptr @"??0W@@QEAA@XZ"(ptr %v64)
   call void @llvm.memset.p0.i64(ptr align 4 %v65, i8 0, i64 8, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v65, i8 0, i64 4, i1 false)
-  store i32 1, ptr %v65, align 4
-  %t10 = getelementptr inbounds i8, ptr %v65, i64 4
-  %t11 = call ptr @"??0Nc@@QEAA@H@Z"(ptr %t10, i32 2)
+  %t11 = call ptr @"??0Nc@@QEAA@H@Z"(ptr %v65, i32 1)
+  %t12 = getelementptr inbounds i8, ptr %v65, i64 4
+  %t13 = call ptr @"??0Nc@@QEAA@H@Z"(ptr %t12, i32 2)
   call void @"?mk@@YA?AU?$vec@Uany@@@@XZ"(ptr sret([8 x i8]) align 4 %v66)
-  %t12 = load i32, ptr %v60, align 4
-  %t13 = getelementptr inbounds i8, ptr %v60, i64 4
-  %t14 = load i32, ptr %t13, align 4
-  %t15 = mul nsw i32 3, %t14
-  %t16 = add nsw i32 %t12, %t15
-  %t17 = getelementptr inbounds i8, ptr %v61, i64 4
-  %t18 = load i32, ptr %t17, align 4
-  %t19 = mul nsw i32 5, %t18
-  %t20 = add nsw i32 %t16, %t19
-  %t21 = load i32, ptr %v62, align 4
-  %t22 = mul nsw i32 7, %t21
-  %t23 = add nsw i32 %t20, %t22
-  %t24 = load i32, ptr %v63, align 4
-  %t25 = mul nsw i32 11, %t24
-  %t26 = add nsw i32 %t23, %t25
-  %t27 = load i32, ptr %v64, align 4
-  %t28 = mul nsw i32 13, %t27
-  %t29 = add nsw i32 %t26, %t28
-  %t30 = getelementptr inbounds i8, ptr %v64, i64 8
-  %t31 = load i32, ptr %t30, align 4
-  %t32 = mul nsw i32 17, %t31
-  %t33 = add nsw i32 %t29, %t32
-  %t34 = sext i32 0 to i64
-  %t35 = mul i64 %t34, 4
-  %t36 = getelementptr inbounds i8, ptr %v65, i64 %t35
-  %t37 = load i32, ptr %t36, align 4
-  %t38 = mul nsw i32 19, %t37
-  %t39 = add nsw i32 %t33, %t38
-  %t40 = sext i32 1 to i64
-  %t41 = mul i64 %t40, 4
-  %t42 = getelementptr inbounds i8, ptr %v65, i64 %t41
-  %t43 = load i32, ptr %t42, align 4
-  %t44 = mul nsw i32 23, %t43
-  %t45 = add nsw i32 %t39, %t44
-  %t46 = load i32, ptr %v66, align 4
-  %t47 = srem i32 %t46, 251
-  %t48 = mul nsw i32 29, %t47
-  %t49 = add nsw i32 %t45, %t48
-  ret i32 %t49
+  %t14 = load i32, ptr %v60, align 4
+  %t15 = getelementptr inbounds i8, ptr %v60, i64 4
+  %t16 = load i32, ptr %t15, align 4
+  %t17 = mul nsw i32 3, %t16
+  %t18 = add nsw i32 %t14, %t17
+  %t19 = getelementptr inbounds i8, ptr %v61, i64 4
+  %t20 = load i32, ptr %t19, align 4
+  %t21 = mul nsw i32 5, %t20
+  %t22 = add nsw i32 %t18, %t21
+  %t23 = load i32, ptr %v62, align 4
+  %t24 = mul nsw i32 7, %t23
+  %t25 = add nsw i32 %t22, %t24
+  %t26 = load i32, ptr %v63, align 4
+  %t27 = mul nsw i32 11, %t26
+  %t28 = add nsw i32 %t25, %t27
+  %t29 = load i32, ptr %v64, align 4
+  %t30 = mul nsw i32 13, %t29
+  %t31 = add nsw i32 %t28, %t30
+  %t32 = getelementptr inbounds i8, ptr %v64, i64 8
+  %t33 = load i32, ptr %t32, align 4
+  %t34 = mul nsw i32 17, %t33
+  %t35 = add nsw i32 %t31, %t34
+  %t36 = sext i32 0 to i64
+  %t37 = mul i64 %t36, 4
+  %t38 = getelementptr inbounds i8, ptr %v65, i64 %t37
+  %t39 = load i32, ptr %t38, align 4
+  %t40 = mul nsw i32 19, %t39
+  %t41 = add nsw i32 %t35, %t40
+  %t42 = sext i32 1 to i64
+  %t43 = mul i64 %t42, 4
+  %t44 = getelementptr inbounds i8, ptr %v65, i64 %t43
+  %t45 = load i32, ptr %t44, align 4
+  %t46 = mul nsw i32 23, %t45
+  %t47 = add nsw i32 %t41, %t46
+  %t48 = load i32, ptr %v66, align 4
+  %t49 = srem i32 %t48, 251
+  %t50 = mul nsw i32 29, %t49
+  %t51 = add nsw i32 %t47, %t50
+  ret i32 %t51
 }
 
 define linkonce_odr dso_local ptr @"??0any@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {

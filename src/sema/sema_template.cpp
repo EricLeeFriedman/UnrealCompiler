@@ -583,6 +583,26 @@ static bool subobject_of(Sema* s, u32 node, Env env, Subobject* at, u32 depth, b
     if (node == 0 || depth > kMaxPlaceSteps) return false;
     if (n.kind == NodeKind::Name) {
         TArg root = {};
+        // ("&A[2]" of a parameter that is a reference: in what it was given.)
+        if (n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::TemplateValueParam && n.extra == n.tok && find_binding(s, env.inst, n.ref, &root) &&
+            root.kind == ArgKind::Value && declared_reference(s, n.ref, 0) && (root.reserved == kArgVariable || root.reserved == kArgSubobject) &&
+            canonical_type(s, root.type).kind != TypeKind::Pointer) {
+            *at = {};
+            if (root.reserved == kArgSubobject) {
+                const u32 head = static_cast<u32>(root.value);
+                at->var = s->targs.data[head].value;
+                at->type = s->targs.data[head].type;
+                at->offset = s->targs.data[head + 1].value;
+                at->count = s->targs.data[head].reserved2;
+                for (u32 i = 0; i < at->count; ++i) at->steps[i] = s->targs.data[head + 3 + i];
+                return true;
+            }
+            at->var = root.value;
+            at->type = canonical_type(s, root.type).kind == TypeKind::LValueRef ? canonical_type(s, root.type).a : root.type;
+            if (has_specifier(s, static_cast<u32>(root.value), Kw::constexpr_)) at->type |= kQualConst;
+            return true;
+        }
+        root = {};
         if (!static_variable_arg(s, node, env, &root, true) || root.reserved != kArgVariable) return false;
         *at = {};
         at->var = root.value;
@@ -754,6 +774,21 @@ static bool constexpr_pointer_arg(Sema* s, u32 decl, TArg* out) {
     return true;
 }
 
+// The pointer to what `given`, the variable, element or member a reference parameter was given, names: as
+// "&x", "&om.y" and "&arr[0]" (which is "arr") are given.
+static TArg address_of_given(Sema* s, const TArg& given) {
+    TArg out = given;
+    out.type = type_pointer(s, canonical(s, given.type));
+    if (given.reserved == kArgSubobject) {
+        const u32 head = static_cast<u32>(given.value);
+        if (s->targs.data[head].reserved2 == 1 && s->targs.data[head + 3].reserved2 == 0 && s->targs.data[head + 3].value == 0) {
+            out.reserved = kArgVariable;
+            out.value = s->targs.data[head].value;
+        }
+    }
+    return out;
+}
+
 // A kArgSubobject given to template value parameter `param` of type `type`, as variable_arg takes a variable.
 static bool subobject_variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, QualType type, const TArg& in, TArg* out, Why* why) {
     *out = in;
@@ -766,7 +801,9 @@ static bool subobject_variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, con
     }
     const bool known = type != 0 && !is_unresolved(s, type);
     const bool array = !pointer && canonical_type(s, held).kind == TypeKind::Array;
-    if (known && canonical_type(s, type).kind == TypeKind::Pointer) {
+    // ("template <auto P>" given an array that is a member or an element decays as any array does.)
+    if (array && (!known || canonical_type(s, type).kind == TypeKind::Pointer)) type = known ? type : type_pointer(s, canonical(s, canonical_type(s, held).a));
+    if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Pointer) {
         if (!pointer && !array) {
             *why = Why::Substitution;
             return false;
@@ -804,11 +841,38 @@ static bool subobject_variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, con
     return convert_arg(s, tmpl, parent, param, bound, count, arg_of_value(s, v), out, why);
 }
 
+// A constant that is a pointer to a member function, "constexpr void (C::*F)() = &C::f;", given by
+// name: the function its initializer names, which the evaluator does not hold.
+static bool member_function_variable_arg(Sema* s, const TArg& in, TArg* out) {
+    const Parser* p = s->p;
+    const Type held = canonical_type(s, in.type);
+    const QualType value = held.kind == TypeKind::LValueRef ? held.a : in.type;
+    const Type member = canonical_type(s, value);
+    if (member.kind != TypeKind::MemberPointer || !(qt_quals(canonical(s, value)) & kQualConst) || canonical_type(s, member.a).kind != TypeKind::Function) return false;
+    const u32 var = static_cast<u32>(in.value);
+    const Decl& d = p->decls.data[var];
+    if (d.kind != DeclKind::Var || d.init == 0) return false;
+    u32 init = d.init;
+    const Node& n = p->nodes.data[init];
+    if (n.kind == NodeKind::InitList && n.first != 0 && p->nodes.data[n.first].next == 0) init = n.first;
+    if (!function_address_to(s, init, Env{static_cast<u32>(in.value >> 32), var}, canonical(s, member.a) & ~kQualMask, out, 0) || out->kind != ArgKind::Value ||
+        out->reserved != kArgFunction) {
+        return false;
+    }
+    // (The variable's type: "int (D::*F)() const = &B::g" holds B's function as a pointer into D.)
+    out->type = canonical(s, value) & ~kQualMask;
+    return true;
+}
+
 // A variable given to template value parameter `param` of type `type` (a kArgVariable): itself
 // for a reference or a pointer ("template <int* P>" given an array, "&a[0]"); for anything else
 // its value, as the expression that names it has.
 static bool variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, QualType type, const TArg& in, TArg* out, Why* why) {
     *out = in;
+    TArg function = {};
+    if (!declared_reference(s, param, type) && member_function_variable_arg(s, in, &function)) {
+        return convert_arg(s, tmpl, parent, param, bound, count, function, out, why);
+    }
     bool pointer = canonical_type(s, in.type).kind == TypeKind::Pointer;
     if (declared_reference(s, param, type)) {
         if (pointer) *out = dependent_arg(Why::Constant);  // (a reference to a pointer: not held)
@@ -1482,7 +1546,8 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                 }
                 return deduce_type(d, pt.a, at.a, depth + 1);
             }
-            if (at.kind != TypeKind::Array || (at.flags & kTypeIncomplete)) return false;
+            // (An array of no elements, "char[0]", is an extension: a "T[N]" with N 0 is no type where arguments are deduced.)
+            if (at.kind != TypeKind::Array || (at.flags & kTypeIncomplete) || at.b == 0) return false;
             if (!deduce_bound(d, pt.b, at.b)) return false;
             return deduce_type(d, pt.a, at.a, depth + 1);
         }
@@ -2648,7 +2713,9 @@ u32 param_constraint_word(const Sema* s, u32 param, u32* args, u32* args_end) {
     Tok last = tok_at(s, tok).kind;
     if (last == Tok::Greater || last == Tok::GreaterGreater) {
         u32 end = tok + 1;
-        int depth = 0;
+        // (The last '>' of "template <C<A>>", where the parameter has no name, closes the head too.)
+        const Tok after = tok_at(s, end).kind;
+        int depth = d.name == 0 && tok == d.tok && after != Tok::Comma && after != Tok::Equal && after != Tok::Ellipsis && angles_closed(tok_at(s, end)) == 0 ? -1 : 0;
         for (u32 steps = 0; tok > 0 && steps < 256; ++steps, --tok) {
             Tok k = tok_at(s, tok).kind;
             depth += static_cast<int>(angles_closed(tok_at(s, tok)));
@@ -2742,6 +2809,16 @@ static int param_order(Sema* s, QualType x, QualType y) {
     if (xr.kind == TypeKind::LValueRef || xr.kind == TypeKind::RValueRef) x = canonical(s, xr.a);
     const Type yr = type_of(s, y);
     if (yr.kind == TypeKind::LValueRef || yr.kind == TypeKind::RValueRef) y = canonical(s, yr.a);
+    // (Two references to a template parameter: the lvalue reference is the more specialized, else the one more
+    // qualified, [temp.deduct.partial]/9, "const T&" over "T&".)
+    const bool x_ref = xr.kind == TypeKind::LValueRef || xr.kind == TypeKind::RValueRef;
+    const bool y_ref = yr.kind == TypeKind::LValueRef || yr.kind == TypeKind::RValueRef;
+    if (x_ref && y_ref && type_of(s, x).kind == TypeKind::Param && type_of(s, y).kind == TypeKind::Param) {
+        if (xr.kind != yr.kind) return xr.kind == TypeKind::LValueRef ? -1 : 1;
+        const u32 xq = qt_quals(x);
+        const u32 yq = qt_quals(y);
+        if (xq != yq) return (xq & yq) == yq ? -1 : (xq & yq) == xq ? 1 : 0;
+    }
     return param_order_below(s, x, y, 0);
 }
 
@@ -2862,6 +2939,25 @@ static int guide_order(Sema* s, Type a, Type b, u32 argc) {
     return a_better ? 1 : -1;
 }
 
+// Parameter type `param` as deduction from `arg` makes it where it is still a member template's own parameter, "T",
+// "T&", "const T&" or "T&&": the argument's type so referred to. `param` itself where it is resolved; 0 where it is
+// unresolved some other way.
+static QualType as_deduced(Sema* s, QualType param, const Expr& arg) {
+    if (!is_unresolved(s, param)) return param;
+    const Type pt = canonical_type(s, param);
+    const bool ref = pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef;
+    const QualType bare = ref ? canonical(s, pt.a) : canonical(s, param);
+    if (type_of(s, bare).kind != TypeKind::Param || arg.type == 0 || is_unresolved(s, arg.type) || arg.is_list) return 0;
+    QualType from = canonical(s, arg.type);
+    if (!ref) {
+        const Type at = type_of(s, from);
+        if (at.kind == TypeKind::Array) from = type_pointer(s, at.a);
+        if (at.kind == TypeKind::Function) from = type_pointer(s, from);
+        return from & ~kQualMask;
+    }
+    return type_reference(s, from | qt_quals(bare), pt.kind == TypeKind::RValueRef && arg.category != kLvalue);
+}
+
 // Of two guides with their parameters deduced, which takes the arguments by better conversions, [over.match.best]/2.1: 1 if `a` does
 // ("span(array<T, N>&)" before "span(const array<T, N>&)" for an array that is not const; "G(T)" before "G(char)" for a double), -1 if
 // `b` does, else 0.
@@ -2869,7 +2965,10 @@ static int binding_order(Sema* s, const Type& a, const Type& b, const Expr* args
     bool a_better = false;
     bool b_better = false;
     for (u32 i = 0; i < argc && i < a.c && i < b.c; ++i) {
-        const int order = expr_conversion_order(s, args[i], s->type_lists.data[a.b + i], s->type_lists.data[b.b + i]);
+        const QualType x = as_deduced(s, s->type_lists.data[a.b + i], args[i]);
+        const QualType y = as_deduced(s, s->type_lists.data[b.b + i], args[i]);
+        if (x == 0 || y == 0) return 0;
+        const int order = expr_conversion_order(s, args[i], x, y);
         a_better = a_better || order > 0;
         b_better = b_better || order < 0;
     }
@@ -2971,6 +3070,12 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 for (u32 i = 0; i < argc && converts; ++i) {
                     if (args[i].type == 0) return 0;
                     converts = expr_converts(s, args[i], s->type_lists.data[ft.b + i]) != 0;
+                    // (The whole initializer, "S s{x};" taken first as a list: only for a std::initializer_list,
+                    // [over.match.list].)
+                    if (converts && args[i].list_whole) {
+                        const Type pt = canonical_type(s, s->type_lists.data[ft.b + i]);
+                        converts = initializer_list_element(s, pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef ? canonical(s, pt.a) : canonical(s, s->type_lists.data[ft.b + i])) != 0;
+                    }
                 }
                 if (!converts) continue;
                 QualType made = canonical(s, ft.a) & ~kQualMask;
@@ -3043,9 +3148,13 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             // (Only where a constructor of the class it makes takes the arguments: a constructor
             // template whose default template argument rules it out, std::tuple's
             // "tuple(_Tag, _This2&&, _Rest2&&...)" for an _Exact_args_t, is no guide.)
-            if (implicit != 0 && (canonical(s, implicit) & ~kQualMask) != guided && ctor_written.kind == TypeKind::Function &&
-                guide_order(s, ctor_written, guided_written, argc) > 0 && resolve_constructor(s, implicit, args, argc, false, false).kind == Overload::Chosen) {
-                return implicit;
+            // (How the arguments bind comes first: "S(T)" is better than a guide "S(const T*)" for an int*.)
+            if (implicit != 0 && (canonical(s, implicit) & ~kQualMask) != guided && ctor_written.kind == TypeKind::Function) {
+                const OverloadResult r = resolve_constructor(s, implicit, args, argc, false, false);
+                const QualType type = r.kind == Overload::Chosen && r.decl != 0 ? decl_type(s, r.decl, r.inst) : 0;
+                const Type ct = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+                const int binds = ct.kind == TypeKind::Function && guided_deduced.kind == TypeKind::Function ? binding_order(s, ct, guided_deduced, args, argc) : 0;
+                if (r.kind == Overload::Chosen && (binds > 0 || (binds == 0 && guide_order(s, ctor_written, guided_written, argc) > 0))) return implicit;
             }
         }
         if (guided != 0 && guided_guide == 0 && guided_written.kind != TypeKind::Function && guided_deduced.kind == TypeKind::Function) {
@@ -3078,6 +3187,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
     const u32* constructors = p->names.find((u64{scope} << 32) | kNameConstructor);
     QualType result = 0;
     Type result_type = {};
+    Type result_bound = {};
     u32 steps = 0;
     if (names != nullptr && constructors != nullptr && *constructors != 0) return 0;
     for (u32 x = constructors != nullptr ? *constructors : 0; x != 0; x = p->decls.data[x].prev_named) {
@@ -3276,15 +3386,45 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 if (refused) continue;
             }
         }
+        if (d.kind == DeclKind::FunctionTemplate && argc != 0) {
+            // (A constructor template whose own parameters rule the class's arguments out, "template <enable_if_t<
+            // is_allocator<A>::value, int> = 0> vector(size_type, const T&, const A&)", is no guide for them.)
+            const Type mt = canonical_type(s, made);
+            u32 def = 0;
+            u32 member_inst = 0;
+            u32 taken = 0;
+            Why why = Why::None;
+            if (mt.kind == TypeKind::Record && class_pattern(s, mt.a, mt.d, &def, &member_inst, &why) && def == p->scopes.data[scope].owner &&
+                deduce_call(s, x, member_inst, nullptr, 0, args, argc, &taken) == 0) {
+                continue;
+            }
+        }
+        // (The constructor's parameters as the class made has them, for which binds the arguments better.)
+        Type bound = {};
+        {
+            const Type mt = canonical_type(s, made);
+            u32 def = 0;
+            u32 member_inst = 0;
+            Why why = Why::None;
+            if (mt.kind == TypeKind::Record && class_pattern(s, mt.a, mt.d, &def, &member_inst, &why) && def == p->scopes.data[scope].owner) {
+                const QualType in_instance = decl_type(s, fn, member_inst);
+                if (in_instance != 0 && (d.kind == DeclKind::FunctionTemplate || !is_unresolved(s, in_instance))) bound = canonical_type(s, in_instance);
+            }
+        }
+        const int binds = bound.kind == TypeKind::Function && result_bound.kind == TypeKind::Function ? binding_order(s, bound, result_bound, args, argc) : 0;
         if (result != 0 && canonical(s, result) != canonical(s, made)) {
-            // ("TScopeLock(LockType*)" beside "TScopeLock(LockType&)", given a pointer: the
-            // first, the more specialized.)
-            int order = guide_order(s, ft, result_type, argc);
+            // ("S(T)" beside "S(const T*)", given an int*: the first, which adds no qualifier. Then, of two that bind
+            // alike, "TScopeLock(LockType*)" beside "TScopeLock(LockType&)" given a pointer: the first, the more
+            // specialized.)
+            const int order = binds != 0 ? binds : guide_order(s, ft, result_type, argc);
             if (order == 0) return 0;
             if (order < 0) continue;
+        } else if (result != 0 && binds < 0) {
+            continue;
         }
         result = made;
         result_type = ft;
+        result_bound = bound;
     }
     if (result == 0 && argc != 0 && steps == 0) {
         // No constructor declared: an aggregate's guide takes its bases and then its fields in
@@ -3704,6 +3844,7 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
     return true;
 }
 
+int requires_clause_holds(Sema* s, u32 tok, Env env) { return clause_holds(s, tok, env); }
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst) { return clause_holds(s, trailing_requires(s, fn), Env{inst, fn}); }
 bool has_trailing_requires(const Sema* s, u32 fn) { return trailing_requires(s, fn) != 0; }
 
@@ -3726,7 +3867,7 @@ static bool same_tokens(Sema* s, u32 a, u32 b, u32 n) {
 
 // The token after the constraint-expression of the requires-clause at `req`, primaries joined by "&&" and "||", or 0 if it is
 // not read so.
-static u32 clause_expression_end(const Sema* s, u32 req) {
+u32 clause_expression_end(const Sema* s, u32 req) {
     const u32 count = s->p->toks.count;
     u32 tok = req + 1;
     while (tok < count) {
@@ -4354,7 +4495,7 @@ static void normalize_function_constraints(Sema* s, u32 fn, const Deduction* own
         u32 less = 0;
         u32 args_end = 0;
         const u32 word = param_constraint_word(s, param, &less, &args_end);
-        u32 concept_tok = less != 0 ? less - 1 : p->decls.data[param].name == 0 ? p->decls.data[param].tok - 1 : param_token(s, param) - 1;
+        u32 concept_tok = less != 0 ? less - 1 : p->decls.data[param].name != 0 ? param_token(s, param) - 1 : p->decls.data[param].tok - (kw_at(s, p->decls.data[param].tok) == Kw::auto_ ? 1 : 0);
         if (less == 0 && tok_is(s, concept_tok, Tok::Ellipsis)) --concept_tok;
         const u32 concept_decl = word != ~0u ? named_concept(p, concept_tok < p->tok_ref.count ? p->tok_ref.data[concept_tok] : 0) : 0;
         if (concept_decl == 0) {
@@ -6262,6 +6403,35 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             TypeKind wanted_kind = type_of(s, wanted).kind;
             TypeKind given_kind = canonical_type(s, actual.type).kind;
             if (wanted_kind == TypeKind::Record && given_kind != TypeKind::Record) return 0;
+            // (Nor is a pointer or a pointer to a member deduced from what is neither: "W<int, T>*" given an "int B::*".)
+            if ((wanted_kind == TypeKind::Pointer || wanted_kind == TypeKind::MemberPointer) && written_count == 0 && names_undeduced(&d, param, 0)) {
+                const bool points = given_kind == wanted_kind || (wanted_kind == TypeKind::Pointer && (given_kind == TypeKind::Array || given_kind == TypeKind::Function));
+                const bool taken_elsewhere = given_kind == TypeKind::Record || given_kind == TypeKind::Closure || given_kind == TypeKind::LValueRef || given_kind == TypeKind::RValueRef;
+                if (!points && !taken_elsewhere && actual.type != 0 && !is_unresolved(s, actual.type)) return 0;
+                // (Nor a pointer to a pointer, to a member pointer, to an array or to a function from a pointer to
+                // another kind of thing: "U**" or "T C::**" given an "int (*)[3]".)
+                if (given_kind == wanted_kind) {
+                    const TypeKind inner_wanted = canonical_type(s, type_of(s, wanted).a).kind;
+                    const TypeKind inner_given = canonical_type(s, canonical_type(s, actual.type).a).kind;
+                    const bool compound = inner_wanted == TypeKind::Pointer || inner_wanted == TypeKind::MemberPointer || inner_wanted == TypeKind::Array ||
+                                          inner_wanted == TypeKind::Function;
+                    const bool concrete = inner_given == TypeKind::Builtin || inner_given == TypeKind::Enum || inner_given == TypeKind::Record ||
+                                          inner_given == TypeKind::Pointer || inner_given == TypeKind::MemberPointer || inner_given == TypeKind::Array ||
+                                          inner_given == TypeKind::Function;
+                    if (compound && concrete && inner_wanted != inner_given) return 0;
+                }
+                // (Or a pointer to a function from one to a function that is certainly another: "W<U, U> (*)(T)" given an
+                // "int (*)(char)".)
+                if (wanted_kind == TypeKind::Pointer && given_kind == TypeKind::Pointer && canonical_type(s, type_of(s, wanted).a).kind == TypeKind::Function &&
+                    canonical_type(s, canonical_type(s, actual.type).a).kind == TypeKind::Function && certainly_differs(s, type_of(s, wanted).a, canonical_type(s, actual.type).a, 0)) {
+                    return 0;
+                }
+                // (Or what points to a class from a pointer to what is none: "W<int, T>*" given an "int**".)
+                if (wanted_kind == TypeKind::Pointer && (given_kind == TypeKind::Pointer || given_kind == TypeKind::Array) && type_of(s, canonical(s, type_of(s, wanted).a)).kind == TypeKind::Record) {
+                    const TypeKind to = canonical_type(s, canonical_type(s, actual.type).a).kind;
+                    if (to == TypeKind::Builtin || to == TypeKind::Enum || to == TypeKind::Pointer || to == TypeKind::MemberPointer || to == TypeKind::Array || to == TypeKind::Function) return 0;
+                }
+            }
             // (A function, or a pointer to one or to a member that is one, from one that takes another number of parameters: "R (*)()"
             // given "int f(int*)". Neither with a pack, nor variadic.)
             {
@@ -7698,6 +7868,14 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
                 *out = given;
                 return true;
             }
+            // ("&R" of a parameter that is a reference: the address of what it was given.)
+            if (&operand != &address && operand.kind == NodeKind::Name && operand.ref != 0 && p->decls.data[operand.ref].kind == DeclKind::TemplateValueParam &&
+                operand.extra == operand.tok && find_binding(s, env.inst, operand.ref, &given) && given.kind == ArgKind::Value &&
+                (given.reserved == kArgVariable || given.reserved == kArgSubobject) && canonical_type(s, given.type).kind != TypeKind::Pointer &&
+                canonical_type(s, given.type).kind != TypeKind::LValueRef) {
+                *out = address_of_given(s, given);
+                return true;
+            }
         }
         // "Tester::template Apply", a template the qualifier's class has: given where a template is wanted.
         if (end - first >= 3 && kw_at(s, end - 2) == Kw::template_) {
@@ -8535,6 +8713,14 @@ static bool differs_in(Sema* s, QualType pattern, QualType given, u32 depth, boo
                     u32 least = 0;
                     for (u32 k = 0; k < written; ++k) least += s->targs.data[(pa.value >> 32) + k].kind != ArgKind::Expansion;
                     if (has < least || (least == written && has != written)) return true;
+                    // (And each written before the first "Ts...", against the one in its place: "V<W<T, T>>" given a
+                    // V<int>.)
+                    for (u32 k = 0; k < written && k < has; ++k) {
+                        const TArg& pe = s->targs.data[(pa.value >> 32) + k];
+                        const TArg& ge = s->targs.data[(ga.value >> 32) + k];
+                        if (pe.kind == ArgKind::Expansion) break;
+                        if (pe.kind == ArgKind::Type && ge.kind == ArgKind::Type && differs_in(s, pe.type, ge.type, depth + 1, true)) return true;
+                    }
                     continue;
                 }
                 // (Two numbers, "Vec<1, T>" given a Vec<2, float>: where both are small and not

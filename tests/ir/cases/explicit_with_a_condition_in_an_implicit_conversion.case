@@ -1,0 +1,7 @@
+// "explicit(condition)" on constructors and conversion functions, templates too: they convert implicitly only where the condition is false.
+template <bool X> struct S { explicit(X) operator int() const { return 7; } }; 
+template <bool X> struct T { template <class U> explicit(X) operator U() const { return U(9); } };
+struct A { explicit(false) operator int() const { return 3; } }; struct B { explicit(true) operator int() const { return 4; } };
+int g(int x) { return x; } int g(...) { return 100; }
+template <class C> int k() { return __is_convertible_to(C, int) + 2 * __is_constructible(int, C) + 4 * __is_assignable(int&, C); }
+int run() { S<false> s; int a = s; T<false> t; int b = t; A c; int d = c; int r = a + b + d; r = r * 8 + k<S<true>>(); r = r * 8 + k<S<false>>(); r = r * 8 + k<T<true>>(); r = r * 8 + k<T<false>>(); r = r * 8 + k<A>(); r = r * 8 + k<B>(); return r + g(S<true>()) + g(S<false>()) * 3; }

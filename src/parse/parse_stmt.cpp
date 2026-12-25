@@ -10,11 +10,17 @@ bool parse_declaration_statement(Parser* p) {
     u32 tok = p->pos;
     u64 first = p->decls.count;
     bool is_static_assert = at_kw(p, Kw::static_assert_);
+    const u32 asserts = p->static_asserts.count;
     bool ok = parse_declaration(p, DeclCtx::Block);
     // A static_assert declares nothing (an empty DeclStmt): what a lambda in it declares is the
     // lambda's own ("static_assert(!std::is_same<decltype(_Reason), EInvalidateWidgetReason>::value
     // || ...)" of SLATE_ADD_MEMBER_ATTRIBUTE_DEFINITION), not the block's.
     p->node = node_decls(p, tok, is_static_assert ? p->decls.count : first);
+    if (is_static_assert && p->static_asserts.count != asserts) {
+        Node& n = p->nodes.data[p->node];
+        n.op = 1;
+        n.ref = n.extra = p->static_asserts.count - 1;  // (after those of a lambda in its condition)
+    }
     return ok;
 }
 

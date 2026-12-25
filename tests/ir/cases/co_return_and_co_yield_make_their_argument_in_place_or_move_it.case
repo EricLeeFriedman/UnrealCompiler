@@ -1,0 +1,78 @@
+// "co_return {a, b};" and "co_yield T(a);" make the parameter of return_value and yield_value itself, as any call does, and
+// "co_return x;" takes a variable about to end as an rvalue.
+namespace std {
+using size_t = decltype(sizeof 0);
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> {
+  void* p = nullptr;
+  static coroutine_handle from_address(void* a) { coroutine_handle h; h.p = a; return h; }
+  void* address() const { return p; }
+};
+template <class P> struct coroutine_handle : coroutine_handle<> {
+  static coroutine_handle from_address(void* a) { coroutine_handle h; h.p = a; return h; }
+};
+struct suspend_never {
+  bool await_ready() noexcept { return true; }
+  void await_suspend(coroutine_handle<>) noexcept {}
+  void await_resume() noexcept {}
+};
+}  // namespace std
+int copies, moves, ends, sum;
+struct T {
+  int v;
+  T(int a) : v(a) {}
+  T(int a, int b) : v(a * 10 + b) {}
+  T(const T& o) : v(o.v) { ++copies; }
+  T(T&& o) : v(o.v) { o.v = 0; ++moves; }
+  ~T() { ++ends; }
+};
+struct Wide {
+  int v;
+  Wide(const T& t) : v(t.v + 1000) {}
+  Wide(T&& t) : v(t.v + 2000) {}
+};
+template <class A> struct Task {
+  struct promise_type {
+    Task get_return_object() { return {}; }
+    std::suspend_never initial_suspend() { return {}; }
+    std::suspend_never final_suspend() noexcept { return {}; }
+    void unhandled_exception() {}
+    std::suspend_never yield_value(A a) { sum = sum * 3 + a.v; return {}; }
+    void return_value(A a) { sum = sum * 3 + a.v; }
+  };
+};
+struct Kind {
+  struct promise_type {
+    Kind get_return_object() { return {}; }
+    std::suspend_never initial_suspend() { return {}; }
+    std::suspend_never final_suspend() noexcept { return {}; }
+    void unhandled_exception() {}
+    void return_value(const T&) { sum = sum * 3 + 1; }
+    void return_value(T&&) { sum = sum * 3 + 2; }
+  };
+};
+Task<T> list(int x) { co_yield {x, 1}; co_yield T(x); co_return {x, 2}; }
+Task<T> object() { co_return T(3); }
+Task<T> local() { T t(4); co_return t; }
+Task<T> parameter(T t) { co_return (t); }
+Task<T> other(T& t) { co_return t; }
+Task<Wide> converted() { T t(5); co_return t; }
+Task<Wide> not_ending() { static T t(6); co_return t; }
+Kind local_kind() { T t(7); co_return t; }
+Kind reference_kind(T& t) { co_return t; }
+Kind rvalue_kind(T&& t) { co_return t; }
+Kind const_kind() { const T t(8); co_return t; }
+int counted() { int all = copies * 100 + moves * 10 + ends; copies = moves = ends = 0; return all; }
+int run() {
+  T t(9);
+  int r = 0;
+  list(1); r = r * 7 + counted();
+  object(); r = r * 7 + counted();
+  local(); r = r * 7 + counted();
+  parameter(T(2)); r = r * 7 + counted();
+  other(t); r = r * 7 + counted();
+  converted(); not_ending(); r = r * 7 + counted();
+  local_kind(); reference_kind(t); rvalue_kind(static_cast<T&&>(t)); const_kind();
+  return r % 100003 + sum % 100019;
+}

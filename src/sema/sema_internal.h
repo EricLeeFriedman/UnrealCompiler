@@ -875,6 +875,8 @@ bool body_fold_use(Typer* t, u32 fold_node, FoldUse* out);
 // A requires-expression written in the body `t` types ("if constexpr (requires { m.f(); })"):
 // whether every requirement holds there, as far as that is certain: 1, 0, or -1.
 int body_requires(Typer* t, u32 node);
+// Whether the constraint of a nested requirement holds where the names it has are what `env` says: 1, 0, or -1.
+int nested_requirement_holds(Sema* s, u32 node, Env env);
 // A declaration's type read now, not remembered: for one whose type depends on what is bound
 // for this reading (a lambda's "auto" parameters, through Sema::pack_subs).
 QualType decl_type_fresh(Sema* s, u32 decl, u32 inst);

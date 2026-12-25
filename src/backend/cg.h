@@ -380,6 +380,7 @@ inline bool is_vector(FnCg* c, TypeId t) { return c->m->types.data[t].kind == TY
 // ---- analysis (cg_analyze.cpp) --------------------------------------------------------------------
 
 void analyze(FnCg* c);
+void drop_address_casts(FnCg* c);  // an address and the number that it is become one value
 // The operand whose register an instruction would like for its result.
 Operand first_operand(FnCg* c, const Inst& inst);
 // Whether the result is made in the register of the first operand: any other costs a move.
@@ -604,6 +605,7 @@ enum : u8 { FL_ONE = 0, FL_AND, FL_OR };
 UC_ASSERT_PLAIN_DATA(Flags);
 Flags gen_compare(FnCg* c, const Inst& cmp);     // the operands' uses are consumed
 Flags fp_compare_flags(FnCg* c, u32 predicate, u32 size, Reg x, Reg y);  // of two floats or doubles in registers
+bool in_flags(const FnCg* c, Operand o);  // whether what came before leaves the answer of condition `o` in the flags
 Flags gen_condition(FnCg* c, Operand o);         // an i1: the deferred compare it is, or a test of its bit
 void flags_to_reg(FnCg* c, Flags fl, Reg to);    // 0 or 1 in 32 bits; `to` is not SCRATCH
 void jump_if(FnCg* c, Flags fl, bool when, u32 target);

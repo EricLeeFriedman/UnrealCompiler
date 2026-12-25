@@ -398,6 +398,18 @@ void widen_loads(FnCg* c) {
     temp_end(temp);
 }
 
+// What `o` is, if that is an address made a number or a number made an address: the one or the other before that.
+Operand without_address_cast(const FnCg* c, Operand o) {
+    while (is_value(o)) {
+        const Inst& inst = c->insts[op_payload(o) - 1];
+        const bool same = (inst.op == OP_PTRTOINT && inst.type == T_I64 && inst.b == T_PTR) || (inst.op == OP_INTTOPTR && inst.type == T_PTR && inst.b == T_I64);
+        // (What is in the frame has an address of its own kind.)
+        if (!same || !is_value(inst.a) || c->insts[op_payload(inst.a) - 1].op == OP_ALLOCA) break;
+        o = inst.a;
+    }
+    return o;
+}
+
 // The processor takes a shift's distance modulo 32, or 64, and `bt` its bit, so what cuts it to that is not needed.
 void drop_shift_masks(FnCg* c) {
     for (u32 i = c->f->arg_count; i < c->f->inst_count; i++) {
@@ -1093,8 +1105,24 @@ bool used_from_memory(const Analysis* an, u32 i, u32 written) {
     }
 }
 
+// The compare that asks if what instruction `by` makes is zero, when the jump after store `at` depends on that alone and nothing comes
+// between the two; or 0.
+u32 zero_asked_after(FnCg* c, u32 by, u32 at) {
+    const Inst& jump = terminator(c, c->block_of[at]);
+    if (jump.op != OP_CONDBR || jump.b == jump.type || !is_value(jump.a)) return 0;
+    const u32 asked = op_payload(jump.a) - 1;
+    const Inst& compare = inst_at(c, asked);
+    i64 zero = 1;
+    if (compare.op != OP_ICMP || (compare.sub != P_EQ && compare.sub != P_NE) || compare.a != op_value(by + 1) || !const_int(c, compare.b, compare.type, &zero) || zero != 0) return 0;
+    if (c->values[asked].uses != 1 || (c->values[asked].flags & VF_CROSS)) return 0;
+    for (u32 i = at + 1; &inst_at(c, i) != &jump; i++) {
+        if (i != asked && !(c->values[i].flags & VF_DEAD)) return 0;
+    }
+    return asked;
+}
+
 // Whether store `at` writes back what was there with something added, or the like, which one instruction does; and marks it
-// and the load. (Nothing between the load and the store writes memory.)
+// and the load, and the jump's question if what is left is zero, which that instruction answers. (Nothing between the load and the store writes memory.)
 void find_update(Analysis* an, u32 at) {
     FnCg* c = an->c;
     const Inst& store = inst_at(c, at);
@@ -1103,7 +1131,9 @@ void find_update(Analysis* an, u32 at) {
     const Inst& made = inst_at(c, by);
     if (made.op != OP_ADD && made.op != OP_SUB && made.op != OP_AND && made.op != OP_OR && made.op != OP_XOR) return;
     const u32 bits = type_info(c, made.type).bits;
-    if (is_vector(c, made.type) || (bits != 8 && bits != 16 && bits != 32 && bits != 64) || c->values[by].uses != 1 || (c->values[by].flags & VF_CROSS)) return;
+    if (is_vector(c, made.type) || (bits != 8 && bits != 16 && bits != 32 && bits != 64) || (c->values[by].flags & VF_CROSS)) return;
+    const u32 asked = c->values[by].uses == 2 && made.op != OP_XOR ? zero_asked_after(c, by, at) : 0;
+    if (c->values[by].uses != 1 && !asked) return;
     for (const Operand o : {made.a, made.op == OP_SUB ? made.a : made.b}) {
         if (!is_value(o)) continue;
         const u32 from = op_payload(o) - 1;
@@ -1115,6 +1145,7 @@ void find_update(Analysis* an, u32 at) {
         if (written) continue;
         c->values[by].flags |= VF_DEFERRED;
         c->values[from].flags |= VF_DEFERRED;
+        if (asked) c->values[asked].flags |= VF_DEFERRED;
         an->only_user[by] = at;  // (which may have been another that is dropped)
         an->only_user[from] = by;
         return;
@@ -1600,6 +1631,60 @@ void find_clean_flags(FnCg* c) {
 
 }  // namespace
 
+// "n - 1 == 0" is asked of the difference, which that instruction answers, not as "n == 1", where the difference is made before it.
+void ask_for_zero(FnCg* c) {
+    constexpr u32 FAR_BACK = 8;
+    for (u32 i = c->f->arg_count; i < c->f->inst_count; i++) {
+        Inst& compare = const_cast<Inst&>(c->insts[i]);
+        i64 is = 0, added = 0;
+        if (compare.op != OP_ICMP || (compare.sub != P_EQ && compare.sub != P_NE) || !is_value(compare.a) || is_vector(c, compare.type) || !const_int(c, compare.b, compare.type, &is) || is == 0) continue;
+        const u32 bits = type_info(c, compare.type).bits, first = max_of(c->blocks[c->block_of[i]].first_inst, i > FAR_BACK ? i - FAR_BACK : 0);
+        for (u32 k = i; k-- > first;) {
+            const Inst& sum = c->insts[k];
+            if (sum.op != OP_ADD || sum.a != compare.a || sum.type != compare.type || !const_int(c, sum.b, sum.type, &added) || bits > 64 || (static_cast<u64>(is) + static_cast<u64>(added)) << (64 - bits)) continue;
+            compare.a = op_value(k + 1);
+            compare.b = op_imm(0);
+            break;
+        }
+    }
+}
+
+// An address less a number is one subtraction, not the number's negative added.
+void subtract_from_addresses(FnCg* c) {
+    for (u32 i = c->f->arg_count; i < c->f->inst_count; i++) {
+        Inst& sum = const_cast<Inst&>(c->insts[i]);
+        if (sum.op != OP_PTRADD || sum.type != T_I64 || !is_value(sum.a) || !is_value(sum.b) || c->insts[op_payload(sum.a) - 1].op == OP_ALLOCA) continue;
+        const Inst& less = c->insts[op_payload(sum.b) - 1];
+        i64 zero = 1;
+        if (less.op != OP_SUB || less.type != T_I64 || !const_int(c, less.a, T_I64, &zero) || zero != 0 || !is_value(less.b) || !in_one_part(c, op_payload(less.b) - 1, i)) continue;
+        const Operand by = less.b;
+        sum.op = OP_SUB;
+        sum.b = by;
+        sum.flags = 0;
+    }
+}
+
+// An address and the number that it is are one value with one register.
+void drop_address_casts(FnCg* c) {
+    const u32 n = c->f->inst_count;
+    u32 first = c->f->arg_count;
+    while (first < n && without_address_cast(c, op_value(first + 1)) == op_value(first + 1)) first++;
+    if (first == n) return;
+    Temp temp = temp_begin(c->scratch);
+    Array<Operand*> slots = {};
+    slots.init(c->scratch);
+    for (u32 i = c->f->arg_count; i < n; i++) {
+        slots.clear();
+        inst_operand_slots(c->m, c->extra, const_cast<Inst*>(&c->insts[i]), &slots);
+        for (Operand* slot : slots) {
+            const Operand of = without_address_cast(c, *slot);
+            // (In another part of the function it would be in the frame.)
+            if (of != *slot && in_one_part(c, op_payload(of) - 1, i)) *slot = of;
+        }
+    }
+    temp_end(temp);
+}
+
 Operand first_operand(FnCg* c, const Inst& inst) {
     // (Lanes are chosen over those of the second.)
     if (inst.op == OP_SELECT) return c->extra[inst.b + is_vector(c, inst.type)];
@@ -1664,10 +1749,13 @@ void analyze(FnCg* c) {
     find_clean_flags(c);
     drop_names(c);
     find_half_products(c);
+    ask_for_zero(c);
     order_blocks(c);
     find_loops(&an);
     if (c->f->personality) find_parts(c);
     if (c->failed) return;
+    if (c->f->personality) drop_address_casts(c);
+    subtract_from_addresses(c);
     drop_widening(c);
     widen_loads(c);
     drop_shift_masks(c);

@@ -759,11 +759,19 @@ Flags gen_compare(FnCg* c, const Inst& cmp) {
     return one(int_cond(predicate));
 }
 
+bool in_flags(const FnCg* c, Operand o) {
+    if (!is_value(o)) return false;
+    const u32 at = op_payload(o) - 1;
+    if (!(c->values[at].flags & VF_DEFERRED)) return false;
+    return c->insts[at].op == OP_EXTRACTVALUE || (c->asked == at + 1 && c->block_of[at] == c->block);
+}
+
 Flags gen_condition(FnCg* c, Operand o) {
     if (is_value(o)) {
         Value* v = value_of(c, o);
         if (v->flags & VF_DEFERRED) {
             v->uses = 0;
+            if (in_flags(c, o) && c->asked == op_payload(o)) return one(c->asked_if);
             const Inst& made = c->insts[op_payload(o) - 1];
             return made.op == OP_EXTRACTVALUE ? one(CC_E) : gen_compare(c, made);  // (what the cmpxchg before it left in the flags)
         }

@@ -1092,7 +1092,7 @@ void gen_condbr(FnCg* c, const Inst& inst) {
     else if (const u32 other = pass_block(c, no); other != no && other != yes) no = other;
     else if (other != no) c->block_flags[no] &= static_cast<u8>(~BF_PASSED);
     // (Nothing is to be done on the way past a block, but what is written before the jump may be needed there.)
-    const bool in_flags = is_deferred(c, inst.a, OP_EXTRACTVALUE);
+    const bool asked = in_flags(c, inst.a);
     const bool yes_moves = yes == ways[1] && edge_has_moves(c, yes), no_moves = no == ways[0] && edge_has_moves(c, no);
     // Back to the start of a loop: one jump, with the moves before it, and before the compare when that
     // does not mind (a processor takes a compare and the jump after it as one).
@@ -1100,7 +1100,7 @@ void gen_condbr(FnCg* c, const Inst& inst) {
         u32 to = when ? yes : no, other = when ? no : yes;
         u32 written = 0;
         if (!(when ? yes_moves : no_moves) || c->position[to] > c->at || !moves_before_jump(c, to, ways[!when], &written)) continue;
-        bool first = !in_flags && reads_no_phi(c, inst.a, to) && !(variables_read(c, inst.a) & written);
+        bool first = !asked && reads_no_phi(c, inst.a, to) && !(variables_read(c, inst.a) & written);
         if (first) gen_edge(c, to);
         Flags fl = gen_condition(c, inst.a);
         if (!first) gen_edge(c, to, true);
@@ -1114,7 +1114,7 @@ void gen_condbr(FnCg* c, const Inst& inst) {
         const u32 to = when ? yes : no, other = when ? no : yes;
         u32 written = 0;
         if (!(when ? yes_moves : no_moves) || to == next || c->position[to] <= c->at || !sets_before_jump(c, to, ways[!when], &written)) continue;
-        const bool first = !in_flags && !(variables_read(c, inst.a) & written);
+        const bool first = !asked && !(variables_read(c, inst.a) & written);
         if (first) gen_edge(c, to);
         const Flags fl = gen_condition(c, inst.a);
         if (!first) gen_edge(c, to, true);
@@ -2112,6 +2112,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     c.outgoing = c.frame_size = outgoing_size(&c);
     // A naked function is its assembly and nothing else, which has a stack frame if it wants one.
     bool naked = m->fn_attrs[m->symbols[c.f->symbol].attrs].flags & FA_NAKED;
+    if (!c.f->personality) drop_address_casts(&c);  // (else once it is known which part of the function each is in)
     if (!naked && !keeps_variables(&c)) find_early_ways(&c);
     analyze(&c);
     const u32 steps = c.forwards_arguments ? count_steps(&c) : 0;

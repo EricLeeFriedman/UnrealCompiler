@@ -529,7 +529,9 @@ Mem segment_of(Mem m, u16 flags) {
 }
 
 Mem data_address(FnCg* c, Operand o, u16 flags) {
-    Mem m = use_address(c, o);
+    i32 at = 0;  // (in the thread's block: always one of the first bytes)
+    const bool fixed = (flags & (MEM_GS | MEM_FS)) && !is_value(o) && const_i32(c, o, T_PTR, &at);
+    Mem m = fixed ? mem_base(NO_REG, at) : use_address(c, o);
     if (flags & (MEM_GS | MEM_FS)) {
         if (m.kind != MEM_BASE) {
             Reg r = take_g(c);
@@ -621,6 +623,13 @@ void gen_update(FnCg* c, const Inst& store, const Inst& made) {
     if (!const_i32(c, by, store.type, &imm)) alu_mr(&c->a, op, size, m, use_reg(c, by, store.type));
     else if (op == ALU_XOR && imm == -1) unary_m(&c->a, UN_NOT, size, m);
     else alu_short_mi(&c->a, op, size, m, imm);
+    // (The jump asks if that leaves zero.)
+    if (value_of(c, store.a)->uses == 2) {
+        const u32 asked = op_payload(terminator(c, c->block).a);
+        c->asked = asked;
+        c->asked_at = asm_at(&c->a);
+        c->asked_if = c->insts[asked - 1].sub == P_EQ ? CC_E : CC_NE;
+    }
     value_of(c, store.a)->uses = 0;
     consume(c, loaded);
     consume(c, by);

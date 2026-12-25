@@ -372,6 +372,8 @@ void sort_uses(Registers* r, Slice<const VarUse> uses) {
     r->uses = sorted;
 }
 
+}  // namespace
+
 // Which of the lendable registers the code for an instruction may use without asking for them: all, if it is a call
 // or done with one; those the processor or the code generator names; or none. (Not asked about plain calls.)
 u32 registers_named(FnCg* c, const Inst& inst) {
@@ -436,6 +438,8 @@ u32 registers_named(FnCg* c, const Inst& inst) {
     if (from.kind == TY_VECTOR) return vector_asks_first(c, inst) ? 0 : LENT;
     return from.cls == C_MEM || from.kind == TY_HALF ? LENT : 0;
 }
+
+namespace {
 
 // By position: the registers of temporaries that variables may have there. (What is left is enough for
 // any instruction in such a block; where one needs more after all, the function is made again with fewer lent in that block, and then with none.)

@@ -150,7 +150,7 @@ i32 slot_alloc(FnCg* c, u32 size) {
 // Free after this instruction. (Not in a function that calls setjmp: what was there when it was
 // called must still be there when it returns again.)
 void slot_free(FnCg* c, i32 slot, u32 size) {
-    if (!c->returns_twice && !is_incoming(slot)) c->dead_slots[size > 8].push(slot);
+    if (!c->returns_twice && slot >= 0) c->dead_slots[size > 8].push(slot);
 }
 
 }  // namespace
@@ -185,9 +185,112 @@ bool more_xmms(FnCg* c) {
     return true;
 }
 
-// A value in a temporary register moves to memory: nothing to do when it is there already.
+// Whether instruction `i` leaves what a load has read as it was.
+bool leaves_memory(FnCg* c, u32 i) {
+    const Inst& inst = c->insts[i];
+    if (inst.op == OP_LOAD) return !(inst.flags & (MEM_VOLATILE | MEM_ORDER));
+    if (inst.op >= OP_ADD && inst.op <= OP_BITCAST) return true;
+    switch (inst.op) {
+        case OP_GEP: case OP_PTRADD: case OP_ICMP: case OP_FCMP: case OP_SELECT: case OP_EXTRACTELEMENT: case OP_INSERTELEMENT: case OP_SHUFFLEVECTOR: return true;
+        case OP_CALL: break;
+        default: return false;
+    }
+    const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
+    const u32 which = called_intrinsic(c, call);
+    if (!which || (intrinsic_lane_kind(which) == LN_NONE && intrinsic_x86_registers(which) == ~0u)) return false;
+    const CallArg* args = reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS);
+    for (u32 k = 0; k < call->arg_count; k++) {
+        if (type_info(c, args[k].type).kind == TY_PTR) return false;
+    }
+    return true;
+}
+
+// Whether variable `var`, which is in its register now, can stay there until after instruction `last` of this block. Then it does.
+bool stays_in_home(FnCg* c, u32 var, u32 last) {
+    if (!c->piece_heads) return false;
+    VarPiece* own = nullptr;
+    for (u32 k = c->piece_heads[c->at]; k; k = c->pieces[k].next) {
+        VarPiece* piece = &c->pieces[k];
+        if (c->vars[piece->var].reg != c->vars[var].reg) continue;
+        if (piece->way) return false;
+        if (piece->var == var && piece->first <= c->inst && c->inst <= piece->last) own = piece;
+        else if (piece->first <= last + 1 && piece->last >= c->inst) return false;
+    }
+    if (own) own->last = max_of(own->last, last + 1);
+    return own != nullptr;
+}
+
+// The same for value `i`, which is no variable, as an argument of a function that is one block. No other value gets its register in this
+// block any more then.
+bool stays_in_temporary(FnCg* c, u32 i, u32 last) {
+    constexpr int ENOUGH = 4;  // general registers for the other temporaries
+    const Reg r = c->values[i].reg;
+    if (r == NO_REG || c->owner[r] != i + 1 || !(TEMP_GPRS & reg_bit(r)) || (c->lent && (c->lent[c->at] & reg_bit(r)))) return false;
+    if ((c->temps & reg_bit(r)) && std::popcount(c->temps & TEMP_GPRS) <= ENOUGH) return false;
+    for (u32 k = c->inst; k <= last; k++) {
+        if (registers_named(c, c->insts[k]) & reg_bit(r)) return false;
+    }
+    c->temps &= ~reg_bit(r);
+    return true;
+}
+
+// Whether the address `o` can be used up to instruction `last` of this block, and is no more than a register, a symbol or a place in the
+// frame, and a distance.
+bool simple_address(FnCg* c, Operand o, u32 last, Mem* out) {
+    i32 disp = 0;
+    while (is_value(o)) {
+        const Value& v = *value_of(c, o);
+        if ((v.flags & VF_FOLDED) || ((v.flags & VF_LAZY) && v.var)) {
+            const Fold fold = c->folds[v.var];
+            const i64 sum = i64{disp} + fold.disp;
+            if (fold.index || sum != static_cast<i32>(sum)) return false;
+            disp = static_cast<i32>(sum);
+            o = fold.base;
+            continue;
+        }
+        if (v.flags & VF_LAZY) {
+            if (is_incoming(v.slot)) return false;
+            *out = mem_plus(frame_mem(c, v.slot), disp);
+            return true;
+        }
+        const Reg r = home_reg(c, &v);
+        *out = mem_base(r != NO_REG ? r : v.reg, disp);
+        return r != NO_REG ? stays_in_home(c, v.var, last) : stays_in_temporary(c, op_payload(o) - 1, last);
+    }
+    if (op_kind(o) != OPK_GLOBAL || !symbol_is_plain(c, op_payload(o))) return false;
+    *out = mem_ref(ref_make(REF_SYMBOL, op_payload(o)), disp);
+    return true;
+}
+
+// Whether value `i`, a number or vector that this block has loaded, can be read again from where that was until its last use.
+bool is_still_there(FnCg* c, u32 i, LoadedFrom* out) {
+    const Value& v = c->values[i];
+    if (v.cls != C_XMM || (v.flags & VF_CROSS) || !c->last_use || c->returns_twice || (v.size != 4 && v.size != 8 && v.size != 16)) return false;
+    i32 at = 0;
+    const Operand twice = v.size == 16 ? loaded_twice(c, c->insts[i], &at) : 0;
+    const Inst& load = c->insts[twice ? op_payload(twice) - 1 : i];
+    if (load.op != OP_LOAD || (load.flags & (MEM_VOLATILE | MEM_ORDER | MEM_GS | MEM_FS))) return false;
+    if (type_info(c, load.type).store != v.size) return false;
+    const u32 last = c->last_use[i];
+    if (last < c->inst || last - i > 4 * LOOK_AHEAD) return false;
+    for (u32 k = i + 1; k <= last; k++) {
+        if (!leaves_memory(c, k) && !(k == last && c->insts[k].op == OP_STORE)) return false;
+    }
+    // (Asked last: its register is kept then.)
+    if (!simple_address(c, load.a, last, &out->m)) return false;
+    out->m = mem_plus(out->m, at);
+    out->aligned = !twice && is_aligned_16(c, load);
+    out->twice = twice != 0;
+    return true;
+}
+
+// A value in a temporary register moves to memory: nothing to do when it is there already, or still where it was loaded from.
 void spill(FnCg* c, Reg r) {
     Value* v = &c->values[c->owner[r] - 1];
+    if (LoadedFrom from = {}; !(v->flags & VF_IN_MEM) && v->slot == NO_SLOT && is_still_there(c, c->owner[r] - 1, &from)) {
+        v->slot = loaded_slot(c->loaded_from.push(from));
+        v->flags |= VF_IN_MEM;
+    }
     if (!(v->flags & VF_IN_MEM)) {
         if (v->slot == NO_SLOT) v->slot = slot_alloc(c, v->size);
         x_store(&c->a, v->size, frame_mem(c, v->slot), r);
@@ -226,7 +329,8 @@ u32 used_last(FnCg* c, u32 set) {
     // (One that is in memory already need not be written.)
     for (u32 k = left; k; k &= k - 1) {
         const u32 r = static_cast<u32>(std::countr_zero(k));
-        if (c->values[c->owner[r] - 1].flags & VF_IN_MEM) return 1u << r;
+        LoadedFrom from = {};
+        if ((c->values[c->owner[r] - 1].flags & VF_IN_MEM) || is_still_there(c, c->owner[r] - 1, &from)) return 1u << r;
     }
     return left & (0u - left);
 }
@@ -435,7 +539,9 @@ void peek_to(FnCg* c, Reg to, Operand o, TypeId t) {
         } else if (home != NO_REG) {
             move_reg(c, v->cls, v->size, to, home);
         } else if (v->flags & VF_IN_MEM) {
-            x_load(a, v->size, to, frame_mem(c, v->slot));
+            const Mem from = frame_mem(c, v->slot);
+            if (is_loaded_again(v->slot) && c->loaded_from.data[NO_SLOT - 1 - v->slot].twice) x_rm(a, X_MOVDDUP, to, from);
+            else x_load(a, v->size, to, from);
         } else {
             cg_fail(c, "a value that is used before it is made (instruction %u)", op_payload(o) - 1);
         }
@@ -2127,6 +2233,7 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
         c.dead_slots[k].init(c.scratch);
     }
     c.aliases.init(c.scratch);
+    c.loaded_from.init(c.scratch);
     c.operands.init(c.scratch);
     c.epilogue_fields.init(c.scratch);
     c.parts.init(c.scratch);

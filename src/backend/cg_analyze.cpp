@@ -1466,7 +1466,7 @@ void find_live_ranges(Analysis* an) {
         add(from, c->position[c->block_of[from]], true);
     }
     // By instruction: where a temporary, which is a value without a variable, is used last.
-    u32* last_use = an->exact && c->vars.count > 1 ? push_array_zero<u32>(c->scratch, c->f->inst_count) : nullptr;
+    u32* last_use = an->exact ? push_array_zero<u32>(c->scratch, c->f->inst_count) : nullptr;
     // The use of a folded address is a use of its parts.
     auto use = [&](auto& self, Operand o, u32 position, u32 at, u32 other) -> void {
         if (!is_value(o)) return;
@@ -1529,7 +1529,7 @@ void find_live_ranges(Analysis* an) {
         }
     }
     c->last_use = last_use;
-    if (last_use) count_temporaries(c, last_use);
+    if (last_use && c->vars.count > 1) count_temporaries(c, last_use);
     // Live around the loops it is used in: a value made before a loop and used in it lives to the
     // loop's end; what a variable of the program holds may come from any round of any loop it is in.
     for (u32 n = 1; n < c->vars.count; n++) {

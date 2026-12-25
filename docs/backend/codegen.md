@@ -246,7 +246,8 @@ register, also where a variable has it in this block, if none has before the cal
 the value goes to memory that is not used for the longest time (`used_last`, up to 48 instructions ahead). For vectors
 and floating point there are only five such registers, so a block that puts values in memory again and again, or one
 in a loop, gets a callee-saved one more each time (`more_xmms`); and a value that is in memory is read from there by
-the instruction that uses it when no register is free.
+the instruction that uses it when no register is free. A number or vector that the block has loaded is not written to the frame at all when
+nothing can have been stored since and the address is still in its register: it is read again from where it was (`is_still_there`).
 
 **Generated twice.** A function in which registers that were lent to values turn out to be missing is generated again, with fewer
 lent, from instructions the first time has changed already. So what the analysis changes has to give the same code when it is run on

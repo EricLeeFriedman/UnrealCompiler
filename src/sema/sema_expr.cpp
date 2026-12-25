@@ -5562,6 +5562,29 @@ static void report_enclosing_local(Typer* t, const Node& n, u32 decl) {
     }
 }
 
+// From an opening bracket: the token of the bracket that closes it, or `end`.
+static u32 closing_bracket(Sema* s, u32 t, u32 end) {
+    u32 depth = 0;
+    for (; t < end; ++t) {
+        switch (tok_at(s, t).kind) {
+            case Tok::LParen: case Tok::LSquare: case Tok::LBrace: ++depth; break;
+            case Tok::RParen: case Tok::RSquare: case Tok::RBrace:
+                if (--depth == 0) return t;
+                break;
+            default: break;
+        }
+    }
+    return end;
+}
+
+// Whether the token is written in the lambda. (Typer::lambdas has one that is not around the other where a call in the one
+// asks for the return type of the other, whose body is then typed.)
+static bool token_in_lambda(Sema* s, u32 lambda, u32 tok) {
+    const Node& n = s->p->nodes.data[lambda];
+    if (tok < n.tok || n.last == 0) return tok >= n.tok;
+    return tok <= closing_bracket(s, s->p->nodes.data[n.last].tok, s->p->toks.count);
+}
+
 // A local variable or parameter used in a lambda declared inside its scope that neither names
 // it in its captures nor has a capture default ([expr.prim.lambda.capture]/7). Not one that
 // may be usable in a constant expression (const, constexpr, a reference), which needs no capture.
@@ -5576,7 +5599,7 @@ static void report_uncaptured(Typer* t, const Node& n, u32 decl) {
     for (u32 i = t->lambda_count; i > 0 && captured_by_all; --i) {
         const u32 lambda = t->lambdas[i - 1];
         if (d.tok > p->nodes.data[lambda].tok) break;  // declared inside it
-        captured_by_all = capture_mode(s, lambda, d.name) != 0;
+        captured_by_all = capture_mode(s, lambda, d.name) != 0 || !token_in_lambda(s, lambda, n.tok);
     }
     if (captured_by_all || in_unevaluated_words(s, n.tok)) return;
     if (d.kind == DeclKind::Var && (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::thread_local_) ||
@@ -20378,21 +20401,6 @@ static void report_member_name_in_two_bases(Sema* s, const Typer* t, const Node&
     if (scope != 0 && (p->scopes.data[scope].kind != ScopeKind::Class || p->scopes.data[scope].owner == t->cls)) return;
     const Type self = canonical_type(s, t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0));
     if (self.kind == TypeKind::Record && member_in_unrelated_bases(s, self.a, self.d, name.ident)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberInTwoBases);
-}
-
-// From an opening bracket: the token of the bracket that closes it, or `end`.
-static u32 closing_bracket(Sema* s, u32 t, u32 end) {
-    u32 depth = 0;
-    for (; t < end; ++t) {
-        switch (tok_at(s, t).kind) {
-            case Tok::LParen: case Tok::LSquare: case Tok::LBrace: ++depth; break;
-            case Tok::RParen: case Tok::RSquare: case Tok::RBrace:
-                if (--depth == 0) return t;
-                break;
-            default: break;
-        }
-    }
-    return end;
 }
 
 // An expression that stands where no other is typed around it, or a list of them, "(a, b)" or "{a, b}".

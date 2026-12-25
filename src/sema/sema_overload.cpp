@@ -2187,6 +2187,8 @@ static bool only_explicit_list_constructors(Sema* s, QualType cls, const Expr& g
     u32 env = 0;
     Why why = Why::None;
     if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+    // (An object that converts itself to the class, or to one derived from it, is then copied or moved.)
+    if (argc == 1 && canonical_type(s, given.type).kind == TypeKind::Record && expr_converts(s, given, canonical(s, cls) & ~kQualMask) != 0) return false;
     InheritedBase bases[kMaxInheritedBases] = {};
     u32 levels = 0;
     if (inherits_constructors(s, def) && !inherited_bases(s, def, env, bases, &levels, &why)) return false;

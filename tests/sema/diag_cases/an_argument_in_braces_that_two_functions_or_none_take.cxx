@@ -22,6 +22,19 @@ struct Base {
 };
 struct Aggregate : Base {};
 
+struct Self {
+    Self(const Self&);
+    explicit Self(std::initializer_list<int>);
+};
+struct GivesReference {
+    operator Self&() const;
+};
+struct GivesValue {
+    operator Self() const;
+};
+void by_self(Self&&);
+void by_self_value(Self);
+
 void only_explicit(Explicit);
 void either(int);
 void either(ExplicitList);
@@ -29,7 +42,11 @@ void aggregate(Aggregate);
 void aggregate(long);
 void number(int);
 
-void valid(Number n) {
+void valid(Number n, GivesReference r, GivesValue v) {
+    by_self({r});
+    by_self_value({r});
+    by_self({v});
+    by_self_value({v});
     either(1);
     number({n});
 }

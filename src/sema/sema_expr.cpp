@@ -15735,8 +15735,21 @@ Expr cast_expr(Typer* t, const Node& n) {
         bool all_known = true;
         for (u32 arg = operand; arg != 0; arg = s->p->nodes.data[arg].next) {
             NodeKind kind = s->p->nodes.data[arg].kind;
-            if (kind == NodeKind::InitList || kind == NodeKind::Pack || count == kMaxCallArgs) {
+            // (A list among several, "T(a, {})", is no argument that a constructor is ruled out by, but the others may be.)
+            const bool list_of_several = kind == NodeKind::InitList && s->p->nodes.data[operand].next != 0 && !class_is_aggregate(s, type);
+            if ((kind == NodeKind::InitList && !list_of_several) || count == kMaxCallArgs) {
                 all_known = false;
+                continue;
+            }
+            if (kind == NodeKind::Pack) {
+                // ("T(declval<Args>()...)": an argument for each element.)
+                const u32 before = count;
+                all_known = typed_arguments(t, arg, given, &count, 1) && all_known;
+                for (u32 i = before; i < count; ++i) all_known = all_known && given[i].type != 0 && !is_unresolved(s, given[i].type);
+                continue;
+            }
+            if (list_of_several) {
+                given[count++] = list_argument(t, arg, 1);
                 continue;
             }
             Expr one = type_expr(t, arg, 1);
@@ -15884,8 +15897,15 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             u32 count = 0;
             bool typed = true;
             for (u32 arg = s->p->nodes.data[child].first; arg != 0 && typed; arg = s->p->nodes.data[arg].next) {
-                if (s->p->nodes.data[arg].kind == NodeKind::InitList || s->p->nodes.data[arg].kind == NodeKind::Designator) typed = false;
-                else typed = typed_arguments(t, arg, given, &count, depth);
+                const NodeKind kind = s->p->nodes.data[arg].kind;
+                if (kind == NodeKind::InitList && count < kMaxCallArgs && !class_is_aggregate(s, type)) {
+                    // ("new T(a, {})": the list rules out no constructor, but the others may.)
+                    given[count++] = list_argument(t, arg, depth);
+                } else if (kind == NodeKind::InitList || kind == NodeKind::Designator) {
+                    typed = false;
+                } else {
+                    typed = typed_arguments(t, arg, given, &count, depth);
+                }
             }
             for (u32 i = 0; i < count && typed; ++i) typed = given[i].type != 0 && !is_unresolved(s, given[i].type);
             if (typed && count > 1 && constructors_for(s, canonical(s, type) & ~kQualMask, given, count, false, false, true).kind == Overload::None) {

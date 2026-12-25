@@ -1,0 +1,115 @@
+// A cast to a class of a temporary of that class, "static_cast<T>(T())", and "T{T()}" make the one object by T's own constructor
+namespace sc {
+static int n;
+struct A { int v = 7; A() { n = n * 10 + 1; } A(const A& o) : v(o.v) { n = n * 10 + 2; } explicit A(int a) : v(a) { n = n * 10 + 4; }
+  operator int() && { n = n * 10 + 5; return v + 1; } };
+struct B { int v = 7; B() { n = n * 10 + 1; } B(const B& o) : v(o.v) { n = n * 10 + 2; } template <class T> explicit B(T t) : v(sizeof(t) + 40) { n = n * 10 + 8; }
+  operator int() && { n = n * 10 + 5; return v + 1; } };
+int t0() { n = 0; int r = static_cast<int>(static_cast<A>(A())); return r * 1000 + n; }
+int t1() { n = 0; int r = static_cast<int>(static_cast<B>(B())); return r * 1000 + n; }
+int t2() { n = 0; B b = static_cast<B>(B()); return b.v * 1000 + n; }
+int t3() { n = 0; B b{B()}; return b.v * 1000 + n; }
+int t4() { n = 0; int r = static_cast<int>(B()); return r * 1000 + n; }
+}
+namespace sd {
+static int n;
+struct A { int v = 7; A() { n = n * 10 + 1; } A(const A& o) : v(o.v) { n = n * 10 + 2; } explicit A(int a) : v(a) { n = n * 10 + 4; } };
+int t0() { n = 0; A b = static_cast<A>(A()); return b.v * 1000 + n; }
+int t1() { n = 0; A b = (A)A(); return b.v * 1000 + n; }
+int t2() { n = 0; A b = A(A()); return b.v * 1000 + n; }
+int t3() { n = 0; A b = static_cast<A>(A{}); return b.v * 1000 + n; }
+int t4() { n = 0; A b = static_cast<A>(A(3)); return b.v * 1000 + n; }
+int t5() { n = 0; const A& b = static_cast<const A&>(A()); return n; }
+}
+namespace se {
+static int n;
+struct A { int v = 7; A() { n = n * 10 + 1; } A(const A& o) : v(o.v) { n = n * 10 + 2; } };
+struct B { int v = 7; B() { n = n * 10 + 1; } };
+struct C { int v = 7; C() { n = n * 10 + 1; } ~C() {} };
+int t0() { n = 0; A b = static_cast<A>(A()); return b.v * 1000 + n; }
+int t1() { n = 0; B b = static_cast<B>(B()); return b.v * 1000 + n; }
+int t2() { n = 0; C b = static_cast<C>(C()); return b.v * 1000 + n; }
+A mk() { return static_cast<A>(A()); }
+int t3() { n = 0; A b = mk(); return b.v * 1000 + n; }
+int t4() { n = 0; return static_cast<A>(A()).v * 1000 + n; }
+int t5() { n = 0; auto* p = new A(static_cast<A&&>(A())); return p->v * 1000 + n; }
+struct M { A a; A b{static_cast<A>(A())}; M() : a((A)(A())) {} };
+int t6() { n = 0; M m; return (m.a.v + m.b.v) * 1000 + n; }
+int t7() { n = 0; A b = static_cast<A>((A)(A{})); return b.v * 1000 + n; }
+int t8() { n = 0; A b(static_cast<A>(A())); A c{static_cast<A>(A())}; return (c.v + b.v) * 1000 + n; }
+int t9() { n = 0; auto* p = new A(static_cast<A>(A())); return p->v * 1000 + n; }
+struct G { int x = 3, y = 4; };
+int t10() { G g = static_cast<G>(G()); G h = (G)G{5}; G i{(G)G{.y = 6}}; return g.x + g.y * 10 + h.x * 100 + h.y * 1000 + i.y * 10000; }
+int t11() { n = 0; A a[2] = {static_cast<A>(A()), (A)A{}}; return (a[0].v + a[1].v) * 1000 + n; }
+int by(A a) { return a.v; }
+int t12() { n = 0; return by(static_cast<A>(A())) * 1000 + n; }
+int t13() { n = 0; A b = n ? static_cast<A>(A()) : (A)A{}; return b.v * 1000 + n; }
+int t14() { n = 0; auto l = [x = static_cast<A>(A())] { return x.v; }; return l() * 1000 + n; }
+struct V { virtual int f() { return 4; } int q = 2; };
+int t15() { V v = static_cast<V>(V()); V* p = &v; return p->f() * 10 + v.q; }
+struct H { A a; int k; };
+int t16() { n = 0; H h{static_cast<A>(A()), 2}; H i = static_cast<H>(H{A(), 3}); return (h.a.v + i.a.v + i.k) * 1000 + n; }
+static A sa = static_cast<A>(A());
+int t17() { return sa.v; }
+struct D : A { D() : A(static_cast<A>(A())) {} };
+int t18() { n = 0; D d; return d.v * 1000 + n; }
+int t19() { n = 0; A b = (0, static_cast<A>(A())); return b.v * 1000 + n; }
+}
+namespace so {
+static int n;
+struct A { int v = 7; A() { n = n * 10 + 1; } A(const A& o) : v(o.v) { n = n * 10 + 2; } A(int, int) { n = n * 10 + 3; } };
+struct G { A a; int k = 2; };
+int t0() { n = 0; A g = A{A()}; return g.v * 1000 + n; }
+int t1() { n = 0; A g{A{A{}}}; return g.v * 1000 + n; }
+int t2() { n = 0; A g = {A{(A(1, 2))}}; return g.v * 1000 + n; }
+int t3() { n = 0; G g = G{G()}; return (g.a.v + g.k) * 1000 + n; }
+int t4() { n = 0; G g{G{G{A(), 5}}}; return (g.a.v + g.k) * 1000 + n; }
+int t5() { n = 0; auto* g = new A{A{A()}}; return g->v * 1000 + n; }
+int by(A a) { return a.v; }
+int t6() { n = 0; return by(A{A()}) * 1000 + n; }
+int t7() { n = 0; return by({A{A()}}) * 1000 + n; }
+int t8() { n = 0; G g{A{A()}, 3}; return (g.a.v + g.k) * 1000 + n; }
+}
+int run() {
+    if (sc::t0() != 8015) return 1;
+    if (sc::t1() != 8015) return 2;
+    if (sc::t2() != 7001) return 3;
+    if (sc::t3() != 7001) return 4;
+    if (sc::t4() != 8015) return 5;
+    if (sd::t0() != 7001) return 6;
+    if (sd::t1() != 7001) return 7;
+    if (sd::t2() != 7001) return 8;
+    if (sd::t3() != 7001) return 9;
+    if (sd::t4() != 3004) return 10;
+    if (sd::t5() != 1) return 11;
+    if (se::t0() != 7001) return 12;
+    if (se::t1() != 7001) return 13;
+    if (se::t2() != 7001) return 14;
+    if (se::t3() != 7001) return 15;
+    if (se::t4() != 7001) return 16;
+    if (se::t5() != 7012) return 17;
+    if (se::t6() != 14011) return 18;
+    if (se::t7() != 7001) return 19;
+    if (se::t8() != 14011) return 20;
+    if (se::t9() != 7001) return 21;
+    if (se::t10() != 64543) return 22;
+    if (se::t11() != 14011) return 23;
+    if (se::t12() != 7001) return 24;
+    if (se::t13() != 7001) return 25;
+    if (se::t14() != 7001) return 26;
+    if (se::t15() != 42) return 27;
+    if (se::t16() != 17011) return 28;
+    if (se::t17() != 7) return 29;
+    if (se::t18() != 7012) return 30;
+    if (se::t19() != 7001) return 31;
+    if (so::t0() != 7001) return 32;
+    if (so::t1() != 7001) return 33;
+    if (so::t2() != 7003) return 34;
+    if (so::t3() != 9001) return 35;
+    if (so::t4() != 12001) return 36;
+    if (so::t5() != 7001) return 37;
+    if (so::t6() != 7001) return 38;
+    if (so::t7() != 7001) return 39;
+    if (so::t8() != 10001) return 40;
+    return 0;
+}

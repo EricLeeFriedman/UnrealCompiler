@@ -592,6 +592,7 @@ struct Emit {
                            //   being generated itself, made member by member and not by a call of it
     InheritedCall* inherited;  // set for one call of a constructor an object's class inherits: the bases made before it
     bool part_call;        // set for one call of a constructor: of a base's part (its last argument 0)
+    bool handed_on;        // construct_into is asked for the object a constructor hands on to another one
     bool delegate;         // set for one object made: by the constructor that hands it to another,
                            //   which is told the object is whole as this one was ("%is_most_derived")
     bool delegate_call;    // set for one call of a constructor: as `delegate`, for that call
@@ -18494,7 +18495,9 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
         }
         // (Else the base is made from the one item, by its constructor: "TCollection(&List)"
         // of "struct TCollection : TCollectionBase {}" whose base takes a pointer.)
+        e->part = bl->vbase_count == 0;
         object_into(e, first_item, at, base_type);
+        e->part = false;
         made_part(e, at, 0, base_type);
         first_item = p->nodes.data[first_item].next;
     }
@@ -19555,6 +19558,8 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     e->part = false;
     bool delegate = e->delegate;
     e->delegate = false;
+    const bool handed_on = e->handed_on;
+    e->handed_on = false;
     const bool by_constructor = e->by_constructor;
     e->by_constructor = false;
     if (e->why != nullptr) return;
@@ -19562,7 +19567,30 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         fail(e, "an object of a class that is not plain");
         return;
     }
-    if (init != 0) {
+    // A base, or the object a constructor hands on to another one, given a temporary of its own class, "D() : B(B())":
+    // copied or moved from it by a constructor, not made in place as any other object is (CWG 2403). Where that is only
+    // bytes the two are the same.
+    OverloadResult copied = {};
+    if ((part || handed_on) && init != 0 && !p->lang_c) {
+        const Node& list = p->nodes.data[init];
+        const u32 only = list.kind == NodeKind::ParenInit || list.kind == NodeKind::MemInit || list.kind == NodeKind::InitList ? (list.first == list.last ? list.first : 0) : init;
+        const NodeKind kind = only != 0 ? p->nodes.data[only].kind : NodeKind::None;
+        const Expr given = only != 0 && kind != NodeKind::InitList && kind != NodeKind::Pack && kind != NodeKind::Designator ? body_expr(&e->typer, only) : Expr{};
+        if (given.type != 0 && given.category == kPrvalue && canonical(s, given.type & ~kQualMask) == canonical(s, type & ~kQualMask) &&
+            !(copies_trivially(s, type) && ends_trivially(s, type))) {
+            const OverloadResult r = resolve_constructor(s, canonical(s, type) & ~kQualMask, &given, 1, false, false);
+            Expr moved = given;
+            moved.category = kXvalue;
+            // (Clang refuses one that is deleted. Here it is made in place still.)
+            if (r.kind == Overload::Chosen && r.converter == 0 && class_constructible_from(s, canonical(s, type) & ~kQualMask, moved) != 0) {
+                copied = r;
+                init = only;
+                direct = true;
+            }
+        }
+    }
+    const bool copies_temporary = copied.kind == Overload::Chosen;
+    if (init != 0 && !copies_temporary) {
         u32 source = through_casts_of_prvalues(e, init, type);
         // ("new T(static_cast<T>(x()))", "m(T((a, T(1))))": the one thing in the parentheses.)
         const Node& list = p->nodes.data[init];
@@ -19588,7 +19616,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     // ("T x = (a, T(b));": the value of the right operand is the object, made here and not copied;
     // the left one is evaluated first.)
     // (Also "T x((a, T(b)))" and a member's "t((a, T(b)))".)
-    u32 comma = init;
+    u32 comma = copies_temporary ? 0 : init;
     if (comma != 0 && p->nodes.data[comma].kind == NodeKind::Construct && p->nodes.data[comma].first != 0) {
         // ("T x = T{(a, T(b))};": the type, then the one thing it is made from.)
         const u32 given = p->nodes.data[p->nodes.data[comma].first].next;
@@ -19645,7 +19673,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         initializer_list_into(e, canonical(s, type) & ~kQualMask, list_element, nodes, count, to);
         return;
     }
-    for (u32 steps = 0; init != 0 && steps < 8; ++steps) {
+    for (u32 steps = 0; init != 0 && !copies_temporary && steps < 8; ++steps) {
         // "(T)x" and "static_cast<T>(x)" where T is the class: the object is made from x, as
         // "T(x)" makes it.
         u32 inner = init;
@@ -19697,7 +19725,7 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
         empty_pack = (n.kind == NodeKind::ParenInit || n.kind == NodeKind::MemInit || n.kind == NodeKind::InitList) && n.first != 0 && n.first == n.last &&
                      p->nodes.data[n.first].kind == NodeKind::Pack && body_pack_use(&e->typer, n.first, &use) && use.count == 0;
     }
-    OverloadResult r = body_constructor(&e->typer, type, init, direct);
+    OverloadResult r = copies_temporary ? copied : body_constructor(&e->typer, type, init, direct);
     if (by_constructor && init != 0 && (r.kind != Overload::Chosen || r.converter != 0)) {
         const OverloadResult only = constructors_by_standard(s, canonical(s, type) & ~kQualMask, body_expr(&e->typer, init));
         if (only.kind == Overload::Chosen) r = only;
@@ -20021,6 +20049,16 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
                 copy_source(e, given.type, given.category);
                 call_special(e, type, e->moving ? kSpecialMove : kSpecialCopy, to, held, part);
             }
+            e->moving = moving;
+            return;
+        }
+        if (copies_temporary) {
+            const Val source = expr(e, from);
+            if (e->why != nullptr) return;
+            const bool moving = e->moving;
+            e->moving = r.implicit == kImplicitMove;
+            copy_source(e, type & ~kQualMask, kPrvalue);
+            copy_object(e, to, source.text, type & ~kQualMask, false, 0);
             e->moving = moving;
             return;
         }
@@ -20376,9 +20414,16 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         fail(e, "an object of a class that is not plain");
         return;
     }
-    node = through_casts_of_prvalues(e, node, type);
+    const u32 made_by = through_casts_of_prvalues(e, node, type);
+    const bool cast = made_by != node;
+    node = made_by;
     while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
     const Node& n = p->nodes.data[node];
+    if (cast && n.kind == NodeKind::Construct) {
+        // ("static_cast<T>(T())": T's own constructor makes it, which nobody has looked for yet.)
+        construct_into(e, type, node, false, to);
+        return;
+    }
     if (n.kind == NodeKind::Conditional) {
         // "c ? a : b" that makes an object of the class: whichever is chosen makes this one.
         Expr typed = body_expr(&e->typer, node);
@@ -20393,8 +20438,12 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
             // (Or an object of a class derived from it: its part that is of the class, [dcl.init.list]/3.2.)
             Expr only = body_expr(&e->typer, n.first);
             if (only.type != 0 && class_or_derived(s, only.type, type)) {
-                if (layout->vbase_count != 0 && canonical(s, only.type & ~kQualMask) != canonical(s, type & ~kQualMask)) {
-                    construct_into(e, type, n.first, false, to);
+                u32 item = n.first;
+                while (p->nodes.data[item].kind == NodeKind::Paren && p->nodes.data[item].first != 0) item = p->nodes.data[item].first;
+                const bool same = canonical(s, only.type & ~kQualMask) == canonical(s, type & ~kQualMask);
+                // ("T x = T{T()}": the one the item makes, by T's constructor.)
+                if (same ? only.category == kPrvalue && p->nodes.data[item].kind == NodeKind::Construct : layout->vbase_count != 0) {
+                    construct_into(e, type, item, false, to);
                 } else {
                     value_into(e, n.first, to, type);
                 }
@@ -28647,6 +28696,7 @@ void member_initializers(Emit* e, u32 fn) {
             part_from_value(e, e->this_class & ~kQualMask, value, true, self);
         } else {
             e->delegate = layout->vbase_count != 0;
+            e->handed_on = true;
             construct_into(e, e->this_class & ~kQualMask, list_of(child), true, self);
         }
         flush_temps(e);

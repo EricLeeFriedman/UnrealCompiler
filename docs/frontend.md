@@ -1162,7 +1162,7 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   `-Wself-assign`, `-Wmismatched-new-delete` (a local's own initializer), `-Wrange-loop-construct` (a `const` copy of
   a class that is not trivially copyable), `-Woverloaded-virtual`, `-Wdivision-by-zero` and `-Wshift-count-overflow`
   (a literal), `-Wstring-plus-int`, `-Wempty-body` (a `;` on the line of the `)`, of a `switch` or an `if` with no `else`), and `-Wreturn-type` of a
-  lambda that writes a built-in type. Not in templates.
+  lambda that writes a built-in type. A divisor may also be a `const` variable that is 0. Not in templates.
 - **`#pragma clang diagnostic ignored`** turns each of these off, as it does the others.
 - **`-Wmacro-redefined`** and **`-Wextra-tokens`** (after `#else` and `#endif`): found by the preprocessor, so
   reported in headers too.

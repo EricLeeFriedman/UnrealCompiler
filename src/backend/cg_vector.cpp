@@ -40,7 +40,7 @@ XmmOrMem use_xmm_or_mem(FnCg* c, Operand o, TypeId t) {
     }
     // (Where every register has a value, bringing this one back would put another in memory.)
     const Value* v = value_of(c, o);
-    if (v->reg == NO_REG && (v->uses == 1 || !has_free_xmm(c)) && (v->flags & VF_IN_MEM) && v->slot != NO_SLOT && home_reg(c, v) == NO_REG) return XmmOrMem{frame_mem(c, v->slot), NO_REG};
+    if (v->reg == NO_REG && (v->uses == 1 || !has_free_xmm(c)) && (v->flags & VF_IN_MEM) && v->slot != NO_SLOT && home_reg(c, v) == NO_REG && (v->size < 16 || !is_loaded_unaligned(c, v->slot))) return XmmOrMem{frame_mem(c, v->slot), NO_REG};
     return XmmOrMem{{}, use_reg(c, o, t)};
 }
 

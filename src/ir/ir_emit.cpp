@@ -24577,21 +24577,34 @@ bool variable_array_size(Emit* e, QualType type, Val* size) {
 // A variable's declaration: its initializer is stored in its slot.
 // Whether an expression under `node` names the declaration `decl`. (What a declaration's own
 // initializer names counts: the nodes of a DeclStmt's variables are looked into.)
-bool names_declaration(const Parser* p, u32 node, u32 decl, u32 depth) {
+bool names_declaration(const Sema* s, u32 node, u32 decl, u32 depth) {
+    const Parser* p = s->p;
     if (node == 0 || depth > kTreeDepth) return node != 0;
     node = past_case_labels(p, node);
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::Name && n.ref == decl) return true;
+    if (n.kind == NodeKind::Lambda) {
+        // ("[b = a]": what its captures' variables begin with, and its parameters' defaults.)
+        const u32 close = skip_group(s, n.tok, p->toks.count);
+        for (u32 tok = n.tok + 1; tok < close; ++tok) {
+            const u32 var = p->tok_ref.data[tok];
+            if (var == 0 || p->decls.data[var].tok != tok || p->decls.data[var].init == 0) continue;
+            if (names_declaration(s, p->decls.data[var].init, decl, depth + 1)) return true;
+        }
+        for (u32 param = n.ref, i = 0; param != 0 && i < n.op; param = p->decls.data[param].next, ++i) {
+            if (names_declaration(s, p->decls.data[param].init, decl, depth + 1)) return true;
+        }
+    }
     if (n.kind == NodeKind::DeclStmt) {
         for (u32 other = n.ref; other < n.extra; ++other) {
             const Decl& d = p->decls.data[other];
             // (Or a member function of a class declared here, or a member's own initializer.)
             const bool written = d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition || d.kind == DeclKind::Function || d.kind == DeclKind::Field || d.kind == DeclKind::Param;
-            if (written && d.init != 0 && other != decl && names_declaration(p, d.init, decl, depth + 1)) return true;
+            if (written && d.init != 0 && other != decl && names_declaration(s, d.init, decl, depth + 1)) return true;
         }
     }
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
-        if (names_declaration(p, child, decl, depth + 1)) return true;
+        if (names_declaration(s, child, decl, depth + 1)) return true;
     }
     return false;
 }
@@ -24799,7 +24812,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (e->body != 0 && has_specifier(s, decl, Kw::constexpr_) && !names_declaration(p, e->body, decl, 0)) {
+    if (e->body != 0 && has_specifier(s, decl, Kw::constexpr_) && !names_declaration(s, e->body, decl, 0)) {
         // A constexpr variable no expression of the function names: it is only read while
         // compiling (in a template's arguments, a static_assert), its initializer has no
         // effect, and it is not made.
@@ -29537,7 +29550,18 @@ static void capture_given(Emit* e, u32 lambda, u32 fn, u32 inst, u32 param, u32 
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
     for (u32 at = param; arg != 0; arg = p->nodes.data[arg].next, ++at) {
         if (!may_name_constant(e, lambda, arg, 0)) continue;
-        if (ft.kind == TypeKind::Function && (at >= ft.c || !is_reference(s, s->type_lists.data[ft.b + at]))) continue;
+        if (ft.kind == TypeKind::Function) {
+            if (at >= ft.c || !is_reference(s, s->type_lists.data[ft.b + at])) continue;
+            // (A number of another type is converted: what is bound is a temporary, not the constant.)
+            const u32 outside = typed_inside_begin(e, lambda);
+            const QualType given = body_expr(&e->typer, arg).type;
+            e->typer.lambda_count = outside;
+            const QualType wanted = canonical(s, canonical_type(s, s->type_lists.data[ft.b + at]).a) & ~kQualMask;
+            if (given != 0 && !is_unresolved(s, given) && canonical_type(s, given).kind == TypeKind::Builtin && canonical_type(s, wanted).kind == TypeKind::Builtin &&
+                (canonical(s, given) & ~kQualMask) != wanted) {
+                continue;
+            }
+        }
         capture_places(e, lambda, arg, first, depth);
     }
 }

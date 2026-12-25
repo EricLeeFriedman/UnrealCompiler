@@ -801,6 +801,18 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     }
     if (!parsed || pp->error_count != 0 || parser->error_count != 0) {
         if (settings.verbose) errf("ucc: %s: %u errors in our frontend\n", cc.source.data, pp->error_count + parser->error_count);
+        for (u32 i = 0; settings.verbose && i < pp->diags.count && i < 20; ++i) {
+            Str file = {};
+            u32 line = 0;
+            pp_presumed(pp, pp->diags.data[i].loc, &file, &line);
+            errf("ucc:   %.*s(%u): %.*s\n", static_cast<int>(file.len), file.data, line, static_cast<int>(pp->diags.data[i].message.len), pp->diags.data[i].message.data);
+        }
+        for (u32 i = 0; settings.verbose && i < parser->diags.count && i < 20; ++i) {
+            Str file = {};
+            u32 line = 0;
+            parse_token_place(parser, parser->diags.data[i].tok, &file, &line);
+            errf("ucc:   %.*s(%u): %s\n", static_cast<int>(file.len), file.data, line, parser->diags.data[i].message);
+        }
         return kCcErrors;
     }
     u64 parsed_at = mark;
@@ -861,6 +873,14 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
         temp_end(checking);
         const u64 checked_ns = since(&mark);
         if (settings.verbose) errf("ucc: %s: checked in %.1f ms, %u to report\n", cc.source.data, checked_ns / 1e6, sema->diags.count);
+        // (What each is: clang-cl says it in its own words, or nothing where we are wrong.)
+        for (u32 i = 0; settings.verbose && i < sema->diags.count && i < 20; ++i) {
+            const SemaDiag& diag = sema->diags.data[i];
+            Str file = {};
+            u32 line = 0;
+            parse_token_place(parser, diag.tok, &file, &line);
+            errf("ucc:   %.*s(%u): %s\n", static_cast<int>(file.len), file.data, line, sema_diag_text(static_cast<DiagCode>(diag.code)));
+        }
         prof->sema_ir_ns += checked_ns;
         if (sema->diags.count != 0) return kCcErrors;
     }

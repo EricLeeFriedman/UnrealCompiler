@@ -1319,6 +1319,7 @@ struct Deduction {
                              //   "T&&" of one is not a forwarding reference, [temp.deduct.call]/3
     u64 written_packs;       // the packs (by slot) whose first elements are written, "f<int>(t)":
                              //   a longer pack deduced that starts with them extends them
+    u64 written_types;       // the type parameters (by slot) whose argument is written, "f<const int>(x)"
     u64 from_bound;          // the type parameters (by slot) that were given size_t by an array bound, "T n" of "int (&)[n]":
                              //   another argument's type for them wins
     bool ordering;           // two templates are ordered: the other's parameters are unique
@@ -1333,6 +1334,42 @@ int slot_of(Deduction* d, u32 param) {
     if (pos == 0 || param_depth(d->s, param) != d->depth) return -1;
     u32 index = (pos & 0xFFFF) - 1;
     return index < d->count ? static_cast<int>(index) : -1;
+}
+
+// The type written for the parameter of `slot`, "f<int>(x)", with nothing in it left to say; else 0.
+static QualType written_type(const Deduction& d, int slot) {
+    if (slot < 0 || slot >= 64 || ((d.written_types >> slot) & 1) == 0 || d.slots[slot].kind != ArgKind::Type) return 0;
+    const QualType type = d.slots[slot].type;
+    return type != 0 && !is_unresolved(d.s, type) ? type : 0;
+}
+
+// `type` with the types written for the template's parameters in their place, as far as what an argument may be converted to goes: through
+// references, pointers and arrays. (Within a function's type and a class's arguments nothing is converted: deduce_type looks there.)
+static QualType with_written(Deduction* d, QualType type, u32 depth) {
+    Sema* s = d->s;
+    if (depth > 16 || !is_unresolved(s, type)) return type;
+    const QualType whole = canonical(s, type);
+    const Type t = type_of(s, whole);
+    const u32 quals = qt_quals(whole);
+    if (t.kind == TypeKind::Param) {
+        const QualType written = written_type(*d, slot_of(d, t.a));
+        return written != 0 ? add_quals(s, written, quals) : whole;
+    }
+    const bool through = t.kind == TypeKind::Pointer || t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef || t.kind == TypeKind::Array || t.kind == TypeKind::DependentArray ||
+                         t.kind == TypeKind::MemberPointer;
+    const QualType inner = through ? with_written(d, t.a, depth + 1) : t.a;
+    if (!through || inner == canonical(s, t.a)) return whole;
+    const Type to = canonical_type(s, inner);
+    const bool refers = to.kind == TypeKind::LValueRef || to.kind == TypeKind::RValueRef;
+    switch (t.kind) {
+        case TypeKind::LValueRef: case TypeKind::RValueRef: return type_reference(s, inner, t.kind == TypeKind::RValueRef);
+        // (To a reference: no type, which the function's own says once it is made.)
+        case TypeKind::Pointer: return refers ? whole : type_pointer(s, inner) | quals;
+        case TypeKind::Array: return refers ? whole : type_array(s, inner, t.b, (t.flags & kTypeIncomplete) != 0) | quals;
+        case TypeKind::DependentArray: return refers ? whole : type_dependent_array(s, inner, t.b) | quals;
+        case TypeKind::MemberPointer: return refers ? whole : type_member_pointer(s, inner, t.b) | quals;
+        default: return whole;
+    }
 }
 
 bool bind_slot(Deduction* d, int slot, const TArg& arg) {
@@ -1352,7 +1389,7 @@ bool bind_slot(Deduction* d, int slot, const TArg& arg) {
     // (A pack whose first elements are written, "accept_tuple<int>(t3)" of a tuple<int, float,
     // double>: the deduced pack, if it starts with them, [temp.arg.explicit]/9.)
     if (slot < 64 && (d->written_packs & (u64{1} << slot)) && have->kind == ArgKind::Pack && arg.kind == ArgKind::Pack && pack_count(arg) >= pack_count(*have)) {
-        if (!args_equal(d->s, d->s->targs.data + pack_first(*have), pack_count(*have), d->s->targs.data + pack_first(arg), pack_count(*have))) return false;
+        if (!same_args(d->s, d->s->targs.data + pack_first(*have), pack_count(*have), d->s->targs.data + pack_first(arg), pack_count(*have))) return false;
         *have = arg;
         d->written_packs &= ~(u64{1} << slot);
         return true;
@@ -1559,6 +1596,11 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
             // which another's invented type is not: "conv<T>(const W<E>&)" of class W<E> beside
             // the namespace's "conv<T, E>(const W<E>&)" is the more specialized.)
             if (slot < 0) return !d->ordering || cp == ca;
+            // (One that is written stands for what is written: "const T" for "const int" where T is that already.)
+            if (QualType type = written_type(*d, slot); type != 0) {
+                const auto elements_qualified = [&](QualType t) { return canonical(s, add_quals(s, t & ~kQualMask, qt_quals(t))); };
+                return elements_qualified(canonical(s, add_quals(s, type, pq))) == elements_qualified(ca);
+            }
             if (pq != 0 && at.kind == TypeKind::Array) {
                 // An array's qualifiers are its elements': "const T" takes an array of const
                 // elements, and T is then the array of elements without it (whether the
@@ -1583,7 +1625,7 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
             }
             return at.kind == pt.kind && pq == aq && deduce_type(d, pt.a, at.a, depth + 1);
         case TypeKind::Array:
-            return at.kind == TypeKind::Array && at.b == pt.b && ((at.flags ^ pt.flags) & kTypeIncomplete) == 0 && deduce_type(d, pt.a, at.a, depth + 1);
+            return at.kind == TypeKind::Array && at.b == pt.b && ((at.flags ^ pt.flags) & kTypeIncomplete) == 0 && deduce_type(d, add_quals(s, pt.a, pq), add_quals(s, at.a, aq), depth + 1);
         case TypeKind::DependentArray: {
             // "T (&)[N]" from another template's "T (&)[M]" (partial ordering, or one template
             // declared twice): N stands for M.
@@ -1603,7 +1645,8 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
             // (An array of no elements, "char[0]", is an extension: a "T[N]" with N 0 is no type where arguments are deduced.)
             if (at.kind != TypeKind::Array || (at.flags & kTypeIncomplete) || at.b == 0) return false;
             if (!deduce_bound(d, pt.b, at.b)) return false;
-            return deduce_type(d, pt.a, at.a, depth + 1);
+            // (The array's own qualifiers are its elements': "const Array<T, N>&" of an alias for "T[N]".)
+            return deduce_type(d, add_quals(s, pt.a, pq), add_quals(s, at.a, aq), depth + 1);
         }
         case TypeKind::MemberPointer:
             return at.kind == TypeKind::MemberPointer && pq == aq && deduce_type(d, pt.a, at.a, depth + 1) && deduce_type(d, pt.b & ~kQualMask, at.b, depth + 1);
@@ -1657,6 +1700,15 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                 }
                 // (One parameter is not deduced from a pack of them, [temp.deduct.type]/10: "R(A)" is more specialized than "R(A...)".)
                 if (i >= at.c || type_of(s, canonical(s, s->type_lists.data[at.b + i])).kind == TypeKind::PackExpansion) return false;
+                // (A type written for the parameter is adjusted as one's is, [dcl.fct]/5: "R (*)(T)" of "f<const int>" is "R (*)(int)".)
+                if (QualType type = ppt.kind == TypeKind::Param ? written_type(*d, slot_of(d, ppt.a)) : 0; type != 0) {
+                    type = canonical(s, type) & ~kQualMask;
+                    const Type written = type_of(s, type);
+                    if (written.kind == TypeKind::Array) type = type_pointer(s, written.a);
+                    if (written.kind == TypeKind::Function) type = type_pointer(s, type);
+                    if (canonical(s, type) != canonical(s, s->type_lists.data[at.b + i])) return false;
+                    continue;
+                }
                 if (!deduce_type(d, pp, s->type_lists.data[at.b + i], depth + 1)) return false;
             }
             return pt.c == at.c;
@@ -1820,6 +1872,7 @@ void deduction_begin(Sema* s, Deduction* d, u32 spec) {
     // (Each field: a Deduction may be in scratch memory that is not zeroed.)
     d->class_params = false;
     d->written_packs = 0;
+    d->written_types = 0;
     d->from_bound = 0;
     d->ordering = false;
 }
@@ -2353,7 +2406,7 @@ static QualType with_pattern_quals(Sema* s, QualType from, QualType pattern, u32
     u32 quals = qt_quals(canonical(s, pattern)) | qt_quals(canonical(s, from));
     if (ft.kind == TypeKind::Function) return canonical(s, from);
     if (depth <= 8 && ft.kind == TypeKind::Array && (pt.kind == TypeKind::Array || pt.kind == TypeKind::DependentArray)) {
-        const QualType element = with_pattern_quals(s, ft.a, pt.a, depth + 1);
+        const QualType element = with_pattern_quals(s, add_quals(s, ft.a, quals), add_quals(s, pt.a, quals), depth + 1);
         return element != 0 ? type_array(s, element, ft.b, (ft.flags & kTypeIncomplete) != 0) : 0;
     }
     if (depth > 8 || ft.kind != TypeKind::Pointer || pt.kind != TypeKind::Pointer) return canonical(s, from) | quals;
@@ -2384,6 +2437,7 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         TArg before[kMaxParams];  // plain-data-ok: copied from the slots on the next line
         TArg made[kMaxParams];    // plain-data-ok: copied from the slots where a function fits
         std::memcpy(static_cast<void*>(before), d->slots, sizeof(before));
+        const u64 written_packs = d->written_packs;
         const u32 count = s->type_lists.data[arg.address_inst];
         u32 fits = 0;
         for (u32 i = 0; i < count; ++i) {
@@ -2393,6 +2447,7 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
             one.category = refers ? kLvalue : kPrvalue;
             if (deduce_from_argument(d, param, one) && ++fits == 1) std::memcpy(static_cast<void*>(made), d->slots, sizeof(made));
             std::memcpy(static_cast<void*>(d->slots), before, sizeof(before));
+            d->written_packs = written_packs;
         }
         if (fits == 1) std::memcpy(static_cast<void*>(d->slots), made, sizeof(made));
         return fits != 0;
@@ -2430,8 +2485,10 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
     }
     TArg saved[kMaxParams];  // plain-data-ok: copied from the slots on the next line
     std::memcpy(static_cast<void*>(saved), d->slots, sizeof(saved));
+    const u64 written_packs = d->written_packs;
     if (deduce_type(d, pattern, from, 0)) return true;
     std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
+    d->written_packs = written_packs;
     const Type ppt = type_of(s, pattern);
     const Type fpt = type_of(s, from);
     if (ppt.kind == TypeKind::Pointer && fpt.kind == TypeKind::Pointer) {
@@ -2440,6 +2497,7 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         const QualType pointee = with_pattern_quals(s, fpt.a, ppt.a, 0);
         if (pointee != 0 && deduce_type(d, pattern, type_pointer(s, pointee) | qt_quals(from), 0)) return true;
         std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
+        d->written_packs = written_packs;
     }
     if (ppt.kind == TypeKind::MemberPointer && fpt.kind == TypeKind::MemberPointer && qt_quals(canonical(s, ppt.a)) != 0) {
         // "const E S::*" from "V C::*": likewise, a qualification added to the member's type, and
@@ -2447,6 +2505,7 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         QualType member = with_pattern_quals(s, fpt.a, ppt.a, 0);
         if (member != 0 && deduce_type(d, pattern, type_member_pointer(s, member, fpt.b) | qt_quals(from), 0)) return true;
         std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
+        d->written_packs = written_packs;
     }
     // "void (T::*)()" from "&C::f" of a noexcept function: the function pointer conversion, to members too, [temp.deduct.call]/4.
     if (ppt.kind == TypeKind::MemberPointer && fpt.kind == TypeKind::MemberPointer) {
@@ -2503,6 +2562,7 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
                                 first_base = here;
                             } else {
                                 std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
+                                d->written_packs = written_packs;
                                 d->ambiguous_base = true;
                                 return false;
                             }
@@ -2512,6 +2572,7 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
                         d->other_base = bases[i].inst;
                     }
                     std::memcpy(static_cast<void*>(d->slots), saved, sizeof(saved));
+                    d->written_packs = written_packs;
                 }
                 if (count < 64) stack[count++] = Entity{bases[i].decl, bases[i].inst};
             }
@@ -5154,6 +5215,35 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
     return deducible_from(s, a, b, at.c) && deducible_from(s, b, a, at.c) && reference_qualifier_order(s, a, b, at.c) == 0;
 }
 
+// The place of `param` among a template's parameters; their count if it is none of them.
+static u32 param_place(const Deduction& d, u32 param) {
+    u32 i = 0;
+    while (i < d.count && d.params[i] != param) ++i;
+    return i;
+}
+
+// The same as same_by_position of two template arguments.
+static bool same_arg_by_position(Sema* s, TArg x, TArg y, const Deduction& da, const Deduction& db, u32 depth) {
+    if (x.kind != y.kind || depth > 16) return false;
+    switch (x.kind) {
+        case ArgKind::Type: return same_by_position(s, canonical(s, x.type), canonical(s, y.type), da, db, depth + 1);
+        case ArgKind::Value: return same_args(s, &x, 1, &y, 1);
+        case ArgKind::ValueParam: {
+            const u32 place = param_place(da, static_cast<u32>(x.value));
+            return place < da.count && place == param_place(db, static_cast<u32>(y.value));
+        }
+        case ArgKind::Expansion: return same_arg_by_position(s, s->targs.data[x.value], s->targs.data[y.value], da, db, depth + 1);
+        case ArgKind::Pack: {
+            bool same = pack_count(x) == pack_count(y);
+            for (u32 i = 0; i < pack_count(x) && same; ++i) {
+                same = same_arg_by_position(s, s->targs.data[pack_first(x) + i], s->targs.data[pack_first(y) + i], da, db, depth + 1);
+            }
+            return same;
+        }
+        default: return false;
+    }
+}
+
 // Whether type `x` (of the first template) and `y` (of the second) are the same type with the
 // templates' parameters standing for each other by position: only the plain forms, anything
 // else is "not known to be".
@@ -5167,17 +5257,83 @@ static bool same_by_position(Sema* s, QualType x, QualType y, const Deduction& d
         case TypeKind::Builtin: return tx.builtin == ty.builtin;
         case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: return same_by_position(s, tx.a, ty.a, da, db, depth + 1);
         case TypeKind::Array: return tx.b == ty.b && same_by_position(s, tx.a, ty.a, da, db, depth + 1);
-        // (A class that is not an instance of a template: the arguments of one may differ in ways not known here.)
-        case TypeKind::Record: case TypeKind::Enum: return tx.a == ty.a && tx.d == 0 && ty.d == 0 && !(s->p->decls.data[tx.a].flags & (kDeclTemplated | kDeclSpecialization));
-        case TypeKind::Param: {
-            u32 i = 0;
-            u32 j = 0;
-            while (i < da.count && da.params[i] != tx.a) ++i;
-            while (j < db.count && db.params[j] != ty.a) ++j;
-            return i < da.count && i == j && j < db.count;
+        case TypeKind::DependentArray: return param_place(da, tx.b) < da.count && param_place(da, tx.b) == param_place(db, ty.b) && same_by_position(s, tx.a, ty.a, da, db, depth + 1);
+        case TypeKind::MemberPointer: return same_by_position(s, tx.a, ty.a, da, db, depth + 1) && same_by_position(s, tx.b, ty.b, da, db, depth + 1);
+        case TypeKind::PackExpansion: return same_by_position(s, tx.a, ty.a, da, db, depth + 1);
+        case TypeKind::Function: {
+            const Type fx = tx;
+            const Type fy = ty;
+            bool same = fx.c == fy.c && !(fx.flags & kTypeNoexceptParam) && same_by_position(s, fx.a, fy.a, da, db, depth + 1);
+            for (u32 i = 0; i < fx.c && same; ++i) same = same_by_position(s, s->type_lists.data[fx.b + i], s->type_lists.data[fy.b + i], da, db, depth + 1);
+            return same;
         }
+        case TypeKind::Enum: return tx.a == ty.a && tx.d == 0 && ty.d == 0 && !(s->p->decls.data[tx.a].flags & (kDeclTemplated | kDeclSpecialization));
+        case TypeKind::Record: {
+            if (tx.d == 0 || ty.d == 0) return tx.a == ty.a && tx.d == ty.d && !(s->p->decls.data[tx.a].flags & (kDeclTemplated | kDeclSpecialization));
+            const Inst x_inst = s->insts.data[tx.d];
+            const Inst y_inst = s->insts.data[ty.d];
+            bool same = tag_key(s, tx.a) == tag_key(s, ty.a) && x_inst.parent == 0 && y_inst.parent == 0 && x_inst.arg_count == y_inst.arg_count;
+            for (u32 i = 0; i < x_inst.arg_count && same; ++i) {
+                same = same_arg_by_position(s, s->targs.data[x_inst.first_arg + i], s->targs.data[y_inst.first_arg + i], da, db, depth + 1);
+            }
+            return same;
+        }
+        case TypeKind::Param: return param_place(da, tx.a) < da.count && param_place(da, tx.a) == param_place(db, ty.a);
         default: return false;
     }
+}
+
+// Whether "const", "volatile", "&" and "&&" after the parameters of two member functions, and a "..." at their end, let the one a class
+// declares hide the other, a base's: the same, but one with a "&" or "&&" beside one with neither is hidden too, [basic.scope.scope]/3.
+bool qualifiers_hide(u32 own, u32 brought) {
+    constexpr u32 kRefs = kTypeRefLValue | kTypeRefRValue;
+    constexpr u32 kCompared = kTypeConst | kTypeVolatile | kTypeVariadic;
+    return ((own ^ brought) & kCompared) == 0 && ((own & kRefs) == 0 || (brought & kRefs) == 0 || (own & kRefs) == (brought & kRefs));
+}
+
+// Whether a function template `own` of a class (in instance `own_inst`) has the parameters and qualifiers of `brought`, a base's
+// (in `inst`) that a using-declaration of the class names, and so hides it, [namespace.udecl]/14: 1, 0, or -1 where that is not known.
+// (The template parameters are not compared, nor what the two return, except where one is constrained, as clang-cl has it.)
+int template_hides_brought(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst) {
+    const Parser* p = s->p;
+    const u32 a_fn = p->decls.data[own].target;
+    const u32 b_fn = p->decls.data[brought].target;
+    if (a_fn == 0 || b_fn == 0) return -1;
+    const QualType a_type = expr_decl_type(s, a_fn, own_inst);
+    const QualType b_type = expr_decl_type(s, b_fn, inst);
+    if (a_type == 0 || b_type == 0) return -1;
+    const Type at = canonical_type(s, a_type);
+    const Type bt = canonical_type(s, b_type);
+    if (at.kind != TypeKind::Function || bt.kind != TypeKind::Function) return -1;
+    if (at.c != bt.c || !qualifiers_hide(at.flags, bt.flags)) return 0;
+    Deduction da = {};
+    Deduction db = {};
+    deduction_begin(s, &da, own);
+    deduction_begin(s, &db, brought);
+    bool told = true;
+    for (u32 i = 0; i < at.c; ++i) {
+        const QualType x = canonical(s, s->type_lists.data[at.b + i]);
+        const QualType y = canonical(s, s->type_lists.data[bt.b + i]);
+        if (same_by_position(s, x, y, da, db, 0)) continue;
+        if (type_is_told(s, x, 0) && type_is_told(s, y, 0)) return 0;
+        told = false;
+    }
+    if (!told) return -1;
+    bool constrained = false;
+    for (u32 i = 0; i < da.count; ++i) constrained = constrained || param_constraint_word(s, da.params[i]) != 0;
+    for (u32 i = 0; i < db.count; ++i) constrained = constrained || param_constraint_word(s, db.params[i]) != 0;
+    const u32 a_clause = leading_requires(s, a_fn);
+    const u32 b_clause = leading_requires(s, b_fn);
+    const u32 a_trailing = trailing_requires(s, a_fn);
+    const u32 b_trailing = trailing_requires(s, b_fn);
+    if ((a_trailing != 0) != (b_trailing != 0)) return 0;
+    if (a_trailing != 0 && !clauses_alike(s, a_trailing, trailing_clause_end(s, a_trailing), da, b_trailing, trailing_clause_end(s, b_trailing), db)) return -1;
+    if (!constrained && a_clause == 0 && b_clause == 0) return 1;
+    if ((a_clause != 0) != (b_clause != 0) || da.count != db.count) return 0;
+    if (!same_template_params(s, own, brought)) return 0;
+    if (a_clause != 0 && !clauses_alike(s, a_clause, p->decls.data[a_fn].tok, da, b_clause, p->decls.data[b_fn].tok, db)) return -1;
+    if (same_by_position(s, canonical(s, at.a), canonical(s, bt.a), da, db, 0)) return 1;
+    return type_is_told(s, at.a, 0) && type_is_told(s, bt.a, 0) ? 0 : -1;
 }
 
 // Whether functions `a` and `b`, of two templates or two members of one class template, with the template's parameters in `da`
@@ -5857,6 +6013,10 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     Deduction d = {};
     deduction_begin(s, &d, tmpl);
     if (d.count == 0 || d.count >= kMaxParams) return -1;
+    for (u32 i = 0; i < written_count && i < d.count && i < 64; ++i) {
+        const Decl& written_for = p->decls.data[d.params[i]];
+        if (written_for.kind == DeclKind::TemplateTypeParam && !(written_for.flags & kDeclPack)) d.written_types |= u64{1} << i;
+    }
     for (u32 i = 0; i < written_count; ++i) {
         // (More arguments written than it has parameters, none of them a pack: not this
         // template, "GetStructPtr<T, BaseStructT>(...)" beside a "template <typename T>" one.)
@@ -6338,6 +6498,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 return 0;
             }
         }
+        if (d.written_types != 0 && names_beyond_written(&d, param, written_count, 0)) param = with_written(&d, param, 0);
         d.other_base = 0;
         if (deduce_from_argument(&d, param, actual)) continue;
         const u32 other_base = d.other_base;
@@ -6348,9 +6509,9 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         // (A parameter the written arguments settle: "f<T>(x)" for "const TBox<T>&" takes
         // whatever converts to that.)
         // (All of them where every parameter is written and none is a pack, which arguments may add to: whatever the parameter names.)
-        bool all_written = written_count >= d.count;
-        for (u32 k = 0; k < d.count && all_written; ++k) all_written = (p->decls.data[d.params[k]].flags & kDeclPack) == 0;
-        if (all_written || (written_count != 0 && !names_beyond_written(&d, param, written_count, 0))) continue;
+        u32 settled = 0;
+        while (settled < d.count && settled < written_count && (p->decls.data[d.params[settled]].flags & kDeclPack) == 0) ++settled;
+        if (settled == d.count || (settled != 0 && !names_beyond_written(&d, param, settled, 0))) continue;
         {
             // (A pointer or a pointer to a member that names parameters still to deduce, given an
             // object of a class: deduction fails, [temp.deduct.call]/4. No conversion is
@@ -6676,7 +6837,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             bool null = actual.is_null || (given_kind == TypeKind::Builtin && canonical_type(s, actual.type).builtin == Builtin::NullPtr);
             if (wanted_kind == TypeKind::Pointer && !null && (given_kind == TypeKind::Record || given_kind == TypeKind::Enum || given_kind == TypeKind::Builtin)) return 0;
         }
-        if (written_count == 0) return is_unresolved(s, actual.type) ? -1 : 0;
+        if (written_count == 0 || type_is_told(s, param, 0)) return is_unresolved(s, actual.type) ? -1 : 0;
     }
     // A parameter nothing was deduced for takes its default argument; one that has none
     // cannot be deduced, and the template does not take the call.

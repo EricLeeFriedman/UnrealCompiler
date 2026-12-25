@@ -1,0 +1,186 @@
+// Base functions brought in by using-declarations, hidden by the class's own or not, and templates of which some arguments are written.
+namespace brought_or_hidden {
+template<class T> T&& dv() noexcept; template<int N> struct Tag{ static constexpr int v=N; };
+struct B { Tag<1> f(); Tag<2> g()&; Tag<3> h()const; Tag<4> i()const&; Tag<5> j()&&; Tag<6> k(int); Tag<7> l(int)&; static Tag<8> m(); Tag<9> n(); Tag<10> o()&; };
+struct D : B { using B::f; using B::g; using B::h; using B::i; using B::j; using B::k; using B::l; using B::m; using B::n; using B::o;
+ Tag<11> f()&; Tag<12> g(); Tag<13> h()const&; Tag<14> i()const; Tag<15> j(); Tag<16> k(int)&&; Tag<17> l(int); Tag<18> m(); static Tag<19> n(); Tag<20> o()&&; };
+template<class O> constexpr int f_(){ if constexpr(requires{ dv<O>().f(); }) return decltype(dv<O>().f())::v; else return 0; } template<class=int> constexpr int f0=f_<D>()+100*f_<D&>()+10000*f_<const D&>();template<class O> constexpr int g_(){ if constexpr(requires{ dv<O>().g(); }) return decltype(dv<O>().g())::v; else return 0; } template<class=int> constexpr int g0=g_<D>()+100*g_<D&>()+10000*g_<const D&>();template<class O> constexpr int h_(){ if constexpr(requires{ dv<O>().h(); }) return decltype(dv<O>().h())::v; else return 0; } template<class=int> constexpr int h0=h_<D>()+100*h_<D&>()+10000*h_<const D&>();template<class O> constexpr int i_(){ if constexpr(requires{ dv<O>().i(); }) return decltype(dv<O>().i())::v; else return 0; } template<class=int> constexpr int i0=i_<D>()+100*i_<D&>()+10000*i_<const D&>();template<class O> constexpr int j_(){ if constexpr(requires{ dv<O>().j(); }) return decltype(dv<O>().j())::v; else return 0; } template<class=int> constexpr int j0=j_<D>()+100*j_<D&>()+10000*j_<const D&>();template<class O> constexpr int k_(){ if constexpr(requires{ dv<O>().k(1); }) return decltype(dv<O>().k(1))::v; else return 0; } template<class=int> constexpr int k0=k_<D>()+100*k_<D&>()+10000*k_<const D&>();template<class O> constexpr int l_(){ if constexpr(requires{ dv<O>().l(1); }) return decltype(dv<O>().l(1))::v; else return 0; } template<class=int> constexpr int l0=l_<D>()+100*l_<D&>()+10000*l_<const D&>();template<class O> constexpr int m_(){ if constexpr(requires{ dv<O>().m(); }) return decltype(dv<O>().m())::v; else return 0; } template<class=int> constexpr int m0=m_<D>()+100*m_<D&>()+10000*m_<const D&>();template<class O> constexpr int n_(){ if constexpr(requires{ dv<O>().n(); }) return decltype(dv<O>().n())::v; else return 0; } template<class=int> constexpr int n0=n_<D>()+100*n_<D&>()+10000*n_<const D&>();template<class O> constexpr int o_(){ if constexpr(requires{ dv<O>().o(); }) return decltype(dv<O>().o())::v; else return 0; } template<class=int> constexpr int o0=o_<D>()+100*o_<D&>()+10000*o_<const D&>();
+int t0(){return f0<>;}
+int t1(){return g0<>;}
+int t2(){return h0<>;}
+int t3(){return i0<>;}
+int t4(){return j0<>;}
+int t5(){return k0<>;}
+int t6(){return l0<>;}
+int t7(){return m0<>;}
+int t8(){return n0<>;}
+int t9(){return o0<>;}
+}
+namespace brought_templates {
+template<class T> T&& dv() noexcept; template<int N> struct Tag{ static constexpr int v=N; };
+template<class T> concept C=sizeof(T)>0; template<class T> concept Big=sizeof(T)>100;
+struct B {
+ template<class T> Tag<1> a(T)&; template<class T,class U=int> Tag<2> b(T); template<class T> Tag<3> c(T) const; template<class T> static Tag<4> d(T); template<C T> Tag<5> e(T);
+ Tag<6> g(int) ; template<class T> Tag<7> h(T*); template<class T> Tag<8> i(int); static Tag<9> j(int); Tag<10> k(int) const volatile; Tag<11> l(int,...); template<int N> Tag<12> m(int); Tag<13> n(const int); template<class T> Tag<14> o(T) requires C<T>;
+};
+struct D : B { using B::a; using B::b; using B::c; using B::d; using B::e; using B::g; using B::h; using B::i; using B::j; using B::k; using B::l; using B::m; using B::n; using B::o;
+ template<class T> Tag<21> a(T)&&; template<class T> Tag<22> b(T)&&; template<class T> Tag<23> c(T)&&; template<class T> Tag<24> d(T)&; template<class T> Tag<25> e(T)&&;
+ static Tag<26> g(int); template<class U> Tag<27> h(U*)&&; template<class U> Tag<28> i(int)&&; static Tag<29> j(int); static Tag<30> k(int); Tag<31> l(int)&&; template<class T> Tag<32> m(int)&&; Tag<33> n(int)&&; template<class T> Tag<34> o(T)&&;
+};
+template<class O> constexpr int a_(){ if constexpr(requires{ dv<O>().a(1); }) return decltype(dv<O>().a(1))::v; else return 0; } template<class=int> constexpr int a0=a_<D>()+100*a_<D&>()+10000*a_<const D&>();template<class O> constexpr int b_(){ if constexpr(requires{ dv<O>().b(1); }) return decltype(dv<O>().b(1))::v; else return 0; } template<class=int> constexpr int b0=b_<D>()+100*b_<D&>()+10000*b_<const D&>();template<class O> constexpr int c_(){ if constexpr(requires{ dv<O>().c(1); }) return decltype(dv<O>().c(1))::v; else return 0; } template<class=int> constexpr int c0=c_<D>()+100*c_<D&>()+10000*c_<const D&>();template<class O> constexpr int d_(){ if constexpr(requires{ dv<O>().d(1); }) return decltype(dv<O>().d(1))::v; else return 0; } template<class=int> constexpr int d0=d_<D>()+100*d_<D&>()+10000*d_<const D&>();template<class O> constexpr int e_(){ if constexpr(requires{ dv<O>().e(1); }) return decltype(dv<O>().e(1))::v; else return 0; } template<class=int> constexpr int e0=e_<D>()+100*e_<D&>()+10000*e_<const D&>();template<class O> constexpr int g_(){ if constexpr(requires{ dv<O>().g(1); }) return decltype(dv<O>().g(1))::v; else return 0; } template<class=int> constexpr int g0=g_<D>()+100*g_<D&>()+10000*g_<const D&>();template<class O> constexpr int h_(){ if constexpr(requires{ dv<O>().h((int*)0); }) return decltype(dv<O>().h((int*)0))::v; else return 0; } template<class=int> constexpr int h0=h_<D>()+100*h_<D&>()+10000*h_<const D&>();template<class O> constexpr int i_(){ if constexpr(requires{ dv<O>().template i<int>(1); }) return decltype(dv<O>().template i<int>(1))::v; else return 0; } template<class=int> constexpr int i0=i_<D>()+100*i_<D&>()+10000*i_<const D&>();template<class O> constexpr int j_(){ if constexpr(requires{ dv<O>().j(1); }) return decltype(dv<O>().j(1))::v; else return 0; } template<class=int> constexpr int j0=j_<D>()+100*j_<D&>()+10000*j_<const D&>();template<class O> constexpr int k_(){ if constexpr(requires{ dv<O>().k(1); }) return decltype(dv<O>().k(1))::v; else return 0; } template<class=int> constexpr int k0=k_<D>()+100*k_<D&>()+10000*k_<const D&>();template<class O> constexpr int l_(){ if constexpr(requires{ dv<O>().l(1); }) return decltype(dv<O>().l(1))::v; else return 0; } template<class=int> constexpr int l0=l_<D>()+100*l_<D&>()+10000*l_<const D&>();template<class O> constexpr int m_(){ if constexpr(requires{ dv<O>().template m<3>(1); }) return decltype(dv<O>().template m<3>(1))::v; else return 0; } template<class=int> constexpr int m0=m_<D>()+100*m_<D&>()+10000*m_<const D&>();template<class O> constexpr int n_(){ if constexpr(requires{ dv<O>().n(1); }) return decltype(dv<O>().n(1))::v; else return 0; } template<class=int> constexpr int n0=n_<D>()+100*n_<D&>()+10000*n_<const D&>();template<class O> constexpr int o_(){ if constexpr(requires{ dv<O>().o(1); }) return decltype(dv<O>().o(1))::v; else return 0; } template<class=int> constexpr int o0=o_<D>()+100*o_<D&>()+10000*o_<const D&>();
+int t0(){return a0<>;}
+int t1(){return b0<>;}
+int t2(){return c0<>;}
+int t3(){return d0<>;}
+int t4(){return e0<>;}
+int t5(){return g0<>;}
+int t6(){return h0<>;}
+int t7(){return i0<>;}
+int t8(){return j0<>;}
+int t9(){return k0<>;}
+int t10(){return l0<>;}
+int t11(){return m0<>;}
+int t12(){return n0<>;}
+int t13(){return o0<>;}
+}
+namespace written_and_deduced {
+template<class T> T&& dv() noexcept;
+template<class R,class...A> using Fn=R(*)(A...); template<class R,class A> using FnN=R(*)(A)noexcept; template<class T> using Ptr=T*; struct S{};
+template<class T,class C> using Mp=T C::*;template<class...T> struct Tup{};template<class T,class U> struct Pr{};
+template<class T,class...X> int a(Fn<T,X...>);
+template<class T,class U> int b(FnN<U,T>);
+template<class T,class U> int c(U*, T);
+template<class T,class U> int d(U T::*);
+template<class T,class...X> int e(Mp<Tup<X...>,T>);
+template<class T,class U> int f(Ptr<const Pr<U,T>>&&);
+template<class T,class...X> int g(Tup<X...>*,T);
+template<class T,class U> int h(U(*)[3]);
+template<class T,class...X> int i(T(*)(X...));
+template<class N> constexpr int v(){ return requires{ a<int>(dv<N>()); }+2*requires{ b<int>(dv<N>()); }+4*requires{ c<int>(dv<N>(),1); }+8*requires{ d<S>(dv<N>()); }+16*requires{ e<S>(dv<N>()); }+32*requires{ f<int>(dv<N>()); }+64*requires{ g<int>(dv<N>(),1); }+128*requires{ h<int>(dv<N>()); }+256*requires{ i<int>(dv<N>()); }; }
+template<class N> constexpr int w(){ return requires{ a<int,int>(dv<N>()); }+2*requires{ a<int,int,char>(dv<N>()); }+4*requires{ e<S,int>(dv<N>()); }+8*requires{ b<int,int>(dv<N>()); }; }
+int t0(){ return v<decltype(nullptr)>(); }
+int t1(){ return v<int>(); }
+int t2(){ return v<S>(); }
+int t3(){ return w<decltype(nullptr)>(); }
+int t4(){ return w<int(*)()>(); }
+int t5(){ return w<int(*)(int)>(); }
+int t6(){ return v<double(*)(int)>(); }
+}
+namespace arrays_written {
+template<class T> T&& dv() noexcept; template<int N> struct Tag{ static constexpr int v=N; };
+template<class T,int N> using Ca=const T[N];
+template<int N> Tag<1> a(const Ca<int,N>&); template<int N=3> Tag<0> a(...);
+template<int N> Tag<1> b(Ca<int,N>&); template<int N=3> Tag<0> b(...);
+template<class T,int N> Tag<1> c(const Ca<T,N>&); template<class T,int N=3> Tag<0> c(...);
+template<int N> Tag<1> d(const int(&)[N]); template<int N=3> Tag<0> d(...);
+template<class T,int N> Tag<1> e(T(&&)[N]); template<class T,int N=3> Tag<0> e(...);
+template<class T,int N> Tag<1> f(Ca<T,N>*); template<class T,int N=3> Tag<0> f(...);
+template<int N> Tag<1> g(const int(&)[N][2]); template<int N=3> Tag<0> g(...);
+typedef const int A4[4]; typedef int B4[4]; typedef const int A42[4][2];
+int t0(){ return decltype(a(dv<A4&>()))::v; }
+int t1(){ return decltype(a(dv<B4&>()))::v; }
+int t2(){ return decltype(b(dv<A4&>()))::v+2*decltype(b(dv<B4&>()))::v; }
+int t3(){ return decltype(c<int>(dv<A4&>()))::v+2*decltype(c<int>(dv<B4&>()))::v+4*decltype(c<const int>(dv<A4&>()))::v+8*decltype(c<const int>(dv<B4&>()))::v; }
+int t4(){ return decltype(d(dv<A4&>()))::v+2*decltype(d(dv<B4&>()))::v; }
+int t5(){ return decltype(e<int>(dv<B4>()))::v+2*decltype(e<const int>(dv<A4>()))::v+4*decltype(e<const int>(dv<B4>()))::v; }
+int t6(){ return decltype(f<int>(dv<A4*>()))::v+2*decltype(f<int>(dv<B4*>()))::v+4*decltype(f<const int>(dv<A4*>()))::v; }
+int t7(){ return decltype(g(dv<A42&>()))::v; }
+}
+namespace arrays_by_alias {
+template<class T> T&& dv() noexcept;
+template<class T,int N> using Ca=T[N]; template<class T> struct K{ static constexpr int v=0; }; template<> struct K<int>{ static constexpr int v=1; }; template<> struct K<const int>{ static constexpr int v=2; };template<> struct K<volatile int>{ static constexpr int v=3; };template<> struct K<int[2]>{ static constexpr int v=4; };template<> struct K<const int[2]>{ static constexpr int v=5; };
+template<class T,int N> K<T> a(const Ca<T,N>&); template<class T,int N> K<T> b(Ca<T,N>&); template<class T,int N> K<T> c(const Ca<T,N>*); template<class T> K<T> d(const Ca<T,3>&); template<class T,int N> K<T> e(const volatile Ca<T,N>&&);template<class T> K<T> f(const Ca<T,3>*);
+template<class T> struct P{ static constexpr int v=0; }; template<class T,int N> struct P<const Ca<T,N>>{ static constexpr int v=10+K<T>::v; }; template<class T> struct P<const Ca<T,3>>{ static constexpr int v=20+K<T>::v; };
+typedef int A[3]; typedef const int CA[3]; typedef volatile int VA[3]; typedef int AA[3][2]; typedef const int CAA[3][2]; typedef const int C4[4]; typedef const A CB;
+int t0(){ return decltype(a(dv<A&>()))::v+10*decltype(b(dv<A&>()))::v+100*decltype(c(dv<A*>()))::v+1000*decltype(d(dv<A&>()))::v+10000*decltype(e(dv<A>()))::v+100000*decltype(f(dv<A*>()))::v; }
+int t1(){ return decltype(a(dv<CA&>()))::v+10*decltype(b(dv<CA&>()))::v+100*decltype(c(dv<CA*>()))::v+1000*decltype(d(dv<CA&>()))::v+10000*decltype(e(dv<CA>()))::v+100000*decltype(f(dv<CA*>()))::v; }
+int t2(){ return decltype(a(dv<VA&>()))::v+10*decltype(b(dv<VA&>()))::v+100*decltype(c(dv<VA*>()))::v+1000*decltype(d(dv<VA&>()))::v+10000*decltype(e(dv<VA>()))::v+100000*decltype(f(dv<VA*>()))::v; }
+int t3(){ return decltype(a(dv<AA&>()))::v+10*decltype(b(dv<AA&>()))::v+100*decltype(c(dv<AA*>()))::v+1000*decltype(d(dv<AA&>()))::v+10000*decltype(e(dv<AA>()))::v+100000*decltype(f(dv<AA*>()))::v; }
+int t4(){ return decltype(a(dv<CAA&>()))::v+10*decltype(b(dv<CAA&>()))::v+100*decltype(c(dv<CAA*>()))::v+1000*decltype(d(dv<CAA&>()))::v+10000*decltype(e(dv<CAA>()))::v+100000*decltype(f(dv<CAA*>()))::v; }
+int t5(){ return decltype(a(dv<CB&>()))::v+10*decltype(b(dv<CB&>()))::v+100*decltype(c(dv<CB*>()))::v+1000*decltype(d(dv<CB&>()))::v+10000*decltype(e(dv<CB>()))::v+100000*decltype(f(dv<CB*>()))::v; }
+int t6(){ return P<CA>::v+100*P<CB>::v+10000*P<C4>::v+1000000*P<A>::v; }
+int t7(){ return P<CAA>::v+100*P<const AA>::v; }
+}
+namespace functions_and_arrays {
+template<class T> T&& dv() noexcept; enum E{e0}; enum class F{}; struct S{}; struct D:S{}; template<int N> struct Tag{ static constexpr int v=N; };
+template<class T,int N> using Ca=T[N];
+Tag<1> a(const E(*)[3]); Tag<2> a(...); Tag<1> b(const E(*const&)[3]); Tag<2> b(...); Tag<1> c(const S(*const&)[3]); Tag<2> c(...); Tag<1> d(const int(*const&)[3]); Tag<2> d(...);
+template<class T> Tag<1> e(const Ca<T,3>*const&); template<class T> Tag<2> e(...); template<class T> Tag<1> f(const T(*)[3]); template<class T> Tag<2> f(...);
+typedef int A[2][3]; typedef E B[2][3]; typedef D C[2][3]; typedef S G[2][3]; typedef char H[2][3]; typedef int I[2][4]; typedef F J[2][3];typedef const int K[2][3];
+int t0(){ return decltype(a(dv<A&>()))::v+3*decltype(b(dv<A&>()))::v+9*decltype(c(dv<A&>()))::v+27*decltype(d(dv<A&>()))::v+81*decltype(e<E>(dv<A&>()))::v+243*decltype(f<E>(dv<A&>()))::v+729*decltype(e<int>(dv<A&>()))::v+3*729*decltype(f<S>(dv<A&>()))::v; }
+int t1(){ return decltype(a(dv<B&>()))::v+3*decltype(b(dv<B&>()))::v+9*decltype(c(dv<B&>()))::v+27*decltype(d(dv<B&>()))::v+81*decltype(e<E>(dv<B&>()))::v+243*decltype(f<E>(dv<B&>()))::v+729*decltype(e<int>(dv<B&>()))::v+3*729*decltype(f<S>(dv<B&>()))::v; }
+int t2(){ return decltype(a(dv<C&>()))::v+3*decltype(b(dv<C&>()))::v+9*decltype(c(dv<C&>()))::v+27*decltype(d(dv<C&>()))::v+81*decltype(e<E>(dv<C&>()))::v+243*decltype(f<E>(dv<C&>()))::v+729*decltype(e<int>(dv<C&>()))::v+3*729*decltype(f<S>(dv<C&>()))::v; }
+int t3(){ return decltype(a(dv<G&>()))::v+3*decltype(b(dv<G&>()))::v+9*decltype(c(dv<G&>()))::v+27*decltype(d(dv<G&>()))::v+81*decltype(e<E>(dv<G&>()))::v+243*decltype(f<E>(dv<G&>()))::v+729*decltype(e<int>(dv<G&>()))::v+3*729*decltype(f<S>(dv<G&>()))::v; }
+int t4(){ return decltype(a(dv<H&>()))::v+3*decltype(b(dv<H&>()))::v+9*decltype(c(dv<H&>()))::v+27*decltype(d(dv<H&>()))::v+81*decltype(e<E>(dv<H&>()))::v+243*decltype(f<E>(dv<H&>()))::v+729*decltype(e<int>(dv<H&>()))::v+3*729*decltype(f<S>(dv<H&>()))::v; }
+int t5(){ return decltype(a(dv<I&>()))::v+3*decltype(b(dv<I&>()))::v+9*decltype(c(dv<I&>()))::v+27*decltype(d(dv<I&>()))::v+81*decltype(e<E>(dv<I&>()))::v+243*decltype(f<E>(dv<I&>()))::v+729*decltype(e<int>(dv<I&>()))::v+3*729*decltype(f<S>(dv<I&>()))::v; }
+int t6(){ return decltype(a(dv<J&>()))::v+3*decltype(b(dv<J&>()))::v+9*decltype(c(dv<J&>()))::v+27*decltype(d(dv<J&>()))::v+81*decltype(e<E>(dv<J&>()))::v+243*decltype(f<E>(dv<J&>()))::v+729*decltype(e<int>(dv<J&>()))::v+3*729*decltype(f<S>(dv<J&>()))::v; }
+int t7(){ return decltype(a(dv<K&>()))::v+3*decltype(b(dv<K&>()))::v+9*decltype(c(dv<K&>()))::v+27*decltype(d(dv<K&>()))::v+81*decltype(e<E>(dv<K&>()))::v+243*decltype(f<E>(dv<K&>()))::v+729*decltype(e<int>(dv<K&>()))::v+3*729*decltype(f<S>(dv<K&>()))::v; }
+template<class U> int g(int(*)(U)){return 1;} template<class T,class U> int h(U(*)(T)){ return sizeof(U); } template<class T,class U> int h(...){return 9;}
+template<class T,class U> int k(U(S::*)(T)){ return 2;} template<class T,class U=int> int k(...){return 9;}
+inline char q(int){return 0;} inline char q2(int*){return 0;} struct M:S{ char z(int); };
+int t8(){ return h<const int,char>(q)*10+h<int[3],char>(q2); }
+template<class T,class U> int h3(U(*)(T)){ return sizeof(U); }
+int t9(){ return h3<const int>(q)*10+h3<int[3]>(q2); }
+int t10(){ return h3<int>(q)*10+h3<int*>(q2); }
+}
+int run() {
+    if (brought_or_hidden::t0() != 1100) return 1;
+    if (brought_or_hidden::t1() != 1212) return 2;
+    if (brought_or_hidden::t2() != 131313) return 3;
+    if (brought_or_hidden::t3() != 141414) return 4;
+    if (brought_or_hidden::t4() != 1515) return 5;
+    if (brought_or_hidden::t5() != 16) return 6;
+    if (brought_or_hidden::t6() != 1717) return 7;
+    if (brought_or_hidden::t7() != 1818) return 8;
+    if (brought_or_hidden::t8() != 191919) return 9;
+    if (brought_or_hidden::t9() != 1020) return 10;
+    if (brought_templates::t0() != 121) return 11;
+    if (brought_templates::t1() != 22) return 12;
+    if (brought_templates::t2() != 30323) return 13;
+    if (brought_templates::t3() != 2400) return 14;
+    if (brought_templates::t4() != 505) return 15;
+    if (brought_templates::t5() != 262626) return 16;
+    if (brought_templates::t6() != 27) return 17;
+    if (brought_templates::t7() != 28) return 18;
+    if (brought_templates::t8() != 292929) return 19;
+    if (brought_templates::t9() != 0) return 20;
+    if (brought_templates::t10() != 1100) return 21;
+    if (brought_templates::t11() != 0) return 22;
+    if (brought_templates::t12() != 33) return 23;
+    if (brought_templates::t13() != 1414) return 24;
+    if (written_and_deduced::t0() != 0) return 25;
+    if (written_and_deduced::t1() != 0) return 26;
+    if (written_and_deduced::t2() != 0) return 27;
+    if (written_and_deduced::t3() != 8) return 28;
+    if (written_and_deduced::t4() != 0) return 29;
+    if (written_and_deduced::t5() != 1) return 30;
+    if (written_and_deduced::t6() != 4) return 31;
+    if (arrays_written::t0() != 1) return 32;
+    if (arrays_written::t1() != 1) return 33;
+    if (arrays_written::t2() != 3) return 34;
+    if (arrays_written::t3() != 15) return 35;
+    if (arrays_written::t4() != 3) return 36;
+    if (arrays_written::t5() != 7) return 37;
+    if (arrays_written::t6() != 7) return 38;
+    if (arrays_written::t7() != 1) return 39;
+    if (arrays_by_alias::t0() != 111111) return 40;
+    if (arrays_by_alias::t1() != 111121) return 41;
+    if (arrays_by_alias::t2() != 313333) return 42;
+    if (arrays_by_alias::t3() != 444444) return 43;
+    if (arrays_by_alias::t4() != 444454) return 44;
+    if (arrays_by_alias::t5() != 111121) return 45;
+    if (arrays_by_alias::t6() != 112121) return 46;
+    if (arrays_by_alias::t7() != 2424) return 47;
+    if (functions_and_arrays::t0() != 5804) return 48;
+    if (functions_and_arrays::t1() != 6232) return 49;
+    if (functions_and_arrays::t2() != 6560) return 50;
+    if (functions_and_arrays::t3() != 4364) return 51;
+    if (functions_and_arrays::t4() != 6560) return 52;
+    if (functions_and_arrays::t5() != 6560) return 53;
+    if (functions_and_arrays::t6() != 6560) return 54;
+    if (functions_and_arrays::t7() != 5804) return 55;
+    if (functions_and_arrays::t8() != 11) return 56;
+    if (functions_and_arrays::t9() != 11) return 57;
+    if (functions_and_arrays::t10() != 11) return 58;
+    return 0;
+}

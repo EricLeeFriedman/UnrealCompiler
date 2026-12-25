@@ -190,6 +190,7 @@ static void test_cc_args(Arena* arena) {
     CHECK(read({"/c", "a.cpp", "/Foa.obj", "/vd2"}).vtordisp == 3);
     CHECK(read({"/c", "a.cpp", "/Foa.obj", "-vd0"}).vtordisp == 1);
     CHECK(read({"/c", "pch.cpp", "/Ycpch.h", "/Fopch.obj"}).not_ours != nullptr);
+    CHECK(read({"/c", "a.c", "/Foa.obj", "/W0", "-Wshadow"}).warnings == 0 && read({"/c", "a.cpp", "/Foa.obj", "-w", "/W4"}).warnings == 0);
     // C: a .c file, or /TC; /TP makes a .c file C++, and the last of the two counts.
     cc = read({"/c", "a.c", "/Foa.obj"});
     CHECK(cc.not_ours == nullptr && cc.lang_c);

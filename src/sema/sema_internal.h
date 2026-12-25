@@ -227,6 +227,8 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc);
 // deducible from the other's, and no constraint on either. Two that a call finds both viable
 // and that pass this are one template, or the call would be ambiguous.
 bool function_template_again(Sema* s, u32 a, u32 b);
+int template_hides_brought(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst);
+bool qualifiers_hide(u32 own, u32 brought);
 // Whether they are certainly one template, so that defining both is a redefinition.
 bool function_template_redefined(Sema* s, u32 a, u32 b);
 // The same of `a` and `b`, two functions or two static data members defined outside one class template, "C<T>::f" and "C<U>::f".
@@ -875,6 +877,8 @@ bool body_fold_use(Typer* t, u32 fold_node, FoldUse* out);
 // A requires-expression written in the body `t` types ("if constexpr (requires { m.f(); })"):
 // whether every requirement holds there, as far as that is certain: 1, 0, or -1.
 int body_requires(Typer* t, u32 node);
+// Whether the constraint of a nested requirement holds where the names it has are what `env` says: 1, 0, or -1.
+int nested_requirement_holds(Sema* s, u32 node, Env env);
 // A declaration's type read now, not remembered: for one whose type depends on what is bound
 // for this reading (a lambda's "auto" parameters, through Sema::pack_subs).
 QualType decl_type_fresh(Sema* s, u32 decl, u32 inst);
@@ -1675,6 +1679,8 @@ bool class_end_barred(Sema* s, QualType type, u32 user);
 int constructing_throws(Sema* s, const QualType* types, u32 count);
 // Whether "to = from" of two objects of one class may throw, by the assignment operator it takes: 1, 0, or -1 if not told.
 int assigning_throws(Sema* s, const Expr& to, const Expr& from);
+// Whether copying (or moving) a closure may throw: 0, 1, or -1 if not told.
+int closure_copy_throws(Sema* s, QualType closure, bool move);
 // Whether `type` is trivial (__is_trivial): 1, 0, or -1 where that is not decided.
 int type_is_trivial(Sema* s, QualType type);
 

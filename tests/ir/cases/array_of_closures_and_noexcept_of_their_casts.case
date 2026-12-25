@@ -1,0 +1,27 @@
+// "F arr[2] = {f, F(f)};": closures one after another, each ended with the block. And
+// "noexcept((F)f)", which is what copying the captures may throw.
+int c_n = 0;
+struct C {
+    int v;
+    C(int x) : v(x) {}
+    C(const C& o) : v(o.v + 1) { ++c_n; }
+    ~C() { c_n = c_n * 3 + v; }
+};
+
+int run() {
+    int r = 0;
+    {
+        C c(4);
+        int k = 3;
+        auto f = [c] { return c.v; };
+        auto g = [k](int i) { return i + k; };
+        using F = decltype(f);
+        using G = decltype(g);
+        F arr[3] = {f, F(f), static_cast<F>(f)};
+        G plain[] = {g, G(g)};
+        for (F& a : arr) r = r * 10 + a();
+        r = r * 10 + plain[0](1) + plain[1](2) + static_cast<int>(sizeof(plain)) + static_cast<int>(sizeof((F)f));
+        r = r * 10 + noexcept((F)f) + noexcept(G(g)) * 2 + noexcept(static_cast<G>(g)) * 4;
+    }
+    return r * 1000 + c_n;
+}

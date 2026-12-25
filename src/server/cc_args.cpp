@@ -298,6 +298,7 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
     // write_job's /Zp, and runtime_libraries.
     const char* runtime = "libcmt";
     bool no_default_libs = false;
+    bool quiet = false;  // (clang: "/W0" and "-w" silence every warning, wherever they stand)
     for (Str a : flat) {
         if (starts_with(a, "/Zp") || starts_with(a, "-Zp")) {
             Str digits = after(a, 3);
@@ -314,7 +315,7 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
         if (is(a, "/W1") || is(a, "-W1") || is(a, "/W2") || is(a, "-W2") || is(a, "/W3") || is(a, "-W3")) cc.warnings = sema_apply_warning_flag(cc.warnings, str_lit("-Wall"));
         if (is(a, "/W4") || is(a, "-W4")) cc.warnings = sema_apply_warning_flag(sema_apply_warning_flag(cc.warnings, str_lit("-Wall")), str_lit("-Wextra"));
         if (is(a, "/Wall")) cc.warnings = sema_apply_warning_flag(cc.warnings, str_lit("-Weverything"));
-        if (is(a, "/W0") || is(a, "-W0") || is(a, "/w") || is(a, "-w")) cc.warnings = 0;
+        quiet = quiet || is(a, "/W0") || is(a, "-W0") || is(a, "/w") || is(a, "-w");
         if (a.len < 2 || (a.data[0] != '/' && a.data[0] != '-')) continue;
         Str flag = after(a, 1);
         if (is(flag, "Zl")) no_default_libs = true;
@@ -324,6 +325,7 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
         else if (is(flag, "MTd")) runtime = "libcmtd";
         else if (is(flag, "vd0") || is(flag, "vd1") || is(flag, "vd2")) cc.vtordisp = static_cast<u32>(flag.data[2] - '0') + 1;
     }
+    if (quiet) cc.warnings = 0;
     if (!no_default_libs) {
         Str* libs = push_array<Str>(arena, 2);
         libs[0] = str_from_cstr(runtime);

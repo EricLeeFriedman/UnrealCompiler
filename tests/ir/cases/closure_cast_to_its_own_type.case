@@ -1,0 +1,30 @@
+// "L(l)", "L{l}" and "decltype(l)(l)" of a closure: another of the type, copied or moved; in a
+// conditional it is made in the conditional's place.
+int c_n = 0;
+struct C {
+    int v;
+    C(int x) : v(x) {}
+    C(const C& o) : v(o.v + 1) { ++c_n; }
+    C(C&& o) : v(o.v + 2) { c_n += 10; }
+    ~C() { c_n = c_n * 3 + v; }
+};
+template <class T> T&& c_move(T& t) { return static_cast<T&&>(t); }
+template <class L> int c_take(L l) { return l(); }
+
+int run() {
+    int r = 0;
+    {
+        C c(4);
+        auto l = [c] { return c.v; };
+        using L = decltype(l);
+        r += L(l)() + L{l}() * 3 + L(c_move(l))() * 5 + c_take(L(l)) * 7;
+        bool b = false;
+        auto m = b ? l : decltype(l)(l);
+        struct O { L a; };
+        O o{b ? l : L(l)};
+        b = true;
+        r = r * 10 + m() + o.a() * 3 + c_take(b ? L(l) : l) * 5;
+    }
+    auto plain = [k = 3] { return k; };
+    return (r * 100 + decltype(plain)(plain)()) * 1000 + c_n;
+}

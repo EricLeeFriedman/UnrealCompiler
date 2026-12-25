@@ -5522,6 +5522,7 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address);
 static void keep_temp_bound_into(Emit* e, u32 from, Str bound, bool elided);
 Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type, bool within);
 void closure_into(Emit* e, u32 init, Str address, QualType type, bool part = false);
+Val closure_copied(Emit* e, u32 source, QualType closure);
 void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth);
 void make_elements(Emit* e, QualType element, Str array, u64 count, u64 element_size);
 void array_into(Emit* e, u32 list, Str to, QualType type);
@@ -16837,9 +16838,14 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
         } else {
             ensure_block(e);
             memory.text = temp_name(e);
-            putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64 %u)\n", S(memory.text), bytes);
-            e->m->uses_new = true;
-            give_back_if_thrown(e, made, false, global, 0, 0, 0, memory.text, Str{});
+            if (closure_align > 16) {
+                putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_KW4align_val_t@std@@@Z\"(i64 %u, i64 %u)\n", S(memory.text), bytes, closure_align);
+                e->m->uses_new_aligned = true;
+            } else {
+                putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64 %u)\n", S(memory.text), bytes);
+                e->m->uses_new = true;
+            }
+            give_back_if_thrown(e, made, false, global, closure_align, 0, 0, memory.text, number_text(e, bytes));
         }
         if (e->why != nullptr) return Val{};
         closure_into(e, init, memory.text, made);
@@ -18886,7 +18892,7 @@ static Val closure_made(Emit* e, u32 node, Str to) {
         }
     }
     const NodeKind kind = p->nodes.data[node].kind;
-    if (kind == NodeKind::Lambda || kind == NodeKind::Call || kind == NodeKind::Conditional) {
+    if (kind == NodeKind::Lambda || kind == NodeKind::Call || kind == NodeKind::Conditional || kind == NodeKind::Construct || kind == NodeKind::CStyleCast || kind == NodeKind::NamedCast) {
         const Expr typed = body_expr(&e->typer, node);
         // (A lambda is laid out first, which says whether it holds any.)
         if (kind == NodeKind::Lambda && lambda_info(e, node) < 0) return Val{};
@@ -18900,6 +18906,26 @@ static Val closure_made(Emit* e, u32 node, Str to) {
     Val made = expr(e, node);
     e->into = Str{};
     return made;
+}
+
+// "L(l)", "(L)l" and "static_cast<L>(l)" of the closure `source`: another of its type, copied,
+// or moved from one that is about to end. Made in its place where it has one, "c ? l : L(l)".
+Val closure_copied(Emit* e, u32 source, QualType closure) {
+    const Str into = e->into;
+    e->into = Str{};
+    u32 size = 0;
+    u32 align = 1;
+    if (!closure_size(e, closure, &size, &align)) return Val{};
+    const LambdaInfo* held = closure_with_objects(e->m, e->s, closure);
+    Val v = {};
+    v.text = into.len != 0 ? into : temp_slot(e, held != nullptr ? held->size : size, align);
+    v.type = closure;
+    v.is_lvalue = true;
+    closure_into(e, source, v.text, closure);
+    if (e->why != nullptr) return Val{};
+    // (Looked up again: making it may have laid out more closures.)
+    if (into.len == 0 && closure_with_objects(e->m, e->s, closure) != nullptr) push_temp(e, v.text, closure);
+    return v;
 }
 
 // A member that is a lambda's closure, at `address`, a copy of the closure `init` names
@@ -20963,6 +20989,10 @@ Val cast_expr(Emit* e, u32 node) {
         if (operand.type != 0 && canonical_type(s, operand.type).kind == TypeKind::Closure && scalar_of(s, typed.type).kind == kBool && !is_reference(s, typed.type)) {
             return rvalue_for(e, operand_node, typed.type);
         }
+        if (operand.type != 0 && typed.category == kPrvalue && canonical_type(s, typed.type).kind == TypeKind::Closure &&
+            canonical(s, operand.type & ~kQualMask) == canonical(s, typed.type & ~kQualMask)) {
+            return closure_copied(e, operand_node, typed.type & ~kQualMask);
+        }
     }
     if (typed.category == kPrvalue && canonical_type(s, typed.type).kind == TypeKind::Record) {
         // A cast to a class: a temporary of it, made from the operand as "T(x)" makes one.
@@ -22405,6 +22435,14 @@ static Val expr_here(Emit* e, u32 node) {
             }
             u32 given_first = n.first != 0 ? p->nodes.data[n.first].next : 0;
             if (given_first != 0 && p->nodes.data[given_first].kind == NodeKind::InitList && p->nodes.data[given_first].first == 0) given_first = p->nodes.data[given_first].next;  // ("L{}")
+            if (canonical_type(s, typed.type).kind == TypeKind::Closure && given_first != 0 && p->nodes.data[given_first].next == 0 && !packed) {
+                // "L(l)" and "decltype(l)(l)": another closure of the type, copied, or moved from
+                // one that is about to end.
+                const QualType closure = typed.type & ~kQualMask;
+                const Node& list = p->nodes.data[given_first];
+                const u32 source = list.kind == NodeKind::InitList && list.first == list.last ? list.first : given_first;
+                if (canonical(s, body_expr(&e->typer, source).type & ~kQualMask) == canonical(s, closure)) return closure_copied(e, source, closure);
+            }
             if (canonical_type(s, typed.type).kind == TypeKind::Closure && given_first == 0) {
                 // "L()" of a closure that captures nothing, "using L = decltype([] { ... });": an
                 // object with no bytes to set.
@@ -24513,6 +24551,35 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
     push_cleanup_call(e, Str{slot_text, static_cast<u64>(slot_len)}, name);
 }
 
+// "F arr[2] = {f, F(f)};" of closures: every element given.
+static void closure_array(Emit* e, u32 decl, QualType element, u32 count) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const u32 init = p->decls.data[decl].init;
+    u32 size = 0;
+    u32 align = 1;
+    if (!closure_size(e, element, &size, &align)) return;
+    u32 items = 0;
+    bool plain = init != 0 && p->nodes.data[init].kind == NodeKind::InitList;
+    for (u32 item = plain ? p->nodes.data[init].first : 0; item != 0; item = p->nodes.data[item].next, ++items) {
+        plain = plain && p->nodes.data[item].kind != NodeKind::Pack && p->nodes.data[item].kind != NodeKind::Designator;
+    }
+    if (!plain || items != count) {
+        fail(e, "an array of closures not given each of its elements");
+        return;
+    }
+    u32 at = 0;
+    for (u32 item = p->nodes.data[init].first; item != 0 && e->why == nullptr; item = p->nodes.data[item].next, ++at) {
+        ensure_block(e);
+        Str address = temp_name(e);
+        putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %%v%u, i64 %llu\n", S(address), decl, static_cast<unsigned long long>(at) * size);
+        closure_into(e, item, address, element & ~kQualMask);
+        if (e->why != nullptr) return;
+        if (closure_with_objects(e->m, s, element) != nullptr) push_clean(e, address, element & ~kQualMask);
+    }
+    flush_temps(e);
+}
+
 void declare_local_inner(Emit* e, u32 decl, bool made_now) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -24739,6 +24806,11 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         e->m->uses_memcpy = true;
         putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %%v%u, ptr align %u %.*s, i64 %u, i1 false)\n", align, decl, align, S(made.text), size);
         flush_temps(e);
+        return;
+    }
+    if (const Type whole = canonical_type(s, type); whole.kind == TypeKind::Array && canonical_type(s, whole.a).kind == TypeKind::Closure) {
+        // An array of closures, each made from its item, and ended with the block in turn.
+        closure_array(e, decl, whole.a, whole.b);
         return;
     }
     if (canonical_type(s, type).kind == TypeKind::Record) {
@@ -27972,6 +28044,10 @@ void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
                 // A variable that holds a lambda's closure: as large as what it captures.
                 if (!closure_size(e, type, &closure_bytes, &align)) return;
                 putf(e->out, "[%u x i8]", closure_bytes);
+            } else if (const Type whole = canonical_type(s, type); whole.kind == TypeKind::Array && canonical_type(s, whole.a).kind == TypeKind::Closure) {
+                // "F arr[2] = {f, F(f)};": closures one after another.
+                if (!closure_size(e, whole.a, &closure_bytes, &align)) return;
+                putf(e->out, "[%llu x i8]", static_cast<unsigned long long>(closure_bytes) * whole.b);
             } else if (u64 at = arena_pos(e->out); !put_object_type(s, e->out, type, &align)) {
                 // (A class with a member that is a lambda's closure, "TPass<decltype(l)>": the
                 // lambdas of the function laid out first, the class may be laid out then. Its

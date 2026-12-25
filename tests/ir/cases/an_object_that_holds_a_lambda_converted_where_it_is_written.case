@@ -1,0 +1,31 @@
+// "Any x = holds([&] { ... });": the temporary converted holds the lambda written there, and a base made of such an object.
+struct Any {
+    int (*f)(int);
+    int pad[4];
+    ~Any() {}
+    Any(int (*g)(int)) : f(g) {}
+    Any(const Any &) = delete;
+    Any(Any &&o) : f(o.f) {}
+};
+int two(int) { return 2; }
+template <class T> struct Holds {
+    T t;
+    explicit Holds(int, T &&a) : t(static_cast<T &&>(a)) {}
+    operator Any() && { return Any(two); }
+};
+template <class T> Holds<T> holds(T &&t) { return Holds<T>(1, static_cast<T &&>(t)); }
+struct Base {
+    int n;
+    Base(int k) : n(k) {}
+};
+template <class T> struct Derived : Base {
+    T t;
+    explicit Derived(T &&a) : Base(a(2)), t(static_cast<T &&>(a)) {}
+};
+template <class T> Derived<T> derived(T &&t) { return Derived<T>(static_cast<T &&>(t)); }
+int run() {
+    int z = 3;
+    Any x = holds([&](int) { return z; });
+    Base b = derived([&](int k) { return z * k; });
+    return x.f(1) + b.n;
+}

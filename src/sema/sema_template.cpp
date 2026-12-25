@@ -6076,7 +6076,10 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         if (!names_deducible(s, param, 0)) continue;
         // (A parameter the written arguments settle: "f<T>(x)" for "const TBox<T>&" takes
         // whatever converts to that.)
-        if (written_count != 0 && !names_beyond_written(&d, param, written_count, 0)) continue;
+        // (All of them where every parameter is written and none is a pack, which arguments may add to: whatever the parameter names.)
+        bool all_written = written_count >= d.count;
+        for (u32 k = 0; k < d.count && all_written; ++k) all_written = (p->decls.data[d.params[k]].flags & kDeclPack) == 0;
+        if (all_written || (written_count != 0 && !names_beyond_written(&d, param, written_count, 0))) continue;
         {
             // (A pointer or a pointer to a member that names parameters still to deduce, given an
             // object of a class: deduction fails, [temp.deduct.call]/4. No conversion is

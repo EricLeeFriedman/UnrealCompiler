@@ -599,6 +599,7 @@ enum class DiagCode : u16 {
     MemberWithoutValue,
     UsingNamespaceDeclaration,
     ReturnWithoutValue,
+    FallsOffEnd,
     OperatorAsParameterName,
     NonStaticMemberTemplate,
     ThreadLocalNotGlobal,

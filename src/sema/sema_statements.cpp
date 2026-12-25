@@ -167,6 +167,50 @@ void statements(StatementWalk* w, u32 node, SwitchLabels* labels, bool past, u32
     }
 }
 
+// Whether `node` is a condition that is always true: "true" or a number other than 0.
+bool always_true(const Parser* p, u32 node) {
+    const Node& n = p->nodes.data[node];
+    if (n.kind != NodeKind::Bool && n.kind != NodeKind::Number) return false;
+    const Str spelled = pp_spelling(p->pp, const_cast<Arena*>(&p->arena), p->toks.data[n.tok]);
+    return !str_eq(spelled, str_lit("false")) && !str_eq(spelled, str_lit("0"));
+}
+
+// Whether control certainly can leave the statement `node` at its end, as far as its shape tells. False where that
+// is not sure: a call may be of a function that does not return, a switch may name every value.
+bool surely_completes(const Parser* p, u32 node, u32 depth) {
+    if (node == 0 || depth > 200) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Null: case NodeKind::DeclStmt: case NodeKind::Assign: case NodeKind::Postfix: case NodeKind::RangeFor: return true;
+        case NodeKind::Body: return n.op == 0 && surely_completes(p, n.last, depth + 1);
+        case NodeKind::Compound:
+            if (n.first == 0) return true;
+            for (u32 child = n.first; child != n.last; child = p->nodes.data[child].next) {
+                const NodeKind kind = p->nodes.data[child].kind;
+                if (kind == NodeKind::Return || kind == NodeKind::Throw || kind == NodeKind::Goto || kind == NodeKind::Label) return false;
+            }
+            return surely_completes(p, n.last, depth + 1);
+        case NodeKind::If: {
+            if (n.op != 0) return false;
+            u32 condition = n.first;
+            if (n.reserved & 1) condition = p->nodes.data[condition].next;
+            const u32 then = p->nodes.data[condition].next;
+            if (n.reserved & 2) return surely_completes(p, then, depth + 1) || surely_completes(p, n.last, depth + 1);
+            return !always_true(p, condition) || surely_completes(p, then, depth + 1);
+        }
+        case NodeKind::While: {
+            u32 condition = n.first;
+            if (n.reserved) condition = p->nodes.data[condition].next;
+            return condition != n.last && !always_true(p, condition);
+        }
+        case NodeKind::For: {
+            const u32 condition = p->nodes.data[n.first].next;
+            return p->nodes.data[condition].kind != NodeKind::None && !always_true(p, condition);
+        }
+        default: return false;
+    }
+}
+
 }  // namespace
 
 void check_statement_mistakes(Sema* s, u32 decl) {
@@ -190,6 +234,12 @@ void check_statement_mistakes(Sema* s, u32 decl) {
         w.gives_value = !w.gives_nothing && r.kind != TypeKind::None && !has_specifier(s, decl, Kw::auto_) && !has_specifier(s, decl, Kw::decltype_);
     }
     statements(&w, d.init, nullptr, false, 0);
+    // -Wreturn-type: the end of a function that returns a value is reached. ("main" returns 0 there.)
+    if (w.gives_value && (s->options.warnings & kWarnReturnType) && !p->lang_c && surely_completes(p, d.init, 0)) {
+        StrId main_name = {};
+        const bool is_main = strtab_find(&p->pp->session->idents, str_lit("main"), &main_name) && d.name == main_name.value;
+        if (!is_main) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::FallsOffEnd);
+    }
 }
 
 // "const int x;" of a variable: one that is const must be given a value, [dcl.init]/7, but for an object of a class that makes itself.

@@ -1,0 +1,20 @@
+// "&A::operator T": the name ends with the type, whatever goes on with the expression; of "operator
+// int()" and "operator int&()" it is the one named. A constexpr pointer to a member function may be null.
+struct A {
+  int v = 5;
+  operator int() const { return v + 1; }
+  operator int&() { return v; }
+};
+struct H { int (A::*p)() const; };
+constexpr int (A::*none)() const = nullptr;
+static constexpr int (A::*braced)() const {};
+int run() {
+  A a;
+  int (A::*p)() const = {&A::operator int};
+  H h = {&A::operator int};
+  bool same = &A::operator int == p;
+  auto w = same ? &A::operator int : p;
+  auto rr = &A::operator int&;
+  (a.*rr)() = 9;
+  return (a.*p)() + (a.*h.p)() * 100 + (a.*w)() * 10000 + same * 1000000 + (none == nullptr) * 2000000 + (braced == p) * 4000000;
+}

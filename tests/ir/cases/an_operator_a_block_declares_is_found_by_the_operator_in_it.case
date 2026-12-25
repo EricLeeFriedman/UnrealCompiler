@@ -1,0 +1,23 @@
+// "extern int operator+(A, A);" in a block: the operator written there, and in a lambda there, finds
+// it, and it hides the namespace's own.
+struct A { int v; };
+namespace N { struct B { int v; }; }
+static int calls = 0;
+int operator+(A x, long) { return 1000 + x.v; }
+int operator!(N::B b) { return b.v + 500; }
+int run() {
+  A a{3};
+  int r = 0;
+  {
+    extern int operator+(A, int);
+    r = r * 10000 + (a + 1);
+    auto l = [](auto x) { return x + 2; };
+    r = r * 100 + l(a) % 100;
+  }
+  {
+    extern int operator!(N::B);
+    r += !N::B{7};
+  }
+  return r;
+}
+int operator+(A x, int y) { return x.v * 10 + y; }

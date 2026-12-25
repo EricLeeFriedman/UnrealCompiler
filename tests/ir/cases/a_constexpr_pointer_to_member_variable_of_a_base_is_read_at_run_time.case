@@ -1,0 +1,23 @@
+// "static constexpr int (D::*F)() const = &B2::w;": a constexpr variable that is a pointer to member,
+// with the base's offset in it, read where "d.*F" needs its value.
+struct B1 { int a = 1; constexpr virtual int v() const { return a; } };
+struct B2 { short b = 2; constexpr virtual int w() const { return b * 2; } int u() const { return b * 3; } };
+struct D : B1, B2 { char c = 3; constexpr int w() const override { return b + c * 100; } };
+static constexpr D d0{};
+static D d1{};
+static constexpr int (D::*virtual_of_second)() const = &D::w;
+static constexpr int (D::*of_base)() const = &B2::w;
+static constexpr int (D::*plain_of_base)() const = &B2::u;
+static constexpr short D::*field_of_base = &B2::b;
+static constexpr int (D::*braced)() const{&B2::u};
+static constexpr int B1::*nothing = nullptr;
+int run() {
+  int r = (d1.*virtual_of_second)();
+  r = r * 1000 + (d1.*of_base)();
+  r = r * 10 + (d1.*plain_of_base)();
+  r = r * 10 + d1.*field_of_base;
+  r = r * 10 + (d1.*braced)();
+  constexpr int (D::*local)() const = &B2::w;
+  r = r * 2 + (d0.*local)() % 100 + (nothing == nullptr);
+  return r;
+}

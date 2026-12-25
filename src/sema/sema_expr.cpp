@@ -12758,7 +12758,7 @@ static bool signatures_differ(Sema* s, QualType a, QualType b) {
 
 // "int A::f() {...}" or "int N::x = 1;" where the class or namespace declares nothing of that name, or, of a class that
 // is no template's, functions that all take other parameters.
-static void check_defined_member(Sema* s, u32 decl) {
+static void check_defined_member(Sema* s, u32 decl, HashMap<u32, u32>* named, const u32* next_named) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if ((d.kind != DeclKind::Function && d.kind != DeclKind::Var) || p->lang_c || d.name == 0 || d.scope == 0 || d.name == kNameDeductionGuide) return;
@@ -12780,9 +12780,10 @@ static void check_defined_member(Sema* s, u32 decl) {
         if (compared && o.kind == DeclKind::FunctionTemplate) continue;
         found = !compared || o.kind != DeclKind::Function || !signatures_differ(s, type, decl_type(s, before, 0));
     }
-    for (u32 other = 1; other < p->decls.count && !found; ++other) {
+    const u32* first = named->find(d.name);
+    for (u32 other = first != nullptr ? *first : 0; other != 0 && !found; other = next_named[other]) {
         const Decl& o = p->decls.data[other];
-        if (o.name != d.name || other == decl || !declares_in(s, o.scope, d.scope)) continue;
+        if (other == decl || !declares_in(s, o.scope, d.scope)) continue;
         if (o.kind == DeclKind::UsingDecl ? !(d.flags & kDeclSpecialization) : declarator_is_qualified(s, o)) continue;
         if (compared && (o.kind == DeclKind::FunctionTemplate || (o.flags & kDeclTemplated))) continue;
         found = !compared || o.kind != DeclKind::Function || !signatures_differ(s, type, decl_type(s, other, 0));
@@ -24901,6 +24902,37 @@ static void check_declared_expressions(Sema* s, u32 decl) {
     }
 }
 
+// Whether `name` ends with `end`, which is in lower case, in either case.
+static bool ends_in_either_case(Str name, Str end) {
+    if (name.len <= end.len) return false;
+    for (u64 i = 0; i < end.len; ++i) {
+        const char c = name.data[name.len - end.len + i];
+        if ((c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c) != end.data[i]) return false;
+    }
+    return true;
+}
+
+// For each declaration, whether the checks look at it: every one, or with SemaOptions::source_files_only those
+// written in a source file.
+static const u8* decls_to_check(Sema* s, Arena* arena) {
+    const u32 count = s->p->decls.count;
+    u8* here = push_array<u8>(arena, count);
+    std::memset(here, 1, count);
+    if (!s->options.source_files_only) return here;
+    // (The endings cc_args.cpp takes for C and C++, in either case.)
+    static constexpr Str kSources[] = {str_lit(".cpp"), str_lit(".c"), str_lit(".cc"), str_lit(".cxx"), str_lit(".cp"), str_lit(".c++")};
+    for (u32 decl = 1; decl < count; ++decl) {
+        Str file = {};
+        u32 line = 0;
+        // (Where a macro was used, not where it is written: a function a header's macro writes in a source file is that file's.)
+        parse_token_use(s->p, s->p->decls.data[decl].tok, &file, &line);
+        bool source = str_eq(file, s->options.main_file);
+        for (const Str& end : kSources) source = source || ends_in_either_case(file, end);
+        here[decl] = source;
+    }
+    return here;
+}
+
 Str sema_print_expression_types(Sema* s, Arena* arena) {
     const Parser* p = s->p;
     expression_tables_begin(s);
@@ -24915,53 +24947,68 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
         s->expr_types.data[d.init] = canonical(s, type);
         s->expr_info.data[d.init] = kPrvalue;
     }
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_variable(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_import(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_statements(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_member_initializers(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_member_initializers(s, decl);
+    const u8* here = decls_to_check(s, arena);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_constexpr_variable(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_constexpr_import(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_function_statements(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_member_initializers(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_union_member_initializers(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) {
-        if (p->decls.data[decl].name == kNameConstructor && !(p->decls.data[decl].flags & kDeclTemplated) && !decl_is_dependent(s, decl)) check_parts_made(s, decl, 0);
+        if (here[decl] && p->decls.data[decl].name == kNameConstructor && !(p->decls.data[decl].flags & kDeclTemplated) && !decl_is_dependent(s, decl)) check_parts_made(s, decl, 0);
     }
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_global_initializer(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_global_initializer(s, decl);
     for (u32 i = 0; i < p->rivals.count; ++i) check_name_rival(s, p->rivals.data[i]);
     for (u32 i = 0; i < p->static_asserts.count; ++i) check_static_assert(s, p->static_asserts.data[i]);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_constant_operands(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_unknown_type(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_initializers(s, decl);
-    for (u32 decl = 1; decl < p->decls.count && (s->options.warnings & kWarnInaccessibleBase); ++decl) check_bases_accessible(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_string_fits(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_operator_parameters(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_only_attributes(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_attribute_subjects(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_using_declaration(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_incomplete_object(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_reference_initialized(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_union_virtual(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_local_class_member(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_qualified_friend(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_specifier_use(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_declaration_forms(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_redefinition(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_constant_operands(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_unknown_type(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_union_initializers(s, decl);
+    for (u32 decl = 1; decl < p->decls.count && (s->options.warnings & kWarnInaccessibleBase); ++decl) if (here[decl]) check_bases_accessible(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_string_fits(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_operator_parameters(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_function_only_attributes(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_attribute_subjects(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_using_declaration(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_incomplete_object(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_reference_initialized(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_union_virtual(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_local_class_member(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_qualified_friend(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_specifier_use(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_declaration_forms(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_redefinition(s, decl);
     check_declared(s);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_defined_member(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_decltype_alias(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_types_accessible(s, decl);
+    {
+        // (Every declaration of one name, for check_defined_member.)
+        const u64 mark = arena->pos;
+        HashMap<u32, u32> named = {};
+        named.init(arena);
+        u32* next_named = push_array_zero<u32>(arena, p->decls.count);
+        for (u32 decl = p->decls.count; decl-- > 1;) {
+            bool added = false;
+            u32* first = named.find_or_add(p->decls.data[decl].name, 0, &added);
+            next_named[decl] = *first;
+            *first = decl;
+        }
+        for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_defined_member(s, decl, &named, next_named);
+        arena_reset_to(arena, mark);
+    }
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_decltype_alias(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_types_accessible(s, decl);
     check_unused_variables(s, arena);
     check_set_but_unused(s, arena);
     check_unused_parameters(s, arena);
     check_shadows(s, arena);
     if (s->options.warnings & kWarnDeprecated) {
-        for (u32 decl = 1; decl < p->decls.count; ++decl) check_deprecated_copy(s, decl);
+        for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_deprecated_copy(s, decl);
     }
     Annotation a = {};
     a.s = s;
     u64 start = arena->pos;
-    parse_print_bodies(s->p, arena, annotate_expression, &a);
+    parse_print_bodies(s->p, arena, annotate_expression, &a, here);
     // The member functions of the classes of a function's body, which are not among the bodies above.
     for (u32 decl = 1; decl < p->decls.count; ++decl) {
         const Decl& d = p->decls.data[decl];
-        if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || d.scope == 0) continue;
+        if (!here[decl] || d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || d.scope == 0) continue;
         const u32 cls = p->scopes.data[d.scope].owner;
         if (cls == 0 || !(p->decls.data[cls].flags & kDeclLocal)) continue;
         if ((d.flags & (kDeclTemplated | kDeclLambda)) || scope_is_templated(p, d.scope) || p->scopes.data[d.scope].kind != ScopeKind::Class) continue;
@@ -24969,18 +25016,19 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
         parse_print_body(s->p, arena, decl, annotate_expression, &a, nullptr);
         arena_reset_to(arena, dropped);
     }
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_declared_expressions(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_parts_made(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_statement_mistakes(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_const_variable_given_value(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_constexpr_call(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_returns(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_function_conditions(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_definition_complete(s, decl);
-    for (u32 decl = 1; decl < p->decls.count; ++decl) check_c_function_bodies(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_declared_expressions(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_parts_made(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_statement_mistakes(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_const_variable_given_value(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_constexpr_call(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_returns(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_function_conditions(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_definition_complete(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_c_function_bodies(s, decl);
     // The bodies of the template instances that calls resolved to: typing one may ask for more.
     for (u32 i = 0; i < s->body_insts.count; ++i) {
         Entity body = s->body_insts.data[i];
+        if (body.decl < p->decls.count && !here[body.decl]) continue;
         QualType type = decl_type(s, body.decl, body.inst);
         if (type == 0 || is_unresolved(s, type)) continue;
         check_parts_made(s, body.decl, body.inst);

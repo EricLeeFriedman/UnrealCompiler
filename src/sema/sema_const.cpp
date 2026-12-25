@@ -11680,7 +11680,9 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
             // constexpr makes it const too.
             const DeclSyntax* syntax = syntax_or_null(s, decl);
             for (u32 t = syntax != nullptr ? syntax->spec_first : 0; syntax != nullptr && t < syntax->spec_end; ++t) {
-                if (kw_at(s, t) == Kw::constexpr_) is_const = true;
+                const Kw word = kw_at(s, t);
+                // ("const auto Mask = A | B;" of a body: the variable itself is const where nothing is declared between the two.)
+                if (word == Kw::constexpr_ || (is_auto && word == Kw::const_ && d.tok == syntax->spec_end)) is_const = true;
             }
         }
         if (type == 0 || (is_unresolved(s, type) && !is_auto)) {

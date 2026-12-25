@@ -1,5 +1,6 @@
 // flags: -Wempty-body -Wreturn-type -Wdivision-by-zero -Wparentheses
 void g();
+#define SAY() g()
 auto g0 = [] { bool a = true; if (a); }; // error
 auto g1 = [](int x) { if (x) return 1; }; // error
 auto g2 = [](int x) -> int { if (x) return 1; }; // error
@@ -15,6 +16,8 @@ void loops(bool a) {
         g();
     for (;a;);
     g();
+    for (;a;);
+    SAY();
     while (a)
         ;
     { g(); }

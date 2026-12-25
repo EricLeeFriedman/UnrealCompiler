@@ -605,7 +605,8 @@ void check_empty_loops(BugWalk* w, const Node& block) {
         if ((n.kind == NodeKind::While || n.kind == NodeKind::For || n.kind == NodeKind::RangeFor) && n.last != 0 && p->nodes.data[n.last].kind == NodeKind::Null) {
             const u32 after = p->nodes.data[n.last].tok + 1;
             u32 loop = 0, next = 0;
-            if (after < p->toks.count && !tok_is(s, after, Tok::RBrace) &&
+            // (What a macro writes is left alone: its column is the definition's, not the one it is used at.)
+            if (after < p->toks.count && !tok_is(s, after, Tok::RBrace) && written_here(p, after) && written_here(p, n.tok) &&
                 (tok_is(s, after, Tok::LBrace) || (pp_column(p->pp, p->toks.data[n.tok].loc, &loop) && pp_column(p->pp, p->toks.data[after].loc, &next) && next > loop))) {
                 check_empty_body(w, n.last);
             }

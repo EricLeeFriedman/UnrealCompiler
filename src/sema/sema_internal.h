@@ -1393,6 +1393,8 @@ const char* overload_why_name(u8 why);
 // members, found from function `function` and through the operands' namespaces. With
 // `with_reversed`, also with the two operands swapped, as C++20 tries operator==.
 OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed);
+// The heads of `name`'s declarations that unqualified lookup finds from namespace scope `scope`, at most `cap`.
+u32 namespace_overload_heads(Sema* s, u32 scope, u32 name, u32* heads, u32 cap);
 // The function a call of `name` means. `unqualified`: among the functions of that name that
 // unqualified lookup finds from function `function` and those in the arguments' namespaces.
 // Otherwise among the declarations of the name from `first` in its scope: a class's members, or

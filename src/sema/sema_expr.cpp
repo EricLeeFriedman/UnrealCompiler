@@ -5899,6 +5899,25 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     t->use_tok = n.tok;
     Expr named = decl_expr(t, decl, inst, depth);
     t->use_tok = 0;
+    // (An unqualified function's name that using-directives bring functions of other types beside, "Foo(float)" here and a
+    // used namespace's "Foo(int)": several functions, which have no type until one is wanted.)
+    const Parser* p = t->s->p;
+    const Decl& fd = p->decls.data[decl];
+    if (named.type != 0 && named_kind == DeclKind::Function && (n.extra == 0 || n.extra == n.tok) && p->scopes.data[fd.scope].kind == ScopeKind::Namespace &&
+        t->function != 0) {
+        u32 from = p->decls.data[t->function].scope;
+        while (from != 0 && p->scopes.data[from].kind != ScopeKind::Namespace) from = p->scopes.data[from].parent;
+        u32 heads[8] = {};
+        const u32 count = namespace_overload_heads(t->s, from, fd.name, heads, 8);
+        for (u32 i = 0; i < count && count > 1; ++i) {
+            const Decl& other = p->decls.data[heads[i]];
+            if (other.scope == fd.scope) continue;
+            if (other.kind == DeclKind::FunctionTemplate) return unknown();
+            if (other.kind != DeclKind::Function) continue;
+            const QualType type = expr_decl_type(t->s, heads[i], 0);
+            if (type != 0 && !is_unresolved(t->s, type) && type_without_noexcept(t->s, type) != type_without_noexcept(t->s, named.type)) return unknown();
+        }
+    }
     return named;
 }
 
@@ -8337,13 +8356,16 @@ static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count, bool ski
     if (decl == 0 || p->decls.data[decl].kind != DeclKind::Function || p->decls.data[decl].name == 0) return false;
     u32 scope = p->decls.data[decl].scope;
     if (p->scopes.data[scope].kind != ScopeKind::Namespace) return false;
-    const u32* latest = p->names.find((u64{scope} << 32) | p->decls.data[decl].name);
+    // (And those a using-directive brings beside them.)
+    u32 heads[8] = {};
+    u32 head_count = namespace_overload_heads(s, scope, p->decls.data[decl].name, heads, 8);
     QualType types[8] = {};
     u32 steps = 0;
     bool skipped = false;
-    for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
+    for (u32 h = 0; h < head_count; ++h)
+    for (u32 x = heads[h]; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
-        if (d.scope != scope) continue;
+        if (d.scope != p->decls.data[heads[h]].scope) continue;
         if (skip_templates && ++steps <= 64 && (d.kind == DeclKind::FunctionTemplate || (d.kind == DeclKind::Function && (d.flags & kDeclTemplated)))) {
             skipped = true;
             continue;
@@ -24144,6 +24166,36 @@ bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst
         return matched == 1;
     }
     const Decl& d = p->decls.data[found];
+    // (An unqualified name of a namespace's: what using-directives bring beside it is as good, "int (*p)(int) = Foo" of a
+    // global "Foo(float)" and a used namespace's "Foo(int)".)
+    if ((n.extra == 0 || n.extra == n.tok) && p->scopes.data[d.scope].kind == ScopeKind::Namespace) {
+        u32 from = t->function != 0 ? p->decls.data[t->function].scope : d.scope;
+        while (from != 0 && p->scopes.data[from].kind != ScopeKind::Namespace) from = p->scopes.data[from].parent;
+        u32 heads[8] = {};
+        const u32 head_count = namespace_overload_heads(s, from, d.name, heads, 8);
+        if (head_count > 1) {
+            for (u32 i = 0; i < head_count; ++i) {
+                for (u32 x = heads[i], steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
+                    const Decl& other = p->decls.data[x];
+                    if (other.scope != p->decls.data[heads[i]].scope || other.kind != DeclKind::Function || (other.flags & kDeclTemplated)) continue;
+                    const QualType type = expr_decl_type(s, x, 0);
+                    if (type == 0 || is_unresolved(s, type) || type_without_noexcept(s, canonical(s, type) & ~kQualMask) != type_without_noexcept(s, wanted)) continue;
+                    *decl = x;
+                    *inst = 0;
+                    return true;
+                }
+            }
+            u32 matched = 0;
+            u32 which = 0;
+            for (u32 i = 0; i < head_count; ++i) {
+                if (template_function_for(s, heads[i], 0, wanted, decl, inst)) {
+                    ++matched;
+                    which = heads[i];
+                }
+            }
+            if (matched == 1) return template_function_for(s, which, 0, wanted, decl, inst);
+        }
+    }
     const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
     // (Through many: a shader parameter struct declares a zzAppendMemberGetPrev for each of its
     // members, seventy in Niagara's FNiagaraSpriteUniformParameters.)

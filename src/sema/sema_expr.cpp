@@ -9714,24 +9714,26 @@ static int operand_conversion(Sema* s, const Expr& from, QualType param) {
 }
 
 // The operator function `r` chose for two operands, numbers or enums, each by a standard
-// conversion, against the built-in operator (which takes each as it is if it is its own
-// promoted type, else promoted): 1 if the function is the better, -1 if the built-in one is, 0
-// if neither or not told.
-static int operator_against_builtin(Sema* s, const OverloadResult& r, const Expr* operands) {
+// conversion or by a constructor, against the built-in operator (which takes each as it is if it
+// is its own promoted type, or if both are of one enumeration and compared, else promoted): 1 if
+// the function is the better, -1 if the built-in one is, 0 if neither or not told.
+static int operator_against_builtin(Sema* s, const OverloadResult& r, const Expr* operands, bool compares) {
     QualType fn_type = r.decl != 0 ? expr_decl_type(s, r.decl, r.inst) : 0;
     const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
     if (ft.kind != TypeKind::Function || ft.c != 2) return 0;
     bool function_better = false;
     bool builtin_better = false;
+    const bool one_enum = compares && operands[0].type != 0 && canonical_type(s, operands[0].type).kind == TypeKind::Enum && operands[1].type != 0 &&
+                          (canonical(s, operands[0].type) & ~kQualMask) == (canonical(s, operands[1].type) & ~kQualMask);
     for (u32 i = 0; i < 2; ++i) {
         const Expr& operand = operands[i];
         const Type oc = operand.type != 0 ? canonical_type(s, operand.type) : Type{};
         if (oc.kind != TypeKind::Builtin && oc.kind != TypeKind::Enum) return 0;
         QualType param = s->type_lists.data[ft.b + (r.reversed ? 1 - i : i)];
-        int by_function = operand_conversion(s, operand, param);
+        int by_function = ((r.user_operands >> i) & 1u) ? 4 : operand_conversion(s, operand, param);
         Expr plain = operand;
         plain.type = canonical(s, operand.type) & ~kQualMask;
-        int by_builtin = oc.kind == TypeKind::Builtin && expr_promoted(s, plain) == oc.builtin ? 0 : 2;
+        int by_builtin = one_enum || (oc.kind == TypeKind::Builtin && expr_promoted(s, plain) == oc.builtin) ? 0 : 2;
         if (by_function < by_builtin) function_better = true;
         if (by_builtin < by_function) builtin_better = true;
     }
@@ -12154,12 +12156,13 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                     }
                 }
             }
-            // Numbers and enums only, each taken by a standard conversion: ranked operand by
-            // operand against the built-in operator, which takes each as it promotes
+            // Numbers and enums only: ranked operand by operand against the built-in operator, which takes each as it promotes
             // ("short_e == bad_short_e" by operator==(short, bad_short_e): an enum of a fixed
             // underlying type promoted to that type is better than to int, [over.ics.rank]/4.2).
-            if (!any_class && possible == 1 && r.user_operands == 0 && count == 2) {
-                int better = operator_against_builtin(s, r, operands);
+            // So too where a constructor takes one of them and the other is the parameter's own type,
+            // "l.kind == r" of one enumeration beside operator==(const Type&, const Kind&).
+            if (!any_class && possible == 1 && count == 2) {
+                int better = operator_against_builtin(s, r, operands, compares);
                 if (better > 0) {
                     want_body(s, r.decl, r.inst);
                     note_operator(t, r.decl, r.inst, kWhyNone, r.reversed);
@@ -14095,7 +14098,9 @@ static void check_redefinition(Sema* s, u32 decl) {
     bool is_function = d.kind == DeclKind::Function;
     if (is_function && !p->lang_c && d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && declarator_is_qualified(s, d) &&
         !(d.flags & (kDeclFriend | kDeclHidden | kDeclSpecialization | kDeclLambda)) && has_specifier(s, decl, Kw::static_)) {
-        // "static void C::F() {}": "static" is written in the class only.
+        // "static void C::F() {}": "static" is written in the class only. (Of a member template it is a warning where MSVC is followed,
+        // -Wmicrosoft-template.)
+        if ((d.flags & kDeclTemplated) && !(p->decls.data[p->scopes.data[d.scope].owner].flags & kDeclTemplated)) return;
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticOutsideClass);
         return;
     }

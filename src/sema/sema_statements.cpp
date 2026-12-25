@@ -377,6 +377,29 @@ void check_returned_address(BugWalk* w, u32 value) {
     }
 }
 
+// Whether two expressions of names, members and operators are the same, "a->b" and "(a->b)". (False of any other kind.)
+static bool same_expression(const Parser* p, u32 left, u32 right, u32 depth) {
+    left = unparenthesized(p, left);
+    right = unparenthesized(p, right);
+    if (left == 0 || right == 0 || depth > 32) return false;
+    const Node& a = p->nodes.data[left];
+    const Node& b = p->nodes.data[right];
+    if (a.kind != b.kind || a.op != b.op || a.ref != b.ref) return false;
+    switch (a.kind) {
+        case NodeKind::This: return true;
+        case NodeKind::Name: return a.ref != 0;
+        case NodeKind::Unary: case NodeKind::Binary: case NodeKind::Subscript: case NodeKind::Member: break;
+        default: return false;
+    }
+    if (a.kind == NodeKind::Member && (p->toks.data[a.tok].kind != Tok::Identifier || p->toks.data[b.tok].kind != Tok::Identifier || p->toks.data[a.tok].ident != p->toks.data[b.tok].ident)) return false;
+    u32 x = a.first;
+    u32 y = b.first;
+    for (; x != 0 && y != 0; x = p->nodes.data[x].next, y = p->nodes.data[y].next) {
+        if (!same_expression(p, x, y, depth + 1)) return false;
+    }
+    return x == y;
+}
+
 // memset, memcpy, memmove and memcmp: a size that is of the pointer itself, and an object with a vtable.
 void check_memory_call(BugWalk* w, const Node& call) {
     Sema* s = w->s;
@@ -399,8 +422,10 @@ void check_memory_call(BugWalk* w, const Node& call) {
     if (count != 3) return;
     const Node& size = p->nodes.data[unparenthesized(p, args[2])];
     QualType measured = 0;
+    u32 measured_node = 0;
     if (size.kind == NodeKind::Sizeof && size.first != 0 && tok_is(s, size.tok, Tok::Identifier)) {
         const Node& of = p->nodes.data[size.first];
+        if (of.kind != NodeKind::Type) measured_node = size.first;
         measured = of.kind == NodeKind::Type ? read_type_id(s, of.tok, of.extra, w->t->env) : body_expr(w->t, unparenthesized(p, size.first)).type;
         if (measured != 0 && (is_unresolved(s, measured) || canonical_type(s, measured).kind != TypeKind::Pointer)) measured = 0;
     }
@@ -409,11 +434,14 @@ void check_memory_call(BugWalk* w, const Node& call) {
         if (type.kind == TypeKind::Array) continue;
         if (type.kind != TypeKind::Pointer) continue;
         Expr given = body_expr(w->t, args[i]);
-        if ((s->options.warnings & kWarnSizeofPointerMemaccess) && measured != 0 && (canonical(s, measured) & ~kQualMask) == (canonical(s, given.type) & ~kQualMask)) {
+        const Type pointee = canonical_type(s, type.a);
+        // (A size of the very pointer given, or of its type if that points to a class: "memmove(&next, at, sizeof(char*))" reads a
+        // pointer from the bytes at `at`.)
+        if ((s->options.warnings & kWarnSizeofPointerMemaccess) && measured != 0 && (canonical(s, measured) & ~kQualMask) == (canonical(s, given.type) & ~kQualMask) &&
+            !(pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void) && (pointee.kind == TypeKind::Record || same_expression(p, measured_node, args[i], 0))) {
             sema_report(s, size.tok, DiagSeverity::Warning, DiagCode::SizeofPointerMemaccess);
             return;
         }
-        const Type pointee = canonical_type(s, type.a);
         // (What memcpy and memmove only read from may have a vtable too.)
         if ((s->options.warnings & kWarnDynamicClassMemaccess) && pointee.kind == TypeKind::Record && pointee.a != 0 && !decl_is_dependent(s, pointee.a) && class_is_dynamic(s, pointee.a, pointee.d)) {
             sema_report(s, p->nodes.data[args[i]].tok, DiagSeverity::Warning, DiagCode::DynamicClassMemaccess);

@@ -377,6 +377,22 @@ u32 required_params(Sema* s, u32 fn, u32* count, bool* pack) {
 }
 
 // Whether `arg` can be made into class `to` (a Record type) by one of its constructors.
+// Where the qualifier of a using-declaration's name at `tok` begins, "Base<int>::" of "using typename A::f, Base<int>::g;": after the
+// "using", a "typename" or the comma before it. `tok` itself where that is not found.
+static u32 using_qualifier_start(const Sema* s, u32 tok) {
+    u32 nested = 0;  // closing brackets passed, of template arguments or decltype(...)
+    for (u32 first = tok; first > 0 && tok - first < 4096; --first) {
+        const Kw word = kw_at(s, first - 1);
+        const Tok kind = tok_at(s, first - 1).kind;
+        if (word == Kw::using_ || word == Kw::typename_ || (kind == Tok::Comma && nested == 0)) return first;
+        if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) return tok;
+        if (kind == Tok::Greater || kind == Tok::RParen) ++nested;
+        if (kind == Tok::GreaterGreater) nested += 2;
+        if ((kind == Tok::Less || kind == Tok::LParen) && nested > 0) --nested;
+    }
+    return tok;
+}
+
 // Whether class definition `def` has a using-declaration that inherits a base's constructors:
 // "using Base::Base;", or through a typedef of the base, "using Super::Super;".
 // the first of them after its member `after` (0: of all its members), or 0.
@@ -449,9 +465,7 @@ static bool inherited_base(Sema* s, u32 def, u32 env, u32 use, InheritedBase* ou
         }
         if (matches != 1) {
             // (Two of one template, or a base named through an alias: the class the qualifier names.)
-            u32 head = at;
-            for (u32 back = 0; head > 0 && back < 64 && kw_at(s, head - 1) != Kw::using_; ++back) --head;
-            if (kw_at(s, head) == Kw::typename_) ++head;
+            const u32 head = using_qualifier_start(s, at);
             QualType named = 0;
             bool is_namespace = false;
             if (at < 2 || head >= at || tok_is(s, at + 1, Tok::Ellipsis) || !read_qualifier(s, head, at - 1, Env{env, use}, &named, &is_namespace, why) || named == 0 ||
@@ -3563,8 +3577,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 Why why = Why::None;
                 // The base the declaration names, "using TBase<T, 1>::f;", where its qualifier
                 // can be read here.
-                u32 head = d.tok;
-                for (u32 back = 0; head > 0 && back < 64 && kw_at(s, head - 1) != Kw::using_; ++back) --head;
+                const u32 head = using_qualifier_start(s, d.tok);
                 QualType named_base = 0;
                 bool is_namespace = false;
                 // (A pack, "using Bases::f...;" or of an operator, "using Bases::operator()...;": the
@@ -4721,12 +4734,10 @@ static Found used_base_member(Sema* s, u32 decl, u32 inst, u32* found, u32* foun
     u32 count = 0;
     if (!class_bases(s, p->scopes.data[d.scope].owner, inst, &bases, &count, &why)) return Found::Unknown;
     if (count != 0 && tok_is(s, d.tok - 1, Tok::ColonColon) && !tok_is(s, d.tok + 1, Tok::Ellipsis)) {
-        u32 head = d.tok;
-        for (u32 back = 0; head > 0 && back < 64 && kw_at(s, head - 1) != Kw::using_ && !tok_is(s, head - 1, Tok::Semi); ++back) --head;
-        if (kw_at(s, head) == Kw::typename_) ++head;
+        const u32 head = using_qualifier_start(s, d.tok);
         QualType base = 0;
         bool is_namespace = false;
-        if (kw_at(s, head - 1) == Kw::using_ && read_qualifier(s, head, d.tok - 1, Env{inst, decl}, &base, &is_namespace, &why) && !is_namespace && base != 0 && !is_unresolved(s, base)) {
+        if (head < d.tok && read_qualifier(s, head, d.tok - 1, Env{inst, decl}, &base, &is_namespace, &why) && !is_namespace && base != 0 && !is_unresolved(s, base)) {
             const Type b = canonical_type(s, base);
             if (b.kind == TypeKind::Record && lookup_in_class(s, b.a, b.d, d.name, found, found_inst, &why, 0) == Found::Yes) return Found::Yes;
         }

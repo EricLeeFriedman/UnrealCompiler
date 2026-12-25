@@ -6292,7 +6292,11 @@ static MemberAccess access_in(Sema* s, u32 member, u32 owner, Entity cls, u32 de
     // ("using Base::member;" gives it the access that this declaration has.)
     if (const u32* own = m.name != 0 ? p->names.find((u64{p->decls.data[def].own_scope} << 32) | m.name) : nullptr; own != nullptr) {
         for (u32 x = *own; x != 0; x = p->decls.data[x].prev_named) {
-            if (p->decls.data[x].kind == DeclKind::UsingDecl) return declared_access(p->decls.data[x]);
+            if (p->decls.data[x].kind != DeclKind::UsingDecl) continue;
+            const MemberAccess given = declared_access(p->decls.data[x]);
+            // (A private one of a member that is not: cl.exe lets the member be used all the same, and so does clang-cl.)
+            const MemberAccess before = declared_access(m);
+            return given == MemberAccess::Private && !s->options.strict && (before == MemberAccess::Public || before == MemberAccess::Protected) ? MemberAccess::Public : given;
         }
     }
     MemberAccess best = MemberAccess::None;

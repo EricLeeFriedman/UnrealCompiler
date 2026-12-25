@@ -131,9 +131,10 @@ Three independent checks, all part of `build.py test`:
 2. **Source lint** (`tools/lint/check_no_heap.py`). Scans every file under `src/` for heap
    calls, `new`/`delete`, heap-backed std types and their headers, exceptions and RTTI. A line
    can be exempted with a trailing `// heap-ok: <reason>` comment.
-3. **Symbol check** (`tools/lint/check_no_heap_symbols.py`). Runs `nm` over `uc_base` and
-   fails if any object has an undefined reference to malloc, free or operator new/delete. This
-   catches allocations that come from templates, macros or compiler-generated calls.
+3. **Symbol check** (`tools/lint/check_no_heap_symbols.py`). Runs `nm` over `src/base` and
+   the objects of the whole compiler, lexer to backend, and fails if any has an undefined reference to malloc, free or
+   operator new/delete. This catches allocations that come from templates (`std::stable_sort` takes a buffer), macros or
+   compiler-generated calls.
 
 A fourth check, `tools/lint/check_plain_data.py`, enforces the plain-data rule over `src/` and
 `tests/` (see [coding-standards.md](coding-standards.md)).

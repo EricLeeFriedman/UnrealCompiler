@@ -1,0 +1,5 @@
+int ints[5] = {1, 2, 3, 4, 5}; int grid[2][3] = {{1, 2, 3}, {4, 5, 6}}; struct T { int a, b; }; T t[2] = {{6, 7}, {8, 9}};
+extern int *p1, *p2, *p4, *p7; extern char *p3, *p6; int* row1 = *(grid + 1) + 1; int early = *p1 + *p2 * 10 + *p4 * 100 + *p7 * 1000 + *p3 * 10000 + *p6 * 100000;
+int* p1 = &ints[4] - 1; int* p2 = 2 + &ints[1]; char* p3 = (char*)ints + 4; int* p4 = (int*)((char*)ints + 8); char* p6 = reinterpret_cast<char*>(&ints[2]) - 4; int* p7 = &t[1].b - 1;
+void* p8 = (void*)(&t[0] + 1); const char* p9 = &"hello"[4] - 2;
+int run() { return *row1 == 5 && early == *p1 + *p2 * 10 + *p4 * 100 + *p7 * 1000 + *p3 * 10000 + *p6 * 100000 ? early % 1000000 + static_cast<T*>(p8)->a * 1000000 + p9[0] * 10000000 : -1; }

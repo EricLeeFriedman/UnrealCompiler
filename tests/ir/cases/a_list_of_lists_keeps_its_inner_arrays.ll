@@ -1,103 +1,11 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-define internal void @"global.init.0"() {
-L0:
-  store i32 1, ptr @"nested.0.nested.0.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list.list", align 4
-  %t0 = getelementptr inbounds i8, ptr @"nested.0.nested.0.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list.list", i64 4
-  store i32 2, ptr %t0, align 4
-  store ptr @"nested.0.nested.0.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list.list", ptr @"nested.0.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list", align 8
-  %t1 = getelementptr inbounds i8, ptr @"nested.0.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list", i64 8
-  %t2 = getelementptr inbounds i8, ptr @"nested.0.nested.0.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list.list", i64 8
-  store ptr %t2, ptr %t1, align 8
-  %t3 = getelementptr inbounds i8, ptr @"nested.0.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list", i64 16
-  store i32 3, ptr @"nested.1.nested.0.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list.list", align 4
-  store ptr @"nested.1.nested.0.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list.list", ptr %t3, align 8
-  %t4 = getelementptr inbounds i8, ptr %t3, i64 8
-  %t5 = getelementptr inbounds i8, ptr @"nested.1.nested.0.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list.list", i64 4
-  store ptr %t5, ptr %t4, align 8
-  store ptr @"nested.0.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list", ptr @"?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B", align 8
-  %t6 = getelementptr inbounds i8, ptr @"?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B", i64 8
-  %t7 = getelementptr inbounds i8, ptr @"nested.0.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list", i64 32
-  store ptr %t7, ptr %t6, align 8
-  %t8 = getelementptr inbounds i8, ptr @"?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B", i64 16
-  store i32 4, ptr @"nested.0.nested.1.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list.list", align 4
-  store ptr @"nested.0.nested.1.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list.list", ptr @"nested.1.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list", align 8
-  %t9 = getelementptr inbounds i8, ptr @"nested.1.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list", i64 8
-  %t10 = getelementptr inbounds i8, ptr @"nested.0.nested.1.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list.list", i64 4
-  store ptr %t10, ptr %t9, align 8
-  %t11 = getelementptr inbounds i8, ptr @"nested.1.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list", i64 16
-  store ptr null, ptr %t11, align 8
-  %t12 = getelementptr inbounds i8, ptr %t11, i64 8
-  store ptr null, ptr %t12, align 8
-  store ptr @"nested.1.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list", ptr %t8, align 8
-  %t13 = getelementptr inbounds i8, ptr %t8, i64 8
-  %t14 = getelementptr inbounds i8, ptr @"nested.1.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list", i64 32
-  store ptr %t14, ptr %t13, align 8
-  %t15 = getelementptr inbounds i8, ptr @"?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B", i64 32
-  store ptr null, ptr %t15, align 8
-  %t16 = getelementptr inbounds i8, ptr %t15, i64 8
-  store ptr null, ptr %t16, align 8
-  store ptr @"?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B", ptr @"?deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B", align 8
-  %t17 = getelementptr inbounds i8, ptr @"?deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B", i64 8
-  %t18 = getelementptr inbounds i8, ptr @"?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B", i64 48
-  store ptr %t18, ptr %t17, align 8
-  ret void
-}
+@"?deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B" = internal constant <{ ptr, ptr }> <{ ptr @"?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B", ptr getelementptr (i8, ptr @"?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B", i64 48) }>, align 8
 
-@"?deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B" = internal global [16 x i8] zeroinitializer, align 8
+@"?plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A" = dso_local global <{ ptr, ptr }> <{ ptr @"?$RT1@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A", ptr getelementptr (i8, ptr @"?$RT1@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A", i64 32) }>, align 8
 
-define internal void @"global.init.1"() {
-L0:
-  store i32 5, ptr @"nested.0.?$RT1@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A.list", align 4
-  store ptr @"nested.0.?$RT1@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A.list", ptr @"?$RT1@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A", align 8
-  %t0 = getelementptr inbounds i8, ptr @"?$RT1@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A", i64 8
-  %t1 = getelementptr inbounds i8, ptr @"nested.0.?$RT1@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A.list", i64 4
-  store ptr %t1, ptr %t0, align 8
-  %t2 = getelementptr inbounds i8, ptr @"?$RT1@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A", i64 16
-  store i32 6, ptr @"nested.1.?$RT1@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A.list", align 4
-  %t3 = getelementptr inbounds i8, ptr @"nested.1.?$RT1@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A.list", i64 4
-  store i32 7, ptr %t3, align 4
-  store ptr @"nested.1.?$RT1@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A.list", ptr %t2, align 8
-  %t4 = getelementptr inbounds i8, ptr %t2, i64 8
-  %t5 = getelementptr inbounds i8, ptr @"nested.1.?$RT1@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A.list", i64 8
-  store ptr %t5, ptr %t4, align 8
-  store ptr @"?$RT1@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A", ptr @"?plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A", align 8
-  %t6 = getelementptr inbounds i8, ptr @"?plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A", i64 8
-  %t7 = getelementptr inbounds i8, ptr @"?$RT1@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A", i64 32
-  store ptr %t7, ptr %t6, align 8
-  ret void
-}
-
-@"?plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A" = dso_local global [16 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.2"() {
-L0:
-  store i32 1, ptr @"nested.0.?$RT1@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B.list", align 4
-  %t0 = getelementptr inbounds i8, ptr @"nested.0.?$RT1@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B.list", i64 4
-  store i32 2, ptr %t0, align 4
-  store ptr @"nested.0.?$RT1@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B.list", ptr @"?$RT1@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B", align 8
-  %t1 = getelementptr inbounds i8, ptr @"?$RT1@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B", i64 8
-  %t2 = getelementptr inbounds i8, ptr @"nested.0.?$RT1@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B.list", i64 8
-  store ptr %t2, ptr %t1, align 8
-  %t3 = getelementptr inbounds i8, ptr @"?$RT1@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B", i64 16
-  store i32 3, ptr @"nested.1.?$RT1@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B.list", align 4
-  store ptr @"nested.1.?$RT1@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B.list", ptr %t3, align 8
-  %t4 = getelementptr inbounds i8, ptr %t3, i64 8
-  %t5 = getelementptr inbounds i8, ptr @"nested.1.?$RT1@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B.list", i64 4
-  store ptr %t5, ptr %t4, align 8
-  %t6 = getelementptr inbounds i8, ptr @"?$RT1@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B", i64 32
-  store ptr null, ptr %t6, align 8
-  %t7 = getelementptr inbounds i8, ptr %t6, i64 8
-  store ptr null, ptr %t7, align 8
-  store ptr @"?$RT1@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B", ptr @"?nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B", align 8
-  %t8 = getelementptr inbounds i8, ptr @"?nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B", i64 8
-  %t9 = getelementptr inbounds i8, ptr @"?$RT1@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B", i64 48
-  store ptr %t9, ptr %t8, align 8
-  ret void
-}
-
-@"?nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B" = internal global [16 x i8] zeroinitializer, align 8
+@"?nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B" = internal constant <{ ptr, ptr }> <{ ptr @"?$RT1@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B", ptr getelementptr (i8, ptr @"?$RT1@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B", i64 48) }>, align 8
 
 define dso_local i32 @"?twice@@YAHXZ"() {
 L0:
@@ -503,47 +411,31 @@ declare dso_local void @_Init_thread_header(ptr)
 
 declare dso_local void @_Init_thread_footer(ptr)
 
-define internal void @"global.init.ordered"() {
-L0:
-  call void @"global.init.0"()
-  call void @"global.init.1"()
-  call void @"global.init.2"()
-  ret void
-}
-
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
-
 declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
-$"?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B" = comdat any
+@"?$RT3@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B" = internal global [8 x i8] c"\01\00\00\00\02\00\00\00", align 4
 
-@"?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B" = linkonce_odr dso_local global [48 x i8] zeroinitializer, comdat, align 8
+@"?$RT4@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B" = internal global [4 x i8] c"\03\00\00\00", align 4
 
-@"nested.0.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list" = internal global [32 x i8] zeroinitializer, align 8
+@"?$RT2@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B" = internal global <{ ptr, ptr, ptr, ptr }> <{ ptr @"?$RT3@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B", ptr getelementptr (i8, ptr @"?$RT3@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B", i64 8), ptr @"?$RT4@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B", ptr getelementptr (i8, ptr @"?$RT4@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B", i64 4) }>, align 8
 
-@"nested.0.nested.0.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list.list" = internal global [8 x i8] zeroinitializer, align 4
+@"?$RT6@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B" = internal global [4 x i8] c"\04\00\00\00", align 4
 
-@"nested.1.nested.0.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list.list" = internal global [4 x i8] zeroinitializer, align 4
+@"?$RT5@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B" = internal global <{ ptr, ptr, [16 x i8] }> <{ ptr @"?$RT6@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B", ptr getelementptr (i8, ptr @"?$RT6@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B", i64 4), [16 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 8
 
-@"nested.1.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list" = internal global [32 x i8] zeroinitializer, align 8
+@"?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B" = internal global <{ ptr, ptr, ptr, ptr, [16 x i8] }> <{ ptr @"?$RT2@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B", ptr getelementptr (i8, ptr @"?$RT2@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B", i64 32), ptr @"?$RT5@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B", ptr getelementptr (i8, ptr @"?$RT5@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B", i64 32), [16 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 8
 
-@"nested.0.nested.1.?$RT1@deep@@3V?$initializer_list@V?$initializer_list@V?$initializer_list@H@std@@@std@@@std@@B.list.list" = internal global [4 x i8] zeroinitializer, align 4
+@"?$RT2@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A" = internal global [4 x i8] c"\05\00\00\00", align 4
 
-$"?$RT1@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A" = comdat any
+@"?$RT3@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A" = internal global [8 x i8] c"\06\00\00\00\07\00\00\00", align 4
 
-@"?$RT1@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A" = linkonce_odr dso_local global [32 x i8] zeroinitializer, comdat, align 8
+@"?$RT1@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A" = internal global <{ ptr, ptr, ptr, ptr }> <{ ptr @"?$RT2@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A", ptr getelementptr (i8, ptr @"?$RT2@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A", i64 4), ptr @"?$RT3@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A", ptr getelementptr (i8, ptr @"?$RT3@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A", i64 8) }>, align 8
 
-@"nested.0.?$RT1@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A.list" = internal global [4 x i8] zeroinitializer, align 4
+@"?$RT2@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B" = internal global [8 x i8] c"\01\00\00\00\02\00\00\00", align 4
 
-@"nested.1.?$RT1@plain@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@A.list" = internal global [8 x i8] zeroinitializer, align 4
+@"?$RT3@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B" = internal global [4 x i8] c"\03\00\00\00", align 4
 
-$"?$RT1@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B" = comdat any
-
-@"?$RT1@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B" = linkonce_odr dso_local global [48 x i8] zeroinitializer, comdat, align 8
-
-@"nested.0.?$RT1@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B.list" = internal global [8 x i8] zeroinitializer, align 4
-
-@"nested.1.?$RT1@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B.list" = internal global [4 x i8] zeroinitializer, align 4
+@"?$RT1@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B" = internal global <{ ptr, ptr, ptr, ptr, [16 x i8] }> <{ ptr @"?$RT2@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B", ptr getelementptr (i8, ptr @"?$RT2@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B", i64 8), ptr @"?$RT3@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B", ptr getelementptr (i8, ptr @"?$RT3@nn@@3V?$initializer_list@V?$initializer_list@H@std@@@std@@B", i64 4), [16 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 8
 
 @"static.37.0" = internal global [16 x i8] zeroinitializer, align 8
 

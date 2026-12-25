@@ -1,0 +1,46 @@
+// A surrogate call function and an operator() of one class are in one overload set, [over.call.object]; and
+// a member class of one instance defined through an alias of it.
+typedef int (*c_one)(int);
+typedef int (*c_two)(long, int);
+int c_fa(int) { return 1; }
+int c_fb(long, int) { return 2; }
+struct c_f {
+    operator c_one() const { return c_fa; }
+    operator c_two() const { return c_fb; }
+    int operator()(void*, void*) { return 4; }
+    int operator()(double, double, double) { return 9; }
+};
+struct c_b { operator c_one() const { return c_fa; } };
+struct c_d : c_b { int operator()(int, int) { return 7; } };
+template <class T> struct c_h {
+    operator T() const { return T(c_fa); }
+    int operator()(double) const { return 5; }
+};
+
+namespace c_n {
+template <class T> struct S {
+    struct N { int f() { return 1; } };
+    int h() { return N().f(); }
+};
+using I = S<long>;
+template <> struct I::N { int f() { return 5; } };
+}
+using c_j = c_n::S<char>;
+template <> struct c_j::N { int f() { return 6; } };
+
+// A static operator() is better than a surrogate with the same parameters.
+struct c_s {
+    static int operator()(int, int) { return 1; }
+    operator c_two() const { return c_fb; }
+};
+
+int run() {
+    c_f f;
+    const c_f cf;
+    c_d d;
+    c_h<c_one> h;
+    c_s s;
+    int x = 0;
+    int r = f(1) + f(2, 3) * 10 + f(&x, &x) * 100 + cf(1, 1) * 1000 + d(1) * 3 + d(1, 2) * 5 + h(1.0) * 7 + s(1, 2) * 11;
+    return r * 100 + c_n::S<long>().h() * 10 + c_n::S<char>().h() + c_n::S<int>().h();
+}

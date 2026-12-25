@@ -1,0 +1,5 @@
+// Whether a class is made from nine arguments and more.
+struct Big { int s = 0; Big(int a, char b, long c, short d, int e, int f, int g, int h, const int& i, int j = 0) noexcept(false) {} };
+struct Quiet { Quiet(int a, char b, long c, short d, int e, int f, int g, int h, const int& i, int j = 0) noexcept {} };
+int run() { return (__is_constructible(Big, int, char, long, short, int, int, int, int, int&) ? 1 : 0) + (__is_nothrow_constructible(Big, int, char, long, short, int, int, int, int, int&) ? 2 : 0) +
+  (__is_nothrow_constructible(Quiet, int, char, long, short, int, int, int, int, int&, int) ? 4 : 0) + (__is_constructible(Quiet, int, char, long, short, int, int, int, int*, int&) ? 8 : 0); }

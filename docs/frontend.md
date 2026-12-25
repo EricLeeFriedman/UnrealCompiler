@@ -456,7 +456,7 @@ creation switched off parsed the 72 compiles in the same time, within the run-to
 - **`__if_exists` and `__if_not_exists`** outside a function are read as declarations of the scope
   around them when their condition holds. A group whose condition depends on a template parameter,
   or asks about a name that begins with an underscore and is not found, is stepped over. In a
-  function's body a group whose condition does not hold is nothing, and any other is not generated.
+  function's body the condition is asked in each of a template's instances, and a group for which it does not hold is nothing.
 - **Guesses** (above) are right on everything in the 72 compiles, but they are guesses.
 - **Which arguments depend on a template parameter** is not followed. Two rules about how
   clang names a declaration ask for it (an inherited constructor's using-declaration, a friend
@@ -558,9 +558,8 @@ and its kind, `++`, `--`). A local array of integers is made from its braces, `{
 `{sizeof(Ts)...}` with one element for each of the pack's, and is read and written by index;
 it decays to a pointer into it, which may be passed to another constexpr function and indexed
 there. That is what `TVariant` needs: its storage is as large as the largest of its types,
-found by a loop over an array of their sizes. A loop stops after a million steps. An object
-of class type, a reference that is written through, and a pointer to anything but a local
-array are not followed.
+found by a loop over an array of their sizes. A loop stops after a million steps. Objects
+of class type, references that are written through and pointers to them are followed too.
 
 A partial specialization with a requires-clause (`template <...> requires(A != -1) struct
 X<..., A>`, as `TStaticArray` has) is chosen or not by evaluating the clause with what was
@@ -679,7 +678,7 @@ expressions without one says how much is left. What it does:
   suffix of the program's own (`"..."_SV`) is a call of a literal operator: the one declared
   with that suffix that unqualified lookup finds, chosen for the string's first character and
   its length, and the literal's type is what it returns. A number or a character with such a
-  suffix is not followed yet.
+  suffix is a call of its operator in the same way.
 - **Names.** A variable, parameter, enumerator or function is what its declaration says; a
   reference names what it refers to; a named rvalue reference is an lvalue. A field named in a
   member function has the qualifiers of `*this` unless it is `mutable`. A qualified name is looked
@@ -775,7 +774,8 @@ expressions without one says how much is left. What it does:
   its body returns first, as `auto` would have it, or nothing; that is worked out where the
   lambda is written, where its body's names mean what they do, and kept. A template deduces the
   type like any other, so `Run([&](int x) { ... })` has an instance, whose body calls the
-  lambda. A lambda with an `auto` parameter is a template and is not followed. Whether a lambda
+  lambda. A lambda with an `auto` parameter is a template: its
+  body is typed for each call's types. Whether a lambda
   converts to a pointer to function, or to a class through a constructor template (`TFunction`),
   is not judged.
 
@@ -1561,7 +1561,7 @@ A destructor called by its name, `p->~T()`, `x.~T()` and `p->T::~T()` (which is 
 ends its elements, through a typedef of the element type), is a call of nothing as far as
 semantic analysis goes, and the object is ended where it is: its destructor, or its members'
 and bases', and nothing at all for a number or a pointer. Not named with its class, a
-virtual destructor is the object's own class's, which is not generated yet.
+virtual destructor is the object's own class's, called through its table.
 
 In a class template's instance, a data member the class takes from a base with
 `using Base::m;` is the member of the base as that instance has it (`through_using` first:
@@ -1576,7 +1576,7 @@ the block it is in, the function's whole name, the type: `sema_mangle_static_loc
 in the function's outermost block. In any other function it is internal. Generated: a
 variable whose first value is known while compiling, which is a number or a pointer with a
 constant initializer or none, or an object or an array of plain bytes with none. One made
-the first time through (the guarded kind) is not generated yet.
+the first time through (the guarded kind) is described below.
 
 "x->m" where x is an object goes through its class's `operator->` (`arrow_object`), and
 through the `operator->` of what that returns if it is an object again, down to a pointer.
@@ -1611,9 +1611,8 @@ such function is in any library):
 A condition that declares a variable, "if (T* x = f())" (`declared_condition`): the variable
 is declared as a statement would declare it, and the condition is the variable as a bool,
 through its class's conversion function if it is an object. In an `if` it lasts to the end
-of the statement, both branches, and is ended there. In a `while` it is made anew each time
-round, which is generated for a variable with nothing to end (a pointer, a number); a `for`
-whose condition declares is not generated yet.
+of the statement, both branches, and is ended there. In a `while` or a `for` it is made anew each time
+round, and ended before the next.
 
 "using ::operator>=;" in a namespace names the global operator functions of that name
 (`add_scope_candidates`; the parser names no declaration for an operator, so the global
@@ -1633,8 +1632,8 @@ program's with the size and x: "new (Array) T", by Unreal's `operator new(size_t
 and those of its sparse arrays, sets and chunked arrays. Semantic analysis finds the
 function as a call "operator new(size, x)" would and notes it for the expression
 (`new_expr`); the generator calls it with the size before the arguments written
-(`Emit::leading`) and makes the object in what it returns. A class's own operator new and
-the array form are not followed here.
+(`Emit::leading`) and makes the object in what it returns. The array form and a class's own
+operator new are found the same way.
 
 A constructor's initializer for a base may name it by a template's name and arguments,
 ": TBase<false>(args)": it is the base that is an instance of that template, where only one
@@ -1709,9 +1708,8 @@ stand for that element; what is kept for a node is kept for each element apart
 (`Typer::pack_at` is part of `node_key`). A function parameter pack is, in an instance, as
 many parameters as the function's type there has beyond its other parameters
 (`param_pack_range`), each with a slot of its own; its name inside a pattern is the parameter
-the element is. `sizeof...(args)` is that count. Followed: one function parameter pack, in
-the arguments of a call. Not yet: a pack in a list of initializers or in a constructor's
-arguments, and fold expressions over values that are not constants.
+the element is. `sizeof...(args)` is that count. A pack may stand in
+the arguments of a call or of a constructor, in a list of initializers and in a fold expression.
 
 A call of a function that takes any number of arguments and returns an object is written
 with the function's whole type, where the object is to be made included
@@ -1785,7 +1783,7 @@ is named as clang names it (G and H before its qualifiers).
 The built-in "a <=> b" of two whole numbers or of two pointers is a `std::strong_ordering`,
 the class the standard library declares (found by its name in namespace std): one signed
 byte, -1, 0 or 1, made where the expression's value is wanted. Of floating numbers it is a
-`std::partial_ordering`, which is not followed yet.
+`std::partial_ordering`.
 
 "explicit(condition)" on a constructor: the parser keeps the condition, as it keeps a
 requires-clause's expression, by the "explicit" token; whether the constructor is explicit is
@@ -1919,7 +1917,7 @@ function pointer "*" reaches, where "*" of a pointer to a function is dropped.
 
 An aggregate's bases are made first from a list in braces, each from one initializer: a list
 or an object of its class ("{ { base's members }, members }", UHT's FFunctionParams); a base
-written without its braces is not followed. An array of pointers to functions is given its
+written without its braces takes as many initializers as it needs. An array of pointers to functions is given its
 elements as constants, each a function of a namespace by its name or "&name" where only one
 goes by it (UHT's DependentSingletons). A union's member with an initializer of its own is
 made with it where nothing else is written, and a union given one member holds only that one.
@@ -2057,8 +2055,8 @@ function's class members are found first ("BulkData" the member, not namespace U
 A static local array of objects that need no ending is made the first time through, element
 by element, as a local one is. A union's member that is an object with an initializer is
 made by its constructor ("FSchemaView InnerSchema{NoInit};"). A constexpr call given a pointer
-to member ("P{}", "&S::m") holds its type alone, which deduces the template's arguments;
-reading it is not followed (Unreal's TIsMemberPointerToFunction, in Projection).
+to member ("P{}", "&S::m") deduces the template's arguments from its type (Unreal's
+TIsMemberPointerToFunction, in Projection), and may compare it or return it.
 is_constructible of a class with no arguments is yes where it declares a default
 constructor ("T() = default;") that is not deleted. "decltype(x)(v)" in an expression keeps
 its operand, which a local or a member names.
@@ -2309,7 +2307,7 @@ written with those parameters bound (`Typer::auto_params`). What is kept for a n
 body is kept apart by the call's types (`Typer::variant`). The generator makes each such
 function the first time it is called with those types, which may be from another function:
 `body_closure_begin` gives the typer of where it is written. A lambda written inside one
-with "auto" parameters is not followed.
+with "auto" parameters is one for each of the outer call's types.
 
 A static member named in a template's instance: of a class that is not a template, the
 variable it always is; of a class template's instance, its initializer's value there if it is
@@ -2364,8 +2362,7 @@ What a using-declaration in a namespace names is found as it would be there: "us
 ::operator==;" does not make the operator== that classes declare only as friends candidates
 for every comparison in that namespace. A name the parser found through a using-directive
 inside a function ("using namespace UE::CoreUObject::Private;" in a function's body) is a
-candidate where the namespaces around the function and the arguments' declare none. A
-using-declaration inside a function is not followed yet.
+candidate where the namespaces around the function and the arguments' declare none.
 
 A static local array of plain elements whose values are not known while compiling is zeros
 that are filled the first time through, behind the guard, as a local array is filled from
@@ -2557,7 +2554,7 @@ arguments' namespaces, is one candidate.
 An assignment by an operator= declared "= default" copies the object as one with no
 operator= declared is copied: base by base and member by member. One that moves calls, for
 each member of a class, that class's own operator= that takes something about to end, if it
-has one. A function declared "= default" that is called by its name is counted as not generated.
+has one.
 
 An object made or assigned by a move its class does not write (the one it is given, or one
 declared "= default") is moved base by base and member by member: a member that is an object
@@ -2612,13 +2609,13 @@ An object made from braces by a constructor that takes a std::initializer_list: 
 that constructor where every argument is something an element is made from. The elements are
 made in an array, and the list is where the array begins and where it ends (or how many it has, if the
 library's class is written so). The array lasts as long as the expression, or as long as the
-variable where a variable or a member of it holds the list. A class with
-several such constructors, or one that is a template, is not followed.
+variable where a variable or a member of it holds the list. Of
+several such constructors, templates included, overload resolution chooses.
 
 A fold expression is its pattern once for each element of its packs: with a comma, one after
 another; with an operator that is a function for the operands, a call for each with what is
-made so far on the left ("(*this << ... << args)"). Folds with "&&" and "||", and those that
-make what is so far the right operand, are not generated yet.
+made so far on the left ("(*this << ... << args)"), or on the right in a right fold. Those with "&&"
+and "||" stop at the element that decides.
 
 goto: a label is a block. A goto back to a label ends what was declared since, as a break
 does, if the statement the label is in is still open; a goto forward is followed where the
@@ -2711,8 +2708,8 @@ list leaves out by its own initializer. A local declared "auto& __restrict x" is
 
 A static member of a class template declared "static inline" in the class with a value of zero,
 a number or a pointer ("static inline SubsystemType* Instance = nullptr;"), is defined by each
-object file that uses it, zero, as one the program keeps (inline_zero_member). One with any
-other value is not generated yet.
+object file that uses it, zero, as one the program keeps (inline_zero_member). One with
+another constant has that as its value, and one whose value is not a constant is made when the program starts.
 
 A constructor's member initializer whose name the parser found as something else, a parameter
 named as the member is ("Data(Data)"), is matched to the member by its name.
@@ -2895,18 +2892,18 @@ the try's `catchswitch` or the caller (`eh_mark`, `eh_end`). Calls of destructor
 declared `noexcept` and, as `/EHsc` allows, of C functions are plain calls. `__try`/`__except`/`__finally`/`__leave` use `__C_specific_handler`,
 and any call in a `__try` is an invoke. A `__finally` block is a function of its own, as in clang (`emit_seh_helper`): called at the block's
 end, on each other way out of the `__try` (as the destructors are, `destroy_down_to`), and in a cleanup pad. It and a filter's function
-find the variables of the function they are in through `llvm.localescape` and `llvm.localrecover`. Not yet: a `return` in a `__finally`
-block, and one that names a parameter pack or the variable the function's result is made in.
+find the variables of the function they are in through `llvm.localescape` and `llvm.localrecover`. A `return` or a `goto` out of a `__finally`
+block is undefined, as in clang: nothing is generated for it but that it is never come to. Not yet: a block that names a parameter pack or the variable the function's result is made in.
 When the constructor in a `new` throws, the memory goes back through the matching `operator delete`,
 and a static local variable whose initializer throws is made again by the next call.
-Not yet: cleanups for a class's virtual bases when something made after them throws; a destructor's
-function-try-block.
+A class's virtual bases are destroyed too when something made after them throws, by the constructor of
+the whole object. A destructor may have a function-try-block.
 
 A virtual destructor has one slot in the class's table, and what is there is not the
 destructor but the function `delete` calls (`??_G`): it destroys the object and then, if its
 second argument is not 0, frees it with `operator delete`. The module defines that function
-with each table it defines (`emit_deleter`). A class with an `operator delete` of its own is
-not followed yet, and its function is left out. A destructor of a class with a table first
+with each table it defines (`emit_deleter`). A class with an `operator delete` of its own has
+it called there instead. A destructor of a class with a table first
 points the object at that class's own table, so that a virtual call made while the object is
 being destroyed reaches the class being destroyed and not one derived from it.
 
@@ -2949,10 +2946,8 @@ instructions need the processor features the compile is for: the engine's compil
 An operator the program overloads is a call of the function semantic analysis chose for it
 (`operator_call`): the operands are the arguments, and for a member the first is the object it
 is called on. That covers the binary, unary, assignment, increment and subscript operators
-and `a(b)` on an object with `operator()`. `x++` passes the extra int. Not generated: an
-operator decided by another operator's function (`a != b` through `operator==`), and a comma
-with an operand of class or enum type, since semantic analysis does not look for an
-overloaded comma.
+and `a(b)` on an object with `operator()`. `x++` passes the extra int. `a != b` may be
+decided by an `operator==`, whose answer is turned around, and a comma by an `operator,`.
 
 Classes with several tables of virtual functions: a constructor stores each table's address at
 its place. Each table is named "??_7C@@6B" and, where there are several, the class that

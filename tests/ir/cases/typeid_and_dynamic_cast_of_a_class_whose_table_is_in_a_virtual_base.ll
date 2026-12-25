@@ -239,7 +239,7 @@ $"??_GIos@@UEAAPEAXI@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??_GSs@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
-  %start = getelementptr inbounds i8, ptr %this, i64 -24
+  %start = getelementptr i8, ptr %this, i64 -24
   %t0 = getelementptr inbounds i8, ptr %start, i64 24
   call void @"??1Ios@@UEAA@XZ"(ptr %t0)
   %keep = icmp eq i32 %flags, 0
@@ -255,7 +255,7 @@ $"??_GSs@@UEAAPEAXI@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??_GOs@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
-  %start = getelementptr inbounds i8, ptr %this, i64 -16
+  %start = getelementptr i8, ptr %this, i64 -16
   %t0 = getelementptr inbounds i8, ptr %start, i64 16
   call void @"??1Ios@@UEAA@XZ"(ptr %t0)
   %keep = icmp eq i32 %flags, 0

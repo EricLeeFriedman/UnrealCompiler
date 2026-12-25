@@ -1,0 +1,69 @@
+// Tables of virtual functions of classes that reach a virtual base in several ways: which part an overrider takes "this" at, and results moved into a virtual base.
+void operator delete(void*) noexcept;
+void* operator new(decltype(sizeof(0)));
+namespace n0 {
+// The function in the table's own virtual base, where a base that is not virtual is of its class too.
+struct A { int a; A() { a = 1; } virtual int f() { return a; } virtual int g() { return 2; } };
+struct B : A { int b; B() { b = 10; } int f() override { return a + b; } };
+struct C : B, virtual A { int c; C() { c = 100; } virtual int h() { return c; } };
+struct D : virtual A { int d; D() { d = 1000; } int g() override { return a + d; } };
+struct E : B, D { int e; E() { e = 5; } virtual int h() { return e; } };
+static int t0() { C o; int r = o.h(); C* c = &o; A* p = c; return p->f() + p->g() + r; }
+static int t1() { E o; D* p = &o; A* q = p; q->a = 40; return q->f() + q->g() * 3 + o.B::f(); }
+
+// An overrider in one virtual base of a function in another, called on the whole object and while it is made.
+int seen;
+struct V { int v; V() { v = 3; } virtual int f() { return v; } virtual int g() { return 4; } };
+struct W : virtual V { int w; W() { w = 20; seen = seen * 10 + call(this); } int f() override { return v + w; } static int call(V* p) { return p->f(); } };
+struct X : virtual W { int x; X() { x = 300; seen = seen * 10 + call(this); } int g() override { return x + w; } };
+struct Y : X { int y[5]; Y() { y[4] = 9; } virtual int last() { return y[4]; } };
+static int t2() { X o; V* p = &o; return p->f() + p->g(); }
+static int t3() { seen = 0; Y o; V* p = &o; X* q = &o; return p->f() + p->g() + q->f() + seen; }
+static int t4() { seen = 0; Y o; Y c = o; V& p = c; c.v = 50; return p.f() * 2 + p.g(); }
+
+// "delete" through a second table of a class with virtual bases, and through theirs.
+int gone;
+struct F { int f; F() { f = 1; } virtual int one() { return f; } virtual ~F() { gone = gone * 10 + 1; } };
+struct G { int g; G() { g = 2; } virtual int two() { return g; } virtual ~G() { gone = gone * 10 + 2; } };
+struct H : virtual F, G { int h; H() { h = 3; } int one() override { return h; } ~H() override { gone = gone * 10 + h; } };
+struct I : H, virtual G { int i; I() { i = 4; } ~I() { gone = gone * 10 + i; } };
+static int t5() { gone = 0; G* p = new H; int r = p->two(); delete p; F* q = new H; r = r * 10 + q->one(); delete q; return gone * 100 + r; }
+static int t6() { gone = 0; H* p = new I; int r = p->one(); delete p; F* q = new I; r = r * 10 + q->one(); delete q; return gone * 10 + r; }
+
+// Results moved into a virtual base, by a function of a base that two bases have.
+struct K { int k; K() { k = 6; } virtual K* self() { return this; } virtual int pure() = 0; };
+struct L : virtual K { int l; L() { l = 60; } L* self() override { return this; } int pure() override { return l; } };
+struct M : virtual L { int m; M() { m = 600; } virtual int id() { return m; } };
+struct N : M, virtual L { int n; N() { n = 6000; } N* self() override { return this; } };
+static int t7() { M o; K* p = &o; L* q = &o; return p->self()->k + q->self()->l + p->pure(); }
+static int t8() { N o; K* p = &o; L* q = &o; return p->self()->k + q->self()->l * 2 + o.self()->n + p->self()->pure(); }
+
+// An override by a class that is a second base of the virtual base it is in, and one of what a base of a virtual base overrides.
+struct O { int o; O() { o = 8; } virtual int f() { return o; } virtual int g() { return 1; } };
+struct P : virtual O { int p; P() { p = 80; } int g() override { return p; } virtual ~P() {} };
+struct R : virtual O, P { int r; R() { r = 800; } };
+struct S : virtual R { int s; S() { s = 8000; } int g() override { return s + o; } };
+struct T : virtual R { int t; T() { t = 3; } };
+struct U : virtual S, virtual T { int u; U() { u = 4; } int f() override { return u; } };
+struct Z { int z; Z() { z = 11; } virtual int h() { return z; } };
+struct Q : Z, P { int q; Q() { q = 12; } int h() override { return q; } };
+struct AA : virtual Q { int aa; AA() { aa = 13; } virtual ~AA() {} };
+static int t9() { U x; O* p = &x; P* q = &x; return p->f() * 10000 + p->g() + q->g(); }
+// (Not run: 8820, but clang 18 calls P::g with a "this" that leaves out where P is in Q.)
+int t10() { AA x; O* p = &x; P* q = &x; Z* r = &x; return p->g() * 100 + q->g() * 10 + r->h() + p->f(); }
+}
+static unsigned add(unsigned h, int v) { return h * 31u + static_cast<unsigned>(v); }
+int run() {
+    unsigned h = 7;
+    h = add(h, n0::t0());
+    h = add(h, n0::t1());
+    h = add(h, n0::t2());
+    h = add(h, n0::t3());
+    h = add(h, n0::t4());
+    h = add(h, n0::t5());
+    h = add(h, n0::t6());
+    h = add(h, n0::t7());
+    h = add(h, n0::t8());
+    h = add(h, n0::t9());
+    return static_cast<int>(h & 0x7fffffffu);
+}

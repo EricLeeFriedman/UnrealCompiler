@@ -1,0 +1,66 @@
+// Surrogate call functions chosen by the arguments, and overload sets given to constructors.
+namespace c_two {
+int f1(int x) { return x + 1; } double f2(double x) { return x * 3; }
+typedef int F(int); typedef double (*P)(double);
+struct B { operator F&() { return f1; } operator P() { return f2; } };
+int run() { B b; return b(3) * 100 + (int)(b(1.0) * 2); }
+}
+namespace c_ptrs {
+int f1(int x) { return x + 1; } int f2(int x, int y) { return x * y; } typedef int (*A)(int); typedef int (*B2)(int, int);
+struct B { operator A() const { return f1; } operator B2() const { return f2; } };
+int run() { const B b; return b(3) * 100 + b(4, 5); }
+}
+namespace c_refs {
+int g1(char) { return 1; } int g2(long long) { return 2; } struct B { typedef int (&C)(char); typedef int (&L)(long long); operator C() { return g1; } operator L() { return g2; } };
+int run() { B b; char c = 0; long long l = 0; return b(c) * 10 + b(l); }
+}
+namespace c_temp {
+int f1(int x) { return x + 1; } int f2(double) { return 9; } typedef int (*A)(int); typedef int (*D)(double);
+struct B { operator A() { return f1; } operator D() { return f2; } }; B make() { return B(); }
+int run() { return make()(3) * 10 + make()(1.5); }
+}
+namespace c_template_cls {
+int f1(int x) { return x + 1; } int f2(double) { return 9; } template <class T> struct B { typedef int (*A)(T); typedef int (*D)(double); operator A() { return f1; } operator D() { return f2; } };
+int run() { B<int> b; return b(3) * 10 + b(1.5); }
+}
+namespace c_a {
+template <class T> T g(T x) { return x + 1; } int g(double) { return 6; } struct D { int v; D(int (&r)(int)) : v(r(2)) {} };
+int run() { D b(g); return b.v; }
+}
+namespace c_b {
+template <class T> int g(T*) { return 5; } int g(double) { return 6; } struct D { int v; D(int (&r)(int*)) : v(r(nullptr)) {} };
+int run() { D b(g); return b.v; }
+}
+namespace c_c {
+template <class T> T g(T x) { return x + 1; } int g(double) { return 6; } typedef int F(int); struct D { int v; D(F* q, F* r = nullptr) : v(q(2)) {} };
+int run() { D b(g); return b.v; }
+}
+namespace c_d {
+template <class T> T g(T x) { return x + 1; } int f(int x) { return x; } typedef int F(int); struct D { int v; D(F* q, F* r = f) : v(q(2) + r(1)) {} };
+int run() { D b(g); return b.v; }
+}
+namespace c_o1 {
+using F = int(int); int f(int x) { return x; } template <class T> T g(T x) { return x + 1; } template <class T> int g(T*) { return 5; } int g(double) { return 6; } template <class T, int N = 3> int nn(T) { return N; } struct C { F* p; C(F* q) : p(q) {} C(int (*q)(double)) : p(nullptr) { v = q(1); } int v = 0; }; struct D { int v; D(int (&r)(int*)) : v(r(nullptr)) {} }; struct E { template <class R, class A> E(R (*q)(A)) : v(sizeof(A)) {} int v; }; void z(const C&) {}
+struct M { static int s(int) { return 8; } static int s(char*) { return 9; } int m(int) { return 1; } }; struct G { int v; G(F* q, F* r = f) : v(q(1) * 10 + r(2)) {} };
+int run() { D b(g); return b.v; }
+}
+namespace c_o3 {
+using F = int(int); int f(int x) { return x; } template <class T> T g(T x) { return x + 1; } template <class T> int g(T*) { return 5; } int g(double) { return 6; } template <class T, int N = 3> int nn(T) { return N; } struct C { F* p; C(F* q) : p(q) {} C(int (*q)(double)) : p(nullptr) { v = q(1); } int v = 0; }; struct D { int v; D(int (&r)(int*)) : v(r(nullptr)) {} }; struct E { template <class R, class A> E(R (*q)(A)) : v(sizeof(A)) {} int v; }; void z(const C&) {}
+struct M { static int s(int) { return 8; } static int s(char*) { return 9; } int m(int) { return 1; } }; struct G { int v; G(F* q, F* r = f) : v(q(1) * 10 + r(2)) {} };
+int run() { G h(g); return h.v; }
+}
+int run() {
+    unsigned h = 0;
+    h = h * 31 + c_two::run();
+    h = h * 31 + c_ptrs::run();
+    h = h * 31 + c_refs::run();
+    h = h * 31 + c_temp::run();
+    h = h * 31 + c_template_cls::run();
+    h = h * 31 + c_a::run();
+    h = h * 31 + c_b::run();
+    h = h * 31 + c_c::run();
+    h = h * 31 + c_d::run();
+    h = h * 31 + c_o1::run();
+    h = h * 31 + c_o3::run();
+    return (int)(h % 1000000007u);
+}

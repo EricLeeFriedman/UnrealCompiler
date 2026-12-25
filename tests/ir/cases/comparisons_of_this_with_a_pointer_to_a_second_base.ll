@@ -681,7 +681,7 @@ $"??_GX@@UEAAPEAXI@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??_GW@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
-  %start = getelementptr inbounds i8, ptr %this, i64 -16
+  %start = getelementptr i8, ptr %this, i64 -16
   %t0 = getelementptr inbounds i8, ptr %start, i64 16
   call void @"??1V@@UEAA@XZ"(ptr %t0)
   %keep = icmp eq i32 %flags, 0

@@ -1,0 +1,26 @@
+// A call of an object whose operator() is found in a base many levels up, two of them told apart by the object's
+// const: the search for surrogate call functions goes through every base, however deep.
+struct Root { int v; int operator()(int i) const { return v + i; } int& operator()(int) { return v; } };
+template <int N> struct Level : Level<N - 1> {};
+template <> struct Level<0> : Root {};
+using Function = int (*)(long);
+inline int by_pointer(long x) { return int(x) * 100; }
+struct Surrogate { operator Function() const { return by_pointer; } };
+template <int N> struct Above : Above<N - 1> {};
+template <> struct Above<0> : Surrogate {};
+struct Both : Level<12>, Above<12> {};
+template <class T> int through(const T& object, int i) { return object(i); }
+int read(const Level<12>& object) { return object(1); }
+void write(Level<12>& object) { object(0) = 7; }
+int deep(const Level<40>& object) { return -object(2); }
+int surrogate(const Above<12>& object) { return object(3L); }
+int both(const Both& object) { return object(4); }
+int run() {
+    Level<12> a = {};
+    write(a);
+    Level<40> b = {};
+    b(0) = 30;
+    Above<12> c = {};
+    Both d = {};
+    return read(a) + through(a, 5) * 3 + deep(b) * 5 + surrogate(c) + both(d);
+}

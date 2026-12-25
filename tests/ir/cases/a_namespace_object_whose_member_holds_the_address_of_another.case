@@ -1,0 +1,6 @@
+// Objects of a namespace whose default member initializer names a later member, char* x = &y.
+union U { char* x = &y; char y; };
+struct V { char* x = &y; char y; };
+U u = {};
+V v = {};
+int run() { return (u.x == &u.y) * 10 + (v.x == &v.y); }

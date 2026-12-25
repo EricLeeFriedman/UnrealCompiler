@@ -186,16 +186,18 @@ bool same_signature(Sema* s, Entity a, Entity b, bool* unknown) {
     }
     u16 mask = kTypeVariadic | kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue;
     if ((fa.flags & mask) != (fb.flags & mask) || fa.c != fb.c) return false;
+    bool unsure = false;
     for (u32 i = 0; i < fa.c; ++i) {
         QualType pa = s->type_lists.data[fa.b + i];
         QualType pb = s->type_lists.data[fb.b + i];
         if (pa == pb) continue;
-        if (!is_unresolved(s, pa) || !is_unresolved(s, pb)) return false;
-        if (!same_type_as_written(s, pa, pb, 0)) {
-            // Two spellings of types that are not known may still be the same type.
-            *unknown = true;
-            return false;
-        }
+        if (!is_unresolved(s, pa) && !is_unresolved(s, pb)) return false;
+        // (One that is not known, or two spelled otherwise, may still be the same type: not told, unless another parameter differs.)
+        if (!is_unresolved(s, pa) || !is_unresolved(s, pb) || !same_type_as_written(s, pa, pb, 0)) unsure = true;
+    }
+    if (unsure) {
+        *unknown = true;
+        return false;
     }
     // What a conversion function converts to is its name (which its type does not say).
     if (s->p->decls.data[a.decl].name == kNameConversion) {
@@ -1576,6 +1578,11 @@ static bool moves_result(Sema* s, u32 f, u32 f_inst, u32 o, u32 o_inst) {
     const RecordLayout* lf = sema_type_layout(s, cf, &why);
     const RecordLayout* lo = lf != nullptr ? sema_type_layout(s, co, &why) : nullptr;
     if (lf == nullptr || lo == nullptr) return false;
+    // (A base of the class's own before the same class inside another base, as MSVC chooses.)
+    for (u32 i = 0; i < lf->base_count; ++i) {
+        const BasePlace base = s->bases.data[lf->first_base + i];
+        if (layout_of(s, base.decl, base.inst, &why) == lo) return i + lf->vbase_count >= lf->base_count || base.offset != 0;
+    }
     u64 offset = 0;
     if (nv_part_place(s, lf, lo, &offset, 0)) return offset != 0;
     for (u32 i = lf->base_count - lf->vbase_count; i < lf->base_count; ++i) {
@@ -1986,6 +1993,22 @@ static bool has_virtual_base(Sema* s, const RecordLayout* layout, const RecordLa
     return false;
 }
 
+// Whether `base` is a virtual base of `derived` or a base of one. False where a class is not laid out.
+static bool in_virtual_base_of(Sema* s, Entity base, Entity derived, bool* result) {
+    Why why = Why::None;
+    const RecordLayout* target = layout_of(s, base.decl, base.inst, &why);
+    const RecordLayout* layout = target != nullptr ? layout_of(s, derived.decl, derived.inst, &why) : nullptr;
+    *result = false;
+    if (layout == nullptr) return false;
+    for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count && !*result; ++i) {
+        const BasePlace place = s->bases.data[layout->first_base + i];
+        const RecordLayout* inner = layout_of(s, place.decl, place.inst, &why);
+        u64 at = 0;
+        *result = inner != nullptr && nv_part_place(s, inner, target, &at, 0);
+    }
+    return true;
+}
+
 // The class's own overriders in place of what they override in `out`, and its destructor in
 // place of the destructor.
 static bool apply_overriders(Sema* s, u32 def, u32 env, Array<VSlot>* out, u32 start) {
@@ -2061,14 +2084,23 @@ static bool vbase_vtable(Sema* s, const RecordLayout* layout, const RecordLayout
             bool overridden = false;
             const Entity by = slot_class(s, had);
             const Entity of = slot_class(s, a);
-            if (had.decl != b.decl && had.decl != a.decl && by.decl != 0 && of.decl != 0 && !is_virtual_base_of(s, of, by, &overridden, &why, 0)) ok = false;
+            if (had.decl != b.decl && had.decl != a.decl && by.decl != 0 && of.decl != 0 && !in_virtual_base_of(s, of, by, &overridden)) ok = false;
             if (!overridden) out->data[start + k] = a;
         }
-        // (The slots a base on the way adds, for results it moves, after the base's; from one
-        // base on the way only.)
+        // (The slots a base on the way adds, for results it moves, after the base's: the
+        // same ones, where several bases on the way add some.)
         if (ok && theirs.count > count) {
-            if (out->count != start + count) ok = false;
-            for (u32 k = count; k < theirs.count && ok; ++k) out->push(theirs.data[k]);
+            const bool first = out->count == start + count;
+            ok = first || out->count == start + theirs.count;
+            for (u32 k = count; k < theirs.count && ok; ++k) {
+                const VSlot a = theirs.data[k];
+                if (first) {
+                    out->push(a);
+                } else {
+                    const VSlot b = out->data[start + k];
+                    ok = a.decl == b.decl && a.inst == b.inst && a.kind == b.kind && a.flags == b.flags && a.sig_decl == b.sig_decl && a.sig_inst == b.sig_inst;
+                }
+            }
         }
         if (out->arena != &s->scratch) temp_end(temp);
         if (!ok) return false;

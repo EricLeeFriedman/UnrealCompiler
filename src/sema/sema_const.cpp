@@ -758,6 +758,7 @@ bool function_address_value(const Sema* s, const Value& v) {
     return c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Function;
 }
 
+
 // The value an integer of type `t` would hold: the type's width and sign, then promoted.
 Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
     const Type& c = canonical_type(s, t);
@@ -784,8 +785,12 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         return v;
     }
     if (c.kind == TypeKind::MemberPointer && v.object == 0 && v.type != 0 && !is_unresolved(s, v.type) &&
-        (canonical(s, v.type) & ~kQualMask) == (canonical(s, t) & ~kQualMask)) {
-        // A pointer to a member, of its own type: itself (a data member's offset, or a null one).
+        ((canonical(s, v.type) & ~kQualMask) == (canonical(s, t) & ~kQualMask) ||
+         (canonical_type(s, c.a).kind != TypeKind::Function && canonical_type(s, v.type).kind == TypeKind::MemberPointer &&
+          (type_of(s, canonical_type(s, v.type).b).canonical & ~kQualMask) == (type_of(s, c.b).canonical & ~kQualMask) &&
+          same_but_qualifiers(s, canonical_type(s, v.type).a, c.a)))) {
+        // A pointer to a member, of its own type, or a data member's that only says more of the member ("const int (M::*)[2]"
+        // for "int (M::*)[2]"): itself (a data member's offset, or a null one).
         *ok = true;
         return v;
     }
@@ -1299,7 +1304,7 @@ bool resolve_name(Eval* e, const Node& n, u32* out_decl, u32* out_inst) {
                     resolved = true;
                 }
             } else if (ct.kind == TypeKind::Enum) {
-                u32 def = tag_definition(s, ct.a);
+                u32 def = enum_definition_in(s, ct.a, ct.d);
                 u32 scope = def != 0 ? p->decls.data[def].own_scope : 0;
                 const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | name.ident) : nullptr;
                 if (found == nullptr || *found == 0) return fail(e, def == 0 ? Why::Incomplete : Why::Substitution);
@@ -7452,7 +7457,7 @@ static bool types_compatible(Sema* s, QualType a, QualType b, u32 depth) {
         const Type& en = ca.kind == TypeKind::Enum ? ca : cb;
         const Type& other = ca.kind == TypeKind::Enum ? cb : ca;
         if (other.kind != TypeKind::Builtin) return false;
-        u32 def = tag_definition(s, en.a);
+        u32 def = enum_definition_in(s, en.a, en.d);
         QualType under = expr_decl_type(s, def != 0 ? def : en.a, en.d);
         return under != 0 && !is_unresolved(s, under) && canonical_type(s, under).kind == TypeKind::Builtin && canonical_type(s, under).builtin == other.builtin;
     }
@@ -10294,7 +10299,7 @@ static bool cast_number(Eval* e, const Value& v, QualType type, Value* out) {
     const Type tc = canonical_type(s, to);
     if (tc.kind == TypeKind::Enum && v.object == 0 && !function_address_value(s, v)) {
         // To an enumeration: to its underlying type first, "(C)300" of an "enum class C : unsigned char" is 44.
-        const u32 def = tag_definition(s, tc.a);
+        const u32 def = enum_definition_in(s, tc.a, tc.d);
         const QualType held = decl_type(s, def != 0 ? def : tc.a, tc.d);
         if (held != 0 && !is_unresolved(s, held)) {
             const Value number = convert_to(s, v, held, &ok);
@@ -11043,12 +11048,12 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             u32 name_tok = n.tok + 3;
             u32 decl = name_tok < s->p->toks.count && tok_is(s, n.tok + 1, Tok::Ellipsis) ? s->p->tok_ref.data[name_tok] : 0;
             // (Of a lambda's capture pack: as long as the pack it is made from.)
-            decl = init_capture_source(s->p, decl);
+            if (decl != 0) decl = made_pack_source(s, decl);
             if (decl != 0 && s->p->decls.data[decl].kind == DeclKind::Param && (s->p->decls.data[decl].flags & kDeclPack)) {
                 // (A lambda's "auto&&... Values", bound for one call: how many it is given.)
                 for (u32 i = s->pack_subs.count; i-- > 0;) {
                     if (s->pack_subs.data[i].param != decl) continue;
-                    if (s->pack_subs.data[i].arg.kind != ArgKind::Pack) break;
+                    if (s->pack_subs.data[i].arg.kind != ArgKind::Pack) continue;  // (an element, inside its expansion)
                     *out = make_value(pack_count(s->pack_subs.data[i].arg), 64, true);
                     return true;
                 }
@@ -11852,6 +11857,19 @@ bool floating_arg(Sema* s, QualType type, const TArg& in, TArg* out) {
     out->type = type_of(s, type).canonical & ~kQualMask;
     out->value = floating_value(s, as_double(value_of_arg(s, in)), out->type).bits;
     return true;
+}
+
+// Whether two types differ only in qualifiers, an array's element's too.
+bool same_but_qualifiers(const Sema* s, QualType from, QualType to) {
+    for (u32 depth = 0; depth < 16; ++depth) {
+        const Type x = canonical_type(s, from);
+        const Type y = canonical_type(s, to);
+        if (x.kind != TypeKind::Array || y.kind != TypeKind::Array) return (type_of(s, from).canonical & ~kQualMask) == (type_of(s, to).canonical & ~kQualMask);
+        if (x.b != y.b) return false;
+        from = x.a;
+        to = y.a;
+    }
+    return false;
 }
 
 u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed) {

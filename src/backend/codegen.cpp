@@ -528,7 +528,7 @@ void peek_to(FnCg* c, Reg to, Operand o, TypeId t) {
                 disp = c->folds[v->var].disp;
             }
             if (op_kind(base) == OPK_GLOBAL) lea(a, to, mem_ref(ref_make(REF_SYMBOL, op_payload(base)), disp));
-            else lea(a, to, frame_mem(c, value_of(c, base)->slot + disp));
+            else lea(a, to, mem_plus(frame_mem(c, value_of(c, base)->slot), disp));  // (`disp` may be before the frame)
         } else if (v->reg != NO_REG) {
             move_reg(c, v->cls, v->size, to, v->reg);
         } else if (home != NO_REG) {

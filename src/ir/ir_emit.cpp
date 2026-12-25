@@ -21031,6 +21031,35 @@ static Val co_await_value(Emit* e, u32 node, const CoAwait& a, Val operand, bool
     return co_made(e, node, a.resume, a.result, &awaiter, 1);
 }
 
+// "co_yield {a, b};" and "co_return {a, b};": the object the promise's member takes (or refers
+// to), made from the list.
+static Val co_listed(Emit* e, u32 given, const CoCall& call) {
+    Sema* s = e->s;
+    QualType fn_type = call.fn != 0 ? decl_type(s, call.fn, call.inst) : 0;
+    const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c != 1) return fail(e, "a list given to a coroutine's promise whose member is not followed");
+    QualType taken = s->type_lists.data[ft.b];
+    if (is_reference(s, taken)) taken = canonical_type(s, taken).a;
+    taken = canonical(s, taken) & ~kQualMask;
+    Val made = {};
+    made.type = taken;
+    made.is_lvalue = true;
+    if (canonical_type(s, taken).kind == TypeKind::Record) {
+        const RecordLayout* layout = plain_layout(s, taken);
+        if (layout == nullptr) return fail(e, "a list given to a coroutine's promise, of a class that is not plain");
+        made.text = temp_slot(e, layout->size, layout->align);
+        construct_into(e, taken, given, false, made.text);
+        push_temp(e, made.text, taken);
+    } else {
+        Scalar sc = scalar_of(s, taken);
+        if (sc.kind == kNone || sc.kind == kVoid) return fail(e, "a list given to a coroutine's promise, of this type");
+        made.scalar = sc;
+        made.text = temp_slot(e, scalar_size(sc), variable_align(sc));
+        store(e, convert(e, rvalue_for(e, given, taken), taken, false), made.text);
+    }
+    return made;
+}
+
 static Val co_await_expr(Emit* e, u32 node) {
     CoAwait a = {};
     if (!e->coroutine || !body_co_await(&e->typer, node, &a)) return fail(e, "a co_await or co_yield whose awaiter is not followed");
@@ -21039,30 +21068,7 @@ static Val co_await_expr(Emit* e, u32 node) {
     const Str into = e->into;
     e->into = Str{};
     if (s->p->nodes.data[given].kind == NodeKind::InitList) {
-        // "co_yield {a, b};": the object yield_value takes (or refers to), made from the list.
-        QualType fn_type = a.transform.fn != 0 ? decl_type(s, a.transform.fn, a.transform.inst) : 0;
-        const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
-        if (ft.kind != TypeKind::Function || ft.c != 1) return fail(e, "a co_yield of a list whose yield_value is not followed");
-        QualType taken = s->type_lists.data[ft.b];
-        if (is_reference(s, taken)) taken = canonical_type(s, taken).a;
-        taken = canonical(s, taken) & ~kQualMask;
-        Val made = {};
-        made.type = taken;
-        made.is_lvalue = true;
-        if (canonical_type(s, taken).kind == TypeKind::Record) {
-            const RecordLayout* layout = plain_layout(s, taken);
-            if (layout == nullptr) return fail(e, "a co_yield of a list of a class that is not plain");
-            made.text = temp_slot(e, layout->size, layout->align);
-            construct_into(e, taken, given, false, made.text);
-            push_temp(e, made.text, taken);
-        } else {
-            Scalar sc = scalar_of(s, taken);
-            if (sc.kind == kNone || sc.kind == kVoid) return fail(e, "a co_yield of a list of this type");
-            made.scalar = sc;
-            made.text = temp_slot(e, scalar_size(sc), variable_align(sc));
-            store(e, convert(e, rvalue_for(e, given, taken), taken, false), made.text);
-        }
-        if (e->why != nullptr) return Val{};
+        Val made = co_listed(e, given, a.transform);
         return co_await_value(e, node, a, made, false, into);
     }
     Val operand = expr(e, given);
@@ -21088,7 +21094,8 @@ void co_return_statement(Emit* e, u32 node) {
     if (e->why != nullptr) return;
     Val given[2] = {co_promise(e), Val{}};
     if (is_value) {
-        given[1] = expr(e, n.first);
+        const bool listed = s->p->nodes.data[n.first].kind == NodeKind::InitList;
+        given[1] = listed ? co_listed(e, n.first, returning) : expr(e, n.first);
         if (e->why != nullptr) return;
     }
     co_made(e, node, returning, co_prvalue(type_builtin(s, Builtin::Void)), given, is_value ? 2 : 1);

@@ -1,0 +1,19 @@
+// "&A::operator T": of a class's several conversion functions, the one to T, the type written
+// with "struct" or "enum" too.
+struct v { int k; };
+enum E { e = 3 };
+struct s {
+  int i;
+  operator struct v() { return v{i * 10}; }
+  operator enum E() { return e; }
+  operator int() { return i; }
+  operator long long() { return i * 100ll; }
+};
+int run() {
+  s x{4};
+  auto a = &s::operator struct v;
+  auto b = &s::operator enum E;
+  auto c = &s::operator int;
+  auto d = &s::operator long long;
+  return (x.*a)().k * 1000 + (x.*b)() * 100 + (x.*c)() * 10000 + (int)(x.*d)();
+}

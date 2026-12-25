@@ -1,0 +1,17 @@
+// R (*)() is not deduced from a function that takes an argument, beside an argument that converts.
+struct SR {
+    const char *p;
+    int n;
+    SR(const char *q) : p(q), n(3) {}
+    SR(decltype(nullptr)) = delete;
+    SR() = default;
+};
+template <class R> int f(R (*)(), SR) { return 1; }
+template <class R, class A> int f(R (*)(A), SR s) { return 2 + s.n; }
+struct S {
+    int k;
+};
+S h(int *) { return S{1}; }
+S h(char *) { return S{2}; }
+typedef S (&T0)(int *);
+int run() { return f(static_cast<T0>(h), "x"); }

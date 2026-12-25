@@ -4699,7 +4699,7 @@ OverloadResult choose(Set* set) {
 
 // What using-declaration `decl` of a class (in `inst`) names: the member of the base its qualifier names, "using H<double>::v;", or
 // where that is not read, of the first base that has the name.
-static Found used_base_member(Sema* s, u32 decl, u32 inst, u32* found, u32* found_inst) {
+Found used_base_member(Sema* s, u32 decl, u32 inst, u32* found, u32* found_inst) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     Why why = Why::None;

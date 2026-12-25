@@ -5869,12 +5869,13 @@ void base_members_of_using(Sema* s, u32* decl, u32* inst) {
         u32 count = 0;
         Why why = Why::None;
         if (!class_bases(s, p->scopes.data[d.scope].owner, *inst, &bases, &count, &why)) return;
+        // ("using Ts::operator()...;": the functions of every base, which only overload resolution follows.)
+        bool pack = false;
+        for (u32 look = d.tok + 1; !pack && look < d.tok + 8 && !tok_is(s, look, Tok::Semi) && !tok_is(s, look, Tok::Comma); ++look) pack = tok_is(s, look, Tok::Ellipsis);
+        if (pack && count > 1) return;
         u32 found = 0;
         u32 found_inst = 0;
-        Found in_base = Found::No;
-        for (u32 i = 0; i < count && in_base == Found::No; ++i) {
-            in_base = lookup_in_class(s, bases[i].decl, bases[i].inst, d.name, &found, &found_inst, &why, 0);
-        }
+        const Found in_base = used_base_member(s, *decl, *inst, &found, &found_inst);
         if (in_base != Found::Yes) return;
         *decl = found;
         *inst = found_inst;
@@ -17515,8 +17516,16 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                         // converts it, as it throws. A conversion function giving the class by value
                         // makes the parameter itself ("hasher(const string_view)" given a string,
                         // by basic_string's "operator basic_string_view() const noexcept"); a
-                        // converting constructor makes it from the argument. (Not a base, or a
+                        // converting constructor makes it from the argument. (Not a
                         // conversion by a reference, or where both would: not followed.)
+                        // (A reference bound to the object's own base makes nothing.)
+                        bool derived = false;
+                        Why base_why = Why::None;
+                        if (by_reference && pc.kind == TypeKind::Record && gc.kind == TypeKind::Record &&
+                            is_base_of(s, Entity{pc.a, pc.d}, Entity{gc.a, gc.d}, &derived, &base_why, 0) && derived) {
+                            child(arg);
+                            return true;
+                        }
                         if (by_reference || pc.kind != TypeKind::Record || gc.kind != TypeKind::Record) return false;
                         QualType made_type = canonical(s, param) & ~kQualMask;
                         u32 conv_inst = 0;

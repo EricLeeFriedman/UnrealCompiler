@@ -6249,6 +6249,19 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             TypeKind wanted_kind = type_of(s, wanted).kind;
             TypeKind given_kind = canonical_type(s, actual.type).kind;
             if (wanted_kind == TypeKind::Record && given_kind != TypeKind::Record) return 0;
+            // (A function, or a pointer to one or to a member that is one, from one that takes another number of parameters: "R (*)()"
+            // given "int f(int*)". Neither with a pack, nor variadic.)
+            {
+                const Type given = canonical_type(s, actual.type);
+                const bool points = wanted_kind == TypeKind::Pointer || wanted_kind == TypeKind::MemberPointer;
+                const Type to = points ? canonical_type(s, type_of(s, wanted).a) : type_of(s, wanted);
+                const Type from = given.kind == TypeKind::Pointer || given.kind == TypeKind::MemberPointer ? canonical_type(s, given.a) : given;
+                if (to.kind == TypeKind::Function && from.kind == TypeKind::Function && to.c != from.c && !((to.flags | from.flags) & (kTypeVariadic | kTypeNoProto))) {
+                    bool pack = false;
+                    for (u32 k = 0; k < to.c && !pack; ++k) pack = type_of(s, canonical(s, s->type_lists.data[to.b + k])).kind == TypeKind::PackExpansion;
+                    if (!pack) return 0;
+                }
+            }
             // (A pointer to a function of one calling convention from a function of another:
             // "R (__vectorcall *)(A...)" given a function that is not __vectorcall, or the other way.)
             if (wanted_kind == TypeKind::Pointer && (given_kind == TypeKind::Function || given_kind == TypeKind::Pointer)) {

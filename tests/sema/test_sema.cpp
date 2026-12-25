@@ -965,7 +965,8 @@ TEST(warning_flags_turn_warnings_on_and_off_in_order) {
     w = sema_apply_warning_flag(w, str_lit("-Wno-reorder"));
     w = sema_apply_warning_flag(w, str_lit("-Wno-parentheses"));
     w = sema_apply_warning_flag(w, str_lit("-Wno-infinite-recursion"));
-    w = sema_apply_warning_flag(w, str_lit("-Wno-self-move"));
+    w = sema_apply_warning_flag(w, str_lit("-Wno-move"));
+    w = sema_apply_warning_flag(w, str_lit("-Wno-char-subscripts"));
     w = sema_apply_warning_flag(w, str_lit("-Wno-bitwise-op-parentheses"));
     w = sema_apply_warning_flag(w, str_lit("-Wno-self-assign"));
     w = sema_apply_warning_flag(w, str_lit("-Wno-range-loop-construct"));

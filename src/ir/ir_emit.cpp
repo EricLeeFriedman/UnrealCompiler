@@ -29428,7 +29428,8 @@ static void capture_places(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) 
     const Parser* p = e->s->p;
     if (node == 0 || depth > kTreeDepth) return;
     const Node& n = p->nodes.data[node];
-    if (n.kind == NodeKind::Name && n.ref != 0) capture_decl(e, lambda, n.ref, first, depth, true);
+    // (What is no constant is captured when it is come to: copies are made in the order they are named in.)
+    if (n.kind == NodeKind::Name && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Var && has_specifier(e->s, n.ref, Kw::constexpr_)) capture_decl(e, lambda, n.ref, first, depth, true);
     if (n.kind == NodeKind::Paren) capture_places(e, lambda, n.first, first, depth + 1);
     if ((n.kind == NodeKind::InitList || n.kind == NodeKind::ParenInit) && n.first == n.last) capture_places(e, lambda, n.first, first, depth + 1);
     if (n.kind == NodeKind::Comma) capture_places(e, lambda, n.last, first, depth + 1);

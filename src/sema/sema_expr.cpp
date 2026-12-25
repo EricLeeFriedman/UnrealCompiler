@@ -6031,6 +6031,32 @@ static u32 pick_arrow_template(Sema* s, u32 found, u32* inst, u32 quals, bool* c
     return best;
 }
 
+// Whether `function`, a member that is no template and that takes its object as a parameter, certainly does not take an object
+// of these qualifiers and this category: "int m(this S& self)" of an rvalue.
+static bool explicit_object_refused(Sema* s, u32 function, u32 inst, u32 quals, u8 category) {
+    const u32 cls = s->p->scopes.data[s->p->decls.data[function].scope].owner;
+    const QualType type = cls != 0 ? decl_type(s, function, inst) : 0;
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type f = canonical_type(s, type);
+    if (f.kind != TypeKind::Function || f.c == 0) return false;
+    Expr object = {};
+    object.type = type_record(s, tag_key(s, cls), inst) | quals;
+    object.category = category;
+    return expr_converts(s, object, s->type_lists.data[f.b]) == 0;
+}
+
+// Whether "object->" of an object of a class is certainly wrong: the class has no operator->, or only one, that does not take it.
+static bool arrow_refused(Sema* s, const Expr& object) {
+    const Type c = canonical_type(s, object.type);
+    u32 found = 0;
+    u32 inst = 0;
+    Why why = Why::None;
+    const Found has = lookup_in_class(s, c.a, c.d, kNameOperatorTok + static_cast<u32>(Tok::Arrow), &found, &inst, &why, 0);
+    if (has == Found::No) return true;
+    if (has != Found::Yes || s->p->decls.data[found].kind != DeclKind::Function || s->p->decls.data[found].prev_named != 0) return false;
+    return has_explicit_object_param(s->p, found) && explicit_object_refused(s, found, inst, qt_quals(canonical(s, object.type)), object.category);
+}
+
 // The operator-> a class object is given, from its declarations from `found`: as
 // pick_function picks it, or the only one, a template whose arguments are all defaults
 // ("template <class T2 = T, enable_if_t<...> = 0> T2* operator->() const", std::shared_ptr's).
@@ -6051,6 +6077,7 @@ static u32 pick_arrow(Sema* s, u32 found, u32* inst, u32 quals, u8 category, boo
     }
     // "S* operator->(this S& self)": the only one, taking the object as its parameter.
     if (d.kind == DeclKind::Function && has_explicit_object_param(p, found)) {
+        if (explicit_object_refused(s, found, *inst, quals, category)) return 0;
         *certain = true;
         return found;
     }
@@ -16772,6 +16799,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             } else if (!arrow && (oc.kind == TypeKind::Builtin || oc.kind == TypeKind::Enum || oc.kind == TypeKind::Pointer || oc.kind == TypeKind::MemberPointer ||
                                   oc.kind == TypeKind::Array || oc.kind == TypeKind::Function)) {
                 return 0;  // (No class, so nothing to have a member.)
+            } else if (arrow && oc.kind == TypeKind::Record) {
+                return arrow_refused(s, object) ? 0 : -1;
             }
             return no_such_member(s, oc, n.tok) ? 0 : -1;
         }
@@ -21147,8 +21176,8 @@ static bool range_has_member(Sema* s, const Expr& over, Str word) {
 
 namespace {
 
-// The class template "std::name", or 0.
-u32 std_class_template(Sema* s, Str name) {
+// The latest declaration of this kind of "std::name", or 0.
+u32 std_member(Sema* s, Str name, DeclKind kind) {
     const Parser* p = s->p;
     StrId std_name = {};
     StrId wanted = {};
@@ -21158,7 +21187,7 @@ u32 std_class_template(Sema* s, Str name) {
     while (ns != 0 && p->decls.data[ns].kind != DeclKind::Namespace) ns = p->decls.data[ns].prev_named;
     const u32* found = ns != 0 && p->decls.data[ns].own_scope != 0 ? p->names.find((u64{p->decls.data[ns].own_scope} << 32) | wanted.value) : nullptr;
     u32 tmpl = found != nullptr ? *found : 0;
-    while (tmpl != 0 && p->decls.data[tmpl].kind != DeclKind::ClassTemplate) tmpl = p->decls.data[tmpl].prev_named;
+    while (tmpl != 0 && p->decls.data[tmpl].kind != kind) tmpl = p->decls.data[tmpl].prev_named;
     if (tmpl != 0) return tmpl;
     // (In an inline namespace of std, libc++'s "std::__1", written in each reopening of std.)
     for (u32 open = space != nullptr ? *space : 0, steps = 0; open != 0 && steps < 64; open = p->decls.data[open].prev_named, ++steps) {
@@ -21168,12 +21197,15 @@ u32 std_class_template(Sema* s, Str name) {
             if (inner.kind != DeclKind::Namespace || !(inner.flags & kDeclInline) || inner.own_scope == 0) continue;
             const u32* in_inner = p->names.find((u64{inner.own_scope} << 32) | wanted.value);
             u32 x = in_inner != nullptr ? *in_inner : 0;
-            while (x != 0 && p->decls.data[x].kind != DeclKind::ClassTemplate) x = p->decls.data[x].prev_named;
+            while (x != 0 && p->decls.data[x].kind != kind) x = p->decls.data[x].prev_named;
             if (x != 0) return x;
         }
     }
     return 0;
 }
+
+// The class template "std::name", or 0.
+u32 std_class_template(Sema* s, Str name) { return std_member(s, name, DeclKind::ClassTemplate); }
 
 }  // namespace
 
@@ -21779,17 +21811,7 @@ static QualType deduce_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualT
 // The class std::<name> the standard library declares (strong_ordering, partial_ordering); 0 if
 // it is not declared.
 QualType std_ordering(Sema* s, Str name) {
-    const Parser* p = s->p;
-    StrId std_name = {};
-    StrId ordering_name = {};
-    if (!strtab_find(&p->pp->session->idents, str_lit("std"), &std_name) || !strtab_find(&p->pp->session->idents, name, &ordering_name)) return 0;
-    u32 global = 1;
-    const u32* space = p->names.find((u64{global} << 32) | std_name.value);
-    u32 ns = space != nullptr ? *space : 0;
-    while (ns != 0 && p->decls.data[ns].kind != DeclKind::Namespace) ns = p->decls.data[ns].prev_named;
-    const u32* found = ns != 0 && p->decls.data[ns].own_scope != 0 ? p->names.find((u64{p->decls.data[ns].own_scope} << 32) | ordering_name.value) : nullptr;
-    u32 cls = found != nullptr ? *found : 0;
-    while (cls != 0 && p->decls.data[cls].kind != DeclKind::Class) cls = p->decls.data[cls].prev_named;
+    const u32 cls = std_member(s, name, DeclKind::Class);
     return cls != 0 ? type_record(s, tag_key(s, cls), 0) : 0;
 }
 

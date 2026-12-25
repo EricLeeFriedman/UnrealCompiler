@@ -128,6 +128,12 @@ int noexcept_in(Sema* s, u32 fn, u32 inst) {
     return value.bits != 0 ? 1 : 0;
 }
 
+// The same as a noexcept operand and the "nothrow" traits count it: "throw()" and "__declspec(nothrow)" say so too.
+static int nothrow_in(Sema* s, u32 fn, u32 inst) {
+    const int declared = noexcept_in(s, fn, inst);
+    return declared == 0 && declared_nothrow_spec(s, fn) ? 1 : declared;
+}
+
 static bool implicit_copy_deleted(Sema* s, u32 decl, u32 inst);
 
 // Whether class `cls` has a base or a member whose only constructors from its own class take a
@@ -706,8 +712,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                     if (holds < 0) facts |= kClassUnknown;
                     if (holds == 0) continue;
                     if (provided) facts |= move ? kClassNonTrivialMove : kClassNonTrivialCopy;
-                    if (provided && !move && declared_noexcept(s, c) != 1) throwing_copy = true;
-                    if (provided && !move && declared_noexcept(s, c) == 0) facts |= kClassThrowingCopy;
+                    if (provided && !move && declared_noexcept(s, c) != 1 && !declared_nothrow_spec(s, c)) throwing_copy = true;
+                    if (provided && !move && declared_noexcept(s, c) == 0 && !declared_nothrow_spec(s, c)) facts |= kClassThrowingCopy;
                     if ((extra & kSyntaxDefaulted) && !(extra & kSyntaxDeleted) && move) facts |= kClassDefaultedMove;
                     if (!move) {
                         // (A deleted one with no requires-clause loses to one whose clause holds,
@@ -2753,7 +2759,7 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
                 if (trait == Trait::IsTriviallyConstructible) {
                     result = Answer::No;
                 } else if (trait == Trait::IsNothrowConstructible) {
-                    int no_throw = noexcept_in(s, r.decl, r.inst);
+                    int no_throw = nothrow_in(s, r.decl, r.inst);
                     if (no_throw >= 0) result = answer(no_throw == 1);
                 }
             }
@@ -2798,7 +2804,7 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
             if (made == Answer::Yes && defaulted_default_deleted(s, r, element.a, element.d, why)) made = Answer::No;
             if (made == Answer::No) result = Answer::No;
             if (made == Answer::Yes && r.kind == Overload::Chosen && r.decl != 0) {
-                int no_throw = noexcept_in(s, r.decl, r.inst);
+                int no_throw = nothrow_in(s, r.decl, r.inst);
                 // ("T() = default;" with no noexcept written: as the implicit one would be,
                 // [except.spec]/8.)
                 const DeclSyntax* fx = syntax_or_null(s, r.decl);
@@ -2835,7 +2841,7 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
 // Whether the operator= that overload resolution chose for a value of type `source` assigns it without throwing, 1 or 0: it is declared so,
 // and so is the constructor that makes the object it takes from the value, if one is made. -1 where that is not known.
 static int assigned_without_throwing(Sema* s, const OverloadResult& r, QualType source) {
-    const int no_throw = noexcept_in(s, r.decl, r.inst);
+    const int no_throw = nothrow_in(s, r.decl, r.inst);
     const QualType type = no_throw == 1 ? decl_type(s, r.decl, r.inst) : 0;
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
     if (ft.kind != TypeKind::Function || ft.c != 1) return no_throw;
@@ -2868,7 +2874,7 @@ static bool own_assignment_quiet(Sema* s, const QualType* types) {
     Expr operands[2] = {expr_of_declared(s, types[0], false), expr_of_declared(s, types[1], false)};
     if (operands[0].type == 0 || operands[1].type == 0) return false;
     const OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
-    return r.kind == Overload::Chosen && r.decl != 0 && !chosen_unusable(s, r.decl, operands[0].type) && noexcept_in(s, r.decl, r.inst) == 1;
+    return r.kind == Overload::Chosen && r.decl != 0 && !chosen_unusable(s, r.decl, operands[0].type) && nothrow_in(s, r.decl, r.inst) == 1;
 }
 
 
@@ -3002,7 +3008,7 @@ static Answer own_assignment(Sema* s, Trait trait, QualType cls, bool rvalue) {
             const bool moves = ft.kind == TypeKind::Function && ft.c == 1 && canonical_type(s, s->type_lists.data[ft.b]).kind == TypeKind::RValueRef;
             if (!(fx->extra & kSyntaxDefaulted) || (written && !trivially)) {
                 if (trivially) return Answer::No;
-                const int no_throw = noexcept_in(s, r.decl, r.inst);
+                const int no_throw = nothrow_in(s, r.decl, r.inst);
                 return no_throw < 0 ? Answer::Unknown : answer(no_throw == 1);
             }
             rvalue = moves;
@@ -4153,7 +4159,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                         if (converter == 0) converter = class_scalar_function(s, class_type, false, &converter_inst);
                         Why inner = Why::None;
                         // ("noexcept(condition)" as the condition is in the class.)
-                        int no_throw = converter != 0 ? noexcept_in(s, converter, converter_inst) : -1;
+                        int no_throw = converter != 0 ? nothrow_in(s, converter, converter_inst) : -1;
                         if (no_throw == 0) result = Answer::No;
                         if (no_throw == 1 && converts(s, types[1], types[0], &inner) == Answer::Yes) result = Answer::Yes;
                     }
@@ -4332,7 +4338,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                 if (usable == Answer::Yes && trait == Trait::IsConstructible) result = Answer::Yes;
                 if (usable != Answer::Yes) break;
                 if (chosen.kind == Overload::Chosen && trait == Trait::IsNothrowConstructible && chosen.decl != 0) {
-                    int no_throw = noexcept_in(s, chosen.decl, chosen.inst);
+                    int no_throw = nothrow_in(s, chosen.decl, chosen.inst);
                     if (no_throw == 0) result = Answer::No;
                     // (Destructors do not throw unless declared to.)
                     if (no_throw == 1) result = Answer::Yes;
@@ -4455,7 +4461,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                             // (one the class does not declare is not followed here, but for the
                             // copy it is given from a const object of itself, which throws where
                             // a member's or base's copy may).
-                            int no_throw = chosen.kind == Overload::Chosen && chosen.decl != 0 ? noexcept_in(s, chosen.decl, chosen.inst) : -1;
+                            int no_throw = chosen.kind == Overload::Chosen && chosen.decl != 0 ? nothrow_in(s, chosen.decl, chosen.inst) : -1;
                             // (Made by the other class's conversion function: the object is the
                             // function's result itself, nothing is copied or moved, so it throws
                             // as that function is declared, "strong_ordering::operator
@@ -4466,7 +4472,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                                 converter_fn = class_conversion_to(s, canonical(s, source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? source.a : types[1]),
                                                                    t0 & ~kQualMask, &converter_inst, true);
                             }
-                            if (converter_fn != 0 && !(facts & kClassThrowingDtor)) no_throw = noexcept_in(s, converter_fn, converter_inst);
+                            if (converter_fn != 0 && !(facts & kClassThrowingDtor)) no_throw = nothrow_in(s, converter_fn, converter_inst);
                             // ("T(const T&) = default;" or "T(T&&) = default;" with no noexcept
                             // written: as the one it would be given, [except.spec]/8. Which of the
                             // two by its parameter.)
@@ -4878,7 +4884,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                         const Type first = ft.kind == TypeKind::Function && ft.c == 1 ? canonical_type(s, s->type_lists.data[ft.b]) : Type{};
                         const DeclSyntax* fx = syntax_or_null(s, r.decl);
                         if (fx != nullptr && access != kDeclPrivate && access != kDeclProtected && first.kind == TypeKind::LValueRef && !(qt_quals(canonical(s, first.a)) & kQualConst)) {
-                            const int no_throw = trait == Trait::IsNothrowAssignable ? noexcept_in(s, r.decl, r.inst) : -1;
+                            const int no_throw = trait == Trait::IsNothrowAssignable ? nothrow_in(s, r.decl, r.inst) : -1;
                             if (!(fx->extra & kSyntaxDefaulted)) {
                                 result = trait == Trait::IsAssignable ? Answer::Yes : trait == Trait::IsTriviallyAssignable ? Answer::No : no_throw >= 0 ? answer(no_throw == 1) : Answer::Unknown;
                             } else if (trait == Trait::IsTriviallyAssignable && (facts & (kClassPolymorphic | kClassVirtualBases))) {
@@ -5144,7 +5150,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                 // (The question above asks of the destructor too.)
                 const Expr given = expr_of_declared(s, from, false);
                 const OverloadResult r = constructors_for(s, cls, &given, trait == Trait::HasNothrowCopy ? 1 : 0, false, false, true);
-                if (r.kind == Overload::Chosen && r.decl != 0 && noexcept_in(s, r.decl, r.inst) == 1) result = Answer::Yes;
+                if (r.kind == Overload::Chosen && r.decl != 0 && nothrow_in(s, r.decl, r.inst) == 1) result = Answer::Yes;
                 --s->access_inside;
                 break;
             }

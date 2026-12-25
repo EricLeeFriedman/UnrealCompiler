@@ -1,0 +1,33 @@
+// A base's conversion function that the class's own hides.
+struct D {
+    int bind = 0;
+};
+struct M {
+    D impl;
+    operator D() const & { return impl; }
+    operator D() && { return impl; }
+};
+struct B : M {
+    operator D() const {
+        D r = static_cast<const M &>(*this);
+        r.bind = 1;
+        return r;
+    }
+};
+int take(D d) { return d.bind; }
+struct W {
+    D d;
+    W(D x) : d(x) {}
+};
+int run() {
+    const B c{};
+    D a = B{};
+    D b = c;
+    B m;
+    D e = m;
+    D g(B{});
+    W w(B{});
+    D i;
+    i = B{};
+    return a.bind + b.bind * 2 + e.bind * 4 + g.bind * 16 + take(B{}) * 64 + w.d.bind * 128 + i.bind * 256;
+}

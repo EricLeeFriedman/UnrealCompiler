@@ -1,0 +1,37 @@
+// Static constant objects that point at a static array keep its address.
+struct U {
+    const char *d;
+    int n;
+    constexpr U(const char *r) : d(r), n(3) {}
+};
+struct V {
+    const char *p;
+    int k;
+    template <class T> constexpr V(T &&t, int k) : p(static_cast<T &&>(t)), k(k) {}
+};
+int peek();
+int early = peek();
+static constexpr char S[] = "ab";
+static constexpr U u = S;
+static constexpr U u2 = &S[0];
+static constexpr U u3 = 0;
+static constexpr U u4 = nullptr;
+constexpr int k = 0;
+static constexpr const char *sp = S;
+static constexpr U u5 = sp;
+static constexpr U arr[] = {S, &S[1], nullptr, "lit"};
+static constexpr V v(nullptr, 3);
+template <class T> struct P {
+    static constexpr auto d = nullptr;
+};
+struct VT {
+    int (*f)(int);
+    void (*p)(int *);
+};
+template <class T> int fn(int x) { return x + sizeof(T); }
+template <class T> inline const VT *get() {
+    static constexpr VT v = {&fn<T>, P<T>::d};
+    return &v;
+}
+int peek() { return u.n + v.k + u2.n + u3.n + u4.n + u5.n + arr[3].n + arr[1].d[0]; }
+int run() { return early * 10 + get<int>()->f(1) + (get<int>()->p == nullptr) + (u.d == S) + (u2.d == S); }

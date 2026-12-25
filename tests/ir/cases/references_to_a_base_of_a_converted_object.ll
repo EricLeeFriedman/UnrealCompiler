@@ -51,18 +51,18 @@ L0:
 
 define dso_local i32 @"?t1@th@@YAHXZ"() {
 L0:
-  %m0 = alloca [8 x i8], align 4
-  %m1 = alloca [4 x i8], align 4
+  %m0 = alloca [4 x i8], align 4
+  %m1 = alloca [8 x i8], align 4
   %v47 = alloca [4 x i8], align 4
   %v48 = alloca i32, align 4
   store i32 7, ptr %v47, align 4
   store i32 0, ptr @"?n@th@@3HA", align 4
-  call void @llvm.memset.p0.i64(ptr align 4 %m1, i8 0, i64 4, i1 false)
-  store i32 7, ptr %m1, align 4
-  call void @"??BC@th@@QEBA?AUB@1@XZ"(ptr %m1, ptr sret([8 x i8]) align 4 %m0)
-  %t0 = call i32 @"?q@th@@YAHAEBUA@1@@Z"(ptr %m0)
+  call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 4, i1 false)
+  store i32 7, ptr %m0, align 4
+  call void @"??BC@th@@QEBA?AUB@1@XZ"(ptr %m0, ptr sret([8 x i8]) align 4 %m1)
+  %t0 = call i32 @"?q@th@@YAHAEBUA@1@@Z"(ptr %m1)
   store i32 %t0, ptr %v48, align 4
-  call void @"??1A@th@@QEAA@XZ"(ptr %m0)
+  call void @"??1A@th@@QEAA@XZ"(ptr %m1)
   %t1 = load i32, ptr @"?n@th@@3HA", align 4
   %t2 = mul nsw i32 %t1, 10
   %t3 = load i32, ptr %v48, align 4
@@ -72,18 +72,18 @@ L0:
 
 define dso_local i32 @"?t2@th@@YAHXZ"() {
 L0:
-  %m0 = alloca [8 x i8], align 4
-  %m1 = alloca [4 x i8], align 4
+  %m0 = alloca [4 x i8], align 4
+  %m1 = alloca [8 x i8], align 4
   %v50 = alloca [4 x i8], align 4
   %v51 = alloca i32, align 4
   store i32 7, ptr %v50, align 4
   store i32 0, ptr @"?n@th@@3HA", align 4
-  call void @llvm.memset.p0.i64(ptr align 4 %m1, i8 0, i64 4, i1 false)
-  store i32 7, ptr %m1, align 4
-  call void @"??BC@th@@QEBA?AUB@1@XZ"(ptr %m1, ptr sret([8 x i8]) align 4 %m0)
-  %t0 = call i32 @"?s@th@@YAH$$QEAUA@1@@Z"(ptr %m0)
+  call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 4, i1 false)
+  store i32 7, ptr %m0, align 4
+  call void @"??BC@th@@QEBA?AUB@1@XZ"(ptr %m0, ptr sret([8 x i8]) align 4 %m1)
+  %t0 = call i32 @"?s@th@@YAH$$QEAUA@1@@Z"(ptr %m1)
   store i32 %t0, ptr %v51, align 4
-  call void @"??1A@th@@QEAA@XZ"(ptr %m0)
+  call void @"??1A@th@@QEAA@XZ"(ptr %m1)
   %t1 = load i32, ptr @"?n@th@@3HA", align 4
   %t2 = mul nsw i32 %t1, 10
   %t3 = load i32, ptr %v51, align 4
@@ -517,9 +517,9 @@ L2:
   %v133 = getelementptr inbounds i8, ptr @"static.133.1", i64 0
   call void @llvm.memset.p0.i64(ptr align 8 %v133, i8 0, i64 16, i1 false)
   call void @"??BC2@th@@QEBA?AUB2@1@XZ"(ptr %v132, ptr sret([8 x i8]) align 4 @"static.133.1.rt1")
-  %t6 = call i32 @atexit(ptr @"static.end.1")
-  %t7 = getelementptr inbounds i8, ptr @"static.133.1.rt1", i64 4
-  store ptr %t7, ptr %v133, align 8
+  %t6 = getelementptr inbounds i8, ptr @"static.133.1.rt1", i64 4
+  %t7 = call i32 @atexit(ptr @"static.end.1")
+  store ptr %t6, ptr %v133, align 8
   %t8 = getelementptr inbounds i8, ptr %v133, i64 8
   store i32 4, ptr %t8, align 4
   call void @_Init_thread_footer(ptr @"static.133.1.guard")

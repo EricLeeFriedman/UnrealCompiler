@@ -884,7 +884,7 @@ namespace {
 
 void want_body(Sema* s, u32 fn, u32 inst) {
     const Parser* p = s->p;
-    if (s->unevaluated != 0 || inst == 0) return;
+    if (s->unevaluated != 0 || s->returns_asked != 0 || inst == 0) return;
     fn = function_definition(s, fn, inst);
     if (p->decls.data[fn].init == 0 || p->nodes.data[p->decls.data[fn].init].kind != NodeKind::Body) return;
     // One body for each list of arguments: the instances deduction makes are not shared.
@@ -21590,7 +21590,9 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
     s->closure_results.put(key, 0);
     const u32 cuts = s->depth_cuts;
     ++s->report_muted;  // (the body is typed to know what a candidate returns, which clang does not ask until one is chosen)
+    ++s->returns_asked;
     QualType result = deduce_return(s, fn, inst, as_decltype, written);
+    --s->returns_asked;
     --s->report_muted;
     if (kept) --s->returns_deducing_count;
     // (Not kept where the limit on judged operands cut it short: asked again.)

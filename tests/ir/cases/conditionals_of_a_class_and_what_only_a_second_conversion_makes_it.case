@@ -1,0 +1,88 @@
+struct Fx {
+    int v;
+    Fx(int a) : v(a) {}
+};
+struct Gx {
+    int v;
+    Gx(Fx f) : v(f.v) {}
+    operator long() const { return 77; }
+};
+struct Str {
+    int n;
+    Str(const char*) : n(1) {}
+    Str(int) : n(2) {}
+    operator const char*() const { return "x"; }
+};
+struct Pt {
+    int n;
+    Pt(const char* s) : n(s != 0) {}
+    Pt(decltype(nullptr)) : n(9) {}
+};
+struct Ob {
+    int n;
+};
+struct Od : Ob {};
+template <class T>
+struct Tp {
+    T* p;
+    Tp(T* q) : p(q) {}
+    operator T*() const { return p; }
+    T* operator->() const { return p; }
+};
+template <class T>
+struct Rp {
+    T* p;
+    explicit Rp(T* q) : p(q) {}
+    operator T*() const { return p; }
+};
+struct Nu {
+    int n;
+    Nu(int a) : n(a) {}
+    explicit operator int() const { return n; }
+};
+struct Bo {
+    operator bool() const { return true; }
+};
+Od od{{4}};
+Ob ob{3};
+Tp<Od> tp(&od);
+Rp<Ob> rp(&ob);
+Rp<Od> rd(&od);
+Gx g(Fx(3));
+const Gx gc(Fx(4));
+Pt pt("a");
+Nu nu(5);
+Bo bo;
+bool t = true, f = false;
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(t ? 7L : g);
+    told(f ? 7L : g);
+    told(f ? gc : 7L);
+    told(t ? gc : 8);
+    told(sizeof(t ? 7L : g));
+    told((f ? pt : "b").n);
+    told((f ? pt : nullptr).n);
+    told((t ? pt : "").n);
+    told((f ? "b" : pt).n);
+    told((t ? rp : &ob)->n);
+    told((f ? rp : &ob)->n);
+    told((f ? &ob : rd)->n);
+    told((f ? rd : &ob)->n);
+    told((f ? &od : rd)->n);
+    told((f ? rd : nullptr) == 0);
+    told((t ? nu : 3).n);
+    told((f ? nu : 3).n);
+    told(t ? bo : false);
+    told(f ? bo : 3);
+    told(sizeof(t ? bo : 3));
+    told((t ? &ob : tp)->n);
+    told((f ? &ob : tp)->n);
+    told((t ? rp : 0) != 0);
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

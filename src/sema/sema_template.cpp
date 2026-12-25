@@ -2742,6 +2742,16 @@ static int param_order(Sema* s, QualType x, QualType y) {
     if (xr.kind == TypeKind::LValueRef || xr.kind == TypeKind::RValueRef) x = canonical(s, xr.a);
     const Type yr = type_of(s, y);
     if (yr.kind == TypeKind::LValueRef || yr.kind == TypeKind::RValueRef) y = canonical(s, yr.a);
+    // (Two references to a template parameter: the lvalue reference is the more specialized, else the one more
+    // qualified, [temp.deduct.partial]/9, "const T&" over "T&".)
+    const bool x_ref = xr.kind == TypeKind::LValueRef || xr.kind == TypeKind::RValueRef;
+    const bool y_ref = yr.kind == TypeKind::LValueRef || yr.kind == TypeKind::RValueRef;
+    if (x_ref && y_ref && type_of(s, x).kind == TypeKind::Param && type_of(s, y).kind == TypeKind::Param) {
+        if (xr.kind != yr.kind) return xr.kind == TypeKind::LValueRef ? -1 : 1;
+        const u32 xq = qt_quals(x);
+        const u32 yq = qt_quals(y);
+        if (xq != yq) return (xq & yq) == yq ? -1 : (xq & yq) == xq ? 1 : 0;
+    }
     return param_order_below(s, x, y, 0);
 }
 
@@ -6295,6 +6305,18 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 const bool points = given_kind == wanted_kind || (wanted_kind == TypeKind::Pointer && (given_kind == TypeKind::Array || given_kind == TypeKind::Function));
                 const bool taken_elsewhere = given_kind == TypeKind::Record || given_kind == TypeKind::Closure || given_kind == TypeKind::LValueRef || given_kind == TypeKind::RValueRef;
                 if (!points && !taken_elsewhere && actual.type != 0 && !is_unresolved(s, actual.type)) return 0;
+                // (Nor a pointer to a pointer, to a member pointer, to an array or to a function from a pointer to
+                // another kind of thing: "U**" or "T C::**" given an "int (*)[3]".)
+                if (wanted_kind == TypeKind::Pointer && given_kind == TypeKind::Pointer) {
+                    const TypeKind inner_wanted = canonical_type(s, type_of(s, wanted).a).kind;
+                    const TypeKind inner_given = canonical_type(s, canonical_type(s, actual.type).a).kind;
+                    const bool compound = inner_wanted == TypeKind::Pointer || inner_wanted == TypeKind::MemberPointer || inner_wanted == TypeKind::Array ||
+                                          inner_wanted == TypeKind::Function;
+                    const bool concrete = inner_given == TypeKind::Builtin || inner_given == TypeKind::Enum || inner_given == TypeKind::Record ||
+                                          inner_given == TypeKind::Pointer || inner_given == TypeKind::MemberPointer || inner_given == TypeKind::Array ||
+                                          inner_given == TypeKind::Function;
+                    if (compound && concrete && inner_wanted != inner_given) return 0;
+                }
                 // (Or a pointer to a function from one to a function that is certainly another: "W<U, U> (*)(T)" given an
                 // "int (*)(char)".)
                 if (wanted_kind == TypeKind::Pointer && given_kind == TypeKind::Pointer && canonical_type(s, type_of(s, wanted).a).kind == TypeKind::Function &&

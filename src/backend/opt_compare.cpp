@@ -21,7 +21,6 @@ Operand* condition_of(Body* b, u32 i) {
 
 bool opt_compare(Opt* o, Body* b, Body* out) {
     if (!opt_on(o, OPT_COMPARE)) return false;
-    Module* m = o->m;
     const View in = body_view(b, o);
     if (in.block_count < 2) return false;
     // By instruction: how often it is used, and of a compare in how many branches of other blocks.
@@ -42,11 +41,9 @@ bool opt_compare(Opt* o, Body* b, Body* out) {
     used = push_array_zero<u32>(o->scratch, in.inst_count);
     again = push_array_zero<u32>(o->scratch, in.inst_count);
     for (u32 i = in.arg_count; i < in.inst_count; i++) {
-        o->slots.clear();
-        inst_operand_slots(m, b->extra.data, &b->insts.data[i], &o->slots);
-        for (const Operand* slot : o->slots) {
+        each_operand(b->extra.data, &b->insts.data[i], [&](const Operand* slot) {
             if (is_value(*slot)) used[op_payload(*slot) - 1]++;
-        }
+        });
     }
     u8* here = push_array_zero<u8>(o->scratch, in.block_count);
     u32 count = 0;
@@ -85,11 +82,9 @@ bool opt_compare(Opt* o, Body* b, Body* out) {
         body_close(out);
     }
     for (u32 i = in.arg_count; i < out->insts.count; i++) {
-        o->slots.clear();
-        inst_operand_slots(m, out->extra.data, &out->insts.data[i], &o->slots);
-        for (Operand* slot : o->slots) {
+        each_operand(out->extra.data, &out->insts.data[i], [&](Operand* slot) {
             if (is_value(*slot)) *slot = map[op_payload(*slot) - 1];
-        }
+        });
         if (compared[i]) *condition_of(out, i) = op_value(i);
     }
     for (Operand& followed : o->followed) {

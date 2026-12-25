@@ -307,21 +307,16 @@ u32 used_last(FnCg* c, u32 set) {
     u32 left = set;
     // The values an instruction reads, those of the addresses and compares that are part of it too.
     auto look = [&](auto& self, u32 i, u32 depth) -> void {
-        const u32 first = c->operands.count;
-        inst_operand_slots(c->m, c->extra, const_cast<Inst*>(&c->insts[i]), &c->operands);
-        const u32 last = c->operands.count;
-        for (u32 k = first; k < last; k++) {
-            const Operand o = *c->operands.data[k];
-            if (!is_value(o)) continue;
-            const u32 at = op_payload(o) - 1;
+        each_operand(c->extra, &c->insts[i], [&](const Operand* o) {
+            if (!is_value(*o)) return;
+            const u32 at = op_payload(*o) - 1;
             const Value& v = c->values[at];
             if (v.flags & (VF_FOLDED | VF_LAZY | VF_DEFERRED)) {
                 if (depth < 3) self(self, at, depth + 1);
             } else if (v.reg != NO_REG && c->owner[v.reg] == at + 1 && (left & (left - 1))) {
                 left &= ~reg_bit(v.reg);
             }
-        }
-        c->operands.truncate(first);
+        });
     };
     for (u32 i = c->inst; i < end && (left & (left - 1)); i++) {
         if (!(c->values[i].flags & (VF_DEAD | VF_FOLDED | VF_LAZY | VF_DEFERRED))) look(look, i, 0);
@@ -2251,7 +2246,6 @@ bool gen_function(Codegen* cg, Module* m, u32 index, FnCg* keep, CodegenError* e
     }
     c.aliases.init(c.scratch);
     c.loaded_from.init(c.scratch);
-    c.operands.init(c.scratch);
     c.epilogue_fields.init(c.scratch);
     c.parts.init(c.scratch);
     c.eh_calls.init(c.scratch);

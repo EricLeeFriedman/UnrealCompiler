@@ -69,11 +69,9 @@ void find_slots(Unroll* u) {
                 const Operand callee = call_words(in.extra, inst)->callee;
                 if (op_kind(callee) == OPK_GLOBAL && o->m->symbols.data[op_payload(callee)].intrinsic == I_LIFETIME) continue;
             }
-            o->slots.clear();
-            inst_operand_slots(o->m, const_cast<u32*>(in.extra), const_cast<Inst*>(&inst), &o->slots);
-            for (const Operand* slot : o->slots) {
+            each_operand(in.extra, &inst, [&](const Operand* slot) {
                 if (is_value(*slot) && !(inst.op == OP_STORE && plain && slot == &inst.b)) u->slots[op_payload(*slot) - 1] &= ~SLOT_KNOWN;
-            }
+            });
         }
     }
 }
@@ -132,10 +130,8 @@ u32 cost_of(Unroll* u, u32 i, Operand counter) {
         case OP_CALL: return 1;
         default: break;
     }
-    u->o->slots.clear();
-    inst_operand_slots(u->o->m, const_cast<u32*>(u->in.extra), const_cast<Inst*>(&inst), &u->o->slots);
     bool folds = true;
-    for (const Operand* slot : u->o->slots) folds &= !is_value(*slot) || (u->slots[op_payload(*slot) - 1] & SLOT_ROUND);
+    each_operand(u->in.extra, &inst, [&](const Operand* slot) { folds &= !is_value(*slot) || (u->slots[op_payload(*slot) - 1] & SLOT_ROUND); });
     if (folds) u->slots[i] |= SLOT_ROUND;
     return !folds && inst.op != OP_PTRADD && inst.op != OP_GEP && inst.op != OP_BITCAST && inst.op != OP_ZEXT && inst.op != OP_TRUNC && inst.op != OP_INSERTELEMENT;
 }
@@ -271,13 +267,11 @@ bool check_uses(Unroll* u) {
                 }
                 continue;
             }
-            o->slots.clear();
-            inst_operand_slots(o->m, const_cast<u32*>(in.extra), const_cast<Inst*>(&in.insts[i]), &o->slots);
-            for (const Operand* slot : o->slots) {
-                if (!is_value(*slot) || op_payload(*slot) - 1 < in.arg_count) continue;
+            each_operand(in.extra, &in.insts[i], [&](const Operand* slot) {
+                if (!is_value(*slot) || op_payload(*slot) - 1 < in.arg_count) return;
                 const u32 made_in = u->loop_of[u->block_of[op_payload(*slot) - 1]];
                 if (made_in && made_in != u->loop_of[b]) u->loops.data[made_in - 1].rounds = 0;
-            }
+            });
         }
     }
     bool any = false;
@@ -371,15 +365,11 @@ void write_copy(Unroll* u, Body* out, const Rolled& loop, u32 copy) {
             }
             const u32 at = body_copy(o, out, in, i, loc);
             Inst* inst = &out->insts.data[at];
-            o->slots.clear();
-            inst_operand_slots(o->m, out->extra.data, inst, &o->slots);
-            for (Operand* slot : o->slots) *slot = value_in(u, copy, *slot);
+            each_operand(out->extra.data, inst, [&](Operand* slot) { *slot = value_in(u, copy, *slot); });
             if (!op_is_terminator(inst->op)) continue;
-            o->block_slots.clear();
-            inst_successor_slots(out->extra.data, inst, &o->block_slots);
-            for (u32* slot : o->block_slots) {
+            each_successor(out->extra.data, inst, [&](u32* slot) {
                 if (u->loop_of[*slot] == u->loop_of[b]) *slot = block_in(u, copy, *slot);
-            }
+            });
         }
         body_close(out);
     }
@@ -504,10 +494,8 @@ void look_at_turned(Unroll* u, u32 head, u32 latch) {
             // (What depends on nothing but the round folds in each copy.)
             bool folds = i == counter;
             if (inst.op != OP_PHI && inst.op != OP_LOAD && inst.op != OP_STORE && inst.op != OP_CALL) {
-                o->slots.clear();
-                inst_operand_slots(o->m, const_cast<u32*>(in.extra), const_cast<Inst*>(&inst), &o->slots);
                 folds = true;
-                for (const Operand* slot : o->slots) folds &= !is_value(*slot) || (u->slots[op_payload(*slot) - 1] & SLOT_ROUND);
+                each_operand(in.extra, &inst, [&](const Operand* slot) { folds &= !is_value(*slot) || (u->slots[op_payload(*slot) - 1] & SLOT_ROUND); });
             }
             if (folds) u->slots[i] |= SLOT_ROUND;
             cost += !folds && inst.op != OP_PHI && inst.op != OP_PTRADD && inst.op != OP_GEP && inst.op != OP_BITCAST && inst.op != OP_ZEXT && inst.op != OP_TRUNC;
@@ -546,9 +534,7 @@ bool check_turned(Unroll* u) {
                 for (u32 e = 0; e < in.insts[i].b; e++) used(x[2 * e], u->loop_of[x[2 * e + 1]]);
                 continue;
             }
-            o->slots.clear();
-            inst_operand_slots(o->m, const_cast<u32*>(in.extra), const_cast<Inst*>(&in.insts[i]), &o->slots);
-            for (const Operand* slot : o->slots) used(*slot, u->loop_of[b]);
+            each_operand(in.extra, &in.insts[i], [&](const Operand* slot) { used(*slot, u->loop_of[b]); });
         }
     }
     bool any = false;
@@ -615,15 +601,11 @@ void write_turned_copy(Unroll* u, Body* out, u32 l, u32 copy) {
             }
             const u32 at = body_copy(o, out, in, i, loc);
             Inst* inst = &out->insts.data[at];
-            o->slots.clear();
-            inst_operand_slots(o->m, out->extra.data, inst, &o->slots);
-            for (Operand* slot : o->slots) *slot = used_in(u, l, copy, *slot);
+            each_operand(out->extra.data, inst, [&](Operand* slot) { *slot = used_in(u, l, copy, *slot); });
             if (!op_is_terminator(inst->op)) continue;
-            o->block_slots.clear();
-            inst_successor_slots(out->extra.data, inst, &o->block_slots);
-            for (u32* slot : o->block_slots) {
+            each_successor(out->extra.data, inst, [&](u32* slot) {
                 if (u->loop_of[*slot] == l) *slot = block_in(u, copy, *slot);
-            }
+            });
         }
         body_close(out);
     }
@@ -764,9 +746,7 @@ bool opt_unroll_turned(Opt* o, const View& in, Body* out) {
                 if (changes) out->insts.data[i] = write_turned_phi(u, out, i, b, 0);
                 continue;
             }
-            o->slots.clear();
-            inst_operand_slots(o->m, out->extra.data, &out->insts.data[i], &o->slots);
-            for (Operand* slot : o->slots) *slot = used_in(u, u->loop_of[b], 0, *slot);
+            each_operand(out->extra.data, &out->insts.data[i], [&](Operand* slot) { *slot = used_in(u, u->loop_of[b], 0, *slot); });
         }
     }
     for (u32 k = 0; k < u->loops.count; k++) {

@@ -77,6 +77,10 @@ Operand resolve(const Clean* c, Operand o) {
 void find_overwritten(Clean* c, const Block& block, const Block* after) {
     Opt* o = c->o;
     const View& v = c->in;
+    const u32 end = block.first_inst + block.inst_count;
+    u32 first = block.first_inst;  // that may write: nothing before it is written over, or matters to what is
+    while (first < end && v.insts[first].op != OP_STORE && v.insts[first].op != OP_CALL) first++;
+    if (first == end) return;
     // What is stored over from here on, whatever comes before.
     struct Later { Operand base, object; i64 from, to; };
     constexpr u32 MOST_LATER = 8;
@@ -147,6 +151,7 @@ void find_overwritten(Clean* c, const Block& block, const Block* after) {
             count = 0;
             return;
         }
+        if (inst.op == OP_LOAD && !count) return;
         const Later at = place(inst.op == OP_LOAD ? inst.a : inst.b, type_store_size(o->m, inst.type));
         if (inst.op == OP_LOAD) {
             read(at);
@@ -157,7 +162,6 @@ void find_overwritten(Clean* c, const Block& block, const Block* after) {
         else if (inst.sub || (kind != TY_STRUCT && kind != TY_ARRAY)) written(at);  // (which may leave some bytes as they are)
     };
     constexpr u32 MOST_AHEAD = 24;
-    const u32 end = block.first_inst + block.inst_count;
     bool stores = false;  // (or there is nothing to look ahead for)
     for (u32 i = end - 1, seen = 0; after && !stores && i > block.first_inst && seen < MOST_AHEAD; seen++) {
         i--;
@@ -177,7 +181,7 @@ void find_overwritten(Clean* c, const Block& block, const Block* after) {
         count = kept;
         next = 0;
     }
-    for (u32 i = after ? end - 1 : end; i-- > block.first_inst;) look_at(i, false);
+    for (u32 i = after ? end - 1 : end; i-- > first;) look_at(i, false);
 }
 
 void mark(Clean* c) {
@@ -225,9 +229,7 @@ void mark(Clean* c) {
             }
             continue;
         }
-        o->slots.clear();
-        inst_operand_slots(o->m, const_cast<u32*>(v.extra), const_cast<Inst*>(&inst), &o->slots);
-        for (Operand* slot : o->slots) use(*slot);
+        each_operand(v.extra, &inst, [&](Operand* slot) { use(*slot); });
     }
 }
 
@@ -250,16 +252,15 @@ void find_addresses(Clean* c) {
             if (!c->live[i] || (o->replaced && o->replaced[i])) continue;
             if (adds_up(o->m, inst)) c->is_address[i] |= AT_CAN;
             const Operand address = inst.op == OP_LOAD ? inst.a : inst.op == OP_STORE ? inst.b : 0;
-            o->slots.clear();
-            inst_operand_slots(o->m, const_cast<u32*>(v.extra), const_cast<Inst*>(&inst), &o->slots);
+            const bool in_handler = is_call(inst) && call_words(v.extra, inst)->funclet;
             u32 as_address = 0;
-            for (Operand* slot : o->slots) {
+            each_operand(v.extra, &inst, [&](const Operand* slot) {
                 const Operand used = resolve(c, *slot);
-                if (!is_value(used)) continue;
-                if (*slot == address && !as_address++) continue;
-                if (is_call(inst) && call_words(v.extra, inst)->funclet && adds_up(o->m, v.insts[op_payload(used) - 1])) continue;
+                if (!is_value(used)) return;
+                if (*slot == address && !as_address++) return;
+                if (in_handler && adds_up(o->m, v.insts[op_payload(used) - 1])) return;
                 c->is_address[op_payload(used) - 1] |= AT_ELSEWHERE;
-            }
+            });
         }
     }
 }
@@ -603,9 +604,7 @@ Operand get_address(Clean* c, Operand address, u32 loc) {
     if (c->map[i] && !opt_may(c->o, OPT_FOLD)) return c->map[i];
     const u32 at = body_copy(c->o, c->out, c->in, i, loc);
     if (c->out->from.arena) c->out->from.data[at] = 0;  // (not where it was)
-    c->o->slots.clear();
-    inst_operand_slots(c->o->m, c->out->extra.data, &c->out->insts.data[at], &c->o->slots);
-    for (Operand* slot : c->o->slots) *slot = get(c, *slot);
+    each_operand(c->out->extra.data, &c->out->insts.data[at], [&](Operand* slot) { *slot = get(c, *slot); });
     return c->local[i] = op_value(at + 1);
 }
 
@@ -697,9 +696,7 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
     c->map = push_array_zero<Operand>(o->scratch, in.inst_count);
     for (u32 b : c->order) {
         c->reached[b] = 1;
-        o->block_slots.clear();
-        inst_successor_slots(const_cast<u32*>(in.extra), const_cast<Inst*>(&block_end(in, b)), &o->block_slots);
-        for (u32* slot : o->block_slots) c->edges[*slot]++;
+        each_successor(in.extra, &block_end(in, b), [&](u32* slot) { c->edges[*slot]++; });
     }
     c->first_test = push_array_zero<u32>(o->scratch, in.block_count);
     c->merged_end = push_array_zero<u32>(o->scratch, in.block_count);
@@ -814,14 +811,12 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
                     for (u32 k = 0; k < call_words(in.extra, inst)->arg_count; k++) get_address(c, args[k].value, loc);
                 }
                 u32 at = body_copy(o, out, in, i, loc);
-                o->slots.clear();
-                inst_operand_slots(o->m, out->extra.data, &out->insts.data[at], &o->slots);
-                for (Operand* slot : o->slots) {
+                each_operand(out->extra.data, &out->insts.data[at], [&](Operand* slot) {
                     const bool was_value = is_value(*slot);
                     *slot = in_handler ? get_address(c, *slot, loc) : get(c, *slot);
                     // (A phi that turned out to be a constant: it folds.)
                     c->again |= was_value && !is_value(*slot) && inst.op <= OP_BITCAST;
-                }
+                });
                 // (Made whether it is wanted or not, it promises nothing.)
                 if (is_side) out->insts.data[at].flags = 0;
                 c->map[i] = op_value(at + 1);
@@ -858,9 +853,7 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
         out->insts.data[p.inst].b = (out->extra.count - first) / 2;
     }
     for (const Block& block : out->blocks) {
-        o->block_slots.clear();
-        inst_successor_slots(out->extra.data, &out->insts.data[block.first_inst + block.inst_count - 1], &o->block_slots);
-        for (u32* slot : o->block_slots) *slot = c->first[*slot];
+        each_successor(out->extra.data, &out->insts.data[block.first_inst + block.inst_count - 1], [&](u32* slot) { *slot = c->first[*slot]; });
     }
     for (Operand& followed : o->followed) followed = resolve(c, followed);
     u8* aside = nullptr;

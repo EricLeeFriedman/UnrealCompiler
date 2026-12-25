@@ -3626,6 +3626,20 @@ static bool mangle_uncached(Sema* s, u32 decl, u32 inst, Arena* out, Mangler* wi
         u32 count = sema_redeclarations(s, decl, all, 16);
         for (u32 i = 0; i < count && !c_linkage; ++i) c_linkage = (p->decls.data[all[i]].reserved & kDeclCLinkage) != 0;
     }
+    // (A function declared again in a block, "int abs(int);" in a function's body, keeps the linkage
+    // its namespace's declaration gave it, [dcl.link]/6.)
+    if (!c_linkage && local_function && !p->lang_c && d.name != 0 && d.name < kNameSpecial) {
+        u32 around = d.scope;
+        while (around != 0 && p->scopes.data[around].kind != ScopeKind::Namespace) around = p->scopes.data[around].parent;
+        const QualType type = decl_type(s, decl, inst);
+        const u32* latest = p->names.find((u64{around} << 32) | d.name);
+        for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 256 && !c_linkage; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& other = p->decls.data[x];
+            if (other.kind != DeclKind::Function || other.scope != around || !(other.reserved & kDeclCLinkage)) continue;
+            const QualType other_type = decl_type(s, x, 0);
+            c_linkage = type != 0 && other_type != 0 && type_without_noexcept(s, other_type) == type_without_noexcept(s, type);
+        }
+    }
     // (The program's entry points in the global namespace, "int main(int, const char**)": the
     // name itself, as MSVC has it, whatever their parameters.)
     if (!c_linkage && d.kind == DeclKind::Function && d.name != 0 && d.name < kNameSpecial && p->scopes.data[d.scope].parent == 0 &&

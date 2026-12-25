@@ -8185,6 +8185,18 @@ static Val variable_template_object(Emit* e, u32 pattern, u32 var_inst, QualType
     return made;
 }
 
+// Whether the variable `decl` of a block is another function's than the one being generated: one
+// around a local class, whose members are functions of their own.
+// Its function, or 0.
+static u32 in_another_function(const Emit* e, u32 decl) {
+    const Parser* p = e->s->p;
+    u32 scope = p->decls.data[decl].scope;
+    while (scope != 0 && p->scopes.data[scope].kind == ScopeKind::Block) scope = p->scopes.data[scope].parent;
+    const Scope& around = p->scopes.data[scope];
+    if (around.kind != ScopeKind::Function || around.owner == 0) return 0;
+    return p->decls.data[around.owner].tok != p->decls.data[e->typer.function].tok ? around.owner : 0;
+}
+
 Val declared_expr(Emit* e, u32 node, u32 decl) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -8560,6 +8572,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             if (!is_static || !found || named != decl) {
                 return fail(e, "a member function's name as a value");
             }
+        } else if ((d.flags & kDeclLocal) && decl_is_dependent(s, decl)) {
+            // (One declared in a template's body has its type in the instance generated.)
+            fn_inst = e->typer.env.inst;
         }
         // (Every declaration of the name is looked at: one function may be declared hundreds of
         // times in a unity file, and the walk stops at the first of another type.)
@@ -8652,6 +8667,25 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         Why known_why = Why::None;
         Scalar known_as = scalar_of(s, declared);
         if ((known_as.kind == kInt || known_as.kind == kBool) && d.init != 0 && scalar_node(s, d.init, e->typer.env, &known, &known_why)) return constant_of(e, typed.type, known);
+    }
+    if (local && d.kind == DeclKind::Var && d.init != 0 && has_specifier(s, decl, Kw::constexpr_) && !has_specifier(s, decl, Kw::static_) &&
+        !wants_place(e, node) && e->initializers < 4 && (e->initializers != 0 || in_another_function(e, decl) != 0)) {
+        // Or a pointer or a floating number, "constexpr const char* name = __func__;" named by a
+        // member function of a local class or by a member's initializer: its initializer's value.
+        const Scalar known_as = scalar_of(s, declared);
+        const Node& in = p->nodes.data[d.init];
+        const bool braced = in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit;
+        const u32 value = !braced ? d.init : in.first == in.last ? in.first : 0;
+        if (value != 0 && (known_as.kind == kPointer || known_as.kind == kFloat)) {
+            const u32 function = e->typer.function;
+            const u32 owner = in_another_function(e, decl);
+            if (owner != 0) e->typer.function = owner;  // (whose name "__func__" is)
+            ++e->initializers;
+            Val made = convert(e, rvalue(e, value), declared & ~kQualMask, false);
+            --e->initializers;
+            e->typer.function = function;
+            return made;
+        }
     }
     if (!local && d.init != 0 && is_reference(s, declared) && d.kind == DeclKind::Var && !variable_is_extern(s, decl)) {
         // A reference bound to a string literal, "static inline decltype(auto) Format =
@@ -25253,9 +25287,22 @@ void range_for_statement(Emit* e, u32 node) {
             operands[0] = end;
             operands[1] = it;
         }
-        Val differs = call_given(e, node, rf.differ_fn, rf.differ_inst, type_builtin(s, Builtin::Bool), operands, 2, Str{});
+        const QualType differ_type = decl_type(s, rf.differ_fn, rf.differ_inst);
+        const QualType returned = differ_type != 0 && canonical_type(s, differ_type).kind == TypeKind::Function ? canonical_type(s, differ_type).a : 0;
+        if (returned == 0 || is_unresolved(s, returned)) {
+            fail(e, "a range-based for whose != has no type");
+            return;
+        }
+        Val differs = call_given(e, node, rf.differ_fn, rf.differ_inst, returned, operands, 2, Str{});
         if (e->why != nullptr) return;
-        more = to_scalar(e, differs.is_lvalue ? load(e, differs) : differs, Scalar{kBool, 8, false}, false);
+        // (It may return a number, a pointer or an object that converts to bool, as any condition may.)
+        if (differs.scalar.kind == kNone && canonical_type(s, differs.type).kind == TypeKind::Record) {
+            differs = through_conversion(e, differs, true, true);
+        } else if (differs.is_lvalue) {
+            differs = load(e, differs);
+        }
+        if (e->why != nullptr) return;
+        more = to_scalar(e, differs, Scalar{kBool, 8, false}, false);
         if (rf.differ_negated) {
             Str turned = temp_name(e);
             putf(e->out, "  %.*s = xor i1 %.*s, true\n", S(turned), S(more));
@@ -28087,6 +28134,8 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth) {
             if (d.kind == DeclKind::Var && has_specifier(s, decl, Kw::constexpr_)) {
                 Scalar sc = scalar_of(s, declared_type(e, decl));
                 if (sc.kind == kInt || sc.kind == kBool) return;
+                // (Nor a pointer of the function around a local class: there it is its value too.)
+                if ((sc.kind == kPointer || sc.kind == kFloat) && in_another_function(e, decl) != 0) return;
             }
         }
         if (is_init && (d.flags & kDeclPack)) {

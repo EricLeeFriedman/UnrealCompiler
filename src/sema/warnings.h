@@ -58,9 +58,23 @@ enum : u64 {
     kWarnSelfAssign = u64{1} << 38,
     kWarnRangeLoopConstruct = u64{1} << 39,
     kWarnOverloadedVirtual = u64{1} << 40,
+    // -Wunreachable-code; and, under -Wunreachable-code-aggressive alone, a "break" or a "return" never reached
+    kWarnUnreachableCode = u64{1} << 41,
+    kWarnUnreachableJump = u64{1} << 42,
+    // (The parts of -Wparentheses that have flags of their own.)
+    kWarnLogicalNotParentheses = u64{1} << 43,
+    kWarnBitwiseParentheses = u64{1} << 44,
+    kWarnShiftParentheses = u64{1} << 45,
+    kWarnSizeofDiv = u64{1} << 46,  // -Wsizeof-pointer-div, -Wsizeof-array-div
+    kWarnSizeofArrayArgument = u64{1} << 47,
+    kWarnStringCompare = u64{1} << 48,
+    kWarnSwitchBool = u64{1} << 49,
+    kWarnSelfMove = u64{1} << 50,  // -Wself-move (-Wall)
+    kWarnSelfAssignField = u64{1} << 51,  // -Wself-assign-field (on in clang; "-Wself-assign" has it too)
     kWarnStatementDefaults = kWarnReturnStackAddress | kWarnSizeofPointerMemaccess | kWarnDynamicClassMemaccess | kWarnMismatchedNewDelete | kWarnDivisionByZero |
-                             kWarnShiftCountOverflow | kWarnStringPlusInt | kWarnEmptyBody,
-    kWarnStatementAll = kWarnInfiniteRecursion | kWarnSelfAssign | kWarnRangeLoopConstruct | kWarnOverloadedVirtual,
+                             kWarnShiftCountOverflow | kWarnStringPlusInt | kWarnEmptyBody |
+                             kWarnSelfAssignField | kWarnLogicalNotParentheses | kWarnShiftParentheses | kWarnSizeofDiv | kWarnSizeofArrayArgument | kWarnStringCompare | kWarnSwitchBool,
+    kWarnStatementAll = kWarnInfiniteRecursion | kWarnSelfAssign | kWarnRangeLoopConstruct | kWarnOverloadedVirtual | kWarnSelfMove | kWarnBitwiseParentheses,
     // What clang has on with no flag, of these.
     kWarnClangDefault = kWarnStatementDefaults | kWarnParentheses | kWarnMacroRedefined | kWarnExtraTokens | kWarnDeprecatedDeclarations | kWarnDeleteAbstractNonVirtualDtor | kWarnInaccessibleBase | kWarnReturnType | kWarnUnusedResult | kWarnUnusedComparison | kWarnTautologicalCompare | kWarnFormat | kWarnUnusedValue | kWarnIgnoredAttributes,
     kWarnAll = kWarnStatementAll | kWarnParentheses | kWarnReorder | kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor | kWarnUnusedComparison | kWarnUnusedButSetVariable | kWarnUnusedResult | kWarnUnusedVariable | kWarnFormat | kWarnTautologicalCompare | kWarnInaccessibleBase,  // (-Wall, -Wextra)
@@ -81,8 +95,12 @@ inline u64 sema_apply_warning_flag(u64 warnings, Str flag) {
     static const Named kNamed[] = {
         {"unused-variable", kWarnUnusedVariable}, {"unused", kWarnUnusedVariable | kWarnUnusedValue | kWarnUnusedLabel | kWarnUnusedResult | kWarnUnusedButSetVariable | kWarnUnusedComparison}, {"unused-comparison", kWarnUnusedComparison}, {"unused-but-set-variable", kWarnUnusedButSetVariable}, {"unused-but-set-parameter", kWarnUnusedButSetParameter}, {"unused-result", kWarnUnusedResult}, {"unused-label", kWarnUnusedLabel}, {"unused-parameter", kWarnUnusedParameter}, {"unused-value", kWarnUnusedValue | kWarnUnusedResult | kWarnUnusedComparison}, {"return-type", kWarnReturnType}, {"format", kWarnFormat}, {"format-insufficient-args", kWarnFormat},
         {"format-extra-args", kWarnFormat}, {"sign-compare", kWarnSignCompare}, {"tautological-compare", kWarnTautologicalCompare}, {"self-compare", kWarnTautologicalCompare}, {"all", kWarnAll | kWarnUnusedLabel}, {"extra", kWarnAll | kWarnUnusedLabel | kWarnUnusedParameter | kWarnUnusedButSetParameter | kWarnSignCompare}, {"everything", kWarnEverything},
-        {"implicit-fallthrough", kWarnImplicitFallthrough}, {"shadow", kWarnShadow}, {"undef", kWarnUndef}, {"parentheses", kWarnParentheses}, {"dangling-else", kWarnParentheses}, {"reorder", kWarnReorder}, {"reorder-ctor", kWarnReorder}, {"macro-redefined", kWarnMacroRedefined}, {"extra-tokens", kWarnExtraTokens},
-        {"return-stack-address", kWarnReturnStackAddress}, {"sizeof-pointer-memaccess", kWarnSizeofPointerMemaccess}, {"dynamic-class-memaccess", kWarnDynamicClassMemaccess}, {"mismatched-new-delete", kWarnMismatchedNewDelete}, {"division-by-zero", kWarnDivisionByZero}, {"shift-count-overflow", kWarnShiftCountOverflow}, {"string-plus-int", kWarnStringPlusInt}, {"empty-body", kWarnEmptyBody}, {"infinite-recursion", kWarnInfiniteRecursion}, {"self-assign", kWarnSelfAssign}, {"range-loop-construct", kWarnRangeLoopConstruct}, {"overloaded-virtual", kWarnOverloadedVirtual},
+        {"implicit-fallthrough", kWarnImplicitFallthrough}, {"shadow", kWarnShadow}, {"undef", kWarnUndef}, {"parentheses", kWarnParentheses | kWarnLogicalNotParentheses | kWarnBitwiseParentheses | kWarnShiftParentheses}, {"dangling-else", kWarnParentheses},
+        {"logical-not-parentheses", kWarnLogicalNotParentheses}, {"bitwise-op-parentheses", kWarnBitwiseParentheses}, {"shift-op-parentheses", kWarnShiftParentheses},
+        {"unreachable-code", kWarnUnreachableCode}, {"unreachable-code-aggressive", kWarnUnreachableCode | kWarnUnreachableJump}, {"unreachable-code-break", kWarnUnreachableJump}, {"unreachable-code-return", kWarnUnreachableJump},
+        {"sizeof-pointer-div", kWarnSizeofDiv}, {"sizeof-array-div", kWarnSizeofDiv}, {"sizeof-array-argument", kWarnSizeofArrayArgument}, {"string-compare", kWarnStringCompare}, {"switch-bool", kWarnSwitchBool},
+        {"self-move", kWarnSelfMove}, {"move", kWarnSelfMove}, {"self-assign-field", kWarnSelfAssignField}, {"reorder", kWarnReorder}, {"reorder-ctor", kWarnReorder}, {"macro-redefined", kWarnMacroRedefined}, {"extra-tokens", kWarnExtraTokens},
+        {"return-stack-address", kWarnReturnStackAddress}, {"sizeof-pointer-memaccess", kWarnSizeofPointerMemaccess}, {"dynamic-class-memaccess", kWarnDynamicClassMemaccess}, {"mismatched-new-delete", kWarnMismatchedNewDelete}, {"division-by-zero", kWarnDivisionByZero}, {"shift-count-overflow", kWarnShiftCountOverflow}, {"string-plus-int", kWarnStringPlusInt}, {"empty-body", kWarnEmptyBody}, {"infinite-recursion", kWarnInfiniteRecursion}, {"self-assign", kWarnSelfAssign | kWarnSelfAssignField}, {"range-loop-construct", kWarnRangeLoopConstruct}, {"overloaded-virtual", kWarnOverloadedVirtual},
         {"delete-non-virtual-dtor", kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor},
         {"delete-non-abstract-non-virtual-dtor", kWarnDeleteNonVirtualDtor}, {"delete-abstract-non-virtual-dtor", kWarnDeleteAbstractNonVirtualDtor}, {"ignored-attributes", kWarnIgnoredAttributes}, {"inaccessible-base", kWarnInaccessibleBase},
         {"deprecated", kWarnDeprecated}, {"deprecated-declarations", kWarnDeprecatedDeclarations}, {"deprecated-copy", kWarnDeprecatedCopyDeclared | kWarnDeprecatedCopyProvided},

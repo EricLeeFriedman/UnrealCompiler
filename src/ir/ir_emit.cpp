@@ -12250,6 +12250,8 @@ u32 bound_element(Emit* e, u32 node, QualType referred) {
     if ((canonical(s, element.type) & ~kQualMask) == (canonical(s, referred) & ~kQualMask)) return only;
     const Type ec = canonical_type(s, element.type);
     const Type rc = canonical_type(s, referred);
+    // (An array bound to one of its element type with no bound, "A (&)[]".)
+    if (ec.kind == TypeKind::Array && rc.kind == TypeKind::Array && canonical(s, ec.a) == canonical(s, rc.a)) return only;
     bool derived = false;
     Why why = Why::None;
     if (ec.kind != TypeKind::Record || rc.kind != TypeKind::Record || !is_base_of(s, Entity{rc.a, rc.d}, Entity{ec.a, ec.d}, &derived, &why, 0)) return 0;

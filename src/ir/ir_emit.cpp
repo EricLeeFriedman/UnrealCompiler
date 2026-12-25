@@ -90,6 +90,7 @@ struct DeclaredSpecials {
 UC_ASSERT_PLAIN_DATA(DeclaredSpecials);
 
 static DeclaredSpecials declared_specials(Sema* s, const RecordLayout* layout);
+static u32 needed_params(const Parser* p, u32 fn);
 static bool implicitly_declared(const DeclaredSpecials& d, u32 kind);
 
 namespace {
@@ -586,6 +587,7 @@ struct Emit {
     bool part;             // set for one object made, copied or ended: it is a base's part of a bigger
                            //   object, whose virtual bases are not this one's to make or end
     bool copy_nonconst;    // set while the parts of a class whose implicit copy takes "C&" are copied: their source is not const
+    bool move_const;       // set for one object: it is copied from a const one that is about to end (`moving` is not set)
     bool special_body;     // set for one object of a class with virtual bases: it is the special member
                            //   being generated itself, made member by member and not by a call of it
     InheritedCall* inherited;  // set for one call of a constructor an object's class inherits: the bases made before it
@@ -1192,6 +1194,21 @@ bool takes_own_class(Sema* s, u32 fn, u32 inst, QualType self) {
     return (canonical(s, named) & ~kQualMask) == (canonical(s, self) & ~kQualMask);
 }
 
+// The type of the member `child` of a class, in instance `inst`, where it is an object of the class's own: a field, or an unnamed struct
+// ("struct { FString Name; int32 Count; };"), whose members are copied and ended with it. 0 for anything else, an unnamed union's too: it
+// ends and copies none of its members.
+static QualType object_member_type(Sema* s, u32 child, u32 inst) {
+    const Decl& d = s->p->decls.data[child];
+    if (d.kind == DeclKind::Field) return decl_type(s, child, inst);
+    if (d.kind != DeclKind::Class || !(d.reserved & kClassAnonymousMember) || (d.flags & kDeclUnion)) return 0;
+    return type_record(s, tag_key(s, child), inst);
+}
+
+static bool is_object_member(const Parser* p, u32 child) {
+    const Decl& d = p->decls.data[child];
+    return d.kind == DeclKind::Field || (d.kind == DeclKind::Class && (d.reserved & kClassAnonymousMember) && !(d.flags & kDeclUnion));
+}
+
 // A class the generator handles: tables of virtual functions
 // whose functions take "this" where it can be given them, and bases and members that are
 // handled too. Its objects are so many bytes in memory. Whether copying one is
@@ -1323,7 +1340,7 @@ bool bytes_class(Sema* s, const RecordLayout* layout, u32 depth) {
             if (copies && (!defaulted || deleted) && takes_own_class(s, child, copy.inst, self)) return false;
             continue;
         }
-        if (d.kind == DeclKind::Field && !bytes_type(s, decl_type(s, child, copy.inst), depth + 1)) return false;
+        if (is_object_member(p, child) && !bytes_type(s, object_member_type(s, child, copy.inst), depth + 1)) return false;
     }
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
@@ -1492,7 +1509,7 @@ static bool class_ends_with_destructor(Sema* s, const RecordLayout copy, u32 dep
         const Decl& d = p->decls.data[child];
         const DeclSyntax* fx = d.kind == DeclKind::Function ? syntax_or_null(s, child) : nullptr;
         if (d.kind == DeclKind::Function && d.name == kNameDestructor && !(d.flags & kDeclFriend) && !(fx != nullptr && (fx->extra & kSyntaxDefaulted))) return true;
-        if (d.kind == DeclKind::Field && ends_with_destructor(s, decl_type(s, child, copy.inst), depth + 1, sure)) return true;
+        if (is_object_member(p, child) && ends_with_destructor(s, object_member_type(s, child, copy.inst), depth + 1, sure)) return true;
     }
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
@@ -2774,7 +2791,8 @@ static Expr as_returned(Emit* e, u32 node, Expr source) {
     const Parser* p = e->s->p;
     u32 named = node;
     while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
-    if (named != 0 && named == e->typer.returned && moved_when_returned(&e->typer, named, source, 0)) source.category = kXvalue;
+    const bool as_named = source.type != 0 && e->result != 0 && canonical(e->s, source.type & ~kQualMask) == canonical(e->s, e->result & ~kQualMask) && returned_as_lvalue(e->s, source.type);
+    if (named != 0 && named == e->typer.returned && !as_named && moved_when_returned(&e->typer, named, source, 0)) source.category = kXvalue;
     return source;
 }
 
@@ -3210,9 +3228,8 @@ bool copy_assignment_simple(Sema* s, QualType type, u32 depth) {
     }
     if (move_declared && !copy_declared) return false;
     for (u32 child = p->decls.data[layout->decl].first_child; child != 0; child = p->decls.data[child].next) {
-        const Decl& d = p->decls.data[child];
-        if (d.kind != DeclKind::Field) continue;
-        if (!copy_assignment_simple(s, decl_type(s, child, layout->inst), depth + 1)) return false;
+        if (!is_object_member(p, child)) continue;
+        if (!copy_assignment_simple(s, object_member_type(s, child, layout->inst), depth + 1)) return false;
     }
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
@@ -3684,6 +3701,7 @@ static Str shifted_this(Emit* e, Str address, u32 fn, u32 inst) {
 // assignment, which leaves the object's table as it is: the object may be of a derived class.
 // A copy that makes an object gives it its class's own table.
 void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 depth);
+static void copy_members(Emit* e, Str to, Str from, QualType type, const RecordLayout* whole, bool assign, bool nonconst, u32 depth);
 static void made_part(Emit* e, Str to, u64 offset, QualType type, Str made = Str{}, u8 kind = kPartObject);
 // Whether a part of something being made is listed with the temporaries.
 static bool part_listed(const Emit* e) {
@@ -3790,6 +3808,8 @@ void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assi
         copy_object(e, to, from, layout_type(e->s, layout), assign, 0);
         return;
     }
+    e->copy_nonconst = false;
+    e->move_const = false;
     // (An empty class has no bytes of its own: its one byte may be another member's, under
     // [[no_unique_address]], "UE_NO_UNIQUE_ADDRESS FEmpty bIsSet = {};" of TOptional, whose
     // value it would overwrite. Nothing is written, as clang has it.)
@@ -4087,13 +4107,143 @@ static Str called_function(Emit* e, u32 fn, u32 inst) {
     return name;
 }
 
+// Whether the constructor `fn` is one a template declares (a constructor template, whose
+// instance is `fn` with its instance).
+static bool own_special_is_template(Sema* s, u32 fn) {
+    return s->p->decls.data[fn].kind == DeclKind::FunctionTemplate || (s->p->decls.data[fn].flags & kDeclTemplated) != 0;
+}
+
+// What copies or moves an object of a class: a function that is called, or its bases and members one by one.
+struct SpecialChoice {
+    u32 decl;       // the function called, 0 where each base and member is copied or moved
+    u32 inst;
+    u32 defaulted;  // the one declared "= default" that does so, or 0
+    bool moving;    // each is moved
+    bool nonconst;  // each is copied from one that is not const
+};
+UC_ASSERT_PLAIN_DATA(SpecialChoice);
+
+enum : u32 { kShapeKnown = 1, kShapeSeveral = 2, kShapeTemplates = 4 };
+
+// What class `layout` has among its constructors, or with `assign` its operator=: kShapeTemplates for a template, kShapeSeveral for
+// functions that take an object of the class in more ways than "const A&" and "A&&" (or by value alone), of which own_special does not
+// tell the one that is called.
+static u32 special_shape(Sema* s, const RecordLayout* layout, bool assign) {
+    const u64 key = (u64{layout->inst} << 32) | layout->decl;
+    if (const u32* known = s->special_shapes[assign].find(key)) return *known;
+    const Parser* p = s->p;
+    const u32 name = assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor};
+    const QualType self = type_record(s, tag_key(s, layout->name_decl != 0 ? layout->name_decl : layout->decl), layout->inst);
+    u32 shape = kShapeKnown;
+    u32 by_value = 0;
+    u32 taking = 0;
+    bool sure = true;
+    for (u32 child = p->decls.data[layout->decl].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.name != name || (d.flags & kDeclFriend)) continue;
+        if (own_special_is_template(s, child)) {
+            shape |= kShapeTemplates;
+            continue;
+        }
+        if (d.kind != DeclKind::Function || (assign && has_explicit_object_param(p, child))) continue;
+        const QualType type = decl_type(s, child, layout->inst);
+        if (type == 0 || is_unresolved(s, type)) {
+            sure = false;
+            continue;
+        }
+        if (has_trailing_requires(s, child)) {
+            sure = false;
+            if (trailing_clause_holds(s, child, layout->inst) == 0) continue;
+        }
+        if (!takes_own_class(s, child, layout->inst, self) || needed_params(p, child) > 1) continue;
+        const Type ft = canonical_type(s, type);
+        const Type taken = canonical_type(s, s->type_lists.data[ft.b]);
+        const bool reference = taken.kind == TypeKind::LValueRef || taken.kind == TypeKind::RValueRef;
+        ++taking;
+        if (!reference) ++by_value;
+        const u32 quals = reference ? qt_quals(canonical(s, taken.a)) : 0;
+        if (reference && quals != (taken.kind == TypeKind::LValueRef ? u32{kQualConst} : 0u)) shape |= kShapeSeveral;
+    }
+    if (by_value != 0 && taking > 1) shape |= kShapeSeveral;
+    if (sure) s->special_shapes[assign].put(key, shape);
+    return shape;
+}
+
+// What copies or moves an object of class `layout`, `type`, from one that is about to end (`moving`), one that is not const, or neither;
+// `move_const`: from a const one that is about to end. False where the class has no more to choose from than own_special tells, or
+// where the choice is not known.
+static bool special_chosen(Sema* s, const RecordLayout* layout, QualType type, bool assign, bool moving, bool nonconst, bool move_const, SpecialChoice* out) {
+    const u32 shape = special_shape(s, layout, assign);
+    if (!(shape & kShapeSeveral) && !((shape & kShapeTemplates) && (moving || nonconst || move_const))) return false;
+    const QualType self = canonical(s, type) & ~kQualMask;
+    Expr given[2] = {};
+    given[0].type = self;
+    given[0].category = kLvalue;
+    given[1].type = moving || nonconst ? self : self | kQualConst;
+    given[1].category = moving || move_const ? kXvalue : kLvalue;
+    OverloadResult r = {};
+    if (assign) {
+        bool declares = false;
+        bool can_move = false;
+        bool templates = false;
+        if (!assignment_members(s, self, &declares, &can_move, &templates)) return false;
+        if (!declares && !(templates && template_takes_better(s, 0, given, self, can_move))) {
+            // (The one it is given.)
+            out->moving = moving && can_move;
+            out->nonconst = !out->moving && copied_from_nonconst(s, self, true);
+            return true;
+        }
+        r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), given, 2, false);
+    } else {
+        r = resolve_constructor(s, self, given + 1, 1, false, false);
+    }
+    if (r.kind != Overload::Chosen) return false;
+    if (r.implicit == kImplicitCopy || r.implicit == kImplicitMove) {
+        out->moving = r.implicit == kImplicitMove;
+        out->nonconst = !out->moving && copied_from_nonconst(s, self, false);
+        return true;
+    }
+    if (r.implicit != kImplicitNone || r.decl == 0) return false;
+    const DeclSyntax* fx = syntax_or_null(s, r.decl);
+    if (fx != nullptr && (fx->extra & kSyntaxDeleted)) return false;
+    if (fx == nullptr || !(fx->extra & kSyntaxDefaulted)) {
+        out->decl = r.decl;
+        out->inst = r.inst;
+        return true;
+    }
+    const QualType chosen = decl_type(s, r.decl, r.inst);
+    const Type ft = chosen != 0 && !is_unresolved(s, chosen) ? canonical_type(s, chosen) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c == 0) return false;
+    const Type taken = canonical_type(s, s->type_lists.data[ft.b]);
+    out->defaulted = r.decl;
+    out->moving = taken.kind == TypeKind::RValueRef;
+    out->nonconst = taken.kind == TypeKind::LValueRef && !(qt_quals(canonical(s, taken.a)) & kQualConst);
+    return true;
+}
+
+// What object the next one copied or moved is made from, or assigned: one of type `from` that an expression of category `category`
+// names. A const one is not moved, but may be told from an lvalue.
+static void copy_source(Emit* e, QualType from, u8 category) {
+    if (from == 0 || category == kPrvalue) return;
+    if (qt_quals(canonical(e->s, from)) & kQualConst) {
+        e->move_const = category != kLvalue;
+        if (e->move_const) e->moving = false;
+    } else {
+        e->copy_nonconst = category == kLvalue && !e->moving;
+    }
+}
+
 // A call of a class's own destructor, copy constructor or copy assignment, `fn`, for the
 // object at `object`, with the object at `other` for the two that take one.
 void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
     Sema* s = e->s;
     const Parser* p = s->p;
     bool part = e->part_call;
+    const bool nonconst = e->copy_nonconst;
+    const bool move_const = e->move_const;
     e->part_call = false;
+    e->copy_nonconst = false;
+    e->move_const = false;
     if (e->why != nullptr) return;
     Str name = called_function(e, fn, inst);
     if (name.len == 0) {
@@ -4110,10 +4260,10 @@ void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
         operands[0].type = cls;
         operands[0].text = object;
         operands[0].is_lvalue = true;
-        operands[1].type = cls;
+        operands[1].type = e->moving || nonconst ? cls : cls | kQualConst;
         operands[1].text = other;
         operands[1].is_lvalue = true;
-        operands[1].rvalue = e->moving;
+        operands[1].rvalue = e->moving || move_const;
         const bool moving = e->moving;
         e->moving = false;
         call_given(e, 0, fn, inst, ft.a, operands, 2, Str{});
@@ -4167,7 +4317,20 @@ void call_special(Emit* e, QualType type, u32 kind, Str to, Str from, bool part)
     const RecordLayout layout = *found;
     bool assign = kind == kSpecialCopyAssign || kind == kSpecialMoveAssign;
     bool moving = kind == kSpecialMove || kind == kSpecialMoveAssign;
-    if (kind != kSpecialDefault) {
+    SpecialChoice choice = {};
+    const bool nonconst = e->copy_nonconst;
+    const bool move_const = e->move_const;
+    e->copy_nonconst = false;
+    e->move_const = false;
+    const bool chosen = kind != kSpecialDefault && special_chosen(s, &layout, type, assign, moving, nonconst, move_const, &choice);
+    if (chosen && choice.decl != 0) {
+        e->copy_nonconst = nonconst;
+        e->move_const = move_const;
+        e->part_call = part;
+        special_call(e, choice.decl, choice.inst, to, from);
+        return;
+    }
+    if (kind != kSpecialDefault && !chosen) {
         u32 own = own_special(s, &layout, assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor}, moving);
         if (own != 0) {
             e->part_call = part;
@@ -4176,14 +4339,16 @@ void call_special(Emit* e, QualType type, u32 kind, Str to, Str from, bool part)
         }
     }
     DeclaredSpecials declared = declared_specials(s, &layout);
-    if (moving) {
+    if (chosen) {
+        kind = assign ? (choice.moving ? kSpecialMoveAssign : kSpecialCopyAssign) : (choice.moving ? kSpecialMove : kSpecialCopy);
+    } else if (moving) {
         // (A class that declares a copy, an assignment or a destructor is given no move: its
         // copy does.)
         bool any = declared.decl[kSpecialCopy] != 0 || declared.decl[kSpecialCopyAssign] != 0 || declared.decl[kSpecialMoveAssign] != 0 ||
                    declared.decl[kSpecialDestructor] != 0 || declared.decl[kSpecialMove] != 0;
         if (any && declared.decl[kind] == 0) kind = assign ? kSpecialCopyAssign : kSpecialCopy;
     }
-    u32 decl = declared.defaulted[kind] ? declared.decl[kind] : 0;
+    const u32 decl = chosen ? choice.defaulted : declared.defaulted[kind] ? declared.decl[kind] : 0;
     QualType self = canonical(s, type) & ~kQualMask;
     u64 name_at = arena_pos(m->scratch);
     bool named = decl != 0 ? sema_mangle(s, decl, layout.inst, m->scratch) : sema_mangle_special(s, self, kind, false, m->scratch);
@@ -4194,7 +4359,7 @@ void call_special(Emit* e, QualType type, u32 kind, Str to, Str from, bool part)
     Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
     note_used(m, name, decl, 0, true);
     bool listed = false;
-    for (u32 i = 0; i < m->specials.count && !listed; ++i) listed = m->specials.data[i] == self && m->special_kinds.data[i] == kind;
+    for (u32 i = 0; i < m->specials.count && !listed; ++i) listed = m->specials.data[i] == self && m->special_kinds.data[i] == kind && m->special_decls.data[i] == decl;
     if (!listed) {
         m->specials.push(self);
         m->special_kinds.push(kind);
@@ -4364,8 +4529,8 @@ void destroy_object(Emit* e, Str address, QualType type, u32 depth) {
         const u32 direct = layout.base_count - layout.vbase_count;
         for (u32 i = layout.field_count; i-- > 0 && e->why == nullptr;) {
             u32 field = s->field_decls.data[layout.first_field + i];
-            if (p->decls.data[field].kind != DeclKind::Field) continue;
-            QualType field_type = decl_type(s, field, layout.inst);
+            if (!is_object_member(p, field)) continue;
+            QualType field_type = object_member_type(s, field, layout.inst);
             if (!needs_destruction(s, field_type, 0)) continue;
             const u32 before = e->temp_count;
             if (listing) list_parts_before(e, address, &layout, direct, i);
@@ -4411,8 +4576,8 @@ static void list_parts_before(Emit* e, Str address, const RecordLayout* layout, 
     }
     for (u32 i = 0; i < fields && e->why == nullptr; ++i) {
         const u32 field = s->field_decls.data[layout->first_field + i];
-        if (p->decls.data[field].kind != DeclKind::Field) continue;
-        const QualType type = decl_type(s, field, layout->inst);
+        if (!is_object_member(p, field)) continue;
+        const QualType type = object_member_type(s, field, layout->inst);
         if (needs_destruction(s, type, 0)) made_part(e, address, s->field_offsets.data[layout->first_field + i] / 8, type & ~kQualMask);
     }
 }
@@ -4468,7 +4633,10 @@ void copy_closure(Emit* e, Str to, Str from, QualType type) {
         Str a = offset_address(e, to, c.offset);
         Str b = offset_address(e, from, c.offset);
         const bool moving = e->moving;
-        if (c.is_const) e->moving = false;
+        if (c.is_const) {
+            e->move_const = moving && !inner_closure;
+            e->moving = false;
+        }
         if (inner_closure) {
             copy_closure(e, a, b, c.type);  // (a closure it holds, which holds objects)
         } else {
@@ -4481,55 +4649,16 @@ void copy_closure(Emit* e, Str to, Str from, QualType type) {
     parts_done(e, objects_from);
 }
 
-// Whether the constructor `fn` is one a template declares (a constructor template, whose
-// instance is `fn` with its instance).
-static bool own_special_is_template(Sema* s, u32 fn) {
-    return s->p->decls.data[fn].kind == DeclKind::FunctionTemplate || (s->p->decls.data[fn].flags & kDeclTemplated) != 0;
-}
-
-// The copy constructor, or with `assign` the operator=, that a part of an object which is not const is copied by, where class `layout`
-// has more than `own`, the one a const part is: "A(A&)" beside "A(const A&)", or a template that takes "T&". 0 where it is `own`
-// (*defaulted: where it is one written "= default", which copies member by member). With `moving`, the template that takes "T&&" of a part
-// that is moved, where there is one that is better than its move or copy.
-static u32 nonconst_special(Sema* s, const RecordLayout* layout, QualType type, u32 own, bool assign, bool moving, u32* inst, bool* defaulted) {
-    const Parser* p = s->p;
-    const u32 name = assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor};
-    const QualType self = canonical(s, type) & ~kQualMask;
-    bool others = false;
-    for (u32 child = p->decls.data[layout->decl].first_child; child != 0 && !others; child = p->decls.data[child].next) {
-        const Decl& d = p->decls.data[child];
-        if (d.name != name || child == own || (d.flags & kDeclFriend)) continue;
-        if (d.kind == DeclKind::FunctionTemplate) others = true;
-        if (moving || d.kind != DeclKind::Function || !takes_own_class(s, child, layout->inst, self)) continue;
-        const Type ft = canonical_type(s, decl_type(s, child, layout->inst));
-        const Type taken = canonical_type(s, s->type_lists.data[ft.b]);
-        others = taken.kind == TypeKind::LValueRef && !(qt_quals(canonical(s, taken.a)) & kQualConst);
-    }
-    if (!others) return 0;
-    Expr given[2] = {};
-    given[0].type = self;
-    given[0].category = kLvalue;
-    given[1] = given[0];
-    if (moving) given[assign ? 1 : 0].category = kXvalue;
-    const OverloadResult r = assign ? resolve_operator(s, 0, name, given, 2, false) : resolve_constructor(s, self, given, 1, false, false);
-    if (r.kind != Overload::Chosen || r.decl == 0 || r.decl == own || r.implicit != 0) return 0;
-    if (moving && !own_special_is_template(s, r.decl)) return 0;
-    const DeclSyntax* fx = syntax_or_null(s, r.decl);
-    if (fx != nullptr && (fx->extra & kSyntaxDeleted)) return 0;
-    *defaulted = fx != nullptr && (fx->extra & kSyntaxDefaulted) != 0;
-    *inst = r.inst;
-    return r.decl;
-}
-
 void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 depth) {
     Sema* s = e->s;
-    const Parser* p = s->p;
     bool part = e->part;
     bool body = e->special_body;
     bool source_nonconst = e->copy_nonconst;
+    const bool move_const = e->move_const;
     e->part = false;
     e->special_body = false;
     e->copy_nonconst = false;
+    e->move_const = false;
     if (e->why != nullptr) return;
     const Type array = canonical_type(s, type);
     if (array.kind == TypeKind::Array && depth <= kMaxObjectNesting) {
@@ -4550,6 +4679,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
             Str into = offset_address(e, to, u64{i} * element_size);
             Str out_of = offset_address(e, from, u64{i} * element_size);
             e->copy_nonconst = source_nonconst;
+            e->move_const = move_const;
             copy_object(e, into, out_of, element, assign, depth + 1);
             if (!assign && i + 1 < array.b) made_part(e, into, 0, element);
         }
@@ -4565,6 +4695,8 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
     if (layout.vbase_count != 0 && !body) {
         // (A class with virtual bases: by its special member, which finds them.)
         u32 kind = assign ? (e->moving ? kSpecialMoveAssign : kSpecialCopyAssign) : (e->moving ? kSpecialMove : kSpecialCopy);
+        e->copy_nonconst = source_nonconst;
+        e->move_const = move_const;
         call_special(e, type, kind, to, from, part);
         return;
     }
@@ -4574,50 +4706,29 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
     }
     // (Not in the body of that one itself, one defaulted outside its class, "X::X(X&&) = default;":
     // that is member by member.)
-    u32 own = body ? 0 : own_special(s, &layout, assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor}, e->moving);
-    bool defaulted_nonconst = false;
-    if ((source_nonconst || (e->moving && depth > 0)) && !body) {
-        u32 other_inst = 0;
-        const u32 other = nonconst_special(s, &layout, type, own, assign, e->moving, &other_inst, &defaulted_nonconst);
-        if (other != 0 && !defaulted_nonconst) {
-            special_call(e, other, other_inst, to, from);
-            return;
-        }
-        if (defaulted_nonconst) own = 0;
+    SpecialChoice choice = {};
+    const bool chosen = !body && special_chosen(s, &layout, type, assign, e->moving, source_nonconst, move_const, &choice);
+    if (chosen && choice.decl != 0) {
+        e->copy_nonconst = source_nonconst;
+        e->move_const = move_const;
+        special_call(e, choice.decl, choice.inst, to, from);
+        return;
     }
+    if (chosen && e->moving && !choice.moving) {
+        // (A move that is a copy of each base and member.)
+        e->moving = false;
+        copy_members(e, to, from, type, &layout, assign, choice.nonconst, depth);
+        e->moving = true;
+        return;
+    }
+    const u32 own = body || chosen ? 0 : own_special(s, &layout, assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor}, e->moving);
     if (own != 0) {
+        e->copy_nonconst = source_nonconst;
+        e->move_const = move_const;
         special_call(e, own, layout.inst, to, from);
         return;
     }
-    if (!body && !assign && e->moving) {
-        // A class whose move constructor is a template ("template <class D = Deleter,
-        // enable_if_t<...> = 0> unique_ptr(unique_ptr&&)", MSVC's): not a move constructor by
-        // [class.copy.ctor], but the one a move picks, being a better match than the copy.
-        Expr given = {};
-        given.type = canonical(s, type) & ~kQualMask;
-        given.category = kXvalue;
-        OverloadResult r = resolve_constructor(s, given.type, &given, 1, false, false);
-        if (r.kind == Overload::Chosen && r.decl != 0 && r.implicit == 0 && own_special_is_template(s, r.decl)) {
-            special_call(e, r.decl, r.inst, to, from);
-            return;
-        }
-    }
-    if (!body && assign && e->moving) {
-        // A class whose move assignment is a template ("template <class D = Deleter, enable_if_t<...> = 0>
-        // unique_ptr& operator=(unique_ptr&&)", MSVC's): not a move assignment by [class.copy.assign],
-        // but the one a move picks. Member by member would copy the pointer and keep it in both.
-        Expr operands[2] = {};
-        operands[0].type = canonical(s, type) & ~kQualMask;
-        operands[0].category = kLvalue;
-        operands[1].type = operands[0].type;
-        operands[1].category = kXvalue;
-        OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
-        if (r.kind == Overload::Chosen && r.decl != 0 && own_special_is_template(s, r.decl)) {
-            special_call(e, r.decl, r.inst, to, from);
-            return;
-        }
-    }
-    if (!body && e->moving) {
+    if (!body && !chosen && e->moving) {
         // A class that declares a copy or a destructor, even "= default", has no move: a move of it, and so of each of its parts, is a copy.
         const DeclaredSpecials declared = declared_specials(s, &layout);
         const u32 copy = assign ? kSpecialCopyAssign : kSpecialCopy;
@@ -4630,6 +4741,15 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
             return;
         }
     }
+    copy_members(e, to, from, type, &layout, assign, !e->moving && (chosen ? choice.nonconst : (body && source_nonconst) || copied_from_nonconst(s, type, assign)), depth);
+}
+
+// The copy or the move of an object of class `whole`, `type`, base by base and member by member. `nonconst`: they are copied from ones
+// that are not const.
+static void copy_members(Emit* e, Str to, Str from, QualType type, const RecordLayout* whole, bool assign, bool nonconst, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const RecordLayout layout = *whole;
     if (layout.flags & kLayoutUnion) {
         // A union with no copy of its own: its bytes, as the implicit one that the language
         // gives one copyable at all copies them.
@@ -4641,7 +4761,6 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
     }
     const u32 parts = e->temp_count;
     Why why = Why::None;
-    const bool nonconst = !e->moving && (defaulted_nonconst || copied_from_nonconst(s, type, assign));
     if (assign && layout.vbase_count != 0) {
         // With virtual bases, an assignment assigns the bases it names, in order: a virtual
         // one where each object's vbtable says it is.
@@ -4735,10 +4854,12 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
         if (const_field) e->moving = false;
         TypeKind kind = canonical_type(s, field_type).kind;
         // (A mutable member is not const in a const object, and a const one is in any.)
+        const bool const_end = const_field && moving;
         const bool nonconst_field = !const_field && (nonconst || (!e->moving && p->decls.data[field].kind == DeclKind::Field && has_specifier(s, field, Kw::mutable_)));
         const bool listed = !assign && i + 1 < layout.field_count;  // (what an exception from here on destroys: see made_part)
         if (kind == TypeKind::Record) {
             e->copy_nonconst = nonconst_field;
+            e->move_const = const_end;
             copy_object(e, a, b, field_type & ~kQualMask, assign, depth + 1);
             if (listed) made_part(e, a, 0, field_type & ~kQualMask);
         } else if (kind == TypeKind::Closure) {
@@ -4797,6 +4918,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
                     putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(ea), S(a), S(bytes));
                     putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(eb), S(b), S(bytes));
                     e->copy_nonconst = nonconst_field;
+                    e->move_const = const_end;
                     copy_object(e, ea, eb, element, assign, depth + 1);
                     if (e->why != nullptr) return;
                     ensure_block(e);
@@ -4816,6 +4938,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
                     Str ea = offset_address(e, a, k * each);
                     Str eb = offset_address(e, b, k * each);
                     e->copy_nonconst = nonconst_field;
+                    e->move_const = const_end;
                     copy_object(e, ea, eb, element, assign, depth + 1);
                     if (!assign && k + 1 < count) made_part(e, ea, 0, element);
                 }
@@ -10720,7 +10843,9 @@ Val assign_expr(Emit* e, u32 node) {
             }
             // (What is not an lvalue is moved, where the class is given an operator= that
             // moves: each member by its own function that moves, if it has one.)
+            const Expr source = body_expr(&e->typer, n.last);
             e->moving = body_assignment_moves(&e->typer, node);
+            copy_source(e, source.type, source.category);
             copy_bytes(e, left.text, from.text, layout, true, is_volatile(e, left) || is_volatile(e, from));
             e->moving = false;
             return left;
@@ -12591,6 +12716,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     if (!given_here[at].is_lvalue || !same) return fail(e, "an argument of another class");
                     const bool moving = e->moving;
                     e->moving = given_here[at].rvalue;
+                    copy_source(e, given_here[at].type, given_here[at].rvalue ? kXvalue : kLvalue);
                     copy_object(e, copy, from, param & ~kQualMask, false, 0);
                     e->moving = moving;
                 } else {
@@ -16436,7 +16562,12 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
                             if (e->why == nullptr && (canonical_type(s, object.type).kind != TypeKind::Record || tag_key(s, canonical_type(s, object.type).a) != tag_key(s, canonical_type(s, made).a))) return fail(e, "new of an array with initializers");
                             if (e->why == nullptr) {
                                 ensure_block(e);
+                                const Expr source = body_expr(&e->typer, value_node);
+                                const bool was = e->moving;
+                                e->moving = source.category != kLvalue;
+                                copy_source(e, source.type, source.category);
                                 copy_object(e, at == 0 ? v.text : offset_address(e, v.text, at * size), object.text, made, false, 0);
+                                e->moving = was;
                             }
                         } else {
                             Val given = rvalue(e, value_node);
@@ -17770,9 +17901,8 @@ static void made_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
     Sema* s = e->s;
     if (!e->m->unwind || layout == nullptr || (layout->flags & kLayoutUnion) || e->why != nullptr) return;
     const u32 field = s->field_decls.data[layout->first_field + i];
-    if (s->p->decls.data[field].kind != DeclKind::Field) return;
     const u64 bits = s->field_offsets.data[layout->first_field + i];
-    const QualType type = decl_type(s, field, layout->inst);
+    const QualType type = object_member_type(s, field, layout->inst);
     if (type == 0 || is_unresolved(s, type)) return;
     const TypeKind kind = canonical_type(s, type).kind;
     if (kind == TypeKind::Record || (kind == TypeKind::Array && !(canonical_type(s, type).flags & kTypeIncomplete))) made_part(e, to, bits / 8, type & ~kQualMask);
@@ -19489,7 +19619,11 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             e->moving = r.implicit == kImplicitMove;
             // (Of an object of a class derived from this one: its part that is of this class.)
             const Str held = reference_to(e, source, type);
-            if (e->why == nullptr) call_special(e, type, e->moving ? kSpecialMove : kSpecialCopy, to, held, part);
+            if (e->why == nullptr) {
+                const Expr given = as_returned(e, from, body_expr(&e->typer, from));
+                copy_source(e, given.type, given.category);
+                call_special(e, type, e->moving ? kSpecialMove : kSpecialCopy, to, held, part);
+            }
             e->moving = moving;
             return;
         }
@@ -19811,6 +19945,7 @@ void converted_into(Emit* e, u32 node, const Expr& source, QualType from, QualTy
         }
         const bool was = e->moving;
         e->moving = returned.kind == TypeKind::RValueRef;
+        copy_source(e, returned.a, e->moving ? kXvalue : kLvalue);
         copy_object(e, to, referred.text, type & ~kQualMask, false, 0);
         e->moving = was;
         return;
@@ -19893,6 +20028,7 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
             // by its constructor that moves.)
             bool was = e->moving;
             e->moving = source.category != kLvalue;
+            copy_source(e, source.type, source.category);
             copy_object(e, to, offset_address(e, made, offset), type, false, 0);
             e->moving = was;
             return;
@@ -19947,6 +20083,8 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
             return;
         }
         e->moving = moving;
+        const Expr source = as_returned(e, node, typed);
+        copy_source(e, source.type, source.category);
         copy_bytes(e, to, part, plain_layout(s, type));
         e->moving = false;
         return;
@@ -19980,6 +20118,8 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
     }
     // (An object no name is given to is moved from, never copied as bytes: it ends too.)
     e->moving = moving || typed.category == kPrvalue;
+    typed = as_returned(e, node, typed);
+    copy_source(e, typed.type, typed.category);
     copy_bytes(e, to, from.text, layout, false, is_volatile(e, from));
     e->moving = false;
 }
@@ -20516,6 +20656,8 @@ static Val statement_expr(Emit* e, u32 node) {
             if (bytes_class(s, layout, 0)) {
                 copy_bytes(e, result.text, made.text, layout);
             } else {
+                const Expr source = body_expr(&e->typer, last);
+                copy_source(e, source.type, source.category);
                 copy_object(e, result.text, made.text, typed.type & ~kQualMask, false, 0);
             }
             kept = needs_destruction(s, typed.type, 0);
@@ -24507,6 +24649,7 @@ static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool di
                 e->call_given_count = 1;
                 emit_call(e, init, made.decl, made.inst, 0, false, nullptr, 0, false, into);
             } else {
+                copy_source(e, given.type, given.category);
                 copy_object(e, into, out_of, element, false, 0);
             }
         }
@@ -24998,6 +25141,7 @@ static void element_made_into(Emit* e, u32 node, QualType element_type, Val* ele
         if (canonical_type(s, target).kind == TypeKind::RValueRef) {
             move_construct(e, node, to_class, referred.text, into);
         } else {
+            copy_source(e, canonical_type(s, target).a, kLvalue);
             copy_object(e, into, referred.text, to_class, false, 0);
         }
         return;
@@ -25390,6 +25534,7 @@ void range_for_statement(Emit* e, u32 node) {
                     // ("*it" gives "V&&", generator<V&&>'s: the variable is moved from it.)
                     move_construct(e, node, held, from, slot);
                 } else {
+                    copy_source(e, element.type, kLvalue);
                     copy_object(e, slot, from, held & ~kQualMask, false, 0);
                 }
                 push_clean(e, slot, held & ~kQualMask);
@@ -28925,6 +29070,7 @@ static void capture_this(Emit* e, const LambdaInfo& info, Str closure) {
         if (!sema_size_align(s, info.this_class, &bytes, &align, &copy_why)) return (void)fail(e, "a lambda that captures a copy of *this");
         if (!bytes_type(s, info.this_class, 0)) {
             // (A class with a copy constructor of its own: the closure's copy is made by it.)
+            e->copy_nonconst = !info.this_const;
             copy_object(e, field, self, info.this_class, false, 0);
             if (e->why != nullptr) return;
         } else {
@@ -29046,6 +29192,7 @@ Val lambda_expr(Emit* e, u32 node) {
                 if (cc.kind == TypeKind::Closure) {
                     copy_closure(e, field, address, c.type & ~kQualMask);
                 } else {
+                    copy_source(e, c.type, kLvalue);
                     copy_object(e, field, address, c.type & ~kQualMask, false, 0);
                 }
                 continue;
@@ -30205,6 +30352,7 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
         // (Member by member: not by a call of this one, when it is the class's own, defaulted
         // outside the class, "X& X::operator=(X&&) = default;".)
         e->special_body = true;
+        e->copy_nonconst = !e->moving && !(qt_quals(canonical(s, is_reference(s, last_type) ? canonical_type(s, last_type).a : last_type)) & kQualConst);
         copy_object(e, self, other, cls, true, 1);
         e->moving = moving;
         if (e->why != nullptr) return;
@@ -35386,8 +35534,8 @@ static bool special_deleted(Sema* s, const RecordLayout* layout, u32 kind, u32 d
         if (inner == nullptr || special_deleted(s, inner, kind, depth + 1)) return true;
     }
     for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
-        if (p->decls.data[child].kind != DeclKind::Field) continue;
-        QualType member = decl_type(s, child, copy.inst);
+        if (!is_object_member(p, child)) continue;
+        QualType member = object_member_type(s, child, copy.inst);
         // (A default constructor is not kept from being made by a member with an initializer.)
         if (kind == kSpecialDefault && p->decls.data[child].init != 0) continue;
         if (member_blocks(s, member, kind, depth)) return true;
@@ -35418,9 +35566,9 @@ static bool special_trivial(Sema* s, const RecordLayout* layout, u32 kind, u32 d
         if (inner == nullptr || !special_trivial(s, inner, kind, depth + 1)) return false;
     }
     for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
-        if (p->decls.data[child].kind != DeclKind::Field) continue;
+        if (!is_object_member(p, child)) continue;
         if (kind == kSpecialDefault && p->decls.data[child].init != 0) return false;
-        QualType member = decl_type(s, child, copy.inst);
+        QualType member = object_member_type(s, child, copy.inst);
         if (member == 0 || is_unresolved(s, member)) return false;
         QualType q = canonical(s, member);
         while (canonical_type(s, q).kind == TypeKind::Array) q = canonical(s, canonical_type(s, q).a);
@@ -35449,8 +35597,8 @@ static bool default_is_zeros(Sema* s, const RecordLayout* layout, u32 depth) {
         if (inner == nullptr || !default_is_zeros(s, inner, depth + 1)) return false;
     }
     for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
-        if (p->decls.data[child].kind != DeclKind::Field) continue;
-        QualType member = decl_type(s, child, copy.inst);
+        if (!is_object_member(p, child)) continue;
+        QualType member = object_member_type(s, child, copy.inst);
         if (member == 0 || is_unresolved(s, member)) return false;
         QualType q = canonical(s, member);
         while (canonical_type(s, q).kind == TypeKind::Array) q = canonical(s, canonical_type(s, q).a);
@@ -35498,8 +35646,8 @@ static bool default_leaves_indeterminate(Sema* s, const RecordLayout* layout, u3
         if (inner != nullptr && default_leaves_indeterminate(s, inner, depth + 1)) return true;
     }
     for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
-        if (p->decls.data[child].kind != DeclKind::Field || p->decls.data[child].init != 0) continue;
-        QualType member = decl_type(s, child, copy.inst);
+        if (!is_object_member(p, child) || p->decls.data[child].init != 0) continue;
+        QualType member = object_member_type(s, child, copy.inst);
         if (member == 0 || is_unresolved(s, member)) return false;
         QualType q = canonical(s, member);
         while (canonical_type(s, q).kind == TypeKind::Array) q = canonical(s, canonical_type(s, q).a);
@@ -35531,6 +35679,14 @@ static bool destructor_virtual(Sema* s, const RecordLayout* layout, u32 depth) {
 
 // Defines the special member `kind` of class `type` (whose own declaration, if it is declared
 // "= default", is `decl`), exported.
+static bool takes_nonconst(Sema* s, u32 fn, u32 inst) {
+    const QualType type = decl_type(s, fn, inst);
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c == 0) return false;
+    const Type taken = canonical_type(s, s->type_lists.data[ft.b]);
+    return taken.kind == TypeKind::LValueRef && !(qt_quals(canonical(s, taken.a)) & kQualConst);
+}
+
 static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_virtual, IrStats* stats, bool exported, bool strong = false) {
     Sema* s = m->s;
     ++stats->functions;
@@ -35620,7 +35776,7 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
             if (kind == kSpecialDefault) {
                 construct_into(e, layout_type(s, order[k]), 0, true, at);
             } else {
-                e->copy_nonconst = kind == kSpecialCopy && copied_from_nonconst(s, type, false);
+                e->copy_nonconst = kind == kSpecialCopy && (decl != 0 ? takes_nonconst(s, decl, decl_inst) : copied_from_nonconst(s, type, false));
                 copy_object(e, at, virtual_base_address(e, str_lit("%other"), whole.vbptr_offset, slot), layout_type(s, order[k]), false, 0);
             }
             eh_part(e, str_lit("%this"), layout_type(s, order[k]), kPartVirtual, offset);
@@ -35633,6 +35789,7 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
     }
     // (The rest member by member, as the class's own: not by a call of this.)
     e->special_body = true;
+    if ((kind == kSpecialCopy || kind == kSpecialCopyAssign) && decl != 0) e->copy_nonconst = takes_nonconst(s, decl, decl_inst);
     switch (kind) {
         case kSpecialDefault: default_into(e, type, str_lit("%this"), false, 0); break;
         case kSpecialCopy:
@@ -36995,8 +37152,8 @@ void destructor_parts(Emit* e) {
     const u32 fields = (layout.flags & kLayoutUnion) ? 0 : layout.field_count;
     for (u32 i = 0; i < fields && e->why == nullptr; ++i) {
         const u32 field = s->field_decls.data[layout.first_field + i];
-        if (p->decls.data[field].kind != DeclKind::Field) continue;
-        const QualType type = decl_type(s, field, layout.inst);
+        if (!is_object_member(p, field)) continue;
+        const QualType type = object_member_type(s, field, layout.inst);
         if (!needs_destruction(s, type, 0)) continue;
         if (self.len == 0) self = this_pointer(e);
         eh_part(e, offset_address(e, self, s->field_offsets.data[layout.first_field + i] / 8), type & ~kQualMask, kPartNone, 0);
@@ -37016,8 +37173,8 @@ void destructor_end(Emit* e) {
     const u32 fields = (layout.flags & kLayoutUnion) ? 0 : layout.field_count;
     for (u32 i = fields; i-- > 0 && e->why == nullptr;) {
         const u32 field = s->field_decls.data[layout.first_field + i];
-        if (p->decls.data[field].kind != DeclKind::Field) continue;
-        const QualType field_type = decl_type(s, field, layout.inst);
+        if (!is_object_member(p, field)) continue;
+        const QualType field_type = object_member_type(s, field, layout.inst);
         if (!needs_destruction(s, field_type, 0)) continue;
         const Str at = offset_address(e, self, s->field_offsets.data[layout.first_field + i] / 8);
         if (e->part_count != 0) {

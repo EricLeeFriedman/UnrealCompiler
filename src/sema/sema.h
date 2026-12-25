@@ -948,6 +948,7 @@ struct Sema {
                                     //   (needs_destruction in ir_emit.cpp): 1 no, 2 yes
     HashMap<u64, u32> own_specials[5];  // a class definition | instance << 32 to own_special's answer in ir_emit.cpp,
                                         //   for each of the functions it is asked for
+    HashMap<u64, u32> special_shapes[2];  // the same key to what special_shape in ir_emit.cpp says of its constructors, and of its operator=
     HashMap<u32, u32> trait_ids;  // an identifier to the type trait it names
     u32 depth;                    // instantiations in progress, to stop a runaway
     // Expressions, by Node, once asked about (sema_expr.cpp).

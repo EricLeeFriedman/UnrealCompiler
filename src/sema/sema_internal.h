@@ -1440,6 +1440,9 @@ int class_list_value_inits(Sema* s, QualType cls);
 int class_value_inits(Sema* s, QualType cls);
 // The first token of the expression at `node`.
 u32 first_token(const Parser* p, u32 node, u32 depth);
+// Whether a conversion function makes the object itself, by returning one of its class: no constructor is called, so the copy or
+// move constructor in `r` may be deleted or out of reach.
+bool made_by_conversion(Sema* s, const OverloadResult& r);
 int constructor_usable(Sema* s, const OverloadResult& r);
 OverloadResult body_constructor(Typer* t, QualType type, u32 init, bool direct);
 // The literal operator a literal with `suffix` calls from inside `function`, by unqualified
@@ -1607,6 +1610,9 @@ bool class_conversion_deleted(Sema* s, QualType object, QualType to, bool explic
 // The constructor or conversion function that `value` is converted to `to` by, implicitly or, `explicit_too`, not: 0 where none is or it
 // is not told. `deleted`: it certainly is one declared "= delete", which may not be the one returned.
 u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too, bool* deleted);
+// Whether the reference `to`, made from an object of a class that is converted to what it refers to, is bound to a temporary (1) or to what a
+// conversion function returns a reference to (0). -1 if not told. (`explicit_too`: "T& r(object)".)
+int reference_from_temporary(Sema* s, const Expr& value, QualType to, bool explicit_too);
 bool class_conversion_ambiguous(Sema* s, QualType from, QualType to);
 // Whether an object of a class is certainly converted to `to`, a number, an enumeration, a pointer or an lvalue reference to
 // one, by no best conversion function: two are equally good, or the best is of a base that the class has twice.

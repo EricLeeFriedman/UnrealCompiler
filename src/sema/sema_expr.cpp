@@ -13170,6 +13170,9 @@ static bool no_function_fits(Typer* t, QualType type, u32 node) {
     if (found == 0 || found_inst != 0 || (p->decls.data[found].kind != DeclKind::Function && p->decls.data[found].kind != DeclKind::FunctionTemplate)) return false;
     Expr target = {};
     target.type = canonical(s, to.a) & ~kQualMask;
+    // (The one found fits nearly always: then the others are not looked at.)
+    const QualType first = p->decls.data[found].kind == DeclKind::Function && !(p->decls.data[found].flags & kDeclTemplated) ? expr_decl_type(s, found, 0) : 0;
+    if (first != 0 && !is_unresolved(s, first) && type_without_noexcept(s, canonical(s, first) & ~kQualMask) == wanted) return false;
     const u32 name = p->decls.data[found].name;
     for (u32 x = 1; x < p->decls.count; ++x) {
         const Decl& d = p->decls.data[x];
@@ -15522,7 +15525,7 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
             // that converts to int is an ID made from the enumerator.)
             if (converts == 1 && co.kind == TypeKind::Enum && converted.type != 0 && (canonical(s, converted.type) & ~kQualMask) != (canonical(s, other.type) & ~kQualMask)) converts = 0;
             if (converts == 0) {
-                OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
+                OverloadResult r = constructors_by_standard(s, cls, other);
                 // (With the qualifiers the class operand has: "const T".)
                 if (r.kind == Overload::Chosen) return prvalue(first ? ta : tb);
                 // (Beside a lambda, a class that is not made from it and becomes no pointer: no type for the two.)
@@ -15536,7 +15539,7 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                 // The class converts to the other's very type, and is not made from it: a
                 // value of that type ("c ? v : rtm::quat_identity()", whose class converts to
                 // the vector quatf).
-                OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
+                OverloadResult r = constructors_by_standard(s, cls, other);
                 bool not_made = r.kind == Overload::None || (r.kind == Overload::Unknown && r.why == kWhyNoCandidate);
                 if (not_made) return prvalue(canonical(s, other.type) & ~kQualMask);
                 // (Made from it too: each converts to the other, which is ill-formed, [expr.cond]/4;
@@ -15554,7 +15557,7 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                 Expr common = conditional_of(s, pointer, other, &common_invalid);
                 QualType wanted = decayed(s, other);
                 if (!common_invalid && common.type != 0 && (canonical(s, common.type) & ~kQualMask) == (canonical(s, wanted) & ~kQualMask)) {
-                    OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
+                    OverloadResult r = constructors_by_standard(s, cls, other);
                     bool not_made = r.kind == Overload::None || (r.kind == Overload::Unknown && r.why == kWhyNoCandidate);
                     if (not_made) return prvalue(canonical(s, wanted) & ~kQualMask);
                     if (r.kind == Overload::Chosen) {
@@ -15566,7 +15569,7 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                     // The class converts to a pointer to the other's base (or to void), which does
                     // not become the other's pointer: only the other can become the class, by a
                     // constructor, "c ? GeneratedClass : this" of a TObjectPtr<UClass>.
-                    OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
+                    OverloadResult r = constructors_by_standard(s, cls, other);
                     if (r.kind == Overload::Chosen) return prvalue(first ? ta : tb);
                 }
             }
@@ -15589,7 +15592,7 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                 // none to the other's pointer: only the other can become the class, "c ? Ref :
                 // FPoison::Get()" of a pointer to a class derived from FValue.)
                 if (converts_by_function(s, cls, decayed(s, other)) == 0) {
-                    OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
+                    OverloadResult r = constructors_by_standard(s, cls, other);
                     if (r.kind == Overload::Chosen) return prvalue(first ? ta : tb);
                 }
             }
@@ -15601,7 +15604,7 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                 QualType holder = 0;
                 const QualType wanted = canonical(s, decayed(s, other)) & ~kQualMask;
                 if (value_conversion(s, type_reference(s, object.type, object.category != kLvalue), wanted, false, &fn, &fn_inst, &holder) == 0) {
-                    const OverloadResult r = resolve_constructor(s, cls, &other, 1, true, false);
+                    const OverloadResult r = constructors_by_standard(s, cls, other);
                     if (r.kind == Overload::None || (r.kind == Overload::Unknown && r.why == kWhyNoCandidate)) return conditional_through(s, a, b);
                     // (Only the other becomes the class: "c ? x : 1" of one with "template <class T> operator T*()" that is made from an int.)
                     if (r.kind == Overload::Chosen) return prvalue(first ? ta : tb);

@@ -5,9 +5,12 @@ const volatile auto Deduced = 7;
 volatile const auto Turned = 9;
 struct Held { static inline const volatile int Member = 12; };
 const volatile bool Ready = true;
+const volatile float Half = 2.5f;
+constexpr volatile int Fixed = 10;
 int Copied = Seen;
 int Read() { return Seen + Deduced; }
 int Twice() { return Seen && Seen > 3 ? Turned : 0; }
 int Local() { static const volatile int Inside = 13; return Inside; }
 int Waits() { if (Ready) return Held::Member; return 1; }
-int run() { return (((Copied * 31 + Read()) * 31 + Twice()) * 31 + Local()) * 31 + Waits(); }
+int Both() { return (int)(Half * 2) + Fixed; }
+int run() { return ((((Both() * 31 + Copied) * 31 + Read()) * 31 + Twice()) * 31 + Local()) * 31 + Waits(); }

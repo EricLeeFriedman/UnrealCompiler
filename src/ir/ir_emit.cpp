@@ -9350,7 +9350,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             v.is_lvalue = true;
             return v;
         }
-        if (const_object && !variable_is_extern(s, decl) && !elsewhere && !kept) {
+        // (Not of a volatile one, which is read each time.)
+        const bool value_known = const_object && !(qt_quals(canonical(s, declared)) & kQualVolatile);
+        if (value_known && !variable_is_extern(s, decl) && !elsewhere && !kept) {
             Value value = {};
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);
@@ -28550,7 +28552,7 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
         }
         // (So is a constexpr one of a namespace, "constexpr FLazyName HLSLSourceID = ...;": const.)
         // (A reference is no const object: "constexpr int& r = x;" is seen by other object files.)
-        bool namespace_constexpr = has_specifier(s, decl, Kw::constexpr_) && s->p->scopes.data[d.scope].kind == ScopeKind::Namespace &&
+        bool namespace_constexpr = !(quals & kQualVolatile) && has_specifier(s, decl, Kw::constexpr_) && s->p->scopes.data[d.scope].kind == ScopeKind::Namespace &&
                                    !(type != 0 && !is_unresolved(s, type) && is_reference(s, type));
         // (Not in C, where a const variable has external linkage like any other.)
         if ((((quals & kQualConst) && !(quals & kQualVolatile)) || namespace_constexpr) && !variable_is_extern(s, decl) && !sema_declspec(s, decl, str_lit("dllexport")) &&

@@ -5613,6 +5613,10 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
     };
     const QualType distance = type_builtin(s, Builtin::LongLong);
     if (assigns) {
+        // (A bit-field is assigned to as itself, which no reference is bound to.)
+        Expr assigned_to[2] = {operands[0], count == 2 ? operands[1] : Expr{}};
+        assigned_to[0].bit_width = 0;
+        operands = assigned_to;
         // (A pointer steps by an integer: what a class gives as a floating type is not converted further, [over.match.oper]/7, nor is a number.)
         bool integers = false;
         for (u32 k = 0; k < sides[1].count; ++k) {

@@ -9,6 +9,10 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?Ready@@3_ND" = dso_local constant i8 1, align 1
 
+@"?Half@@3MD" = dso_local constant float 0x4004000000000000, align 4
+
+@"?Fixed@@3HD" = dso_local constant i32 10, align 4
+
 define internal void @"global.init.0"() {
 L0:
   %t0 = load atomic volatile i32, ptr @"?Seen@@3HD" acquire, align 4
@@ -50,7 +54,7 @@ L5:
 
 define dso_local i32 @"?Local@@YAHXZ"() {
 L0:
-  %t0 = load atomic volatile i32, ptr @"static.22.0" acquire, align 4
+  %t0 = load atomic volatile i32, ptr @"static.24.0" acquire, align 4
   ret i32 %t0
 }
 
@@ -66,22 +70,36 @@ L2:
   ret i32 1
 }
 
+define dso_local i32 @"?Both@@YAHXZ"() {
+L0:
+  %t0 = load atomic volatile float, ptr @"?Half@@3MD" acquire, align 4
+  %t1 = sitofp i32 2 to float
+  %t2 = fmul float %t0, %t1
+  %t3 = fptosi float %t2 to i32
+  %t4 = load atomic volatile i32, ptr @"?Fixed@@3HD" acquire, align 4
+  %t5 = add nsw i32 %t3, %t4
+  ret i32 %t5
+}
+
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %t0 = load i32, ptr @"?Copied@@3HA", align 4
+  %t0 = call i32 @"?Both@@YAHXZ"()
   %t1 = mul nsw i32 %t0, 31
-  %t2 = call i32 @"?Read@@YAHXZ"()
+  %t2 = load i32, ptr @"?Copied@@3HA", align 4
   %t3 = add nsw i32 %t1, %t2
   %t4 = mul nsw i32 %t3, 31
-  %t5 = call i32 @"?Twice@@YAHXZ"()
+  %t5 = call i32 @"?Read@@YAHXZ"()
   %t6 = add nsw i32 %t4, %t5
   %t7 = mul nsw i32 %t6, 31
-  %t8 = call i32 @"?Local@@YAHXZ"()
+  %t8 = call i32 @"?Twice@@YAHXZ"()
   %t9 = add nsw i32 %t7, %t8
   %t10 = mul nsw i32 %t9, 31
-  %t11 = call i32 @"?Waits@@YAHXZ"()
+  %t11 = call i32 @"?Local@@YAHXZ"()
   %t12 = add nsw i32 %t10, %t11
-  ret i32 %t12
+  %t13 = mul nsw i32 %t12, 31
+  %t14 = call i32 @"?Waits@@YAHXZ"()
+  %t15 = add nsw i32 %t13, %t14
+  ret i32 %t15
 }
 
 define internal void @"global.init.ordered"() {
@@ -92,7 +110,7 @@ L0:
 
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
-@"static.22.0" = internal global i32 13, align 4
+@"static.24.0" = internal global i32 13, align 4
 
 $"?Member@Held@@2HD" = comdat any
 

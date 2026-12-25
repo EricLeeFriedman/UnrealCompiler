@@ -898,18 +898,20 @@ L0:
 
 define dso_local i32 @"?run@n16@@YAHXZ"() {
 L0:
-  %t0 = sitofp i32 2 to float
-  %t1 = fmul float 0x4004000000000000, %t0
-  %t2 = fptosi float %t1 to i32
-  %t3 = add nsw i32 5, %t2
-  %t4 = load ptr, ptr @"?r@n16@@3AEDHED", align 8
-  %t5 = load atomic volatile i32, ptr %t4 acquire, align 4
-  %t6 = add nsw i32 %t3, %t5
-  %t7 = load ptr, ptr @"?r@n16@@3AEDHED", align 8
-  %t8 = icmp eq ptr @"?cv@n16@@3HD", %t7
-  %t9 = zext i1 %t8 to i32
-  %t10 = add nsw i32 %t6, %t9
-  ret i32 %t10
+  %t0 = load atomic volatile i32, ptr @"?cv@n16@@3HD" acquire, align 4
+  %t1 = load atomic volatile float, ptr @"?cf@n16@@3MD" acquire, align 4
+  %t2 = sitofp i32 2 to float
+  %t3 = fmul float %t1, %t2
+  %t4 = fptosi float %t3 to i32
+  %t5 = add nsw i32 %t0, %t4
+  %t6 = load ptr, ptr @"?r@n16@@3AEDHED", align 8
+  %t7 = load atomic volatile i32, ptr %t6 acquire, align 4
+  %t8 = add nsw i32 %t5, %t7
+  %t9 = load ptr, ptr @"?r@n16@@3AEDHED", align 8
+  %t10 = icmp eq ptr @"?cv@n16@@3HD", %t9
+  %t11 = zext i1 %t10 to i32
+  %t12 = add nsw i32 %t8, %t11
+  ret i32 %t12
 }
 
 define dso_local i32 @"?run@n17@@YAHXZ"() {

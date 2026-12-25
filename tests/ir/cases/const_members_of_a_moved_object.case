@@ -1,0 +1,49 @@
+// A const member, capture or element of an object that is moved is a "const T&&": what takes one, or a template that takes
+// "T&&", makes it where the class has them; else its copy does.
+struct Any {
+    int v;
+    Any(int x) : v(x) {}
+    Any(const Any& o) : v(o.v + 1) {}
+    Any(Any&& o) : v(o.v + 7) {}
+    template <class T> Any(T&& o) : v(o.v + 50) {}
+};
+struct Both {
+    int v;
+    Both(int x) : v(x) {}
+    Both(const Both& o) : v(o.v + 1) {}
+    Both(const Both&& o) : v(o.v + 50) {}
+    Both(Both&& o) : v(o.v + 70) {}
+};
+struct Plain {
+    int v;
+    Plain(int x) : v(x) {}
+    Plain(const Plain& o) : v(o.v + 1) {}
+    Plain(Plain&& o) : v(o.v + 100) {}
+};
+struct Holder {
+    const Any a;
+    const Both b;
+    mutable Both m;
+    const Plain p;
+    const Any few[2];
+    const Any many[9];
+    Holder() : a(1), b(2), m(3), p(4), few{5, 6}, many{1, 2, 3, 4, 5, 6, 7, 8, 9} {}
+};
+struct Around { const Holder h; };
+
+int run() {
+    int bad = 0;
+    Holder x;
+    Holder y = static_cast<Holder&&>(x);
+    if (y.a.v != 51 || y.b.v != 52 || y.m.v != 73 || y.p.v != 5) bad |= 1;
+    if (y.few[1].v != 56 || y.many[8].v != 59) bad |= 2;
+    // (Copied by the implicit copy of a class that has no "const Holder&&".)
+    Around r;
+    Around s = static_cast<Around&&>(r);
+    if (s.h.a.v != 2 || s.h.b.v != 3 || s.h.p.v != 5) bad |= 4;
+    const Any a(1);
+    auto l = [a] { return a.v; };
+    auto m = static_cast<decltype(l)&&>(l);
+    if (m() != l() + 50) bad |= 8;
+    return bad;
+}

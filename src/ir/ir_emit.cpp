@@ -585,6 +585,7 @@ struct Emit {
     bool flushing_over_parts;  // flush_temps has parts listed above the temporary being destroyed
     bool part;             // set for one object made, copied or ended: it is a base's part of a bigger
                            //   object, whose virtual bases are not this one's to make or end
+    bool copy_const_moved;  // set while a const part of an object that is moved is copied: its source is a "const T&&"
     bool copy_nonconst;    // set while the parts of a class whose implicit copy takes "C&" are copied: their source is not const
     bool special_body;     // set for one object of a class with virtual bases: it is the special member
                            //   being generated itself, made member by member and not by a call of it
@@ -4469,6 +4470,7 @@ void copy_closure(Emit* e, Str to, Str from, QualType type) {
         Str b = offset_address(e, from, c.offset);
         const bool moving = e->moving;
         if (c.is_const) e->moving = false;
+        e->copy_const_moved = c.is_const && moving;
         if (inner_closure) {
             copy_closure(e, a, b, c.type);  // (a closure it holds, which holds objects)
         } else {
@@ -4490,8 +4492,9 @@ static bool own_special_is_template(Sema* s, u32 fn) {
 // The copy constructor, or with `assign` the operator=, that a part of an object which is not const is copied by, where class `layout`
 // has more than `own`, the one a const part is: "A(A&)" beside "A(const A&)", or a template that takes "T&". 0 where it is `own`
 // (*defaulted: where it is one written "= default", which copies member by member). With `moving`, the template that takes "T&&" of a part
-// that is moved, where there is one that is better than its move or copy.
-static u32 nonconst_special(Sema* s, const RecordLayout* layout, QualType type, u32 own, bool assign, bool moving, u32* inst, bool* defaulted) {
+// that is moved, where there is one that is better than its move or copy; with `const_part` too, of a const one, or what is written to
+// take "const T&&".
+static u32 nonconst_special(Sema* s, const RecordLayout* layout, QualType type, u32 own, bool assign, bool moving, bool const_part, u32* inst, bool* defaulted) {
     const Parser* p = s->p;
     const u32 name = assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor};
     const QualType self = canonical(s, type) & ~kQualMask;
@@ -4500,20 +4503,23 @@ static u32 nonconst_special(Sema* s, const RecordLayout* layout, QualType type, 
         const Decl& d = p->decls.data[child];
         if (d.name != name || child == own || (d.flags & kDeclFriend)) continue;
         if (d.kind == DeclKind::FunctionTemplate) others = true;
-        if (moving || d.kind != DeclKind::Function || !takes_own_class(s, child, layout->inst, self)) continue;
+        if ((moving && !const_part) || d.kind != DeclKind::Function || !takes_own_class(s, child, layout->inst, self)) continue;
         const Type ft = canonical_type(s, decl_type(s, child, layout->inst));
         const Type taken = canonical_type(s, s->type_lists.data[ft.b]);
-        others = taken.kind == TypeKind::LValueRef && !(qt_quals(canonical(s, taken.a)) & kQualConst);
+        const bool takes_const = (qt_quals(canonical(s, taken.a)) & kQualConst) != 0;
+        others = const_part ? taken.kind == TypeKind::RValueRef && takes_const : taken.kind == TypeKind::LValueRef && !takes_const;
     }
     if (!others) return 0;
     Expr given[2] = {};
     given[0].type = self;
     given[0].category = kLvalue;
     given[1] = given[0];
-    if (moving) given[assign ? 1 : 0].category = kXvalue;
+    Expr& source = given[assign ? 1 : 0];
+    if (moving) source.category = kXvalue;
+    if (const_part) source.type |= kQualConst;
     const OverloadResult r = assign ? resolve_operator(s, 0, name, given, 2, false) : resolve_constructor(s, self, given, 1, false, false);
     if (r.kind != Overload::Chosen || r.decl == 0 || r.decl == own || r.implicit != 0) return 0;
-    if (moving && !own_special_is_template(s, r.decl)) return 0;
+    if (moving && !const_part && !own_special_is_template(s, r.decl)) return 0;
     const DeclSyntax* fx = syntax_or_null(s, r.decl);
     if (fx != nullptr && (fx->extra & kSyntaxDeleted)) return 0;
     *defaulted = fx != nullptr && (fx->extra & kSyntaxDefaulted) != 0;
@@ -4527,9 +4533,11 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
     bool part = e->part;
     bool body = e->special_body;
     bool source_nonconst = e->copy_nonconst;
+    const bool const_moved = e->copy_const_moved;
     e->part = false;
     e->special_body = false;
     e->copy_nonconst = false;
+    e->copy_const_moved = false;
     if (e->why != nullptr) return;
     const Type array = canonical_type(s, type);
     if (array.kind == TypeKind::Array && depth <= kMaxObjectNesting) {
@@ -4550,6 +4558,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
             Str into = offset_address(e, to, u64{i} * element_size);
             Str out_of = offset_address(e, from, u64{i} * element_size);
             e->copy_nonconst = source_nonconst;
+            e->copy_const_moved = const_moved;
             copy_object(e, into, out_of, element, assign, depth + 1);
             if (!assign && i + 1 < array.b) made_part(e, into, 0, element);
         }
@@ -4576,9 +4585,9 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
     // that is member by member.)
     u32 own = body ? 0 : own_special(s, &layout, assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor}, e->moving);
     bool defaulted_nonconst = false;
-    if ((source_nonconst || (e->moving && depth > 0)) && !body) {
+    if ((source_nonconst || const_moved || (e->moving && depth > 0)) && !body) {
         u32 other_inst = 0;
-        const u32 other = nonconst_special(s, &layout, type, own, assign, e->moving, &other_inst, &defaulted_nonconst);
+        const u32 other = nonconst_special(s, &layout, type, own, assign, e->moving || const_moved, const_moved, &other_inst, &defaulted_nonconst);
         if (other != 0 && !defaulted_nonconst) {
             special_call(e, other, other_inst, to, from);
             return;
@@ -4732,6 +4741,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
         QualType part_type = canonical(s, field_type);
         while (!(qt_quals(part_type) & kQualConst) && canonical_type(s, part_type).kind == TypeKind::Array) part_type = canonical(s, canonical_type(s, part_type).a);
         const bool const_field = (qt_quals(part_type) & kQualConst) != 0;
+        const bool const_moving = const_field && moving;
         if (const_field) e->moving = false;
         TypeKind kind = canonical_type(s, field_type).kind;
         // (A mutable member is not const in a const object, and a const one is in any.)
@@ -4739,6 +4749,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
         const bool listed = !assign && i + 1 < layout.field_count;  // (what an exception from here on destroys: see made_part)
         if (kind == TypeKind::Record) {
             e->copy_nonconst = nonconst_field;
+            e->copy_const_moved = const_moving;
             copy_object(e, a, b, field_type & ~kQualMask, assign, depth + 1);
             if (listed) made_part(e, a, 0, field_type & ~kQualMask);
         } else if (kind == TypeKind::Closure) {
@@ -4797,6 +4808,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
                     putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(ea), S(a), S(bytes));
                     putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(eb), S(b), S(bytes));
                     e->copy_nonconst = nonconst_field;
+                    e->copy_const_moved = const_moving;
                     copy_object(e, ea, eb, element, assign, depth + 1);
                     if (e->why != nullptr) return;
                     ensure_block(e);
@@ -4816,6 +4828,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
                     Str ea = offset_address(e, a, k * each);
                     Str eb = offset_address(e, b, k * each);
                     e->copy_nonconst = nonconst_field;
+                    e->copy_const_moved = const_moving;
                     copy_object(e, ea, eb, element, assign, depth + 1);
                     if (!assign && k + 1 < count) made_part(e, ea, 0, element);
                 }

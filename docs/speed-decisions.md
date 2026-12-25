@@ -132,6 +132,19 @@ same bytes with and without them; run that check before suspecting them.
   table call did not, which once exposed a missing definition in a link. Behaviour: none known.
 - **Measured:** not measured on its own.
 
+### Our compiler built from a recorded profile
+- **What it does:** the published `ucc.exe` is built twice: once to record which of its code runs while it compiles files of
+  this repository, then again with clang laying out and inlining the code by that record (`tools/bench/pgo.py`).
+- **When it is on:** in every published package. `build.py` alone does not do it.
+- **Turn it off:** build with `python build.py --config release --lto`; nothing in a package can switch it.
+- **Effect on the output:** output-neutral: the same source, so the same modules and objects. The modules of 14 Unreal Engine
+  unity files and the objects of 36 were compared with and without it, and the package's job runs all tests on the profiled programs.
+- **Risks:** correctness: undefined behaviour in our own code can show itself with other inlining, as with any change of compiler flags.
+  Behaviour: two builds of one commit can differ in their machine code, because the counts of parallel runs differ a little.
+  Binary size: only of the compiler itself, not of what it builds.
+- **Measured:** 7% less processor time in the frontend and 6% in the optimizer and code generator, on engine files it was not
+  trained on ([full-build.md](full-build.md#the-compiler-the-timings-are-measured-with)).
+
 ### The LLVM step's flags
 - **What it does:** the module is compiled at `-O2` for the build's `/Ox`, for SSE 4.2 (Unreal's
   minimum) plus the instruction sets the compile asks for, with each function and variable in its

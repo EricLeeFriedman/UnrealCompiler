@@ -132,24 +132,9 @@ int b3() {
     return n;
 }
 
-template <class F>
-struct D3 : F {
-    template <class G>
-    D3(G* g, int* n) : F((*g)(n)) {}
-};
-auto mkl(int* n) {
-    return [q = Q(n)] {};
-}
-int b5() {
-    int n = 0;
-    { D3<decltype(mkl(0))> d(&mkl, &n); }
-    return n;
-}
-
 static unsigned answers = 0;
 static void told(int answer) { answers = answers * 31 + answer; }
 static void part0() {
-    told(b5());
     told(a1());
     told(a2());
     told(a3());

@@ -19725,7 +19725,14 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
             fail(e, "an aggregate made from parentheses written this way");
             return;
         }
+        // (A temporary bound to a reference member in parentheses is not kept: it ends with
+        // the full-expression, [class.temporary], as it does not in braces.)
+        const NodeKind written = init != 0 ? p->nodes.data[init].kind : NodeKind::None;
+        const bool parens = written == NodeKind::ParenInit || (written == NodeKind::Construct && p->toks.data[p->nodes.data[init].tok].kind == Tok::LParen);
+        const bool members_were = e->variable_members;
+        e->variable_members = members_were && !parens;
         list_items_into(e, first, to, type & ~kQualMask, false);
+        e->variable_members = members_were;
         return;
     }
     if (r.implicit == kImplicitDefault) {
@@ -24286,7 +24293,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             char* array_slot = static_cast<char*>(arena_push(e->scratch, 16, 1));
             int array_len = std::snprintf(array_slot, 16, "%%v%u", decl);
             const bool members_were = e->variable_members;
-            e->variable_members = true;
+            e->variable_members = in->kind == NodeKind::InitList;
             array_into(e, init, Str{array_slot, static_cast<u64>(array_len)}, type);
             e->variable_members = members_were;
             flush_temps(e);

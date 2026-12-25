@@ -24565,6 +24565,37 @@ static void check_decltype_alias(Sema* s, u32 decl) {
     decl_type(s, decl, 0);
 }
 
+// "TArray<> a;", "TMap<FName> m;", "Sp<int> s;" of a class template the arguments do not fit: said of a
+// declaration that is no template and no part of one (see Sema::bad_template_ids).
+static void check_template_id(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Typedef && d.kind != DeclKind::Param && d.kind != DeclKind::Function && d.kind != DeclKind::Class) return;
+    if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack)) || d.name >= kNameSpecial || p->lang_c) return;
+    const Scope& home = p->scopes.data[d.scope];
+    if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams || decl_is_dependent(s, decl) || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    // (Where the declaration writes types: its specifiers, and after its name a base clause or what an alias stands for.)
+    u32 first = 0;
+    u32 end = 0;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x != nullptr) {
+        first = x->spec_first;
+        end = x->spec_end < d.tok ? x->spec_end : d.tok;
+    }
+    if (d.kind != DeclKind::Class) decl_type(s, decl, 0);
+    for (u32 tok = first; tok < end; ++tok) {
+        if (s->bad_template_ids.find(tok) == nullptr) continue;
+        sema_report(s, tok, DiagSeverity::Error, DiagCode::TemplateArguments);
+        return;
+    }
+    if (d.kind != DeclKind::Class && !(d.kind == DeclKind::Typedef && tok_is(s, d.tok + 1, Tok::Equal))) return;
+    for (u32 tok = d.tok + 1, steps = 0; tok < p->toks.count && steps < 256 && !tok_is(s, tok, Tok::Semi) && !tok_is(s, tok, Tok::LBrace); ++tok, ++steps) {
+        if (s->bad_template_ids.find(tok) == nullptr) continue;
+        sema_report(s, tok, DiagSeverity::Error, DiagCode::TemplateArguments);
+        return;
+    }
+}
+
 // "I f() {...}", "void f(I i) {...}" of a class I never defined: a definition needs its result and
 // parameters complete ([dcl.fct.def.general]).
 static void check_definition_complete(Sema* s, u32 decl) {
@@ -25799,6 +25830,7 @@ Str sema_print_expression_types(Sema* s, Arena* arena) {
     for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_attribute_subjects(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_using_declaration(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_incomplete_object(s, decl);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_template_id(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_reference_initialized(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_union_virtual(s, decl);
     for (u32 decl = 1; decl < p->decls.count; ++decl) if (here[decl]) check_local_class_member(s, decl);

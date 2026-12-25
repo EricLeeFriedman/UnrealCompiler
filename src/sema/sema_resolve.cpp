@@ -1251,6 +1251,11 @@ Named read_name(Reader* r, bool* single_param) {
                             if (!is_unresolved(s, again)) type = again;
                         }
                     }
+                    // (Arguments all known that the template cannot take: too many or too few, a type for a value,
+                    // or constraints they do not satisfy. Said where a declaration that is no template writes it.)
+                    if (is_unresolved(s, type) && unresolved_why(s, type) == Why::Substitution && cur.ttp == 0 && template_args_known(s, args.data, args.count)) {
+                        s->bad_template_ids.put(name_tok, 1);
+                    }
                     cur = named_type(s, type, first);
                 } else {
                     cur = named_none(s, why, first);

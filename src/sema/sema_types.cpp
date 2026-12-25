@@ -871,6 +871,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::NotCaptured: return "a local variable is used in a lambda that does not capture it";
         case DiagCode::NoRange: return "there is no \"begin\" for a range-based for over this";
         case DiagCode::BindingCount: return "the number of names does not match the parts of what is decomposed";
+        case DiagCode::TemplateArguments: return "the template cannot take these arguments";
         case DiagCode::ObjectNotAllowed: return "the member function's const, volatile, '&' or '&&' qualifiers do not allow this object";
         case DiagCode::ValueReturnedFromVoid: return "a value is returned from a function that returns none";
         case DiagCode::FieldWithoutObject: return "a member that is not static is named where there is no object";
@@ -1077,6 +1078,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->overload_index.init(&s->arena, 1 << 10);
     s->overload_list.init(&s->arena);
     s->callees.init(&s->arena, 1 << 10);
+    s->bad_template_ids.init(&s->arena, 64);
     s->range_vars.init(&s->arena, 1 << 8);
     s->inst_exprs.init(&s->arena, 1 << 10);
     s->closure_results.init(&s->arena, 1 << 8);

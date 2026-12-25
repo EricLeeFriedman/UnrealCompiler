@@ -24204,6 +24204,7 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
         return true;
     }
     u32 matched = 0;
+    u32 best = 0;
     for (u32 h = 0; h < head_count; ++h)
     for (u32 x = heads[h], steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& other = p->decls.data[x];
@@ -24214,7 +24215,14 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
         if (type == 0 || is_unresolved(s, type) || type_without_noexcept(s, canonical(s, type) & ~kQualMask) != type_without_noexcept(s, wanted)) continue;
         // (One declared again is the same function.)
         if (matched != 0 && (*decl == other.target || *inst == made)) continue;
+        // (Of two templates of namespaces, the more specialized, [over.over]/5: "f(T* const&)" of "f(const T&)".)
+        if (matched == 1 && p->scopes.data[d.scope].kind == ScopeKind::Namespace) {
+            const int order = function_template_order(s, best, x, type_of(s, type_of(s, wanted).canonical).c);
+            if (order < 0) continue;
+            if (order > 0) matched = 0;
+        }
         ++matched;
+        best = x;
         *decl = other.target;
         *inst = made;
     }

@@ -28,7 +28,7 @@ Q(22,F&,F&,a<b)
 Q(23,L&,L&,a<b)
 Q(24,const L&,int(*)(int),a==b)
 Q(25,const F&,int(*)(int),a==b)
-auto ge=[](auto x){ return x; }; using G=decltype(ge); int cap; auto mk(){ int z=1; return [z](int& i){ return &i+z; }; } using K=decltype(mk());
+auto ge=[](auto x){ return x; }; using G=decltype(ge); static auto mk(){ int z=1; return [z](int& i){ return &i+z; }; } using K=decltype(mk());
 Q(30,int&,const G&,a==b)
 Q(31,int&,const K&,a==b)
 Q(32,const K&,const K&,a==b)

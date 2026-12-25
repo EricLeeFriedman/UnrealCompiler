@@ -10086,6 +10086,18 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             if (scalars) certain = false;
             if (scalars && t->body_inst != 0) counted = fn;
         }
+        // (A member of a class template's instance given an object its parameter's type cannot be made of,
+        // "V<int> v; v.Add(S());": resolved, so that it is found.)
+        if (fn != 0 && certain && inst != 0 && argc != 0 && !t->in_template && t->body_inst == 0 && !p->lang_c && listed == argc) {
+            const QualType made = decl_type(s, fn, inst);
+            const Type ft = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
+            for (u32 i = 0; i < listed && certain && ft.kind == TypeKind::Function && i < ft.c; ++i) {
+                const Expr a = arg_type(i);
+                if (a.type == 0 || a.is_list || is_unresolved(s, a.type) || canonical_type(s, a.type).kind != TypeKind::Record) continue;
+                const QualType param = s->type_lists.data[ft.b + i];
+                if (!is_unresolved(s, param) && expr_converts(s, a, canonical(s, param)) == 0) certain = false;
+            }
+        }
         // (Not where it is judged whether the call is well-formed: the one function the
         // count picks must also take the arguments, "requires(S s, T t) { s.Eq(t); }".)
         if (fn != 0 && certain && !t->judging) {

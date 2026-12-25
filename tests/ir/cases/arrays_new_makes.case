@@ -1,0 +1,55 @@
+// "new" of arrays and arrays of arrays, of numbers and of objects: from lists, "()" and "{}", with a bound known only at run time,
+// in memory given or from an allocation function given arguments; the elements not given are made as from "{}", and an array too
+// large, or with fewer elements than are given, asks for all the memory there is.
+typedef unsigned long long u64;
+unsigned hash = 2166136261u;
+void note(int x) { hash = (hash ^ unsigned(x)) * 16777619u; }
+char pool[4096];
+u64 last;
+struct Pool {};
+inline void* operator new[](u64, void* p) noexcept { return p; }
+void* operator new[](u64 n, Pool) { last = n; for (char& c : pool) c = 5; note(int(n)); return pool; }
+void* operator new(u64 n, Pool*) { note(int(n) + 3); return pool; }
+void* operator new[](u64, char) noexcept { return nullptr; }
+int alive = 0;
+struct P { int x, y; };
+struct C { int v; C() : v(7) { ++alive; } C(int x) : v(x) { note(x); } C(int x, int y) : v(x * y) { note(x - y); } ~C() { note(v); } };
+struct Z { int a = 7; int b; };
+struct alignas(32) Own {
+    int v = 2;
+    ~Own() { note(8); }
+    static void* operator new[](u64 n) { note(int(n) + 1); return pool; }
+    static void operator delete[](void*, u64 n) { note(int(n) + 2); }
+};
+int f(int x) { note(x); return x; }
+void numbers(int n) {
+    auto a = new int[4][2]{}; note(a[3][1]); delete[] a;
+    auto b = new int[n][2]{1, 2, 3}; note(b[1][0]); note(b[2][1]); delete[] b;
+    auto c = new int[n][2]{{1}, {2, 3}}; note(c[0][1]); note(c[1][1]); note(c[2][0]); delete[] c;
+    auto d = new char[n][4]{"ab", {'c'}, {"de"}}; note(d[0][1]); note(d[1][0]); note(d[2][1]); note(d[2][3]); delete[] d;
+    auto e = new char[2 * n]{"hey"}; note(e[2]); note(e[5]); delete[] e;
+    auto g = new (Pool{}) short[2][3][2](); note(g[1][2][1]);
+    auto h = new (Pool{}) P[2][2]{{{1, 2}, {3}}, {{4, 5}}}; note(h[0][1].x); note(h[0][1].y); note(h[1][1].x);
+    auto i = new int{{4}}; note(*i); delete i;
+    new (pool) int[f(2)][3];
+    new (pool) int[f(3)];
+    note((new ('a') int[4]{1, 2}) == nullptr);
+}
+void objects(int n) {
+    auto a = new C[2][2]{{{1, 2}, 3}, {4}}; note(a[1][1].v); delete[] a;
+    auto b = new C[n][2](); note(b[2][1].v); note(alive); delete[] b;
+    auto c = new C[n]{{1, 2}, 3}; note(c[2].v); delete[] c;
+    auto d = new (Pool{}) C[3]{5}; note(d[0].v); note(d[2].v);
+    auto e = new (static_cast<void*>(pool)) C[2][1]{{6}, {}}; note(e[0][0].v); note(e[1][0].v);
+    auto g = new Z[2][2]{{{1, 2}}, {}}; note(g[0][0].b); note(g[0][1].a); note(g[0][1].b); delete[] g;
+    auto h = new Own[2][3]; note(h[1][2].v); delete[] h;
+    auto i = new (static_cast<Pool*>(nullptr)) Own[2]; note(i[1].v);
+}
+int run() {
+    numbers(3);
+    objects(3);
+    volatile long long wide = (1ll << 61) + 1;
+    new (Pool{}) P[wide];
+    note(last == ~0ull);
+    return int(hash);
+}

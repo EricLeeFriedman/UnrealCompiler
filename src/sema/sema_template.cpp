@@ -3475,16 +3475,22 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             }
         }
         if (d.kind == DeclKind::FunctionTemplate && argc != 0) {
-            // (A constructor template whose own parameters rule the class's arguments out, "template <enable_if_t<
-            // is_allocator<A>::value, int> = 0> vector(size_type, const T&, const A&)", is no guide for them.)
+            // (A constructor template whose own parameters fail for that class, "template <enable_if_t<is_allocator<A>, int> = 0>
+            // list(size_type, const T&, const A&)", is no guide; nor one with a parameter an argument certainly does not convert to.)
             const Type mt = canonical_type(s, made);
             u32 def = 0;
             u32 member_inst = 0;
-            u32 taken = 0;
+            u32 deduced = 0;
             Why why = Why::None;
-            if (mt.kind == TypeKind::Record && class_pattern(s, mt.a, mt.d, &def, &member_inst, &why) && def == p->scopes.data[scope].owner &&
-                deduce_call(s, x, member_inst, nullptr, 0, args, argc, &taken) == 0) {
-                continue;
+            if (mt.kind == TypeKind::Record && class_pattern(s, mt.a, mt.d, &def, &member_inst, &why) && def == p->scopes.data[scope].owner) {
+                const int taken = deduce_call(s, x, member_inst, nullptr, 0, args, argc, &deduced);
+                const QualType type = taken == 1 ? decl_type(s, fn, deduced) : 0;
+                const Type it = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+                bool refused = taken == 0;
+                for (u32 i = 0; it.kind == TypeKind::Function && i < argc && i < it.c && !refused; ++i) {
+                    refused = !args[i].is_list && expr_converts(s, args[i], s->type_lists.data[it.b + i]) == 0;
+                }
+                if (refused) continue;
             }
         }
         // (The constructor's parameters as the class made has them, for which binds the arguments better.)

@@ -27,23 +27,22 @@ L3:
   catchret from %cp3 to label %L2
 L2:
   %t2 = sext i32 2 to i64
-  %t3 = mul i64 %t2, 4
-  %t4 = invoke ptr @"??$?_UUPool@@@@YAPEAX_KAEAUPool@@H@Z"(i64 %t3, ptr %v75, i32 3)
+  %t3 = invoke ptr @"??$?_UUPool@@@@YAPEAX_KAEAUPool@@H@Z"(i64 8, ptr %v75, i32 3)
           to label %L18 unwind label %L4
 L18:
   store i64 0, ptr %m0, align 8
   br label %L6
 L6:
-  %t5 = load i64, ptr %m0, align 8
-  %t6 = icmp ult i64 %t5, %t2
-  br i1 %t6, label %L7, label %L8
+  %t4 = load i64, ptr %m0, align 8
+  %t5 = icmp ult i64 %t4, 2
+  br i1 %t5, label %L7, label %L8
 L7:
-  %t7 = getelementptr inbounds [4 x i8], ptr %t4, i64 %t5
-  %t8 = invoke ptr @"??0W@@QEAA@XZ"(ptr %t7)
+  %t6 = getelementptr inbounds [4 x i8], ptr %t3, i64 %t4
+  %t7 = invoke ptr @"??0W@@QEAA@XZ"(ptr %t6)
           to label %L19 unwind label %L4
 L19:
-  %t9 = add i64 %t5, 1
-  store i64 %t9, ptr %m0, align 8
+  %t8 = add i64 %t4, 1
+  store i64 %t8, ptr %m0, align 8
   br label %L6
 L8:
   br label %L5
@@ -53,10 +52,10 @@ L9:
   %cp9 = catchpad within %cs4 [ptr @"??_R0H@8", i32 0, ptr null]
   catchret from %cp9 to label %L5
 L5:
-  %t10 = invoke ptr @"??$?2H@C@@SAPEAX_KH@Z"(i64 1, i32 4)
+  %t9 = invoke ptr @"??$?2H@C@@SAPEAX_KH@Z"(i64 1, i32 4)
           to label %L20 unwind label %L10
 L20:
-  %t11 = invoke ptr @"??0C@@QEAA@XZ"(ptr %t10)
+  %t10 = invoke ptr @"??0C@@QEAA@XZ"(ptr %t9)
           to label %L21 unwind label %L10
 L21:
   br label %L11
@@ -66,10 +65,10 @@ L12:
   %cp12 = catchpad within %cs10 [ptr @"??_R0H@8", i32 0, ptr null]
   catchret from %cp12 to label %L11
 L11:
-  %t12 = invoke ptr @"??$?2HN@M@@SAPEAX_KHN@Z"(i64 1, i32 1, double 0x4000000000000000)
+  %t11 = invoke ptr @"??$?2HN@M@@SAPEAX_KHN@Z"(i64 1, i32 1, double 0x4000000000000000)
           to label %L22 unwind label %L13
 L22:
-  %t13 = invoke ptr @"??0M@@QEAA@XZ"(ptr %t12)
+  %t12 = invoke ptr @"??0M@@QEAA@XZ"(ptr %t11)
           to label %L23 unwind label %L13
 L23:
   br label %L14
@@ -79,8 +78,8 @@ L15:
   %cp15 = catchpad within %cs13 [ptr @"??_R0H@8", i32 0, ptr null]
   catchret from %cp15 to label %L14
 L14:
-  %t14 = load i32, ptr @"?seen@@3HA", align 4
-  ret i32 %t14
+  %t13 = load i32, ptr @"?seen@@3HA", align 4
+  ret i32 %t13
 }
 
 define linkonce_odr dso_local ptr @"??$?2UPool@@@@YAPEAX_KAEAUPool@@H@Z"(i64 %a0, ptr %a1, i32 %a2) comdat {

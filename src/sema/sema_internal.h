@@ -1211,6 +1211,8 @@ bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
 // Whether the call at `node` names an allocation function by "operator new" and the like with no
 // declaration in sight, or none that takes these arguments: one every translation unit has.
 bool body_implicit_allocation(Typer* t, u32 node);
+// The array type that the New at `node` names with no bound of its own, "new A" of "using A = int[3]". 0 if it is not one.
+QualType body_new_array(Typer* t, u32 node);
 // Whether a function's declaration is written constexpr or consteval.
 bool function_is_constexpr(const Sema* s, u32 fn);
 // The closure whose function the Call at `node` calls: a lambda's object called, or that of a
@@ -1582,6 +1584,8 @@ bool conversion_binds_better(Sema* s, QualType cls, u32 a, u32 a_inst, u32 b, u3
 int value_conversion(Sema* s, QualType from, QualType to, bool direct, u32* fn, u32* inst, QualType* holder);
 // Whether `object`, of a class whose conversion functions are all known, is converted to `to`, a number, an enumeration or a pointer, by none.
 bool class_converts_to_no(Sema* s, const Expr& object, QualType to, bool direct);
+// The same as value_conversion, but 0 where two are as good or the one chosen is deleted too, and what the function gives in *value.
+int class_makes_value(Sema* s, const Expr& object, QualType to, bool direct, Expr* value);
 // Of the conversion functions to the type `found` gives in its class, "a.operator T()": the one an object with qualifiers `quals`,
 // an rvalue or not, calls. `found` itself where that is not decided here.
 u32 conversion_named(Sema* s, u32 found, u32 inst, u32 quals, bool rvalue);
@@ -1610,9 +1614,9 @@ enum class Bound : u8 {
 u32 class_converter(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too, Bound bound);
 bool class_conversion_deleted(Sema* s, QualType object, QualType to, bool explicit_too);
 // The constructor or conversion function that `value` is converted to `to` by, implicitly or, `explicit_too`, not: 0 where none is or it
-// is not told. `deleted`: it certainly is one declared "= delete", which may not be the one returned, or a constructor and a
-// conversion function make it alike.
-u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too, bool* deleted);
+// is not told. `deleted`: it certainly is one declared "= delete", which may not be the one returned.
+// `ambiguous`: a constructor and a conversion function take it, and neither is better.
+u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too, bool* deleted, bool* ambiguous);
 bool class_conversion_ambiguous(Sema* s, QualType from, QualType to);
 // Whether an object of a class is certainly converted to `to`, a number, an enumeration, a pointer or an lvalue reference to
 // one, by no best conversion function: two are equally good, or the best is of a base that the class has twice.

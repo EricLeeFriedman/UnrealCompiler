@@ -1534,8 +1534,9 @@ static bool converted_by_unusable(Sema* s, QualType from, QualType to, bool expl
     const Expr value = expr_of_declared(s, from, false);
     if (value.type == 0) return false;
     bool deleted = false;
-    const u32 maker = conversion_maker(s, value, to, explicit_too, &deleted);
-    if (deleted || maker == 0) return deleted;
+    bool ambiguous = false;
+    const u32 maker = conversion_maker(s, value, to, explicit_too, &deleted, &ambiguous);
+    if (deleted || maker == 0) return deleted || ambiguous;
     const u8 access = s->p->decls.data[maker].reserved & kDeclAccessMask;
     return s->access_inside == 0 && (access == kDeclPrivate || access == kDeclProtected);
 }
@@ -2694,6 +2695,7 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
 // initializer. (Unknown otherwise.)
 static Answer implicit_default_by_members_walk(Sema* s, u32 decl, u32 inst, Why* why);
 
+static bool class_end_refused(Sema* s, QualType type, bool outside);
 static Answer implicit_default_by_members(Sema* s, u32 decl, u32 inst, Why* why) {
     const u64 key = class_answer_key(s, kAskDefaultByMembers, decl, inst);
     if (const u64* known = class_answer(s, key)) return static_cast<Answer>((*known & 3) - 1);
@@ -2712,18 +2714,28 @@ static Answer implicit_default_by_members_walk(Sema* s, u32 decl, u32 inst, Why*
     const BaseSpec* bases = nullptr;
     u32 base_count = 0;
     if (!class_bases(s, def, env, &bases, &base_count, why)) result = Answer::Unknown;
-    for (u32 i = 0; i < base_count && result == Answer::Yes; ++i) {
+    for (u32 i = 0; i < base_count && result != Answer::No; ++i) {
         QualType base = type_record(s, tag_key(s, bases[i].decl), bases[i].inst);
+        // (An abstract class never makes its virtual bases, which delete nothing of it then, [class.default.ctor]/2.)
+        if (bases[i].is_virtual && class_is_abstract(s, type_record(s, decl, inst))) {
+            result = Answer::Unknown;
+            continue;
+        }
         Answer made = base != 0 ? class_value_init(s, base, canonical_type(s, base), Trait::IsConstructible, why, false) : Answer::Unknown;
         // (A base no constructor makes from no arguments deletes it: "B() = delete;".)
-        if (made == Answer::No) return Answer::No;
+        if (made == Answer::No || (base != 0 && class_end_refused(s, base, false))) return Answer::No;
         if (bases[i].is_virtual || made != Answer::Yes) result = Answer::Unknown;
     }
     for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& member = p->decls.data[c];
         if (member.kind == DeclKind::Class && (member.reserved & kClassAnonymousMember)) result = Answer::Unknown;
-        if (member.kind != DeclKind::Field || member.init != 0) continue;
+        if (member.kind != DeclKind::Field) continue;
         QualType type = decl_type(s, c, env);
+        // (One that cannot be ended deletes it too.)
+        QualType ended = type;
+        while (ended != 0 && !is_unresolved(s, ended) && canonical_type(s, ended).kind == TypeKind::Array) ended = canonical_type(s, ended).a;
+        if (ended != 0 && !is_unresolved(s, ended) && class_end_barred(s, ended, def)) return Answer::No;
+        if (member.init != 0) continue;
         if (type == 0 || is_unresolved(s, type)) {
             result = Answer::Unknown;
             continue;
@@ -3836,6 +3848,8 @@ static bool class_end_refused(Sema* s, QualType type, bool outside) {
     u32 facts = 0;
     Why why = Why::None;
     if (c.kind != TypeKind::Record || !class_facts(s, c.a, c.d, &facts, &why, 0)) return false;
+    // (An abstract class's own destructor is not deleted by a virtual base's, which it never ends, [class.dtor]/7: not told then.)
+    if ((facts & kClassDeletedDtor) && (facts & kClassVirtualBases) && class_is_abstract(s, canonical(s, type) & ~kQualMask)) return false;
     return (facts & kClassDeletedDtor) != 0 || (outside && (facts & (kClassPrivateDtor | kClassProtectedDtor)) != 0);
 }
 

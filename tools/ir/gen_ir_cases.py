@@ -83,6 +83,8 @@ HOST_DIFFERENCES = {
     "a_template_placement_delete_frees_when_a_constructor_throws": "catching needs the Windows runtime",
     "destructors_nobody_wrote_and_virtual_bases_when_one_throws": "catching needs the Windows runtime",
     "destructors_run_as_an_exception_passes": "catching needs the Windows runtime",
+    "leaving_a_handler_ends_the_exception_before_what_was_alive_around_it": "catching needs the Windows runtime",
+    "exceptions_of_destructors_go_on_from_around_the_try_that_is_left": "catching needs the Windows runtime",
     "a_static_variable_made_beside_a_structured_try": "structured exceptions are Windows'",
     "finally_blocks_and_the_exception_code": "structured exceptions are Windows'",
     "finally_blocks_in_lambdas_nests_and_templates": "structured exceptions are Windows'",

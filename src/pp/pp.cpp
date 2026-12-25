@@ -1280,7 +1280,14 @@ int expand_feature_query(Pp* pp, const PpToken& name, u32 builtin, PpToken* out)
             if (length + t.length <= sizeof(text)) length += write_spelling(pp, t, text + length);
         }
         Str asked = {text, length};
-        if (!pp_feature_lookup(builtin, asked, &value)) {
+        // (Exceptions and RTTI are as this compile has them, which its macros say: clang's answer to these two
+        // is its flags'.)
+        const bool of_flags = (builtin == kPpName_has_feature || builtin == kPpName_has_extension) &&
+                              (str_eq(asked, str_lit("cxx_exceptions")) || str_eq(asked, str_lit("cxx_rtti")));
+        if (of_flags) {
+            const Str macro = str_eq(asked, str_lit("cxx_rtti")) ? str_lit("__cpp_rtti") : str_lit("__cpp_exceptions");
+            value = pp_is_macro(pp, strtab_intern(&pp->session->idents, macro).value) ? 1 : 0;
+        } else if (!pp_feature_lookup(builtin, asked, &value)) {
             PpUnknownQuery unknown = {builtin, push_str(&pp->misc, asked)};
             pp->unknown_queries.push(unknown);
         }

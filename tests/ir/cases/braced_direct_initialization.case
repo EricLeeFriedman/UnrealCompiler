@@ -1,0 +1,54 @@
+// Braces that make no temporary: "T x({a, b})" where a copy constructor is chosen for them, "x = {x}" of an implicit
+// copy assignment, and a constructor from a std::initializer_list the class inherits, which finishes the derived class.
+namespace std {
+template <class E> struct initializer_list {
+    const E* a;
+    const E* b;
+    unsigned long long size() const { return b - a; }
+};
+}
+struct C {
+    int v;
+    int copies;
+    C() : v(3), copies(0) {}
+    C(int x, int y) : v(x * 10 + y), copies(0) {}
+    C(const C& o) : v(o.v), copies(o.copies + 1) {}
+};
+struct B {
+    int v;
+    B(std::initializer_list<int> l) : v(static_cast<int>(l.size())) {}
+};
+struct D : B {
+    int w = 7;
+    using B::B;
+};
+
+struct E : C {};
+static int made = 0;
+struct M {
+    int v;
+    M(int x) : v(x) {}
+    M(const M& o) : v(o.v) { made = made * 10 + 1; }
+    M(M&& o) : v(o.v) { made = made * 10 + 2; }
+    ~M() { made = made * 10 + 3; }
+};
+
+int run() {
+    C a({});
+    C b({1, 2});
+    b = {b};
+    D x = {1, 2};
+    D y{3};
+    D z({1, 2, 3});
+    int r = a.v * 100 + a.copies * 10 + b.v + b.copies * 1000;
+    E e;
+    C from_derived({e});
+    b = {e};
+    {
+        M one({M(4)});
+        M other({one});
+        r += one.v + other.v;
+    }
+    r += from_derived.copies * 7 + b.copies * 11 + made * 100;
+    return r * 1000 + x.v * 100 + x.w + y.v + y.w * 10 + z.v;
+}

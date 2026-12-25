@@ -11,33 +11,33 @@ L0:
   %v28 = alloca i32, align 4
   %v29 = alloca ptr, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v23, i8 0, i64 32, i1 false)
+  %t0 = sext i32 6 to i64
   store ptr %v23, ptr %v24, align 8
   store i32 0, ptr %v25, align 4
   br label %L1
 L1:
-  %t0 = load i32, ptr %v25, align 4
-  %t1 = icmp slt i32 %t0, 6
-  br i1 %t1, label %L2, label %L4
+  %t1 = load i32, ptr %v25, align 4
+  %t2 = icmp slt i32 %t1, 6
+  br i1 %t2, label %L2, label %L4
 L2:
-  %t2 = load i32, ptr %v25, align 4
-  %t3 = mul nsw i32 %t2, 3
-  %t4 = load ptr, ptr %v24, align 8
-  %t5 = load i32, ptr %v25, align 4
-  %t6 = sext i32 %t5 to i64
-  %t7 = mul i64 %t6, 4
-  %t8 = getelementptr inbounds i8, ptr %t4, i64 %t7
-  store i32 %t3, ptr %t8, align 4
+  %t3 = load i32, ptr %v25, align 4
+  %t4 = mul nsw i32 %t3, 3
+  %t5 = load ptr, ptr %v24, align 8
+  %t6 = load i32, ptr %v25, align 4
+  %t7 = sext i32 %t6 to i64
+  %t8 = mul i64 %t7, 4
+  %t9 = getelementptr inbounds i8, ptr %t5, i64 %t8
+  store i32 %t4, ptr %t9, align 4
   br label %L3
 L3:
-  %t9 = load i32, ptr %v25, align 4
-  %t10 = add nsw i32 %t9, 1
-  store i32 %t10, ptr %v25, align 4
+  %t10 = load i32, ptr %v25, align 4
+  %t11 = add nsw i32 %t10, 1
+  store i32 %t11, ptr %v25, align 4
   br label %L1
 L4:
   call void @llvm.memset.p0.i64(ptr align 8 %v26, i8 0, i64 72, i1 false)
-  %t11 = sext i32 5 to i64
-  %t12 = mul i64 %t11, 2
-  %t13 = call ptr @"??_U@YAPEAX_KAEAUArena@@@Z"(i64 %t12, ptr %v26)
+  %t12 = sext i32 5 to i64
+  %t13 = call ptr @"??_U@YAPEAX_KAEAUArena@@@Z"(i64 10, ptr %v26)
   store ptr %t13, ptr %v27, align 8
   %t14 = load ptr, ptr %v27, align 8
   %t15 = sext i32 4 to i64

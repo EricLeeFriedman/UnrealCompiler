@@ -1,0 +1,43 @@
+// The representation of a pointer to a member is settled where one is first needed whole: the general one if its class is only declared there.
+// What only names such a type (a typedef, a declaration, a pointer to one) settles nothing.
+struct B0 { int x; };
+#define DEF(N) struct N : B0 {};
+struct F1; struct T1 { int (F1::*f)(int); int F1::*d; }; DEF(F1)
+struct F2; typedef int F2::*P2; DEF(F2)
+struct F3; typedef int F3::*P3; P3 v3; DEF(F3)
+struct F4; extern int F4::*v4; DEF(F4)
+struct F5; int F5::*g5(int F5::*); DEF(F5)
+struct F6; int g6(int F6::*p) { return sizeof(p); } DEF(F6)
+struct F7; const int s7 = sizeof(int F7::*); DEF(F7)
+struct F8; struct T8 { int F8::*g(); static int F8::*s; }; DEF(F8)
+struct F9; int F9::*g9() { return 0; } DEF(F9)
+struct F10; int F10::* *p10; DEF(F10)
+struct F11; struct T11 { int F11::*a[2]; }; DEF(F11)
+struct F12; using P12 = int (F12::*)(); struct T12 { P12 p; }; DEF(F12)
+struct F15; void f15() { int F15::*p = 0; (void)p; } DEF(F15)
+struct F16; bool b16 = (int F16::*)0 == 0; DEF(F16)
+struct F18; template<class T> struct V18 { int T::*m; }; V18<F18>* v18; DEF(F18)
+struct F19; template<class T> int t19() { int T::*m = 0; return sizeof(m); } int c19() { return t19<F19>(); } DEF(F19)
+struct F20; extern P2 zz; struct T20 { struct In { int F20::*d; }; }; DEF(F20)
+struct F21; template<class T> struct V21 { int F21::*m; }; DEF(F21) 
+struct F22; union U22 { int F22::*d; }; DEF(F22)
+struct F23; typedef void (*P23)(int F23::*); P23 q23; DEF(F23)
+struct F24; auto l24 = [](int F24::*p) { return 1; }; DEF(F24)
+struct F25; int d25(int F25::*p = 0); DEF(F25)
+struct F26; struct T26 { int F26::*d = nullptr; int g() { return d == nullptr; } }; DEF(F26)
+struct F27; namespace n27 { int F27::*v; } DEF(F27)
+struct F28; struct T28 { int g() { int F28::*p = 0; return p == 0; } }; DEF(F28)
+struct F29 { struct I; int I::*d; struct I : B0 {}; };
+struct F30; extern int F30::*a30[]; DEF(F30)
+struct F31; struct T31 { int F31::*&r; }; DEF(F31)
+struct F32; int F32::* const c32 = 0; struct F32 : B0 { int F32::*m; };
+struct F33; int c33(...) { return 0; } int g33() { return c33((int F33::*)0); } DEF(F33)
+struct F34 { int F34::*d; };
+class F35; typedef void (F35::*M35)(int); class F35 : B0 { M35 m; void z(); };
+template<class C> constexpr bool general = sizeof(int C::*) == 12 && sizeof(int (C::*)()) == 24;
+template<class C> constexpr bool own = sizeof(int C::*) == 4 && sizeof(int (C::*)()) == 8;
+int run() {
+    if (!(general<F1> && general<F3> && general<F6> && general<F7> && general<F9> && general<F11> && general<F12> && general<F15> && general<F16> && general<F20> && general<F21> && general<F22> && general<F24> && general<F25> && general<F26> && general<F27> && general<F28> && general<F29::I> && general<F30> && general<F32> && general<F33>)) return 1;
+    if (!(own<F2> && own<F4> && own<F5> && own<F8> && own<F10> && own<F18> && own<F19> && own<F23> && own<F31> && own<F34> && own<F35>)) return 2;
+    return sizeof(T1) == 40 && sizeof(T11) == 24 && sizeof(T12) == 24 && sizeof(V21<int>) == 12 ? 0 : 3;
+}

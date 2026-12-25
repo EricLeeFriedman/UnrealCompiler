@@ -9754,6 +9754,71 @@ static bool casts_to_temporary(Emit* e, u32 node) {
     return operand.type != 0 && static_cast_makes_temporary(e, node, canonical(e->s, operand.type) & ~kQualMask, typed);
 }
 
+static bool similar_pointers(Sema* s, QualType a, QualType b);
+
+// What a cast to a reference type gives a reference to.
+enum class CastTo : u8 {
+    Operand,    // the operand, or its part; or a cast that is not judged here
+    Returned,   // what the operand's conversion function refers to
+    Temporary,  // a temporary, made by a constructor or a conversion
+};
+
+// What "static_cast<R>(x)", "(R)x" or "R(x)" at `node` of a reference type R refers to, x being the expression at `given`. The last
+// two are a static_cast wherever that can be written ([expr.cast]/4), so an object is not read as one of another class
+// where R can be bound to what it converts to.
+static CastTo cast_refers_to(Emit* e, u32 node, u32 given, const Expr& typed) {
+    Sema* s = e->s;
+    const Node& n = s->p->nodes.data[node];
+    if (n.kind == NodeKind::NamedCast ? kw_at(s, n.tok) != Kw::static_cast_ : n.kind != NodeKind::CStyleCast && n.kind != NodeKind::Construct) return CastTo::Operand;
+    if (typed.type == 0 || typed.category == kPrvalue || is_unresolved(s, typed.type)) return CastTo::Operand;
+    const Expr operand = body_expr(&e->typer, given);
+    if (operand.type == 0 || is_unresolved(s, operand.type)) return CastTo::Operand;
+    const QualType from = canonical(s, operand.type) & ~kQualMask;
+    const QualType to = canonical(s, typed.type) & ~kQualMask;
+    if (from == to) return CastTo::Operand;
+    if (static_cast_makes_temporary(e, node, from, typed)) return CastTo::Temporary;
+    const Type fc = canonical_type(s, from);
+    const Type tc = canonical_type(s, to);
+    const bool of_object = fc.kind == TypeKind::Record;
+    const bool to_object = tc.kind == TypeKind::Record;
+    if ((!of_object && !to_object) || tc.kind == TypeKind::Array || tc.kind == TypeKind::Function || tc.kind == TypeKind::Closure) return CastTo::Operand;
+    if (of_object && to_object) {
+        bool derived = false;
+        Why why = Why::None;
+        if (!is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &derived, &why, 0) || derived) return CastTo::Operand;
+        if (!is_base_of(s, Entity{fc.a, fc.d}, Entity{tc.a, tc.d}, &derived, &why, 0) || derived) return CastTo::Operand;
+    }
+    const u32 quals = qt_quals(canonical(s, typed.type));
+    const bool takes_temporary = typed.category == kXvalue || (quals & (kQualConst | kQualVolatile)) == kQualConst;
+    if (of_object) {
+        const QualType object = type_reference(s, canonical(s, operand.type), operand.category != kLvalue);
+        u32 inst = 0;
+        u32 fn = 0;
+        QualType holder = 0;
+        if (!to_object) {
+            const int told = value_conversion(s, object, type_reference(s, typed.type, typed.category == kXvalue), true, &fn, &inst, &holder);
+            if (told == 0) return CastTo::Operand;
+            if (told != 1) fn = class_conversion_to(s, object, to, &inst, true);
+        } else if (takes_temporary) {
+            fn = class_converter(s, object, to, &inst, true, typed.category == kXvalue ? Bound::RRef : Bound::LRef);
+        } else {
+            fn = class_conversion_to(s, object, to, &inst, true);
+        }
+        if (fn == 0 && to_object) fn = class_conversion_to_base(s, from, to, (canonical(s, operand.type) & kQualConst) != 0, &inst);
+        const Type returned = fn != 0 ? canonical_type(s, conversion_target(s, fn, inst)) : Type{};
+        if (returned.kind == TypeKind::LValueRef || returned.kind == TypeKind::RValueRef) {
+            // (Not one to a const object for a reference to one that is not, nor one of the other kind.)
+            const QualType referred = canonical(s, returned.a);
+            const bool same = (referred & ~kQualMask) == to || (to_object && canonical_type(s, referred).kind == TypeKind::Record) || similar_pointers(s, referred & ~kQualMask, to);
+            const bool kind = (returned.kind == TypeKind::RValueRef) == (typed.category == kXvalue) || (returned.kind == TypeKind::RValueRef && takes_temporary);
+            if (same && kind && (qt_quals(referred) & ~quals) == 0) return CastTo::Returned;
+        }
+        if (fn != 0) return takes_temporary ? CastTo::Temporary : CastTo::Operand;
+        if (!to_object) return CastTo::Operand;
+    }
+    return takes_temporary && expr_converts(s, operand, to) == 1 ? CastTo::Temporary : CastTo::Operand;
+}
+
 // "f<A>" as a value: the function semantic analysis chose for it, by its address.
 static Val template_id_address(Emit* e, u32 node) {
     u32 fn = 0;
@@ -12104,7 +12169,8 @@ static bool lambda_for_pointer(Emit* e, u32 node, QualType referred) {
 // for an object of a class, what its conversion function gives: the object a reference it
 // returns refers to ("operator double&()"), or else the value it returns ("operator double()"
 // for a "const double&", [dcl.init.ref]/5.4.1), again for a temporary.
-Val referent_for(Emit* e, Val v, QualType reference) {
+// (`direct`: a cast to it, which explicit conversion functions make too.)
+Val referent_for(Emit* e, Val v, QualType reference, bool direct = false) {
     Sema* s = e->s;
     if (e->why != nullptr) return Val{};
     const QualType referred = canonical_type(s, reference).a;
@@ -12118,7 +12184,7 @@ Val referent_for(Emit* e, Val v, QualType reference) {
     u32 inst = 0;
     u32 fn = 0;
     QualType in_class = 0;
-    if (value_conversion(s, type_reference(s, canonical(s, v.type), v.rvalue), reference, false, &fn, &inst, &in_class) != 1) fn = class_conversion_to(s, object_type(s, v), to, &inst, false);
+    if (value_conversion(s, type_reference(s, canonical(s, v.type), v.rvalue), reference, direct, &fn, &inst, &in_class) != 1) fn = class_conversion_to(s, object_type(s, v), to, &inst, direct);
     QualType returned = fn != 0 ? conversion_target(s, fn, inst) : 0;
     if (returned != 0 && !is_unresolved(s, returned) && is_reference(s, returned)) {
         QualType returned_to = canonical(s, canonical_type(s, returned).a) & ~kQualMask;
@@ -12138,7 +12204,7 @@ Val referent_for(Emit* e, Val v, QualType reference) {
         if (e->why != nullptr) return Val{};
         return convert(e, made.is_lvalue ? load(e, made) : made, to, false);
     }
-    return through_conversion_to(e, v, to, v.rvalue, false);
+    return through_conversion_to(e, v, to, v.rvalue, direct);
 }
 
 // What "++x" or "x += y" changes: the operand `node`, or for an object of a class what its conversion function to a reference gives.
@@ -18757,19 +18823,41 @@ static u32 extended_operand(Emit* e, u32 init) {
         if (typed.type == 0) return init;
         if (typed.category == kPrvalue) return node;
         if (n.kind == NodeKind::Member) {
-            if (n.op == static_cast<u16>(Tok::Arrow) || typed.category != kXvalue) return 0;
+            if (n.op == static_cast<u16>(Tok::Arrow)) return 0;
+            if (typed.category != kXvalue) {
+                // (A member of "static_cast<const T&>(x)", an lvalue: its own, not a static one or what a reference refers to.)
+                u32 decl = 0;
+                u32 inst = 0;
+                if (body_expr(&e->typer, n.first).category != kLvalue || !body_member(&e->typer, node, &decl, &inst) || decl == 0) return 0;
+                if (p->decls.data[decl].kind != DeclKind::Field) return 0;
+                const QualType declared = decl_type(e->s, decl, inst);
+                if (declared == 0 || is_unresolved(e->s, declared) || is_reference(e->s, declared)) return 0;
+            }
+            node = n.first;
+        } else if (n.kind == NodeKind::Binary && typed.category == kLvalue && static_cast<Tok>(n.op) == Tok::PeriodStar) {
             node = n.first;
         } else if (n.kind == NodeKind::Subscript) {
-            if (typed.category != kXvalue) return 0;
             const Expr array = body_expr(&e->typer, n.first);
-            if (array.type == 0 || canonical_type(e->s, array.type).kind != TypeKind::Array) return init;
+            if (array.type == 0 || canonical_type(e->s, array.type).kind != TypeKind::Array) return typed.category == kXvalue ? init : 0;
             node = n.first;
         } else if (n.kind == NodeKind::NamedCast) {
             const Kw kw = kw_at(e->s, n.tok);
             if (kw != Kw::static_cast_ && kw != Kw::const_cast_) return init;
+            const CastTo refers = cast_refers_to(e, node, n.last, typed);
+            if (refers != CastTo::Operand) return refers == CastTo::Temporary && canonical_type(e->s, typed.type).kind == TypeKind::Record ? node : 0;
             node = n.last;
-        } else if (n.kind == NodeKind::CStyleCast || n.kind == NodeKind::Comma) {
+        } else if (n.kind == NodeKind::CStyleCast) {
+            const CastTo refers = cast_refers_to(e, node, n.last, typed);
+            if (refers != CastTo::Operand) return refers == CastTo::Temporary && canonical_type(e->s, typed.type).kind == TypeKind::Record ? node : 0;
             node = n.last;
+        } else if (n.kind == NodeKind::Comma) {
+            node = n.last;
+        } else if (n.kind == NodeKind::Conditional && typed.category == kLvalue) {
+            // ("c ? static_cast<const T&>(x) : t": the temporary, where it was made.)
+            for (u32 arm = p->nodes.data[n.first].next; arm != 0; arm = p->nodes.data[arm].next) {
+                if (extended_operand(e, arm) != 0) return init;
+            }
+            return 0;
         } else {
             return typed.category == kLvalue || n.kind == NodeKind::Call ? 0 : init;
         }
@@ -20563,7 +20651,9 @@ Val cast_expr(Emit* e, u32 node) {
         push_temp(e, made.text, typed.type & ~kQualMask);
         return made;
     }
-    if (typed.category != kPrvalue && n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_ && canonical_type(s, typed.type).kind == TypeKind::Record &&
+    // (A C cast that a static_cast makes by a conversion is that static_cast.)
+    const bool by_static_cast = typed.category != kPrvalue && (n.kind == NodeKind::NamedCast ? kw_at(s, n.tok) == Kw::static_cast_ : cast_refers_to(e, node, operand_node, typed) != CastTo::Operand);
+    if (by_static_cast && canonical_type(s, typed.type).kind == TypeKind::Record &&
         (typed.category == kXvalue || (qt_quals(canonical(s, typed.type)) & kQualConst))) {
         // "static_cast<const S&>(0)" of something that is not an object of a class: a temporary of
         // the class made from it, as "const S& r(0);" binds.
@@ -20582,7 +20672,7 @@ Val cast_expr(Emit* e, u32 node) {
             return made;
         }
     }
-    if (typed.category != kPrvalue && n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_) {
+    if (by_static_cast) {
         // "static_cast<const T&>(p)" of an object of a class T is not related to: a temporary T
         // made from it, as "const T& t(p);" binds ([expr.static.cast]/4).
         Expr operand = body_expr(&e->typer, operand_node);
@@ -20617,13 +20707,15 @@ Val cast_expr(Emit* e, u32 node) {
             if (!related) {
                 Str holder = converted_for_reference(e, operand_node, to, typed.category == kXvalue, true);
                 if (e->why != nullptr) return Val{};
-                if (holder.len == 0) return fail(e, "a cast to a reference to a class that is not a base");
-                Val v = {};
-                v.text = holder;
-                v.type = typed.type;
-                v.scalar = scalar_of(s, typed.type);
-                v.is_lvalue = true;
-                return v;
+                // (None: a conversion function gives an object of a derived class, below.)
+                if (holder.len != 0) {
+                    Val v = {};
+                    v.text = holder;
+                    v.type = typed.type;
+                    v.scalar = scalar_of(s, typed.type);
+                    v.is_lvalue = true;
+                    return v;
+                }
             }
         }
     }
@@ -20703,34 +20795,40 @@ Val cast_expr(Emit* e, u32 node) {
                     ensure_block(e);
                     v.text = temp_name(e);
                     putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 -%llu\n", S(v.text), S(object.text), static_cast<unsigned long long>(offset));
-                } else if (named && kw_at(s, n.tok) == Kw::static_cast_) {
+                } else if (by_static_cast) {
                     // An object of a class with a conversion function that returns a reference to
-                    // the class: what it returns, "static_cast<T&>(wrapper)" by "operator T&()".
+                    // the class or one derived from it: what it returns, "static_cast<T&>(wrapper)" by "operator T&()".
                     u32 converter_inst = 0;
                     u32 converter = class_conversion_to(s, object_type(s, object), to, &converter_inst, true);
+                    if (converter == 0) converter = class_conversion_to_base(s, from, to, (canonical(s, object.type) & kQualConst) != 0, &converter_inst);
                     QualType target = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
-                    if (target == 0 || !is_reference(s, target) || (canonical(s, canonical_type(s, target).a) & ~kQualMask) != to) {
-                        return fail(e, "a cast to a reference to a class that is not a base");
-                    }
+                    if (target == 0 || !is_reference(s, target)) return fail(e, "a cast to a reference to a class that is not a base");
                     Val made = call_given(e, 0, converter, converter_inst, target, &object, 1, Str{});
                     if (e->why != nullptr) return Val{};
-                    v.text = made.text;
+                    made.type = canonical(s, canonical_type(s, target).a);
+                    v.text = reference_to(e, made, to);
+                    if (e->why != nullptr) return Val{};
                 } else if (named && kw_at(s, n.tok) != Kw::reinterpret_cast_) {
                     return fail(e, "a cast to a reference to a class that is not a base");
                 }
                 // (Otherwise "(T&)x" and reinterpret_cast: the same bytes, taken for a T.)
-            } else if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_) {
+            } else if (by_static_cast) {
                 // An object of a class with a conversion function that returns a reference to
                 // one of the type ("static_cast<T*&>(ObjectPtr)", by "explicit operator T*&()"):
-                // what it returns.
-                u32 converter_inst = 0;
-                u32 converter = canonical_type(s, from).kind == TypeKind::Record ? class_conversion_to(s, object_type(s, object), to, &converter_inst, true) : 0;
-                QualType target = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
-                if (target == 0 || !is_reference(s, target) || (canonical(s, canonical_type(s, target).a) & ~kQualMask) != to) {
+                // what it returns; or of one that returns a value: a temporary of the type.
+                if (canonical_type(s, from).kind != TypeKind::Record) return fail(e, "a static_cast to a reference to another type");
+                Val made = referent_for(e, object, type_reference(s, typed.type, typed.category == kXvalue), true);
+                if (e->why != nullptr) return Val{};
+                if (!made.is_lvalue) {
+                    if (typed.category != kXvalue && !(qt_quals(canonical(s, typed.type)) & kQualConst)) return fail(e, "a static_cast to a reference to another type");
+                    made = convert(e, made, to, true);
+                    if (e->why != nullptr) return Val{};
+                    const Str holder = temp_slot(e, scalar_size(made.scalar), variable_align(made.scalar));
+                    store(e, made, holder);
+                    made.text = holder;
+                } else if (canonical_type(s, made.type).kind == TypeKind::Record) {
                     return fail(e, "a static_cast to a reference to another type");
                 }
-                Val made = call_given(e, 0, converter, converter_inst, target, &object, 1, Str{});
-                if (e->why != nullptr) return Val{};
                 v.text = made.text;
             }
         }
@@ -34630,6 +34728,18 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         QualType referred = canonical(s, canonical_type(s, held).a) & ~kQualMask;
         const Node& in = p->nodes.data[init];
         u32 single = (in.kind == NodeKind::ParenInit || in.kind == NodeKind::InitList) && in.first != 0 && in.first == in.last ? in.first : init;
+        // ("const T& r = (const T&)x;" of an object of another class: the temporary is a T made of x.)
+        bool made_by_cast = false;
+        if (in.kind != NodeKind::InitList && canonical_type(s, referred).kind == TypeKind::Record) {
+            u32 cast = single;
+            while (p->nodes.data[cast].kind == NodeKind::Paren && p->nodes.data[cast].first != 0) cast = p->nodes.data[cast].first;
+            const Node& written = p->nodes.data[cast];
+            if (written.kind == NodeKind::CStyleCast || written.kind == NodeKind::NamedCast) {
+                const Expr to = body_expr(&e->typer, cast);
+                made_by_cast = to.type != 0 && !is_unresolved(s, to.type) && (canonical(s, to.type) & ~kQualMask) == referred && cast_refers_to(e, cast, written.last, to) == CastTo::Temporary;
+                if (made_by_cast) single = written.last;
+            }
+        }
         Expr typed = in.kind == NodeKind::InitList && single == init ? Expr{} : body_expr(&e->typer, single);
         QualType from = canonical(s, typed.type) & ~kQualMask;
         u64 offset = 0;
@@ -34677,7 +34787,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
                 if (e->why == nullptr && !referent.is_lvalue) fail(e, "a reference of a namespace bound to a temporary");
                 bound = reference_to(e, referent, referred);
             }
-        } else if (typed.type != 0 && canonical_type(s, from).kind == TypeKind::Record && from != referred) {
+        } else if (!made_by_cast && typed.type != 0 && canonical_type(s, from).kind == TypeKind::Record && from != referred) {
             // "const Base& r = make_derived();": the temporary is the whole object, of its own class,
             // which is what is ended with the program, and the reference is bound to its base.
             u64 base_at = 0;

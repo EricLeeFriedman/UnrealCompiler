@@ -1,0 +1,45 @@
+template <bool B, class T> struct EnIf {};
+template <class T> struct EnIf<true, T> { using type = T; };
+struct Name { int n; };
+struct Str { int len; Str(int l = 0) : len(l) {} Str(const Str& o) : len(o.len) {} ~Str() { len = -1; } };
+struct Val { char op = 5; Str saved; Str expanded; Val() {} Val(const Str& s) : saved(s.len * 10), expanded(s) {} int get() const { return op * 1000 + saved.len + expanded.len; } };
+struct Parts {};
+struct Other {};
+template <class K, class V> struct Stor {
+    K Key;
+    V Value;
+    Stor() {}
+    template <class A, class B> Stor(Parts, A&& a, B&& b) : Key(static_cast<A&&>(a)), Value(static_cast<B&&>(b)) {}
+    template <class O> Stor(Other, O&& o) : Key(static_cast<O&&>(o).Key), Value(static_cast<O&&>(o).Value) {}
+};
+template <class... Ts> struct Tup : Stor<Ts...> {
+    Tup() = default;
+    Tup(Tup&&) = default;
+    Tup(const Tup&) = default;
+    template <class... As, typename EnIf<sizeof...(As) == sizeof...(Ts) && (sizeof...(As) > 1), int>::type = 0> Tup(As&&... as) : Stor<Ts...>(Parts(), static_cast<As&&>(as)...) {}
+    template <class... Os, typename EnIf<sizeof...(Os) == sizeof...(Ts) && !(__is_same(Os, Ts) && ...), int>::type = 0> Tup(Tup<Os...>&& o) : Stor<Ts...>(Other(), static_cast<Tup<Os...>&&>(o)) {}
+    template <class... Os, typename EnIf<sizeof...(Os) == sizeof...(Ts) && !(__is_same(Os, Ts) && ...), int>::type = 0> Tup(const Tup<Os...>& o) : Stor<Ts...>(Other(), o) {}
+};
+using P = Tup<Name, Str>;
+using Q = Tup<Name, Val>;
+struct Map {
+    int Add(const Q& e) { return e.Value.get() * 2 + e.Key.n; }
+    int Add(Q&& e) { return e.Value.get() + e.Key.n; }
+};
+int byv(Q q) { return q.Value.get(); }
+Q ret(const P& p) { return p; }
+int run() {
+    P p;
+    p.Key.n = 4;
+    p.Value.len = 6;
+    Map m;
+    int bad = 0;
+    if (m.Add(p) != 5070) bad |= 1;
+    if (m.Add(static_cast<P&&>(p)) != 5070) bad |= 2;
+    if (byv(p) != 5066) bad |= 4;
+    if (ret(p).Value.get() != 5066) bad |= 8;
+    Q q;
+    const Q& z = p.Key.n == 4 ? static_cast<const Q&>(p) : q;
+    if (z.Value.get() != 5066) bad |= 16;
+    return bad;
+}

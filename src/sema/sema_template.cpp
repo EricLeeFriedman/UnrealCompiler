@@ -754,6 +754,21 @@ static bool constexpr_pointer_arg(Sema* s, u32 decl, TArg* out) {
     return true;
 }
 
+// The pointer to what `given`, the variable, element or member a reference parameter was given, names: as
+// "&x", "&om.y" and "&arr[0]" (which is "arr") are given.
+static TArg address_of_given(Sema* s, const TArg& given) {
+    TArg out = given;
+    out.type = type_pointer(s, canonical(s, given.type));
+    if (given.reserved == kArgSubobject) {
+        const u32 head = static_cast<u32>(given.value);
+        if (s->targs.data[head].reserved2 == 1 && s->targs.data[head + 3].reserved2 == 0 && s->targs.data[head + 3].value == 0) {
+            out.reserved = kArgVariable;
+            out.value = s->targs.data[head].value;
+        }
+    }
+    return out;
+}
+
 // A kArgSubobject given to template value parameter `param` of type `type`, as variable_arg takes a variable.
 static bool subobject_variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, QualType type, const TArg& in, TArg* out, Why* why) {
     *out = in;
@@ -766,7 +781,9 @@ static bool subobject_variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, con
     }
     const bool known = type != 0 && !is_unresolved(s, type);
     const bool array = !pointer && canonical_type(s, held).kind == TypeKind::Array;
-    if (known && canonical_type(s, type).kind == TypeKind::Pointer) {
+    // ("template <auto P>" given an array that is a member or an element decays as any array does.)
+    if (array && (!known || canonical_type(s, type).kind == TypeKind::Pointer)) type = known ? type : type_pointer(s, canonical(s, canonical_type(s, held).a));
+    if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Pointer) {
         if (!pointer && !array) {
             *why = Why::Substitution;
             return false;
@@ -804,11 +821,38 @@ static bool subobject_variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, con
     return convert_arg(s, tmpl, parent, param, bound, count, arg_of_value(s, v), out, why);
 }
 
+// A constant that is a pointer to a member function, "constexpr void (C::*F)() = &C::f;", given by
+// name: the function its initializer names, which the evaluator does not hold.
+static bool member_function_variable_arg(Sema* s, const TArg& in, TArg* out) {
+    const Parser* p = s->p;
+    const Type held = canonical_type(s, in.type);
+    const QualType value = held.kind == TypeKind::LValueRef ? held.a : in.type;
+    const Type member = canonical_type(s, value);
+    if (member.kind != TypeKind::MemberPointer || !(qt_quals(canonical(s, value)) & kQualConst) || canonical_type(s, member.a).kind != TypeKind::Function) return false;
+    const u32 var = static_cast<u32>(in.value);
+    const Decl& d = p->decls.data[var];
+    if (d.kind != DeclKind::Var || d.init == 0) return false;
+    u32 init = d.init;
+    const Node& n = p->nodes.data[init];
+    if (n.kind == NodeKind::InitList && n.first != 0 && p->nodes.data[n.first].next == 0) init = n.first;
+    if (!function_address_to(s, init, Env{static_cast<u32>(in.value >> 32), var}, canonical(s, member.a) & ~kQualMask, out, 0) || out->kind != ArgKind::Value ||
+        out->reserved != kArgFunction) {
+        return false;
+    }
+    // (The variable's type: "int (D::*F)() const = &B::g" holds B's function as a pointer into D.)
+    out->type = canonical(s, value) & ~kQualMask;
+    return true;
+}
+
 // A variable given to template value parameter `param` of type `type` (a kArgVariable): itself
 // for a reference or a pointer ("template <int* P>" given an array, "&a[0]"); for anything else
 // its value, as the expression that names it has.
 static bool variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, QualType type, const TArg& in, TArg* out, Why* why) {
     *out = in;
+    TArg function = {};
+    if (!declared_reference(s, param, type) && member_function_variable_arg(s, in, &function)) {
+        return convert_arg(s, tmpl, parent, param, bound, count, function, out, why);
+    }
     bool pointer = canonical_type(s, in.type).kind == TypeKind::Pointer;
     if (declared_reference(s, param, type)) {
         if (pointer) *out = dependent_arg(Why::Constant);  // (a reference to a pointer: not held)
@@ -7789,6 +7833,14 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             if (&operand != &address && operand.kind == NodeKind::Name && operand.ref != 0 && p->decls.data[operand.ref].kind == DeclKind::TemplateValueParam &&
                 operand.extra == operand.tok && find_binding(s, env.inst, operand.ref, &given) && given.kind == ArgKind::Value && given.reserved == kArgObject) {
                 *out = given;
+                return true;
+            }
+            // ("&R" of a parameter that is a reference: the address of what it was given.)
+            if (&operand != &address && operand.kind == NodeKind::Name && operand.ref != 0 && p->decls.data[operand.ref].kind == DeclKind::TemplateValueParam &&
+                operand.extra == operand.tok && find_binding(s, env.inst, operand.ref, &given) && given.kind == ArgKind::Value &&
+                (given.reserved == kArgVariable || given.reserved == kArgSubobject) && canonical_type(s, given.type).kind != TypeKind::Pointer &&
+                canonical_type(s, given.type).kind != TypeKind::LValueRef) {
+                *out = address_of_given(s, given);
                 return true;
             }
         }

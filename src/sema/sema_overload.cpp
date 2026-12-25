@@ -4284,15 +4284,15 @@ static bool using_reaches(Sema* s, BlockUsing* u, u32 before) {
 static u32 block_directives(Sema* s, u32 from, u32 before, u32* out, u32 cap) {
     const Parser* p = s->p;
     if (s->local_directives == 0) {
-        s->local_directives = 1;
-        // (The prefix's are listed in its image.)
-        for (u32 x : p->look_directives) s->using_directives.push(BlockUsing{x, 0, 0, 0});
+        // (The prefix's are listed in its image. One outside every block reaches to the end of the file, or of its namespace:
+        // lookup in the namespaces follows it, and what comes after it is not read here to find where it ends.)
+        for (u32 x : p->look_directives) {
+            if (p->decls.data[x].flags & kDeclLocal) s->using_directives.push(BlockUsing{x, 0, 0, 0});
+        }
         for (u32 x = max_of(p->looked_over, 1u); x < p->decls.count; ++x) {
-            if (p->decls.data[x].kind == DeclKind::UsingDirective) s->using_directives.push(BlockUsing{x, 0, 0, 0});
+            if (p->decls.data[x].kind == DeclKind::UsingDirective && (p->decls.data[x].flags & kDeclLocal)) s->using_directives.push(BlockUsing{x, 0, 0, 0});
         }
-        for (const BlockUsing& u : s->using_directives) {
-            if (p->decls.data[u.decl].flags & kDeclLocal) s->local_directives = 2;
-        }
+        s->local_directives = s->using_directives.count != 0 ? 2 : 1;
     }
     if (s->local_directives != 2 || from == 0 || before == 0) return 0;
     u32 count = 0;

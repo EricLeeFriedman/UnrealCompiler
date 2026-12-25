@@ -23,3 +23,8 @@ int own(const Indexed& i, char c) { return i[c]; }
 int number(int x, bool b) { return ~x + ~(b ? 1 : 0); }
 void destroy(Later* l, void* v) { delete l; }
 struct Later { int x; };
+void constant_index(int* a) { constexpr char kc = 3; const char lk = 2; a[(char)3] = a[kc] + a[lk] + a['a' + 1]; }
+void look(const S&);
+void looked_at() { look(std::move(S())); const S& r = std::move(S()); }
+__attribute__((format_arg(1))) const char* translated(const char*);
+void shown_translated() { printf(translated("x")); }

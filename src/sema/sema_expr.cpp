@@ -8451,6 +8451,21 @@ static u32 printf_format_index(Sema* s, u32 fn) {
     return ~0u;
 }
 
+// Whether what the call at `node` returns may be a literal it was given: its function is marked "format_arg".
+static bool gives_a_format(Typer* t, u32 node) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    u32 decl = 0;
+    u32 inst = 0;
+    if (!body_callee(t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count) return false;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr) return false;
+    for (u32 k = x->spec_first; k < x->decl_end && k < p->toks.count; ++k) {
+        if (tok_at(s, k).kind == Tok::Identifier && str_eq(ident_text(s, tok_at(s, k).ident), str_lit("format_arg"))) return true;
+    }
+    return false;
+}
+
 // -Wformat for a call of a printf-like function whose format is a string literal: more conversions than data
 // arguments, data arguments with no conversion, and an argument whose type the conversion does not take (by
 // the conversion's kind, and for the plain, "l" and "ll" lengths the integer's rank).
@@ -8465,18 +8480,26 @@ static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr
     u32 lit = arg_nodes[format_at];
     while (p->nodes.data[lit].kind == NodeKind::Paren && p->nodes.data[lit].first != 0) lit = p->nodes.data[lit].first;
     const Node& ln = p->nodes.data[lit];
-    // -Wformat-security: nothing but a format, and that is what a variable holds. (A constant may be
-    // a literal.)
-    if (!scan && format_at + 1 == argc && (s->options.warnings & kWarnFormatSecurity) && ln.kind == NodeKind::Name && ln.ref != 0 && ln.ref < p->decls.count &&
-        (p->decls.data[ln.ref].kind == DeclKind::Var || p->decls.data[ln.ref].kind == DeclKind::Param)) {
-        const QualType type = decl_type(s, ln.ref, 0);
-        if (type != 0 && !is_unresolved(s, type) && !(canonical(s, type) & kQualConst)) {
-            const Type c = canonical_type(s, type);
-            if (c.kind == TypeKind::Pointer || (c.kind == TypeKind::Array && c.a != 0 && !is_unresolved(s, c.a) && !(canonical(s, c.a) & kQualConst))) {
+    // -Wformat-security: nothing but a format, and that is what a variable or a member holds, or a function gives.
+    // (A constant may be a literal.)
+    if (!scan && format_at + 1 == argc && (s->options.warnings & kWarnFormatSecurity)) {
+        if (ln.kind == NodeKind::Name && ln.ref != 0 && ln.ref < p->decls.count && (p->decls.data[ln.ref].kind == DeclKind::Var || p->decls.data[ln.ref].kind == DeclKind::Param)) {
+            const QualType type = decl_type(s, ln.ref, 0);
+            if (type != 0 && !is_unresolved(s, type) && !(canonical(s, type) & kQualConst)) {
+                const Type c = canonical_type(s, type);
+                if (c.kind == TypeKind::Pointer || (c.kind == TypeKind::Array && c.a != 0 && !is_unresolved(s, c.a) && !(canonical(s, c.a) & kQualConst))) {
+                    sema_report(s, ln.tok, DiagSeverity::Warning, DiagCode::FormatSecurity);
+                }
+            }
+            return;
+        }
+        if (ln.kind == NodeKind::Member || (ln.kind == NodeKind::Call && !gives_a_format(t, lit))) {
+            const QualType type = arg_types[format_at].type;
+            if (type != 0 && !is_unresolved(s, type) && (canonical_type(s, type).kind == TypeKind::Pointer || canonical_type(s, type).kind == TypeKind::Array)) {
                 sema_report(s, ln.tok, DiagSeverity::Warning, DiagCode::FormatSecurity);
             }
+            return;
         }
-        return;
     }
     if (!(s->options.warnings & kWarnFormat)) return;
     if (ln.kind != NodeKind::String || ln.extra <= ln.tok || ln.extra - ln.tok > 8) return;

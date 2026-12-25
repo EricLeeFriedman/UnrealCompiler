@@ -777,6 +777,43 @@ void check_move(BugWalk* w, u32 value, QualType type, bool returned) {
     }
 }
 
+// check_move where an object of `type` is made of what stands in "(...)" or "{...}", or of a value as it is.
+void check_move_into(BugWalk* w, u32 value, QualType type) {
+    const Parser* p = w->s->p;
+    const Node& n = p->nodes.data[value];
+    if (n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList) {
+        if (n.first == 0 || n.first != n.last) return;
+        value = n.first;
+    }
+    check_move(w, value, type, false);
+}
+
+// An argument "std::move(f())" of a parameter that is the object's type or an rvalue reference to it.
+void check_moved_arguments(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings & kWarnPessimizingMove)) return;
+    const u32 callee = p->nodes.data[node].first;
+    bool moves = false;
+    for (u32 arg = p->nodes.data[callee].next; arg != 0; arg = p->nodes.data[arg].next) moves = moves || std_move_argument(w, arg) != 0;
+    u32 decl = 0;
+    u32 inst = 0;
+    if (!moves || !body_callee(w->t, node, &decl, &inst) || inst != 0 || decl == 0 || decl >= p->decls.count || (p->decls.data[decl].flags & kDeclTemplated)) return;
+    const QualType made = decl_type(s, decl, 0);
+    if (made == 0 || is_unresolved(s, made)) return;
+    const Type function = canonical_type(s, made);
+    if (function.kind != TypeKind::Function) return;
+    u32 i = 0;
+    for (u32 arg = p->nodes.data[callee].next; arg != 0 && i < function.c; arg = p->nodes.data[arg].next, ++i) {
+        QualType param = s->type_lists.data[function.b + i];
+        if (param == 0 || is_unresolved(s, param)) continue;
+        const Type type = canonical_type(s, param);
+        if (type.kind == TypeKind::LValueRef) continue;
+        if (type.kind == TypeKind::RValueRef) param = type.a;
+        check_move(w, arg, param, false);
+    }
+}
+
 // "~b" of a bool, and "a[c]" with a plain "char" for the index.
 void check_bool_and_char(BugWalk* w, const Node& n) {
     Sema* s = w->s;
@@ -789,11 +826,12 @@ void check_bool_and_char(BugWalk* w, const Node& n) {
         if (!(s->options.warnings & kWarnCharSubscripts) || n.first == 0 || n.last == 0 || n.first == n.last) return;
         const Type base = value_type(w, n.first);
         const Type index = value_type(w, n.last);
-        u64 known = 0;
-        if ((base.kind == TypeKind::Pointer || base.kind == TypeKind::Array) && index.kind == TypeKind::Builtin && index.builtin == Builtin::Char && !integer_literal(w, n.last, &known) &&
-            p->nodes.data[unparenthesized(p, n.last)].kind != NodeKind::Char && written_here(p, n.tok)) {
-            sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::CharSubscript);
-        }
+        if ((base.kind != TypeKind::Pointer && base.kind != TypeKind::Array) || index.kind != TypeKind::Builtin || index.builtin != Builtin::Char || !written_here(p, n.tok)) return;
+        // (A constant that is not negative is a fine index.)
+        Value value = {};
+        Why why = Why::None;
+        if (eval_node(s, n.last, w->t->env, &value, &why) && static_cast<signed char>(value.bits) >= 0) return;
+        sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::CharSubscript);
     }
 }
 
@@ -851,7 +889,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
             for (u32 x = n.ref; x < n.extra && x < p->decls.count; ++x) {
                 const Decl& v = p->decls.data[x];
                 if (v.kind == DeclKind::Var && v.parent == n.last && v.init != 0) {
-                    check_move(w, v.init, decl_type(s, x, 0), false);
+                    check_move_into(w, v.init, decl_type(s, x, 0));
                     bug_walk(w, v.init, guarded, depth + 1);
                 }
             }
@@ -878,18 +916,26 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         }
         case NodeKind::RangeFor: check_range_copy(w, node); break;
         case NodeKind::Return: check_returned_address(w, n.first); check_move(w, n.first, w->result, true); break;
-        case NodeKind::Call: check_memory_call(w, n); break;
+        case NodeKind::Call: check_memory_call(w, n); check_moved_arguments(w, node); break;
+        case NodeKind::MemInit:
+            if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && n.first == n.last) check_move_into(w, n.first, decl_type(s, n.ref, 0));
+            break;
         case NodeKind::Delete:
             if (s->options.warnings & kWarnMismatchedNewDelete) check_delete(w, n);
             if ((s->options.warnings & kWarnDeleteIncomplete) && written_here(p, n.tok) && n.first != 0) {
                 const Type type = value_type(w, n.first);
-                if (type.kind == TypeKind::Pointer && type.a != 0 && !is_unresolved(s, type.a) && never_defined_class(s, type.a)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::DeleteIncomplete);
+                if (type.kind == TypeKind::Pointer && type.a != 0 && !is_unresolved(s, type.a)) {
+                    const Type pointee = canonical_type(s, type.a);
+                    if ((pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void) || never_defined_class(s, type.a)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::DeleteIncomplete);
+                }
             }
             break;
         case NodeKind::Unary: case NodeKind::Subscript: check_bool_and_char(w, n); break;
         case NodeKind::Compound: check_unreachable(w, n); break;
         case NodeKind::Binary: check_arithmetic(w, n, guarded); check_operators(w, n); break;
-        case NodeKind::Assign: check_arithmetic(w, n, guarded); check_self_assignment(w, n); check_self_move(w, n); break;
+        case NodeKind::Assign: check_arithmetic(w, n, guarded); check_self_assignment(w, n); check_self_move(w, n);
+            if (tok_is(s, n.tok, Tok::Equal) && (s->options.warnings & kWarnPessimizingMove) && n.first != 0 && std_move_argument(w, n.last) != 0) check_move(w, n.last, body_expr(w->t, n.first).type, false);
+            break;
         default: break;
     }
     // Under "?:", "&&", "||", "if" and the loops, what is after the first child may not be reached.

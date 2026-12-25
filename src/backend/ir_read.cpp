@@ -29,7 +29,7 @@ enum : u16 { KOP_TAIL = 200, KOP_MUSTTAIL, KOP_NOTAIL, KOP_ADDRSPACECAST, KOP_UN
 enum : u16 { KF_NUW = 1, KF_NSW, KF_EXACT, KF_DISJOINT, KF_NNEG, KF_SAMESIGN, KF_FAST, KF_NNAN, KF_NINF, KF_NSZ, KF_ARCP, KF_CONTRACT, KF_AFN, KF_REASSOC, KF_INBOUNDS, KF_NUSW };
 // Parameter attributes by what follows the word.
 enum : u16 { PF_PLAIN = 0, PF_TYPE, PF_PARENS, PF_ALIGN };
-enum : u16 { KK_TRUE = 1, KK_FALSE, KK_NULL, KK_UNDEF, KK_POISON, KK_ZERO, KK_NONE, KK_GEP, KK_PTRTOINT, KK_INTTOPTR, KK_BITCAST, KK_TRUNC, KK_ADD, KK_SUB,
+enum : u16 { KK_TRUE = 1, KK_FALSE, KK_NULL, KK_UNDEF, KK_POISON, KK_ZERO, KK_NONE, KK_GEP, KK_PTRTOINT, KK_INTTOPTR, KK_BITCAST, KK_TRUNC, KK_ADD, KK_SUB, KK_XOR,
               KK_BLOCKADDRESS, KK_SPLAT, KK_ASM, KK_ADDRSPACECAST, KK_SAME, KK_OTHER_EXPR };
 
 struct KwDef {
@@ -126,7 +126,7 @@ constexpr KwDef KEYWORDS[] = {
     {"bitcast", KC_CONST, KK_BITCAST, 0}, {"trunc", KC_CONST, KK_TRUNC, 0}, {"add", KC_CONST, KK_ADD, 0}, {"sub", KC_CONST, KK_SUB, 0},
     {"blockaddress", KC_CONST, KK_BLOCKADDRESS, 0}, {"splat", KC_CONST, KK_SPLAT, 0}, {"asm", KC_CONST, KK_ASM, 0},
     {"icmp", KC_CONST, KK_OTHER_EXPR, 0}, {"fcmp", KC_CONST, KK_OTHER_EXPR, 0}, {"select", KC_CONST, KK_OTHER_EXPR, 0},
-    {"mul", KC_CONST, KK_OTHER_EXPR, 0}, {"shl", KC_CONST, KK_OTHER_EXPR, 0}, {"xor", KC_CONST, KK_OTHER_EXPR, 0},
+    {"mul", KC_CONST, KK_OTHER_EXPR, 0}, {"shl", KC_CONST, KK_OTHER_EXPR, 0}, {"xor", KC_CONST, KK_XOR, 0},
     {"zext", KC_CONST, KK_OTHER_EXPR, 0}, {"sext", KC_CONST, KK_OTHER_EXPR, 0}, {"addrspacecast", KC_CONST, KK_ADDRSPACECAST, 0},
     {"extractelement", KC_CONST, KK_OTHER_EXPR, 0}, {"insertelement", KC_CONST, KK_OTHER_EXPR, 0}, {"shufflevector", KC_CONST, KK_OTHER_EXPR, 0},
     {"dso_local_equivalent", KC_CONST, KK_SAME, 0}, {"no_cfi", KC_CONST, KK_SAME, 0}, {"ptrauth", KC_CONST, KK_OTHER_EXPR, 0},
@@ -1107,7 +1107,8 @@ bool parse_rel(Reader* r, TypeId type, Rel* out) {
             out->symbol = parse_symbol(r);
             return true;
         case KK_ADD:
-        case KK_SUB: {
+        case KK_SUB:
+        case KK_XOR: {
             r->p += len;
             skip_inline(r);
             while (AT_WORD(r, "nuw") || AT_WORD(r, "nsw")) {
@@ -1127,33 +1128,47 @@ bool parse_rel(Reader* r, TypeId type, Rel* out) {
             }
             expect(r, ')');
             auto plain = [](const Rel& x) { return !x.symbol && !x.minus && !x.block_fn && !x.minus_block_fn; };
-            if (kw->id == KK_ADD && plain(a)) {
-                // (integer + address: the address, moved)
-                Rel swap = a;
-                a = b;
-                b = swap;
+            bool add = kw->id == KK_ADD;
+            if (kw->id == KK_XOR) {
+                // (x ^ -1 is -1 - x, which an address can be; with another number it is no sum)
+                const Rel& mask = plain(a) ? a : b;
+                if (!plain(mask) || mask.addend != -1) {
+                    fail(r, "a constant expression we do not read", str_lit("xor"));
+                    return false;
+                }
+                if (&mask == &b) b = a;
+                a = Rel{};
+                a.addend = -1;
             }
-            if (plain(b)) {
-                *out = a;
-                out->addend = kw->id == KK_ADD ? wrap_add(a.addend, b.addend) : wrap_sub(a.addend, b.addend);
-                return true;
-            }
-            if (kw->id == KK_ADD) {
+            // The address `b` adds and the one it subtracts, which `sub` turns around.
+            Rel plus = {}, minus = {};
+            plus.symbol = add ? b.symbol : b.minus;
+            plus.block_fn = add ? b.block_fn : b.minus_block_fn;
+            plus.block_name = add ? b.block_name : b.minus_block_name;
+            minus.symbol = add ? b.minus : b.symbol;
+            minus.block_fn = add ? b.minus_block_fn : b.block_fn;
+            minus.block_name = add ? b.minus_block_name : b.block_name;
+            if ((a.symbol || a.block_fn) && (plus.symbol || plus.block_fn)) {
                 fail(r, "the sum of two addresses");
                 return false;
             }
-            if (a.minus || a.minus_block_fn || b.minus || b.minus_block_fn) {
-                fail(r, "arithmetic on a difference of addresses");
+            if ((a.minus || a.minus_block_fn) && (minus.symbol || minus.block_fn)) {
+                fail(r, "a number less two addresses");
                 return false;
             }
-            // (integer - address leaves `symbol` 0: nothing is added, one address is subtracted)
-            out->symbol = a.symbol;
-            out->block_fn = a.block_fn;
-            out->block_name = a.block_name;
-            out->minus = b.symbol;
-            out->minus_block_fn = b.block_fn;
-            out->minus_block_name = b.block_name;
-            out->addend = wrap_sub(a.addend, b.addend);
+            *out = a;
+            if (plus.symbol || plus.block_fn) {
+                out->symbol = plus.symbol;
+                out->block_fn = plus.block_fn;
+                out->block_name = plus.block_name;
+            }
+            // (With `symbol` 0 nothing is added, one address is subtracted.)
+            if (minus.symbol || minus.block_fn) {
+                out->minus = minus.symbol;
+                out->minus_block_fn = minus.block_fn;
+                out->minus_block_name = minus.block_name;
+            }
+            out->addend = add ? wrap_add(a.addend, b.addend) : wrap_sub(a.addend, b.addend);
             return true;
         }
         case KK_GEP: {

@@ -19,8 +19,7 @@ import os
 import subprocess
 import sys
 
-BAR = 1.25  # Our build's kernels may take this many times the reference's, as a geometric mean.
-CAP = 2.0   # And no one kernel may take more than this many times the reference's.
+BAR = 1.01  # No kernel of our build may take more than this many times the reference's time, and nor may their geometric mean.
 RUNS = 2
 FORM = ".simd"  # A kernel written with intrinsics has the plain kernel's name and this ending.
 
@@ -68,13 +67,24 @@ def geometric_mean(values):
     return math.exp(sum(math.log(v) for v in values) / len(values)) if values else 0.0
 
 
-def compare(results, reference, candidate=None, separates=None, bar=BAR, cap=CAP, count_plain=False):
+def error_of_mean(times):
+    """The standard error of the mean of `times`, as a fraction of it. One time says nothing of its own error: infinite."""
+    if len(times) < 2:
+        return math.inf
+    mean = sum(times) / len(times)
+    return math.sqrt(sum((t - mean) ** 2 for t in times) / (len(times) - 1) / len(times)) / mean if mean else 0.0
+
+
+def compare(results, reference, candidate=None, separates=None, bar=BAR, count_plain=False):
     """Each build's kernels against the reference's, and the verdicts.
 
     A kernel's time in a build is the mean over the runs of each run's fastest repetition; its
     noise is how far those are apart, as a fraction of the smallest. A plain kernel that also has
     an intrinsics form is shown but not counted toward the bar, unless count_plain. A kernel
     that uses threads is not in the mean either: it is held to the bar by itself.
+
+    Every counted kernel is held to the bar. So that a verdict is not luck, the runs must be enough
+    to know each ratio to within bar - 1: that is twice its standard error.
     """
     if reference not in results:
         raise ValueError("no runs for the reference %s" % reference)
@@ -88,7 +98,7 @@ def compare(results, reference, candidate=None, separates=None, bar=BAR, cap=CAP
                 continue
             times = [run[name][1] for run in runs]
             answers = [run[name][0] for run in runs]
-            kernels[name] = {"ns": sum(times) / len(times), "noise": (max(times) - min(times)) / min(times) if min(times) else 0.0,
+            kernels[name] = {"ns": sum(times) / len(times), "noise": (max(times) - min(times)) / min(times) if min(times) else 0.0, "error": error_of_mean(times),
                              "answer": answers[0], "threaded": runs[0][name][2]}
             if not all(same_answer(answers[0], answer) for answer in answers):
                 different.append("%s %s (between its runs)" % (label, name))
@@ -100,9 +110,10 @@ def compare(results, reference, candidate=None, separates=None, bar=BAR, cap=CAP
         for name, kernel in kernels.items():
             if name in base:
                 kernel["ratio"] = kernel["ns"] / base[name]["ns"] if base[name]["ns"] else 0.0
+                kernel["within"] = 0.0 if label == reference else 2 * math.hypot(kernel["error"], base[name]["error"])
                 if not same_answer(kernel["answer"], base[name]["answer"]):
                     different.append("%s %s" % (label, name))
-    report = {"reference": reference, "bar": bar, "cap": cap, "kernels": order, "counted": counted, "threaded": threaded, "builds": builds,
+    report = {"reference": reference, "bar": bar, "kernels": order, "counted": counted, "threaded": threaded, "builds": builds,
               "verdicts": []}
     for label, kernels in builds.items():
         ratios = [kernels[name]["ratio"] for name in counted if name in kernels]
@@ -125,28 +136,35 @@ def compare(results, reference, candidate=None, separates=None, bar=BAR, cap=CAP
         if candidate not in builds:
             raise ValueError("no runs for the candidate %s" % candidate)
         mean = report["means"][candidate]
-        report["verdicts"].append({"what": "%s is within %.2fx of %s over the counted kernels (%.2fx)" % (candidate, bar, reference, mean),
+        report["verdicts"].append({"what": "%s is within %.2fx of %s over the counted kernels (%.3fx)" % (candidate, bar, reference, mean),
                                    "pass": 0.0 < mean <= bar})
-        if threaded:
-            over = [name for name in threaded if name in builds[candidate] and builds[candidate][name]["ratio"] > bar]
-            report["verdicts"].append({"what": "each kernel of %s that uses threads is within %.2fx%s" % (candidate, bar, ": not " + ", ".join(over) if over else ""),
-                                       "pass": not over, "kernels": over})
-        slow = [name for name in counted + threaded if name in builds[candidate] and builds[candidate][name]["ratio"] > cap]
+        held = [name for name in counted + threaded if name in builds[candidate]]
+        slow = [name for name in held if builds[candidate][name]["ratio"] > bar]
+        unsure = [name for name in held if builds[candidate][name]["within"] > bar - 1.0]
         missing = [name for name in order if name not in builds[candidate]]
-        what = "no counted kernel of %s is over %.2fx" % (candidate, cap)
+        what = "each counted kernel of %s, and each that uses threads, is within %.2fx" % (candidate, bar)
         if slow:
-            what += ": " + ", ".join(slow)
+            what += ": not " + ", ".join(slow)
         if missing:
             what += "; not run: " + ", ".join(missing)
         report["verdicts"].append({"what": what, "pass": not slow and not missing, "kernels": slow})
+        what = "the runs are enough to know each of those to within %.1f%%" % ((bar - 1.0) * 100)
+        if unsure:
+            what += ": not " + ", ".join(unsure)
+        report["verdicts"].append({"what": what, "pass": not unsure, "kernels": unsure})
     report["pass"] = all(verdict["pass"] for verdict in report["verdicts"])
     return report
+
+
+def ratio_text(kernel):
+    return "%.3fx" % kernel["ratio"] + (" ±%.1f%%" % (kernel["within"] * 100) if kernel["within"] < math.inf else "")
 
 
 def print_report(report, out=sys.stdout):
     reference = report["reference"]
     labels = [reference] + sorted((label for label in report["builds"] if label != reference), key=lambda label: report["means"][label])
     out.write("Fastest repetition of each kernel, averaged over the runs. %s in milliseconds, the others against it.\n" % reference)
+    out.write("After ± is twice the standard error, for which it takes two runs of each build or more.\n")
     out.write("A kernel in brackets is not counted toward the mean: it has a form with intrinsics that is, or it uses threads.\n\n")
     out.write("| Kernel | " + " | ".join(labels) + " | Noise |\n|---|" + "---|" * (len(labels) + 1) + "\n")
     for name in report["kernels"]:
@@ -158,10 +176,10 @@ def print_report(report, out=sys.stdout):
                 cells.append("")
                 continue
             noise = max(noise, kernel["noise"])
-            cells.append("%.1f" % (kernel["ns"] / 1e6) if label == reference else "%.2fx" % kernel["ratio"])
+            cells.append("%.1f" % (kernel["ns"] / 1e6) if label == reference else ratio_text(kernel))
         shown = name if name in report["counted"] else "(%s)" % name
         out.write("| %s | %s | %.1f%% |\n" % (shown, " | ".join(cells), noise * 100))
-    out.write("| Geometric mean | " + " | ".join("" if label == reference else "%.2fx" % report["means"][label] for label in labels) + " | |\n\n")
+    out.write("| Geometric mean | " + " | ".join("" if label == reference else "%.3fx" % report["means"][label] for label in labels) + " | |\n\n")
     for verdict in report["verdicts"]:
         out.write("%s: %s\n" % ("PASS" if verdict["pass"] else "FAIL", verdict["what"]))
 
@@ -172,12 +190,13 @@ def run(args):
         return 2
     folder = os.path.join(args.out, args.label)
     os.makedirs(folder, exist_ok=True)
-    for index in range(args.runs):
+    first = sum(1 for name in os.listdir(folder) if name.endswith(".json")) if args.add else 0
+    for index in range(first, first + args.runs):
         recorded = os.path.join(folder, "run-%d.json" % (index + 1))
         if os.path.exists(recorded):
             os.remove(recorded)
         command = args.program + ["--json", recorded]
-        print("speed_bench: %s run %d of %d: %s" % (args.label, index + 1, args.runs, " ".join(command)), flush=True)
+        print("speed_bench: %s run %d of %d: %s" % (args.label, index + 1, first + args.runs, " ".join(command)), flush=True)
         try:
             status = subprocess.run(command, timeout=args.timeout).returncode
         except subprocess.TimeoutExpired:
@@ -196,22 +215,22 @@ def main(argv=None):
     r.add_argument("--label", required=True, help="the build's name in the comparison, such as msvc, llvm-O2 or ours")
     r.add_argument("--out", required=True, help="results folder; the files go in <out>/<label>")
     r.add_argument("--runs", type=int, default=RUNS)
+    r.add_argument("--add", action="store_true", help="keep the runs that are there, and number on: to run the builds in turn")
     r.add_argument("--timeout", type=int, default=1800, help="seconds one run may take")
     r.add_argument("program", nargs="*", help="after --: the program and its arguments")
     c = commands.add_parser("compare", help="compare the builds in a results folder")
     c.add_argument("results")
     c.add_argument("--reference", default="llvm-O2")
-    c.add_argument("--candidate", help="the build that must be within the bar of the reference")
+    c.add_argument("--candidate", help="the build whose every kernel must be within the bar of the reference")
     c.add_argument("--separates", help="a build every kernel must tell from the reference by more than its noise, such as llvm-O1")
     c.add_argument("--bar", type=float, default=BAR)
-    c.add_argument("--cap", type=float, default=CAP)
     c.add_argument("--count-plain", action="store_true", help="count plain kernels that have a form with intrinsics too")
     c.add_argument("--json", help="also write the comparison here")
     args = parser.parse_args(argv)
     if args.command == "run":
         return run(args)
     try:
-        report = compare(read_results(args.results), args.reference, args.candidate, args.separates, args.bar, args.cap, args.count_plain)
+        report = compare(read_results(args.results), args.reference, args.candidate, args.separates, args.bar, args.count_plain)
     except (ValueError, OSError, KeyError) as error:
         print("speed_bench: %s" % error, file=sys.stderr)
         return 2

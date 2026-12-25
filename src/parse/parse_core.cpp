@@ -484,6 +484,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->static_asserts.init(&p->arena);
     p->skipped_groups.init(&p->arena);
     p->rivals.init(&p->arena);
+    p->outside_names.init(&p->arena);
     p->guesses.init(&p->arena);
     p->tok_ref.data = push_array_zero<u32>(&p->ref_arena, p->toks.count);
     p->tok_ref.count = p->toks.count;
@@ -1072,6 +1073,10 @@ void scope_link(Parser* p, u32 from, u32 to, bool dependent, bool is_virtual) {
     for (u32 l = p->scopes.data[from].first_link; l != 0; l = p->links.data[l].next) {
         if (p->links.data[l].scope == to) return;
     }
+    if (p->scopes.data[from].kind == ScopeKind::Class && p->scopes.data[to].kind == ScopeKind::Class && (p->scopes.data[to].reserved & kScopeUnseenBase)) {
+        p->scopes.data[from].reserved |= kScopeUnseenBase;
+        if (!dependent) p->scopes.data[from].reserved |= kScopeUnseenMember;
+    }
     ScopeLink link = {to, p->scopes.data[from].first_link, p->pos, dependent ? 1u : 0u, is_virtual ? 1u : 0u};
     p->scopes.data[from].first_link = p->links.push(link);
     if (p->scopes.data[from].kind == ScopeKind::Class && (link.next != 0 || (p->scopes.data[to].flags & kScopeSeveralBases))) p->scopes.data[from].flags |= kScopeSeveralBases;
@@ -1448,6 +1453,7 @@ u32 lookup_unqualified(Parser* p, u32 name) {
     ++p->stamp;
     p->lookup_dependent = false;
     p->lookup_skip_dependent = true;
+    p->lookup_unseen = 0;
     u32 written_in = 0;
     // A using-directive in a block makes the namespace's names as if declared in the nearest
     // namespace around both the function and that namespace, [basic.lookup.unqual], so after the
@@ -1490,6 +1496,7 @@ u32 lookup_unqualified(Parser* p, u32 name) {
             }
         }
         const Scope& s = p->scopes.data[scope];
+        if (s.kind == ScopeKind::Class && (s.reserved & kScopeUnseenMember) && p->lookup_unseen == 0) p->lookup_unseen = scope;
         // A member defined outside its class: the template parameters written there come next.
         // (But a member of its class hides one that is its class's, [temp.local]/7: "P" in
         // "template <class O, class P> int H<O, P>::F() { return Size<P>(); }" is H's member
@@ -1663,6 +1670,14 @@ static void note_member_rivals(Parser* p, u32 name, u32 tok, u32 found, u32 hold
         }
         if (qualifier != 0) return;
     }
+}
+
+void note_outside_name(Parser* p, u32 name, u32 tok, u32 cls) {
+    // (Also while looking ahead, whose reading may be kept: a name kept twice is looked up twice.)
+    if (name >= p->name_scopes.count) return;
+    const NameScopes& in = p->name_scopes.data[name];
+    // (Or one of several classes' name, which each has as a member: declared in more than a scope and that class.)
+    if (in.type_member || in.value_member || in.count > 2) p->outside_names.push(OutsideName{tok, cls});
 }
 
 void note_name_rivals(Parser* p, u32 name, u32 tok, u32 found, u32 qualifier, NameFilter filter) {

@@ -1107,6 +1107,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     }
     templates_begin(s);
     if (p->lang_c || p->cxx_designator_chains) c_designated_inits(s);
+    find_base_names(s);
 }
 
 const char* why_name(Why why) {

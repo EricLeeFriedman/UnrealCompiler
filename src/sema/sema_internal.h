@@ -253,6 +253,10 @@ Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, 
 // it, overload resolution chooses among the functions of them all.
 constexpr u32 kMostSuperBases = 16;
 bool super_bases(Sema* s, Env env, const BaseSpec** bases, u32* count, Why* why);  // those bases
+// The bases of class `def`, a template as it is written, that do not depend on the template's parameters: how many, up to `cap`.
+u32 independent_bases(Sema* s, u32 def, BaseSpec* out, u32 cap);
+// Looks the names in Parser::outside_names up in the bases of their classes, and has the tokens and nodes name what is found there.
+void find_base_names(Sema* s);
 Found lookup_super(Sema* s, Env env, u32 name, Entity* found, u32 cap, u32* count, Why* why);
 // The functions named `name` that the qualified name at `name_tok`, "foo::f", finds where "foo" is a namespace: the latest
 // declaration in each namespace that has one, to `out`, and how many. 0 if "foo" is none, or if `first`, which the parser found, is

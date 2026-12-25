@@ -255,6 +255,11 @@ enum : u8 {
     kScopeAccessMask = 3 << 6,
 };
 
+// Scope::reserved of a class: bases whose scope the parser does not have, "T" and "typename T::Base", which only semantic analysis
+// can look in, once it knows an instance's.
+inline constexpr u16 kScopeUnseenBase = 1;    // the class has such a base, itself or through its bases
+inline constexpr u16 kScopeUnseenMember = 2;  // and an unqualified name written in it may be a member of one: a base that does not
+                                              // depend on the parameters of a template the class is in, [temp.dep]/3
 // Scope::reserved of a lambda's parameter scope.
 inline constexpr u16 kScopeOfLambda = 2;
 inline constexpr u16 kScopeOfRequires = 3;  // the parameters of a requires-expression
@@ -309,6 +314,15 @@ struct NameRival {
     u32 other;
 };
 UC_ASSERT_PLAIN_DATA(NameRival);
+
+// An unqualified name written in a class with a base the parser cannot look in (kScopeUnseenMember) and found further out, or in no
+// scope: "g" in "struct Mix<Base> : Base {}; struct D : Mix<Base> { int f() { return g(); } };" with a g() of the namespace's. Semantic
+// analysis looks in the class of scope `cls`, and in those around it, first.
+struct OutsideName {
+    u32 tok;
+    u32 cls;
+};
+UC_ASSERT_PLAIN_DATA(OutsideName);
 
 struct ParseStats {
     u64 tokens;
@@ -522,6 +536,8 @@ struct Parser {
     Array<StaticAssertNote> static_asserts;
     Array<u32> skipped_groups;      // the first tokens, "(", of the __if_exists and __if_not_exists whose groups were stepped over
     Array<NameRival> rivals;
+    Array<OutsideName> outside_names;
+    u32 lookup_unseen;              // the innermost class with kScopeUnseenMember the last unqualified lookup left without finding the name
     Array<u32> guesses;             // the first tokens a guess was made at, for looking into them
     // For semantic analysis:
     Arena ref_arena;                // tok_ref alone, likewise

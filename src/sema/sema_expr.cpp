@@ -8522,11 +8522,11 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
             // surrogate call function, [over.call.object]; it returns what that function does.)
             Type target = by_conversion == 1 && converted.type != 0 && !is_unresolved(s, converted.type) ? canonical_type(s, converted.type) : Type{};
             u32 surrogate_inst = 0;
-            bool tied = false;
-            const bool several = !any_list && surrogate_function(s, object, args, at, &surrogate_inst, &tied) != 0;
-            // (Two surrogates that fit equally well: ambiguous.)
-            if (tied && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c) {
-                sema_report(s, p->nodes.data[callee].tok, DiagSeverity::Error, DiagCode::AmbiguousCall);
+            Surrogates told = Surrogates::Unknown;
+            const bool several = !any_list && surrogate_function(s, object, args, at, &surrogate_inst, &told) != 0;
+            // (Two surrogates that fit equally well: ambiguous. None that takes the arguments: no call.)
+            if (told != Surrogates::Unknown && written && !t->judging) {
+                sema_report(s, p->nodes.data[callee].tok, DiagSeverity::Error, told == Surrogates::Tied ? DiagCode::AmbiguousCall : DiagCode::NoMatchingFunction);
             }
             if (several || (by_conversion != 0 && target.kind != TypeKind::Pointer && target.kind != TypeKind::Function)) {
                 // (Of several, "operator int()" beside it: the one to a pointer.)
@@ -8586,6 +8586,13 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
         Expr surrogate = {};
         if (r.kind != Overload::Chosen && !any_list && operators_tied(t, r) && class_scalar_conversion(s, object, true, &surrogate) == 0) {
             sema_report(s, p->nodes.data[callee].tok, DiagSeverity::Error, DiagCode::AmbiguousCall);
+        }
+        // (Or two surrogate call functions beside operator()s that are no better.)
+        if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && !any_list && written && !t->judging) {
+            Surrogates told = Surrogates::Unknown;
+            u32 surrogate_inst = 0;
+            surrogate_function(s, object, args, at, &surrogate_inst, &told);
+            if (told == Surrogates::Tied) sema_report(s, p->nodes.data[callee].tok, DiagSeverity::Error, DiagCode::AmbiguousCall);
         }
         if (call != 0) {
             if (r.kind == Overload::Chosen) {

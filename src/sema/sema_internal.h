@@ -1701,7 +1701,10 @@ bool class_converts_to_no_number(Sema* s, QualType cls);
 // The conversion function to a pointer or reference to function whose function takes these arguments, a surrogate call
 // function ([over.call.object]), ranked among all of the class's and its bases' as overload resolution ranks. 0 where
 // there is none or it is not told.
-u32 surrogate_function(Sema* s, const Expr& object, const Expr* args, u32 argc, u32* inst, bool* tied = nullptr);
+// What else surrogate_function can tell where it chooses none: that two fit equally well, or that certainly none takes
+// the arguments.
+enum class Surrogates : u8 { Unknown, Tied, None };
+u32 surrogate_function(Sema* s, const Expr& object, const Expr* args, u32 argc, u32* inst, Surrogates* told = nullptr);
 // The same of those to what converts to a number (a scoped enumeration does not): for a cast to
 // a number.
 u32 class_number_function(Sema* s, QualType cls, bool explicit_too, u32* inst);

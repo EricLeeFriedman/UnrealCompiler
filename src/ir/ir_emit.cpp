@@ -10412,7 +10412,7 @@ u64 pointee_size(Emit* e, QualType pointer) {
 Str pointer_add(Emit* e, Val pointer, Val index, bool negate) {
     u64 size = pointee_size(e, pointer.type);
     Str variable = {};
-    if (size == 0 && e->s->p->lang_c && canonical_type(e->s, pointer.type).kind == TypeKind::Pointer) {
+    if (size == 0 && canonical_type(e->s, pointer.type).kind == TypeKind::Pointer) {
         // (A pointer to a variable-length array, "int (*data)[width]": its size computed here.)
         variable = variable_bytes(e, canonical_type(e->s, pointer.type).a, 0);
         if (e->why != nullptr) return Str{};
@@ -22864,7 +22864,7 @@ static Val expr_here(Emit* e, u32 node) {
             u64 size = 0;
             u32 align = 0;
             Val counted = {};
-            if (p->lang_c && variable_array_size(e, operand.type, &counted)) return convert(e, counted, typed.type, false);
+            if (variable_array_size(e, operand.type, &counted)) return convert(e, counted, typed.type, false);
             if (operand.type == 0 || !sema_size_align(s, operand.type, &size, &align, &why)) return fail(e, "a sizeof with no value here");
             return constant(e, typed.type, size);
         }
@@ -24842,6 +24842,13 @@ void variable_array(Emit* e, u32 decl, QualType type) {
     }
     QualType element = c.a;
     u32 align = 0;
+    // (Its elements are not constructed or destroyed here: of a class with either to do, it is left.)
+    QualType innermost = element;
+    while (canonical_type(s, innermost).kind == TypeKind::Array) innermost = canonical_type(s, innermost).a;
+    if (canonical_type(s, innermost).kind == TypeKind::Record && (!default_does_nothing(e, innermost, 0) || needs_destruction(s, innermost, 0))) {
+        fail(e, "a variable-length array of a class with a constructor or a destructor");
+        return;
+    }
     if (!is_variable_array(s, type) || contains_variable_array(s, element)) {
         // "double work[x][y][z]": every bound is evaluated here, outermost first, and the whole is one allocation of
         // bytes (a subscript steps by the size of one element, variable_bytes, from the bounds kept here).

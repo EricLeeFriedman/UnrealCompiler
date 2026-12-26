@@ -5382,7 +5382,13 @@ bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = fal
 // reference where the other has an rvalue one). -1 if `a` has more
 // somewhere and fewer nowhere, which makes it the more specialized (`const volatile T&` takes
 // less than `const T&` does); 1 if `b`; 0 if they are alike; 2 if each has more somewhere.
-static int type_reference_order(Sema* s, QualType a, QualType b, u32 argc, bool swap, u32 first = 0) {
+// (`a_tmpl` and `b_tmpl`, where given: a bare parameter of each is compared only where it is the same one of its list, the first or the
+// second, as clang has it: it asks whether the two are one type.)
+static int type_reference_order(Sema* s, QualType a, QualType b, u32 argc, bool swap, u32 first = 0, u32 a_tmpl = 0, u32 b_tmpl = 0) {
+    u32 a_params[kMaxParams];  // plain-data-ok: filled below where it is read
+    u32 b_params[kMaxParams];  // plain-data-ok: the same
+    const u32 a_count = a_tmpl != 0 && b_tmpl != 0 ? template_params(s, a_tmpl, a_params, kMaxParams) : 0;
+    const u32 b_count = a_count != 0 ? template_params(s, b_tmpl, b_params, kMaxParams) : 0;
     const Type at = type_of(s, type_of(s, a).canonical);
     const Type bt = type_of(s, type_of(s, b).canonical);
     bool a_fewer = false;
@@ -5393,6 +5399,15 @@ static int type_reference_order(Sema* s, QualType a, QualType b, u32 argc, bool 
         bool a_ref = ap.kind == TypeKind::LValueRef || ap.kind == TypeKind::RValueRef;
         bool b_ref = bp.kind == TypeKind::LValueRef || bp.kind == TypeKind::RValueRef;
         if (!a_ref || !b_ref) continue;
+        const Type a_to = type_of(s, canonical(s, ap.a));
+        const Type b_to = type_of(s, canonical(s, bp.a));
+        if (a_to.kind == TypeKind::Param && b_to.kind == TypeKind::Param && a_count != 0 && b_count != 0) {
+            u32 a_at = 0;
+            u32 b_at = 0;
+            while (a_at < a_count && a_params[a_at] != a_to.a) ++a_at;
+            while (b_at < b_count && b_params[b_at] != b_to.a) ++b_at;
+            if (a_at < a_count && b_at < b_count && a_at != b_at) continue;
+        }
         // (An lvalue reference beside an rvalue one, "T&" and "T&&": the lvalue reference is the
         // more specialized, [temp.deduct.partial]/9.)
         if (ap.kind != bp.kind) {
@@ -5419,7 +5434,7 @@ static int type_reference_order(Sema* s, QualType a, QualType b, u32 argc, bool 
 }
 
 int reference_qualifier_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false, u32 first = 0) {
-    return type_reference_order(s, templated_type(s, a, 0), templated_type(s, b, 0), argc, swap, first);
+    return type_reference_order(s, templated_type(s, a, 0), templated_type(s, b, 0), argc, swap, first, a, b);
 }
 
 }  // namespace

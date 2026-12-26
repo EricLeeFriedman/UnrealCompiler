@@ -1,0 +1,51 @@
+// Which overload an object of a class is given to, by the conversion functions of its class and the constructors of the others.
+struct Base {};
+struct Mid : Base {};
+struct Far { operator Mid() const; template <class T> operator T() const; };
+int by_function(Base&&) { return 1; }
+int by_function(const Base&) { return 2; }
+Far::operator Mid() const { return Mid(); }
+template <class T> Far::operator T() const { return T(); }
+
+struct Part { int at; };
+struct Whole : Part { template <class T> Whole(T) { at = 5; } Whole(const Whole&) = default; Whole(int, int n) { at = n; } };
+const Whole kept(0, 9);
+struct Source { Source() {} Source(Whole) {} operator const Whole&() & { return kept; } };
+int by_nearer(Part p) { return p.at + 100; }
+int by_nearer(Whole w) { return w.at + 200; }
+void warm(Whole) {}
+
+struct Heir;
+struct Giver { operator Heir() const; };
+struct Taker { int way; Taker(Giver) { way = 1; } Taker(int, int n) { way = n; } };
+struct Heir : Taker { using Taker::Taker; };
+Giver::operator Heir() const { return Heir(0, 2); }
+int way_of(Heir h) { return h.way; }
+
+struct Ends;
+struct Two { int n; Two(const Ends&) { n = 1; } Two(Two&& o) { n = o.n; } Two(int, int) { n = 2; } };
+struct One { One(Two&& t) { n = t.n + 10; } int n; };
+struct Ends { operator Two() && { return Two(0, 0); } };
+int by_end(Two&& t) { return t.n; }
+int by_end(One o) { return o.n; }
+
+struct Only { int how; Only() { how = 0; } Only(Only&& o) { how = o.how + 1; } template <class T> Only(T&&) { how = 7; } };
+int how_made(Only o) { return o.how; }
+
+int run() {
+    const Far far;
+    if (by_function(far) != 1) return 1;
+    Source source;
+    warm(source);
+    if (by_nearer(source) != 209) return 2;
+    const Giver giver;
+    if (way_of(giver) != 2) return 3;
+    Giver other;
+    if (way_of(other) != 2) return 4;
+    if (Heir(giver).way != 1) return 5;
+    if (by_end(Ends()) != 2) return 6;
+    const Only only;
+    Only free;
+    if (how_made(free) != 7 || how_made(static_cast<const Only&&>(only)) != 7 || how_made(static_cast<Only&&>(free)) != 1) return 7;
+    return 0;
+}

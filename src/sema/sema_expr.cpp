@@ -9811,8 +9811,6 @@ static bool without_this(Typer* t) {
 }
 
 static bool weighed_assignment(Typer* t, const Expr* operands, u64 key, Expr* out);
-static bool class_uses_base_assignment(Sema* s, QualType self);
-
 // Whether class `cls` declares an operator= that is const or names its object, "S& operator=(this S&, const S&)", or one that is not told.
 static bool assigns_const_object(Sema* s, Entity cls) {
     const Parser* p = s->p;
@@ -13737,7 +13735,6 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
 // "a = b" for a class: operator= is always a member. The one the class is given without
 // declaring any returns a reference to the class, and so does nearly every one that is
 // declared: if all of the class's own do, that is the answer whichever is chosen.
-static bool class_uses_base_assignment(Sema* s, QualType self);
 
 Expr class_assignment(Sema* s, const Expr& a, const Expr& b) {
     const Parser* p = s->p;
@@ -13973,6 +13970,22 @@ bool type_has_no_size(Sema* s, QualType type, bool align) {
     return c.kind == TypeKind::Function || (c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) || never_defined_class(s, type);
 }
 
+// Whether class `self` brings a base's operator= into itself, "using Base::operator=;".
+bool class_uses_base_assignment(Sema* s, QualType self) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, self);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+    u32 scope = p->decls.data[def].own_scope;
+    const u32* assigns = scope != 0 ? p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal))) : nullptr;
+    for (u32 x = assigns != nullptr ? *assigns : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        if (p->decls.data[x].scope == scope && p->decls.data[x].kind == DeclKind::UsingDecl) return true;
+    }
+    return false;
+}
+
 namespace {
 
 // Whether every operator= class `self` declares that is no template takes the class itself (by
@@ -14002,22 +14015,6 @@ static bool only_self_assignments(Sema* s, QualType self) {
         any = true;
     }
     return any;
-}
-
-// Whether class `self` brings a base's operator= into itself, "using Base::operator=;".
-static bool class_uses_base_assignment(Sema* s, QualType self) {
-    const Parser* p = s->p;
-    const Type c = canonical_type(s, self);
-    u32 def = 0;
-    u32 env = 0;
-    Why why = Why::None;
-    if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
-    u32 scope = p->decls.data[def].own_scope;
-    const u32* assigns = scope != 0 ? p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal))) : nullptr;
-    for (u32 x = assigns != nullptr ? *assigns : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
-        if (p->decls.data[x].scope == scope && p->decls.data[x].kind == DeclKind::UsingDecl) return true;
-    }
-    return false;
 }
 
 // Whether the expression at `node` is made of what C++98 lets an integral constant expression be made of: no call.
@@ -16402,6 +16399,27 @@ static bool weighed_assignment(Typer* t, const Expr* operands, u64 key, Expr* ou
     return true;
 }
 
+// "a = b" of a class whose every operator= is told, those it is given too, and none takes b, or the copy that takes it is deleted: an
+// error in code as written. (Deleted for an object of the class or of one derived from it: report_not_assignable tells that.)
+static bool report_nothing_assigns(Typer* t, u32 tok, const Expr* operands) {
+    Sema* s = t->s;
+    if (s->p->lang_c || !checked_here(t) || operands[0].type == 0 || is_unresolved(s, operands[0].type)) return false;
+    const Type c = canonical_type(s, operands[0].type);
+    if (c.kind != TypeKind::Record || !class_defined(s, c.a, c.d) || (c.d != 0 && (s->insts.data[c.d].flags & (kInstDependent | kInstRaw)))) return false;
+    const Assigns none = what_assigns(s, operands);
+    if (none == Assigns::Untold) return false;
+    if (none != Assigns::Nothing) {
+        const QualType self = canonical(s, operands[0].type) & ~kQualMask;
+        // (What is private may be reachable here, by a friend: only what no code can assign is told.)
+        ++s->access_inside;
+        const int assignable = assignable_types(s, type_reference(s, self, false), type_reference(s, self | kQualConst, false));
+        --s->access_inside;
+        if (assignable != 0 || may_assign_constant(s, Entity{c.a, c.d}, false, 0)) return false;
+    }
+    sema_report(s, tok, DiagSeverity::Error, none == Assigns::Nothing ? DiagCode::NoMatchingFunction : DiagCode::DeletedFunction);
+    return true;
+}
+
 // The same for "a = {...}", where it is the class's own copy or move that takes what the list makes. False for any other.
 static bool weighed_list_assignment(Typer* t, const Expr* operands, u64 key, Expr* out) {
     Sema* s = t->s;
@@ -16546,6 +16564,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
             }
             Expr assigned = {};
             if (weighed_assignment(t, operands, t->op_key, &assigned)) return assigned;
+            if (report_nothing_assigns(t, n.tok, operands)) return unknown();
             Expr quick = class_assignment(s, operands[0], operands[1]);
             {
                 // A class whose only operator= are templates, assigned an object of itself:

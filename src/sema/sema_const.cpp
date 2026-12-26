@@ -1692,7 +1692,14 @@ int requirement_holds(Eval* e, const Node& r) {
         fail(e, why == Why::None ? Why::Constraint : why);
         return -1;
     }
+    if (r.reserved & kRequirementNamed) return 1;
     if (p->decls.data[decl].kind == DeclKind::FunctionTemplate) return 0;
+    // (A type is no expression.)
+    if (p->decls.data[decl].kind == DeclKind::Class || p->decls.data[decl].kind == DeclKind::Enum || p->decls.data[decl].kind == DeclKind::Typedef) return 0;
+    if (const u8 access = p->decls.data[decl].reserved & kDeclAccessMask; access == kDeclPrivate || access == kDeclProtected) {
+        QualType unused = 0;
+        if (requirement_expr(s, r.first, e->env, &unused) == 0) return 0;
+    }
     if (p->decls.data[decl].kind == DeclKind::Function) {
         // (A member function that is not static is only called or has its address taken, and of several no one is meant.)
         // (One defined outside the class is there twice.)

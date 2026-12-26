@@ -18907,19 +18907,49 @@ static bool closure_argument_refused(Typer* t, u32 callee) {
     return false;
 }
 
+// The latest declaration of the member that "T::name" names in the class T, or 0 where it names none or that is not told.
+static u32 qualified_member(Typer* t, const Node& n) {
+    Sema* s = t->s;
+    if (n.kind != NodeKind::Name || n.extra == 0 || n.extra >= n.tok || !tok_is(s, n.tok - 1, Tok::ColonColon) || tok_at(s, n.tok).kind != Tok::Identifier) return 0;
+    QualType qualifier = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, n.extra, n.tok - 1, t->env, &qualifier, &is_namespace, &why) || is_namespace || qualifier == 0 || is_unresolved(s, qualifier)) return 0;
+    const Type cls = canonical_type(s, qualifier);
+    u32 member = 0;
+    u32 member_inst = 0;
+    return cls.kind == TypeKind::Record && lookup_in_class(s, cls.a, cls.d, tok_at(s, n.tok).ident, &member, &member_inst, &why, 0) == Found::Yes ? member : 0;
+}
+
+// "T::x" where x is a type, or a member that may not be used here: no expression, nor is "&T::x". `alone`: nothing around "&T::x" chooses one
+// of several functions.
+static bool qualified_name_refused(Typer* t, const Node& n, bool address, bool alone) {
+    const Parser* p = t->s->p;
+    const u32 member = qualified_member(t, n);
+    if (member == 0) return false;
+    const Decl& d = p->decls.data[member];
+    if (d.kind == DeclKind::Class || d.kind == DeclKind::Enum || d.kind == DeclKind::Typedef) return true;
+    if (d.kind != DeclKind::Function) return member_access_denied(t, member, 0);
+    // (One defined outside the class is there twice.)
+    const QualType own = decl_type(t->s, member, t->env.inst);
+    if (own == 0 || is_unresolved(t->s, own)) return false;
+    bool several = false;
+    for (u32 x = d.prev_named; x != 0 && !several; x = p->decls.data[x].prev_named) {
+        const Decl& other = p->decls.data[x];
+        if (other.scope != d.scope || (other.kind != DeclKind::FunctionTemplate && other.kind != DeclKind::Function)) continue;
+        const QualType type = other.kind == DeclKind::Function ? decl_type(t->s, x, t->env.inst) : 0;
+        if (type != 0 && is_unresolved(t->s, type)) return false;
+        several = type == 0 || canonical(t->s, type) != canonical(t->s, own);
+    }
+    return several ? address && alone : member_access_denied(t, member, 0);
+}
+
 // "T::f" where no function of that name in T is static and there is no "this": it may only be called on an object, or its address taken.
 static bool names_method_without_object(Typer* t, const Node& n) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (n.kind != NodeKind::Name || n.extra == 0 || n.extra >= n.tok || !tok_is(s, n.tok - 1, Tok::ColonColon) || tok_at(s, n.tok).kind != Tok::Identifier || !without_this(t)) return false;
-    QualType qualifier = 0;
-    bool is_namespace = false;
-    Why why = Why::None;
-    if (!read_qualifier(s, n.extra, n.tok - 1, t->env, &qualifier, &is_namespace, &why) || is_namespace || qualifier == 0 || is_unresolved(s, qualifier)) return false;
-    const Type cls = canonical_type(s, qualifier);
-    u32 member = 0;
-    u32 member_inst = 0;
-    if (cls.kind != TypeKind::Record || lookup_in_class(s, cls.a, cls.d, tok_at(s, n.tok).ident, &member, &member_inst, &why, 0) != Found::Yes) return false;
+    const u32 member = without_this(t) ? qualified_member(t, n) : 0;
+    if (member == 0) return false;
     const u32 scope = p->decls.data[member].scope;
     for (u32 x = member; x != 0; x = p->decls.data[x].prev_named) {
         if (p->decls.data[x].scope == scope && (p->decls.data[x].kind != DeclKind::Function || is_static_member(s, x))) return false;
@@ -18973,7 +19003,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             return type_expr(t, node, 0).type != 0 ? 1 : -1;
         case NodeKind::Name: {
             Expr e = type_expr(t, node, 0);
-            if (t->invalid || names_method_without_object(t, n)) return 0;
+            if (t->invalid || names_method_without_object(t, n) || qualified_name_refused(t, n, false, false)) return 0;
             return e.type != 0 ? 1 : -1;
         }
         case NodeKind::Pack: {
@@ -19007,6 +19037,12 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 t->called_member = outer;
             }
             if (all == 0) return 0;
+            if (callee.kind == NodeKind::Name && callee.ref == 0) {
+                // ("T::X(u)" where X is a type, without "typename".)
+                const u32 member = qualified_member(t, callee);
+                const DeclKind kind = member != 0 ? p->decls.data[member].kind : DeclKind::None;
+                if (kind == DeclKind::Class || kind == DeclKind::Enum || kind == DeclKind::Typedef) return 0;
+            }
             if (callee.kind == NodeKind::Member && callee.next == 0 && callee.tok > 0 && tok_is(s, callee.tok - 1, Tok::Tilde)) {
                 return all < 0 ? -1 : destructor_call_valid(t, callee, type_expr(t, callee.first, 0));
             }
@@ -19108,7 +19144,9 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             int all = 1;
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
                 // ("&T::f": the one place where a member function is named without an object, and not called.)
-                const bool addressed = n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp && names_method_without_object(t, p->nodes.data[child]);
+                const bool address = n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp;
+                if (address && qualified_name_refused(t, p->nodes.data[child], true, depth == 0)) return 0;
+                const bool addressed = address && names_method_without_object(t, p->nodes.data[child]);
                 int one = addressed ? (type_expr(t, child, 0).type != 0 ? 1 : -1) : expr_valid(t, child, depth + 1);
                 if (one == 0) return 0;
                 if (one < 0) all = -1;
@@ -19289,7 +19327,9 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                          (null_right && lc.kind == TypeKind::Pointer))) {
                         return 0;
                     }
+                    if (!two && op == Tok::Amp && left.bit_width != 0) return 0;  // (a bit-field has no address)
                     if (!two && lc.kind == TypeKind::Pointer && (op == Tok::Star || op == Tok::PlusPlus || op == Tok::MinusMinus)) {
+                        if (op != Tok::Star && never_defined_class(s, lc.a)) return 0;
                         const Type pointee = canonical_type(s, lc.a);
                         if (pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void) return 0;
                     }
@@ -21939,8 +21979,10 @@ int body_requires(Typer* t, u32 node) {
             judge.judging = true;
             judge.invalid = false;
             ++s->unevaluated;
-            holds = expr_valid(&judge, r.first, 0);
-            if (holds == 1) {
+            // ("__if_exists (T::x)" asks only for the member, whatever it is.)
+            const bool named = (r.reserved & kRequirementNamed) && qualified_member(&judge, p->nodes.data[r.first]) != 0;
+            holds = named ? 1 : expr_valid(&judge, r.first, 0);
+            if (holds == 1 && !named) {
                 const Expr made = type_expr(&judge, r.first, 0);
                 if (made.type != 0 && made.category == kPrvalue && class_end_barred(s, made.type, judge.function != 0 ? judge.function : judge.cls)) holds = 0;
             }

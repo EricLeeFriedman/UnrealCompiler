@@ -1,0 +1,51 @@
+// What "T::m", "&T::m" and unary operators are in a requirement: a member that is a type, private, overloaded, not static or a bit-field.
+struct Fin;
+struct A {
+    int g(int);
+    static int f(int);
+    static int s;
+    int h();
+    int h(int);
+    static int v(int);
+    static int v(char*);
+    int bits : 3;
+    int whole;
+    using X = int;
+
+private:
+    static int hidden;
+    int own(int);
+};
+int A::g(int) { return 1; }
+int A::f(int) { return 1; }
+int A::s = 0;
+template <class X> struct V {
+    X g(X);
+    static X f(X);
+    using type = X;
+};
+template <class X> X V<X>::g(X x) { return x; }
+template <class T> concept AddressOfMethod = requires { &T::g; };
+template <class T> concept AddressOfStatic = requires { &T::f; };
+template <class T> concept CallsStatic = requires { T::f(1); };
+template <class T> concept TypeAlone = requires { T::X; };
+template <class T> concept TypeCalled = requires(int u) { T::X(u); };
+template <class T> concept TypeOfTemplate = requires { T::type(1); };
+template <class T> concept AddressOfSeveral = requires { &T::h; };
+template <class T> concept AddressOfSeveralStatic = requires { &T::v; };
+template <class T> concept CallsOneOfSeveral = requires { T::v(1); };
+template <class T> concept HiddenMethod = requires { &T::own; };
+template <class T> concept HiddenStatic = requires { T::hidden; };
+template <class T> concept Static = requires { T::s; };
+template <class T> concept BitFieldAddress = requires(T t) { &t.bits; };
+template <class T> concept FieldAddress = requires(T t) { &t.whole; };
+template <class T> concept Steps = requires(T t) { ++t; };
+template <class T> concept StepsBack = requires(T t) { t--; };
+extern "C" {
+extern const int requirement_member_q0 = AddressOfMethod<A> + 2 * AddressOfStatic<A> + 4 * CallsStatic<A> + 8 * TypeAlone<A> + 16 * TypeCalled<A> + 32 * AddressOfSeveral<A>;
+extern const int requirement_member_q1 = AddressOfSeveralStatic<A> + 2 * CallsOneOfSeveral<A> + 4 * HiddenMethod<A> + 8 * HiddenStatic<A> + 16 * Static<A>;
+extern const int requirement_member_q2 = AddressOfMethod<V<int>> + 2 * AddressOfStatic<V<int>> + 4 * CallsStatic<V<int>> + 8 * TypeOfTemplate<V<int>>;
+extern const int requirement_member_q3 = BitFieldAddress<A> + 2 * FieldAddress<A>;
+extern const int requirement_member_q4 = Steps<int*> + 2 * StepsBack<int*> + 4 * Steps<Fin*> + 8 * StepsBack<Fin*> + 16 * Steps<A*>;
+}
+int run() { return ((((requirement_member_q0 * 64) + requirement_member_q1) * 64 + requirement_member_q2) * 4 + requirement_member_q3) * 32 + requirement_member_q4; }

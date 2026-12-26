@@ -14509,11 +14509,14 @@ static void report_invalid_list(Sema* s, Typer* t, QualType type, u32 list, u32 
     }
     const Type c = canonical_type(s, type);
     const NodeKind kind = p->nodes.data[first].kind;
-    // ("T x{1};" of a class with a virtual function or base, and only the constructors the language gives.)
+    // ("T x{1};" of a class with a virtual function or base, and only the constructors the language gives: none of a base's either.)
     if (c.kind == TypeKind::Record && depth == 0 && kind == NodeKind::Number && class_not_aggregate(s, type) && std_list_element(s, type) == 0) {
         Why why = Why::None;
+        u32 def = 0;
+        u32 env = 0;
         const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
-        if (layout != nullptr && !(layout->flags & kLayoutUserCtor) && ((layout->flags & kLayoutPolymorphic) || layout->vbase_count != 0) && layout->base_count <= layout->vbase_count) {
+        if (layout != nullptr && !(layout->flags & kLayoutUserCtor) && ((layout->flags & kLayoutPolymorphic) || layout->vbase_count != 0) && layout->base_count <= layout->vbase_count &&
+            class_pattern(s, c.a, c.d, &def, &env, &why) && !class_inherits_constructors(s, def)) {
             return sema_report(s, p->nodes.data[first].tok, DiagSeverity::Error, DiagCode::NoMatchingConstructor);
         }
     }

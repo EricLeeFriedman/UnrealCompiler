@@ -79,3 +79,28 @@ struct Derives : Two { Derives() : Two(0) {} };  // error
 Two outside(0);  // error
 Two outside_list{0};  // error
 Two outside_copy = 0;  // error
+
+// Given in braces to a parameter: "X(...)" takes any of them, where the constructor from a list takes none.
+namespace std {
+template <class E>
+class initializer_list {
+    const E* first;
+    const E* last;
+};
+}  // namespace std
+enum Kind { kKind };
+struct Plain { int t; };
+struct OfList {
+    explicit OfList(std::initializer_list<int>) {}
+    OfList(...) {}
+};
+struct OnlyList {
+    OnlyList(std::initializer_list<int>) {}
+};
+void take_list(OfList);
+void take_only_list(OnlyList);
+void in_braces(Plain p, Kind k) {
+    take_list({p, k});
+    take_list({p, p});
+    take_only_list({p, p});  // error
+}

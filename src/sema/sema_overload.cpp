@@ -2665,6 +2665,8 @@ static bool only_explicit_list_constructors(Sema* s, QualType cls, const Expr& g
             const QualType type = decl_type(s, x, of_env);
             if (type == 0 || is_unresolved(s, type)) return false;
             const Type ft = canonical_type(s, type);
+            // ("X(...)" takes them, too.)
+            if (ft.kind == TypeKind::Function && ft.c == 0 && (ft.flags & kTypeVariadic) && !never_implicit(s, x, of_env)) return false;
             if (ft.kind != TypeKind::Function || ft.c == 0) continue;
             const Type first = canonical_type(s, s->type_lists.data[ft.b]);
             const QualType held = first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef ? canonical(s, first.a) : canonical(s, s->type_lists.data[ft.b]);
@@ -3338,6 +3340,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                     }
                     QualType ct = decl_type(s, x, env);
                     const Type cf = ct != 0 && !is_unresolved(s, ct) ? canonical_type(s, ct) : Type{};
+                    if (cf.kind == TypeKind::Function && (cf.flags & kTypeVariadic)) other = true;  // ("X(...)" takes them, too)
                     if (cf.kind != TypeKind::Function || cf.c == 0) continue;
                     QualType first = canonical(s, s->type_lists.data[cf.b]);
                     const Type ff = type_of(s, first);
@@ -7716,7 +7719,10 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     set.copy_init = copy_init;
     // (The arguments by standard conversions only, and so not the copy or the move made of one.)
     bool by_conversion = standard_only;
-    set.no_user = by_conversion;
+    // ("T x = v;" and a parameter that v is converted to: the constructor takes v itself, not what another conversion of the program makes
+    // of it, [over.best.ics]/4. Of an object of a class that is said where the functions that convert it are weighed.)
+    const bool of_no_class = copy_init && !braces && argc == 1 && !args[0].is_list && args[0].type != 0 && canonical_type(s, args[0].type).kind != TypeKind::Record;
+    set.no_user = by_conversion || of_no_class;
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;

@@ -2518,8 +2518,8 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
     if (to.kind == kPointer) {
         if (from.kind == kPointer) return v.text;
         if (from.kind == kInt && str_eq(v.text, str_lit("0"))) return str_lit("null");  // a null pointer constant
-        // ("RetT(false)" of a pointer type, OpenVDB's ValueAccessor: the number the bool is.)
-        if (from.kind == kBool && is_explicit && str_eq(v.text, str_lit("false"))) return str_lit("null");
+        // ("RetT(false)" of a pointer type, OpenVDB's ValueAccessor: the number the bool is. It is a null pointer constant too.)
+        if (from.kind == kBool && str_eq(v.text, str_lit("false"))) return str_lit("null");
         // (C converts an integer to a pointer without a cast too, which clang only warns about.)
         if ((from.kind != kInt && from.kind != kBool) || (!is_explicit && !e->s->p->lang_c)) {
             fail(e, "a conversion to a pointer");

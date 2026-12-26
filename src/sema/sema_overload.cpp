@@ -7345,6 +7345,7 @@ struct ConversionChoice {
     Entity cls;     // the class it is a member of
     u32 fn;
     u32 inst;
+    u32 env;        // its class's instance, which `inst` of a template is deduced in
     u32 flags;      // what it binds the object by
     QualType gives;
     bool is_template;
@@ -8627,6 +8628,7 @@ static bool gather_conversions(Sema* s, const Type& fc, QualType to, bool direct
             one.cls = classes[next];
             one.fn = x;
             one.inst = env;
+            one.env = env;
             one.is_template = d.kind == DeclKind::FunctionTemplate;
             // (A template of a base is hidden by one of a class derived from it that converts to the same, as any of them is.)
             bool hidden = false;
@@ -8793,6 +8795,9 @@ static u32 pick_conversion(Sema* s, const ConversionChoice* list, u32 count, Qua
             // (Of references to one type, the less qualified.)
             if (order == 0 && after[i].ref_quals != after[k].ref_quals) order = (after[i].ref_quals & ~after[k].ref_quals) == 0 ? -1 : 1;
             if (order == 0 && list[i].is_template != list[k].is_template) order = list[i].is_template ? 1 : -1;
+            if (order == 0 && list[i].is_template) {
+                order = conversion_template_order(s, s->p->decls.data[list[i].fn].parent, list[i].env, s->p->decls.data[list[k].fn].parent, list[k].env);
+            }
             wins = order < 0;
         }
         if (wins) best = i;

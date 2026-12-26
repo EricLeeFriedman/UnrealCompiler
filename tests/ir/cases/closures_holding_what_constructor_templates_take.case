@@ -1,0 +1,51 @@
+// A lambda's capture by copy, and the copy and move of a closure that holds it, run the
+// constructor template that takes the object where one does, not a copy of its bytes; a copy
+// constructor "N(N&) = default" beside "N(const N&) = default" is generated where a thrown
+// object is copied by it; and "template <class T> X(const T&&)" takes what is moved.
+#define _CPPUNWIND 1
+struct TL { int v; TL() : v(1) {} TL(const TL&) = default; template <class T> TL(T&) : v(2) {} };
+struct TF { int v; TF() : v(1) {} TF(const TF&) = default; template <class T> TF(T&&) : v(3) {} };
+struct TC { int v; TC() : v(1) {} TC(const TC&) = default; template <class T> TC(const T&&) : v(4) {} };
+template <class M> struct A { M m; };
+template <class M> struct B { mutable M m; };
+template <class M> struct D { mutable M m[2]; };
+template <class M> struct N { B<M> a; N() = default; N(N&) = default; N(const N&) = default; };
+
+template <class T> int sum(const T& t) {
+    int r = 0;
+    const int* p = reinterpret_cast<const int*>(&t);
+    for (unsigned i = 0; i < sizeof(T) / 4; ++i) r = r * 10 + p[i];
+    return r;
+}
+
+template <class T> int copies() {
+    T a;
+    const T c;
+    auto l = [a] { return sum(a); };
+    auto l2 = l;
+    auto l3 = static_cast<decltype(l)&&>(l);
+    auto lc = [c] { return sum(c); };
+    auto lm = [x = static_cast<T&&>(a)] { return sum(x); };
+    auto lm2 = static_cast<decltype(lm)&&>(lm);
+    T moved = static_cast<T&&>(a);
+    return ((((l() * 100 + l2()) * 100 + l3()) * 10 + lc()) * 100 + lm2()) * 10 + sum(moved);
+}
+
+int thrown() {
+    int got = 0;
+    N<TL> n;
+    try { throw n; } catch (N<TL> x) { got = sum(x); }
+    return got;
+}
+
+int run() {
+    unsigned r = 0;
+    r = r * 31 + copies<B<TL>>();
+    r = r * 31 + copies<D<TL>>();
+    r = r * 31 + copies<A<TF>>();
+    r = r * 31 + copies<B<TF>>();
+    r = r * 31 + copies<A<TC>>();
+    r = r * 31 + copies<N<TL>>();
+    r = r * 31 + thrown();
+    return static_cast<int>(r % 1000000);
+}

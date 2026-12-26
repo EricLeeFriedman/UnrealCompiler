@@ -6970,7 +6970,7 @@ bool plain_aggregate(Sema* s, QualType record) {
     for (u32 i = 0; i < layout->field_count; ++i) {
         if (s->p->decls.data[s->field_decls.data[layout->first_field + i]].kind != DeclKind::Field) return false;
     }
-    return true;
+    return !class_not_aggregate(s, record);
 }
 
 namespace {

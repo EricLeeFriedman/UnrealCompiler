@@ -7989,6 +7989,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     // What the class declares: which of the constructors it is given without declaring them
     // depends on it.
     bool any_declared = false;
+    bool no_aggregate = false;  // (asked only of a list)
     bool declares_copy = false;
     bool declares_move = false;
     bool takes_list = false;
@@ -8202,7 +8203,9 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             if (whole.kind == Overload::Chosen) return whole;
             list_untold = whole.kind != Overload::None;
         }
-        if (!any_declared && !inherits && !same_class_argument) {
+        // (A class with a private member and no constructor of its own is no aggregate: "T{a}" copies it, or is an error.)
+        no_aggregate = argc != 0 && !any_declared && !inherits && class_not_aggregate(s, self);
+        if (!any_declared && !inherits && !same_class_argument && !no_aggregate) {
             // An aggregate, or "T{}" of a class with no constructor of its own: its members are
             // initialized, no constructor is called. (One that inherits its base's constructors
             // is not an aggregate.)
@@ -8404,7 +8407,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     Array<Candidate> stand_ins = {};
     stand_ins.init(&s->scratch, 4);
     const bool weigh = argc == 1 && !same_class_argument && weighed != Weighed::Not && (!standard_only || weighed != Weighed::Value) &&
-                       (!braces || any_declared || inherits);
+                       (!braces || any_declared || inherits || no_aggregate);
     const int functions = weigh ? add_conversions(&set, args[0], self, copy_init, braces, weighed, &stand_ins) : -1;
     const bool told = functions > 0;
     if (told && copy_init && !braces) {
@@ -8618,7 +8621,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         // std::initializer_list were ruled out above.)
         const Type given = argc == 1 ? canonical_type(s, args[0].type) : Type{};
         const bool class_argument = given.kind == TypeKind::Record && !never_converts_to_class(s, Entity{given.a, given.d}, self);
-        out.surely_none = (any_declared || inherits || no_element) && !copy_init && !class_argument && !(braces && (template_lists || std_list_element(s, self) != 0));
+        out.surely_none = (any_declared || inherits || no_element || no_aggregate) && !copy_init && !class_argument && !(braces && (template_lists || std_list_element(s, self) != 0));
     }
     if (out.kind == Overload::None && (!sure || list_untold)) out.kind = Overload::Unknown;  // some constructor is meant: one this did not see
     temp_end(temp);

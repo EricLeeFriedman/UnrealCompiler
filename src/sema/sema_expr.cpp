@@ -14710,7 +14710,8 @@ static void report_invalid_scalar(Sema* s, Typer* t, QualType part, u32 item, bo
 
 // Whether class `type` is an aggregate that braces fill part by part, all known here: its bases first, then its members, a union its first.
 static bool aggregate_of_parts(Sema* s, QualType type) {
-    if (plain_aggregate(s, type)) return true;
+    // (One with a private member is laid out as one, and "T{}" makes it by the constructor it is given, not from the list.)
+    if (plain_aggregate(s, type)) return !class_not_aggregate(s, type);
     const Type c = canonical_type(s, type);
     Why why = Why::None;
     const RecordLayout* layout = c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : nullptr;
@@ -14789,9 +14790,13 @@ static bool report_invalid_parts(Sema* s, Typer* t, QualType type, u32 list, u32
     if (depth > 16) return false;
     if (c.kind == TypeKind::Record) {
         Why why = Why::None;
-        if (!aggregate_of_parts(s, type)) return false;
         const RecordLayout* found = layout_of(s, c.a, c.d, &why);
         if (found == nullptr) return false;
+        if (!aggregate_of_parts(s, type)) {
+            // ("T{}" of one that declares no constructor: by the default one it is given, which may be deleted.)
+            if (*item == 0 && !(found->flags & kLayoutUserCtor) && !made_of_nothing(s, type, depth)) sema_report(s, p->nodes.data[list].tok, DiagSeverity::Error, DiagCode::NoMatchingConstructor);
+            return false;
+        }
         layout = *found;
         count = u64{layout.base_count} + layout.field_count;
         if ((layout.flags & kLayoutUnion) && count > 1) count = 1;

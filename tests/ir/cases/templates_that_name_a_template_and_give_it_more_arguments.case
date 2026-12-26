@@ -1,0 +1,38 @@
+// A template named by "TT<T>" with a template template parameter of one parameter, beside one that passes the same template more: the second is
+// the more specialized, [temp.func.order] with P0522 as clang 20 has it.
+template<class...T> struct Tup{}; template<int N> struct Tag{ static constexpr int v=N; }; template <class T, class U = void> struct Two {}; template <class T> struct One {};
+template<class T,template<class> class TT> Tag<3> f(const TT<T>&&,...);
+template<class T,class...X> Tag<4> f(Tup<T,X...>);
+template<class T,template<class> class TT> Tag<3> g(TT<T>);
+template<class T,class...X> Tag<4> g(Tup<T,X...>);
+template<class T,template<class> class TT> Tag<3> h(TT<T>);
+template<class T,class U> Tag<4> h(Two<T,U>);
+template<class T, class U, template<class,class> class TT> Tag<3> i(TT<T,U>);
+template<class T,class...X> Tag<4> i(Tup<T,X...>);
+template<class T, class U, template<class,class> class TT> Tag<3> j(TT<T,U>);
+template<class T,class U, class...X> Tag<4> j(Tup<T,U,X...>);
+template <class T> struct C { static constexpr int v = 0; }; template <class T, template <class> class TT> struct C<TT<T>> { static constexpr int v = 1; }; template <class T, class... X> struct C<Tup<T, X...>> { static constexpr int v = 2; };
+template <class T> struct D { static constexpr int v = 0; }; template <class T, template <class> class TT> struct D<TT<T>> { static constexpr int v = 1; }; template <class T, class X> struct D<Two<T, X>> { static constexpr int v = 2; };
+template<class T,template<class> class TT> Tag<3> l(TT<T>, TT<T>);
+template<class T,class U> Tag<4> l(Two<T,U>, Two<T,U>);
+template<class T,template<class...> class TT> Tag<3> m(TT<T>);
+template<class T,class...X> Tag<4> m(Tup<T,X...>);
+template<class T,template<class...> class TT> Tag<3> n(TT<T>);
+template<class T,class X> Tag<4> n(Two<T,X>);
+template<class T,template<class...> class TT> Tag<3> o(TT<T>);
+template<class T,template<class...> class TT,class...X> Tag<4> o(TT<T,X...>);
+template<class T,template<class,class...> class TT> Tag<3> q(TT<T>);
+template<class T,class...X> Tag<4> q(Tup<T,X...>);
+int run() {
+    if (decltype(f(Tup<int>()))::v != 4) return 1;
+    if (decltype(g(Tup<int>()))::v != 4) return 2;
+    if (decltype(g(One<int>()))::v != 3) return 3;
+    if (decltype(h(Two<int>()))::v != 4) return 4;
+    if (decltype(h(Two<int, char>()))::v != 4) return 5;
+    if (decltype(j(Tup<int, char>()))::v != 4) return 6;
+    if (C<Tup<int>>::v != 2 || C<One<int>>::v != 1) return 7;
+    if (D<Two<int>>::v != 2 || D<Two<int, int>>::v != 2 || D<One<int>>::v != 1) return 8;
+    if (decltype(l(Two<int>(), Two<int>()))::v != 4) return 9;
+    if (decltype(m(Tup<int>()))::v != 4 || decltype(n(Two<int>()))::v != 4 || decltype(o(Tup<int>()))::v != 3 || decltype(q(Tup<int>()))::v != 4) return 10;
+    return 0;
+}

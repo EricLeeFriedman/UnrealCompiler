@@ -30610,6 +30610,8 @@ static bool names_template_param(const Sema* s, u32 tok, u32 end, u32 depth) {
 static bool needs_this_late(Emit* e, u32 node, u32 named) {
     Sema* s = e->s;
     const Parser* p = s->p;
+    // (In a lambda with "auto" parameters "this" is captured where the name is written.)
+    if (e->typer.lambda_count != 0 && lambda_is_template(s, e->typer.lambdas[e->typer.lambda_count - 1])) return false;
     const Decl& first = p->decls.data[named];
     u32 count = 0;
     bool several = false;
@@ -30627,10 +30629,6 @@ static bool needs_this_late(Emit* e, u32 node, u32 named) {
     // (What a qualifier that depends on them finds, "Base<T>::f(n)", is looked up in the instance alone.)
     const Node& callee = p->nodes.data[p->nodes.data[node].first];
     if (!several && count < 2) return false;
-    // (In a lambda with "auto" parameters all it may need is captured where it is written.)
-    for (u32 k = 0; k < e->typer.lambda_count; ++k) {
-        if (lambda_is_template(s, e->typer.lambdas[k])) return false;
-    }
     if (callee.extra != 0 && names_template_param(s, callee.extra, callee.tok, 0)) return false;
     const Type own = e->this_class != 0 ? canonical_type(s, e->this_class) : Type{};
     if (own.kind == TypeKind::Record && decl_is_dependent(s, own.a)) return true;

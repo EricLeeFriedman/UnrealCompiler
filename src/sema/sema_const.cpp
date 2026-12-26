@@ -12294,6 +12294,27 @@ int param_constraint_holds(Sema* s, u32 param, const TArg& argument, Env env) {
         }
         return all;
     }
+    if (d.kind == DeclKind::TemplateValueParam) {
+        // "template <C auto V>": the concept of what "auto" stands for, the value's type or what it points to of "C auto* P".
+        // (Not followed for a reference.)
+        const DeclSyntax* sx = syntax_or_null(s, param);
+        const Tok declarator = sx->decl_first < sx->decl_end ? tok_at(s, sx->decl_first).kind : Tok::None;
+        QualType type = argument.kind == ArgKind::Value ? argument.type : 0;
+        if (type == 0 && argument.kind == ArgKind::Value && argument.reserved == 0 && argument.reserved2 != 0 && argument.reserved2 <= 4) {
+            static const Builtin written[4] = {Builtin::Int, Builtin::UInt, Builtin::LongLong, Builtin::ULongLong};
+            type = type_builtin(s, written[argument.reserved2 - 1]);
+        }
+        if (type == 0 || is_unresolved(s, type)) return argument.kind == ArgKind::Value ? 1 : -1;
+        if (declarator == Tok::Star && canonical_type(s, type).kind == TypeKind::Pointer) {
+            type = canonical_type(s, type).a;
+        } else if (declarator == Tok::Star || declarator == Tok::Amp || declarator == Tok::AmpAmp || declarator == Tok::LParen) {
+            return 1;
+        }
+        TArg of = {};
+        of.kind = ArgKind::Type;
+        of.type = declarator == Tok::Star ? canonical(s, type) : canonical(s, type) & ~kQualMask;
+        return constraint_before_holds(s, sx->spec_end - 1, of, env);
+    }
     if (argument.kind != ArgKind::Type) return -1;
     // "template <C T>" and "template <C<A> T>": the concept's name is what stands before the
     // parameter's name, or before the arguments written for it.

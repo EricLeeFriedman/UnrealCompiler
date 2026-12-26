@@ -6198,6 +6198,35 @@ static void report_deprecated_use(Typer* t, u32 tok, u32 decl) {
 }
 
 
+// "Old o;" where the class is marked deprecated, of a variable that nothing marked so holds.
+static void check_deprecated_class_of_variable(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (!(s->options.warnings & kWarnDeprecatedDeclarations) || d.kind != DeclKind::Var || (d.flags & (kDeclTemplated | kDeclHidden | kDeclSpecialization))) return;
+    QualType type = decl_type(s, decl, 0);
+    for (u32 steps = 0; type != 0 && !is_unresolved(s, type) && steps < 8; ++steps) {
+        const Type t = canonical_type(s, type);
+        if (t.kind != TypeKind::Pointer && t.kind != TypeKind::Array && t.kind != TypeKind::LValueRef && t.kind != TypeKind::RValueRef) break;
+        type = t.a;
+    }
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type object = canonical_type(s, type);
+    if (object.kind != TypeKind::Record || object.a == 0 || object.a >= p->decls.count || object.d != 0 || !decl_is_deprecated(s, object.a)) return;
+    // (clang says it where the class's name is written, and of a typedef of it where that is written.)
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr) return;
+    u32 written = 0;
+    for (u32 t = x->spec_first; t < d.tok && t < p->toks.count && written == 0; ++t) {
+        if (tok_at(s, t).kind == Tok::Identifier && tok_at(s, t).ident == p->decls.data[object.a].name) written = t;
+    }
+    if (written == 0 || (parse_warnings_off_at(p, written) & kWarnDeprecatedDeclarations)) return;
+    for (u32 scope = d.scope, steps = 0; scope != 0 && steps < 64; scope = p->scopes.data[scope].parent, ++steps) {
+        const u32 owner = p->scopes.data[scope].owner;
+        if (owner != 0 && owner < p->decls.count && decl_is_deprecated(s, owner)) return;
+    }
+    sema_report(s, written, DiagSeverity::Warning, DiagCode::DeprecatedDeclaration);
+}
+
 // Whether a using-declaration, or the namespaces qualified lookup goes on to, give the name of `decl` functions of types other
 // than its own, "Brought::f": several functions, which have no type until one is wanted.
 static bool brought_functions_differ(Sema* s, u32 decl, u32 name_tok) {
@@ -31317,6 +31346,13 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_constexpr_variable(s, decl);
     for (u32 decl : checked.decls) check_constexpr_import(s, decl);
     for (u32 decl : checked.decls) check_function_statements(s, decl);
+    for (u32 decl : checked.decls) check_deprecated_class_of_variable(s, decl);
+    if (s->options.warnings_more & kMoreUnknownAttributes) {
+        for (u32 k = 0; k < p->unknown_attribute_count; ++k) {
+            const u32 tok = p->unknown_attributes[k];
+            if (p->toks.data[tok].flags & kPpFileLoc) sema_report(s, tok, DiagSeverity::Warning, DiagCode::UnknownAttribute);
+        }
+    }
     for (u32 decl : checked.decls) check_member_initializers(s, decl);
     for (u32 decl : checked.decls) check_initializer_order(s, decl);
     for (u32 decl : checked.decls) check_union_member_initializers(s, decl);

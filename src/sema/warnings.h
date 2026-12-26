@@ -116,9 +116,12 @@ enum : u64 {
     kMoreMissingFieldInitializers = u64{1} << 10,
     kMoreMissingBraces = u64{1} << 11,
     kMoreExceptions = u64{1} << 12,              // a handler behind one of its base, a throw from what does not throw
+    kMoreIntToPointerCast = u64{1} << 13,        // "(int*)i"
+    kMorePointerToIntCast = u64{1} << 14,        // "(int)p"
+    kMoreUnknownAttributes = u64{1} << 15,       // "[[foo::bar]]"
 
     kMoreClangDefault = kMoreParenthesesEquality | kMoreOverloadedShiftParentheses | kMoreReorderInitList | kMorePointerBool | kMoreUndefinedBool | kMoreConstantConversion | kMoreLiteralConversion |
-                        kMoreConstantLogicalOperand | kMoreExceptions,
+                        kMoreConstantLogicalOperand | kMoreExceptions | kMoreIntToPointerCast | kMorePointerToIntCast | kMoreUnknownAttributes,
     kMoreAll = kMoreClangDefault | kMoreLogicalOpParentheses | kMoreForLoopAnalysis | kMoreMissingBraces,  // (-Wall)
     kMoreExtra = kMoreAll | kMoreMissingFieldInitializers,
 };
@@ -140,6 +143,7 @@ inline u64 sema_apply_more_warning_flag(u64 more, Str flag) {
         {"bool-conversion", kMorePointerBool | kMoreUndefinedBool}, {"conversion", kMorePointerBool | kMoreUndefinedBool | kMoreConstantConversion | kMoreLiteralConversion}, {"for-loop-analysis", kMoreForLoopAnalysis}, {"loop-analysis", kMoreForLoopAnalysis},
         {"all", kMoreAll}, {"extra", kMoreExtra}, {"everything", kMoreExtra}, {"constant-conversion", kMoreConstantConversion}, {"literal-conversion", kMoreLiteralConversion},
         {"constant-logical-operand", kMoreConstantLogicalOperand}, {"missing-field-initializers", kMoreMissingFieldInitializers}, {"missing-braces", kMoreMissingBraces}, {"exceptions", kMoreExceptions},
+        {"int-to-pointer-cast", kMoreIntToPointerCast}, {"pointer-to-int-cast", kMorePointerToIntCast}, {"unknown-attributes", kMoreUnknownAttributes}, {"attributes", kMoreUnknownAttributes},
     };
     if (flag.len < 3 || flag.data[0] != '-' || flag.data[1] != 'W') return more;
     Str name = {flag.data + 2, flag.len - 2};

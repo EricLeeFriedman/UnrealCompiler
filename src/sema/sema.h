@@ -667,7 +667,7 @@ enum class DiagCode : u16 {
     MissingFieldInitializer,
     MissingBraces,
     HandlerOfBaseFirst,
-    ThrowFromNoexcept,
+    ThrowFromNoexcept, IntegerToPointer, PointerToSmallerInteger, UnknownAttribute,
     SelfAssignOverloaded,
     ShadowedFieldChanged,
     UninitializedSelf,

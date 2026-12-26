@@ -2608,6 +2608,34 @@ void check_for_loop(BugWalk* w, const Node& n) {
     }
 }
 
+// "(int*)i" of an integer smaller than a pointer, and "(int)p" the other way round.
+void check_pointer_cast(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (!(s->options.warnings_more & (kMoreIntToPointerCast | kMorePointerToIntCast)) || n.last == 0 || !written_here(p, n.tok)) return;
+    const bool c_style = n.kind == NodeKind::CStyleCast;
+    if (!c_style && kw_at(s, n.tok) != Kw::reinterpret_cast_) return;
+    Expr made = {};
+    const Type to = value_type(w, node, &made);
+    Expr given = {};
+    const Type from = value_type(w, n.last, &given);
+    bool is_signed = false;
+    if (to.kind == TypeKind::Pointer && c_style && from.kind != TypeKind::Pointer) {
+        u32 size = number_size(s, given.type, &is_signed);
+        if (from.kind == TypeKind::Enum) size = 4;
+        // (A constant is cast to a pointer in silence.)
+        Value value = {};
+        Why why = Why::None;
+        if (size != 0 && size < 8 && !eval_node(s, n.last, w->t->env, &value, &why)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::IntegerToPointer);
+        return;
+    }
+    if (to.kind == TypeKind::Builtin && (from.kind == TypeKind::Pointer || from.kind == TypeKind::Array)) {
+        const u32 size = number_size(s, made.type, &is_signed);
+        if (size != 0 && size < 8) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::PointerToSmallerInteger);
+    }
+}
+
 // Every node of a function's body. `guarded`: under something that may keep it from being reached.
 void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
     Sema* s = w->s;
@@ -2624,6 +2652,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
     check_truth_values(w, node);
     if (n.kind == NodeKind::For) check_for_loop(w, n);
     if (n.kind == NodeKind::Try) check_handlers(w, n);
+    if (n.kind == NodeKind::CStyleCast || n.kind == NodeKind::NamedCast) check_pointer_cast(w, node);
     if (n.kind == NodeKind::Binary && (tok_is(s, n.tok, Tok::AmpAmp) || tok_is(s, n.tok, Tok::PipePipe))) check_logical_constant(w, n);
 
     switch (n.kind) {

@@ -710,6 +710,9 @@ static u64 more_warning_bit(DiagCode code) {
         case DiagCode::MissingFieldInitializer: return kMoreMissingFieldInitializers;
         case DiagCode::MissingBraces: return kMoreMissingBraces;
         case DiagCode::HandlerOfBaseFirst: case DiagCode::ThrowFromNoexcept: return kMoreExceptions;
+        case DiagCode::IntegerToPointer: return kMoreIntToPointerCast;
+        case DiagCode::PointerToSmallerInteger: return kMorePointerToIntCast;
+        case DiagCode::UnknownAttribute: return kMoreUnknownAttributes;
         default: return 0;
     }
 }
@@ -1082,6 +1085,9 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::MissingBraces: return "braces are missing around the initializer of an element";
         case DiagCode::HandlerOfBaseFirst: return "an earlier handler of a base class takes this exception";
         case DiagCode::ThrowFromNoexcept: return "this throws out of a function that says it does not";
+        case DiagCode::IntegerToPointer: return "this integer is smaller than the pointer it is cast to";
+        case DiagCode::PointerToSmallerInteger: return "this pointer is cast to an integer that is smaller than it";
+        case DiagCode::UnknownAttribute: return "this attribute is not known, and is ignored";
         case DiagCode::SelfAssignOverloaded: return "the variable is assigned to itself";
         case DiagCode::ShadowedFieldChanged: return "the parameter is changed here, not the member it hides";
         case DiagCode::UninitializedSelf: return "this is used within its own initialization, before it has a value";

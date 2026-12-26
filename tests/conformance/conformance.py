@@ -246,7 +246,12 @@ def std_defines(run, cxx):
         return ""
     value = table[m.group(1)]
     name = "__cplusplus" if cxx else "__STDC_VERSION__"
-    return f"#undef {name}\n" + (f"#define {name} {value}\n" if value else "")
+    lines = f"#undef {name}\n" + (f"#define {name} {value}\n" if value else "")
+    if cxx and value:
+        # (What the frontend reads the standard from, as clang-cl defines it; nothing before C++14 there.)
+        number = max(int(value.rstrip("L")), 201402)
+        lines += f"#undef _MSVC_LANG\n#define _MSVC_LANG {number}L\n"
+    return lines
 
 
 def write_job(folder, main, language, predefines_extra="", includes=(), embeds=(), library=False):

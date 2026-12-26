@@ -5757,7 +5757,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             }
             u32 facts = 0;
             if (!class_facts(s, whole.a, whole.d, &facts, why, 0) || (facts & kClassUnknown)) break;
-            if (facts & (kClassUserCtor | kClassPolymorphic | kClassVirtualBases)) {
+            if ((facts & (kClassPolymorphic | kClassVirtualBases)) || ((facts & kClassUserCtor) && !(s->p->before_cxx20 && constructors_keep_aggregate(s, whole.a, whole.d, why)))) {
                 result = Answer::No;
                 break;
             }
@@ -6159,6 +6159,25 @@ bool returned_as_lvalue(Sema* s, QualType type) {
     const DeclSyntax* fx = r.implicit == kImplicitNone && r.decl != 0 ? syntax_or_null(s, r.decl) : nullptr;
     const bool by_parts = r.implicit == kImplicitMove || (fx != nullptr && (fx->extra & kSyntaxDefaulted) != 0);
     return r.implicit == kImplicitCopy || (by_parts && holds_what_never_moves(s, Entity{c.a, c.d}));
+}
+
+bool constructor_keeps_aggregate(Sema* s, u32 function) {
+    if (!s->p->before_cxx20 || function == 0) return false;
+    const DeclSyntax* sx = syntax_or_null(s, function);
+    return sx != nullptr && (sx->extra & (kSyntaxDefaulted | kSyntaxDeleted)) != 0 && !has_specifier(s, function, Kw::explicit_);
+}
+
+// Whether the constructors the class declares leave it an aggregate as C++11 to 17 have it: each does, and none is inherited.
+bool constructors_keep_aggregate(Sema* s, u32 decl, u32 inst, Why* why) {
+    u32 def = 0;
+    u32 env = 0;
+    if (!class_pattern(s, decl, inst, &def, &env, why) || class_inherits_constructors(s, def)) return false;
+    for (u32 child = s->p->decls.data[def].first_child; child != 0; child = s->p->decls.data[child].next) {
+        const Decl& d = s->p->decls.data[child];
+        if (d.name != kNameConstructor || (d.flags & kDeclFriend)) continue;
+        if (!constructor_keeps_aggregate(s, d.kind == DeclKind::FunctionTemplate ? d.target : child)) return false;
+    }
+    return true;
 }
 
 bool class_not_aggregate(Sema* s, QualType type) {

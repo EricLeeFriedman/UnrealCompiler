@@ -2200,7 +2200,10 @@ static bool designator_chain_ahead(Parser* p) {
             bump(p);
             ok = parse_constant_expression(p);
             // (GNU's range, "[1 ... 4]".)
-            if (ok && eat(p, Tok::Ellipsis)) ok = parse_constant_expression(p);
+            if (ok && eat(p, Tok::Ellipsis)) {
+                ok = parse_constant_expression(p);
+                ++count;
+            }
             ok = ok && eat(p, Tok::RSquare);
         }
         ++count;
@@ -2216,6 +2219,7 @@ bool parse_braced_init_list(Parser* p) {
     u32 saved = nest_begin(p);
     bool ok = true;
     u32 groups = 0;  // of "__if_exists (x) {" whose condition holds: what they list is this list's
+    bool elements = false;  // whether a "[n] = value" was read
     while (ok) {
         if (at(p, Tok::RBrace)) {
             if (groups == 0) break;
@@ -2243,7 +2247,7 @@ bool parse_braced_init_list(Parser* p) {
         // Designators: .name = value, .name{value}, [index] = value.
         u32 designator = 0;
         // (C++ has no chain of designators, but clang takes one as an extension, ".a.b = 1" and
-        // "[2].x = 3", which is read as C reads it.)
+        // "[2].x = 3", and GNU's range, "[1 ... 3] = 4", which are read as C reads them.)
         bool chained = !p->lang_c && (at(p, Tok::LSquare) || (at(p, Tok::Period) && is_ident(peek(p)))) && designator_chain_ahead(p);
         if (chained) p->cxx_designator_chains = true;
         if ((p->lang_c || chained) && (at(p, Tok::LSquare) || (at(p, Tok::Period) && is_ident(peek(p))))) {
@@ -2299,6 +2303,9 @@ bool parse_braced_init_list(Parser* p) {
             bool is_designator = parse_constant_expression(p) && at(p, Tok::RSquare) && peek(p).kind == Tok::Equal;
             look_end(p, mark);
             if (is_designator) {
+                // (An element written after a later one is found once the indices have values.)
+                if (elements) p->cxx_designator_chains = true;
+                elements = true;
                 designator = node_new(p, NodeKind::Designator, p->pos);
                 bump(p);
                 ok = parse_constant_expression(p);

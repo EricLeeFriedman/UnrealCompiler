@@ -7643,6 +7643,11 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
 static bool checked_here(Typer* t);
 static void report_ambiguous_argument(Typer* t, u32 tok, u32 fn, u32 at, const Expr& arg);
 static bool plain_class(Sema* s, QualType type);
+// How the initializers of an object are written: none, "T(a)", "T{a}" and "= {a}".
+enum class Form : u8 { None, Parens, Braces, CopyBraces };
+
+static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth);
+
 static void report_class_not_made(Typer* t, QualType to, u32 value_node, const Expr& value, bool returned);
 static void report_braces_for_hidden(Sema* s, QualType type, u32 first);
 static void report_variable_array_initialized(Sema* s, u32 decl);
@@ -8163,7 +8168,10 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
         u32 takes = object_param != 0 && (p->decls.data[object_param].reserved & kParamExplicitObject) != 0 ? 1u : 0u;
         const Expr* given = args - takes;
         u32 count = argc + takes;
+        const u32 told = static_cast<u32>(s->diags.count);
         QualType function = own_fn != 0 ? decl_type(s, own_fn, env) : depth < 48 ? body_closure_function(t, closure, given, count) : 0;
+        // (What is wrong in the body of a generic lambda for these arguments is no error where another function is called.)
+        if (set.count > 1) s->diags.truncate(told);
         if (function == 0 || is_unresolved(s, function)) continue;
         const Type ft = canonical_type(s, function);
         if (ft.kind != TypeKind::Function || ft.c < count || (own_fn != 0 && ft.c != argc)) continue;
@@ -12834,7 +12842,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             return unknown();
         }
         if (other.kind == Overload::Chosen) judge_result(t, other);
-        if (other.kind == Overload::Chosen && (op == Tok::ExclaimEqual || other.reversed)) report_rewritten_not_bool(t, other);
+        if (other.kind == Overload::Chosen && (op == Tok::ExclaimEqual || (op == Tok::EqualEqual && other.reversed))) report_rewritten_not_bool(t, other);
         // "a != b" by operator==, or "a == b" by the operator== of b: that function is called.
         if (other.kind == Overload::Chosen) note_operator(t, other.decl, other.inst, kWhyNone, other.reversed);
         if (other.kind == Overload::AllReturn) note_operator(t, 0, 0, kWhyAmbiguous);
@@ -14438,11 +14446,18 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
         if (to_enum ? (canonical(s, value.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask) : expr_converts(s, value, canonical(s, type)) != 0) {
             return to_reference ? report_converted_by_deleted(t, p->nodes.data[value_node].tok, value, type) : void();
         }
-        if (to_reference && direct && from.kind == TypeKind::Record) {
-            // ("const T& t(s);": an explicit conversion function too, [over.match.ref].)
+        if (to_reference && (direct || to.kind == TypeKind::RValueRef) && from.kind == TypeKind::Record) {
+            // ("const T& t(s);": an explicit conversion function too, [over.match.ref]. "T&& t = s;": by "operator D() const" where
+            // "operator D&()", which would be called for an argument, gives what it cannot be bound to.)
             u32 inst = 0;
             const QualType given = type_reference(s, canonical(s, value.type), value.category != kLvalue);
-            if (class_converter(s, given, canonical(s, to.a), &inst, true, to.kind == TypeKind::RValueRef ? Bound::RRef : Bound::LRef) != 0) return;
+            const Bound bound = to.kind == TypeKind::RValueRef ? Bound::RRef : Bound::LRef;
+            const bool of_const = (qt_quals(canonical(s, value.type)) & kQualConst) != 0;
+            if (class_converter(s, given, canonical(s, to.a), &inst, direct, bound) != 0) return;
+            const QualType object = canonical(s, value.type) & ~kQualMask;
+            const QualType part = canonical(s, to.a) & ~kQualMask;
+            if (bound == Bound::RRef && (class_conversion_to_derived_value(s, object, part, of_const, value.category != kLvalue, &inst, direct, bound) != 0 ||
+                                         class_conversion_to_base(s, object, part, of_const, value.category != kLvalue, &inst, direct, bound) != 0)) return;
         }
         // ("return x;" of a local or a parameter may be taken as an rvalue, C++23; not of one that is a reference, or of anything else.)
         if (returned && value.category == kLvalue && to.kind == TypeKind::RValueRef && may_be_moved_out(s, value_node)) return;
@@ -15103,6 +15118,8 @@ static void report_invalid_paren_parts(Sema* s, Typer* t, QualType type, u32 fir
                 const Expr value = type_expr(t, item, 0);
                 if (value.type == 0 || is_unresolved(s, value.type) || canonical_type(s, value.type).kind == TypeKind::Record) return;
             }
+            // (Nor where the inner braces make no object of the class: they are its first base's or member's, "T({4, 5})".)
+            if (object_made(t, canonical(s, type) & ~kQualMask, Form::Braces, inner, 0) == 0 && object_made(t, canonical(s, type) & ~kQualMask, Form::Parens, first, 0) == 1) return;
             return report_invalid_list(s, t, type, first, 0);
         }
         const Expr value = type_expr(t, first, 0);
@@ -17942,11 +17959,6 @@ static int deduced_type_made(Typer* t, QualType type, u32 first, bool braces) {
     if (count == 0) return -1;
     return constructors_for(s, cls, given, count, false, braces, true).kind == Overload::None ? 0 : -1;
 }
-
-// How the initializers of an object are written: none, "T(a)", "T{a}" and "= {a}".
-enum class Form : u8 { None, Parens, Braces, CopyBraces };
-
-static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth);
 
 Expr cast_expr(Typer* t, const Node& n) {
     Sema* s = t->s;

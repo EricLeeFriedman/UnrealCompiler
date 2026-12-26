@@ -18994,7 +18994,19 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
                 fail(e, "a list of initializers of this form");
                 return 0;
             }
-            index = at_index.bits;
+            u64 last = at_index.bits;
+            if (dn.op == 1) {
+                // (GNU's range in a template, whose array is not known where lists are read: of a number, which is worked out once or many times.)
+                Value end = {};
+                Value number = {};
+                if (!scalar_node(s, p->nodes.data[dn.first].next, e->typer.env, &end, &index_why) || end.object != 0 || end.bits < last || end.bits >= c.b ||
+                    !scalar_node(s, dn.last, e->typer.env, &number, &index_why) || number.object != 0) {
+                    fail(e, "a list of initializers of this form");
+                    return 0;
+                }
+                last = end.bits;
+            }
+            for (index = at_index.bits; index < last && e->why == nullptr;) element_from(dn.last);
             element_from(dn.last);
             continue;
         }

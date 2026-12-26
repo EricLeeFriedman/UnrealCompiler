@@ -1,0 +1,17 @@
+// GNU's "[first ... last] = value" in a C++ list.
+struct S { int a[6]; int b; };
+struct P { int x; int y; };
+int g[] = { [5] = 1, [2] = 3, 4, [0 ... 1] = 7 };
+template <class T> int sum() {
+    T t[5] = { [1 ... 3] = 2, 9 };
+    return static_cast<int>(t[0] + t[1] * 10 + t[2] * 100 + t[3] * 1000 + t[4] * 10000);
+}
+int run() {
+    int a[8] = { [0 ... 7] = 5, [3] = 1 };
+    S s = { .a = { [1 ... 2] = 4 }, .b = 6 };
+    P p[4] = { [0 ... 2] = { 1, 2 }, { 3, 4 } };
+    int total = 0;
+    for (int v : a) total += v;
+    return sizeof(g) == 6 * sizeof(int) && g[0] == 7 && g[1] == 7 && g[2] == 3 && g[3] == 4 && g[4] == 0 && g[5] == 1 && total == 36 && s.a[0] == 0 && s.a[1] == 4 && s.a[2] == 4 && s.b == 6 &&
+                   p[2].y == 2 && p[3].x == 3 && sum<int>() == 92220 && sum<long>() == 92220 ? 0 : 1;
+}

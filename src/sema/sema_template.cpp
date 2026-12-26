@@ -1403,6 +1403,7 @@ bool bind_slot(Deduction* d, int slot, const TArg& arg) {
 bool deduce_arg(Deduction* d, const TArg& pattern, const TArg& arg);
 bool deduce_list(Deduction* d, const TArg* pattern, u32 np, const TArg* args, u32 na);
 bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth);
+bool type_is_told(Sema* s, QualType type, u32 depth);
 
 // Whether template `tmpl`'s parameter `param`, its `index`th, has a default argument on any of the template's declarations.
 static bool param_has_default(Sema* s, u32 tmpl, u32 param, u32 index) {
@@ -1750,12 +1751,18 @@ static bool value_param_from(Sema* s, u32 param, u32 given, u32 place) {
 // Whether value parameter `param` takes `arg`, an argument of a template-id that is for the parameter `given` of its template: of the
 // type the value has where `given` is "auto", or else of the type of `given`. (An address keeps its own type there, "&S::k" for a
 // "const int S::*". And for a partial specialization clang takes a number of another type, if it is the same number.)
-static bool argument_fits(const Deduction* d, int slot, u32 param, const TArg& arg, u32 given) {
+static bool argument_fits(Deduction* d, int slot, u32 param, const TArg& arg, u32 given) {
     Sema* s = d->s;
     const bool any = given == 0 || auto_part(s, given) != 0;
     if (d->ordering && !d->function && given != 0) {
         const TArg each = arg.kind == ArgKind::Expansion ? s->targs.data[arg.value] : arg;
         if (each.kind == ArgKind::ValueParam && !value_param_from(s, param, static_cast<u32>(each.value), given)) return false;
+        if (each.kind == ArgKind::ValueParam && auto_part(s, given) != 0 && auto_part(s, param) == 0) {
+            // (In a place that is "auto" the type of the value is deduced too: "R (C::*V)(A...)" is more specialized than "T C::*V".)
+            const QualType own = decl_type_written(s, param);
+            const QualType its = decl_type_written(s, static_cast<u32>(each.value));
+            if (own != 0 && its != 0 && is_unresolved(s, own) && type_is_told(s, own, 0) && type_is_told(s, its, 0) && !deduce_type(d, own, its, 0)) return false;
+        }
     }
     if (arg.kind != ArgKind::Value) return true;
     if (!value_type_fits(s, param, arg, true) && (any || arg.reserved2 == kArgAutoType)) return false;
@@ -2431,8 +2438,6 @@ bool better_spec(Sema* s, const Match& m, const Match& best) {
     // the one without, as an argument is a function type that is not noexcept.)
     return defined == best_defined && spec_written_noexcept(s, best.spec) && !spec_written_noexcept(s, m.spec);
 }
-
-bool type_is_told(Sema* s, QualType type, u32 depth);
 
 // Whether nothing in a template argument is an expression or a member of a parameter, so that a deduction from it, or of it, that fails has
 // really failed.
@@ -5485,8 +5490,13 @@ static int type_reference_order(Sema* s, QualType a, QualType b, u32 argc, bool 
     bool a_fewer = false;
     bool b_fewer = false;
     for (u32 i = first; i < argc && i < at.c && i < bt.c; ++i) {
-        const Type ap = type_of(s, canonical(s, s->type_lists.data[at.b + i]));
-        const Type bp = type_of(s, canonical(s, s->type_lists.data[bt.b + (swap && bt.c == 2 ? 1 - i : i)]));
+        Type ap = type_of(s, canonical(s, s->type_lists.data[at.b + i]));
+        Type bp = type_of(s, canonical(s, s->type_lists.data[bt.b + (swap && bt.c == 2 ? 1 - i : i)]));
+        if (ap.kind == TypeKind::PackExpansion && bp.kind == TypeKind::PackExpansion) {
+            // ("U&..." and "const U&...": as each of their parameters.)
+            ap = type_of(s, canonical(s, ap.a));
+            bp = type_of(s, canonical(s, bp.a));
+        }
         bool a_ref = ap.kind == TypeKind::LValueRef || ap.kind == TypeKind::RValueRef;
         bool b_ref = bp.kind == TypeKind::LValueRef || bp.kind == TypeKind::RValueRef;
         if (!a_ref || !b_ref) continue;
@@ -5771,6 +5781,10 @@ static bool same_arg_by_position(Sema* s, TArg x, TArg y, const Deduction& da, c
     switch (x.kind) {
         case ArgKind::Type: return same_by_position(s, canonical(s, x.type), canonical(s, y.type), da, db, depth + 1);
         case ArgKind::Value: return same_args(s, &x, 1, &y, 1);
+        case ArgKind::Template: {
+            const u32 place = param_place(da, static_cast<u32>(x.value));
+            return x.value == y.value || (place < da.count && place == param_place(db, static_cast<u32>(y.value)));
+        }
         case ArgKind::ValueParam: {
             const u32 place = param_place(da, static_cast<u32>(x.value));
             return place < da.count && place == param_place(db, static_cast<u32>(y.value));

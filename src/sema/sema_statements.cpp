@@ -227,8 +227,35 @@ bool calls_noreturn(Typer* t, u32 node, u32 depth) {
     u32 decl = 0;
     u32 inst = 0;
     if (n.kind == NodeKind::Call && body_callee(t, node, &decl, &inst) && decl != 0 && decl < p->decls.count && expr_says_noreturn(s, decl)) return true;
+    // (Only what is certainly evaluated: not one side of "?:", nor the right of "&&".)
+    if (n.kind == NodeKind::Binary && (tok_is(s, n.tok, Tok::AmpAmp) || tok_is(s, n.tok, Tok::PipePipe))) return calls_noreturn(t, n.first, depth + 1);
+    if (n.kind == NodeKind::Conditional) {
+        const u32 then = p->nodes.data[n.first].next;
+        return calls_noreturn(t, n.first, depth + 1) || (then != n.last && calls_noreturn(t, then, depth + 1) && calls_noreturn(t, n.last, depth + 1));
+    }
+    if (n.kind == NodeKind::DeclStmt) {
+        for (u32 x = n.ref; x < n.extra && x < p->decls.count; ++x) {
+            const Decl& v = p->decls.data[x];
+            // (One that is static is made once, if it is reached at all.)
+            if (v.kind == DeclKind::Var && v.parent == n.last && v.init != 0 && !has_specifier(s, x, Kw::static_) && calls_noreturn(t, v.init, depth + 1)) return true;
+        }
+        return false;
+    }
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
         if (calls_noreturn(t, child, depth + 1)) return true;
+        if (child == n.last) break;
+    }
+    return false;
+}
+
+// Whether "throw" is written in `node`, which is what clang takes to lead to a handler where nothing else goes on.
+bool writes_throw(const Parser* p, u32 node, u32 depth) {
+    if (node == 0 || depth > 100) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Throw) return true;
+    if (n.kind == NodeKind::Lambda) return false;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (writes_throw(p, child, depth + 1)) return true;
         if (child == n.last) break;
     }
     return false;
@@ -254,6 +281,7 @@ bool surely_completes(Typer* t, u32 node, u32 depth, bool calls_return) {
             if (n.reserved & 1) condition = p->nodes.data[condition].next;
             const u32 then = p->nodes.data[condition].next;
             const bool has_else = (n.reserved & 2) != 0;
+            if (calls_return && calls_noreturn(t, condition, 0)) return false;
             const int truth = constant_truth(t, condition, 0);
             if (truth == 1) return surely_completes(t, then, depth + 1, calls_return);
             if (truth == 0) return !has_else || surely_completes(t, n.last, depth + 1, calls_return);
@@ -262,14 +290,17 @@ bool surely_completes(Typer* t, u32 node, u32 depth, bool calls_return) {
         case NodeKind::While: {
             u32 condition = n.first;
             if (n.reserved) condition = p->nodes.data[condition].next;
+            if (calls_return && calls_noreturn(t, condition, 0)) return false;
             return condition != n.last && constant_truth(t, condition, 0) != 1;
         }
         case NodeKind::For: {
             const u32 condition = p->nodes.data[n.first].next;
+            if (calls_return && (calls_noreturn(t, n.first, 0) || calls_noreturn(t, condition, 0))) return false;
             return p->nodes.data[condition].kind != NodeKind::None && constant_truth(t, condition, 0) != 1;
         }
         case NodeKind::Try:
             // The end is reached after the block, or after any handler.
+            if (calls_return && !surely_completes(t, n.first, depth + 1, calls_return) && !writes_throw(p, n.first, 0)) return false;
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
                 const Node& part = p->nodes.data[child];
                 if (surely_completes(t, part.kind == NodeKind::Handler ? part.last : child, depth + 1, calls_return)) return true;
@@ -1771,7 +1802,9 @@ bool find_unset_reads(BugWalk* w, u32 node, Unset unset, bool read, u32 depth) {
             return find_unset_reads(w, n.first, unset, !tok_is(s, n.tok, Tok::Equal), depth + 1) || find_unset_reads(w, n.last, unset, true, depth + 1);
         case NodeKind::Conditional: {
             const u32 then = p->nodes.data[n.first].next;
-            return find_unset_reads(w, n.first, unset, true, depth + 1) || (then != 0 && (find_unset_reads(w, then, unset, read, depth + 1) || find_unset_reads(w, n.last, unset, read, depth + 1)));
+            if (find_unset_reads(w, n.first, unset, true, depth + 1) || then == 0) return then != 0;
+            const int truth = unset.member ? -1 : constant_truth(w->t, n.first, 0); // (clang looks at both in a constructor's list.)
+            return (truth != 0 && find_unset_reads(w, then, unset, read, depth + 1)) || (truth != 1 && find_unset_reads(w, n.last, unset, read, depth + 1));
         }
         case NodeKind::CStyleCast: case NodeKind::NamedCast:
             return find_unset_reads(w, n.last, unset, body_expr(w->t, node).category == kPrvalue || read, depth + 1);
@@ -1818,6 +1851,13 @@ void check_unset_reads(BugWalk* w, u32 value, QualType type, Unset unset) {
     const bool wrapped = n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList;
     const bool reference = object.kind == TypeKind::LValueRef || object.kind == TypeKind::RValueRef;
     u32 only = wrapped ? (n.first == n.last ? n.first : 0) : value;
+    // ("int x = (int)x;" is the same as "int x = x;".)
+    for (u32 at = unparenthesized(p, value); !unset.member && object.kind != TypeKind::Record && object.kind != TypeKind::LValueRef && object.kind != TypeKind::RValueRef && at != 0 && p->nodes.data[at].kind == NodeKind::CStyleCast;) {
+        const Expr given = body_expr(w->t, at);
+        if (given.type == 0 || is_unresolved(s, given.type) || (canonical(s, given.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask)) break;
+        at = unparenthesized(p, p->nodes.data[at].last);
+        if (at != 0 && p->nodes.data[at].kind == NodeKind::Name) return;
+    }
     // ("int x = x;" is how one says to leave it, and clang says nothing of it.)
     if (!unset.member && !reference && object.kind != TypeKind::Record && n.kind != NodeKind::InitList && unparenthesized(p, value) != 0 && p->nodes.data[unparenthesized(p, value)].kind == NodeKind::Name) return;
     if (!unset.member && !reference && object.kind != TypeKind::Record && n.kind == NodeKind::ParenInit && only != 0 && p->nodes.data[only].kind == NodeKind::Name) return;

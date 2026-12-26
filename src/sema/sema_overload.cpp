@@ -1387,6 +1387,22 @@ static bool convert_by_giver(Sema* s, const Expr& arg, QualType to, u32 depth, C
 
 Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType to, Type t, bool contextual);
 
+// GNU C's transparent union: a parameter of one takes a value of a member's type, or for a
+// pointer member any pointer. (The attribute is not kept: C accepts no such call without it.)
+static bool member_of_union(Sema* s, const Type& u, const Type& from, QualType to, QualType given) {
+    if (!(s->p->decls.data[u.a].flags & kDeclUnion)) return false;
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(s, to, &why);
+    if (layout == nullptr) return false;
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        const QualType member = decl_type(s, s->field_decls.data[layout->first_field + i], layout->inst);
+        if (member == 0 || is_unresolved(s, member)) continue;
+        if (from.kind == TypeKind::Pointer && canonical_type(s, member).kind == TypeKind::Pointer) return true;
+        if ((canonical(s, member) & ~kQualMask) == given) return true;
+    }
+    return false;
+}
+
 Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextual, u32 depth) {
     QualType from = canonical(s, arg.type) & ~kQualMask;
     to = canonical(s, to) & ~kQualMask;
@@ -1422,6 +1438,9 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             --s->copy_probe;
         }
         return c;
+    }
+    if (s->p->lang_c && t.kind == TypeKind::Record && (f.kind == TypeKind::Pointer || f.kind == TypeKind::Enum || is_number(f)) && member_of_union(s, t, f, to, from)) {
+        return conv_of(Rank::Conversion);
     }
     if (f.kind == TypeKind::Closure && t.kind != TypeKind::Record) {
         // A lambda that captures nothing converts to a pointer to function; whether this one

@@ -1459,6 +1459,7 @@ bool base_conversion_barred(Sema* s, Entity derived, Entity base) {
 }
 
 namespace {
+Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, bool object, u32 depth, bool as_base, u32 holder = 0);
 static bool chosen_deleted(Sema* s, u32 fn);
 static Answer converts(Sema* s, QualType from, QualType to, Why* why);
 
@@ -1865,14 +1866,22 @@ bool assigned_from(Sema* s, QualType cls, QualType given, QualType* from, bool* 
     return true;
 }
 
+static bool chosen_deleted(Sema* s, u32 fn);
+static bool chosen_unusable(Sema* s, u32 fn, QualType cls);
+
+// Whether an object that an implicit conversion of a `source` makes is assigned to a `cls`, as an rvalue of the class is: the copy of it may be
+// deleted ("struct N { N(int); N(const N&) = delete; }"), its assignment not. No only where the object is made and cannot be assigned.
+static Answer assigned_as_made(Sema* s, QualType cls, QualType source) {
+    Why why = Why::None;
+    if (converts(s, source, cls, &why) != Answer::Yes) return Answer::Unknown;
+    return class_assignable(s, cls, 0, true, false, 0, false);
+}
+
 // Whether an lvalue of class `cls` (canonical), or with `rvalue` an xvalue, can be assigned a
 // value of the type `source`, which is no class (or with `rvalue`, an unrelated one): Yes where
 // an operator= the class declares takes it; No where none does and nothing else could (no
 // constructor but the copy, the move and the default one). Its operator= templates, and for an
 // xvalue all of them, as overload resolution chooses.
-static bool chosen_deleted(Sema* s, u32 fn);
-static bool chosen_unusable(Sema* s, u32 fn, QualType cls);
-
 Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalue, Why* why) {
     const Parser* p = s->p;
     // (A const object, "const_cast<const iter_reference_t<It>&&>(*o) = v": by the operator= that
@@ -1947,25 +1956,18 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalu
             bool declares_own = false;
             bool can_move = false;
             bool declares_templates = false;
-            u32 facts = 0;
-            if (assignment_members(s, cls, &declares_own, &can_move, &declares_templates) && !declares_own && class_facts(s, c.a, c.d, &facts, why, 0) &&
-                !(facts & (kClassUnknown | kClassDeletedCopy | kClassReferenceOrConst | kClassMoveNoCopyAssign)) && converts(s, source, cls, why) == Answer::Yes) {
-                return Answer::Yes;
-            }
+            if (assignment_members(s, cls, &declares_own, &can_move, &declares_templates) && !declares_own && assigned_as_made(s, cls, source) == Answer::Yes) return Answer::Yes;
         }
         // (Of a const object, none: the assignments a class is given are not const.)
         if (r.kind == Overload::None && (quals & kQualConst) && !unknown) return Answer::No;
     }
     if (unknown) return Answer::Unknown;
-    if (!foreign && !templates) {
-        // Only the copy and move assignments, its own or the ones it is given: they take an object
-        // made from the value, by a constructor that is not explicit ("optional<W> = 42" asks
-        // "W& = const int&").
-        u32 facts = 0;
-        if (class_facts(s, c.a, c.d, &facts, why, 0) && !(facts & (kClassUnknown | kClassDeletedCopy | kClassReferenceOrConst | kClassMoveNoCopyAssign)) &&
-            converts(s, source, cls, why) == Answer::Yes) {
-            return Answer::Yes;
-        }
+    if (!templates && (quals & kQualConst)) return Answer::No;  // (It declares none, and what it is given assigns to no const object.)
+    if (!templates && quals == 0) {
+        // Only the copy and move assignments, its own or the ones it is given, take it: an object made from the value, by a constructor
+        // that is not explicit ("optional<W> = 42" asks "W& = const int&").
+        const Answer made = assigned_as_made(s, cls, source);
+        if (made != Answer::Unknown) return made;
     }
     // (A constructor that takes the value would make an object to assign from.)
     const u32* constructors = p->names.find((u64{scope} << 32) | kNameConstructor);
@@ -2017,8 +2019,6 @@ static bool chosen_unusable(Sema* s, u32 fn, QualType cls) {
 static bool assignment_refused(Sema* s, const OverloadResult& r, const Expr& value, QualType cls) {
     return chosen_unusable(s, r.decl, cls) || by_value_copy_impossible(s, r, &value, 1, 0);
 }
-
-Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, bool object, u32 depth, bool as_base, u32 holder = 0);
 
 // Whether class `cls` (canonical) declares an operator= that is a template or brought in from a base, which may take an object of the
 // class better than the one it is given does.
@@ -2570,8 +2570,7 @@ Answer assignable_by_conversion(Sema* s, QualType cls, QualType source) {
         if (assignment_members(s, cls, &declares, &can_move, &templates) && !declares) {
             if (class_made_two_ways(s, operands[1], type_reference(s, cls | kQualConst, false))) return Answer::No;
             if (expr_converts(s, operands[1], cls) == 1) return class_assignable(s, cls, 0, true, false, 0, false) == Answer::Yes ? Answer::Yes : Answer::Unknown;
-            if (class_facts(s, c.a, c.d, &facts, &why, 0) && !(facts & (kClassUnknown | kClassDeletedCopy | kClassReferenceOrConst | kClassMoveNoCopyAssign)) &&
-                converts(s, source, cls, &why) == Answer::No) {
+            if (class_facts(s, c.a, c.d, &facts, &why, 0) && !(facts & kClassUnknown) && converts(s, source, cls, &why) == Answer::No) {
                 return Answer::No;
             }
         }
@@ -3330,6 +3329,10 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
                 if (held & kClassUnknown) result = Answer::Unknown;
             }
             if (t.kind != TypeKind::Record) continue;
+            // (One that declares a move and no copy: its deleted copy is the best for a const object, before any constructor template.)
+            u32 part_facts = 0;
+            Why part_why = Why::None;
+            if (class_facts(s, t.a, t.d, &part_facts, &part_why, 0) && (part_facts & kClassMoveNoCopy) && !(part_facts & kClassUnknown)) return Answer::No;
             QualType whole = type_record(s, t.a, t.d);
             // (A member of a union not copied trivially, and an anonymous union that holds one.)
             const bool anonymous = i >= base_count && (p->decls.data[t.a].flags & kDeclUnion) && p->decls.data[t.a].name == 0;
@@ -3744,7 +3747,7 @@ bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args
         const bool inside = user != 0 && class_may_use(s, Entity{pc.a, pc.d}, user);
         if (inside) ++s->access_inside;
         // (An xvalue is moved, not copied: the class's constructors say.)
-        bool impossible = (args[i].category != kXvalue && class_copy_deleted_by_members(s, pc.a, pc.d)) || class_constructible_from(s, param & ~kQualMask, args[i]) == 0;
+        bool impossible = (args[i].category != kXvalue && class_copy_deleted_by_members(s, pc.a, pc.d) && !copied_from_non_const(s, param & ~kQualMask, args[i])) || class_constructible_from(s, param & ~kQualMask, args[i]) == 0;
         // (A parameter is copy-initialized: not by an explicit copy constructor.)
         if (!impossible && args[i].category == kLvalue) {
             Why why = Why::None;
@@ -3770,6 +3773,21 @@ int class_constructible_from(Sema* s, QualType cls, const Expr& arg) {
     Why why = Why::None;
     if (!trait_value(s, Trait::IsConstructible, types, 2, &value, &why)) return -1;
     return value.bits != 0 ? 1 : 0;
+}
+
+bool copied_from_non_const(Sema* s, QualType cls, const Expr& arg) {
+    if (arg.category != kLvalue || (qt_quals(canonical(s, arg.type)) & (kQualConst | kQualVolatile))) return false;
+    if (s->copied_class == cls || s->copied_depth > 8) {
+        ++s->copied_cut;
+        return false;
+    }
+    const QualType before = s->copied_class;
+    s->copied_class = cls;
+    ++s->copied_depth;
+    const bool made = class_constructible_from(s, cls, arg) == 1;
+    --s->copied_depth;
+    s->copied_class = before;
+    return made;
 }
 
 bool trait_is_a_number(Sema* s, u32 tok) {
@@ -4150,6 +4168,14 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
              takes_non_const_alone(s, Entity{c0.a, c0.d}, kNameConstructor, (qt_quals(canonical(s, plain.kind != source.kind ? source.a : types[1])) & kQualConst) != 0))) {
             result = Answer::No;
         }
+        // (From an object that is not const, by the "T(T&)" it is given: each base and member from one that is not const either.)
+        u32 def = 0;
+        u32 env = 0;
+        if (non_const_lvalue && trait == Trait::IsConstructible && plain.kind == TypeKind::Record && plain.a == c0.a && plain.d == c0.d && class_facts(s, c0.a, c0.d, &facts, why, 0) &&
+            (facts & kClassCopyNonConst) && !(facts & kClassUnknown) && move_declared(s, c0.a, c0.d, &declared) && !declared.copy_or_move_ctor &&
+            class_pattern(s, c0.a, c0.d, &def, &env, why) && !(p->decls.data[def].flags & kDeclUnion)) {
+            result = parts_taken(s, trait, def, env, false, true);
+        }
         // (Its one move defaulted, and deleted for what a base or member does not do: ignored, which leaves the copy, deleted for the
         // move it declares or as it says.)
         if (rvalue && !(qt_quals(canonical(s, source.kind == TypeKind::RValueRef ? source.a : types[1])) & kQualConst) && itself &&
@@ -4269,6 +4295,16 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
         }
         case Trait::IsConvertibleTo:
             if (count == 2) result = converts(s, types[0], types[1], why);
+            // (An object of the class itself: by the constructor that would make it, which may be deleted.)
+            if (count == 2 && result == Answer::Yes) {
+                const Type from = canonical_type(s, types[0]);
+                const QualType object = from.kind == TypeKind::LValueRef || from.kind == TypeKind::RValueRef ? canonical(s, from.a) : canonical(s, types[0]);
+                const QualType to = canonical(s, types[1]);
+                QualType pair[2] = {to & ~kQualMask, types[0]};
+                Value made = {};
+                Why untold = Why::None;
+                if (canonical_type(s, to).kind == TypeKind::Record && (object & ~kQualMask) == (to & ~kQualMask) && trait_value(s, Trait::IsConstructible, pair, 2, &made, &untold) && made.bits == 0) result = Answer::No;
+            }
             // (What is made is ended too.)
             if (count == 2 && result != Answer::No && class_end_refused(s, types[1], true)) result = Answer::No;
             break;

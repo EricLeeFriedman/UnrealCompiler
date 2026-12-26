@@ -2627,6 +2627,10 @@ name it is (clang counts those in the order it first names them, which may diffe
 "__builtin_LINE()", "__builtin_COLUMN()", "__builtin_FILE()" and "__builtin_FUNCTION()"
 written in a default argument are of the call that leaves the argument out: where what is
 called begins, and the function the call is in ("std::source_location::current()").
+In one of a constructor's it is where the object is made: the first token of what makes it
+("H(1)", "= 1", "{1}" in a list), its name for "H h(1)", "H h{1}" and "H h", the closing
+brace for what a list leaves out, and the constructor, or the class where none is written,
+for a member or a base nothing is said of.
 "__builtin_FUNCSIG()" gives the function's name alone, not its whole signature.
 
 A reference that is a variable of a namespace and that another object file defines

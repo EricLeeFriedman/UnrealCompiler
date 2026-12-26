@@ -25517,6 +25517,21 @@ u32 closing_brace(const Sema* s, u32 list) {
     return brace;
 }
 
+u32 site_token(const Sema* s, u32 site) {
+    if (site & kSiteList) return closing_brace(s, site & ~kSiteList);
+    return site & kSiteStart ? first_token(s->p, site & ~kSiteStart, 0) : site;
+}
+
+bool site_is_initializer(const Sema* s, u32 init) {
+    const Node& n = s->p->nodes.data[init];
+    if (n.kind != NodeKind::InitList) return n.kind != NodeKind::ParenInit;
+    // (Braces after "=", "return" or in a list of any kind; not those after a name, a type or an array's bound.)
+    const Tok before = tok_at(s, n.tok - 1).kind;
+    const Kw word = kw_at(s, n.tok - 1);
+    if (before == Tok::Identifier) return word == Kw::return_ || word == Kw::co_return_ || word == Kw::co_yield_;
+    return before != Tok::Greater && before != Tok::RSquare && before != Tok::RParen;
+}
+
 u32 implicit_constructor_token(Sema* s, const RecordLayout& layout) {
     const Parser* p = s->p;
     const u32 cls = layout.name_decl != 0 ? layout.name_decl : layout.decl;

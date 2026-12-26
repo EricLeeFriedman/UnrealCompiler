@@ -12728,7 +12728,9 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             // Against the built-in operator: a function that takes the operands exactly wins,
             // and so does one that needs no constructor or conversion function where the
             // built-in operator would need one for a class operand.
-            if (possible == 0 || r.worst == 1 || (any_class && r.worst < 3)) {
+            // (For "," and a unary "&" there is no built-in candidate beside a function that
+            // takes the operands, [over.match.oper]/3.3, whatever it converts them by.)
+            if (possible == 0 || r.worst == 1 || (any_class && r.worst < 3) || op == Tok::Comma || (op == Tok::Amp && count == 1)) {
                 want_body(s, r.decl, r.inst);
                 note_operator(t, r.decl, r.inst, kWhyNone, r.reversed);
                 return r.value;

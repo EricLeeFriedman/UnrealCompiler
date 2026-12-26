@@ -1,0 +1,12 @@
+// A conditional of a generic lambda and another that captures nothing: a pointer to the other's function type.
+int out;
+int run() {
+  void (*p)(int) = true ? [](auto x) noexcept { out += x; } : [](int) {};
+  void (*q)(int) = false ? [](int x) { out += x * 100; } : [](auto x) { out += x * 10; };
+  p(1);
+  q(2);
+  auto one = [](int) { return 1; };
+  auto two = [](auto) { return 2; };
+  int (*r)(int) = out > 0 ? two : one;
+  return out * 10 + r(0);
+}

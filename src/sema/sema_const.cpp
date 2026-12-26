@@ -109,6 +109,7 @@ struct Cells {
     bool spoiled;      // something is written that the evaluation would not have written (attempt_again): its value is not known
     Attempt* attempt;  // the innermost in progress
     u32 allocated;     // how many objects "new" made that "delete" has not ended
+    bool misused;      // "new" or "delete" was used as no constant evaluation may (misuses_heap)
     Living* living;    // room for kMostLiving, in the order they were begun
     u32 living_count;
 };
@@ -162,6 +163,8 @@ struct Eval {
     u8 never;
     u8 followed;  // how many constants' initializers never_constant_node has followed to here
     const Value* arg_places;  // for a call: a frame's entry for the place each argument has, or nothing (Value{})
+    u32 named_at;              // for local_object, which takes it: the token that names the object, or 0
+    u32 made_at;               // for construct, which takes it: where the object is made (as call_site, for the constructor's defaults), or 0
     const Value* made_from_places;  // the same for the constructor `construct` is about to run
     QualType closure;           // inside a lambda's call: the lambda's type
     QualType closure_function;  // ... and of a generic one, the type its function has in this call
@@ -2376,7 +2379,10 @@ Value* block_slots(Eval* e, u32 object, u64* length) {
         return s->const_cells.data + base + 1;
     }
     if (e->cells == nullptr || (object > e->cells->count && !(object > e->cells->cap && object < e->cells->end))) return nullptr;
-    if (object > e->cells->cap && e->cells->data[object - 1].object == kHeapGone) return nullptr;
+    if (object > e->cells->cap && e->cells->data[object - 1].object == kHeapGone) {
+        e->cells->misused = true;  // (read or written after "delete")
+        return nullptr;
+    }
     *length = e->cells->data[object - 1].bits;
     return e->cells->data + object;
 }
@@ -5102,6 +5108,7 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
                 if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record) {
                     // An object of a class: made by its constructor, or copied.
                     Value object = {};
+                    e->named_at = d.tok;
                     if (!local_object(e, type, init, &object, depth + 1) || !living_named(e, object, type)) {
                         fail(e, Why::Call);
                         return Flow::Fail;
@@ -6235,7 +6242,7 @@ static bool construct_delegated(Eval* e, QualType record, u32 mi, u32 depth) {
 
 static bool list_array(Eval* e, u32 node, Value* out, u32 depth);
 
-static bool construct_inner(Eval* e, QualType type, const Value* args, const Expr* typed, const Value* places, u32 argc, Value* out, u32 depth);
+static bool construct_inner(Eval* e, QualType type, const Value* args, const Expr* typed, const Value* places, u32 argc, u32 site, Value* out, u32 depth);
 
 bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32 argc, Value* out, u32 depth) {
     // (A default argument that makes its own class, "B(int k = X<B().k>::n)", would never end: the
@@ -6246,13 +6253,15 @@ bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32
     if (same >= 3 || s->open_made_count >= 64) return fail(e, Why::Call);
     s->open_made[s->open_made_count++] = type;
     const Value* places = e->made_from_places;
+    const u32 site = e->made_at;
     e->made_from_places = nullptr;
-    bool done = construct_inner(e, type, args, typed, places, argc, out, depth);
+    e->made_at = 0;
+    bool done = construct_inner(e, type, args, typed, places, argc, site, out, depth);
     --s->open_made_count;
     return done;
 }
 
-static bool construct_inner(Eval* e, QualType type, const Value* args, const Expr* typed, const Value* places, u32 argc, Value* out, u32 depth) {
+static bool construct_inner(Eval* e, QualType type, const Value* args, const Expr* typed, const Value* places, u32 argc, u32 site, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     QualType record = canonical(s, type) & ~kQualMask;
@@ -6440,6 +6449,7 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
                 if (tag_key(s, b.decl) == tag_key(s, owner)) {
                     Value made = {};
                     e->made_from_places = places;
+                    e->made_at = site;
                     if (!construct(e, base_type, args, typed, argc, &made, depth + 1)) return false;
                     Value part = *out;
                     part.bits += base_slot;
@@ -6464,7 +6474,7 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
         if (i++ < argc) continue;
         Eval given = {s, Env{r.inst, ctor}, Why::None, nullptr, e->calls, e->cells, Value{}};
         given.in_default_argument = true;
-        given.call_site = site_of(e) != 0 ? site_of(e) : kNoSite;
+        given.call_site = site_of(e) != 0 ? site_of(e) : site != 0 ? site : kNoSite;
         filled = full_count < kMaxCallArgs && pd.init != 0 && eval(&given, pd.init, &full[full_count], depth + 1);
         ++full_count;
     }
@@ -6682,6 +6692,7 @@ static bool eval_new(Eval* e, u32 node, Value* out, u32 depth) {
     } else if (array) {
         Value count = {};
         if (!eval(e, bound, &count, depth + 1)) return false;
+        if (count.object == 0 && !count.is_unsigned && value_signed(count) < 0) e->cells->misused = true;
         if (count.object != 0 || (!count.is_unsigned && value_signed(count) < 0) || count.bits > e->cells->end) return fail(e, Why::Call);
         whole = type_array(s, element, static_cast<u32>(count.bits), false);
     }
@@ -6717,7 +6728,11 @@ static bool eval_delete(Eval* e, u32 node, Value* out, u32 depth) {
     *out = Value{};
     if (is_record_value(s, v)) return fail(e, Why::Call);
     if (v.object == 0) return v.bits == 0 || fail(e, Why::Call);
-    if (!is_heap(e->cells, v)) return fail(e, Why::Call);
+    if (!is_heap(e->cells, v)) {
+        // (Deleted before, or the address of what "new" never made.)
+        e->cells->misused = true;
+        return fail(e, Why::Call);
+    }
     bool invalid = false;
     const Expr x = unevaluated_expr(s, n.first, e->env, &invalid);
     const Type pointer = x.type != 0 && !invalid && !is_unresolved(s, x.type) ? canonical_type(s, x.type) : Type{};
@@ -6727,12 +6742,19 @@ static bool eval_delete(Eval* e, u32 node, Value* out, u32 depth) {
     const QualType whole = e->cells->data[head].type;
     const Type wc = canonical_type(s, whole);
     const bool array = n.op != 0;
+    if (array != (wc.kind == TypeKind::Array)) e->cells->misused = true;
     if (array != (wc.kind == TypeKind::Array) || allocates_itself(s, named, array ? kNameOperatorDeleteArray : kNameOperatorDelete)) return fail(e, Why::Call);
     if (array ? v.bits != 0 || (canonical(s, wc.a) & ~kQualMask) != named : (canonical(s, whole) & ~kQualMask) != named) {
         // (By a base's pointer: only where the base's destructor is virtual.)
         const Type nc = canonical_type(s, named);
-        if (array || nc.kind != TypeKind::Record || !has_virtual_destructor(s, nc.a, nc.d)) return fail(e, Why::Call);
+        if (array || nc.kind != TypeKind::Record || !has_virtual_destructor(s, nc.a, nc.d)) {
+            bool base = false;
+            Why why = Why::None;
+            if (!array && nc.kind == TypeKind::Record && wc.kind == TypeKind::Record && is_base_of(s, Entity{nc.a, nc.d}, Entity{wc.a, wc.d}, &base, &why, 0) && base) e->cells->misused = true;
+            return fail(e, Why::Call);
+        }
     } else if (v.bits != 0) {
+        e->cells->misused = true;  // ("delete p + 1")
         return fail(e, Why::Call);
     }
     Value object = v;
@@ -6749,6 +6771,21 @@ static bool eval_delete(Eval* e, u32 node, Value* out, u32 depth) {
 }  // namespace
 
 bool function_is_constexpr(const Sema* s, u32 fn) { return is_constexpr_function(s, fn); }
+
+bool misuses_heap(Sema* s, u32 node, QualType type, Env env) {
+    Eval e = {s, env, Why::None, nullptr, 0};
+    Temp temp = temp_begin(&s->scratch);
+    Cells own = {};
+    cells_make(&own, &s->scratch, eval_cells(s));
+    e.cells = &own;
+    Value out = {};
+    const bool made = type != 0 ? local_object(&e, type, node, &out, 0) : eval(&e, node, &out, 0);
+    // (What is still there when the constant is had was never deleted: unless an object's ending was not run.)
+    // (A variable's own object stays; its temporaries end here, and what they delete is deleted.)
+    const bool misused = !own.spoiled && (own.misused || (made && !all_deleted(&e, out) && !own.missed && !own.spoiled));
+    temp_end(temp);
+    return misused;
+}
 
 // Whether class type `record` is an aggregate the evaluator fills from a braced list: no
 // constructor of its own, nothing virtual, no bases, members that are all named.
@@ -7380,7 +7417,7 @@ static bool place_string_call(const Sema* s, u32 node) {
     return str_eq(text, str_lit("__builtin_FILE")) || str_eq(text, str_lit("__builtin_FUNCTION"));
 }
 
-static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 depth, Value* args, Expr* typed);
+static bool local_object_in(Eval* e, QualType type, u32 init, u32 site, Value* out, u32 depth, Value* args, Expr* typed);
 
 // How argument `arg` of a constructor, of value `v`, is typed for choosing the constructor: as
 // its value says, else as the expression is.
@@ -7461,7 +7498,9 @@ bool local_object(Eval* e, QualType type, u32 init, Value* out, u32 depth) {
     Temp temp = temp_begin(&s->scratch);
     Value* args = push_array<Value>(&s->scratch, kMaxCallArgs);
     Expr* typed = push_array<Expr>(&s->scratch, kMaxCallArgs);
-    bool ok = local_object_in(e, type, init, out, depth, args, typed);
+    const u32 site = init != 0 && site_is_initializer(s, init) ? kSiteStart | init : e->named_at;
+    e->named_at = 0;
+    bool ok = local_object_in(e, type, init, site, out, depth, args, typed);
     temp_end(temp);
     return ok;
 }
@@ -7538,7 +7577,7 @@ static bool list_of_items(Eval* e, QualType list, u32 first, Value* out, u32 dep
 
 // "T{a, b}" of a class whose constructor from a std::initializer_list takes what is in the braces, node `list_node`
 // ([over.match.list]/1.1): the object it makes. *taken false, with nothing done, if the class has no such constructor or it is not chosen.
-static bool list_constructed(Eval* e, QualType type, u32 list_node, Value* out, u32 depth, bool* taken) {
+static bool list_constructed(Eval* e, QualType type, u32 list_node, u32 site, Value* out, u32 depth, bool* taken) {
     Sema* s = e->s;
     const Parser* p = s->p;
     *taken = false;
@@ -7556,6 +7595,7 @@ static bool list_constructed(Eval* e, QualType type, u32 list_node, Value* out, 
     Value given = {};
     if (!list_of_items(e, list, r.list_inner ? p->nodes.data[first].first : first, &given, depth)) return false;
     const Expr one = value_expr(s, given);
+    e->made_at = site;
     return construct(e, type, &given, &one, 1, out, depth + 1);
 }
 
@@ -7633,7 +7673,7 @@ static QualType function_by_types(Eval* e, u32 found, u32 inst, const Expr* obje
     return chosen;
 }
 
-static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 depth, Value* args, Expr* typed) {
+static bool local_object_in(Eval* e, QualType type, u32 init, u32 site, Value* out, u32 depth, Value* args, Expr* typed) {
     Sema* s = e->s;
     const Parser* p = s->p;
     u32 argc = 0;
@@ -7683,7 +7723,7 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
     }
     if (list_node != 0) {
         bool taken = false;
-        if (list_constructed(e, type, list_node, out, depth, &taken)) return true;
+        if (list_constructed(e, type, list_node, site, out, depth, &taken)) return true;
         if (taken) return fail(e, Why::Call);
     }
     if (init != 0 && in.kind != NodeKind::ParenInit && in.kind != NodeKind::InitList) {
@@ -7699,6 +7739,7 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
             Expr typed_array = {};
             typed_array.type = whole;
             typed_array.category = kLvalue;
+            e->made_at = site;
             return construct(e, type, &v, &typed_array, 1, out, depth);
         }
         if (!is_record_value(s, v) || (canonical(s, v.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask)) {
@@ -7710,6 +7751,7 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
             Value place = {};
             place_number(e, init, v, &place, depth);
             e->made_from_places = place.width != 0 ? &place : nullptr;
+            e->made_at = site;
             const bool made = construct(e, type, &v, &typed_one, 1, out, depth);
             e->made_from_places = nullptr;
             return made;
@@ -7816,6 +7858,7 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
     u8 never = e->never;
     e->made_from_places = places;
     attempt_again(e, late_wrote);
+    e->made_at = site;
     if (construct(e, type, args, typed, argc, out, depth)) return true;
     // (Braces of numbers taken as an array above that no constructor takes so: each a list the
     // chosen constructor's parameter is made of, "TcFieldData{13, 0, 0, 8}".)
@@ -7840,6 +7883,7 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
     e->why = Why::None;
     e->never = never;
     e->made_from_places = places;
+    e->made_at = site;
     return construct(e, type, args, typed, argc, out, depth);
 }
 
@@ -8388,6 +8432,7 @@ static bool kept_call_result(Eval* e, u32 fn, u32 inst, u64 key, Value* out) {
 // (kept in Sema::const_cells).
 static void keep_call_result(Eval* e, u32 fn, u32 inst, u64 key, const Value& result) {
     Sema* s = e->s;
+    if (e->cells != nullptr && e->cells->allocated != 0) return;  // (what it left is to be found again)
     ConstCall c = {};
     c.fn = fn;
     c.inst = inst;
@@ -9434,7 +9479,7 @@ static int place_call(Eval* e, const Node& callee, Value* out) {
     if (!file && !line && !column) return 0;
     const u32 site = site_of(e);
     if (site == kNoSite) return fail(e, Why::Constant) ? 1 : -1;
-    const u32 at = parse_token_use_end(p, site != 0 ? site : callee.tok);
+    const u32 at = parse_token_use_end(p, site != 0 ? site_token(s, site) : callee.tok);
     Str name = {};
     u32 number = 0;
     if (!pp_presumed(p->pp, at, &name, &number)) return fail(e, Why::Constant) ? 1 : -1;
@@ -13541,6 +13586,7 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 // (a table as big as PCG's, "bool Values[N][N]")
                 cells_make(&own, &s->scratch, eval_cells(s) + 2 * slot_count(s, record, 0));
                 Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
+                e.named_at = d.tok;
                 ok = local_object(&e, record, d.init, &v, 1) && is_record_value(s, v) && keep_result(&e, &v, ~0u) && v.bits == 0;
                 reason = ok ? Why::None : e.why;
                 temp_end(temp);
@@ -13876,11 +13922,13 @@ bool same_but_qualifiers(const Sema* s, QualType from, QualType to) {
     return false;
 }
 
-u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed) {
+u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed, bool* had) {
     Eval e = {s, env, Why::None, nullptr, 0};
     e.followed = static_cast<u8>(followed);
     Value out = {};
-    if (!eval(&e, node, &out, 0)) note_read(&e, node);
+    const bool ok = eval(&e, node, &out, 0);
+    if (!ok) note_read(&e, node);
+    if (had != nullptr) *had = ok;
     return e.never;
 }
 
@@ -15139,6 +15187,7 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
     // TInlineSetAllocator<64> and a key of FGuid, FStaticCustomVersionRegistry's, still more.)
     cells_make(&own, &s->scratch, static_cast<u32>(1024 + (size < (1u << 16) ? 32 * size : (2u << 20))) + text_cells(s));
     Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
+    e.named_at = d.tok;
     Value v = {};
     bool ok = array ? aggregate_object(&e, record, d.init, s->p->nodes.data[d.init].first, &v, 1)
                     : local_object(&e, record, d.init, &v, 1) && is_record_value(s, v) && (canonical(s, v.type) & ~kQualMask) == record;

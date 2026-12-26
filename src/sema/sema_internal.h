@@ -488,10 +488,13 @@ constexpr u8 kNeverConstant = 1;
 constexpr u8 kNeverArithmetic = 2;
 // Whether the expression at `node` is certainly not a constant one; false where it is one and
 // where this has no answer.
-u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed = 0);
+u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed = 0, bool* had = nullptr);  // *had: it gave a value
 // Whether the expression calls a namespace's function that is not constexpr, so that it is
 // certainly no constant.
 bool calls_runtime_function(Sema* s, u32 node, Env env, u32 depth = 0);
+// Whether evaluating the expression at `node`, or making an object of class `type` (0 if not one) from the initializer at
+// `node`, certainly uses "new" and "delete" as no constant may: memory left, used after it is gone, or deleted wrongly.
+bool misuses_heap(Sema* s, u32 node, QualType type, Env env);
 // Whether the expression at `node` is written with numbers alone.
 bool number_expression(Sema* s, u32 node);
 // The same where a number is wanted, an array's bound or a bit-field's width: of an object of a class, what its conversion
@@ -584,6 +587,15 @@ bool decl_floating(Sema* s, u32 decl, u32 inst, double* out);
 // the default constructor that is declared "= default".
 u32 call_begins(const Parser* p, u32 callee);
 u32 closing_brace(const Sema* s, u32 list);
+// The same kept as a node until it is asked for, in place of a token, and the token it is.
+enum : u32 {
+    kSiteList = 0x80000000u,   // a list in braces: its closing brace
+    kSiteStart = 0x40000000u,  // an expression: its first token
+};
+u32 site_token(const Sema* s, u32 site);
+// Whether what makes an object from the initializer at node `init` is where that begins, "= H(1)", "= {1}" or an argument "1"; else it is
+// where the object's name is, or the type after "new", as for "h(1)" and "h{1}".
+bool site_is_initializer(const Sema* s, u32 init);
 u32 implicit_constructor_token(Sema* s, const RecordLayout& layout);
 // The member `name` of the class `cls`: its declaration and the instance it is in.
 bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst);

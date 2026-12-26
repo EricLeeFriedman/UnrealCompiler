@@ -5694,7 +5694,7 @@ int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u3
     return 0;
 }
 
-int member_beside_free_order(Sema* s, u32 member, u32 member_inst, QualType cls, u32 free, u32 free_inst, u32 argc, bool swap) {
+int member_beside_free_order(Sema* s, u32 member, u32 member_inst, QualType cls, u32 free, u32 free_inst, u32 argc, bool swap, bool* apart) {
     const QualType member_type = templated_type(s, member, member_inst);
     const QualType free_type = templated_type(s, free, free_inst);
     if (member_type == 0 || free_type == 0 || cls == 0) return 0;
@@ -5716,8 +5716,11 @@ int member_beside_free_order(Sema* s, u32 member, u32 member_inst, QualType cls,
     const bool member_from_free = type_deducible_from(s, member, with_object, free_type, argc, false);
     const bool free_from_member = type_deducible_from(s, free, free_type, with_object, argc, false);
     if (member_from_free != free_from_member) return free_from_member ? -1 : 1;
+    if (apart != nullptr) *apart = true;
     if (!member_from_free) return 0;
     const int order = type_reference_order(s, with_object, free_type, argc, false);
+    // (Neither is the more specialized where the references decide nothing either.)
+    if (apart != nullptr) *apart = order == 0 || order == 2;
     return order == 2 ? 0 : order;
 }
 

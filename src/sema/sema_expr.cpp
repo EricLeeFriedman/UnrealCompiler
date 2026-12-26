@@ -14472,6 +14472,8 @@ static void report_invalid_paren_parts(Sema* s, Typer* t, QualType type, u32 fir
         }
         const Expr value = type_expr(t, first, 0);
         if (value.type == 0 || is_unresolved(s, value.type) || expr_converts(s, value, canonical(s, type) & ~kQualMask) != 0) return;
+        // (Nor by a conversion function that is explicit, which "T(x)" may use.)
+        if (canonical_type(s, value.type).kind == TypeKind::Record && !class_converts_to_no(s, value, type, true)) return;
     }
     const Type c = canonical_type(s, type);
     Why why = Why::None;

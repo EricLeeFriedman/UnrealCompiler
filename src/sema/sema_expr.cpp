@@ -200,6 +200,7 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
 static bool report_function_access(Typer* t, u32 tok, u32 fn, QualType object);
 static bool report_base_access(Typer* t, u32 tok, Entity derived, Entity base);
 static bool as_written(const Typer* t);
+static bool typed_for_code(const Typer* t);
 // Whether the scope of function `fn` declares another function of its name with another type.
 static bool several_functions(Sema* s, u32 fn) {
     const Parser* p = s->p;
@@ -5291,6 +5292,8 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
                 // ("&A::operator T": the conversion function to T, of several.)
                 if (conversion && conversion_written(s, t->env, end, Entity{c.a, c.d}, decl, inst)) return true;
                 Found found = lookup_in_class(s, c.a, c.d, ident, decl, inst, &why, 0);
+                if (typed_for_code(t)) report_ambiguous_class(s, c, n.tok);
+                if (t->judging && c.d != 0 && (s->insts.data[c.d].flags & kInstAmbiguous)) t->invalid = true;
                 if (found == Found::No) {
                     t->invalid = true;
                     // A name that no member of the class (or a base) has, "T::error" in an instance where T is a class known whole:
@@ -7020,6 +7023,11 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
 // Whether `t` types C++ as it is written: no template, no instance of one, nothing that is only judged or not evaluated.
 static bool as_written(const Typer* t) { return !t->s->p->lang_c && !t->in_template && !t->judging && t->body_inst == 0 && t->s->unevaluated == 0; }
 
+// Whether what is typed is code to be generated: written outside templates, or in an instance whose arguments are all told; not only judged.
+static bool typed_for_code(const Typer* t) {
+    return !t->s->p->lang_c && !t->in_template && !t->judging && t->s->unevaluated == 0 && (t->body_inst == 0 || !(t->s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)));
+}
+
 // A member function used without being named, a constructor, a destructor, an operator or a conversion function, for an object of
 // the class `object`: an error at `tok` where it is private or protected and the code has no access to it.
 static bool report_function_access(Typer* t, u32 tok, u32 fn, QualType object) {
@@ -7337,6 +7345,13 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
     }
     Why why = Why::None;
     Found found = lookup_in_class(s, cls.decl, cls.inst, ident, decl, inst, &why, 0);
+    if (cls.inst != 0 && typed_for_code(t)) {
+        Type object = {};
+        object.kind = TypeKind::Record;
+        object.a = cls.decl;
+        object.d = cls.inst;
+        report_ambiguous_class(s, object, n.tok);
+    }
     if (found == Found::No) {
         t->invalid = true;
         // A name that no member of the object's class (or a base) has: an error, where it is typed
@@ -9166,6 +9181,38 @@ static QualType list_leaf_type(Typer* t, u32 node, u32 depth, u32* deep, u32* wi
 // An argument that is a list in braces, "f({a, b})": no type of its own (void), with the first
 // initializer's type and whether all are of it, which judge the conversions it may have. No
 // type at all where an initializer's pack is not followed.
+// Whether `node` is a string literal, as written or in parentheses.
+static bool is_string_node(const Parser* p, u32 node) {
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    return p->nodes.data[node].kind == NodeKind::String;
+}
+
+// Whether a list in braces has a string literal or a pack in it, or in a list in it.
+static bool holds_string(const Parser* p, u32 node, u32 depth) {
+    if (depth > 16) return true;
+    for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next) {
+        const NodeKind kind = p->nodes.data[item].kind;
+        if (kind == NodeKind::Pack || kind == NodeKind::Designator || is_string_node(p, item) || (kind == NodeKind::InitList && holds_string(p, item, depth + 1))) return true;
+    }
+    return false;
+}
+
+// Whether a list in braces has a string literal in it that Expr::list_strings does not tell of.
+static bool strings_untold(const Parser* p, u32 node) {
+    u32 at = 0;
+    for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next, ++at) {
+        const Node& n = p->nodes.data[item];
+        if (at >= 16 && (n.kind == NodeKind::InitList || is_string_node(p, item))) return true;
+        if (n.kind == NodeKind::Pack || n.kind == NodeKind::Designator) return true;
+        if (n.kind != NodeKind::InitList) continue;
+        for (u32 inner = n.first; inner != 0; inner = p->nodes.data[inner].next) {
+            const NodeKind kind = p->nodes.data[inner].kind;
+            if (kind == NodeKind::Pack || kind == NodeKind::Designator || (kind == NodeKind::InitList && holds_string(p, inner, 0))) return true;
+        }
+    }
+    return false;
+}
+
 static Expr list_argument(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -9185,6 +9232,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     bool deep = false;  // one of them is a list that holds something
     u32 recorded = 0;
     u64 nulls = 0;
+    u32 strings = 0;
     // (The first initializer's type stands for the list's elements where an
     // initializer_list constructor is judged: one element that cannot be its element type
     // is enough to rule it out.)
@@ -9223,6 +9271,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
             u32 inner = 0;
             bool flat = true;
             for (u32 child = p->nodes.data[item].first; child != 0 && inner < 254; child = p->nodes.data[child].next) {
+                if (items < 16 && is_string_node(p, child)) strings |= 1u << items;
                 NodeKind kind = p->nodes.data[child].kind;
                 inner += kind == NodeKind::Pack ? 254 : 1;
                 flat = flat && kind != NodeKind::Pack && kind != NodeKind::InitList && kind != NodeKind::Designator;
@@ -9286,6 +9335,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         }
         list.list_lists = 0;
         Expr one = type_expr(t, item, depth + 1);
+        if (one.is_string && items < 16) strings |= 1u << items;
         QualType type = one.type != 0 && !is_unresolved(s, one.type) ? canonical(s, one.type) & ~kQualMask : 0;
         if (recorded == items && recorded < kMaxListElems && type != 0 && !one.is_list && one.bit_width == 0 && p->nodes.data[item].kind != NodeKind::Designator &&
             canonical_type(s, type).builtin != Builtin::Void) {
@@ -9305,6 +9355,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         }
     }
     list.list_count = static_cast<u8>(items < 255 ? items : 255);
+    list.list_strings = static_cast<u16>(strings);
     if (list.list_lists != 0 && list.list_rows == 0 && !uniform) {
         u32 levels = 0;
         u32 widest = 0;
@@ -9342,6 +9393,22 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     if (!rows_alike || list.list_lists == 0) {
         list.list_rows = 0;
         list.list_mixed[1] = 0;
+    }
+    if ((deep || list.list_lists != 0) && items <= kMaxNestedItems && depth < 32) {
+        Expr held[kMaxNestedItems] = {};
+        u32 told = 0;
+        for (u32 item = first; item != 0; item = p->nodes.data[item].next, ++told) {
+            const NodeKind kind = p->nodes.data[item].kind;
+            if (kind == NodeKind::Pack || kind == NodeKind::Designator) break;
+            const Expr one = kind == NodeKind::InitList ? list_argument(t, item, depth + 1) : type_expr(t, item, depth + 1);
+            if (one.type == 0 || is_unresolved(s, one.type) || (!one.is_list && canonical_type(s, one.type).builtin == Builtin::Void)) break;
+            held[told] = one;
+        }
+        if (told == items) {
+            if (s->list_items.arena == nullptr) s->list_items.init(&s->arena);
+            list.list_items = s->list_items.count + 1;
+            for (u32 i = 0; i < told; ++i) s->list_items.push(held[i]);
+        }
     }
     if (list.list_mixed[1] != 0) {
         list.list_mixed[0] = list.list_rows;
@@ -9846,7 +9913,8 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
             }
         }
         if (pc.kind == TypeKind::Array && pc.b != 0 && !(pc.flags & kTypeIncomplete) && args[i].list_count != 0 && args[i].list_count <= pc.b &&
-            (!args[i].list_uniform || args[i].type == 0 || is_unresolved(s, args[i].type) || canonical_type(s, args[i].type).kind != TypeKind::Builtin || canonical_type(s, pc.a).kind == TypeKind::Record)) {
+            (!args[i].list_uniform || args[i].type == 0 || is_unresolved(s, args[i].type) || canonical_type(s, args[i].type).kind != TypeKind::Builtin || canonical_type(s, pc.a).kind == TypeKind::Record ||
+             canonical_type(s, pc.a).kind == TypeKind::Pointer || canonical_type(s, pc.a).kind == TypeKind::MemberPointer)) {
             // (Of any other initializers, each converting to the element: "make_shared<string[2]>({"a",
             // "bc"})".)
             bool all = true;
@@ -10251,7 +10319,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     }
     u32 listed = argc < kMaxCallArgs ? argc : u32{kMaxCallArgs};
     bool any_list = false;
-    bool list_unsure = false;  // one with a string literal in it, which may still make a "char*"
+    bool list_unsure = false;  // one with a string literal in it that Expr::list_strings does not tell of, which may still make a "char*"
     auto arg_type = [&](u32 i) -> Expr {
         const Written& w = written_args[i];
         if (w.use == 0 && p->nodes.data[w.node].kind == NodeKind::InitList && !t->in_template) {
@@ -10259,7 +10327,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             Expr list = list_argument(t, w.node, depth);
             if (list.type == 0) return Expr{};
             any_list = true;
-            for (u32 x = p->nodes.data[w.node].first; x != 0; x = p->nodes.data[x].next) list_unsure = list_unsure || p->nodes.data[x].kind == NodeKind::String;
+            list_unsure = list_unsure || strings_untold(p, w.node);
             return list;
         }
         if (w.use == 0) return type_expr(t, w.node, depth + 1);
@@ -10889,9 +10957,9 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             const Type ft = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
             for (u32 i = 0; i < listed && certain && ft.kind == TypeKind::Function && i < ft.c; ++i) {
                 const Expr a = arg_type(i);
-                if (a.type == 0 || a.is_list || is_unresolved(s, a.type)) continue;
+                if (a.type == 0 || is_unresolved(s, a.type)) continue;
                 const Type given = canonical_type(s, a.type);
-                if (given.kind == TypeKind::Function) continue;
+                if (given.kind == TypeKind::Function && !a.is_list) continue;
                 const QualType param = s->type_lists.data[ft.b + i];
                 if (!is_unresolved(s, param) && expr_converts(s, a, canonical(s, param)) == 0) certain = false;
             }
@@ -11330,7 +11398,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         }
     }
     if (tied && !p->lang_c && !t->judging && !t->in_template && (s->unevaluated == 0 || (t->body_inst == 0 && t->auto_count == 0 && t->auto_pack == 0)) && instance_plain && !written_dependent &&
-        (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0)) && set_n == 0 && templates_at == ~0u && !any_list) {
+        (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0)) && set_n == 0 && templates_at == ~0u && (!any_list || !list_unsure)) {
         // (No rule left out that would decide it: an error.)
         sema_report(s, target->tok, DiagSeverity::Error, DiagCode::AmbiguousCall);
     }
@@ -14122,14 +14190,7 @@ static void check_incomplete_object(Sema* s, u32 decl) {
         if (c.kind == TypeKind::Record && c.a != 0 && (c.d != 0 || !decl_is_dependent(s, c.a)) && class_is_abstract(s, canonical(s, type_record(s, tag_key(s, c.a), c.d)) & ~kQualMask)) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
         }
-        // An object of a class that two partial specializations define equally well. (Said once for each class.)
-        u32 def = 0;
-        u32 env = 0;
-        Why why = Why::None;
-        if (c.kind == TypeKind::Record && c.d != 0 && class_pattern(s, c.a, c.d, &def, &env, &why) && (s->insts.data[c.d].flags & kInstAmbiguous)) {
-            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AmbiguousSpecialization);
-            s->insts.data[c.d].flags = static_cast<u8>(s->insts.data[c.d].flags & ~kInstAmbiguous);
-        }
+        report_ambiguous_class(s, c, d.tok);
         return;
     }
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteObject);
@@ -16641,6 +16702,7 @@ Expr cast_expr(Typer* t, const Node& n) {
         type = array_from_list(s, operand, t->env, type);
         packs_aside_end(s, aside);
     }
+    if (n.kind == NodeKind::Construct && typed_for_code(t)) report_ambiguous_class(s, c, n.tok);
     // "T()" or "T{}" of an abstract class: no object of one is made.
     if (n.kind == NodeKind::Construct && c.kind == TypeKind::Record && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c &&
         c.a != 0 && (c.d != 0 || !decl_is_dependent(s, c.a)) && class_is_abstract(s, canonical(s, type) & ~kQualMask)) {
@@ -16885,6 +16947,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
     {
         // "new T" of an abstract class: no object of one is made.
         const Type made = canonical_type(s, type);
+        if (typed_for_code(t)) report_ambiguous_class(s, made, n.tok);
         if (made.kind == TypeKind::Record && !t->in_template && s->unevaluated == 0 && (made.d != 0 || !decl_is_dependent(s, made.a)) &&
             class_is_abstract(s, canonical(s, type) & ~kQualMask)) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
@@ -17542,6 +17605,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     never_defined_class(s, of) && canonical_type(s, of).kind == TypeKind::Record) {
                     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
                 }
+                if (of != 0 && !is_unresolved(s, of) && typed_for_code(t)) report_ambiguous_class(s, canonical_type(s, of), n.tok);
                 const bool no_size = !p->lang_c && type_has_no_size(s, of, n.kind == NodeKind::Alignof);
                 if (no_size && as_written(t) && !never_defined_class(s, of)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
                 if ((no_size && t->judging) || (of != 0 && is_unresolved(s, of) && unresolved_why(s, of) == Why::Substitution)) {
@@ -27818,6 +27882,7 @@ static void check_definition_complete(Sema* s, u32 decl) {
             continue;
         }
         const Type c = canonical_type(s, of);
+        report_ambiguous_class(s, c, p->decls.data[param].tok);
         if (c.a != 0 && (c.d != 0 || !decl_is_dependent(s, c.a)) && class_is_abstract(s, canonical(s, type_record(s, tag_key(s, c.a), c.d)) & ~kQualMask)) {
             sema_report(s, p->decls.data[param].tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
         }
@@ -29483,6 +29548,16 @@ void sema_check(Sema* s, Arena* scratch) {
     Temp temp = temp_begin(scratch);
     check_and_print(s, scratch, true);
     temp_end(temp);
+}
+
+// The class `c`, which has to be complete at `tok`, where two partial specializations define it equally well: an error, said once for each class.
+void report_ambiguous_class(Sema* s, const Type& c, u32 tok) {
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || c.d == 0 || !class_pattern(s, c.a, c.d, &def, &env, &why) || !(s->insts.data[c.d].flags & kInstAmbiguous)) return;
+    sema_report(s, tok, DiagSeverity::Error, DiagCode::AmbiguousSpecialization);
+    s->insts.data[c.d].flags = static_cast<u8>(s->insts.data[c.d].flags & ~kInstAmbiguous);
 }
 
 // The type of the string literal at `node`, an array of its characters ("const char[3]" of

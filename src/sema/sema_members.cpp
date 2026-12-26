@@ -647,7 +647,9 @@ static void check_bases_defined(Sema* s, u32 cls) {
         while (t < sx->spec_end && (kw_at(s, t) == Kw::public_ || kw_at(s, t) == Kw::private_ || kw_at(s, t) == Kw::protected_ || kw_at(s, t) == Kw::virtual_)) ++t;
         u32 end = t;
         const QualType base = end < sx->spec_end ? read_type_name_at(s, &end, sx->spec_end, Env{}) : 0;
-        if (end != t && base != 0 && !is_unresolved(s, base) && never_defined_class(s, base)) sema_report(s, t, DiagSeverity::Error, DiagCode::NoBaseClass);
+        if (end == t || base == 0 || is_unresolved(s, base)) continue;
+        if (never_defined_class(s, base)) sema_report(s, t, DiagSeverity::Error, DiagCode::NoBaseClass);
+        report_ambiguous_class(s, canonical_type(s, base), t);
     }
 }
 

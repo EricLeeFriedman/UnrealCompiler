@@ -3764,7 +3764,18 @@ int class_constructible_from(Sema* s, QualType cls, const Expr& arg) {
 }
 
 bool copied_from_non_const(Sema* s, QualType cls, const Expr& arg) {
-    return arg.category == kLvalue && !(qt_quals(canonical(s, arg.type)) & (kQualConst | kQualVolatile)) && class_constructible_from(s, cls, arg) == 1;
+    if (arg.category != kLvalue || (qt_quals(canonical(s, arg.type)) & (kQualConst | kQualVolatile))) return false;
+    if (s->copied_class == cls || s->copied_depth > 8) {
+        ++s->copied_cut;
+        return false;
+    }
+    const QualType before = s->copied_class;
+    s->copied_class = cls;
+    ++s->copied_depth;
+    const bool made = class_constructible_from(s, cls, arg) == 1;
+    --s->copied_depth;
+    s->copied_class = before;
+    return made;
 }
 
 bool trait_is_a_number(Sema* s, u32 tok) {
@@ -4250,6 +4261,16 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
         }
         case Trait::IsConvertibleTo:
             if (count == 2) result = converts(s, types[0], types[1], why);
+            // (An object of the class itself: by the constructor that would make it, which may be deleted.)
+            if (count == 2 && result == Answer::Yes) {
+                const Type from = canonical_type(s, types[0]);
+                const QualType object = from.kind == TypeKind::LValueRef || from.kind == TypeKind::RValueRef ? canonical(s, from.a) : canonical(s, types[0]);
+                const QualType to = canonical(s, types[1]);
+                QualType pair[2] = {to & ~kQualMask, types[0]};
+                Value made = {};
+                Why untold = Why::None;
+                if (canonical_type(s, to).kind == TypeKind::Record && (object & ~kQualMask) == (to & ~kQualMask) && trait_value(s, Trait::IsConstructible, pair, 2, &made, &untold) && made.bits == 0) result = Answer::No;
+            }
             // (What is made is ended too.)
             if (count == 2 && result != Answer::No && class_end_refused(s, types[1], true)) result = Answer::No;
             break;

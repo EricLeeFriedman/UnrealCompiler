@@ -21983,9 +21983,10 @@ static Val statement_expr(Emit* e, u32 node) {
     result.scalar = Scalar{kVoid, 0, false};
     bool kept = false;  // (whether `result` is a temporary to end with the expression it is in)
     Scalar sc = scalar_of(s, typed.type);
-    if (last != 0 && e->why == nullptr && e->terminated) {
-        fail(e, "a statement expression that leaves before its value");
-    } else if (last != 0 && e->why == nullptr && sc.kind != kNone && sc.kind != kVoid) {
+    // (One that always leaves before its value, "({ break; 1; })": the value, and what uses it,
+    // are generated where nothing arrives.)
+    if (last != 0 && e->why == nullptr) ensure_block(e);
+    if (last != 0 && e->why == nullptr && sc.kind != kNone && sc.kind != kVoid) {
         result = rvalue_for(e, last, typed.type);
     } else if (last != 0 && e->why == nullptr && sc.kind == kNone) {
         // (An object, "({ struct large t; t.x = 2; t; }).x": a copy of it, made before the

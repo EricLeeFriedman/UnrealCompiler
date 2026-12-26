@@ -1,0 +1,31 @@
+// "({ ...; continue; ...; v; })" and "({ break; 1; })": left before the value is made, which is then
+// generated where nothing arrives.
+struct Scoped {
+    int v;
+    int* count;
+    Scoped(int v, int* count) : v(v), count(count) {}
+    ~Scoped() { *count += 100; }
+};
+int sum(int n, int* count) {
+    int total = 0;
+    for (int i = 0; i < n; ++i) {
+        total += ({
+            Scoped s(i, count);
+            if (i == 2) continue;
+            if (i == 4) break;
+            s.v;
+        });
+    }
+    return total;
+}
+int leaves(int x) {
+    while (x) {
+        x += ({ break; 1; });
+    }
+    return x + ({ return 7; 2; });
+}
+int run(void) {
+    int count = 0;
+    int total = sum(9, &count);
+    return total * 10000 + count * 10 + leaves(3);
+}

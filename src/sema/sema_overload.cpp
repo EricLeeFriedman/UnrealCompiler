@@ -2933,7 +2933,7 @@ static Conv convert_told_list(Sema* s, const Expr& list, QualType target, QualTy
         worst.to_initializer_list = false;
         return worst;
     }
-    if (!plain_aggregate(s, target)) {
+    if (!class_is_aggregate(s, target) || class_not_aggregate(s, target) || takes_constructors_of_base(s, target)) {
         Expr items[kMaxNestedItems] = {};
         for (u32 i = 0; i < list.list_count; ++i) items[i] = s->list_items.data[list.list_items - 1 + i];
         const OverloadResult made = constructors_in(s, target & ~kQualMask, items, list.list_count, true, true, true, false);
@@ -3209,9 +3209,11 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             const Type et = canonical_type(s, element);
             const bool objects = et.kind == TypeKind::Record;
             if (!is_unresolved(s, element) && (objects || et.kind == TypeKind::Builtin || et.kind == TypeKind::Pointer || et.kind == TypeKind::Enum)) {
-                if (objects && convert_argument(s, arg, element & ~kQualMask).rank == Rank::None) return conv_of(Rank::None);
+                const Conv one = objects ? convert_argument(s, arg, element & ~kQualMask) : Conv{};
+                if (objects && one.rank == Rank::None) return one;
                 Conv c = conv_of(objects ? Rank::User : Rank::Exact);
-                c.list_not_judged = objects;  // (see below)
+                c.list_class = one.list_class;
+                c.list_not_judged = objects && (one.rank != Rank::User || one.list_class == 0 || one.list_not_judged);  // (see below)
                 c.is_ref = is_ref;
                 c.rref = tc.kind == TypeKind::RValueRef;
                 c.list_array_count = static_cast<u8>(min_of<u64>(type_of(s, target).b, 255));
@@ -3454,7 +3456,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 Conv made = worst;
                 made.perfect = false;
                 made.to_initializer_list = false;
-                made.list_not_judged = worst.rank == Rank::User && worst.user_fn == 0;  // (through which constructor is not told: it may tell the array from an object of the class)
+                made.list_not_judged = worst.rank == Rank::User && worst.user_fn == 0 && worst.list_class == 0;  // (through which constructor is not told: it may tell the array from an object of the class)
                 made.is_ref = is_ref;
                 made.rref = tc.kind == TypeKind::RValueRef;
                 made.list_array_count = static_cast<u8>(min_of<u64>(at.b, 255));

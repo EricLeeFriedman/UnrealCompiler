@@ -24699,7 +24699,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                         NodeKind kind = p->nodes.data[item].kind;
                         if (kind == NodeKind::Pack || kind == NodeKind::Designator) return unknown_result;
                         if (kind == NodeKind::InitList) {
-                            if (canonical_type(s, element).kind != TypeKind::Record || !list_makes_object(t, item, element, depth)) return unknown_result;
+                            if (canonical_type(s, element).kind != TypeKind::Record ? !list_makes_scalar(t, item, element, depth) : !list_makes_object(t, item, element, depth)) return unknown_result;
                             continue;
                         }
                         Expr one = type_expr(t, item, depth + 1);
@@ -24755,7 +24755,12 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                                 if (!list_makes_object(t, item, canonical(s, element.type) & ~kQualMask, depth)) return unknown_result;
                                 continue;
                             }
-                            Expr one = p->nodes.data[item].kind == NodeKind::InitList ? Expr{} : type_expr(t, item, depth + 1);
+                            if (p->nodes.data[item].kind == NodeKind::InitList) {
+                                // ("{{1}, {2}}" of numbers.)
+                                if (!list_makes_scalar(t, item, element.type, depth)) return unknown_result;
+                                continue;
+                            }
+                            const Expr one = type_expr(t, item, depth + 1);
                             if (one.type == 0 || expr_converts(s, one, element.type) != 1) return unknown_result;
                         }
                         if (argc != 1) continue;
@@ -24881,15 +24886,16 @@ static void report_made_by_list(Typer* t, QualType type, u32 list, bool direct) 
 static void report_narrowing_constructor(Typer* t, QualType made, u32 init, const OverloadResult& r) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (r.kind == Overload::Chosen && (r.implicit == kImplicitCopy || r.implicit == kImplicitMove) && init != 0 && (p->nodes.data[init].kind == NodeKind::ParenInit || p->nodes.data[init].kind == NodeKind::MemInit)) {
-        // ("T x({a, b});" by the copy or the move of the T that the list makes.)
+    if (r.kind == Overload::Chosen && (r.implicit == kImplicitCopy || r.implicit == kImplicitMove) && init != 0 &&
+        (p->nodes.data[init].kind == NodeKind::ParenInit || p->nodes.data[init].kind == NodeKind::MemInit || p->nodes.data[init].kind == NodeKind::InitList)) {
+        // ("T x({a, b});" and "T x{{a, b}};" by the copy or the move of the T that the list makes.)
         const u32 only = p->nodes.data[init].first;
         if (only != 0 && p->nodes.data[only].next == 0 && p->nodes.data[only].kind == NodeKind::InitList) report_made_by_list(t, canonical(s, made) & ~kQualMask, only, false);
         return;
     }
     if (r.kind != Overload::Chosen || r.implicit != kImplicitNone || r.decl == 0 || t->body_inst != 0 || t->in_template) return;
     // (By a std::initializer_list the initializers fill.)
-    if (r.list_element != 0) return report_invalid_list(s, t, type_array(s, r.list_element, 0, true), r.list_inner ? p->nodes.data[init].first : init, 0);
+    if (r.list_element != 0) return report_invalid_list(s, t, type_array(s, r.list_element, 0, true), r.list_inner || p->nodes.data[init].kind != NodeKind::InitList ? p->nodes.data[init].first : init, 0);
     const QualType type = decl_type(s, r.decl, r.inst);
     if (type == 0 || is_unresolved(s, type)) return;
     const Type f = canonical_type(s, type);
@@ -29656,6 +29662,7 @@ static void check_global_initializer(Sema* s, u32 decl) {
         report_ambiguous_constructor(s, &t, d.tok, r);
         report_constructor_called(s, &t, d.tok, d.init, r);
         report_private_constructor(s, &t, d.tok, type, r);
+        report_narrowing_constructor(&t, type, d.init, r);
         return;
     }
     type_expr(&t, d.init, 0);

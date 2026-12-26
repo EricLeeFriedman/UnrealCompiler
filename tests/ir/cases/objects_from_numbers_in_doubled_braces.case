@@ -1,0 +1,46 @@
+// Objects made from numbers in doubled braces, "Numbers n{{{1}, {2}}};": the constructor from a
+// std::initializer_list is given the inner list, each number in braces of its own.
+namespace std {
+using size_t = decltype(sizeof(0));
+template <class E> class initializer_list {
+    const E* first;
+    const E* last;
+
+public:
+    constexpr initializer_list() noexcept : first(nullptr), last(nullptr) {}
+    constexpr size_t size() const noexcept { return static_cast<size_t>(last - first); }
+    constexpr const E* begin() const noexcept { return first; }
+    constexpr const E* end() const noexcept { return last; }
+};
+}  // namespace std
+
+struct Numbers {
+    int sum = 0;
+    int count = 0;
+    Numbers(std::initializer_list<int> list) {
+        for (const int* at = list.begin(); at != list.end(); ++at) sum = sum * 10 + *at;
+        count = static_cast<int>(list.size());
+    }
+};
+
+int four = 4;
+Numbers a{{{four}}};
+Numbers b({{four}});
+Numbers c({{four}, {5}});
+Numbers e{{{four}, {5}, {}}};
+
+static bool is(const Numbers& n, int sum, int count) { return n.sum == sum && n.count == count; }
+
+int run() {
+    Numbers la{{{four}}};
+    Numbers lb({{four}});
+    Numbers lc({{four}, {5}});
+    Numbers le{{{four}, {5}, {}}};
+    Numbers* made = new Numbers({{four}, 6});
+    const bool right = is(*made, 46, 2);
+    delete made;
+    if (!right) return 1;
+    if (!is(a, 4, 1) || !is(b, 4, 1) || !is(c, 45, 2) || !is(e, 450, 3)) return 2;
+    if (!is(la, 4, 1) || !is(lb, 4, 1) || !is(lc, 45, 2) || !is(le, 450, 3)) return 3;
+    return 0;
+}

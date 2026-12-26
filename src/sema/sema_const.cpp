@@ -9191,6 +9191,31 @@ static QualType lone_number_field(Sema* s, QualType record) {
     return kind == TypeKind::Builtin || kind == TypeKind::Enum ? type : 0;
 }
 
+// Whether no constant expression may read an object of type `type` as bytes, or make one of them: a union, a pointer,
+// a reference or something volatile, or a class or array that holds one ([bit.cast]/3).
+static bool no_constant_bytes(Sema* s, QualType type, u32 depth) {
+    if (type == 0 || depth > 16 || is_unresolved(s, type)) return false;
+    if (qt_quals(canonical(s, type)) & kQualVolatile) return true;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) return true;
+    if (c.kind == TypeKind::Array) return no_constant_bytes(s, c.a, depth + 1);
+    if (c.kind != TypeKind::Record) return false;
+    const Parser* p = s->p;
+    if (p->decls.data[c.a].flags & kDeclUnion) return true;
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+    if (layout == nullptr) return false;
+    // (Copied: a layout asked for below may move the list.)
+    const RecordLayout l = *layout;
+    for (u32 i = 0; i < l.base_count; ++i) {
+        if (no_constant_bytes(s, type_record(s, s->bases.data[l.first_base + i].decl, s->bases.data[l.first_base + i].inst), depth + 1)) return true;
+    }
+    for (u32 i = 0; i < l.field_count; ++i) {
+        if (no_constant_bytes(s, decl_type(s, s->field_decls.data[l.first_field + i], l.inst), depth + 1)) return true;
+    }
+    return false;
+}
+
 // "__builtin_bit_cast(T, x)" (std::bit_cast; MSVC's _Bit_cast, which makes strong_ordering's
 // constants of its enums): the bytes of x read as a T. Of numbers and enums, and of classes
 // whose one member is such, of one size each side.
@@ -9205,6 +9230,7 @@ static bool eval_bit_cast(Eval* e, const Node& n, Value* out, u32 depth) {
     bool invalid = false;
     QualType from_type = tn.next != 0 ? unevaluated_type(s, tn.next, e->env, &invalid) : 0;
     if (from_type == 0 || invalid || is_unresolved(s, from_type)) return fail(e, Why::Constant);
+    if (no_constant_bytes(s, to, 0) || no_constant_bytes(s, from_type, 0)) return not_constant(e);
     from_type = canonical(s, from_type) & ~kQualMask;
     u64 to_size = 0;
     u64 from_size = 0;
@@ -9863,6 +9889,7 @@ static QualType array_type_of(Eval* e, u32 node, u32 depth) {
 static bool of_builtin(const Sema* s, const Value& v, Builtin b) {
     const Type at = v.type != 0 ? canonical_type(s, v.type) : Type{};
     if (at.kind == TypeKind::Builtin) return at.builtin == b;
+    if (b == Builtin::Long || b == Builtin::ULong) return false;  // (it is an int's or a long long's)
     return v.type == 0 && v.width == builtin_size(b) * 8 && v.is_unsigned == !builtin_is_signed(b);
 }
 
@@ -10892,6 +10919,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             }
         } else if ((converts && take_count > 1) || zero_to_pointer) {
             return fail(e, Why::Call);
+        } else if (take_count > 1) {
+            s->unsure = true;  // (chosen by the values alone)
         }
     }
     if (chosen == 0 && candidates != 0 && substitution_failed == candidates) return fail(e, Why::Substitution);
@@ -13114,7 +13143,18 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                     QualType to = read_type_id(s, tn.tok, tn.extra, e->env);
                     const Type tc = to != 0 && !is_unresolved(s, to) ? canonical_type(s, to) : Type{};
                     // (In a function's body it is evaluated for what it writes.)
-                    if (tc.kind == TypeKind::Builtin && tc.builtin == Builtin::Void && (e->frame == nullptr || !may_write(s->p, cn.last, 0))) continue;
+                    if (tc.kind == TypeKind::Builtin && tc.builtin == Builtin::Void && (e->frame == nullptr || !may_write(s->p, cn.last, 0))) {
+                        // (One that certainly has no value is none here either: "((void)std::bit_cast<U>(x), 0)" of a union.)
+                        Eval probe = *e;
+                        probe.why = Why::None;
+                        probe.never = 0;
+                        Value unused = {};
+                        if (e->frame == nullptr && !eval(&probe, cn.last, &unused, depth + 1)) {
+                            if (probe.never != 0) return not_constant(e, probe.never);
+                            s->unsure = true;
+                        }
+                        continue;
+                    }
                 }
                 Value ignored = {};
                 if (!eval(e, c, &ignored, depth + 1)) return false;

@@ -47,3 +47,7 @@ const char* operator+(const char*, E);
 const char* z8() { return "foo" + kE; }
 const char* z9() { return "foo" + 1; } // error
 namespace ns { void memset(void*, char, int); void f(int* i) { memset(i, 0, sizeof(i)); } }
+struct Bits { long a : 2; unsigned long b : 32; long long c : 3; long d; } bits;
+void b1() { printf("%ld %d", bits.a, bits.a); printf("%lu %u", bits.b, bits.b); printf("%lld %d", bits.c, bits.c); }
+void b2() { printf("%lld", bits.a); } // error
+void b3() { printf("%d", bits.d); } // error

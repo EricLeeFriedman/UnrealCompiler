@@ -6279,15 +6279,18 @@ static void report_deprecated_use(Typer* t, u32 tok, u32 decl) {
 }
 
 
-// "Old o;" where the class is marked deprecated, of a variable that nothing marked so holds.
-static void check_deprecated_class_of_variable(Sema* s, u32 decl) {
+// "Old o;", "void f(Old*);", "Old* f();" and "typedef Old T;" where the class is marked deprecated, written where
+// nothing marked so holds it.
+static void check_deprecated_class_written(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (!(s->options.warnings & kWarnDeprecatedDeclarations) || d.kind != DeclKind::Var || (d.flags & (kDeclTemplated | kDeclHidden | kDeclSpecialization))) return;
+    if (!(s->options.warnings & kWarnDeprecatedDeclarations) || (d.kind != DeclKind::Var && d.kind != DeclKind::Param && d.kind != DeclKind::Field && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef)) return;
+    if ((d.flags & (kDeclTemplated | kDeclHidden | kDeclSpecialization)) || d.tok >= p->toks.count || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
     QualType type = decl_type(s, decl, 0);
     for (u32 steps = 0; type != 0 && !is_unresolved(s, type) && steps < 8; ++steps) {
         const Type t = canonical_type(s, type);
-        if (t.kind != TypeKind::Pointer && t.kind != TypeKind::Array && t.kind != TypeKind::LValueRef && t.kind != TypeKind::RValueRef) break;
+        const bool returns = t.kind == TypeKind::Function && d.kind == DeclKind::Function && steps == 0;
+        if (!returns && t.kind != TypeKind::Pointer && t.kind != TypeKind::Array && t.kind != TypeKind::LValueRef && t.kind != TypeKind::RValueRef) break;
         type = t.a;
     }
     if (type == 0 || is_unresolved(s, type)) return;
@@ -6297,13 +6300,17 @@ static void check_deprecated_class_of_variable(Sema* s, u32 decl) {
     const DeclSyntax* x = syntax_or_null(s, decl);
     if (x == nullptr) return;
     u32 written = 0;
-    for (u32 t = x->spec_first; t < d.tok && t < p->toks.count && written == 0; ++t) {
-        if (tok_at(s, t).kind == Tok::Identifier && tok_at(s, t).ident == p->decls.data[object.a].name) written = t;
+    // ("using T = Old;" writes it after the name.)
+    const bool alias = d.kind == DeclKind::Typedef && tok_is(s, d.tok + 1, Tok::Equal);
+    for (u32 t = alias ? d.tok + 2 : x->spec_first, end = alias ? d.tok + 24 : d.tok; t < end && t < p->toks.count && written == 0 && !(alias && tok_is(s, t, Tok::Semi)); ++t) {
+        if (tok_at(s, t).kind == Tok::Identifier && tok_at(s, t).ident == p->decls.data[object.a].name && !tok_is(s, t + 1, Tok::ColonColon)) written = t;
     }
     if (written == 0 || (parse_warnings_off_at(p, written) & kWarnDeprecatedDeclarations)) return;
+    if (d.kind == DeclKind::Function ? in_deprecated(s, decl) : decl_is_deprecated(s, decl)) return;
     for (u32 scope = d.scope, steps = 0; scope != 0 && steps < 64; scope = p->scopes.data[scope].parent, ++steps) {
         const u32 owner = p->scopes.data[scope].owner;
-        if (owner != 0 && owner < p->decls.count && decl_is_deprecated(s, owner)) return;
+        if (owner == 0 || owner >= p->decls.count) continue;
+        if (p->decls.data[owner].kind == DeclKind::Function ? in_deprecated(s, owner) : decl_is_deprecated(s, owner) || deprecated_after_body(s, owner)) return;
     }
     sema_report(s, written, DiagSeverity::Warning, DiagCode::DeprecatedDeclaration);
 }
@@ -32312,8 +32319,8 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         arena_reset_to(arena, mark);
     }
     if (s->options.warnings & kWarnDeprecatedDeclarations) {
-        // (After what tells of variables declared again: it asks for a variable's type, which a wrong typedef changes.)
-        for (u32 decl : checked.decls) check_deprecated_class_of_variable(s, decl);
+        // (After what tells of variables declared again: it asks for a declaration's type, which a wrong typedef changes.)
+        for (u32 decl : checked.decls) check_deprecated_class_written(s, decl);
     }
     if (s->options.warnings & kWarnDeprecated) {
         for (u32 decl : checked.decls) check_deprecated_copy(s, decl);

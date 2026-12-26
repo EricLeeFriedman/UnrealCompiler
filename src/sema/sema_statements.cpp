@@ -372,6 +372,7 @@ struct BugWalk {
     bool keeping;     // looking at what a constructor's initializer keeps
     u32 read_back;    // the operand of the last "*", whose "&" takes no address that stays one
     u32 tries;        // the "try" statements around, their handlers too
+    u32 changed[8];   // the parameters already said to be changed, the first of them
 };
 UC_ASSERT_PLAIN_DATA(BugWalk);
 
@@ -2222,6 +2223,32 @@ void check_constant_conversion(BugWalk* w, u32 value, QualType to) {
 }
 
 // The arguments of the call at `node`, each put into its parameter.
+void check_listed(BugWalk* w, u32 list, QualType type);
+
+// "f({1})": the lists among a call's arguments, each for what its parameter is.
+void check_listed_arguments(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const u32 callee = p->nodes.data[node].first;
+    u32 decl = 0;
+    u32 inst = 0;
+    if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingBraces)) || callee == 0) return;
+    bool listed = false;
+    for (u32 arg = p->nodes.data[callee].next; arg != 0 && !listed; arg = p->nodes.data[arg].next) listed = p->nodes.data[arg].kind == NodeKind::InitList;
+    if (!listed || !body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count) return;
+    const QualType made = decl_type(s, decl, inst);
+    const Type function = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
+    if (function.kind != TypeKind::Function) return;
+    u32 at = 0;
+    for (u32 arg = p->nodes.data[callee].next; arg != 0 && at < function.c; arg = p->nodes.data[arg].next, ++at) {
+        if (p->nodes.data[arg].kind != NodeKind::InitList) continue;
+        QualType to = s->type_lists.data[function.b + at];
+        const Type t = to != 0 && !is_unresolved(s, to) ? canonical_type(s, to) : Type{};
+        if (t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef) to = t.a;
+        check_listed(w, arg, to);
+    }
+}
+
 void check_converted_arguments(BugWalk* w, u32 node) {
     Sema* s = w->s;
     const Parser* p = s->p;
@@ -2255,6 +2282,16 @@ void check_logical_constant(BugWalk* w, const Node& n) {
 }
 
 // "S s = {1};" of a class with more members, and "int m[2][2] = {1, 2, 3, 4};".
+// The "}" of the list that opens at `tok`, where clang says what is missing from it.
+u32 closing_brace(Sema* s, u32 tok) {
+    u32 depth = 0;
+    for (u32 t = tok; t < s->p->toks.count; ++t) {
+        if (tok_is(s, t, Tok::LBrace)) ++depth;
+        else if (tok_is(s, t, Tok::RBrace) && --depth == 0) return t;
+    }
+    return tok;
+}
+
 void check_listed(BugWalk* w, u32 list, QualType type) {
     Sema* s = w->s;
     const Parser* p = s->p;
@@ -2300,7 +2337,7 @@ void check_listed(BugWalk* w, u32 list, QualType type) {
                 named = tok_at(s, p->nodes.data[item].tok).kind != Tok::Identifier || tok_at(s, p->nodes.data[item].tok).ident == d.name;
             }
             if (named) continue;
-            sema_report(s, p->nodes.data[n.last].tok, DiagSeverity::Warning, DiagCode::MissingFieldInitializer);
+            sema_report(s, closing_brace(s, n.tok), DiagSeverity::Warning, DiagCode::MissingFieldInitializer);
             return;
         }
         return;
@@ -2323,7 +2360,7 @@ void check_listed(BugWalk* w, u32 list, QualType type) {
         if (member == 0 || is_unresolved(s, member)) return;
         const Type t = canonical_type(s, member);
         if (t.kind == TypeKind::Array && (t.flags & kTypeIncomplete)) continue;
-        sema_report(s, p->nodes.data[n.last].tok, DiagSeverity::Warning, DiagCode::MissingFieldInitializer);
+        sema_report(s, closing_brace(s, n.tok), DiagSeverity::Warning, DiagCode::MissingFieldInitializer);
         return;
     }
 }
@@ -2420,6 +2457,14 @@ void check_changed_parameter(BugWalk* w, u32 target, u32 at) {
     for (u32 field = home.owner != 0 ? p->decls.data[home.owner].first_child : 0; field != 0; field = p->decls.data[field].next) {
         const Decl& d = p->decls.data[field];
         if (d.kind == DeclKind::Field && d.name == p->decls.data[ref].name) {
+            // (Once for each.)
+            for (u32& said : w->changed) {
+                if (said == ref) return;
+                if (said == 0) {
+                    said = ref;
+                    break;
+                }
+            }
             sema_report(s, at, DiagSeverity::Warning, DiagCode::ShadowedFieldChanged);
             return;
         }
@@ -2911,7 +2956,13 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
     if (n.kind == NodeKind::For) check_for_loop(w, n);
     if (n.kind == NodeKind::Try) check_handlers(w, n);
     if (n.kind == NodeKind::CStyleCast || n.kind == NodeKind::NamedCast) check_pointer_cast(w, node);
+    // ("T{1}", "s = {1}".)
+    if (n.kind == NodeKind::Construct && n.first != 0 && p->nodes.data[n.first].next != 0 && p->nodes.data[p->nodes.data[n.first].next].kind == NodeKind::InitList) {
+        check_listed(w, p->nodes.data[n.first].next, body_expr(w->t, node).type);
+    }
+    if (n.kind == NodeKind::Assign && n.last != 0 && p->nodes.data[n.last].kind == NodeKind::InitList && tok_is(s, n.tok, Tok::Equal)) check_listed(w, n.last, body_expr(w->t, n.first).type);
     if (n.kind == NodeKind::Call) {
+        check_listed_arguments(w, node);
         check_pure_call(w, node);
         check_library_call(w, node);
     }
@@ -3242,6 +3293,9 @@ void check_initializer_moves(Sema* s, u32 decl) {
     if (s->options.warnings_more != 0 && d.kind == DeclKind::Var && home == ScopeKind::Namespace) {
         body_begin_variable(s, &t, decl);
         if (p->nodes.data[d.init].kind == NodeKind::InitList) check_listed(&w, d.init, decl_type(s, decl, 0));
+        const Node& made = p->nodes.data[d.init];
+        const u32 list = made.kind == NodeKind::Construct && made.first != 0 ? p->nodes.data[made.first].next : 0;
+        if (list != 0 && p->nodes.data[list].kind == NodeKind::InitList) check_listed(&w, list, decl_type(s, decl, 0));
     }
     if ((s->options.warnings & kWarnUninitialized) && d.kind == DeclKind::Var && home == ScopeKind::Namespace) {
         body_begin_variable(s, &t, decl);

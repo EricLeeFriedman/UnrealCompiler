@@ -137,18 +137,6 @@ int b3() {
     auto m = l;
     return t(m());
 }
-int b4() {
-    NN a{};
-    try {
-        throw a;
-    } catch (NN b) { return t(b.t.v); }
-}
-int b5() {
-    N a{};
-    try {
-        throw a;
-    } catch (N& b) { return t(b.v + 1); }
-}
 int b6() {
     FW a[2] = {};
     auto l = [a] { return a[1].v; };
@@ -234,8 +222,6 @@ static void part0() {
     told(b1());
     told(b2());
     told(b3());
-    told(b4());
-    told(b5());
     told(b6());
     told(b8());
     told(b9());

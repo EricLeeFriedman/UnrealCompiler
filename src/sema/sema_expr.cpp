@@ -8544,7 +8544,12 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
             // surrogate call function, [over.call.object]; it returns what that function does.)
             Type target = by_conversion == 1 && converted.type != 0 && !is_unresolved(s, converted.type) ? canonical_type(s, converted.type) : Type{};
             u32 surrogate_inst = 0;
-            const bool several = !any_list && surrogate_function(s, object, args, at, &surrogate_inst) != 0;
+            bool tied = false;
+            const bool several = !any_list && surrogate_function(s, object, args, at, &surrogate_inst, &tied) != 0;
+            // (Two surrogates that fit equally well: ambiguous.)
+            if (tied && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c) {
+                sema_report(s, p->nodes.data[callee].tok, DiagSeverity::Error, DiagCode::AmbiguousCall);
+            }
             if (several || (by_conversion != 0 && target.kind != TypeKind::Pointer && target.kind != TypeKind::Function)) {
                 // (Of several, "operator int()" beside it: the one to a pointer.)
                 u32 pointer_inst = 0;
@@ -28835,6 +28840,16 @@ static bool says_nodiscard(Sema* s, u32 decl, bool warn_too = true) {
     return false;
 }
 
+bool expr_says_overloadable(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    for (u32 d = decl, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
+        if (p->decls.data[d].kind != DeclKind::Function) continue;
+        const DeclSyntax* x = syntax_or_null(s, d);
+        if (x != nullptr && attribute_names(s, x->spec_first, x->decl_end, str_lit("overloadable"), str_lit("__overloadable__"))) return true;
+    }
+    return false;
+}
+
 bool expr_says_lifetimebound(Sema* s, u32 decl) {
     const Parser* p = s->p;
     for (u32 d = decl, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
@@ -30801,10 +30816,6 @@ static void check_static_assert(Sema* s, const StaticAssertNote& note, bool writ
     }
     // (One that misuses the heap has no value: see check_constexpr_variable.)
     if (!p->lang_c && !had && allocates_or_calls(p, note.node, 0) && misuses_heap(s, note.node, 0, t.env)) {
-        sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
-        return;
-    }
-    if (!p->lang_c && allocates_or_calls(p, note.node, 0) && misuses_heap(s, note.node, 0, t.env)) {
         sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
         return;
     }

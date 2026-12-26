@@ -970,7 +970,6 @@ bool function_address_value(const Sema* s, const Value& v) {
 }
 
 
-// The value an integer of type `t` would hold: the type's width and sign, then promoted.
 // Pointer `v` to a variable whose contents are not known, whose bits count bytes (opaque_variable_block), as one of type `t`: moved to where the
 // base is, or back to the derived class. What the program's type says is all that says where it points once it is a "void*".
 static void convert_opaque(Sema* s, QualType t, Value* v) {
@@ -996,6 +995,7 @@ static void convert_opaque(Sema* s, QualType t, Value* v) {
     v->type = type_of(s, t).canonical;
 }
 
+// The value an integer of type `t` would hold: the type's width and sign, then promoted.
 Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
     const Type& c = canonical_type(s, t);
     if (c.kind == TypeKind::Pointer && v.object != 0 && opaque_variable_block(s, v.object) && v.type != 0 && !is_unresolved(s, v.type) && !is_unresolved(s, c.a) &&

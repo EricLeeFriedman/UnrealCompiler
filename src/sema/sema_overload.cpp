@@ -1469,17 +1469,96 @@ static bool convert_by_giver(Sema* s, const Expr& arg, QualType to, u32 depth, C
 
 Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType to, Type t, bool contextual);
 
-// GNU C's transparent union: a parameter of one takes a value of a member's type, or for a
-// pointer member any pointer. (The attribute is not kept: C accepts no such call without it.)
-static bool member_of_union(Sema* s, const Type& u, const Type& from, QualType to, QualType given) {
-    if (!(s->p->decls.data[u.a].flags & kDeclUnion)) return false;
+// Whether a token from `tok` to the ';' that ends the declaration, outside braces, says
+// "transparent_union".
+static bool transparent_union_before_semicolon(const Sema* s, u32 tok) {
+    const Parser* p = s->p;
+    for (u32 depth = 0, steps = 0; tok < p->toks.count && steps < 512; ++tok, ++steps) {
+        if (tok_is(s, tok, Tok::Semi) && depth == 0) break;
+        if (tok_is(s, tok, Tok::LParen)) ++depth;
+        if (tok_is(s, tok, Tok::RParen) && depth != 0) --depth;
+        const PpToken& at = tok_at(s, tok);
+        if (at.kind != Tok::Identifier || depth != 2) continue;
+        const Str word = ident_text(s, at.ident);
+        if (str_eq(word, str_lit("transparent_union")) || str_eq(word, str_lit("__transparent_union__"))) return true;
+    }
+    return false;
+}
+
+// Whether the union declared at `def` is a transparent one: the attribute after its key or its
+// body, or on a typedef of it.
+static bool says_transparent(Sema* s, u32 def) {
+    const Parser* p = s->p;
+    // (After the key, "union __attribute__((transparent_union)) u".)
+    for (u32 before = p->decls.data[def].tok, steps = 0; before > 0 && steps < 64; ++steps) {
+        --before;
+        if (kw_at(s, before) == Kw::union_ || tok_is(s, before, Tok::Semi) || tok_is(s, before, Tok::LBrace) || tok_is(s, before, Tok::RBrace)) break;
+        const PpToken& at = tok_at(s, before);
+        if (at.kind != Tok::Identifier) continue;
+        const Str word = ident_text(s, at.ident);
+        if (str_eq(word, str_lit("transparent_union")) || str_eq(word, str_lit("__transparent_union__"))) return true;
+    }
+    u32 tok = p->decls.data[def].tok;
+    while (tok < p->toks.count && !tok_is(s, tok, Tok::LBrace) && !tok_is(s, tok, Tok::Semi)) ++tok;
+    for (u32 depth = 0; tok < p->toks.count && tok_is(s, tok, Tok::LBrace) | (depth != 0); ++tok) {
+        if (tok_is(s, tok, Tok::LBrace)) ++depth;
+        if (tok_is(s, tok, Tok::RBrace) && --depth == 0) {
+            if (transparent_union_before_semicolon(s, tok + 1)) return true;
+            break;
+        }
+    }
+    // ("typedef union u U __attribute__((transparent_union));".)
+    for (u32 d = 1; d < p->decls.count; ++d) {
+        if (p->decls.data[d].kind != DeclKind::Typedef) continue;
+        const QualType named = decl_type(s, d, 0);
+        if (named == 0 || is_unresolved(s, named)) continue;
+        const Type& t = canonical_type(s, named);
+        if (t.kind == TypeKind::Record && t.a == def && transparent_union_before_semicolon(s, p->decls.data[d].tok + 1)) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+// Whether the union `to` is transparent and clang keeps the attribute: its first member is not
+// floating, and no other is of another size or more strictly aligned.
+bool union_takes_member(Sema* s, QualType to) {
+    const Type& u = canonical_type(s, to);
+    if (u.kind != TypeKind::Record || !(s->p->decls.data[u.a].flags & kDeclUnion)) return false;
     Why why = Why::None;
     const RecordLayout* layout = sema_type_layout(s, to, &why);
-    if (layout == nullptr) return false;
+    if (layout == nullptr || layout->field_count == 0 || !says_transparent(s, u.a)) return false;
+    u64 size = 0;
+    u32 align = 0;
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        const QualType member = decl_type(s, s->field_decls.data[layout->first_field + i], layout->inst);
+        u64 member_size = 0;
+        u32 member_align = 0;
+        if (member == 0 || is_unresolved(s, member) || !sema_size_align(s, member, &member_size, &member_align, &why)) return false;
+        if (i == 0) {
+            if (floating_type(s, member)) return false;
+            size = member_size;
+            align = member_align;
+        } else if (member_size != size || member_align > align) {
+            return false;
+        }
+    }
+    return true;
+}
+
+namespace {
+
+// GNU C's transparent union: a parameter of one takes a value of a member's type, or for a
+// pointer member any pointer.
+static bool member_of_union(Sema* s, const Type& from, QualType to, QualType given, bool null) {
+    if (!union_takes_member(s, to)) return false;
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(s, to, &why);
     for (u32 i = 0; i < layout->field_count; ++i) {
         const QualType member = decl_type(s, s->field_decls.data[layout->first_field + i], layout->inst);
         if (member == 0 || is_unresolved(s, member)) continue;
-        if (from.kind == TypeKind::Pointer && canonical_type(s, member).kind == TypeKind::Pointer) return true;
+        // (Any pointer, and a null pointer constant, for a pointer member.)
+        if ((from.kind == TypeKind::Pointer || null) && canonical_type(s, member).kind == TypeKind::Pointer) return true;
         if ((canonical(s, member) & ~kQualMask) == given) return true;
     }
     return false;
@@ -1523,7 +1602,7 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         }
         return c;
     }
-    if (s->p->lang_c && t.kind == TypeKind::Record && (f.kind == TypeKind::Pointer || f.kind == TypeKind::Enum || is_number(f)) && member_of_union(s, t, f, to, from)) {
+    if (s->p->lang_c && t.kind == TypeKind::Record && (f.kind == TypeKind::Pointer || f.kind == TypeKind::Enum || is_number(f)) && member_of_union(s, f, to, from, arg.is_null)) {
         return conv_of(Rank::Conversion);
     }
     if (f.kind == TypeKind::Closure && t.kind != TypeKind::Record) {
@@ -6227,6 +6306,7 @@ static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr*
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
         if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;  // (a template names no surrogate)
+        if (explicit_in(s, x, env) > 0) continue;                                  // (nor an explicit one)
         const QualType gives = conversion_target(s, x, env);
         if (gives == 0 || is_unresolved(s, gives)) return false;
         Type g = canonical_type(s, gives);
@@ -6269,7 +6349,31 @@ static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr*
     return true;
 }
 
-u32 surrogate_function(Sema* s, const Expr& object, const Expr* args, u32 argc, u32* inst) {
+// Whether the surrogates of `set`, of which none was chosen, are certainly two of the best: no conversion function
+// hides another (they give different types), none depends on a constraint or the object's value category, and every
+// argument's conversion is a standard one.
+static bool surrogates_tied(const Set* set, const OverloadResult& r) {
+    Sema* s = set->s;
+    if (r.kind == Overload::Chosen || r.why != kWhyAmbiguous || set->list.count < 2) return false;
+    for (u32 i = 0; i < set->list.count; ++i) {
+        const Candidate& c = set->list.data[i];
+        if (c.state != kViable || has_trailing_requires(s, c.decl)) return false;
+        const QualType own = decl_type(s, c.decl, c.inst);
+        if (own == 0 || (canonical_type(s, own).flags & (kTypeRefLValue | kTypeRefRValue))) return false;
+        for (u32 k = 1; k < c.conv_count; ++k) {
+            const Rank rank = c.conv[k].rank;
+            if (rank != Rank::Exact && rank != Rank::Promotion && rank != Rank::Conversion) return false;
+        }
+        const QualType gives = canonical(s, conversion_target(s, c.decl, c.inst));
+        for (u32 j = 0; j < i; ++j) {
+            const Candidate& other = set->list.data[j];
+            if (canonical(s, conversion_target(s, other.decl, other.inst)) == gives) return false;
+        }
+    }
+    return true;
+}
+
+u32 surrogate_function(Sema* s, const Expr& object, const Expr* args, u32 argc, u32* inst, bool* tied) {
     if (object.type == 0 || argc >= kMaxArgs) return 0;
     const Type c = canonical_type(s, object.type);
     if (c.kind != TypeKind::Record) return 0;
@@ -6287,6 +6391,7 @@ u32 surrogate_function(Sema* s, const Expr& object, const Expr* args, u32 argc, 
             found = r.decl;
             *inst = r.inst;
         }
+        if (tied != nullptr) *tied = surrogates_tied(&set, r);
     }
     temp_end(temp);
     return found;

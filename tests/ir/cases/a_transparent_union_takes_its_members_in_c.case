@@ -3,10 +3,15 @@
 typedef union { union wait *u; int *i; } Status __attribute__((__transparent_union__));
 int wait(Status s) { *s.i += 3; return *s.i; }
 
+typedef union { int *ip; long long *lp; } Either __attribute__((__transparent_union__));
+int first(Either e) { return e.ip ? *e.ip : -1; }
+union __attribute__((transparent_union)) Sign { int i; unsigned u; };
+int low(union Sign s) { return s.i & 15; }
+
 int run(void) {
     int status = 4;
     int a = wait(&status);
     Status by_value;
     by_value.i = &status;
-    return a * 100 + wait(by_value);
+    return a * 100 + wait(by_value) + first(&status) * 10000 + first(0) * 1000000 + (low(35u) + low(-1)) * 10000000;
 }

@@ -2280,6 +2280,38 @@ void check_constant_conversion(BugWalk* w, u32 value, QualType to) {
 // "S s = {1};" of a class with more members, and "int m[2][2] = {1, 2, 3, 4};".
 void check_listed(BugWalk* w, u32 list, QualType type);
 
+// The lists among the arguments from `first` on, each for what its parameter of the function type `made` is.
+void check_listed_parameters(BugWalk* w, u32 first, QualType made) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const Type function = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
+    if (function.kind != TypeKind::Function) return;
+    u32 at = 0;
+    for (u32 arg = first; arg != 0 && at < function.c; arg = p->nodes.data[arg].next, ++at) {
+        if (p->nodes.data[arg].kind != NodeKind::InitList) continue;
+        QualType to = s->type_lists.data[function.b + at];
+        const Type t = to != 0 && !is_unresolved(s, to) ? canonical_type(s, to) : Type{};
+        if (t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef) to = t.a;
+        check_listed(w, arg, to);
+    }
+}
+
+bool any_list(const Parser* p, u32 first) {
+    for (u32 arg = first; arg != 0; arg = p->nodes.data[arg].next) {
+        if (p->nodes.data[arg].kind == NodeKind::InitList) return true;
+    }
+    return false;
+}
+
+// "C x({1})", "C({1})" and "C x{{1}}": the lists given to the constructor that `value` chooses, whose arguments
+// start at `first`.
+void check_listed_constructed(BugWalk* w, QualType type, u32 value, u32 first, bool direct) {
+    Sema* s = w->s;
+    if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingBraces)) || type == 0 || is_unresolved(s, type) || !any_list(s->p, first)) return;
+    const OverloadResult how = body_constructor(w->t, canonical(s, type) & ~kQualMask, value, direct);
+    if (how.kind == Overload::Chosen && how.decl != 0 && how.list_element == 0) check_listed_parameters(w, first, decl_type(s, how.decl, how.inst));
+}
+
 // "f({1})": the lists among a call's arguments, each for what its parameter is.
 void check_listed_arguments(BugWalk* w, u32 node) {
     Sema* s = w->s;
@@ -2290,18 +2322,14 @@ void check_listed_arguments(BugWalk* w, u32 node) {
     if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingBraces)) || callee == 0) return;
     bool listed = false;
     for (u32 arg = p->nodes.data[callee].next; arg != 0 && !listed; arg = p->nodes.data[arg].next) listed = p->nodes.data[arg].kind == NodeKind::InitList;
-    if (!listed || !body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count) return;
-    const QualType made = decl_type(s, decl, inst);
-    const Type function = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
-    if (function.kind != TypeKind::Function) return;
-    u32 at = 0;
-    for (u32 arg = p->nodes.data[callee].next; arg != 0 && at < function.c; arg = p->nodes.data[arg].next, ++at) {
-        if (p->nodes.data[arg].kind != NodeKind::InitList) continue;
-        QualType to = s->type_lists.data[function.b + at];
-        const Type t = to != 0 && !is_unresolved(s, to) ? canonical_type(s, to) : Type{};
-        if (t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef) to = t.a;
-        check_listed(w, arg, to);
+    if (!listed) return;
+    if (body_callee(w->t, node, &decl, &inst) && decl != 0 && decl < p->decls.count) {
+        check_listed_parameters(w, p->nodes.data[callee].next, decl_type(s, decl, inst));
+        return;
     }
+    // (Through a pointer to a function.)
+    Type held = value_type(w, callee);
+    if (held.kind == TypeKind::Pointer && held.a != 0 && !is_unresolved(s, held.a)) check_listed_parameters(w, p->nodes.data[callee].next, held.a);
 }
 
 // The arguments of the call at `node`, each put into its parameter.
@@ -2373,6 +2401,11 @@ void check_listed(BugWalk* w, u32 list, QualType type) {
             }
             if (kind != NodeKind::InitList) return;
         }
+        return;
+    }
+    // ("C x{{1}}" of a class with constructors: the lists are its constructor's.)
+    if (object.kind == TypeKind::Record && object.a != 0 && object.a < p->decls.count && !class_is_aggregate(s, type)) {
+        check_listed_constructed(w, type, list, n.first, true);
         return;
     }
     if (object.kind != TypeKind::Record || !(s->options.warnings_more & kMoreMissingFieldInitializers) || object.a == 0 || object.a >= p->decls.count || (p->decls.data[object.a].flags & kDeclUnion) || has_bases(s, object.a) || !class_is_aggregate(s, type)) return;
@@ -3050,9 +3083,28 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
     // ("T{1}", "s = {1}".)
     if (n.kind == NodeKind::Construct && n.first != 0 && p->nodes.data[n.first].next != 0 && p->nodes.data[p->nodes.data[n.first].next].kind == NodeKind::InitList && body_expr(w->t, node).category == kPrvalue) {
         // (One of a reference's type makes no object.)
-        check_listed(w, p->nodes.data[n.first].next, body_expr(w->t, node).type);
+        const u32 list = p->nodes.data[n.first].next;
+        const u32 open = p->nodes.data[list].tok;
+        if (open != 0 && tok_is(s, open - 1, Tok::LParen)) check_listed_constructed(w, body_expr(w->t, node).type, node, list, false);  // ("C({1})")
+        else check_listed(w, list, body_expr(w->t, node).type);
     }
-    if (n.kind == NodeKind::Assign && n.last != 0 && p->nodes.data[n.last].kind == NodeKind::InitList && tok_is(s, n.tok, Tok::Equal)) check_listed(w, n.last, body_expr(w->t, n.first).type);
+    // ("new S{1}", "new C({1})".)
+    if (n.kind == NodeKind::New && n.last != 0 && (p->nodes.data[n.last].kind == NodeKind::InitList || p->nodes.data[n.last].kind == NodeKind::ParenInit)) {
+        const Type made = value_type(w, node);
+        if (made.kind == TypeKind::Pointer && made.a != 0) {
+            if (p->nodes.data[n.last].kind == NodeKind::InitList) check_listed(w, n.last, made.a);
+            else check_listed_constructed(w, made.a, n.last, p->nodes.data[n.last].first, true);
+        }
+    }
+    // ("s = {1}", "c += {1}", "c[{1}]": an operator of the class takes the list as its parameter.)
+    if ((n.kind == NodeKind::Assign || n.kind == NodeKind::Subscript) && n.last != 0 && n.last != n.first && p->nodes.data[n.last].kind == NodeKind::InitList) {
+        u32 decl = 0;
+        u32 inst = 0;
+        const QualType made = body_callee(w->t, node, &decl, &inst) && decl != 0 && decl < p->decls.count ? decl_type(s, decl, inst) : 0;
+        const Type function = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
+        if (function.kind == TypeKind::Function && function.c == 1) check_listed_parameters(w, n.last, made);
+        else if (n.kind == NodeKind::Assign && tok_is(s, n.tok, Tok::Equal)) check_listed(w, n.last, body_expr(w->t, n.first).type);
+    }
     if (n.kind == NodeKind::Call) {
         check_listed_arguments(w, node);
         check_pure_call(w, node);
@@ -3076,6 +3128,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
                     check_dangling_local(w, x, v.init);
                     if (is_bool(s, decl_type(s, x, 0))) check_truth(w, v.init);
                     if (p->nodes.data[v.init].kind == NodeKind::InitList) check_listed(w, v.init, decl_type(s, x, 0));
+                    if (p->nodes.data[v.init].kind == NodeKind::ParenInit) check_listed_constructed(w, decl_type(s, x, 0), v.init, p->nodes.data[v.init].first, true);
                     else if (p->nodes.data[v.init].kind != NodeKind::ParenInit) check_constant_conversion(w, v.init, decl_type(s, x, 0));
                     else if (p->nodes.data[v.init].first == p->nodes.data[v.init].last) check_constant_conversion(w, p->nodes.data[v.init].first, decl_type(s, x, 0));
                     // (One that is static is zero until then, which clang says under another name.)
@@ -3488,13 +3541,15 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
         case NodeKind::DeclStmt:
             for (u32 d = n.ref; d < n.extra && d < p->decls.count; ++d) {
                 const Decl& v = p->decls.data[d];
-                if (v.kind == DeclKind::Var && v.init != 0) instance_walk(w, v.init, depth + 1);
+                if (v.kind != DeclKind::Var || v.init == 0) continue;
+                if (p->nodes.data[v.init].kind == NodeKind::InitList && w->t->body_inst != 0) check_listed(w, v.init, expr_decl_type(w->s, d, w->t->body_inst));
+                instance_walk(w, v.init, depth + 1);
             }
             return;
         case NodeKind::Binary: check_unsequenced(w, n); check_xor_as_power(w, n); check_negative_shift(w, n); check_null_dereference(w, n.first); check_null_dereference(w, n.last); break;
         case NodeKind::Assign: check_null_dereference(w, n.first); check_null_dereference(w, n.last); break;
         case NodeKind::CStyleCast: case NodeKind::NamedCast: check_pointer_cast(w, node); break;
-        case NodeKind::Call: check_library_call(w, node); break;
+        case NodeKind::Call: check_library_call(w, node); if (w->t->body_inst != 0) check_listed_arguments(w, node); break;
         default: break;
     }
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) instance_walk(w, child, depth + 1);
@@ -3502,7 +3557,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
 
 void check_instance_mistakes(Sema* s, u32 decl, u32 inst) {
     const Parser* p = s->p;
-    constexpr u32 wanted = kMoreUnsequenced | kMoreIntToPointerCast | kMorePointerToIntCast | kMoreNullDereference | kMoreAbsoluteValue | kMoreTransposedMemset;
+    constexpr u32 wanted = kMoreUnsequenced | kMoreIntToPointerCast | kMorePointerToIntCast | kMoreNullDereference | kMoreAbsoluteValue | kMoreTransposedMemset | kMoreMissingFieldInitializers | kMoreMissingBraces;
     if (!(s->options.warnings_more & wanted) || p->lang_c || inst == 0 || decl >= p->decls.count) return;
     const Decl d = p->decls.data[decl];
     if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || (d.flags & kDeclHidden)) return;

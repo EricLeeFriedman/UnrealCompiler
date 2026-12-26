@@ -1180,6 +1180,10 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   `-Wconstant-logical-operand`, `-Wmissing-field-initializers` and `-Wmissing-braces`, `-Wself-assign-overloaded`,
   `-Wshadow-field-in-constructor-modified` (with `-Wshadow`) and `-Wexceptions` (a handler after its base's, a `throw`
   out of a `noexcept` function).
+- Also not in templates: `-Wint-to-pointer-cast` and `-Wpointer-to-int-cast`, `-Wunknown-attributes` (in `[[ ]]`),
+  `-Wdeprecated-declarations` of a variable of a deprecated class, `-Wcall-to-pure-virtual-from-ctor-dtor`,
+  `-Wnull-dereference`, `-Wunsequenced` (the two sides of an operator), `-Wxor-used-as-pow`, `-Wshift-count-negative`,
+  `-Wmemset-transposed-args` and `-Wabsolute-value`.
 - Pointers and references to temporaries: `-Wdangling` (on with no flag; an error in Unreal's newest build settings) for
   a pointer or reference left pointing into a temporary: its array member, or what a member function marked
   `[[clang::lifetimebound]]` gives of it (as `*FString`), a pointer made with `new` or captured by a lambda that is kept, what a `[[clang::lifetimebound]]` parameter of a function or constructor keeps (a string view made of a temporary string), what `return` gives of a local through them, and what

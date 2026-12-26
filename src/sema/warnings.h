@@ -119,9 +119,17 @@ enum : u64 {
     kMoreIntToPointerCast = u64{1} << 13,        // "(int*)i"
     kMorePointerToIntCast = u64{1} << 14,        // "(int)p"
     kMoreUnknownAttributes = u64{1} << 15,       // "[[foo::bar]]"
+    kMorePureCall = u64{1} << 16,                // "f();" of a pure virtual in a constructor
+    kMoreNullDereference = u64{1} << 17,         // "*(int*)0 = 1;"
+    kMoreUnsequenced = u64{1} << 18,             // "i++ + i"
+    kMoreXorAsPower = u64{1} << 19,              // "2 ^ 8"
+    kMoreShiftCountNegative = u64{1} << 20,
+    kMoreTransposedMemset = u64{1} << 21,        // "memset(p, 32, 0)"
+    kMoreAbsoluteValue = u64{1} << 22,           // "abs(u)" of an unsigned, "fabsf(d)" of a double
 
     kMoreClangDefault = kMoreParenthesesEquality | kMoreOverloadedShiftParentheses | kMoreReorderInitList | kMorePointerBool | kMoreUndefinedBool | kMoreConstantConversion | kMoreLiteralConversion |
-                        kMoreConstantLogicalOperand | kMoreExceptions | kMoreIntToPointerCast | kMorePointerToIntCast | kMoreUnknownAttributes,
+                        kMoreConstantLogicalOperand | kMoreExceptions | kMoreIntToPointerCast | kMorePointerToIntCast | kMoreUnknownAttributes | kMorePureCall | kMoreNullDereference |
+                        kMoreUnsequenced | kMoreXorAsPower | kMoreShiftCountNegative | kMoreTransposedMemset | kMoreAbsoluteValue,
     kMoreAll = kMoreClangDefault | kMoreLogicalOpParentheses | kMoreForLoopAnalysis | kMoreMissingBraces,  // (-Wall)
     kMoreExtra = kMoreAll | kMoreMissingFieldInitializers,
 };
@@ -144,6 +152,8 @@ inline u64 sema_apply_more_warning_flag(u64 more, Str flag) {
         {"all", kMoreAll}, {"extra", kMoreExtra}, {"everything", kMoreExtra}, {"constant-conversion", kMoreConstantConversion}, {"literal-conversion", kMoreLiteralConversion},
         {"constant-logical-operand", kMoreConstantLogicalOperand}, {"missing-field-initializers", kMoreMissingFieldInitializers}, {"missing-braces", kMoreMissingBraces}, {"exceptions", kMoreExceptions},
         {"int-to-pointer-cast", kMoreIntToPointerCast}, {"pointer-to-int-cast", kMorePointerToIntCast}, {"unknown-attributes", kMoreUnknownAttributes}, {"attributes", kMoreUnknownAttributes},
+        {"call-to-pure-virtual-from-ctor-dtor", kMorePureCall}, {"null-dereference", kMoreNullDereference}, {"unsequenced", kMoreUnsequenced}, {"sequence-point", kMoreUnsequenced},
+        {"xor-used-as-pow", kMoreXorAsPower}, {"shift-count-negative", kMoreShiftCountNegative}, {"memset-transposed-args", kMoreTransposedMemset}, {"absolute-value", kMoreAbsoluteValue},
     };
     if (flag.len < 3 || flag.data[0] != '-' || flag.data[1] != 'W') return more;
     Str name = {flag.data + 2, flag.len - 2};

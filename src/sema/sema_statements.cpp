@@ -2636,6 +2636,198 @@ void check_pointer_cast(BugWalk* w, u32 node) {
     }
 }
 
+// Whether `decl` is a member function written "= 0".
+bool is_pure_virtual(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || d.init != 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return false;
+    u32 depth = 0;
+    for (u32 t = d.tok, steps = 0; t + 2 < p->toks.count && steps < 256; ++t, ++steps) {
+        if (tok_is(s, t, Tok::LParen)) ++depth;
+        else if (tok_is(s, t, Tok::RParen)) --depth;
+        else if (depth == 0 && (tok_is(s, t, Tok::Semi) || tok_is(s, t, Tok::LBrace))) return false;
+        else if (depth == 0 && tok_is(s, t, Tok::Equal) && tok_is(s, t + 2, Tok::Semi)) return tok_at(s, t + 1).kind == Tok::Number;
+    }
+    return false;
+}
+
+// "f();" or "this->f();" of a pure virtual of the class, in its constructor or destructor.
+void check_pure_call(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & kMorePureCall) || w->lambda != 0 || w->function == 0) return;
+    const Decl& f = p->decls.data[w->function];
+    if (f.name != kNameConstructor && f.name != kNameDestructor) return;
+    const Node& n = p->nodes.data[node];
+    if (n.first == 0 || !written_here(p, p->nodes.data[n.first].tok)) return;
+    const Node& callee = p->nodes.data[n.first];
+    const bool on_this = callee.kind == NodeKind::Member && callee.first != 0 && p->nodes.data[callee.first].kind == NodeKind::This;
+    if (!on_this && (callee.kind != NodeKind::Name || tok_is(s, callee.tok - 1, Tok::ColonColon))) return;
+    if (on_this && tok_is(s, callee.tok - 1, Tok::ColonColon)) return;
+    u32 decl = 0;
+    u32 inst = 0;
+    if (!body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count || p->decls.data[decl].scope != f.scope || !is_pure_virtual(s, decl)) return;
+    sema_report(s, callee.tok, DiagSeverity::Warning, DiagCode::PureVirtualCall);
+}
+
+// "*(int*)0" or "*(T*)nullptr" where it is read or written: not volatile.
+void check_null_dereference(BugWalk* w, u32 value) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & kMoreNullDereference) || value == 0) return;
+    const u32 node = unparenthesized(p, value);
+    if (node == 0) return;
+    const Node& n = p->nodes.data[node];
+    if (n.kind != NodeKind::Unary || !tok_is(s, n.tok, Tok::Star) || !written_here(p, n.tok)) return;
+    const Type object = value_type(w, node);
+    const Expr made = body_expr(w->t, node);
+    if (object.kind == TypeKind::None || (canonical(s, made.type) & kQualVolatile)) return;
+    u32 under = unparenthesized(p, n.first);
+    bool cast = false;
+    while (under != 0 && (p->nodes.data[under].kind == NodeKind::CStyleCast || p->nodes.data[under].kind == NodeKind::NamedCast)) {
+        cast = true;
+        under = unparenthesized(p, p->nodes.data[under].last);
+    }
+    if (under == 0) return;
+    const Node& zero = p->nodes.data[under];
+    u64 number = 1;
+    if (zero.kind == NodeKind::Nullptr || (cast && integer_literal(w, under, &number) && number == 0)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::NullDereference);
+}
+
+// The local variable "v++", "--v" or "v = x" at `node` or under it changes, evaluated for certain; 0 if none.
+u32 modified_within(BugWalk* w, u32 node, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 16) return 0;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Unary: case NodeKind::Postfix: {
+            bool up = false;
+            const u32 stepped = stepped_variable(w, node, &up);
+            if (stepped != 0 && local_of(w, n.first, 0) == stepped) return stepped;
+            return modified_within(w, n.first, depth + 1);
+        }
+        case NodeKind::Paren: return modified_within(w, n.first, depth + 1);
+        case NodeKind::Binary:
+            if (tok_is(s, n.tok, Tok::AmpAmp) || tok_is(s, n.tok, Tok::PipePipe) || tok_is(s, n.tok, Tok::Comma)) return 0;
+            if (const u32 left = modified_within(w, n.first, depth + 1)) return left;
+            return modified_within(w, n.last, depth + 1);
+        default: return 0;
+    }
+}
+
+// Whether the value of the variable `var` is used or changed at `node`, under built-in operators alone.
+bool mentions_evaluated(BugWalk* w, u32 node, u32 var, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 16) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Name: return n.ref == var;
+        case NodeKind::Paren: case NodeKind::Unary: case NodeKind::Postfix:
+            if (n.kind == NodeKind::Unary && tok_is(s, n.tok, Tok::Amp)) return false;
+            return mentions_evaluated(w, n.first, var, depth + 1);
+        case NodeKind::Binary:
+            if (tok_is(s, n.tok, Tok::AmpAmp) || tok_is(s, n.tok, Tok::PipePipe) || tok_is(s, n.tok, Tok::Comma)) return false;
+            return mentions_evaluated(w, n.first, var, depth + 1) || mentions_evaluated(w, n.last, var, depth + 1);
+        case NodeKind::Subscript: return mentions_evaluated(w, n.first, var, depth + 1) || mentions_evaluated(w, n.last, var, depth + 1);
+        default: return false;
+    }
+}
+
+// "i++ + i": the two sides of an operator that orders neither.
+void check_unsequenced(BugWalk* w, const Node& n) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & kMoreUnsequenced) || !written_here(p, n.tok)) return;
+    const Tok op = static_cast<Tok>(n.op);
+    const bool arithmetic = op == Tok::Plus || op == Tok::Minus || op == Tok::Star || op == Tok::Slash || op == Tok::Percent || op == Tok::Amp || op == Tok::Pipe || op == Tok::Caret ||
+                            op == Tok::EqualEqual || op == Tok::ExclaimEqual || is_relational(op);
+    if (!arithmetic || !built_in_operator(w, static_cast<u32>(&n - p->nodes.data))) return;
+    u32 var = modified_within(w, n.first, 0);
+    u32 other = n.last;
+    if (var == 0) {
+        var = modified_within(w, n.last, 0);
+        other = n.first;
+    }
+    if (var != 0 && mentions_evaluated(w, other, var, 0)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::Unsequenced);
+}
+
+// "2 ^ 8" and "10 ^ 6", written in decimal.
+void check_xor_as_power(BugWalk* w, const Node& n) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & kMoreXorAsPower) || static_cast<Tok>(n.op) != Tok::Caret || !written_here(p, n.tok)) return;
+    const Node& left = p->nodes.data[n.first];
+    const Node& right = p->nodes.data[n.last];
+    if (left.kind != NodeKind::Number || right.kind != NodeKind::Number || !written_here(p, left.tok) || !written_here(p, right.tok)) return;
+    const u64 mark = s->scratch.pos;
+    const Str op = pp_spelling(p->pp, &s->scratch, p->toks.data[n.tok]);
+    const Str base = pp_spelling(p->pp, &s->scratch, p->toks.data[left.tok]);
+    const Str power = pp_spelling(p->pp, &s->scratch, p->toks.data[right.tok]);
+    bool decimal = power.len > 0 && power.data[0] >= '0' && power.data[0] <= '9' && (power.len == 1 || power.data[0] != '0');
+    for (u32 i = 0; i < power.len; ++i) decimal = decimal && power.data[i] >= '0' && power.data[i] <= '9';
+    if (str_eq(op, str_lit("^")) && (str_eq(base, str_lit("2")) || str_eq(base, str_lit("10"))) && decimal) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::XorAsPower);
+    s->scratch.pos = mark;
+}
+
+void check_negative_shift(BugWalk* w, const Node& n) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const Tok op = static_cast<Tok>(n.op);
+    if (!(s->options.warnings_more & kMoreShiftCountNegative) || (op != Tok::LessLess && op != Tok::GreaterGreater && op != Tok::LessLessEqual && op != Tok::GreaterGreaterEqual) || !written_here(p, n.tok)) return;
+    const u32 by = unparenthesized(p, n.last);
+    const Node& count = p->nodes.data[by];
+    if (count.kind != NodeKind::Unary || !tok_is(s, count.tok, Tok::Minus)) return;
+    u64 value = 0;
+    const Type left = value_type(w, n.first);
+    if (left.kind == TypeKind::Builtin && builtin_is_integer(left.builtin) && integer_literal(w, count.first, &value) && value != 0) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::ShiftCountNegative);
+}
+
+// "memset(p, 32, 0)" and calls of the absolute value functions of C.
+void check_library_call(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & (kMoreTransposedMemset | kMoreAbsoluteValue))) return;
+    const Node& n = p->nodes.data[node];
+    if (n.first == 0 || !written_here(p, p->nodes.data[n.first].tok)) return;
+    const Node& callee = p->nodes.data[n.first];
+    if (callee.kind != NodeKind::Name || p->toks.data[callee.tok].kind != Tok::Identifier) return;
+    const Str name = ident_text(s, p->toks.data[callee.tok].ident);
+    const u32 first = callee.next;
+    if (first == 0) return;
+    if (str_eq(name, str_lit("memset"))) {
+        const u32 second = p->nodes.data[first].next;
+        const u32 third = second != 0 ? p->nodes.data[second].next : 0;
+        u64 value = 1;
+        u64 size = 1;
+        if (!(s->options.warnings_more & kMoreTransposedMemset) || third == 0 || p->nodes.data[third].next != 0) return;
+        if (integer_literal(w, third, &size) && size == 0 && !(integer_literal(w, second, &value) && value == 0)) sema_report(s, p->nodes.data[third].tok, DiagSeverity::Warning, DiagCode::TransposedMemset);
+        return;
+    }
+    if (!(s->options.warnings_more & kMoreAbsoluteValue) || p->nodes.data[first].next != 0 || tok_is(s, callee.tok - 1, Tok::ColonColon)) return;
+    const bool integer = str_eq(name, str_lit("abs")) || str_eq(name, str_lit("labs")) || str_eq(name, str_lit("llabs"));
+    const bool floating = str_eq(name, str_lit("fabs")) || str_eq(name, str_lit("fabsf")) || str_eq(name, str_lit("fabsl"));
+    if (!integer && !floating) return;
+    u32 decl = 0;
+    u32 inst = 0;
+    if (!body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count || p->scopes.data[p->decls.data[decl].scope].kind != ScopeKind::Namespace) return;
+    const QualType made = decl_type(s, decl, inst);
+    const Type function = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
+    if (function.kind != TypeKind::Function || function.c != 1) return;
+    const Type param = canonical_type(s, s->type_lists.data[function.b]);
+    const Expr given = body_expr(w->t, first);
+    const Type from = value_type(w, first);
+    if (param.kind != TypeKind::Builtin || from.kind != TypeKind::Builtin) return;
+    const bool from_integer = builtin_is_integer(from.builtin) && from.builtin != Builtin::Bool;
+    const bool from_floating = from.builtin == Builtin::Float || from.builtin == Builtin::Double || from.builtin == Builtin::LongDouble;
+    bool wrong = false;
+    if (from_integer && !builtin_is_signed(from.builtin)) wrong = true;
+    else if (integer) wrong = from_floating || (from_integer && builtin_is_integer(param.builtin) && bytes_of(s, given.type) > builtin_size(param.builtin));
+    else wrong = from_integer || (from_floating && builtin_size(from.builtin) > builtin_size(param.builtin));
+    if (wrong) sema_report(s, callee.tok, DiagSeverity::Warning, DiagCode::AbsoluteValueWrong);
+}
+
 // Every node of a function's body. `guarded`: under something that may keep it from being reached.
 void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
     Sema* s = w->s;
@@ -2653,6 +2845,10 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
     if (n.kind == NodeKind::For) check_for_loop(w, n);
     if (n.kind == NodeKind::Try) check_handlers(w, n);
     if (n.kind == NodeKind::CStyleCast || n.kind == NodeKind::NamedCast) check_pointer_cast(w, node);
+    if (n.kind == NodeKind::Call) {
+        check_pure_call(w, node);
+        check_library_call(w, node);
+    }
     if (n.kind == NodeKind::Binary && (tok_is(s, n.tok, Tok::AmpAmp) || tok_is(s, n.tok, Tok::PipePipe))) check_logical_constant(w, n);
 
     switch (n.kind) {
@@ -2675,6 +2871,9 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
                     else if (p->nodes.data[v.init].first == p->nodes.data[v.init].last) check_constant_conversion(w, p->nodes.data[v.init].first, decl_type(s, x, 0));
                     // (One that is static is zero until then, which clang says under another name.)
                     if (!has_specifier(s, x, Kw::static_)) check_unset_reads(w, v.init, decl_type(s, x, 0), Unset{x, false, 0, 0});
+                    const QualType held = decl_type(s, x, 0);
+                    const TypeKind held_kind = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held).kind : TypeKind::None;
+                    if (held_kind == TypeKind::Builtin || held_kind == TypeKind::Pointer || held_kind == TypeKind::LValueRef) check_null_dereference(w, v.init);
                     bug_walk(w, v.init, guarded, depth + 1);
                 }
             }
@@ -2758,9 +2957,14 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
             break;
         case NodeKind::Compound: check_unreachable(w, n); check_empty_loops(w, n); break;
         case NodeKind::Body: check_empty_loops(w, n); break;
-        case NodeKind::Binary: check_arithmetic(w, n, guarded); check_operators(w, n); check_moved_operand(w, node); break;
+        case NodeKind::Binary:
+            check_arithmetic(w, n, guarded); check_operators(w, n); check_moved_operand(w, node);
+            check_unsequenced(w, n); check_xor_as_power(w, n); check_negative_shift(w, n);
+            check_null_dereference(w, n.first); check_null_dereference(w, n.last);
+            break;
         case NodeKind::Assign: if (tok_is(s, n.tok, Tok::Equal) && value_type(w, n.first).kind == TypeKind::Builtin && value_type(w, n.first).builtin == Builtin::Bool) check_truth(w, n.last);
             check_arithmetic(w, n, guarded); check_self_assignment(w, n); check_self_move(w, n); check_self_assignment_of_class(w, n); check_changed_parameter(w, n.first, n.tok);
+            check_negative_shift(w, n); check_null_dereference(w, n.first); check_null_dereference(w, n.last);
             if (tok_is(s, n.tok, Tok::Equal) && p->nodes.data[n.last].kind != NodeKind::InitList && value_type(w, n.first).kind == TypeKind::Builtin) check_constant_conversion(w, n.last, body_expr(w->t, n.first).type);
             if (tok_is(s, n.tok, Tok::Equal) && (s->options.warnings & kWarnPessimizingMove) && n.first != 0 && std_move_argument(w, n.last) != 0) check_move(w, n.last, body_expr(w->t, n.first).type, false);
             check_moved_operand(w, node);

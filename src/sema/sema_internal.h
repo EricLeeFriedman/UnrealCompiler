@@ -1278,6 +1278,7 @@ bool constructors_keep_aggregate(Sema* s, u32 decl, u32 inst, Why* why);
 bool union_takes_member(Sema* s, QualType to);
 bool expr_param_says_lifetimebound(Sema* s, u32 decl, u32 index);
 bool expr_says_noreturn(Sema* s, u32 decl);
+bool expr_says_own_return(Sema* s, u32 decl);
 bool expr_owner_class(Sema* s, u32 decl);
 bool expr_says_weak(Sema* s, u32 decl);
 // Whether the call at `node` names an allocation function by "operator new" and the like with no

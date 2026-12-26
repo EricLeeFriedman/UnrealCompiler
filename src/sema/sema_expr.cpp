@@ -6170,7 +6170,8 @@ static void report_uncaptured_operands(Typer* t, u32 node, u32 depth) {
 // Whether an attribute written in the tokens [first, end) is named `name` or `other`: "[[name]]",
 // "__attribute__((name))", "__declspec(name)". Not one inside parentheses or braces: a parameter's is the
 // parameter's and a member's of a class defined there the member's.
-static bool attribute_names(Sema* s, u32 first, u32 end, Str name, Str other) {
+// `own`: the name of the declaration asked about, 0 to take any. "int f [[nodiscard]](), g();" marks "f" alone.
+static bool attribute_names(Sema* s, u32 first, u32 end, Str name, Str other, u32 own = 0) {
     const Parser* p = s->p;
     if (end > p->toks.count) end = p->toks.count;
     u32 nested = 0;  // parentheses and braces around the token, outside attributes
@@ -6183,10 +6184,20 @@ static bool attribute_names(Sema* s, u32 first, u32 end, Str name, Str other) {
         const Tok open = word ? Tok::LParen : Tok::LSquare;
         const Tok close = word ? Tok::RParen : Tok::RSquare;
         u32 depth = 0;
+        const u32 start = t;
+        bool anothers = false;
+        if (own != 0 && start > first && start < own && start - 1 != own && tok_at(s, start - 1).kind == Tok::Identifier && kw_at(s, start - 1) == Kw::none) {
+            u32 after = start + (word ? 1u : 0u);
+            for (u32 open_count = 0; after < end; ++after) {
+                if (tok_is(s, after, open)) ++open_count;
+                if (tok_is(s, after, close) && --open_count == 0) break;
+            }
+            anothers = tok_is(s, after + 1, Tok::LParen) || tok_is(s, after + 1, Tok::Comma);
+        }
         for (t += word ? 1u : 0u; t < end; ++t) {
             if (tok_is(s, t, open)) ++depth;
             if (tok_is(s, t, close) && (depth == 0 || --depth == 0)) break;
-            if (nested != 0 || tok_at(s, t).kind != Tok::Identifier) continue;
+            if (nested != 0 || anothers || tok_at(s, t).kind != Tok::Identifier) continue;
             if (!tok_is(s, t - 1, Tok::LParen) && !tok_is(s, t - 1, Tok::LSquare) && !tok_is(s, t - 1, Tok::Comma) && !tok_is(s, t - 1, Tok::ColonColon)) continue;
             Str text = ident_text(s, tok_at(s, t).ident);
             if (str_eq(text, name) || str_eq(text, other)) return true;
@@ -6213,7 +6224,38 @@ static bool decl_is_deprecated(Sema* s, u32 decl) {
         if (x == nullptr) continue;
         // (The declarations of one name before a function's include its other overloads: only one of its type is it again.)
         if (d != decl && p->decls.data[d].kind == DeclKind::Function && canonical(s, decl_type(s, d, 0)) != canonical(s, decl_type(s, decl, 0))) continue;
-        if (attribute_names(s, x->spec_first, x->decl_end, str_lit("deprecated"), str_lit("__deprecated__"))) return true;
+        if (attribute_names(s, x->spec_first, x->decl_end, str_lit("deprecated"), str_lit("__deprecated__"), p->decls.data[d].tok)) return true;
+    }
+    return false;
+}
+
+// "struct T { ... } __attribute__((deprecated));": the attribute after the class's body.
+static bool deprecated_after_body(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    if (p->decls.data[decl].kind != DeclKind::Class) return false;
+    u32 t = p->decls.data[decl].tok;
+    while (t < p->toks.count && !tok_is(s, t, Tok::LBrace) && !tok_is(s, t, Tok::Semi)) ++t;
+    for (u32 depth = 0; t < p->toks.count; ++t) {
+        if (tok_is(s, t, Tok::LBrace)) ++depth;
+        else if (tok_is(s, t, Tok::RBrace) && --depth == 0) break;
+        else if (depth == 0) return false;
+    }
+    return t + 1 < p->toks.count && kw_at(s, t + 1) == Kw::attribute && attribute_names(s, t + 1, t + 16, str_lit("deprecated"), str_lit("__deprecated__"));
+}
+
+// Whether what `function` writes is itself deprecated: it, its declaration in the class or a class around it.
+static bool in_deprecated(Sema* s, u32 function) {
+    const Parser* p = s->p;
+    if (decl_is_deprecated(s, function)) return true;
+    // (A definition out of its class is not linked to the declaration in it: the class's functions of the name and type are.)
+    const u32* latest = p->names.find((u64{p->decls.data[function].scope} << 32) | p->decls.data[function].name);
+    const QualType type = decl_type(s, function, 0);
+    for (u32 d = latest != nullptr ? *latest : 0, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
+        if (p->decls.data[d].kind == DeclKind::Function && canonical(s, decl_type(s, d, 0)) == canonical(s, type) && decl_is_deprecated(s, d)) return true;
+    }
+    for (u32 scope = p->decls.data[function].scope, steps = 0; scope != 0 && steps < 64; scope = p->scopes.data[scope].parent, ++steps) {
+        const u32 owner = p->scopes.data[scope].owner;
+        if (owner != 0 && owner < p->decls.count && (decl_is_deprecated(s, owner) || deprecated_after_body(s, owner))) return true;
     }
     return false;
 }
@@ -6226,7 +6268,7 @@ static void report_deprecated_use(Typer* t, u32 tok, u32 decl) {
     const Decl& d = s->p->decls.data[decl];
     if (d.kind != DeclKind::Function && d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Enumerator) return;
     if (!decl_is_deprecated(s, decl)) return;
-    if (t->function != 0 && decl_is_deprecated(s, t->function)) return;
+    if (t->function != 0 && in_deprecated(s, t->function)) return;
     if (parse_warnings_off_at(s->p, tok) & kWarnDeprecatedDeclarations) return;
     sema_report(s, tok, DiagSeverity::Warning, DiagCode::DeprecatedDeclaration);
 }
@@ -9295,12 +9337,19 @@ static u32 printf_format_index(Sema* s, u32 fn) {
     }
     if (d.name >= kNameSpecial || p->scopes.data[d.scope].kind != ScopeKind::Namespace) return ~0u;
     Str name = ident_text(s, d.name);
-    if (str_eq(name, str_lit("printf"))) return 0;
-    if (str_eq(name, str_lit("fprintf")) || str_eq(name, str_lit("sprintf")) || str_eq(name, str_lit("dprintf"))) return 1;
-    if (str_eq(name, str_lit("snprintf"))) return 2;
-    if (str_eq(name, str_lit("scanf"))) return kScanfFlag | 0;
-    if (str_eq(name, str_lit("fscanf")) || str_eq(name, str_lit("sscanf"))) return kScanfFlag | 1;
-    return ~0u;
+    u32 at = ~0u;
+    u32 flag = 0;
+    if (str_eq(name, str_lit("printf"))) at = 0;
+    else if (str_eq(name, str_lit("fprintf")) || str_eq(name, str_lit("sprintf")) || str_eq(name, str_lit("dprintf"))) at = 1;
+    else if (str_eq(name, str_lit("snprintf"))) at = 2;
+    else if (str_eq(name, str_lit("scanf"))) at = 0, flag = kScanfFlag;
+    else if (str_eq(name, str_lit("fscanf")) || str_eq(name, str_lit("sscanf"))) at = 1, flag = kScanfFlag;
+    else return ~0u;
+    // ("int printf(...)" names no format parameter: clang checks none.)
+    const QualType type = decl_type(s, fn, 0);
+    if (type == 0 || is_unresolved(s, type)) return ~0u;
+    const Type f = canonical_type(s, type);
+    return f.kind == TypeKind::Function && at < f.c ? at | flag : ~0u;
 }
 
 // Whether what the call at `node` returns may be a literal: its function is constexpr, or marked "format_arg".
@@ -9517,8 +9566,8 @@ static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr
                 if (floating) { ok = false; break; }
                 // (The rank of the integer after the promotions: int, long or long long.)
                 u32 rank = b == Builtin::Long || b == Builtin::ULong ? 1 : b == Builtin::LongLong || b == Builtin::ULongLong ? 2 : b == Builtin::Int128 || b == Builtin::UInt128 ? 3 : 0;
-                // (In C a bit-field of no more bits than an int has is promoted to one, whatever its type.)
-                if (p->lang_c && arg_types[v.arg].bit_width != 0 && arg_types[v.arg].bit_width <= 33) rank = 0;
+                // (A bit-field of no more bits than an int has is promoted to one, whatever its type.)
+                if (arg_types[v.arg].bit_width != 0 && arg_types[v.arg].bit_width <= 33) rank = 0;
                 if (v.length == 0 || v.length == 1 || v.length == 2) ok = rank == 0;
                 else if (v.length == 3) ok = rank == 1;
                 else if (v.length == 4) ok = rank == 2;
@@ -16159,7 +16208,7 @@ static void check_deprecated_copy(Sema* s, u32 decl) {
     }
 }
 
-static bool attribute_names(Sema* s, u32 first, u32 end, Str name, Str other);
+static bool attribute_names(Sema* s, u32 first, u32 end, Str name, Str other, u32 own);
 
 // Whether "maybe_unused" or "unused" is written in front of the declaration whose specifiers begin at `first`,
 // "[[maybe_unused]] int x;": back to the statement's beginning, or a parameter's.
@@ -29006,8 +29055,8 @@ static bool says_nodiscard(Sema* s, u32 decl, bool warn_too = true) {
             first = x->spec_first;
             end = x->decl_end;
         }
-        if (attribute_names(s, first, end, str_lit("nodiscard"), str_lit("nodiscard"))) return true;
-        if (warn_too && attribute_names(s, first, end, str_lit("warn_unused_result"), str_lit("__warn_unused_result__"))) return true;
+        if (attribute_names(s, first, end, str_lit("nodiscard"), str_lit("nodiscard"), r.tok)) return true;
+        if (warn_too && attribute_names(s, first, end, str_lit("warn_unused_result"), str_lit("__warn_unused_result__"), r.tok)) return true;
     }
     return false;
 }
@@ -29079,6 +29128,21 @@ bool expr_says_noreturn(Sema* s, u32 decl) {
     return false;
 }
 
+// Whether the function `decl` writes its own way back, as a "naked" one does, or is only a choice of others
+// ("cpu_dispatch"): clang does not ask it to return a value.
+bool expr_says_own_return(Sema* s, u32 decl) {
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr) return false;
+    u32 first = x->spec_first;
+    while (first > 4 && tok_is(s, first - 1, Tok::RSquare) && tok_is(s, first - 2, Tok::RSquare)) {
+        u32 open = first - 3;
+        while (open > 0 && first - open < 16 && !tok_is(s, open, Tok::LSquare)) --open;
+        if (!tok_is(s, open, Tok::LSquare) || !tok_is(s, open - 1, Tok::LSquare)) break;
+        first = open - 1;
+    }
+    return attribute_names(s, first, x->decl_end, str_lit("naked"), str_lit("__naked__")) || attribute_names(s, first, x->decl_end, str_lit("cpu_dispatch"), str_lit("__cpu_dispatch__"));
+}
+
 // Whether `decl` is declared weak: there may be none of it.
 bool expr_says_weak(Sema* s, u32 decl) {
     const DeclSyntax* x = syntax_or_null(s, decl);
@@ -29143,6 +29207,10 @@ static void check_discarded(Typer* t, u32 node, u32 depth, bool comparisons = tr
                 const Node& callee = p->nodes.data[n.first];
                 if (callee.kind == NodeKind::Name && callee.ref != 0 && p->decls.data[callee.ref].kind == DeclKind::Var) fn = callee.ref;
             }
+            // (clang says nothing of "(k ? f : g)()", whatever it gives.)
+            u32 called = n.first;
+            while (called != 0 && p->nodes.data[called].kind == NodeKind::Paren) called = p->nodes.data[called].first;
+            if (called != 0 && p->nodes.data[called].kind == NodeKind::Conditional) return;
             warn = (fn != 0 && says_nodiscard(s, fn)) || (made.category == kPrvalue && type_says_nodiscard(s, made.type));
             break;
         }
@@ -29179,7 +29247,10 @@ static void check_discarded(Typer* t, u32 node, u32 depth, bool comparisons = tr
             warn = type_says_nodiscard(s, made.type);
             if (!warn && canonical_type(s, made.type).kind == TypeKind::Record) {
                 OverloadResult r = constructor_for(t, canonical(s, made.type), node, false, 0);
-                warn = r.kind == Overload::Chosen && r.implicit == kImplicitNone && says_nodiscard(s, r.decl, false);
+                // (One a class takes from its base says it of the base alone.)
+                const u32 owner = r.kind == Overload::Chosen && r.implicit == kImplicitNone ? p->scopes.data[p->decls.data[r.decl].scope].owner : 0;
+                const u32 made_class = canonical_type(s, made.type).a;
+                warn = owner != 0 && owner < p->decls.count && p->decls.data[owner].name == p->decls.data[made_class].name && says_nodiscard(s, r.decl, false);
             }
             break;
         }

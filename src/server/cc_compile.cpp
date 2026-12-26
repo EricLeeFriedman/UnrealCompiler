@@ -900,9 +900,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     // gives the errors and warnings in its own words and applies -Werror; where we are wrong, it still builds.
     // (After the module: the checks fill in tables of their own, and the module is what a build without them gets.)
     if (!str_eq(check, str_lit("off"))) {
-        Temp checking = temp_begin(scratch);
-        sema_print_expression_types(sema, scratch);
-        temp_end(checking);
+        sema_check(sema, scratch);
         const u64 checked_ns = since(&mark);
         if (settings.verbose) errf("ucc: %s: checked in %.1f ms, %u to report\n", cc.source.data, checked_ns / 1e6, sema->diags.count);
         // (What each is: clang-cl says it in its own words, or nothing where we are wrong.)

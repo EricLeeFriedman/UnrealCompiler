@@ -12,6 +12,8 @@ int shadows(int prefix_static) {
     int unused = 3;
     return prefix_static;
 }
+// (A function that a class of the prefix declares virtual.)
+struct Sized : Measured { long size() const; };
 // No mistake: once the module is made, "second" is typed where the lambda in "both" calls it, and is not inside that one.
 static void nothing() {}
 struct Runner { template <class F> Runner(F f) { f(1); } };

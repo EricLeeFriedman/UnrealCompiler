@@ -1,0 +1,119 @@
+template <bool v>
+struct IC {
+    constexpr operator bool() const { return v; }
+};
+template <class F>
+int cl(F f) {
+    return f(IC<true>{}) * 2 + f(IC<false>{});
+}
+int h1() {
+    int r = 0;
+    auto h = [&](auto t) {
+        bool constexpr v = t;
+        r = r * 10 + cl([&](auto n) {
+                bool d = v;
+                return d ? 1 : 0;
+            });
+    };
+    h(IC<true>{});
+    h(IC<false>{});
+    return r;
+}
+int h2() {
+    int r = 0;
+    auto h = [&](auto t) {
+        constexpr int v = t ? 5 : 6;
+        r = r * 10 + cl([&](auto n) {
+                int d = v;
+                return d + n;
+            });
+    };
+    h(IC<true>{});
+    h(IC<false>{});
+    return r;
+}
+int h3() {
+    int r = 0;
+    auto h = [&](auto t) {
+        constexpr int v = t ? 5 : 6;
+        auto g = [&](auto n) {
+            int d = v;
+            return d + n;
+        };
+        r = r * 10 + g(1);
+    };
+    h(IC<true>{});
+    h(IC<false>{});
+    return r;
+}
+int h4() {
+    int r = 0;
+    auto h = [&](auto t) {
+        const int v = t ? 5 : 6;
+        auto g = [&](auto n) {
+            int d = v;
+            return d + n;
+        };
+        r = r * 10 + g(1);
+    };
+    h(IC<true>{});
+    h(IC<false>{});
+    return r;
+}
+int h5() {
+    int r = 0;
+    auto h = [&](auto t) {
+        constexpr int v = t ? 5 : 6;
+        auto g = [=](auto n) {
+            int d = v;
+            return d + n + (int)sizeof(t);
+        };
+        r = r * 10 + g(1);
+    };
+    h(IC<true>{});
+    h(IC<false>{});
+    return r;
+}
+int h6() {
+    int r = 0;
+    auto h = [&](auto t) {
+        constexpr int v = t ? 5 : 6;
+        auto g = [&] {
+            int d = v;
+            return d;
+        };
+        r = r * 10 + g();
+    };
+    h(IC<true>{});
+    h(IC<false>{});
+    return r;
+}
+int h7() {
+    int r = 0;
+    auto h = [&](auto t) {
+        constexpr int v = t ? 5 : 6;
+        auto g = [&](int n) {
+            const int& d = v;
+            return d + n;
+        };
+        r = r * 10 + g(1);
+    };
+    h(IC<true>{});
+    return r;
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(h1());
+    told(h2());
+    told(h3());
+    told(h4());
+    told(h5());
+    told(h6());
+    told(h7());
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

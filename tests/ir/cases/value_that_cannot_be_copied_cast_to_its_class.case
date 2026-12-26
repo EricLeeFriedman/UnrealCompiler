@@ -1,0 +1,36 @@
+struct Kept {
+    int v;
+    Kept(int x) : v(x) {}
+    Kept(const Kept&) = delete;
+    Kept(Kept&&) = delete;
+};
+struct Lasting {
+    Lasting(int);
+    ~Lasting() = delete;
+};
+struct Maker {
+    Kept operator()(int x) const { return x; }
+};
+struct Gives {
+    operator Kept() const { return 5; }
+};
+Lasting lasting(int);
+template <class F>
+concept CastTo = requires(F&& f) { static_cast<Kept>(f(1)); };
+template <class F>
+concept MadeOf = requires(F&& f) { Kept(f(1)); };
+template <class F>
+concept CastInParentheses = requires(F&& f) { (Kept)f(1); };
+template <class T>
+concept GivesOne = requires(const T& t) { static_cast<Kept>(t); };
+template <class F>
+concept EndsWhatLasts = requires(F&& f) { static_cast<Lasting>(f(1)); };
+extern const bool cast_to = CastTo<Maker>;
+extern const bool made_of = MadeOf<Maker>;
+extern const bool in_parentheses = CastInParentheses<Maker>;
+extern const bool gives_one = GivesOne<Gives>;
+extern const bool ends_what_lasts = EndsWhatLasts<decltype(lasting)>;
+Kept same(Maker f) { return static_cast<Kept>(f(3)); }
+template <class F>
+static int through(F f) { return static_cast<Kept>(f(4)).v; }
+int run() { return same(Maker{}).v * 100 + through(Maker{}) * 10 + Kept(Maker{}(2)).v; }

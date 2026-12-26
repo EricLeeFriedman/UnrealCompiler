@@ -2770,7 +2770,10 @@ u32 leading_requires(const Sema* s, u32 decl) {
             // clause: passed over, for the clause's.)
             u32 at = tok > 0 && kw_at(s, tok - 1) == Kw::requires_ ? tok - 1 : tok;
             if (s->p->requires_clauses.find(at) != nullptr) return at;
-            if (first_seen == 0) first_seen = at;
+            // (After "=", "(" or an operator it begins an expression, "template <class T, bool B = requires { T{}; }>", and no clause.)
+            const Tok before = at > 0 ? tok_at(s, at - 1).kind : Tok::None;
+            const bool in_expression = before == Tok::Equal || before == Tok::LParen || before == Tok::AmpAmp || before == Tok::PipePipe || before == Tok::Exclaim || before == Tok::Comma;
+            if (first_seen == 0 && !in_expression) first_seen = at;
             tok = at;
             continue;
         }
@@ -6032,6 +6035,26 @@ static int explicit_overloads_arg(Sema* s, u32 tmpl, u32 parent, u32 param, TArg
     return 1;
 }
 
+// Whether "template <class T> X(T)" as `made` would be "X(X)", with any further parameters defaulted: no member template is
+// ever that constructor, [class.copy.ctor]/5, so a class is not copied by one, its own or inherited.
+static bool copies_by_value(Sema* s, u32 fn, u32 parent, QualType made) {
+    const u32 scope = s->p->decls.data[fn].scope;
+    if (s->p->decls.data[fn].name != kNameConstructor || s->p->scopes.data[scope].kind != ScopeKind::Class) return false;
+    const Type ft = canonical_type(s, made);
+    if (ft.kind != TypeKind::Function || ft.c == 0) return false;
+    const QualType first = canonical(s, s->type_lists.data[ft.b]);
+    const Type pc = type_of(s, first);
+    if (pc.kind != TypeKind::Record) return false;
+    // (Each parameter after the first has a default argument.)
+    u32 index = 0;
+    for (u32 c = s->p->decls.data[fn].first_child; c != 0; c = s->p->decls.data[c].next) {
+        const Decl& pd = s->p->decls.data[c];
+        if (pd.kind != DeclKind::Param || s->p->scopes.data[pd.scope].owner != fn) continue;
+        if (index++ != 0 && pd.init == 0) return false;
+    }
+    return pc.d == parent && tag_key(s, pc.a) == tag_key(s, s->p->scopes.data[scope].owner);
+}
+
 int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst_out) {
     const Parser* p = s->p;
     // (kDeduceAddress: the function's address is taken, "&f<A>": nothing is deduced from a call,
@@ -6898,10 +6921,12 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     for (u32 i = 0; i < d.count; ++i) {
         if (!is_constrained_param(s, d.params[i])) continue;
         int fits = param_constraint_holds(s, d.params[i], d.slots[i], Env{inst, fn});
+        if (fits < 0) s->clause_untold = true;
         if (fits != 1) return fits;
     }
     int holds = clause_holds(s, leading_requires(s, fn), Env{inst, fn});
     if (holds == 1) holds = clause_holds(s, trailing_requires(s, fn), Env{inst, fn});
+    s->clause_untold = holds < 0;
     if (holds != 1) return holds;
     QualType made = decl_type(s, fn, inst);
     if (made == 0) return -1;
@@ -6926,6 +6951,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         }
         if (!params_known) return unresolved_why(s, made) == Why::Substitution ? 0 : -1;
     }
+    if (copies_by_value(s, fn, parent, made)) return 0;
     *inst_out = inst;
     return 1;
 }
@@ -8436,7 +8462,8 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
         if (!expansion) {
             TArg one = {};
             if (!read_one_arg(s, first, stop, env, &one, why)) return false;
-            if (one.kind == ArgKind::Dependent) {
+            // (One function was read where an inline namespace gives another of the name: several too.)
+            if (one.kind == ArgKind::Dependent || (one.kind == ArgKind::Value && one.reserved == kArgFunction)) {
                 // (Functions of several types by one name: kept, for the parameter given them.)
                 const u32* named = s->p->targ_nodes.find(first);
                 TArg set = {};

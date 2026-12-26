@@ -1,0 +1,192 @@
+template <class T>
+const T& mx(const T& a, const T& b) {
+    return a < b ? b : a;
+}
+struct Q {
+    const int& r;
+    int n;
+    Q(const int& x) : r(x), n(x) {}
+};
+int cr(const int& x) { return x; }
+int ax1() {
+    constexpr int v = 5;
+    return [&] { return mx(v, 3); }();
+}
+int ax2() {
+    constexpr int v = 5;
+    return [&] {
+        const int& d = v;
+        return d;
+    }();
+}
+int ax3() {
+    constexpr int v = 5;
+    return [=] {
+        const int& d = v;
+        return d;
+    }();
+}
+int ax4() {
+    constexpr int v = 5;
+    return [&] {
+        const int* p = &v;
+        return *p;
+    }();
+}
+int ax5() {
+    constexpr int v = 5;
+    return [&] {
+        Q q(v);
+        return q.n;
+    }();
+}
+int ax6() {
+    constexpr int v = 5;
+    return [&] {
+        Q q{v};
+        return q.n;
+    }();
+}
+int ax7() {
+    constexpr int v = 5;
+    return [&] {
+        auto&& d = v;
+        return d;
+    }();
+}
+int ax8() {
+    constexpr int v = 5;
+    return [&] { return cr(v); }();
+}
+int ax9() {
+    constexpr int v = 5;
+    const int* o = &v;
+    return [&] { return &v == o; }();
+}
+int bx1() {
+    constexpr int v = 5;
+    return [&] {
+        const int& x = (0, v);
+        return x;
+    }();
+}
+int bx2() {
+    constexpr int v = 5;
+    return [&] {
+        return [&] {
+            const int& d = v;
+            return d;
+        }();
+    }();
+}
+int bx3() {
+    constexpr int v = 5;
+    return [&](auto x) {
+        const auto& d = v;
+        return d + x;
+    }(1);
+}
+int bx4() {
+    constexpr bool v = true;
+    return [&] {
+        const bool& d = v;
+        return d;
+    }();
+}
+int bx5() {
+    constexpr int v = 5;
+    auto l = [&] {
+        const int& d = v;
+        return d;
+    };
+    return sizeof(l);
+}
+int bx6() {
+    constexpr int v = 5;
+    auto l = [=] {
+        const int& d = v;
+        return d;
+    };
+    return sizeof(l);
+}
+int bx7() {
+    constexpr int v = 5;
+    auto l = [&] { return v; };
+    return sizeof(l);
+}
+int bx8() {
+    constexpr int v = 5;
+    auto l = [&] { return cr(v); };
+    return sizeof(l);
+}
+int bx9() {
+    constexpr int v = 5;
+    auto l = [&] { return mx(v, 3); };
+    return sizeof(l);
+}
+int cx1() {
+    const int v = 5;
+    auto l = [&] { return v; };
+    return sizeof(l);
+}
+int cx2() {
+    const int v = 5;
+    auto l = [&] { return cr(v); };
+    return sizeof(l) + l();
+}
+int cx3() {
+    constexpr int v = 5;
+    auto l = [&] { return (const int&)v; };
+    return l();
+}
+int cx4() {
+    constexpr int v = 5;
+    auto l = [&] { return static_cast<const int&>(v); };
+    return l();
+}
+int cx5() {
+    constexpr int v = 5;
+    auto l = [&]() -> const int& { return v; };
+    return l();
+}
+int cx6(bool b) {
+    constexpr int v = 5, w = 6;
+    auto l = [&] { return mx(b ? v : w, 3); };
+    return l();
+}
+int cx7() {
+    constexpr int v = 5;
+    auto l = [&] { return [](const int& x) { return x; }(v); };
+    return l();
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(ax1());
+    told(ax2());
+    told(ax3());
+    told(ax4());
+    told(ax5());
+    told(ax6());
+    told(ax7());
+    told(ax8());
+    told(ax9());
+    told(bx1());
+    told(bx2());
+    told(bx3());
+    told(bx4());
+    told(bx5());
+    told(bx6());
+    told(bx7());
+    told(cx2());
+    told(cx3());
+    told(cx4());
+    told(cx5());
+    told(cx6(true));
+    told(cx7());
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

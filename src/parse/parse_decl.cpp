@@ -1251,7 +1251,9 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         if (kw_of(p->toks.data[key_tok]) == Kw::interface_) {
             // The functions of an "__interface" are pure virtual, written so or not.
             for (u32 f = p->decls.data[cls].first_child; f != 0; f = p->decls.data[f].next) {
-                if (p->decls.data[f].kind == DeclKind::Function) syntax_of(p, f)->extra |= kSyntaxVirtual | kSyntaxPure;
+                if (p->decls.data[f].kind != DeclKind::Function) continue;
+                syntax_of(p, f)->extra |= kSyntaxVirtual | kSyntaxPure;
+                p->virtual_names.push(p->decls.data[f].name);
             }
         }
         p->scopes.data[class_scope].flags |= kScopeComplete;
@@ -2029,7 +2031,10 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     syntax->spec_end = ds->end_tok;
     syntax->decl_first = d->first_tok;
     syntax->decl_end = d->end_tok;
-    if (ds->is_virtual) syntax->extra |= kSyntaxVirtual;
+    if (ds->is_virtual) {
+        syntax->extra |= kSyntaxVirtual;
+        p->virtual_names.push(name);
+    }
     if (ds->is_static) syntax->extra |= kSyntaxStatic;
     // A function whose first parameter is "this T self" takes its object as that parameter, as a
     // static member does.

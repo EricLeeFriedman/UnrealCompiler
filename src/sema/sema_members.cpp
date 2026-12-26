@@ -439,6 +439,24 @@ void check_member_again(Sema* s, u32 decl) {
     }
 }
 
+// The same of a member function template, "template <class T> A(T); template <class U> A(U);". Only those written alike are told.
+void check_member_template_again(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[decl];
+    if (d.name == 0 || d.name == kNameDeductionGuide || d.target == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class || p->scopes.data[d.scope].owner != d.parent) return;
+    const auto passed_over = [&](const Decl& of) { return (of.flags | p->decls.data[of.target].flags) & (kDeclFriend | kDeclHidden | kDeclSpecialization | kDeclLambda); };
+    if (passed_over(d)) return;
+    const u32 count = params_written(s, d.target);
+    for (u32 x = d.prev_named, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& other = p->decls.data[x];
+        if (other.kind != DeclKind::FunctionTemplate || other.scope != d.scope || other.parent != d.parent || other.target == 0 || passed_over(other)) continue;
+        if (params_written(s, other.target) != count || is_static_member(s, other.target) != is_static_member(s, d.target)) continue;
+        if (!function_template_written_again(s, decl, x)) continue;
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberRedeclared);
+        return;
+    }
+}
+
 void check_bit_field(Sema* s, u32 decl, const DeclSyntax& x) {
     const Decl d = s->p->decls.data[decl];
     if (decl_is_dependent(s, decl) || (s->p->scopes.data[d.scope].flags & kScopeTemplated)) return;
@@ -936,6 +954,7 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
         if (specializes_nothing(s, decl)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecializesNothing);
         return check_bases(s, decl);
     }
+    if (d.kind == DeclKind::FunctionTemplate && !p->lang_c) return check_member_template_again(s, decl);
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef) return;
     const DeclSyntax* found = syntax_or_null(s, decl);
     if (found == nullptr) return;

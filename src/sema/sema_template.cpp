@@ -5485,8 +5485,13 @@ static int type_reference_order(Sema* s, QualType a, QualType b, u32 argc, bool 
     bool a_fewer = false;
     bool b_fewer = false;
     for (u32 i = first; i < argc && i < at.c && i < bt.c; ++i) {
-        const Type ap = type_of(s, canonical(s, s->type_lists.data[at.b + i]));
-        const Type bp = type_of(s, canonical(s, s->type_lists.data[bt.b + (swap && bt.c == 2 ? 1 - i : i)]));
+        Type ap = type_of(s, canonical(s, s->type_lists.data[at.b + i]));
+        Type bp = type_of(s, canonical(s, s->type_lists.data[bt.b + (swap && bt.c == 2 ? 1 - i : i)]));
+        if (ap.kind == TypeKind::PackExpansion && bp.kind == TypeKind::PackExpansion) {
+            // ("U&..." and "const U&...": as each of their parameters.)
+            ap = type_of(s, canonical(s, ap.a));
+            bp = type_of(s, canonical(s, bp.a));
+        }
         bool a_ref = ap.kind == TypeKind::LValueRef || ap.kind == TypeKind::RValueRef;
         bool b_ref = bp.kind == TypeKind::LValueRef || bp.kind == TypeKind::RValueRef;
         if (!a_ref || !b_ref) continue;
@@ -5701,6 +5706,8 @@ bool specs_never_ordered(Sema* s, u32 a_spec, u32 b_spec) {
 
 }  // namespace
 
+static bool same_by_position(Sema* s, QualType x, QualType y, const Deduction& da, const Deduction& db, u32 depth);
+
 bool function_template_again(Sema* s, u32 a, u32 b) {
     const Parser* p = s->p;
     u32 a_fn = p->decls.data[a].target;
@@ -5746,6 +5753,10 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
         TypeKind bk = canonical_type(s, s->type_lists.data[bt.b + i]).kind;
         if ((ak == TypeKind::LValueRef || ak == TypeKind::RValueRef || bk == TypeKind::LValueRef || bk == TypeKind::RValueRef) && ak != bk) return false;
         if ((ak == TypeKind::Unresolved || bk == TypeKind::Unresolved) && !params_written_alike(s, a_fn, b_fn, da, db)) return false;
+        // (Of other parameters of the template, "f(T&, U)" and "f(const U&, T)", which partial ordering tells nothing of.)
+        const QualType x = canonical(s, s->type_lists.data[at.b + i]);
+        const QualType y = canonical(s, s->type_lists.data[bt.b + i]);
+        if (x != y && type_is_told(s, x, 0) && type_is_told(s, y, 0) && !same_by_position(s, x, y, da, db, 0)) return false;
     }
     // (Results that certainly differ, "template <int N> int f(int)" and "template <int N> long f(int)": overloads.)
     if (certainly_other(s, at.a, bt.a, da, db)) return false;
@@ -5765,6 +5776,10 @@ static bool same_arg_by_position(Sema* s, TArg x, TArg y, const Deduction& da, c
     switch (x.kind) {
         case ArgKind::Type: return same_by_position(s, canonical(s, x.type), canonical(s, y.type), da, db, depth + 1);
         case ArgKind::Value: return same_args(s, &x, 1, &y, 1);
+        case ArgKind::Template: {
+            const u32 place = param_place(da, static_cast<u32>(x.value));
+            return x.value == y.value || (place < da.count && place == param_place(db, static_cast<u32>(y.value)));
+        }
         case ArgKind::ValueParam: {
             const u32 place = param_place(da, static_cast<u32>(x.value));
             return place < da.count && place == param_place(db, static_cast<u32>(y.value));
@@ -5809,7 +5824,10 @@ static bool same_by_position(Sema* s, QualType x, QualType y, const Deduction& d
             if (tx.d == 0 || ty.d == 0) return tx.a == ty.a && tx.d == ty.d && !(s->p->decls.data[tx.a].flags & (kDeclTemplated | kDeclSpecialization));
             const Inst x_inst = s->insts.data[tx.d];
             const Inst y_inst = s->insts.data[ty.d];
-            bool same = tag_key(s, tx.a) == tag_key(s, ty.a) && x_inst.parent == 0 && y_inst.parent == 0 && x_inst.arg_count == y_inst.arg_count;
+            // ("TT<int>" of a template template parameter: the one at the same place.)
+            const u32 place = param_place(da, x_inst.tmpl);
+            const bool one_template = tag_key(s, tx.a) == tag_key(s, ty.a) || (place < da.count && place == param_place(db, y_inst.tmpl));
+            bool same = one_template && x_inst.parent == 0 && y_inst.parent == 0 && x_inst.arg_count == y_inst.arg_count;
             for (u32 i = 0; i < x_inst.arg_count && same; ++i) {
                 same = same_arg_by_position(s, s->targs.data[x_inst.first_arg + i], s->targs.data[y_inst.first_arg + i], da, db, depth + 1);
             }
@@ -6062,8 +6080,9 @@ static bool function_template_same_types(Sema* s, u32 a, u32 b) {
     return true;
 }
 
-bool function_template_redefined(Sema* s, u32 a, u32 b) {
-    if (function_template_same_types(s, a, b)) return true;
+bool function_template_redefined(Sema* s, u32 a, u32 b) { return function_template_same_types(s, a, b) || function_template_written_again(s, a, b); }
+
+bool function_template_written_again(Sema* s, u32 a, u32 b) {
     const Parser* p = s->p;
     const u32 a_fn = p->decls.data[a].target;
     const u32 b_fn = p->decls.data[b].target;

@@ -6671,6 +6671,8 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
         bool apart = false;
         for (const Candidate& one : set.list) {
             made = made && one.state == kViable && one.conv[1].rank == Rank::User && compare_conv(one.conv[0], set.list.data[0].conv[0]) == 0;
+            // (Nor are objects that a list in braces makes of two classes told apart.)
+            apart = apart || (made && list && one.conv[1].list_class != set.list.data[0].conv[1].list_class && one.conv[1].list_class != 0 && set.list.data[0].conv[1].list_class != 0);
             apart = apart || (made && (one.conv[1].user_several || one.conv[1].user_fn != set.list.data[0].conv[1].user_fn || made_apart(s, one, 1, set.list.data[0], 1)));
         }
         if (made && apart) out.surely_ambiguous = true;
@@ -6716,6 +6718,9 @@ Assigns what_assigns(Sema* s, const Expr* operands) {
     const OverloadResult r = assignment_with_implicit(s, operands, false, &told);
     if (told != AssignmentTold::Nothing || r.surely_none) {
         if (!r.surely_none) return Assigns::Untold;
+        // (The copy of a class that declares its move: chosen, and deleted whatever its members are.)
+        const QualType self = canonical(s, operands[0].type) & ~kQualMask;
+        if (r.implicit == kImplicitCopy && r.value.type != 0 && (canonical(s, r.value.type) & ~kQualMask) == self && implicit_assignment_deleted(s, self) == 3) return Assigns::DeclaredDeleted;
         if (r.implicit != kImplicitNone) return r.worst == 3 ? Assigns::DeletedOfMade : Assigns::Deleted;
         return told == AssignmentTold::All ? Assigns::Nothing : Assigns::Untold;
     }
@@ -6731,6 +6736,14 @@ Assigns what_assigns(Sema* s, const Expr* operands) {
     }
     const u32 name = kNameOperatorTok + static_cast<u32>(Tok::Equal);
     const OverloadResult declared = resolve_operator(s, 0, name, operands, 2, false);
+    const DeclSyntax* syntax = declared.kind == Overload::Chosen && declared.decl != 0 ? syntax_or_null(s, declared.decl) : nullptr;
+    if (syntax != nullptr && (syntax->extra & kSyntaxDeleted)) return Assigns::DeclaredDeleted;
+    if (declared.kind == Overload::Chosen && declared.decl != 0 && declared.worst == 3 && canonical_type(s, operands[1].type).kind == TypeKind::Builtin) {
+        // (Chosen for an object that two constructors make of a number: ill-formed then.)
+        const QualType type = decl_type(s, declared.decl, declared.inst);
+        const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+        if (ft.kind == TypeKind::Function && ft.c == 1 && class_made_two_ways(s, operands[1], s->type_lists.data[ft.b])) return Assigns::OperandTied;
+    }
     if (declared.kind != Overload::None) return declared.kind != Overload::Chosen && declared.why == kWhyAmbiguous && declared.surely_ambiguous ? Assigns::Several : Assigns::Untold;
     Temp temp = temp_begin(&s->scratch);
     Set set = {};
@@ -7976,6 +7989,21 @@ static bool no_element_takes(Sema* s, Entity cls, const Expr& x) {
     return first.kind != TypeKind::None && first.kind != TypeKind::Array && expr_converts(s, x, element) == 0;
 }
 
+// Whether, of the constructors that take one list in braces, "T a({1});", each is given an object of a class that the list makes,
+// and two are given objects of different classes: no such conversion is better than another.
+static bool lists_made_two_ways(const Array<Candidate>& list) {
+    const Candidate* one = nullptr;
+    bool two = false;
+    for (const Candidate& c : list) {
+        const bool copies = c.implicit == kImplicitCopy || c.implicit == kImplicitMove;
+        if (c.state != kViable || c.conv_count != 1 || c.conv[0].rank != Rank::User || c.conv[0].list_class == 0 || c.conv[0].list_not_judged) return false;
+        if (!copies && (c.is_template || c.tmpl != 0 || c.implicit != kImplicitNone || c.maybe_hidden || c.decl == 0)) return false;
+        if (one == nullptr) one = &c;
+        two = two || c.conv[0].list_class != one->conv[0].list_class;
+    }
+    return two;
+}
+
 // Whether one of the conversion functions of `arg`'s class returns an object of class `cls`, or with `derived_too` of one derived from it, no reference.
 static bool returns_object(Sema* s, const Expr& arg, QualType cls, bool derived_too) {
     const Type c = arg.is_list || arg.type == 0 ? Type{} : canonical_type(s, arg.type);
@@ -8542,6 +8570,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         }
     }
     out = choose(&set);
+    if (argc == 1 && args[0].is_list && out.kind != Overload::Chosen && out.why == kWhyAmbiguous && !out.surely_ambiguous) out.surely_ambiguous = lists_made_two_ways(set.list);
     if (!copy_init) find_makers(s, &out, args, argc, 0);
     if (!copy_init && argc == 1 && out.kind == Overload::Chosen && out.worst == 3 && (out.implicit == kImplicitCopy || out.implicit == kImplicitMove)) {
         // (The same of the copy or the move constructor that the class does not declare.)

@@ -9854,6 +9854,7 @@ static bool without_this(Typer* t) {
 
 static bool weighed_assignment(Typer* t, const Expr* operands, u64 key, Expr* out);
 // Whether class `cls` declares an operator= that is const or names its object, "S& operator=(this S&, const S&)", or one that is not told.
+// (Not of one that "using" brings in from a base: whoever asks looks at the bases as well.)
 static bool assigns_const_object(Sema* s, Entity cls) {
     const Parser* p = s->p;
     u32 def = 0;
@@ -9864,7 +9865,7 @@ static bool assigns_const_object(Sema* s, Entity cls) {
     const u32* found = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
-        if (d.scope != scope) continue;
+        if (d.scope != scope || d.kind == DeclKind::UsingDecl) continue;
         const QualType type = d.kind == DeclKind::Function && !(d.flags & kDeclTemplated) ? decl_type(s, x, env) : 0;
         if (type == 0 || is_unresolved(s, type) || (canonical_type(s, type).flags & kTypeConst) || has_explicit_object_param(p, x)) return true;
     }
@@ -13960,7 +13961,8 @@ bool weighs_given_assignments(Sema* s, QualType self, bool* can_move, bool* temp
     if (!assignment_members(s, self, &declares, can_move, templates)) return false;
     // (A class that declares its copy or move assignment is given neither, but "using" brings the base's in all the same.)
     brought->declares_own = declares;
-    if (!class_uses_base_assignment(s, self)) return !declares;
+    // (Nor one that declares its move and not its copy, which is there and deleted: weighed with others it declares.)
+    if (!class_uses_base_assignment(s, self)) return !declares || (*templates && implicit_assignment_deleted(s, self) == 3);
     // ("using Base::operator=;": those the base is given are brought in with what it declares.)
     QualType all[kBroughtBases] = {};
     bool hidden[kBroughtBases] = {};
@@ -16453,6 +16455,8 @@ static bool weighed_assignment(Typer* t, const Expr* operands, u64 key, Expr* ou
     } else {
         judge_result(t, r);
         judge_operands(t, t->op_tok, r, operands, 2);
+        const DeclSyntax* syntax = syntax_or_null(s, r.decl);
+        if (syntax != nullptr && (syntax->extra & kSyntaxDeleted) && checked_here(t)) t->deleted_operator = true;
         if (key != 0) note_callee(s, key, r.decl, r.inst);
     }
     *out = r.value;
@@ -16468,11 +16472,11 @@ static bool report_nothing_assigns(Typer* t, u32 tok, const Expr* operands) {
     if (c.kind != TypeKind::Record || !class_defined(s, c.a, c.d) || (c.d != 0 && (s->insts.data[c.d].flags & (kInstDependent | kInstRaw)))) return false;
     const Assigns none = what_assigns(s, operands);
     if (none == Assigns::Untold) return false;
-    if (none == Assigns::Several) {
-        sema_report(s, tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
+    if (none == Assigns::Several || none == Assigns::OperandTied) {
+        sema_report(s, tok, DiagSeverity::Error, none == Assigns::Several ? DiagCode::AmbiguousOperator : DiagCode::AmbiguousConversion);
         return true;
     }
-    if (none != Assigns::Nothing) {
+    if (none == Assigns::Deleted || none == Assigns::DeletedOfMade) {
         const QualType self = canonical(s, operands[0].type) & ~kQualMask;
         // (What is private may be reachable here, by a friend: only what no code can assign is told.)
         ++s->access_inside;
@@ -16490,8 +16494,25 @@ static bool weighed_list_assignment(Typer* t, const Expr* operands, u64 key, Exp
     const QualType self = canonical(s, operands[0].type) & ~kQualMask;
     AssignmentTold told = AssignmentTold::Nothing;
     const OverloadResult r = assignment_with_implicit(s, operands, false, &told);
-    if (told != AssignmentTold::All || r.kind != Overload::Chosen || r.implicit == kImplicitNone || (canonical(s, r.value.type) & ~kQualMask) != self) return false;
-    if (key != 0) s->callees.put(key, (u64{r.implicit == kImplicitMove ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(self));
+    if (told == AssignmentTold::All && r.kind != Overload::Chosen && r.surely_ambiguous && t->op_tok != 0 && checked_here(t)) {
+        sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
+        *out = unknown();
+        return true;
+    }
+    if (told != AssignmentTold::All || r.kind != Overload::Chosen) return false;
+    if (r.implicit == kImplicitNone) {
+        // (One the class declares, or a base it brings in: where that is only told with those that are given beside it.)
+        if (!class_uses_base_assignment(s, self) || r.decl == 0) return false;
+        judge_result(t, r);
+        const DeclSyntax* syntax = syntax_or_null(s, r.decl);
+        if (syntax != nullptr && (syntax->extra & kSyntaxDeleted) && checked_here(t)) t->deleted_operator = true;
+        want_body(s, r.decl, r.inst);
+        note_operator(t, r.decl, r.inst, kWhyNone);
+        *out = r.value;
+        return true;
+    }
+    const QualType of = canonical(s, r.value.type) & ~kQualMask;
+    if (key != 0) s->callees.put(key, (u64{r.implicit == kImplicitMove ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(of));
     *out = r.value;
     return true;
 }
@@ -16584,6 +16605,18 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
             want_body(s, r.decl, r.inst);
             note_operator(t, r.decl, r.inst, kWhyNone);
             return r.value;
+        }
+        // (None that the class declares, its copy or move among them, takes what the list makes, or several do, none the better.)
+        const bool tied = operators_tied(t, r);
+        if ((r.kind == Overload::None || tied) && checked_here(t) && !s->p->lang_c) {
+            bool declares_own = false;
+            bool moves = false;
+            bool others = false;
+            const QualType whole = canonical(s, operands[0].type) & ~kQualMask;
+            if (assignment_members(s, whole, &declares_own, &moves, &others) && declares_own && !class_uses_base_assignment(s, whole)) {
+                sema_report(s, n.tok, DiagSeverity::Error, tied ? DiagCode::AmbiguousOperator : DiagCode::NoMatchingFunction);
+                return unknown();
+            }
         }
         // (A class whose only operator= are templates none of which takes the list: the
         // assignment it is given, from an object the list makes, as for a class with none.)
@@ -18927,6 +18960,8 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         case NodeKind::Assign: {
             t->op_key = node_key(t, node);
             Expr e = assign_expr(t, n, depth);
+            if (t->deleted_operator) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+            t->deleted_operator = false;
             if (n.op == static_cast<u32>(Tok::Equal)) report_ambiguous_operand(t, n, depth);
             t->op_key = 0;
             t->op_tok = 0;
@@ -29464,7 +29499,7 @@ static void check_global_initializer(Sema* s, u32 decl) {
         }
         return;
     }
-    if (k == NodeKind::InitList || k == NodeKind::Body || k == NodeKind::Lambda) return;
+    if (k == NodeKind::InitList || k == NodeKind::Body) return;
     Typer t = {};
     typer_begin(s, &t, decl);
     if (t.in_template) return;

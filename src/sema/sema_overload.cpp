@@ -5282,6 +5282,21 @@ static int inheriting_constructor_order(Sema* s, const Candidate& a, const Candi
 
 static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Candidate& b);
 
+static bool named_at(Sema* s, u32 tok, const char* text) {
+    const PpToken& t = tok_at(s, tok);
+    return t.kind == Tok::Identifier && str_eq(ident_text(s, t.ident), str_from_cstr(text));
+}
+
+// Whether a parameter of the function `decl` is written with GNU's "__attribute__((pass_object_size(N)))".
+static bool passes_object_size(Sema* s, u32 decl) {
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (sx == nullptr) return false;
+    for (u32 tok = sx->decl_first; tok < sx->decl_end; ++tok) {
+        if (named_at(s, tok, "pass_object_size") || named_at(s, tok, "__pass_object_size__")) return true;
+    }
+    return false;
+}
+
 // Whether two functions that are not templates take alike parameters after the object, one of them
 // declared with an explicit object ("int f(this S&) requires C" beside "static int f()" or the
 // member "int f() &"): the object, however it is written, is not a parameter to compare.
@@ -5463,6 +5478,12 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
         return 0;
     }
     if (a.reversed != b.reversed) return a.reversed ? 1 : -1;  // the operator as written, before the rewritten one
+    // Last, as clang has it: one with a "pass_object_size" parameter before one with none.
+    if (a.decl != 0 && b.decl != 0 && a.decl != b.decl) {
+        const bool a_sized = passes_object_size(s, a.decl);
+        // (Taken by address, "(&f)(x)", it is no candidate: clang gives such a function no address.)
+        if (a_sized != passes_object_size(s, b.decl)) return a_sized != (s->p->decls.data[a.decl].name == s->addressed_name) ? -1 : 1;
+    }
     return 0;
 }
 

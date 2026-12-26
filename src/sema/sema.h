@@ -1024,6 +1024,7 @@ struct Sema {
                                         //   began (an address), 0 outside one: how deep its calls go
     TArg explicit_own[kMaxExplicitOwn]; // the template arguments written for a call of a lambda with template parameters
     u32 explicit_own_count;             //   of its own, "f.operator()<T>()", while that call is typed: how many (bind_auto_params)
+    u32 addressed_name;                 // the name of the functions "(&f)(x)" takes by address, while that call is typed
     u32 own_pattern;                    // a class template's definition whose constructors are read as guides: its typedefs
                                         //   that are just its parameters are read as those parameters (deduce_class_arguments)
     u32 copy_probe;                     // inside this many probes of whether a class can be copied (convert_value's), which do not nest

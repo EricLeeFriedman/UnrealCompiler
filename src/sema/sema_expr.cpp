@@ -9300,7 +9300,16 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     bool member = bn.kind == NodeKind::Binary && (static_cast<Tok>(bn.op) == Tok::ArrowStar || static_cast<Tok>(bn.op) == Tok::PeriodStar);
     u32 outer = t->called_member;
     t->called_member = member ? bn.first : 0;
+    // ("(&f)(x)": the functions of that name are taken by address: compare_candidates.)
+    const u32 outer_addressed = t->s->addressed_name;
+    if (bn.kind == NodeKind::Unary && static_cast<Tok>(bn.op) == Tok::Amp && bn.first != 0) {
+        u32 operand = bn.first;
+        while (p->nodes.data[operand].kind == NodeKind::Paren && p->nodes.data[operand].first != 0) operand = p->nodes.data[operand].first;
+        const Node& named = p->nodes.data[operand];
+        if (named.kind == NodeKind::Name && named.ref != 0) t->s->addressed_name = p->decls.data[named.ref].name;
+    }
     Expr e = call_expr_inner(t, node, n, depth);
+    t->s->addressed_name = outer_addressed;
     t->called_member = outer;
     // ("n()" of a variable that is a number.)
     if (e.type == 0 && through != 0 && bn.kind == NodeKind::Name && bn.ref != 0 && checked_here(t) && !has_specifier(t->s, bn.ref, Kw::auto_) &&

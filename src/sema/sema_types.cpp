@@ -1271,6 +1271,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->range_vars.init(&s->arena, 1 << 8);
     s->inst_exprs.init(&s->arena, 1 << 10);
     s->unequal_told.init(&s->arena, 1 << 6);
+    s->no_conversions.init(&s->arena, 1 << 8);
     s->closure_results.init(&s->arena, 1 << 8);
     s->closure_sizes.init(&s->arena, 1 << 6);
     s->plain_classes.init(&s->arena, 1 << 8);

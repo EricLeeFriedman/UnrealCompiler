@@ -830,10 +830,22 @@ static bool conversion_functions_from(Sema* s, Entity from, bool without_templat
     return true;
 }
 
+// What Sema::no_conversions says of a class: neither it nor a base of it has a conversion function, or none but, maybe, templates.
+enum : u32 { kNoConversions = 1, kOnlyConversionTemplates = 2 };
+
 // The same for the whole class. One of a virtual base is hidden if it is on any way there, and is there once however many lead to it.
 static bool all_conversion_functions(Sema* s, Entity from, bool without_templates, ConversionFound* out, u32* count, bool hiding_alone = false) {
+    // (Most classes have none, nor has any of their bases.)
+    const u64 key = (u64{from.inst} << 32) | from.decl;
+    const u32* none = s->no_conversions.find(key);
+    if (none != nullptr && (*none == kNoConversions || without_templates)) return true;
     ConversionsHidden unseen = {};
+    const u32 before = *count;
     if (!conversion_functions_from(s, from, without_templates, hiding_alone, false, out, count, &unseen, nullptr, 0, 0)) return false;
+    if (*count == before) {
+        s->no_conversions.put(key, without_templates ? kOnlyConversionTemplates : kNoConversions);
+        return true;
+    }
     u32 kept = 0;
     for (u32 i = 0; i < *count; ++i) {
         ConversionFound one = out[i];

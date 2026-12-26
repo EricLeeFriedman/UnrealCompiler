@@ -34241,6 +34241,9 @@ static bool constant_lvalue(Emit* e, u32 node, Str* base, u64* offset, u32 depth
             u32 field = 0;
             u32 inst = 0;
             if (!body_member(&e->typer, node, &field, &inst) || field == 0 || p->decls.data[field].kind != DeclKind::Field) return false;
+            // (Where a reference is in the object is not where what it is bound to is.)
+            const QualType member = decl_type(s, field, inst);
+            if (member == 0 || is_unresolved(s, member) || is_reference(s, member)) return false;
             Expr object = body_expr(&e->typer, n.first);
             if (object.type == 0 || is_unresolved(s, object.type) || canonical_type(s, object.type).kind != TypeKind::Record) return false;
             const RecordLayout* layout = plain_layout(s, canonical(s, object.type) & ~kQualMask);

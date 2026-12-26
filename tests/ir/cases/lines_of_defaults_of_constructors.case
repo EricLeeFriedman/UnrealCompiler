@@ -1,0 +1,205 @@
+// "__builtin_LINE()" in a default argument of a constructor: where the object is made. That is the first token of what makes it, "H(1)" or "1";
+// its name for "H h(1)", "H h{1}" and "H h"; the closing brace for what a list leaves out; the constructor, or the class, for a member nothing is said of.
+static int sum; static void add(int x) { sum = (sum * 31 + x) % 1000003; }
+struct H { int v;  H(int a, int b = 0, int l = __builtin_LINE()) : v(l) {}  H() : H(1) {} };
+struct N { int v;  N(int l = __builtin_LINE()) : v(l) {} };
+struct Bs : H {  Bs(int a)
+   :
+    H(
+     a) {} };
+struct M { H h; N n;  M(int a)
+   : h
+     (
+      a) {} };
+struct Dm { H h
+    =
+     3; H g
+   {
+    4}; N n; };
+struct Inh : H { using
+   H::H; };
+struct Ag { H h; N n; int k; };
+struct Bn : N { };
+struct Bc : N {  Bc() {}
+    Bc(int) { } };
+template <class T> struct Opt { T t; template <class... A>  Opt(A... a)
+   : t(
+    a...) {} };
+int th(H h) { return h.v; } int tr(const H& h) { return h.v; } int tn(N n = {}) { return n.v; } int tm(N n
+   = N(
+  )) { return n.v; }
+H rt(int a) {
+  return
+    a; }
+H rl(int a) {
+  return
+    {
+   a }; }
+H rc(int a) {
+  return
+    H
+     (a); }
+H
+  g1
+   =
+    1;
+H
+  g2
+   (
+    1);
+H
+  g3
+   {
+    1};
+H
+  g4
+   =
+    {
+     1};
+H
+  g5
+   =
+    H
+     (1);
+N
+  g6;
+N
+  g7
+   {
+    };
+H g8
+  [
+   2]
+  =
+  {
+   1,
+    {
+     2}};
+N g9
+   [2
+   ];
+Ag ga
+  =
+  {
+   1
+   };
+struct K { int v; constexpr K(int a, int l = __builtin_LINE()) : v(l) {} };
+K k1 = 1; constexpr K k2(
+  2); K k3[2] = {3,
+  {4}}; template <int V> struct Kt { int a[V]; }; int k4 = sizeof(Kt<k2.v>);
+int run() {
+#define P(x) add((int)(x))
+  P(g1.v); P(g2.v); P(g3.v); P(g4.v); P(g5.v); P(g6.v); P(g7.v); P(g8[0].v); P(g8[1].v); P(g9[0].v); P(g9[1].v); P(ga.h.v); P(ga.n.v);
+  int z[60] = {}; int n = 0;
+  auto show = [&] { for (int i = 0; i < n; ++i) add(z[i]); n = 0; };
+#define L z[n++] =
+  L Bs(1).v; L M(1).h.v; L M(1).n.v; L Dm{}.h.v; L Dm{}.g.v; L Dm{
+    }.n.v; L Inh(
+     5).v; L Inh{
+      5}.v; L Bn().v; L Bn{
+     }.v; L Bc().v; L Bc(1).v; L Opt<H>(1).t.v; L Opt<N>().t.v; L H().v; show();
+  Dm d1; Dm d2
+    = {
+   }; L d1.h.v; L d1.g.v; L d1.n.v; L d2.h.v; L d2.n.v; show();
+  L th(
+    1); L tr(
+    1); L th({
+    1}); L th(
+    H
+    (
+     1)); L th(
+    H
+    {
+     1}); L tn(
+    ); L tm(
+    ); L rt(1).v; L rl(1).v; L rc(1).v; show();
+  L static_cast<
+    H>
+     (1).v; L (
+    (
+    H)
+     1).v; L H
+      (
+       1).v; L H
+        (1,
+        2).v; L H
+         {
+          1}.v; L N
+          (
+           ).v; L ((
+            1), H(
+             (
+              1))).v; L th(
+               (
+                1)); L th(
+                 1
+                  + 2); show();
+  H* p = new
+    H
+    (
+     1); L p->v; delete p; p = new
+    H[
+     2]
+      {1,
+       2}; L p[0].v; L p[1].v; delete[] p; p = new
+        H
+         {
+          1}; L p->v; delete p; N* q = new
+    N; L q->v; delete q; q = new
+    N[
+     2]
+      ; L q[1].v; delete[] q; q = new
+       N[2]{
+        }; L q[1].v; delete[] q; show();
+  H l1
+    =
+     1; L l1.v; H l2
+    (
+     1); L l2.v; H l3
+     {
+      1}; L l3.v; N l4
+     ; L l4.v; H l5[
+     2] = {
+      1,
+       {
+        2}}; L l5[0].v; L l5[1].v; N l6[
+      3] = { {
+       }, 
+        }; L l6[0].v; L l6[1].v; L l6[2].v; Ag l7 = {
+          1,
+           }; L l7.h.v; L l7.n.v; const H& l8
+           =
+            1; L l8.v; const H& l9
+             = {
+              1}; L l9.v; l1
+               = 
+                2; L l1.v; l1
+                 = {
+                  3}; L l1.v; Ag l0{ .h
+                = 
+                 7 }; L l0.h.v; L l0.n.v; H la(
+                  H(
+                   1)); L la.v; H lb = {
+                    H(
+                     1)}; L lb.v; show();
+  auto lm = [x = H(
+    1), y{
+    H{
+     2}}](H z
+     = 3) { return x.v * 1000000 + y.v * 1000 + z.v; }; L lm(); H t1 = l1.v ?
+      H(1) :
+       H(2); L t1.v; H t2 = l1.v ?
+      1 :
+       2; L t2.v; static H s1
+       =
+        1; static N s2
+         ; L s1.v; L s2.v; H ua[] = {H(1),
+            H(2)}; for (H u : ua) L u.v; if (H w
+             = 5; true) L w.v; const N& nr
+              = N(
+               ); L nr.v; const N& nl = {
+                }; L nl.v; H ar[2][2] = {1,
+                 2, {3,
+                  4}}; L ar[0][0].v; L ar[0][1].v; L ar[1][0].v; L ar[1][1].v; show();
+  return sum * 10 + (k1.v + k2.v + k3[0].v + k3[1].v + k4) % 10;
+}

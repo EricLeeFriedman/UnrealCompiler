@@ -583,6 +583,15 @@ bool decl_floating(Sema* s, u32 decl, u32 inst, double* out);
 // the default constructor that is declared "= default".
 u32 call_begins(const Parser* p, u32 callee);
 u32 closing_brace(const Sema* s, u32 list);
+// The same kept as a node until it is asked for, in place of a token, and the token it is.
+enum : u32 {
+    kSiteList = 0x80000000u,   // a list in braces: its closing brace
+    kSiteStart = 0x40000000u,  // an expression: its first token
+};
+u32 site_token(const Sema* s, u32 site);
+// Whether what makes an object from the initializer at node `init` is where that begins, "= H(1)", "= {1}" or an argument "1"; else it is
+// where the object's name is, or the type after "new", as for "h(1)" and "h{1}".
+bool site_is_initializer(const Sema* s, u32 init);
 u32 implicit_constructor_token(Sema* s, const RecordLayout& layout);
 // The member `name` of the class `cls`: its declaration and the instance it is in.
 bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst);

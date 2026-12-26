@@ -551,6 +551,7 @@ struct Parser {
     Array<StaticAssertNote> static_asserts;
     Array<u32> skipped_groups;      // the first tokens, "(", of the __if_exists and __if_not_exists whose groups were stepped over
     Array<NameRival> rivals;
+    Array<u32> trait_nodes;         // the TypeTrait nodes read to their ")"; `op` is how many operands each has, 0xFFFF with a "..."
     Array<u32> virtual_names;       // the names of functions written "virtual", each as often as it is
     Array<u32> typedefs;            // every declaration that is a Typedef or an AliasTemplate, in order
     Array<OutsideName> outside_names;

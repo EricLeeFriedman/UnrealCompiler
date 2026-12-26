@@ -515,6 +515,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->skipped_groups.init(&p->arena);
     p->rivals.init(&p->arena);
     p->virtual_names.init(&p->arena);
+    p->trait_nodes.init(&p->arena);
     p->typedefs.init(&p->arena);
     p->outside_names.init(&p->arena);
     p->guesses.init(&p->arena);

@@ -32315,6 +32315,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_redefinition(s, decl);
     for (u32 decl : checked.decls) check_missing_noexcept(s, decl);
     check_declared(s);
+    check_trait_operands(s);
     {
         const u64 mark = arena->pos;
         NamedDecls named = {};

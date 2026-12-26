@@ -577,6 +577,7 @@ enum class DiagCode : u16 {
     StaticAssertFailed,
     JumpOutsideLoop,
     CaseOutsideSwitch,
+    TypeTraitArguments,  // "__is_same(T)"
     UndeclaredLabel,
     UnqualifiedUsing,  // "using name;"
     TemplateTooDeep,   // "template <int I> struct A { using type = typename A<I - 1>::type; };" with no end to it

@@ -29,6 +29,22 @@ L0:
 
 @"?derived@@3UD7@@A" = dso_local global [4 x i8] zeroinitializer, align 4
 
+define internal void @"global.init.3"() {
+L0:
+  %t0 = call ptr @"??0B8@@QEAA@H@Z"(ptr @"?nearer@@3UB8@@A", i32 15)
+  ret void
+}
+
+@"?nearer@@3UB8@@A" = dso_local global [4 x i8] zeroinitializer, align 4
+
+define internal void @"global.init.4"() {
+L0:
+  %t0 = call ptr @"??0C8@@QEAA@H@Z"(ptr @"?farther@@3UC8@@A", i32 16)
+  ret void
+}
+
+@"?farther@@3UC8@@A" = dso_local global [4 x i8] zeroinitializer, align 4
+
 define dso_local i32 @"?one@@YAH$$QEAUD1@@@Z"(ptr %a0) {
 L0:
   %v30 = alloca ptr, align 8
@@ -81,6 +97,15 @@ L0:
   ret i32 %t1
 }
 
+define dso_local i32 @"?eight@@YAHAEBUA8@@@Z"(ptr %a0) {
+L0:
+  %v169 = alloca ptr, align 8
+  store ptr %a0, ptr %v169, align 8
+  %t0 = load ptr, ptr %v169, align 8
+  %t1 = load i32, ptr %t0, align 4
+  ret i32 %t1
+}
+
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [4 x i8], align 4
@@ -97,12 +122,14 @@ L0:
   %m11 = alloca [4 x i8], align 4
   %m12 = alloca [4 x i8], align 4
   %m13 = alloca [4 x i8], align 4
-  %v143 = alloca [4 x i8], align 4
-  %v144 = alloca [4 x i8], align 4
-  %v145 = alloca ptr, align 8
-  %v146 = alloca [4 x i8], align 4
-  call void @llvm.memset.p0.i64(ptr align 4 %v143, i8 0, i64 4, i1 false)
-  %t0 = call ptr @"??0D1@@QEAA@$$QEAUB1@@@Z"(ptr %m0, ptr %v143)
+  %v172 = alloca [4 x i8], align 4
+  %v173 = alloca [4 x i8], align 4
+  %v174 = alloca ptr, align 8
+  %v175 = alloca [4 x i8], align 4
+  %v176 = alloca [4 x i8], align 4
+  %v177 = alloca [4 x i8], align 4
+  call void @llvm.memset.p0.i64(ptr align 4 %v172, i8 0, i64 4, i1 false)
+  %t0 = call ptr @"??0D1@@QEAA@$$QEAUB1@@@Z"(ptr %m0, ptr %v172)
   %t1 = call i32 @"?one@@YAH$$QEAUD1@@@Z"(ptr %m0)
   %t2 = icmp ne i32 %t1, 1
   br i1 %t2, label %L2, label %L1
@@ -118,8 +145,8 @@ L2:
 L3:
   ret i32 1
 L4:
-  call void @llvm.memset.p0.i64(ptr align 4 %v144, i8 0, i64 4, i1 false)
-  %t7 = call ptr @"??0D2@@QEAA@AEBUB2@@@Z"(ptr %m3, ptr %v144)
+  call void @llvm.memset.p0.i64(ptr align 4 %v173, i8 0, i64 4, i1 false)
+  %t7 = call ptr @"??0D2@@QEAA@AEBUB2@@@Z"(ptr %m3, ptr %v173)
   %t8 = call i32 @"?two@@YAH$$QEAUD2@@@Z"(ptr %m3)
   %t9 = icmp ne i32 %t8, 3
   br i1 %t9, label %L5, label %L6
@@ -157,29 +184,46 @@ L13:
 L14:
   call void @llvm.memset.p0.i64(ptr align 4 %m13, i8 0, i64 4, i1 false)
   %t19 = call ptr @"??0A6@@QEAA@$$QEAUB6@@@Z"(ptr %m12, ptr %m13)
-  store ptr %m12, ptr %v145, align 8
-  %t20 = load ptr, ptr %v145, align 8
+  store ptr %m12, ptr %v174, align 8
+  %t20 = load ptr, ptr %v174, align 8
   %t21 = load i32, ptr %t20, align 4
   %t22 = icmp ne i32 %t21, 10
   br i1 %t22, label %L15, label %L16
 L15:
   ret i32 7
 L16:
-  call void @llvm.memset.p0.i64(ptr align 4 %v146, i8 0, i64 4, i1 false)
-  %t23 = call ptr @"??BC7@@QEGBAAEAUD7@@XZ"(ptr %v146)
+  call void @llvm.memset.p0.i64(ptr align 4 %v175, i8 0, i64 4, i1 false)
+  %t23 = call ptr @"??BC7@@QEGBAAEAUD7@@XZ"(ptr %v175)
   %t24 = call i32 @"?seven@@YAHAEBUB7@@@Z"(ptr %t23)
   %t25 = icmp ne i32 %t24, 14
   br i1 %t25, label %L17, label %L18
 L17:
   ret i32 8
 L18:
-  %t26 = call ptr @"??BC7@@QEGBAAEAUD7@@XZ"(ptr %v146)
+  %t26 = call ptr @"??BC7@@QEGBAAEAUD7@@XZ"(ptr %v175)
   %t27 = call i32 @"?seven@@YAHAEBUB7@@@Z"(ptr %t26)
   %t28 = icmp ne i32 %t27, 14
   br i1 %t28, label %L19, label %L20
 L19:
   ret i32 9
 L20:
+  call void @llvm.memset.p0.i64(ptr align 4 %v176, i8 0, i64 4, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 4 %v177, i8 0, i64 4, i1 false)
+  %t29 = call ptr @"??BD8@@QEAAAEAUB8@@XZ"(ptr %v176)
+  %t30 = call i32 @"?eight@@YAHAEBUA8@@@Z"(ptr %t29)
+  %t31 = icmp ne i32 %t30, 15
+  br i1 %t31, label %L22, label %L21
+L21:
+  %t32 = call ptr @"??BE8@@QEAAAEAUB8@@XZ"(ptr %v177)
+  %t33 = call i32 @"?eight@@YAHAEBUA8@@@Z"(ptr %t32)
+  %t34 = icmp ne i32 %t33, 15
+  br label %L22
+L22:
+  %t35 = phi i1 [ true, %L20 ], [ %t34, %L21 ]
+  br i1 %t35, label %L23, label %L24
+L23:
+  ret i32 10
+L24:
   ret i32 0
 }
 
@@ -236,6 +280,38 @@ L0:
 }
 
 $"??0D7@@QEAA@UTag@@H@Z" = comdat any
+
+define linkonce_odr dso_local ptr @"??0B8@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  %v151 = alloca i32, align 4
+  store ptr %this, ptr %this.addr, align 8
+  store i32 %a0, ptr %v151, align 4
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load i32, ptr %v151, align 4
+  %t2 = call ptr @"??0A8@@QEAA@H@Z"(ptr %t0, i32 %t1)
+  %t3 = load ptr, ptr %this.addr, align 8
+  %t4 = load ptr, ptr %this.addr, align 8
+  ret ptr %t4
+}
+
+$"??0B8@@QEAA@H@Z" = comdat any
+
+define linkonce_odr dso_local ptr @"??0C8@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  %v155 = alloca i32, align 4
+  store ptr %this, ptr %this.addr, align 8
+  store i32 %a0, ptr %v155, align 4
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load i32, ptr %v155, align 4
+  %t2 = call ptr @"??0B8@@QEAA@H@Z"(ptr %t0, i32 %t1)
+  %t3 = load ptr, ptr %this.addr, align 8
+  %t4 = load ptr, ptr %this.addr, align 8
+  ret ptr %t4
+}
+
+$"??0C8@@QEAA@H@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0D1@@QEAA@$$QEAUB1@@@Z"(ptr %this, ptr %a0) comdat {
 L0:
@@ -306,6 +382,24 @@ L0:
 
 $"??0A6@@QEAA@$$QEAUB6@@@Z" = comdat any
 
+define linkonce_odr dso_local ptr @"??BD8@@QEAAAEAUB8@@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  ret ptr @"?nearer@@3UB8@@A"
+}
+
+$"??BD8@@QEAAAEAUB8@@XZ" = comdat any
+
+define linkonce_odr dso_local ptr @"??BE8@@QEAAAEAUB8@@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  ret ptr @"?nearer@@3UB8@@A"
+}
+
+$"??BE8@@QEAAAEAUB8@@XZ" = comdat any
+
 define linkonce_odr dso_local ptr @"??0A6@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -340,11 +434,29 @@ L0:
 
 $"??0B7@@QEAA@UTag@@H@Z" = comdat any
 
+define linkonce_odr dso_local ptr @"??0A8@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  %v145 = alloca i32, align 4
+  store ptr %this, ptr %this.addr, align 8
+  store i32 %a0, ptr %v145, align 4
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  %t2 = load i32, ptr %v145, align 4
+  store i32 %t2, ptr %t1, align 4
+  %t3 = load ptr, ptr %this.addr, align 8
+  ret ptr %t3
+}
+
+$"??0A8@@QEAA@H@Z" = comdat any
+
 define internal void @"global.init.ordered"() {
 L0:
   call void @"global.init.0"()
   call void @"global.init.1"()
   call void @"global.init.2"()
+  call void @"global.init.3"()
+  call void @"global.init.4"()
   ret void
 }
 

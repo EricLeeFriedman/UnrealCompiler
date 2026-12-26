@@ -38,6 +38,16 @@ D7 derived(Tag(), 14);
 C7::operator D7&() const& { return derived; }
 int seven(const B7& a) { return a.v; }
 
+// Of two functions that return a derived class's object, the one that gives the nearer class.
+struct A8 { int v; A8(int n) : v(n) {} A8(const A8& o) : v(o.v) {} };
+struct B8 : A8 { B8(int n) : A8(n) {} };
+struct C8 : B8 { C8(int n) : B8(n) {} };
+B8 nearer(15);
+C8 farther(16);
+struct D8 { int v; operator B8&() { return nearer; } operator C8&() { return farther; } };
+struct E8 { int v; operator C8&() { return farther; } operator B8&() { return nearer; } };
+int eight(const A8& a) { return a.v; }
+
 int run() {
     B1 b1 = {};
     if (one(static_cast<B1&&>(b1)) != 1 || one(B1()) != 1) return 1;
@@ -52,5 +62,8 @@ int run() {
     const C7 c7 = {};
     if (seven(c7) != 14) return 8;
     if (seven(static_cast<const C7&&>(c7)) != 14) return 9;
+    D8 d8 = {};
+    E8 e8 = {};
+    if (eight(d8) != 15 || eight(e8) != 15) return 10;
     return 0;
 }

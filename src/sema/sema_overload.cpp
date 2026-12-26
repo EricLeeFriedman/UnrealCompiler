@@ -1312,8 +1312,8 @@ struct ClassGiver {
 };
 UC_ASSERT_PLAIN_DATA(ClassGiver);
 
-// The conversion functions of class `from`, where some are templates, as they convert to class `wanted`. Not told, where one is of a base
-// or a template returns a reference.
+// The conversion functions of class `from`, where some are templates, as they convert to class `wanted`. Not told, where one of a base may be
+// hidden or a template returns a reference.
 static bool conversions_with_templates(Sema* s, const Type& from, QualType wanted, ConversionFound* out, u32* count) {
     Temp temp = temp_begin(&s->scratch);
     ConversionChoice* list = push_array<ConversionChoice>(&s->scratch, kMostConversions);
@@ -1323,7 +1323,9 @@ static bool conversions_with_templates(Sema* s, const Type& from, QualType wante
     for (u32 i = 0; i < all && told; ++i) {
         const ConversionChoice& f = list[i];
         const TypeKind gives = canonical_type(s, f.gives).kind;
-        told = !f.deleted && f.cls.decl == list[0].cls.decl && f.cls.inst == list[0].cls.inst &&
+        bool hidden = false;
+        for (u32 k = 0; k < i && !f.is_template; ++k) hidden = hidden || (!list[k].is_template && canonical(s, list[k].gives) == canonical(s, f.gives) && (list[k].cls.decl != f.cls.decl || list[k].cls.inst != f.cls.inst));
+        told = !f.deleted && !hidden &&
                (!f.is_template || (gives != TypeKind::LValueRef && gives != TypeKind::RValueRef));
         ConversionFound one = {};
         one.cls = f.cls;
@@ -9799,6 +9801,7 @@ static u32 conversion_to_base(Sema* s, QualType from, QualType to, bool from_con
     const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
     u32 chosen = 0;
     u32 chosen_flags = 0;
+    Entity chosen_gives = {};
     for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 128; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || never_implicit(s, x, env)) continue;
@@ -9821,9 +9824,13 @@ static u32 conversion_to_base(Sema* s, QualType from, QualType to, bool from_con
         if (by_value && held.kind == TypeKind::Record && tag_key(s, held.a) == tag_key(s, tc.a) && held.d == tc.d) continue;
         if (held.kind != TypeKind::Record || !is_base_of(s, Entity{tc.a, tc.d}, Entity{held.a, held.d}, &derived, &why, 0) || !derived) continue;
         // (Declared again where it is defined: the latest stands for it.)
-        if (chosen != 0 && compare_object(flags, chosen_flags) >= 0) continue;
+        // (Of two that take the object alike, the one that gives the nearer class: its base, where the other's is derived from that.)
+        const int order = chosen != 0 ? compare_object(flags, chosen_flags) : -1;
+        const bool nearer = order == 0 && base_distance(s, chosen_gives, Entity{held.a, held.d}, 0) > 0;
+        if (order > 0 || (order == 0 && !nearer)) continue;
         chosen = x;
         chosen_flags = flags;
+        chosen_gives = Entity{held.a, held.d};
     }
     *inst = env;
     if (chosen != 0) return chosen;

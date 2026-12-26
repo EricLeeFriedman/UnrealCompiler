@@ -378,7 +378,13 @@ static u32 find_required_params(Sema* s, u32 fn, u32* count, bool* pack, bool* s
     if (def == fn || def == 0) {
         // (One of its name is defined outside the class, but not found to be this one: its type may not be known yet.)
         outside_definitions(s);
-        *sure = s->outside_defs.find((u64{fd.scope} << 32) | fd.name) == nullptr;
+        const u32* head = s->outside_defs.find((u64{fd.scope} << 32) | fd.name);
+        const QualType own = head != nullptr ? decl_type(s, fn, 0) : 0;
+        *sure = head == nullptr || (own != 0 && !is_unresolved(s, own));
+        for (u32 at = head != nullptr ? *head : 0; at != 0 && *sure; at = s->outside_list.data[at - 1].inst) {
+            const QualType other = decl_type(s, s->outside_list.data[at - 1].decl, 0);
+            *sure = other != 0 && !is_unresolved(s, other);
+        }
         return needed;
     }
     u64 defaulted = 0;

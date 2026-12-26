@@ -12129,7 +12129,8 @@ static void report_converted_by_deleted(Typer* t, u32 tok, const Expr& value, Qu
     const QualType held = (tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef ? canonical(s, tc.a) : canonical(s, to)) & ~kQualMask;
     const Type object = canonical_type(s, held);
     const Type from = canonical_type(s, value.type);
-    if (object.kind != TypeKind::Record || from.kind == TypeKind::Array || from.kind == TypeKind::Function) return;
+    // (A template's constructor is not reported: see report_deleted_constructor.)
+    if (object.kind != TypeKind::Record || object.d != 0 || from.kind == TypeKind::Array || from.kind == TypeKind::Function) return;
     bool derived = false;
     Why why = Why::None;
     if (from.kind == TypeKind::Record && (tag_key(s, from.a) == tag_key(s, object.a) || !is_base_of(s, Entity{object.a, object.d}, Entity{from.a, from.d}, &derived, &why, 0) || derived)) return;

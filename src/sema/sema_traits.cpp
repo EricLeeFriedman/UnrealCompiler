@@ -3629,10 +3629,11 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
                 if (held & kClassUnknown) result = Answer::Unknown;
             }
             if (t.kind != TypeKind::Record) continue;
-            // (One that declares a move and no copy: its deleted copy is the best for a const object, before any constructor template.)
+            // (One that declares a move and no copy: its deleted copy is the best for a const object, before any constructor template.
+            // A mutable member is no const object: a template may copy it.)
             u32 part_facts = 0;
             Why part_why = Why::None;
-            if (class_facts(s, t.a, t.d, &part_facts, &part_why, 0) && (part_facts & kClassMoveNoCopy) && !(part_facts & kClassUnknown)) return Answer::No;
+            if (!mutable_field && class_facts(s, t.a, t.d, &part_facts, &part_why, 0) && (part_facts & kClassMoveNoCopy) && !(part_facts & kClassUnknown)) return Answer::No;
             QualType whole = type_record(s, t.a, t.d);
             // (A member of a union not copied trivially, and an anonymous union that holds one.)
             const bool anonymous = i >= base_count && (p->decls.data[t.a].flags & kDeclUnion) && p->decls.data[t.a].name == 0;

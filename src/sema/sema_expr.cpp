@@ -4329,9 +4329,27 @@ struct InnerExpansions {
 };
 UC_ASSERT_PLAIN_DATA(InnerExpansions);
 
+static u32 capture_end(Sema* s, u32 first);
+
 static void inner_expansions(Sema* s, u32 node, InnerExpansions* out, u32 depth) {
     const Parser* p = s->p;
     if (node == 0 || depth > 64) return;
+    // A requires-expression's own parameter packs, "requires (Args... args)": not the packs of
+    // an expansion around it.
+    if (p->nodes.data[node].kind == NodeKind::Requires) {
+        for (u32 param = p->nodes.data[node].ref, steps = 0; param != 0 && steps < 32; param = p->decls.data[param].next, ++steps) {
+            if (p->decls.data[param].kind != DeclKind::Param) break;
+            const DeclSyntax* sx = syntax_or_null(s, param);
+            if (!(p->decls.data[param].flags & kDeclPack) || sx == nullptr || sx->spec_first == 0) continue;
+            if (out->count == 8) {
+                out->overflow = true;
+                return;
+            }
+            out->first[out->count] = sx->spec_first;
+            out->end[out->count] = capture_end(s, sx->spec_first);
+            ++out->count;
+        }
+    }
     for (u32 child = p->nodes.data[node].first; child != 0; child = p->nodes.data[child].next) {
         const Node& c = p->nodes.data[child];
         u32 end = 0;
@@ -4437,15 +4455,21 @@ bool body_fold_use(Typer* t, u32 fold_node, FoldUse* out) {
     if (n.kind != NodeKind::Fold || n.first == 0) return false;
     u32 close = skip_group(s, n.tok, p->toks.count);
     if (close == 0) return false;
+    // The packs that one operand, from `first` to `end`, is expanded over.
+    const auto packs_of = [&](u32 operand, u32 first, u32 end) {
+        InnerExpansions inner = {};
+        inner_expansions(s, operand, &inner, 0);
+        return !inner.overflow && pack_use_between(t, first, end, &out->use, &inner);
+    };
     if (n.first == n.last) {
         out->pattern = n.first;
         out->left = tok_is(s, n.tok + 1, Tok::Ellipsis);
-        return pack_use_between(t, n.tok + 1, close, &out->use, nullptr);
+        return packs_of(n.first, n.tok + 1, close);
     }
     // Two operands: the one that names a pack is the pattern.
     u32 second = first_token(p, n.last, 0);
     if (second <= n.tok + 1 || second >= close) return false;
-    if (pack_use_between(t, n.tok + 1, second, &out->use, nullptr)) {
+    if (packs_of(n.first, n.tok + 1, second)) {
         out->pattern = n.first;
         out->first = n.last;
         return true;
@@ -4453,7 +4477,7 @@ bool body_fold_use(Typer* t, u32 fold_node, FoldUse* out) {
     out->pattern = n.last;
     out->first = n.first;
     out->left = true;
-    return pack_use_between(t, second, close, &out->use, nullptr);
+    return packs_of(n.last, second, close);
 }
 
 // Whether the name at `tok` is a "sizeof...(a)"'s, which an expansion does not step through.
@@ -22977,6 +23001,8 @@ int function_requires(Sema* s, u32 node, Env env) {
     } else {
         typer_begin(s, &t, fn);
     }
+    // (Inside an expansion, "(requires (Types t) { t + 1; } && ...)": typed apart for each element.)
+    t.pack_at = s->const_pack_at != 0 ? s->const_pack_at : s->emit_typer != nullptr ? s->emit_typer->pack_at : 0;
     return body_requires(&t, node);
 }
 

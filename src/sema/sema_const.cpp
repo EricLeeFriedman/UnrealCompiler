@@ -12287,7 +12287,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             // unless another is known not to hold.
             bool undecided = false;
             Why undecided_why = Why::Constraint;
-            if (e->frame != nullptr || (s->emit_typer != nullptr && s->emit_typer->lambda_count != 0)) {
+            if (e->frame != nullptr || s->pack_subs.count != 0 || (s->emit_typer != nullptr && s->emit_typer->lambda_count != 0)) {
                 // (Or in a lambda being generated.)
                 // In a constexpr function's body, run for a call: as its typer judges it, with
                 // the requires-expression's parameters and the function's names in scope.

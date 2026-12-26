@@ -2478,7 +2478,7 @@ static bool rest_not_made(Sema* s, QualType target, u32 from) {
 static Conv convert_braced_scalar(Sema* s, Expr one, QualType to) {
     for (u32 depth = 0; depth < 32 && one.is_list; ++depth) {
         if (one.list_count == 0) return conv_of(Rank::Exact);
-        if (one.list_count > 1) return conv_of(Rank::None);
+        if (one.list_count > 1) return conv_of(depth == 0 ? Rank::None : Rank::Unknown);  // (with braces around it, "{{1, 2}}", clang takes it)
         one = one.list_items != 0 ? Expr{s->list_items.data[one.list_items - 1]} : one.list_nested != 0 ? Expr{} : list_element(s, one);
     }
     return one.type == 0 || is_unresolved(s, one.type) || canonical_type(s, one.type).builtin == Builtin::Void ? conv_of(Rank::Unknown) : convert(s, one, to, true, false, 0);

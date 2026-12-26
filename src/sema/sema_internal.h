@@ -229,6 +229,7 @@ int function_template_constraint_order(Sema* s, u32 a, u32 b, u32 argc);
 bool function_templates_alike(Sema* s, u32 a, u32 b, u32 argc);
 // Whether two function templates are certainly as specialized as each other for a call with
 // `argc` arguments: each deducible from the other, and neither more constrained.
+bool matches_by_pack(Sema* s, u32 decl, u32 first, const TArg* binds, u32 count);
 bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc);
 // Whether function templates `a` and `b` look like two declarations of one template: in one
 // scope, with as many template parameters and function parameters, each one's parameter types

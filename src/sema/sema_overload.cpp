@@ -3697,6 +3697,7 @@ struct Candidate {
     QualType result;   // what it returns, 0 if that is not known
     u8 state;
     bool is_template;
+    u8 written;        // then: how many of its arguments the call writes, "f<int>(x)"
     bool reversed;     // an operator== tried with its operands swapped
     bool rewritten;    // an operator== that "!=" is rewritten to, beside operator!= (operator_fits alone tells)
     bool built_in;     // a built-in operator, `decl` 0: a candidate for operator_fits alone
@@ -4291,6 +4292,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
             c.tmpl = decl;
             c.tmpl_of_instance = inst != 0;
             c.tmpl_owner = inst;
+            c.written = static_cast<u8>(min_of<u32>(set->written_count, 255));
             inst = made;
             c.inst = made;
             deduced = true;
@@ -5565,6 +5567,13 @@ static bool converted_alike(const Candidate& a, const Candidate& b) {
     return alike;
 }
 
+// Whether what was deduced for a function template's parameters matches_by_pack.
+static bool deduced_by_pack(Sema* s, const Candidate& c) {
+    if (c.tmpl == 0 || c.inst == 0) return false;
+    const Inst in = s->insts.data[c.inst];
+    return in.tmpl == c.tmpl && matches_by_pack(s, c.tmpl, c.written, s->targs.data + in.first_bind, in.bind_count);
+}
+
 static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Candidate& b) {
     bool a_better = false;
     bool b_better = false;
@@ -5604,6 +5613,11 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
     // (Where an object is made "T x(s)" or "T{s}", a constructor before a conversion function of s's class, whichever is a template: as
     // cl.exe and clang-cl have it, CWG 2327.)
     if (a.loses_ties != b.loses_ties) return a.loses_ties ? 1 : -1;
+    // (One given "template <class...> struct Tup" for its "template <class> class TT" comes after one that is not, whichever is a template.)
+    if (a.is_template || b.is_template) {
+        const bool a_by_pack = deduced_by_pack(s, a);
+        if (a_by_pack != deduced_by_pack(s, b)) return a_by_pack ? 1 : -1;
+    }
     // A function that is not a template before one that is; of two templates, the more
     // specialized, where that can be told.
     if (a.is_template != b.is_template) return a.is_template ? 1 : -1;

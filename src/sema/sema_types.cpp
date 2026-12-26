@@ -1161,6 +1161,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::DeducedFromBraces: return "no return type is deduced from a braced list";
         case DiagCode::AutoDeducedDiffers: return "\"auto\" stands for another type here than in the declarator before";
         case DiagCode::ReturnTypesDiffer: return "this 'return' deduces another type than an earlier one does";
+        case DiagCode::MemberOfFunction: return "a function has no members; to use what it returns, call it";
         case DiagCode::MemberNotCalled: return "a member function is named and not called";
         case DiagCode::NotCaptured: return "a local variable is used in a lambda that does not capture it";
         case DiagCode::NoRange: return "there is no \"begin\" for a range-based for over this";

@@ -7829,6 +7829,15 @@ static void report_arrow_on_object(Typer* t, const Node& n, u32 depth) {
     }
 }
 
+// "f.x" of a function, which has no members: the "()" that calls it was left out.
+static void report_member_of_function(Typer* t, const Node& n, u32 depth) {
+    Sema* s = t->s;
+    if (!checked_here(t) || s->p->lang_c || n.first == 0 || s->p->nodes.data[n.first].kind != NodeKind::Name) return;
+    if (tok_at(s, n.tok).kind != Tok::Identifier || tok_at(s, n.tok).reserved != 0) return;
+    const Expr object = type_expr(t, n.first, depth + 1);
+    if (object.type != 0 && canonical_type(s, object.type).kind == TypeKind::Function) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberOfFunction);
+}
+
 // "a.f" of a member function that is not static, where no "(" calls it: "if (Items.IsEmpty)".
 static void report_uncalled_member(Typer* t, const Node& n, u32 decl) {
     Sema* s = t->s;
@@ -8031,6 +8040,7 @@ not_swizzle:
     u32 written_less = 0;
     if (!member_decl(t, n, &decl, &inst, &quals, &category, depth, &written_less)) {
         report_arrow_on_object(t, n, depth);
+        report_member_of_function(t, n, depth);
         return unknown();
     }
     const Decl& d = s->p->decls.data[decl];

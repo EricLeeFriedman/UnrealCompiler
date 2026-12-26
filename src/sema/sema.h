@@ -610,6 +610,7 @@ enum class DiagCode : u16 {
     UnexpandedPack,
     VariableArrayInitialized,
     MissingNoexcept,
+    MemberOfFunction,  // "f.x"
     MemberNotCalled,
     NoValueReturned,
     FieldWithoutObject,

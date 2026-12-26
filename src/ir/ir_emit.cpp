@@ -693,6 +693,7 @@ struct Emit {
     u32 captured_count;    //   address of the variable (or of the closure's copy of it)
     u32 scanned[kMaxLambdaDepth];  // while a lambda's captures are looked for: the lambdas inside it whose bodies are gone through
     u32 scanned_count;
+    u32 this_named;                // the token where names_this found the first use of "this"
     bool scans_dependent;          // (and what is gone through depends on an "auto" parameter of one of them)
     const ClosureCall* closure;  // set for one call: it is of a closure, not of a declared function
     u32 guards;                  // how many static locals of the function are made the first time through
@@ -30531,6 +30532,19 @@ bool overloads_need_this(Emit* e, u32 named, bool qualified) {
     return false;
 }
 
+// Whether a static one is in that set.
+static bool overloads_have_static(Sema* s, u32 named) {
+    const Parser* p = s->p;
+    const Decl& first = p->decls.data[named];
+    for (u32 x = named; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != first.scope || d.name != first.name || (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate)) continue;
+        const u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
+        if (fn != 0 && has_specifier(s, member_declaration(s, fn, 0), Kw::static_)) return true;
+    }
+    return false;
+}
+
 // Whether the call at `node` of the member function name `named` needs "this",
 // [expr.prim.lambda.capture]/7: where no argument's type depends on the lambda's own parameters,
 // as the function chosen does; where one does, as any function it might choose.
@@ -30558,6 +30572,11 @@ bool call_needs_this(Emit* e, u32 node, u32 named) {
 
 bool lambda_body_names_this(Emit* e, u32 lambda, u32 depth);
 
+static bool this_named_at(Emit* e, u32 tok) {
+    e->this_named = tok;
+    return true;
+}
+
 // Whether the tree at `node` names "this", or a member of the class that is not static by its
 // name ("m" is "this->m", "Base::f()" is "this->Base::f()").
 bool names_this(Emit* e, u32 node, u32 depth) {
@@ -30566,7 +30585,7 @@ bool names_this(Emit* e, u32 node, u32 depth) {
     if (node == 0 || depth > kTreeDepth) return node != 0;
     node = past_case_labels(p, node);
     const Node& n = p->nodes.data[node];
-    if (n.kind == NodeKind::This) return true;
+    if (n.kind == NodeKind::This) return this_named_at(e, n.tok);
     // (An operand that is not evaluated captures nothing: that of "sizeof", "alignof", "noexcept",
     // and of "typeid" but where it is a glvalue of a class that may be polymorphic.)
     if (n.kind == NodeKind::Sizeof || n.kind == NodeKind::Alignof || n.kind == NodeKind::Noexcept) return false;
@@ -30579,9 +30598,18 @@ bool names_this(Emit* e, u32 node, u32 depth) {
         u32 callee_inst = 0;
         if (callee == 0 && !body_name(&e->typer, n.first, &callee, &callee_inst)) callee = 0;
         if (callee != 0 && member_function_name(p, callee)) {
-            bool needs = call_needs_this(e, node, callee);
-            for (u32 arg = p->nodes.data[n.first].next; arg != 0 && !needs; arg = p->nodes.data[arg].next) needs = names_this(e, arg, depth + 1);
-            return needs;
+            const bool needs = call_needs_this(e, node, callee);
+            const u32 name = p->nodes.data[n.first].tok;
+            // (Beside a static one the function, and with it "this", is known after the arguments.)
+            const bool after = needs && overloads_have_static(s, callee);
+            if (needs && !after) return this_named_at(e, name);
+            for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
+                if (names_this(e, arg, depth + 1)) return true;
+            }
+            if (!needs) return false;
+            u32 open = name;
+            while (open < name + 64 && !tok_is(s, open, Tok::LParen)) ++open;
+            return this_named_at(e, tok_is(s, open, Tok::LParen) ? skip_group(s, open, p->toks.count) - 1 : name);
         }
     }
     // (A name the parser found nothing for, "SuperType::GetPathName" of a base that is a
@@ -30592,8 +30620,8 @@ bool names_this(Emit* e, u32 node, u32 depth) {
     if (n.kind == NodeKind::Name && named != 0) {
         const Decl& d = p->decls.data[named];
         bool member = p->scopes.data[d.scope].kind == ScopeKind::Class && !(d.flags & kDeclFriend);
-        if (member && (d.kind == DeclKind::Field || d.kind == DeclKind::Property)) return true;
-        if (member_function_name(p, named) && overloads_need_this(e, named, tok_is(s, n.tok - 1, Tok::ColonColon))) return true;
+        if (member && (d.kind == DeclKind::Field || d.kind == DeclKind::Property)) return this_named_at(e, n.tok);
+        if (member_function_name(p, named) && overloads_need_this(e, named, tok_is(s, n.tok - 1, Tok::ColonColon))) return this_named_at(e, n.tok);
     }
     if (n.kind == NodeKind::DeclStmt) {
         for (u32 decl = n.ref; decl < n.extra; ++decl) {
@@ -30610,17 +30638,17 @@ bool names_this(Emit* e, u32 node, u32 depth) {
             if (nesting == 0 && kind == Tok::RSquare) break;
             if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) ++nesting;
             if (kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare) --nesting;
-            if (kw_at(s, tok) == Kw::this_) return true;
+            if (kw_at(s, tok) == Kw::this_) return this_named_at(e, tok);
             // (Not a member named of another object, "Local.Get()".)
             bool of_other = tok_is(s, tok - 1, Tok::Period) || tok_is(s, tok - 1, Tok::Arrow) || tok_is(s, tok - 1, Tok::ColonColon);
             u32 ref = kind == Tok::Identifier && !of_other ? p->tok_ref.data[tok] : 0;
             if (ref == 0) continue;
             const Decl& d = p->decls.data[ref];
             bool member = p->scopes.data[d.scope].kind == ScopeKind::Class && !(d.flags & kDeclFriend);
-            if (member && (d.kind == DeclKind::Field || d.kind == DeclKind::Property)) return true;
+            if (member && (d.kind == DeclKind::Field || d.kind == DeclKind::Property)) return this_named_at(e, tok);
             if (member && (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate)) {
                 u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : ref;
-                if (fn != 0 && !has_specifier(s, member_declaration(s, fn, 0), Kw::static_)) return true;
+                if (fn != 0 && !has_specifier(s, member_declaration(s, fn, 0), Kw::static_)) return this_named_at(e, tok);
             }
         }
     }
@@ -30644,6 +30672,28 @@ bool lambda_body_names_this(Emit* e, u32 lambda, u32 depth) {
     return names;
 }
 
+// How many of the captures of a lambda, from `first` on, come before "this", used at token
+// `named`: those listed before it, or first used before it in the body. As clang has them: each
+// is captured where it is used, but a constant only once the whole expression is read.
+static u32 captures_before_this(Emit* e, u32 lambda, u32 first, u32 listed, u32 named) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const u32 begin = p->nodes.data[lambda].tok;
+    const u32 body = p->nodes.data[p->nodes.data[lambda].last].tok;
+    const u32 all = e->m->captures.count - first;
+    const bool in_list = named < body;
+    for (u32 i = in_list ? 0 : listed; i < (in_list ? listed : all); ++i) {
+        const u32 decl = e->m->captures.data[first + i].decl;
+        u32 at = in_list ? begin : body;
+        while (at < named && p->tok_ref.data[at] != decl) ++at;
+        if (at >= named) return i;
+        if (in_list || !is_local_constant(e, decl)) continue;
+        while (at < named && !tok_is(s, at, Tok::Semi)) ++at;
+        if (at >= named) return i;
+    }
+    return in_list ? listed : all;
+}
+
 // Whether the lambda at `lambda` captures "this": written in its captures ("this", "*this"),
 // or by its default capture where its body names it.
 bool lambda_uses_this(Emit* e, u32 lambda) {
@@ -30657,8 +30707,9 @@ bool lambda_uses_this(Emit* e, u32 lambda) {
         if (depth == 0 && kind == Tok::RSquare) break;
         if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) ++depth;
         if (kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare) --depth;
-        if (depth == 0 && kw_at(s, tok) == Kw::this_) return true;
         bool first = tok == ln.tok + 1 || tok_is(s, tok - 1, Tok::Comma);
+        // (Not "[p = this]", a capture of its own.)
+        if (depth == 0 && kw_at(s, tok) == Kw::this_ && (first || (tok_is(s, tok - 1, Tok::Star) && (tok == ln.tok + 2 || tok_is(s, tok - 2, Tok::Comma))))) return this_named_at(e, tok);
         if (depth == 0 && first && (kind == Tok::Equal || kind == Tok::Amp) && (tok_is(s, tok + 1, Tok::Comma) || tok_is(s, tok + 1, Tok::RSquare))) defaulted = true;
     }
     // (And, with a default capture, a lambda inside it that names it: its body is looked in too.)
@@ -30721,6 +30772,7 @@ i32 lambda_info(Emit* e, u32 lambda) {
     info.bind = bind;
     info.first_capture = m->captures.count;
     list_captures(e, lambda, lambda, info.first_capture, 0);
+    const u32 listed = m->captures.count - info.first_capture;
     find_captures(e, lambda, ln.last, info.first_capture, 0);
     if (e->why != nullptr) return -1;
     info.capture_count = m->captures.count - info.first_capture;
@@ -30731,7 +30783,16 @@ i32 lambda_info(Emit* e, u32 lambda) {
     u32 required = 1;
     info.this_offset = kNoThis;
     bool this_placed = false;
+    const bool uses_this = !copy_this && e->this_class != 0 && lambda_uses_this(e, lambda);
+    const u32 before_this = uses_this ? captures_before_this(e, lambda, info.first_capture, listed, e->this_named) : 0;
     for (u32 i = 0; i <= info.capture_count; ++i) {
+        if (uses_this && i == before_this) {
+            info.size = (info.size + 7) / 8 * 8;
+            info.this_offset = info.size;
+            info.size += 8;
+            if (info.align < 8) info.align = 8;
+            info.this_class = e->this_class;
+        }
         if (copy_this && !this_placed && (i == this_slot || i == info.capture_count)) {
             u32 held_align = this_align > 1 ? this_align : 1;
             info.size = (info.size + held_align - 1) / held_align * held_align;
@@ -30815,13 +30876,6 @@ i32 lambda_info(Emit* e, u32 lambda) {
         c->offset = info.size;
         info.size += size;
         if (align > info.align) info.align = align;
-    }
-    if (!copy_this && e->this_class != 0 && lambda_uses_this(e, lambda)) {
-        info.size = (info.size + 7) / 8 * 8;
-        info.this_offset = info.size;
-        info.size += 8;
-        if (info.align < 8) info.align = 8;
-        info.this_class = e->this_class;
     }
     info.size = (info.size + info.align - 1) / info.align * info.align;
     if (info.size == 0) info.size = 1;

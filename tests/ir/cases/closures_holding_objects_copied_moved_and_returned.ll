@@ -57,9 +57,9 @@ L0:
   %this.addr = alloca ptr, align 8
   %v44 = alloca ptr, align 8
   %v45 = alloca i32, align 4
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 8
   store ptr %c0, ptr %v44, align 8
-  %this.at = getelementptr inbounds i8, ptr %closure, i64 8
+  %this.at = getelementptr inbounds i8, ptr %closure, i64 0
   %this = load ptr, ptr %this.at, align 8
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v45, align 4
@@ -78,11 +78,11 @@ define linkonce_odr dso_local void @"?maker@Widget@@QEAA@XZ"(ptr %this, ptr sret
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = call ptr @"??0T@@QEAA@AEBU0@@Z"(ptr %ret, ptr %t0)
-  %t2 = load ptr, ptr %this.addr, align 8
-  %t3 = getelementptr inbounds i8, ptr %ret, i64 8
-  store ptr %t2, ptr %t3, align 8
+  %t0 = getelementptr inbounds i8, ptr %ret, i64 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  %t2 = call ptr @"??0T@@QEAA@AEBU0@@Z"(ptr %t0, ptr %t1)
+  %t3 = load ptr, ptr %this.addr, align 8
+  store ptr %t3, ptr %ret, align 8
   ret void
 }
 
@@ -164,23 +164,24 @@ L0:
   store i32 5, ptr %t10, align 4
   %t11 = call i32 @"lambda.3"(ptr %v53, i32 2)
   call void @"?put@@YAXH@Z"(i32 %t11)
-  call void @"??1T@@QEAA@XZ"(ptr %v53)
+  %t12 = getelementptr inbounds i8, ptr %v53, i64 8
+  call void @"??1T@@QEAA@XZ"(ptr %t12)
   call void @"??1T@@QEAA@XZ"(ptr %v52)
   store i32 4, ptr %v54, align 4
-  %t12 = load i32, ptr %v54, align 4
-  store i32 %t12, ptr %v55, align 4
-  %t13 = getelementptr inbounds i8, ptr %v55, i64 4
-  %t14 = call ptr @"??0T@@QEAA@H@Z"(ptr %t13, i32 4)
+  %t13 = load i32, ptr %v54, align 4
+  store i32 %t13, ptr %v55, align 4
+  %t14 = getelementptr inbounds i8, ptr %v55, i64 4
+  %t15 = call ptr @"??0T@@QEAA@H@Z"(ptr %t14, i32 4)
   call void @"lambda.1"(ptr %v55, ptr sret([8 x i8]) align 4 %v57)
-  %t15 = call i32 @"lambda.2"(ptr %v57)
-  call void @"?put@@YAXH@Z"(i32 %t15)
-  %t16 = getelementptr inbounds i8, ptr %v57, i64 4
-  call void @"??1T@@QEAA@XZ"(ptr %t16)
-  %t17 = getelementptr inbounds i8, ptr %v55, i64 4
+  %t16 = call i32 @"lambda.2"(ptr %v57)
+  call void @"?put@@YAXH@Z"(i32 %t16)
+  %t17 = getelementptr inbounds i8, ptr %v57, i64 4
   call void @"??1T@@QEAA@XZ"(ptr %t17)
+  %t18 = getelementptr inbounds i8, ptr %v55, i64 4
+  call void @"??1T@@QEAA@XZ"(ptr %t18)
   call void @"?put@@YAXH@Z"(i32 999)
-  %t18 = call i32 @"?digest@@YAHXZ"()
-  ret i32 %t18
+  %t19 = call i32 @"?digest@@YAHXZ"()
+  ret i32 %t19
 }
 
 define linkonce_odr dso_local ptr @"??0T@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {

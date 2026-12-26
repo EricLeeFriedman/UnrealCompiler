@@ -152,10 +152,10 @@ define internal void @"lambda.0"(ptr %closure) {
 L0:
   %this.addr = alloca ptr, align 8
   %v40 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 8
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v40, align 8
-  %this.at = getelementptr inbounds i8, ptr %closure, i64 8
+  %this.at = getelementptr inbounds i8, ptr %closure, i64 0
   %this = load ptr, ptr %this.at, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = zext i1 true to i32
@@ -174,10 +174,10 @@ L0:
   %v40 = alloca i32, align 4
   store ptr %this, ptr %this.addr, align 8
   store i32 0, ptr %v40, align 4
-  store ptr %v40, ptr %m0, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = getelementptr inbounds i8, ptr %m0, i64 8
-  store ptr %t0, ptr %t1, align 8
+  %t0 = getelementptr inbounds i8, ptr %m0, i64 8
+  store ptr %v40, ptr %t0, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  store ptr %t1, ptr %m0, align 8
   call void @"lambda.0"(ptr %m0)
   %t2 = load i32, ptr %v40, align 4
   ret i32 %t2

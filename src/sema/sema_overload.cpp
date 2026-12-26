@@ -1419,7 +1419,11 @@ static Giver class_giver(Sema* s, const Expr& arg, QualType to, bool made, bool 
     }
     if (one == Giver::None && constructor_conversion(s, arg, wt, depth) != Rank::None) {
         // (Beside a constructor that takes it the function may still be the better, "operator const A&()" before "template <class T> A(T)".)
-        if (made || explicit_too || depth != 0 || s->makers_judged) return Giver::Untold;
+        if (made || explicit_too || depth != 0) return Giver::Untold;
+        if (s->makers_judged) {
+            ++s->copied_cut;  // (not told within: not to be kept)
+            return Giver::Untold;
+        }
         s->makers_judged = true;
         const OverloadResult best_way = resolve_constructor(s, wanted & ~kQualMask, &arg, 1, true, false);
         s->makers_judged = false;
@@ -4089,17 +4093,12 @@ static bool unequal_beside(Sema* s, u32 equal, u32 inst, const Expr* object) {
     return beside;
 }
 
-// The class of parameter type `param`, an object of it or a reference to one, where `arg`, of no class or of one with no conversion
-// function, is made one by a constructor that the class declares itself; 0 where it is none, or may inherit the one that is meant.
+// The class of parameter type `param`, an object of it or a reference to one, where `arg`, of no class or of one that converts to none
+// of that class, is made one by a constructor that the class declares itself; 0 where it is none, or may inherit the one that is meant.
 static QualType made_by_constructor_of(Sema* s, const Expr& arg, QualType param) {
     if (arg.type == 0 || arg.is_list || is_unresolved(s, arg.type) || is_unresolved(s, param)) return 0;
     const Type from = canonical_type(s, arg.type);
     if (from.kind == TypeKind::Closure) return 0;
-    if (from.kind == TypeKind::Record) {
-        ConversionFound found[kConversionsKept] = {};
-        u32 count = 0;
-        if (!all_conversion_functions(s, Entity{from.a, from.d}, false, found, &count) || count != 0) return 0;
-    }
     Type to = canonical_type(s, param);
     QualType held = canonical(s, param);
     if (to.kind == TypeKind::LValueRef || to.kind == TypeKind::RValueRef) {
@@ -4110,6 +4109,16 @@ static QualType made_by_constructor_of(Sema* s, const Expr& arg, QualType param)
     u32 env = 0;
     Why why = Why::None;
     if (to.kind != TypeKind::Record || !class_pattern(s, to.a, to.d, &def, &env, &why) || inherits_constructors(s, def)) return 0;
+    if (from.kind == TypeKind::Record) {
+        ConversionFound found[kConversionsKept] = {};
+        u32 count = 0;
+        if (!all_conversion_functions(s, Entity{from.a, from.d}, false, found, &count)) return 0;
+        for (u32 i = 0; i < count; ++i) {
+            const Type gives = canonical_type(s, found[i].target);
+            const Type given = gives.kind == TypeKind::LValueRef || gives.kind == TypeKind::RValueRef ? canonical_type(s, gives.a) : gives;
+            if (given.kind == TypeKind::Record && ((given.a == to.a && given.d == to.d) || base_distance(s, Entity{given.a, given.d}, Entity{to.a, to.d}, 0) != -1)) return 0;
+        }
+    }
     return held & ~kQualMask;
 }
 
@@ -5538,7 +5547,10 @@ static int nearer_conversion(Sema* s, QualType a, QualType b) {
 int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
     const int order = compare_candidates_as_functions(s, a, b);
     if (order == 0 && a.rewritten != b.rewritten && converted_alike(a, b)) return a.rewritten ? 1 : -1;
-    return order != 0 ? order : inheriting_constructor_order(s, a, b);
+    if (order != 0) return order;
+    // (A conversion function beside a constructor the class inherits: as beside any that is not its own, in clang-cl.)
+    if ((a.implicit == kImplicitConversion && b.inherited) || (b.implicit == kImplicitConversion && a.inherited)) return b.inherited ? -1 : 1;
+    return inheriting_constructor_order(s, a, b);
 }
 
 // Whether neither of two candidates converts an argument better than the other.
@@ -5792,6 +5804,9 @@ static bool made_apart(Sema* s, const Candidate& a, u32 i, const Candidate& b, u
     bool y_base = true;
     Why why = Why::None;
     if (!is_base_of(s, ex, ey, &x_base, &why, 0) || !is_base_of(s, ey, ex, &y_base, &why, 0)) return false;
+    // (Made by a constructor of the one's own: not one that the other class inherits, unless from there.)
+    if (a.conv[i].maker_class == x && b.conv[j].maker_class == 0 && !x_base) return true;
+    if (b.conv[j].maker_class == y && a.conv[i].maker_class == 0 && !y_base) return true;
     // (One told to be by a conversion function that gives a class, and one to a class derived from that: by another.)
     return (x_base && a.conv[i].user_fn != 0 && b.conv[j].user_fn == 0) || (y_base && b.conv[j].user_fn != 0 && a.conv[i].user_fn == 0) || (!x_base && !y_base);
 }
@@ -8071,6 +8086,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         }
     }
     // The base's constructors it inherits: all but the ones that copy or move the base.
+    const u32 own_count = set.list.count;
     for (u32 level = 0; level < levels; ++level) {
         u32 base_env = bases[level].env;
         QualType base_self = bases[level].self;
@@ -8139,6 +8155,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             }
         }
     }
+    for (u32 i = own_count; i < set.list.count; ++i) set.list.data[i].inherited = true;
     // The constructors the class is given.
     QualType nothing = type_builtin(s, Builtin::Void);
     if (!any_declared && argc == 0) {

@@ -18221,7 +18221,13 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                         OverloadResult as_member = resolve_call(s, t->function, own, kNameOperatorSubscript, own_inst, &object, &index, 1, false, nullptr, 0);
                         if (as_member.kind == Overload::Chosen) r = as_member;
                     }
-                    if (r.kind == Overload::Chosen) {
+                    // (None of them takes the index, and a conversion function makes the object a pointer: "[]" is the built-in one.)
+                    Expr through = {};
+                    if (r.kind == Overload::None && !t->in_template && class_operand_conversion(s, object, false, &through, OperandWanted{0, true, false}) == 1 && through.type != 0 &&
+                        canonical_type(s, through.type).kind == TypeKind::Pointer) {
+                        s->callees.remove(node_key(t, node));
+                        has_own = Found::No;
+                    } else if (r.kind == Overload::Chosen) {
                         judge_result(t, r);
                         note_callee(s, node_key(t, node), r.decl, r.inst);
                     } else {
@@ -18231,9 +18237,11 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     // conversion function makes it a pointer for the built-in one. view_interface's
                     // "template <random_access_range R = D> operator[]" of a view that is none.)
                     Expr pointer = {};
+                    if (has_own != Found::No) {
                     if (operators_tied(t, r) && class_operand_conversion(s, object, false, &pointer, OperandWanted{0, true, false}) == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
                     if (r.kind == Overload::None && t->judging && class_operand_conversion(s, object, false, &pointer, OperandWanted{0, true, false}) == 0) t->invalid = true;
                     return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : quick.type != 0 ? quick : unknown();
+                    }
                 }
                 // A class with no operator[] of its own: "[]" is built in, of what its one
                 // conversion function to a pointer gives, "operator T*()" (rcScopedDelete).

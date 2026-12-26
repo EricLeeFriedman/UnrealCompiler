@@ -19018,7 +19018,8 @@ bool takes_elided(Emit* e, u32 item, QualType type) {
     if (from == to) return false;
     u64 offset = 0;
     bool down = false;
-    if (class_offset(s, from, to, &offset, &down)) return false;
+    // (An object of a base of the class is its base's initializer, "D d[] = {B{}, 1}".)
+    if (class_offset(s, from, to, &offset, &down) && !down) return false;
     u32 converter_inst = 0;
     return class_conversion_to(s, from, to, &converter_inst, false) == 0;
 }

@@ -795,6 +795,15 @@ OTHER_ABI = {
     "CodeGenCXX/DynArrayInit.cpp", "SemaCXX/warn-new-overaligned-2.cpp", "SemaCXX/warn-new-overaligned-3.cpp",
 }
 
+# clang's tests that are not counted for another reason, each with it.
+NOT_COUNTED = {
+    "Parser/if-scope-c90.c": "needs -std=c90, a mode clang-cl does not have",
+    # "__assume(a != 0)" with no semicolon under _MSC_VER: clang-cl says "expected ';' after expression".
+    "CodeGen/builtin-assume.c": "clang-cl rejects it",
+    # Its only "expected-no-diagnostics" is in a comment inside "#ifdef _MSC_VER"; the error it expects is one we give.
+    "SemaCXX/builtins.cpp": "it expects an error for Windows too",
+}
+
 # (What a RUN line asks for that we do not have: another language or target, Apple's blocks and clang's other
 # extensions off by default, and runs that do something else than compile.)
 UNSUPPORTED_MODE = re.compile(r"-x\s*(objective|cl|cuda|hip|hlsl)|-fobjc|-cl-std|-fopenmp|-fsycl|-fcuda|-emit-|-ast-|-fmodules|-triple\s+(?!x86_64|i[3-6]86)"
@@ -862,6 +871,8 @@ def compiles_as_cxx(run, path):
 def run_verify_test(args, relative):
     if relative in OTHER_ABI:
         return "not-counted", "clang rejects it for Windows"
+    if relative in NOT_COUNTED:
+        return "not-counted", NOT_COUNTED[relative]
     path = os.path.join(args.cache, CLANG_TEST, relative)
     text = open(path, encoding="utf-8", errors="replace").read()
     runs = [r for r in run_lines(text) if "%clang_cc1" in r and "-verify" in r and "|" not in r and not r.strip().startswith("not ")]
@@ -938,6 +949,8 @@ def expects_an_error(text, prefixes):
 def run_accept_test(args, relative):
     if relative in OTHER_ABI:
         return "not-counted", "clang rejects it for Windows"
+    if relative in NOT_COUNTED:
+        return "not-counted", NOT_COUNTED[relative]
     path = os.path.join(args.cache, CLANG_TEST, relative)
     text = open(path, encoding="utf-8", errors="replace").read()
     if "expected-no-diagnostics" not in text:
@@ -1027,6 +1040,8 @@ def valid_tests(cache):
 def run_valid_test(args, relative):
     if relative in OTHER_ABI:
         return "not-counted", "clang rejects it for Windows"
+    if relative in NOT_COUNTED:
+        return "not-counted", NOT_COUNTED[relative]
     path = os.path.join(args.cache, CLANG_TEST, relative)
     text = open(path, encoding="utf-8", errors="replace").read()
     if "expected-error" in text or "-verify" in text:

@@ -13787,12 +13787,20 @@ static bool no_function_fits(Typer* t, QualType type, u32 node) {
     return true;
 }
 
+static void report_invalid_list(Sema* s, Typer* t, QualType type, u32 list, u32 depth);
 // "int& r = {5};", "Agg& r = {1, 2};": a reference to what is not const is bound to the one object in the braces, of its class or of one
 // derived from it. Of anything else they make a temporary, which it cannot be bound to ([dcl.init.list]/3.10).
 static void report_list_for_reference(Typer* t, QualType referred, u32 list) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (is_unresolved(s, referred) || (canonical(s, referred) & kQualConst)) return;
+    // (An array is const as its elements are.)
+    QualType held_by = referred;
+    while (!is_unresolved(s, held_by) && canonical_type(s, held_by).kind == TypeKind::Array) held_by = canonical_type(s, held_by).a;
+    if (is_unresolved(s, held_by)) return;
+    if (canonical(s, held_by) & kQualConst) {
+        if (held_by != referred) report_invalid_list(s, t, referred, list, 0);
+        return;
+    }
     const u32 only = p->nodes.data[list].first;
     if (only != 0 && p->nodes.data[only].kind == NodeKind::Pack) return;
     if (only != 0 && p->nodes.data[only].next == 0 && p->nodes.data[only].kind != NodeKind::InitList && p->nodes.data[only].kind != NodeKind::Designator) {
@@ -14189,7 +14197,6 @@ static void report_braces_for_hidden(Sema* s, QualType type, u32 first) {
 }
 
 // What a list in braces for a parameter or variable of type `type` makes: what a reference to const or an rvalue reference is bound to.
-static QualType made_for(Sema* s, QualType type) {
     const Type c = canonical_type(s, type);
     return c.kind == TypeKind::RValueRef || (c.kind == TypeKind::LValueRef && (canonical(s, c.a) & kQualConst)) ? c.a : type;
 }

@@ -4825,7 +4825,16 @@ void associate_type(Sema* s, Associated* a, QualType type, u32 depth) {
             // written in tells where that is. (One whose place is not known adds none.)
             const u64* fn = s->lambda_functions.find(c.a);
             u32 written_in = fn != nullptr ? static_cast<u32>(*fn & 0xFFFFFFFFu) : 0;
-            if (written_in == 0) break;
+            if (written_in == 0) {
+                // (One in a template's parameters, "template <char C = f([] {})>": from the scope its captures are in.)
+                for (u32 scope = 1; scope < p->scopes.count; ++scope) {
+                    const u32* lambda = p->lambda_scopes.find(scope);
+                    if (lambda == nullptr || *lambda != c.a) continue;
+                    associate_namespace(p, a, scope);
+                    break;
+                }
+                break;
+            }
             u32 sc = p->decls.data[written_in].scope;
             associate_namespace(p, a, sc);
             break;

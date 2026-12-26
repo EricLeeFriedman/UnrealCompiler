@@ -1902,7 +1902,15 @@ bool parse_lambda(Parser* p) {
                 // is not marked kScopeOfLambda, as it holds what the captures declare.)
                 p->lambda_scopes.put(p->scope, made);
             }
+            // (A declaration in the body claims no template head still open around the lambda: one in a default argument
+            // of a template's parameter, "template <class = int> void f(int = [] { static int i; return i; }());".)
+            const u32 saved_first = p->head_first;
+            const u32 saved_count = p->head_count;
+            p->head_first += p->head_count;
+            p->head_count = 0;
             ok = parse_compound_statement(p);
+            p->head_first = saved_first;
+            p->head_count = saved_count;
             node_add(p, made, p->node);
         }
     }

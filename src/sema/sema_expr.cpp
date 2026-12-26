@@ -7949,7 +7949,7 @@ struct CallCandidates {
 };
 UC_ASSERT_PLAIN_DATA(CallCandidates);
 
-// Adds the closures class `cls` derives from and its own operator()s to `set`, the closures first, and those of the bases whose operator()
+// Adds the closures class `cls` derives from and its own operator()s to `set`, and those of the bases whose operator()
 // it has too: by "using Base::operator();", or as its only base where it has none of its own. "struct V<H, T...> : H, V<T...>
 // { using H::operator(); using V<T...>::operator(); }" has those of all the lambdas.
 static void add_call_candidates(Sema* s, Entity cls, u32 depth, CallCandidates* set) {
@@ -7964,16 +7964,10 @@ static void add_call_candidates(Sema* s, Entity cls, u32 depth, CallCandidates* 
         return;
     }
     if (base_count == 0 && depth == 0) return;  // (as most classes are: nothing below is asked of the answer)
-    for (u32 i = 0; i < base_count; ++i) {
-        if (bases[i].decl != 0) continue;
-        if (set->count == 64) {
-            set->unsure = true;
-            return;
-        }
-        set->list[set->count++].closure = bases[i].inst;
-        ++set->closures;
-    }
     bool any = false;
+    // (Closure bases that a using-declaration names, "using F::operator();": the others' are hidden by it.)
+    QualType named_closures[8] = {};
+    u32 named_count = 0;
     bool all_bases = false;
     u32 followed[8] = {};
     u32 followed_count = 0;
@@ -8003,6 +7997,7 @@ static void add_call_candidates(Sema* s, Entity cls, u32 depth, CallCandidates* 
             continue;
         }
         const Type c = canonical_type(s, named);
+        if (c.kind == TypeKind::Closure && named_count < 8) named_closures[named_count++] = canonical(s, named) & ~kQualMask;
         if (c.kind != TypeKind::Record) continue;
         if (followed_count == 8) {
             set->unsure = true;
@@ -8018,6 +8013,23 @@ static void add_call_candidates(Sema* s, Entity cls, u32 depth, CallCandidates* 
         }
     }
     if (!any && base_count == 1) all_bases = true;
+    // (Asked again: looking into the class may have moved them.)
+    if (!class_bases(s, def, env, &bases, &base_count, &why)) {
+        set->unsure = true;
+        return;
+    }
+    for (u32 i = 0; i < base_count; ++i) {
+        if (bases[i].decl != 0) continue;
+        bool hidden = any && !all_bases;
+        for (u32 k = 0; k < named_count && hidden; ++k) hidden = named_closures[k] != (canonical(s, bases[i].inst) & ~kQualMask);
+        if (hidden) continue;
+        if (set->count == 64) {
+            set->unsure = true;
+            return;
+        }
+        set->list[set->count++].closure = bases[i].inst;
+        ++set->closures;
+    }
     for (u32 i = 0; i < (all_bases ? base_count : followed_count); ++i) {
         // (Asked again each time: looking into a base may move them.)
         if (!class_bases(s, def, env, &bases, &base_count, &why)) {
@@ -8048,7 +8060,13 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
     Expr* args = full + 1;
     u32 at = 0;
     for (u32 arg = p->nodes.data[callee].next; arg != 0; arg = p->nodes.data[arg].next) {
-        if (p->nodes.data[arg].kind == NodeKind::InitList || !typed_arguments(t, arg, args, &at, depth)) return unknown();
+        // (A braced list, "f({})", where one function is named: its parameter takes it.)
+        if (p->nodes.data[arg].kind == NodeKind::InitList) {
+            if (set.count != 1 || at >= argc) return unknown();
+            args[at++] = Expr{};
+        } else if (!typed_arguments(t, arg, args, &at, depth)) {
+            return unknown();
+        }
     }
     if (at != argc) return unknown();
     u32 best = ~0u;
@@ -8074,6 +8092,7 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
         bool viable = true;
         for (u32 k = 0; k < count && viable; ++k) {
             QualType param = s->type_lists.data[ft.b + k];
+            if (k >= takes && given[k].type == 0) continue;  // (the braced list)
             int converts = expr_converts(s, given[k], param);
             if (converts < 0) return unknown();
             viable = converts == 1;
@@ -16736,6 +16755,10 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
         QualType fa = closure_function_type(s, ta);
         QualType fb = closure_function_type(s, tb);
         if (fa != 0 && fb != 0 && canonical(s, fa) == canonical(s, fb)) return prvalue(type_pointer(s, canonical(s, fa) & ~kQualMask));
+        // (Beside a generic one, whose conversion is a template, what the other is: "c ? [](auto) {} : [](int) {}".)
+        if ((fa == 0) != (fb == 0) && lambda_captures_nothing(s, ca.a) && lambda_captures_nothing(s, cb.a) && lambda_generic(s, (fa == 0 ? ca : cb).a, (fa == 0 ? ca : cb).d) == 1) {
+            return prvalue(type_pointer(s, canonical(s, fa == 0 ? fb : fa) & ~kQualMask));
+        }
         // (One that captures becomes nothing else.)
         if (!lambda_captures_nothing(s, ca.a) || !lambda_captures_nothing(s, cb.a)) *invalid = true;
         return unknown();

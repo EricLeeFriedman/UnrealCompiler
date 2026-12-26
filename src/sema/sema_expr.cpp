@@ -13722,6 +13722,12 @@ static void report_ambiguous_constructor(Sema* s, Typer* t, u32 tok, const Overl
     sema_report(s, tok, DiagSeverity::Error, DiagCode::AmbiguousConstructor);
 }
 
+// An object made of the list in braces at `list` in "T x = {a};", "return {a};" or a list around it, where the constructor chosen is explicit.
+static void report_explicit_constructor(Sema* s, Typer* t, u32 list, const OverloadResult& r) {
+    if (r.kind != Overload::Chosen || r.implicit != kImplicitNone || r.decl == 0 || s->p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    if (constructor_is_explicit(s, r.decl, r.inst) == 1) sema_report(s, s->p->nodes.data[list].tok, DiagSeverity::Error, DiagCode::ExplicitInCopyList);
+}
+
 // A variable made by a constructor that is declared "= delete": an error, where the class's constructors
 // were all looked at and the best is that one, in code as written. (Not a copy or move constructor, "S x(S());"
 // makes the object itself; not a template's.)
@@ -13994,6 +14000,7 @@ static bool report_invalid_parts(Sema* s, Typer* t, QualType type, u32* item, u3
             if (converts == 1) continue;
             if (converts != 0) return false;
             if (!plain_aggregate(s, part)) {
+                if (!class_not_aggregate(s, part)) return false;  // (one with bases: made of several, too)
                 report_class_not_made(t, part, node, value, false);
                 continue;
             }
@@ -14016,6 +14023,13 @@ static void report_invalid_list(Sema* s, Typer* t, QualType type, u32 list, u32 
     type = made_for(s, type);
     const Type c = canonical_type(s, type);
     const NodeKind kind = p->nodes.data[first].kind;
+    // ("T x{.a = 1};" of what is no aggregate.)
+    if (kind == NodeKind::Designator && tok_at(s, p->nodes.data[first].tok).kind == Tok::Identifier) {
+        const bool scalar = c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum;
+        if (scalar || (c.kind == TypeKind::Record && class_not_aggregate(s, type))) {
+            return sema_report(s, p->nodes.data[first].tok, DiagSeverity::Error, scalar ? DiagCode::InvalidConversion : DiagCode::NoMatchingConstructor);
+        }
+    }
     if (c.kind == TypeKind::Array) {
         if ((kind == NodeKind::String || kind == NodeKind::Paren) && canonical_type(s, c.a).kind != TypeKind::Pointer) return;  // (the characters of an array)
     } else if (c.kind == TypeKind::Record) {
@@ -23282,7 +23296,10 @@ static void report_made_by_list(Typer* t, QualType type, u32 list, bool direct) 
     report_invalid_list(s, t, type, list, 0);
     if (canonical_type(s, type).kind != TypeKind::Record || plain_aggregate(s, type) || std_list_element(s, type) != 0) return;
     const OverloadResult made = constructor_for(t, canonical(s, type) & ~kQualMask, list, direct, 0);
-    if (!direct) report_no_constructor(s, t, s->p->nodes.data[list].tok, made);
+    if (!direct) {
+        report_no_constructor(s, t, s->p->nodes.data[list].tok, made);
+        report_explicit_constructor(s, t, list, made);
+    }
     report_narrowing_constructor(t, list, made);
 }
 
@@ -23428,6 +23445,10 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
         if (direct || defined_with_nothing(s, decl)) report_no_constructor(s, t, d.tok, r);
         if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::InitList && r.kind == Overload::None && !p->lang_c && !t->in_template && !t->judging && t->body_inst == 0) {
             report_braces_for_hidden(s, type, p->nodes.data[d.init].first);
+        }
+        if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::InitList && tok_is(s, p->nodes.data[d.init].tok - 1, Tok::Equal)) {
+            report_no_constructor(s, t, d.tok, r);
+            report_explicit_constructor(s, t, d.init, r);
         }
         if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::ParenInit) {
             report_ambiguous_constructor(s, t, d.tok, r);
@@ -27822,6 +27843,7 @@ static void check_global_initializer(Sema* s, u32 decl) {
             if (d.kind == DeclKind::Var && !p->lang_c && canonical_type(s, nty).kind == TypeKind::Record && !plain_aggregate(s, nty) && std_list_element(s, nty) == 0) {
                 const OverloadResult r = constructor_for(&nt, nty, d.init, true, 0);
                 report_no_constructor(s, &nt, d.tok, r);
+                if (tok_is(s, p->nodes.data[d.init].tok - 1, Tok::Equal)) report_explicit_constructor(s, &nt, d.init, r);
                 report_narrowing_constructor(&nt, d.init, r);
             }
         }

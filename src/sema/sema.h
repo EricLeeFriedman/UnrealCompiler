@@ -712,6 +712,7 @@ enum class DiagCode : u16 {
     ClassRedefined,
     UnionMembersInitialized,
     NarrowingConversion,
+    ExplicitInCopyList,  // "T x = {1};" where the constructor chosen is explicit
     TooManyInitializers,
     DeclaresNothing,
     TypedefConflicting,

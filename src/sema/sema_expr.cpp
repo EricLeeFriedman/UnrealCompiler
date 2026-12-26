@@ -26790,6 +26790,18 @@ static bool says_nodiscard(Sema* s, u32 decl, bool warn_too = true) {
     return false;
 }
 
+bool expr_says_lifetimebound(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    for (u32 d = decl, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
+        const Decl& r = p->decls.data[d];
+        if (r.kind != DeclKind::Function || (d != decl && canonical(s, decl_type(s, d, 0)) != canonical(s, decl_type(s, decl, 0)))) continue;
+        const DeclSyntax* x = syntax_or_null(s, d);
+        // (One among the parameters is a parameter's, which attribute_names leaves out.)
+        if (x != nullptr && attribute_names(s, x->spec_first, x->decl_end, str_lit("lifetimebound"), str_lit("lifetimebound"))) return true;
+    }
+    return false;
+}
+
 // Whether a value of `type`, made and then thrown away, was of a class or enumeration marked so.
 static bool type_says_nodiscard(Sema* s, QualType type) {
     if (type == 0 || is_unresolved(s, type)) return false;

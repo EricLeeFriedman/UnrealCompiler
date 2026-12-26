@@ -643,6 +643,7 @@ enum class DiagCode : u16 {
     FormatSecurity,
     PessimizingMove,
     BitfieldTruncated,
+    DanglingTemporary,
     BitfieldTruncatedSingle,
     BitfieldEnumUnsigned,
     BitfieldEnumSigned,

@@ -1444,7 +1444,7 @@ QualType base_given_equality(Sema* s, QualType type, u32 depth);
 // only that it can not be written, or what was chosen too.
 bool converts_by_several(Sema* s, const Expr& value, QualType to);
 enum class AssignmentTold : u8 { Nothing, Refusal, All };
-OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, AssignmentTold* told);
+OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outside, AssignmentTold* told);
 OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed);
 // A template argument as __PRETTY_FUNCTION__ writes it, a pack as "<a, b>": its length.
 u32 sema_print_template_argument_cxx(Sema* s, const TArg& arg, char* out, u32 cap);

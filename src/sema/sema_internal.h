@@ -490,7 +490,7 @@ constexpr u8 kNeverConstant = 1;
 constexpr u8 kNeverArithmetic = 2;
 // Whether the expression at `node` is certainly not a constant one; false where it is one and
 // where this has no answer.
-u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed = 0);
+u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed = 0, bool* had = nullptr);  // *had: it gave a value
 // Whether evaluating the expression at `node`, or making an object of class `type` (0 if not one) from the initializer at
 // `node`, certainly uses "new" and "delete" as no constant may: memory left, used after it is gone, or deleted wrongly.
 bool misuses_heap(Sema* s, u32 node, QualType type, Env env);

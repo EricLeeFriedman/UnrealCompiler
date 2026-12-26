@@ -15087,12 +15087,18 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
     QualType type = decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type)) return;
     const Type c = canonical_type(s, type);
-    if (!p->lang_c && d.init != 0 && !(p->scopes.data[d.scope].flags & kScopeTemplated) && allocates_or_calls(p, d.init, 0) &&
-        misuses_heap(s, d.init, c.kind == TypeKind::Record ? canonical(s, type) & ~kQualMask : 0, Env{0, decl})) {
-        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+    // (A constant that leaks or misuses the heap has no value: only one with none is evaluated again, to say which it was.)
+    const bool may_misuse = !p->lang_c && d.init != 0 && !(p->scopes.data[d.scope].flags & kScopeTemplated) && allocates_or_calls(p, d.init, 0);
+    if (c.kind != TypeKind::Pointer && !(c.kind == TypeKind::Builtin && c.builtin != Builtin::Void) && c.kind != TypeKind::Enum) {
+        // (A class object's value is kept; an array's is not.)
+        Value kept = {};
+        Why unkept = Why::None;
+        const bool record = c.kind == TypeKind::Record;
+        if (may_misuse && !(record && decl_value_any(s, decl, 0, &kept, &unkept)) && misuses_heap(s, d.init, record ? canonical(s, type) & ~kQualMask : 0, Env{0, decl})) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+        }
         return;
     }
-    if (c.kind != TypeKind::Pointer && !(c.kind == TypeKind::Builtin && c.builtin != Builtin::Void) && c.kind != TypeKind::Enum) return;
     if (d.init == 0) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         return;
@@ -15101,7 +15107,12 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         return;
     }
-    if (!p->lang_c && never_constant_node(s, d.init, Env{0, decl})) {
+    bool had = false;
+    if (!p->lang_c && never_constant_node(s, d.init, Env{0, decl}, 0, &had)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+        return;
+    }
+    if (may_misuse && !had && misuses_heap(s, d.init, 0, Env{0, decl})) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         return;
     }
@@ -30619,7 +30630,13 @@ static void check_static_assert(Sema* s, const StaticAssertNote& note, bool writ
     type_expr(&t, note.node, 0);
     type_operands(&t, note.node, 0);
     if (t.invalid) return;
-    if (!p->lang_c && never_constant_node(s, note.node, t.env)) {
+    bool had = false;
+    if (!p->lang_c && never_constant_node(s, note.node, t.env, 0, &had)) {
+        sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
+        return;
+    }
+    // (One that misuses the heap has no value: see check_constexpr_variable.)
+    if (!p->lang_c && !had && allocates_or_calls(p, note.node, 0) && misuses_heap(s, note.node, 0, t.env)) {
         sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
         return;
     }

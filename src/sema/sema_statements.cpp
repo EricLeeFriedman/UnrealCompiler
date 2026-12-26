@@ -2147,6 +2147,21 @@ void check_constant_conversion(BugWalk* w, u32 value, QualType to) {
     if (!(s->options.warnings_more & (kMoreConstantConversion | kMoreLiteralConversion)) || value == 0) return;
     const u32 node = unparenthesized(p, value);
     if (node == 0 || !written_here(p, p->nodes.data[node].tok)) return;
+    const Node& chosen = p->nodes.data[node];
+    if (chosen.kind == NodeKind::Conditional) {
+        const u32 then = p->nodes.data[chosen.first].next;
+        if (then != chosen.last) check_constant_conversion(w, then, to);
+        check_constant_conversion(w, chosen.last, to);
+        return;
+    }
+    if ((s->options.warnings_more & kMoreLiteralConversion) && chosen.kind == NodeKind::Number && to != 0 && !is_unresolved(s, to)) {
+        const Type wanted = canonical_type(s, to);
+        double v = 0;
+        if (wanted.kind == TypeKind::Builtin && wanted.builtin == Builtin::Bool && value_type(w, node).kind == TypeKind::Builtin && !builtin_is_integer(value_type(w, node).builtin) && floating_at(s, chosen.tok, &v) && v != 0.0 && v != 1.0) {
+            sema_report(s, chosen.tok, DiagSeverity::Warning, DiagCode::LiteralChanged);
+            return;
+        }
+    }
     bool to_signed = false;
     const u32 size = number_size(s, to, &to_signed);
     if (size == 0 || size > 8) return;
@@ -2173,7 +2188,12 @@ void check_constant_conversion(BugWalk* w, u32 value, QualType to) {
     }
     if (!(s->options.warnings_more & kMoreConstantConversion) || w->unreached) return;
     bool from_signed = false;
-    const u32 from_size = number_size(s, given.type, &from_signed);
+    u32 from_size = number_size(s, given.type, &from_signed);
+    // (An enumerator is the number it stands for.)
+    if (from.kind == TypeKind::Enum && n.kind == NodeKind::Name && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Enumerator) {
+        from_size = static_cast<u32>(bytes_of(s, given.type));
+        from_signed = true;
+    }
     // (What is no wider, and signed as it is or signed no more, is what it was.)
     if (from_size == 0 || from_size > 8 || from_size < size || (from_size == size && from_signed == to_signed) || !eval_node(s, node, w->t->env, &found, &why)) return;
     u64 bits = found.bits;
@@ -2243,10 +2263,13 @@ void check_listed(BugWalk* w, u32 list, QualType type) {
     if (n.kind != NodeKind::InitList || n.first == 0 || !written_here(p, n.tok)) return;
     const Type object = canonical_type(s, type);
     if (object.kind == TypeKind::Array) {
+        for (u32 item = n.first; object.a != 0 && !is_unresolved(s, object.a) && item != 0; item = p->nodes.data[item].next) {
+            if (p->nodes.data[item].kind == NodeKind::InitList && canonical_type(s, object.a).kind != TypeKind::Array) check_listed(w, item, object.a);
+        }
         if (object.a == 0 || is_unresolved(s, object.a) || canonical_type(s, object.a).kind != TypeKind::Array || !(s->options.warnings_more & kMoreMissingBraces)) return;
         // ("{0}" is how one says all of it is 0.)
         const u32 only = unparenthesized(p, n.first);
-        if (n.first == n.last && p->nodes.data[only].kind == NodeKind::Number && value_type(w, only).kind == TypeKind::Builtin) {
+        if (p->lang_c && n.first == n.last && p->nodes.data[only].kind == NodeKind::Number && value_type(w, only).kind == TypeKind::Builtin) {
             Value value = {};
             Why why = Why::None;
             if (eval_node(s, only, w->t->env, &value, &why) && value.bits == 0) return;
@@ -2265,15 +2288,33 @@ void check_listed(BugWalk* w, u32 list, QualType type) {
     }
     if (object.kind != TypeKind::Record || !(s->options.warnings_more & kMoreMissingFieldInitializers) || object.a == 0 || object.a >= p->decls.count || (p->decls.data[object.a].flags & kDeclUnion) || has_bases(s, object.a) || !class_is_aggregate(s, type)) return;
     u32 field = p->decls.data[object.a].first_child;
+    // ("{.a = 1}": every member that no name is given to, and that has no value of its own.)
+    if (p->nodes.data[n.first].kind == NodeKind::Designator) {
+        for (; field != 0; field = p->decls.data[field].next) {
+            const Decl& d = p->decls.data[field];
+            if (d.kind != DeclKind::Field || is_static_member(s, field) || d.init != 0) continue;
+            if (d.name == 0) return;
+            bool named = false;
+            for (u32 item = n.first; item != 0 && !named; item = p->nodes.data[item].next) {
+                if (p->nodes.data[item].kind != NodeKind::Designator) return;
+                named = tok_at(s, p->nodes.data[item].tok).kind != Tok::Identifier || tok_at(s, p->nodes.data[item].tok).ident == d.name;
+            }
+            if (named) continue;
+            sema_report(s, p->nodes.data[n.last].tok, DiagSeverity::Warning, DiagCode::MissingFieldInitializer);
+            return;
+        }
+        return;
+    }
     for (u32 item = n.first; item != 0; item = p->nodes.data[item].next, field = p->decls.data[field].next) {
         while (field != 0 && (p->decls.data[field].kind != DeclKind::Field || is_static_member(s, field))) field = p->decls.data[field].next;
         const NodeKind written = p->nodes.data[item].kind;
-        // (A list within, or one left out around a member that is a class or an array, is followed no further.)
         if (field == 0 || written == NodeKind::Designator || written == NodeKind::Pack) return;
         const QualType member = decl_type(s, field, 0);
         if (member == 0 || is_unresolved(s, member)) return;
         const TypeKind kind = canonical_type(s, member).kind;
-        if (kind == TypeKind::Array || kind == TypeKind::Record) return;
+        // (A list within fills one member; one whose braces are left out is followed no further.)
+        if (written == NodeKind::InitList) check_listed(w, item, member);
+        else if (kind == TypeKind::Array || kind == TypeKind::Record) return;
     }
     for (; field != 0; field = p->decls.data[field].next) {
         const Decl& d = p->decls.data[field];
@@ -2305,6 +2346,19 @@ u32 handled_class(BugWalk* w, const Node& handler, bool* pointer, u32* inst) {
     return t.a;
 }
 
+// What a handler takes, without a reference or "const" of its own; 0 where that is not known.
+QualType handled_type(BugWalk* w, const Node& handler) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (handler.kind != NodeKind::Handler || handler.first == handler.last || handler.first == 0 || p->nodes.data[handler.first].kind != NodeKind::DeclStmt) return 0;
+    const u32 decl = p->nodes.data[handler.first].ref;
+    QualType type = decl < p->decls.count ? decl_type(s, decl, 0) : 0;
+    if (type == 0 || is_unresolved(s, type)) return 0;
+    const Type t = canonical_type(s, type);
+    if (t.kind == TypeKind::LValueRef) type = t.a;
+    return is_unresolved(s, type) ? 0 : canonical(s, type) & ~kQualMask;
+}
+
 void check_handlers(BugWalk* w, const Node& n) {
     Sema* s = w->s;
     const Parser* p = s->p;
@@ -2314,11 +2368,16 @@ void check_handlers(BugWalk* w, const Node& n) {
         bool pointer = false;
         u32 inst = 0;
         const u32 found = handler.kind == NodeKind::Handler ? handled_class(w, handler, &pointer, &inst) : 0;
-        for (u32 earlier = n.first; found != 0 && earlier != later; earlier = p->nodes.data[earlier].next) {
+        const QualType type = handled_type(w, handler);
+        for (u32 earlier = n.first; type != 0 && earlier != later; earlier = p->nodes.data[earlier].next) {
             const Node& other = p->nodes.data[earlier];
             bool other_pointer = false;
             u32 other_inst = 0;
-            const u32 base = other.kind == NodeKind::Handler ? handled_class(w, other, &other_pointer, &other_inst) : 0;
+            if (handled_type(w, other) == type) {
+                sema_report(s, handler.tok, DiagSeverity::Warning, DiagCode::HandlerOfBaseFirst);
+                break;
+            }
+            const u32 base = found != 0 && other.kind == NodeKind::Handler ? handled_class(w, other, &other_pointer, &other_inst) : 0;
             bool derived = false;
             Why why = Why::None;
             if (base != 0 && base != found && pointer == other_pointer && is_base_of(s, Entity{base, other_inst}, Entity{found, inst}, &derived, &why, 0) && derived &&
@@ -2335,13 +2394,16 @@ void check_self_assignment_of_class(BugWalk* w, const Node& n) {
     Sema* s = w->s;
     const Parser* p = s->p;
     if (!(s->options.warnings & kWarnSelfAssign) || !tok_is(s, n.tok, Tok::Equal) || !written_here(p, n.tok) || n.first == 0 || n.last == 0) return;
-    const Node& left = p->nodes.data[n.first];
-    const Node& right = p->nodes.data[n.last];
+    const Node& left = p->nodes.data[unparenthesized(p, n.first)];
+    const Node& right = p->nodes.data[unparenthesized(p, n.last)];
     if (left.kind != NodeKind::Name || right.kind != NodeKind::Name || left.ref == 0 || left.ref != right.ref || left.ref >= p->decls.count) return;
     const DeclKind kind = p->decls.data[left.ref].kind;
     if (kind != DeclKind::Var && kind != DeclKind::Param) return;
-    const QualType type = decl_type(s, left.ref, 0);
-    if (type == 0 || is_unresolved(s, type) || (canonical(s, type) & kQualVolatile) || canonical_type(s, type).kind != TypeKind::Record) return;
+    QualType type = decl_type(s, left.ref, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type held = canonical_type(s, type);
+    if (held.kind == TypeKind::LValueRef || held.kind == TypeKind::RValueRef) type = held.a;
+    if (is_unresolved(s, type) || (canonical(s, type) & kQualVolatile) || canonical_type(s, type).kind != TypeKind::Record) return;
     sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::SelfAssignOverloaded);
 }
 

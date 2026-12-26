@@ -2175,6 +2175,9 @@ static bool list_may_make(Sema* s, QualType target, u32 n, u32 lists, bool all_l
         u32 count = 0;
         bool pack = false;
         u32 needed = required_params(s, fn, &count, &pack);
+        // ("Va(int, ...)": any number of them.)
+        const QualType written = needed <= n && n > count && !pack ? decl_type(s, fn, env) : 0;
+        if (written != 0 && (type_of(s, type_of(s, written).canonical).flags & kTypeVariadic)) return true;
         if (needed <= n && (n <= count || pack)) {
             if (all_lists && !pack && d.kind == DeclKind::FunctionTemplate) {
                 // (Nor does a template whose arguments no list tells, std::stack's "stack(InputIt, InputIt)".)
@@ -2528,6 +2531,11 @@ static Conv convert_told_list(Sema* s, const Expr& list, QualType target, QualTy
         if (several && !s->list_items.data[list.list_items - 1 + i].is_list) return conv_of(may_make_part(s, s->list_items.data[list.list_items - 1 + i], member) ? Rank::Unknown : Rank::None);
         const bool scalar = mc.kind == TypeKind::Builtin || mc.kind == TypeKind::Enum || mc.kind == TypeKind::Pointer || mc.kind == TypeKind::MemberPointer;
         const Conv made = scalar ? convert_braced_scalar(s, s->list_items.data[list.list_items - 1 + i], member) : item(i, member);
+        if (made.rank == Rank::None && mc.kind == TypeKind::Array) {
+            // (An array that is a member may be made with fewer braces, "{1, 2}" for "Pair a[2]", and one of characters of "{"abc"}".)
+            const TypeKind element_kind = canonical_type(s, mc.a).kind;
+            if (element_kind == TypeKind::Record || element_kind == TypeKind::Array || s->list_items.data[list.list_items - 1 + i].list_strings != 0) return conv_of(Rank::Unknown);
+        }
         if (made.rank == Rank::None || made.rank == Rank::Unknown || made.list_not_judged) return conv_of(made.rank == Rank::None ? Rank::None : Rank::Unknown);
     }
     return conv_of(rest_not_made(s, target, list.list_count) ? Rank::None : Rank::User);
@@ -6967,10 +6975,12 @@ static OverloadResult list_template_constructor(Sema* s, QualType cls, const Exp
     list.list_category = args[0].category;
     bool uniform = true;
     for (u32 i = 0; i < argc; ++i) {
-        if (args[i].is_list || args[i].is_null || args[i].address_set != 0 || args[i].bit_width != 0) return out;
+        if (args[i].is_list || (args[i].is_null && argc > 8) || args[i].address_set != 0 || args[i].bit_width != 0) return out;
+        if (args[i].is_null && argc > 1) list.list_nulls |= u64{1} << i;
         uniform = uniform && (canonical(s, args[i].type) & ~kQualMask) == list.type;
     }
     list.list_uniform = uniform && canonical_type(s, list.type).builtin != Builtin::Void;
+    list.list_zero = argc == 1 && args[0].is_null && canonical_type(s, list.type).builtin != Builtin::NullPtr;
     // (Each one's type for no more than 8, as list_argument records them: "Out = {X, Y, Z, ...}"
     // of nine numbers is given whole too.)
     if (argc >= 2 && argc <= 8) {
@@ -6985,6 +6995,7 @@ static OverloadResult list_template_constructor(Sema* s, QualType cls, const Exp
     s->list_whole = true;
     OverloadResult whole = constructors_in(s, cls, &list, 1, copy_init, false, false, false);
     s->list_whole = false;
+    if (whole.kind == Overload::None) out.kind = Overload::None;
     if (whole.kind != Overload::Chosen || whole.decl == 0) return out;
     QualType type = decl_type(s, whole.decl, whole.inst);
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
@@ -7279,6 +7290,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     const QualType kAnyElements = ~QualType{0};
     bool default_ctor = false;  // one that takes no arguments, or a template that may
     bool template_lists = false;  // a constructor template from "std::initializer_list<E>", E deduced
+    bool list_untold = false;     // and whether it takes the braces is not told
     const u32* found = p->names.find((u64{scope} << 32) | kNameConstructor);
     u32 steps = 0;
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
@@ -7477,6 +7489,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             // whole, [over.match.list]. Otherwise the others, as for parentheses.
             OverloadResult whole = list_template_constructor(s, cls, args, argc, copy_init);
             if (whole.kind == Overload::Chosen) return whole;
+            list_untold = whole.kind != Overload::None;
         }
         if (!any_declared && !inherits && !same_class_argument) {
             // An aggregate, or "T{}" of a class with no constructor of its own: its members are
@@ -7858,7 +7871,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         }
         out.surely_none = (any_declared || inherits || no_element) && !copy_init && !class_argument && !(braces && (takes_list || template_lists || std_list_element(s, self) != 0));
     }
-    if (out.kind == Overload::None && !sure) out.kind = Overload::Unknown;  // some constructor is meant: one this did not see
+    if (out.kind == Overload::None && (!sure || list_untold)) out.kind = Overload::Unknown;  // some constructor is meant: one this did not see
     temp_end(temp);
     return out;
 }

@@ -37,6 +37,17 @@ Size<2> objects(const char*);
 Size<1> writable(char*);
 Size<2> writable(int);
 
+// Lists for constructors with "...", from a std::initializer_list deduced, and for members made with fewer braces.
+struct Any_number { Any_number(int, ...); };
+struct From_list { template <class U> From_list(std::initializer_list<U>); From_list(int); };
+struct Nested { Pair pairs[2]; int last; };
+struct Name { char text[4]; int n; };
+Size<3> made(Any_number);
+Size<2> made(const char*);
+Size<3> filled(From_list);
+Size<3> fewer(Nested);
+Size<1> named(Name);
+
 // Copies of a class whose constructor template takes any class, by value.
 struct Any { template <class U> Any(U, int = 0); Any(Any&&); };
 struct Holder { Any held; template <class U> Holder(U); Holder(const Holder&) = default; };
@@ -63,6 +74,11 @@ int run() {
     add(sizeof(nested({{1, 2}, {3}})));
     add(sizeof(objects({1, 2})));
     add(sizeof(writable({"ab"})));
+    at = 1;
+    add(sizeof(made({1, 2, 3})));
+    add(sizeof(filled({0, 0})));
+    add(sizeof(fewer({{1, 2}, 3})));
+    add(sizeof(named({{"abc"}, 1})));
     bits ^= __is_constructible(Holder, Holder&) << 26 | __is_constructible(Rvalues, Rvalues&) << 27;
     bits ^= __is_convertible(Fixed, Fixed) << 28 | __is_convertible(int, Fixed) << 29;
     return bits;

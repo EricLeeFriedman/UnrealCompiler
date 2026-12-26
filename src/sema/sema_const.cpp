@@ -1449,6 +1449,18 @@ static bool eval_constraint(Sema* s, u32 node, Env env, Value* out, Why* why, u3
         return true;
     }
     Why inner = Why::None;
+    // (An operator that does not take its operands with the arguments, "T(-1) < T(0)" of a class
+    // without one, fails the substitution too.)
+    if (op != Tok::None && env.inst != 0) {
+        bool invalid = false;
+        ++s->judged_operands;
+        unevaluated_expr(s, node, env, &invalid);
+        --s->judged_operands;
+        if (invalid) {
+            *out = bool_value(s, false);
+            return true;
+        }
+    }
     if (eval_node(s, node, env, out, &inner)) return true;
     if (inner == Why::Substitution) {
         *out = bool_value(s, false);

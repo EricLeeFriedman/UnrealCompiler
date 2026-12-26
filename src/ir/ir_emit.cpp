@@ -30591,6 +30591,19 @@ bool overloads_need_this(Emit* e, u32 named, bool qualified) {
     return false;
 }
 
+// Whether the tokens from `tok` to `end` name a template's parameter, themselves or through a typedef.
+static bool names_template_param(const Sema* s, u32 tok, u32 end, u32 depth) {
+    if (depth > 16) return false;
+    for (; tok < end; ++tok) {
+        const u32 decl = tok_is(s, tok, Tok::Identifier) ? s->p->tok_ref.data[tok] : 0;
+        const DeclKind kind = s->p->decls.data[decl].kind;
+        if (kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam) return true;
+        const DeclSyntax* sx = kind == DeclKind::Typedef ? syntax_or_null(s, decl) : nullptr;
+        if (sx != nullptr && sx->spec_first != 0 && names_template_param(s, sx->spec_first, sx->spec_end, depth + 1)) return true;
+    }
+    return false;
+}
+
 // Whether clang knows only after the arguments of the call at `node` that it needs "this": the name `named` before them has a static
 // function beside others, or it stands for templates or for several functions and the call depends on a template's parameters, where
 // it is written by its class or by what it gives.
@@ -30611,7 +30624,14 @@ static bool needs_this_late(Emit* e, u32 node, u32 named) {
         if (has_specifier(s, member_declaration(s, fn, 0), Kw::static_)) return true;
         ++count;
     }
+    // (What a qualifier that depends on them finds, "Base<T>::f(n)", is looked up in the instance alone.)
+    const Node& callee = p->nodes.data[p->nodes.data[node].first];
     if (!several && count < 2) return false;
+    // (In a lambda with "auto" parameters all it may need is captured where it is written.)
+    for (u32 k = 0; k < e->typer.lambda_count; ++k) {
+        if (lambda_is_template(s, e->typer.lambdas[k])) return false;
+    }
+    if (callee.extra != 0 && names_template_param(s, callee.extra, callee.tok, 0)) return false;
     const Type own = e->this_class != 0 ? canonical_type(s, e->this_class) : Type{};
     if (own.kind == TypeKind::Record && decl_is_dependent(s, own.a)) return true;
     u32 from = 0;
@@ -30619,13 +30639,9 @@ static bool needs_this_late(Emit* e, u32 node, u32 named) {
         const u32 param = p->decls.data[p->decls.data[e->fn].parent].first_child;
         from = param != 0 ? p->decls.data[param].tok : 0;
     }
-    for (u32 i = 0; i < e->typer.lambda_count && from == 0; ++i) {
-        if (lambda_is_template(s, e->typer.lambdas[i])) from = p->nodes.data[e->typer.lambdas[i]].tok;
-    }
-    const u32 name = p->nodes.data[p->nodes.data[node].first].tok;
-    u32 open = name;
-    while (open < name + 64 && !tok_is(s, open, Tok::LParen)) ++open;
-    return from != 0 && tokens_depend(s, from, name + 1, tok_is(s, open, Tok::LParen) ? skip_group(s, open, p->toks.count) : 0, 0);
+    u32 open = callee.tok;
+    while (open < callee.tok + 64 && !tok_is(s, open, Tok::LParen)) ++open;
+    return from != 0 && tokens_depend(s, from, callee.tok + 1, tok_is(s, open, Tok::LParen) ? skip_group(s, open, p->toks.count) : 0, 0);
 }
 
 // Whether the call at `node` of the member function name `named` needs "this",

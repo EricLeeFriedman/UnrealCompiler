@@ -295,6 +295,7 @@ struct BugWalk {
     QualType result;  // what the function returns; 0 where that is not told
     bool deduces;     // "auto f()": it returns what is returned
     u32 lambda;       // the lambda whose body is walked; 0 for the function's own
+    bool leaving;     // looking at what is returned, where a local goes away as a temporary does
 };
 UC_ASSERT_PLAIN_DATA(BugWalk);
 
@@ -349,12 +350,11 @@ bool points_into_temporary(BugWalk* w, u32 node, bool reference, u32 depth);
 bool value_dangles(BugWalk* w, u32 value, QualType to, bool reference);
 bool object_dangles(BugWalk* w, u32 value, QualType to);
 void check_dangling(BugWalk* w, u32 value, QualType to);
-bool object_dangles(BugWalk* w, u32 value, QualType to);
 void check_dangling_as(BugWalk* w, u32 value, QualType to, bool reference);
 void check_closure_captures(BugWalk* w, u32 value, QualType to, u32 depth);
 
 // The same of what is returned: a temporary, or what points into one.
-void check_returned_temporary(BugWalk* w, u32 node, TypeKind kind) {
+void check_left_behind(BugWalk* w, u32 node, TypeKind kind) {
     Sema* s = w->s;
     const Parser* p = s->p;
     const bool reference = kind == TypeKind::LValueRef || kind == TypeKind::RValueRef;
@@ -366,8 +366,9 @@ void check_returned_temporary(BugWalk* w, u32 node, TypeKind kind) {
     if (w->result == 0) {
         // ("auto f()" returns what its value says, by value.)
         const Expr given = body_expr(w->t, node);
-        if (given.type == 0 || is_unresolved(s, given.type) || canonical_type(s, given.type).kind != TypeKind::Pointer) return;
-        if (points_into_temporary(w, node, false, 0)) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, DiagCode::ReturnStackAddress);
+        if (given.type == 0 || is_unresolved(s, given.type)) return;
+        const TypeKind made = canonical_type(s, given.type).kind;
+        if (made == TypeKind::Record ? object_dangles(w, node, given.type) : made == TypeKind::Pointer && points_into_temporary(w, node, false, 0)) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, DiagCode::ReturnStackAddress);
         return;
     }
     bool dangles = false;
@@ -388,6 +389,13 @@ void check_returned_temporary(BugWalk* w, u32 node, TypeKind kind) {
         dangles = dangles || (part != 0 && p->nodes.data[part].kind == NodeKind::Member && temporary_object(w, part, 0));
     }
     if (dangles || value_dangles(w, node, w->result, reference)) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, DiagCode::ReturnStackAddress);
+}
+
+// (What is returned outlives the locals too.)
+void check_returned_temporary(BugWalk* w, u32 node, TypeKind kind) {
+    w->leaving = true;
+    check_left_behind(w, node, kind);
+    w->leaving = false;
 }
 
 void check_returned_address(BugWalk* w, u32 value) {
@@ -520,6 +528,7 @@ void check_new_pointer(BugWalk* w, const Node& made) {
     const u32 value = p->nodes.data[init].first;
     check_closure_captures(w, value, kw_at(s, p->nodes.data[type].tok) == Kw::auto_ ? 0 : written, 0);
     if (written != 0 && !is_unresolved(s, written)) {
+        if (canonical_type(s, written).kind == TypeKind::Record && object_dangles(w, init, written)) sema_report(s, p->nodes.data[value].tok, DiagSeverity::Warning, DiagCode::DanglingTemporary);
         if (canonical_type(s, written).kind == TypeKind::Pointer) check_dangling(w, value, written);
     } else if (kw_at(s, p->nodes.data[type].tok) == Kw::auto_) {
         const Expr given = body_expr(w->t, value);
@@ -627,6 +636,8 @@ bool temporary_object(BugWalk* w, u32 node, u32 depth) {
     if (e.type == 0 || is_unresolved(s, e.type)) return false;
     const Type type = canonical_type(s, e.type);
     const Node& n = p->nodes.data[node];
+    // ("return object.view();" of a local of a class.)
+    if (w->leaving && n.kind == NodeKind::Name && local_of(w, node, 0) != 0) return true;
     // (A member of one is an xvalue; a reference member or a static one is an lvalue, and lives on.)
     if (n.kind == NodeKind::Member && tok_is(s, n.tok - 1, Tok::Period)) {
         // (One of a cast's result is an lvalue where the cast is one, and is the temporary's all the same.)
@@ -653,8 +664,6 @@ bool bound_to_temporary(BugWalk* w, u32 decl, u32 object, bool arrow, u32 depth)
     if (p->scopes.data[p->decls.data[decl].scope].kind != ScopeKind::Class || is_static_member(s, decl) || !expr_says_lifetimebound(s, decl)) return false;
     return arrow ? points_into_temporary(w, object, false, depth + 1) : temporary_object(w, object, depth + 1);
 }
-
-bool value_dangles(BugWalk* w, u32 value, QualType to, bool reference);
 
 // The same of the arguments from `first` (only that one for `alone`), given to the function or constructor `decl`.
 bool parameters_dangle(BugWalk* w, u32 decl, u32 inst, u32 first, u32 alone, u32 depth) {
@@ -851,6 +860,12 @@ bool object_dangles(BugWalk* w, u32 value, QualType to) {
     const Node& n = p->nodes.data[value];
     if (n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList) {
         if (n.first == 0) return false;
+        // ("V x(f(temporary));": the object is the argument's own.)
+        if (n.first == n.last) {
+            const u32 only = unparenthesized(p, n.first);
+            const Expr made = only != 0 ? body_expr(w->t, only) : Expr{};
+            if (made.type != 0 && !is_unresolved(s, made.type) && made.category == kPrvalue && (canonical(s, made.type) & ~kQualMask) == self) return object_dangles(w, only, to);
+        }
         const OverloadResult how = constructor_for(w->t, self, value, true, 0);
         if (how.kind == Overload::Chosen) return parameters_dangle(w, how.decl, how.inst, n.first, 0, 0);
         return false;
@@ -858,6 +873,12 @@ bool object_dangles(BugWalk* w, u32 value, QualType to) {
     const u32 node = unparenthesized(p, value);
     if (node == 0) return false;
     const Node& written = p->nodes.data[node];
+    if (written.kind == NodeKind::Conditional) {
+        const u32 then = p->nodes.data[written.first].next;
+        return then != 0 && (object_dangles(w, then, to) || object_dangles(w, written.last, to));
+    }
+    if (written.kind == NodeKind::Comma) return object_dangles(w, written.last, to);
+    if (written.kind == NodeKind::CStyleCast || written.kind == NodeKind::NamedCast) return object_dangles(w, written.last, to);
     const Expr given = body_expr(w->t, node);
     if (given.type == 0 || is_unresolved(s, given.type)) return false;
     const bool same = (canonical(s, given.type) & ~kQualMask) == self;
@@ -868,6 +889,10 @@ bool object_dangles(BugWalk* w, u32 value, QualType to) {
         if (first == 0) return false;
         if (same && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0) return object_dangles(w, first, to);
         if (!same) return false;
+        if (p->nodes.data[first].next == 0) {
+            const Expr made = body_expr(w->t, first);
+            if (made.type != 0 && !is_unresolved(s, made.type) && made.category == kPrvalue && (canonical(s, made.type) & ~kQualMask) == self) return object_dangles(w, first, to);
+        }
         const OverloadResult how = constructor_for(w->t, self, node, false, 0);
         return how.kind == Overload::Chosen && parameters_dangle(w, how.decl, how.inst, first, 0, 0);
     }

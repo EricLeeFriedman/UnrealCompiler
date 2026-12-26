@@ -1173,7 +1173,7 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   `-Wstring-compare` and `-Wswitch-bool`.
 - Pointers and references to temporaries: `-Wdangling` (on with no flag; an error in Unreal's newest build settings) for
   a pointer or reference left pointing into a temporary: its array member, or what a member function marked
-  `[[clang::lifetimebound]]` gives of it (as `*FString`), a pointer made with `new` or captured by a lambda that is kept, what a `[[clang::lifetimebound]]` parameter of a function or constructor keeps (a string view made of a temporary string), and what
+  `[[clang::lifetimebound]]` gives of it (as `*FString`), a pointer made with `new` or captured by a lambda that is kept, what a `[[clang::lifetimebound]]` parameter of a function or constructor keeps (a string view made of a temporary string), what `return` gives of a local through them, and what
   `return` gives (`-Wreturn-stack-address`). Not yet: aggregates, lifetimebound parameters of operators, assignments to a view, `gsl` types, `operator->` of a
   temporary, templates.
 - Bit-fields: `-Wbitfield-constant-conversion` (on with no flag) for a constant that does not fit, and `-Wbitfield-enum-conversion`

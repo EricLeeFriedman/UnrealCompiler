@@ -1489,6 +1489,15 @@ QualType base_given_equality(Sema* s, QualType type, u32 depth);
 bool converts_by_several(Sema* s, const Expr& value, QualType to);
 enum class AssignmentTold : u8 { Nothing, Refusal, All };
 OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outside, AssignmentTold* told);
+// What "a = b" of a class has, `operands` being a and b, where no operator= does it.
+enum class Assigns : u8 {
+    Untold,         // some may, or not all is known
+    Nothing,        // none takes b
+    Deleted,        // the copy the class is given does, which is deleted
+    DeletedOfMade,  // and it takes an object that b is converted to
+};
+Assigns what_assigns(Sema* s, const Expr* operands);
+bool class_uses_base_assignment(Sema* s, QualType self);
 OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed);
 // A template argument as __PRETTY_FUNCTION__ writes it, a pack as "<a, b>": its length.
 u32 sema_print_template_argument_cxx(Sema* s, const TArg& arg, char* out, u32 cap);

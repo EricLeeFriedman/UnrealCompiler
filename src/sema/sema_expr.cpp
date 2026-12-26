@@ -12775,20 +12775,39 @@ static void report_rewritten_not_bool(Typer* t, const OverloadResult& r) {
     sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::InvalidOperands);
 }
 
-// The defaulted operator<=> that the class `type` declares itself, which gives it an operator== where it declares none ([class.compare.default]/4);
-// 0 if there is none. *inst: the class's instance.
-static u32 own_given_equality(Sema* s, QualType type, u32* inst) {
+// The defaulted operator<=> that the class `type`, or else a base, declares, which gives it an operator== where it declares none ([class.compare.default]/4);
+// 0 if there is none. *inst: the class's instance, *self: the class.
+static u32 own_given_equality(Sema* s, QualType type, u32* inst, QualType* self, u32 depth) {
     const Parser* p = s->p;
     const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
     u32 def = 0;
     Why why = Why::None;
-    if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, inst, &why) || def == 0) return 0;
+    if (depth > 16 || c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, inst, &why) || def == 0) return 0;
+    *self = canonical(s, type) & ~kQualMask;
     const u64 scope = u64{p->decls.data[def].own_scope} << 32;
     if (p->names.find(scope | (kNameOperatorTok + static_cast<u32>(Tok::EqualEqual))) != nullptr) return 0;
     const u32* three = p->names.find(scope | (kNameOperatorTok + static_cast<u32>(Tok::Spaceship)));
     for (u32 x = three != nullptr ? *three : 0; x != 0; x = p->decls.data[x].prev_named) {
         const DeclSyntax* sx = (u64{p->decls.data[x].scope} << 32) == scope ? syntax_or_null(s, x) : nullptr;
         if (sx != nullptr && (sx->extra & kSyntaxDefaulted) && !(sx->extra & kSyntaxDeleted) && !has_trailing_requires(s, x)) return x;
+    }
+    // (One that is a friend, whose operator== is a friend too.)
+    u32 given = 0;
+    for (u32 x = p->decls.data[def].first_child; x != 0; x = p->decls.data[x].next) {
+        const Decl& d = p->decls.data[x];
+        if (!(d.flags & kDeclFriend) || d.kind != DeclKind::Function) continue;
+        if (d.name == kNameOperatorTok + static_cast<u32>(Tok::EqualEqual)) return 0;
+        const DeclSyntax* sx = d.name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship) ? syntax_or_null(s, x) : nullptr;
+        if (sx != nullptr && (sx->extra & kSyntaxDefaulted) && !(sx->extra & kSyntaxDeleted) && !has_trailing_requires(s, x)) given = x;
+    }
+    if (given != 0) return given;
+    const u32 env = *inst;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    for (u32 i = 0; class_bases(s, def, env, &bases, &count, &why) && i < count; ++i) {  // (read again: asking may move the list)
+        if (bases[i].decl == 0) continue;
+        given = own_given_equality(s, type_record(s, bases[i].decl, bases[i].inst), inst, self, depth + 1);
+        if (given != 0) return given;
     }
     return 0;
 }
@@ -13015,7 +13034,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             return unknown();
         }
         if (other.kind == Overload::Chosen) judge_result(t, other);
-        if (other.kind == Overload::Chosen && (op == Tok::ExclaimEqual || other.reversed)) report_rewritten_not_bool(t, other);
+        if (other.kind == Overload::Chosen && rewritten == kNameOperatorTok + static_cast<u32>(Tok::EqualEqual)) report_rewritten_not_bool(t, other);
         // "a != b" by operator==, or "a == b" by the operator== of b: that function is called.
         if (other.kind == Overload::Chosen) note_operator(t, other.decl, other.inst, kWhyNone, other.reversed);
         if (other.kind == Overload::AllReturn) note_operator(t, 0, 0, kWhyAmbiguous);
@@ -13031,13 +13050,13 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             return unknown();
         }
         const DeclSyntax* tx = three.kind == Overload::Chosen && three.decl != 0 ? syntax_or_null(s, three.decl) : nullptr;
-        // (An operator<=> of the class's own that takes the other operand better, "operator<=>(int)" beside the defaulted one, gives no
+        // (An operator<=> of the class's own, or its base's, that takes the other operand better, "operator<=>(int)" beside the defaulted one, gives no
         // operator==: the one the defaulted gives takes an object made of that operand.)
         for (u32 i = 0; i < count && count == 2 && (tx == nullptr || !(tx->extra & kSyntaxDefaulted)); ++i) {
             u32 given_inst = 0;
-            const u32 given = own_given_equality(s, operands[i].type, &given_inst);
-            const QualType self = given != 0 ? canonical(s, operands[i].type) | kQualConst : 0;
-            if (self == 0 || expr_converts(s, operands[1 - i], type_reference(s, self, false)) != 1) continue;
+            QualType self = 0;
+            const u32 given = own_given_equality(s, operands[i].type, &given_inst, &self, 0);
+            if (given == 0 || expr_converts(s, operands[1 - i], type_reference(s, self | kQualConst, false)) != 1) continue;
             three = {};
             three.kind = Overload::Chosen;
             three.decl = given;

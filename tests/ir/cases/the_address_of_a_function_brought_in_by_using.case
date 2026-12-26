@@ -1,0 +1,69 @@
+static unsigned h = 0;
+static void note(int x) { h = h * 131 + static_cast<unsigned>(x) + 1; }
+
+namespace Under {
+int f(int) { note(1); return 1; }
+int g(double) { note(2); return 2; }
+template <class T> int t(T) { note(3); return 3; }
+}
+namespace Both {
+using namespace Under;
+int g(long) { note(5); return 5; }
+inline namespace In {
+int h(int) { note(6); return 6; }
+template <class T> int u(T) { note(16); return 16; }
+}
+int h(double) { note(7); return 7; }
+int u(char) { note(17); return 17; }
+}
+namespace Brought {
+using Under::f;
+using Under::t;
+int f(char) { note(8); return 8; }
+int t(char) { note(9); return 9; }
+}
+namespace Only { using Under::f; }
+namespace Alias = Brought;
+
+struct B {
+    static int s(int) { note(10); return 10; }
+    static int s(long) { note(11); return 11; }
+    int m(int) { note(13); return 13; }
+    int m(long) { note(14); return 14; }
+};
+struct D : B {
+    using B::s;
+    static int s(char) { note(15); return 15; }
+    using B::m;
+    int m(char) { note(18); return 18; }
+};
+
+typedef int (*FP)(int);
+void take(FP p) { p(0); }
+int one(int (*p)(int)) { p(1); return 1; }
+int two(int (*p)(char)) { p('a'); return 1; }
+template <class T> void each(T p) { p(1); }
+template <FP P> int call() { return P(1); }
+FP returned() { return &Both::h; }
+int (*returned_long())(long) { return D::s; }
+
+constexpr FP in_constant = Brought::f;
+const FP in_const = &Both::h;
+FP table[] = {Brought::f, Both::h, Only::f, Alias::f, D::s, Both::u};
+
+int run() {
+    h = 0;
+    { int (*a)(int) = Both::h; a(1); int (*b)(double) = &Both::h; b(1); int (*c)(int) = Both::u; c(1); }
+    { int (*a)(int) = Brought::f; a(1); int (*b)(char) = &Brought::f; b('a'); int (*c)(long) = Brought::t; c(1); int (*d)(char) = Alias::t; d('a'); }
+    { FP p; p = Brought::f; p(1); p = &Both::h; p(1); auto q = &Only::f; q(2); }
+    take(Brought::f); take(&Both::h); take(Only::f); two(&Brought::f);
+    returned()(1); returned_long()(1);
+    static_cast<FP>(Brought::f)(1); ((int (*)(char))Brought::f)('a'); reinterpret_cast<FP>(Only::f)(1);
+    in_constant(1); in_const(1);
+    for (FP p : table) p(1);
+    call<Brought::f>(); call<&Both::h>(); call<Only::f>();
+    each(Only::f); each(&Only::f);
+    { int (*a)(int) = D::s; a(1); int (*b)(char) = &D::s; b('a'); one(D::s); two(&D::s); }
+    { D d; int (D::*a)(int) = &D::m; (d.*a)(1); int (D::*b)(char) = &D::m; (d.*b)('a'); }
+    return static_cast<int>(h % 100000007);
+}

@@ -2017,6 +2017,32 @@ QualType adjust_parameter(Sema* s, QualType t) {
     return t;
 }
 
+static bool is_plain_void(Sema* s, QualType type) {
+    if (type == 0 || is_unresolved(s, type) || qt_quals(canonical(s, type)) != 0) return false;
+    const Type c = canonical_type(s, type);
+    return c.kind == TypeKind::Builtin && c.builtin == Builtin::Void;
+}
+
+// Whether the tokens [start, stop) of a parameter are the name of a type, "V", "N::V" or "Id<void>", and declare no name.
+static bool names_type_alone(const Sema* s, u32 start, u32 stop) {
+    bool named = false;
+    for (u32 t = start; t < stop; ++t) {
+        const PpToken& tok = tok_at(s, t);
+        if (tok.kind == Tok::ColonColon) {
+            named = false;
+        } else if (tok.kind == Tok::Less) {
+            const u32 after = skip_template_args(s, t);
+            if (after == 0 || after > stop) return false;
+            t = after - 1;
+        } else if (tok.kind == Tok::Identifier && !named) {
+            named = kw_of(tok) == Kw::none;
+        } else {
+            return false;
+        }
+    }
+    return named;
+}
+
 // One parameter written in [start, stop): its type. *expands is set if "..." follows the
 // type: a pack expansion ("Ts... args"), or a C variadic function written without a comma.
 QualType read_parameter(Reader* r, u32 start, u32 stop, bool* expands) {
@@ -2146,6 +2172,14 @@ QualType read_function(Reader* r, u32 open, u32 close, QualType ret, u16 flags) 
                 }
                 bool expands = false;
                 QualType type = read_parameter(r, start, stop, &expands);
+                // (One alone with no name whose type is void by another name, "f(V)" of "typedef void V;": no parameters, [dcl.fct]/4.
+                // Not where that depends on a template: there a parameter of type void is an error.)
+                if (!expands && count == 0 && start == first && stop == close && is_plain_void(s, type) && names_type_alone(s, start, stop)) {
+                    Reader written = *r;
+                    written.env.inst = 0;
+                    const QualType outside = r->env.inst == 0 ? type : read_parameter(&written, start, stop, &expands);
+                    if (is_plain_void(s, outside)) break;
+                }
                 if (!expands) {
                     if (count < cap) params[count++] = adjust_parameter(s, type);
                 } else {

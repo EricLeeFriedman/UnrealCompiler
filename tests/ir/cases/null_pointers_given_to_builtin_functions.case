@@ -1,0 +1,35 @@
+struct AsPointer {
+    char b[3];
+    operator char*() { return b; }
+};
+int none(int c) {
+    if (c) {
+        __builtin_memcpy(0, "ab", 2);
+        return (int)__builtin_strlen(0) + (int)__builtin_wcslen(0);
+    }
+    return 7;
+}
+int copies() {
+    __builtin_memcpy(0, 0, 0);
+    __builtin_memmove(0, nullptr, 0);
+    __builtin___memcpy_chk(0, 0, 0, 0);
+    __builtin_prefetch(0);
+    return __builtin_memcmp(0, 0, 0);
+}
+int cls() {
+    AsPointer p;
+    __builtin_memcpy(p, "xy", 3);
+    return __builtin_memcmp(p, "xy", 3) * 100 + (int)__builtin_strlen(p);
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(none(0));
+    told(copies());
+    told(cls());
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

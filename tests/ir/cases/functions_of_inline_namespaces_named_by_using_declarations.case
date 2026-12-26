@@ -1,0 +1,70 @@
+namespace A {
+inline namespace v1 {
+int g(int) { return 5; }
+inline namespace v2 {
+int g(char) { return 1; }
+}  // namespace v2
+}  // namespace v1
+int g(long) { return 6; }
+}  // namespace A
+using A::g;
+namespace B {
+using A::g;
+}
+namespace C {
+using namespace B;
+}
+namespace D {
+inline namespace v {
+int k(int) { return 7; }
+}  // namespace v
+namespace e {
+int k(long) { return 8; }
+}  // namespace e
+using namespace e;
+}  // namespace D
+namespace E1 {
+using D::k;
+}
+int (*gl[])(int) = {g, B::g, C::g, A::g, E1::k};
+int (*gc[])(char) = {g, B::g};
+int ci(int (*p)(int)) { return p(0) * 2; }
+static int with1() {
+    int (*p)(int) = g;
+    return p(0);
+}
+static int with2() {
+    int (*p)(char) = B::g;
+    return p(0);
+}
+static int with3() {
+    int (*p)(long) = C::g;
+    return p(0);
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(gl[0](0));
+    told(gl[1](0));
+    told(gl[2](0));
+    told(gl[3](0));
+    told(gl[4](0));
+    told(gc[0](0));
+    told(gc[1](0));
+    told(ci(g));
+    told(ci(B::g));
+    told(ci(C::g));
+    told(ci(E1::k));
+    told(with1());
+    told(with2());
+    told(with3());
+    told(g(1));
+    told(B::g('a'));
+    told(C::g(1));
+    told(E1::k(2));
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

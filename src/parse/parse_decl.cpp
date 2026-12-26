@@ -1251,7 +1251,9 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         if (kw_of(p->toks.data[key_tok]) == Kw::interface_) {
             // The functions of an "__interface" are pure virtual, written so or not.
             for (u32 f = p->decls.data[cls].first_child; f != 0; f = p->decls.data[f].next) {
-                if (p->decls.data[f].kind == DeclKind::Function) syntax_of(p, f)->extra |= kSyntaxVirtual | kSyntaxPure;
+                if (p->decls.data[f].kind != DeclKind::Function) continue;
+                syntax_of(p, f)->extra |= kSyntaxVirtual | kSyntaxPure;
+                p->virtual_names.push(p->decls.data[f].name);
             }
         }
         p->scopes.data[class_scope].flags |= kScopeComplete;
@@ -1423,6 +1425,29 @@ static bool at_identifier_list_name(Parser* p) {
     return kind != DeclKind::Typedef && kind != DeclKind::Class && kind != DeclKind::Enum;
 }
 
+// Whether specifiers `ds` are the name of a type that is void itself, through typedefs that depend on no template: "typedef void V;".
+static bool names_void(Parser* p, const DeclSpec& ds) {
+    u32 decl = ds.type_decl;
+    u32 first = ds.first_tok;
+    u32 end = ds.end_tok;
+    for (u32 steps = 0; steps < 8; ++steps) {
+        if (first >= end || end > p->toks.count) return false;
+        if (steps != 0 && end == first + 1 && kw_of(p->toks.data[first]) == Kw::void_) return true;
+        for (u32 t = first; t < end; ++t) {
+            if (p->toks.data[t].kind != Tok::Identifier && p->toks.data[t].kind != Tok::ColonColon) return false;
+        }
+        if (decl == 0 || p->decls.data[decl].kind != DeclKind::Typedef || (p->decls.data[decl].flags & kDeclDependent)) return false;
+        const DeclSyntax* sx = syntax_of(p, decl);
+        // (Nothing in its declarator but the name: no "typedef void *V;".)
+        if (sx->decl_end > sx->decl_first + 1 || (sx->decl_end == sx->decl_first + 1 && sx->decl_first != p->decls.data[decl].tok)) return false;
+        first = sx->spec_first;
+        end = sx->spec_end;
+        if (first < end && kw_of(p->toks.data[first]) == Kw::typedef_) ++first;
+        decl = p->decls.data[decl].target;
+    }
+    return false;
+}
+
 bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
     u32 open = p->pos;
     if (!expect(p, Tok::LParen, "expected '('")) return false;
@@ -1465,6 +1490,8 @@ bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
             ok = false;
             break;
         }
+        // (One alone with no name whose type is void by another name: no parameters, [dcl.fct]/4.)
+        if (at(p, Tok::RParen) && !explicit_object && !pd.has_name && pd.first_tok == pd.end_tok && ds.first_tok == open + 1 && names_void(p, ds)) break;
         // (Not those of the function a function returns a pointer to, "void (*f())(int a[*]) {...}".)
         if (pd.star_bound != 0 && d->proto_scope == proto) d->param_star = pd.star_bound;
         skip_attributes(p);
@@ -2029,7 +2056,10 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     syntax->spec_end = ds->end_tok;
     syntax->decl_first = d->first_tok;
     syntax->decl_end = d->end_tok;
-    if (ds->is_virtual) syntax->extra |= kSyntaxVirtual;
+    if (ds->is_virtual) {
+        syntax->extra |= kSyntaxVirtual;
+        p->virtual_names.push(name);
+    }
     if (ds->is_static) syntax->extra |= kSyntaxStatic;
     // A function whose first parameter is "this T self" takes its object as that parameter, as a
     // static member does.

@@ -8,14 +8,14 @@ namespace uc {
 namespace {
 
 struct Out {
-    Arena* arena;
+    Arena* arena;    // null: nothing is written
     Arena* scratch;
     char* data;
     u64 len;
 };
 
 void put(Out* out, Str s) {
-    if (s.len == 0) return;
+    if (s.len == 0 || out->arena == nullptr) return;
     // The output is the only thing pushed on its arena, so it stays one block.
     char* at = static_cast<char*>(arena_push(out->arena, s.len, 1));
     if (out->data == nullptr) out->data = at;
@@ -26,7 +26,7 @@ void put(Out* out, Str s) {
 void put_ident(Parser* p, Out* out, u32 ident) { put(out, strtab_get(&p->pp->session->idents, StrId{ident})); }
 
 void put_token(Parser* p, Out* out, u32 tok) {
-    if (tok >= p->toks.count) return;
+    if (tok >= p->toks.count || out->arena == nullptr) return;
     Temp temp = temp_begin(out->scratch);
     put(out, pp_spelling(p->pp, out->scratch, p->toks.data[tok]));
     temp_end(temp);
@@ -618,6 +618,7 @@ static void put_function(Parser* p, Out* out, u32 decl, BodyAnnotation annotate,
     for (u32 child = body.first; child != 0; child = p->nodes.data[child].next) {
         if (p->nodes.data[child].kind != NodeKind::MemInit) put_body(p, out, child, Annotator{annotate, context, decl, branch});
     }
+    if (out->arena == nullptr) return;
     if (out->len == words_at) put(out, str_lit(" "));  // no words at all
     out->data[words_at] = '\t';
     put(out, str_lit("\n"));
@@ -633,16 +634,23 @@ Str parse_print_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annot
     return Str{out.data, out.len};
 }
 
-Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate, void* context, const u8* wanted, BodyBranch branch) {
+Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate, void* context, const Slice<u32>* wanted, BodyBranch branch) {
     Out out = {};
     out.arena = arena;
     out.scratch = &p->arena;
+    const auto put_if_body = [&](u32 decl) {
+        const Decl& d = p->decls.data[decl];
+        if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || inside_function(p, d.scope)) return;
+        put_function(p, &out, decl, annotate, context, branch);
+    };
+    if (wanted != nullptr) {
+        for (u32 decl : *wanted) put_if_body(decl);
+        return Str{out.data, out.len};
+    }
     u32 decl = p->decls.data[p->global_decl].first_child;
     while (decl != 0) {
+        put_if_body(decl);
         const Decl& d = p->decls.data[decl];
-        if (d.kind == DeclKind::Function && d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body && !inside_function(p, d.scope) && (wanted == nullptr || wanted[decl])) {
-            put_function(p, &out, decl, annotate, context, branch);
-        }
         if (d.first_child != 0) {
             decl = d.first_child;
             continue;

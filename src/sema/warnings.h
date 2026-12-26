@@ -75,13 +75,13 @@ enum : u64 {
     kWarnPessimizingMove = u64{1} << 53,     // -Wpessimizing-move, -Wredundant-move (-Wall): "return std::move(x);"
     kWarnRedundantMove = u64{1} << 54,
     kWarnCharSubscripts = u64{1} << 55,      // -Wchar-subscripts (-Wall)
-    kWarnBoolOperation = u64{1} << 56,       // -Wbool-operation (on in clang): "~b"
+    kWarnBoolOperation = u64{1} << 56,       // -Wbool-operation (-Wall): "~b"
     kWarnDeleteIncomplete = u64{1} << 57,    // -Wdelete-incomplete (on in clang)
     kWarnStatementDefaults = kWarnReturnStackAddress | kWarnSizeofPointerMemaccess | kWarnDynamicClassMemaccess | kWarnMismatchedNewDelete | kWarnDivisionByZero |
                              kWarnShiftCountOverflow | kWarnStringPlusInt | kWarnEmptyBody |
                              kWarnSelfAssignField | kWarnLogicalNotParentheses | kWarnShiftParentheses | kWarnSizeofDiv | kWarnSizeofArrayArgument | kWarnStringCompare | kWarnSwitchBool |
-                             kWarnFormatSecurity | kWarnBoolOperation | kWarnDeleteIncomplete,
-    kWarnStatementAll = kWarnInfiniteRecursion | kWarnSelfAssign | kWarnRangeLoopConstruct | kWarnOverloadedVirtual | kWarnSelfMove | kWarnBitwiseParentheses | kWarnPessimizingMove | kWarnRedundantMove | kWarnCharSubscripts,
+                             kWarnFormatSecurity | kWarnDeleteIncomplete,
+    kWarnStatementAll = kWarnInfiniteRecursion | kWarnSelfAssign | kWarnRangeLoopConstruct | kWarnOverloadedVirtual | kWarnSelfMove | kWarnBitwiseParentheses | kWarnPessimizingMove | kWarnRedundantMove | kWarnCharSubscripts | kWarnBoolOperation,
     // What clang has on with no flag, of these.
     kWarnClangDefault = kWarnStatementDefaults | kWarnParentheses | kWarnMacroRedefined | kWarnExtraTokens | kWarnDeprecatedDeclarations | kWarnDeleteAbstractNonVirtualDtor | kWarnInaccessibleBase | kWarnReturnType | kWarnUnusedResult | kWarnUnusedComparison | kWarnTautologicalCompare | kWarnFormat | kWarnUnusedValue | kWarnIgnoredAttributes,
     kWarnAll = kWarnStatementAll | kWarnParentheses | kWarnReorder | kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor | kWarnUnusedComparison | kWarnUnusedButSetVariable | kWarnUnusedResult | kWarnUnusedVariable | kWarnFormat | kWarnTautologicalCompare | kWarnInaccessibleBase,  // (-Wall, -Wextra)

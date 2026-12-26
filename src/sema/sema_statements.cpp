@@ -594,6 +594,27 @@ void check_empty_body(BugWalk* w, u32 node) {
     if (blank) sema_report(s, tok, DiagSeverity::Warning, DiagCode::EmptyBody);
 }
 
+// The same of a loop among the statements of `block`, where what follows looks like what was meant for its body: a
+// "{", or a statement set further in than the loop.
+void check_empty_loops(BugWalk* w, const Node& block) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings & kWarnEmptyBody)) return;
+    for (u32 child = block.first; child != 0; child = p->nodes.data[child].next) {
+        const Node& n = p->nodes.data[child];
+        if ((n.kind == NodeKind::While || n.kind == NodeKind::For || n.kind == NodeKind::RangeFor) && n.last != 0 && p->nodes.data[n.last].kind == NodeKind::Null) {
+            const u32 after = p->nodes.data[n.last].tok + 1;
+            u32 loop = 0, next = 0;
+            // (What a macro writes is left alone: its column is the definition's, not the one it is used at.)
+            if (after < p->toks.count && !tok_is(s, after, Tok::RBrace) && written_here(p, after) && written_here(p, n.tok) &&
+                (tok_is(s, after, Tok::LBrace) || (pp_column(p->pp, p->toks.data[n.tok].loc, &loop) && pp_column(p->pp, p->toks.data[after].loc, &next) && next > loop))) {
+                check_empty_body(w, n.last);
+            }
+        }
+        if (child == block.last) break;
+    }
+}
+
 // Whether anything in the statement at `node` can be jumped to from outside it: a label at any depth, or a "case" or
 // "default" that is not of a "switch" inside it.
 bool jumped_into(BugWalk* w, u32 node, bool in_switch, u32 depth) {
@@ -993,24 +1014,26 @@ void check_range_copy(BugWalk* w, u32 node) {
 void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth);
 
 // The end of a lambda that returns a value is reached.
-void check_lambda_end(BugWalk* w, const Node& lambda) {
+bool check_lambda_end(BugWalk* w, const Node& lambda) {
     Sema* s = w->s;
     const Parser* p = s->p;
-    if (!(s->options.warnings & kWarnReturnType) || lambda.last == 0 || p->lang_c) return;
+    if (!(s->options.warnings & kWarnReturnType) || lambda.last == 0 || p->lang_c) return false;
     // Only one that says what it returns: "-> int".
     u32 arrow = 0;
     for (u32 tok = lambda.tok; tok < p->nodes.data[lambda.last].tok && arrow == 0; ++tok) {
         if (tok_is(s, tok, Tok::Arrow)) arrow = tok;
     }
-    if (arrow == 0 || kw_at(s, arrow + 1) == Kw::void_ || kw_at(s, arrow + 1) == Kw::auto_ || kw_at(s, arrow + 1) == Kw::decltype_) return;
+    if (arrow == 0 || kw_at(s, arrow + 1) == Kw::void_ || kw_at(s, arrow + 1) == Kw::auto_ || kw_at(s, arrow + 1) == Kw::decltype_) return false;
     // ("-> R" where R names void is not told apart here: only the types written with a word of their own.)
     const Kw word = kw_at(s, arrow + 1);
-    if (word != Kw::int_ && word != Kw::bool_ && word != Kw::float_ && word != Kw::double_ && word != Kw::char_ && word != Kw::long_ && word != Kw::unsigned_ && word != Kw::short_) return;
-    if (surely_completes(w->t, lambda.last, 0) && !is_coroutine(s, lambda.last)) sema_report(s, lambda.tok, DiagSeverity::Warning, DiagCode::FallsOffEnd);
+    if (word != Kw::int_ && word != Kw::bool_ && word != Kw::float_ && word != Kw::double_ && word != Kw::char_ && word != Kw::long_ && word != Kw::unsigned_ && word != Kw::short_) return false;
+    if (!surely_completes(w->t, lambda.last, 0) || is_coroutine(s, lambda.last)) return false;
+    sema_report(s, lambda.tok, DiagSeverity::Warning, DiagCode::FallsOffEnd);
+    return true;
 }
 
 // A lambda's body, with its own result and locals. Not a generic one's, which is a template's.
-void check_lambda_body(BugWalk* w, u32 node, u32 depth) {
+void check_lambda_body(BugWalk* w, u32 node, u32 depth, bool said_falls_off) {
     Sema* s = w->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
@@ -1031,6 +1054,10 @@ void check_lambda_body(BugWalk* w, u32 node, u32 depth) {
     if (result != 0 && !is_unresolved(s, result)) {
         const Type r = canonical_type(s, result);
         if (!(r.kind == TypeKind::Builtin && r.builtin == Builtin::Void)) b.result = result;
+    }
+    // -Wreturn-type, of one whose result only what it returns says.
+    if (b.result != 0 && !said_falls_off && (s->options.warnings & kWarnReturnType) && surely_completes(&inside, n.last, 0) && !is_coroutine(s, n.last)) {
+        sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::FallsOffEnd);
     }
     bug_walk(&b, n.last, false, depth + 1);
 }
@@ -1053,8 +1080,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::Alignof: case NodeKind::Noexcept: case NodeKind::Typeid: case NodeKind::TypeTrait: case NodeKind::Requires: case NodeKind::Type: return;
         case NodeKind::Lambda:
             check_moved_captures(w, n);
-            check_lambda_end(w, n);
-            check_lambda_body(w, node, depth);
+            check_lambda_body(w, node, depth, check_lambda_end(w, n));
             return;
         case NodeKind::Throw: check_moved_temporary(w, n.first); break;
         case NodeKind::DeclStmt:
@@ -1103,7 +1129,8 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
             }
             break;
         case NodeKind::Unary: case NodeKind::Subscript: check_bool_and_char(w, n); break;
-        case NodeKind::Compound: check_unreachable(w, n); break;
+        case NodeKind::Compound: check_unreachable(w, n); check_empty_loops(w, n); break;
+        case NodeKind::Body: check_empty_loops(w, n); break;
         case NodeKind::Binary: check_arithmetic(w, n, guarded); check_operators(w, n); check_moved_operand(w, node); break;
         case NodeKind::Assign: check_arithmetic(w, n, guarded); check_self_assignment(w, n); check_self_move(w, n);
             if (tok_is(s, n.tok, Tok::Equal) && (s->options.warnings & kWarnPessimizingMove) && n.first != 0 && std_move_argument(w, n.last) != 0) check_move(w, n.last, body_expr(w->t, n.first).type, false);
@@ -1224,6 +1251,7 @@ void check_statement_mistakes(Sema* s, u32 decl) {
             else bugs.deduces = has_specifier(s, decl, Kw::auto_) && !has_specifier(s, decl, Kw::decltype_);
         }
         const Node& body = p->nodes.data[d.init];
+        check_empty_loops(&bugs, body);
         for (u32 child = body.first; child != 0; child = p->nodes.data[child].next) bug_walk(&bugs, child, false, 0);
         check_recursion(&bugs, body.last);
     }
@@ -1233,11 +1261,28 @@ void check_statement_mistakes(Sema* s, u32 decl) {
     }
 }
 
-// The moves clang names in the initializer of a variable that no function holds.
+// The lambdas in the initializer of a variable that no function holds, whose bodies no function's walk reaches.
+void initializer_lambdas(BugWalk* w, u32 decl, u32 node, u32 depth) {
+    const Parser* p = w->s->p;
+    if (node == 0 || depth > 100) return;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Lambda) {
+        body_begin_variable(w->s, w->t, decl);
+        check_lambda_body(w, node, 0, check_lambda_end(w, n));
+        return;
+    }
+    if (n.kind == NodeKind::Type || n.kind == NodeKind::Sizeof || n.kind == NodeKind::Noexcept) return;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        initializer_lambdas(w, decl, child, depth + 1);
+        if (child == n.last) break;
+    }
+}
+
+// The moves clang names in the initializer of a variable that no function holds, and what it says in the lambdas there.
 void check_initializer_moves(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (!(s->options.warnings & kWarnPessimizingMove) || p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field) || d.init == 0) return;
+    if (!(s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnPessimizingMove)) || p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field) || d.init == 0) return;
     if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
     const ScopeKind home = p->scopes.data[d.scope].kind;
     if (home != ScopeKind::Namespace && home != ScopeKind::Class) return;
@@ -1245,6 +1290,8 @@ void check_initializer_moves(Sema* s, u32 decl) {
     BugWalk w = {};
     w.s = s;
     w.t = &t;
+    initializer_lambdas(&w, decl, d.init, 0);
+    if (!(s->options.warnings & kWarnPessimizingMove)) return;
     const Node& n = p->nodes.data[d.init];
     const bool wrapped = n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList;
     if (wrapped ? !any_moved(&w, n.first) : std_move_argument(&w, unparenthesized(p, d.init)) == 0) return;

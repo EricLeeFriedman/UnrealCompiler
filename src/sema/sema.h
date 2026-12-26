@@ -598,6 +598,7 @@ enum class DiagCode : u16 {
     ReturnTypesDiffer,
     DeducedFromBraces,
     AutoDeducedDiffers,
+    IncompleteArgument,
     MissingNoexcept,
     MemberNotCalled,
     NoValueReturned,
@@ -936,7 +937,7 @@ struct Sema {
     bool outside_templates_built;
     Array<u32> outside_templates;       // the class templates defined outside the class they are members of, in order
     Array<BlockUsing> operator_usings;  // those using-declarations, once local_operator_usings is known
-    Array<BlockUsing> using_directives; // every using-directive, once local_directives is known
+    Array<BlockUsing> using_directives; // those using-directives, once local_directives is known
     u32 deducing_fn;                    // the function whose result is being worked out from its body, its
     u32 deducing_inst;                  //   instance, and its type with that result not known yet: its
     QualType deducing_type;             //   parameters' types are there
@@ -946,6 +947,7 @@ struct Sema {
                                         //   whole, as for a call in a template's instance
     bool list_whole;                    // braces being given whole, as one list, to a class's constructors
                                         //   (list_template_constructor): not again inside that
+    bool clause_untold;                 // the last deduce_call answered "not told" because of the template's constraints
     u32 models_cut;                     // how many times a concept was asked about inside its own
                                         // question, and whatever asked was left out for it
     u64 eval_stack;                     // where the stack was when the outermost constexpr call being run
@@ -1190,6 +1192,8 @@ Str sema_print_mangled(Sema* s, Arena* arena);
 // xvalue's), or, where the type is not known, by "@?" and a word for the innermost operand that
 // stopped it ("Call.FunctionTemplate"). For checking against clang's -ast-dump.
 Str sema_print_expression_types(Sema* s, Arena* arena);
+// The same without the text: for the errors and warnings it finds. `scratch` is as it was afterwards.
+void sema_check(Sema* s, Arena* scratch);
 // The lines after the last function's are for the bodies of template instances that calls
 // resolved to, each "@inst <name> <the function's type>", a tab and the words.
 // Writes a line for each typedef outside templates: its name, a tab, the type it stands for.

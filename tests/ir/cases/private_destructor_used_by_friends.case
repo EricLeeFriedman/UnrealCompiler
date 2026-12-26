@@ -1,0 +1,54 @@
+// A class whose destructor is private, taken by value and cast to from inside its friends.
+template<class T> T&& dv() noexcept;
+class Pv { ~Pv(); friend struct Fr; friend void ff(); template<class> friend struct Ft; public: Pv(); Pv(const Pv&); Pv(int); };
+void f3(Pv); Pv mk(); struct Hd { Pv p; };
+template<class T> concept o1 = requires(T& t) { f3(t); };
+struct Fr {
+  template<class T> static constexpr bool a1 = requires(T& t) { f3(t); };
+  template<class T> static constexpr bool a2 = requires(T& t) { T(t); };
+  template<class T> static constexpr bool a3 = requires(T& t) { t.~T(); };
+  template<class T> static constexpr bool a4 = requires(T& t) { new T[2]; };
+  template<class T> static constexpr bool a5 = requires(T& t) { f3(1); };
+  template<class T> static constexpr bool a6 = requires(T& t) { static_cast<T>(t); };
+  template<class T> static constexpr bool a7 = requires(T& t) { mk(); };
+  template<class T> static constexpr int m1() { return requires(T& t) { f3(t); }; }
+  template<class T> static constexpr int m2() { return requires(T& t) { T(t); }; }
+  template<class T> static constexpr int m3() { return requires(T& t) { t.~T(); }; }
+  template<class T> static constexpr int m4() { return requires(T& t) { delete &t; }; }
+  template<class T> static constexpr int m5() { return requires(T& t) { f3(1); }; }
+  template<class T> static constexpr int m6() { return requires(T& t) { T{t}; }; }
+  template<class T> static constexpr int m7() { return requires(T& t) { t = t; }; }
+  template<class T, bool = requires(T& t) { f3(t); }> static constexpr int d1(int) { return 1; } template<class T> static constexpr int d1(...) { return 0; }
+  template<class T> static constexpr auto d2(int) -> decltype(f3(dv<T&>()), 1) { return 1; } template<class T> static constexpr int d2(...) { return 0; }
+  template<class T> static constexpr auto d3(int) -> decltype(T(1), 1) { return 1; } template<class T> static constexpr int d3(...) { return 0; }
+  struct In { template<class T> static constexpr int i1() { return requires(T& t) { f3(t); }; } };
+};
+template<class T> struct Ft { static constexpr bool v = requires(T& t) { f3(t); }; static constexpr int m() { return requires(T& t) { f3(t); }; } };
+struct No { template<class T> static constexpr int m1() { return requires(T& t) { f3(t); }; } };
+int asked() {
+    int n = 0;
+    n = n * 2 + o1<Pv>;
+    n = n * 2 + Fr::a1<Pv>;
+    n = n * 2 + Fr::a2<Pv>;
+    n = n * 2 + Fr::a3<Pv>;
+    n = n * 2 + Fr::a4<Pv>;
+    n = n * 2 + Fr::a5<Pv>;
+    n = n * 2 + Fr::a6<Pv>;
+    n = n * 2 + Fr::a7<Pv>;
+    n = n * 2 + Fr::m1<Pv>();
+    n = n * 2 + Fr::m2<Pv>();
+    n = n * 2 + Fr::m3<Pv>();
+    n = n * 2 + Fr::m4<Pv>();
+    n = n * 2 + Fr::m5<Pv>();
+    n = n * 2 + Fr::m6<Pv>();
+    n = n * 2 + Fr::m7<Pv>();
+    n = n * 2 + Fr::d1<Pv>(0);
+    n = n * 2 + Fr::d2<Pv>(0);
+    n = n * 2 + Fr::d3<Pv>(0);
+    n = n * 2 + Fr::In::i1<Pv>();
+    n = n * 2 + Ft<Pv>::v;
+    n = n * 2 + Ft<Pv>::m();
+    n = n * 2 + No::m1<Pv>();
+    return n;
+}
+int run() { return asked(); }

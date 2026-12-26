@@ -549,6 +549,8 @@ struct Parser {
     Array<StaticAssertNote> static_asserts;
     Array<u32> skipped_groups;      // the first tokens, "(", of the __if_exists and __if_not_exists whose groups were stepped over
     Array<NameRival> rivals;
+    Array<u32> virtual_names;       // the names of functions written "virtual", each as often as it is
+    Array<u32> typedefs;            // every declaration that is a Typedef or an AliasTemplate, in order
     Array<OutsideName> outside_names;
     u32 lookup_unseen;              // the innermost class with kScopeUnseenMember the last unqualified lookup left without finding the name
     Array<u32> guesses;             // the first tokens a guess was made at, for looking into them
@@ -690,7 +692,8 @@ using BodyAnnotation = Str (*)(void* context, u32 node, u32 function, const u32*
 // 3 and 4 are the same two for a function that is no template: both branches are written and asked
 // about, the one not taken as an operand that is not evaluated. 5: neither is known to be taken, and both are such operands.
 using BodyBranch = int (*)(void* context, u32 node, u32 function);
-Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullptr, void* context = nullptr, const u8* wanted = nullptr,
+// With no `arena` nothing is written: the bodies are gone through for what `annotate` does.
+Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullptr, void* context = nullptr, const Slice<u32>* wanted = nullptr,
                        BodyBranch branch = nullptr);
 // The same line for one function that has a body, whatever it is inside.
 Str parse_print_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annotate, void* context, BodyBranch branch = nullptr);
@@ -699,6 +702,8 @@ Str parse_print_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annot
 void parse_token_place(Parser* p, u32 tok, Str* file, u32* line);
 // The same, but for a token that a macro's body has, where the macro was used: what a debugger steps to.
 void parse_token_use(Parser* p, u32 tok, Str* file, u32* line);
+// The file alone (`near`: pp_presumed_file's).
+Str parse_token_use_file(const Parser* p, u32 tok, u32* near);
 // The warnings #pragma diagnostic / #pragma warning have turned off at token `tok`, as kWarn bits.
 u64 parse_warnings_off_at(const Parser* p, u32 tok);
 

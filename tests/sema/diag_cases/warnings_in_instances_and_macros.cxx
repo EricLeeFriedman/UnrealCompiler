@@ -1,4 +1,4 @@
-// flags: -Wunsequenced -Wint-to-pointer-cast -Wpointer-to-int-cast -Wabsolute-value -Wnull-dereference -Wmemset-transposed-args -Wshift-count-negative
+// flags: -Wunsequenced -Wint-to-pointer-cast -Wpointer-to-int-cast -Wabsolute-value -Wnull-dereference -Wmemset-transposed-args -Wshift-count-negative -Wxor-used-as-pow
 extern "C" int abs(int);
 extern "C" void* memset(void*, int, unsigned long long);
 template <class T> void a(T i) { int x = i++ + i; } // error
@@ -18,3 +18,11 @@ void m(int i, char* p) {
   MSET(p, 1, 0); // error
   memset(p, 1, SIZE0);
 }
+int gi;
+int u1 = gi++ + gi; // error
+int u2 = 1 << -1; // error
+int u3[] = { 2 ^ 8 }; // error
+int u4 = *(int*)0; // error
+struct B { int x; int g() { return x++ + x; } // error
+    int h() { return this->x++ + this->x; } // error
+    int c = 2 ^ 8; }; // error

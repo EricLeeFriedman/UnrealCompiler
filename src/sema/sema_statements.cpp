@@ -2856,7 +2856,30 @@ void check_null_dereference(BugWalk* w, u32 value) {
     if (zero.kind == NodeKind::Nullptr || (cast && integer_literal(w, under, &number) && number == 0)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::NullDereference);
 }
 
-// The local variable "v++", "--v" or "v = x" at `node` or under it changes, evaluated for certain; 0 if none.
+// The variable or member of "this" that `node` names, "v", "x" or "this->x", with storage of its own; 0 if it is none.
+u32 named_object(BugWalk* w, u32 node, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    node = unparenthesized(p, node);
+    if (node == 0 || depth > 16) return 0;
+    const Node& n = p->nodes.data[node];
+    u32 decl = 0;
+    u32 inst = 0;
+    if (n.kind == NodeKind::Member) {
+        if (n.first == 0 || p->nodes.data[n.first].kind != NodeKind::This || !body_member(w->t, node, &decl, &inst)) return 0;
+    } else if (n.kind == NodeKind::Name) {
+        decl = n.ref;
+    }
+    if (decl == 0 || decl >= p->decls.count) return 0;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var && d.kind != DeclKind::Param && d.kind != DeclKind::Field) return 0;
+    const QualType type = w->t->body_inst != 0 ? expr_decl_type(s, decl, w->t->body_inst) : decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type)) return 0;
+    const TypeKind kind = canonical_type(s, type).kind;
+    return kind == TypeKind::LValueRef || kind == TypeKind::RValueRef ? 0 : decl;
+}
+
+// The variable "v++", "--v" or "v = x" at `node` or under it changes, evaluated for certain; 0 if none.
 u32 modified_within(BugWalk* w, u32 node, u32 depth) {
     Sema* s = w->s;
     const Parser* p = s->p;
@@ -2864,13 +2887,13 @@ u32 modified_within(BugWalk* w, u32 node, u32 depth) {
     const Node& n = p->nodes.data[node];
     switch (n.kind) {
         case NodeKind::Unary: case NodeKind::Postfix: {
-            bool up = false;
-            const u32 stepped = stepped_variable(w, node, &up);
-            if (stepped != 0 && local_of(w, n.first, 0) == stepped) return stepped;
+            if ((tok_is(s, n.tok, Tok::PlusPlus) || tok_is(s, n.tok, Tok::MinusMinus)) && n.first != 0) {
+                if (const u32 stepped = named_object(w, n.first, 0)) return stepped;
+            }
             return modified_within(w, n.first, depth + 1);
         }
         case NodeKind::Paren: return modified_within(w, n.first, depth + 1);
-        case NodeKind::Assign: return local_of(w, n.first, 0);
+        case NodeKind::Assign: return named_object(w, n.first, 0);
         case NodeKind::Binary:
             if (tok_is(s, n.tok, Tok::AmpAmp) || tok_is(s, n.tok, Tok::PipePipe) || tok_is(s, n.tok, Tok::Comma)) return 0;
             if (const u32 left = modified_within(w, n.first, depth + 1)) return left;
@@ -2887,6 +2910,7 @@ bool mentions_evaluated(BugWalk* w, u32 node, u32 var, u32 depth) {
     const Node& n = p->nodes.data[node];
     switch (n.kind) {
         case NodeKind::Name: return n.ref == var;
+        case NodeKind::Member: return named_object(w, node, 0) == var;
         case NodeKind::Paren: case NodeKind::Unary: case NodeKind::Postfix:
             if (n.kind == NodeKind::Unary && tok_is(s, n.tok, Tok::Amp)) return false;
             return mentions_evaluated(w, n.first, var, depth + 1);
@@ -3444,7 +3468,7 @@ void check_statement_mistakes(Sema* s, u32 decl) {
     }
 }
 
-// The checks clang makes anew in an instance, over the nodes under `node`. What a constant condition or an
+// The checks clang makes anew in an instance, and of an initializer no function holds, over the nodes under `node`. What a constant condition or an
 // "if constexpr" may leave out is not looked into.
 static void instance_walk(BugWalk* w, u32 node, u32 depth) {
     const Parser* p = w->s->p;
@@ -3467,7 +3491,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
                 if (v.kind == DeclKind::Var && v.init != 0) instance_walk(w, v.init, depth + 1);
             }
             return;
-        case NodeKind::Binary: check_unsequenced(w, n); check_null_dereference(w, n.first); check_null_dereference(w, n.last); break;
+        case NodeKind::Binary: check_unsequenced(w, n); check_xor_as_power(w, n); check_negative_shift(w, n); check_null_dereference(w, n.first); check_null_dereference(w, n.last); break;
         case NodeKind::Assign: check_null_dereference(w, n.first); check_null_dereference(w, n.last); break;
         case NodeKind::CStyleCast: case NodeKind::NamedCast: check_pointer_cast(w, node); break;
         case NodeKind::Call: check_library_call(w, node); break;
@@ -3524,6 +3548,13 @@ void check_initializer_moves(Sema* s, u32 decl) {
     w.s = s;
     w.t = &t;
     initializer_lambdas(&w, decl, d.init, 0);
+    if ((s->options.warnings_more & (kMoreUnsequenced | kMoreXorAsPower | kMoreShiftCountNegative | kMoreNullDereference)) && !pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) {
+        body_begin_variable(s, &t, decl);
+        const QualType type = decl_type(s, decl, 0);
+        const TypeKind kind = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type).kind : TypeKind::None;
+        if (kind == TypeKind::Builtin || kind == TypeKind::Pointer) check_null_dereference(&w, d.init);
+        instance_walk(&w, d.init, 0);
+    }
     if (d.kind == DeclKind::Field) {
         body_begin_variable(s, &t, decl);
         check_bitfield_member(&w, decl, d.init);

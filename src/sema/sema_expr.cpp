@@ -9807,6 +9807,7 @@ static bool without_this(Typer* t) {
 
 static bool weighed_assignment(Typer* t, const Expr* operands, u64 key, Expr* out);
 // Whether class `cls` declares an operator= that is const or names its object, "S& operator=(this S&, const S&)", or one that is not told.
+// (Not of one that "using" brings in from a base: whoever asks looks at the bases as well.)
 static bool assigns_const_object(Sema* s, Entity cls) {
     const Parser* p = s->p;
     u32 def = 0;
@@ -9817,7 +9818,7 @@ static bool assigns_const_object(Sema* s, Entity cls) {
     const u32* found = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
-        if (d.scope != scope) continue;
+        if (d.scope != scope || d.kind == DeclKind::UsingDecl) continue;
         const QualType type = d.kind == DeclKind::Function && !(d.flags & kDeclTemplated) ? decl_type(s, x, env) : 0;
         if (type == 0 || is_unresolved(s, type) || (canonical_type(s, type).flags & kTypeConst) || has_explicit_object_param(p, x)) return true;
     }
@@ -16406,8 +16407,8 @@ static bool report_nothing_assigns(Typer* t, u32 tok, const Expr* operands) {
     if (c.kind != TypeKind::Record || !class_defined(s, c.a, c.d) || (c.d != 0 && (s->insts.data[c.d].flags & (kInstDependent | kInstRaw)))) return false;
     const Assigns none = what_assigns(s, operands);
     if (none == Assigns::Untold) return false;
-    if (none == Assigns::Several) {
-        sema_report(s, tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
+    if (none == Assigns::Several || none == Assigns::OperandTied) {
+        sema_report(s, tok, DiagSeverity::Error, none == Assigns::Several ? DiagCode::AmbiguousOperator : DiagCode::AmbiguousConversion);
         return true;
     }
     if (none != Assigns::Nothing) {

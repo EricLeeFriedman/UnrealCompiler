@@ -1496,6 +1496,7 @@ enum class Assigns : u8 {
     Deleted,        // the copy the class is given does, which is deleted
     DeletedOfMade,  // and it takes an object that b is converted to
     Several,        // some do, none of them the better
+    OperandTied,    // one does, given an object that two constructors make of b equally well
 };
 Assigns what_assigns(Sema* s, const Expr* operands);
 bool class_uses_base_assignment(Sema* s, QualType self);

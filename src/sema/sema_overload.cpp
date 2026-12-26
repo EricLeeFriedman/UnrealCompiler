@@ -6626,6 +6626,12 @@ Assigns what_assigns(Sema* s, const Expr* operands) {
     }
     const u32 name = kNameOperatorTok + static_cast<u32>(Tok::Equal);
     const OverloadResult declared = resolve_operator(s, 0, name, operands, 2, false);
+    if (declared.kind == Overload::Chosen && declared.decl != 0 && declared.worst == 3 && canonical_type(s, operands[1].type).kind == TypeKind::Builtin) {
+        // (Chosen for an object that two constructors make of a number: ill-formed then.)
+        const QualType type = decl_type(s, declared.decl, declared.inst);
+        const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+        if (ft.kind == TypeKind::Function && ft.c == 1 && class_made_two_ways(s, operands[1], s->type_lists.data[ft.b])) return Assigns::OperandTied;
+    }
     if (declared.kind != Overload::None) return declared.kind != Overload::Chosen && declared.why == kWhyAmbiguous && declared.surely_ambiguous ? Assigns::Several : Assigns::Untold;
     Temp temp = temp_begin(&s->scratch);
     Set set = {};

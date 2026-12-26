@@ -7850,13 +7850,14 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     }
     if (out.kind == Overload::None) {
         // (Not where an argument is of a class with conversion functions: one to the class, or to what a constructor takes,
-        // is not a candidate here, "FBox(Element.Bounds)" of a Bounds that converts to an FBox.)
+        // is not a candidate here, "FBox(Element.Bounds)" of a Bounds that converts to an FBox. The constructors that take the braces
+        // whole as a std::initializer_list were ruled out above.)
         bool class_argument = false;
         for (u32 i = 0; i < argc && !class_argument; ++i) {
             const Type given = canonical_type(s, args[i].type);
             class_argument = given.kind == TypeKind::Record && !never_converts(s, Entity{given.a, given.d});
         }
-        out.surely_none = (any_declared || inherits || no_element) && !copy_init && !class_argument && !(braces && (takes_list || template_lists || std_list_element(s, self) != 0));
+        out.surely_none = (any_declared || inherits || no_element) && !copy_init && !class_argument && !(braces && (template_lists || std_list_element(s, self) != 0));
     }
     if (out.kind == Overload::None && !sure) out.kind = Overload::Unknown;  // some constructor is meant: one this did not see
     temp_end(temp);

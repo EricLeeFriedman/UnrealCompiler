@@ -9772,7 +9772,7 @@ static bool never_constant(Typer* t, u32 node, u32 depth) {
         if (op == Tok::AmpAmp || op == Tok::PipePipe || op == Tok::Comma || right == 0) return false;
         return never_constant(t, n.first, depth + 1) || never_constant(t, right, depth + 1);
     }
-    if ((n.kind == NodeKind::Unary && static_cast<Tok>(n.op) != Tok::Amp) || n.kind == NodeKind::Conditional) return n.first != 0 && never_constant(t, n.first, depth + 1);
+    if (n.kind == NodeKind::Unary && n.first != 0) return static_cast<Tok>(n.op) != Tok::Amp && never_constant(t, n.first, depth + 1);
     if (n.kind != NodeKind::Name || n.ref == 0) return false;
     if (p->decls.data[n.ref].kind == DeclKind::Param) return true;
     if (p->decls.data[n.ref].kind != DeclKind::Var || has_specifier(s, n.ref, Kw::constexpr_)) return false;

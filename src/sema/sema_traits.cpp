@@ -3713,6 +3713,13 @@ static bool base_apart(Sema* s, const Type& a, const Type& b) {
     return is_base_of(s, Entity{a.a, a.d}, Entity{b.a, b.d}, &is_base, &why, 0) && !is_base;
 }
 
+// Whether class `b` is certainly a base of class `a`.
+static bool derived_from(Sema* s, const Type& a, const Type& b) {
+    bool is_base = false;
+    Why why = Why::None;
+    return (a.a != b.a || a.d != b.d) && is_base_of(s, Entity{b.a, b.d}, Entity{a.a, a.d}, &is_base, &why, 0) && is_base;
+}
+
 // Whether the copy constructor of a class is certainly deleted by what it holds, a reference to
 // an rvalue in it or in a base or field (std::tuple<T&&>); not one declared "= delete", which is
 // not told here.
@@ -4065,12 +4072,17 @@ bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args
         if (mc.kind != TypeKind::Record) continue;
         bool of_class = mc.a == ac.a && mc.d == ac.d;
         const bool of_itself = of_class;
-        if (!of_class && base_apart(s, mc, ac) && !class_given(s, args[i], param)) {
+        if (!of_class && base_apart(s, mc, ac)) {
+            // (Asked of such an object in turn: a constructor is given the argument itself.)
+            if (s->value_copied != 0 || class_given(s, args[i], param)) continue;
             // (An object of another class, made by a constructor that takes this one by value, "template <class T> A(T)".)
             const OverloadResult made = resolve_constructor(s, made_type, &args[i], 1, true, false);
             // (Or a function gives an lvalue of what cannot be copied.)
             if (!refers && made.weighed && made.converter != 0 && made.surely_none && made.kind == Overload::None) return true;
-            if (made.kind == Overload::Chosen && made.converter == 0 && by_value_copy_impossible(s, made, &args[i], 1, user)) return true;
+            s->value_copied = made_type;
+            const bool impossible = made.kind == Overload::Chosen && made.converter == 0 && by_value_copy_impossible(s, made, &args[i], 1, user);
+            s->value_copied = 0;
+            if (impossible) return true;
             continue;
         }
         if (refers) continue;
@@ -4121,7 +4133,9 @@ int class_constructible_from(Sema* s, QualType cls, const Expr& arg) {
 }
 
 bool copied_from_non_const(Sema* s, QualType cls, const Expr& arg) {
-    if (arg.category != kLvalue || (qt_quals(canonical(s, arg.type)) & (kQualConst | kQualVolatile))) return false;
+    // (Or from a const object about to end, by a "template <class T> C(T&&)".)
+    const u32 quals = qt_quals(canonical(s, arg.type)) & (kQualConst | kQualVolatile);
+    if (arg.category == kLvalue ? quals != 0 : quals != kQualConst) return false;
     if (s->copied_class == cls || s->copied_depth > 8) {
         ++s->copied_cut;
         return false;
@@ -5113,20 +5127,20 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                         converted_object_not_copied(s, t0 & ~kQualMask, types[1], true, why)) {
                         usable = Answer::No;
                     }
+                    const bool of_class = plain.kind == TypeKind::Record && ((plain.a == c0.a && plain.d == c0.d) || derived_from(s, plain, c0));
                     // (The copy the class does not declare, from an lvalue of itself, where a base
                     // or field has a deleted copy: deleted too if that one cannot copy, terse's
                     // ArchiveOffset in dna::Index.)
                     // (From a const rvalue too, which the move does not take: the copy is chosen.)
                     if (usable == Answer::Yes && chosen.kind == Overload::Chosen &&
-                        (chosen.implicit == kImplicitCopy || (chosen.implicit != kImplicitNone && source.kind == TypeKind::LValueRef)) && plain.kind == TypeKind::Record &&
-                        plain.a == c0.a && plain.d == c0.d && implicit_copy_deleted(s, c0.a, c0.d)) {
+                        (chosen.implicit == kImplicitCopy || (chosen.implicit != kImplicitNone && source.kind == TypeKind::LValueRef)) && of_class && implicit_copy_deleted(s, c0.a, c0.d)) {
                         usable = Answer::No;
                     }
                     // (A by-value parameter of a class given an lvalue of it: the copy the class cannot make.)
                     if (usable == Answer::Yes && by_value_copy_impossible(s, chosen, &given, 1, 0)) usable = Answer::No;
                     // (The implicit copy, from an lvalue of the class, is none where it is deleted.)
                     if (usable == Answer::Yes && chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone && source.kind == TypeKind::LValueRef &&
-                        plain.kind == TypeKind::Record && plain.a == c0.a && plain.d == c0.d && implicit_copy_deleted(s, c0.a, c0.d)) {
+                        of_class && implicit_copy_deleted(s, c0.a, c0.d)) {
                         usable = Answer::No;
                     }
                     // (A copy constructor it defaults, "T(const T&) = default", is deleted as the

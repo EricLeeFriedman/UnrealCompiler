@@ -9228,6 +9228,8 @@ static bool holds_string(const Parser* p, u32 node, u32 depth) {
 
 // Whether a list in braces has a string literal in it that Expr::list_strings does not tell of.
 static bool strings_untold(const Parser* p, u32 node) {
+    // (Of "{.a = "x"}" only the names of the members are asked for.)
+    if (p->nodes.data[node].first != 0 && p->nodes.data[p->nodes.data[node].first].kind == NodeKind::Designator) return false;
     u32 at = 0;
     for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next, ++at) {
         const Node& n = p->nodes.data[item];
@@ -9770,12 +9772,12 @@ static bool never_constant(Typer* t, u32 node, u32 depth) {
         if (op == Tok::AmpAmp || op == Tok::PipePipe || op == Tok::Comma || right == 0) return false;
         return never_constant(t, n.first, depth + 1) || never_constant(t, right, depth + 1);
     }
-    if (n.kind == NodeKind::Unary && n.first != 0) return static_cast<Tok>(n.op) != Tok::Amp && never_constant(t, n.first, depth + 1);
+    if ((n.kind == NodeKind::Unary && static_cast<Tok>(n.op) != Tok::Amp) || n.kind == NodeKind::Conditional) return n.first != 0 && never_constant(t, n.first, depth + 1);
     if (n.kind != NodeKind::Name || n.ref == 0) return false;
     if (p->decls.data[n.ref].kind == DeclKind::Param) return true;
     if (p->decls.data[n.ref].kind != DeclKind::Var || has_specifier(s, n.ref, Kw::constexpr_)) return false;
     QualType declared = decl_type(s, n.ref, t->env.inst);
-    return declared != 0 && !is_unresolved(s, declared) && !(canonical(s, declared) & kQualConst) && (canonical_type(s, declared).kind == TypeKind::Builtin || canonical_type(s, declared).kind == TypeKind::Enum);
+    return declared != 0 && !is_unresolved(s, declared) && !(canonical(s, declared) & kQualConst) && (canonical_type(s, declared).kind == TypeKind::Builtin || canonical_type(s, declared).kind == TypeKind::Enum || canonical_type(s, declared).kind == TypeKind::Pointer);
 }
 
 // Whether the list in braces at `list` has an initializer that narrows to `to`, certainly.

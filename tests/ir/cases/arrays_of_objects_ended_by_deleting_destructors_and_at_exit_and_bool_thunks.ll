@@ -31,23 +31,17 @@ L1:
   br i1 %t5, label %L2, label %L3
 L2:
   %v35 = getelementptr inbounds i8, ptr @"static.35.0", i64 0
-  call void @llvm.memset.p0.i64(ptr align 4 %v35, i8 0, i64 32, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %v35, i8 0, i64 4, i1 false)
-  store i32 100, ptr %v35, align 4
-  %t6 = getelementptr inbounds i8, ptr %v35, i64 4
-  call void @llvm.memset.p0.i64(ptr align 4 %t6, i8 0, i64 4, i1 false)
-  store i32 200, ptr %t6, align 4
-  %t7 = call i32 @atexit(ptr @"static.end.0")
+  %t6 = call i32 @atexit(ptr @"static.end.0")
   call void @_Init_thread_footer(ptr @"static.35.0.guard")
   br label %L3
 L3:
-  %t8 = sext i32 0 to i64
-  %t9 = mul i64 %t8, 4
-  %t10 = getelementptr inbounds i8, ptr @"static.35.0", i64 %t9
-  %t11 = load i32, ptr %t10, align 4
-  %t12 = load i32, ptr %v33, align 4
-  %t13 = add nsw i32 %t11, %t12
-  ret i32 %t13
+  %t7 = sext i32 0 to i64
+  %t8 = mul i64 %t7, 4
+  %t9 = getelementptr inbounds i8, ptr @"static.35.0", i64 %t8
+  %t10 = load i32, ptr %t9, align 4
+  %t11 = load i32, ptr %v33, align 4
+  %t12 = add nsw i32 %t10, %t11
+  ret i32 %t12
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {
@@ -294,9 +288,7 @@ declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 
 declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 
-@"static.35.0" = internal global [32 x i8] zeroinitializer, align 4
+@"static.35.0" = internal global [32 x i8] c"d\00\00\00\C8\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 4
 
 @"static.35.0.guard" = internal global i32 0, align 4
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

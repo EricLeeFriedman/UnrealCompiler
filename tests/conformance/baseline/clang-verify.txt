@@ -377,6 +377,7 @@ Parser/typeof.c
 Parser/types.c
 Parser/while-loop-outside-function.c
 Parser/x64-windows-calling-convention-handling.c
+Preprocessor/_Pragma-in-macro-arg.cpp
 Preprocessor/c17.c
 Preprocessor/c2x.c
 Preprocessor/c2y.c
@@ -781,6 +782,7 @@ SemaCXX/vararg-default-arg.cpp
 SemaCXX/virtual-function-in-union.cpp
 SemaCXX/vtordisp-mode.cpp
 SemaCXX/warn-bitfield-enum-conversion.cpp
+SemaCXX/warn-self-assign-overloaded-disable.cpp
 SemaCXX/warn-throw-out-noexcept-coro.cpp
 SemaCXX/warn-unsequenced-coro.cpp
 SemaCXX/warn-unused-local-typedef-x86asm.cpp

@@ -1,29 +1,13 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-define internal void @"global.init.0"() {
-L0:
-  %t0 = call i64 @"?cur@SL@@SA?AU1@HH@Z"(i32 20, i32 19)
-  store i64 %t0, ptr @"?ks@@3USL@@B", align 4
-  ret void
-}
-
-@"?ks@@3USL@@B" = internal global [8 x i8] zeroinitializer, align 4
-
-define linkonce_odr dso_local void @"??__Egs@@3USL@@A@@YAXXZ"() comdat {
-L0:
-  %t0 = call i64 @"?cur@SL@@SA?AU1@HH@Z"(i32 20, i32 45)
-  store i64 %t0, ptr @"?gs@@3USL@@A", align 4
-  ret void
-}
-
-$"??__Egs@@3USL@@A@@YAXXZ" = comdat any
+@"?ks@@3USL@@B" = internal constant [8 x i8] c"\14\00\00\00\13\00\00\00", align 4
 
 $"?gs@@3USL@@A" = comdat any
 
-@"?gs@@3USL@@A" = linkonce_odr dso_local global [8 x i8] zeroinitializer, comdat, align 4
+@"?gs@@3USL@@A" = linkonce_odr dso_local global [8 x i8] c"\14\00\00\00-\00\00\00", comdat, align 4
 
-define internal void @"global.init.2"() {
+define internal void @"global.init.0"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 8 @"?ga@@3UA@@A", i8 0, i64 24, i1 false)
   store i32 5, ptr @"?ga@@3UA@@A", align 4
@@ -39,7 +23,7 @@ L0:
 
 @"?ga@@3UA@@A" = dso_local global [24 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.3"() {
+define internal void @"global.init.1"() {
 L0:
   store i32 1, ptr @"?gb@@3UA@@A", align 4
   %t0 = getelementptr inbounds i8, ptr @"?gb@@3UA@@A", i64 4
@@ -54,7 +38,7 @@ L0:
 
 @"?gb@@3UA@@A" = dso_local global [24 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.4"() {
+define internal void @"global.init.2"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 4 @"?gc@@3UC@@A", i8 0, i64 20, i1 false)
   %t0 = call i64 @"?cur@SL@@SA?AU1@HH@Z"(i32 21, i32 19)
@@ -464,13 +448,12 @@ $"??0?$E@H@@QEAA@H@Z" = comdat any
 define internal void @"global.init.ordered"() {
 L0:
   call void @"global.init.0"()
+  call void @"global.init.1"()
   call void @"global.init.2"()
-  call void @"global.init.3"()
-  call void @"global.init.4"()
   ret void
 }
 
-@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__Egs@@3USL@@A@@YAXXZ", ptr @"?gs@@3USL@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 

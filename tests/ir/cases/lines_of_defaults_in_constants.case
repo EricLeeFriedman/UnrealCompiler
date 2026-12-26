@@ -1,0 +1,58 @@
+// "__builtin_LINE()" in a default argument and in a default member initializer, worked out in constants: where the call or the object is that
+// takes the default. Of one default within another, where the outermost is taken.
+struct Q { int v = __builtin_LINE(); int w = 3; };
+struct R {
+    int v = __builtin_LINE();
+    constexpr R() {}
+    constexpr
+        R(int, int) {}
+};
+struct S { int v = __builtin_LINE();
+    constexpr S() = default; };
+struct T { Q q; int z = __builtin_LINE(); };
+struct Place {
+    int line = 0;
+    int column = 0;
+    static consteval Place current(int l = __builtin_LINE(), int c = __builtin_COLUMN()) noexcept { Place p; p.line = l; p.column = c; return p; }
+};
+constexpr int k(int a, int l = __builtin_LINE()) { return l * 100 + a; }
+constexpr int outer(int a, Place s = Place::current()) { return s.line * 10 + a; }
+constexpr int two(int a = k(1), int b = __builtin_LINE()) { return a * 10 + b; }
+struct D { int v = k(2); Place s = Place::current(); };
+template <int N> int given() { return N; }
+#define K(x) k(x)
+
+constexpr Q q{};
+constexpr R r{};
+constexpr R r2(1, 2);
+constexpr S s{};
+constexpr T t{};
+constexpr T t2{ {},
+    4 };
+constexpr D d{};
+constexpr Place place = Place::current();
+constexpr int called = outer(4), twice = two(),
+    again = two();
+constexpr int inside() {
+    Q a{};
+    Q b;
+    R c; S e;
+    auto f = Q();
+    int g = k(1) + outer(2);
+    return a.v + 60 * (b.v + 60 * (c.v + 60 * (e.v + 60 * (f.v % 7)))) + g;
+}
+static_assert(outer(1) == __LINE__ * 10 + 1);
+static_assert(q.v == 25 && t2.q.v == 30);
+
+int run() {
+    constexpr Place here = Place::current();
+    const int constants[] = {q.v, r.v, r2.v, s.v, t.q.v, t.z, t2.q.v, d.v, d.s.line, place.line, place.column, called, twice, again, here.line, here.column};
+    unsigned h = 0;
+    for (int c : constants) h = h * 31 + static_cast<unsigned>(c);
+    constexpr int made = inside();
+    h = h * 31 + static_cast<unsigned>(made);
+    h = h * 31 + static_cast<unsigned>(inside());
+    h = h * 31 + static_cast<unsigned>(given<k(1)>()) + static_cast<unsigned>(given<
+        K(2)>());
+    return static_cast<int>(h % 1000000);
+}

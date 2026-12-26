@@ -1,0 +1,19 @@
+// A mutable member is copied from a non-const object, so a constructor template may copy one whose class declares a move and no copy:
+// the holder's implicit copy is not deleted.
+static int ran = 0;
+struct L2 { int v = 1; L2() {} template <class T> L2(T&&) { ran = ran * 10 + 7; } L2& operator=(L2&&) { return *this; } };
+struct G1 { mutable L2 m0[2]; G1() = default; };
+struct G2 { G1 m2; G2() = default; G2(G2&) = default; };
+struct H { mutable L2 one; };
+static int take(G1 g) { return g.m0[1].v; }
+int run() {
+  ran = 0;
+  G1 a;
+  G1 b = a;
+  int sum = take(a) + b.m0[0].v;
+  G2 c;
+  auto f = [](G2 x) -> G2 { return x; };
+  G2 d = f(c);
+  H h; H i = h;
+  return sum * 7 + d.m2.m0[0].v + i.one.v + ran % 100000;
+}

@@ -9983,6 +9983,7 @@ static u32 converter_for(Sema* s, QualType from, QualType to, u32* inst, bool ex
         *inst = chosen.inst;
         return chosen.decl;
     }
+    if (bound == Bound::LRefToMutable) bound = Bound::LRef;
     *derived = false;
     if (value.category == kCategoryUntold) value.category = kLvalue;
     if (const TypeKind kind = canonical_type(s, to).kind; bound != Bound::Value && (kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer || kind == TypeKind::MemberPointer)) {
@@ -10783,6 +10784,7 @@ static bool holds_part(Sema* s, QualType from, QualType to) {
 // The one of the two below: `by_value`, or by reference. (`weigh`: against the constructors of `to`, which ask this in turn.)
 static u32 conversion_to_derived(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, bool by_value, u32* inst, bool explicit_too, Bound bound, bool weigh = true) {
     if (holds_part(s, from, to)) return 0;
+    if (by_value && bound == Bound::LRefToMutable) return 0;
     // (One that gives an lvalue of a derived class binds an lvalue reference directly, before one that makes a temporary,
     // [dcl.init.ref]/5.1.2.)
     if (!by_value && bound == Bound::LRef) {
@@ -10796,6 +10798,7 @@ static u32 conversion_to_derived(Sema* s, QualType from, QualType to, bool from_
     bool derived = false;
     const Giver one = giver_for(s, value, to, explicit_too, bound, &chosen, &derived);
     if (one == Giver::Untold) {
+        if (bound == Bound::LRefToMutable) bound = Bound::LRef;
         // (By how it is weighed against the class's constructors, where one gives an object of a derived class then.)
         u32 weighed_inst = 0;
         bool constructed = false;

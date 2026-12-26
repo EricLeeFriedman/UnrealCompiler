@@ -1,0 +1,26 @@
+// A "T&" is bound to what a conversion function gives as a "D&", D derived from T, and not to what another gives as a "const T&".
+struct Tag {}; struct A; struct B; struct D;
+struct A { int v; A(Tag,int n) : v(n) {} operator const B&() &; operator D&(); };
+struct B { int v; B(Tag,int n) : v(n) {} B(const B& o) : v(o.v) {} template<class T> B(T&&) : v(30) {} };
+struct D : B { D(Tag t,int n) : B(t, n) {} };
+B sb(Tag(),10); D sd(Tag(),20);
+inline A::operator const B&() & { return sb; } inline A::operator D&() { return sd; }
+struct E { int v, w; operator const B&() const { return sb; } operator B&() { return sd; } };
+int f(B& a) { return a.v; } int fc(const B& a) { return a.v; }
+template<class T> int ft(T, B& a) { return a.v; }
+struct M { B& r; M(A& a) : r(a) {} M(E& a) : r(a) {} };
+struct Agg { B& r; const B& c; };
+B& back(A& a) { return a; } B& back(E& a) { return a; } const B& cback(E& a) { return a; } const B& cback(A& a) { return a; }
+
+template<class X> int all(X x) {
+    int bad = 0;
+#define CK(n, e, w) if ((e) != (w)) ++bad;
+    B& r = x; const B& c = x; auto l = [&]() -> B& { return x; }; Agg g{x, x}; Agg h = {x, x}; M m(x); static B& sr = x;
+    const int cw = sizeof(X) == sizeof(A) ? 10 : 20;
+    CK(1, f(x), 20) CK(2, r.v, 20) CK(3, fc(x), cw) CK(4, c.v, cw) CK(5, l().v, 20) CK(6, g.r.v, 20) CK(7, g.c.v, cw) CK(8, h.r.v, 20) CK(9, m.r.v, 20) CK(10, sr.v, 20)
+    CK(11, back(x).v, 20) CK(12, cback(x).v, cw) CK(13, ft(1, x), 20) CK(14, static_cast<B&>(x).v, 20) CK(15, static_cast<const B&>(x).v, cw) CK(16, (true ? static_cast<B&>(x) : sb).v, 20)
+    CK(17, ((B&)x).v, 20)
+    X two[2] = {x, x}; for (B& q : two) { CK(19, q.v, 20) } for (const B& q : two) { CK(20, q.v, cw) } const X (&ct)[2] = two; for (const B& q : ct) { if (sizeof(X) != sizeof(A)) CK(21, q.v, 10) }
+    return bad;
+}
+int run() { return all(A(Tag(), 1)) + 100 * all(E{1, 2}); }

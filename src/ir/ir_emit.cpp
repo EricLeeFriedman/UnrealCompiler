@@ -31196,7 +31196,7 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
             return true;
         }
     }
-    if (c.kind == TypeKind::Closure && c.b != 0 && elsewhere == 0) {
+    if (c.kind == TypeKind::Closure && c.b != 0) {
         // (Written inside a lambda with "auto" parameters, for one call's types: laid out when
         // that call was generated, not where this one is.)
         for (u32 i = 0; i < e->m->lambdas.count; ++i) {

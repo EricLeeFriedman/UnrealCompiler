@@ -766,6 +766,42 @@ constexpr u32 kClassWordsPacked = 2;     // says "__attribute__((packed))" (says
 constexpr u32 kClassWordsAccessAsked = 4;
 constexpr u32 kClassWordsOneAccess = 8;  // its fields are all of one access (fields_same_access)
 
+// What is known about an argument that is a list in braces, beside what Expr has of it: in Sema::expr_lists, which Expr::list says
+// where. Few expressions are one, and all of them are passed around and set to zero, so what each has is kept small.
+struct ExprList {
+    u64 nulls;             // bit i set: the i-th initializer of `elems` is the literal 0 or nullptr, whose type there is int or nullptr_t
+    u64 row_nulls;         // bit i set: the i-th of `row_elems` is a null pointer constant, as in `nulls`
+    u8 category;           // the first initializer's category, as Expr::category is
+    u8 quals;              // and its qualifiers, which Expr::type leaves out
+    bool zero;             // its only initializer is the literal 0 of a number's type: it fits any number, so it never narrows
+    u8 nested;             // its only initializer is itself a list in braces: how many that one has, + 1 (255 for more); 0 if it is not that
+    u8 lists;              // every initializer is itself a list in braces: how many the shortest has, + 1 (255 for more); 0 if they
+                           // are not all lists
+    u8 widest;             // the most initializers one of its initializers that is a list has, of those that hold no list, pack or
+                           // designator: "{{1, 2}, {3}}" has 2
+    u8 depth;              // with `deep`: how many braces are around each innermost initializer; 0 if not so
+    u8 deep_widest;        // and how many the longest of the innermost lists has
+    QualType mixed[2];     // the two types they are of where they are of two and `rows` is 0, "{{1, 2.5}, {3, 4}}"
+    QualType rows;         // every initializer of those inner lists is of this one type; 0 if not so, or not looked into (more than 16
+                           // of them, or an inner list that is not flat)
+    QualType deep;         // lists three or more deep, "{{{1, 2}, {3}}, {{4}}}": the one type of every innermost initializer
+    u32 elems;             // of a list of a few initializers none of which is a list but "{}", a pack or a null pointer constant: where
+                           // their types start in Sema::type_lists, + 1, each a reference for one that is not a prvalue (an lvalue's
+                           // "T&", an xvalue's "T&&"), 0 for "{}"; 0 if not recorded
+    u32 deep_elems;        // where some initializers are lists that hold something and some are none, "{*k, {0, 0}}", and `elems` is 0:
+                           // the types as there, 0 for a list, then as many numbers, how many each list has; 0 if not recorded
+    u32 row_elems;         // where every initializer is a list, "{{1, s}, {2, s}}": the types of what the first `row_count` of them
+                           // hold, `row_size` each, as `elems` has them; 0 if not recorded
+    u8 row_count;
+    u8 row_size;
+    QualType inner;        // its only initializer is a list of one initializer that is not a list, "{{i}}": that one's type, a reference
+                           // for one that is not a prvalue; 0 if not
+    QualType inner_first;  // its only initializer is a list of two or more whose first is not a list, "{{K, V}}": that first one's
+                           // type, as `inner`; 0 if not
+    u32 designated;        // its first initializer is designated, "{.X = 1}": the name, X
+};
+UC_ASSERT_PLAIN_DATA(ExprList);
+
 struct Sema {
     Parser* p;
     SemaOptions options;
@@ -783,6 +819,7 @@ struct Sema {
     Array<Type> types;            // [0] unused
     HashIndex type_hash;         // of `types`, by type_key
     Array<QualType> type_lists;   // function parameter types
+    Array<ExprList> expr_lists;   // of the arguments that are lists in braces; the first is of none
     Array<DeclInfo> info;         // by declaration, then one for each (declaration, instance) asked about
     HashMap<u64, u32> info_index; // instance << 32 | declaration to its DeclInfo
     Array<u32> tag_keys;          // by declaration: its tag_key + 1, once asked for

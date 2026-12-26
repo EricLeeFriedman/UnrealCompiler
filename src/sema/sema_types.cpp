@@ -1219,6 +1219,9 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->types.init(&s->type_arena, 1 << 14);
     s->type_hash.init(&s->arena, 1 << 14);
     s->type_lists.init(&s->arena, 1 << 12);
+    s->expr_lists.init(&s->arena, 1 << 8);
+    const ExprList no_list = {};
+    s->expr_lists.push(no_list);
     s->info.init_zero(&s->info_arena, p->decls.count);
     s->tag_keys.init_zero(&s->arena, p->decls.count);
     s->tag_defs.init_zero(&s->arena, p->decls.count);

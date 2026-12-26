@@ -2665,7 +2665,7 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
 // "{TEXT(\"bytes\"), TEXT(\"KiB\")}"). 0 if none does.
 static QualType list_deduced_class(Typer* t, u32 key, u32 owner, u32 list_node, u32 tok, u32 depth) {
     Expr list = list_argument(t, list_node, depth);
-    if ((!list.list_uniform && list.list_elems == 0) || list.type == 0) return 0;
+    if ((!list.list_uniform && list_of(t->s, list).elems == 0) || list.type == 0) return 0;
     // (One element of the class's own specialization, or of a class derived from one, is a
     // copy of it, which the elements as arguments say.)
     if (list.list_count == 1 && copied_specialization(t->s, key, list.type) != 0) return 0;
@@ -9119,11 +9119,12 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     const Parser* p = s->p;
     Expr list = prvalue(type_builtin(s, Builtin::Void));
     list.is_list = true;
+    ExprList known = {};
     bool uniform = true;
     u32 items = 0;
-    u32 row_items = 0;  // of the inner lists: how many initializers were typed for list_rows
+    u32 row_items = 0;  // of the inner lists: how many initializers were typed for ExprList::rows
     bool rows_alike = true;
-    QualType row_elems[kMaxListRowElems] = {};  // the inner lists' types, for list_row_elems
+    QualType row_elems[kMaxListRowElems] = {};  // the inner lists' types, for ExprList::row_elems
     u32 row_count = 0;                          // (how many lists, and how many each holds)
     u32 row_size = 0;
     bool rows_told = true;
@@ -9138,7 +9139,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next) {
         if (p->nodes.data[item].kind == NodeKind::Pack) {
             // ("{ Columns::StaticStruct()... }": an initializer for each element of the pack.)
-            list.list_lists = 0;
+            known.lists = 0;
             PackUse use = {};
             if (!body_pack_use(t, item, &use)) return Expr{};
             for (u32 k = 0; k < use.count && (items + k == 0 || (uniform && k < kMaxListElems) || (recorded == items + k && recorded < kMaxListElems)); ++k) {
@@ -9154,9 +9155,9 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
                 }
                 if (items + k == 0) {
                     if (type != 0) list.type = type;
-                    list.list_category = one.category;
-                    list.list_quals = type != 0 ? static_cast<u8>(qt_quals(canonical(s, one.type))) : u8{0};
-                    list.list_zero = one.is_null && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin;
+                    known.category = one.category;
+                    known.quals = type != 0 ? static_cast<u8>(qt_quals(canonical(s, one.type))) : u8{0};
+                    known.zero = one.is_null && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin;
                 } else if (type == 0 || type != list.type) {
                     uniform = false;
                 }
@@ -9174,7 +9175,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
                 inner += kind == NodeKind::Pack ? 254 : 1;
                 flat = flat && kind != NodeKind::Pack && kind != NodeKind::InitList && kind != NodeKind::Designator;
             }
-            if (flat && inner > list.list_widest) list.list_widest = static_cast<u8>(inner);
+            if (flat && inner > known.widest) known.widest = static_cast<u8>(inner);
             rows_alike = rows_alike && flat && row_items + inner <= 16;
             if (items == 0) row_size = inner;
             const u32 row_at = row_count * row_size;
@@ -9187,33 +9188,33 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
                                 canonical_type(s, one.type).builtin != Builtin::Void;
                     const QualType held = rows_told ? canonical(s, one.type) : 0;
                     row_elems[at] = held != 0 && one.category != kPrvalue ? type_reference(s, held, one.category == kXvalue) : held;
-                    if (one.is_null) list.list_row_nulls |= u64{1} << at;
+                    if (one.is_null) known.row_nulls |= u64{1} << at;
                 }
                 if (!rows_alike) continue;
                 QualType type = one.type != 0 && !is_unresolved(s, one.type) && !one.is_list && one.bit_width == 0 ? canonical(s, one.type) & ~kQualMask : 0;
-                if (row_items == 0) list.list_rows = type;
+                if (row_items == 0) known.rows = type;
                 rows_alike = type != 0;
-                if (type == list.list_rows || type == list.list_mixed[1]) continue;
-                if (list.list_mixed[1] != 0) rows_alike = false;
-                list.list_mixed[1] = type;
+                if (type == known.rows || type == known.mixed[1]) continue;
+                if (known.mixed[1] != 0) rows_alike = false;
+                known.mixed[1] = type;
             }
             if (rows_told) ++row_count;
-            list.list_nested = items == 0 && p->nodes.data[item].next == 0 ? static_cast<u8>(inner + 1) : 0;
+            known.nested = items == 0 && p->nodes.data[item].next == 0 ? static_cast<u8>(inner + 1) : 0;
             u32 only = p->nodes.data[item].first;
             NodeKind only_kind = only != 0 ? p->nodes.data[only].kind : NodeKind::InitList;
-            if (list.list_nested >= 2 && list.list_nested < 255 && only_kind != NodeKind::InitList && only_kind != NodeKind::Designator && only_kind != NodeKind::Pack) {
+            if (known.nested >= 2 && known.nested < 255 && only_kind != NodeKind::InitList && only_kind != NodeKind::Designator && only_kind != NodeKind::Pack) {
                 Expr one = type_expr(t, only, depth + 1);
                 if (one.type != 0 && !is_unresolved(s, one.type) && !one.is_null && !one.is_list && one.bit_width == 0 && one.address_set == 0) {
                     QualType held = canonical(s, one.type);
                     QualType as_written = one.category != kPrvalue ? type_reference(s, held, one.category == kXvalue) : held;
-                    if (list.list_nested == 2) {
-                        list.list_inner = as_written;
+                    if (known.nested == 2) {
+                        known.inner = as_written;
                     } else {
-                        list.list_inner_first = as_written;
+                        known.inner_first = as_written;
                     }
                 }
             }
-            if (items == 0 || (list.list_lists != 0 && inner + 1 < list.list_lists)) list.list_lists = static_cast<u8>(inner + 1);
+            if (items == 0 || (known.lists != 0 && inner + 1 < known.lists)) known.lists = static_cast<u8>(inner + 1);
             if (recorded == items && recorded < kMaxListElems) {
                 lengths[recorded] = inner;
                 deep = deep || inner != 0;
@@ -9222,7 +9223,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
             ++items;
             continue;
         }
-        list.list_lists = 0;
+        known.lists = 0;
         Expr one = type_expr(t, item, depth + 1);
         QualType type = one.type != 0 && !is_unresolved(s, one.type) ? canonical(s, one.type) & ~kQualMask : 0;
         if (recorded == items && recorded < kMaxListElems && type != 0 && !one.is_list && one.bit_width == 0 && p->nodes.data[item].kind != NodeKind::Designator &&
@@ -9233,57 +9234,55 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         }
         if (items++ == 0) {
             if (type != 0) list.type = type;
-            list.list_category = one.category;
-            list.list_quals = type != 0 ? static_cast<u8>(qt_quals(canonical(s, one.type))) : u8{0};
-            list.list_zero = one.is_null && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin;
-            list.list_literal = p->nodes.data[item].kind == NodeKind::Number && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin &&
-                                builtin_is_integer(canonical_type(s, type).builtin) && canonical_type(s, type).builtin != Builtin::Bool;
+            known.category = one.category;
+            known.quals = type != 0 ? static_cast<u8>(qt_quals(canonical(s, one.type))) : u8{0};
+            known.zero = one.is_null && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin;
         } else if (type == 0 || type != list.type) {
             uniform = false;
         }
     }
     list.list_count = static_cast<u8>(items < 255 ? items : 255);
-    if (list.list_lists != 0 && list.list_rows == 0 && !uniform) {
+    if (known.lists != 0 && known.rows == 0 && !uniform) {
         u32 levels = 0;
         u32 widest = 0;
         u32 budget = 64;
         const QualType leaf = list_leaf_type(t, node, depth, &levels, &widest, &budget);
         if (leaf != 0 && levels >= 3) {
-            list.list_deep = leaf;
-            list.list_depth = static_cast<u8>(levels);
-            list.list_deep_widest = static_cast<u8>(min_of<u32>(widest, 255));
+            known.deep = leaf;
+            known.depth = static_cast<u8>(levels);
+            known.deep_widest = static_cast<u8>(min_of<u32>(widest, 255));
         }
     }
     if (items != 1) {
-        list.list_zero = false;
-        list.list_literal = false;
+        known.zero = false;
     }
     u32 first = p->nodes.data[node].first;
     if (first != 0 && p->nodes.data[first].kind == NodeKind::Designator && tok_at(s, p->nodes.data[first].tok).kind == Tok::Identifier) {
-        list.designated = tok_at(s, p->nodes.data[first].tok).ident;
+        known.designated = tok_at(s, p->nodes.data[first].tok).ident;
     }
     list.list_uniform = uniform && items != 0 && canonical_type(s, list.type).builtin != Builtin::Void;
-    if (items >= 2 && items <= kMaxListElems && recorded == items && (!deep || list.list_lists == 0)) {
+    if (items >= 2 && items <= kMaxListElems && recorded == items && (!deep || known.lists == 0)) {
         // (Each initializer's type, for judging a constructor of a parameter's class.)
-        (deep ? list.list_deep_elems : list.list_elems) = s->type_lists.count + 1;
+        (deep ? known.deep_elems : known.elems) = s->type_lists.count + 1;
         for (u32 i = 0; i < recorded; ++i) s->type_lists.push(elems[i]);
         for (u32 i = 0; deep && i < recorded; ++i) s->type_lists.push(lengths[i]);
-        list.list_nulls = nulls;
+        known.nulls = nulls;
     }
-    if (row_count != 0 && list.list_lists != 0) {
-        list.list_row_elems = s->type_lists.count + 1;
-        list.list_row_count = static_cast<u8>(row_count);
-        list.list_row_size = static_cast<u8>(row_size);
+    if (row_count != 0 && known.lists != 0) {
+        known.row_elems = s->type_lists.count + 1;
+        known.row_count = static_cast<u8>(row_count);
+        known.row_size = static_cast<u8>(row_size);
         for (u32 i = 0; i < row_count * row_size; ++i) s->type_lists.push(row_elems[i]);
     }
-    if (!rows_alike || list.list_lists == 0) {
-        list.list_rows = 0;
-        list.list_mixed[1] = 0;
+    if (!rows_alike || known.lists == 0) {
+        known.rows = 0;
+        known.mixed[1] = 0;
     }
-    if (list.list_mixed[1] != 0) {
-        list.list_mixed[0] = list.list_rows;
-        list.list_rows = 0;
+    if (known.mixed[1] != 0) {
+        known.mixed[0] = known.rows;
+        known.rows = 0;
     }
+    list.list = s->expr_lists.push(known);
     return list;
 }
 
@@ -9720,22 +9719,22 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
         }
         // ("{{1, 2}, {3}}" for "int (&&)[2][2]": rows of the row's own type of number, none longer
         // than a row, so nothing narrows and each row is made.)
-        if (pc.kind == TypeKind::Array && pc.b != 0 && !(pc.flags & kTypeIncomplete) && args[i].list_count != 0 && args[i].list_count <= pc.b && args[i].list_rows != 0) {
+        if (pc.kind == TypeKind::Array && pc.b != 0 && !(pc.flags & kTypeIncomplete) && args[i].list_count != 0 && args[i].list_count <= pc.b && list_of(s, args[i]).rows != 0) {
             const Type row = canonical_type(s, pc.a);
-            if (row.kind == TypeKind::Array && row.b != 0 && !(row.flags & kTypeIncomplete) && args[i].list_widest <= row.b &&
-                (canonical(s, row.a) & ~kQualMask) == args[i].list_rows) {
+            if (row.kind == TypeKind::Array && row.b != 0 && !(row.flags & kTypeIncomplete) && list_of(s, args[i]).widest <= row.b &&
+                (canonical(s, row.a) & ~kQualMask) == list_of(s, args[i]).rows) {
                 continue;
             }
         }
         // (Or of another type of number, each made the row's, "{{1.5, 2}, {3, 4}}" for "const double (&)[2][2]"; and "{{1}, {3}}" for
         // "const long (&)[2]".)
-        if (pc.kind == TypeKind::Array && pc.b != 0 && !(pc.flags & kTypeIncomplete) && args[i].list_lists != 0 && args[i].list_count <= pc.b && args[i].list_widest != 0) {
+        if (pc.kind == TypeKind::Array && pc.b != 0 && !(pc.flags & kTypeIncomplete) && list_of(s, args[i]).lists != 0 && args[i].list_count <= pc.b && list_of(s, args[i]).widest != 0) {
             const Type row = canonical_type(s, pc.a);
-            const bool rows = row.kind == TypeKind::Array && row.b != 0 && !(row.flags & kTypeIncomplete) && args[i].list_widest <= row.b;
-            if (rows || (row.kind == TypeKind::Builtin && args[i].list_widest == 1)) {
+            const bool rows = row.kind == TypeKind::Array && row.b != 0 && !(row.flags & kTypeIncomplete) && list_of(s, args[i]).widest <= row.b;
+            if (rows || (row.kind == TypeKind::Builtin && list_of(s, args[i]).widest == 1)) {
                 int judged = 1;
                 for (u32 item = p->nodes.data[list_nodes[i]].first; item != 0 && judged == 1; item = p->nodes.data[item].next) {
-                    judged = list_converts_to_numbers(t, item, args[i].list_rows, rows ? row.a : pc.a, depth);
+                    judged = list_converts_to_numbers(t, item, list_of(s, args[i]).rows, rows ? row.a : pc.a, depth);
                 }
                 if (judged == 1) continue;
                 if (judged == 0) {

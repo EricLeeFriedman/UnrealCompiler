@@ -8798,7 +8798,6 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                         typed[i].is_list = true;
                         typed[i].list_uniform = true;
                         typed[i].list_count = static_cast<u8>(lt.b < 255 ? lt.b : 255);
-                        typed[i].list_category = kPrvalue;
                         continue;
                     }
                     typed[i].type = array_type_of(e, arg_nodes[i], depth);

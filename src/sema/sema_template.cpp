@@ -2606,9 +2606,9 @@ static QualType initializer_list_element(Sema* s, QualType type) {
 // by value, [temp.deduct.call]/1, each agreeing. False if any is not known or they disagree.
 static bool deduce_from_list_elements(Deduction* d, QualType element_param, const Expr& list) {
     Sema* s = d->s;
-    if (list.list_elems == 0 || list.list_count < 2) return false;
+    if (list_of(s, list).elems == 0 || list.list_count < 2) return false;
     for (u32 k = 0; k < list.list_count; ++k) {
-        QualType held = s->type_lists.data[list.list_elems - 1 + k];
+        QualType held = s->type_lists.data[list_of(s, list).elems - 1 + k];
         if (held == 0) return false;
         Expr element = expr_of_declared(s, held, false);
         if (element.type == 0 || !deduce_from_argument(d, element_param, element)) return false;
@@ -2618,9 +2618,9 @@ static bool deduce_from_list_elements(Deduction* d, QualType element_param, cons
 
 // Whether the type of each initializer of `list` is known, and none is a list.
 static bool list_elements_typed(Sema* s, const Expr& list) {
-    if (list.list_elems == 0) return false;
+    if (list_of(s, list).elems == 0) return false;
     for (u32 k = 0; k < list.list_count; ++k) {
-        const QualType held = s->type_lists.data[list.list_elems - 1 + k];
+        const QualType held = s->type_lists.data[list_of(s, list).elems - 1 + k];
         if (held == 0 || is_unresolved(s, held)) return false;
     }
     return true;
@@ -2666,7 +2666,7 @@ static int deduce_array_from_list(Deduction* d, QualType param, const Expr& list
         }
     }
     // (Of no initializers, "{}" for "const T (&)[3]": nothing is deduced.)
-    if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && list.list_count == 0 && list.designated == 0) {
+    if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && list.list_count == 0 && list_of(s, list).designated == 0) {
         const Type rt = type_of(s, canonical(s, ht.a));
         if (rt.kind == TypeKind::Array && !(rt.flags & kTypeIncomplete)) return 1;
     }
@@ -2692,7 +2692,7 @@ static int deduce_array_from_list(Deduction* d, QualType param, const Expr& list
             if (deduce_type(d, referred, made, 0)) return 1;
         }
     }
-    if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && list.list_lists != 0 && list.list_count != 0) {
+    if ((ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef) && list_of(s, list).lists != 0 && list.list_count != 0) {
         // (Lists in a list: to rows, "const T (&)[N][M]" given "{{1, 2}, {3, 4}}", T and M from the inner ones, which must
         // agree; to "const T (&)[N]", N alone: T is not deduced from a list.)
         const QualType referred = canonical(s, ht.a);
@@ -2700,13 +2700,13 @@ static int deduce_array_from_list(Deduction* d, QualType param, const Expr& list
         const bool bounded = rt.kind == TypeKind::Array && !(rt.flags & kTypeIncomplete);
         const QualType row = canonical(s, rt.a);
         const Type wt = rt.kind == TypeKind::DependentArray || bounded ? type_of(s, row) : Type{};
-        if ((wt.kind == TypeKind::DependentArray || (wt.kind == TypeKind::Array && !(wt.flags & kTypeIncomplete))) && list.list_widest != 0) {
-            const u32 shortest = list.list_lists - 1u;
-            if (wt.kind == TypeKind::DependentArray && shortest != list.list_widest) return -1;
+        if ((wt.kind == TypeKind::DependentArray || (wt.kind == TypeKind::Array && !(wt.flags & kTypeIncomplete))) && list_of(s, list).widest != 0) {
+            const u32 shortest = list_of(s, list).lists - 1u;
+            if (wt.kind == TypeKind::DependentArray && shortest != list_of(s, list).widest) return -1;
             const QualType spelled = canonical(s, wt.a);
             const Type of = type_of(s, spelled);
             const int slot = of.kind == TypeKind::Param ? slot_of(d, of.a) : -1;
-            QualType element = !is_unresolved(s, spelled) ? spelled : list.list_rows != 0 ? (canonical(s, list.list_rows) & ~kQualMask) | qt_quals(spelled) : 0;
+            QualType element = !is_unresolved(s, spelled) ? spelled : list_of(s, list).rows != 0 ? (canonical(s, list_of(s, list).rows) & ~kQualMask) | qt_quals(spelled) : 0;
             if (slot >= 0 && d->slots[slot].kind == ArgKind::Type) element = (canonical(s, d->slots[slot].type) & ~kQualMask) | qt_quals(spelled);
             const QualType made_row = element == 0 ? 0 : type_array(s, element, wt.kind == TypeKind::Array ? wt.b : shortest, false) | qt_quals(row);
             const QualType made = element == 0 ? 0 : type_array(s, made_row, bounded ? rt.b : list.list_count, false) | qt_quals(referred);
@@ -3437,7 +3437,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 }
                 if (!args[i].list_whole && deduce_array_from_list(&deduction, param, args[i]) > 0) continue;
                 fits = false;
-                if ((args[i].list_uniform || args[i].list_elems != 0) && lt.kind == TypeKind::Record && lt.d != 0) {
+                if ((args[i].list_uniform || list_of(s, args[i]).elems != 0) && lt.kind == TypeKind::Record && lt.d != 0) {
                     const Inst& li = s->insts.data[lt.d];
                     const Decl& ld = p->decls.data[li.tmpl];
                     Str lname = li.tmpl != 0 && ld.name != 0 && ld.name < kNameSpecial ? ident_text(s, ld.name) : Str{};
@@ -6510,25 +6510,25 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                     if (deduce_from_argument(&d, of, element)) continue;
                 }
                 // (Of several types, each an argument by value: "is_contained({"small", "tiny"}, x)", char pointers all.)
-                if (!actual.list_uniform && actual.list_elems != 0) {
+                if (!actual.list_uniform && list_of(s, actual).elems != 0) {
                     if (deduce_from_list_elements(&d, of, actual)) continue;
                     // (Or of types that make E two things, "{Data, Size}": no E, not this template.)
                     if (written_count == 0 && canonical_type(s, of).kind == TypeKind::Param && slot_of(&d, canonical_type(s, of).a) >= 0 && list_elements_typed(s, actual)) return 0;
                 }
                 // (Lists in a list, "{{1, 2}, {3}}" for "initializer_list<initializer_list<T>>": T from
                 // the innermost initializers, where they are all of one type.)
-                if (const QualType inner = initializer_list_element(s, of); inner != 0 && actual.list_lists != 0 && actual.list_rows != 0 && !is_unresolved(s, actual.list_rows)) {
-                    Expr element = expr_of_declared(s, actual.list_rows, false);
+                if (const QualType inner = initializer_list_element(s, of); inner != 0 && list_of(s, actual).lists != 0 && list_of(s, actual).rows != 0 && !is_unresolved(s, list_of(s, actual).rows)) {
+                    Expr element = expr_of_declared(s, list_of(s, actual).rows, false);
                     element.category = kLvalue;
                     if (deduce_from_argument(&d, inner, element)) continue;
                 }
                 // (Three deep and more: as many std::initializer_list as there are braces.)
-                if (actual.list_deep != 0) {
+                if (list_of(s, actual).deep != 0) {
                     QualType innermost = of;
                     u32 braces = 1;
                     for (QualType next = 0; braces < 8 && (next = initializer_list_element(s, innermost)) != 0; ++braces) innermost = next;
-                    if (braces == actual.list_depth) {
-                        Expr element = expr_of_declared(s, actual.list_deep, false);
+                    if (braces == list_of(s, actual).depth) {
+                        Expr element = expr_of_declared(s, list_of(s, actual).deep, false);
                         element.category = kLvalue;
                         if (deduce_from_argument(&d, innermost, element)) continue;
                     }

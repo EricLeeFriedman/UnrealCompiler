@@ -716,14 +716,14 @@ PP_DIRECTIVE = re.compile(r"\s*(?:#|%:)\s*(?!error\b|warning\b|pragma\b|embed\b)
 def skipped_lines(args, folder, path, text, run, cxx, extra, includes):
     """The numbers of the lines in #if blocks that the job in `folder` does not compile, by the host's clang and by our
     frontend both. Each is given a copy of the file with its directives alone and a mark in each block, and says which
-    marks it reads. Where the two differ nothing counts as skipped, and the difference is printed: it may be an error of
-    our preprocessor, which must not hide what the block expects. Without a clang nothing is skipped either."""
+    marks it reads. Where the two differ it is not known (None) which are skipped, and the difference is printed: it may be an
+    error of our preprocessor, which must not hide what the block expects. Without a clang it is not known either."""
     lines = text.splitlines()
     # (A run that includes the file ahead of itself reads it twice, each time with other blocks; one for 32-bit x86 reads
     # blocks that the target we compile for does not.)
     if not (args.clang and shutil.which(args.clang)) or "-include" in run or re.search(r"-triple[\s=]+i\d86", run) or \
             not any(CONDITIONAL.match(line) for line in lines):
-        return frozenset()
+        return None
     ours, clangs, blocks, block, depth, continued = [], [], {}, None, 0, False
     for number, line in enumerate(lines, 1):
         m = CONDITIONAL.match(line)
@@ -765,11 +765,11 @@ def skipped_lines(args, folder, path, text, run, cxx, extra, includes):
     _, out = sh([*command, copied], folder)
     clang_marks = {int(n) for n in re.findall(r"\buc_block_(\d+)\b", out)}
     if end not in our_marks or end not in clang_marks:
-        return frozenset()  # (a copy that was not read to its end: every comment is looked for)
+        return None  # (a copy that was not read to its end: every comment is looked for)
     if our_marks != clang_marks:
         print(f"{os.path.relpath(path, os.path.join(args.cache, CLANG_TEST))}: #if blocks at lines {sorted(our_marks - clang_marks)} are read by us "
               f"and not by clang, {sorted(clang_marks - our_marks)} by clang and not by us", file=sys.stderr)
-        return frozenset()
+        return None
     return frozenset(n for first, numbers in blocks.items() if first not in our_marks for n in numbers)
 
 
@@ -888,7 +888,7 @@ def run_verify_test(args, relative):
             embeds = [os.path.normpath(os.path.join(os.path.dirname(path), e.replace("%S", ".").replace("%p", ".")))
                       for e in re.findall(r"\s--embed-dir=(\S+)", run)]
             write_job(folder, path, "c++" if cxx else "c", extra, includes, embeds)
-            skipped = skipped_lines(args, folder, path, text, run, cxx, run_defines(run) + undefines, includes)
+            skipped = skipped_lines(args, folder, path, text, run, cxx, run_defines(run) + undefines, includes) or frozenset()
             expected, elsewhere = expected_diagnostics(text, prefixes, skipped)
             # (What is expected only in blocks no run compiles, with no code around them, is no check of anything.)
             if expected or elsewhere or not compiles_nothing(text, skipped) or not expected_diagnostics(text, prefixes)[0]:
@@ -971,9 +971,9 @@ def run_accept_test(args, relative):
             # (Where it is not known which #if blocks are skipped, the run is taken as one that expects none.)
             prefixes = verify_prefixes(run)
             errors_elsewhere = expects_an_error(text, prefixes)
-            skipped = skipped_lines(args, folder, path, text, run, cxx, extra, includes) if errors_elsewhere else frozenset()
+            skipped = skipped_lines(args, folder, path, text, run, cxx, extra, includes) if errors_elsewhere else None
             all_read = errors_elsewhere and not any(CONDITIONAL.match(line) for line in text.splitlines())
-            if (skipped or all_read) and expected_diagnostics(text, prefixes, skipped)[0]:
+            if (skipped is not None or all_read) and expected_diagnostics(text, prefixes, skipped or frozenset())[0]:
                 continue
             compiled = True
             only_pp = preprocesses_only(run)

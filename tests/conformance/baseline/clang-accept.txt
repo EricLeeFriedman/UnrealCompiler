@@ -426,14 +426,11 @@ SemaCXX/empty-class-layout.cpp
 SemaCXX/err-missing-noreturn-2.cpp
 SemaCXX/format-strings-0x-nopedantic.cpp
 SemaCXX/friend-out-of-line.cpp
-SemaCXX/funcdname.cpp
 SemaCXX/gh53815.cpp
 SemaCXX/gh84473.cpp
 SemaCXX/gnu-case-ranges.cpp
 SemaCXX/gnu-flags.cpp
 SemaCXX/has_unique_object_reps_bitint.cpp
-SemaCXX/has_unique_object_reps_member_ptr.cpp
-SemaCXX/has_unique_object_reps_no_unique_addr.cpp
 SemaCXX/imaginary-constants.cpp
 SemaCXX/indirect-goto.cpp
 SemaCXX/issue547.cpp
@@ -494,7 +491,6 @@ SemaCXX/using-decl-pr4441.cpp
 SemaCXX/using-decl-pr4450.cpp
 SemaCXX/value-dependent-exprs.cpp
 SemaCXX/vararg-default-arg.cpp
-SemaCXX/vtordisp-mode.cpp
 SemaCXX/warn-inline-namespace-reopened-noninline-disable.cpp
 SemaCXX/warn-self-assign-overloaded-disable.cpp
 SemaCXX/warn-static-const-float.cpp

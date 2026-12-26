@@ -468,24 +468,17 @@ L0:
 
 define internal i32 @"lambda.20"(ptr %closure) {
 L0:
-  %v80 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  %r0 = load ptr, ptr %c0, align 8
-  store ptr %r0, ptr %v80, align 8
-  %t0 = load ptr, ptr %v80, align 8
-  %t1 = load i32, ptr %t0, align 4
-  ret i32 %t1
+  ret i32 5
 }
 
 define dso_local i32 @"?cx1@@YAHXZ"() {
 L0:
-  %m0 = alloca [8 x i8], align 8
+  %m0 = alloca [1 x i8], align 1
   %v80 = alloca i32, align 4
-  %v81 = alloca [8 x i8], align 8
+  %v81 = alloca [1 x i8], align 1
   store i32 5, ptr %v80, align 4
-  store ptr %v80, ptr %m0, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v81, ptr align 8 %m0, i64 8, i1 false)
-  %t0 = trunc i64 8 to i32
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v81, ptr align 1 %m0, i64 1, i1 false)
+  %t0 = trunc i64 1 to i32
   ret i32 %t0
 }
 

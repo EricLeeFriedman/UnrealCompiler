@@ -22981,8 +22981,8 @@ static Val expr_here(Emit* e, u32 node) {
             }
             // Of an expression the evaluator does not follow (a string literal): its type's size.
             Expr operand = n.first != 0 && p->nodes.data[n.first].kind != NodeKind::Type ? body_expr(&e->typer, n.first) : Expr{};
-            if (p->lang_c && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Type) {
-                // (Or of a type, "sizeof (c)" of C's "typedef int c[i + 2];".)
+            if (n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Type) {
+                // (Or of a type, "sizeof (c)" of "typedef int c[i + 2];".)
                 const Node tn = p->nodes.data[n.first];
                 operand.type = read_type_id(s, tn.tok, tn.extra, e->typer.env);
                 if (operand.type != 0 && is_unresolved(s, operand.type)) operand.type = 0;
@@ -24959,6 +24959,33 @@ void params_variable_bounds(Emit* e, const u32* params, u32 count) {
     }
 }
 
+// The variable bounds of `type`'s array levels, outermost first, each evaluated here and kept for
+// variable_bytes. One already kept (a typedef's, when what is declared by it is made) is not again.
+static void evaluate_bounds(Emit* e, QualType type) {
+    Sema* s = e->s;
+    for (QualType level = type; contains_variable_array(s, level) && e->why == nullptr; level = canonical_type(s, level).a) {
+        const Type lc = canonical_type(s, level);
+        if (!(lc.flags & kTypeVariable)) continue;
+        bool kept = false;
+        for (u32 i = 0; i < e->variable_count; ++i) kept = kept || e->variable_bounds[i] == lc.b;
+        if (kept) continue;
+        Val bound = rvalue(e, lc.b);
+        if (e->why != nullptr) return;
+        if (bound.scalar.kind != kInt) {
+            fail(e, "a variable-length array whose bound is not an integer");
+            return;
+        }
+        Str count = to_scalar(e, bound, Scalar{kInt, 64, bound.scalar.is_signed}, false);
+        if (e->why != nullptr) return;
+        if (e->variable_count >= 32) {
+            fail(e, "too many variable-length array bounds");
+            return;
+        }
+        e->variable_bounds[e->variable_count] = lc.b;
+        e->variable_counts[e->variable_count++] = count;
+    }
+}
+
 // A C variable-length array, "unsigned bits[n];": its bound is evaluated and its elements are
 // allocated where it is declared, on the stack as it was before, which is restored when its block
 // is left (as clang does: llvm.stacksave, a dynamic alloca, llvm.stackrestore).
@@ -24981,24 +25008,8 @@ void variable_array(Emit* e, u32 decl, QualType type) {
     if (!is_variable_array(s, type) || contains_variable_array(s, element)) {
         // "double work[x][y][z]": every bound is evaluated here, outermost first, and the whole is one allocation of
         // bytes (a subscript steps by the size of one element, variable_bytes, from the bounds kept here).
-        for (QualType level = type; contains_variable_array(s, level) && e->why == nullptr; level = canonical_type(s, level).a) {
-            const Type lc = canonical_type(s, level);
-            if (!(lc.flags & kTypeVariable)) continue;
-            Val bound = rvalue(e, lc.b);
-            if (e->why != nullptr) return;
-            if (bound.scalar.kind != kInt) {
-                fail(e, "a variable-length array whose bound is not an integer");
-                return;
-            }
-            Str count = to_scalar(e, bound, Scalar{kInt, 64, bound.scalar.is_signed}, false);
-            if (e->why != nullptr) return;
-            if (e->variable_count >= 32) {
-                fail(e, "too many variable-length array bounds");
-                return;
-            }
-            e->variable_bounds[e->variable_count] = lc.b;
-            e->variable_counts[e->variable_count++] = count;
-        }
+        evaluate_bounds(e, type);
+        if (e->why != nullptr) return;
         Str total = variable_bytes(e, type, 0);
         if (e->why != nullptr) return;
         if (total.len == 0) {
@@ -25028,14 +25039,12 @@ void variable_array(Emit* e, u32 decl, QualType type) {
     std::memcpy(kept, element_type.data, element_type.len);
     element_type = Str{kept, element_type.len};
     arena_reset_to(e->out, at);
-    Val bound = rvalue(e, c.b);
+    evaluate_bounds(e, type);
     if (e->why != nullptr) return;
-    if (bound.scalar.kind != kInt) {
-        fail(e, "a variable-length array whose bound is not an integer");
-        return;
+    Str count = {};
+    for (u32 i = 0; i < e->variable_count; ++i) {
+        if (e->variable_bounds[i] == c.b) count = e->variable_counts[i];
     }
-    Str count = to_scalar(e, bound, Scalar{kInt, 64, bound.scalar.is_signed}, false);
-    if (e->why != nullptr) return;
     flush_temps(e);
     ensure_block(e);
     // (The stack as it was, kept in a slot: the ways out of the block load it.)
@@ -25048,10 +25057,6 @@ void variable_array(Emit* e, u32 decl, QualType type) {
     note_address(e, 'v', decl, Str{}, 0);
     e->m->uses_stacksave = true;
     push_stack_restore(e, saved);
-    if (e->variable_count < 32) {
-        e->variable_bounds[e->variable_count] = c.b;
-        e->variable_counts[e->variable_count++] = count;
-    }
 }
 
 // The size in bytes of `type`, which is or holds a variable-length array, as an i64 computed
@@ -25084,6 +25089,12 @@ Str variable_bytes(Emit* e, QualType type, u32 depth) {
         if (e->variable_bounds[i] == c.b) count = e->variable_counts[i];
     }
     if (count.len == 0) {
+        // (In a lambda, a bound written outside it: evaluated where its array was declared, and not kept in the
+        // closure here.)
+        if (e->typer.lambda_count != 0 && s->p->nodes.data[c.b].tok < s->p->nodes.data[e->typer.lambdas[e->typer.lambda_count - 1]].tok) {
+            fail(e, "a lambda that takes the size of a variable-length array declared outside it");
+            return Str{};
+        }
         Val bound = rvalue(e, c.b);
         if (e->why != nullptr || bound.scalar.kind != kInt) return Str{};
         count = to_scalar(e, bound, Scalar{kInt, 64, bound.scalar.is_signed}, false);
@@ -26637,23 +26648,12 @@ void declaration_statement(Emit* e, const Node& n) {
             case DeclKind::Binding: break;  // given its address with its Decomposition
             case DeclKind::Param: break;  // a lambda's, in an operand not evaluated: "static_assert(... decltype([](const T&) {...}) ...)"
             case DeclKind::Typedef: {
-                // C's "typedef int c[i + 2];": its bound evaluated here, once, for "sizeof (c)".
-                QualType named = e->s->p->lang_c ? decl_type(e->s, decl, e->inst) : 0;
-                if (named == 0 || is_unresolved(e->s, named) || !is_variable_array(e->s, named)) break;
-                const Type c = canonical_type(e->s, named);
-                Val bound = rvalue(e, c.b);
-                if (e->why != nullptr) break;
-                if (bound.scalar.kind != kInt) {
-                    fail(e, "a variable-length array type whose bound is not an integer");
-                    break;
-                }
-                Str count = to_scalar(e, bound, Scalar{kInt, 64, bound.scalar.is_signed}, false);
-                if (e->why != nullptr) break;
+                // "typedef int c[i + 2];", "typedef int T[1][i];": each bound evaluated here, once, for
+                // "sizeof (c)" and for what is declared by the name.
+                QualType named = decl_type(e->s, decl, e->inst);
+                if (named == 0 || is_unresolved(e->s, named) || !contains_variable_array(e->s, named)) break;
+                evaluate_bounds(e, named);
                 flush_temps(e);
-                if (e->variable_count < 32) {
-                    e->variable_bounds[e->variable_count] = c.b;
-                    e->variable_counts[e->variable_count++] = count;
-                }
                 break;
             }
             case DeclKind::UsingDecl:
@@ -30447,6 +30447,17 @@ static bool scanned_depends(Emit* e, u32 lambda, u32 tok, u32 end) {
 
 // The variables the lambda at `lambda` names from around it, found in its body (and in the
 // bodies of the lambdas inside it, which capture from it what they capture from further out).
+void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth);
+
+// What the lambda at `lambda` captures for the variable bounds of `type`, an array type written in its body.
+static void capture_bounds(Emit* e, u32 lambda, QualType type, u32 first, u32 depth) {
+    Sema* s = e->s;
+    for (QualType level = type; level != 0 && !is_unresolved(s, level) && contains_variable_array(s, level) && e->why == nullptr; level = canonical_type(s, level).a) {
+        const Type lc = canonical_type(s, level);
+        if (lc.flags & kTypeVariable) find_captures(e, lambda, lc.b, first, depth + 1);
+    }
+}
+
 void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -30458,7 +30469,12 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
     node = past_case_labels(p, node);
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::Lambda) list_captures(e, lambda, node, first, depth);
-    // (An operand that is not evaluated captures nothing, "sizeof(t)".)
+    // (An operand that is not evaluated captures nothing, "sizeof(t)". A variable-length array type's bounds are
+    // evaluated, "sizeof(int[n])".)
+    if (n.kind == NodeKind::Sizeof && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Type) {
+        const Node& of = p->nodes.data[n.first];
+        capture_bounds(e, lambda, read_type_id(s, of.tok, of.extra, e->typer.env), first, depth);
+    }
     if (n.kind == NodeKind::Sizeof || n.kind == NodeKind::Alignof || n.kind == NodeKind::Noexcept) return;
     if (n.kind == NodeKind::Name && n.ref != 0) {
         e->capture_named = n.tok;
@@ -30562,6 +30578,8 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         // The variables it declares: what their initializers name.
         for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {
             const Decl& d = p->decls.data[decl];
+            // ("int a[n];" and "typedef int T[n];" in the lambda.)
+            if (d.kind == DeclKind::Var || d.kind == DeclKind::Typedef) capture_bounds(e, lambda, decl_type(s, decl, e->typer.body_inst), first, depth);
             const DeclSyntax* spelled = d.kind == DeclKind::Var && d.init != 0 ? syntax_or_null(s, decl) : nullptr;
             bool may_refer = d.kind == DeclKind::Var && d.init != 0 && (tok_is(s, d.tok - 1, Tok::Amp) || tok_is(s, d.tok - 1, Tok::AmpAmp));
             for (u32 at = spelled != nullptr ? spelled->spec_first : 0; spelled != nullptr && at < spelled->spec_end; ++at) may_refer = may_refer || kw_at(s, at) == Kw::decltype_;

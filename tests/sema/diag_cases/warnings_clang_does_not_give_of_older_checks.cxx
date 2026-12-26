@@ -1,4 +1,4 @@
-// flags: -Wstring-compare -Wunused-result -Wdeprecated-declarations -Wsizeof-array-div -Wsizeof-pointer-div -Wparentheses -Wself-assign -Wreturn-type -Wformat -Wbitfield-constant-conversion
+// flags: -Wstring-compare -Wunused-result -Wdeprecated-declarations -Wsizeof-array-div -Wsizeof-pointer-div -Wparentheses -Wself-assign -Wreturn-type -Wformat -Wbitfield-constant-conversion -Wnull-dereference -Wunsequenced -Wcall-to-pure-virtual-from-ctor-dtor -Wxor-used-as-pow -Wstring-plus-int -Wsizeof-pointer-memaccess
 extern "C" int printf(const char*, ...);
 bool s1(const char* p) { return "foo" == (const char*)0 || nullptr != "foo" || (static_cast<const char*>(0)) == "foo"; }
 bool s2(const char* p) { return "foo" == p; } // error
@@ -32,3 +32,18 @@ struct X { unsigned long long a : 1; long long c : 32; unsigned long long e : 33
 void p1(bool k) { printf("%d %d", x.a, x.c); (k ? x.i : y.j) = 3; }
 void p2() { printf("%d", x.e); } // error
 void p3() { x.i = 3; } // error
+void z1() { if (*(int*)0) {} } // error
+int z2() { return *(int*)0; } // error
+int* z3() { return &*(int*)0; }
+void z4() { int i = 0; int x = (i = 1) + i; } // error
+void z5() { int i = 0; int x = (i = 1) + 2; i = x; }
+struct B1 { virtual void f() = 0; };
+struct B2 : B1 { B2() { f(); } }; // error
+struct B3 : B1 { void f() override; B3() { f(); } };
+int z6() { return 10 ^ -6; } // error
+int z7() { return 2 ^ -3; }
+enum E { kE };
+const char* operator+(const char*, E);
+const char* z8() { return "foo" + kE; }
+const char* z9() { return "foo" + 1; } // error
+namespace ns { void memset(void*, char, int); void f(int* i) { memset(i, 0, sizeof(i)); } }

@@ -9557,7 +9557,10 @@ bool inst_complete(Sema* s, u32 inst, Why* why) {
         }
         in->flags |= kInstBusy;
     }
-    if (s->depth > 1000) return fail_inst(s, inst, Why::Cycle, why);
+    if (s->depth > kMostLevels) {
+        instance_too_deep(s, s->insts.data[inst].tmpl);
+        return fail_inst(s, inst, Why::Cycle, why);
+    }
     const Inst copy = s->insts.data[inst];
     const TemplateInfo* ti = info_or_null(s, copy.tmpl);
     if (ti == nullptr) return fail_inst(s, inst, Why::Template, why);
@@ -9957,7 +9960,7 @@ bool variable_template_instance(Sema* s, u32 tmpl, u32 parent, const TArg* args,
         Why reason = Why::None;
         ++s->depth;
         bool ambiguous = false;  // (not reported of a variable template yet)
-        Found found = s->depth > 1000 ? Found::Unknown : choose_spec(s, ti, parent, s->targs.data + copy.first_arg, copy.arg_count, DeclKind::Var, &chosen, &ambiguous, &reason);
+        Found found = s->depth > kMostLevels ? Found::Unknown : choose_spec(s, ti, parent, s->targs.data + copy.first_arg, copy.arg_count, DeclKind::Var, &chosen, &ambiguous, &reason);
         --s->depth;
         if (found != Found::Yes) return fail_inst(s, inst, reason == Why::None ? Why::Template : reason, why);
         // (The member template's definition written for the class instance `parent` alone, if there is one, is that
@@ -10079,7 +10082,8 @@ u32 enumerator_for_instance(Sema* s, u32 found, u32 inst) {
 
 Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u32* member_inst, Why* why, u32 depth) {
     const Parser* p = s->p;
-    if (depth > 1000) {
+    if (depth > kMostLevels) {
+        if (inst != 0) instance_too_deep(s, class_decl);
         *why = Why::Cycle;
         return Found::Unknown;
     }

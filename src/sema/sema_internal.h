@@ -1385,6 +1385,17 @@ enum class Overload : u8 {
     Chosen,     // `value` is what the chosen function returns
     AllReturn,  // which is chosen is not decided, but every one that could be returns `value`
 };
+// Instances of templates that need one another, "A<I>" its "A<I - 1>": a type, a class's bases or layout, or a constant of one worked
+// out for another's. False, and reported, where they go too deep, which is most often without end; else instance_end follows.
+// (clang's limit is 1024 instances. One may count here for its type, its layout and a constant. And of the stack, where the
+// compiler has 32 megabytes, build.py's BIG_STACK.)
+enum : u32 { kMaxNestedInstances = 4096 };
+enum : u32 { kMostLevels = 1100 };         // of bases or of members in members, one class in the next, and of the walks through them
+enum : u32 { kMostChainedBodies = 1024 };  // and of function bodies, checked one after another, each asking for the next
+enum : u64 { kInstanceStackBytes = u64{24} << 20 };
+bool instance_begin(Sema* s, u32 decl);
+void instance_too_deep(Sema* s, u32 decl);  // reports it
+inline void instance_end(Sema* s) { --s->instances_nested; }
 // How deep operands that are only judged (Sema::unevaluated) may nest before one is not judged:
 // deep enough for a range adaptor's constraint that asks whether its view's call is noexcept,
 // which asks of the view's constructor ("lst | views::take(n)" of MSVC's STL), and a CPO's

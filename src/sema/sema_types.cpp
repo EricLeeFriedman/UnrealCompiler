@@ -795,7 +795,7 @@ static u64 warning_bit(DiagCode code) {
 }
 
 void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
-    if (s->report_muted != 0) return;
+    if (s->report_muted != 0 || (s->instances_too_deep && code != DiagCode::TemplateTooDeep)) return;
     // A name made by ## has no place of its own (its spelling is in scratch text): the diagnostic goes
     // where the tokens before it are.
     while (tok != 0 && tok < s->p->toks.count && s->p->toks.data[tok].loc >= kPpScratchBase) --tok;
@@ -812,6 +812,28 @@ void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
     SemaDiag diag = {tok, static_cast<u8>(severity), static_cast<u16>(code)};
     s->diags.push(diag);
     s->error_count += severity == DiagSeverity::Error;
+}
+
+void instance_too_deep(Sema* s, u32 decl) {
+    if (s->instances_too_deep) return;
+    // (An error in code that is only judged too, as in clang: what it would be is not known.)
+    s->instances_too_deep = true;
+    const u32 muted = s->report_muted;
+    s->report_muted = 0;
+    sema_report(s, s->p->decls.data[decl].tok, DiagSeverity::Error, DiagCode::TemplateTooDeep);
+    s->report_muted = muted;
+}
+
+bool instance_begin(Sema* s, u32 decl) {
+    if (s->instances_too_deep) return false;
+    const u64 here = UC_STACK_HERE();
+    if (s->instances_nested == 0) s->instances_stack = here;
+    if (s->instances_nested < kMaxNestedInstances && s->instances_stack - here <= kInstanceStackBytes) {
+        ++s->instances_nested;
+        return true;
+    }
+    instance_too_deep(s, decl);
+    return false;
 }
 
 DeclWalk walk_decls(const Parser* p, u32 looked_over, const Array<u32>& list, Arena* scratch) {
@@ -1045,6 +1067,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::MemberInTwoBases: return "a member of this name is in two base classes of the object's class";
         case DiagCode::JumpOutsideLoop: return "break or continue is not in a loop (or a switch, for break)";
         case DiagCode::CaseOutsideSwitch: return "case or default is not in a switch";
+        case DiagCode::TemplateTooDeep: return "instances of templates need one another without end, or too many levels deep";
         case DiagCode::UnqualifiedUsing: return "a using-declaration names its member with what it is a member of, \"using N::name;\"";
         case DiagCode::UndeclaredLabel: return "goto names a label that is not in the function";
         case DiagCode::MultipleDefaults: return "a switch with more than one default label";

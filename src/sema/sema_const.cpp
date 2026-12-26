@@ -13672,9 +13672,13 @@ bool enumerator_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 if (init != 0) {
                     Eval e = {s, Env{inst, one}, Why::None, nullptr, 0};
                     Value v = {};
-                    const u32 call_subs = bind_call_subs(s, inst);
-                    ok = eval_operand(&e, init, Tok::None, &v, 1) && !is_record_value(s, v);
-                    s->pack_subs.truncate(s->pack_subs.count - call_subs);
+                    ok = instance_begin(s, one);
+                    if (ok) {
+                        const u32 call_subs = bind_call_subs(s, inst);
+                        ok = eval_operand(&e, init, Tok::None, &v, 1) && !is_record_value(s, v);
+                        s->pack_subs.truncate(s->pack_subs.count - call_subs);
+                        instance_end(s);
+                    }
                     reason = e.why;
                     if (ok) bits = v.is_unsigned || v.width == 64 ? v.bits : static_cast<u64>(value_signed(v));
                 } else if (have_previous) {
@@ -13746,7 +13750,20 @@ bool local_of_bound_lambda(Sema* s, u32 decl) {
     return false;
 }
 
+static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
+
 bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
+    if (inst == 0) return variable_value_in(s, decl, inst, out, why);
+    if (!instance_begin(s, decl)) {
+        *why = Why::Cycle;
+        return false;
+    }
+    const bool known = variable_value_in(s, decl, inst, out, why);
+    instance_end(s);
+    return known;
+}
+
+static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
     const Parser* p = s->p;
     const u32 cuts = s->depth_cuts;
     bool per_call = local_of_bound_lambda(s, decl);

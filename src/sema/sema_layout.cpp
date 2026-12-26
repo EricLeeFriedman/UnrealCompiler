@@ -909,7 +909,10 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
     }
     const DeclSyntax* sx = syntax_or_null(s, def);
     if (sx == nullptr || sx->spec_end == 0) return fail(why, Why::Syntax);
-    if (s->depth > 1000) return fail(why, Why::Cycle);
+    if (s->depth > kMostLevels) {
+        if (inst != 0) instance_too_deep(s, def);
+        return fail(why, Why::Cycle);
+    }
     ++s->depth;
 
     Temp temp = temp_begin(&s->scratch);
@@ -1386,7 +1389,23 @@ bool class_bases(Sema* s, u32 def, u32 inst, const BaseSpec** out, u32* count, W
     u32 n = 0;
     Why reason = Why::None;
     const u32 cuts = s->depth_cuts;
-    bool ok = read_bases(s, def, inst, list, kMostBases, &n, &reason);
+    bool ok = false;
+    if (inst == 0) {
+        ok = read_bases(s, def, inst, list, kMostBases, &n, &reason);
+    } else if (instance_begin(s, def)) {
+        ok = read_bases(s, def, inst, list, kMostBases, &n, &reason);
+        instance_end(s);
+    }
+    // ("template <int I> struct A : A<I - 1> {};" with no end: each class's bases are known, and whoever goes up through them would
+    // not come back.)
+    for (u32 i = 0; ok && inst != 0 && inst < s->insts.count && i < n; ++i) {
+        if (list[i].inst == 0 || list[i].inst >= s->insts.count) continue;  // (a closure's is none of a template)
+        const u32 level = s->insts.data[inst].base_level + 1;
+        if (level > s->insts.data[list[i].inst].base_level) s->insts.data[list[i].inst].base_level = level;
+        if (level <= kMostLevels) continue;
+        instance_too_deep(s, def);
+        ok = false;
+    }
     DeclInfo* info = info_of(s, def, inst);
     if (!ok && cut_short(s, cuts)) {
         // (Cut short by the limit on judged operands: not recorded, asked again from a shallower depth.)
@@ -1415,7 +1434,7 @@ bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u3
         return true;
     }
     *result = false;
-    if (depth > 1000) return fail(why, Why::Cycle);
+    if (depth > kMostLevels) return fail(why, Why::Cycle);
     u32 def = 0;
     u32 env = 0;
     if (!class_pattern(s, derived.decl, derived.inst, &def, &env, why)) return false;
@@ -1454,7 +1473,13 @@ const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why) {
         const u32 tmpl = s->insts.data[env].tmpl;
         if (tmpl != 0 && s->p->decls.data[tmpl].kind == DeclKind::ClassTemplate && s->p->decls.data[tmpl].target != 0) name_decl = s->p->decls.data[tmpl].target;
     }
-    bool ok = build(s, def, env, name_decl, &layout, &reason);
+    bool ok = false;
+    if (env == 0) {
+        ok = build(s, def, env, name_decl, &layout, &reason);
+    } else if (instance_begin(s, def)) {
+        ok = build(s, def, env, name_decl, &layout, &reason);
+        instance_end(s);
+    }
     info = info_of(s, def, env);
     info->state = static_cast<u16>((info->state & ~kInfoLayoutBusy) | kInfoLayoutDone);
     if (!ok) {
@@ -1503,7 +1528,7 @@ const RecordLayout* sema_type_layout(Sema* s, QualType record, Why* why) {
 // those of its unnamed members, and those of its bases.
 bool field_place(Sema* s, const RecordLayout* layout, u32 field, u64* offset, u32 depth, u32* bit, u32* owner_inst) {
     const Parser* p = s->p;
-    if (depth > 1000) return false;
+    if (depth > kMostLevels) return false;
     for (u32 i = 0; i < layout->field_count; ++i) {
         u32 decl = s->field_decls.data[layout->first_field + i];
         u64 bits = s->field_offsets.data[layout->first_field + i];
@@ -1606,7 +1631,7 @@ static bool nv_part_place(Sema* s, const RecordLayout* layout, const RecordLayou
         *offset = 0;
         return true;
     }
-    if (depth > 1000) return false;
+    if (depth > kMostLevels) return false;
     for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
         const BasePlace base = s->bases.data[layout->first_base + i];
         Why why = Why::None;

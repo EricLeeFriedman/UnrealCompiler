@@ -32060,8 +32060,18 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_definition_complete(s, decl);
     for (u32 decl : checked.decls) check_c_function_bodies(s, decl);
     // The bodies of the template instances that calls resolved to: typing one may ask for more.
-    for (u32 i = 0; i < s->body_insts.count; ++i) {
+    // (In the order they are asked for: those the bodies up to `chain_end` ask for are one longer a chain of bodies from the file's own.)
+    u32 chain_length = 0;
+    u32 chain_end = s->body_insts.count;
+    for (u32 i = 0; i < s->body_insts.count && !s->instances_too_deep; ++i) {
         Entity body = s->body_insts.data[i];
+        if (i == chain_end) {
+            chain_end = s->body_insts.count;
+            if (++chain_length > kMostChainedBodies) {
+                instance_too_deep(s, body.decl);
+                break;
+            }
+        }
         if (body.decl < p->decls.count && !checked.here[body.decl]) continue;
         QualType type = decl_type(s, body.decl, body.inst);
         if (type == 0 || is_unresolved(s, type)) continue;

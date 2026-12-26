@@ -1230,7 +1230,7 @@ bool is_reference(Sema* s, QualType type) {
 }
 
 // How deep a chain of base classes or of members that are classes may be walked (a recursion on the stack: about 100 bytes a level).
-constexpr u32 kClassDepth = 1000;
+constexpr u32 kClassDepth = 1100;  // (clang goes 1024 instances deep)
 bool plain_class(Sema* s, const RecordLayout* layout, u32 depth);
 bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth);
 bool virtual_base_at(Sema* s, const RecordLayout* layout, u64 offset, BasePlace* found);
@@ -41346,6 +41346,24 @@ static void declare_once(Arena* out, Module* m, Str text) {
     putf(out, "declare %.*s\n\n", S(text));
 }
 
+// What is made because something else asks for it: how long the chain is that each came by, by its place in the module's lists.
+// (A function, a class's table, a deleting destructor and a copy made for a class can each ask for the next.)
+struct AskedDepths {
+    Array<u32> wanted;
+    Array<u32> tables;
+    Array<u32> deleters;
+    Array<u32> specials;
+};
+UC_ASSERT_PLAIN_DATA(AskedDepths);
+
+// Those asked for since the last call, `depth` deep.
+static void note_asked(const Module* m, AskedDepths* depths, u32 depth) {
+    while (depths->wanted.count < m->wanted.count) depths->wanted.push(depth);
+    while (depths->tables.count < m->tables.count) depths->tables.push(depth);
+    while (depths->deleters.count < m->deleters.count) depths->deleters.push(depth);
+    while (depths->specials.count < m->specials.count) depths->specials.push(depth);
+}
+
 Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOptions options) {
     const Parser* p = s->p;
     u64 start = arena_pos(out);
@@ -41658,8 +41676,11 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     // The functions asked for, and the tables of the classes objects were made of; a table
     // asks for its functions, and a function may make objects of more classes.
     u32 wanted_done = 0;
-    Array<u32> wanted_depth = {};  // by place in m->wanted
-    wanted_depth.init(scratch, 64);
+    AskedDepths depths = {};
+    depths.wanted.init(scratch, 64);
+    depths.tables.init(scratch, 64);
+    depths.deleters.init(scratch, 64);
+    depths.specials.init(scratch, 64);
     u32 tables_done = 0;
     u32 deleters_done = 0;
     u32 ends_done = 0;
@@ -41670,22 +41691,29 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     for (;;) {
         while (wanted_done < m->wanted.count || tables_done < m->tables.count || deleters_done < m->deleters.count || ends_done < m->static_end_names.count ||
                specials_done < m->specials.count) {
+            note_asked(m, &depths, 0);
             for (; specials_done < m->specials.count; ++specials_done) {
                 emit_special(m, m->specials.data[specials_done], m->special_kinds.data[specials_done], m->special_decls.data[specials_done], false, stats, false);
+                note_asked(m, &depths, depths.specials.data[specials_done] + 1);
             }
-            for (; deleters_done < m->deleters.count; ++deleters_done) emit_deleter(m, m->deleters.data[deleters_done]);
+            for (; deleters_done < m->deleters.count; ++deleters_done) {
+                emit_deleter(m, m->deleters.data[deleters_done]);
+                note_asked(m, &depths, depths.deleters.data[deleters_done] + 1);
+            }
             for (; ends_done < m->static_end_names.count; ++ends_done) emit_static_end(m, ends_done);
+            note_asked(m, &depths, 0);
             for (; wanted_done < m->wanted.count; ++wanted_done) {
                 Entity wanted = m->wanted.data[wanted_done];
-                // (How many asked for it in a chain: those it asks for are one deeper.)
-                while (wanted_depth.count < wanted_done + 1) wanted_depth.push(0);
-                u32 depth = wanted_depth.data[wanted_done];
+                const u32 depth = depths.wanted.data[wanted_done];
                 m->too_deep = depth > 1024;
                 emit_one(m, wanted.decl, wanted.inst, stats);
                 m->too_deep = false;
-                while (wanted_depth.count < m->wanted.count) wanted_depth.push(depth + 1);
+                note_asked(m, &depths, depth + 1);
             }
-            for (; tables_done < m->tables.count; ++tables_done) emit_table(m, m->tables.data[tables_done]);
+            for (; tables_done < m->tables.count; ++tables_done) {
+                emit_table(m, m->tables.data[tables_done]);
+                note_asked(m, &depths, depths.tables.data[tables_done] + 1);
+            }
         }
         // Inline copies and moves defaulted outside their class that were called, "inline
         // X::X(const X&) = default;": generated as the class's own are, linkonce_odr.

@@ -989,13 +989,13 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
             fields.push(f);
         } else if (member.kind == DeclKind::Function && !(member.flags & kDeclFriend)) {
             if (member.name == kNameConstructor || member.name == kNameDestructor) facts->user_ctor_dtor = true;
-            if (member.name == kNameConstructor) facts->user_ctor = true;
+            if (member.name == kNameConstructor && !constructor_keeps_aggregate(s, c)) facts->user_ctor = true;
             u8 m = method_facts(s, c, inst, &unknown_override);
             if (m & kFactVirtual) facts->polymorphic = true;
             if ((m & kFactVirtual) && !(m & kFactOverrides)) facts->new_slot = true;
         } else if (member.kind == DeclKind::FunctionTemplate && (member.name == kNameConstructor || member.name == kNameDestructor)) {
             facts->user_ctor_dtor = true;
-            if (member.name == kNameConstructor) facts->user_ctor = true;
+            if (member.name == kNameConstructor && !constructor_keeps_aggregate(s, member.target)) facts->user_ctor = true;
         }
     }
     if (ok && unknown_override) {

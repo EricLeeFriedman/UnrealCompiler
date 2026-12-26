@@ -1260,6 +1260,10 @@ bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
 bool expr_says_lifetimebound(Sema* s, u32 decl);
 // Whether a declaration of the function says "__attribute__((overloadable))".
 bool expr_says_overloadable(Sema* s, u32 decl);
+// Under C++17 and before, whether the constructor, or the constructors the class declares, leave a class an aggregate:
+// "= default" or "= delete" where declared, not explicit (and none inherited). C++20 takes none.
+bool constructor_keeps_aggregate(Sema* s, u32 function);
+bool constructors_keep_aggregate(Sema* s, u32 decl, u32 inst, Why* why);
 // Whether a parameter of the union `to` takes a value of a member's type ("transparent_union").
 bool union_takes_member(Sema* s, QualType to);
 bool expr_param_says_lifetimebound(Sema* s, u32 decl, u32 index);

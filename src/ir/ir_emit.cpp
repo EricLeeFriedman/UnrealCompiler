@@ -162,11 +162,12 @@ struct Capture {
     bool object;     // a copy that is made by a constructor and ended by a destructor
     bool is_const;   // a copy of a const closure, whose type does not say so
     u32 element;     // of the enclosing function's parameter pack ("[&Args...]"): which element, + 1; else 0
+    u32 used;        // the token that names it where it is captured
 };
 UC_ASSERT_PLAIN_DATA(Capture);
 
 // A lambda the module generates: its closure object is `size` bytes, the captures one after
-// another and then the enclosing function's "this" if that has one; its body is the function
+// another, with the enclosing function's "this" among them if it uses that; its body is the function
 // "lambda.<number>", which takes the closure's address first.
 struct LambdaInfo {
     u32 node;
@@ -693,6 +694,7 @@ struct Emit {
     u32 captured_count;    //   address of the variable (or of the closure's copy of it)
     u32 scanned[kMaxLambdaDepth];  // while a lambda's captures are looked for: the lambdas inside it whose bodies are gone through
     u32 scanned_count;
+    u32 capture_named;             // the token that names what is captured
     u32 this_named;                // the token where names_this found the first use of "this"
     bool scans_dependent;          // (and what is gone through depends on an "auto" parameter of one of them)
     const ClosureCall* closure;  // set for one call: it is of a closure, not of a declared function
@@ -29793,6 +29795,7 @@ void list_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         // (An init-capture pack, "...xs = args" or "&...xs = args", begins before its "...".)
         const u32 begins = tok_is(s, tok - 1, Tok::Ellipsis) ? tok - 1 : tok;
         bool starts = begins == n.tok + 1 || tok_is(s, begins - 1, Tok::Comma) || (tok_is(s, begins - 1, Tok::Amp) && (begins == n.tok + 2 || tok_is(s, begins - 2, Tok::Comma)));
+        e->capture_named = tok;
         if (starts) capture_decl(e, lambda, p->tok_ref.data[tok], first, depth, false, true);
     }
 }
@@ -29849,7 +29852,10 @@ static void capture_places(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) 
     if (node == 0 || depth > kTreeDepth) return;
     const Node& n = p->nodes.data[node];
     // (What is no constant is captured when it is come to: copies are made in the order they are named in.)
-    if (n.kind == NodeKind::Name && n.ref != 0 && is_local_constant(e, n.ref)) capture_decl(e, lambda, n.ref, first, depth, true);
+    if (n.kind == NodeKind::Name && n.ref != 0 && is_local_constant(e, n.ref)) {
+        e->capture_named = n.tok;
+        capture_decl(e, lambda, n.ref, first, depth, true);
+    }
     if (n.kind == NodeKind::Paren) capture_places(e, lambda, n.first, first, depth + 1);
     if ((n.kind == NodeKind::InitList || n.kind == NodeKind::ParenInit) && n.first == n.last) capture_places(e, lambda, n.first, first, depth + 1);
     if (n.kind == NodeKind::Comma) capture_places(e, lambda, n.last, first, depth + 1);
@@ -30190,6 +30196,7 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
     // (An operand that is not evaluated captures nothing, "sizeof(t)".)
     if (n.kind == NodeKind::Sizeof || n.kind == NodeKind::Alignof || n.kind == NodeKind::Noexcept) return;
     if (n.kind == NodeKind::Name && n.ref != 0) {
+        e->capture_named = n.tok;
         capture_decl(e, lambda, n.ref, first, depth);
         return;
     }
@@ -30429,6 +30436,7 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
                 c.type = type;
                 c.is_init = made;
                 c.by_ref = by_ref;
+                c.used = e->capture_named;
                 e->m->captures.push(c);
             }
             return;
@@ -30470,6 +30478,7 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
                 c.element = k + 1;
                 c.type = type;
                 c.by_ref = by_ref;
+                c.used = e->capture_named;
                 e->m->captures.push(c);
             }
             return;
@@ -30530,6 +30539,7 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
             c.is_const = d.kind == DeclKind::Var && canonical_type(s, declared).kind == TypeKind::Closure &&
                          (has_specifier(s, decl, Kw::const_) || has_specifier(s, decl, Kw::constexpr_));
         }
+        c.used = e->capture_named;
         e->m->captures.push(c);
     }
 }
@@ -30723,19 +30733,15 @@ bool lambda_body_names_this(Emit* e, u32 lambda, u32 depth) {
 // `named`: those listed before it, or first used before it in the body. As clang has them: each
 // is captured where it is used, but a constant only once the whole expression is read.
 static u32 captures_before_this(Emit* e, u32 lambda, u32 first, u32 listed, u32 named) {
-    Sema* s = e->s;
-    const Parser* p = s->p;
-    const u32 begin = p->nodes.data[lambda].tok;
-    const u32 body = p->nodes.data[p->nodes.data[lambda].last].tok;
+    const Parser* p = e->s->p;
     const u32 all = e->m->captures.count - first;
-    const bool in_list = named < body;
+    const bool in_list = named < p->nodes.data[p->nodes.data[lambda].last].tok;
     for (u32 i = in_list ? 0 : listed; i < (in_list ? listed : all); ++i) {
-        const u32 decl = e->m->captures.data[first + i].decl;
-        u32 at = in_list ? begin : body;
-        while (at < named && p->tok_ref.data[at] != decl) ++at;
-        if (at >= named) return i;
-        if (in_list || !is_local_constant(e, decl)) continue;
-        while (at < named && !tok_is(s, at, Tok::Semi)) ++at;
+        const Capture& c = e->m->captures.data[first + i];
+        if (c.used >= named) return i;
+        if (in_list || !is_local_constant(e, c.decl)) continue;
+        u32 at = c.used;
+        while (at < named && !tok_is(e->s, at, Tok::Semi)) ++at;
         if (at >= named) return i;
     }
     return in_list ? listed : all;

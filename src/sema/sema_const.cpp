@@ -7161,7 +7161,7 @@ bool fill_slots(Eval* e, QualType type, u32 object, u32 at, u32* item, bool own_
         Why why = Why::None;
         const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
         if (layout == nullptr) return fail(e, Why::Call);
-        if (layout->flags & kLayoutUserCtor) {
+        if ((layout->flags & kLayoutUserCtor) && !aggregate_declaring_constructors(s, type)) {
             // A member (or element) of a class with constructors: made by one, from its
             // initializer, or by its default constructor where the list leaves it out ("{7}" of
             // "struct { int A; FReg R; }"), which must be constexpr.

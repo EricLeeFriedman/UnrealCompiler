@@ -8627,15 +8627,20 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
                 sema_report(s, p->nodes.data[callee].tok, DiagSeverity::Error, told == Surrogates::Tied ? DiagCode::AmbiguousCall : DiagCode::NoMatchingFunction);
             }
             if (t->judging && !any_list) {
-                // (Judged: nor is it a call where two fit equally well or none does, where the one to a function is explicit, or where the code
-                // has no access to it.)
+                // (Judged: nor is it a call where two fit equally well or none takes the arguments, where the one to a function is
+                // explicit, or where the code has no access to it.)
                 Expr implicit = {};
                 if (told != Surrogates::Unknown || (by_conversion == 1 && class_scalar_conversion(s, object, false, &implicit) == 0)) {
                     t->invalid = true;
                     return unknown();
                 }
                 u32 used_inst = 0;
-                judge_chosen(t, surrogate_function(s, object, args, at, &used_inst));
+                const u32 used = surrogate_function(s, object, args, at, &used_inst);
+                judge_chosen(t, used);
+                // (Nor where the class that declares it is in the object's more than once.)
+                const Entity cls = {used != 0 ? p->decls.data[used].parent : 0, used_inst};
+                const Entity own = {c.a, c.d};
+                if (cls.decl != 0 && cls.decl != own.decl && base_is_repeated(s, own, cls) && !is_direct_base(s, own, cls)) t->invalid = true;
             }
             if (several || (by_conversion != 0 && target.kind != TypeKind::Pointer && target.kind != TypeKind::Function)) {
                 // (Of several, "operator int()" beside it: the one to a pointer.)
@@ -15038,7 +15043,13 @@ static bool report_invalid_parts(Sema* s, Typer* t, QualType type, u32 list, u32
                 report_deleted_copy(t, p->nodes.data[node].tok, part, value);
                 continue;
             }
-            const int converts = expr_converts(s, value, canonical(s, part) & ~kQualMask);
+            int converts = expr_converts(s, value, canonical(s, part) & ~kQualMask);
+            // (By a constructor an aggregate declares, which is deleted, C++17: its members take the initializers.)
+            u32 converter_inst = 0;
+            if (converts == 1 && aggregate_declaring_constructors(s, part) &&
+                (canonical_type(s, value.type).kind != TypeKind::Record || class_conversion_to(s, type_reference(s, canonical(s, value.type), value.category != kLvalue), canonical(s, part) & ~kQualMask, &converter_inst, false) == 0)) {
+                converts = 0;
+            }
             if (converts != 0 && report_ambiguous_conversion(t, p->nodes.data[node].tok, value, part, false)) continue;
             if (converts == 1) report_converted_by_deleted(t, p->nodes.data[node].tok, value, part);
             if (converts == 1) continue;

@@ -8041,7 +8041,7 @@ static bool of_the_class(Sema* s, QualType given, QualType cls) {
 static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure, bool standard_only, Weighed weighed) {
     // (A list makes an aggregate member by member before any constructor is looked at, [dcl.init.list]/3: under C++17 one
     // may declare constructors, "C(int) = delete; C c{3};". One object of the class itself, or of one derived, copies it.)
-    if (braces && argc != 0 && cls != 0 && aggregate_declaring_constructors(s, cls) && !(argc == 1 && !args[0].is_list && args[0].type != 0 && of_the_class(s, args[0].type, cls))) {
+    if (braces && cls != 0 && aggregate_declaring_constructors(s, cls) && !(argc == 1 && !args[0].is_list && args[0].type != 0 && of_the_class(s, args[0].type, cls))) {
         OverloadResult none = {};
         none.kind = sure ? Overload::Unknown : Overload::None;
         return none;

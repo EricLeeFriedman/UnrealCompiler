@@ -19132,7 +19132,8 @@ bool takes_elided(Emit* e, u32 item, QualType type) {
     const Parser* p = s->p;
     if (p->nodes.data[item].kind == NodeKind::InitList || p->nodes.data[item].kind == NodeKind::Designator) return false;
     const RecordLayout* layout = plain_layout(s, type);
-    if (layout == nullptr || (layout->flags & (kLayoutUserCtor | kLayoutPolymorphic)) || layout->vbase_count != 0) return false;
+    if (layout == nullptr || (layout->flags & kLayoutPolymorphic) || layout->vbase_count != 0) return false;
+    if ((layout->flags & kLayoutUserCtor) && !aggregate_declaring_constructors(s, type)) return false;
     // (A union takes one of them, for its first member: "{ 5, 6 }" for "struct { union { float
     // a; int b; }; float c; }".)
     if ((layout->flags & kLayoutUnion) && layout->field_count == 0) return false;
@@ -27033,7 +27034,19 @@ void range_for_statement(Emit* e, u32 node) {
     ensure_block(e);
     if (rf.is_array) {
         putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(over.text), S(it.text));
-        Str past = offset_address(e, over.text, rf.bound * step_bytes);
+        Str past = {};
+        if (contains_variable_array(s, rf.over.type)) {
+            // (Of a variable-length array: as many bytes as it was made with.)
+            const Str bytes = variable_bytes(e, rf.over.type, 0);
+            if (bytes.len == 0) {
+                fail(e, "a range-based for over a variable-length array whose size is not known");
+                return;
+            }
+            past = temp_name(e);
+            putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(past), S(over.text), S(bytes));
+        } else {
+            past = offset_address(e, over.text, rf.bound * step_bytes);
+        }
         putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(past), S(end.text));
     } else {
         // (A class that is an iterator is ended with the loop, if it has anything to end. A

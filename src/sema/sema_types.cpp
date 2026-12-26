@@ -695,6 +695,19 @@ void sema_destroy(Sema* s) {
 enum : u32 { kMaxDiags = 256 };
 
 // The -W flag a warning comes under, for "#pragma clang diagnostic ignored"; 0 for one that is under none.
+static u64 more_warning_bit(DiagCode code) {
+    switch (code) {
+        case DiagCode::LogicalAndInOr: return kMoreLogicalOpParentheses;
+        case DiagCode::EqualityParentheses: return kMoreParenthesesEquality;
+        case DiagCode::ShiftBesideComparison: return kMoreOverloadedShiftParentheses;
+        case DiagCode::DesignatorOutOfOrder: return kMoreReorderInitList;
+        case DiagCode::AddressAlwaysTrue: return kMorePointerBool;
+        case DiagCode::ReferenceAlwaysTrue: case DiagCode::ThisAlwaysTrue: return kMoreUndefinedBool;
+        case DiagCode::LoopConditionNotModified: case DiagCode::LoopSteppedTwice: return kMoreForLoopAnalysis;
+        default: return 0;
+    }
+}
+
 static u64 warning_bit(DiagCode code) {
     switch (code) {
         case DiagCode::UnusedVariable: return kWarnUnusedVariable;
@@ -748,6 +761,7 @@ static u64 warning_bit(DiagCode code) {
         case DiagCode::BitfieldTruncated: return kWarnBitfieldConstant;
         case DiagCode::DanglingTemporary: return kWarnDangling;
         case DiagCode::DanglingParameter: return kWarnDangling;
+        case DiagCode::BitwiseBesideComparison: return kWarnParentheses;
         case DiagCode::ArrayIndexPast: case DiagCode::ArrayIndexBefore: return kWarnArrayBounds;
         case DiagCode::UninitializedSelf: case DiagCode::UninitializedMember: return kWarnUninitialized;
         case DiagCode::BitfieldTruncatedSingle: return kWarnSingleBitfieldConstant;
@@ -770,7 +784,7 @@ void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
     // A warning in a system header is not the project's to fix (clang does the same).
     // (Narrowing is a warning of clang's that is an error unless told otherwise.)
     if ((severity == DiagSeverity::Warning || code == DiagCode::NarrowingConversion) && tok < s->p->toks.count && pp_in_system_header(s->p->pp, s->p->toks.data[tok].loc)) return;
-    if (severity == DiagSeverity::Warning && (parse_warnings_off_at(s->p, tok) & warning_bit(code))) return;
+    if (severity == DiagSeverity::Warning && ((parse_warnings_off_at(s->p, tok) & warning_bit(code)) || (parse_more_warnings_off_at(s->p, tok) & more_warning_bit(code)))) return;
     if (s->diags.arena == nullptr) s->diags.init(&s->arena);
     if (s->diags.count >= kMaxDiags) return;
     for (u32 i = 0; i < s->diags.count; ++i) {
@@ -1043,6 +1057,16 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::PessimizingMove: return "std::move here keeps the object from being built in place";
         case DiagCode::DanglingTemporary: return "this is left pointing into a temporary, which is gone at the end of the statement";
         case DiagCode::DanglingParameter: return "this member is left pointing at a parameter, which is gone when the constructor returns";
+        case DiagCode::LogicalAndInOr: return "\"&&\" within \"||\" without parentheses";
+        case DiagCode::BitwiseBesideComparison: return "the comparison is made before the bitwise operator; parentheses say which is meant";
+        case DiagCode::EqualityParentheses: return "a comparison in parentheses of its own: \"=\" may be what was meant";
+        case DiagCode::ShiftBesideComparison: return "the overloaded shift is made before the comparison; parentheses say which is meant";
+        case DiagCode::DesignatorOutOfOrder: return "this member is named out of the order the class declares it in";
+        case DiagCode::AddressAlwaysTrue: return "this is an address, which is always true";
+        case DiagCode::ReferenceAlwaysTrue: return "a reference is bound to something, so its address is always true";
+        case DiagCode::ThisAlwaysTrue: return "\"this\" is always true";
+        case DiagCode::LoopConditionNotModified: return "nothing in the loop changes what its condition reads";
+        case DiagCode::LoopSteppedTwice: return "the loop's variable is stepped here and in its header";
         case DiagCode::UninitializedSelf: return "this is used within its own initialization, before it has a value";
         case DiagCode::UninitializedMember: return "this member is used before it has a value";
         case DiagCode::ArrayIndexPast: return "the array index is past the end of the array";

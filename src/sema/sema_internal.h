@@ -1231,6 +1231,7 @@ bool expr_says_lifetimebound(Sema* s, u32 decl);
 bool expr_param_says_lifetimebound(Sema* s, u32 decl, u32 index);
 bool expr_says_noreturn(Sema* s, u32 decl);
 bool expr_owner_class(Sema* s, u32 decl);
+bool expr_says_weak(Sema* s, u32 decl);
 // Whether the call at `node` names an allocation function by "operator new" and the like with no
 // declaration in sight, or none that takes these arguments: one every translation unit has.
 bool body_implicit_allocation(Typer* t, u32 node);

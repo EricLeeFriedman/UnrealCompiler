@@ -14017,6 +14017,21 @@ static bool no_function_fits(Typer* t, QualType type, u32 node) {
     return true;
 }
 
+// "S s{.b = 1, .a = 2};": clang warns of a member named after one the class declares later.
+static void report_designator_order(Sema* s, const RecordLayout& layout, u32 first) {
+    const Parser* p = s->p;
+    u32 last = 0;
+    bool any = false;
+    for (u32 node = first; node != 0 && p->nodes.data[node].kind == NodeKind::Designator && tok_at(s, p->nodes.data[node].tok).kind == Tok::Identifier; node = p->nodes.data[node].next) {
+        u32 at = 0;
+        while (at < layout.field_count && p->decls.data[s->field_decls.data[layout.first_field + at]].name != tok_at(s, p->nodes.data[node].tok).ident) ++at;
+        if (at == layout.field_count) return;
+        if (any && at < last && p->nodes.data[node].last != 0) sema_report(s, p->nodes.data[p->nodes.data[node].last].tok, DiagSeverity::Warning, DiagCode::DesignatorOutOfOrder);
+        last = at;
+        any = true;
+    }
+}
+
 static void report_invalid_list(Sema* s, Typer* t, QualType type, u32 list, u32 depth);
 
 // "int& r = {5};", "Agg& r = {1, 2};": a reference to what is not const is bound to the one object in the braces, of its class or of one
@@ -14620,6 +14635,7 @@ static bool report_invalid_parts(Sema* s, Typer* t, QualType type, u32 list, u32
                 named = name == 0 || name >= kNameSpecial || name == tok_at(s, p->nodes.data[node].tok).ident;
             }
             if (!named) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::NoMember);
+            if (named && (s->options.warnings_more & kMoreReorderInitList) && !(layout.flags & kLayoutUnion)) report_designator_order(s, layout, node);
             // ("U u{.i = 1, .f = 2};": a union holds one of them.)
             const u32 more = p->nodes.data[node].next;
             if (named && (layout.flags & kLayoutUnion) && at == 0 && more != 0 && depth == 0) sema_report(s, p->nodes.data[more].tok, DiagSeverity::Error, DiagCode::TooManyInitializers);
@@ -28525,6 +28541,11 @@ bool expr_says_noreturn(Sema* s, u32 decl) {
 
 // Whether the class `decl` owns what it points to: marked [[gsl::Owner]], or one of the standard library's, which clang
 // takes to be.
+bool expr_says_weak(Sema* s, u32 decl) {
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    return x != nullptr && (attribute_names(s, x->spec_first, x->decl_end, str_lit("weak"), str_lit("__weak__")) || attribute_names(s, x->spec_first, x->decl_end, str_lit("selectany"), str_lit("selectany")));
+}
+
 bool expr_owner_class(Sema* s, u32 decl) {
     const Parser* p = s->p;
     if (decl == 0 || decl >= p->decls.count) return false;

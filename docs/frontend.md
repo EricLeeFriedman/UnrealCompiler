@@ -1176,7 +1176,7 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   a pointer or reference left pointing into a temporary: its array member, or what a member function marked
   `[[clang::lifetimebound]]` gives of it (as `*FString`), a pointer made with `new` or captured by a lambda that is kept, what a `[[clang::lifetimebound]]` parameter of a function or constructor keeps (a string view made of a temporary string), what `return` gives of a local through them, and what
   `return` gives (`-Wreturn-stack-address`). Not yet: aggregates, lifetimebound parameters of operators, assignments to a view, `gsl` types, `operator->` of a
-  temporary, templates.
+  temporary, templates. `-Wno-dangling` turns both off, as in clang.
 - Bit-fields: `-Wbitfield-constant-conversion` (on with no flag) for a constant that does not fit, and `-Wbitfield-enum-conversion`
   (on in an Unreal build, as an error) for an enumeration whose values may not. Looked at where `=` assigns one, and where its
   declaration or a constructor initializes it; not in a braced list for the class, nor in templates.
@@ -1542,13 +1542,16 @@ a class with its own.
 
 Lambdas (`lambda_expr`, `emit_lambda`, `closure_call`). A lambda is a closure object and a
 function. The object holds what the lambda captures: for a variable captured by reference
-its address, for one captured by copy the copy, then the enclosing function's `this` if it
-has one. What it captures is found in its body (`find_captures`): every local variable or
+its address, for one captured by copy the copy, and the enclosing function's `this` if the
+lambda captures it, in the place where the capture list names it or the body first uses it.
+What it captures is found in its body (`find_captures`): every local variable or
 parameter declared outside it that the body names, or that a lambda inside it names, by
 reference if the capture list says so (`[&]`, `[&x]`) and by copy otherwise; a capture with
-an initializer, `[n = expr]`, is the list's own variable. The layout is this module's own
-business, since nothing outside the module is given a closure, and so is the function's
-name: `lambda.<number>`, internal. That function takes the closure's address first. In its
+an initializer, `[n = expr]`, is the list's own variable. A constant integer whose value alone
+is read is not captured, unless the list names it or an expression that depends on the
+lambda's `auto` parameters does. The layout is meant to be clang's, since an object file clang
+made may define the same inline function. The function's name is this module's own
+business: `lambda.<number>`, internal. That function takes the closure's address first. In its
 body a captured variable is reached through a slot that holds its address (the variable's,
 or the closure's copy's), and `this` is the one the closure holds. It is written before the
 function it is in: that function's text so far is set aside and put back after it
@@ -2563,7 +2566,8 @@ that are not explicit. (That none is chosen is not told from there.)
 A lambda that captures a copy of an object that is not plain bytes copies it as its class
 does, and its closure is ended where the full expression it is written in ends, or, where a
 variable is made of it, with the variable: the objects it holds are ended, last captured
-first. Such a closure is not copied yet, so it is not given by value.
+first. A copy of such a closure copies each object it holds, and a move moves them, but a const
+closure is copied where another would be moved. Assigning one is not generated yet.
 
 A static local variable of a function other object files may define is named with the scope
 it is declared in, numbered as clang's parser numbers them for Microsoft's names: the body
@@ -2621,8 +2625,9 @@ A reference that is a variable of a namespace and that another object file defin
 ("extern T& x;") is a pointer read from that variable. One defined here is not made yet.
 
 A class that declares its copy or its move assignment is given no other, so the operator=
-chosen among those it declares is the one called even where it does not take the value
-exactly ("ObjectPtr = DerivedPointer" by "operator=(UObject*)").
+chosen among those it declares, and those "using Base::operator=;" brings in, is the one called
+even where it does not take the value exactly ("ObjectPtr = DerivedPointer" by
+"operator=(UObject*)").
 
 The destructor that "delete" calls for a class with an operator delete of its own (or a
 base's) frees the object with that: the one that takes the address alone, else the one that
@@ -2806,7 +2811,8 @@ takes ("TLambdaTraits<decltype(&T::operator())>") match it.
 A lambda that captures the enclosing function's parameter pack ("[&Args...]", "[vs...]")
 captures each element as a variable of its own (Capture::element). In the lambda's function the
 pack's slots are as the enclosing function's are, each holding the address of the element or
-of the closure's copy, and "pattern..." in its body goes through them as there.
+of the closure's copy, and "pattern..." in its body goes through them as there. A lambda that is
+itself expanded, "[&a] { ... }...", captures its own element alone.
 
 A lambda's closure holds "this" only if the lambda captures it: written in its captures, or by
 a default capture where its body names "this" or a member that is not static (as the typer
@@ -2823,8 +2829,8 @@ the function's instance if it is a template's (`body_begin` on the declaration t
 it), and generated in the caller.
 
 A closure that holds objects is made where it is kept (a variable, an argument, a capture, a
-member, a function's result), and `delete` ends what it holds. Not generated yet: an array of
-closures.
+member, a function's result), and `delete` ends what it holds. An array of closures is made,
+copied and ended element by element.
 
 Vectors: `v[i]` of a vector that is a value is `extractelement`; `-v`, `+v` and `~v` work element by element, and a comparison of two vectors gives a
 vector of signed integers as wide as the elements, all ones where it holds (`long` elements

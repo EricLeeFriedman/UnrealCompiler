@@ -6623,7 +6623,8 @@ Assigns what_assigns(Sema* s, const Expr* operands) {
         return Assigns::Untold;
     }
     const u32 name = kNameOperatorTok + static_cast<u32>(Tok::Equal);
-    if (resolve_operator(s, 0, name, operands, 2, false).kind != Overload::None) return Assigns::Untold;
+    const OverloadResult declared = resolve_operator(s, 0, name, operands, 2, false);
+    if (declared.kind != Overload::None) return declared.kind != Overload::Chosen && declared.why == kWhyAmbiguous && declared.surely_ambiguous ? Assigns::Several : Assigns::Untold;
     Temp temp = temp_begin(&s->scratch);
     Set set = {};
     set.s = s;
@@ -8498,8 +8499,8 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         out.surely_none = true;
         return out;
     }
-    // (No function is one to weigh, and the constructor takes the object itself.)
-    if (functions == 0 && out.kind == Overload::Chosen && out.worst != 3) out.weighed = true;
+    // (No function is one to weigh, and the constructor takes the object itself, or two do.)
+    if (functions == 0 && (out.kind == Overload::Chosen ? out.worst != 3 : out.surely_ambiguous)) out.weighed = true;
     if (functions == 0 && out.kind == Overload::Chosen && out.worst == 3 && !copy_init) {
         // (The copy or the move constructor, given what a function's reference refers to: the one that reference is bound by, an
         // explicit one too, [over.match.copy]/1.2.)
@@ -10373,6 +10374,22 @@ bool class_given(Sema* s, const Expr& object, QualType to) {
     return access != kDeclPrivate && access != kDeclProtected;
 }
 
+// Whether the constructors of class `made` and the conversion functions of `object`'s, weighed together with their templates, have certainly
+// no best one: as an object is made, or a reference bound to one where `bound` says so.
+static bool class_makers_tied(Sema* s, const Expr& object, QualType made, Bound bound) {
+    const QualType self = canonical(s, made) & ~kQualMask;
+    const auto tied = [](const OverloadResult& r) { return r.weighed && r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous; };
+    if (bound == Bound::Value) return tied(constructors_for(s, self, &object, 1, true, false, false));
+    if (bound == Bound::LRef) {
+        // (First by a function that returns an lvalue, a derived class's too.)
+        const OverloadResult direct = constructors_in(s, self, &object, 1, true, false, false, true, Weighed::LRefOnly);
+        if (direct.weighed && direct.converter != 0) return false;
+        u32 inst = 0;
+        if (conversion_to_base(s, object.type, self, (qt_quals(canonical(s, object.type)) & kQualConst) != 0, object.category != kLvalue, kGivesLRef, &inst) != 0) return false;
+    }
+    return tied(constructors_in(s, self, &object, 1, true, false, false, true, bound == Bound::RRef ? Weighed::RRef : Weighed::LRef));
+}
+
 bool class_made_two_ways(Sema* s, const Expr& object, QualType to) {
     const Parser* p = s->p;
     if (object.type == 0 || object.is_list || is_unresolved(s, object.type)) return false;
@@ -10394,13 +10411,15 @@ bool class_made_two_ways(Sema* s, const Expr& object, QualType to) {
     if (from.a == made.a && from.d == made.d) return false;
     bool derived = false;
     Why why = Why::None;
-    // (An object of a class derived from it is copied.)
-    if (!is_base_of(s, Entity{made.a, made.d}, Entity{from.a, from.d}, &derived, &why, 0) || derived) return false;
+    if (!is_base_of(s, Entity{made.a, made.d}, Entity{from.a, from.d}, &derived, &why, 0)) return false;
+    // (An object of a class derived from it is copied, where no two templates take it as it is.)
+    if (derived) return !binds && class_makers_tied(s, object, to, Bound::Value);
     // (By two conversion functions, neither the better.)
     ConversionFound chosen = {};
     Conv after = {};
     const Giver one = class_giver(s, object, wanted_type, true, false, 0, &chosen, &after);
     if (one != Giver::Untold) return one != Giver::One;
+    if (class_makers_tied(s, object, to, !binds ? Bound::Value : wanted.kind == TypeKind::RValueRef ? Bound::RRef : Bound::LRef)) return true;
     ConversionFound found[kConversionsKept] = {};
     u32 count = 0;
     if (!all_conversion_functions(s, Entity{from.a, from.d}, false, found, &count)) return false;

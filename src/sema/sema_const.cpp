@@ -5550,6 +5550,8 @@ static bool construct_delegated(Eval* e, QualType record, u32 mi, u32 depth) {
     return move_slots(e, record, made, e->this_value) || fail(e, Why::Call);
 }
 
+static bool list_array(Eval* e, u32 node, Value* out, u32 depth);
+
 static bool construct_inner(Eval* e, QualType type, const Value* args, const Expr* typed, const Value* places, u32 argc, Value* out, u32 depth);
 
 bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32 argc, Value* out, u32 depth) {
@@ -5628,6 +5630,10 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
             u32 first = p->nodes.data[list].first;
             if (pc.kind == TypeKind::Record) {
                 if (!local_object(e, canonical(s, param) & ~kQualMask, list, &made[i], depth + 1)) return false;
+            } else if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) {
+                // (A reference to a class, or to an array: of what the list makes.)
+                const TypeKind of = is_unresolved(s, pc.a) ? TypeKind::None : canonical_type(s, pc.a).kind;
+                if (of == TypeKind::Record ? !local_object(e, canonical(s, pc.a) & ~kQualMask, list, &made[i], depth + 1) : of != TypeKind::Array || !list_array(e, list, &made[i], depth)) return fail(e, Why::Call);
             } else if ((pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Enum || pc.kind == TypeKind::Pointer) && first == 0) {
                 bool ok = false;
                 made[i] = convert_to(s, int_value(0), param, &ok);
@@ -6196,6 +6202,17 @@ static bool may_write(const Parser* p, u32 node, u32 depth) {
     return false;
 }
 
+// Whether argument `node` is braces with items that write, and those can be left until the function is chosen: what comes after it
+// reads nothing that they may change.
+static bool read_last(const Parser* p, u32 node) {
+    if (p->nodes.data[node].kind != NodeKind::InitList || !may_write(p, node, 0)) return false;
+    for (u32 later = p->nodes.data[node].next; later != 0; later = p->nodes.data[later].next) {
+        const NodeKind kind = p->nodes.data[later].kind;
+        if (kind == NodeKind::InitList ? !may_write(p, later, 0) : kind != NodeKind::Number && kind != NodeKind::Char && kind != NodeKind::Bool && kind != NodeKind::Nullptr) return false;
+    }
+    return true;
+}
+
 // Whether an argument after `node` may change what that one names.
 static bool written_after(const Parser* p, u32 node) {
     for (u32 later = p->nodes.data[node].next; later != 0; later = p->nodes.data[later].next) {
@@ -6573,6 +6590,45 @@ static bool list_constructed(Eval* e, QualType type, u32 list_node, Value* out, 
     return construct(e, type, &given, &one, 1, out, depth + 1);
 }
 
+// Of the arguments from `first` on, whether one is braces with items that write and that cannot be left until the function is chosen
+// (read_last): it is made in its turn, where its parameter's type can be told before.
+static bool list_in_turn(const Eval* e, u32 first) {
+    const Parser* p = e->s->p;
+    for (u32 arg = e->frame != nullptr ? first : 0; arg != 0; arg = p->nodes.data[arg].next) {
+        if (p->nodes.data[arg].kind == NodeKind::InitList && may_write(p, arg, 0) && !read_last(p, arg)) return true;
+    }
+    return false;
+}
+
+// The class that braces for a parameter of type `param` make an object of; 0 for any other parameter.
+static QualType class_of_parameter(Sema* s, QualType param) {
+    if (param == 0 || is_unresolved(s, param)) return 0;
+    const Type c = canonical_type(s, param);
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) param = c.a;
+    if (is_unresolved(s, param) || canonical_type(s, param).kind != TypeKind::Record) return 0;
+    return canonical(s, param) & ~kQualMask;
+}
+
+// The type of the constructor of class `type` that takes the arguments from `first` on, chosen by their types alone; 0 if not told.
+static QualType constructor_by_types(Eval* e, QualType type, u32 first) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Temp temp = temp_begin(&s->scratch);
+    Expr* typed = push_array_zero<Expr>(&s->scratch, kMaxCallArgs);
+    u32 argc = 0;
+    bool told = true;
+    for (u32 arg = first; arg != 0 && told; arg = p->nodes.data[arg].next, ++argc) {
+        bool invalid = false;
+        told = argc < kMaxCallArgs && p->nodes.data[arg].kind != NodeKind::Pack;
+        if (told) typed[argc] = p->nodes.data[arg].kind == NodeKind::InitList ? list_expr(s, arg, e->env) : unevaluated_expr(s, arg, e->env, &invalid);
+        told = told && !invalid && typed[argc].type != 0;
+    }
+    const OverloadResult r = told ? resolve_constructor(s, type, typed, argc, false, false) : OverloadResult{};
+    temp_end(temp);
+    const QualType chosen = r.kind == Overload::Chosen && r.implicit == kImplicitNone ? decl_type(s, r.decl, r.inst) : 0;
+    return chosen != 0 && !is_unresolved(s, chosen) && canonical_type(s, chosen).kind == TypeKind::Function ? chosen : 0;
+}
+
 static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 depth, Value* args, Expr* typed) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -6657,15 +6713,28 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
     Attempt lists_wrote = {};  // (whether one of those, or an argument after one, wrote something)
     Attempt late_wrote = {};   // (and whether one did after braces that are read once the constructor is chosen)
     bool deferred = false;
+    const QualType chosen = init != 0 && list_in_turn(e, in.first) ? constructor_by_types(e, type, in.first) : 0;
+    const Type ct = chosen != 0 ? canonical_type(s, chosen) : Type{};
     for (u32 arg = in.first; init != 0 && arg != 0; arg = p->nodes.data[arg].next) {
         if (p->nodes.data[arg].kind == NodeKind::Pack) {
             // "T(V[I]...)": one argument for each of the pack's elements.
             if (!expanded_args(e, arg, args, typed, &argc, kMaxCallArgs, depth)) return fail(e, Why::Call);
             continue;
         }
+        const QualType cls = argc < ct.c && argc < kMaxCallArgs && p->nodes.data[arg].kind == NodeKind::InitList ? class_of_parameter(s, s->type_lists.data[ct.b + argc]) : 0;
+        if (cls != 0) {
+            if (!local_object(e, cls, arg, &args[argc], depth + 1)) return false;
+            typed[argc] = {};
+            typed[argc].type = cls;
+            typed[argc].category = kPrvalue;
+            ++argc;
+            continue;
+        }
         bool list_of_numbers = false;
         Value list_made = {};
-        if (argc < kMaxCallArgs && p->nodes.data[arg].kind == NodeKind::InitList && p->nodes.data[arg].first != p->nodes.data[arg].last) {
+        // (One whose items write is evaluated once, for the parameter.)
+        const bool once = e->frame != nullptr && read_last(p, arg);
+        if (argc < kMaxCallArgs && !once && p->nodes.data[arg].kind == NodeKind::InitList && p->nodes.data[arg].first != p->nodes.data[arg].last) {
             Eval probe = *e;
             Attempt attempt = {};
             attempt_begin(e, &attempt);
@@ -6688,6 +6757,7 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
             u32 count = 0;
             for (u32 item = p->nodes.data[arg].first; item != 0 && count < 255; item = p->nodes.data[item].next) ++count;
             typed[argc].list_count = static_cast<u8>(count);
+            if (const Expr told = once ? list_expr(s, arg, e->env) : Expr{}; told.type != 0) typed[argc] = told;
             ++argc;
             deferred = true;
             continue;
@@ -8922,6 +8992,12 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     u32 one_args = 0;  // which are "{x}"
     u32 placed = 0;  // whose place eval_argument gave
     Attempt lists_wrote = {};  // whether an argument in braces, or one after it, wrote something
+    QualType only_type = 0;    // of the one function of the name, for braces made in their turn
+    if (list_in_turn(e, first_arg) && p->decls.data[found].kind == DeclKind::Function) {
+        const u32 before = p->decls.data[found].prev_named;
+        if (before == 0 || p->decls.data[before].scope != p->decls.data[found].scope) only_type = decl_type(s, found, inst);
+    }
+    const Type only_fn = only_type != 0 && !is_unresolved(s, only_type) ? canonical_type(s, only_type) : Type{};
     for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
         if (p->nodes.data[arg].kind == NodeKind::Pack) {
             // "f(Args...)": an argument for each of the pack's elements.
@@ -8945,6 +9021,20 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 ++argc;
                 continue;
             }
+        }
+        const QualType cls = argc < only_fn.c && only_fn.kind == TypeKind::Function && p->nodes.data[arg].kind == NodeKind::InitList ? class_of_parameter(s, s->type_lists.data[only_fn.b + argc]) : 0;
+        if (cls != 0) {
+            if (e->cells == nullptr || !local_object(e, cls, arg, &args[argc], depth + 1)) return fail(e, Why::Call);
+            places[argc] = {};
+            ++argc;
+            continue;
+        }
+        if (e->frame != nullptr && read_last(p, arg)) {
+            // (One whose items write is evaluated once, for the parameter.)
+            args[argc] = {};
+            empty_args |= 1u << argc;
+            ++argc;
+            continue;
         }
         if (p->nodes.data[arg].kind == NodeKind::InitList && (p->nodes.data[arg].first != p->nodes.data[arg].last ||
                                                              (p->nodes.data[arg].first != 0 && p->nodes.data[p->nodes.data[arg].first].kind == NodeKind::Pack))) {
@@ -9539,6 +9629,17 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             if (p->nodes.data[arg_nodes[i]].first != 0) attempt_again(e, lists_wrote);
             // ("{}": zero, or an object of the class made from nothing.)
             bool ok = false;
+            const u32 only = p->nodes.data[arg_nodes[i]].first;
+            if (number && only != 0 && p->nodes.data[only].next == 0) {
+                Value v = {};
+                if (!eval(e, only, &v, depth + 1) || !scalar_value(e, v, only, param, false, &args[i], depth + 1)) return fail(e, Why::Call);
+                continue;
+            }
+            if (kind == TypeKind::Array) {
+                if (!list_array(e, arg_nodes[i], &args[i], depth)) return fail(e, Why::Call);
+                args[i].type = 0;  // (a pointer to the array's first, as passed)
+                continue;
+            }
             if (number) args[i] = p->nodes.data[arg_nodes[i]].first == 0 ? convert_to(s, int_value(0), param, &ok) : Value{};
             else ok = kind == TypeKind::Record && e->cells != nullptr && local_object(e, param, arg_nodes[i], &args[i], depth + 1);
             if (!ok) return fail(e, Why::Call);

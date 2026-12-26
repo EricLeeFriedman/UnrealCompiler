@@ -15017,7 +15017,9 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
         Value kept = {};
         Why unkept = Why::None;
         const bool record = c.kind == TypeKind::Record;
-        if (may_misuse && !(record && decl_value_any(s, decl, 0, &kept, &unkept)) && misuses_heap(s, d.init, record ? canonical(s, type) & ~kQualMask : 0, Env{0, decl})) {
+        // (Or what its default constructor allocates, "constexpr W w;".)
+        const bool made_bare = record && d.init == 0 && !p->lang_c && !(p->scopes.data[d.scope].flags & kScopeTemplated);
+        if ((may_misuse || made_bare) && !(record && decl_value_any(s, decl, 0, &kept, &unkept)) && misuses_heap(s, d.init, record ? canonical(s, type) & ~kQualMask : 0, Env{0, decl})) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         }
         return;

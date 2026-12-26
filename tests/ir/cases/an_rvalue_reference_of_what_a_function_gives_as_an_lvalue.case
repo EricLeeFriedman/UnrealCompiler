@@ -1,0 +1,31 @@
+static unsigned h = 0;
+static void note(int x) { h = h * 131 + static_cast<unsigned>(x) + 1; }
+
+// A function that gives an lvalue is no candidate for the temporary an rvalue reference is bound to: the constructor makes it,
+// [over.match.ref]/1.1.
+struct C0 {
+    int v = 5;
+    C0() {}
+    C0(const C0& o) : v(o.v) { note(2); }
+    C0(C0&& o) : v(o.v) { note(3); }
+    template <class T> C0(T) : v(sizeof(T) + 40) { note(4); }
+};
+struct C1 {
+    int a[3] = {};
+    operator C0&() const { note(9); static C0 s; return s; }
+};
+struct R { C0&& r; };
+
+int run() {
+    h = 0;
+    const C1 k;
+    C1 n;
+    { C0&& x = k; note(x.v); }
+    { C0&& x = n; note(x.v); }
+    { C0&& x(k); note(x.v); }
+    note(static_cast<C0&&>(k).v);
+    { R a{k}; note(a.r.v); }
+    { R a = {n}; note(a.r.v); }
+    { C0 y = k; note(y.v); }
+    return static_cast<int>(h % 100000007);
+}

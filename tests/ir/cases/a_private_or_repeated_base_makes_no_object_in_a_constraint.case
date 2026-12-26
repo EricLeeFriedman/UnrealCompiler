@@ -1,0 +1,222 @@
+// A private base, or one a class has twice, given to a constructor: no conversion, as constraints and traits say.
+template<class T>T&&dv(); struct A{int v;};
+struct B:A{int w;};
+struct Pv:private A{};
+struct AA:A{};
+struct Tw:B,AA{};
+struct Fr{Fr(A&);};
+struct Fk{Fk(const A&);};
+struct Gp:protected A{};
+struct Dp:Pv{};
+struct D2:B{};
+struct Tq{template<class T>operator T&();};
+struct Tt{template<class T>operator T()const;};
+template<class T,class F>concept oc=requires(F f){(T)f;};
+template<class T,class F>concept sc=requires(F f){static_cast<T>(f);};
+template<class T,class F>concept fc=requires(F f){T(f);};
+template<class T,class F>concept bc=requires(F f){T{f};};
+template<class T,class F>concept ic=requires(F f,void(*g)(T)){g(f);};
+template<class T,class F>concept xc=requires(F(*f)()){static_cast<T>(f());};
+int answers0() {
+    int n = 0;
+    n = n * 2 + int(oc<A, Pv>);
+    n = n * 2 + int(sc<A, Pv>);
+    n = n * 2 + int(fc<A, Pv>);
+    n = n * 2 + int(xc<A, Pv>);
+    n = n * 2 + int(__is_convertible_to(Pv, A));
+    n = n * 2 + int(__is_constructible(A, Pv));
+    n = n * 2 + int(oc<A, Tw>);
+    n = n * 2 + int(sc<A, Tw>);
+    n = n * 2 + int(fc<A, Tw>);
+    n = n * 2 + int(xc<A, Tw>);
+    n = n * 2 + int(__is_convertible_to(Tw, A));
+    n = n * 2 + int(__is_constructible(A, Tw));
+    n = n * 2 + int(oc<A, Gp>);
+    n = n * 2 + int(sc<A, Gp>);
+    n = n * 2 + int(fc<A, Gp>);
+    n = n * 2 + int(xc<A, Gp>);
+    n = n * 2 + int(__is_convertible_to(Gp, A));
+    n = n * 2 + int(__is_constructible(A, Gp));
+    n = n * 2 + int(oc<A, B>);
+    n = n * 2 + int(sc<A, B>);
+    n = n * 2 + int(fc<A, B>);
+    n = n * 2 + int(xc<A, B>);
+    n = n * 2 + int(__is_convertible_to(B, A));
+    n = n * 2 + int(__is_constructible(A, B));
+    return n;
+}
+
+int answers1() {
+    int n = 0;
+    n = n * 2 + int(oc<const A&, Pv>);
+    n = n * 2 + int(sc<const A&, Pv>);
+    n = n * 2 + int(fc<const A&, Pv>);
+    n = n * 2 + int(xc<const A&, Pv>);
+    n = n * 2 + int(__is_convertible_to(Pv, const A&));
+    n = n * 2 + int(__is_constructible(const A&, Pv));
+    n = n * 2 + int(oc<const A&, Tw>);
+    n = n * 2 + int(sc<const A&, Tw>);
+    n = n * 2 + int(xc<const A&, Tw>);
+    n = n * 2 + int(__is_convertible_to(Tw, const A&));
+    n = n * 2 + int(__is_constructible(const A&, Tw));
+    n = n * 2 + int(oc<const A&, Gp>);
+    n = n * 2 + int(sc<const A&, Gp>);
+    n = n * 2 + int(fc<const A&, Gp>);
+    n = n * 2 + int(xc<const A&, Gp>);
+    n = n * 2 + int(__is_convertible_to(Gp, const A&));
+    n = n * 2 + int(__is_constructible(const A&, Gp));
+    n = n * 2 + int(oc<const A&, B>);
+    n = n * 2 + int(sc<const A&, B>);
+    n = n * 2 + int(fc<const A&, B>);
+    n = n * 2 + int(xc<const A&, B>);
+    n = n * 2 + int(__is_convertible_to(B, const A&));
+    n = n * 2 + int(__is_constructible(const A&, B));
+    return n;
+}
+
+int answers2() {
+    int n = 0;
+    n = n * 2 + int(oc<Fr, Pv>);
+    n = n * 2 + int(sc<Fr, Pv>);
+    n = n * 2 + int(fc<Fr, Pv>);
+    n = n * 2 + int(xc<Fr, Pv>);
+    n = n * 2 + int(__is_convertible_to(Pv, Fr));
+    n = n * 2 + int(__is_constructible(Fr, Pv));
+    n = n * 2 + int(oc<Fr, Tw>);
+    n = n * 2 + int(sc<Fr, Tw>);
+    n = n * 2 + int(fc<Fr, Tw>);
+    n = n * 2 + int(xc<Fr, Tw>);
+    n = n * 2 + int(__is_convertible_to(Tw, Fr));
+    n = n * 2 + int(__is_constructible(Fr, Tw));
+    n = n * 2 + int(oc<Fr, Gp>);
+    n = n * 2 + int(sc<Fr, Gp>);
+    n = n * 2 + int(fc<Fr, Gp>);
+    n = n * 2 + int(xc<Fr, Gp>);
+    n = n * 2 + int(__is_convertible_to(Gp, Fr));
+    n = n * 2 + int(__is_constructible(Fr, Gp));
+    n = n * 2 + int(oc<Fr, B>);
+    n = n * 2 + int(sc<Fr, B>);
+    n = n * 2 + int(fc<Fr, B>);
+    n = n * 2 + int(xc<Fr, B>);
+    n = n * 2 + int(__is_convertible_to(B, Fr));
+    n = n * 2 + int(__is_constructible(Fr, B));
+    return n;
+}
+
+int answers3() {
+    int n = 0;
+    n = n * 2 + int(oc<const Fr&, Pv>);
+    n = n * 2 + int(sc<const Fr&, Pv>);
+    n = n * 2 + int(fc<const Fr&, Pv>);
+    n = n * 2 + int(xc<const Fr&, Pv>);
+    n = n * 2 + int(__is_convertible_to(Pv, const Fr&));
+    n = n * 2 + int(__is_constructible(const Fr&, Pv));
+    n = n * 2 + int(oc<const Fr&, Tw>);
+    n = n * 2 + int(sc<const Fr&, Tw>);
+    n = n * 2 + int(fc<const Fr&, Tw>);
+    n = n * 2 + int(xc<const Fr&, Tw>);
+    n = n * 2 + int(__is_convertible_to(Tw, const Fr&));
+    n = n * 2 + int(__is_constructible(const Fr&, Tw));
+    n = n * 2 + int(oc<const Fr&, Gp>);
+    n = n * 2 + int(sc<const Fr&, Gp>);
+    n = n * 2 + int(fc<const Fr&, Gp>);
+    n = n * 2 + int(xc<const Fr&, Gp>);
+    n = n * 2 + int(__is_convertible_to(Gp, const Fr&));
+    n = n * 2 + int(__is_constructible(const Fr&, Gp));
+    n = n * 2 + int(oc<const Fr&, B>);
+    n = n * 2 + int(sc<const Fr&, B>);
+    n = n * 2 + int(fc<const Fr&, B>);
+    n = n * 2 + int(xc<const Fr&, B>);
+    n = n * 2 + int(__is_convertible_to(B, const Fr&));
+    n = n * 2 + int(__is_constructible(const Fr&, B));
+    return n;
+}
+
+int answers4() {
+    int n = 0;
+    n = n * 2 + int(oc<Fk, Pv>);
+    n = n * 2 + int(sc<Fk, Pv>);
+    n = n * 2 + int(fc<Fk, Pv>);
+    n = n * 2 + int(xc<Fk, Pv>);
+    n = n * 2 + int(__is_convertible_to(Pv, Fk));
+    n = n * 2 + int(__is_constructible(Fk, Pv));
+    n = n * 2 + int(oc<Fk, Tw>);
+    n = n * 2 + int(sc<Fk, Tw>);
+    n = n * 2 + int(fc<Fk, Tw>);
+    n = n * 2 + int(xc<Fk, Tw>);
+    n = n * 2 + int(__is_convertible_to(Tw, Fk));
+    n = n * 2 + int(__is_constructible(Fk, Tw));
+    n = n * 2 + int(oc<Fk, Gp>);
+    n = n * 2 + int(sc<Fk, Gp>);
+    n = n * 2 + int(fc<Fk, Gp>);
+    n = n * 2 + int(xc<Fk, Gp>);
+    n = n * 2 + int(__is_convertible_to(Gp, Fk));
+    n = n * 2 + int(__is_constructible(Fk, Gp));
+    n = n * 2 + int(oc<Fk, B>);
+    n = n * 2 + int(sc<Fk, B>);
+    n = n * 2 + int(fc<Fk, B>);
+    n = n * 2 + int(xc<Fk, B>);
+    n = n * 2 + int(__is_convertible_to(B, Fk));
+    n = n * 2 + int(__is_constructible(Fk, B));
+    return n;
+}
+
+int answers5() {
+    int n = 0;
+    n = n * 2 + int(oc<Fk&&, Pv>);
+    n = n * 2 + int(sc<Fk&&, Pv>);
+    n = n * 2 + int(fc<Fk&&, Pv>);
+    n = n * 2 + int(xc<Fk&&, Pv>);
+    n = n * 2 + int(__is_convertible_to(Pv, Fk&&));
+    n = n * 2 + int(__is_constructible(Fk&&, Pv));
+    n = n * 2 + int(oc<Fk&&, Tw>);
+    n = n * 2 + int(sc<Fk&&, Tw>);
+    n = n * 2 + int(fc<Fk&&, Tw>);
+    n = n * 2 + int(xc<Fk&&, Tw>);
+    n = n * 2 + int(__is_convertible_to(Tw, Fk&&));
+    n = n * 2 + int(__is_constructible(Fk&&, Tw));
+    n = n * 2 + int(oc<Fk&&, Gp>);
+    n = n * 2 + int(sc<Fk&&, Gp>);
+    n = n * 2 + int(fc<Fk&&, Gp>);
+    n = n * 2 + int(xc<Fk&&, Gp>);
+    n = n * 2 + int(__is_convertible_to(Gp, Fk&&));
+    n = n * 2 + int(__is_constructible(Fk&&, Gp));
+    n = n * 2 + int(oc<Fk&&, B>);
+    n = n * 2 + int(sc<Fk&&, B>);
+    n = n * 2 + int(fc<Fk&&, B>);
+    n = n * 2 + int(xc<Fk&&, B>);
+    n = n * 2 + int(__is_convertible_to(B, Fk&&));
+    n = n * 2 + int(__is_constructible(Fk&&, B));
+    return n;
+}
+
+int answers6() {
+    int n = 0;
+    n = n * 2 + int(oc<D2&&, Pv>);
+    n = n * 2 + int(sc<D2&&, Pv>);
+    n = n * 2 + int(fc<D2&&, Pv>);
+    n = n * 2 + int(xc<D2&&, Pv>);
+    n = n * 2 + int(__is_convertible_to(Pv, D2&&));
+    n = n * 2 + int(__is_constructible(D2&&, Pv));
+    n = n * 2 + int(oc<D2&&, Tw>);
+    n = n * 2 + int(sc<D2&&, Tw>);
+    n = n * 2 + int(fc<D2&&, Tw>);
+    n = n * 2 + int(xc<D2&&, Tw>);
+    n = n * 2 + int(__is_convertible_to(Tw, D2&&));
+    n = n * 2 + int(__is_constructible(D2&&, Tw));
+    n = n * 2 + int(oc<D2&&, Gp>);
+    n = n * 2 + int(sc<D2&&, Gp>);
+    n = n * 2 + int(fc<D2&&, Gp>);
+    n = n * 2 + int(xc<D2&&, Gp>);
+    n = n * 2 + int(__is_convertible_to(Gp, D2&&));
+    n = n * 2 + int(__is_constructible(D2&&, Gp));
+    n = n * 2 + int(oc<D2&&, B>);
+    n = n * 2 + int(sc<D2&&, B>);
+    n = n * 2 + int(fc<D2&&, B>);
+    n = n * 2 + int(xc<D2&&, B>);
+    n = n * 2 + int(__is_convertible_to(B, D2&&));
+    n = n * 2 + int(__is_constructible(D2&&, B));
+    return n;
+}
+
+int run() { return answers0() ^ answers1() ^ answers2() ^ answers3() ^ answers4() ^ answers5() ^ answers6(); }

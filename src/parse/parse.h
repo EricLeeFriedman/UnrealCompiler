@@ -224,10 +224,11 @@ enum class NodeKind : u8 {
                    // child. 1: "typename T::X;", the type's tokens are [tok, extra). 2: "{ e } ->
                    // C<A>;", the child is e and the constraint's tokens are [ref, extra), none if
                    // ref is 0. 3: "requires e;", the child must be true. `reserved` has
-                   // kRequirementNoexcept for "{ e } noexcept".
+                   // kRequirementNoexcept for "{ e } noexcept", and kRequirementNamed
+                   // for "__if_exists (e)", which asks only whether there is such a member.
 };
 
-enum : u8 { kRequirementNoexcept = 1 };
+enum : u8 { kRequirementNoexcept = 1, kRequirementNamed = 2 };
 
 struct Node {
     NodeKind kind;

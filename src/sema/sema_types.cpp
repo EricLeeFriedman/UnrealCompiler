@@ -1058,6 +1058,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::BaseNotAccessible: return "a conversion to or from a private or protected base where it is not accessible";
         case DiagCode::AutoWithoutInitializer: return "a variable declared 'auto' has no initializer to deduce its type from";
         case DiagCode::MissingNoexcept: return "the declaration says \"noexcept\" and this definition does not";
+        case DiagCode::VariableArrayInitialized: return "an array whose length is not a constant cannot be given an initializer";
+        case DiagCode::UnexpandedPack: return "a parameter pack is used without \"...\"";
         case DiagCode::IncompleteArgument: return "an argument is passed by value as an object of a class that is never defined";
         case DiagCode::DeducedFromBraces: return "no return type is deduced from a braced list";
         case DiagCode::AutoDeducedDiffers: return "\"auto\" stands for another type here than in the declarator before";
@@ -1142,6 +1144,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::OperatorNeedsClassParameter: return "an operator function needs a parameter of class or enumeration type";
         case DiagCode::DeclaresNothing: return "a declaration that declares nothing";
         case DiagCode::NarrowingConversion: return "non-constant-expression cannot be narrowed in initializer list";
+        case DiagCode::ExplicitInCopyList: return "the constructor chosen for this list is explicit, and no object is made by one here";
         case DiagCode::TooManyInitializers: return "more initializers than there is something to initialize";
         case DiagCode::UnionMembersInitialized: return "more than one member of a union has a default member initializer";
         case DiagCode::ClassRedefined: return "a class is defined twice in one scope";

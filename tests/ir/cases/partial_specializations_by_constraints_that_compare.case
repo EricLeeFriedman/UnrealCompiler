@@ -1,0 +1,43 @@
+// A partial specialization whose concept is another's and more, where the constraints hold a '>' or a '<' that compares, wherever it is
+// declared; and of two alike but for the type of a number, the one whose type is not the place's.
+template <class T> concept Small = sizeof(T) <= 4;
+template <class T> concept Middling = Small<T> && sizeof(T) > 1;
+template <class T> concept Bounded = Small<T> && (sizeof(T) > 1 || sizeof(T) < 1);
+template <int> struct IntOf {};
+template <unsigned long long> struct SizeOf {};
+
+template <class> struct First { static const int v = 9; };
+template <Middling U> struct First<U> { static const int v = 1; };
+template <Small T> struct First<T> { static const int v = 2; };
+template <class> struct Last { static const int v = 9; };
+template <Small T> struct Last<T> { static const int v = 2; };
+template <Middling U> struct Last<U> { static const int v = 1; };
+template <class> struct Either { static const int v = 9; };
+template <class T> requires Bounded<T> struct Either<T> { static const int v = 1; };
+template <class T> requires Small<T> struct Either<T> { static const int v = 2; };
+template <class> constexpr int variable = 9;
+template <Middling T> constexpr int variable<T> = 1;
+template <Small T> constexpr int variable<T> = 2;
+template <Middling T> int call(T) { return 1; }
+template <Small T> int call(T) { return 2; }
+
+template <class> struct Number { static const int v = 9; };
+template <int N> struct Number<IntOf<N>> { static const int v = 1; };
+template <unsigned long long N> struct Number<IntOf<N>> { static const int v = 2; };
+template <int N> struct Number<SizeOf<N>> { static const int v = 3; };
+template <unsigned long long N> struct Number<SizeOf<N>> { static const int v = 4; };
+template <class T, int N> struct Number<T[N]> { static const int v = 5; };
+template <class T, auto N> struct Number<T[N]> { static const int v = 6; };
+
+struct Four { int m; };
+
+int run() {
+    int r = First<Four>::v * 10 + First<char>::v;
+    r = r * 10 + Last<Four>::v;
+    r = r * 10 + Either<Four>::v;
+    r = r * 10 + variable<Four>;
+    r = r * 10 + call(Four{});
+    r = r * 10 + Number<IntOf<1>>::v;
+    r = r * 10 + Number<SizeOf<1>>::v;
+    return r * 10 + Number<int[3]>::v;
+}

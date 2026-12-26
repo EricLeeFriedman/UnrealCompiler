@@ -5485,8 +5485,13 @@ static int type_reference_order(Sema* s, QualType a, QualType b, u32 argc, bool 
     bool a_fewer = false;
     bool b_fewer = false;
     for (u32 i = first; i < argc && i < at.c && i < bt.c; ++i) {
-        const Type ap = type_of(s, canonical(s, s->type_lists.data[at.b + i]));
-        const Type bp = type_of(s, canonical(s, s->type_lists.data[bt.b + (swap && bt.c == 2 ? 1 - i : i)]));
+        Type ap = type_of(s, canonical(s, s->type_lists.data[at.b + i]));
+        Type bp = type_of(s, canonical(s, s->type_lists.data[bt.b + (swap && bt.c == 2 ? 1 - i : i)]));
+        if (ap.kind == TypeKind::PackExpansion && bp.kind == TypeKind::PackExpansion) {
+            // ("U&..." and "const U&...": as each of their parameters.)
+            ap = type_of(s, canonical(s, ap.a));
+            bp = type_of(s, canonical(s, bp.a));
+        }
         bool a_ref = ap.kind == TypeKind::LValueRef || ap.kind == TypeKind::RValueRef;
         bool b_ref = bp.kind == TypeKind::LValueRef || bp.kind == TypeKind::RValueRef;
         if (!a_ref || !b_ref) continue;
@@ -5771,6 +5776,10 @@ static bool same_arg_by_position(Sema* s, TArg x, TArg y, const Deduction& da, c
     switch (x.kind) {
         case ArgKind::Type: return same_by_position(s, canonical(s, x.type), canonical(s, y.type), da, db, depth + 1);
         case ArgKind::Value: return same_args(s, &x, 1, &y, 1);
+        case ArgKind::Template: {
+            const u32 place = param_place(da, static_cast<u32>(x.value));
+            return x.value == y.value || (place < da.count && place == param_place(db, static_cast<u32>(y.value)));
+        }
         case ArgKind::ValueParam: {
             const u32 place = param_place(da, static_cast<u32>(x.value));
             return place < da.count && place == param_place(db, static_cast<u32>(y.value));

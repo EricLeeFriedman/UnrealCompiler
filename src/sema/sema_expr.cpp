@@ -8733,6 +8733,15 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
         return unknown();
     }
     if (argc < c.c || (argc > c.c && !(c.flags & (kTypeVariadic | kTypeNoProto)))) {
+        // ("p(1, 2)" of an "int (*p)(int)": said where the code is written. Not of a name of the compiler's own, which has no declaration, nor of a
+        // pack, whose length is not counted here.)
+        const Node& called = s->p->nodes.data[callee];
+        bool counted = called.kind == NodeKind::Name || called.kind == NodeKind::Member;
+        for (u32 arg = called.next; arg != 0; arg = s->p->nodes.data[arg].next) counted = counted && s->p->nodes.data[arg].kind != NodeKind::Pack;
+        const bool own = called.kind == NodeKind::Name && called.ref == 0;  // (no declaration: the compiler's)
+        if (counted && !own && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c) {
+            sema_report(s, called.tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
+        }
         t->invalid = true;
         return unknown();
     }

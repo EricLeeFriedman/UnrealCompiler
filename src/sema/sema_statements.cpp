@@ -3311,6 +3311,73 @@ static bool written_never_void(Sema* s, u32 name) {
     return indirect || !(t.kind == TypeKind::Builtin && t.builtin == Builtin::Void);
 }
 
+// Whether `type` is known and depends on no template parameter.
+static bool depends_on_nothing(Sema* s, QualType type, u32 depth) {
+    if (type == 0 || depth > 16 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    switch (c.kind) {
+        case TypeKind::Builtin: return true;
+        case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: return depends_on_nothing(s, c.a, depth + 1);
+        case TypeKind::Array: return !(c.flags & kTypeVariable) && depends_on_nothing(s, c.a, depth + 1);
+        case TypeKind::MemberPointer: return depends_on_nothing(s, c.a, depth + 1) && depends_on_nothing(s, c.b, depth + 1);
+        case TypeKind::Function:
+            for (u32 i = 0; i < c.c; ++i) {
+                if (!depends_on_nothing(s, s->type_lists.data[c.b + i], depth + 1)) return false;
+            }
+            return depends_on_nothing(s, c.a, depth + 1);
+        case TypeKind::Record: case TypeKind::Enum:
+            return c.d == 0 && c.a != 0 && !(s->p->decls.data[c.a].flags & (kDeclTemplated | kDeclSpecialization)) && !(s->p->scopes.data[s->p->decls.data[c.a].scope].flags & kScopeTemplated);
+        default: return false;
+    }
+}
+
+// Whether the value at `node`, in a template, has a type that depends on no parameter: that of every operand, as clang
+// asks before it judges what a value initializes.
+static bool settled_value(Typer* t, u32 node, u32 depth) {
+    Sema* s = t->s;
+    const Node& n = s->p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Number: case NodeKind::Char: case NodeKind::Bool: case NodeKind::String: case NodeKind::Nullptr: return true;
+        case NodeKind::Name: {
+            if (n.ref == 0) return false;
+            const Decl& d = s->p->decls.data[n.ref];
+            // (An enumerator has no written type: it is its enumeration's.)
+            if (d.kind == DeclKind::Enumerator) return !(d.flags & kDeclTemplated) && !(s->p->scopes.data[d.scope].flags & kScopeTemplated);
+            return depends_on_nothing(s, decl_type_written(s, n.ref), 0);
+        }
+        case NodeKind::Paren: case NodeKind::Unary: case NodeKind::Binary: case NodeKind::Conditional: case NodeKind::Subscript: case NodeKind::Call:
+            if (depth > 24 || n.first == 0) return false;
+            for (u32 child = n.first; child != 0; child = s->p->nodes.data[child].next) {
+                if (!settled_value(t, child, depth + 1)) return false;
+            }
+            return true;
+        default: return false;
+    }
+}
+
+// "j(1, 2)" of a member that is a number, a pointer, a reference or an enumeration, in a template's constructor: one value
+// makes it, where neither the member's type nor a value's depends on a parameter. (Outside templates the initializer's own
+// check says it.)
+static void check_scalar_member_initializers(Typer* t, u32 ctor_body) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    for (u32 child = p->nodes.data[ctor_body].first; child != 0; child = p->nodes.data[child].next) {
+        const Node& init = p->nodes.data[child];
+        if (init.kind != NodeKind::MemInit || init.ref == 0 || init.first == 0 || p->decls.data[init.ref].kind != DeclKind::Field) continue;
+        const QualType type = decl_type_written(s, init.ref);
+        if (!depends_on_nothing(s, type, 0)) continue;
+        const TypeKind kind = canonical_type(s, type).kind;
+        if (kind == TypeKind::Record || kind == TypeKind::Array || kind == TypeKind::Function) continue;
+        // ("j(a, b)", or "j{a, b}".)
+        const Node& first = p->nodes.data[init.first];
+        const u32 one = first.kind == NodeKind::InitList && first.next == 0 ? first.first : init.first;
+        if (one == 0 || p->nodes.data[one].next == 0) continue;
+        bool settled = true;
+        for (u32 value = one; value != 0 && settled; value = p->nodes.data[value].next) settled = settled_value(t, value, 0);
+        if (settled) sema_report(s, p->nodes.data[p->nodes.data[one].next].tok, DiagSeverity::Error, DiagCode::TooManyInitializers);
+    }
+}
+
 void check_statement_mistakes(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[decl];
@@ -3346,6 +3413,7 @@ void check_statement_mistakes(Sema* s, u32 decl) {
         for (u32 tok = d.tok + 1; tok < d.tok + 16 && !tok_is(s, tok, Tok::LParen); ++tok) placeholder = placeholder || kw_at(s, tok) == Kw::auto_ || kw_at(s, tok) == Kw::decltype_;
         w.gives_value = to.kind != TypeKind::None && !placeholder && !(to.kind == TypeKind::Builtin && to.builtin == Builtin::Void);
     }
+    if (t.in_template && d.name == kNameConstructor && !p->lang_c) check_scalar_member_initializers(&t, d.init);
     statements(&w, d.init, nullptr, false, 0);
     if ((s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnUnreachableCode | kWarnUnreachableJump | kWarnBitfieldEnum) || s->options.warnings_more != 0) && !t.in_template && !p->lang_c && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
         BugWalk bugs = {};

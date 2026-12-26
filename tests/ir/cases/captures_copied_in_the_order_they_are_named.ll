@@ -265,17 +265,6 @@ L0:
   %t63 = call i32 @"lambda.4"(ptr %v38)
   %t64 = add nsw i32 %t62, %t63
   %t65 = srem i32 %t64, 1000003
-  %t66 = getelementptr inbounds i8, ptr %v38, i64 8
-  %t67 = getelementptr inbounds i8, ptr %v38, i64 4
-  %t68 = getelementptr inbounds i8, ptr %v36, i64 8
-  %t69 = getelementptr inbounds i8, ptr %v36, i64 4
-  %t70 = getelementptr inbounds i8, ptr %v35, i64 12
-  %t71 = getelementptr inbounds i8, ptr %v35, i64 8
-  %t72 = getelementptr inbounds i8, ptr %v35, i64 4
-  %t73 = getelementptr inbounds i8, ptr %v33, i64 8
-  %t74 = getelementptr inbounds i8, ptr %v33, i64 4
-  %t75 = getelementptr inbounds i8, ptr %v31, i64 8
-  %t76 = getelementptr inbounds i8, ptr %v31, i64 4
   ret i32 %t65
 }
 

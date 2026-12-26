@@ -110,9 +110,17 @@ enum : u64 {
     kMorePointerBool = u64{1} << 4,              // a function, array or "&x" tested for truth
     kMoreUndefinedBool = u64{1} << 5,            // "this" or "&reference" tested for truth
     kMoreForLoopAnalysis = u64{1} << 6,
+    kMoreConstantConversion = u64{1} << 7,       // "char c = 300;"
+    kMoreLiteralConversion = u64{1} << 8,        // "int x = 3.7;"
+    kMoreConstantLogicalOperand = u64{1} << 9,   // "x && 5"
+    kMoreMissingFieldInitializers = u64{1} << 10,
+    kMoreMissingBraces = u64{1} << 11,
+    kMoreExceptions = u64{1} << 12,              // a handler behind one of its base, a throw from what does not throw
 
-    kMoreClangDefault = kMoreParenthesesEquality | kMoreOverloadedShiftParentheses | kMoreReorderInitList | kMorePointerBool | kMoreUndefinedBool,
-    kMoreAll = kMoreClangDefault | kMoreLogicalOpParentheses | kMoreForLoopAnalysis,  // (-Wall, -Wextra)
+    kMoreClangDefault = kMoreParenthesesEquality | kMoreOverloadedShiftParentheses | kMoreReorderInitList | kMorePointerBool | kMoreUndefinedBool | kMoreConstantConversion | kMoreLiteralConversion |
+                        kMoreConstantLogicalOperand | kMoreExceptions,
+    kMoreAll = kMoreClangDefault | kMoreLogicalOpParentheses | kMoreForLoopAnalysis | kMoreMissingBraces,  // (-Wall)
+    kMoreExtra = kMoreAll | kMoreMissingFieldInitializers,
 };
 
 // The preprocessor's warnings among `warnings` (PpOptions::warnings).
@@ -129,8 +137,9 @@ inline u64 sema_apply_more_warning_flag(u64 more, Str flag) {
     static const Named kNamed[] = {
         {"parentheses", kMoreLogicalOpParentheses | kMoreParenthesesEquality | kMoreOverloadedShiftParentheses}, {"logical-op-parentheses", kMoreLogicalOpParentheses}, {"parentheses-equality", kMoreParenthesesEquality},
         {"overloaded-shift-op-parentheses", kMoreOverloadedShiftParentheses}, {"reorder", kMoreReorderInitList}, {"reorder-init-list", kMoreReorderInitList}, {"pointer-bool-conversion", kMorePointerBool}, {"undefined-bool-conversion", kMoreUndefinedBool},
-        {"bool-conversion", kMorePointerBool | kMoreUndefinedBool}, {"conversion", kMorePointerBool | kMoreUndefinedBool}, {"for-loop-analysis", kMoreForLoopAnalysis}, {"loop-analysis", kMoreForLoopAnalysis},
-        {"all", kMoreAll}, {"extra", kMoreAll}, {"everything", kMoreAll},
+        {"bool-conversion", kMorePointerBool | kMoreUndefinedBool}, {"conversion", kMorePointerBool | kMoreUndefinedBool | kMoreConstantConversion | kMoreLiteralConversion}, {"for-loop-analysis", kMoreForLoopAnalysis}, {"loop-analysis", kMoreForLoopAnalysis},
+        {"all", kMoreAll}, {"extra", kMoreExtra}, {"everything", kMoreExtra}, {"constant-conversion", kMoreConstantConversion}, {"literal-conversion", kMoreLiteralConversion},
+        {"constant-logical-operand", kMoreConstantLogicalOperand}, {"missing-field-initializers", kMoreMissingFieldInitializers}, {"missing-braces", kMoreMissingBraces}, {"exceptions", kMoreExceptions},
     };
     if (flag.len < 3 || flag.data[0] != '-' || flag.data[1] != 'W') return more;
     Str name = {flag.data + 2, flag.len - 2};
@@ -156,7 +165,7 @@ inline u64 sema_apply_warning_flag(u64 warnings, Str flag) {
         {"unreachable-code", kWarnUnreachableCode}, {"unreachable-code-aggressive", kWarnUnreachableCode | kWarnUnreachableJump}, {"unreachable-code-break", kWarnUnreachableJump}, {"unreachable-code-return", kWarnUnreachableJump},
         {"sizeof-pointer-div", kWarnSizeofDiv}, {"sizeof-array-div", kWarnSizeofDiv}, {"sizeof-array-argument", kWarnSizeofArrayArgument}, {"string-compare", kWarnStringCompare}, {"switch-bool", kWarnSwitchBool},
         {"self-move", kWarnSelfMove}, {"move", kWarnSelfMove | kWarnPessimizingMove | kWarnRedundantMove}, {"pessimizing-move", kWarnPessimizingMove}, {"redundant-move", kWarnRedundantMove}, {"char-subscripts", kWarnCharSubscripts}, {"bool-operation", kWarnBoolOperation}, {"delete-incomplete", kWarnDeleteIncomplete}, {"self-assign-field", kWarnSelfAssignField}, {"reorder", kWarnReorder}, {"reorder-ctor", kWarnReorder}, {"macro-redefined", kWarnMacroRedefined}, {"extra-tokens", kWarnExtraTokens},
-        {"return-stack-address", kWarnReturnStackAddress}, {"sizeof-pointer-memaccess", kWarnSizeofPointerMemaccess}, {"dynamic-class-memaccess", kWarnDynamicClassMemaccess}, {"mismatched-new-delete", kWarnMismatchedNewDelete}, {"division-by-zero", kWarnDivisionByZero}, {"shift-count-overflow", kWarnShiftCountOverflow}, {"string-plus-int", kWarnStringPlusInt}, {"empty-body", kWarnEmptyBody}, {"infinite-recursion", kWarnInfiniteRecursion}, {"self-assign", kWarnSelfAssign | kWarnSelfAssignField}, {"range-loop-construct", kWarnRangeLoopConstruct}, {"overloaded-virtual", kWarnOverloadedVirtual},
+        {"return-stack-address", kWarnReturnStackAddress}, {"sizeof-pointer-memaccess", kWarnSizeofPointerMemaccess}, {"dynamic-class-memaccess", kWarnDynamicClassMemaccess}, {"mismatched-new-delete", kWarnMismatchedNewDelete}, {"division-by-zero", kWarnDivisionByZero}, {"shift-count-overflow", kWarnShiftCountOverflow}, {"string-plus-int", kWarnStringPlusInt}, {"empty-body", kWarnEmptyBody}, {"infinite-recursion", kWarnInfiniteRecursion}, {"self-assign", kWarnSelfAssign | kWarnSelfAssignField}, {"self-assign-overloaded", kWarnSelfAssign}, {"range-loop-construct", kWarnRangeLoopConstruct}, {"overloaded-virtual", kWarnOverloadedVirtual},
         {"conversion", kWarnBitfieldConstant | kWarnSingleBitfieldConstant | kWarnBitfieldEnum}, {"constant-conversion", kWarnBitfieldConstant | kWarnSingleBitfieldConstant}, {"bitfield-constant-conversion", kWarnBitfieldConstant | kWarnSingleBitfieldConstant}, {"single-bit-bitfield-constant-conversion", kWarnSingleBitfieldConstant}, {"bitfield-enum-conversion", kWarnBitfieldEnum},
         {"array-bounds", kWarnArrayBounds}, {"uninitialized", kWarnUninitialized}, {"dangling", kWarnDangling | kWarnReturnStackAddress}, {"dangling-field", kWarnDangling}, {"dangling-assignment", kWarnDangling}, {"dangling-gsl", kWarnDangling},
         {"delete-non-virtual-dtor", kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor},

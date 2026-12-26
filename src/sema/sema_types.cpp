@@ -704,6 +704,12 @@ static u64 more_warning_bit(DiagCode code) {
         case DiagCode::AddressAlwaysTrue: return kMorePointerBool;
         case DiagCode::ReferenceAlwaysTrue: case DiagCode::ThisAlwaysTrue: return kMoreUndefinedBool;
         case DiagCode::LoopConditionNotModified: case DiagCode::LoopSteppedTwice: return kMoreForLoopAnalysis;
+        case DiagCode::ConstantChanged: return kMoreConstantConversion;
+        case DiagCode::LiteralChanged: return kMoreLiteralConversion;
+        case DiagCode::LogicalOfConstant: return kMoreConstantLogicalOperand;
+        case DiagCode::MissingFieldInitializer: return kMoreMissingFieldInitializers;
+        case DiagCode::MissingBraces: return kMoreMissingBraces;
+        case DiagCode::HandlerOfBaseFirst: case DiagCode::ThrowFromNoexcept: return kMoreExceptions;
         default: return 0;
     }
 }
@@ -762,6 +768,8 @@ static u64 warning_bit(DiagCode code) {
         case DiagCode::DanglingTemporary: return kWarnDangling;
         case DiagCode::DanglingParameter: return kWarnDangling;
         case DiagCode::BitwiseBesideComparison: return kWarnParentheses;
+        case DiagCode::SelfAssignOverloaded: return kWarnSelfAssign;
+        case DiagCode::ShadowedFieldChanged: return kWarnShadow;
         case DiagCode::ArrayIndexPast: case DiagCode::ArrayIndexBefore: return kWarnArrayBounds;
         case DiagCode::UninitializedSelf: case DiagCode::UninitializedMember: return kWarnUninitialized;
         case DiagCode::BitfieldTruncatedSingle: return kWarnSingleBitfieldConstant;
@@ -1067,6 +1075,15 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ThisAlwaysTrue: return "\"this\" is always true";
         case DiagCode::LoopConditionNotModified: return "nothing in the loop changes what its condition reads";
         case DiagCode::LoopSteppedTwice: return "the loop's variable is stepped here and in its header";
+        case DiagCode::ConstantChanged: return "this constant does not fit the type, which changes its value";
+        case DiagCode::LiteralChanged: return "this number loses its fraction, or does not fit";
+        case DiagCode::LogicalOfConstant: return "a logical operator with a constant operand: the bitwise one may be what was meant";
+        case DiagCode::MissingFieldInitializer: return "not every member is given an initializer";
+        case DiagCode::MissingBraces: return "braces are missing around the initializer of an element";
+        case DiagCode::HandlerOfBaseFirst: return "an earlier handler of a base class takes this exception";
+        case DiagCode::ThrowFromNoexcept: return "this throws out of a function that says it does not";
+        case DiagCode::SelfAssignOverloaded: return "the variable is assigned to itself";
+        case DiagCode::ShadowedFieldChanged: return "the parameter is changed here, not the member it hides";
         case DiagCode::UninitializedSelf: return "this is used within its own initialization, before it has a value";
         case DiagCode::UninitializedMember: return "this member is used before it has a value";
         case DiagCode::ArrayIndexPast: return "the array index is past the end of the array";

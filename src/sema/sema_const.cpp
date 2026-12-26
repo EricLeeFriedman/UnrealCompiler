@@ -13791,6 +13791,16 @@ bool resolve_name_node(Sema* s, u32 node, Env env, u32* decl, u32* inst) {
     return resolve_name(&e, s->p->nodes.data[node], decl, inst);
 }
 
+// The value of the floating number written at `tok`; false where it is not one.
+bool floating_at(Sema* s, u32 tok, double* out) {
+    const u64 mark = s->scratch.pos;
+    Value v = {};
+    const bool read = floating_of_text(s, pp_spelling(s->p->pp, &s->scratch, s->p->toks.data[tok]), &v);
+    if (read) std::memcpy(out, &v.bits, sizeof(*out));
+    s->scratch.pos = mark;
+    return read;
+}
+
 bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     Eval e = {s, env, Why::None, nullptr, 0};
     // (A floating value is the evaluator's own: what asks for a value here reads its bits as

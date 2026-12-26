@@ -2270,6 +2270,27 @@ bool pp_presumed(Pp* pp, u32 loc, Str* file, u32* line) {
     return true;
 }
 
+// tu_file_at, which looks where the last look ended first.
+static const PpTuFile& tu_file_near(const Pp* pp, u32 loc, u32* near) {
+    const Array<PpTuFile>& files = pp->tu_files;
+    u32 index = *near;
+    if (index >= files.count || loc < files.data[index].loc_base || (index + 1 < files.count && loc >= files.data[index + 1].loc_base)) index = tu_file_at(pp, loc);
+    *near = index;
+    return files.data[index];
+}
+
+bool pp_in_system_header(const Pp* pp, u32 loc, u32* near) {
+    if (loc >= kPpScratchBase) return false;
+    const PpTuFile& f = tu_file_near(pp, loc, near);
+    return f.system != 0 || (f.line_system != 0 && loc >= f.line_from);
+}
+
+Str pp_presumed_file(const Pp* pp, u32 loc, u32* near) {
+    if (loc >= kPpScratchBase) return Str{};
+    const PpTuFile& f = tu_file_near(pp, loc, near);
+    return f.line_from != 0 && loc >= f.line_from && f.line_name.len != 0 ? f.line_name : f.name;
+}
+
 bool pp_in_macro_definition(Pp* pp, u32 loc) {
     if (loc >= kPpScratchBase) return true;
     u32 index = tu_file_at(pp, loc);

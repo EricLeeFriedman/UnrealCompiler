@@ -495,6 +495,8 @@ void parser_begin(Parser* p, Pp* pp) {
     p->static_asserts.init(&p->arena);
     p->skipped_groups.init(&p->arena);
     p->rivals.init(&p->arena);
+    p->virtual_names.init(&p->arena);
+    p->typedefs.init(&p->arena);
     p->outside_names.init(&p->arena);
     p->guesses.init(&p->arena);
     p->tok_ref.data = push_array_zero<u32>(&p->ref_arena, p->toks.count);
@@ -555,10 +557,8 @@ void parse_token_place(Parser* p, u32 tok, Str* file, u32* line) {
     if (tok < p->toks.count) pp_presumed(p->pp, p->toks.data[tok].loc, file, line);
 }
 
-void parse_token_use(Parser* p, u32 tok, Str* file, u32* line) {
-    *file = str_lit("?");
-    *line = 0;
-    if (tok >= p->toks.count) return;
+// Where token `tok` is written, or where the macro was used whose body has it.
+static u32 token_use_loc(const Parser* p, u32 tok) {
     u32 loc = p->toks.data[tok].loc;
     if (!(p->toks.data[tok].flags & kPpFileLoc)) {
         // The last call that starts at the token or before it.
@@ -570,8 +570,16 @@ void parse_token_use(Parser* p, u32 tok, Str* file, u32* line) {
         }
         if (low != 0) loc = p->calls.data[low - 1].loc;
     }
-    pp_presumed(p->pp, loc, file, line);
+    return loc;
 }
+
+void parse_token_use(Parser* p, u32 tok, Str* file, u32* line) {
+    *file = str_lit("?");
+    *line = 0;
+    if (tok < p->toks.count) pp_presumed(p->pp, token_use_loc(p, tok), file, line);
+}
+
+Str parse_token_use_file(const Parser* p, u32 tok, u32* near) { return tok < p->toks.count ? pp_presumed_file(p->pp, token_use_loc(p, tok), near) : Str{}; }
 
 // ---- tokens ---------------------------------------------------------------------------------
 
@@ -1212,6 +1220,7 @@ static u32 add_decl(Parser* p, DeclKind kind, u32 name, u32 tok, u32 scope, u16 
         }
         parent->last_child = id;
     }
+    if (kind == DeclKind::Typedef || kind == DeclKind::AliasTemplate) p->typedefs.push(id);
     p->decls.push(d);
     ++p->stats.declarations;
     return id;
@@ -1236,6 +1245,7 @@ u32 declare_hidden(Parser* p, DeclKind kind, u32 name, u32 scope, u32 target) {
     u32* slot = name_slot(p, scope, name);
     d.prev_named = *slot;
     *slot = id;
+    if (kind == DeclKind::Typedef) p->typedefs.push(id);
     p->decls.push(d);
     return id;
 }

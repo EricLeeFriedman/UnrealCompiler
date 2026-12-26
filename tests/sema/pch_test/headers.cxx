@@ -2,3 +2,6 @@
 #include "headers.h"
 #include "included.cpp"
 int source_parameter(int unused) { return 0; }
+#include "asserts.h"
+Small<int> small;
+Small<double> not_small;

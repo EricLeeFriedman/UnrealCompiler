@@ -815,33 +815,65 @@ static void check_defined_again(Sema* s, u32 decl) {
 
 // The names of typedefs whose type a declarator may make wrong, "typedef int& R; R* p;", one byte for each identifier. Reading the type
 // of each declaration of a large header costs more than everything else here, and most are written with none of these.
+// The typedefs of a name are looked at when it is first asked about (odd_name): most are of names no declaration here is written with.
 struct OddNames {
     u8* odd;
     u32 count;
+    u32* first;          // by identifier, the last of Parser::typedefs of that name that is not looked at yet, + 1
+    u32* next;           // by index in Parser::typedefs, the one before it of its name, + 1
+    const u8* virtuals;  // and the names of functions written "virtual": a function with another name overrides none
 };
 UC_ASSERT_PLAIN_DATA(OddNames);
 
-void note_odd_name(OddNames* names, u32 name) {
-    if (name < names->count) names->odd[name] = 1;
-}
+// What is odd of such a type.
+enum : u8 {
+    kOddClass = 1,      // a class not yet complete there: wrong for a member, not in a function's type
+    kOddReference = 2,  // wrong where a declarator makes a pointer to it or an array of it
+    kOddOther = 4,      // an array, a function, void, or a type not known
+};
 
-// Whether the type that typedef `decl` names is a reference, an array, a function, void, one not known, or a class not yet complete there.
-bool names_odd_type(Sema* s, u32 decl) {
+// What is odd of the type that typedef `decl` names; 0 if nothing is.
+u8 odd_type_named(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.kind != DeclKind::Typedef || (d.flags & (kDeclHidden | kDeclTemplated | kDeclSpecialization)) || (d.scope != 0 && (p->scopes.data[d.scope].flags & kScopeTemplated)) || decl_is_dependent(s, decl)) return true;
+    if (d.kind != DeclKind::Typedef || (d.flags & (kDeclHidden | kDeclTemplated | kDeclSpecialization)) || (d.scope != 0 && (p->scopes.data[d.scope].flags & kScopeTemplated)) || decl_is_dependent(s, decl)) return kOddOther;
     const QualType type = decl_type(s, decl, 0);
-    if (type == 0 || is_unresolved(s, type)) return true;
+    if (type == 0 || is_unresolved(s, type)) return kOddOther;
     const Type c = canonical_type(s, type);
-    if (c.kind != TypeKind::Record) return is_reference(c) || is_void(c) || c.kind == TypeKind::Array || c.kind == TypeKind::Function;
+    if (is_reference(c)) return kOddReference;
+    if (c.kind != TypeKind::Record) return is_void(c) || c.kind == TypeKind::Array || c.kind == TypeKind::Function ? kOddOther : 0;
     // (Of a template: no member is of its own class there, whose members are not looked at.)
-    if (c.d != 0) return false;
+    if (c.d != 0) return 0;
     const u32 def = tag_definition(s, c.a);
-    return def == 0 || p->decls.data[def].tok > p->decls.data[decl].tok || d.parent == def;
+    return def == 0 || p->decls.data[def].tok > p->decls.data[decl].tok || d.parent == def ? kOddClass : 0;
+}
+
+// What is odd of the types that the typedefs named `name` name, 0 if nothing is. (Where one is kOddOther, the others are not looked at.)
+u8 odd_name(Sema* s, const OddNames& names, u32 name) {
+    u32 at = names.first[name];
+    names.first[name] = 0;
+    for (; at != 0 && !(names.odd[name] & kOddOther); at = names.next[at - 1]) names.odd[name] |= odd_type_named(s, s->p->typedefs.data[at - 1]);
+    return names.odd[name];
+}
+
+// Whether the name at `t`, which some typedef of its name makes odd, is no trouble in a function's declaration: the typedef it is
+// here names an ordinary type, or a reference that is not made anything else, "const_reference at(size_type) const;".
+bool harmless_in_function(Sema* s, u32 t, u8 odd, bool special) {
+    const Parser* p = s->p;
+    if (odd & kOddOther) {
+        const u32 ref = t < p->tok_ref.count ? p->tok_ref.data[t] : 0;
+        if (ref == 0 || p->decls.data[ref].kind != DeclKind::Typedef) return false;
+        odd = odd_type_named(s, ref);
+    }
+    if (odd & kOddOther) return false;
+    if (special && (odd & kOddClass)) return false;  // ("typedef C Self; C(Self);")
+    if (!(odd & kOddReference)) return true;
+    const Tok next = tok_at(s, t + 1).kind;
+    return next == Tok::Identifier || next == Tok::Comma || next == Tok::RParen || next == Tok::Amp || next == Tok::AmpAmp;
 }
 
 // Whether the tokens of `decl`, a function or a member, show that nothing check_type_of and check_function_form look for is wrong.
-bool plainly_right(const Sema* s, const Decl& d, const DeclSyntax& x, const Specifiers& spec, const OddNames& names) {
+bool plainly_right(Sema* s, const Decl& d, const DeclSyntax& x, const Specifiers& spec, const OddNames& names) {
     const Parser* p = s->p;
     const bool function = d.kind == DeclKind::Function;
     if (d.name == 0 || d.scope == 0 || d.parent == 0 || (d.flags & kDeclFriend) || (function && (x.extra & kSyntaxDefaulted))) return false;
@@ -851,7 +883,7 @@ bool plainly_right(const Sema* s, const Decl& d, const DeclSyntax& x, const Spec
         // (A constructor or destructor with nothing before its name that names a type, and no "static".)
         const u32 allowed = kSpecVirtual | kSpecExplicit | kSpecConstexpr | kSpecConsteval;
         if (!function || !member || (d.name != kNameConstructor && d.name != kNameDestructor) || (spec.words & ~allowed) != 0 || spec.longs != 0) return false;
-    } else if (d.name >= names.count || names.odd[d.name] || (d.name == cls && member)) {
+    } else if (d.name >= names.count || odd_name(s, names, d.name) || (d.name == cls && member)) {
         return false;
     }
     // (Of these none has const, volatile, "&" or "&&" after its parameters.)
@@ -863,11 +895,12 @@ bool plainly_right(const Sema* s, const Decl& d, const DeclSyntax& x, const Spec
         switch (at.kind) {
             case Tok::Identifier: {
                 if (t == d.tok) break;
-                if (at.ident >= names.count || names.odd[at.ident]) return false;
-                if (at.ident == cls && member) {
+                if (at.ident >= names.count) return false;
+                if (const u8 odd = odd_name(s, names, at.ident); odd != 0 && !(function && harmless_in_function(s, t, odd, d.name >= kNameSpecial))) return false;
+                if (at.ident == cls && member && (!function || d.name >= kNameSpecial)) {
                     // (A member of its own class, or a constructor that takes one by value.)
                     const Tok next = tok_at(s, t + 1).kind;
-                    if (d.name < kNameSpecial || next == Tok::Identifier || next == Tok::Comma || next == Tok::RParen || next == Tok::Equal) return false;
+                    if (!function || next == Tok::Identifier || next == Tok::Comma || next == Tok::RParen || next == Tok::Equal) return false;
                 }
                 const Kw kw = kw_at(s, t);
                 if (kw == Kw::none) break;
@@ -899,7 +932,11 @@ bool plainly_right(const Sema* s, const Decl& d, const DeclSyntax& x, const Spec
                 // ("int& *p".)
                 if ((closed && unqualified) || tok_is(s, t + 1, Tok::Star) || tok_is(s, t + 1, Tok::Amp) || tok_is(s, t + 1, Tok::AmpAmp)) return false;
                 break;
-            case Tok::LSquare: case Tok::LBrace: case Tok::Ellipsis: return false;
+            case Tok::LSquare:
+                if (!tok_is(s, t + 1, Tok::LSquare)) return false;
+                t = skip_group(s, t, x.decl_end) - 1;  // ("[[nodiscard]]")
+                break;
+            case Tok::LBrace: case Tok::Ellipsis: return false;
             case Tok::Colon: if (!function) return true; break;
             default: break;
         }
@@ -941,7 +978,8 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
     if (d.kind == DeclKind::Var && in_class && d.parent == p->scopes.data[d.scope].owner) check_static_member_value(s, decl, spec);
     if (d.kind == DeclKind::Function) {
         if (!plain) check_function_form(s, decl, x, spec);
-        check_virtual_function(s, decl, x);
+        // (One that says "override", "final" or "= 0" is wrong where it overrides nothing.)
+        if (d.name >= names.count || names.virtuals[d.name] || (x.extra & (kSyntaxPure | kSyntaxOverride | kSyntaxFinal))) check_virtual_function(s, decl, x);
     }
 }
 
@@ -952,26 +990,29 @@ void check_declared(Sema* s) {
     Temp temp = temp_begin(&s->scratch);
     OddNames names = {};
     names.count = strtab_count(&s->p->pp->session->idents);
-    names.odd = push_array<u8>(&s->scratch, names.count);
-    std::memset(names.odd, 0, names.count);
+    names.odd = push_array_zero<u8>(&s->scratch, names.count);
+    names.first = push_array_zero<u32>(&s->scratch, names.count);
+    names.next = push_array<u32>(&s->scratch, p->typedefs.count);
+    for (u32 i = 0; i < p->typedefs.count; ++i) {
+        const u32 name = p->decls.data[p->typedefs.data[i]].name;
+        if (name >= names.count) continue;
+        names.next[i] = names.first[name];
+        names.first[name] = i + 1;
+    }
+    u8* virtuals = push_array_zero<u8>(&s->scratch, names.count);
+    for (u32 name : p->virtual_names) {
+        if (name < names.count) virtuals[name] = 1;
+    }
+    names.virtuals = virtuals;
     const u32 begin = checks_begin(s);
-    // (Of a precompiled header's names, those that are written after it.)
-    u8* written = nullptr;
-    if (begin > 1) {
-        written = push_array_zero<u8>(&s->scratch, names.count);
-        for (u32 t = checks_begin_tokens(s); t < p->toks.count; ++t) {
-            const PpToken& tok = p->toks.data[t];
-            if (tok.kind == Tok::Identifier && tok.ident < names.count) written[tok.ident] = 1;
-        }
-    }
-    for (u32 decl = 1; decl < p->decls.count; ++decl) {
-        const Decl& d = p->decls.data[decl];
-        if ((d.kind != DeclKind::Typedef && d.kind != DeclKind::AliasTemplate) || (decl < begin && d.name < names.count && !written[d.name])) continue;
-        if (names_odd_type(s, decl)) note_odd_name(&names, d.name);
-    }
     StrId main_name = {};
-    if (strtab_find(&p->pp->session->idents, str_lit("main"), &main_name)) note_odd_name(&names, main_name.value);  // (its form is told by its type)
-    for (u32 decl = begin; decl < p->decls.count; ++decl) check_one(s, decl, names);
+    if (strtab_find(&p->pp->session->idents, str_lit("main"), &main_name) && main_name.value < names.count) names.odd[main_name.value] = kOddOther;  // (its form is told by its type)
+    // (The compiler's and the system's own headers are taken as right, where not everything is to be checked.)
+    u32 near = 0;
+    for (u32 decl = begin; decl < p->decls.count; ++decl) {
+        if (s->options.source_files_only && pp_in_system_header(p->pp, p->toks.data[p->decls.data[decl].tok].loc, &near)) continue;
+        check_one(s, decl, names);
+    }
     temp_end(temp);
 }
 

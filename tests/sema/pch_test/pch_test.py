@@ -100,7 +100,7 @@ def main(frontend, work):
         code, out, err = call("--jobs", w + "/m.txt", "--ir", "--check-sources", "-Wshadow", "-Wunused-variable", *args)
         return re.findall(r"^  (?:error|warning) .*mistakes\.cxx\((\d+)\).*", out, re.M), out + err
     without, with_image = mistakes(), mistakes("--pch", w + "/t.pch")
-    if sorted(set(without[0]), key=int) != ["3", "4", "5", "8", "10", "11", "12"]:
+    if sorted(set(without[0]), key=int) != ["3", "4", "5", "8", "10", "11", "12", "16"]:
         fail("mistakes.cxx: not all the mistakes were found:\n" + without[1])
     if without[0] != with_image[0]:
         fail("mistakes.cxx has other mistakes from the image. Without:\n%s\nWith it:\n%s" % (without[1], with_image[1]))
@@ -110,6 +110,8 @@ def main(frontend, work):
     code, out, err = call("--jobs", w + "/h.txt", "--ir", "--check-sources", "-Wshadow", "-Wunused-variable", "-Wunused-parameter", "-Wunused-but-set-variable")
     if not has(out, r"headers\.cxx\(4\)") or not has(out, r"included\.cpp\(2\)") or has(out, r"headers\.h\("):
         fail("--check-sources should warn of headers.cxx line 4 and included.cpp line 2, and of nothing in headers.h:\n" + out + err)
+    if re.findall(r"asserts\.h\((\d+)\)", out) != ["3", "4"]:
+        fail("--check-sources should find the static_asserts of asserts.h lines 3 and 4 false, once each:\n" + out + err)
 
     # --pch-types with the image: the module goes over only the prefix's declarations the image
     # lists, debug information or not. The code is the same, and what main.cpp uses is described.

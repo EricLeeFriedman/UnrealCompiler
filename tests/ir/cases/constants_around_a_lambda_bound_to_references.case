@@ -1,0 +1,46 @@
+// A constexpr number of the function around a lambda, bound to a reference in the lambda: its object is captured, not a temporary
+// that is gone while the reference is still used. One that is only read is not captured.
+template <class T>
+const T& larger(const T& a, const T& b) {
+    return a < b ? b : a;
+}
+const int& same(const int& x) { return x; }
+int by_value(int x) { return x; }
+struct Holder {
+    const int& r;
+    int which;
+    Holder(const int& x, int&) : r(x), which(1) {}
+    Holder(const int& x, const int&) : r(x), which(2) {}
+};
+struct Table {
+    const int* operator[](const int& i) const { return &i; }
+};
+int over(int a, int b, int c, int d) { return a + b + c + d; }
+
+int run() {
+    constexpr int v = 7;
+    constexpr int w = 9;
+    int z = 1;
+    Table table;
+    int n = 0;
+    auto by_ref = [&] {
+        const int& m = larger(v, w);
+        const int filler = over(1, 2, 3, 4);
+        return m * 100 + filler + (&m == &w);
+    };
+    n = n * 3 + by_ref();
+    n = n * 3 + [&] { return &same(v) == &v; }();
+    n = n * 3 + [&] { return &static_cast<const int&>(v) == &v && &(const int&)w == &w; }();
+    n = n * 3 + [&] { return table[v] == &v; }();
+    auto made = [=] {
+        Holder h(v, z);
+        const int filler = over(5, 6, 7, 8);
+        return h.r * 10 + h.which + filler;
+    };
+    n = n * 3 + made();
+    n = n * 3 + [&] { return Holder(w, z).which * 5 + Holder(w, 3).which; }();
+    n = n * 3 + [&] { return [&] { return &same(v) == &v; }(); }();
+    n = n * 3 + [&](auto x) { return larger(v, x); }(3);
+    auto read = [&] { return by_value(v) + by_value(w); };
+    return n * 3 + read() + static_cast<int>(sizeof(read));
+}

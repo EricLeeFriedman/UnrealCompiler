@@ -432,6 +432,7 @@ struct Module {
 };
 
 enum : u32 { kMaxTemps = 2048 };
+inline constexpr u32 kMaxParts = 4096;  // (a constructor's bases and members)
 // EmitStacks::temp_part. (kPartElements: the elements of an array made so far, as many as the slot `temp_flag` says, `temp_type` the
 // type of one.)
 // kPartCall: a call to make as an exception passes, `temp_type` which function (kCall...), `temp_at` what is after "call void ".
@@ -474,6 +475,14 @@ UC_ASSERT_PLAIN_DATA(JumpedFrom);
 // The stacks of a function being generated whose entries are read only below their counts (in
 // Emit) and written in full when pushed: most of Emit's size, which emit_clear leaves as it is.
 struct EmitStacks {
+    u32 part_eh_in[kMaxParts];
+    u32 part_eh_out[kMaxParts];
+    Str part_at[kMaxParts];           // in a constructor: the bases and members made so far that have
+    QualType part_type[kMaxParts];      //   destructors, which an exception that leaves it destroys
+    u8 part_kind[kMaxParts];            //   (kPartNone, or kPartBase and on,
+    Str part_held[kMaxParts];           //   for kPartVirtual with its offset)
+    u32 part_region[kMaxParts];         //   (each with the region it was made in,
+    u32 part_clean[kMaxParts];          //   and how many of clean_at were alive: its parameters)
     u32 goto_chain[kMaxGotoLabels][16];        // for a label reached: the statements it is in, outermost first,
     u32 goto_chain_clean[kMaxGotoLabels][16];  //   with the objects alive where each began (Emit::goto_depth)
     Str temp_at[kMaxTemps];  // (Emit::temp_count) the temporaries of the expression being generated that have destructors to run
@@ -503,7 +512,6 @@ UC_ASSERT_PLAIN_DATA(EhRegion);
 
 // The bases and members of a constructor's class that have destructors, which an exception that
 // leaves the constructor destroys (an engine's scene class has about a hundred).
-constexpr u32 kMaxParts = 512;
 
 // A class on the way from an object's class to the base a constructor it inherits is of: the base it goes on to
 // among its own, and where it is in the object.
@@ -771,14 +779,6 @@ struct Emit {
     u32 clean_eh_in[128];        // for each of clean_at: the cleanup pad last made for it, as for
     u32 clean_eh_out[128];       //   EmitStacks::temp_eh_in, and which object it was made for
     u32 clean_eh_key[128];       //   (clean_made_as; 0 for none)
-    u32 part_eh_in[kMaxParts];
-    u32 part_eh_out[kMaxParts];
-    Str part_at[kMaxParts];           // in a constructor: the bases and members made so far that have
-    QualType part_type[kMaxParts];      //   destructors, which an exception that leaves it destroys
-    u8 part_kind[kMaxParts];            //   (kPartNone, or kPartBase and on,
-    Str part_held[kMaxParts];           //   for kPartVirtual with its offset)
-    u32 part_region[kMaxParts];         //   (each with the region it was made in,
-    u32 part_clean[kMaxParts];          //   and how many of clean_at were alive: its parameters)
     u32 part_count;
     EhRegion eh_regions[64];     // where an exception goes from what is generated: innermost last
     u32 eh_region_count;         //   (0: none are followed, as in a function made for a variable)
@@ -22664,13 +22664,13 @@ static void co_begin(Emit* e, u32 node, Str returned, const Passing& result, con
     const u32 parts = e->part_count;
     e->co_node = node;
     if (e->m->unwind && e->eh_region_count != 0 && parts < kMaxParts) {
-        e->part_at[parts] = Str{};
-        e->part_type[parts] = 0;
-        e->part_kind[parts] = kPartFrame;
-        e->part_held[parts] = Str{};
-        e->part_clean[parts] = given_alive;
-        e->part_eh_out[parts] = 0;
-        e->part_region[e->part_count++] = e->eh_region_count - 1;
+        e->stacks.part_at[parts] = Str{};
+        e->stacks.part_type[parts] = 0;
+        e->stacks.part_kind[parts] = kPartFrame;
+        e->stacks.part_held[parts] = Str{};
+        e->stacks.part_clean[parts] = given_alive;
+        e->stacks.part_eh_out[parts] = 0;
+        e->stacks.part_region[e->part_count++] = e->eh_region_count - 1;
         eh_mark(e);
     }
     CoRamp ramp = {};
@@ -39465,13 +39465,13 @@ static u32 eh_target_now(Emit* e) {
     // a function may have a few thousand temporaries in one expression, Slate's.)
     // (A constructor's parts are newer than its parameters and older than its body's variables.)
     for (u32 i = r.base_clean, part = 0; e->why == nullptr;) {
-        while (part < e->part_count && e->part_region[part] != e->eh_region_count - 1) ++part;
-        if (part < e->part_count && (e->part_clean[part] <= i || i >= e->clean_count)) {
-            if (e->part_eh_out[part] == 0 || e->part_eh_in[part] != code) {
-                e->part_eh_in[part] = code;
-                e->part_eh_out[part] = eh_node(e, e->part_at[part], Str{}, e->part_held[part], e->part_type[part], r.pad, code, e->part_kind[part]);
+        while (part < e->part_count && e->stacks.part_region[part] != e->eh_region_count - 1) ++part;
+        if (part < e->part_count && (e->stacks.part_clean[part] <= i || i >= e->clean_count)) {
+            if (e->stacks.part_eh_out[part] == 0 || e->stacks.part_eh_in[part] != code) {
+                e->stacks.part_eh_in[part] = code;
+                e->stacks.part_eh_out[part] = eh_node(e, e->stacks.part_at[part], Str{}, e->stacks.part_held[part], e->stacks.part_type[part], r.pad, code, e->stacks.part_kind[part]);
             }
-            code = e->part_eh_out[part++];
+            code = e->stacks.part_eh_out[part++];
             continue;
         }
         if (i >= e->clean_count) break;
@@ -39518,12 +39518,13 @@ void eh_part(Emit* e, Str at, QualType type, u8 kind, u64 offset) {
         fail(e, "this many members with destructors");
         return;
     }
-    e->part_at[e->part_count] = at;
-    e->part_type[e->part_count] = type;
-    e->part_kind[e->part_count] = kind;
-    e->part_held[e->part_count] = kind == kPartVirtual ? kept_text(e, "%llu", static_cast<unsigned long long>(offset)) : Str{};
-    e->part_clean[e->part_count] = e->clean_count;
-    e->part_region[e->part_count++] = e->eh_region_count - 1;
+    e->stacks.part_eh_out[e->part_count] = 0;
+    e->stacks.part_at[e->part_count] = at;
+    e->stacks.part_type[e->part_count] = type;
+    e->stacks.part_kind[e->part_count] = kind;
+    e->stacks.part_held[e->part_count] = kind == kPartVirtual ? kept_text(e, "%llu", static_cast<unsigned long long>(offset)) : Str{};
+    e->stacks.part_clean[e->part_count] = e->clean_count;
+    e->stacks.part_region[e->part_count++] = e->eh_region_count - 1;
     eh_mark(e);
 }
 
@@ -39559,7 +39560,7 @@ static bool eh_push(Emit* e, u32 pad, u32 next) {
 static void eh_pop(Emit* e) {
     if (e->eh_region_count > 1) --e->eh_region_count;
     // (A constructor's parts made in the try are destroyed before its handlers run.)
-    while (e->part_count != 0 && e->part_region[e->part_count - 1] >= e->eh_region_count) --e->part_count;
+    while (e->part_count != 0 && e->stacks.part_region[e->part_count - 1] >= e->eh_region_count) --e->part_count;
     eh_mark(e);
 }
 

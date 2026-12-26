@@ -1524,7 +1524,11 @@ Assigns what_assigns(Sema* s, const Expr* operands);
 bool class_uses_base_assignment(Sema* s, QualType self);
 OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed);
 // A template argument as __PRETTY_FUNCTION__ writes it, a pack as "<a, b>": its length.
-u32 sema_print_template_argument_cxx(Sema* s, const TArg& arg, char* out, u32 cap);
+u32 sema_print_template_argument_cxx(Sema* s, const TArg& arg, bool typed, char* out, u32 cap);
+// Whether a template's parameter is a value one of a deduced type, "auto V".
+bool deduced_value_param(Sema* s, u32 param);
+// The explicit specialization instance `inst` of a template is made from, or 0.
+u32 explicit_specialization_of(Sema* s, u32 inst);
 // The heads of `name`'s declarations that unqualified lookup finds from namespace scope `scope`, at most `cap`.
 u32 namespace_overload_heads(Sema* s, u32 scope, u32 name, u32* heads, u32 cap);
 // The function a call of `name` means. `unqualified`: among the functions of that name that

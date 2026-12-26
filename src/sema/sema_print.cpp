@@ -417,6 +417,19 @@ void put_value(Sema* s, Buf* out, const TArg& arg, u8 brief) {
             return;
         }
     }
+    if (brief == 2 && arg.reserved == 0 && (c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer || (c.kind == TypeKind::Builtin && c.builtin == Builtin::NullPtr))) {
+        put(out, "nullptr");
+        return;
+    }
+    if (arg.reserved == kArgFloating && brief == 2) {
+        // (As "%e" writes it: "2.500000e+00".)
+        double value = 0;
+        std::memcpy(&value, &arg.value, sizeof(value));
+        char digits[40] = {};
+        std::snprintf(digits, sizeof(digits), "%e", value);
+        put(out, digits);
+        return;
+    }
     if (arg.reserved == kArgFloating) {
         // The fewest digits that say it, with a point or an exponent: "1.5F", "100.0".
         double value = 0;
@@ -623,6 +636,70 @@ void put_written_args(Sema* s, Buf* out, u32 spec, u32 parent) {
     }
 }
 
+// A value or a type of a template argument as clang writes it in "__PRETTY_FUNCTION__": an integer of another type than int with
+// its suffix or cast ("7U", "-9LL", "(short)3", "u8'a'"), a null pointer "nullptr". False if it would not be read back right.
+static bool put_pretty_argument(Sema* s, Buf* out, const TArg& arg) {
+    bool first = true;
+    if (arg.kind != ArgKind::Value || arg.type == 0 || arg.reserved == kArgFunction || arg.reserved == kArgVariable) {
+        put_arg(s, out, arg, 2, &first);
+        return true;
+    }
+    const Type c = canonical_type(s, arg.type);
+    if (c.kind == TypeKind::Enum) {
+        put_value(s, out, arg, 2);
+        return true;
+    }
+    if (arg.reserved == 0 && (c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer || (c.kind == TypeKind::Builtin && c.builtin == Builtin::NullPtr))) {
+        put(out, "nullptr");
+        return true;
+    }
+    if (c.kind != TypeKind::Builtin) return false;
+    const char* suffix = nullptr;
+    const char* prefix = nullptr;
+    bool character = false;
+    switch (c.builtin) {
+        case Builtin::UInt: suffix = "U"; break;
+        case Builtin::Long: suffix = "L"; break;
+        case Builtin::ULong: suffix = "UL"; break;
+        case Builtin::LongLong: suffix = "LL"; break;
+        case Builtin::ULongLong: suffix = "ULL"; break;
+        case Builtin::Short: prefix = "(short)"; break;
+        case Builtin::UShort: prefix = "(unsigned short)"; break;
+        case Builtin::SChar: prefix = "(signed char)", character = true; break;
+        case Builtin::UChar: prefix = "(unsigned char)", character = true; break;
+        case Builtin::WChar: prefix = "L", character = true; break;
+        case Builtin::Char8: prefix = "u8", character = true; break;
+        case Builtin::Char16: prefix = "u", character = true; break;
+        case Builtin::Char32: prefix = "U", character = true; break;
+        default: break;
+    }
+    if (prefix != nullptr) put(out, prefix);
+    TArg written = arg;
+    if (character) {
+        if (arg.value >= 128) return false;
+        written.type = type_builtin(s, Builtin::Char);
+    }
+    put_value(s, out, written, 2);
+    if (suffix != nullptr) put(out, suffix);
+    return true;
+}
+
+// The argument of a parameter of a deduced type, or each of its pack's.
+static void put_typed_arg(Sema* s, Buf* out, const TArg& arg, bool* first) {
+    if (arg.kind == ArgKind::Pack) {
+        for (u32 i = 0; i < pack_count(arg); ++i) put_typed_arg(s, out, s->targs.data[pack_first(arg) + i], first);
+        return;
+    }
+    if (!*first) put(out, ", ");
+    *first = false;
+    const u32 from = out->len;
+    if (!put_pretty_argument(s, out, arg)) {
+        out->len = from;
+        bool alone = true;
+        put_arg(s, out, arg, 2, &alone);
+    }
+}
+
 // "<arguments>" of a specialization: trailing arguments that are their parameters' defaults
 // are left out, as clang leaves them out. `own_name`: the specialization's own name, not a
 // scope in another's; clang prints an explicit specialization's own name with the arguments
@@ -651,7 +728,16 @@ void put_args(Sema* s, Buf* out, u32 inst, u8 brief, bool own_name) {
     }
     put(out, "<");
     bool first = true;
-    for (u32 i = 0; i < shown; ++i) put_arg(s, out, s->targs.data[in.first_arg + i], brief, &first);
+    u32 params[32];  // plain-data-ok: template_params fills `count`
+    const u32 count = brief == 2 ? template_params(s, in.tmpl, params, 32) : 0;
+    for (u32 i = 0; i < shown; ++i) {
+        const TArg& arg = s->targs.data[in.first_arg + i];
+        if (i < count && deduced_value_param(s, params[i])) {
+            put_typed_arg(s, out, arg, &first);
+        } else {
+            put_arg(s, out, arg, brief, &first);
+        }
+    }
     if (cut_count != 0) {
         if (s->options.mark_defaulted_values != 0 && brief != 2) {
             // Each longer form clang may print, as an optional piece inside the one before.
@@ -1669,55 +1755,13 @@ u32 sema_print_type_cxx(Sema* s, QualType t, char* out, u32 cap) {
     return len;
 }
 
-// A value or a type of a template argument as clang writes it in "__PRETTY_FUNCTION__": an integer of another type than int with
-// its suffix or cast ("7U", "-9LL", "(short)3", "u8'a'"), a null pointer "nullptr". False if it would not be read back right.
-static bool put_pretty_argument(Sema* s, Buf* out, const TArg& arg) {
-    bool first = true;
-    if (arg.kind != ArgKind::Value || arg.type == 0 || arg.reserved == kArgFunction || arg.reserved == kArgVariable) {
-        put_arg(s, out, arg, 2, &first);
-        return true;
-    }
-    const Type c = canonical_type(s, arg.type);
-    if (c.kind == TypeKind::Enum) {
-        put_value(s, out, arg, 2);
-        return true;
-    }
-    if (arg.reserved == 0 && (c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer || (c.kind == TypeKind::Builtin && c.builtin == Builtin::NullPtr))) {
-        put(out, "nullptr");
-        return true;
-    }
-    if (c.kind != TypeKind::Builtin) return false;
-    const char* suffix = nullptr;
-    const char* prefix = nullptr;
-    bool character = false;
-    switch (c.builtin) {
-        case Builtin::UInt: suffix = "U"; break;
-        case Builtin::Long: suffix = "L"; break;
-        case Builtin::ULong: suffix = "UL"; break;
-        case Builtin::LongLong: suffix = "LL"; break;
-        case Builtin::ULongLong: suffix = "ULL"; break;
-        case Builtin::Short: prefix = "(short)"; break;
-        case Builtin::UShort: prefix = "(unsigned short)"; break;
-        case Builtin::SChar: prefix = "(signed char)", character = true; break;
-        case Builtin::UChar: prefix = "(unsigned char)", character = true; break;
-        case Builtin::WChar: prefix = "L", character = true; break;
-        case Builtin::Char8: prefix = "u8", character = true; break;
-        case Builtin::Char16: prefix = "u", character = true; break;
-        case Builtin::Char32: prefix = "U", character = true; break;
-        default: break;
-    }
-    if (prefix != nullptr) put(out, prefix);
-    TArg written = arg;
-    if (character) {
-        if (arg.value >= 128) return false;
-        written.type = type_builtin(s, Builtin::Char);
-    }
-    put_value(s, out, written, 2);
-    if (suffix != nullptr) put(out, suffix);
-    return true;
+// Whether a template's parameter is a value one of a deduced type ("auto V"): clang writes its argument with what its
+// type is (TemplateParameterList::shouldIncludeTypeForArgument).
+bool deduced_value_param(Sema* s, u32 param) {
+    return param != 0 && s->p->decls.data[param].kind == DeclKind::TemplateValueParam && has_specifier(s, param, Kw::auto_);
 }
 
-u32 sema_print_template_argument_cxx(Sema* s, const TArg& arg, char* out, u32 cap) {
+u32 sema_print_template_argument_cxx(Sema* s, const TArg& arg, bool typed, char* out, u32 cap) {
     Temp temp = temp_begin(&s->scratch);
     Buf b = buf_new(s);
     bool ok = true;
@@ -1725,11 +1769,20 @@ u32 sema_print_template_argument_cxx(Sema* s, const TArg& arg, char* out, u32 ca
         put(&b, str_lit("<"));
         for (u32 i = 0; i < pack_count(arg) && ok; ++i) {
             if (i != 0) put(&b, str_lit(", "));
-            ok = put_pretty_argument(s, &b, s->targs.data[pack_first(arg) + i]);
+            const TArg& one = s->targs.data[pack_first(arg) + i];
+            bool alone = true;
+            if (typed) {
+                ok = put_pretty_argument(s, &b, one);
+            } else {
+                put_arg(s, &b, one, 2, &alone);
+            }
         }
         put(&b, str_lit(">"));
-    } else {
+    } else if (typed) {
         ok = put_pretty_argument(s, &b, arg);
+    } else {
+        bool alone = true;
+        put_arg(s, &b, arg, 2, &alone);
     }
     u32 len = ok ? (b.len < cap ? b.len : cap) : 0;
     std::memcpy(out, b.data, len);

@@ -26040,7 +26040,8 @@ bool site_is_initializer(const Sema* s, u32 init) {
 
 u32 implicit_constructor_token(Sema* s, const RecordLayout& layout) {
     const Parser* p = s->p;
-    const u32 cls = layout.name_decl != 0 ? layout.name_decl : layout.decl;
+    // (A specialization's is where it is written, not where the template is.)
+    const u32 cls = layout.name_decl != 0 && !(p->decls.data[layout.decl].flags & kDeclSpecialization) ? layout.name_decl : layout.decl;
     u32 tok = p->decls.data[cls].tok;
     for (u32 c = p->decls.data[cls].first_child; c != 0; c = p->decls.data[c].next) {
         const DeclSyntax* sx = p->decls.data[c].name == kNameConstructor ? syntax_or_null(s, c) : nullptr;
@@ -27912,7 +27913,12 @@ static bool put_instance_params(Sema* s, const u32* chain, u32 depth, Arena* are
         const Inst in = s->insts.data[chain[c]];
         u32 params[32];  // plain-data-ok: template_params fills `count`
         const u32 count = template_params(s, in.tmpl, params, 32);
-        ok = count == in.bind_count;
+        // (A class template's instance from a partial specialization has the template's own arguments here, not those of
+        // the specialization's parameters; an explicit specialization's are not written.)
+        const bool of_class = p->decls.data[in.tmpl].kind == DeclKind::ClassTemplate;
+        if (of_class && explicit_specialization_of(s, chain[c]) != 0) continue;
+        const u32 first_arg = of_class ? in.first_arg : in.first_bind;
+        ok = count == (of_class ? in.arg_count : in.bind_count);
         for (u32 i = 0; i < count && ok; ++i) {
             const Decl& pd = p->decls.data[params[i]];
             if (pd.name == 0 || pd.name >= kNameSpecial) continue;
@@ -27921,13 +27927,13 @@ static bool put_instance_params(Sema* s, const u32* chain, u32 depth, Arena* are
             put(ident_text(s, pd.name));
             put(str_lit(" = "));
             char printed[512];  // plain-data-ok: filled up to `len`
-            TArg arg = s->targs.data[in.first_bind + i];
+            TArg arg = s->targs.data[first_arg + i];
             // (A value kept with no type is of its parameter's: "7U" of "template <unsigned u>".)
             if (arg.kind == ArgKind::Value && arg.type == 0 && pd.kind == DeclKind::TemplateValueParam) {
                 const QualType own = decl_type(s, params[i], chain[c]);
                 if (own != 0 && !is_unresolved(s, own)) arg.type = own;
             }
-            const u32 len = sema_print_template_argument_cxx(s, arg, printed, sizeof(printed));
+            const u32 len = sema_print_template_argument_cxx(s, arg, !of_class || deduced_value_param(s, params[i]), printed, sizeof(printed));
             ok = len != 0 && len < 512;
             for (u32 k = 0; k < len && ok; ++k) ok = printed[k] != '?' && printed[k] != '`';
             if (ok) put(Str{printed, len});
@@ -28075,7 +28081,13 @@ Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena) {
         const u32 owner = p->scopes.data[d.scope].owner;
         const bool member_template = p->decls.data[s->insts.data[inst].tmpl].kind == DeclKind::FunctionTemplate;
         const u32 class_inst = member_template ? s->insts.data[inst].parent : inst;
-        put_type(type_record(s, tag_key(s, owner), class_inst));
+        // (A member written in a specialization is called by the template's name and the instance's arguments.)
+        u32 named = owner;
+        const u32 tmpl = class_inst != 0 ? s->insts.data[class_inst].tmpl : 0;
+        if ((p->decls.data[owner].flags & kDeclSpecialization) && tmpl != 0 && p->decls.data[tmpl].kind == DeclKind::ClassTemplate && p->decls.data[tmpl].target != 0) {
+            named = p->decls.data[tmpl].target;
+        }
+        put_type(type_record(s, tag_key(s, named), class_inst));
         put(str_lit("::"));
         class_name = p->decls.data[owner].name != 0 && p->decls.data[owner].name < kNameSpecial ? ident_text(s, p->decls.data[owner].name) : Str{};
     } else {

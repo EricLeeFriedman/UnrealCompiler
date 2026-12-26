@@ -76,6 +76,11 @@ void references() {
     Agg& f = {whole};
     Agg&& g = {1, 2};
     const int& h = {5};
+    const int(&j)[3] = {1, 2, 3};
+    const Agg(&k)[] = {{1, 2}, {3, 4}};
+    typedef const int Row[2];
+    Row(&l)[2] = {{1, 2}, {3, 4}};
+    int(&&m)[2] = {1, 2};
     Ct&& i = {2.5};  // error
 }
 

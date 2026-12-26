@@ -44,6 +44,12 @@ protected:
   using P::operator=;
 };
 struct DF : F { void go(const P &p) { F::operator=(p); } };
+// (The class's own does not fit: the base's is called, and gives a P&.)
+struct G : P { int t = 2; G &operator=(G &) && = delete; using P::operator=; };
+template <class T> T &&made();
+template <class A, class B> constexpr int same = 0;
+template <class A> constexpr int same<A, A> = 1;
+template <class T, class U> constexpr int gives_own = same<T, decltype(made<T>() = made<U>())>;
 int h = 7;
 void add(int x) { h = h * 31 + x; }
 int run() {
@@ -53,5 +59,7 @@ int run() {
   D d; d = p; add(d.t); d.operator=(p); add(d.v); d = P(); add(d.t); add(d.v);
   E e(12); e.to(b); add(b.v);
   DF f; f.go(p); add(f.v); add(f.t);
+  G g, k; k.v = 9; k.t = 8; const G &kept = k; g = kept; add(g.v); add(g.t);
+  add(gives_own<G &, const G &>); add(gives_own<D &, const D &>);
   return h & 0x7fffffff;
 }

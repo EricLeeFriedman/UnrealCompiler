@@ -8029,15 +8029,21 @@ static bool value_where_written(Sema* s, u32 node, bool local, u32 depth) {
     if (depth > 16) return false;
     const Node& n = p->nodes.data[node];
     switch (n.kind) {
-        case NodeKind::Number: case NodeKind::Char: case NodeKind::Bool: case NodeKind::Noexcept: return true;
+        case NodeKind::Number: case NodeKind::Char: case NodeKind::Bool: return true;
+        case NodeKind::Noexcept: return n.first == 0 || surely_independent(s, n.first, depth);
         case NodeKind::Type: return !local || surely_independent(s, node, depth);
+        case NodeKind::Call: return local && surely_independent(s, node, depth);
         case NodeKind::Name: {
             const Decl& d = p->decls.data[n.ref];
             if (d.kind == DeclKind::Enumerator) return !decl_is_dependent(s, n.ref);
             if (d.kind == DeclKind::VarTemplate) return !local;
             if (n.ref == 0 || d.kind != DeclKind::Var) return false;
             // (A member of a class or a variable of a namespace, of a template or not.)
-            if (d.scope != 0 && p->scopes.data[d.scope].kind != ScopeKind::Block && p->scopes.data[d.scope].kind != ScopeKind::Function) return true;
+            if (d.scope != 0 && p->scopes.data[d.scope].kind != ScopeKind::Block && p->scopes.data[d.scope].kind != ScopeKind::Function) {
+                // (Of the class template that is written itself, what its value is made of counts.)
+                const bool qualified = n.extra != 0 && n.extra != n.tok;
+                return qualified || d.init == 0 || !decl_is_dependent(s, n.ref) || value_where_written(s, d.init, true, depth + 1);
+            }
             return d.init != 0 && value_where_written(s, d.init, true, depth + 1);
         }
         case NodeKind::Sizeof: case NodeKind::Alignof: case NodeKind::TypeTrait:
@@ -8050,7 +8056,7 @@ static bool value_where_written(Sema* s, u32 node, bool local, u32 depth) {
             }
             return true;
         case NodeKind::Paren: case NodeKind::Unary: case NodeKind::Binary: case NodeKind::Conditional: case NodeKind::CStyleCast: case NodeKind::NamedCast:
-        case NodeKind::Construct: case NodeKind::ParenInit: case NodeKind::InitList:
+        case NodeKind::Construct: case NodeKind::ParenInit: case NodeKind::InitList: case NodeKind::Comma:
             for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
                 if (!value_where_written(s, c, local, depth + 1)) return false;
             }
@@ -8059,9 +8065,33 @@ static bool value_where_written(Sema* s, u32 node, bool local, u32 depth) {
     }
 }
 
+// Whether the constant `node` names a variable or a value parameter whose type depends on a parameter of the template it is written in,
+// "const T z = T();", "template <class T, T V>": a call with it is settled where the template is instantiated.
+static bool type_where_instantiated(Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    if (depth > 16) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Name: {
+            const DeclKind kind = p->decls.data[n.ref].kind;
+            if (n.ref == 0 || (kind != DeclKind::Var && kind != DeclKind::TemplateValueParam) || !decl_is_dependent(s, n.ref)) return false;
+            const QualType type = decl_type_written(s, n.ref);
+            return type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Dependent;
+        }
+        case NodeKind::Paren: case NodeKind::Unary: case NodeKind::Binary: case NodeKind::Conditional:
+            for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
+                if (type_where_instantiated(s, c, depth + 1)) return true;
+            }
+            return false;
+        default: return false;
+    }
+}
+
 // Whether the argument `node` may be a null pointer by its value where a function takes it as a number: not one whose value depends on the
 // parameters of the template it is written in, "f(N)" with N 0, which settles the call as the number it is.
-static bool null_where_written(const Typer* t, u32 node) { return (t->body_inst == 0 && t->env.inst == 0) || value_where_written(t->s, node, false, 0); }
+static bool null_where_written(const Typer* t, u32 node) {
+    return (t->body_inst == 0 && t->env.inst == 0) || value_where_written(t->s, node, false, 0) || type_where_instantiated(t->s, node, 0);
+}
 
 // Whether `r`, of the operator functions of the program for an operator, says for code as it is written that two of them are
 // the best: an error, where no built-in operator takes the operands either.

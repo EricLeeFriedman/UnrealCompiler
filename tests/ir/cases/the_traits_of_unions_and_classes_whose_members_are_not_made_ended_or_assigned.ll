@@ -47,7 +47,7 @@ L0:
   store i32 %t31, ptr %v119, align 4
   %t32 = load i32, ptr %v119, align 4
   %t33 = mul nsw i32 %t32, 2
-  %t34 = zext i1 false to i32
+  %t34 = zext i1 true to i32
   %t35 = add nsw i32 %t33, %t34
   store i32 %t35, ptr %v119, align 4
   %t36 = load i32, ptr %v119, align 4
@@ -97,7 +97,7 @@ L0:
   store i32 %t71, ptr %v119, align 4
   %t72 = load i32, ptr %v119, align 4
   %t73 = mul nsw i32 %t72, 2
-  %t74 = zext i1 false to i32
+  %t74 = zext i1 true to i32
   %t75 = add nsw i32 %t73, %t74
   store i32 %t75, ptr %v119, align 4
   %t76 = load i32, ptr %v119, align 4
@@ -205,7 +205,7 @@ L0:
   store i32 %t55, ptr %v121, align 4
   %t56 = load i32, ptr %v121, align 4
   %t57 = mul nsw i32 %t56, 2
-  %t58 = zext i1 false to i32
+  %t58 = zext i1 true to i32
   %t59 = add nsw i32 %t57, %t58
   store i32 %t59, ptr %v121, align 4
   %t60 = load i32, ptr %v121, align 4
@@ -263,7 +263,7 @@ L0:
   store i32 0, ptr %v123, align 4
   %t0 = load i32, ptr %v123, align 4
   %t1 = mul nsw i32 %t0, 2
-  %t2 = zext i1 false to i32
+  %t2 = zext i1 true to i32
   %t3 = add nsw i32 %t1, %t2
   store i32 %t3, ptr %v123, align 4
   %t4 = load i32, ptr %v123, align 4
@@ -471,7 +471,7 @@ L0:
   store i32 %t63, ptr %v125, align 4
   %t64 = load i32, ptr %v125, align 4
   %t65 = mul nsw i32 %t64, 2
-  %t66 = zext i1 false to i32
+  %t66 = zext i1 true to i32
   %t67 = add nsw i32 %t65, %t66
   store i32 %t67, ptr %v125, align 4
   %t68 = load i32, ptr %v125, align 4

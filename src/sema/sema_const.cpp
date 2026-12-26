@@ -1213,6 +1213,46 @@ static bool condition_value(Eval* e, const Value& v, u32 node, bool* truth, u32 
     return ok;
 }
 
+constexpr u32 kMostArrows = 8;
+
+// "v->m" where `node` is v, of a class: the operator-> functions called, v's and that of what each returns, in `fns` and `insts` (as many as
+// kMostArrows), and what the pointer the last one gives points to. 0 where v is of no class (*count is 0 then) or that is not known.
+static QualType arrow_pointee(Eval* e, u32 node, u32* fns, u32* insts, u32* count, u32 depth) {
+    Sema* s = e->s;
+    *count = 0;
+    if (depth > 64) return 0;
+    bool invalid = false;
+    Expr on = unevaluated_expr(s, node, e->env, &invalid);
+    if (invalid || on.type == 0 || is_unresolved(s, on.type)) return 0;
+    while (canonical_type(s, on.type).kind == TypeKind::Record) {
+        if (*count == kMostArrows) return 0;
+        const OverloadResult r = resolve_operator(s, e->env.of, kNameOperatorTok + static_cast<u32>(Tok::Arrow), &on, 1, false);
+        ++*count;
+        if (r.kind != Overload::Chosen || r.worst != 1) return 0;
+        fns[*count - 1] = r.decl;
+        insts[*count - 1] = r.inst;
+        const QualType type = decl_type(s, r.decl, r.inst);
+        const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+        if (ft.kind != TypeKind::Function || is_unresolved(s, ft.a)) return 0;
+        const Type rt = canonical_type(s, ft.a);
+        const bool refers = rt.kind == TypeKind::LValueRef || rt.kind == TypeKind::RValueRef;
+        on = {};
+        on.type = refers ? rt.a : ft.a;
+        on.category = rt.kind == TypeKind::LValueRef ? kLvalue : refers ? kXvalue : kPrvalue;
+    }
+    const Type c = *count != 0 ? canonical_type(s, on.type) : Type{};
+    return c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Record ? c.a : 0;
+}
+
+// The class whose member "v->m" names, through v's own operator->.
+static Type class_through_arrow(Eval* e, u32 node, u32 depth) {
+    u32 fns[kMostArrows] = {};
+    u32 insts[kMostArrows] = {};
+    u32 count = 0;
+    const QualType to = arrow_pointee(e, node, fns, insts, &count, depth);
+    return to != 0 ? canonical_type(e->s, to) : Type{};
+}
+
 QualType expression_type(Eval* e, u32 node, u32 depth) {
     Sema* s = e->s;
     if (node == 0 || depth > 64) return 0;
@@ -1289,6 +1329,7 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
             Type oc = object != 0 && !is_unresolved(s, object) ? canonical_type(s, object) : Type{};
             if (oc.kind == TypeKind::LValueRef || oc.kind == TypeKind::RValueRef) oc = canonical_type(s, oc.a);
             if (oc.kind == TypeKind::Pointer && static_cast<Tok>(n.op) == Tok::Arrow) oc = canonical_type(s, oc.a);
+            else if (oc.kind == TypeKind::Record && static_cast<Tok>(n.op) == Tok::Arrow) oc = class_through_arrow(e, n.first, depth);
             u32 found = 0;
             u32 found_inst = 0;
             Why why = Why::None;
@@ -3432,6 +3473,8 @@ static bool pointed_member(Eval* e, const Node& n, Value* object, Value* member,
     return fail(e, Why::Constant);
 }
 
+static int object_through_arrow(Eval* e, u32 node, Value* out, QualType* as, u32 depth);
+
 // "o.f", "this->f", or "f" naming a field of the object a constructor makes: the block the
 // member is in, the slot it starts at and its type. False if the object is not one held here.
 bool member_slot(Eval* e, u32 node, u32* object, u32* at, QualType* type, u32 depth, u32* bit_width) {
@@ -3450,7 +3493,8 @@ bool member_slot(Eval* e, u32 node, u32* object, u32* at, QualType* type, u32 de
         if (p->decls.data[field].kind == DeclKind::UsingDecl) through_using(s, &field, &field_inst);
     } else if (n.kind == NodeKind::Member && n.first != 0) {
         if (p->nodes.data[n.first].kind == NodeKind::This && is_record_value(s, e->this_value)) holder = e->this_value;
-        else if (!eval(e, n.first, &holder, depth + 1)) return false;
+        else if (const int through = n.op == static_cast<u16>(Tok::Arrow) ? object_through_arrow(e, n.first, &holder, nullptr, depth) : -1;
+                 through == 0 || (through < 0 && !eval(e, n.first, &holder, depth + 1))) return false;
         if (n.op == static_cast<u16>(Tok::Arrow) && holder.object != 0 && !is_record_value(s, holder)) {
             QualType element = 0;
             const u64 stride = class_stride(e, n.first, &element, nullptr, depth);
@@ -4745,7 +4789,26 @@ static bool living_bound(Eval* e, u32 init, const Value& v, u32 from) {
     bool invalid = false;
     const Expr x = unevaluated_expr(e->s, init, e->env, &invalid);
     if (x.type == 0 || invalid) return note_missed(cells);
-    if (x.category != kPrvalue) return p->nodes.data[init].kind == NodeKind::Call || note_missed(cells);  // (a call that gives a reference keeps nothing)
+    if (x.category != kPrvalue) {
+        if (p->nodes.data[init].kind == NodeKind::Call) return true;  // (a call that gives a reference keeps nothing)
+        // ("M(1).a" and "M(1).a.b": the whole object that is made stays.)
+        u32 root = init;
+        while (p->nodes.data[root].kind == NodeKind::Paren || (p->nodes.data[root].kind == NodeKind::Member && static_cast<Tok>(p->nodes.data[root].op) == Tok::Period && p->nodes.data[root].first != 0)) {
+            root = p->nodes.data[root].first;
+        }
+        const Expr whole = root != init ? unevaluated_expr(e->s, root, e->env, &invalid) : Expr{};
+        if (whole.type == 0 || invalid || is_unresolved(e->s, whole.type) || whole.category != kPrvalue) return note_missed(cells);
+        Living* holder = nullptr;
+        for (u32 i = from; i < cells->living_count; ++i) {
+            Living& entry = cells->living[i];
+            if (entry.state != kLivingTemporary || (canonical(e->s, entry.type) & ~kQualMask) != (canonical(e->s, whole.type) & ~kQualMask)) continue;
+            if (holder != nullptr) return note_missed(cells);
+            holder = &entry;
+        }
+        if (holder == nullptr || (is_record_value(e->s, v) && (holder->object != v.object || holder->bits > v.bits))) return note_missed(cells);
+        holder->state = kLivingNamed;
+        return true;
+    }
     if (!is_record_value(e->s, v)) return true;
     Living* entry = living_at(cells, v, from);
     if (entry == nullptr) return note_missed(cells);
@@ -6594,7 +6657,7 @@ static bool eval_delete(Eval* e, u32 node, Value* out, u32 depth) {
 bool function_is_constexpr(const Sema* s, u32 fn) { return is_constexpr_function(s, fn); }
 
 // Whether class type `record` is an aggregate the evaluator fills from a braced list: no
-// constructor or destructor of its own, nothing virtual, no bases, members that are all named.
+// constructor of its own, nothing virtual, no bases, members that are all named.
 bool plain_aggregate(Sema* s, QualType record) {
     const Type c = canonical_type(s, record);
     Why why = Why::None;
@@ -6632,8 +6695,7 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
     const Type c = canonical_type(s, record);
     Why why = Why::None;
     const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
-    // (A destructor that does something keeps it out of a constant.)
-    if (layout == nullptr || ((layout->flags & kLayoutUserCtorDtor) && !ends_trivially(s, record)) || !filled_aggregate(s, record)) return fail(e, Why::Call);
+    if (layout == nullptr || !filled_aggregate(s, record)) return fail(e, Why::Call);
     bool is_union = (layout->flags & kLayoutUnion) != 0;
     if (is_union && *item != 0 && p->nodes.data[*item].kind == NodeKind::Designator && layout->field_count != 0) {
         // ".m = value" of a union: m's value, where m holds what its first member holds (the
@@ -9749,23 +9811,28 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         Value made = {};
         QualType pointed_to = 0;
         if (arrow) {
-            // "p->f()" of a pointer to an object held here: run on that object. (Which function a virtual
-            // one's call runs, run_function has the object say.)
-            QualType element = 0;
-            TypeKind as = TypeKind::None;
-            const u64 stride = class_stride(e, callee.first, &element, &as, depth);
-            Value pointer = {};
-            if (stride == 0 || as != TypeKind::Pointer) return fail(e, Why::Call);
-            Why layout_why = Why::None;
-            const Type ec = canonical_type(s, element);
-            const RecordLayout* layout = layout_of(s, ec.a, ec.d, &layout_why);
-            if (layout == nullptr || !eval(e, callee.first, &pointer, depth + 1) || (!is_record_value(s, pointer) && !object_at(e, pointer, element, stride, &made))) {
-                return fail(e, Why::Call);
+            // (By the class's own operator->, "owner->f()".)
+            const int through = object_through_arrow(e, callee.first, &made, &pointed_to, depth);
+            if (through == 0) return false;
+            if (through < 0) {
+                // "p->f()" of a pointer to an object held here: run on that object. (Which function a virtual
+                // one's call runs, run_function has the object say.)
+                QualType element = 0;
+                TypeKind as = TypeKind::None;
+                const u64 stride = class_stride(e, callee.first, &element, &as, depth);
+                Value pointer = {};
+                if (stride == 0 || as != TypeKind::Pointer) return fail(e, Why::Call);
+                Why layout_why = Why::None;
+                const Type ec = canonical_type(s, element);
+                const RecordLayout* layout = layout_of(s, ec.a, ec.d, &layout_why);
+                if (layout == nullptr || !eval(e, callee.first, &pointer, depth + 1) || (!is_record_value(s, pointer) && !object_at(e, pointer, element, stride, &made))) {
+                    return fail(e, Why::Call);
+                }
+                if (is_record_value(s, pointer)) made = pointer;
+                const QualType held = expression_type(e, callee.first, depth + 1);
+                const Type hc = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held) : Type{};
+                pointed_to = hc.kind == TypeKind::Pointer && (qt_quals(canonical(s, hc.a)) & kQualConst) ? element | kQualConst : element;
             }
-            if (is_record_value(s, pointer)) made = pointer;
-            const QualType held = expression_type(e, callee.first, depth + 1);
-            const Type hc = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held) : Type{};
-            pointed_to = hc.kind == TypeKind::Pointer && (qt_quals(canonical(s, hc.a)) & kQualConst) ? element | kQualConst : element;
         } else if (object.kind != NodeKind::Name) {
             if (!eval(e, callee.first, &made, depth + 1)) {
                 if (e->why == Why::Constant) e->why = Why::Call;
@@ -11543,6 +11610,46 @@ static bool unary_operator(Eval* e, u32 fn, u32 fn_inst, const Value& operand, V
     return run_operator(e, fn, fn_inst, fn_type, &arg, 1, Value{}, out, depth);
 }
 
+// "v->m" where `node` is v, of a class: what the last of its operator-> functions gives, which is a pointer to a *pointee. -1 where v is of
+// no class, 0 if it has no value, else 1.
+static int arrow_operator(Eval* e, u32 node, Value* pointer, QualType* pointee, u32 depth) {
+    Sema* s = e->s;
+    u32 fns[kMostArrows] = {};
+    u32 insts[kMostArrows] = {};
+    u32 count = 0;
+    *pointee = 0;
+    const QualType to = arrow_pointee(e, node, fns, insts, &count, depth);
+    if (count == 0) return -1;
+    if (to == 0) {
+        fail(e, Why::Call);
+        return 0;
+    }
+    Value** wanted = e->returned_place;
+    e->returned_place = nullptr;
+    bool ok = eval(e, node, pointer, depth + 1) && (is_record_value(s, *pointer) || fail(e, Why::Constant));
+    for (u32 i = 0; i < count && ok; ++i) {
+        const Value object = *pointer;
+        *pointer = {};
+        ok = unary_operator(e, fns[i], insts[i], object, pointer, depth + 1);
+    }
+    e->returned_place = wanted;
+    *pointee = to;
+    return ok ? 1 : 0;
+}
+
+// The object whose member "v->m" names, by v's own operator->. (*as: its type, as the pointer has it.) -1, 0 or 1 as
+// arrow_operator has it.
+static int object_through_arrow(Eval* e, u32 node, Value* out, QualType* as, u32 depth) {
+    Value pointer = {};
+    QualType to = 0;
+    if (const int done = arrow_operator(e, node, &pointer, &to, depth); done != 1) return done;
+    if (as != nullptr) *as = to;
+    *out = pointer;
+    if (is_record_value(e->s, pointer) || object_at(e, pointer, canonical(e->s, to) & ~kQualMask, slot_count(e->s, to, 0), out)) return 1;
+    fail(e, Why::Constant);
+    return 0;
+}
+
 // "*it", "-x" or "~x" of object `object` of a class: its operator function, run on it.
 static bool class_unary(Eval* e, u32 node, const Value& object, Value* out, u32 depth) {
     u32 fn = 0;
@@ -12357,6 +12464,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             Type oc = object_type != 0 && !is_unresolved(s, object_type) ? canonical_type(s, object_type) : Type{};
             if (oc.kind == TypeKind::LValueRef || oc.kind == TypeKind::RValueRef) oc = canonical_type(s, oc.a);
             if (oc.kind == TypeKind::Pointer && static_cast<Tok>(n.op) == Tok::Arrow) oc = canonical_type(s, oc.a);
+            else if (oc.kind == TypeKind::Record && static_cast<Tok>(n.op) == Tok::Arrow) oc = class_through_arrow(e, n.first, depth);
             u32 found = 0;
             u32 found_inst = 0;
             Why why = Why::None;

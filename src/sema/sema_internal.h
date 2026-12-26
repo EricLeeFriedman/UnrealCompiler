@@ -1269,7 +1269,7 @@ bool expr_says_lifetimebound(Sema* s, u32 decl);
 bool expr_says_overloadable(Sema* s, u32 decl);
 // "ns::A::A()", what __PRETTY_FUNCTION__ says of the constructor class `cls` is given without declaring one: empty for a
 // template's, a local or an unnamed class.
-Str implicit_constructor_text(Sema* s, u32 cls, Arena* arena);
+Str implicit_constructor_text(Sema* s, u32 cls, u32 inst, Arena* arena);
 // Under C++17 and before, whether the constructor, or the constructors the class declares, leave a class an aggregate:
 // "= default" or "= delete" where declared, not explicit (and none inherited). C++20 takes none.
 bool constructor_keeps_aggregate(Sema* s, u32 function);

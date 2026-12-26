@@ -3285,8 +3285,12 @@ void check_statement_mistakes(Sema* s, u32 decl) {
         }
         w.never_void = written_never_void(s, name);
     } else {
-        // (A conversion to what is not "void" gives it.)
-        w.gives_value = kw_at(s, d.tok + 1) != Kw::void_ || !tok_is(s, d.tok + 2, Tok::LParen);
+        // (A conversion to what is not "void" gives it. "operator auto()" takes its type from what it returns.)
+        const QualType target = conversion_target(s, decl, 0);
+        const Type to = target != 0 && !is_unresolved(s, target) ? canonical_type(s, target) : Type{};
+        bool placeholder = false;
+        for (u32 tok = d.tok + 1; tok < d.tok + 16 && !tok_is(s, tok, Tok::LParen); ++tok) placeholder = placeholder || kw_at(s, tok) == Kw::auto_ || kw_at(s, tok) == Kw::decltype_;
+        w.gives_value = to.kind != TypeKind::None && !placeholder && !(to.kind == TypeKind::Builtin && to.builtin == Builtin::Void);
     }
     statements(&w, d.init, nullptr, false, 0);
     if ((s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnUnreachableCode | kWarnUnreachableJump | kWarnBitfieldEnum) || s->options.warnings_more != 0) && !t.in_template && !p->lang_c && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {

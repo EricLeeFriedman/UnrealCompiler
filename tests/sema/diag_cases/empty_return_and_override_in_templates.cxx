@@ -21,3 +21,11 @@ template <class T> struct G {
 struct H {
     operator int() { return; }  // error
 };
+using Nothing = void;
+struct ToNothing { operator Nothing() { return; } };
+struct ToConstNothing { operator const void() { return; } };
+struct ToPointer { operator Nothing*() { return; } };  // error
+struct ToPlaceholder { operator auto() { return; } operator decltype(auto)() const { return; } };
+struct ToDeclared { operator Nothing(); operator long(); };
+ToDeclared::operator Nothing() { return; }
+ToDeclared::operator long() { return; }  // error

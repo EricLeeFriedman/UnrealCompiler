@@ -261,29 +261,23 @@ L0:
 
 define internal i32 @"lambda.20"(ptr %closure, i32 %a0) {
 L0:
-  %v46 = alloca ptr, align 8
   %v48 = alloca i32, align 4
   %v49 = alloca i32, align 4
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  %r0 = load ptr, ptr %c0, align 8
-  store ptr %r0, ptr %v46, align 8
   store i32 %a0, ptr %v48, align 4
-  %t0 = load ptr, ptr %v46, align 8
-  %t1 = load i32, ptr %t0, align 4
-  store i32 %t1, ptr %v49, align 4
-  %t2 = load i32, ptr %v49, align 4
-  %t3 = load i32, ptr %v48, align 4
-  %t4 = add nsw i32 %t2, %t3
-  ret i32 %t4
+  store i32 5, ptr %v49, align 4
+  %t0 = load i32, ptr %v49, align 4
+  %t1 = load i32, ptr %v48, align 4
+  %t2 = add nsw i32 %t0, %t1
+  ret i32 %t2
 }
 
 define internal void @"lambda.18"(ptr %closure, i8 %a0) {
 L0:
-  %m0 = alloca [8 x i8], align 8
+  %m0 = alloca [1 x i8], align 1
   %v43 = alloca ptr, align 8
   %v45 = alloca [1 x i8], align 1
   %v46 = alloca i32, align 4
-  %v47 = alloca [8 x i8], align 8
+  %v47 = alloca [1 x i8], align 1
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v43, align 8
@@ -297,8 +291,7 @@ L2:
 L3:
   %t1 = phi i32 [ 5, %L1 ], [ 6, %L2 ]
   store i32 %t1, ptr %v46, align 4
-  store ptr %v46, ptr %m0, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v47, ptr align 8 %m0, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v47, ptr align 1 %m0, i64 1, i1 false)
   %t2 = load ptr, ptr %v43, align 8
   %t3 = load i32, ptr %t2, align 4
   %t4 = mul nsw i32 %t3, 10
@@ -311,29 +304,23 @@ L3:
 
 define internal i32 @"lambda.23"(ptr %closure, i32 %a0) {
 L0:
-  %v46 = alloca ptr, align 8
   %v48 = alloca i32, align 4
   %v49 = alloca i32, align 4
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  %r0 = load ptr, ptr %c0, align 8
-  store ptr %r0, ptr %v46, align 8
   store i32 %a0, ptr %v48, align 4
-  %t0 = load ptr, ptr %v46, align 8
-  %t1 = load i32, ptr %t0, align 4
-  store i32 %t1, ptr %v49, align 4
-  %t2 = load i32, ptr %v49, align 4
-  %t3 = load i32, ptr %v48, align 4
-  %t4 = add nsw i32 %t2, %t3
-  ret i32 %t4
+  store i32 6, ptr %v49, align 4
+  %t0 = load i32, ptr %v49, align 4
+  %t1 = load i32, ptr %v48, align 4
+  %t2 = add nsw i32 %t0, %t1
+  ret i32 %t2
 }
 
 define internal void @"lambda.21"(ptr %closure, i8 %a0) {
 L0:
-  %m0 = alloca [8 x i8], align 8
+  %m0 = alloca [1 x i8], align 1
   %v43 = alloca ptr, align 8
   %v45 = alloca [1 x i8], align 1
   %v46 = alloca i32, align 4
-  %v47 = alloca [8 x i8], align 8
+  %v47 = alloca [1 x i8], align 1
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v43, align 8
@@ -347,8 +334,7 @@ L2:
 L3:
   %t1 = phi i32 [ 5, %L1 ], [ 6, %L2 ]
   store i32 %t1, ptr %v46, align 4
-  store ptr %v46, ptr %m0, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v47, ptr align 8 %m0, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v47, ptr align 1 %m0, i64 1, i1 false)
   %t2 = load ptr, ptr %v43, align 8
   %t3 = load i32, ptr %t2, align 4
   %t4 = mul nsw i32 %t3, 10

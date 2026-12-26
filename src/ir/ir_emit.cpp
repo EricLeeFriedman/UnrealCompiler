@@ -9311,7 +9311,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             return fail(e, "a constant of the function around a local class whose value is not worked out");
         }
     }
-    if (outer_local && has_specifier(s, decl, Kw::constexpr_) && !has_specifier(s, decl, Kw::static_)) {
+    if (outer_local && !has_specifier(s, decl, Kw::static_) && (has_specifier(s, decl, Kw::constexpr_) || (qt_quals(canonical(s, declared)) & kQualConst))) {
         const u8 kind = scalar_of(s, declared).kind;
         if (kind == kInt || kind == kBool) return fail(e, "the object of a constant from around a lambda that does not capture it");
     }
@@ -29730,7 +29730,7 @@ void member_initializers(Emit* e, u32 fn) {
 // ("lambda.<number>", internal). The function takes the closure's address first; in its body a
 // captured variable is reached through a slot that holds its address.
 
-void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool place = false);
+void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool place = false, bool listed = false);
 
 // What the capture list of the lambda at `node` names, in order, is captured first: clang lays
 // out a closure so, and one named there is captured whether or not its body uses it. (Of a
@@ -29749,8 +29749,23 @@ void list_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         // (An init-capture pack, "...xs = args" or "&...xs = args", begins before its "...".)
         const u32 begins = tok_is(s, tok - 1, Tok::Ellipsis) ? tok - 1 : tok;
         bool starts = begins == n.tok + 1 || tok_is(s, begins - 1, Tok::Comma) || (tok_is(s, begins - 1, Tok::Amp) && (begins == n.tok + 2 || tok_is(s, begins - 2, Tok::Comma)));
-        if (starts) capture_decl(e, lambda, p->tok_ref.data[tok], first, depth);
+        if (starts) capture_decl(e, lambda, p->tok_ref.data[tok], first, depth, false, true);
     }
+}
+
+static bool local_number(Emit* e, u32 decl, Value* out);
+
+// Whether local `decl` is a constant that a lambda around which it is declared need not capture where it only reads it: a
+// "constexpr" variable, or a "const" integer whose value its initializer gives.
+static bool is_local_constant(Emit* e, u32 decl) {
+    Sema* s = e->s;
+    if (s->p->decls.data[decl].kind != DeclKind::Var) return false;
+    if (has_specifier(s, decl, Kw::constexpr_)) return true;
+    const QualType type = declared_type(e, decl);
+    if (type == 0 || is_unresolved(s, type) || (qt_quals(canonical(s, type)) & (kQualConst | kQualVolatile)) != kQualConst) return false;
+    const u8 kind = scalar_of(s, type).kind;
+    Value known = {};
+    return (kind == kInt || kind == kBool) && local_number(e, decl, &known);
 }
 
 // Whether the expression at `node` may be the object of a constant number of the function around the lambda at `lambda`.
@@ -29759,8 +29774,7 @@ static bool may_name_constant(Emit* e, u32 lambda, u32 node, u32 depth) {
     if (node == 0 || depth > kTreeDepth) return false;
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::Name) {
-        return n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Var && (p->decls.data[n.ref].flags & kDeclLocal) && p->decls.data[n.ref].tok < p->nodes.data[lambda].tok &&
-               has_specifier(e->s, n.ref, Kw::constexpr_);
+        return n.ref != 0 && (p->decls.data[n.ref].flags & kDeclLocal) && p->decls.data[n.ref].tok < p->nodes.data[lambda].tok && is_local_constant(e, n.ref);
     }
     if (n.kind == NodeKind::Paren) return may_name_constant(e, lambda, n.first, depth + 1);
     if (n.kind == NodeKind::Comma) return may_name_constant(e, lambda, n.last, depth + 1);
@@ -29791,7 +29805,7 @@ static void capture_places(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) 
     if (node == 0 || depth > kTreeDepth) return;
     const Node& n = p->nodes.data[node];
     // (What is no constant is captured when it is come to: copies are made in the order they are named in.)
-    if (n.kind == NodeKind::Name && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Var && has_specifier(e->s, n.ref, Kw::constexpr_)) capture_decl(e, lambda, n.ref, first, depth, true);
+    if (n.kind == NodeKind::Name && n.ref != 0 && is_local_constant(e, n.ref)) capture_decl(e, lambda, n.ref, first, depth, true);
     if (n.kind == NodeKind::Paren) capture_places(e, lambda, n.first, first, depth + 1);
     if ((n.kind == NodeKind::InitList || n.kind == NodeKind::ParenInit) && n.first == n.last) capture_places(e, lambda, n.first, first, depth + 1);
     if (n.kind == NodeKind::Comma) capture_places(e, lambda, n.last, first, depth + 1);
@@ -29833,19 +29847,28 @@ static bool taken_by_value(Emit* e, u32 lambda, u32 callee, u32 at, QualType* va
     const QualType type = body_expr(&e->typer, callee).type;
     e->typer.lambda_count = outside;
     // (A function's own name: a call that depends on a generic lambda's parameters, for which clang-cl captures what it names.)
-    if (type == 0 || is_unresolved(s, type) || (p->nodes.data[callee].kind == NodeKind::Name && canonical_type(s, type).kind == TypeKind::Function)) return false;
+    const Node& called = p->nodes.data[callee];
+    const bool by_name = called.kind == NodeKind::Name && (called.ref == 0 || (p->decls.data[called.ref].kind != DeclKind::Var && p->decls.data[called.ref].kind != DeclKind::Param));
+    if (type == 0 || is_unresolved(s, type) || (by_name && canonical_type(s, type).kind == TypeKind::Function)) return false;
     Type c = canonical_type(s, type);
     if (c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer) c = canonical_type(s, c.a);
     if (c.kind == TypeKind::Function) {
+        // (What "..." takes is taken by value.)
+        if (at >= c.c && (c.flags & kTypeVariadic)) return true;
         if (at >= c.c || is_reference(s, s->type_lists.data[c.b + at])) return false;
         *value = s->type_lists.data[c.b + at];
         return true;
     }
     if (c.kind != TypeKind::Closure) return false;
     u32 param = p->nodes.data[c.a].ref;
+    // (A pack "auto... a" takes each by value.)
+    for (u32 i = 0; i < at && param != 0 && !(p->decls.data[param].flags & kDeclPack); ++i) param = p->decls.data[param].next;
+    if (param == 0) return false;
+    if (p->decls.data[param].flags & kDeclPack) {
+        const u32 dots = p->decls.data[param].tok - 1;
+        return tok_is(s, dots, Tok::Ellipsis) && kw_at(s, dots - 1) == Kw::auto_;
+    }
     if (at >= p->nodes.data[c.a].op) return false;
-    for (u32 i = 0; i < at && param != 0; ++i) param = p->decls.data[param].next;
-    if (param == 0 || (p->decls.data[param].flags & kDeclPack)) return false;
     // (Written "const auto& b": told by what is before its name, as its type is each call's.)
     const QualType taken = expr_decl_type(s, param, c.d);
     if (taken != 0 && !is_unresolved(s, taken)) {
@@ -29938,6 +29961,12 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         return;
     }
     if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp) capture_places(e, lambda, n.first, first, depth);
+    if (n.kind == NodeKind::Comma) {
+        // (A constant whose value is thrown away, "(k, 1)", is used as an object.)
+        for (u32 left = n.first; left != 0 && left != n.last; left = p->nodes.data[left].next) {
+            if (may_name_constant(e, lambda, left, 0)) capture_places(e, lambda, left, first, depth);
+        }
+    }
     if (n.kind == NodeKind::Return && tok_is(s, first_token(p, p->nodes.data[lambda].last, 0) - 1, Tok::Amp)) capture_places(e, lambda, n.first, first, depth);
     if (n.kind == NodeKind::Call && n.first != 0 && any_names_constant(e, lambda, p->nodes.data[n.first].next)) {
         u32 fn = 0;
@@ -29973,8 +30002,16 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
             const u32 outside = typed_inside_begin(e, lambda);
             const Expr made = body_expr(&e->typer, node);
             e->typer.lambda_count = outside;
-            capture_constructed(e, lambda, made.type, list ? given : node, true, first, depth);
+            // (One argument, "Any(k)", is an initializer of its own.)
+            capture_constructed(e, lambda, made.type, list || p->nodes.data[given].next == 0 ? given : node, true, first, depth);
         }
+    }
+    if ((n.kind == NodeKind::NamedCast || n.kind == NodeKind::CStyleCast) && n.last != 0 && may_name_constant(e, lambda, n.last, 0)) {
+        // "static_cast<Any>(k)" makes an object from it, as "Any(k)" does.
+        const u32 outside = typed_inside_begin(e, lambda);
+        const Expr made = body_expr(&e->typer, node);
+        e->typer.lambda_count = outside;
+        if (made.category == kPrvalue) capture_constructed(e, lambda, made.type, n.last, true, first, depth);
     }
     if (n.kind == NodeKind::DeclStmt) {
         // The variables it declares: what their initializers name.
@@ -30007,7 +30044,7 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
 // Declaration `decl`, named in the lambda at `lambda` (in its body or capture list): captured,
 // if it is a variable from around the lambda.
 // `place`: its object is wanted, not only its value.
-void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool place) {
+void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool place, bool listed) {
     Sema* s = e->s;
     const Parser* p = s->p;
     {
@@ -30027,8 +30064,8 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
             if (d.tok >= ln.tok) return;  // declared inside the lambda
             if (d.kind == DeclKind::Var && !(d.flags & kDeclLocal)) return;
             if (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::thread_local_)) return;
-            // (A constexpr number is its value where it is named: not captured.)
-            if (d.kind == DeclKind::Var && has_specifier(s, decl, Kw::constexpr_)) {
+            // (A constant number is its value where it is read: not captured, unless the capture list names it.)
+            if (!listed && is_local_constant(e, decl)) {
                 Scalar sc = scalar_of(s, declared_type(e, decl));
                 // (One whose value is not worked out is captured, so that it is read where it is.)
                 Value known = {};

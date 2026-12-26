@@ -15,7 +15,7 @@ define dso_local i32 @"?run@n0@@YAHXZ"() {
 L0:
   %m0 = alloca [4 x i8], align 4
   %t0 = call i32 @"??$a@$M$$T0A@@n0@@YAHXZ"()
-  %t1 = call i32 @"??$a@$0A@@n0@@YAHXZ"()
+  %t1 = call i32 @"??$a@$MPEAH0A@@n0@@YAHXZ"()
   %t2 = add nsw i32 %t0, %t1
   %t3 = call i32 @"??$h@$$T$0A@@n0@@YAHXZ"()
   %t4 = add nsw i32 %t2, %t3
@@ -192,14 +192,14 @@ L0:
 
 $"??$a@$M$$T0A@@n0@@YAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$a@$0A@@n0@@YAHXZ"() comdat {
+define linkonce_odr dso_local i32 @"??$a@$MPEAH0A@@n0@@YAHXZ"() comdat {
 L0:
   %t0 = icmp eq ptr null, null
   %t1 = zext i1 %t0 to i32
   ret i32 %t1
 }
 
-$"??$a@$0A@@n0@@YAHXZ" = comdat any
+$"??$a@$MPEAH0A@@n0@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$h@$$T$0A@@n0@@YAHXZ"() comdat {
 L0:

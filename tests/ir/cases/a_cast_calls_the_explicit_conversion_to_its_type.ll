@@ -42,16 +42,7 @@ L0:
 
 @"?s@W@@2HA" = dso_local global [4 x i8] zeroinitializer, align 4
 
-define internal void @"global.init.4"() {
-L0:
-  %m0 = alloca [1 x i8], align 1
-  %t0 = call i64 @"??BTm@@QEBA_JXZ"(ptr %m0)
-  %t1 = trunc i64 %t0 to i32
-  store i32 %t1, ptr @"?t@W@@2HB", align 4
-  ret void
-}
-
-@"?t@W@@2HB" = dso_local global [4 x i8] zeroinitializer, align 4
+@"?t@W@@2HB" = dso_local constant i32 5, align 4
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
@@ -262,16 +253,6 @@ L0:
 
 $"??$?BH@Tm@@QEBAHXZ" = comdat any
 
-define linkonce_odr dso_local i64 @"??BTm@@QEBA_JXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = sext i32 5 to i64
-  ret i64 %t0
-}
-
-$"??BTm@@QEBA_JXZ" = comdat any
-
 define linkonce_odr dso_local ptr @"??0M@@QEAA@XZ"(ptr %this) comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
@@ -309,6 +290,16 @@ L0:
 }
 
 $"??0M@@QEAA@XZ" = comdat any
+
+define linkonce_odr dso_local i64 @"??BTm@@QEBA_JXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = sext i32 5 to i64
+  ret i64 %t0
+}
+
+$"??BTm@@QEBA_JXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$both@UEx@@@@YAHUEx@@@Z"(i8 %a0) comdat {
 L0:
@@ -392,7 +383,6 @@ L0:
   call void @"global.init.1"()
   call void @"global.init.2"()
   call void @"global.init.3"()
-  call void @"global.init.4"()
   ret void
 }
 

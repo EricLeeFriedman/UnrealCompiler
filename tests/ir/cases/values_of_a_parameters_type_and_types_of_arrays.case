@@ -1,0 +1,37 @@
+// Values written for a parameter or a pack whose type is an earlier parameter, passed on to an "auto" one: of that type. A member
+// template given nullptr for the class's own "A*". typeid of an array and of a function. An object that holds an address as an argument.
+namespace std { class type_info { public: void* p; char* undecorated; char name[1]; }; }
+template <auto... X> struct A { static constexpr int n = sizeof...(X); };
+template <class T, T... V> int packed(A<V...>) { return sizeof(T) * 10 + A<V...>::n; }
+template <class T, T V, T W> int two(A<V, W>) { return sizeof(V); }
+template <class T, T... V> A<V...> make() { return {}; }
+int takes(A<1, 2>) { return 3; }
+void null(A<(int*)nullptr>) {}
+
+struct S {};
+template <class C> struct Of {
+    template <class D> static int at(C* c, D) { return c == nullptr ? sizeof(D) : 0; }
+    template <class D> static int by(int (*f)(C), D) { return f == nullptr ? sizeof(D) : 0; }
+};
+
+int global = 4;
+struct Holds { int* p; int k; };
+template <Holds H> struct HeldBy {};
+int held(HeldBy<Holds{&global, 3}>) { return 7; }
+template <class T> struct Box {};
+int boxed(Box<int* const[3]>, Box<const int[2]>, Box<int S::* const>, Box<int (S::* const)()>) { return 6; }
+
+int length(const std::type_info& t) { int n = 0; while (t.name[n]) ++n; return n; }
+
+int run() {
+    if (packed<char, 'a', 2>({}) != 12) return 1;
+    if (two<short, 1, 2>({}) != 2) return 2;
+    if (takes(make<int, 1, 2>()) != 3) return 3;
+    null({});
+    if (Of<S>::at(nullptr, 'c') != 1 || Of<S>::at(0, 1) != 4) return 4;
+    if (Of<S>::by(nullptr, 'c') != 1) return 5;
+    if (held({}) != 7 || boxed({}, {}, {}, {}) != 6) return 6;
+    if (length(typeid(int[3])) != 8 || length(typeid("abc")) != 8) return 7;
+    if (length(typeid(int(S))) != 13) return 8;
+    return &typeid(const int[2]) == &typeid(int[2]) ? 0 : 9;
+}

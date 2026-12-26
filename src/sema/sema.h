@@ -833,6 +833,7 @@ struct Sema {
                                         //   | where it starts in mangled_text (only one that is found)
     Array<char> mangled_text;
     bool names_constants;           // inside sema_mangle_constant
+    u32 numbers_to_pointers;        // how many times a number that is no null pointer as it is written was not converted to a pointer
     HashMap<u64, u64> static_closures;  // an instance to whether the generator finds it names a lambda or class
                                         //   of one object file alone (names_static_closure in ir_emit.cpp): 1 if
                                         //   so | lambda_functions.count << 1 when that was found

@@ -82,6 +82,8 @@ u32 specialized_member_class(Sema* s, u32 cls, u32 inst);
 QualType enumerator_type(Sema* s, u32 enumeration, u32 inst);
 // Inside a template: what is declared there depends on its parameters.
 bool decl_is_dependent(const Sema* s, u32 decl);
+// "false", "'\0'" or a constant number variable of value 0: a null pointer constant, as clang-cl has it (sema_expr.cpp).
+bool zero_constant(Sema* s, const Node& n);
 // Whether two explicit specializations of one class template have the same arguments (false if not certain).
 bool same_explicit_specialization(Sema* s, u32 a, u32 b);
 // The type written as a type-id in tokens [first, end): decl-specifiers and an abstract declarator.
@@ -423,6 +425,8 @@ bool constant_object_bytes(Sema* s, const Value& object, u8* out, u64 size);
 // the order its bases, members and elements come, and how many there are. Null if `object`
 // is not one kept there.
 const Value* constant_object_slots(const Sema* s, u32 object, u32* length);
+// The variable whose start `pointer`, a slot of such an object, is the address of ("P{&n}"): 0 for any other pointer.
+u32 constant_address_of_variable(const Sema* s, const Value& pointer);
 // The bytes of variable `decl` (of class type `type`, `size` bytes), where constant evaluation
 // makes the object its initializer does: by a constexpr constructor, say. False if it does not.
 bool constant_variable_bytes(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size);
@@ -651,7 +655,8 @@ struct Expr {
                         // + 1, each a reference for one that is not a prvalue (an lvalue's "T&", an
                         // xvalue's "T&&"), 0 for "{}"; 0 if not recorded
     u32 list_deep_elems; // where some initializers are lists that hold something and some are none, "{*k, {0, 0}}", and list_elems
-                        // is 0: the types as there, 0 for a list, then as many numbers, how many each list has; 0 if not recorded
+                        // is 0: the types as there, 0 for a list, then as many numbers, how many each list has, and as many
+                        // types, that of the one initializer of a list of one or 0 (its bit in list_nulls says whether it is a null); 0 if not recorded
     u32 list_row_elems; // where every initializer is a list, "{{1, s}, {2, s}}": the types of what the first
                         // list_row_count of them hold, list_row_size each, as list_elems has them; 0 if
                         // not recorded
@@ -1397,6 +1402,8 @@ struct OverloadResult {
     bool surely_none;  // by resolve_constructor, kind not Chosen: a class that declares constructors, all seen, none
                        // can take the arguments (not for copy-initialization, whose conversion functions
                        // are not looked at here, nor an aggregate made from its members)
+    bool number_to_pointer;  // by constructors_for: some constructor was not taken because an argument is a number, no null pointer
+                             // as it is written, and its parameter a pointer
     bool list_inner;  // with list_element, of "T{{a, b}}": the inner list fills it, not one element made
                       // of it ([over.match.list]: its elements make no E, so T's constructors are
                       // given {a, b} itself)
@@ -1477,6 +1484,10 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
 // Of the constructors `cls` declares from a std::initializer_list alone, the best for `list`, all that is written in
 // braces, [over.match.list]. Chosen, None where none takes it, or Unknown.
 OverloadResult best_list_constructor(Sema* s, QualType cls, const Expr& list, bool copy_init);
+// The braces at `list`, no operand of anything evaluated, as an argument of a call. No type where that is not told.
+Expr list_expr(Sema* s, u32 list, Env env);
+// The constructor of `cls` that "cls{...}" with the braces at `list` calls. Not Chosen where that is not told.
+OverloadResult braced_constructor(Sema* s, QualType cls, u32 list, Env env);
 // resolve_constructor, but with `sure`, Overload::None only where the class's constructors were
 // all seen and none can take the arguments: an answer, not a gap.
 OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure);

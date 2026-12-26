@@ -7233,9 +7233,10 @@ int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands,
         const OverloadResult three = resolve_operator(s, function, kNameOperatorTok + static_cast<u32>(Tok::Spaceship), operands, 2, true);
         const DeclSyntax* written = three.kind == Overload::Chosen && three.decl != 0 ? syntax_or_null(s, three.decl) : nullptr;
         if (three.kind != Overload::None && (written == nullptr || (written->extra & kSyntaxDefaulted))) return -1;
-        // (An operator<=> that the class writes itself hides a base's, but not the operator== that base is given.)
+        // (An operator<=> that the class writes itself hides a base's, but not the operator== that base, or the class by another
+        // operator<=>, is given.)
         for (u32 i = 0; i < 2; ++i) {
-            if (canonical_type(s, operands[i].type).kind == TypeKind::Record && base_given_equality(s, operands[i].type, 0) != 0) return -1;
+            if (canonical_type(s, operands[i].type).kind == TypeKind::Record && base_given_equality(s, operands[i].type, 1) != 0) return -1;
         }
     }
     Temp temp = temp_begin(&s->scratch);
@@ -9802,6 +9803,8 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
     u32 by_template = 0;
     u32 by_template_inst = 0;
     u32 by_template_flags = 0;
+    u32 deleted_template = 0;  // taken only where no other converts to the type
+    u32 deleted_template_inst = 0;
     bool hides = false;
     for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 128; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
@@ -9812,7 +9815,13 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
             // before it: "explicit operator Order()" beside "template <class O> explicit
             // operator O() const = delete".)
             const DeclSyntax* template_syntax = syntax_or_null(s, d.target);
-            if (template_syntax != nullptr && (template_syntax->extra & kSyntaxDeleted)) continue;
+            if (template_syntax != nullptr && (template_syntax->extra & kSyntaxDeleted)) {
+                if (deleted_template == 0 && deduce_conversion(s, x, env, to, &made) == 1 && (explicit_too || !never_implicit(s, d.target, made))) {
+                    deleted_template = d.target;
+                    deleted_template_inst = made;
+                }
+                continue;
+            }
             if (chosen == 0 && deduce_conversion(s, x, env, to, &made) == 1 && (explicit_too || !never_implicit(s, d.target, made))) {
                 // (For an rvalue, not "operator T() &" and for an lvalue, not "operator T() &&",
                 // as the functions that are not templates are chosen: the instance's own type
@@ -9939,7 +9948,8 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
             return found_in_base;
         }
     }
-    return 0;
+    if (deleted_template != 0) *inst = deleted_template_inst;
+    return deleted_template;
 }
 
 const u8 kGivesLRef = 1;

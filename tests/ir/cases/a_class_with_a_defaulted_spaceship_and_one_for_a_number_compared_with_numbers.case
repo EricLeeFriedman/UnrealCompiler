@@ -1,0 +1,24 @@
+// "m == 3" of a class with a defaulted operator<=> of its own kind and another of an int: the class still has the operator==
+// that goes with the defaulted one, so the number is made one of the class; "m < 3" asks the one of an int.
+namespace std {
+struct strong_ordering {
+  signed char v;
+  static const strong_ordering less, equal, greater;
+  constexpr bool operator==(const strong_ordering&) const = default;
+};
+inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0}, strong_ordering::greater{1};
+}  // namespace std
+int made = 0, asked = 0;
+constexpr bool operator<(std::strong_ordering a, int) { return a.v < 0; }
+struct M {
+  int v;
+  M(int x) : v(x) { ++made; }
+  auto operator<=>(const M&) const = default;
+  std::strong_ordering operator<=>(int x) const { ++asked; return v < x ? std::strong_ordering::less : v > x ? std::strong_ordering::greater : std::strong_ordering::equal; }
+};
+int run() {
+  M m(3);
+  int three = 3, four = 4;
+  const int answers = (m == three ? 1 : 0) + (m == four ? 2 : 0) + (three == m ? 4 : 0) + (four != m ? 8 : 0) + (m != three ? 16 : 0) + (m == m ? 32 : 0);
+  return answers + made * 100 + asked * 1000;
+}

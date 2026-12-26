@@ -4283,7 +4283,9 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
         // default. (Not where a guide is written for it, or the class is an alias's: those are not judged.)
         const Decl& td0 = p->decls.data[tmpl];
         const u32* written = p->names.find((u64{td0.scope} << 32) | kNameDeductionGuide);
-        if (written != nullptr && *written != 0) return false;
+        for (u32 g = written != nullptr ? *written : 0; g != 0; g = p->decls.data[g].prev_named) {
+            if (p->decls.data[g].target == td0.name) return false;
+        }
         Deduction none = {};
         deduction_begin(s, &none, tmpl);
         if (none.count == 0 || none.count >= kMaxParams) return false;

@@ -1,0 +1,23 @@
+// A call whose arguments are locals and parameters of a fixed type is settled where the template is written: what is declared
+// after it is not found through their namespaces. One of a type that depends on the template is found at instantiation.
+namespace A {
+struct X { int v = 1; };
+}
+static int g(...) { return 1; }
+
+template <class T>
+static int run(T p, A::X q) {
+    A::X x;
+    const auto c = x;
+    A::X many[] = {x, q};
+    T t = p;
+    int told = g(x) + g(c) * 3 + g(&x) * 9 + g(q) * 27 + g(many[1]) * 81;
+    return told * 100 + g(t) * 3 + g(p);
+}
+
+namespace A {
+static int g(const X&) { return 2; }
+static int g(const X*) { return 2; }
+}
+
+int run() { return run(A::X(), A::X()); }

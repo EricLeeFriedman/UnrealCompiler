@@ -1,0 +1,44 @@
+static unsigned h = 0;
+static void note(int x) { h = h * 131 + static_cast<unsigned>(x) + 1; }
+
+// A copy from an object that is not const runs a part's constructor template that takes it as it is, however plain the
+// bytes around it; and a reference to a base binds to what a conversion function gives an lvalue of a derived class.
+struct L0 {
+    int v = 1;
+    L0() {}
+    template <class T> L0(T&&) requires (sizeof(T) == sizeof(int)) { note(77); }
+};
+struct H1 { L0 m0; H1() = default; H1(H1&) = default; };
+struct H0 { L0 m0[2]; H0() = default; H0(H0&) = default; };
+struct H3 : H1 {};
+struct H5 { H0 h; };
+
+struct C0 { int v0 = 9; };
+struct C1 : C0 {};
+struct C3 {
+    template <class T> operator T() const { note(324); return T(); }
+    operator const C1&() const;
+};
+C3::operator const C1&() const { note(326); static C1 s; return s; }
+void f(const C0& x) { note(x.v0); }
+
+template <class T> void copy() {
+    T a;
+    T b = a;
+    note(1000);
+}
+
+int run() {
+    h = 0;
+    copy<H1>();
+    copy<H0>();
+    copy<H3>();
+    copy<H5>();
+    C3 a3;
+    const C0& x = a3;
+    note(x.v0);
+    f(a3);
+    C0&& r = a3;
+    note(r.v0);
+    return static_cast<int>(h % 100000007);
+}

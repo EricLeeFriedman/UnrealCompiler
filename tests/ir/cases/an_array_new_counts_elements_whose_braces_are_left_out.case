@@ -1,0 +1,14 @@
+typedef unsigned long long u64;
+inline void* operator new[](u64, void* p) noexcept { return p; }
+struct T0 { bool m0; int m1[2]; char m2[2][2]; float m3[3]; };
+alignas(64) static char room[4096];
+static volatile int same = 0;
+
+int run() {
+    int d = same;
+    T0* a = new (room) T0[d + 4]{1, {1, 5}, {}, {5}};
+    int h = a[0].m1[1] * 1000 + static_cast<int>(a[0].m3[0]) * 100 + a[1].m1[0];
+    T0* b = new (room) T0[d + 4]{true, {2, 3}, {}, {}, false, {4}, {}, {}, {true}};
+    h = h * 31 + b[0].m1[0] * 100 + b[1].m1[0] * 10 + b[2].m0;
+    return h;
+}

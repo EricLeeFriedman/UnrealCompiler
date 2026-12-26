@@ -508,6 +508,43 @@ bool decl_is_dependent(const Sema* s, u32 decl) {
     return false;
 }
 
+// Whether the tokens [first, end), but the one at `skip`, name only fundamental types and classes, enums and typedefs of no
+// template, and write no placeholder, which `placeholder` is set for.
+static bool names_fixed_types(Sema* s, u32 first, u32 end, u32 skip, bool* placeholder) {
+    const Parser* p = s->p;
+    for (u32 tok = first; tok < end; ++tok) {
+        if (kw_at(s, tok) == Kw::auto_) *placeholder = true;
+        if (tok == skip || p->toks.data[tok].kind != Tok::Identifier || kw_at(s, tok) != Kw::none) continue;
+        const u32 decl = p->tok_ref.data[tok];
+        if (decl == 0) return false;
+        const DeclKind kind = p->decls.data[decl].kind;
+        if (kind != DeclKind::Class && kind != DeclKind::Enum && kind != DeclKind::Typedef && kind != DeclKind::Namespace) return false;
+        if (decl_is_dependent(s, decl)) return false;
+    }
+    return true;
+}
+
+// Whether a variable or parameter of a template's function has a type that does not depend on the template: the written one
+// names nothing that does, and neither does the initializer that a placeholder or an array of unknown bound takes it from.
+static bool local_of_fixed_type(Sema* s, u32 decl, u32 depth) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var && d.kind != DeclKind::Param) return false;
+    const ScopeKind scope = p->scopes.data[d.scope].kind;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if ((scope != ScopeKind::Function && scope != ScopeKind::Block) || x == nullptr || x->spec_end <= x->spec_first) return false;
+    bool from_initializer = false;
+    if (!names_fixed_types(s, x->spec_first, x->spec_end, d.tok, &from_initializer) ||
+        !names_fixed_types(s, x->decl_first, x->decl_end, d.tok, &from_initializer)) {
+        return false;
+    }
+    for (u32 tok = x->decl_first; tok + 1 < x->decl_end; ++tok) {
+        if (tok_is(s, tok, Tok::LSquare) && tok_is(s, tok + 1, Tok::RSquare)) from_initializer = true;
+    }
+    // (A parameter's initializer is its default argument.)
+    return !from_initializer || (d.kind == DeclKind::Var && d.init != 0 && surely_independent(s, d.init, depth + 1));
+}
+
 // Whether the expression or Type `node` is told not to depend on a template's parameters.
 bool surely_independent(Sema* s, u32 node, u32 depth) {
     const Parser* p = s->p;
@@ -518,20 +555,14 @@ bool surely_independent(Sema* s, u32 node, u32 depth) {
         case NodeKind::Name: {
             if (n.ref == 0) return false;
             const Decl& d = p->decls.data[n.ref];
-            if (d.kind == DeclKind::Enumerator || d.kind == DeclKind::Function || d.kind == DeclKind::Var) return !decl_is_dependent(s, n.ref);
-            return false;
+            if (d.kind == DeclKind::Enumerator || d.kind == DeclKind::Function) return !decl_is_dependent(s, n.ref);
+            if (d.kind == DeclKind::Var && !decl_is_dependent(s, n.ref)) return true;
+            return local_of_fixed_type(s, n.ref, depth);
         }
-        case NodeKind::Type:
-            // (Fundamental types and classes, enums and typedefs of no template.)
-            for (u32 tok = n.tok; tok < n.extra; ++tok) {
-                if (p->toks.data[tok].kind != Tok::Identifier || kw_at(s, tok) != Kw::none) continue;
-                const u32 decl = p->tok_ref.data[tok];
-                if (decl == 0) return false;
-                const DeclKind kind = p->decls.data[decl].kind;
-                if (kind != DeclKind::Class && kind != DeclKind::Enum && kind != DeclKind::Typedef && kind != DeclKind::Namespace) return false;
-                if (decl_is_dependent(s, decl)) return false;
-            }
-            return true;
+        case NodeKind::Type: {
+            bool placeholder = false;
+            return names_fixed_types(s, n.tok, n.extra, 0, &placeholder);
+        }
         case NodeKind::Paren: case NodeKind::Unary: case NodeKind::Postfix: case NodeKind::Binary: case NodeKind::Assign: case NodeKind::Conditional: case NodeKind::Construct:
         case NodeKind::CStyleCast: case NodeKind::NamedCast: case NodeKind::Call: case NodeKind::InitList: case NodeKind::Subscript:
             for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {

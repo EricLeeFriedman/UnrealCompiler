@@ -16953,7 +16953,12 @@ Expr cast_expr(Typer* t, const Node& n) {
         }
     }
     if (n.kind == NodeKind::Construct && value_node != 0 && s->p->nodes.data[value_node].next != 0 && t->body_inst == 0) report_several_values(s, t, type, value_node);
-    if (n.kind == NodeKind::Construct && value_node != 0 && s->p->nodes.data[value_node].next == 0) report_made_by_list(t, type, value_node, true);
+    // ("I({.g = 0})" gives a constructor of I the braces, and does not make the I of them.)
+    const bool given_list = value_node != 0 && tok_is(s, s->p->nodes.data[value_node].tok - 1, Tok::LParen);
+    if (n.kind == NodeKind::Construct && value_node != 0 && s->p->nodes.data[value_node].next == 0 &&
+        !(given_list && c.kind == TypeKind::Record && class_not_aggregate(s, type))) {
+        report_made_by_list(t, type, value_node, true);
+    }
     if (c.kind == TypeKind::LValueRef) return lvalue(canonical(s, c.a));
     if (c.kind == TypeKind::RValueRef) {
         Expr e = lvalue(canonical(s, c.a));

@@ -299,6 +299,20 @@ static bool derives_from(Sema* s, const Type& derived, const Type& base) {
     return !is_base_of(s, Entity{base.a, base.d}, Entity{derived.a, derived.d}, &is, &why, 0) || is;
 }
 
+// In a class template too: a class with no base clause has nothing to override, so "override" there is wrong, and so are
+// "final" on a function that does not say "virtual". (Outside templates check_virtual_function says it.)
+static void check_override_without_base(Sema* s, u32 fn, const DeclSyntax& x) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (d.parent == 0 || p->decls.data[d.parent].kind != DeclKind::Class || (d.flags & kDeclFriend)) return;
+    if (!(x.extra & kSyntaxOverride) && !((x.extra & kSyntaxFinal) && !(x.extra & kSyntaxVirtual))) return;
+    if (!((d.flags & kDeclTemplated) || (p->scopes.data[d.scope].flags & kScopeTemplated))) return;
+    // ("struct S {" and "struct S final {": no base clause.)
+    u32 tok = p->decls.data[d.parent].tok + 1;
+    if (tok_is(s, tok, Tok::Identifier) && tok_is(s, tok + 1, Tok::LBrace)) ++tok;  // ("final")
+    if (tok_is(s, tok, Tok::LBrace)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotVirtual);
+}
+
 // "= 0", "override" and "final" are for a virtual function, one that says so or that overrides one.
 void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
     const Parser* p = s->p;
@@ -966,6 +980,7 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
     }
     const bool in_class = d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class;
     if (in_class) check_member_again(s, decl);
+    if (in_class && d.kind == DeclKind::Function && !p->lang_c) check_override_without_base(s, decl, x);
     if (d.kind == DeclKind::Field && x.extra != 0) check_bit_field(s, decl, x);
     if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || (d.scope != 0 && (p->scopes.data[d.scope].flags & kScopeTemplated)) || decl_is_dependent(s, decl)) return;
     if (d.kind == DeclKind::Param && !param_checked_alone(s, decl)) return;

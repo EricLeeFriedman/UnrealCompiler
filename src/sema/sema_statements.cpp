@@ -16,6 +16,7 @@ struct StatementWalk {
     bool gives_nothing;  // the function returns void, or is a constructor or destructor
     bool builds;         // it is a constructor or destructor
     bool gives_value;    // it returns something else, so "return;" gives too little
+    bool never_void;     // in a template, what it returns is no "void" whatever the arguments are
 };
 
 // The case and default labels of one switch, not those of a switch in it.
@@ -159,7 +160,11 @@ void statements(StatementWalk* w, u32 node, SwitchLabels* labels, bool past, u32
         switch (a.kind) {
             case NodeKind::DeclStmt: past = past || (labels != nullptr && !p->lang_c && declares_what_is_made(s, a)); break;
             case NodeKind::Return:
-                if (p->lang_c || w->t->in_template) break;
+                if (p->lang_c) break;
+                if (w->t->in_template) {
+                    if (a.first == 0 && w->never_void && !pp_in_system_header(p->pp, p->toks.data[a.tok].loc)) sema_report(s, a.tok, DiagSeverity::Error, DiagCode::NoValueReturned);
+                    break;
+                }
                 if (a.first == 0) {
                     // (clang says nothing of this in a system header.)
                     if (w->gives_value && !pp_in_system_header(p->pp, p->toks.data[a.tok].loc)) sema_report(s, a.tok, DiagSeverity::Error, DiagCode::NoValueReturned);
@@ -3220,6 +3225,38 @@ void check_unset_in_defaults(Sema* s, u32 ctor) {
     }
 }
 
+// Whether the type written before a function's name at `name` is no "void" and depends on no template parameter: a keyword
+// of a built-in type but "void", or the name of a class or enumeration declared outside templates, with any "*" and "&"
+// after it. (clang says nothing of a dependent one until the template is instantiated.)
+static bool written_never_void(Sema* s, u32 name) {
+    u32 tok = name;
+    bool indirect = false;
+    for (u32 steps = 0; tok > 0 && steps < 16; ++steps) {
+        const bool star = tok_is(s, tok - 1, Tok::Star) || tok_is(s, tok - 1, Tok::Amp) || tok_is(s, tok - 1, Tok::AmpAmp);
+        if (!star && kw_at(s, tok - 1) != Kw::const_ && kw_at(s, tok - 1) != Kw::volatile_) break;
+        indirect = indirect || star;
+        --tok;
+    }
+    if (tok == 0) return false;
+    --tok;
+    const Kw kw = kw_at(s, tok);
+    if (kw == Kw::void_) return indirect;
+    if (kw == Kw::bool_ || kw == Kw::char_ || kw == Kw::wchar_t_ || kw == Kw::short_ || kw == Kw::int_ || kw == Kw::long_ || kw == Kw::signed_ ||
+        kw == Kw::unsigned_ || kw == Kw::float_ || kw == Kw::double_) return true;
+    const Parser* p = s->p;
+    const u32 named = tok < p->tok_ref.count ? p->tok_ref.data[tok] : 0;
+    if (named == 0 || (tok > 0 && tok_is(s, tok - 1, Tok::ColonColon))) return false;
+    const Decl& d = p->decls.data[named];
+    if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || (p->scopes.data[d.scope].flags & kScopeTemplated)) return false;
+    if (d.kind == DeclKind::Class || d.kind == DeclKind::Enum) return true;
+    // ("size_t", a typedef of what is no "void".)
+    if (d.kind != DeclKind::Typedef) return false;
+    const QualType type = decl_type(s, named, 0);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type t = canonical_type(s, type);
+    return indirect || !(t.kind == TypeKind::Builtin && t.builtin == Builtin::Void);
+}
+
 void check_statement_mistakes(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[decl];
@@ -3239,6 +3276,17 @@ void check_statement_mistakes(Sema* s, u32 decl) {
         w.gives_nothing = r.kind == TypeKind::Builtin && r.builtin == Builtin::Void;
         // ("auto f()" takes its type from what it returns.)
         w.gives_value = !w.gives_nothing && r.kind != TypeKind::None && !has_specifier(s, decl, Kw::auto_) && !has_specifier(s, decl, Kw::decltype_);
+    } else if (t.in_template) {
+        // (A conversion function's type is written before its "(".)
+        u32 name = d.tok;
+        if (d.name == kNameConversion) {
+            name = d.tok + 1;
+            while (name < d.tok + 16 && !tok_is(s, name, Tok::LParen)) ++name;
+        }
+        w.never_void = written_never_void(s, name);
+    } else {
+        // (A conversion to what is not "void" gives it.)
+        w.gives_value = kw_at(s, d.tok + 1) != Kw::void_ || !tok_is(s, d.tok + 2, Tok::LParen);
     }
     statements(&w, d.init, nullptr, false, 0);
     if ((s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnUnreachableCode | kWarnUnreachableJump | kWarnBitfieldEnum) || s->options.warnings_more != 0) && !t.in_template && !p->lang_c && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {

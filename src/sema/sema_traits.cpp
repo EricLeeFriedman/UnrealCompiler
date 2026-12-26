@@ -3395,7 +3395,8 @@ static bool holds_what_never_moves(Sema* s, Entity cls) {
             part = Entity{base.decl, base.inst};
         } else {
             const u32 field = s->field_decls.data[layout->first_field + (i - layout->base_count)];
-            const QualType type = s->p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, layout->inst) : 0;
+            // (An unnamed struct or union is a member as any other is.)
+            const QualType type = s->p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, layout->inst) : type_record(s, tag_key(s, field), layout->inst);
             if (type == 0 || is_unresolved(s, type) || !member_class(s, type, &part)) continue;
             element_type(s, type, &quals);
         }
@@ -3510,7 +3511,7 @@ static bool move_restricted_walk(Sema* s, Entity cls, u32 depth) {
     u32 facts = 0;
     Why why = Why::None;
     if (depth > kClassDepth || !class_facts(s, cls.decl, cls.inst, &facts, &why, 0)) return false;
-    if (facts & (kClassMoveNoCopy | kClassDeletedCopy | kClassDeletedCopyAssign)) return true;
+    if (facts & (kClassMoveNoCopy | kClassDeletedCopy | kClassDeletedCopyAssign | kClassCopyNonConst)) return true;
     if (declares_deleted_move(s, cls, false) || declares_deleted_move(s, cls, true)) return true;
     MoveDeclared declared = {};
     if (!move_declared(s, cls.decl, cls.inst, &declared) || declared.anything) return declared.nobodys;
@@ -3614,15 +3615,14 @@ static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls, bool from_
                 }
                 continue;
             }
-            // (With the member's own qualifiers: a const member is moved as "const T&&". A
-            // mutable one is copied from as it is, the object being const or not.)
+            // (With the member's own qualifiers: a const member is moved as "const T&&". The class's copy takes a
+            // "const C&" only where every member, a mutable one too, can be copied from a const one, [class.copy.ctor]/7.)
             u32 quals = 0;
             element_type(s, type, &quals);
             quals &= kQualMask;
             QualType whole = type_record(s, held.decl, held.inst) | quals;
-            const u32 source_quals = !base && has_specifier(s, c, Kw::mutable_) ? 0u : static_cast<u32>(kQualConst);
             QualType types[2] = {assign ? type_reference(s, whole, false) : whole,
-                                 copying != 0 ? type_reference(s, whole | source_quals, false) : type_reference(s, whole, true)};
+                                 copying != 0 ? type_reference(s, whole | kQualConst, false) : type_reference(s, whole, true)};
             Value one = {};
             if (!trait_value(s, variant ? plain : assign ? Trait::IsAssignable : Trait::IsConstructible, types, 2, &one, &why)) return Answer::Unknown;
             all = one.bits != 0;

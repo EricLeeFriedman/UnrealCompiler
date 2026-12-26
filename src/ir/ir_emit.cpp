@@ -16202,6 +16202,13 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         putf(e->out, "  call void @llvm.va_end.p0(ptr %.*s)\n", S(list.text));
         return v;
     }
+    if (!e->coroutine && ((str_eq(name, str_lit("__builtin_coro_id")) && argc == 4) || (str_eq(name, str_lit("__builtin_coro_alloc")) && argc == 0))) {
+        // (What a coroutine's own frame is asked for by: outside one clang generates nothing for them.)
+        v.type = str_eq(name, str_lit("__builtin_coro_id")) ? type_pointer(s, type_builtin(s, Builtin::Void)) : type_builtin(s, Builtin::Bool);
+        v.scalar = scalar_of(s, v.type);
+        v.text = v.scalar.kind == kPointer ? str_lit("null") : str_lit("false");
+        return v;
+    }
     if ((str_eq(name, str_lit("__builtin_coro_resume")) || str_eq(name, str_lit("__builtin_coro_destroy")) || str_eq(name, str_lit("__builtin_coro_done"))) && argc == 1) {
         // A coroutine's frame resumed, destroyed, or asked whether it is at its final suspend.
         Val frame = rvalue(e, args[0]);

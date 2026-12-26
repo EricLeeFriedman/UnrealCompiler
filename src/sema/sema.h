@@ -1161,7 +1161,7 @@ void sema_destroy(Sema* s);
 // Starts on a parsed translation unit; what an earlier one left is dropped.
 void sema_begin(Sema* s, Parser* p, const SemaOptions& options);
 // Records that the program has diagnostic `code` at token `tok`. One for each (token, code); at
-// most kMaxDiags in all. The tokens are in the parser's table; parse_token_place gives the line.
+// most kMaxDiags errors and as many warnings. The tokens are in the parser's table; parse_token_place gives the line.
 void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code);
 // Whether any declaration in the program has the name `ident` (an identifier), in any scope.
 bool sema_name_is_declared(Sema* s, u32 ident);

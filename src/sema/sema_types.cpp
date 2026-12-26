@@ -804,7 +804,8 @@ void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
     if ((severity == DiagSeverity::Warning || code == DiagCode::NarrowingConversion) && tok < s->p->toks.count && pp_in_system_header(s->p->pp, s->p->toks.data[tok].loc)) return;
     if (severity == DiagSeverity::Warning && ((parse_warnings_off_at(s->p, tok) & warning_bit(code)) || (parse_more_warnings_off_at(s->p, tok) & more_warning_bit(code)))) return;
     if (s->diags.arena == nullptr) s->diags.init(&s->arena);
-    if (s->diags.count >= kMaxDiags) return;
+    // (Counted apart: an error is not lost for the warnings before it.)
+    if ((severity == DiagSeverity::Error ? s->error_count : s->diags.count - s->error_count) >= kMaxDiags) return;
     for (u32 i = 0; i < s->diags.count; ++i) {
         if (s->diags.data[i].tok == tok && s->diags.data[i].code == static_cast<u16>(code)) return;
     }

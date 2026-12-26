@@ -8562,7 +8562,7 @@ Expr builtin_call(Sema* s, u32 tok) {
         const char* name;
         Builtin result;
     };
-    static const Known known[] = {
+    static constexpr Known known[] = {
         {"__debugbreak", Builtin::Void},          {"__builtin_trap", Builtin::Void},
         {"_exception_code", Builtin::ULong},      {"__exception_code", Builtin::ULong},
         {"_abnormal_termination", Builtin::Int},  {"__abnormal_termination", Builtin::Int},
@@ -8661,8 +8661,9 @@ Expr builtin_call(Sema* s, u32 tok) {
         // What std::coroutine_handle is written with: a coroutine's frame resumed, destroyed, asked.
         {"__builtin_coro_resume", Builtin::Void}, {"__builtin_coro_destroy", Builtin::Void}, {"__builtin_coro_done", Builtin::Bool},
     };
-    for (const Known& k : known) {
-        if (text.len == std::strlen(k.name) && std::memcmp(text.data, k.name, text.len) == 0) return prvalue(type_builtin(s, k.result));
+    static constexpr auto lengths = name_lengths(known);
+    for (u32 i = 0; i < sizeof(known) / sizeof(known[0]); ++i) {
+        if (str_eq(text, Str{known[i].name, lengths.of[i]})) return prvalue(type_builtin(s, known[i].result));
     }
     // (Of complex numbers: the conjugate, and the real and imaginary parts.)
     static const char* const complex_parts[] = {"__builtin_conj", "__builtin_creal", "__builtin_cimag"};
@@ -29643,9 +29644,10 @@ static Str attribute_name(Sema* s, u32 tok) {
     return text;
 }
 
-// The token that names the attribute in a declaration's GNU, [[ ]] or __declspec lists, or 0. A
-// parameter's own attributes, in the parentheses after the declared name (at "name"), are not the declaration's.
-static u32 declared_attribute(Sema* s, const DeclSyntax* x, u32 name_tok, Str name) {
+// The tokens that name the `count` attributes `names` in a declaration's GNU, [[ ]] or __declspec lists, the first of each, or 0. False if none is
+// there. A parameter's own attributes, in the parentheses after the declared name (at "name"), are not the declaration's.
+static bool declared_attributes(Sema* s, const DeclSyntax* x, u32 name_tok, const Str* names, u32 count, u32* toks) {
+    bool any = false;
     u32 depth = 0;  // (inside an attribute list: the parentheses and brackets open in it)
     u32 level = 0;  // (how many are open where an attribute's own name stands, not one of its arguments: "enable_if(ok(format), "")")
     for (u32 t = x->spec_first; t < x->decl_end; ++t) {
@@ -29663,11 +29665,20 @@ static u32 declared_attribute(Sema* s, const DeclSyntax* x, u32 name_tok, Str na
             }
             continue;
         }
-        if (tok_is(s, t, Tok::LParen) || tok_is(s, t, Tok::LSquare)) ++depth;
-        else if (tok_is(s, t, Tok::RParen) || tok_is(s, t, Tok::RSquare)) --depth;
-        else if (depth == level && str_eq(attribute_name(s, t), name) && (tok_is(s, t - 1, Tok::LParen) || tok_is(s, t - 1, Tok::LSquare) || tok_is(s, t - 1, Tok::Comma) || tok_is(s, t - 1, Tok::ColonColon))) return t;
+        if (tok_is(s, t, Tok::LParen) || tok_is(s, t, Tok::LSquare)) {
+            ++depth;
+        } else if (tok_is(s, t, Tok::RParen) || tok_is(s, t, Tok::RSquare)) {
+            --depth;
+        } else if (depth == level && (tok_is(s, t - 1, Tok::LParen) || tok_is(s, t - 1, Tok::LSquare) || tok_is(s, t - 1, Tok::Comma) || tok_is(s, t - 1, Tok::ColonColon))) {
+            const Str name = attribute_name(s, t);
+            for (u32 i = 0; i < count; ++i) {
+                if (toks[i] != 0 || !str_eq(name, names[i])) continue;
+                toks[i] = t;
+                any = true;
+            }
+        }
     }
-    return 0;
+    return any;
 }
 
 static u32 attribute_arguments(Sema* s, u32 tok) {
@@ -29870,20 +29881,25 @@ static void check_attribute_subjects(Sema* s, u32 decl) {
     if ((d.kind != DeclKind::Var && d.kind != DeclKind::Function) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclLambda))) return;
     const DeclSyntax* x = syntax_or_null(s, decl);
     if (x == nullptr || x->decl_end > p->toks.count) return;
+    enum : u32 { kWeak, kSelectany, kConstructor, kDestructor, kFormat, kGnuInline, kAllocAlign, kAllocSize, kFormatArg, kNonnull, kLooked };
+    static constexpr Str kNames[kLooked] = {str_lit("weak"),       str_lit("selectany"),   str_lit("constructor"), str_lit("destructor"), str_lit("format"),
+                                            str_lit("gnu_inline"), str_lit("alloc_align"), str_lit("alloc_size"),  str_lit("format_arg"), str_lit("nonnull")};
+    u32 written[kLooked] = {};
+    if (!declared_attributes(s, x, d.tok, kNames, kLooked, written)) return;
     ScopeKind scope = p->scopes.data[d.scope].kind;
     bool file_static = scope == ScopeKind::Namespace && declared_static(s, x);
-    u32 weak = declared_attribute(s, x, d.tok, str_lit("weak"));
+    const u32 weak = written[kWeak];
     if (weak != 0 && file_static) sema_report(s, weak, DiagSeverity::Error, DiagCode::AttributeNeedsExternalName);
-    u32 selectany = declared_attribute(s, x, d.tok, str_lit("selectany"));
+    const u32 selectany = written[kSelectany];
     if (selectany != 0 && (file_static || d.kind == DeclKind::Function)) sema_report(s, selectany, DiagSeverity::Error, DiagCode::AttributeNeedsExternalName);
 
     if (d.kind != DeclKind::Function) return;
     // (Counts that are only judged on a function: on anything else clang warns and drops the attribute.)
-    static constexpr Str kCounted[] = {str_lit("constructor"), str_lit("destructor"), str_lit("format"), str_lit("gnu_inline")};
+    static constexpr u32 kCounted[] = {kConstructor, kDestructor, kFormat, kGnuInline};
     static constexpr u32 kLeast[] = {0, 0, 3, 0};
     static constexpr u32 kMost[] = {1, 1, 3, 0};
     for (u32 i = 0; i < sizeof(kCounted) / sizeof(kCounted[0]); ++i) {
-        u32 attribute = declared_attribute(s, x, d.tok, kCounted[i]);
+        const u32 attribute = written[kCounted[i]];
         if (attribute == 0) continue;
         u32 count = attribute_arguments(s, attribute);
         if (count < kLeast[i] || count > kMost[i]) sema_report(s, attribute, DiagSeverity::Error, DiagCode::AttributeArgumentCount);
@@ -29895,9 +29911,9 @@ static void check_attribute_subjects(Sema* s, u32 decl) {
     if (f.kind != TypeKind::Function || (f.flags & (kTypeNoProto | kTypeUnresolvedPart))) return;
     // (A member function that is not static counts "this" as its first parameter.)
     u64 parameters = f.c + (scope == ScopeKind::Class && !declared_static(s, x) ? 1u : 0u);
-    static constexpr Str kIndexed[] = {str_lit("alloc_align"), str_lit("alloc_size"), str_lit("format"), str_lit("format_arg"), str_lit("nonnull")};
+    static constexpr u32 kIndexed[] = {kAllocAlign, kAllocSize, kFormat, kFormatArg, kNonnull};
     for (u32 i = 0; i < sizeof(kIndexed) / sizeof(kIndexed[0]); ++i) {
-        u32 attribute = declared_attribute(s, x, d.tok, kIndexed[i]);
+        const u32 attribute = written[kIndexed[i]];
         if (attribute == 0) continue;
         // (Where the function returns no pointer, clang drops the two "alloc" attributes with a warning
         // and reads no index.)
@@ -29905,8 +29921,8 @@ static void check_attribute_subjects(Sema* s, u32 decl) {
             const TypeKind returns = canonical_type(s, f.a).kind;
             if (returns != TypeKind::Pointer && returns != TypeKind::LValueRef && returns != TypeKind::RValueRef) continue;
         }
-        bool format = str_eq(kIndexed[i], str_lit("format"));
-        bool nonnull = str_eq(kIndexed[i], str_lit("nonnull"));
+        const bool format = kIndexed[i] == kFormat;
+        const bool nonnull = kIndexed[i] == kNonnull;
         for (u32 n = format ? 1 : 0; n < 16; ++n) {
             u64 index = 0;
             u32 tok = attribute_number(s, attribute, n, &index);

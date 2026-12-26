@@ -118,7 +118,9 @@ namespace {
 
 bool text_is(const Sema* s, u32 tok, const char* text) {
     const PpToken& t = tok_at(s, tok);
-    return t.kind == Tok::Identifier && str_eq(ident_text(s, t.ident), str_from_cstr(text));
+    if (t.kind != Tok::Identifier) return false;
+    const Str name = ident_text(s, t.ident);
+    return name.len != 0 && name.data[0] == text[0] && str_eq(name, str_from_cstr(text));
 }
 
 bool is_name_token(const PpToken& t) { return t.kind == Tok::Identifier && t.reserved == 0; }
@@ -358,7 +360,7 @@ static u32 gnu_attribute_in(Sema* s, u32 first, u32 end, Str word) {
 }
 
 // The words sema_writes_gnu_attribute answers for by looking, a bit each in Sema::gnu_words.
-static const char* const kGnuWords[] = {"weak", "internal_linkage", "section", "sysv_abi", "naked", "mode", "noinline", "always_inline", "optnone"};
+static constexpr Str kGnuWords[] = {str_lit("weak"), str_lit("internal_linkage"), str_lit("section"), str_lit("sysv_abi"), str_lit("naked"), str_lit("mode"), str_lit("noinline"), str_lit("always_inline"), str_lit("optnone")};
 constexpr u32 kGnuWordCount = sizeof(kGnuWords) / sizeof(kGnuWords[0]);
 
 u32 gnu_words_written(Sema* s) {
@@ -377,7 +379,7 @@ u32 gnu_words_written(Sema* s) {
             else if (depth == 2 && t.kind == Tok::Identifier) {
                 Str name = ident_text(s, t.ident);
                 for (u32 k = 0; k < kGnuWordCount; ++k) {
-                    if (attribute_spells(name, str_from_cstr(kGnuWords[k]))) s->gnu_words |= 1u << k;
+                    if (attribute_spells(name, kGnuWords[k])) s->gnu_words |= 1u << k;
                 }
             }
         }
@@ -387,7 +389,7 @@ u32 gnu_words_written(Sema* s) {
 
 bool sema_writes_gnu_attribute(Sema* s, Str word) {
     u32 at = 0;
-    while (at < kGnuWordCount && !str_eq(word, str_from_cstr(kGnuWords[at]))) ++at;
+    while (at < kGnuWordCount && !str_eq(word, kGnuWords[at])) ++at;
     if (at == kGnuWordCount) return true;
     return (gnu_words_written(s) & (1u << at)) != 0;
 }

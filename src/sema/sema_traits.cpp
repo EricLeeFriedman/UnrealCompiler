@@ -1459,6 +1459,7 @@ bool base_conversion_barred(Sema* s, Entity derived, Entity base) {
 }
 
 namespace {
+Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, bool object, u32 depth, bool as_base, u32 holder = 0);
 static bool chosen_deleted(Sema* s, u32 fn);
 static Answer converts(Sema* s, QualType from, QualType to, Why* why);
 
@@ -1865,14 +1866,22 @@ bool assigned_from(Sema* s, QualType cls, QualType given, QualType* from, bool* 
     return true;
 }
 
+static bool chosen_deleted(Sema* s, u32 fn);
+static bool chosen_unusable(Sema* s, u32 fn, QualType cls);
+
+// Whether an object that an implicit conversion of a `source` makes is assigned to a `cls`, as an rvalue of the class is: the copy of it may be
+// deleted ("struct N { N(int); N(const N&) = delete; }"), its assignment not. No only where the object is made and cannot be assigned.
+static Answer assigned_as_made(Sema* s, QualType cls, QualType source) {
+    Why why = Why::None;
+    if (converts(s, source, cls, &why) != Answer::Yes) return Answer::Unknown;
+    return class_assignable(s, cls, 0, true, false, 0, false);
+}
+
 // Whether an lvalue of class `cls` (canonical), or with `rvalue` an xvalue, can be assigned a
 // value of the type `source`, which is no class (or with `rvalue`, an unrelated one): Yes where
 // an operator= the class declares takes it; No where none does and nothing else could (no
 // constructor but the copy, the move and the default one). Its operator= templates, and for an
 // xvalue all of them, as overload resolution chooses.
-static bool chosen_deleted(Sema* s, u32 fn);
-static bool chosen_unusable(Sema* s, u32 fn, QualType cls);
-
 Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalue, Why* why) {
     const Parser* p = s->p;
     // (A const object, "const_cast<const iter_reference_t<It>&&>(*o) = v": by the operator= that
@@ -1947,25 +1956,18 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalu
             bool declares_own = false;
             bool can_move = false;
             bool declares_templates = false;
-            u32 facts = 0;
-            if (assignment_members(s, cls, &declares_own, &can_move, &declares_templates) && !declares_own && class_facts(s, c.a, c.d, &facts, why, 0) &&
-                !(facts & (kClassUnknown | kClassDeletedCopy | kClassReferenceOrConst | kClassMoveNoCopyAssign)) && converts(s, source, cls, why) == Answer::Yes) {
-                return Answer::Yes;
-            }
+            if (assignment_members(s, cls, &declares_own, &can_move, &declares_templates) && !declares_own && assigned_as_made(s, cls, source) == Answer::Yes) return Answer::Yes;
         }
         // (Of a const object, none: the assignments a class is given are not const.)
         if (r.kind == Overload::None && (quals & kQualConst) && !unknown) return Answer::No;
     }
     if (unknown) return Answer::Unknown;
-    if (!foreign && !templates) {
-        // Only the copy and move assignments, its own or the ones it is given: they take an object
-        // made from the value, by a constructor that is not explicit ("optional<W> = 42" asks
-        // "W& = const int&").
-        u32 facts = 0;
-        if (class_facts(s, c.a, c.d, &facts, why, 0) && !(facts & (kClassUnknown | kClassDeletedCopy | kClassReferenceOrConst | kClassMoveNoCopyAssign)) &&
-            converts(s, source, cls, why) == Answer::Yes) {
-            return Answer::Yes;
-        }
+    if (!templates && (quals & kQualConst)) return Answer::No;  // (It declares none, and what it is given assigns to no const object.)
+    if (!templates && quals == 0) {
+        // Only the copy and move assignments, its own or the ones it is given, take it: an object made from the value, by a constructor
+        // that is not explicit ("optional<W> = 42" asks "W& = const int&").
+        const Answer made = assigned_as_made(s, cls, source);
+        if (made != Answer::Unknown) return made;
     }
     // (A constructor that takes the value would make an object to assign from.)
     const u32* constructors = p->names.find((u64{scope} << 32) | kNameConstructor);
@@ -2017,8 +2019,6 @@ static bool chosen_unusable(Sema* s, u32 fn, QualType cls) {
 static bool assignment_refused(Sema* s, const OverloadResult& r, const Expr& value, QualType cls) {
     return chosen_unusable(s, r.decl, cls) || by_value_copy_impossible(s, r, &value, 1, 0);
 }
-
-Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, bool object, u32 depth, bool as_base, u32 holder = 0);
 
 // Whether class `cls` (canonical) declares an operator= that is a template or brought in from a base, which may take an object of the
 // class better than the one it is given does.
@@ -2570,8 +2570,7 @@ Answer assignable_by_conversion(Sema* s, QualType cls, QualType source) {
         if (assignment_members(s, cls, &declares, &can_move, &templates) && !declares) {
             if (class_made_two_ways(s, operands[1], type_reference(s, cls | kQualConst, false))) return Answer::No;
             if (expr_converts(s, operands[1], cls) == 1) return class_assignable(s, cls, 0, true, false, 0, false) == Answer::Yes ? Answer::Yes : Answer::Unknown;
-            if (class_facts(s, c.a, c.d, &facts, &why, 0) && !(facts & (kClassUnknown | kClassDeletedCopy | kClassReferenceOrConst | kClassMoveNoCopyAssign)) &&
-                converts(s, source, cls, &why) == Answer::No) {
+            if (class_facts(s, c.a, c.d, &facts, &why, 0) && !(facts & kClassUnknown) && converts(s, source, cls, &why) == Answer::No) {
                 return Answer::No;
             }
         }

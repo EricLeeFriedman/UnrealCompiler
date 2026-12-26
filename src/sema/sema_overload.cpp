@@ -2477,11 +2477,27 @@ static bool starts_aggregate(Sema* s, const Expr& item, QualType type) {
     return true;
 }
 
+// Whether the one initializer of a list starts the first base of aggregate `cls`, itself an aggregate, without braces of its own: "{1}" for a
+// "struct D : S { }" of a "struct S { int m; }".
+static bool starts_base(Sema* s, const Expr& item, QualType cls) {
+    for (u32 depth = 0; depth < 8 && class_is_aggregate(s, cls); ++depth) {
+        const Type c = canonical_type(s, cls);
+        Why why = Why::None;
+        const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+        if (layout == nullptr) return false;
+        if (layout->base_count == 0) return depth != 0 && layout->field_count != 0 && starts_aggregate(s, item, cls);
+        const BasePlace& base = s->bases.data[layout->first_base];
+        cls = type_record(s, base.decl, base.inst);
+    }
+    return false;
+}
+
 // Asked of its validity, "f<T>({std::declval<U>()})": whether the constructor that makes the parameter's class from the list's one
 // initializer is deleted, or not there. The list is still converted to it, and the call is then ill-formed.
 static bool list_not_constructed(Sema* s, const Expr& arg, QualType target, bool is_ref) {
     if (s->unevaluated == 0 || s->copy_probe != 0 || arg.list_count != 1 || arg.list_inner != 0 || arg.designated != 0 || is_ref || arg.type == 0 || is_unresolved(s, arg.type)) return false;
     if (canonical_type(s, arg.type).builtin == Builtin::Void || canonical_type(s, target).kind != TypeKind::Record) return false;
+    if (starts_base(s, list_element(s, arg), target & ~kQualMask)) return false;
     ++s->copy_probe;
     const Expr element = list_element(s, arg);
     bool none = class_constructible_from(s, target & ~kQualMask, element) == 0;
@@ -3226,7 +3242,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             element.category = kLvalue;
             if (constructors_for(s, target, &element, 1, true, true, true).kind == Overload::None) {
                 element.category = kPrvalue;
-                if (constructors_for(s, target, &element, 1, true, true, true).kind == Overload::None) return conv_of(Rank::None);
+                if (constructors_for(s, target, &element, 1, true, true, true).kind == Overload::None && !starts_base(s, element, target & ~kQualMask)) return conv_of(Rank::None);
             }
         }
         if (arg.list_count == 1 && arg.list_inner != 0) {

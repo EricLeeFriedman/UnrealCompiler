@@ -4099,7 +4099,7 @@ bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args
         // (An xvalue is moved, not copied: the class's constructors say.)
         bool impossible = (args[i].category != kXvalue && class_copy_deleted_by_members(s, pc.a, pc.d) && !copied_from_non_const(s, param & ~kQualMask, args[i])) || class_constructible_from(s, object, args[i]) == 0;
         // (That is direct-initialization: an explicit constructor may be the one that cannot make it, and is none here.)
-        if (impossible && !of_itself && args[i].category == kLvalue) {
+        if (impossible && !of_itself) {
             const OverloadResult copied = resolve_constructor(s, object, &args[i], 1, true, false);
             const OverloadResult direct = resolve_constructor(s, object, &args[i], 1, false, false);
             impossible = copied.kind != Overload::Chosen || direct.kind != Overload::Chosen || (copied.decl == direct.decl && copied.inst == direct.inst) || by_value_copy_impossible(s, copied, &args[i], 1, user);

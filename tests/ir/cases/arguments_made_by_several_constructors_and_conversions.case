@@ -1,0 +1,62 @@
+// Overloads told apart by what makes a class of the argument: calls chosen as clang chooses them, and requires-expressions of them.
+template<class T> T&& dv() noexcept;
+namespace a { struct C1; struct C0 { C0(const C0&); explicit C0(C1); }; struct C1 : C0 { C1(const C1&); operator int() const; };
+char (&f(C0, long))[1]; template<class A> constexpr int w() { if constexpr(requires{ f(dv<A>(), 1); }) return 1; else return 0; }
+int v[] = { w<C1>(), w<const C1&>(), w<C1&>() }; }
+namespace a1 { struct C1; struct C0 { C0(const C0&); explicit C0(C1); }; struct C1 : C0 { template <class T> C1(T&&); };
+char (&f(C0, long))[1]; template<class A> constexpr int w() { if constexpr(requires{ f(dv<A>(), 1); }) return 1; else return 0; }
+int v[] = { w<C1>(), w<const C1&>(), w<C1&>() }; }
+namespace b { struct C3; struct C1 { C1(const C1&); explicit C1(C3); }; struct C2 : C1 { C2(const C2&); using C1::C1; }; struct C3 : C2 { C3(C3&&); };
+char (&f(C2))[1]; template<class A> constexpr int w() { if constexpr(requires{ f(dv<A>()); }) return 1; else return 0; }
+int v[] = { w<C3>(), w<const C3&>(), w<C3&>(), w<const C3>() }; }
+namespace c { struct C3; struct C2 { explicit operator C3() const; }; struct C3 { template<class T> C3(T&&); C3(int); };
+char (&f(const C3&))[1]; template<class A> constexpr int w() { if constexpr(requires{ f(dv<A>()); }) return 1; else return 0; }
+int v[] = { w<C2>(), w<const C2&>(), w<C2&>(), w<const C2>() }; }
+namespace c2 { struct C3; struct C2 { explicit operator C3() const; }; struct B { template <class T> B(T&&); }; struct C3 : B { using B::B; template<class T> C3(T&&); C3(int); };
+char (&f(const C3&))[1]; template<class A> constexpr int w() { if constexpr(requires{ f(dv<A>()); }) return 1; else return 0; }
+int v[] = { w<C2>(), w<const C2&>(), w<C2&>(), w<const C2>() }; }
+namespace kb { struct C3; struct C2 { C2(const C2&); explicit C2(C3); }; struct C3 : C2 { C3(C3&&); };
+char (&f(C2))[1]; template<class A> constexpr int w() { if constexpr(requires{ f(dv<A>()); }) return 1; else return 0; }
+int v[] = { w<C3>(), w<const C3&>(), w<C3&>(), w<const C3>() }; }
+namespace kb1 { struct C3; struct C2 { C2(const C2&); }; struct C3 : C2 { C3(C3&&); };
+char (&f(C2))[1]; template<class A> constexpr int w() { if constexpr(requires{ f(dv<A>()); }) return 1; else return 0; }
+int v[] = { w<C3>(), w<const C3&>(), w<C3&>(), w<const C3>() }; }
+namespace ka { struct C1; struct C0 { C0(const C0&); C0(C0&&); explicit C0(C1); }; struct C1 : C0 { C1(const C1&); explicit C1(int); template <class T> C1(T&&); using C0::C0; operator const char*() &&; operator int() const; };
+char (&f(C0, long))[1]; char (&f(C0&, long))[2]; template<class A> constexpr int w() { if constexpr(requires{ f(dv<A>(), 1); }) return 1; else return 0; }
+int v[] = { w<C1>(), w<const C1&>(), w<C1&>(), w<const C1>() }; }
+namespace k2 {
+struct C2 { template<class T> C2(T); operator void*() &; operator const struct C3&(); };
+struct C1 { C1(); C1(C2&); C1(int); };
+struct C3 : C1 { C3(); C3(const C3&); C3(C2&); };
+char (&f1(C1&&))[1];
+char (&f2(C1&&))[1]; char (&f2(C2&&))[2]; 
+char (&f3(C1&&))[1]; char (&f3(C3&))[2]; 
+template<class A> constexpr int w1() { if constexpr(requires{ f1(dv<A>()); }) return 1; else return 0; }
+template<class A> constexpr int w2() { if constexpr(requires{ f2(dv<A>()); }) return 1; else return 0; }
+template<class A> constexpr int w3() { if constexpr(requires{ f3(dv<A>()); }) return 1; else return 0; }
+template<class A> auto x1(int) -> decltype(f1(dv<A>()));
+int v[] = { w1<C2&>(), w2<C2&>(), w3<C2&>(), requires(C2& c){ f1(c); }, sizeof(x1<C2&>(0)) };
+}
+namespace k9 {
+struct C2 {};
+struct C1 { template<class T> C1(T&&); };
+struct C3 : C1 { template<class T> C3(T&&); };
+struct C3i : C1 { template<class T> C3i(T&&); using C1::C1; };
+struct X2 { explicit operator C3(); };
+struct X3 { operator int() &&; };
+struct C4 { template<class T> C4(T&&); C4(double); };
+struct C5 { template<class T> C5(T&&); operator double() const; };
+char(&g1(const C3&, int))[1]; char(&g1(C1&&, long))[3];
+char(&g2(const C3i&, int))[1]; char(&g2(C1&&, long))[3];
+char(&g3(const C3&, int))[1]; char(&g3(C4&&, long))[3];
+char(&g4(const C5&, int))[1]; char(&g4(C4&&, long))[3];
+int s1 = sizeof(g1(dv<const C2&>(), 1));
+int s2 = sizeof(g2(dv<const C2&>(), 1));
+int s3 = sizeof(g1(dv<const X2&>(), 1));
+int s4 = sizeof(g1(dv<const X3&>(), 1));
+int s5 = sizeof(g3(dv<const C2&>(), 1));
+int s6 = sizeof(g4(dv<const C2&>(), 1));
+}
+int run() {
+    return a::v[0] == 1 && a::v[1] == 1 && a::v[2] == 1 && a1::v[0] == 1 && a1::v[1] == 1 && a1::v[2] == 1 && b::v[0] == 1 && b::v[1] == 1 && b::v[2] == 1 && b::v[3] == 1 && c::v[0] == 1 && c::v[1] == 1 && c::v[2] == 1 && c::v[3] == 1 && c2::v[0] == 1 && c2::v[1] == 1 && c2::v[2] == 1 && c2::v[3] == 1 && kb::v[0] == 1 && kb::v[1] == 1 && kb::v[2] == 1 && kb::v[3] == 1 && kb1::v[0] == 1 && kb1::v[1] == 1 && kb1::v[2] == 1 && kb1::v[3] == 1 && ka::v[0] == 1 && ka::v[1] == 1 && ka::v[2] == 0 && ka::v[3] == 1 && k2::v[0] == 1 && k2::v[1] == 1 && k2::v[2] == 1 && k2::v[3] == 1 && k2::v[4] == 1 && k9::s1 == 1 && k9::s2 == 1 && k9::s3 == 1 && k9::s4 == 1 && k9::s5 == 1 && k9::s6 == 1 ? 0 : 1;
+}

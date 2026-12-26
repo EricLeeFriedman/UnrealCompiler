@@ -1145,6 +1145,11 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
                 *pick_fn = *pick_fn == 0 && c.rank != Rank::Unknown ? x : ~0u;
                 *pick = c;
                 *pick_target = canonical(s, target);
+            } else if (p->decls.data[*pick_fn].scope == d.scope) {
+                // (The one that binds the object better: another conversion of it is through that one too.)
+                const Type one = canonical_type(s, decl_type_written(s, x));
+                const Type other = canonical_type(s, decl_type_written(s, *pick_fn));
+                if (one.kind == TypeKind::Function && other.kind == TypeKind::Function && compare_object(object_flags(s, x, one), object_flags(s, *pick_fn, other)) < 0) *pick_fn = x;
             }
         }
     }
@@ -4135,16 +4140,28 @@ static QualType made_by_constructor_of(Sema* s, const Expr& arg, QualType param)
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
-    if (to.kind != TypeKind::Record || !class_pattern(s, to.a, to.d, &def, &env, &why) || inherits_constructors(s, def)) return 0;
+    if (to.kind != TypeKind::Record || !class_pattern(s, to.a, to.d, &def, &env, &why)) return 0;
     if (from.kind == TypeKind::Record) {
         ConversionFound found[kConversionsKept] = {};
         u32 count = 0;
         if (!all_conversion_functions(s, Entity{from.a, from.d}, false, found, &count)) return 0;
         for (u32 i = 0; i < count; ++i) {
+            if (found[i].is_explicit) continue;
             const Type gives = canonical_type(s, found[i].target);
             const Type given = gives.kind == TypeKind::LValueRef || gives.kind == TypeKind::RValueRef ? canonical_type(s, gives.a) : gives;
             if (given.kind == TypeKind::Record && ((given.a == to.a && given.d == to.d) || base_distance(s, Entity{given.a, given.d}, Entity{to.a, to.d}, 0) != -1)) return 0;
         }
+    }
+    if (inherits_constructors(s, def)) {
+        // (Its own, where that is the one chosen.)
+        if (s->makers_judged) {
+            ++s->copied_cut;  // (not told within)
+            return 0;
+        }
+        s->makers_judged = true;
+        const OverloadResult made = resolve_constructor(s, held & ~kQualMask, &arg, 1, true, false);
+        s->makers_judged = false;
+        if (made.kind != Overload::Chosen || made.decl == 0 || s->p->decls.data[made.decl].scope != s->p->decls.data[def].own_scope) return 0;
     }
     return held & ~kQualMask;
 }
@@ -5579,7 +5596,8 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
     const int order = compare_candidates_as_functions(s, a, b);
     if (order == 0 && a.rewritten != b.rewritten && converted_alike(a, b)) return a.rewritten ? 1 : -1;
     if (order != 0) return order;
-    // (A conversion function beside a constructor the class inherits: as beside any that is not its own, in clang-cl.)
+    // (A conversion function beside a constructor the class inherits: as beside any that is not its own, in clang-cl. Not where both are templates.)
+    if (a.implicit != b.implicit && a.is_template && b.is_template && (a.implicit == kImplicitConversion || b.implicit == kImplicitConversion)) return 0;
     if ((a.implicit == kImplicitConversion && b.inherited) || (b.implicit == kImplicitConversion && a.inherited)) return b.inherited ? -1 : 1;
     return inheriting_constructor_order(s, a, b);
 }
@@ -5906,13 +5924,31 @@ static bool functions_tied(Sema* s, const Candidate& a, const Candidate& b) {
     return tied;
 }
 
+// Whether a conversion function that gives an object of a class and a constructor of the class, or another such function, take an object of
+// another class alike, "X::operator Y()" beside "Y(X&&)": neither is better, where both are templates or neither is.
+static bool function_and_maker_tied(Sema* s, const Candidate& a, const Candidate& b) {
+    const auto taken = [](const Candidate& c) {
+        return (c.implicit == kImplicitConversion || (c.implicit == kImplicitNone && c.decl != 0)) && !c.loses_ties && c.conv_count == 1 && c.conv[0].rank == Rank::Exact;
+    };
+    if (!taken(a) || !taken(b) || a.is_template != b.is_template || compare_conv(a.conv[0], b.conv[0]) != 0) return false;
+    if (a.implicit != b.implicit) return true;
+    if (a.implicit != kImplicitConversion || a.is_template) return false;
+    QualType gives[2] = {conversion_target(s, a.decl, a.inst), conversion_target(s, b.decl, b.inst)};
+    for (QualType& given : gives) {
+        if (given == 0 || is_unresolved(s, given)) return false;
+        const Type refers = canonical_type(s, given);
+        given = canonical(s, refers.kind == TypeKind::LValueRef || refers.kind == TypeKind::RValueRef ? refers.a : given) & ~kQualMask;
+    }
+    return gives[0] == gives[1];
+}
+
 // Whether of two candidates neither is certainly better than the other.
 static bool surely_tied(Sema* s, const Candidate& a, const Candidate& b) {
     // (The copy and the move a class is given, each from what one of several conversion functions gives.)
     const auto given = [](const Candidate& c) {
         return (c.implicit == kImplicitCopy || c.implicit == kImplicitMove) && c.conv_count == 1 && c.conv[0].rank == Rank::User && c.conv[0].user_several;
     };
-    return compare_candidates(s, a, b) == 0 && ((given(a) && given(b)) || templates_tied(s, a, b) || functions_tied(s, a, b) || better_crosswise(a, b));
+    return compare_candidates(s, a, b) == 0 && ((given(a) && given(b)) || templates_tied(s, a, b) || functions_tied(s, a, b) || function_and_maker_tied(s, a, b) || better_crosswise(a, b));
 }
 
 OverloadResult choose(Set* set) {
@@ -6068,22 +6104,6 @@ OverloadResult choose(Set* set) {
             each_tied = tied;
         }
         if (each_tied) out.surely_ambiguous = true;
-        two = two && found == 2;
-        for (u32 i = 0; i < set->list.count && two; ++i) {
-            if (i == pair[0] || i == pair[1] || set->list.data[i].state != kViable) continue;
-            two = compare_candidates(s, set->list.data[pair[0]], set->list.data[i]) < 0 && compare_candidates(s, set->list.data[pair[1]], set->list.data[i]) < 0;
-        }
-        const Candidate& a = set->list.data[pair[0]];
-        const Candidate& b = set->list.data[pair[1]];
-        // (Or a constructor and a conversion function that take an object of another class alike, "Y(X&&)" and "X::operator Y()": neither is
-        // better, where both are templates or neither is.)
-        const Candidate& maker = a.implicit == kImplicitConversion ? b : a;
-        const Candidate& function = a.implicit == kImplicitConversion ? a : b;
-        if (two && function.implicit == kImplicitConversion && !function.loses_ties && maker.implicit == kImplicitNone && maker.decl != 0 && !maker.inherited &&
-            maker.is_template == function.is_template && maker.conv_count == 1 && function.conv_count == 1 && maker.conv[0].rank == Rank::Exact &&
-            function.conv[0].rank == Rank::Exact && compare_conv(maker.conv[0], function.conv[0]) == 0) {
-            out.surely_ambiguous = true;
-        }
     }
     // (Not where one is the best and only its result is not known yet: "auto size()" beside "auto size() const".)
     if (maybe == 0 && viable > 1 && best == ~0u && !out.surely_ambiguous) {
@@ -10047,11 +10067,12 @@ bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct
             if (given.type == 0) return false;
             binds = binds || ((canonical(s, given.type) ^ held) & ~kQualMask) == 0;
         }
-        if (binds ? wanted.kind != TypeKind::LValueRef : wanted.kind == TypeKind::LValueRef && (qt_quals(held) & (kQualConst | kQualVolatile)) != kQualConst) return false;
+        if (!binds && wanted.kind == TypeKind::LValueRef && (qt_quals(held) & (kQualConst | kQualVolatile)) != kQualConst) return false;
         if (!binds) to = held & ~kQualMask;
     }
     Conv after[kConversionsKept] = {};
     u32 kept = 0;
+    u32 lvalues = 0;  // of those a reference is bound by
     for (u32 i = 0; i < count; ++i) {
         const ConversionFound one = found[i];
         if (!takes_object(one, quals, object.category)) continue;
@@ -10065,11 +10086,17 @@ bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct
         if (one.is_explicit && !(direct && (canonical(s, given.type) & ~kQualMask) == (canonical(s, to) & ~kQualMask))) continue;
         Conv conv = {};
         if (binds) {
-            // (A reference: told where each that could be meant gives an lvalue of its type.)
+            // (A reference: told where each that could be meant gives an lvalue of its type, or each an rvalue of it.)
             conv = convert_value(s, given, canonical(s, wanted.a) & ~kQualMask, false, false, 1);
             if (conv.rank == Rank::None) continue;
             const Type reference = canonical_type(s, one.target);
-            if (reference.kind != TypeKind::LValueRef || canonical(s, reference.a) != (canonical(s, wanted.a) & ~kQualMask)) return false;
+            const bool refers_too = reference.kind == TypeKind::LValueRef || reference.kind == TypeKind::RValueRef;
+            const QualType gives = canonical(s, refers_too ? reference.a : one.target);
+            const QualType held = canonical(s, wanted.a);
+            if (((gives ^ held) & ~kQualMask) != 0) continue;  // (not what it is bound to where another gives that)
+            if (refers_too && (qt_quals(gives) & ~qt_quals(held)) != 0) return false;
+            lvalues += reference.kind == TypeKind::LValueRef;
+            if (lvalues != (wanted.kind == TypeKind::LValueRef && reference.kind == TypeKind::LValueRef ? kept + 1 : 0)) return false;
         } else {
             conv = convert_value(s, given, to, false, direct, 1);
         }
@@ -10483,7 +10510,7 @@ bool class_made_two_ways(Sema* s, const Expr& object, QualType to) {
     }
     if (only == nullptr) return false;
     const OverloadResult r = resolve_constructor(s, canonical(s, to) & ~kQualMask, &object, 1, true, false);
-    if (r.kind != Overload::Chosen && r.weighed && r.why == kWhyAmbiguous && r.surely_ambiguous) return true;
+    if (!binds && r.kind != Overload::Chosen && r.weighed && r.why == kWhyAmbiguous && r.surely_ambiguous) return true;
     if (r.kind != Overload::Chosen || r.decl == 0 || r.implicit != kImplicitNone || r.inst != made.d || (p->decls.data[r.decl].flags & kDeclTemplated)) return false;
     const QualType type = decl_type(s, r.decl, r.inst);
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
@@ -10621,6 +10648,11 @@ u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too,
             const u32 function = refers ? class_conversion_to(s, type_reference(s, object, value.category != kLvalue), target, &inst, explicit_too) : 0;
             const QualType gives = function != 0 ? conversion_target(s, function, inst) : 0;
             // ("operator const T&()" beside "operator T&&()": a T is made of the object two ways, and either reference is bound one.)
+            // (Nor are functions that return a "T&" weighed for a "T&&": the one best of the others, where that is told.)
+            if (refers && oc.kind == TypeKind::Record && !explicit_too) {
+                const OverloadResult best = constructors_in(s, target, &value, 1, true, false, false, true, tt.kind == TypeKind::RValueRef ? Weighed::RRef : Weighed::LRef);
+                if (best.weighed && best.kind == Overload::Chosen) return 0;
+            }
             *ambiguous = (gives == 0 || canonical_type(s, gives).kind != TypeKind::LValueRef) && !(refers && oc.kind == TypeKind::Record && reference_from_temporary(s, value, to, explicit_too) == 0);
             return 0;
         }

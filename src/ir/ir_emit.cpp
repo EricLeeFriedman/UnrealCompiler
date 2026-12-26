@@ -655,6 +655,7 @@ struct Emit {
                            //   arguments (see construct_into). A token, or a node with kSiteList or kSiteStart
     u32 site_class;        // while such an initializer is made by no list and no constructor written: its class,
                            //   which __builtin_FUNCTION() names and whose name is the place
+    u32 site_inst;         // (and that class's instance, 0 if it is of no template)
     u32 epilogue;          // a destructor: the label where that begins
     bool coroutine;        // a coroutine: what of its promise `co` names, the slot the promise is in,
     Coroutine co;          //   the label co_return and the body's end go to (to final_suspend), the one
@@ -15938,7 +15939,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         // (std::source_location's is the whole signature, as in __PRETTY_FUNCTION__; none at namespace scope.)
         if (wants_record && (p->decls.data[e->fn].kind == DeclKind::Function || e->site_class != 0)) {
             if (e->site_class == 0 && e->lambda_number == 0) signature = pretty_function_text(s, e->fn, e->inst, e->scratch);
-            if (e->site_class != 0) signature = implicit_constructor_text(s, e->site_class, e->scratch);
+            if (e->site_class != 0) signature = implicit_constructor_text(s, e->site_class, e->site_inst, e->scratch);
             if (signature.len == 0) return fail(e, "the name of a function for a std::source_location");
         }
         if (signature.len != 0) file = signature;
@@ -20104,13 +20105,17 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
     // closing brace, or the constructor, as clang has it.)
     const u32 site_before = e->call_site;
     const u32 class_before = e->site_class;
+    const u32 inst_before = e->site_inst;
     const u32 object_before = e->object_site;
     if (e->call_site == 0) {
         bool implicit = false;
         e->object_site = part_site(e, *layout, &implicit);
         if (fd.init != 0) {
             e->call_site = e->object_site;
-            if (implicit) e->site_class = layout->name_decl != 0 ? layout->name_decl : layout->decl;
+            if (implicit) {
+                e->site_class = layout->name_decl != 0 ? layout->name_decl : layout->decl;
+                e->site_inst = layout->inst;
+            }
         }
     }
     if (fd.init != 0) {
@@ -20133,6 +20138,7 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
     e->this_at = at_before;
     e->call_site = site_before;
     e->site_class = class_before;
+    e->site_inst = inst_before;
     e->object_site = object_before;
 }
 

@@ -1723,6 +1723,13 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                 r->lexical = d->outer_scope;
                 if (p->scopes.data[n.scope].flags & kScopeTemplated) r->flags |= kScopeTemplated;
                 d->redirect_scope = redirect;
+                // ("template <typename T> void O<T>::Q::f(T)" where Q is a typedef of a class that is no template's: the
+                // head is the member's own, as clang takes it.)
+                if (p->head_count == 1 && n.template_qualifiers == 1 && n.fixed_qualifiers == 0 && !d->has_template_args && !(p->scopes.data[n.scope].flags & kScopeTemplated) &&
+                    !p->heads.data[p->head_first].empty && n.name_tok >= 2 && p->toks.data[n.name_tok - 2].kind == Tok::Identifier) {
+                    d->template_qualifiers = 0;
+                    n.template_qualifiers = 0;
+                }
                 // ("TRotation<FReal, 3>::F(...)" of an explicit specialization: inside that
                 // specialization, whose bases' names the rest may use.)
                 if (p->head_count == 0 && n.fixed_qualifiers == n.template_qualifiers && !d->has_template_args) {

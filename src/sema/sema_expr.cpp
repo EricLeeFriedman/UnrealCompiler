@@ -29489,6 +29489,8 @@ static void check_global_initializer(Sema* s, u32 decl) {
             }
             if (canonical_type(s, nty).kind == TypeKind::RValueRef) report_invalid_conversion(s, &nt, nty, d.init, true);
             nty = canonical(s, made_for(s, nty)) & ~kQualMask;
+            // ("S g = {1, 2};" of a class with private members, which is no aggregate.)
+            if (!p->lang_c && canonical_type(s, nty).kind == TypeKind::Record) report_braces_for_hidden(s, nty, p->nodes.data[d.init].first);
             if (!p->lang_c && canonical_type(s, nty).kind == TypeKind::Record && !plain_aggregate(s, nty) && std_list_element(s, nty) == 0) {
                 const OverloadResult r = constructor_for(&nt, nty, d.init, true, 0);
                 report_no_constructor(s, &nt, d.tok, r);

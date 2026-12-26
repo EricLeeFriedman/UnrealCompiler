@@ -1015,6 +1015,7 @@ struct RangeFor {
     bool is_array;
     bool differ_negated;   // "it != end" is by an operator==, whose answer is turned around
     bool differ_reversed;  //   and it takes end first
+    bool no_compare;       // nothing compares the iterator with the end
     u64 bound;             // an array's
     Expr over;             // the range expression
     QualType iterator;     // what begin gives: for an array, a pointer to its element

@@ -7596,6 +7596,8 @@ static void report_range_element(Typer* t, u32 node) {
     if (!checked_here(t) || p->lang_c) return;
     RangeFor r = {};
     if (!body_range_for(t, node, &r)) {
+        // ("for (x : r)" whose iterator has no operator to compare it with the end.)
+        if (r.no_compare && r.iterator == r.sentinel && plain_class(s, r.iterator)) sema_report(s, p->nodes.data[r.range].tok, DiagSeverity::Error, DiagCode::InvalidOperands);
         report_no_range(t, r);
         return;
     }
@@ -12502,7 +12504,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             return unknown();
         }
         if (other.kind == Overload::Chosen) judge_result(t, other);
-        if (other.kind == Overload::Chosen && op == Tok::ExclaimEqual) report_rewritten_not_bool(t, other);
+        if (other.kind == Overload::Chosen && (op == Tok::ExclaimEqual || other.reversed)) report_rewritten_not_bool(t, other);
         // "a != b" by operator==, or "a == b" by the operator== of b: that function is called.
         if (other.kind == Overload::Chosen) note_operator(t, other.decl, other.inst, kWhyNone, other.reversed);
         if (other.kind == Overload::AllReturn) note_operator(t, 0, 0, kWhyAmbiguous);
@@ -12601,6 +12603,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                 }
             }
             judge_result(t, r);
+            if (r.reversed && op == Tok::EqualEqual) report_rewritten_not_bool(t, r);  // ("1 == x" by the operator== of x)
             if (!t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c && r.inst == 0 && !r.reversed && r.worst == 1 &&
                 s->p->decls.data[r.decl].kind == DeclKind::Function && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
                 const DeclSyntax* dx = syntax_or_null(s, r.decl);
@@ -13797,7 +13800,7 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
             if (held.type == 0 || is_unresolved(s, held.type) || held.category != kLvalue) return;
             const Type from = canonical_type(s, held.type);
             const Type bound = canonical_type(s, to.a);
-            bool related = (from.kind == TypeKind::Builtin || from.kind == TypeKind::Record) && (canonical(s, held.type) & ~kQualMask) == (canonical(s, to.a) & ~kQualMask);
+            bool related = (from.kind == TypeKind::Builtin || from.kind == TypeKind::Record || from.kind == TypeKind::Enum) && (canonical(s, held.type) & ~kQualMask) == (canonical(s, to.a) & ~kQualMask);
             Why why = Why::None;
             if (!related && from.kind == TypeKind::Record && bound.kind == TypeKind::Record && !is_base_of(s, Entity{bound.a, bound.d}, Entity{from.a, from.d}, &related, &why, 0)) return;
             if (related) sema_report(s, p->nodes.data[only].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
@@ -24970,6 +24973,7 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
         const u32 fn_insts[2] = {out->it_bool_inst, out->end_bool_inst};
         for (u32 i = 0; i < 2; ++i) {
             QualType to = fns[i] != 0 ? conversion_target(s, fns[i], fn_insts[i]) : 0;
+            if (fns[i] == 0 && differ.kind == Overload::None && ic.kind == TypeKind::Record) out->no_compare = true;
             if (to == 0 || is_unresolved(s, to)) return false;
             // (Both to one type, so the two are compared as that: a bool, or the int of a "NodeId" that
             // is its own iterator.)
@@ -28218,6 +28222,7 @@ static void check_global_initializer(Sema* s, u32 decl) {
                 if (tok_is(s, p->nodes.data[d.init].tok - 1, Tok::Equal)) report_explicit_constructor(s, &nt, d.init, r);
                 report_narrowing_constructor(&nt, d.init, r);
             }
+            if (canonical_type(s, nty).kind == TypeKind::RValueRef) report_invalid_conversion(s, &nt, nty, d.init, true);
         }
         return;
     }
@@ -28229,7 +28234,9 @@ static void check_global_initializer(Sema* s, u32 decl) {
         // "S s(1, 2);" at namespace scope: the constructor call, as of a variable in a block.
         QualType type = d.kind == DeclKind::Var ? decl_type(s, decl, 0) : 0;
         if (type == 0 || is_unresolved(s, type)) return;
-        if (canonical_type(s, type).kind != TypeKind::Record) return report_several_values(s, &t, type, p->nodes.data[d.init].first);
+        const u32 only = p->nodes.data[d.init].first;
+        if (canonical_type(s, type).kind == TypeKind::RValueRef && only != 0 && p->nodes.data[only].next == 0) return report_invalid_conversion(s, &t, type, only, true);
+        if (canonical_type(s, type).kind != TypeKind::Record) return report_several_values(s, &t, type, only);
         OverloadResult r = constructor_for(&t, type, d.init, true, 0);
         report_no_constructor(s, &t, d.tok, r);
         report_ambiguous_constructor(s, &t, d.tok, r);
@@ -29285,6 +29292,19 @@ static bool names_something(const Parser* p, u32 node, u32 depth) {
     return false;
 }
 
+// Whether every token of the expression is one written where it stands, none that a macro or a built-in macro made.
+static bool written_by_hand(Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 24) return false;
+    const Node& n = p->nodes.data[node];
+    const u32 loc = p->toks.data[n.tok].loc;
+    if (loc >= kPpScratchBase || pp_in_macro_definition(p->pp, loc)) return false;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (!written_by_hand(s, child, depth + 1)) return false;
+    }
+    return true;
+}
+
 // "enum class K : uint8 { a = 300 };", "enum E { a = 1.5 };": an enumerator's value is an integer,
 // and one the written or "enum class" underlying type holds.
 static void check_enumerator_type(Sema* s, u32 decl) {
@@ -29416,7 +29436,7 @@ static void check_static_assert(Sema* s, const StaticAssertNote& note, bool writ
     }
     Value v = {};
     Why why = Why::None;
-    if (!p->lang_c && names_something(p, note.node, 0) && plainly_valued(s, note.node, t.env, 0) && eval_number_node(s, note.node, t.env, &v, &why) && v.object == 0 && v.bits == 0) sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::StaticAssertFailed);
+    if (!p->lang_c && (names_something(p, note.node, 0) || written_by_hand(s, note.node, 0)) && plainly_valued(s, note.node, t.env, 0) && eval_number_node(s, note.node, t.env, &v, &why) && v.object == 0 && v.bits == 0) sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::StaticAssertFailed);
 }
 
 // A static_assert in a template, with the arguments of the instance `env` is in.

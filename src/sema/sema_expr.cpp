@@ -31391,7 +31391,6 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_constexpr_variable(s, decl);
     for (u32 decl : checked.decls) check_constexpr_import(s, decl);
     for (u32 decl : checked.decls) check_function_statements(s, decl);
-    for (u32 decl : checked.decls) check_deprecated_class_of_variable(s, decl);
     if (s->options.warnings_more & kMoreUnknownAttributes) {
         for (u32 k = 0; k < p->unknown_attribute_count; ++k) {
             const u32 tok = p->unknown_attributes[k];
@@ -31459,6 +31458,10 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         check_shadows(s, uses, checked.here);
         temp_end(temp);
         arena_reset_to(arena, mark);
+    }
+    if (s->options.warnings & kWarnDeprecatedDeclarations) {
+        // (After what tells of variables declared again: it asks for a variable's type, which a wrong typedef changes.)
+        for (u32 decl : checked.decls) check_deprecated_class_of_variable(s, decl);
     }
     if (s->options.warnings & kWarnDeprecated) {
         for (u32 decl : checked.decls) check_deprecated_copy(s, decl);

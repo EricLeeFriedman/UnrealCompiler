@@ -145,7 +145,7 @@ L0:
   %v138 = alloca ptr, align 8
   store ptr %a0, ptr %v138, align 8
   %t0 = load ptr, ptr %v138, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %t0, i64 1, i1 false)
+  %t1 = call ptr @"??$?0UTemplateCtor@@@TemplateCtor@@QEAA@AEAU0@@Z"(ptr %ret, ptr %t0)
   ret void
 }
 
@@ -161,7 +161,7 @@ L0:
   %v142 = alloca ptr, align 8
   store ptr %a0, ptr %v142, align 8
   %t0 = load ptr, ptr %v142, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %t0, i64 1, i1 false)
+  %t1 = call ptr @"??$?0UTemplateCtor@@@TemplateCtor@@QEAA@AEAU0@@Z"(ptr %ret, ptr %t0)
   ret void
 }
 

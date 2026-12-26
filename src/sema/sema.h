@@ -86,8 +86,10 @@ enum : u16 {
 // Why a type, a value or a layout is not known.
 // In Sema::closure_sizes: the closure holds a copy of an object with a constructor or a destructor.
 inline constexpr u64 kClosureHasObjects = u64{1} << 63;
+// And one whose class has a destructor that does something, so that ending the closure does.
+inline constexpr u64 kClosureEndsObjects = u64{1} << 62;
 // (closure_sizes: the size in bits 0-31, the alignment in bits 32-47, the alignment its
-// captures require whatever "#pragma pack" says in bits 48-62.)
+// captures require whatever "#pragma pack" says in bits 48-61.)
 inline constexpr u64 kClosureAlignMask = 0xFFFF;
 inline constexpr u32 kClosureRequiredShift = 48;
 
@@ -642,6 +644,12 @@ enum class DiagCode : u16 {
     SelfAssignField,
     FormatSecurity,
     PessimizingMove,
+    BitfieldTruncated,
+    DanglingTemporary,
+    BitfieldTruncatedSingle,
+    BitfieldEnumUnsigned,
+    BitfieldEnumSigned,
+    BitfieldEnumNarrow,
     RedundantMove,
     CharSubscript,
     BoolNegatedBitwise,
@@ -872,7 +880,7 @@ struct Sema {
     HashMap<u64, u64> inst_exprs; // an expression's Node | the instance its body is typed in << 32, to what
                                   //   expr_types, expr_info and expr_bits hold for a body outside every instance
     HashMap<u64, u64> closure_sizes;    // a Lambda node | instance << 32 to its closure's size | alignment << 32,
-                                        //   as the generator lays the closure out (| kClosureHasObjects)
+                                        //   as the generator lays the closure out (| kClosureHasObjects, | kClosureEndsObjects)
     HashMap<u64, u32> plain_classes;    // a class definition | instance << 32 the generator has found plain
                                         //   (plain_class in ir_emit.cpp): asked again for every object made
     HashMap<u64, u32> vtables_kept;     // a class definition | instance << 32 to its first table in
@@ -1021,6 +1029,11 @@ struct Sema {
                                         //   class or friends), not the outside's
     u32 const_pack_at;                  // 1 + the element a pack expansion is being evaluated for, 0 in none
     u32 judged_operands;                // inside this many nested requirements of a function body: a "decltype" or "sizeof" operand is judged by the rules for calls
+    HashMap<u64, u32> unequal_told;     // instance << 32 | operator== at namespace scope: whether an operator!= is beside it (unequal_beside)
+    HashMap<u64, u32> no_conversions;   // instance << 32 | class: those with no conversion function (all_conversion_functions)
+    u32 static_asked;                   // the function declared_static was asked about last, and what it told
+    bool static_told;
+    bool only_checking;                 // sema_check runs: nothing is generated from what is worked out from here on
     u32 unevaluated;                    // inside this many operands that are only judged, not evaluated:
                                         //   the functions they name are not wanted as bodies
     u32 closure_waits;                  // how many times what a class is was not known for want of the captures of a

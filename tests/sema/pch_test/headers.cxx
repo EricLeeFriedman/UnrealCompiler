@@ -5,3 +5,4 @@ int source_parameter(int unused) { return 0; }
 #include "asserts.h"
 Small<int> small;
 Small<double> not_small;
+Pointer<Leaf> to_leaf; Pointer<Unknown> to_unknown; Pointer<Other> to_other;

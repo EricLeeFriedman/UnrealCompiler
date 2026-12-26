@@ -1,0 +1,213 @@
+namespace A1 {
+struct T {};
+int f(T) { return 1; }
+}  // namespace A1
+namespace B1 {
+using namespace A1;
+}
+namespace C1 {
+using namespace B1;
+int g() { return f(A1::T{}); }
+T t;
+}  // namespace C1
+namespace A2 {
+int v = 5;
+}
+namespace B2 {
+using namespace A2;
+}
+namespace C2 {
+namespace D2 {
+int v2() {
+    using namespace B2;
+    return v;
+}
+}  // namespace D2
+}  // namespace C2
+namespace X {
+int dup(int) { return 1; }
+}  // namespace X
+namespace Y {
+using X::dup;
+}
+namespace Z1 {
+using X::dup;
+}
+int same() {
+    using namespace Y;
+    using namespace Z1;
+    return dup(1);
+}
+namespace S1 {
+struct stat {
+    int q;
+};
+int stat(int) { return 7; }
+}  // namespace S1
+int st() {
+    using namespace S1;
+    return stat(1);
+}
+namespace S2 {
+using S1::stat;
+int c() {
+    struct stat s = {3};
+    return stat(1) + s.q;
+}
+}  // namespace S2
+namespace TT {
+template <class T>
+int tf(T) {
+    return 1;
+}
+template <>
+int tf(int) {
+    return 2;
+}
+}  // namespace TT
+namespace TU {
+using TT::tf;
+int c() { return tf(1) * 10 + tf(1.0); }
+}  // namespace TU
+template <class T>
+struct H {
+    T v;
+    friend int hf(const H& h) { return h.v; }
+    friend int operator*(const H& a, int b) { return a.v * b; }
+};
+int ho() {
+    H<int> h{4};
+    return hf(h) + h * 3;
+}
+namespace Late {
+template <class T>
+auto sz(T& t) -> decltype(size_of(t)) {
+    return size_of(t);
+}
+struct K {};
+int size_of(K&) { return 3; }
+int c() {
+    K k;
+    return sz(k);
+}
+}  // namespace Late
+namespace V9 {
+inline namespace __1 {
+template <class T>
+struct vec {
+    T a;
+};
+template <class T>
+void swp(vec<T>& a, vec<T>& b) {
+    T t = a.a;
+    a.a = b.a;
+    b.a = t;
+}
+}  // namespace __1
+template <class T>
+int beg(vec<T>& v) {
+    return v.a;
+}
+}  // namespace V9
+int sw() {
+    V9::vec<int> a{1}, b{2};
+    swp(a, b);
+    return beg(a) * 10 + beg(b);
+}
+namespace W1 {
+inline namespace W2 {
+inline namespace W3 {
+struct S {};
+enum class E : int { a = 3 };
+}  // namespace W3
+int h2(E e) { return (int)e; }
+}  // namespace W2
+int h1(E e) { return (int)e + 10; }
+int operator~(E e) { return 77; }
+}  // namespace W1
+namespace N1 {
+namespace N2 {
+int k = 1;
+}
+using namespace N2;
+int m() { return k; }
+}  // namespace N1
+int k = 9;
+int kk() {
+    using namespace N1;
+    return N1::k;
+}
+namespace Fw {
+struct P;
+}
+namespace Fw {
+struct P {
+    int z = 2;
+    friend int pf(P& p) { return p.z; }
+};
+}  // namespace Fw
+template <class T>
+int cp(T& t) {
+    return pf(t);
+}
+int cpp() {
+    Fw::P p;
+    return cp(p);
+}
+struct Glob {};
+int gl(Glob) { return 1; }
+namespace InG {
+int gl(int) { return 2; }
+int c() { return gl(Glob{}); }
+int d() { return gl(3); }
+}  // namespace InG
+namespace Hid {
+int gl;
+int c() { return ::gl(Glob{}); }
+}  // namespace Hid
+template <class T>
+int seq(T a) {
+    int r = 0;
+    using namespace A1;
+    r += f(T{});
+    return r;
+}
+namespace OpA {
+struct M {
+    int v;
+};
+bool operator==(M a, M b) { return a.v == b.v; }
+}  // namespace OpA
+namespace OpB {
+bool operator==(int*, Glob) { return true; }
+int c() { return OpA::M{1} == OpA::M{1}; }
+}  // namespace OpB
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(C1::g());
+    told(C2::D2::v2());
+    told(same());
+    told(st());
+    told(S2::c());
+    told(TU::c());
+    told(ho());
+    told(Late::c());
+    told(sw());
+    told(h2(W1::E::a));
+    told(h1(W1::E::a));
+    told(~W1::E::a);
+    told(N1::m());
+    told(kk());
+    told(cpp());
+    told(InG::c());
+    told(InG::d());
+    told(Hid::c());
+    told(seq(A1::T{}));
+    told(OpB::c());
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

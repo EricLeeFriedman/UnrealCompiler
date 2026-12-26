@@ -839,10 +839,22 @@ static bool conversion_functions_from(Sema* s, Entity from, bool without_templat
     return true;
 }
 
+// What Sema::no_conversions says of a class: neither it nor a base of it has a conversion function, or none but, maybe, templates.
+enum : u32 { kNoConversions = 1, kOnlyConversionTemplates = 2 };
+
 // The same for the whole class. One of a virtual base is hidden if it is on any way there, and is there once however many lead to it.
 static bool all_conversion_functions(Sema* s, Entity from, bool without_templates, ConversionFound* out, u32* count, bool hiding_alone = false) {
+    // (Most classes have none, nor has any of their bases.)
+    const u64 key = (u64{from.inst} << 32) | from.decl;
+    const u32* none = s->no_conversions.find(key);
+    if (none != nullptr && (*none == kNoConversions || without_templates)) return true;
     ConversionsHidden unseen = {};
+    const u32 before = *count;
     if (!conversion_functions_from(s, from, without_templates, hiding_alone, false, out, count, &unseen, nullptr, 0, 0)) return false;
+    if (*count == before) {
+        s->no_conversions.put(key, without_templates ? kOnlyConversionTemplates : kNoConversions);
+        return true;
+    }
     u32 kept = 0;
     for (u32 i = 0; i < *count; ++i) {
         ConversionFound one = out[i];
@@ -3892,14 +3904,19 @@ static bool unequal_beside(Sema* s, u32 equal, u32 inst, const Expr* object) {
         while (scope != 0 && p->scopes.data[scope].kind != ScopeKind::Namespace) scope = p->scopes.data[scope].parent;
         const u32* found = p->names.find((u64{scope} << 32) | name);
         first = found != nullptr ? *found : 0;
+        // (A namespace has many of them, "std" some thirty, and each comparison asks about each operator== there.)
+        if (const u32* told = s->unequal_told.find((u64{inst} << 32) | equal)) return *told != 0;
     }
-    for (u32 x = first; x != 0; x = p->decls.data[x].prev_named) {
+    const u32 waits = s->closure_waits;
+    bool beside = false;
+    for (u32 x = first; x != 0 && !beside; x = p->decls.data[x].prev_named) {
         const Decl& other = p->decls.data[x];
         // (A friend is not declared in the namespace for this.)
         if (other.scope != scope || (other.flags & kDeclFriend) || (other.kind != DeclKind::Function && other.kind != DeclKind::FunctionTemplate)) continue;
-        if (takes_alike(s, equal, inst, x, first_inst)) return true;
+        beside = takes_alike(s, equal, inst, x, first_inst);
     }
-    return false;
+    if (p->scopes.data[scope].kind == ScopeKind::Namespace && s->closure_waits == waits) s->unequal_told.put((u64{inst} << 32) | equal, beside ? 1 : 0);
+    return beside;
 }
 
 // Adds function `fn` (or the function a template declares) as a candidate for the arguments.
@@ -3981,7 +3998,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         bool any_list = false;
         // (And with a null pointer, given to "A*" of the class's A: nothing is deduced from it there.)
         bool any_null = false;
-        for (u32 i = 0; i < argc; ++i) {
+        for (u32 i = 0; inst != 0 && i < argc; ++i) {
             any_list = any_list || args[i].is_list;
             any_null = any_null || args[i].is_null || (args[i].type != 0 && canonical_type(s, args[i].type).kind == TypeKind::Builtin && canonical_type(s, args[i].type).builtin == Builtin::NullPtr);
         }
@@ -7668,6 +7685,13 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         u32 converter_inst = 0;
         u32 converter = class_conversion_to(s, args[0].type, self, &converter_inst, false);
         if (converter != 0 && (s->p->decls.data[converter].flags & kDeclTemplated)) converter = 0;
+        // (Asked for the constructor alone: no function is set against it.)
+        if (standard_only) converter = 0;
+        // (Nor one that returns an lvalue reference, for the temporary an rvalue reference is bound to, [over.match.ref]/1.1.)
+        if (converter != 0 && (weighed == Weighed::RRef || weighed == Weighed::RRefExplicit) &&
+            canonical_type(s, conversion_target(s, converter, converter_inst)).kind == TypeKind::LValueRef) {
+            converter = 0;
+        }
         // (Where the one the object picks gives an lvalue of a class derived from this one, "operator D&()" before "operator D()
         // const": the copy constructor takes that, not the move.)
         bool lvalue_given = false;
@@ -9089,6 +9113,11 @@ u32 class_converter(Sema* s, QualType from, QualType to, u32* inst, bool explici
         }
         if (r.weighed && (r.converter != 0 || r.kind == Overload::Chosen)) {
             *inst = r.converter_inst;
+            // (A reference to a derived class is bound directly, before any temporary: class_conversion_to_base names that one.)
+            if (bound == Bound::LRef && (r.converter == 0 || canonical_type(s, conversion_target(s, r.converter, r.converter_inst)).kind == TypeKind::Record)) {
+                u32 derived_inst = 0;
+                if (conversion_to_base(s, value.type, to, (qt_quals(canonical(s, value.type)) & kQualConst) != 0, value.category != kLvalue, kGivesLRef, &derived_inst) != 0) return 0;
+            }
             return r.converter;
         }
     }
@@ -9771,6 +9800,12 @@ static bool holds_part(Sema* s, QualType from, QualType to) {
 // The one of the two below: `by_value`, or by reference.
 static u32 conversion_to_derived(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, bool by_value, u32* inst, bool explicit_too, Bound bound) {
     if (holds_part(s, from, to)) return 0;
+    // (One that gives an lvalue of a derived class binds an lvalue reference directly, before one that makes a temporary,
+    // [dcl.init.ref]/5.1.2.)
+    if (!by_value && bound == Bound::LRef) {
+        const u32 direct = conversion_to_base(s, from, to, from_const, rvalue, kGivesLRef, inst);
+        if (direct != 0) return direct;
+    }
     Expr value = {};
     value.type = (canonical(s, from) & ~kQualMask) | (from_const ? QualType{kQualConst} : QualType{0});
     value.category = rvalue ? kXvalue : kLvalue;

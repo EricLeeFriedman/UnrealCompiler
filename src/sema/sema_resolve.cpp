@@ -508,32 +508,165 @@ bool decl_is_dependent(const Sema* s, u32 decl) {
     return false;
 }
 
-// Whether the expression or Type `node` is told not to depend on a template's parameters.
+static bool local_of_fixed_type(Sema* s, u32 decl, u32 depth);
+
+// Whether the tokens [first, end), but the one at `skip`, name only what depends on no template: fundamental types and classes,
+// enums and typedefs that are no template's or are written without its parameters, specializations of a class template that is
+// not itself inside a template, and in "decltype(...)" variables of a fixed type. `placeholder` is set where one is written.
+static bool names_fixed_types(Sema* s, u32 first, u32 end, u32 skip, bool* placeholder, u32 depth) {
+    const Parser* p = s->p;
+    if (depth > 16) return false;
+    u32 open = 0;  // parentheses open in "decltype(...)"
+    for (u32 tok = first; tok < end; ++tok) {
+        if (kw_at(s, tok) == Kw::auto_) *placeholder = true;
+        if (kw_at(s, tok) == Kw::decltype_ && open == 0 && tok_is(s, tok + 1, Tok::LParen)) {
+            open = 1;
+            ++tok;
+            continue;
+        }
+        if (open != 0) {
+            if (tok_is(s, tok, Tok::LParen)) ++open;
+            if (tok_is(s, tok, Tok::RParen)) --open;
+        }
+        if (tok == skip || p->toks.data[tok].kind != Tok::Identifier || kw_at(s, tok) != Kw::none) continue;
+        const u32 decl = p->tok_ref.data[tok];
+        if (decl == 0) return false;
+        const Decl& d = p->decls.data[decl];
+        switch (d.kind) {
+            case DeclKind::Namespace: continue;
+            case DeclKind::Class: case DeclKind::Enum:
+                if (decl_is_dependent(s, decl)) return false;
+                continue;
+            case DeclKind::Typedef: {
+                if (!decl_is_dependent(s, decl)) continue;
+                const DeclSyntax* x = syntax_or_null(s, decl);
+                bool inner = false;
+                if (x == nullptr || x->spec_end <= x->spec_first || !names_fixed_types(s, x->spec_first, x->spec_end, d.tok, &inner, depth + 1) ||
+                    !names_fixed_types(s, x->decl_first, x->decl_end, d.tok, &inner, depth + 1) || inner) {
+                    return false;
+                }
+                continue;
+            }
+            case DeclKind::ClassTemplate:
+                // (Without arguments it is the current instantiation, or takes them from what initializes.)
+                if (!tok_is(s, tok + 1, Tok::Less)) return false;
+                for (u32 sc = p->scopes.data[d.scope].parent; sc > 1; sc = p->scopes.data[sc].parent) {
+                    if (p->scopes.data[sc].flags & kScopeTemplated) return false;
+                }
+                continue;
+            case DeclKind::Var: case DeclKind::Param:
+                if (open == 0 || (decl_is_dependent(s, decl) && !local_of_fixed_type(s, decl, depth + 1))) return false;
+                continue;
+            default: return false;
+        }
+    }
+    return true;
+}
+
+// Whether a variable, parameter or structured binding of a template's function has a type that does not depend on the template:
+// the written one names nothing that does, and neither does what a placeholder or an array of unknown bound takes it from.
+static bool local_of_fixed_type(Sema* s, u32 decl, u32 depth) {
+    const Parser* p = s->p;
+    if (depth > 16) return false;
+    // (A binding is of what the whole is made of.)
+    while (decl > 1 && p->decls.data[decl].kind == DeclKind::Binding) --decl;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var && d.kind != DeclKind::Param && d.kind != DeclKind::Decomposition) return false;
+    const ScopeKind scope = p->scopes.data[d.scope].kind;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if ((scope != ScopeKind::Function && scope != ScopeKind::Block) || x == nullptr || x->spec_end <= x->spec_first) return false;
+    bool from_initializer = false;
+    const u32 name = d.kind == DeclKind::Decomposition ? 0 : d.tok;
+    if (!names_fixed_types(s, x->spec_first, x->spec_end, name, &from_initializer, depth) ||
+        !names_fixed_types(s, x->decl_first, x->decl_end, name, &from_initializer, depth)) {
+        return false;
+    }
+    for (u32 tok = x->decl_first; tok + 1 < x->decl_end; ++tok) {
+        if (d.kind != DeclKind::Decomposition && tok_is(s, tok, Tok::LSquare) && tok_is(s, tok + 1, Tok::RSquare)) from_initializer = true;
+    }
+    if (!from_initializer) return true;
+    // (A parameter's initializer is its default argument.)
+    if (d.kind == DeclKind::Param) return false;
+    if (d.init != 0) return surely_independent(s, d.init, depth + 1);
+    // ("for (auto x : range)": the range, told by its names alone.)
+    if (!tok_is(s, x->decl_end, Tok::Colon)) return false;
+    u32 open = 0;
+    for (u32 tok = x->decl_end + 1; tok < p->toks.count; ++tok) {
+        if (tok_is(s, tok, Tok::LParen)) ++open;
+        if (tok_is(s, tok, Tok::RParen) && open-- == 0) return true;
+        if (p->toks.data[tok].kind != Tok::Identifier || kw_at(s, tok) != Kw::none) continue;
+        const u32 named = p->tok_ref.data[tok];
+        if (named == 0) return false;
+        const DeclKind kind = p->decls.data[named].kind;
+        if (kind != DeclKind::Var && kind != DeclKind::Param) return false;
+        if (decl_is_dependent(s, named) && !local_of_fixed_type(s, named, depth + 1)) return false;
+    }
+    return false;
+}
+
+// Whether a data member of a class template has a written type that names nothing of the template.
+static bool member_of_a_fixed_type(Sema* s, u32 decl, u32 depth) {
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    const u32 name = s->p->decls.data[decl].tok;
+    bool placeholder = false;
+    return x != nullptr && x->spec_end > x->spec_first && names_fixed_types(s, x->spec_first, x->spec_end, name, &placeholder, depth) &&
+           names_fixed_types(s, x->decl_first, x->decl_end, name, &placeholder, depth);
+}
+
+// Whether "name", a static member of a class template written "X<A>::name", has arguments that depend on nothing.
+static bool member_of_a_fixed_specialization(Sema* s, u32 name, u32 depth) {
+    if (name < 4 || !tok_is(s, name - 1, Tok::ColonColon) || !tok_is(s, name - 2, Tok::Greater)) return false;
+    u32 open = 0;
+    for (u32 tok = name - 2; tok > 0; --tok) {
+        if (tok_is(s, tok, Tok::Greater)) ++open;
+        if (tok_is(s, tok, Tok::Less) && --open == 0) {
+            bool placeholder = false;
+            return names_fixed_types(s, tok - 1, name - 1, 0, &placeholder, depth) && !placeholder;
+        }
+    }
+    return false;
+}
+
+// Whether the expression or Type `node` is told not to depend on a template's parameters, its type that is,
+// [temp.dep.expr]: its value may.
 bool surely_independent(Sema* s, u32 node, u32 depth) {
     const Parser* p = s->p;
     if (depth > 16) return false;
     const Node& n = p->nodes.data[node];
     switch (n.kind) {
-        case NodeKind::Number: case NodeKind::Char: case NodeKind::String: case NodeKind::Bool: case NodeKind::Nullptr: return true;
+        case NodeKind::Number: case NodeKind::Char: case NodeKind::String: case NodeKind::Bool: case NodeKind::Nullptr:
+        case NodeKind::Sizeof: case NodeKind::SizeofPack: case NodeKind::Alignof: case NodeKind::Noexcept: case NodeKind::TypeTrait:
+            return true;
         case NodeKind::Name: {
             if (n.ref == 0) return false;
             const Decl& d = p->decls.data[n.ref];
-            if (d.kind == DeclKind::Enumerator || d.kind == DeclKind::Function || d.kind == DeclKind::Var) return !decl_is_dependent(s, n.ref);
-            return false;
+            if (d.kind == DeclKind::Enumerator || d.kind == DeclKind::Function || d.kind == DeclKind::Var) {
+                if (!decl_is_dependent(s, n.ref) || member_of_a_fixed_specialization(s, n.tok, depth)) return true;
+            }
+            // (A data member named by itself is of the type it is declared with.)
+            if (d.kind == DeclKind::Field) return !decl_is_dependent(s, n.ref) || member_of_a_fixed_type(s, n.ref, depth);
+            return local_of_fixed_type(s, n.ref, depth);
         }
-        case NodeKind::Type:
-            // (Fundamental types and classes, enums and typedefs of no template.)
-            for (u32 tok = n.tok; tok < n.extra; ++tok) {
-                if (p->toks.data[tok].kind != Tok::Identifier || kw_at(s, tok) != Kw::none) continue;
-                const u32 decl = p->tok_ref.data[tok];
-                if (decl == 0) return false;
-                const DeclKind kind = p->decls.data[decl].kind;
-                if (kind != DeclKind::Class && kind != DeclKind::Enum && kind != DeclKind::Typedef && kind != DeclKind::Namespace) return false;
-                if (decl_is_dependent(s, decl)) return false;
+        case NodeKind::Type: {
+            bool placeholder = false;
+            return names_fixed_types(s, n.tok, n.extra, 0, &placeholder, depth);
+        }
+        // (A cast is of the type written, whatever is cast; "auto(x)" is of what x is.)
+        case NodeKind::CStyleCast: case NodeKind::NamedCast: case NodeKind::Construct: {
+            if (n.first == 0) return false;
+            const Node& written = p->nodes.data[n.first];
+            if (written.kind != NodeKind::Type) return false;
+            bool placeholder = false;
+            if (!names_fixed_types(s, written.tok, written.extra, 0, &placeholder, depth)) return false;
+            for (u32 c = written.next; placeholder && c != 0; c = p->nodes.data[c].next) {
+                if (!surely_independent(s, c, depth + 1)) return false;
             }
             return true;
-        case NodeKind::Paren: case NodeKind::Unary: case NodeKind::Postfix: case NodeKind::Binary: case NodeKind::Assign: case NodeKind::Conditional: case NodeKind::Construct:
-        case NodeKind::CStyleCast: case NodeKind::NamedCast: case NodeKind::Call: case NodeKind::InitList: case NodeKind::Subscript:
+        }
+        // (A member of an object of a fixed type, but a template given arguments.)
+        case NodeKind::Member: return n.first != 0 && !tok_is(s, n.tok + 1, Tok::Less) && surely_independent(s, n.first, depth + 1);
+        case NodeKind::Paren: case NodeKind::Unary: case NodeKind::Postfix: case NodeKind::Binary: case NodeKind::Assign: case NodeKind::Conditional:
+        case NodeKind::Call: case NodeKind::InitList: case NodeKind::Subscript:
             for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
                 if (!surely_independent(s, c, depth + 1)) return false;
             }
@@ -1309,6 +1442,10 @@ Named read_name(Reader* r, bool* single_param) {
                     if (is_unresolved(s, type) && unresolved_why(s, type) == Why::Substitution && cur.ttp == 0 && cur.inst == 0 && template_args_known(s, args.data, args.count) &&
                         parameters_tell(s, cur.decl)) {
                         s->bad_template_ids.put(name_tok, 1);
+                    }
+                    // ("X<Id<int&>*>": an argument that is no type, made through an alias or written so.)
+                    for (u32 i = 0; i < args.count; ++i) {
+                        if (args.data[i].kind == ArgKind::Type && cannot_be_formed(s, args.data[i].type)) s->bad_template_ids.put(name_tok, 2);
                     }
                     cur = named_type(s, type, first);
                 } else {

@@ -7139,7 +7139,8 @@ bool writes_through(Sema* s, QualType pt) {
 bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* args, u32 argc, Value this_value, Value* out, u32 depth);
 
 
-// Calls inside calls are as deep as the stack allows them, a megabyte of it: deep enough for a
+// Calls inside calls are as deep as the stack allows them, a megabyte of it, and two on Windows, where
+// a thread has 32 (build.py's BIG_STACK) and a call takes 20 KB from our own optimizer: deep enough for a
 // function that calls itself once for each character of a string (Unreal's
 // GetTypeSubstr), and far from the end of a thread's stack.
 // (Under AddressSanitizer each frame is several times its size: four megabytes.)
@@ -7157,6 +7158,8 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
 #endif
 #if defined(UC_EVAL_BIG_FRAMES)
 enum : u64 { kEvalStackBytes = u64{4} << 20 };
+#elif defined(_WIN32)
+enum : u64 { kEvalStackBytes = u64{2} << 20 };
 #else
 enum : u64 { kEvalStackBytes = u64{1} << 20 };
 #endif
@@ -9003,7 +9006,9 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             // Its other parameters deduced from the arguments, as far as a value says what type
             // it has: that is where a template's constraint takes it away ("Max(T, U)" with
             // T and U required to differ). If that is not decided, the written ones alone.
-            Expr typed[16] = {};
+            // (Not on the stack: this function's frame is there once for each call inside a call.)
+            Temp typed_temp = temp_begin(&s->scratch);
+            Expr* typed = push_array_zero<Expr>(&s->scratch, argc);
             bool all_typed = true;
             for (u32 i = 0; i < argc; ++i) {
                 const Value& v = args[i];
@@ -9085,6 +9090,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             }
             u32 made = 0;
             int deduced = all_typed ? deduce_call(s, x, inst, written.data, written.count, typed, argc, &made) : -1;
+            temp_end(typed_temp);
             if (deduced == 0) {
                 ++substitution_failed;
                 continue;
@@ -11408,7 +11414,14 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             }
             if (is_record_value(s, *out) && copies_by_constructor(s, out->type) && object_category(e, node, *out) == kPrvalue) {
                 // ("b ? p : P(8)", an object of its own: a copy of p.)
-                return object_from(e, no == 0 ? n.first : truth ? yes : no, *out, out, depth) || fail(e, Why::Call);
+                const u32 taken = no == 0 ? n.first : truth ? yes : no;
+                u8 category = object_category(e, taken, *out);
+                if (category == kXvalue && no != 0) {
+                    bool invalid = false;
+                    const Expr operand = unevaluated_expr(s, taken, e->env, &invalid);
+                    if (conditional_operand_becomes_const(s, operand, unevaluated_expr(s, left_out, e->env, &invalid)) && !invalid) category |= kNamedConst;
+                }
+                return copy_constructed(e, out->type, *out, category, out, depth) || fail(e, Why::Call);
             }
             if (out->object == 0 && (out->type == 0 || canonical_type(s, out->type).kind != TypeKind::Record)) {
                 bool invalid = false;

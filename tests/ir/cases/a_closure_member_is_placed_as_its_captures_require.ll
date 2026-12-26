@@ -91,9 +91,6 @@ L7:
   br label %L8
 L8:
   %t33 = load i32, ptr %v34, align 4
-  %t34 = getelementptr inbounds i8, ptr %v33, i64 32
-  %t35 = getelementptr inbounds i8, ptr %t34, i64 16
-  %t36 = getelementptr inbounds i8, ptr %v32, i64 16
   ret i32 %t33
 }
 

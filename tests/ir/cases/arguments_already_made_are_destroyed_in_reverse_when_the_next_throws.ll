@@ -176,6 +176,7 @@ L0:
   %v72 = alloca [1 x i8], align 1
   %v73 = alloca [4 x i8], align 4
   %v80 = alloca ptr, align 8
+  %e0 = getelementptr inbounds i8, ptr %m16, i64 4
   store i32 %a0, ptr %v68, align 4
   %t0 = load i32, ptr %v68, align 4
   switch i32 %t0, label %L1 [
@@ -459,8 +460,7 @@ L44:
   cleanupret from %cl44 unwind to caller
 L46:
   %cl46 = cleanuppad within none []
-  %t33 = getelementptr inbounds i8, ptr %m16, i64 4
-  call void @"??1S@@QEAA@XZ"(ptr %t33) [ "funclet"(token %cl46) ]
+  call void @"??1S@@QEAA@XZ"(ptr %e0) [ "funclet"(token %cl46) ]
   call void @"??1S@@QEAA@XZ"(ptr %m16) [ "funclet"(token %cl46) ]
   cleanupret from %cl46 unwind to caller
 L47:

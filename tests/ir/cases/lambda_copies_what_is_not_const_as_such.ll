@@ -149,77 +149,72 @@ L0:
   %t6 = icmp ne i32 %t5, 14
   br i1 %t6, label %L1, label %L2
 L1:
-  %t7 = getelementptr inbounds i8, ptr %v29, i64 4
   ret i32 1
 L2:
-  %t8 = call ptr @"??0S@@QEAA@AEAU0@@Z"(ptr %v30, ptr %v27)
-  %t9 = call ptr @"??0S@@QEAA@AEAU0@@Z"(ptr %v31, ptr %v27)
-  %t10 = call i32 @"lambda.1"(ptr %v30)
-  %t11 = icmp ne i32 %t10, 4
-  br i1 %t11, label %L4, label %L3
+  %t7 = call ptr @"??0S@@QEAA@AEAU0@@Z"(ptr %v30, ptr %v27)
+  %t8 = call ptr @"??0S@@QEAA@AEAU0@@Z"(ptr %v31, ptr %v27)
+  %t9 = call i32 @"lambda.1"(ptr %v30)
+  %t10 = icmp ne i32 %t9, 4
+  br i1 %t10, label %L4, label %L3
 L3:
-  %t12 = call i32 @"lambda.2"(ptr %v31)
-  %t13 = icmp ne i32 %t12, 4
+  %t11 = call i32 @"lambda.2"(ptr %v31)
+  %t12 = icmp ne i32 %t11, 4
   br label %L4
 L4:
-  %t14 = phi i1 [ true, %L2 ], [ %t13, %L3 ]
-  br i1 %t14, label %L5, label %L6
+  %t13 = phi i1 [ true, %L2 ], [ %t12, %L3 ]
+  br i1 %t13, label %L5, label %L6
 L5:
-  %t15 = getelementptr inbounds i8, ptr %v29, i64 4
   ret i32 2
 L6:
-  %t16 = call ptr @"??0S@@QEAA@XZ"(ptr %v33)
-  %t17 = call i32 @"?f@Z@@QEAAHXZ"(ptr %v33)
-  %t18 = icmp ne i32 %t17, 4
-  br i1 %t18, label %L8, label %L7
+  %t14 = call ptr @"??0S@@QEAA@XZ"(ptr %v33)
+  %t15 = call i32 @"?f@Z@@QEAAHXZ"(ptr %v33)
+  %t16 = icmp ne i32 %t15, 4
+  br i1 %t16, label %L8, label %L7
 L7:
-  %t19 = call i32 @"?g@Z@@QEBAHXZ"(ptr %v33)
-  %t20 = icmp ne i32 %t19, 1
+  %t17 = call i32 @"?g@Z@@QEBAHXZ"(ptr %v33)
+  %t18 = icmp ne i32 %t17, 1
   br label %L8
 L8:
-  %t21 = phi i1 [ true, %L6 ], [ %t20, %L7 ]
-  br i1 %t21, label %L9, label %L10
+  %t19 = phi i1 [ true, %L6 ], [ %t18, %L7 ]
+  br i1 %t19, label %L9, label %L10
 L9:
-  %t22 = getelementptr inbounds i8, ptr %v29, i64 4
   ret i32 3
 L10:
   store ptr %v27, ptr %m0, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v34, ptr align 8 %m0, i64 8, i1 false)
-  %t23 = call ptr @"??0S@@QEAA@AEAU0@@Z"(ptr %v35, ptr %v27)
-  %t24 = call ptr @"??0S@@QEAA@AEAU0@@Z"(ptr %v36, ptr %v27)
-  %t25 = call ptr @"??0S@@QEAA@AEAU0@@Z"(ptr %v37, ptr %v27)
-  %t26 = call i32 @"lambda.3"(ptr %v34)
-  %t27 = icmp ne i32 %t26, 4
-  br i1 %t27, label %L12, label %L11
+  %t20 = call ptr @"??0S@@QEAA@AEAU0@@Z"(ptr %v35, ptr %v27)
+  %t21 = call ptr @"??0S@@QEAA@AEAU0@@Z"(ptr %v36, ptr %v27)
+  %t22 = call ptr @"??0S@@QEAA@AEAU0@@Z"(ptr %v37, ptr %v27)
+  %t23 = call i32 @"lambda.3"(ptr %v34)
+  %t24 = icmp ne i32 %t23, 4
+  br i1 %t24, label %L12, label %L11
 L11:
-  %t28 = call i32 @"lambda.4"(ptr %v35)
-  %t29 = icmp ne i32 %t28, 1
+  %t25 = call i32 @"lambda.4"(ptr %v35)
+  %t26 = icmp ne i32 %t25, 1
   br label %L12
 L12:
-  %t30 = phi i1 [ true, %L10 ], [ %t29, %L11 ]
-  br i1 %t30, label %L14, label %L13
+  %t27 = phi i1 [ true, %L10 ], [ %t26, %L11 ]
+  br i1 %t27, label %L14, label %L13
 L13:
-  %t31 = call i32 @"lambda.5"(ptr %v36)
-  %t32 = icmp ne i32 %t31, 4
+  %t28 = call i32 @"lambda.5"(ptr %v36)
+  %t29 = icmp ne i32 %t28, 4
   br label %L14
 L14:
-  %t33 = phi i1 [ true, %L12 ], [ %t32, %L13 ]
-  br i1 %t33, label %L15, label %L16
+  %t30 = phi i1 [ true, %L12 ], [ %t29, %L13 ]
+  br i1 %t30, label %L15, label %L16
 L15:
-  %t34 = getelementptr inbounds i8, ptr %v29, i64 4
   ret i32 4
 L16:
-  %t35 = call i32 @"lambda.6"(ptr %v37)
-  %t36 = icmp eq i32 %t35, 1
-  br i1 %t36, label %L17, label %L18
+  %t31 = call i32 @"lambda.6"(ptr %v37)
+  %t32 = icmp eq i32 %t31, 1
+  br i1 %t32, label %L17, label %L18
 L17:
   br label %L19
 L18:
   br label %L19
 L19:
-  %t37 = phi i32 [ 0, %L17 ], [ 5, %L18 ]
-  %t38 = getelementptr inbounds i8, ptr %v29, i64 4
-  ret i32 %t37
+  %t33 = phi i32 [ 0, %L17 ], [ 5, %L18 ]
+  ret i32 %t33
 }
 
 define linkonce_odr dso_local ptr @"??0S@@QEAA@XZ"(ptr %this) comdat {

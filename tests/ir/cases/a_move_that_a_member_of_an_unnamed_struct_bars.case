@@ -1,0 +1,33 @@
+static unsigned h = 0;
+static void note(int x) { h = h * 131 + static_cast<unsigned>(x) + 1; }
+
+// A member that no rvalue of the class moves, also one in an unnamed struct: the class's move is deleted, so a returned parameter is
+// copied member by member, [class.copy.ctor]/10. A "mutable" one changes nothing about what the class's copy takes.
+struct L0 {
+    L0() {}
+    L0(const L0&) { note(99); }
+    L0(L0&) { note(110); }
+    L0(L0&&) { note(109); }
+    L0& operator=(const L0&) { return *this; }
+};
+struct N { int i = 0; N() {} N(N&) = default; };
+struct A { L0 a; struct { N n; int w = 3; }; };
+struct C { L0 a; mutable N n; };
+struct D { L0 a; struct { struct { N n; }; int w = 3; }; };
+
+template <class T> T back(T x) { return x; }
+template <class T> void go() {
+    T a;
+    back(a);
+    note(__is_constructible(T, T&&));
+    note(__is_constructible(T, const T&));
+    note(__is_constructible(T, T&));
+}
+
+int run() {
+    h = 0;
+    go<A>();
+    go<C>();
+    go<D>();
+    return static_cast<int>(h % 100000007);
+}

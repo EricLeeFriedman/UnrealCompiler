@@ -1,0 +1,159 @@
+template <class F>
+int Z(F l) {
+    return (int)l(1) * 1000 + (int)sizeof(l);
+}
+template <class T>
+struct Cr {
+    T* n;
+    int mk(bool b, int c = 0) { return b + c; }
+    int mr(const bool& b) { return b + 1; }
+};
+int g(int a, bool b) { return a + b; }
+int gr(int a, const bool& b) { return a + b; }
+bool nb(bool b) { return b; }
+int ov(int, bool b) { return b; }
+int ov(double, const bool& b) { return b + 4; }
+template <class T>
+int tby(T a, bool b) {
+    return b;
+}
+int a1() {
+    int z = 0;
+    constexpr bool k = true;
+    return Z([&z](auto a) {
+        Cr<decltype(a)> c;
+        return c.mk(k) + z;
+    });
+}
+int a2() {
+    constexpr bool k = true;
+    return Z([&](auto a) {
+        Cr<decltype(a)> c;
+        return c.mk(k);
+    });
+}
+int a3() {
+    constexpr bool k = true;
+    return Z([=](auto a) {
+        Cr<decltype(a)> c;
+        return c.mk(k, a);
+    });
+}
+int a4() {
+    constexpr bool k = true;
+    return Z([](auto a) { return g(a, k); });
+}
+int a5() {
+    constexpr bool k = true;
+    return Z([&](auto a) { return g(a, k); });
+}
+int a6() {
+    constexpr bool k = true;
+    return Z([&](auto a) { return nb(k) + a; });
+}
+int a7() {
+    constexpr bool k = true;
+    return Z([&](auto a) { return gr(a, k); });
+}
+int a8() {
+    constexpr bool k = true;
+    return Z([&](auto a) { return ov(a, k); });
+}
+int a9() {
+    constexpr bool k = true;
+    return Z([&](auto a) {
+        int q = k;
+        return q + a;
+    });
+}
+int b1() {
+    constexpr bool k = true;
+    return Z([&](auto a) { return a + k; });
+}
+int b2() {
+    constexpr bool k = true;
+    return Z([&](auto a) { return tby(a, k); });
+}
+int b3() {
+    constexpr bool k = true;
+    return Z([](auto a) {
+        Cr<decltype(a)> c;
+        return c.mk(k);
+    });
+}
+int b4() {
+    constexpr int k = 2;
+    return Z([&](auto a) {
+        int q[4] = {1, 2, 3, 4};
+        return q[k] + a;
+    });
+}
+int b5() {
+    constexpr int k = 2;
+    return Z([&](auto a) {
+        auto h = [&] { return g(a, k); };
+        return h();
+    });
+}
+int b6() {
+    constexpr int k = 2;
+    return Z([&](auto a) {
+        auto h = [](int x) { return x; };
+        return h(k) + a;
+    });
+}
+int b7() {
+    constexpr int k = 2;
+    return Z([&](auto a) {
+        if constexpr (sizeof(a) == 4)
+            return g(a, 1);
+        else
+            return gr(a, k);
+    });
+}
+int b8() {
+    constexpr int k = 2;
+    return Z([&](auto a) { return (int)sizeof(a) + (k ? a : 3); });
+}
+template <class T>
+int tt(T x) {
+    constexpr bool k = true;
+    return Z([&x](auto a) {
+        Cr<decltype(a)> c;
+        Cr<T> d;
+        return c.mk(k) + d.mk(k) + x;
+    });
+}
+int b9() { return tt(1); }
+template <class T>
+int tu(T x) {
+    constexpr bool k = true;
+    return Z([&](int a) {
+        Cr<T> d;
+        return d.mk(k) + x;
+    });
+}
+int c0x() { return tu(1); }
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(a1());
+    told(a2());
+    told(a3());
+    told(a4());
+    told(a5());
+    told(a7());
+    told(a8());
+    told(a9());
+    told(b2());
+    told(b3());
+    told(b5());
+    told(b7());
+    told(b9());
+    told(c0x());
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

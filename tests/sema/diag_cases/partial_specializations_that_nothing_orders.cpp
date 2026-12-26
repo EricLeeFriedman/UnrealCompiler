@@ -50,3 +50,17 @@ template <Small T> struct E<ListOf<T>> { static constexpr int v = 2; };
 template <class T, long N> struct E<T[N]>;
 template <class T, long N> struct E<T[N]> { static constexpr int v = 3; };
 const int e1 = E<IntOf<1>>::v + E<ListOf<int>>::v + E<int[2]>::v;
+
+// Declared and then defined under a requires-clause, by another name too.
+template <class> struct F;
+template <class T> requires requires(T t) { t.a; } struct F<T>;
+template <class T> requires requires(T t) { t.b; } struct F<T>;
+template <class T> requires requires(T t) { t.a; } struct F<T> { static constexpr int v = 1; };
+template <class T> requires requires(T t) { t.b; } struct F<T> { static constexpr int v = 2; };
+template <class T> requires(sizeof(T) > 1) struct F<T*>;
+template <class U> requires(sizeof(U) > 1) struct F<U*> { static constexpr int v = 3; };
+struct HasA { int a; };
+struct HasB { int b; };
+struct HasBoth { int a, b; };
+const int f1 = F<HasA>::v + F<HasB>::v + F<int*>::v;
+const int f2 = F<HasBoth>::v;  // error

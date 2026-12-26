@@ -5169,19 +5169,6 @@ int spec_constraint_order(Sema* s, u32 a_spec, u32 b_spec) {
     return order;
 }
 
-// Whether of two partial specializations alike in their arguments certainly neither is the more constrained, and they are not one declared twice.
-bool specs_never_ordered(Sema* s, u32 a_spec, u32 b_spec) {
-    Temp temp = temp_begin(&s->scratch);
-    Deduction* a_own = push_struct<Deduction>(&s->scratch);
-    Deduction* b_own = push_struct<Deduction>(&s->scratch);
-    deduction_begin(s, a_own, a_spec);
-    deduction_begin(s, b_own, b_spec);
-    const bool constrained = spec_is_constrained(s, a_spec, a_own) && spec_is_constrained(s, b_spec, b_own);
-    const bool never = parameter_lists_differ(s, a_own, b_own) || (constrained && function_constraints_apart(s, a_spec, a_own, b_spec, b_own));
-    temp_end(temp);
-    return never;
-}
-
 }  // namespace
 
 int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn) {
@@ -5529,6 +5516,30 @@ static bool certainly_other(Sema* s, QualType x, QualType y, const Deduction& da
     }
     return !same_by_position(s, canonical(s, x), canonical(s, y), da, db, 0);
 }
+
+namespace {
+
+// Whether of two partial specializations alike in their arguments certainly neither is the more constrained, and they are not one declared twice.
+bool specs_never_ordered(Sema* s, u32 a_spec, u32 b_spec) {
+    Temp temp = temp_begin(&s->scratch);
+    Deduction* a_own = push_struct<Deduction>(&s->scratch);
+    Deduction* b_own = push_struct<Deduction>(&s->scratch);
+    deduction_begin(s, a_own, a_spec);
+    deduction_begin(s, b_own, b_spec);
+    const bool constrained = spec_is_constrained(s, a_spec, a_own) && spec_is_constrained(s, b_spec, b_own);
+    const bool other = parameter_lists_differ(s, a_own, b_own);
+    // (Constrained in the same words: one that is declared and then defined.)
+    const u32 a_clause = leading_requires(s, a_spec);
+    const u32 b_clause = leading_requires(s, b_spec);
+    bool again = !other && (a_clause != 0) == (b_clause != 0);
+    for (u32 i = 0; i < a_own->count && again; ++i) again = param_constraint_word(s, a_own->params[i]) == param_constraint_word(s, b_own->params[i]);
+    if (again && a_clause != 0) again = clauses_alike(s, a_clause, s->p->decls.data[a_spec].tok, *a_own, b_clause, s->p->decls.data[b_spec].tok, *b_own);
+    const bool never = other || (constrained && !again && function_constraints_apart(s, a_spec, a_own, b_spec, b_own));
+    temp_end(temp);
+    return never;
+}
+
+}  // namespace
 
 bool function_template_again(Sema* s, u32 a, u32 b) {
     const Parser* p = s->p;

@@ -12,8 +12,8 @@ void taken(X<5, int, int> x) {}            // error
 void wrong(X<6, int, int>* p) {
     p->n = 1;                              // error
     X<7, int, int>{};                      // error
-    X<8, int, int> x;                      // error
-    X<8, int, int> y;
+    X<8, int, int> x = {};                     // error
+    X<8, int, int> y = {};
 }
 template <class T> concept Complete = requires { sizeof(X<9, T, int>); };
 static_assert(Complete<char>);

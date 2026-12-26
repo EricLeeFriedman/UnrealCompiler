@@ -830,10 +830,22 @@ static bool conversion_functions_from(Sema* s, Entity from, bool without_templat
     return true;
 }
 
+// What Sema::no_conversions says of a class: neither it nor a base of it has a conversion function, or none but, maybe, templates.
+enum : u32 { kNoConversions = 1, kOnlyConversionTemplates = 2 };
+
 // The same for the whole class. One of a virtual base is hidden if it is on any way there, and is there once however many lead to it.
 static bool all_conversion_functions(Sema* s, Entity from, bool without_templates, ConversionFound* out, u32* count, bool hiding_alone = false) {
+    // (Most classes have none, nor has any of their bases.)
+    const u64 key = (u64{from.inst} << 32) | from.decl;
+    const u32* none = s->no_conversions.find(key);
+    if (none != nullptr && (*none == kNoConversions || without_templates)) return true;
     ConversionsHidden unseen = {};
+    const u32 before = *count;
     if (!conversion_functions_from(s, from, without_templates, hiding_alone, false, out, count, &unseen, nullptr, 0, 0)) return false;
+    if (*count == before) {
+        s->no_conversions.put(key, without_templates ? kOnlyConversionTemplates : kNoConversions);
+        return true;
+    }
     u32 kept = 0;
     for (u32 i = 0; i < *count; ++i) {
         ConversionFound one = out[i];
@@ -3546,14 +3558,19 @@ static bool unequal_beside(Sema* s, u32 equal, u32 inst, const Expr* object) {
         while (scope != 0 && p->scopes.data[scope].kind != ScopeKind::Namespace) scope = p->scopes.data[scope].parent;
         const u32* found = p->names.find((u64{scope} << 32) | name);
         first = found != nullptr ? *found : 0;
+        // (A namespace has many of them, "std" some thirty, and each comparison asks about each operator== there.)
+        if (const u32* told = s->unequal_told.find((u64{inst} << 32) | equal)) return *told != 0;
     }
-    for (u32 x = first; x != 0; x = p->decls.data[x].prev_named) {
+    const u32 waits = s->closure_waits;
+    bool beside = false;
+    for (u32 x = first; x != 0 && !beside; x = p->decls.data[x].prev_named) {
         const Decl& other = p->decls.data[x];
         // (A friend is not declared in the namespace for this.)
         if (other.scope != scope || (other.flags & kDeclFriend) || (other.kind != DeclKind::Function && other.kind != DeclKind::FunctionTemplate)) continue;
-        if (takes_alike(s, equal, inst, x, first_inst)) return true;
+        beside = takes_alike(s, equal, inst, x, first_inst);
     }
-    return false;
+    if (p->scopes.data[scope].kind == ScopeKind::Namespace && s->closure_waits == waits) s->unequal_told.put((u64{inst} << 32) | equal, beside ? 1 : 0);
+    return beside;
 }
 
 // Adds function `fn` (or the function a template declares) as a candidate for the arguments.

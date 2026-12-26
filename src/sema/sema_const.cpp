@@ -9159,6 +9159,15 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 return false;
             }
         }
+        // (In an instance, "f(a)" of a type the template's argument gives: the function its arguments' namespaces add is the one
+        // the instance's typing chose.)
+        u32 chosen = 0;
+        u32 chosen_inst = 0;
+        if (e->env.inst != 0 && found != 0 && (callee.extra == 0 || callee.extra == callee.tok) && call_node != 0 && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Namespace &&
+            operator_function(s, call_node, e->env, &chosen, &chosen_inst, nullptr) && chosen != 0 && p->decls.data[chosen].scope != p->decls.data[found].scope) {
+            found = chosen;
+            inst = chosen_inst;
+        }
         // ("f()" naming a member function, in another of the same object's: that object.)
         if (found != 0 && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class && is_record_value(s, e->this_value)) {
             this_value = e->this_value;

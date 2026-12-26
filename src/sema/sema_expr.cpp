@@ -7647,6 +7647,8 @@ static bool plain_class(Sema* s, QualType type);
 enum class Form : u8 { None, Parens, Braces, CopyBraces };
 
 static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth);
+static int list_of_made(Typer* t, QualType element, u32 first, u32 depth);
+static bool list_binds(Typer* t, QualType param, u32 list);
 
 static void report_class_not_made(Typer* t, QualType to, u32 value_node, const Expr& value, bool returned);
 static void report_braces_for_hidden(Sema* s, QualType type, u32 first);
@@ -10148,7 +10150,7 @@ static bool list_narrows(Typer* t, u32 list, QualType to, u32 depth) {
         Expr one = type_expr(t, item, depth + 1);
         if (one.type == 0 || is_unresolved(s, one.type) || one.is_list || one.bit_width != 0 || one.is_null) continue;
         const Type f = canonical_type(s, one.type);
-        if (f.kind == TypeKind::Pointer && e.builtin == Builtin::Bool) return true;
+        if ((f.kind == TypeKind::Pointer || f.kind == TypeKind::MemberPointer || f.kind == TypeKind::Array || f.kind == TypeKind::Function) && e.builtin == Builtin::Bool) return true;
         if (f.kind != TypeKind::Builtin || f.builtin == e.builtin || f.builtin <= Builtin::Void || f.builtin >= Builtin::NullPtr) continue;
         if (e.builtin <= Builtin::Void || e.builtin >= Builtin::NullPtr || number_fits(f, builtin_size(f.builtin) * 8, e)) continue;
         if (never_constant(t, item, 0)) return true;
@@ -10211,6 +10213,7 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
         }
         QualType param = i < ft.c ? canonical(s, s->type_lists.data[ft.b + i]) : 0;
         Type pc = param != 0 ? type_of(s, param) : Type{};
+        if (param != 0 && !is_unresolved(s, param) && list_binds(t, param, list_nodes[i])) continue;
         if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) {
             param = canonical(s, pc.a);
             pc = type_of(s, param);
@@ -10219,6 +10222,17 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
         if (pc.kind == TypeKind::Array && pc.b == 0 && (pc.flags & kTypeIncomplete) && args[i].list_count != 0) {
             param = type_array(s, pc.a, args[i].list_count, false) | qt_quals(param);
             pc = type_of(s, param);
+        }
+        // (Judged as "requires { T{a, b}; }" is. What is not told so is looked at below.)
+        const QualType listed_element = std_list_element(s, param);
+        const u32 first_item = p->nodes.data[list_nodes[i]].first;
+        const int judged_made = listed_element != 0 ? list_of_made(t, listed_element, first_item, depth + 1) : object_made(t, param, Form::CopyBraces, first_item, depth + 1);
+        if (judged_made == 1) continue;
+        if (judged_made == 0) {
+            // (Written so, the function is called all the same, and what is wrong with the list is reported.)
+            if (!t->judging) continue;
+            t->invalid = true;
+            return false;
         }
         // (A std::initializer_list is made from the elements by no constructor: chosen
         // for them, they convert.)
@@ -19968,7 +19982,17 @@ static int aggregate_part(Typer* t, QualType type, bool has_default, GivenAt* in
 
 // Whether the elements of the array type `c` are made from the initializers at `in`, of which each takes its own: 1, 0 or -1.
 static int array_from(Typer* t, const Type& c, GivenAt* in, u32 depth) {
-    if ((c.flags & kTypeIncomplete) || (in->at < in->given->count && in->given->values[in->at].is_string)) return -1;
+    if (c.flags & kTypeIncomplete) return -1;
+    if (in->at < in->given->count && in->given->values[in->at].is_string) {
+        // (A string literal of the element's own type of character, which fits.)
+        const Type text = canonical_type(t->s, in->given->values[in->at].type);
+        const Type element = canonical_type(t->s, c.a);
+        if (text.kind == TypeKind::Array && (canonical(t->s, text.a) & ~kQualMask) == (canonical(t->s, c.a) & ~kQualMask)) {
+            ++in->at;
+            return text.b <= c.b ? 1 : 0;
+        }
+        if (element.kind == TypeKind::Array || element.kind == TypeKind::Record || is_character(element)) return -1;
+    }
     for (u32 i = 0; i < c.b; ++i) {
         const int one = aggregate_part(t, c.a, false, in, depth + 1);
         if (one <= 0) return one;
@@ -20141,6 +20165,18 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
     const bool braces = form == Form::Braces || form == Form::CopyBraces;
     if (c.kind == TypeKind::Function || (c.kind == TypeKind::Builtin && c.builtin == Builtin::Void)) return 0;
     if (c.kind == TypeKind::Record && class_is_abstract(s, self)) return 0;
+    const QualType listed_element = braces && !is_designated_list(s, first) ? std_list_element(s, self) : 0;
+    if (listed_element != 0) {
+        // (A std::initializer_list alone in the braces is copied.)
+        const bool alone = first != 0 && s->p->nodes.data[first].next == 0 && s->p->nodes.data[first].kind != NodeKind::InitList && s->p->nodes.data[first].kind != NodeKind::Pack;
+        const Expr one = alone ? type_expr(t, first, 0) : Expr{};
+        if (one.type != 0 && is_unresolved(s, one.type)) return -1;
+        if (one.type != 0 && canonical_type(s, one.type).kind == TypeKind::Record) {
+            const int copied = expr_converts(s, one, self);
+            if (copied != 0) return copied;
+        }
+        return list_of_made(t, listed_element, first, depth + 1);
+    }
     if (braces && is_designated_list(s, first)) {
         return c.kind == TypeKind::Record ? designated_made(t, self, first, depth) : c.kind == TypeKind::Array ? -1 : 0;
     }
@@ -20191,7 +20227,11 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
     const OverloadResult r = constructors_for(s, self, given.values, given.count, form == Form::CopyBraces, braces, true);
     if (r.kind == Overload::None || constructor_barred(t, r)) return 0;
     if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous) return 0;
-    if (r.kind != Overload::Chosen || r.list_element != 0) return -1;
+    if (r.kind == Overload::Chosen && r.list_element != 0) {
+        if (constructor_usable(s, r) == 0 || (form == Form::CopyBraces && constructor_is_explicit(s, r.decl, r.inst) == 1)) return 0;
+        return list_of_made(t, r.list_element, r.list_inner ? s->p->nodes.data[first].first : first, depth + 1);
+    }
+    if (r.kind != Overload::Chosen) return -1;
     if (r.implicit != kImplicitNone) return itself ? class_constructible_from(s, self, given.values[0]) : -1;
     const QualType type = decl_type(s, r.decl, r.inst);
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
@@ -20515,6 +20555,28 @@ static bool parameter_not_ended(Typer* t, u32 node, u32 callee) {
     return false;
 }
 
+// Whether the list in braces at `list` has the one initializer that a reference parameter of type `param` binds to itself, one of the type
+// referred to or of a class derived from it ([dcl.init.list]/3.9): nothing is made then.
+static bool list_binds(Typer* t, QualType param, u32 list) {
+    Sema* s = t->s;
+    const Type ref = canonical_type(s, param);
+    const u32 only = s->p->nodes.data[list].first;
+    if ((ref.kind != TypeKind::LValueRef && ref.kind != TypeKind::RValueRef) || only == 0 || s->p->nodes.data[only].next != 0) return false;
+    const NodeKind kind = s->p->nodes.data[only].kind;
+    if (kind == NodeKind::InitList || kind == NodeKind::Pack || kind == NodeKind::Designator) return false;
+    const Expr one = type_expr(t, only, 0);
+    if (one.type == 0 || is_unresolved(s, one.type) || is_unresolved(s, ref.a)) return false;
+    const Type from = canonical_type(s, one.type);
+    const Type to = canonical_type(s, ref.a);
+    bool derived = false;
+    Why why = Why::None;
+    const bool unbounded = from.kind == TypeKind::Array && to.kind == TypeKind::Array && (to.flags & kTypeIncomplete);
+    const bool related = (unbounded ? without_quals(s, canonical(s, from.a), kQualMask) == without_quals(s, canonical(s, to.a), kQualMask)
+                                    : without_quals(s, canonical(s, one.type), kQualMask) == without_quals(s, canonical(s, ref.a), kQualMask)) ||
+                         (from.kind == TypeKind::Record && to.kind == TypeKind::Record && is_base_of(s, Entity{to.a, to.d}, Entity{from.a, from.d}, &derived, &why, 0) && derived);
+    return related && expr_converts(s, one, param) == 1;
+}
+
 // Whether a list in braces given to the well-formed call `node` of `callee` makes no parameter: one that narrows, has too many values, or
 // is taken by an explicit constructor.
 static bool list_argument_refused(Typer* t, u32 node, u32 callee, u32 depth) {
@@ -20531,7 +20593,7 @@ static bool list_argument_refused(Typer* t, u32 node, u32 callee, u32 depth) {
     for (u32 arg = p->nodes.data[callee].next; arg != 0 && i < ft.c; arg = p->nodes.data[arg].next, ++i) {
         if (p->nodes.data[arg].kind != NodeKind::InitList) continue;
         QualType param = canonical(s, s->type_lists.data[ft.b + i]);
-        if (is_unresolved(s, param)) continue;
+        if (is_unresolved(s, param) || list_binds(t, param, arg)) continue;
         const Type pc = canonical_type(s, param);
         if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) param = canonical(s, pc.a);
         const QualType element = std_list_element(s, param);
@@ -24786,8 +24848,12 @@ static void report_narrowing_argument(Typer* t, u32 first, u32 arg, QualType par
     for (u32 before = first; before != arg; before = p->nodes.data[before].next) {
         if (p->nodes.data[before].kind == NodeKind::Pack) return;
     }
+    if (p->nodes.data[arg].kind == NodeKind::InitList && list_binds(t, param, arg)) return;
     const Type type = canonical_type(s, param);
-    if (type.kind == TypeKind::LValueRef && !(canonical(s, type.a) & kQualConst)) return;
+    // (An array is const where its elements are.)
+    QualType referred = type.kind == TypeKind::LValueRef ? canonical(s, type.a) : 0;
+    while (referred != 0 && !(referred & kQualConst) && canonical_type(s, referred).kind == TypeKind::Array) referred = canonical(s, canonical_type(s, referred).a);
+    if (referred != 0 && !(referred & kQualConst)) return;
     if (type.kind == TypeKind::LValueRef || type.kind == TypeKind::RValueRef) param = type.a;
     report_made_by_list(t, param, arg, false);
 }

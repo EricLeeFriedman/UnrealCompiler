@@ -91,6 +91,7 @@ QualType read_type_id(Sema* s, u32 first, u32 end, Env env);
 // The function type a captureless lambda's closure type converts to a pointer to; 0 if not known.
 QualType closure_function_type(Sema* s, QualType closure);
 QualType std_list_element(Sema* s, QualType type);
+bool is_character(const Type& c);
 int lambda_generic(Sema* s, u32 lambda, u32 env);
 bool lambda_is_mutable(Sema* s, u32 lambda);
 int closure_converts(Sema* s, QualType closure, QualType to);

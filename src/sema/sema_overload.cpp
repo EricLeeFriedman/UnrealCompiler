@@ -7313,6 +7313,13 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         u32 converter_inst = 0;
         u32 converter = class_conversion_to(s, args[0].type, self, &converter_inst, false);
         if (converter != 0 && (s->p->decls.data[converter].flags & kDeclTemplated)) converter = 0;
+        // (Asked for the constructor alone: no function is set against it.)
+        if (standard_only) converter = 0;
+        // (Nor one that returns an lvalue reference, for the temporary an rvalue reference is bound to, [over.match.ref]/1.1.)
+        if (converter != 0 && (weighed == Weighed::RRef || weighed == Weighed::RRefExplicit) &&
+            canonical_type(s, conversion_target(s, converter, converter_inst)).kind == TypeKind::LValueRef) {
+            converter = 0;
+        }
         // (Where the one the object picks gives an lvalue of a class derived from this one, "operator D&()" before "operator D()
         // const": the copy constructor takes that, not the move.)
         bool lvalue_given = false;

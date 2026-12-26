@@ -82,7 +82,10 @@ enum : u64 {
     kWarnBitfieldConstant = u64{1} << 58,
     kWarnSingleBitfieldConstant = u64{1} << 59,
     kWarnBitfieldEnum = u64{1} << 60,
-    kWarnStatementDefaults = kWarnBitfieldConstant | kWarnSingleBitfieldConstant | kWarnReturnStackAddress | kWarnSizeofPointerMemaccess | kWarnDynamicClassMemaccess | kWarnMismatchedNewDelete | kWarnDivisionByZero |
+    // -Wdangling-gsl, -Wdangling-field and -Wdangling-assignment (on in clang): a pointer or reference left pointing into a
+    // temporary. ("-Wdangling" holds -Wreturn-stack-address too.)
+    kWarnDangling = u64{1} << 61,
+    kWarnStatementDefaults = kWarnDangling | kWarnBitfieldConstant | kWarnSingleBitfieldConstant | kWarnReturnStackAddress | kWarnSizeofPointerMemaccess | kWarnDynamicClassMemaccess | kWarnMismatchedNewDelete | kWarnDivisionByZero |
                              kWarnShiftCountOverflow | kWarnStringPlusInt | kWarnEmptyBody |
                              kWarnSelfAssignField | kWarnLogicalNotParentheses | kWarnShiftParentheses | kWarnSizeofDiv | kWarnSizeofArrayArgument | kWarnStringCompare | kWarnSwitchBool |
                              kWarnFormatSecurity | kWarnDeleteIncomplete,
@@ -114,6 +117,7 @@ inline u64 sema_apply_warning_flag(u64 warnings, Str flag) {
         {"self-move", kWarnSelfMove}, {"move", kWarnSelfMove | kWarnPessimizingMove | kWarnRedundantMove}, {"pessimizing-move", kWarnPessimizingMove}, {"redundant-move", kWarnRedundantMove}, {"char-subscripts", kWarnCharSubscripts}, {"bool-operation", kWarnBoolOperation}, {"delete-incomplete", kWarnDeleteIncomplete}, {"self-assign-field", kWarnSelfAssignField}, {"reorder", kWarnReorder}, {"reorder-ctor", kWarnReorder}, {"macro-redefined", kWarnMacroRedefined}, {"extra-tokens", kWarnExtraTokens},
         {"return-stack-address", kWarnReturnStackAddress}, {"sizeof-pointer-memaccess", kWarnSizeofPointerMemaccess}, {"dynamic-class-memaccess", kWarnDynamicClassMemaccess}, {"mismatched-new-delete", kWarnMismatchedNewDelete}, {"division-by-zero", kWarnDivisionByZero}, {"shift-count-overflow", kWarnShiftCountOverflow}, {"string-plus-int", kWarnStringPlusInt}, {"empty-body", kWarnEmptyBody}, {"infinite-recursion", kWarnInfiniteRecursion}, {"self-assign", kWarnSelfAssign | kWarnSelfAssignField}, {"range-loop-construct", kWarnRangeLoopConstruct}, {"overloaded-virtual", kWarnOverloadedVirtual},
         {"conversion", kWarnBitfieldConstant | kWarnSingleBitfieldConstant | kWarnBitfieldEnum}, {"constant-conversion", kWarnBitfieldConstant | kWarnSingleBitfieldConstant}, {"bitfield-constant-conversion", kWarnBitfieldConstant | kWarnSingleBitfieldConstant}, {"single-bit-bitfield-constant-conversion", kWarnSingleBitfieldConstant}, {"bitfield-enum-conversion", kWarnBitfieldEnum},
+        {"dangling", kWarnDangling | kWarnReturnStackAddress}, {"dangling-field", kWarnDangling}, {"dangling-assignment", kWarnDangling}, {"dangling-gsl", kWarnDangling},
         {"delete-non-virtual-dtor", kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor},
         {"delete-non-abstract-non-virtual-dtor", kWarnDeleteNonVirtualDtor}, {"delete-abstract-non-virtual-dtor", kWarnDeleteAbstractNonVirtualDtor}, {"ignored-attributes", kWarnIgnoredAttributes}, {"inaccessible-base", kWarnInaccessibleBase},
         {"deprecated", kWarnDeprecated}, {"deprecated-declarations", kWarnDeprecatedDeclarations}, {"deprecated-copy", kWarnDeprecatedCopyDeclared | kWarnDeprecatedCopyProvided},

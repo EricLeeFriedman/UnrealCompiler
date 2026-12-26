@@ -539,6 +539,82 @@ void check_arithmetic(BugWalk* w, const Node& n, bool guarded) {
     }
 }
 
+u32 std_move_argument(BugWalk* w, u32 node);
+
+// Whether the object at `node` is a temporary that is gone at the end of the statement, or a part of one.
+bool temporary_object(BugWalk* w, u32 node, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    node = unparenthesized(p, node);
+    if (node == 0 || depth > 32) return false;
+    const Expr e = body_expr(w->t, node);
+    if (e.type == 0 || is_unresolved(s, e.type)) return false;
+    const Type type = canonical_type(s, e.type);
+    const Node& n = p->nodes.data[node];
+    // (A member of one is an xvalue; a reference member or a static one is an lvalue, and lives on.)
+    if (n.kind == NodeKind::Member && tok_is(s, n.tok - 1, Tok::Period)) return e.category != kLvalue && temporary_object(w, n.first, depth + 1);
+    const u32 moved = std_move_argument(w, node);
+    if (moved != 0) return temporary_object(w, moved, depth + 1);
+    return type.kind == TypeKind::Record && e.category == kPrvalue;
+}
+
+// Whether the pointer (or, for `reference`, the reference's referee) that `node` gives is in such a temporary: an array
+// member of one, or what a function gives of one that says its result lives no longer than its object.
+bool points_into_temporary(BugWalk* w, u32 node, bool reference, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    node = unparenthesized(p, node);
+    if (node == 0 || depth > 32) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Conditional) {
+        const u32 then = p->nodes.data[n.first].next;
+        return then != 0 && (points_into_temporary(w, then, reference, depth + 1) || points_into_temporary(w, n.last, reference, depth + 1));
+    }
+    if (n.kind == NodeKind::Comma) return points_into_temporary(w, n.last, reference, depth + 1);
+    const Expr e = body_expr(w->t, node);
+    if (e.type == 0 || is_unresolved(s, e.type)) return false;
+    const Type type = canonical_type(s, e.type);
+    if (!reference) {
+        if (n.kind == NodeKind::Member) return type.kind == TypeKind::Array && temporary_object(w, node, depth + 1);
+        if (n.kind == NodeKind::Binary && (tok_is(s, n.tok, Tok::Plus) || tok_is(s, n.tok, Tok::Minus))) {
+            const Type left = value_type(w, n.first);
+            const bool first = left.kind == TypeKind::Pointer || left.kind == TypeKind::Array;
+            return (first || tok_is(s, n.tok, Tok::Plus)) && points_into_temporary(w, first ? n.first : n.last, false, depth + 1);
+        }
+    }
+    if (reference ? e.category == kPrvalue : type.kind != TypeKind::Pointer) return false;
+    if (reference) {
+        const u32 moved = std_move_argument(w, node);
+        if (moved != 0) return temporary_object(w, moved, depth + 1);
+    }
+    u32 object = 0;
+    if (n.kind == NodeKind::Call && n.first != 0) {
+        const Node& callee = p->nodes.data[n.first];
+        if (callee.kind == NodeKind::Member && tok_is(s, callee.tok - 1, Tok::Period)) object = callee.first;
+    } else if (n.kind == NodeKind::Unary || n.kind == NodeKind::Subscript) {
+        object = n.first;
+    }
+    u32 decl = 0;
+    u32 inst = 0;
+    if (object == 0 || !temporary_object(w, object, depth + 1) || !body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count) return false;
+    return p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Class && !is_static_member(s, decl) && expr_says_lifetimebound(s, decl);
+}
+
+// A pointer or reference of type `to`, given `value`.
+void check_dangling(BugWalk* w, u32 value, QualType to) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings & kWarnDangling) || value == 0) return;
+    const Node& written = p->nodes.data[value];
+    if (written.kind == NodeKind::ParenInit || written.kind == NodeKind::InitList) {
+        if (written.first == 0 || written.first != written.last) return;
+        value = written.first;
+    }
+    const Type type = to != 0 && !is_unresolved(s, to) ? canonical_type(s, to) : Type{};
+    if (type.kind != TypeKind::Pointer && type.kind != TypeKind::LValueRef && type.kind != TypeKind::RValueRef) return;
+    if (points_into_temporary(w, value, type.kind != TypeKind::Pointer, 0)) sema_report(s, p->nodes.data[value].tok, DiagSeverity::Warning, DiagCode::DanglingTemporary);
+}
+
 // "value" put into a bit-field of `width` bits declared of type `field`.
 void check_bitfield_value(BugWalk* w, u64 width, QualType field, u32 value, u32 at) {
     Sema* s = w->s;
@@ -1180,6 +1256,13 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
                 const Decl& v = p->decls.data[x];
                 if (v.kind == DeclKind::Var && v.parent == n.last && v.init != 0) {
                     check_move_into(w, v.init, decl_type(s, x, 0));
+                    QualType to = decl_type(s, x, 0);
+                    // ("auto p" and "auto* p" are pointers where the value is one.)
+                    if ((to == 0 || is_unresolved(s, to)) && v.tok > 0 && (kw_at(s, v.tok - 1) == Kw::auto_ || tok_is(s, v.tok - 1, Tok::Star))) {
+                        const Expr given = body_expr(w->t, v.init);
+                        if (given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind == TypeKind::Pointer) to = given.type;
+                    }
+                    check_dangling(w, v.init, to);
                     bug_walk(w, v.init, guarded, depth + 1);
                 }
             }
@@ -1209,6 +1292,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::Call: check_memory_call(w, n); check_moved_arguments(w, node); break;
         case NodeKind::MemInit:
             if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && n.first == n.last) check_move_into(w, n.first, decl_type(s, n.ref, 0));
+            if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && n.first == n.last) check_dangling(w, n.first, decl_type(s, n.ref, 0));
             if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && n.first == n.last) check_bitfield_member(w, n.ref, n.first);
             break;
         case NodeKind::Delete:
@@ -1231,6 +1315,8 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
             if (tok_is(s, n.tok, Tok::Equal) && n.first != 0 && written_here(p, n.tok)) {
                 const Expr left = body_expr(w->t, n.first);
                 if (left.bit_width != 0) check_bitfield_value(w, left.bit_width - 1u, left.type, n.last, n.tok);
+                const NodeKind to = p->nodes.data[n.first].kind;
+                if ((to == NodeKind::Name || to == NodeKind::Member) && left.type != 0 && !is_unresolved(s, left.type) && canonical_type(s, left.type).kind == TypeKind::Pointer) check_dangling(w, n.last, left.type);
             }
             break;
         default: break;
@@ -1379,7 +1465,7 @@ void initializer_lambdas(BugWalk* w, u32 decl, u32 node, u32 depth) {
 void check_initializer_moves(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (!(s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnPessimizingMove | kWarnBitfieldEnum)) || p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field) || d.init == 0) return;
+    if (!(s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnPessimizingMove | kWarnBitfieldEnum | kWarnDangling)) || p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field) || d.init == 0) return;
     if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
     const ScopeKind home = p->scopes.data[d.scope].kind;
     if (home != ScopeKind::Namespace && home != ScopeKind::Class) return;
@@ -1391,6 +1477,10 @@ void check_initializer_moves(Sema* s, u32 decl) {
     if (d.kind == DeclKind::Field) {
         body_begin_variable(s, &t, decl);
         check_bitfield_member(&w, decl, d.init);
+    }
+    if (s->options.warnings & kWarnDangling) {
+        body_begin_variable(s, &t, decl);
+        check_dangling(&w, d.init, decl_type(s, decl, 0));
     }
     if (!(s->options.warnings & kWarnPessimizingMove)) return;
     const Node& n = p->nodes.data[d.init];

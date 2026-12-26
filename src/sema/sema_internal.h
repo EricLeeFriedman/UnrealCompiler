@@ -103,6 +103,8 @@ bool read_class_template_name(Sema* s, u32 first, u32 end, Env env, u32* key, u3
 QualType read_type_name_at(Sema* s, u32* pos, u32 end, Env env);
 // Whether `type` is one that cannot be: an array of references, a pointer to a reference, a function that returns one, and their like.
 bool cannot_be_formed(Sema* s, QualType type);
+// Whether instance `inst` is of a class template that is never defined and has no specialization.
+bool instance_of_no_definition(const Sema* s, u32 inst);
 
 // What is written before the last "::" of a qualified name, in tokens [first, end): a namespace
 // (*is_namespace) or a type. False with *why if it is neither or is not known.
@@ -1018,6 +1020,7 @@ struct RangeFor {
     bool is_array;
     bool differ_negated;   // "it != end" is by an operator==, whose answer is turned around
     bool differ_reversed;  //   and it takes end first
+    bool no_compare;       // nothing compares the iterator with the end
     u64 bound;             // an array's
     Expr over;             // the range expression
     QualType iterator;     // what begin gives: for an array, a pointer to its element

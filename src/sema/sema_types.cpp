@@ -747,6 +747,7 @@ static u64 warning_bit(DiagCode code) {
         case DiagCode::PessimizingMove: return kWarnPessimizingMove;
         case DiagCode::BitfieldTruncated: return kWarnBitfieldConstant;
         case DiagCode::DanglingTemporary: return kWarnDangling;
+        case DiagCode::DanglingParameter: return kWarnDangling;
         case DiagCode::ArrayIndexPast: case DiagCode::ArrayIndexBefore: return kWarnArrayBounds;
         case DiagCode::UninitializedSelf: case DiagCode::UninitializedMember: return kWarnUninitialized;
         case DiagCode::BitfieldTruncatedSingle: return kWarnSingleBitfieldConstant;
@@ -1041,6 +1042,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::FormatSecurity: return "a format that is not a string literal";
         case DiagCode::PessimizingMove: return "std::move here keeps the object from being built in place";
         case DiagCode::DanglingTemporary: return "this is left pointing into a temporary, which is gone at the end of the statement";
+        case DiagCode::DanglingParameter: return "this member is left pointing at a parameter, which is gone when the constructor returns";
         case DiagCode::UninitializedSelf: return "this is used within its own initialization, before it has a value";
         case DiagCode::UninitializedMember: return "this member is used before it has a value";
         case DiagCode::ArrayIndexPast: return "the array index is past the end of the array";

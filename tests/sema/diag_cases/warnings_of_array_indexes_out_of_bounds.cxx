@@ -32,3 +32,9 @@ switch(1){case 2:a[9]=1;}
 return;a[9]=1;
 }
 void g2(){int a[3];auto l=[&]{a[8]=1;};} // error
+int gb[3]; enum Ix { i3 = 3, i1 = 1 };
+void ix1() { gb[i3] = 0; } // error
+void ix2() { gb[i1] = 0; }
+void ix3() { 3[gb] = 0; } // error
+void ix4() { int x = *&gb[3]; (void)x; } // error
+void ix5() { int* p = &3[gb]; (void)p; }

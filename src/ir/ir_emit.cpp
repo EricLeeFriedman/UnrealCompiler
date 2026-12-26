@@ -19045,7 +19045,12 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             array_into(e, item, address, c.a);
         } else if (p->nodes.data[item].kind == NodeKind::InitList) {
             // "{}" is a number's zero, "{x}" is x.
-            const Node& list = p->nodes.data[item];
+            // (Also in more braces than one, "{{x}}".)
+            u32 inner = item;
+            while (p->nodes.data[inner].first != 0 && p->nodes.data[inner].first == p->nodes.data[inner].last && p->nodes.data[p->nodes.data[inner].first].kind == NodeKind::InitList) {
+                inner = p->nodes.data[inner].first;
+            }
+            const Node& list = p->nodes.data[inner];
             QualType element = c.a & ~kQualMask;
             if (canonical_type(s, element).kind == TypeKind::Vector && lists_elements(e, item)) {
                 vector_list_into(e, item, address, element);
@@ -19138,7 +19143,7 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
     while (canonical_type(s, object).kind == TypeKind::Array) object = canonical_type(s, object).a;
     u64 object_size = 0;
     const RecordLayout* object_layout = canonical_type(s, object).kind == TypeKind::Record ? plain_layout(s, object) : nullptr;
-    if (e->why == nullptr && index < c.b && object_layout != nullptr && (!special_trivial(s, object_layout, kSpecialDefault, 0) || made_from_no_elements(e, object, nullptr)) &&
+    if (e->why == nullptr && index < c.b && object_layout != nullptr && !special_trivial(s, object_layout, kSpecialDefault, 0) &&
         sema_size_align(s, object, &object_size, &align, &why) && object_size != 0) {
         const u32 site_before = e->object_site;
         if (e->list_site != 0) e->object_site = e->list_site;
@@ -25391,6 +25396,21 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
     push_cleanup_call(e, Str{slot_text, static_cast<u64>(slot_len)}, name);
 }
 
+// Whether braces with `first` first in them, given to a reference to `referred`, make an object that it is bound to, where that is an array or
+// the members are designated: not of one array of that type, "const int (&r)[2] = {a};", which is what the reference is bound to.
+static bool list_makes_referred(Emit* e, u32 first, QualType referred) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Type to = canonical_type(s, referred);
+    if (to.kind != TypeKind::Array) return to.kind == TypeKind::Record && first != 0 && p->nodes.data[first].kind == NodeKind::Designator;
+    if (first == 0 || p->nodes.data[first].next != 0) return true;
+    const NodeKind kind = p->nodes.data[first].kind;
+    if (kind == NodeKind::InitList || kind == NodeKind::Designator || kind == NodeKind::Pack) return kind != NodeKind::Pack;
+    const Expr one = body_expr(&e->typer, first);
+    const Type from = one.type != 0 && !is_unresolved(s, one.type) ? canonical_type(s, one.type) : Type{};
+    return from.kind != TypeKind::None && (from.kind != TypeKind::Array || ((canonical(s, from.a) ^ canonical(s, to.a)) & ~kQualMask) != 0);
+}
+
 void declare_local_inner(Emit* e, u32 decl, bool made_now) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -25716,9 +25736,10 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         }
         // ("T x(args...)" where the pack has nothing here: "T x{}".)
         PackUse use = {};
-        if (in->first == 0 || (in->first == in->last && p->nodes.data[in->first].kind == NodeKind::Pack && body_pack_use(&e->typer, in->first, &use) && use.count == 0)) {
+        const bool listed = in->kind == NodeKind::InitList && is_reference(s, type) && list_makes_referred(e, in->first, canonical(s, canonical_type(s, type).a));
+        if (!listed && (in->first == 0 || (in->first == in->last && p->nodes.data[in->first].kind == NodeKind::Pack && body_pack_use(&e->typer, in->first, &use) && use.count == 0))) {
             zero = true;
-        } else if (in->first != in->last || (p->nodes.data[in->first].kind == NodeKind::InitList && is_reference(s, type) &&
+        } else if (listed || in->first != in->last || (p->nodes.data[in->first].kind == NodeKind::InitList && is_reference(s, type) &&
                                              canonical_type(s, canonical_type(s, type).a).kind == TypeKind::Record)) {
             QualType referred = is_reference(s, type) ? canonical(s, canonical_type(s, type).a) : 0;
             u32 referred_quals = qt_quals(referred);
@@ -38291,6 +38312,8 @@ static bool special_trivial(Sema* s, const RecordLayout* layout, u32 kind, u32 d
     if (d.decl[kind] != 0 && !d.defaulted[kind]) return false;
     // (A constructor whose parameters all have defaults is the default constructor.)
     if (kind == kSpecialDefault && d.decl[kind] == 0 && d.defaults_given) return false;
+    // (Nor is there one where others are declared: "{}" makes an object by one that takes a std::initializer_list.)
+    if (kind == kSpecialDefault && d.decl[kind] == 0 && (copy.flags & kLayoutUserCtor)) return false;
     // (A move that is the copy: the copy's.)
     if (d.decl[kind] == 0 && !implicitly_declared(d, kind) && (kind == kSpecialMove || kind == kSpecialMoveAssign)) {
         return special_trivial(s, &copy, kind == kSpecialMove ? kSpecialCopy : kSpecialCopyAssign, depth + 1);
@@ -38325,7 +38348,7 @@ static bool default_is_zeros(Sema* s, const RecordLayout* layout, u32 depth) {
     const RecordLayout copy = *layout;
     if ((copy.flags & kLayoutPolymorphic) || copy.vbase_count != 0) return false;
     DeclaredSpecials d = declared_specials(s, &copy);
-    if ((d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) || (d.decl[kSpecialDefault] == 0 && d.defaults_given)) return false;
+    if ((d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) || (d.decl[kSpecialDefault] == 0 && (d.defaults_given || (copy.flags & kLayoutUserCtor)))) return false;
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
         Why why = Why::None;

@@ -152,27 +152,29 @@ L0:
 define internal i32 @"lambda.6"(ptr %closure) {
 L0:
   %m0 = alloca [16 x i8], align 8
-  %m1 = alloca [4 x i8], align 4
-  %m2 = alloca [16 x i8], align 8
-  %m3 = alloca [4 x i8], align 4
-  %m4 = alloca [4 x i8], align 4
+  %m1 = alloca [16 x i8], align 8
+  %m2 = alloca [4 x i8], align 4
+  %v41 = alloca ptr, align 8
   %v42 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   %r0 = load ptr, ptr %c0, align 8
-  store ptr %r0, ptr %v42, align 8
+  store ptr %r0, ptr %v41, align 8
+  %c1 = getelementptr inbounds i8, ptr %closure, i64 8
+  %r1 = load ptr, ptr %c1, align 8
+  store ptr %r1, ptr %v42, align 8
   %t0 = load ptr, ptr %v42, align 8
-  store i32 9, ptr %m1, align 4
-  %t1 = call ptr @"??0Holder@@QEAA@AEBHAEAH@Z"(ptr %m0, ptr %m1, ptr %t0)
-  %t2 = getelementptr inbounds i8, ptr %m0, i64 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = mul nsw i32 %t3, 5
-  store i32 3, ptr %m3, align 4
-  store i32 9, ptr %m4, align 4
-  %t5 = call ptr @"??0Holder@@QEAA@AEBH0@Z"(ptr %m2, ptr %m4, ptr %m3)
-  %t6 = getelementptr inbounds i8, ptr %m2, i64 8
-  %t7 = load i32, ptr %t6, align 4
-  %t8 = add nsw i32 %t4, %t7
-  ret i32 %t8
+  %t1 = load ptr, ptr %v41, align 8
+  %t2 = call ptr @"??0Holder@@QEAA@AEBHAEAH@Z"(ptr %m0, ptr %t1, ptr %t0)
+  %t3 = getelementptr inbounds i8, ptr %m0, i64 8
+  %t4 = load i32, ptr %t3, align 4
+  %t5 = mul nsw i32 %t4, 5
+  store i32 3, ptr %m2, align 4
+  %t6 = load ptr, ptr %v41, align 8
+  %t7 = call ptr @"??0Holder@@QEAA@AEBH0@Z"(ptr %m1, ptr %t6, ptr %m2)
+  %t8 = getelementptr inbounds i8, ptr %m1, i64 8
+  %t9 = load i32, ptr %t8, align 4
+  %t10 = add nsw i32 %t5, %t9
+  ret i32 %t10
 }
 
 define internal zeroext i1 @"lambda.8"(ptr %closure) {
@@ -230,7 +232,7 @@ L0:
   %m2 = alloca [16 x i8], align 8
   %m3 = alloca [16 x i8], align 8
   %m4 = alloca [8 x i8], align 4
-  %m5 = alloca [8 x i8], align 8
+  %m5 = alloca [16 x i8], align 8
   %m6 = alloca [8 x i8], align 8
   %m7 = alloca [8 x i8], align 8
   %m8 = alloca [1 x i8], align 1
@@ -293,31 +295,33 @@ L0:
   store i32 %t28, ptr %v44, align 4
   %t29 = load i32, ptr %v44, align 4
   %t30 = mul nsw i32 %t29, 3
-  store ptr %v42, ptr %m5, align 8
-  %t31 = call i32 @"lambda.6"(ptr %m5)
-  %t32 = add nsw i32 %t30, %t31
-  store i32 %t32, ptr %v44, align 4
-  %t33 = load i32, ptr %v44, align 4
-  %t34 = mul nsw i32 %t33, 3
+  store ptr %v41, ptr %m5, align 8
+  %t31 = getelementptr inbounds i8, ptr %m5, i64 8
+  store ptr %v42, ptr %t31, align 8
+  %t32 = call i32 @"lambda.6"(ptr %m5)
+  %t33 = add nsw i32 %t30, %t32
+  store i32 %t33, ptr %v44, align 4
+  %t34 = load i32, ptr %v44, align 4
+  %t35 = mul nsw i32 %t34, 3
   store ptr %v40, ptr %m6, align 8
-  %t35 = call zeroext i1 @"lambda.7"(ptr %m6)
-  %t36 = zext i1 %t35 to i32
-  %t37 = add nsw i32 %t34, %t36
-  store i32 %t37, ptr %v44, align 4
-  %t38 = load i32, ptr %v44, align 4
-  %t39 = mul nsw i32 %t38, 3
+  %t36 = call zeroext i1 @"lambda.7"(ptr %m6)
+  %t37 = zext i1 %t36 to i32
+  %t38 = add nsw i32 %t35, %t37
+  store i32 %t38, ptr %v44, align 4
+  %t39 = load i32, ptr %v44, align 4
+  %t40 = mul nsw i32 %t39, 3
   store ptr %v40, ptr %m7, align 8
-  %t40 = call i32 @"lambda.10"(ptr %m7, i32 3)
-  %t41 = add nsw i32 %t39, %t40
-  store i32 %t41, ptr %v44, align 4
+  %t41 = call i32 @"lambda.10"(ptr %m7, i32 3)
+  %t42 = add nsw i32 %t40, %t41
+  store i32 %t42, ptr %v44, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v52, ptr align 1 %m8, i64 1, i1 false)
-  %t42 = load i32, ptr %v44, align 4
-  %t43 = mul nsw i32 %t42, 3
-  %t44 = call i32 @"lambda.2"(ptr %v52)
-  %t45 = add nsw i32 %t43, %t44
-  %t46 = trunc i64 1 to i32
-  %t47 = add nsw i32 %t45, %t46
-  ret i32 %t47
+  %t43 = load i32, ptr %v44, align 4
+  %t44 = mul nsw i32 %t43, 3
+  %t45 = call i32 @"lambda.2"(ptr %v52)
+  %t46 = add nsw i32 %t44, %t45
+  %t47 = trunc i64 1 to i32
+  %t48 = add nsw i32 %t46, %t47
+  ret i32 %t48
 }
 
 define linkonce_odr dso_local ptr @"??$larger@H@@YAAEBHAEBH0@Z"(ptr %a0, ptr %a1) comdat {

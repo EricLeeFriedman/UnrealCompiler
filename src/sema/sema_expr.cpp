@@ -248,8 +248,27 @@ static bool constructor_barred(Typer* t, const OverloadResult& r) {
     return (r.decl != 0 && r.implicit == kImplicitNone && member_access_denied(t, r.decl, 0)) || (r.hidden_maker != 0 && member_access_denied(t, r.hidden_maker, 0));
 }
 
+// Whether the function chosen takes an object of a class that is never defined by value: no such argument or parameter can be
+// made, [expr.call].
+static bool takes_the_undefined_by_value(Sema* s, const OverloadResult& r) {
+    if (r.kind != Overload::Chosen || r.decl == 0 || r.implicit != kImplicitNone) return false;
+    const QualType declared = decl_type(s, r.decl, r.inst);
+    if (declared == 0 || is_unresolved(s, declared)) return false;
+    const Type f = canonical_type(s, declared);
+    if (f.kind != TypeKind::Function) return false;
+    for (u32 i = 0; i < f.c; ++i) {
+        const Type param = canonical_type(s, s->type_lists.data[f.b + i]);
+        u32 def = 0;
+        u32 env = 0;
+        Why why = Why::None;
+        if (param.kind == TypeKind::Record && param.a != 0 && !class_pattern(s, param.a, param.d, &def, &env, &why) && why == Why::Incomplete) return true;
+    }
+    return false;
+}
+
 void judge_result(Typer* t, const OverloadResult& r) {
     judge_chosen(t, r.decl);
+    if (t->judging && takes_the_undefined_by_value(t->s, r)) t->invalid = true;
     if (t->judging && (r.deleted_arg || (r.hidden_maker != 0 && member_access_denied(t, r.hidden_maker, 0)))) t->invalid = true;
 }
 
@@ -12465,7 +12484,8 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                 }
                 if (better < 0) return builtin;
             }
-            if (possible == 1 && any_class && !postfix) {
+            // (Where validity is judged, also where it is not told whether a built-in one takes the operands.)
+            if ((possible == 1 || (possible == -1 && t->judging)) && any_class && !postfix) {
                 BestOperator best = {};
                 if (operator_fits(s, t->function, op, name, operands, count, &best) == 1) {
                     if (best.built_in) return builtin;
@@ -13283,6 +13303,11 @@ bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, 
         }
     }
     return true;
+}
+
+bool weighs_given_assignments(Sema* s, QualType self, bool* can_move, bool* templates) {
+    bool declares = false;
+    return assignment_members(s, self, &declares, can_move, templates) && !declares && !class_uses_base_assignment(s, self);
 }
 
 // Whether the type is, or is an array of, a class the translation unit never defines: not a
@@ -15287,6 +15312,16 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
             }
         }
     }
+    // (Asked whether it can be written: by a class that declares an operator= beside the assignments it is given.)
+    if (op == Tok::Equal && t->judging && !put && ca.kind == TypeKind::Record && operands[0].type != 0) {
+        AssignmentTold told = AssignmentTold::Nothing;
+        const OverloadResult r = assignment_with_implicit(s, operands, &told);
+        if (told != AssignmentTold::Nothing && (r.kind == Overload::None || r.surely_ambiguous)) {
+            t->invalid = true;
+            return unknown();
+        }
+        if (told == AssignmentTold::All && r.kind == Overload::Chosen && r.implicit != kImplicitNone) return lvalue(canonical(s, operands[0].type) & ~kQualMask);
+    }
     // (The operator's token, where the using-directives of the blocks around it are found: "using
     // namespace UE::MovieScene; Field |= Type;". Typing the operands set it to theirs.)
     t->op_tok = n.tok;
@@ -16379,6 +16414,8 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
     const bool glvalue = from.category == kLvalue || from.category == kXvalue;
     if (to_ref) {
         const Type target = canonical_type(s, tc.a);
+        // (No reinterpret_cast makes a temporary, nor a const_cast one of a number.)
+        if (!glvalue && target.kind != TypeKind::Function && (word == Kw::reinterpret_cast_ || (word == Kw::const_cast_ && fc.kind != TypeKind::Record && fc.kind != TypeKind::Array))) return 0;
         if (target.kind == TypeKind::Function || !glvalue) return -1;
         if (!is_static) return word == Kw::const_cast_ && tc.kind == TypeKind::LValueRef && from.category != kLvalue ? 0 : 1;
         const bool taken = tc.kind == TypeKind::RValueRef || from.category == kLvalue || (object_qualifiers(s, tc.a) & kQualMask) == kQualConst;
@@ -16410,6 +16447,7 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
         const bool to_bool = tc.kind == TypeKind::Builtin && tc.builtin == Builtin::Bool;
         if (from_number) return 1;
         if (is_static) return from_nullptr ? (to_bool ? 1 : 0) : -1;
+        if (from_nullptr) return word == Kw::reinterpret_cast_ && tc.kind == TypeKind::Builtin && builtin_is_integer(tc.builtin) && !to_bool && builtin_size(tc.builtin) >= 8 ? 1 : 0;
         // (A pointer to any integer, as cl takes it and clang when it is compatible with cl.)
         return dc.kind == TypeKind::Pointer ? (to_bool || tc.kind == TypeKind::Enum || is_floating(tc.builtin) ? 0 : 1) : -1;
     }
@@ -17251,9 +17289,20 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             const Type oc = canonical_type(s, object.type);
             if (t->judging && index.type != 0 && !p->lang_c && (oc.kind == TypeKind::Record || oc.kind == TypeKind::Closure || canonical_type(s, index.type).kind == TypeKind::Record)) {
                 const Expr operands[2] = {object, index};
-                if (operator_fits(s, t->function, Tok::LSquare, kNameOperatorSubscript, operands, 2, nullptr) == 0) {
+                BestOperator best = {};
+                const int fits = operator_fits(s, t->function, Tok::LSquare, kNameOperatorSubscript, operands, 2, &best);
+                if (fits == 0) {
                     t->invalid = true;
                     return unknown();
+                }
+                // (The built-in one of a pointer the object or the index is, or is made: "e[p]" is "p[e]".)
+                if (fits == 1 && best.built_in) {
+                    for (const Expr& side : operands) {
+                        Expr made = side;
+                        if (canonical_type(s, side.type).kind == TypeKind::Record && class_operand_conversion(s, side, false, &made, OperandWanted{0, true, false}) != 1) continue;
+                        const Type pc = canonical_type(s, decayed(s, made));
+                        if (pc.kind == TypeKind::Pointer) return lvalue(canonical(s, pc.a));
+                    }
                 }
             }
             if (oc.kind == TypeKind::Pointer) require_complete(t, canonical(s, oc.a), n.tok, DiagCode::IncompletePointee);
@@ -18648,6 +18697,60 @@ static int scalar_cast(Typer* t, const Expr& from, QualType to) {
     return -1;
 }
 
+// Whether "T(x)" and "(T)x" (`any`), or static_cast<T>(x), make the reference `to` from `from`: 1, 0, or -1 where that is not told.
+static int reference_cast(Typer* t, const Expr& from, QualType to, bool any) {
+    Sema* s = t->s;
+    const Type tc = canonical_type(s, to);
+    const Type fc = canonical_type(s, from.type);
+    const Type target = canonical_type(s, tc.a);
+    if (is_unresolved(s, tc.a) || from.is_list || fc.kind == TypeKind::Closure || target.kind == TypeKind::Closure) return -1;
+    const bool function = target.kind == TypeKind::Function || fc.kind == TypeKind::Function;
+    if (function && (!any || from.category == kPrvalue)) return -1;
+    const bool to_lvalue = tc.kind == TypeKind::LValueRef;
+    const bool records = target.kind == TypeKind::Record && fc.kind == TypeKind::Record;
+    u32 up = 0;
+    u32 down = 0;
+    bool is_virtual = false;
+    if (records && (!base_subobjects(s, Entity{target.a, target.d}, Entity{fc.a, fc.d}, &up, &is_virtual) || !base_subobjects(s, Entity{fc.a, fc.d}, Entity{target.a, target.d}, &down, &is_virtual))) return -1;
+    const bool same = records && target.a == fc.a && target.d == fc.d;
+    if (from.category == kLvalue || (from.category == kXvalue && (any || !to_lvalue))) {
+        // (What no static_cast does, a reinterpret_cast does: the object read as one of the type.
+        // An xvalue is made a "T&" too, as clang and cl have it.)
+        const bool temporary = !any && records && !same && up == 0 && down == 0 && (!to_lvalue || (object_qualifiers(s, tc.a) & (kQualConst | kQualVolatile)) == kQualConst);
+        if (!any && !temporary) return -1;
+        if (any) return up > 1 || down > 1 || (down != 0 && is_virtual) ? -1 : 1;
+    }
+    if (to_lvalue && (object_qualifiers(s, tc.a) & (kQualConst | kQualVolatile)) != kQualConst) {
+        // (Only an lvalue is bound to it: what a conversion function returns.)
+        if (fc.kind != TypeKind::Record || same || up != 0) return 0;
+        if (const u32 fits = explicit_reference_conversions(s, from, to); fits != 0) return fits == 1 ? 1 : -1;
+        return expr_converts(s, from, to);
+    }
+    // (Two functions that make it alike, the class's and the object's: ambiguous.)
+    if (fc.kind == TypeKind::Record && !same && up == 0 && (class_conversion_ambiguous(s, from.type, to) || class_conversion_tied(s, from, to, true) || class_made_two_ways(s, from, to))) return 0;
+    if (target.kind == TypeKind::Array) return fc.kind == TypeKind::Array ? -1 : expr_converts(s, from, to);
+    if (target.kind != TypeKind::Record) {
+        // (A temporary made from it by an implicit conversion, or by an explicit conversion function.)
+        const int converts = expr_converts(s, from, to);
+        // (A pointer to one that differs only in "const" by more than one cast.)
+        if (converts == 0 && any && fc.kind == TypeKind::Pointer && target.kind == TypeKind::Pointer) return -1;
+        if (converts != 0 || fc.kind != TypeKind::Record) return converts;
+        if (explicit_reference_conversions(s, from, to) == 1) return 1;
+        return scalar_cast(t, from, canonical(s, tc.a) & ~kQualMask) == 0 ? 0 : -1;
+    }
+    if (up == 1 && !same) return base_conversion_barred(s, Entity{fc.a, fc.d}, Entity{target.a, target.d}) ? -1 : 1;
+    if (same || up != 0 || down != 0) return -1;
+    const int converts = expr_converts(s, from, to);
+    if (converts != 0 || fc.kind != TypeKind::Record) return converts;
+    // (Or by an explicit conversion function, to a reference or to the class.)
+    if (const u32 fits = explicit_reference_conversions(s, from, to); fits != 0) return fits == 1 ? 1 : -1;
+    u32 inst = 0;
+    const u32 converter = class_conversion_to(s, type_reference(s, canonical(s, from.type), from.category != kLvalue), canonical(s, tc.a) & ~kQualMask, &inst, true);
+    if (converter == 0) return 0;
+    // (A "T&&" is not bound to the lvalue one returns.)
+    return !to_lvalue && canonical_type(s, conversion_target(s, converter, inst)).kind == TypeKind::LValueRef ? 0 : 1;
+}
+
 // Whether "delete x" is valid of `value`, which is: 1, 0, or -1 where that is not told.
 static int delete_valid(Typer* t, const Expr& value, bool array) {
     Sema* s = t->s;
@@ -19199,6 +19302,11 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             QualType target = node_type(t, n.first);
             if (target == 0 && t->invalid) return 0;
             if (target != 0 && cast_by_unusable(t, from, target)) return 0;
+            if (target != 0 && !is_unresolved(s, target) && from.type != 0 && !is_unresolved(s, from.type) && !p->lang_c && (n.kind == NodeKind::CStyleCast || kw_at(s, n.tok) == Kw::static_cast_)) {
+                const TypeKind kind = canonical_type(s, target).kind;
+                const int made = kind == TypeKind::LValueRef || kind == TypeKind::RValueRef ? reference_cast(t, from, target, n.kind == NodeKind::CStyleCast) : -1;
+                if (made >= 0) return made;
+            }
             // (No cast makes an array or a function.)
             if (target != 0 && !is_unresolved(s, target) && (canonical_type(s, target).kind == TypeKind::Function || canonical_type(s, target).kind == TypeKind::Array)) {
                 // (But an array from its first element, C++20.)
@@ -19334,6 +19442,21 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     // ("T()": no reference, array or function is made so, nor an object that is not ended.)
                     const TypeKind kind = canonical_type(s, target).kind;
                     if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef || kind == TypeKind::Array || kind == TypeKind::Function || end_barred(t, target)) return 0;
+                }
+                if (target != 0 && !is_unresolved(s, target) && operand != 0 && !several && !listed && !p->lang_c) {
+                    // ("T(a)" of a reference or void: the cast "(T)a".)
+                    const Type c = canonical_type(s, target);
+                    const bool reference = c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef;
+                    if (reference || (c.kind == TypeKind::Builtin && c.builtin == Builtin::Void)) {
+                        const int inner = expr_valid(t, operand, depth + 1);
+                        if (inner <= 0 || !reference) return inner;
+                        const Expr from = type_expr(t, operand, 0);
+                        if (from.type != 0 && !is_unresolved(s, from.type)) {
+                            if (cast_by_unusable(t, from, target)) return 0;
+                            const int made = reference_cast(t, from, target, true);
+                            if (made >= 0) return made;
+                        }
+                    }
                 }
                 if (target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Record && listed && several) {
                     // ("T(a, {})")

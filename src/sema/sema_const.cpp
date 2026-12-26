@@ -1449,6 +1449,18 @@ static bool eval_constraint(Sema* s, u32 node, Env env, Value* out, Why* why, u3
         return true;
     }
     Why inner = Why::None;
+    // (An operator that does not take its operands with the arguments, "T(-1) < T(0)" of a class
+    // without one, fails the substitution too.)
+    if (op != Tok::None && env.inst != 0) {
+        bool invalid = false;
+        ++s->judged_operands;
+        unevaluated_expr(s, node, env, &invalid);
+        --s->judged_operands;
+        if (invalid) {
+            *out = bool_value(s, false);
+            return true;
+        }
+    }
     if (eval_node(s, node, env, out, &inner)) return true;
     if (inner == Why::Substitution) {
         *out = bool_value(s, false);
@@ -3486,7 +3498,7 @@ Value* place_of(Eval* e, u32 node, u32 depth) {
         }
         Value base = {};
         Value index = {};
-        if (index_node == 0 || p->nodes.data[index_node].next != 0 || !eval(e, n.first, &base, depth + 1) || !eval(e, index_node, &index, depth + 1)) {
+        if (index_node == 0 || p->nodes.data[index_node].next != 0 || !eval(e, n.first, &base, depth + 1) || !eval_operand(e, index_node, Tok::None, &index, depth + 1)) {
             fail(e, Why::Call);
             return nullptr;
         }
@@ -8536,6 +8548,29 @@ static Expr pointer_arg_expr(Eval* e, u32 node, u32 depth) {
     return x;
 }
 
+// "a.operator T()", `callee` the member named: that conversion function, run on the object.
+static bool named_conversion_call(Eval* e, const Node& callee, Value* out, u32 depth) {
+    Sema* s = e->s;
+    Value** wanted = e->returned_place;
+    e->returned_place = nullptr;
+    Value object = {};
+    bool invalid = false;
+    const Expr of = unevaluated_expr(s, callee.first, e->env, &invalid);
+    if (invalid || of.type == 0 || is_unresolved(s, of.type) || canonical_type(s, of.type).kind != TypeKind::Record) return fail(e, Why::Call);
+    if (!eval(e, callee.first, &object, depth + 1) || !is_record_value(s, object)) return fail(e, Why::Call);
+    const Type c = canonical_type(s, of.type);
+    u32 fn = 0;
+    u32 inst = 0;
+    if (!conversion_written(s, e->env, callee.tok, Entity{c.a, c.d}, &fn, &inst)) return fail(e, Why::Call);
+    fn = conversion_named(s, fn, inst, qt_quals(canonical(s, of.type)), of.category != kLvalue);
+    const QualType fn_type = decl_type(s, fn, inst);
+    const u32 defined = definition_of(s, fn, inst);
+    if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
+    if (fn_type == 0 || is_unresolved(s, fn_type) || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return fail(e, Why::Call);
+    e->returned_place = wanted;
+    return run_function(e, fn, inst, fn_type, nullptr, 0, object, out, depth + 1);
+}
+
 bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -8651,6 +8686,10 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         }
         // (An operator function called by its name too, "a.operator+(b)".)
         const u32 member_name = name.kind == Tok::Identifier && name.reserved == 0 ? name.ident : operator_name_at(s, callee.tok);
+        if (member_name == 0 && kw_at(s, callee.tok) == Kw::operator_ && callee.first != 0 && !arrow && first_arg == 0) {
+            e->returned_place = wanted;
+            return named_conversion_call(e, callee, out, depth);
+        }
         // (Not one given template arguments, "f.template operator()<T>(x)": they are not read here.)
         const u32 symbols = member_name == kNameOperatorCall || member_name == kNameOperatorSubscript ? 2 : 1;
         if (member_name >= kNameSpecial && !tok_is(s, callee.tok + 1 + symbols, Tok::LParen)) return fail(e, Why::Call);
@@ -9779,6 +9818,39 @@ static bool subscript_row(Eval* e, const Node& n, Value* out, u32 depth) {
 }
 
 
+// The object `*v`, the value of the expression at `node`, made the pointer its class's conversion function gives for a built-in operator.
+static bool pointer_of_object(Eval* e, u32 node, Value* v, u32 depth) {
+    Sema* s = e->s;
+    bool invalid = false;
+    const Expr of = unevaluated_expr(s, node, e->env, &invalid);
+    if (invalid || of.type == 0 || is_unresolved(s, of.type) || canonical_type(s, of.type).kind != TypeKind::Record) return fail(e, Why::Constant);
+    u32 inst = 0;
+    const u32 fn = class_pointer_function(s, type_reference(s, of.type, of.category != kLvalue), &inst);
+    const QualType fn_type = fn != 0 ? decl_type(s, fn, inst) : 0;
+    if (fn_type == 0 || is_unresolved(s, fn_type) || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return fail(e, Why::Constant);
+    Value given = {};
+    if (!run_function(e, fn, inst, fn_type, nullptr, 0, *v, &given, depth + 1)) return false;
+    to_contents(s, &given);
+    if (given.object == 0 || is_record_value(s, given)) return fail(e, Why::Constant);
+    given.type = conversion_target(s, fn, inst);
+    *v = given;
+    return true;
+}
+
+// The number or pointer that pointer `v`, of the type it has, points to in an array held here.
+static bool read_pointed(Eval* e, const Value& v, Value* out) {
+    Sema* s = e->s;
+    const Type pointer = v.type != 0 && !is_unresolved(s, v.type) ? canonical_type(s, v.type) : Type{};
+    if (pointer.kind != TypeKind::Pointer || is_unresolved(s, pointer.a) || canonical_type(s, pointer.a).kind == TypeKind::Record || slot_count(s, pointer.a, 0) != 1) return fail(e, Why::Constant);
+    u64 length = 0;
+    const Value* slots = block_slots(e, v.object, &length);
+    if (slots == nullptr) return fail(e, Why::Constant);
+    if (v.bits >= length) return fail(e, Why::Call);
+    if (slots[v.bits].width == kWidthUnknown || (slots[v.bits].width == 0 && slots[v.bits].object == 0)) return fail(e, Why::Constant);
+    *out = slots[v.bits];
+    return true;
+}
+
 // "o[i]" of an object held here whose class has one constexpr operator[] of one parameter
 // ("constexpr const bool* operator[](int i) const"): that function, run on it. False, with
 // nothing failed, where the object is no class.
@@ -9815,7 +9887,18 @@ static bool subscript_call(Eval* e, const Node& n, Value* out, u32 depth) {
     u32 found = 0;
     u32 inst = 0;
     Why why = Why::None;
-    if (lookup_in_class(s, bc.a, bc.d, kNameOperatorSubscript, &found, &inst, &why, 0) != Found::Yes) return fail(e, Why::Call);
+    const Found own = lookup_in_class(s, bc.a, bc.d, kNameOperatorSubscript, &found, &inst, &why, 0);
+    if (own == Found::No) {
+        // (None: the built-in one, of the pointer the object converts to.)
+        Value pointer = is_record_value(s, made) ? made : Value{};
+        Value index = {};
+        if (!is_record_value(s, pointer) && (!eval(e, n.first, &pointer, depth + 1) || !is_record_value(s, pointer))) return fail(e, Why::Call);
+        if (!pointer_of_object(e, n.first, &pointer, depth) || !eval_operand(e, index_node, Tok::None, &index, depth + 1)) return false;
+        if (index.object != 0) return fail(e, Why::Constant);
+        pointer.bits += index.is_unsigned || index.width == 64 ? index.bits : static_cast<u64>(value_signed(index));
+        return read_pointed(e, pointer, out);
+    }
+    if (own != Found::Yes) return fail(e, Why::Call);
     u32 chosen = 0;
     QualType fn_type = 0;
     if (!subscript_operator(s, found, inst, true, &chosen, &fn_type)) return fail(e, Why::Call);
@@ -9907,7 +9990,18 @@ static bool convert_operand(Eval* e, u32 node, const Value* have, Tok op, Value*
     for (u32 x = found, steps = 0; x != 0 && steps < 16; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope || d.name != kNameConversion) continue;
-        if (d.kind != DeclKind::Function || d.init == 0 || chosen != 0) return fail(e, Why::Constant);
+        if (chosen != 0) {
+            // (Of several, the one typing converts by.)
+            bool invalid = false;
+            const Expr object_expr = unevaluated_expr(s, node, e->env, &invalid);
+            const QualType object_type = !invalid ? object_expr.type : 0;
+            if (object_type == 0 || is_unresolved(s, object_type) || canonical_type(s, object_type).kind != TypeKind::Record) return fail(e, Why::Constant);
+            chosen = class_scalar_function(s, type_reference(s, object_type, object_expr.category != kLvalue), op == Tok::Question, &inst);
+            fn_type = chosen != 0 ? decl_type(s, chosen, inst) : 0;
+            if (fn_type == 0 || is_unresolved(s, fn_type) || p->decls.data[chosen].init == 0) return fail(e, Why::Constant);
+            break;
+        }
+        if (d.kind != DeclKind::Function || d.init == 0) return fail(e, Why::Constant);
         const DeclSyntax* sx = syntax_or_null(s, x);
         for (u32 t = sx != nullptr ? sx->spec_first : 0; sx != nullptr && t < sx->spec_end; ++t) {
             if (kw_at(s, t) == Kw::explicit_ && op != Tok::Question) return fail(e, Why::Constant);
@@ -10303,7 +10397,13 @@ static bool unary_operator(Eval* e, u32 fn, u32 fn_inst, const Value& operand, V
 static bool class_unary(Eval* e, u32 node, const Value& object, Value* out, u32 depth) {
     u32 fn = 0;
     u32 fn_inst = 0;
-    if (!operator_function(e->s, node, e->env, &fn, &fn_inst, nullptr)) return fail(e, Why::Constant);
+    if (!operator_function(e->s, node, e->env, &fn, &fn_inst, nullptr)) {
+        // ("*p" of a class without an operator* that converts to a pointer.)
+        const Node& n = e->s->p->nodes.data[node];
+        Value pointer = object;
+        if (static_cast<Tok>(n.op) != Tok::Star || e->returned_place != nullptr) return fail(e, Why::Constant);
+        return pointer_of_object(e, n.first, &pointer, depth) && read_pointed(e, pointer, out);
+    }
     return unary_operator(e, fn, fn_inst, object, out, depth);
 }
 
@@ -12206,6 +12306,27 @@ int param_constraint_holds(Sema* s, u32 param, const TArg& argument, Env env) {
             if (one != 1) all = one;
         }
         return all;
+    }
+    if (d.kind == DeclKind::TemplateValueParam) {
+        // "template <C auto V>": the concept of what "auto" stands for, the value's type or what it points to of "C auto* P".
+        // (Not followed for a reference.)
+        const DeclSyntax* sx = syntax_or_null(s, param);
+        const Tok declarator = sx->decl_first < sx->decl_end ? tok_at(s, sx->decl_first).kind : Tok::None;
+        QualType type = argument.kind == ArgKind::Value ? argument.type : 0;
+        if (type == 0 && argument.kind == ArgKind::Value && argument.reserved == 0 && argument.reserved2 != 0 && argument.reserved2 <= 4) {
+            static const Builtin written[4] = {Builtin::Int, Builtin::UInt, Builtin::LongLong, Builtin::ULongLong};
+            type = type_builtin(s, written[argument.reserved2 - 1]);
+        }
+        if (type == 0 || is_unresolved(s, type)) return argument.kind == ArgKind::Value ? 1 : -1;
+        if (declarator == Tok::Star && canonical_type(s, type).kind == TypeKind::Pointer) {
+            type = canonical_type(s, type).a;
+        } else if (declarator == Tok::Star || declarator == Tok::Amp || declarator == Tok::AmpAmp || declarator == Tok::LParen) {
+            return 1;
+        }
+        TArg of = {};
+        of.kind = ArgKind::Type;
+        of.type = declarator == Tok::Star ? canonical(s, type) : canonical(s, type) & ~kQualMask;
+        return constraint_before_holds(s, sx->spec_end - 1, of, env);
     }
     if (argument.kind != ArgKind::Type) return -1;
     // "template <C T>" and "template <C<A> T>": the concept's name is what stands before the

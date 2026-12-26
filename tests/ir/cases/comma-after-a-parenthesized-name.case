@@ -1,0 +1,26 @@
+// "C(n), ++n;" is an expression: a declaration's "," has a declarator after it, [stmt.ambig].
+int got;
+struct C {
+    C() { got = got * 10 + 1; }
+    C(int v) { got = got * 10 + 2; got += v * 0; }
+    int m;
+};
+struct R { int n; };
+int run() {
+    got = 0;
+    int n = 5;
+    R r{3};
+    { C(n), ++n; }
+    { C(n), 3; }
+    { C(n), (n) + 1; }
+    { C(n), (void)r.n; }
+    { C(n), r.n++; }
+    { C(n), m; got = got * 10 + static_cast<int>(sizeof(n)) + 3 * static_cast<int>(sizeof(m)); }
+    { C(n), *p; got = got * 10 + (p == nullptr); }
+    { C(n), (m); }
+    for (C(n), ++n; n < 20;) { n += 100; }
+    if (C(n), n > 0) got++;
+    if (C(n), m; true) got++;
+    C(n), n--, n += 2;
+    return got % 1000000 * 100 + n + r.n;
+}

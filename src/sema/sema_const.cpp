@@ -2420,9 +2420,27 @@ static bool copy_constructed(Eval* e, QualType type, const Value& given, u8 cate
     return construct(e, canonical(s, type) & ~kQualMask, &from, &typed, 1, out, depth + 1);
 }
 
+static void part_of_base(Sema* s, QualType base, Value* object);
+
+// The part of object `v`, which expression `node` gives, that is of the expression's type: "auto a = r;" of an "A& r" that names an
+// object of a class derived from A is that object's A.
+static Value named_part(Eval* e, u32 node, const Value& v) {
+    Sema* s = e->s;
+    const Type c = canonical_type(s, v.type);
+    Why why = Why::None;
+    const RecordLayout* layout = node != 0 && c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : nullptr;
+    if (layout == nullptr || layout->base_count == 0) return v;
+    bool invalid = false;
+    const Expr x = unevaluated_expr(s, node, e->env, &invalid);
+    Value part = v;
+    if (x.type != 0 && !invalid && canonical_type(s, x.type).kind == TypeKind::Record) part_of_base(s, canonical(s, x.type) & ~kQualMask, &part);
+    return part;
+}
+
 // An object from initializer `node`, whose value `v` is one of the class itself.
 static bool object_from(Eval* e, u32 node, const Value& v, Value* out, u32 depth) {
-    return copy_constructed(e, v.type, v, object_category(e, node, v), out, depth);
+    const Value part = named_part(e, node, v);
+    return copy_constructed(e, part.type, part, object_category(e, node, part), out, depth);
 }
 
 static bool assign_part(Eval* e, QualType type, const Value& from, u8 category, const Value& to, u32 depth);
@@ -4127,6 +4145,8 @@ static bool range_end_pointer(Eval* e, const Value& range, Str word, Value* out,
 // "for (auto& x : w)" over an array of numbers: x each element in turn. A reference is given
 // the element's value, and the element what it holds after the body. (Out of exec, whose
 // frame every call made in a constant's evaluation has on the stack.)
+static bool bind_names(Eval* e, u32 whole, Value object, QualType element, u32 count);
+
 static Flow exec_range_for(Eval* e, const Node& n, Value* result, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -4141,8 +4161,8 @@ static Flow exec_range_for(Eval* e, const Node& n, Value* result, u32 depth) {
     const Node dn = p->nodes.data[kids[0]];
     u32 var = 0;
     for (u32 d = dn.ref; d < dn.extra; ++d) {
-        if (p->decls.data[d].parent != dn.last) continue;
-        if (var != 0 || p->decls.data[d].kind != DeclKind::Var) {
+        if (p->decls.data[d].parent != dn.last || p->decls.data[d].kind == DeclKind::Binding) continue;
+        if (var != 0 || (p->decls.data[d].kind != DeclKind::Var && p->decls.data[d].kind != DeclKind::Decomposition)) {
             fail(e, Why::Call);
             return Flow::Fail;
         }
@@ -4243,6 +4263,18 @@ static Flow exec_range_for(Eval* e, const Node& n, Value* result, u32 depth) {
             place_entry(e, place, &v);
         }
         u32 declared = e->frame->count;
+        if (p->decls.data[var].kind == DeclKind::Decomposition) {
+            // "for (auto& [a, b] : r)"
+            if (!of_objects || !bind_names(e, var, v, 0, 0)) {
+                fail(e, Why::Call);
+                return Flow::Fail;
+            }
+            Flow flow = exec(e, kids[2], result, depth + 1);
+            e->frame->count = declared;
+            if (flow == Flow::Return || flow == Flow::Fail) return flow;
+            if (flow == Flow::Break) break;
+            continue;
+        }
         e->frame->decls[declared] = var;
         e->frame->values[declared] = v;
         ++e->frame->count;
@@ -4392,6 +4424,105 @@ static bool returns_temporary(Eval* e, u32 node) {
     return given != 0 && !binds_directly(s, ft.a, given);
 }
 
+// Whether class `cls` has a std::tuple_size, whose value says how many names it is bound to.
+static bool has_tuple_size(Sema* s, QualType cls) {
+    const u32 size_template = std_class_template(s, str_lit("tuple_size"));
+    if (size_template == 0) return false;
+    TArg arg = {};
+    arg.kind = ArgKind::Type;
+    arg.type = cls;
+    const QualType sized = apply_template(s, template_key(s, size_template), 0, &arg, 1, 0);
+    u32 value = 0;
+    u32 inst = 0;
+    return sized == 0 || is_unresolved(s, sized) || class_member(s, sized, str_lit("value"), &value, &inst);
+}
+
+// The names of structured binding `whole` as names of the parts of `object`: an object of a class, whose members they are, or the
+// pointer to the first element of an array of `count` of type `element`. False for a class like a tuple.
+static bool bind_names(Eval* e, u32 whole, Value object, QualType element, u32 count) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u32 names = 0;
+    while (whole + 1 + names < p->decls.count && p->decls.data[whole + 1 + names].kind == DeclKind::Binding) ++names;
+    const RecordLayout* layout = nullptr;
+    if (element == 0) {
+        if (has_tuple_size(s, canonical(s, object.type) & ~kQualMask)) return false;
+        // (The members are all of one class: its own, or one of a base.)
+        for (u32 steps = 0; steps < 16; ++steps) {
+            const Type c = canonical_type(s, object.type);
+            Why why = Why::None;
+            layout = c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : nullptr;
+            if (layout == nullptr || layout->vbase_count != 0 || (layout->flags & kLayoutUnion) || (layout->base_count != 0 && (layout->field_count != 0 || layout->base_count != 1))) return false;
+            if (layout->base_count == 0) break;
+            const BasePlace b = s->bases.data[layout->first_base];
+            part_of_base(s, type_record(s, b.decl, b.inst), &object);
+        }
+        if (layout == nullptr || layout->base_count != 0) return false;
+        count = layout->field_count;
+    }
+    const u32 stride = element != 0 ? slot_count(s, element, 0) : 0;
+    if (count != names || (element != 0 && stride == 0) || e->frame->count + names > e->frame->cap) return false;
+    for (u32 i = 0; i < names; ++i) {
+        u32 at = i * stride;
+        QualType type = element;
+        if (layout != nullptr) {
+            const u32 field = s->field_decls.data[layout->first_field + i];
+            bool is_bit_field = false;
+            if (p->decls.data[field].kind != DeclKind::Field || p->decls.data[field].name == 0 || !field_slot(s, object.type, field, &at, &type, 0)) return false;
+            (void)field_bit_width(s, field, layout->inst, &is_bit_field);
+            if (is_bit_field) return false;
+        }
+        if (type == 0 || is_unresolved(s, type)) return false;
+        at += static_cast<u32>(object.bits);
+        u64 length = 0;
+        Value* slots = block_slots(e, object.object, &length);
+        if (slots == nullptr || at + slot_count(s, type, 0) > length) return false;
+        const TypeKind kind = canonical_type(s, type).kind;
+        if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) return false;
+        Value entry = slot_value(s, slots, object.object, at, type);
+        if (kind != TypeKind::Record && kind != TypeKind::Array && kind != TypeKind::Vector && !is_persistent_slot(s, &slots[at])) {
+            if (entry.width == kWidthUnknown) return false;
+            slots[at] = entry;
+            if (!place_entry(e, &slots[at], &entry)) return false;
+        }
+        e->frame->decls[e->frame->count] = whole + 1 + i;
+        e->frame->values[e->frame->count++] = entry;
+    }
+    return true;
+}
+
+// "auto [a, b] = x;", "auto& [a, b] = x;" in a function's body.
+static bool declare_bindings(Eval* e, u32 whole, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u32 init = p->decls.data[whole].init;
+    if (init == 0 || e->frame == nullptr || e->cells == nullptr) return false;
+    if (const Node in = p->nodes.data[init]; in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) {
+        if (in.first == 0 || in.first != in.last) return false;
+        init = in.first;
+    }
+    const bool copies = declared_reference(s, whole, 0) == Tok::None;
+    Value v = {};
+    if (!eval(e, init, &v, depth + 1)) return false;
+    if (is_record_value(s, v)) {
+        v = named_part(e, init, v);
+        return (!copies || object_from(e, init, v, &v, depth)) && bind_names(e, whole, v, 0, 0);
+    }
+    bool invalid = false;
+    const Expr x = unevaluated_expr(s, init, e->env, &invalid);
+    const Type array = x.type != 0 && !invalid ? canonical_type(s, x.type) : Type{};
+    if (array.kind != TypeKind::Array || (array.flags & kTypeIncomplete) || is_unresolved(s, array.a) || v.object == 0) return false;
+    if (copies) {
+        // (Its elements copied, which have no constructor to do that.)
+        const u32 length = slot_count(s, x.type, 0);
+        const QualType innermost = innermost_element(s, array.a);
+        Value copy = {};
+        if (copies_by_constructor(s, innermost) || !new_block(e, 0, length, &copy) || !copy_slots(e, length, v, copy)) return false;
+        v = copy;
+    }
+    return bind_names(e, whole, v, array.a, array.b);
+}
+
 Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -4528,6 +4659,14 @@ Flow exec(Eval* e, u32 node, Value* result, u32 depth) {
             for (u32 decl = n.ref; decl < n.extra; ++decl) {
                 const Decl& d = p->decls.data[decl];
                 if (d.parent != n.last) continue;
+                if (d.kind == DeclKind::Decomposition) {
+                    if (!declare_bindings(e, decl, depth + 1)) {
+                        fail(e, Why::Call);
+                        return Flow::Fail;
+                    }
+                    continue;
+                }
+                if (d.kind == DeclKind::Binding) continue;  // (one of its names)
                 if (d.kind == DeclKind::Typedef || d.kind == DeclKind::UsingDecl || d.kind == DeclKind::Class || d.kind == DeclKind::Enum ||
                     d.kind == DeclKind::Enumerator) {
                     continue;
@@ -10474,8 +10613,20 @@ static bool class_assign(Eval* e, u32 node, const Node& n, Value* out, u32 depth
         *out = result.width != 0 ? result : left;
         return true;
     }
-    if (static_cast<Tok>(n.op) != Tok::Equal || !is_record_value(s, given)) return fail(e, Why::Call);
-    if (!assign_named(e, canonical(s, left.type) & ~kQualMask, left, given, right, defaulted ? fn : 0, fn_inst, depth)) return fail(e, Why::Call);
+    if (static_cast<Tok>(n.op) != Tok::Equal) return fail(e, Why::Call);
+    // (The class the left operand is of, not that of a whole object it is a base of.)
+    const QualType cls = lc.kind == TypeKind::Record ? canonical(s, type_record(s, lc.a, lc.d)) & ~kQualMask : canonical(s, left.type) & ~kQualMask;
+    if (!is_record_value(s, given)) {
+        // "o = 5" by the "operator=(O&&)" the class has without writing one: of an object made from 5.
+        bool declares = false;
+        bool can_move = false;
+        bool templates = false;
+        if (!defaulted && (chosen || !assignment_members(s, cls, &declares, &can_move, &templates) || declares || templates)) return fail(e, Why::Call);
+        const Value from = given;
+        const Expr typed = constructor_arg(e, right, from, depth);
+        if (typed.type == 0 || !construct(e, cls, &from, &typed, 1, &given, depth + 1)) return fail(e, Why::Call);
+    }
+    if (!assign_named(e, cls, left, given, right, defaulted ? fn : 0, fn_inst, depth)) return fail(e, Why::Call);
     *out = left;
     return true;
 }
@@ -12010,9 +12161,13 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 const Type from = canonical_type(s, v.type);
                 bool derived = false;
                 Why base_why = Why::None;
-                // (To a base of its class, its part of it: not followed yet.)
-                if (from.kind != TypeKind::Record || !is_base_of(s, Entity{to.a, to.d}, Entity{from.a, from.d}, &derived, &base_why, 0) || derived) {
-                    return fail(e, Why::Constant);
+                if (from.kind != TypeKind::Record || !is_base_of(s, Entity{to.a, to.d}, Entity{from.a, from.d}, &derived, &base_why, 0)) return fail(e, Why::Constant);
+                u32 at = 0;
+                if (derived && (!base_slot_of(s, v.type, target, &at, 0) || parts_of_class(s, v.type, tag_key(s, to.a), 0) != 1)) return fail(e, Why::Constant);
+                if (derived && tc.kind != TypeKind::Record) {
+                    // A reference to a base of its class.
+                    *out = as_named(s, type, v);
+                    return true;
                 }
                 Expr typed = value_expr(s, v);
                 return construct(e, target, &v, &typed, 1, out, depth + 1);

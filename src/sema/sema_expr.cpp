@@ -7467,7 +7467,6 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
 }
 
 static bool checked_here(Typer* t);
-u32 std_class_template(Sema* s, Str name);
 static bool plain_class(Sema* s, QualType type);
 static void report_class_not_made(Typer* t, QualType to, u32 value_node, const Expr& value, bool returned);
 static void report_braces_for_hidden(Sema* s, QualType type, u32 first);
@@ -24525,15 +24524,14 @@ u32 std_member(Sema* s, Str name, DeclKind kind) {
     return 0;
 }
 
-// The class template "std::name", or 0.
-u32 std_class_template(Sema* s, Str name) { return std_member(s, name, DeclKind::ClassTemplate); }
-
 }  // namespace
 
 bool conditional_operand_becomes_const(Sema* s, const Expr& operand, const Expr& other) {
     if (operand.type == 0 || other.type == 0 || operand.category != kXvalue || other.category != kLvalue) return false;
     return canonical(s, other.type) == (canonical(s, operand.type) | kQualConst) && canonical(s, other.type) != canonical(s, operand.type);
 }
+
+u32 std_class_template(Sema* s, Str name) { return std_member(s, name, DeclKind::ClassTemplate); }
 
 // The member `name` of the class `cls`: its declaration and the instance it is in.
 bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst) {

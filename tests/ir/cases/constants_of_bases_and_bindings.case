@@ -1,0 +1,65 @@
+// In a constant's evaluation: an object referred to as its base is assigned, copied and measured as that base alone, a cast to a base
+// gives that part of it, and the names of a structured binding are names of the parts of what they are bound to.
+struct A { int a; constexpr A(int k) : a(k) {} };
+struct D : A { int d; constexpr D(int k) : A(k), d(k * 2) {} };
+struct Two { int a, b; };
+struct Only : Two {};
+struct Mixed { Two t; int q[2]; const char* s; double d; };
+
+constexpr int through_references() { D x(1), y(5); A& r = x; const A& q = y; r = q; return x.a * 100 + x.d; }
+constexpr void assign(A& l, const A& r) { l = r; }
+constexpr int through_parameters() { D x(1), y(5); assign(x, y); return x.a * 100 + x.d; }
+constexpr int copy_of_base() { D y(5); const A& q = y; auto c = q; return sizeof(c) * 100 + c.a; }
+template <class T> constexpr void exchange(T& a, T& b) { T t = a; a = b; b = t; }
+constexpr int exchanged() { D y(5), z(6); A& q = y; A& p = z; exchange(q, p); return y.a * 1000 + y.d * 100 + z.a * 10 + z.d; }
+constexpr int cast_to_base() { D d(4); static_cast<A&>(d).a = 3; return d.a * 10 + static_cast<const A&>(d).a; }
+constexpr int from_a_number() { A o(6); o = 5; return o.a; }
+
+constexpr int bound() { Two t{1, 2}; auto& [a, b] = t; b = 7; auto [c, d] = t; c = 9; return t.a * 1000 + t.b * 100 + c * 10 + d; }
+constexpr int bound_array() { int q[2] = {1, 2}; auto [a, b] = q; auto& [c, d] = q; d = 5; a = 3; return q[0] * 1000 + q[1] * 100 + a * 10 + b; }
+constexpr int bound_base() { Only t{{1, 2}}; auto& [a, b] = t; a = 9; return t.a + b; }
+constexpr int bound_mixed() { Mixed n{{1, 2}, {3, 4}, "ab", 2.5}; auto& [t, q, s, d] = n; t.a = 5; q[1] = 6; return n.t.a * 100 + n.q[1] * 10 + s[1] + (int)(d * 2); }
+constexpr int bound_later() { Two t{1, 2}; const auto& [a, b] = t; t.b = 5; return b; }
+constexpr int bound_in_loop() { Two a[2] = {{1, 2}, {3, 4}}; int r = 0; for (auto& [x, y] : a) x += y; for (auto [x, y] : a) { r = r * 10 + x + y; x = 0; } return r + a[1].a; }
+
+constexpr int c0 = through_references();
+constexpr int c1 = through_parameters();
+constexpr int c2 = copy_of_base();
+constexpr int c3 = exchanged();
+constexpr int c4 = cast_to_base();
+constexpr int c5 = from_a_number();
+constexpr int d0 = bound();
+constexpr int d1 = bound_array();
+constexpr int d2 = bound_base();
+constexpr int d3 = bound_mixed();
+constexpr int d4 = bound_later();
+constexpr int d5 = bound_in_loop();
+
+int run() {
+    int bad = 0;
+    bad = bad * 2 + (c0 != 502);
+    bad = bad * 2 + (through_references() != 502);
+    bad = bad * 2 + (c1 != 502);
+    bad = bad * 2 + (through_parameters() != 502);
+    bad = bad * 2 + (c2 != 405);
+    bad = bad * 2 + (copy_of_base() != 405);
+    bad = bad * 2 + (c3 != 7062);
+    bad = bad * 2 + (exchanged() != 7062);
+    bad = bad * 2 + (c4 != 33);
+    bad = bad * 2 + (cast_to_base() != 33);
+    bad = bad * 2 + (c5 != 5);
+    bad = bad * 2 + (from_a_number() != 5);
+    bad = bad * 2 + (d0 != 1797);
+    bad = bad * 2 + (bound() != 1797);
+    bad = bad * 2 + (d1 != 1532);
+    bad = bad * 2 + (bound_array() != 1532);
+    bad = bad * 2 + (d2 != 11);
+    bad = bad * 2 + (bound_base() != 11);
+    bad = bad * 2 + (d3 != 663);
+    bad = bad * 2 + (bound_mixed() != 663);
+    bad = bad * 2 + (d4 != 5);
+    bad = bad * 2 + (bound_later() != 5);
+    bad = bad * 2 + (d5 != 68);
+    bad = bad * 2 + (bound_in_loop() != 68);
+    return bad;
+}

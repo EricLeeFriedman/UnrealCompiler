@@ -109,3 +109,13 @@ void thrown(TwoPointers t, int* p) {
   if (p) throw t;
   throw TwoPointers();
 }
+
+// Braces that make an argument or a value returned copy it, which no explicit function does.
+struct Explicit { explicit operator int() const; operator int() volatile; };
+int braced(Explicit e) {
+  takes({e});
+  take({e});
+  int copied = {e};
+  int direct{e};  // error
+  return {e};
+}

@@ -13864,8 +13864,11 @@ static void report_invalid_list(Sema* s, Typer* t, QualType type, u32 list, u32 
         if (pc.kind == TypeKind::Enum && scalar) return;
         if (report_constant_narrowing(s, t, part, item)) continue;
         const u32 before = static_cast<u32>(s->diags.count);
-        // ("T x{v};" initializes directly, which may use an explicit conversion function; an element or member is copy-initialized.)
-        report_invalid_conversion(s, t, part, item, scalar && depth == 0 && !tok_is(s, p->nodes.data[list].tok - 1, Tok::Equal));
+        // ("T x{v};" initializes directly, which may use an explicit conversion function; an element or member is copy-initialized,
+        // as is what a list makes that is an argument, a value returned or written after "=".)
+        const u32 open = p->nodes.data[list].tok;
+        const bool copied = tok_is(s, open - 1, Tok::Equal) || tok_is(s, open - 1, Tok::LParen) || tok_is(s, open - 1, Tok::Comma) || kw_at(s, open - 1) == Kw::return_;
+        report_invalid_conversion(s, t, part, item, scalar && depth == 0 && !copied);
         if (s->diags.count == before) report_narrowing(s, t, part, item);
     }
 }

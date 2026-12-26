@@ -1,0 +1,46 @@
+// A call is settled where a template is written where no argument's type depends on the template's parameters, however the
+// type is come by: a member typedef, "decltype", a structured binding, a member, a specialization with fixed arguments, a
+// range-for's variable, a cast of what does depend on them.
+namespace N {
+struct A { int v = 1; };
+struct B : A {};
+template <class T> struct Box { T t; static int st; };
+template <class T> int Box<T>::st = 0;
+}
+using namespace N;
+static int g(...) { return 1; }
+
+struct F { A am; };
+template <class T>
+struct H {
+    typedef A AA;
+    A a;
+    int run() {
+        AA x;
+        return g(x) + g(a) * 2;
+    }
+};
+
+template <class T>
+static int run(T t, F f, Box<A> b) {
+    typedef A X;
+    X x;
+    decltype(x) y;
+    Box<A[2]> pair{};
+    auto [first, second] = pair.t;
+    A arr[2];
+    int told = g(x) + g(y) * 3 + g(first) * 9 + g(f.am) * 27 + g(b) * 81 + g(b.t) * 243;
+    for (auto e : arr) told += g(e) * 729;
+    told += g(static_cast<const A&>(t)) * 2187 + g((A&)t) * 6561;
+    return told * 1000 + g(t) * 100 + g(Box<A>::st) * 10 + H<T>().run();
+}
+
+namespace N {
+static int g(const A&) { return 2; }
+static int g(const Box<A>&) { return 2; }
+}
+
+int run() {
+    B b;
+    return run(b, F{}, Box<A>{});
+}

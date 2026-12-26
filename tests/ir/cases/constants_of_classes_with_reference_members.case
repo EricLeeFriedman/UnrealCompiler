@@ -1,0 +1,37 @@
+// Constants worked out through members that are references, to numbers and to objects, and through constructors that take a number by
+// reference. Each `extern const` is a constant of the file, and run() works the same out as it runs.
+struct Adder { int& total; constexpr Adder(int& t) : total(t) {} constexpr void add(int n) { total += n; } constexpr int& where() const { return total; } };
+struct Twice : Adder { int k; constexpr Twice(int& t, int n) : Adder(t), k(n) {} constexpr void run() { add(k); add(k); } constexpr ~Twice() { total *= 10; } };
+struct Pair { int a, b; };
+struct View { const Pair& p; const int& b; };
+struct Nested { const View& v; int& n; };
+struct Own { int k = 2; int& r = k; };
+struct Writes { int k; constexpr Writes(int& n) : k(n++) {} constexpr Writes(int& n, int by) : k(0) { int* p = &n; *p += by; k = n; } };
+struct Moved { int&& r; };
+
+constexpr int by_member() { int t = 1; Adder a(t); a.add(4); t += 10; return a.total * 100 + t; }
+constexpr int by_base() { int t = 1; { Twice a(t, 3); a.run(); a.where() += 1; } return t; }
+constexpr int copied() { int t = 1; Adder a(t); Adder b = a; b.add(2); a.where() = a.total + 5; return t; }
+constexpr int views() { Pair p{1, 2}; View v{p, p.b}; p.a = 7; p.b = 8; return v.p.a * 100 + v.b * 10 + (&v.p == &p) + (&v.b == &p.b); }
+constexpr int nested() { Pair p{1, 2}; int n = 3; View v{p, n}; Nested w{v, n}; w.n = 6; return w.v.b * 10 + w.v.p.b; }
+constexpr int own() { Own o; o.r = 5; return o.k; }
+constexpr int writes() { int n = 3; Writes a(n); Writes b(n, 6); Writes c{n}; return n * 1000 + a.k * 100 + b.k * 10 + c.k; }
+constexpr int elements() { int n[2] = {1, 2}; Adder a[2] = {n[0], n[1]}; for (Adder& one : a) one.add(5); return n[0] * 10 + n[1]; }
+constexpr int bound() { int n = 3; Pair p{4, 5}; struct Two { int& n; Pair& p; } t{n, p}; auto& [m, q] = t; m = 6; q.a = 7; return n * 10 + p.a; }
+constexpr int moved() { int n = 3; Moved m{static_cast<int&&>(n)}; m.r = 9; return n; }
+
+extern const int k1 = by_member(), k2 = by_base(), k3 = copied(), k4 = views(), k5 = nested(), k6 = own(), k7 = writes(), k8 = elements(), k9 = bound(), k10 = moved();
+
+int run() {
+    if (k1 != 1515 || by_member() != k1) return 1;
+    if (k2 != 80 || by_base() != k2) return 2;
+    if (k3 != 8 || copied() != k3) return 3;
+    if (k4 != 782 || views() != k4) return 4;
+    if (k5 != 62 || nested() != k5) return 5;
+    if (k6 != 5 || own() != k6) return 6;
+    if (k7 != 11410 || writes() != k7) return writes();
+    if (k8 != 67 || elements() != k8) return 8;
+    if (k9 != 67 || bound() != k9) return 9;
+    if (k10 != 9 || moved() != k10) return 10;
+    return 0;
+}

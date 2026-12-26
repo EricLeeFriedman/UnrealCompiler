@@ -1,0 +1,184 @@
+// Of partial specializations alike in their arguments, the one that is more constrained, in whatever order they are declared.
+template <class T>
+concept Small = sizeof(T) == 4;
+template <class T>
+concept Signed = Small<T> && T(-1) < T(0);
+template <class T>
+struct Box {};
+
+template <class>
+struct ClauseFirst {
+    enum { value = 0 };
+};
+template <class T>
+    requires Small<T>
+struct ClauseFirst<T*> {
+    enum { value = 1 };
+};
+template <class T>
+struct ClauseFirst<T*> {
+    enum { value = 2 };
+};
+template <class T>
+    requires Small<T>
+struct ClauseFirst<Box<T>> {
+    enum { value = 1 };
+};
+template <class T>
+struct ClauseFirst<Box<T>> {
+    enum { value = 2 };
+};
+template <class T>
+    requires Small<T>
+struct ClauseFirst<T(int)> {
+    enum { value = 1 };
+};
+template <class T>
+struct ClauseFirst<T(int)> {
+    enum { value = 2 };
+};
+template <class T>
+    requires Small<T>
+struct ClauseFirst<T&&> {
+    enum { value = 1 };
+};
+template <class T>
+struct ClauseFirst<T&&> {
+    enum { value = 2 };
+};
+
+template <class>
+struct ClauseLast {
+    enum { value = 0 };
+};
+template <class T>
+struct ClauseLast<T*> {
+    enum { value = 1 };
+};
+template <class T>
+    requires Small<T>
+struct ClauseLast<T*> {
+    enum { value = 2 };
+};
+template <class T>
+struct ClauseLast<Box<T>> {
+    enum { value = 1 };
+};
+template <class T>
+    requires Small<T>
+struct ClauseLast<Box<T>> {
+    enum { value = 2 };
+};
+
+template <class>
+struct ConceptFirst {
+    enum { value = 0 };
+};
+template <Small T>
+struct ConceptFirst<T*> {
+    enum { value = 1 };
+};
+template <class T>
+struct ConceptFirst<T*> {
+    enum { value = 2 };
+};
+template <Small T>
+struct ConceptFirst<Box<T>> {
+    enum { value = 1 };
+};
+template <class T>
+struct ConceptFirst<Box<T>> {
+    enum { value = 2 };
+};
+
+template <class>
+struct ExpressionFirst {
+    enum { value = 0 };
+};
+template <class T>
+    requires(sizeof(T) == 4)
+struct ExpressionFirst<T*> {
+    enum { value = 1 };
+};
+template <class T>
+struct ExpressionFirst<T*> {
+    enum { value = 2 };
+};
+template <class T>
+    requires(sizeof(T) == 4)
+struct ExpressionFirst<Box<T>> {
+    enum { value = 1 };
+};
+template <class T>
+struct ExpressionFirst<Box<T>> {
+    enum { value = 2 };
+};
+
+template <class>
+struct SubsumingFirst {
+    enum { value = 0 };
+};
+template <class T>
+    requires Signed<T>
+struct SubsumingFirst<T*> {
+    enum { value = 1 };
+};
+template <class T>
+    requires Small<T>
+struct SubsumingFirst<T*> {
+    enum { value = 2 };
+};
+template <class T>
+    requires Signed<T>
+struct SubsumingFirst<Box<T>> {
+    enum { value = 1 };
+};
+template <class T>
+    requires Small<T>
+struct SubsumingFirst<Box<T>> {
+    enum { value = 2 };
+};
+
+template <class>
+struct SubsumingLast {
+    enum { value = 0 };
+};
+template <class T>
+    requires Small<T>
+struct SubsumingLast<T*> {
+    enum { value = 1 };
+};
+template <class T>
+    requires Signed<T>
+struct SubsumingLast<T*> {
+    enum { value = 2 };
+};
+template <class T>
+    requires Small<T>
+struct SubsumingLast<Box<T>> {
+    enum { value = 1 };
+};
+template <class T>
+    requires Signed<T>
+struct SubsumingLast<Box<T>> {
+    enum { value = 2 };
+};
+
+int run() {
+    if (ClauseFirst<int*>::value != 1) return 1;
+    if (ClauseFirst<Box<int>>::value != 1) return 2;
+    if (ClauseFirst<int(int)>::value != 1) return 3;
+    if (ClauseFirst<int&&>::value != 1) return 4;
+    if (ClauseLast<int*>::value != 2) return 5;
+    if (ClauseLast<Box<int>>::value != 2) return 6;
+    if (ConceptFirst<int*>::value != 1) return 7;
+    if (ConceptFirst<Box<int>>::value != 1) return 8;
+    if (ExpressionFirst<int*>::value != 1) return 9;
+    if (ExpressionFirst<Box<int>>::value != 1) return 10;
+    if (SubsumingFirst<int*>::value != 1) return 11;
+    if (SubsumingFirst<Box<int>>::value != 1) return 12;
+    if (SubsumingLast<int*>::value != 2) return 13;
+    if (SubsumingLast<Box<int>>::value != 2) return 14;
+    if (ClauseFirst<char*>::value != 2) return 15;
+    return 0;
+}

@@ -4868,7 +4868,7 @@ static void normalize_function_constraints(Sema* s, u32 fn, const Deduction* own
         --out->in_concept;
     }
     // Then the clause after the template's head and the one after the declarator.
-    const u32 clauses[2] = {leading_requires(s, fn), trailing_requires(s, fn)};
+    const u32 clauses[2] = {leading_requires(s, fn), p->decls.data[fn].kind == DeclKind::Function ? trailing_requires(s, fn) : 0};
     for (u32 clause : clauses) {
         if (clause == 0 || out->failed) continue;
         const u32 end = clause_expression_end(s, clause);
@@ -4963,10 +4963,33 @@ static bool function_constraints_apart(Sema* s, u32 a_fn, const Deduction* a_own
     return apart;
 }
 
+// Whether partial specialization `spec`, whose parameters are `own`, has a requires-clause or a parameter written with a concept.
+static bool spec_is_constrained(Sema* s, u32 spec, const Deduction* own) {
+    bool constrained = has_requires(s, spec);
+    for (u32 i = 0; i < own->count && !constrained; ++i) constrained = is_constrained_param(s, own->params[i]);
+    return constrained;
+}
+
 // Of two partial specializations alike in their arguments, which is the more constrained, by
 // the concepts of their type parameters: -1 if `a_spec`, 1 if `b_spec`, 0 if neither or not told.
 int spec_constraint_order(Sema* s, u32 a_spec, u32 b_spec) {
     Temp temp = temp_begin(&s->scratch);
+    Deduction* a_own = push_struct<Deduction>(&s->scratch);
+    Deduction* b_own = push_struct<Deduction>(&s->scratch);
+    deduction_begin(s, a_own, a_spec);
+    deduction_begin(s, b_own, b_spec);
+    const bool a_told = spec_is_constrained(s, a_spec, a_own);
+    const bool b_told = spec_is_constrained(s, b_spec, b_own);
+    if (!a_told || !b_told) {
+        temp_end(temp);
+        return a_told == b_told ? 0 : a_told ? -1 : 1;  // (No constraint is implied by any.)
+    }
+    if (a_own->count == b_own->count) {
+        if (const int by_clauses = function_constraints_order(s, a_spec, a_own, b_spec, b_own); by_clauses != 0) {
+            temp_end(temp);
+            return by_clauses;
+        }
+    }
     Normalized a = normalized_begin(s);
     Normalized b = normalized_begin(s);
     normalize_param_constraints(s, a_spec, &a);

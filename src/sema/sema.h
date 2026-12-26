@@ -601,6 +601,8 @@ enum class DiagCode : u16 {
     DeducedFromBraces,
     AutoDeducedDiffers,
     IncompleteArgument,
+    UnexpandedPack,
+    VariableArrayInitialized,
     MissingNoexcept,
     MemberNotCalled,
     NoValueReturned,

@@ -562,6 +562,7 @@ enum class DiagCode : u16 {
     NoMember,
     MemberInTwoBases,
     AmbiguousConstructor,
+    StaticFunctionInBlock,
     AmbiguousConversion,
     BaseInTwoPlaces,
     VirtualBaseToDerived,

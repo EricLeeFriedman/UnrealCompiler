@@ -10598,13 +10598,38 @@ static void report_deleted_copy(Typer* t, u32 tok, QualType to, const Expr& valu
     if (x != nullptr && (x->extra & kSyntaxDeleted)) sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
 }
 
+// The same where an object of another class, or one a reference `to` is bound to, is made of `value` by a constructor that takes a
+// copy of it, "T(A)" for a "T": the parameter of that constructor cannot be made.
+static void report_deleted_copy_to_convert(Typer* t, u32 tok, QualType to, const Expr& value) {
+    Sema* s = t->s;
+    if (s->p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    if (to == 0 || is_unresolved(s, to) || value.type == 0 || is_unresolved(s, value.type) || value.is_list || value.category != kLvalue) return;
+    const Type wanted = canonical_type(s, to);
+    const bool refers = wanted.kind == TypeKind::RValueRef || (wanted.kind == TypeKind::LValueRef && qt_quals(canonical(s, wanted.a)) == kQualConst);
+    const QualType object = (refers ? canonical(s, wanted.a) : canonical(s, to)) & ~kQualMask;
+    const Type made = canonical_type(s, object);
+    const Type from = canonical_type(s, value.type);
+    if (made.kind != TypeKind::Record || from.kind != TypeKind::Record || is_unresolved(s, object) || (made.a == from.a && made.d == from.d)) return;
+    bool derived = false;
+    Why why = Why::None;
+    if (!is_base_of(s, Entity{made.a, made.d}, Entity{from.a, from.d}, &derived, &why, 0) || derived || (refers && class_given(s, value, to))) return;
+    const OverloadResult r = resolve_constructor(s, object, &value, 1, true, false);
+    if (r.kind != Overload::Chosen || r.converter != 0 || r.implicit != kImplicitNone || r.decl == 0) return;
+    const QualType type = decl_type(s, r.decl, r.inst);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type f = canonical_type(s, type);
+    if (f.kind == TypeKind::Function && f.c > 0) report_deleted_copy(t, tok, s->type_lists.data[f.b], value);
+}
+
 // The same of an argument that function `fn` takes by value as its parameter `at`.
 static void report_deleted_copy_argument(Typer* t, u32 tok, u32 fn, u32 inst, u32 at, const Expr& arg) {
     Sema* s = t->s;
     const QualType type = decl_type(s, fn, inst);
     if (type == 0 || is_unresolved(s, type)) return;
     const Type f = canonical_type(s, type);
-    if (f.kind == TypeKind::Function && at < f.c) report_deleted_copy(t, tok, s->type_lists.data[f.b + at], arg);
+    if (f.kind != TypeKind::Function || at >= f.c) return;
+    report_deleted_copy(t, tok, s->type_lists.data[f.b + at], arg);
+    report_deleted_copy_to_convert(t, tok, s->type_lists.data[f.b + at], arg);
 }
 
 // An argument made a parameter that is an object of a class that is never defined, "f(*p)".
@@ -14591,8 +14616,10 @@ static void report_constructor_called(Sema* s, Typer* t, u32 tok, u32 init, cons
             if (list && (f.flags & kTypeVariadic)) return sema_report(s, p->nodes.data[arg].tok, DiagSeverity::Error, DiagCode::ListForEllipsis);
             continue;
         }
-        if (r.inst != 0 || list) continue;
+        if (list) continue;
         const QualType param = canonical(s, s->type_lists.data[f.b + at]);
+        if (canonical_type(s, param).kind == TypeKind::Record) report_deleted_copy(t, p->nodes.data[arg].tok, param, type_expr(t, arg, 0));
+        if (r.inst != 0) continue;
         // (Converted by a constructor that is deleted, or by one of two functions that are equally good. The class's own copy: judged with those.)
         const Expr value = type_expr(t, arg, 0);
         if (value.type == 0 || is_unresolved(s, value.type)) continue;
@@ -18029,7 +18056,12 @@ Expr cast_expr(Typer* t, const Node& n) {
             report_deleted_constructor(s, t, n.tok, r);
             report_constructor_base(s, t, n.tok, r);
             // (An argument its class converts in two ways that are equally good. The class's own copy: judged with the functions.)
-            if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 && r.inst == 0 && r.converter == 0) report_ambiguous_argument(t, n.tok, r.decl, 0, given);
+            if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 && r.converter == 0) {
+                if (r.inst == 0) report_ambiguous_argument(t, n.tok, r.decl, 0, given);
+                const QualType chosen = decl_type(s, r.decl, r.inst);
+                const Type taken = chosen != 0 && !is_unresolved(s, chosen) ? canonical_type(s, chosen) : Type{};
+                if (taken.kind == TypeKind::Function && taken.c > 0) report_deleted_copy(t, n.tok, s->type_lists.data[taken.b], given);
+            }
         }
     }
     if (n.kind == NodeKind::Construct && value_node != 0 && s->p->nodes.data[value_node].next != 0 && t->body_inst == 0) report_several_values(s, t, type, value_node);
@@ -24952,6 +24984,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
             const bool wrapped = init.kind == NodeKind::ParenInit || init.kind == NodeKind::InitList;
             const u32 only = !wrapped ? d.init : init.first != 0 && p->nodes.data[init.first].next == 0 ? init.first : 0;
             if (only != 0 && p->nodes.data[only].kind != NodeKind::InitList) report_deleted_copy(t, d.tok, type, type_expr(t, only, 0));
+            if (!wrapped) report_deleted_copy_to_convert(t, d.tok, type, type_expr(t, only, 0));
         }
         if (d.init == 0 && defined_with_nothing(s, decl)) report_made_by_deleted(s, t, d.tok, type, r);
         if (d.init != 0 && (p->nodes.data[d.init].kind == NodeKind::ParenInit || p->nodes.data[d.init].kind == NodeKind::InitList)) report_narrowing_constructor(t, type, d.init, r);
@@ -29604,7 +29637,11 @@ static void report_returned_copy(Typer* t, u32 tok, QualType type, u32 value_nod
     const u32 decl = p->nodes.data[at].kind == NodeKind::Name ? p->nodes.data[at].ref : 0;
     const bool local = may_be_moved_out(s, value_node) && !(decl != 0 && (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_)));
     Expr value = type_expr(t, value_node, 0);
-    if (value.type == 0 || is_unresolved(s, value.type) || value.category != kLvalue || ((canonical(s, value.type) ^ canonical(s, type)) & ~kQualMask) != 0) return;
+    if (value.type == 0 || is_unresolved(s, value.type) || value.category != kLvalue) return;
+    if (((canonical(s, value.type) ^ canonical(s, type)) & ~kQualMask) != 0) {
+        if (!local) report_deleted_copy_to_convert(t, tok, type, value);
+        return;
+    }
     if (local) {
         if (!(qt_quals(canonical(s, value.type)) & kQualConst)) return;
         Expr moved = value;

@@ -10046,6 +10046,21 @@ bool block_directives_open(Sema* s, u32 from, u32 before) {
     return block_directives(s, from, before, &one, 1) != 0;
 }
 
+// Whether the conversion functions of `object`'s class, at least one of them a template, certainly have no best one for a value of type `to`.
+static bool conversions_with_template_tied(Sema* s, const Expr& object, QualType to, bool direct) {
+    Temp temp = temp_begin(&s->scratch);
+    ConversionChoice* list = push_array<ConversionChoice>(&s->scratch, kMostConversions);
+    u32 count = 0;
+    bool known = gather_conversions(s, canonical_type(s, object.type), canonical(s, to) & ~kQualMask, direct, list, &count);
+    u32 templates = 0;
+    for (u32 i = 0; i < count && known; ++i) templates += list[i].is_template;
+    Conv after = {};
+    const bool lvalue = object.category == kLvalue;
+    const bool tied = known && templates <= 1 && pick_conversion(s, list, count, object.type, !lvalue, lvalue, canonical(s, to) & ~kQualMask, direct, &known, &after) == ~0u && known;
+    temp_end(temp);
+    return tied;
+}
+
 bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct) {
     const Type c = canonical_type(s, object.type);
     const u32 quals = qt_quals(canonical(s, object.type));
@@ -10056,7 +10071,7 @@ bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct
     if (value.kind != TypeKind::Builtin && value.kind != TypeKind::Enum && value.kind != TypeKind::Pointer) return false;
     ConversionFound found[kConversionsKept] = {};
     u32 count = 0;
-    if (!all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count)) return false;
+    if (!all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count)) return !refers && conversions_with_template_tied(s, object, to, direct);
     // (A reference that none gives an object of its type for is bound to a value made of it, "const long long& r = a;".)
     bool binds = false;
     if (refers) {

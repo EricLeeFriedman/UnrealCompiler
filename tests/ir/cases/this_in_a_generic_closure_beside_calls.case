@@ -1,0 +1,154 @@
+// Where a closure with "auto" parameters holds "this" beside what the arguments
+// of a call by a member function's name use: before it, whatever the name
+// stands for, as clang captures it where the name is written. In one without
+// them the call is one of a template's.
+#define R(A, ...)                                                              \
+  auto l = __VA_ARGS__;                                                        \
+  unsigned h = sizeof(l) * 7 + (unsigned)l A;                                  \
+  const unsigned char *q = (const unsigned char *)&l;                          \
+  int at = -1;                                                                 \
+  for (unsigned i = 0; i + 8 <= sizeof(l); i += 8)                             \
+    if (*(C *const *)(q + i) == this)                                          \
+      at = (int)i;                                                             \
+  return (int)(h * 100 + (unsigned)at);
+#define BODY                                                                   \
+  int v;                                                                       \
+  template <class A, class B> int sv(A a, B b) { return a + b + v; }           \
+  int ov(int a, int b) { return a * b + v; }                                   \
+  int ov(char *, int) { return 1; }                                            \
+  int one(int a, int b) { return a - b + v; }                                  \
+  int mx(int a, int b) { return a - b + v; }                                   \
+  static int mx(char *, int) { return 1; }                                     \
+  int a1(int z, int m) {                                                       \
+    R((3), [&](auto const &x) { return sv(x, z) + m; })                        \
+  }                                                                            \
+  int a2(int z, int m) {                                                       \
+    R((3, 4), [&](auto const &...x) { return (sv(x, z) + ...) + m; })          \
+  }                                                                            \
+  int a3(int z, int m) {                                                       \
+    R((3), [&](auto x) { return ov(x, z) + m; })                               \
+  }                                                                            \
+  int a4(int z, int m) {                                                       \
+    R((3, 4), [&](auto... x) { return (ov(x, z) + ...) + m; })                 \
+  }                                                                            \
+  int a5(int z, int m) {                                                       \
+    R((3), [&](auto x) { return sv(1, z) + x + m; })                           \
+  }                                                                            \
+  int a6(int z, int m) {                                                       \
+    R((3), [&](int x) { return sv(x, z) + m; })                                \
+  }                                                                            \
+  int a7(int z, int m) {                                                       \
+    R((3), [&](int x) { return ov(x, z) + m; })                                \
+  }                                                                            \
+  int a8(int z, int m) {                                                       \
+    R((3), [&](auto x) { return ov(1, z) + x + m; })                           \
+  }                                                                            \
+  int b1(int z, int m) {                                                       \
+    R((3), [&](auto x) { return one(x, z) + m; })                              \
+  }                                                                            \
+  int b2(int z, int m) {                                                       \
+    R((3), [&](auto x) { return mx(x, z) + m; })                               \
+  }                                                                            \
+  int b3(int z, int m) {                                                       \
+    R((3), [&](auto x) { return mx(1, z) + x + m; })                           \
+  }                                                                            \
+  int b4(int z, int m) {                                                       \
+    R((3), [&]<class T>(T x) { return sv(x, z) + m; })                         \
+  }                                                                            \
+  int b5(int z, int m) {                                                       \
+    R((3), [&](auto x) { return [&] { return sv(x, z) + m; }(); })             \
+  }                                                                            \
+  int b6(int z, int m) {                                                       \
+    R((3), [&](int x) { return [&](auto y) { return sv(y, z) + m; }(x); })     \
+  }                                                                            \
+  int b7(int z, int m) {                                                       \
+    R((3), [&](int x) { return [&](auto y) { return sv(1, z) + y + m; }(x); }) \
+  }                                                                            \
+  int b8(int z, int m) {                                                       \
+    R((3), [&](int x) {                                                        \
+      auto g = [&](auto y) { return y + z; };                                  \
+      return sv(g(x), m);                                                      \
+    })                                                                         \
+  }                                                                            \
+  int b9(int z, int m) {                                                       \
+    R((3), [&](int x) {                                                        \
+      [&](auto y) { return y + z; }(1);                                        \
+      return sv(x, m);                                                         \
+    })                                                                         \
+  }                                                                            \
+  int c1(int z, int m) {                                                       \
+    R((3), [&](auto x) { return sv(x, z) + [&] { return m; }(); })             \
+  }                                                                            \
+  int c2(int z, int m) {                                                       \
+    R((3), [=](auto x) { return sv(x, z) + m; })                               \
+  }                                                                            \
+  int c3(int z, int m) {                                                       \
+    R((3), [=](auto x) { return ov(z, m) + x; })                               \
+  }                                                                            \
+  template <class Q> int d1(Q z, int m) {                                      \
+    R((3), [&](auto x) { return sv(x, z) + m; })                               \
+  }                                                                            \
+  template <class Q> int d2(Q z, int m) {                                      \
+    R((3), [&](auto x) { return ov(1, z) + m + x; })                           \
+  }                                                                            \
+  template <class Q> int d3(Q z, int m) {                                      \
+    R((3), [&](int x) { return ov(x, z) + m; })                                \
+  }
+template <class P> struct C {
+  BODY
+};
+namespace n {
+struct C {
+  BODY
+};
+} // namespace n
+C<int> s = {7};
+n::C t = {7};
+int run() {
+  unsigned h = 0;
+  h = h * 31 + (unsigned)s.a1(2, 3);
+  h = h * 31 + (unsigned)s.a2(2, 3);
+  h = h * 31 + (unsigned)s.a3(2, 3);
+  h = h * 31 + (unsigned)s.a4(2, 3);
+  h = h * 31 + (unsigned)s.a5(2, 3);
+  h = h * 31 + (unsigned)s.a6(2, 3);
+  h = h * 31 + (unsigned)s.a7(2, 3);
+  h = h * 31 + (unsigned)s.a8(2, 3);
+  h = h * 31 + (unsigned)s.b1(2, 3);
+  h = h * 31 + (unsigned)s.b2(2, 3);
+  h = h * 31 + (unsigned)s.b3(2, 3);
+  h = h * 31 + (unsigned)s.b4(2, 3);
+  h = h * 31 + (unsigned)s.b6(2, 3);
+  h = h * 31 + (unsigned)s.b7(2, 3);
+  h = h * 31 + (unsigned)s.b8(2, 3);
+  h = h * 31 + (unsigned)s.b9(2, 3);
+  h = h * 31 + (unsigned)s.c1(2, 3);
+  h = h * 31 + (unsigned)s.c2(2, 3);
+  h = h * 31 + (unsigned)s.c3(2, 3);
+  h = h * 31 + (unsigned)s.d1(2, 3);
+  h = h * 31 + (unsigned)s.d2(2, 3);
+  h = h * 31 + (unsigned)s.d3(2, 3);
+  h = h * 31 + (unsigned)t.a1(2, 3);
+  h = h * 31 + (unsigned)t.a2(2, 3);
+  h = h * 31 + (unsigned)t.a3(2, 3);
+  h = h * 31 + (unsigned)t.a4(2, 3);
+  h = h * 31 + (unsigned)t.a5(2, 3);
+  h = h * 31 + (unsigned)t.a6(2, 3);
+  h = h * 31 + (unsigned)t.a7(2, 3);
+  h = h * 31 + (unsigned)t.a8(2, 3);
+  h = h * 31 + (unsigned)t.b1(2, 3);
+  h = h * 31 + (unsigned)t.b2(2, 3);
+  h = h * 31 + (unsigned)t.b3(2, 3);
+  h = h * 31 + (unsigned)t.b4(2, 3);
+  h = h * 31 + (unsigned)t.b6(2, 3);
+  h = h * 31 + (unsigned)t.b7(2, 3);
+  h = h * 31 + (unsigned)t.b8(2, 3);
+  h = h * 31 + (unsigned)t.b9(2, 3);
+  h = h * 31 + (unsigned)t.c1(2, 3);
+  h = h * 31 + (unsigned)t.c2(2, 3);
+  h = h * 31 + (unsigned)t.c3(2, 3);
+  h = h * 31 + (unsigned)t.d1(2, 3);
+  h = h * 31 + (unsigned)t.d2(2, 3);
+  h = h * 31 + (unsigned)t.d3(2, 3);
+  return (int)(h & 0x7fffffff);
+}

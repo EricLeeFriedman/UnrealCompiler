@@ -1,0 +1,293 @@
+// Where a closure holds "this": where the capture list names it, or where the
+// body first uses it among what else is captured. A constant is captured only
+// once its whole expression is read, and a call that chooses between a static
+// function and one that is not needs "this" after its arguments. "[p = this]"
+// is no capture of "this". Each answer has the closure's size and the place.
+struct Any {
+  int v;
+  Any(const int &r) : v(r) {}
+};
+#define R(...)                                                                 \
+  auto l = __VA_ARGS__;                                                        \
+  unsigned h = sizeof(l) * 7 + (unsigned)l();                                  \
+  const unsigned char *q = (const unsigned char *)&l;                          \
+  int at = -1;                                                                 \
+  for (unsigned i = 0; i + 8 <= sizeof(l); i += 8)                             \
+    if (*(S *const *)(q + i) == this)                                          \
+      at = (int)i;                                                             \
+  return (int)(h * 100 + (unsigned)at);
+struct B {
+  int bm;
+  int bf(int a) { return a + bm; }
+};
+struct S : B {
+  int m;
+  double d;
+  static int st;
+  static int sf(int a) { return a; }
+  int f() { return m; }
+  int g(int a) { return a + m; }
+  int o(int a) { return a + m; }
+  static int o(double a) { return (int)a; }
+  template <class T> int t(T a) { return (int)a + m; }
+  int a1(int x, int y) {
+    R([x, this, y] { return x + y + m; })
+  }
+  int a2(int x, int y) {
+    R([=] { return x + m + y; })
+  }
+  int a3(int x, int y) {
+    R([this, x, y] { return x + m + y; })
+  }
+  int a4(int x, int y) {
+    R([=] { return m + x + y; })
+  }
+  int a5(int x, int y) {
+    R([=] { return x + y + f(); })
+  }
+  int a6(int x, int y) {
+    R([=] { return x + g(y); })
+  }
+  int a7(int x, int y) {
+    R([=] { return g(x) + y; })
+  }
+  int a8(int x, int y) {
+    R([=] { return x + this->m + y; })
+  }
+  int a9(int x, int y) {
+    R([=, this] { return x + m + y; })
+  }
+  int b1(int x, int y) {
+    R([&x, this, y] { return x + m + y; })
+  }
+  int b2(int x, int y) {
+    R([x, this, &y] { return x + m + y; })
+  }
+  int b3(int x, int y) {
+    R([x, y, this] { return x + m + y; })
+  }
+  int b4(int x, int y) {
+    R([=] { return x + [=] { return y + m; }(); })
+  }
+  int b5(int x, int y) {
+    R([=] { return x + [=] { return m + y; }(); })
+  }
+  int b6(int x, int y) {
+    R([=] { return x + [this, y] { return m + y; }(); })
+  }
+  int b7(int x, int y) {
+    R([z = x, this, y] { return z + m + y; })
+  }
+  int b8(int x, int y) {
+    R([x, p = this, y] { return x + p->m + y; })
+  }
+  int b9(int x, int y) {
+    R([x, p = this] { return x + p->m; })
+  }
+  int c1(int x, int y) {
+    R([x, p = m, y] { return x + p + y; })
+  }
+  int c2(int x, int y) {
+    const int k = 3;
+    R([=] { return x + Any(k).v + m + y; })
+  }
+  int c3(int x, int y) {
+    const int k = 3;
+    R([=] {
+      int z = x + Any(k).v;
+      return z + m + y;
+    })
+  }
+  int c4(int x, int y) {
+    const int k = 3;
+    R([=] { return m + Any(k).v + x; })
+  }
+  int c5(int x, int y) {
+    R([=] { return x + o(y); })
+  }
+  int c6(int x, int y) {
+    R([=] { return x + o(1.5) + y; })
+  }
+  int c7(int x, int y) {
+    R([=] { return x + t(y); })
+  }
+  int c8(int x, int y) {
+    R([=] { return x + bf(y); })
+  }
+  int c9(int x, int y) {
+    R([=] { return x + B::bf(y); })
+  }
+  int d1(int x, int y) {
+    R([=] { return x + sf(y); })
+  }
+  int d2(int x, int y) {
+    R([=] { return x + st + y; })
+  }
+  int d3(int x, int y) {
+    R([=] {
+      int w = x;
+      if (w > 2)
+        w += m;
+      return w + y;
+    })
+  }
+  int d4(int x, int y) {
+    R([=]() mutable {
+      x += m;
+      return x + y;
+    })
+  }
+  int d5(int x, int y) {
+    R([=]() mutable {
+      m = x;
+      return x + y;
+    })
+  }
+  int d6(int x, int y) {
+    R([&] {
+      x = m;
+      return x + y;
+    })
+  }
+  int d7(int x, int y) {
+    short s = (short)x;
+    char c = 1;
+    R([=] { return s + m + c; })
+  }
+  int d8(int x, int y) {
+    short s = (short)x;
+    char c = 1;
+    R([s, c, this] { return s + m + c; })
+  }
+  int d9(int x, int y) {
+    R([x, *this, y] { return x + m + y; })
+  }
+  int e1(int x, int y) {
+    R([=] { return (int)sizeof(m) + x + y; })
+  }
+  int e2(int x, int y) {
+    R([=] { return x ? m : y; })
+  }
+  int e3(int x, int y) {
+    R([=] {
+      int a[2] = {x, m};
+      return a[0] + a[1] + y;
+    })
+  }
+  int e4(int x, int y) {
+    R([=] {
+      S &r = *this;
+      return x + r.m + y;
+    })
+  }
+  int e5(int x, int y) {
+    int v[2] = {x, y};
+    R([=] {
+      int n = 0;
+      for (int i : v)
+        n += i + m;
+      return n + x;
+    })
+  }
+  int e6(int x, int y) {
+    R([=, z = x] { return z + m + y; })
+  }
+  int e7(int x, int y) {
+    R([&, x] { return x + y + m; })
+  }
+  int e8(int x, int y) {
+    R([&, x] { return x + m + y; })
+  }
+  int e9(int x, int y) {
+    const int k = 3;
+    R([=] { return Any(k).v + x; })
+  }
+  int h1(int x, int y) {
+    short k2 = 3;
+    const short k = 3;
+    R([=] {
+      const short &q = k;
+      return q + x + m + k2;
+    })
+  }
+  template <class... T> int pp(T... a) {
+    R([=] { return (0 + ... + a) + m; })
+  }
+  template <class... T> int pq(T... a) {
+    R([... b = a, this] { return (0 + ... + b) + m; })
+  }
+  template <class... T> int pr(T... a) {
+    R([this, ... b = a] { return (0 + ... + b) + m; })
+  }
+  template <class... T> int ps(int x, T... a) {
+    R([a..., this, x] { return (0 + ... + a) + m + x; })
+  }
+  template <class... T> int pt(int x, T... a) {
+    R([a..., *this, x] { return (0 + ... + a) + m + x; })
+  }
+  template <class T> int pu(T x, int y) {
+    R([=] { return (int)x + m + y; })
+  }
+  template <class T> int pv(T x, int y) {
+    R([=] { return (int)x + g(y); })
+  }
+};
+int S::st = 4;
+S s = {{5}, 7, 1};
+int run() {
+  unsigned h = 0;
+  h = h * 31 + (unsigned)s.a1(2, 3);
+  h = h * 31 + (unsigned)s.a2(2, 3);
+  h = h * 31 + (unsigned)s.a3(2, 3);
+  h = h * 31 + (unsigned)s.a4(2, 3);
+  h = h * 31 + (unsigned)s.a5(2, 3);
+  h = h * 31 + (unsigned)s.a6(2, 3);
+  h = h * 31 + (unsigned)s.a7(2, 3);
+  h = h * 31 + (unsigned)s.a8(2, 3);
+  h = h * 31 + (unsigned)s.a9(2, 3);
+  h = h * 31 + (unsigned)s.b1(2, 3);
+  h = h * 31 + (unsigned)s.b2(2, 3);
+  h = h * 31 + (unsigned)s.b3(2, 3);
+  h = h * 31 + (unsigned)s.b4(2, 3);
+  h = h * 31 + (unsigned)s.b5(2, 3);
+  h = h * 31 + (unsigned)s.b6(2, 3);
+  h = h * 31 + (unsigned)s.b7(2, 3);
+  h = h * 31 + (unsigned)s.b8(2, 3);
+  h = h * 31 + (unsigned)s.b9(2, 3);
+  h = h * 31 + (unsigned)s.c1(2, 3);
+  h = h * 31 + (unsigned)s.c2(2, 3);
+  h = h * 31 + (unsigned)s.c3(2, 3);
+  h = h * 31 + (unsigned)s.c4(2, 3);
+  h = h * 31 + (unsigned)s.c5(2, 3);
+  h = h * 31 + (unsigned)s.c6(2, 3);
+  h = h * 31 + (unsigned)s.c7(2, 3);
+  h = h * 31 + (unsigned)s.c8(2, 3);
+  h = h * 31 + (unsigned)s.c9(2, 3);
+  h = h * 31 + (unsigned)s.d1(2, 3);
+  h = h * 31 + (unsigned)s.d2(2, 3);
+  h = h * 31 + (unsigned)s.d3(2, 3);
+  h = h * 31 + (unsigned)s.d4(2, 3);
+  h = h * 31 + (unsigned)s.d5(2, 3);
+  h = h * 31 + (unsigned)s.d6(2, 3);
+  h = h * 31 + (unsigned)s.d7(2, 3);
+  h = h * 31 + (unsigned)s.d8(2, 3);
+  h = h * 31 + (unsigned)s.d9(2, 3);
+  h = h * 31 + (unsigned)s.e1(2, 3);
+  h = h * 31 + (unsigned)s.e2(2, 3);
+  h = h * 31 + (unsigned)s.e3(2, 3);
+  h = h * 31 + (unsigned)s.e4(2, 3);
+  h = h * 31 + (unsigned)s.e5(2, 3);
+  h = h * 31 + (unsigned)s.e6(2, 3);
+  h = h * 31 + (unsigned)s.e7(2, 3);
+  h = h * 31 + (unsigned)s.e8(2, 3);
+  h = h * 31 + (unsigned)s.e9(2, 3);
+  h = h * 31 + (unsigned)s.h1(2, 3);
+  h = h * 31 + (unsigned)s.pp(1, 2, 3);
+  h = h * 31 + (unsigned)s.pq(1, 2, 3);
+  h = h * 31 + (unsigned)s.pr(1, 2, 3);
+  h = h * 31 + (unsigned)s.ps(1, 2, 3, 4);
+  h = h * 31 + (unsigned)s.pt(1, 2, 3, 4);
+  h = h * 31 + (unsigned)s.pu(1, 2);
+  h = h * 31 + (unsigned)s.pv(1, 2);
+  return (int)(h & 0x7fffffff);
+}

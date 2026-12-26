@@ -1,0 +1,277 @@
+// Where a closure holds "this" beside variables that a "sizeof", a "decltype"
+// or a "noexcept" names first: what is not evaluated is no use of them, nor of
+// "this". A constant is captured once its whole expression is read, of which
+// the ")" of a condition is an end too. Each answer has the closure's size and
+// the place of "this".
+#define R(...)                                                                 \
+  auto l = __VA_ARGS__;                                                        \
+  unsigned h = sizeof(l) * 7 + (unsigned)l();                                  \
+  const unsigned char *q = (const unsigned char *)&l;                          \
+  int at = -1;                                                                 \
+  for (unsigned i = 0; i + 8 <= sizeof(l); i += 8)                             \
+    if (*(S *const *)(q + i) == this)                                          \
+      at = (int)i;                                                             \
+  return (int)(h * 100 + (unsigned)at);
+template <class... T> struct Chk {
+  static constexpr int n = sizeof...(T);
+};
+template <class... T> int fmt(T... a) { return (0 + ... + (int)a); }
+template <class... T> Chk<T...> chk(T...);
+struct S {
+  int m;
+  S *s;
+  int f(int a) { return a + m; }
+  int g() const { return m; }
+  int a1(int x, int y) {
+    R([&] {
+      static_assert(decltype(chk(x, m))::n == 2);
+      return fmt(m, x);
+    })
+  }
+  int a2(int x, int y) {
+    R([=] { return (int)sizeof(x) + m + x; })
+  }
+  int a3(int x, int y) {
+    R([=] {
+      decltype(x) z = m;
+      return z + x;
+    })
+  }
+  int a4(int x, int y) {
+    R([=] { return noexcept(x) + m + x + y; })
+  }
+  int a5(int x, int y) {
+    R([&] {
+      using T = decltype(y);
+      return (int)T(m) + x + y;
+    })
+  }
+  int a6(int x, int y) {
+    R([&] { return (int)sizeof(m) + x + m + y; })
+  }
+  int a7(int x, int y) {
+    R([=] { return [=] { return (int)sizeof(x) + m + x; }(); })
+  }
+  int a8(int x, int y) {
+    R([=] {
+      if (x)
+        return m;
+      return y;
+    })
+  }
+  int a9(int x, int y) {
+    R([&] {
+      for (int i = 0; i < m; ++i)
+        x += i;
+      return x + y;
+    })
+  }
+  int b1(int x, int y) {
+    R([&] {
+      struct L {
+        int q;
+      };
+      L v{m};
+      return v.q + x;
+    })
+  }
+  int b2(int x, int y) {
+    R([&] { return f(x) + y; })
+  }
+  int b3(int x, int y) {
+    R([&] { return s->f(x) + y; })
+  }
+  int b4(int x, int y) {
+    R([&] {
+      x += m;
+      return x;
+    })
+  }
+  int b5(int x, int y) {
+    const int k = 4;
+    R([=] { return (int)sizeof(k) + fmt(&k != nullptr, m, x); })
+  }
+  int b6(int x, int y) {
+    R([=] {
+      switch (m) {
+      case 7:
+        return x;
+      default:
+        return y;
+      }
+    })
+  }
+  int b7(int x, int y) {
+    R([&] {
+      do {
+        x -= 1;
+      } while (x > m);
+      return y;
+    })
+  }
+  int b8(int x, int y) {
+    R([&] {
+      int w = [&] { return y; }();
+      return w + m + x;
+    })
+  }
+  int b9(int x, int y) {
+    R([&] {
+      auto h = [this](int z) { return z + m; };
+      return h(x) + y;
+    })
+  }
+  int c1(int x, int y) {
+    R([&] {
+      auto h = [&, this](int z) { return z + m + y; };
+      return h(x);
+    })
+  }
+  int c2(int x, int y) {
+    R([=] {
+      int a[] = {y, m, x};
+      return a[0] * 4 + a[1] * 2 + a[2];
+    })
+  }
+  int c3(int x, int y) {
+    R([&] { return (*this).m + x; })
+  }
+  int c4(int x, int y) {
+    R([&] { return x < m ? y : m; })
+  }
+  int c5(int x, int y) {
+    R([=] { return (x, m) + y; })
+  }
+  int c6(int x, int y) {
+    R([&] {
+      try {
+        return m + x;
+      } catch (...) {
+        return y;
+      }
+    })
+  }
+  int c7(int x, int y) {
+    R([&] {
+      y = m;
+      return x + y;
+    })
+  }
+  int c8(int x, int y) {
+    int S::*p = &S::m;
+    R([=] { return this->*p + x; })
+  }
+  int c9(int x, int y) {
+    int S::*p = &S::m;
+    R([=] { return x + (this->*p); })
+  }
+  int d1(int x, int y) {
+    R([=] { return static_cast<int>(x) + g() + y; })
+  }
+  int d2(int x, int y) {
+    int v[2] = {x, y};
+    R([=] { return v[m - 7] + x; })
+  }
+  int d3(int x, int y) {
+    auto [u, w] = *new Two{x, y};
+    R([=] { return u + m + w; })
+  }
+  int d4(int x, int y) {
+    R([&] {
+      if (int z = m; z > x)
+        return y;
+      return 0;
+    })
+  }
+  int d5(int x, int y) {
+    R([&] {
+      alignas(int) char b[sizeof(y)] = {};
+      return b[0] + m + y;
+    })
+  }
+  static int sum(const int &a) { return a; }
+  int e1(int x, int y) {
+    const int k = 3;
+    R([=] {
+      if (sum(k))
+        return m + x;
+      return y;
+    })
+  }
+  int e2(int x, int y) {
+    const int k = 3;
+    R([=] {
+      switch (sum(k)) {
+      case 3:
+        return m + x;
+      }
+      return y;
+    })
+  }
+  int e3(int x, int y) {
+    const int k = 3;
+    R([=] {
+      int n = 0;
+      while (sum(k) > n)
+        n += m;
+      return n + x;
+    })
+  }
+  int e4(int x, int y) {
+    const int k = 3;
+    R([=] {
+      if constexpr (sizeof(k) == 4)
+        return m + sum(k) + x;
+      return y;
+    })
+  }
+  int e5(int x, int y) {
+    const int k = 3;
+    R([=] { return (sum(k)) + m + x; })
+  }
+  struct Two {
+    int a, b;
+  };
+};
+S s = {7, &s};
+int run() {
+  unsigned h = 0;
+  h = h * 31 + (unsigned)s.a1(2, 3);
+  h = h * 31 + (unsigned)s.a2(2, 3);
+  h = h * 31 + (unsigned)s.a3(2, 3);
+  h = h * 31 + (unsigned)s.a4(2, 3);
+  h = h * 31 + (unsigned)s.a5(2, 3);
+  h = h * 31 + (unsigned)s.a6(2, 3);
+  h = h * 31 + (unsigned)s.a7(2, 3);
+  h = h * 31 + (unsigned)s.a8(2, 3);
+  h = h * 31 + (unsigned)s.a9(2, 3);
+  h = h * 31 + (unsigned)s.b1(2, 3);
+  h = h * 31 + (unsigned)s.b2(2, 3);
+  h = h * 31 + (unsigned)s.b3(2, 3);
+  h = h * 31 + (unsigned)s.b4(2, 3);
+  h = h * 31 + (unsigned)s.b5(2, 3);
+  h = h * 31 + (unsigned)s.b6(2, 3);
+  h = h * 31 + (unsigned)s.b7(2, 3);
+  h = h * 31 + (unsigned)s.b8(2, 3);
+  h = h * 31 + (unsigned)s.b9(2, 3);
+  h = h * 31 + (unsigned)s.c1(2, 3);
+  h = h * 31 + (unsigned)s.c2(2, 3);
+  h = h * 31 + (unsigned)s.c3(2, 3);
+  h = h * 31 + (unsigned)s.c4(2, 3);
+  h = h * 31 + (unsigned)s.c5(2, 3);
+  h = h * 31 + (unsigned)s.c6(2, 3);
+  h = h * 31 + (unsigned)s.c7(2, 3);
+  h = h * 31 + (unsigned)s.c8(2, 3);
+  h = h * 31 + (unsigned)s.c9(2, 3);
+  h = h * 31 + (unsigned)s.d1(2, 3);
+  h = h * 31 + (unsigned)s.d2(2, 3);
+  h = h * 31 + (unsigned)s.d3(2, 3);
+  h = h * 31 + (unsigned)s.d4(2, 3);
+  h = h * 31 + (unsigned)s.d5(2, 3);
+  h = h * 31 + (unsigned)s.e1(2, 3);
+  h = h * 31 + (unsigned)s.e2(2, 3);
+  h = h * 31 + (unsigned)s.e3(2, 3);
+  h = h * 31 + (unsigned)s.e4(2, 3);
+  h = h * 31 + (unsigned)s.e5(2, 3);
+  return (int)(h & 0x7fffffff);
+}

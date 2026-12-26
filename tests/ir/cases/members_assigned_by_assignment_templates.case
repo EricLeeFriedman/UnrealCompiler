@@ -1,0 +1,38 @@
+// A class's implicit assignment assigns a member by the assignment operator template that takes
+// it where one does (a mutable member, or a moved one), not by its bytes. An array member is
+// assigned as bytes, as clang does.
+struct TA { int v; TA() : v(1) {} TA(const TA&) = default; TA& operator=(const TA&) = default; template <class T> TA& operator=(T&&) { v = 5; return *this; } };
+template <class M> struct A { M m; };
+template <class M> struct B { mutable M m; };
+template <class M> struct C { M m[2]; };
+template <class M> struct E : M {};
+template <class M> struct G { A<M> m; };
+
+template <class T> int sum(const T& t) {
+    int r = 0;
+    const int* p = reinterpret_cast<const int*>(&t);
+    for (unsigned i = 0; i < sizeof(T) / 4; ++i) r = r * 10 + p[i];
+    return r;
+}
+
+template <class T> int assigned() {
+    T a;
+    const T c;
+    T s;
+    s = a;
+    T s2;
+    s2 = static_cast<T&&>(a);
+    T s3;
+    s3 = c;
+    return sum(s) * 10000 + sum(s2) * 100 + sum(s3);
+}
+
+int run() {
+    unsigned r = 0;
+    r = r * 31 + assigned<A<TA>>();
+    r = r * 31 + assigned<B<TA>>();
+    r = r * 31 + assigned<C<TA>>();
+    r = r * 31 + assigned<E<TA>>();
+    r = r * 31 + assigned<G<TA>>();
+    return static_cast<int>(r % 1000000);
+}

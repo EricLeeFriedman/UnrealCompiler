@@ -3582,8 +3582,8 @@ static bool copied_as_const(Sema* s, Entity cls) {
     return class_facts(s, cls.decl, cls.inst, &facts, &why, 0) && !(facts & kClassCopyNonConst);
 }
 
-// Whether the copy constructor a class does not declare can copy each base and field from a
-// const lvalue of it: No if one cannot be ("Off(const Off&) = delete" in a member makes the
+// Whether the copy constructor a class does not declare can copy each base and field from an
+// lvalue of it, const where the copy takes "const C&": No if one cannot be ("Off(const Off&) = delete" in a member makes the
 // class's own copy deleted), Unknown where one is not told.
 static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
     const Parser* p = s->p;
@@ -3594,6 +3594,8 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
     const BaseSpec* bases = nullptr;
     u32 base_count = 0;
     if (!class_bases(s, def, env, &bases, &base_count, &why)) return Answer::Unknown;
+    // (A class with a part copied only from one that is not const takes "C&", and copies every part from such a one.)
+    const u32 given = copied_as_const(s, Entity{decl, inst}) ? u32{kQualConst} : 0u;
     Answer result = Answer::Yes;
     for (u32 i = 0; i <= base_count; ++i) {
         // The bases, then the fields.
@@ -3642,7 +3644,7 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
                 // (A base's copy constructor declared protected, and its destructor, are the
                 // derived class's to call: TSharedFromThis's. Only a deleted one, or none that
                 // takes the base, says no.)
-                Expr from = expr_of_declared(s, type_reference(s, whole | kQualConst, false), false);
+                Expr from = expr_of_declared(s, type_reference(s, whole | given, false), false);
                 OverloadResult copy = from.type != 0 ? constructors_for(s, whole, &from, 1, false, false, true) : OverloadResult{};
                 Answer made = from.type != 0 ? chosen_constructor(s, copy, false) : Answer::Unknown;
                 u8 access = made == Answer::Unknown && copy.kind == Overload::Chosen && copy.decl != 0 && copy.implicit == kImplicitNone
@@ -3662,7 +3664,10 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
                 if (made == Answer::Yes || access == kDeclProtected) break;
             }
             // (A mutable member is copied from one that is not const: see moved_by_members.)
-            QualType operands[2] = {whole, type_reference(s, mutable_field && copied_as_const(s, Entity{t.a, t.d}) ? whole : whole | kQualConst, false)};
+            QualType held = canonical(s, type);
+            while (canonical_type(s, held).kind == TypeKind::Array) held = canonical(s, canonical_type(s, held).a);
+            const u32 own = qt_quals(held) & kQualConst;
+            QualType operands[2] = {whole, type_reference(s, mutable_field && copied_as_const(s, Entity{t.a, t.d}) ? whole : whole | given | own, false)};
             Value v = {};
             Why inner = Why::None;
             u32 base_facts = 0;

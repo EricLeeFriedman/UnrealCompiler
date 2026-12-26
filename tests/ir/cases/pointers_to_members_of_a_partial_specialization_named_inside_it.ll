@@ -32,9 +32,9 @@ define internal void @"lambda.1"(ptr %closure) {
 L0:
   %this.addr = alloca ptr, align 8
   %v56 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 8
   store ptr %c0, ptr %v56, align 8
-  %this.at = getelementptr inbounds i8, ptr %closure, i64 8
+  %this.at = getelementptr inbounds i8, ptr %closure, i64 0
   %this = load ptr, ptr %this.at, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
@@ -64,17 +64,18 @@ L0:
   %t4 = getelementptr inbounds i8, ptr %t1, i64 9
   %t5 = load ptr, ptr %this.addr, align 8
   %t6 = getelementptr inbounds i8, ptr %t5, i64 9
-  %t7 = load ptr, ptr %this.addr, align 8
-  %t8 = call ptr @"??0?$TDeleter@V?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@$1?Finish@1@QEAAXXZ@LL@@QEAA@PEAV?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@@Z"(ptr %m0, ptr %t7)
-  %t9 = load ptr, ptr %this.addr, align 8
-  %t10 = getelementptr inbounds i8, ptr %m0, i64 8
-  store ptr %t9, ptr %t10, align 8
+  %t7 = getelementptr inbounds i8, ptr %m0, i64 8
+  %t8 = load ptr, ptr %this.addr, align 8
+  %t9 = call ptr @"??0?$TDeleter@V?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@$1?Finish@1@QEAAXXZ@LL@@QEAA@PEAV?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@@Z"(ptr %t7, ptr %t8)
+  %t10 = load ptr, ptr %this.addr, align 8
+  store ptr %t10, ptr %m0, align 8
   %t11 = load i32, ptr %v51, align 4
   %t12 = load ptr, ptr %v50, align 8
   call void @"??$Init@V<lambda_1>@?1???$?0V<lambda_1>@?1??run@@YAHXZ@@?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@QEAA@PEB_WH$$QEAV1?1??run@@YAHXZ@@Z@@Task@@QEAAXPEB_WH$$QEAV<lambda_1>@?1???$?0V<lambda_1>@?1??run@@YAHXZ@@?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@QEAA@0H$$QEAV1?1??run@@YAHXZ@@Z@@Z"(ptr %t6, ptr %t12, i32 %t11, ptr %m0)
-  call void @"??1?$TDeleter@V?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@$1?Finish@1@QEAAXXZ@LL@@QEAA@XZ"(ptr %m0)
-  %t13 = load ptr, ptr %this.addr, align 8
-  ret ptr %t13
+  %t13 = getelementptr inbounds i8, ptr %m0, i64 8
+  call void @"??1?$TDeleter@V?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@$1?Finish@1@QEAAXXZ@LL@@QEAA@XZ"(ptr %t13)
+  %t14 = load ptr, ptr %this.addr, align 8
+  ret ptr %t14
 }
 
 $"??$?0V<lambda_1>@?1??run@@YAHXZ@@?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@QEAA@PEB_WH$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any

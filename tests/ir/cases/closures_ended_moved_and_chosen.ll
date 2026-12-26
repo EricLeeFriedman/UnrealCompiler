@@ -523,9 +523,9 @@ define internal i32 @"lambda.1"(ptr %closure) {
 L0:
   %this.addr = alloca ptr, align 8
   %v101 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 8
   store ptr %c0, ptr %v101, align 8
-  %this.at = getelementptr inbounds i8, ptr %closure, i64 8
+  %this.at = getelementptr inbounds i8, ptr %closure, i64 0
   %this = load ptr, ptr %this.at, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
@@ -544,11 +544,11 @@ L0:
   %v101 = alloca i32, align 4
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v101, align 4
-  %t0 = load i32, ptr %v101, align 4
-  store i32 %t0, ptr %m0, align 4
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = getelementptr inbounds i8, ptr %m0, i64 8
-  store ptr %t1, ptr %t2, align 8
+  %t0 = getelementptr inbounds i8, ptr %m0, i64 8
+  %t1 = load i32, ptr %v101, align 4
+  store i32 %t1, ptr %t0, align 4
+  %t2 = load ptr, ptr %this.addr, align 8
+  store ptr %t2, ptr %m0, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %m0, i64 16, i1 false)
   ret void
 }

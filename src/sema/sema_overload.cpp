@@ -1985,7 +1985,6 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
     }
 }
 
-// The implicit conversion sequence from `arg` to a parameter of type `to`.
 // Whether an object of class `cls`, which one of its constructors makes of `arg`, is rather made by a conversion function of arg's class that
 // returns an lvalue reference (One), or by either (Several): a "cls&&" is not bound to what that one returns, and overload choice looks no
 // further, [over.ics.ref]/3, "operator A&()" beside "template <class T> A(T)". Else Untold.
@@ -2014,6 +2013,7 @@ static Giver made_by_lvalue(Sema* s, const Expr& arg, QualType cls) {
     return target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::LValueRef ? Giver::One : Giver::Untold;
 }
 
+// The implicit conversion sequence from `arg` to a parameter of type `to`.
 Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextual, u32 depth) {
     if (arg.address_set == kUnsettledSet) return conv_of(Rank::Exact);
     if (arg.address_set == kFunctionSet) {

@@ -25534,7 +25534,6 @@ bool conditional_operand_becomes_const(Sema* s, const Expr& operand, const Expr&
 
 u32 std_class_template(Sema* s, Str name) { return std_member(s, name, DeclKind::ClassTemplate); }
 
-// The member `name` of the class `cls`: its declaration and the instance it is in.
 u32 call_begins(const Parser* p, u32 callee) {
     for (u32 steps = 0; steps < 16 && p->nodes.data[callee].kind == NodeKind::Member && p->nodes.data[callee].first != 0; ++steps) callee = p->nodes.data[callee].first;
     const Node& n = p->nodes.data[callee];
@@ -25577,6 +25576,7 @@ u32 implicit_constructor_token(Sema* s, const RecordLayout& layout) {
     return tok;
 }
 
+// The member `name` of the class `cls`: its declaration and the instance it is in.
 bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst) {
     const Parser* p = s->p;
     StrId id = {};

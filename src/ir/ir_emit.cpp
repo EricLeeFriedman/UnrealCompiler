@@ -629,9 +629,9 @@ struct Emit {
     bool args_in_order;    // set for one call: its arguments are evaluated first to last (see emit_call)
     u32 call_site;         // while a call's default arguments are generated: the call's token, which is
                            //   where "__builtin_LINE()" written in one of them is
-    u32 list_site;         // while a braced list makes an object: the list, whose closing brace "__builtin_LINE()"
-                           //   in the default member initializers of what it leaves out says (call_site has it
-                           //   with kSiteList, the brace looked for only when asked)
+    u32 list_site;         // while a list makes an object: the braced list with kSiteList (its closing brace is looked for only when
+                           //   asked), or the ")" token of one in parentheses, which is what "__builtin_LINE()" in the default member
+                           //   initializers of what it leaves out says
     u32 object_site;       // while an object is made: where that is written, which is what call_site is in its constructor's default
                            //   arguments (see construct_into). A token, or a node with kSiteList or kSiteStart
     u32 site_class;        // while such an initializer is made by no list and no constructor written: its class,
@@ -18737,7 +18737,7 @@ void end_static_member_temporary(Emit* e, Str place, QualType type) {
 
 void array_into(Emit* e, u32 list, Str to, QualType type) {
     const u32 before = e->list_site;
-    e->list_site = list;
+    e->list_site = kSiteList | list;
     array_items_into(e, e->s->p->nodes.data[list].first, to, type, false);
     e->list_site = before;
 }
@@ -19025,7 +19025,7 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
     if (e->why == nullptr && index < c.b && object_layout != nullptr && !special_trivial(s, object_layout, kSpecialDefault, 0) &&
         sema_size_align(s, object, &object_size, &align, &why) && object_size != 0) {
         const u32 site_before = e->object_site;
-        if (e->list_site != 0) e->object_site = kSiteList | e->list_site;
+        if (e->list_site != 0) e->object_site = e->list_site;
         make_elements(e, object & ~kQualMask, offset_address(e, to, index * element_size), (c.b - index) * element_size / object_size, object_size);
         e->object_site = site_before;
     }
@@ -19058,7 +19058,7 @@ static void list_into_at(Emit* e, u32 list, Str to, QualType type) {
 void list_into(Emit* e, u32 list, Str to, QualType type) {
     const u32 before = e->list_site;
     // (A class that is no aggregate is made by its constructor.)
-    e->list_site = canonical_type(e->s, type).kind != TypeKind::Record || class_is_aggregate(e->s, type) ? list : 0;
+    e->list_site = canonical_type(e->s, type).kind != TypeKind::Record || class_is_aggregate(e->s, type) ? kSiteList | list : 0;
     list_into_at(e, list, to, type);
     e->list_site = before;
 }
@@ -19149,7 +19149,7 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
             // (By its default constructor where it has one: "struct S : std::vector<int> {}; S s{};".)
             e->part = true;
             const u32 site_before = e->object_site;
-            if (e->list_site != 0) e->object_site = kSiteList | e->list_site;
+            if (e->list_site != 0) e->object_site = e->list_site;
             construct_into(e, base_type, 0, true, at);
             e->object_site = site_before;
             made_part(e, at, 0, base_type);
@@ -19900,7 +19900,7 @@ bool default_does_nothing(Emit* e, QualType type, u32 depth) {
 // that leaves it out, the constructor, or for one not written (*implicit) the class's name (a defaulted one: where it is).
 static u32 part_site(Emit* e, const RecordLayout& layout, bool* implicit) {
     const Parser* p = e->s->p;
-    if (e->list_site != 0) return kSiteList | e->list_site;
+    if (e->list_site != 0) return e->list_site;
     const u32 cls = layout.name_decl != 0 ? layout.name_decl : layout.decl;
     if (e->fn != 0 && p->decls.data[e->fn].name == kNameConstructor && p->scopes.data[p->decls.data[e->fn].scope].owner == cls) return p->decls.data[e->fn].tok;
     *implicit = cls != 0;
@@ -20327,6 +20327,21 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     if (init != 0 && site_is_initializer(e->s, init)) e->object_site = kSiteStart | init;
     construct_here(e, type, init, direct, to);
     e->object_site = site_before;
+}
+
+// The closing parenthesis of "(a, b)", "T(a, b)" or "member(a, b)", node `init`, or (not `whole`) the one after the only operand `init`; the operand
+// itself if there is none.
+static u32 closing_paren(const Sema* s, u32 init, bool whole) {
+    const Parser* p = s->p;
+    const u32 begin = init == 0 ? 0 : whole ? p->nodes.data[init].tok : first_token(p, init, 0);
+    u32 depth = whole ? 0 : 1;
+    for (u32 at = begin; at != 0 && at < p->toks.count; ++at) {
+        const Tok kind = p->toks.data[at].kind;
+        if (kind == Tok::Semi) break;
+        if (kind == Tok::LParen) ++depth;
+        if (kind == Tok::RParen && --depth == 0) return at;
+    }
+    return begin;
 }
 
 static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to) {
@@ -20833,6 +20848,7 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
     if (r.implicit == kImplicitAggregate) {
         // "T(a, b)" of an aggregate: its members from the arguments, as from "{a, b}". (Or the
         // one operand of a cast, "static_cast<Aggr>(42)" or "(Aggr)42": the first member from it.)
+        const bool written_as_list = is_list;
         if (!is_list && init != 0 && p->nodes.data[init].next == 0) {
             first = init;
             is_list = true;
@@ -20847,7 +20863,10 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
         const bool parens = written == NodeKind::ParenInit || (written == NodeKind::Construct && p->toks.data[p->nodes.data[init].tok].kind == Tok::LParen);
         const bool members_were = e->variable_members;
         e->variable_members = members_were && !parens;
+        const u32 site_before = e->list_site;
+        e->list_site = written == NodeKind::InitList ? kSiteList | init : closing_paren(s, init, written_as_list);
         list_items_into(e, first, to, type & ~kQualMask, false);
+        e->list_site = site_before;
         e->variable_members = members_were;
         return;
     }
@@ -35441,7 +35460,7 @@ static bool image_left_out(Emit* e, ConstImage* image, const RecordLayout& layou
     Sema* s = e->s;
     const Typer around = e->typer;
     const DefaultSite site_before = s->default_site;
-    if (site_before.member == 0) s->default_site.tok = e->list_site != 0 ? closing_brace(s, e->list_site) : implicit_constructor_token(s, layout);
+    if (site_before.member == 0) s->default_site.tok = e->list_site != 0 ? site_token(s, e->list_site) : implicit_constructor_token(s, layout);
     s->default_site.member = field;
     body_begin(s, &e->typer, field, layout.inst);
     const bool made = image_value(e, image, type, member_init, offset, depth + 1);
@@ -35741,7 +35760,7 @@ static bool image_record_in(Emit* e, ConstImage* image, QualType type, u32 node,
     if ((node == 0 && as_base) || (c.kind == TypeKind::Record && !class_is_aggregate(e->s, type))) {
         e->list_site = 0;
     } else if (node != 0 && e->s->p->nodes.data[node].kind == NodeKind::InitList) {
-        e->list_site = node;
+        e->list_site = kSiteList | node;
     }
     const bool made = image_record_items(e, image, type, node, offset, depth, as_base);
     e->list_site = before;
@@ -36158,7 +36177,7 @@ static bool image_reference(Emit* e, ConstImage* image, QualType referred, u32 n
 
 static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth) {
     const u32 before = e->list_site;
-    if (node != 0 && e->s->p->nodes.data[node].kind == NodeKind::InitList) e->list_site = node;
+    if (node != 0 && e->s->p->nodes.data[node].kind == NodeKind::InitList) e->list_site = kSiteList | node;
     const bool made = image_value_here(e, image, type, node, offset, depth);
     e->list_site = before;
     return made;

@@ -14867,7 +14867,7 @@ static Val address_argument(Emit* e, u32 node) {
 Str place_text(Emit* e, Str text) {
     u64 start = arena_pos(e->scratch);
     char* bytes = static_cast<char*>(arena_push(e->scratch, text.len + 1, 1));
-    std::memcpy(bytes, text.data, text.len);
+    if (text.len != 0) std::memcpy(bytes, text.data, text.len);
     bytes[text.len] = 0;
     u32 index = e->m->strings.push(Str{reinterpret_cast<const char*>(e->scratch->base) + start, text.len + 1});
     e->m->string_units.push(1);

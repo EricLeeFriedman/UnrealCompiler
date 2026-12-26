@@ -1,0 +1,31 @@
+// "new T[n]{...}" with a count not known until run time, of a class with bases whose braces are left out: each element takes as
+// many items as its bases and members need.
+typedef unsigned long long u64;
+void* operator new[](u64, void* p) noexcept { return p; }
+struct T1 { int a[2]{}; int b{}; };
+struct T2 : T1 { char m0 = 8; int m1 = 2; };
+struct P { int x, y; };
+struct Q : P { int z; };
+struct R : Q, T1 { int w; };
+alignas(64) static char room[8192];
+static volatile int same;
+static unsigned h = 7;
+static void note(int x) { h = h * 31 + static_cast<unsigned>(x); }
+static void take(const T1& v) { note(v.a[0]); note(v.a[1]); note(v.b); }
+static void take(const T2& v) { take(static_cast<const T1&>(v)); note(v.m0); note(v.m1); }
+static void take(const Q& v) { note(v.x); note(v.y); note(v.z); }
+int run() {
+  h = 7;
+  int n = same + 5;
+  T2* a = new (room) T2[n]{{}, {3}, 3, {4}};
+  for (int i = 0; i < n; ++i) take(a[i]);
+  Q* q = new (room) Q[n]{{1, 2, 3}, 4};
+  for (int i = 0; i < n; ++i) take(q[i]);
+  Q* r = new (room) Q[n]{1, 2, 3, 4, 5, 6, 7};
+  for (int i = 0; i < n; ++i) take(r[i]);
+  R* t = new (room) R[n]{1, 2, 3, 4, 5, 6, 7, 8};
+  for (int i = 0; i < n; ++i) { take(static_cast<const Q&>(t[i])); take(static_cast<const T1&>(t[i])); note(t[i].w); }
+  Q c[] = {1, 2, 3, 4};
+  note(static_cast<int>(sizeof(c) / sizeof(c[0])));
+  return static_cast<int>(h % 100000007);
+}

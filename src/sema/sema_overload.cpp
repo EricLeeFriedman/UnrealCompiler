@@ -6196,7 +6196,8 @@ static bool declares_assignment_from(Sema* s, QualType self, QualType param) {
 // is what the class declares and the assignments it is given, a base's being hidden by those, [class.copy.assign]. `*told`
 // is Nothing for any other class, and where that is not told. `operands[0]` is of the class.
 // (`outside`: asked for one that is no member or friend, to which a base that is not public is none. Where one that is given is
-// chosen, `implicit` says whether it is the copy or the move, and the value is of the class it is of.)
+// chosen, `implicit` says whether it is the copy or the move, and the value is of the class it is of. operands[1] may be a list in
+// braces, but not for one from outside.)
 OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outside, AssignmentTold* told) {
     OverloadResult out = {};
     out.kind = Overload::Unknown;
@@ -6206,7 +6207,8 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
     bool can_move = false;
     bool templates = false;
     BroughtBases brought = {};
-    if (c.kind != TypeKind::Record || operands[1].type == 0 || is_unresolved(s, operands[1].type) || operands[1].is_list || operands[1].address_set != 0 ||
+    const bool list = operands[1].is_list && !outside;
+    if (c.kind != TypeKind::Record || (!list && (operands[1].type == 0 || is_unresolved(s, operands[1].type) || operands[1].is_list)) || operands[1].address_set != 0 ||
         (qt_quals(canonical(s, operands[0].type)) & kQualVolatile) || !weighs_given_assignments(s, self, &can_move, &templates, &brought)) {
         return out;
     }
@@ -6218,7 +6220,10 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
     const bool own_deleted = brought.declares_own && deleted == 3;
     if (deleted == 3) deleted = 1;
     if (brought.declares_own && !own_deleted && deleted > 0) deleted = 0;
-    if (deleted < 0 || (deleted == 1 && can_move && !own_deleted)) return out;
+    // (Of an expression it is: the move is there, and where the copy is chosen all the same nothing is told.)
+    const bool moves_only = deleted == 1 && can_move && !own_deleted;
+    if (deleted < 0 || (moves_only && outside)) return out;
+    if (moves_only) deleted = 0;
     for (u32 i = 0; i < brought.count && !constant; ++i) {
         if (implicit_assignment_deleted(s, brought.types[i]) != 0) return out;
     }
@@ -6294,13 +6299,18 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
         if (made && apart) out.surely_ambiguous = true;
     }
     temp_end(temp);
+    if (moves_only && of == self && out.implicit == kImplicitCopy) {
+        out = {};
+        out.kind = Overload::Unknown;
+        return out;
+    }
     // (Where the class declares no operator=, an assignment it is given may yet be deleted by what is not looked at here, or
     // take only what is not const.)
     *told = templates ? AssignmentTold::All : AssignmentTold::Refusal;
     if (out.kind == Overload::Chosen && out.implicit == kImplicitCopy && of == self && deleted != 0) out.kind = Overload::None;
     // (Chosen for an object that two constructors make, neither the better: weighed as any conversion is, and ill-formed then.)
     // (An explicit constructor makes no operand, and is weighed there all the same: not told where the class has one.)
-    if (out.kind == Overload::Chosen && of == self && canonical_type(s, operands[1].type).kind != TypeKind::Record && !has_explicit_constructor(s, self) &&
+    if (out.kind == Overload::Chosen && of == self && !list && canonical_type(s, operands[1].type).kind != TypeKind::Record && !has_explicit_constructor(s, self) &&
         class_constructible_from(s, self, operands[1]) == 0) {
         out.kind = Overload::None;
     }
@@ -7398,6 +7408,7 @@ struct ConversionChoice {
     Entity cls;     // the class it is a member of
     u32 fn;
     u32 inst;
+    u32 env;        // its class's instance, which `inst` of a template is deduced in
     u32 flags;      // what it binds the object by
     QualType gives;
     bool is_template;
@@ -8697,7 +8708,22 @@ static bool gather_conversions(Sema* s, const Type& fc, QualType to, bool direct
             one.cls = classes[next];
             one.fn = x;
             one.inst = env;
+            one.env = env;
             one.is_template = d.kind == DeclKind::FunctionTemplate;
+            // (A template of a base is hidden by one of a class derived from it that converts to the same, as any of them is.)
+            bool hidden = false;
+            for (u32 k = 0; k < next && one.is_template && !hidden && known; ++k) {
+                bool derived = false;
+                u32 other_def = 0;
+                u32 other_env = 0;
+                if (!is_base_of(s, classes[next], classes[k], &derived, &why, 0) || !derived || !class_pattern(s, classes[k].decl, classes[k].inst, &other_def, &other_env, &why)) continue;
+                const u32 other_scope = p->decls.data[other_def].own_scope;
+                const u32* others = other_scope != 0 ? p->names.find((u64{other_scope} << 32) | kNameConversion) : nullptr;
+                for (u32 y = others != nullptr ? *others : 0, seen = 0; y != 0 && seen < 128 && !hidden; y = p->decls.data[y].prev_named, ++seen) {
+                    hidden = p->decls.data[y].scope == other_scope && p->decls.data[y].kind == DeclKind::FunctionTemplate && conversion_template_hides(s, y, other_env, x, env);
+                }
+            }
+            if (hidden) continue;
             if (one.is_template) {
                 one.fn = d.target;
                 if (one.fn == 0) {
@@ -8849,6 +8875,9 @@ static u32 pick_conversion(Sema* s, const ConversionChoice* list, u32 count, Qua
             // (Of references to one type, the less qualified.)
             if (order == 0 && after[i].ref_quals != after[k].ref_quals) order = (after[i].ref_quals & ~after[k].ref_quals) == 0 ? -1 : 1;
             if (order == 0 && list[i].is_template != list[k].is_template) order = list[i].is_template ? 1 : -1;
+            if (order == 0 && list[i].is_template) {
+                order = conversion_template_order(s, s->p->decls.data[list[i].fn].parent, list[i].env, s->p->decls.data[list[k].fn].parent, list[k].env);
+            }
             wins = order < 0;
         }
         if (wins) best = i;

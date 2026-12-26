@@ -1,0 +1,151 @@
+// What a constexpr function's objects do as they end is part of its value: temporaries at the end of their full-expression,
+// variables at the end of their scope, the last first, and what "new" made when it is deleted.
+struct Log {
+    int at[40] = {};
+    int count = 0;
+    constexpr void add(int n) { at[count++] = n; }
+    constexpr int sum() const {
+        int s = 0;
+        for (int i = 0; i < count; ++i) s = (s * 7 + at[i] + 100) % 1000003;
+        return s;
+    }
+};
+struct Part {
+    Log* log;
+    int n;
+    constexpr Part(Log* l, int k) : log(l), n(k) { log->add(n); }
+    constexpr Part(const Part& o) : log(o.log), n(o.n + 10) { log->add(n); }
+    constexpr Part(Part&& o) : log(o.log), n(o.n + 20) {
+        log->add(n);
+        o.n = 90;
+    }
+    constexpr ~Part() { log->add(-n); }
+};
+struct Whole : Part {
+    Part a;
+    Part b[2];
+    constexpr Whole(Log* l) : Part(l, 1), a(l, 2), b{Part(l, 3), Part(l, 4)} { log->add(5); }
+    constexpr ~Whole() { log->add(-5); }
+};
+constexpr int by_value(Part p) { return p.n; }
+constexpr Part made(Log* l) {
+    Part p(l, 6);
+    return Part(l, p.n + 2);
+}
+constexpr int scopes() {
+    Log log;
+    {
+        Whole w(&log);
+        const Part& kept = Part(&log, 7);
+        by_value(w);
+        for (int i = 0; i < 3; ++i) {
+            Part each(&log, 30 + i);
+            if (i == 1) break;
+        }
+        Part last = made(&log);
+        log.add(kept.n);
+    }
+    return log.sum();
+}
+constexpr int temporaries() {
+    Log log;
+    int n = Part(&log, 1).n + by_value(Part(&log, 2)) + (Part(&log, 3).n > 2 ? Part(&log, 4).n : 0);
+    log.add(n);
+    return log.sum();
+}
+
+struct Shape {
+    int* ended;
+    constexpr Shape(int* e) : ended(e) {}
+    constexpr virtual int sides() const { return 0; }
+    constexpr virtual ~Shape() { *ended = *ended * 10 + sides(); }
+};
+struct Square : Shape {
+    using Shape::Shape;
+    constexpr int sides() const override { return 4; }
+    constexpr ~Square() { *ended = *ended * 10 + sides(); }
+};
+template <class T> struct Owned {
+    T* p;
+    constexpr explicit Owned(T* q) : p(q) {}
+    constexpr Owned(Owned&& o) : p(o.p) { o.p = nullptr; }
+    constexpr ~Owned() { delete p; }
+};
+constexpr int by_base() {
+    int ended = 0;
+    {
+        Owned<Shape> one(new Square(&ended));
+        Owned<Shape> two(static_cast<Owned<Shape>&&>(one));
+        Shape* s = new Shape(&ended);
+        delete s;
+        ended = ended * 10 + two.p->sides();
+    }
+    return ended;
+}
+template <class T> struct Row {
+    T* data = nullptr;
+    int count = 0;
+    constexpr Row() {}
+    constexpr Row(const Row& o) : data(new T[o.count]{}), count(o.count) {
+        for (int i = 0; i < count; ++i) data[i] = o.data[i];
+    }
+    constexpr ~Row() { delete[] data; }
+    constexpr void push(const T& v) {
+        T* more = new T[count + 1];
+        for (int i = 0; i < count; ++i) more[i] = data[i];
+        more[count++] = v;
+        delete[] data;
+        data = more;
+    }
+};
+struct Pair {
+    int a = 1;
+    int b = 2;
+};
+constexpr int rows() {
+    Row<int> r;
+    for (int i = 0; i < 5; ++i) r.push(i * i);
+    Row<int> copy = r;
+    Row<Pair> pairs;
+    pairs.push({copy.data[4], copy.count});
+    pairs.push(Pair{});
+    int* unset = new int;
+    *unset = pairs.data[0].a + pairs.data[0].b * 100 + pairs.data[1].b * 1000;
+    const int result = *unset;
+    delete unset;
+    delete static_cast<int*>(nullptr);
+    return result;
+}
+struct Link {
+    Link* next;
+    Link* self;
+    int n;
+    constexpr Link(int k, Link* after) : next(after), self(this), n(k) {}
+};
+constexpr int links() {
+    Link* first = nullptr;
+    for (int i = 1; i < 5; ++i) first = new Link(i, first);
+    int s = 0;
+    while (first != nullptr) {
+        s = s * 10 + first->self->n;
+        Link* next = first->next;
+        delete first;
+        first = next;
+    }
+    return s;
+}
+
+static_assert(rows() == 2516);
+static_assert(links() == 4321);
+static_assert(by_base() == 440);
+constexpr int kScopes = scopes();
+constexpr int kTemporaries = temporaries();
+int g_scopes = kScopes;
+int g_temporaries = kTemporaries;
+int g_by_base = by_base();
+
+int run() {
+    if (g_scopes != scopes() || g_temporaries != temporaries()) return 1;
+    if (g_by_base != by_base() || rows() != 2516 || links() != 4321) return 2;
+    return 0;
+}

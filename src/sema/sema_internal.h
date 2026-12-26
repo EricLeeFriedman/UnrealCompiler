@@ -103,6 +103,8 @@ bool read_class_template_name(Sema* s, u32 first, u32 end, Env env, u32* key, u3
 QualType read_type_name_at(Sema* s, u32* pos, u32 end, Env env);
 // Whether `type` is one that cannot be: an array of references, a pointer to a reference, a function that returns one, and their like.
 bool cannot_be_formed(Sema* s, QualType type);
+// Whether instance `inst` is of a class template that is never defined and has no specialization.
+bool instance_of_no_definition(Sema* s, u32 inst);
 
 // What is written before the last "::" of a qualified name, in tokens [first, end): a namespace
 // (*is_namespace) or a type. False with *why if it is neither or is not known.
@@ -234,6 +236,10 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc);
 // and that pass this are one template, or the call would be ambiguous.
 bool function_template_again(Sema* s, u32 a, u32 b);
 int template_hides_brought(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst);
+// Whether conversion function template `own` of a class hides `brought`, one of its base's.
+bool conversion_template_hides(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst);
+// Which of two conversion function templates is the more specialized, by what they convert to: -1 `a`, 1 `b`, 0 neither.
+int conversion_template_order(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst);
 // Whether two functions, or two function templates, certainly take parameters of the same types, whatever they return and whatever object
 // they are called on.
 bool takes_alike(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst);
@@ -307,6 +313,9 @@ bool find_base_packs(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u3
 // Makes element `index` of each of those packs what the pack's name stands for, until pack_end.
 void pack_begin(Sema* s, const u32* packs, u32 found, Env env, u32 index);
 void pack_end(Sema* s, u32 found);
+// For a lambda written in "pattern..." whose body is generated later, where the expansion is not:
+// binds the template packs it names to element `index` of them. How many, for pack_end.
+u32 element_packs_begin(Sema* s, u32 lambda, Env env, u32 index);
 // Whether each of `packs` is bound to arguments that end with another pack's expansion, "X..." given to an alias's "A...", and to as many
 // before it (*leading). forwarded_begin then has each stand for that expansion's pattern, until pack_end.
 bool packs_forwarded(Sema* s, const u32* packs, u32 found, Env env, u32* leading);
@@ -996,6 +1005,7 @@ int trailing_clause_holds(Sema* s, u32 fn, u32 inst);
 int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn);
 // Whether class `type` has a pure virtual function that is not overridden.
 bool class_is_abstract(Sema* s, QualType type);
+bool has_virtual_destructor(Sema* s, u32 decl, u32 inst);  // (false where that is not known)
 bool class_deletes_without_virtual_destructor(Sema* s, u32 decl, u32 inst);
 // Whether the class has a vtable; false where that cannot be told.
 bool class_is_dynamic(Sema* s, u32 decl, u32 inst);
@@ -1018,6 +1028,7 @@ struct RangeFor {
     bool is_array;
     bool differ_negated;   // "it != end" is by an operator==, whose answer is turned around
     bool differ_reversed;  //   and it takes end first
+    bool no_compare;       // nothing compares the iterator with the end
     u64 bound;             // an array's
     Expr over;             // the range expression
     QualType iterator;     // what begin gives: for an array, a pointer to its element
@@ -1216,6 +1227,8 @@ bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
 // Whether a declaration of the member function `decl` says [[clang::lifetimebound]] of its object.
 bool expr_says_lifetimebound(Sema* s, u32 decl);
 bool expr_param_says_lifetimebound(Sema* s, u32 decl, u32 index);
+bool expr_says_noreturn(Sema* s, u32 decl);
+bool expr_owner_class(Sema* s, u32 decl);
 // Whether the call at `node` names an allocation function by "operator new" and the like with no
 // declaration in sight, or none that takes these arguments: one every translation unit has.
 bool body_implicit_allocation(Typer* t, u32 node);

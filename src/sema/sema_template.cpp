@@ -5756,6 +5756,43 @@ int template_hides_brought(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst
     return type_is_told(s, at.a, 0) && type_is_told(s, bt.a, 0) ? 0 : -1;
 }
 
+// The type conversion function template `tmpl` converts to, as written, a function type's one parameter for deduction: no reference
+// and no top qualifiers, [temp.deduct.partial]/5 and /7 where `ordered`. 0 if not told.
+static QualType converts_to_of(Sema* s, u32 tmpl, u32 env, bool ordered) {
+    const u32 fn = s->p->decls.data[tmpl].target;
+    QualType to = fn != 0 ? conversion_target(s, fn, env) : 0;
+    if (to == 0) return 0;
+    if (ordered) {
+        const Type c = canonical_type(s, to);
+        if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) to = c.a;
+        to = canonical(s, to) & ~kQualMask;
+    }
+    return to;
+}
+
+bool conversion_template_hides(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst) {
+    const QualType a = converts_to_of(s, own, own_inst, false);
+    const QualType b = converts_to_of(s, brought, inst, false);
+    if (a == 0 || b == 0) return false;
+    Deduction da = {};
+    Deduction db = {};
+    deduction_begin(s, &da, own);
+    deduction_begin(s, &db, brought);
+    return same_by_position(s, canonical(s, a), canonical(s, b), da, db, 0);
+}
+
+int conversion_template_order(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst) {
+    const QualType x = converts_to_of(s, a, a_inst, true);
+    const QualType y = converts_to_of(s, b, b_inst, true);
+    if (x == 0 || y == 0) return 0;
+    const QualType nothing = type_builtin(s, Builtin::Void);
+    const QualType first = type_function(s, nothing, &x, 1, 0);
+    const QualType second = type_function(s, nothing, &y, 1, 0);
+    const bool a_from_b = type_deducible_from(s, a, first, second, 1, false);
+    const bool b_from_a = type_deducible_from(s, b, second, first, 1, false);
+    return a_from_b == b_from_a ? 0 : b_from_a ? -1 : 1;
+}
+
 bool takes_alike(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst) {
     const Parser* p = s->p;
     const bool templates = p->decls.data[a].kind == DeclKind::FunctionTemplate;
@@ -6706,6 +6743,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     bool has_pack = false;  // "Args&&... args": the last parameter takes all the arguments left
     bool mid_pack = false;  // "Args&&... args, const A& a": a pack with parameters after it
     u32 pack_at = 0;        // (the parameters before it)
+    bool two_packs = false;  // "A... a, B... b": a second pack, right after the first and last
     // (In an instance of a class, a function's parameter pack of the class's own pack has a parameter
     // for each element already, "f(B... bs, C... cs)": the packs the function type holds fewer
     // expansions of than the declaration names are those, the first ones.)
@@ -6725,6 +6763,11 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         if (ps.kind != ScopeKind::Function || ps.owner != fn) continue;
         if ((pd.flags & kDeclPack) && expanded_seen < expanded_packs && expanded_packs != 0 && expansions <= 1) {
             ++expanded_seen;
+            continue;
+        }
+        if (two_packs) return -1;
+        if (has_pack && !mid_pack && (pd.flags & kDeclPack)) {
+            two_packs = true;
             continue;
         }
         if (has_pack) mid_pack = true;  // a pack that is not last: not deduced, left empty
@@ -6780,6 +6823,25 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             }
         }
         has_pack = false;
+    } else if (two_packs) {
+        // (The first is not last, so it is what is written for it, "g<int, long>(1, 2, 3)" of
+        // "template <class... A, class... B> g(A..., B...)": only the second is deduced, from the
+        // arguments after it.)
+        if (ft.c != declared + 2) return -1;
+        for (u32 k = declared; k < ft.c; ++k) {
+            if (type_of(s, canonical(s, s->type_lists.data[ft.b + k])).kind != TypeKind::PackExpansion) return -1;
+        }
+        // (The first one's pattern, "A", "A&" or "const A&".)
+        QualType named = canonical(s, type_of(s, canonical(s, s->type_lists.data[ft.b + declared])).a);
+        const Type first = type_of(s, named);
+        if (first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) named = canonical(s, first.a);
+        const Type of = type_of(s, named);
+        const int slot = of.kind == TypeKind::Param ? slot_of(&d, of.a) : -1;
+        if (from_target || address || slot < 0 || d.slots[slot].kind != ArgKind::Pack) return -1;
+        skipped = pack_count(d.slots[slot]);
+        if (argc < declared + skipped) return 0;
+        argc -= skipped;
+        pack_at = declared;
     } else if (has_pack && ft.c >= declared &&
         !(ft.c == declared + 1 && type_of(s, canonical(s, s->type_lists.data[ft.b + declared])).kind == TypeKind::PackExpansion)) {
         // A parameter pack of the class's own pack, "static R f(const D&, Ps... ps)" in an
@@ -6788,12 +6850,13 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         declared = ft.c;
         has_pack = false;
     }
-    if (ft.c != declared + (has_pack || mid_pack ? 1u : 0u)) return -1;
+    const u32 lead = two_packs ? 1u : 0u;  // (expansions before the one deduced)
+    if (ft.c != declared + lead + (has_pack || mid_pack ? 1u : 0u)) return -1;
     if ((argc < needed && !address) || (argc > declared && !has_pack && !(ft.flags & kTypeVariadic))) return 0;
     if (has_pack && !from_target) {
         // Each argument from the pack's place on against the pack's pattern, adjusted as a
         // single parameter's would be; the pattern's packs get one element for each.
-        QualType expansion = canonical(s, s->type_lists.data[ft.b + declared]);
+        QualType expansion = canonical(s, s->type_lists.data[ft.b + declared + lead]);
         const Type et = type_of(s, expansion);
         if (et.kind != TypeKind::PackExpansion) return -1;
         QualType pattern = canonical(s, et.a);
@@ -6836,7 +6899,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
         TArg* list = push_array_zero<TArg>(&s->scratch, rest + 1);
         bool typed = true;
         for (u32 k = 0; k < rest - skip && !as_written; ++k) {
-            const Expr& arg = args[declared + skip + k];
+            const Expr& arg = args[declared + skipped + skip + k];
             // (A list in braces deduces no element of a pack, [temp.deduct.call]/1: not this
             // template, "zip_view(R&&...)" for "zip_view{a, b}" taken first as one list.)
             // (Unless each is a std::initializer_list or an array, "std::initializer_list<Ts>... Lists": not followed here.)
@@ -9423,6 +9486,13 @@ u32 enum_definition_in(Sema* s, u32 decl, u32 inst) {
     if (const u32 own = member_class_specialization(s, decl, inst); own != 0) return own;
     const u32 general = definition_of_no_other(s, decl, found);
     return general != 0 || found == 0 ? general : decl;
+}
+
+bool instance_of_no_definition(Sema* s, u32 inst) {
+    const Inst& in = s->insts.data[inst];
+    if ((in.flags & (kInstDependent | kInstRaw)) || in.tmpl == 0 || s->p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate) return false;
+    const TemplateInfo* ti = info_or_null(s, in.tmpl);
+    return ti != nullptr && ti->definition == 0 && ti->first_spec == 0 && tag_definition(s, s->p->decls.data[in.tmpl].target) == 0;
 }
 
 bool class_pattern(Sema* s, u32 decl, u32 inst, u32* def, u32* member_inst, Why* why) {

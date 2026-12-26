@@ -747,6 +747,9 @@ static u64 warning_bit(DiagCode code) {
         case DiagCode::PessimizingMove: return kWarnPessimizingMove;
         case DiagCode::BitfieldTruncated: return kWarnBitfieldConstant;
         case DiagCode::DanglingTemporary: return kWarnDangling;
+        case DiagCode::DanglingParameter: return kWarnDangling;
+        case DiagCode::ArrayIndexPast: case DiagCode::ArrayIndexBefore: return kWarnArrayBounds;
+        case DiagCode::UninitializedSelf: case DiagCode::UninitializedMember: return kWarnUninitialized;
         case DiagCode::BitfieldTruncatedSingle: return kWarnSingleBitfieldConstant;
         case DiagCode::BitfieldEnumUnsigned: case DiagCode::BitfieldEnumSigned: case DiagCode::BitfieldEnumNarrow: return kWarnBitfieldEnum;
         case DiagCode::RedundantMove: return kWarnRedundantMove;
@@ -1039,6 +1042,11 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::FormatSecurity: return "a format that is not a string literal";
         case DiagCode::PessimizingMove: return "std::move here keeps the object from being built in place";
         case DiagCode::DanglingTemporary: return "this is left pointing into a temporary, which is gone at the end of the statement";
+        case DiagCode::DanglingParameter: return "this member is left pointing at a parameter, which is gone when the constructor returns";
+        case DiagCode::UninitializedSelf: return "this is used within its own initialization, before it has a value";
+        case DiagCode::UninitializedMember: return "this member is used before it has a value";
+        case DiagCode::ArrayIndexPast: return "the array index is past the end of the array";
+        case DiagCode::ArrayIndexBefore: return "the array index is before the beginning of the array";
         case DiagCode::BitfieldTruncated: return "the bit-field cannot hold this constant, which changes its value";
         case DiagCode::BitfieldTruncatedSingle: return "a signed bit-field of one bit cannot hold 1";
         case DiagCode::BitfieldEnumUnsigned: return "a signed enumeration's value in an unsigned bit-field: negative ones become positive";
@@ -1148,6 +1156,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ExplicitInCopyList: return "the constructor chosen for this list is explicit, and no object is made by one here";
         case DiagCode::ListElementsDiffer: return "\"auto\" cannot be deduced from this list: its elements have no type or different ones";
         case DiagCode::TooManyInitializers: return "more initializers than there is something to initialize";
+        case DiagCode::MemberInitializedTwice: return "a member is initialized twice";
         case DiagCode::UnionMembersInitialized: return "more than one member of a union has a default member initializer";
         case DiagCode::ClassRedefined: return "a class is defined twice in one scope";
         case DiagCode::AnonymousBitFieldInit: return "an unnamed bit-field cannot have a default member initializer";

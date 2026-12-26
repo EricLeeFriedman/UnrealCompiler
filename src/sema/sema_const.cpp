@@ -9106,6 +9106,41 @@ static int constant_p_call(Eval* e, const Node& callee, u32 first_arg, Value* ou
     return 1;
 }
 
+// "__atomic_always_lock_free(size, pointer)": whether an atomic of that many bytes there never takes a lock, as
+// clang-cl answers for x64 without cx16: 1, 2, 4 or 8 bytes, at a null pointer (naturally aligned) or one whose
+// type says it is aligned that far. The pointer is not evaluated. 1 if it is worked out, -1 if not, 0 for a call
+// that is not it.
+static int lock_free_call(Eval* e, const Node& callee, u32 first_arg, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (callee.kind != NodeKind::Name || callee.ref != 0 || (callee.extra != 0 && callee.extra != callee.tok)) return 0;
+    const PpToken& word = tok_at(s, callee.tok);
+    if (word.kind != Tok::Identifier || !str_eq(ident_text(s, word.ident), str_lit("__atomic_always_lock_free"))) return 0;
+    const u32 pointer = first_arg != 0 ? p->nodes.data[first_arg].next : 0;
+    if (pointer == 0 || p->nodes.data[pointer].next != 0) return -1;
+    Value size = {};
+    if (!eval(e, first_arg, &size, depth + 1)) return -1;
+    bool free = size.bits == 1 || size.bits == 2 || size.bits == 4 || size.bits == 8;
+    bool invalid = false;
+    QualType of = unevaluated_type(s, pointer, e->env, &invalid);
+    if (of == 0 || invalid || is_unresolved(s, of)) return -1;
+    if (free && size.bits != 1) {
+        Type c = canonical_type(s, of);
+        if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, c.a);
+        if (c.kind == TypeKind::Pointer || c.kind == TypeKind::Array) {
+            u64 bytes = 0;
+            u32 align = 0;
+            Why why = Why::None;
+            free = sema_size_align(s, c.a, &bytes, &align, &why) && align >= size.bits;
+        } else {
+            Value at = {};  // (an integer or nullptr, which is null or says how far it is aligned)
+            free = eval(e, pointer, &at, depth + 1) && at.object == 0 && (at.bits & (size.bits - 1)) == 0;
+        }
+    }
+    *out = int_value(free ? 1 : 0);
+    return 1;
+}
+
 // "__builtin_classify_type(x)": the class GCC gives x's type, as clang numbers them: 1 an integer
 // (a char too, and in C an enum), 3 an enum of C++, 4 a bool, 5 a pointer (an array or a
 // function decays to one), 8 a floating number, 9 a complex one, 12 a struct or class, 13 a
@@ -10115,6 +10150,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         int expected = expect_call(e, callee, first_arg, out, depth);
         if (expected == 0) expected = constant_p_call(e, callee, first_arg, out, depth);
         if (expected == 0) expected = classify_type_call(e, callee, first_arg, out);
+        if (expected == 0) expected = lock_free_call(e, callee, first_arg, out, depth);
         if (expected != 0) return expected > 0 || fail(e, Why::Constant);
     }
     u32 captured = 0;

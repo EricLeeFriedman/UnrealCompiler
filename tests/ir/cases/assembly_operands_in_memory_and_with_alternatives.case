@@ -1,0 +1,24 @@
+// "m" of a constant gives its object's address; of alternatives, "m,r", the first is taken; a class
+// for "+rm" is in memory.
+static const int D = 0x201;
+struct S {
+    S() : s(1) {}
+    ~S() {}
+    int s;
+};
+void constant() { __asm volatile("" : : "m"(D)); }
+void alternatives(S& s) { __asm volatile("" : "+m,r"(s) : : "memory"); }
+void of_a_class() {
+    S a;
+    __asm volatile("" : "+rm"(a));
+}
+void offsettable(int& x) { __asm volatile("" : : "nor"(&x), "n"(sizeof x)); }
+int run() {
+    int x = 3;
+    S a;
+    constant();
+    alternatives(a);
+    of_a_class();
+    offsettable(x);
+    return x + a.s + D;
+}

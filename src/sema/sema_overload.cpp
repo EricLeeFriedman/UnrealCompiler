@@ -8753,6 +8753,28 @@ static void note_barred_bases(Sema* s, OverloadResult* chosen, QualType cls, con
     }
 }
 
+// Whether an object of type `given` is one of the class `cls` or of a class derived from it.
+static bool of_the_class(Sema* s, QualType given, QualType cls) {
+    const Type from = canonical_type(s, given);
+    const Type to = canonical_type(s, cls);
+    return from.kind == TypeKind::Record && to.kind == TypeKind::Record && base_distance(s, Entity{from.a, from.d}, Entity{to.a, to.d}, 0) != -1;
+}
+
+// Whether `cls` is an aggregate although it declares constructors (C++17 and before).
+static bool aggregate_declaring_constructors(Sema* s, QualType cls) {
+    if (!s->p->before_cxx20) return false;
+    const Type c = canonical_type(s, cls);
+    Why why = Why::None;
+    u32 def = 0;
+    u32 env = 0;
+    if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why) || !class_is_aggregate(s, cls)) return false;
+    for (u32 child = s->p->decls.data[def].first_child; child != 0; child = s->p->decls.data[child].next) {
+        const Decl& d = s->p->decls.data[child];
+        if (d.name == kNameConstructor && !(d.flags & kDeclFriend)) return true;
+    }
+    return false;
+}
+
 OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure) {
     // Remembered, as an operator's answer is (resolve_operator): the same classes are made of the
     // same types over and over. Only a constructor that was chosen, with no argument that is a list
@@ -8763,6 +8785,14 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
         const Expr& a = args[i];
         remembered = !a.is_list && a.address_set == 0;
         key = hash_u64(key ^ ((u64{a.type} << 32) | (u64{a.bit_width} << 8) | (u64{a.category} << 2) | (u64{a.is_string} << 1) | u64{a.is_null}));
+    }
+    // (A list makes an aggregate member by member before any constructor is looked at, [dcl.init.list]/3: under C++17 one
+    // may declare constructors, "C(int) = delete; C c{3};". One object of the class itself, or of one derived, copies it.)
+    if (braces && argc != 0 && cls != 0 && aggregate_declaring_constructors(s, cls) && !(argc == 1 && !args[0].is_list && args[0].type != 0 && of_the_class(s, args[0].type, cls))) {
+        OverloadResult none = {};
+        none.kind = Overload::None;
+        none.surely_none = sure;
+        return none;
     }
     if (!remembered) return constructors_in(s, cls, args, argc, copy_init, braces, sure, false);
     if (const u32* known = s->constructor_results.find(key)) {

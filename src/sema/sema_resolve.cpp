@@ -764,6 +764,24 @@ struct Reader {
                         //   an array bound that is not a constant makes a variable-length array
 };
 
+// Whether the expression at `node` reads a parameter or an automatic variable of a function.
+bool names_a_local(Sema* s, u32 node, u32 depth) {
+    if (node == 0 || depth > 64) return false;
+    const Node& n = s->p->nodes.data[node];
+    if (n.kind == NodeKind::Name && n.ref != 0) {
+        const Decl& d = s->p->decls.data[n.ref];
+        if (d.kind == DeclKind::Param) return true;
+        if (d.kind == DeclKind::Var && d.scope != 0) {
+            const ScopeKind where = s->p->scopes.data[d.scope].kind;
+            return (where == ScopeKind::Block || where == ScopeKind::Function) && !has_specifier(s, n.ref, Kw::static_) && !has_specifier(s, n.ref, Kw::extern_);
+        }
+    }
+    for (u32 child = n.first; child != 0; child = s->p->nodes.data[child].next) {
+        if (names_a_local(s, child, depth + 1)) return true;
+    }
+    return false;
+}
+
 QualType read_declarator(Reader* r, QualType base, bool* has_name);
 QualType read_specifiers(Reader* r);
 
@@ -2659,8 +2677,9 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                     TArg bound = {};
                     if (param != 0 && r->env.inst != 0 && find_binding(s, r->env.inst, param, &bound) && bound.kind == ArgKind::ValueParam) param = static_cast<u32>(bound.value);
                     base = type_dependent_array(s, base, param);
-                } else if ((s->p->lang_c || r->local_object) && why != Why::Substitution) {
-                    // C: a bound that is not a constant makes a variable-length array.
+                } else if ((s->p->lang_c || r->local_object || names_a_local(s, *node, 0)) && why != Why::Substitution) {
+                    // C: a bound that is not a constant makes a variable-length array. C++, as clang has it, too: a
+                    // variable's, a typedef's, or a type's that reads one of the function's own, "sizeof(int[n])".
                     base = type_variable_array(s, base, *node);
                 } else {
                     base = type_unresolved(s, why == Why::None ? Why::Constant : why, one.open);
@@ -3093,7 +3112,8 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                 unknown->why = align_why;
             }
             Reader dr = {s, syntax->decl_first, syntax->decl_end, d.name != 0 ? d.tok : 0, env, false};
-            if (d.kind == DeclKind::Var && d.scope != 0) {
+            // (A block's typedef names a variable-length array too, "typedef int T[n];".)
+            if ((d.kind == DeclKind::Var || d.kind == DeclKind::Typedef) && d.scope != 0) {
                 ScopeKind where = s->p->scopes.data[d.scope].kind;
                 dr.local_object = (where == ScopeKind::Block || where == ScopeKind::Function) && !has_specifier(s, decl, Kw::static_) && !has_specifier(s, decl, Kw::extern_);
             }

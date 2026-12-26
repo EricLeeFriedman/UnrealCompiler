@@ -8763,7 +8763,7 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_ffs", Builtin::Int},          {"__builtin_ffsl", Builtin::Int},       {"__builtin_ffsll", Builtin::Int},
         {"__builtin_clrsb", Builtin::Int},        {"__builtin_clrsbl", Builtin::Int},     {"__builtin_clrsbll", Builtin::Int},
         {"__builtin_parity", Builtin::Int},       {"__builtin_parityl", Builtin::Int},    {"__builtin_parityll", Builtin::Int},
-        {"__builtin_constant_p", Builtin::Int}, {"__builtin_classify_type", Builtin::Int},
+        {"__builtin_constant_p", Builtin::Int}, {"__builtin_classify_type", Builtin::Int}, {"__atomic_always_lock_free", Builtin::Bool},
         {"__builtin_huge_vall", Builtin::LongDouble}, {"__builtin_infl", Builtin::LongDouble}, {"__builtin_nanl", Builtin::LongDouble},
         {"__popcnt", Builtin::UInt},              {"__popcnt64", Builtin::ULongLong},
         {"__lzcnt16", Builtin::UShort},           {"__lzcnt", Builtin::UInt},
@@ -27670,6 +27670,34 @@ static void name_injected_class(Sema* s, u32 tmpl, u64 from, Arena* arena) {
         std::memcpy(text + end, list, len);
         at = end + len - 1;
     }
+}
+
+Str implicit_constructor_text(Sema* s, u32 cls, Arena* arena) {
+    const Parser* p = s->p;
+    u32 chain[32] = {};
+    u32 depth = 0;
+    for (u32 decl = cls; decl != 0;) {
+        const Decl& d = p->decls.data[decl];
+        // (A template's, a local or an unnamed class's name is not composed.)
+        if (depth == 32 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal | kDeclInline)) || (d.name >= kNameSpecial && d.name != kNameAnonNamespace) || (depth == 0 && (d.name == 0 || d.name >= kNameSpecial))) return Str{};
+        chain[depth++] = decl;
+        if (d.scope <= 1) break;
+        const Scope& around = p->scopes.data[d.scope];
+        if (around.kind != ScopeKind::Namespace && around.kind != ScopeKind::Class) return Str{};
+        decl = around.owner;
+        if (decl == 0) return Str{};
+    }
+    if (depth == 0) return Str{};
+    const u64 start = arena->pos;
+    auto put = [&](Str text) { std::memcpy(arena_push(arena, text.len, 1), text.data, text.len); };
+    for (u32 i = depth; i-- > 0;) {
+        const u32 name = p->decls.data[chain[i]].name;
+        put(name == 0 || name == kNameAnonNamespace ? str_lit("(anonymous namespace)") : ident_text(s, name));
+        put(str_lit("::"));
+    }
+    put(ident_text(s, p->decls.data[cls].name));
+    put(str_lit("()"));
+    return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }
 
 // In instance `inst` of a template, as clang-cl writes it: the declaration with the template's own parameters' names,

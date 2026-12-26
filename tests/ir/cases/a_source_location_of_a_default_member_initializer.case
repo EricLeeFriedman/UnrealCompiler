@@ -1,0 +1,34 @@
+// std::source_location::current() as a default member initializer names the constructor that makes the object: one the
+// class declares, or the one it is given; a list that writes the object names the function around it.
+namespace std {
+struct source_location {
+    struct __impl {
+        const char* _M_file_name;
+        const char* _M_function_name;
+        unsigned _M_line;
+        unsigned _M_column;
+    };
+    const __impl* p;
+    static consteval source_location current(const __impl* i = __builtin_source_location()) { return {i}; }
+};
+}
+struct A { std::source_location info = std::source_location::current(); };
+namespace n {
+struct B {
+    std::source_location info = std::source_location::current();
+    B() = default;
+    B(int) {}
+};
+}
+int hash_of(const std::source_location& l) {
+    unsigned h = l.p->_M_line * 100 + l.p->_M_column;
+    for (const char* c = l.p->_M_function_name; *c; ++c) h = h * 31 + static_cast<unsigned>(*c);
+    return static_cast<int>(h & 0xffffff);
+}
+int run() {
+    A a;
+    A b{};
+    n::B c;
+    n::B d(3);
+    return hash_of(a.info) + 3 * hash_of(b.info) + 5 * hash_of(c.info) + 7 * hash_of(d.info);
+}

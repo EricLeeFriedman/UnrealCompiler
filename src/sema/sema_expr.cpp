@@ -22280,6 +22280,10 @@ static void bind_call_types(Typer* typer, u32 fn) {
             u32 owner = p->decls.data[sub.param].parent;
             for (u32 steps = 0; owner != 0 && owner != fn && steps < 64; ++steps) owner = p->decls.data[owner].parent;
             if (owner != fn) continue;
+            // (Bound again above, by a call of the same lambda of another instance, "wrap(wrap(f, 1), 1)()": the newest.)
+            bool bound_again = false;
+            for (u32 j = i + 1; j < s->pack_subs.count && !bound_again; ++j) bound_again = s->pack_subs.data[j].param == sub.param && s->pack_subs.data[j].arg.kind == sub.arg.kind;
+            if (bound_again) continue;
             if (sub.arg.kind == ArgKind::Pack) {
                 // (Its pack, "const TArrayView<T>&... Views": each element's type, for what
                 // expands it, "decltype(Callback(Views[0]..., 0))".)
@@ -26505,6 +26509,8 @@ static bool closure_typer(const Typer* t, QualType closure, Typer* there, bool* 
     const u64* site = s->lambda_functions.find(canonical_type(s, closure).a);
     *here = site != nullptr && t->lambda_count != 0 && static_cast<u32>(*site >> 32) == t->lambdas[t->lambda_count - 1] &&
             static_cast<u32>(*site & 0xFFFFFFFFu) == t->function;
+    // (Not one of another instance of the function, "wrap(wrap(f))": typed where it is from.)
+    *here = *here && canonical_type(s, closure).d == t->body_inst;
     if (!*here) return closure_site(s, there, closure);
     *there = *t;
     // (One of "pattern..." that names the pack stays at its element, "[a]{ return [a] { return a; }(); }...".)

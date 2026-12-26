@@ -8502,7 +8502,12 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
             // surrogate call function, [over.call.object]; it returns what that function does.)
             Type target = by_conversion == 1 && converted.type != 0 && !is_unresolved(s, converted.type) ? canonical_type(s, converted.type) : Type{};
             u32 surrogate_inst = 0;
-            const bool several = !any_list && surrogate_function(s, object, args, at, &surrogate_inst) != 0;
+            bool tied = false;
+            const bool several = !any_list && surrogate_function(s, object, args, at, &surrogate_inst, &tied) != 0;
+            // (Two surrogates that fit equally well: ambiguous.)
+            if (tied && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c) {
+                sema_report(s, p->nodes.data[callee].tok, DiagSeverity::Error, DiagCode::AmbiguousCall);
+            }
             if (several || (by_conversion != 0 && target.kind != TypeKind::Pointer && target.kind != TypeKind::Function)) {
                 // (Of several, "operator int()" beside it: the one to a pointer.)
                 u32 pointer_inst = 0;

@@ -7433,6 +7433,7 @@ u32 std_class_template(Sema* s, Str name);
 static bool plain_class(Sema* s, QualType type);
 static void report_class_not_made(Typer* t, QualType to, u32 value_node, const Expr& value, bool returned);
 static void report_braces_for_hidden(Sema* s, QualType type, u32 first);
+static void report_variable_array_initialized(Sema* s, u32 decl);
 static void report_deleted_copy(Typer* t, u32 tok, QualType param, const Expr& arg);
 static void report_condition(Typer* t, u32 node, bool integral);
 static void report_void_condition(Typer* t, u32 node);
@@ -12099,6 +12100,24 @@ static bool function_beats_builtin(Sema* s, const OverloadResult& r, const Expr*
     return standard;
 }
 
+// "a != b" by an "operator==" whose result is no bool: it cannot be turned round ([over.match.oper]/9).
+static void report_rewritten_not_bool(Typer* t, const OverloadResult& r) {
+    Sema* s = t->s;
+    if (t->judging || t->in_template || t->body_inst != 0 || s->unevaluated != 0 || r.inst != 0 || r.decl == 0 || s->p->lang_c) return;
+    const Decl& d = s->p->decls.data[r.decl];
+    if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || (s->p->scopes.data[d.scope].flags & kScopeTemplated)) return;
+    const QualType declared = decl_type(s, r.decl, 0);
+    if (declared == 0 || is_unresolved(s, declared)) return;
+    const Type ft = canonical_type(s, declared);
+    if (ft.kind != TypeKind::Function || ft.a == 0 || is_unresolved(s, ft.a)) return;
+    Type result = canonical_type(s, ft.a);
+    if (result.kind == TypeKind::LValueRef || result.kind == TypeKind::RValueRef) result = canonical_type(s, result.a);
+    // (clang takes an integer or an unscoped enumeration with a warning. A reference is judged by what it refers to.)
+    if (result.kind == TypeKind::Builtin && (result.builtin == Builtin::Bool || builtin_is_integer(result.builtin))) return;
+    if (result.kind != TypeKind::Pointer && result.kind != TypeKind::Record && result.kind != TypeKind::Builtin && !is_scoped_enum(s, result)) return;
+    sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+}
+
 static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, u32 rewritten) {
     Sema* s = t->s;
     // A comma with an operand of type void, "(f(), Result)": no operator function takes one, so
@@ -12316,6 +12335,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             return unknown();
         }
         if (other.kind == Overload::Chosen) judge_result(t, other);
+        if (other.kind == Overload::Chosen && op == Tok::ExclaimEqual) report_rewritten_not_bool(t, other);
         // "a != b" by operator==, or "a == b" by the operator== of b: that function is called.
         if (other.kind == Overload::Chosen) note_operator(t, other.decl, other.inst, kWhyNone, other.reversed);
         if (other.kind == Overload::AllReturn) note_operator(t, 0, 0, kWhyAmbiguous);
@@ -13466,6 +13486,18 @@ static bool returned_as_rvalue(const Parser* p, u32 node, const Expr& value) {
     return d.kind == DeclKind::Param || (d.kind == DeclKind::Var && (d.flags & kDeclLocal));
 }
 
+// Whether "return" of the expression at `node` may move it: a name of a local or a parameter that is no lvalue reference.
+static bool may_be_moved_out(Sema* s, u32 node) {
+    const Parser* p = s->p;
+    for (u32 steps = 0; steps < 8 && p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0; ++steps) node = p->nodes.data[node].first;
+    const Node& named = p->nodes.data[node];
+    if (named.kind != NodeKind::Name || named.ref == 0) return false;
+    const Decl& d = p->decls.data[named.ref];
+    if (d.kind != DeclKind::Param && !(d.kind == DeclKind::Var && (d.flags & kDeclLocal))) return false;
+    const QualType type = decl_type(s, named.ref, 0);
+    return type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::LValueRef;
+}
+
 // Whether the declaration `x` may be a function of type `wanted`, which `target` has too: it is, a template makes one, or its type is not known.
 static bool may_be_function_of_type(Typer* t, u32 x, QualType wanted, const Expr* target) {
     Sema* s = t->s;
@@ -13533,6 +13565,19 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
     if (p->nodes.data[value_node].kind == NodeKind::InitList) {
         const bool scalar = to.kind == TypeKind::Pointer || (to.kind == TypeKind::Builtin && to.builtin != Builtin::Void);
         const u32 only = p->nodes.data[value_node].first;
+        // ("B&& r{d};" of an lvalue of B or of a class derived from it: it is bound as without the braces.)
+        if (to.kind == TypeKind::RValueRef && !p->lang_c && only != 0 && p->nodes.data[only].next == 0 && p->nodes.data[only].kind != NodeKind::InitList && p->nodes.data[only].kind != NodeKind::Designator &&
+            p->nodes.data[only].kind != NodeKind::Pack) {
+            const Expr held = type_expr(t, only, 0);
+            if (held.type == 0 || is_unresolved(s, held.type) || held.category != kLvalue) return;
+            const Type from = canonical_type(s, held.type);
+            const Type bound = canonical_type(s, to.a);
+            bool related = (from.kind == TypeKind::Builtin || from.kind == TypeKind::Record) && (canonical(s, held.type) & ~kQualMask) == (canonical(s, to.a) & ~kQualMask);
+            Why why = Why::None;
+            if (!related && from.kind == TypeKind::Record && bound.kind == TypeKind::Record && !is_base_of(s, Entity{bound.a, bound.d}, Entity{from.a, from.d}, &related, &why, 0)) return;
+            if (related) sema_report(s, p->nodes.data[only].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+            return;
+        }
         if ((!scalar && to.kind != TypeKind::Enum) || only == 0 || p->nodes.data[only].next != 0) return;
         const NodeKind kind = p->nodes.data[only].kind;
         if (kind == NodeKind::InitList || kind == NodeKind::Designator || kind == NodeKind::Pack) return;
@@ -13592,7 +13637,8 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
             const QualType given = type_reference(s, canonical(s, value.type), value.category != kLvalue);
             if (class_converter(s, given, canonical(s, to.a), &inst, true, to.kind == TypeKind::RValueRef ? Bound::RRef : Bound::LRef) != 0) return;
         }
-        if (returned && to_reference && value.category == kLvalue && to.kind == TypeKind::RValueRef) return;  // (it may be taken as an rvalue)
+        // ("return x;" of a local or a parameter may be taken as an rvalue, C++23; not of one that is a reference, or of anything else.)
+        if (returned && value.category == kLvalue && to.kind == TypeKind::RValueRef && may_be_moved_out(s, value_node)) return;
         return sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
     }
     // "int i = nullptr;": std::nullptr_t makes pointers, pointers to members and, directly, a bool.
@@ -13881,7 +13927,9 @@ static void report_invalid_list(Sema* s, Typer* t, QualType type, u32 list, u32 
         // (An object of the class itself, "T x{other};", or of one that converts to it.)
         if (p->nodes.data[first].kind != NodeKind::InitList && p->nodes.data[first].kind != NodeKind::Designator && p->nodes.data[first].next == 0) {
             const Expr value = type_expr(t, first, 0);
-            if (value.type == 0 || is_unresolved(s, value.type) || canonical_type(s, value.type).kind == TypeKind::Record) return;
+            if (value.type == 0 || is_unresolved(s, value.type)) return;
+            // (Or else it is the first member's: where no conversion makes it the class itself.)
+            if (canonical_type(s, value.type).kind == TypeKind::Record && expr_converts(s, value, canonical(s, type) & ~kQualMask) != 0) return;
         }
     } else {
         return;
@@ -13962,6 +14010,22 @@ static void report_array_from_value(Sema* s, Typer* t, u32 decl) {
         return;
     }
     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+}
+
+// "int a[n] = {1};" in a block: an array whose length is not a constant takes no initializer. Empty braces are left alone, which
+// newer compilers take.
+static void report_variable_array_initialized(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    const Node& init = p->nodes.data[d.init];
+    if ((init.kind == NodeKind::InitList && init.first == 0) || decl_is_dependent(s, decl)) return;
+    QualType type = decl_type(s, decl, 0);
+    for (u32 steps = 0; type != 0 && steps < 16; ++steps) {
+        const Type c = canonical_type(s, type);
+        if (c.kind == TypeKind::Array && (c.flags & kTypeVariable) && never_constant_node(s, c.b, Env{0, decl}) == kNeverConstant) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableArrayInitialized);
+        if (c.kind != TypeKind::Array) return;
+        type = c.a;
+    }
 }
 
 // A variable of a number, an enumeration or a pointer type "T x = e;" (or "T x(e);").
@@ -22950,6 +23014,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
             }
             type = decl_expr(t, decl, inst, 0).type;
         }
+        if (d.init != 0 && !t->in_template && !t->judging && t->body_inst == 0 && !p->lang_c) report_variable_array_initialized(s, decl);
         if (type == 0 || is_unresolved(s, type)) {
             // ("X x;" of a class template: its arguments are deduced here, which reports where there is nothing to deduce
             // them from.)
@@ -28475,23 +28540,39 @@ static void check_next_enumerator(Sema* s, u32 decl) {
         }
         ++on;
     }
-    if (given == 0) return;  // (counted from 0: too many to write)
     const QualType under = decl_type(s, d.parent, 0);
     if (under == 0 || is_unresolved(s, under)) return;
     const Type to = canonical_type(s, under);
     if (to.kind != TypeKind::Builtin || !builtin_is_integer(to.builtin)) return;
+    const u32 bits = to.builtin == Builtin::Bool ? 1 : builtin_size(to.builtin) * 8;
+    // (Counted from 0 with no value given: more than a "bool" holds, too many to write for the rest.)
+    if (given == 0 && bits != 1) return;
     Value v = {};
     Why why = Why::None;
-    if (!eval_number_node(s, p->decls.data[given].init, Env{0, given}, &v, &why)) return;
-    const u32 bits = to.builtin == Builtin::Bool ? 1 : builtin_size(to.builtin) * 8;
-    if (bits == 0 || bits >= 64 || (v.is_unsigned && (v.bits >> 62) != 0)) return;
+    if (given != 0 && !eval_number_node(s, p->decls.data[given].init, Env{0, given}, &v, &why)) return;
+    if (bits == 0 || bits > 64) return;
+    if (bits == 64) {
+        // (One past the last value of "long long" or "unsigned long long".)
+        const bool is_signed = builtin_is_signed(to.builtin);
+        const u64 most = is_signed ? ~0ull >> 1 : ~0ull;
+        if ((is_signed && !v.is_unsigned && value_signed(v) < 0) || v.bits > most || on <= most - v.bits) return;
+        u32 first = given;
+        for (u64 at = v.bits; at <= most && first != 0; ++at) {
+            first = p->decls.data[first].next;
+            if (at == most) break;
+        }
+        if (first != 0) sema_report(s, p->decls.data[first].tok, DiagSeverity::Error, DiagCode::NarrowingConversion);
+        return;
+    }
+    if (v.is_unsigned && (v.bits >> 62) != 0) return;
     const long long number = (v.is_unsigned ? static_cast<long long>(v.bits) : static_cast<long long>(value_signed(v))) + on;
     const bool is_signed = to.builtin != Builtin::Bool && builtin_is_signed(to.builtin);
     const long long most = (1ll << (is_signed ? bits - 1 : bits)) - 1;
     // (Said once: of the first that does not fit.)
     if (number <= most || number - on > most) return;
-    u32 first = given;
-    for (long long at = number - on; at <= most; ++at) first = p->decls.data[first].next;
+    u32 first = given != 0 ? given : e.first_child;
+    for (long long at = number - on; at <= most && first != 0; ++at) first = p->decls.data[first].next;
+    if (first == 0) return;
     sema_report(s, p->decls.data[first].tok, DiagSeverity::Error, DiagCode::NarrowingConversion);
 }
 

@@ -1125,6 +1125,12 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
             QualType inner = expression_type(e, n.first, depth + 1);
             if (inner == 0 || is_unresolved(s, inner)) return 0;
             Type c = canonical_type(s, inner);
+            // ("1[a]" is "a[1]".)
+            if (n.kind == NodeKind::Subscript && c.kind == TypeKind::Builtin && n.first != 0 && s->p->nodes.data[n.first].next != 0) {
+                inner = expression_type(e, s->p->nodes.data[n.first].next, depth + 1);
+                if (inner == 0 || is_unresolved(s, inner)) return 0;
+                c = canonical_type(s, inner);
+            }
             if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, c.a);  // (a reference is what it refers to)
             if (c.kind == TypeKind::Array || c.kind == TypeKind::Pointer) return c.a;
             return 0;
@@ -3501,6 +3507,12 @@ Value* place_of(Eval* e, u32 node, u32 depth) {
         if (index_node == 0 || p->nodes.data[index_node].next != 0 || !eval(e, n.first, &base, depth + 1) || !eval_operand(e, index_node, Tok::None, &index, depth + 1)) {
             fail(e, Why::Call);
             return nullptr;
+        }
+        // ("1[a]" is "a[1]".)
+        if (base.object == 0 && index.object != 0 && !is_record_value(s, index)) {
+            const Value number = base;
+            base = index;
+            index = number;
         }
         to_contents(s, &base);
         u64 length = 0;

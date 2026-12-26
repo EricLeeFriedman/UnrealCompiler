@@ -5,20 +5,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?rows@@3PAY01HA" = internal global [16 x i8] c"\09\00\00\00\00\00\00\00\09\00\00\00\09\00\00\00", align 4
 
-define internal void @"global.init.0"() {
-L0:
-  %m0 = alloca [1 x i8], align 1
-  call void @llvm.memset.p0.i64(ptr align 8 @"?wide@@3QBNB", i8 0, i64 16, i1 false)
-  %t0 = call i32 @"??BQ@@QEBAHXZ"(ptr %m0)
-  %t1 = sitofp i32 %t0 to double
-  store double %t1, ptr @"?wide@@3QBNB", align 8
-  %t2 = getelementptr inbounds i8, ptr @"?wide@@3QBNB", i64 8
-  %t3 = sitofp i32 1 to double
-  store double %t3, ptr %t2, align 8
-  ret void
-}
-
-@"?wide@@3QBNB" = internal global [16 x i8] zeroinitializer, align 8
+@"?wide@@3QBNB" = internal constant [16 x i8] c"\00\00\00\00\00\00\22@\00\00\00\00\00\00\F0?", align 8
 
 @"?agg@@3UAgg@@A" = internal global [16 x i8] c"\09\00\00\00\02\00\00\00\00\00\00\00\00\00\00\00", align 8
 
@@ -435,13 +422,7 @@ L0:
 
 $"??BB@@QEBA_NXZ" = comdat any
 
-define internal void @"global.init.ordered"() {
-L0:
-  call void @"global.init.0"()
-  ret void
-}
-
-@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?z@?$U@UQ@@@@2HA@@YAXXZ", ptr @"?z@?$U@UQ@@@@2HA" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?z@?$U@UQ@@@@2HA@@YAXXZ", ptr @"?z@?$U@UQ@@@@2HA" }]
 
 define linkonce_odr dso_local void @"??__E?z@?$U@UQ@@@@2HA@@YAXXZ"() comdat {
 L0:
@@ -456,6 +437,4 @@ $"??__E?z@?$U@UQ@@@@2HA@@YAXXZ" = comdat any
 $"?z@?$U@UQ@@@@2HA" = comdat any
 
 @"?z@?$U@UQ@@@@2HA" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

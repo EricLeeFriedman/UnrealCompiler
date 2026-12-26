@@ -963,6 +963,7 @@ struct Sema {
     TArg explicit_own[kMaxExplicitOwn]; // the template arguments written for a call of a lambda with template parameters
     u32 explicit_own_count;             //   of its own, "f.operator()<T>()", while that call is typed: how many (bind_auto_params)
     u32 own_pattern;                    // a class template's definition whose constructors are read as guides: its typedefs
+    u32 value_template_probe;  // set while a class is asked whether only its by-value constructor templates take an object
                                         //   that are just its parameters are read as those parameters (deduce_class_arguments)
     u32 copy_probe;                     // inside this many probes of whether a class can be copied (convert_value's), which do not nest
     u32 access_inside;                  // inside constructing_throws: a private constructor may be reachable (the code's own

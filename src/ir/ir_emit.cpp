@@ -20479,7 +20479,10 @@ void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     // ("T x = w;" by a conversion function of w's that returns an object of a class derived
     // from T, or an rvalue reference to one: only conversion functions are looked at
     // ([over.match.copy]), and T is moved from the part of what it gives.)
-    if (init != 0 && !direct && p->nodes.data[init].kind != NodeKind::InitList && p->nodes.data[init].kind != NodeKind::ParenInit && p->nodes.data[init].kind != NodeKind::MemInit &&
+    // (But not where a constructor template of T's was chosen: that one is what takes it.)
+    const u32 chosen_in = r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 ? p->decls.data[r.decl].parent : 0;
+    const bool by_template = chosen_in != 0 && p->decls.data[chosen_in].kind == DeclKind::FunctionTemplate;
+    if (init != 0 && !direct && !by_template && p->nodes.data[init].kind != NodeKind::InitList && p->nodes.data[init].kind != NodeKind::ParenInit && p->nodes.data[init].kind != NodeKind::MemInit &&
         p->nodes.data[init].kind != NodeKind::Pack) {
         Expr source = body_expr(&e->typer, init);
         if (source.type != 0) source = as_returned(e, init, source);

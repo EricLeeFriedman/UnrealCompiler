@@ -44,6 +44,7 @@ struct Conv;
 static int value_conversion_after(Sema* s, QualType from, QualType to, bool direct, u32* fn_out, u32* inst_out, QualType* holder_out, Conv* second_out, bool* refused = nullptr);
 
 enum class Weighed : u8;
+static bool taken_only_by_value_templates(Sema* s, const Expr& arg, QualType cls);
 static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure, bool standard_only, Weighed weighed = Weighed{});
 
 namespace {
@@ -1330,7 +1331,9 @@ static Giver class_giver(Sema* s, const Expr& arg, QualType to, bool made, bool 
         if (up < 0 || found[i].repeated || found[i].is_explicit || (qt_quals(given) & kQualVolatile)) return Giver::Untold;
         givers[count++] = {i, Entity{gc.a, gc.d}, qt_quals(given), up, reference ? gives.kind : TypeKind::None};
     }
-    if (count == 0 || constructor_conversion(s, arg, wt, depth) != Rank::None) return Giver::Untold;
+    if (count == 0) return Giver::Untold;
+    const bool constructed_too = constructor_conversion(s, arg, wt, depth) != Rank::None;
+    if (constructed_too && !taken_only_by_value_templates(s, arg, wanted & ~kQualMask)) return Giver::Untold;
     const auto fits = [&](const ClassGiver& g) { return (g.quals & ~quals) == 0; };
     u32 best = 0;
     Giver one = Giver::None;
@@ -1344,6 +1347,9 @@ static Giver class_giver(Sema* s, const Expr& arg, QualType to, bool made, bool 
         one = best_giver(s, found, givers, count, [](const ClassGiver&) { return true; }, &best);
         if (one == Giver::One && tc.kind == TypeKind::RValueRef && givers[best].refers == TypeKind::LValueRef) one = Giver::None;
     }
+    // (A conversion function that is no template is better than a constructor template that takes the object as it is.)
+    if (constructed_too && one == Giver::One && (s->p->decls.data[found[givers[best].found].decl].flags & kDeclTemplated)) return Giver::Untold;
+    if (constructed_too && one != Giver::One) return Giver::Untold;
     if (one == Giver::One) {
         *chosen = found[givers[best].found];
         *after = conv_of(givers[best].depth == 0 ? Rank::Exact : Rank::Conversion);
@@ -7854,6 +7860,23 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     if (out.kind == Overload::None && !sure) out.kind = Overload::Unknown;  // some constructor is meant: one this did not see
     temp_end(temp);
     return out;
+}
+
+// Whether, of the constructors of `cls`, the one that takes `arg` itself is a template whose parameter is no reference.
+static bool taken_only_by_value_templates(Sema* s, const Expr& arg, QualType cls) {
+    if (s->value_template_probe != 0) return false;  // (the constructors are asked what they take of `arg` in turn)
+    ++s->value_template_probe;
+    const OverloadResult r = constructors_in(s, cls, &arg, 1, true, false, false, true, Weighed::Not);  // (the constructors alone: no conversion function is set against them)
+    --s->value_template_probe;
+    if (r.kind != Overload::Chosen || r.implicit != kImplicitNone || r.decl == 0) return false;
+    const u32 parent = s->p->decls.data[r.decl].parent;
+    if (parent == 0 || s->p->decls.data[parent].kind != DeclKind::FunctionTemplate) return false;
+    const QualType type = decl_type(s, r.decl, r.inst);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type ft = canonical_type(s, type);
+    if (ft.kind != TypeKind::Function || ft.c == 0) return false;
+    const Type first = canonical_type(s, s->type_lists.data[ft.b]);
+    return first.kind != TypeKind::LValueRef && first.kind != TypeKind::RValueRef && (canonical(s, s->type_lists.data[ft.b]) & ~kQualMask) == (canonical(s, arg.type) & ~kQualMask);
 }
 
 OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure) {

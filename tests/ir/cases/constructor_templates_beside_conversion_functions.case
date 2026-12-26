@@ -1,0 +1,29 @@
+// A class with an unconstrained constructor template, made from objects that convert themselves to it or to a class derived from it.
+static int h = 0;
+static void note(int x) { h = h * 7 + x; }
+struct Holder {
+  Holder() = default;
+  template <class T> Holder(T) { note(1); }
+};
+struct Derived : Holder {};
+struct ByValue {
+  operator Derived() const { note(2); return Derived(); }
+};
+static Derived g_derived;
+struct ByReference {
+  operator const Derived&() const { note(3); return g_derived; }
+};
+static int which(Holder) { return 1; }
+static int which(Derived) { return 2; }
+
+int run() {
+  h = 0;
+  ByValue a;
+  ByReference b;
+  Holder x = a;
+  note(4);
+  Holder y = b;
+  note(4);
+  note(which(b));
+  return h;
+}

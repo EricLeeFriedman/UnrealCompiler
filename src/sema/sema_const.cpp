@@ -5481,9 +5481,9 @@ static bool zero_member(Eval* e, QualType type, u32 init, u32 depth) {
     return (v.bits == 0 && v.object == 0) || fail(e, Why::Call);
 }
 
-static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth);
+static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, bool bases_made);
 
-bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
+bool init_fields(Eval* e, QualType record, u32 body, u32 depth, bool bases_made = false) {
     // (A default member initializer that makes its own class, "int k = X<A().k>::n;" in A, would
     // never end: the third time one record is open at once, it does not.)
     Sema* s = e->s;
@@ -5491,12 +5491,12 @@ bool init_fields(Eval* e, QualType record, u32 body, u32 depth) {
     for (u32 i = 0; i < s->open_record_count; ++i) same += s->open_records[i] == record;
     if (same >= 3 || s->open_record_count >= 64) return fail(e, Why::Call);
     s->open_records[s->open_record_count++] = record;
-    bool done = init_fields_inner(e, record, body, depth);
+    bool done = init_fields_inner(e, record, body, depth, bases_made);
     --s->open_record_count;
     return done;
 }
 
-static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth) {
+static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, bool bases_made) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Type c = canonical_type(s, record);
@@ -5505,7 +5505,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth) {
     if (layout == nullptr || layout->vbase_count != 0) return fail(e, Why::Call);
     u32 base_slot = 0;
     u32 used_bases = 0;
-    for (u32 i = 0; i < layout->base_count; ++i) {
+    for (u32 i = 0; i < layout->base_count && !bases_made; ++i) {
         const BasePlace b = s->bases.data[layout->first_base + i];
         const RecordLayout* inner = layout_of(s, b.decl, b.inst, &why);
         if (inner == nullptr || depth > 64) return fail(e, Why::Call);
@@ -5927,11 +5927,11 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
     bool own_known = class_pattern(s, canonical_type(s, record).a, canonical_type(s, record).d, &own_def, &own_env, &own_why);
     if (r.kind == Overload::Chosen && ctor != 0 && own_known && p->scopes.data[p->decls.data[ctor].scope].owner != own_def) {
         // A constructor its class inherits ("using _Base::_Base;"): the base that has it made
-        // by it, the other bases by their default constructors. (A member of its own would be
-        // made by its default initializer: not followed.)
+        // by it, the other bases by their default constructors, and then its own members
+        // by their default initializers.
         Why why = Why::None;
         const RecordLayout* layout = layout_of(s, canonical_type(s, record).a, canonical_type(s, record).d, &why);
-        if (layout == nullptr || layout->field_count != 0 || layout->vbase_count != 0) return fail(e, Why::Call);
+        if (layout == nullptr || layout->vbase_count != 0) return fail(e, Why::Call);
         Eval inner = *e;
         inner.this_value = *out;
         u32 base_slot = 0;
@@ -5947,7 +5947,11 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
             given = given || takes;
             base_slot += slot_count(s, base_type, 0);
         }
-        return given || fail(e, Why::Call);
+        if (!given) return fail(e, Why::Call);
+        if (layout->field_count == 0) return true;
+        Eval members = {s, e->env, Why::None, nullptr, e->calls + 1, e->cells};
+        members.this_value = *out;
+        return init_fields(&members, record, 0, depth + 1, true) || fail(e, members.why == Why::None ? Why::Call : members.why);
     }
     {
         // A constructor declared in its class and defined after it ("template<typename T>
@@ -6066,6 +6070,10 @@ static bool filled_aggregate(Sema* s, QualType record) {
     Why why = Why::None;
     const RecordLayout* layout = c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : nullptr;
     if (layout == nullptr || layout->base_count == 0 || layout->vbase_count != 0) return false;
+    // (One that inherits constructors is made by those.)
+    u32 def = 0;
+    u32 env = 0;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why) || class_inherits_constructors(s, def)) return false;
     return class_is_aggregate(s, record);
 }
 

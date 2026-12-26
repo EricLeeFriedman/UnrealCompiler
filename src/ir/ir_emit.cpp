@@ -4608,8 +4608,11 @@ void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
     const u32 name_of = p->decls.data[fn].name;
     const QualType fn_type = name_of != kNameDestructor && name_of != kNameConstructor ? decl_type(s, fn, inst) : 0;
     const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
-    if (ft.kind == TypeKind::Function && ft.c != 0 && canonical_type(s, s->type_lists.data[ft.b]).kind == TypeKind::Record && home_scope(p, fn).owner != 0 && !has_explicit_object_param(p, fn)) {
-        // An assignment that takes the other object by value, "M& operator=(M other)": given a copy of it, or what it is moved to.
+    const bool by_value = ft.kind == TypeKind::Function && ft.c != 0 && canonical_type(s, s->type_lists.data[ft.b]).kind == TypeKind::Record;
+    const bool gives_object = ft.kind == TypeKind::Function && ft.c != 0 && canonical_type(s, ft.a).kind == TypeKind::Record;
+    if ((by_value || gives_object) && home_scope(p, fn).owner != 0 && !has_explicit_object_param(p, fn)) {
+        // An assignment that takes the other object by value, "M& operator=(M other)": given a copy of it, or what it is moved to. Or
+        // one that returns an object, "M operator=(const M&)": made somewhere, and thrown away.
         const QualType cls = type_record(s, tag_key(s, home_scope(p, fn).owner), inst);
         Val operands[2] = {};
         operands[0].type = cls;
@@ -5277,9 +5280,10 @@ static void copy_members(Emit* e, Str to, Str from, QualType type, const RecordL
             QualType held = canonical(s, field_type);
             while (canonical_type(s, held).kind == TypeKind::Array) held = canonical(s, canonical_type(s, held).a);
             Why held_why = Why::None;
-            // (An array member is assigned as bytes where its class allows, as clang does, whatever template would take an element.)
-            const RecordLayout* of = !(assign && canonical_type(s, field_type).kind == TypeKind::Array) && canonical_type(s, held).kind == TypeKind::Record ? sema_type_layout(s, held & ~kQualMask, &held_why) : nullptr;
-            if (!bytes_type(s, field_type, 0) || (of != nullptr && holds_forwarding_constructor_template(s, of, 0, nonconst_field || e->moving, nonconst_field || e->moving, e->moving, assign ? kAssigns : kNameConstructor))) {
+            // (An array member is assigned as bytes where its class allows, as clang does, whatever template of that class would take an element.)
+            const bool whole_array = assign && canonical_type(s, field_type).kind == TypeKind::Array;
+            const RecordLayout* of = canonical_type(s, held).kind == TypeKind::Record ? sema_type_layout(s, held & ~kQualMask, &held_why) : nullptr;
+            if (!bytes_type(s, field_type, 0) || (of != nullptr && holds_forwarding_constructor_template(s, of, 0, !whole_array && (nonconst_field || e->moving), nonconst_field || e->moving, e->moving, assign ? kAssigns : kNameConstructor))) {
                 // An array of objects copied each by its own: element by element, in order.
                 QualType element = canonical_type(s, field_type).a & ~kQualMask;
                 u64 count = canonical_type(s, field_type).b;
@@ -11449,7 +11453,9 @@ Val assign_expr(Emit* e, u32 node) {
             Expr to = body_expr(&e->typer, n.first);
             Expr given = body_expr(&e->typer, n.last);
             const RecordLayout* layout = to.type != 0 ? plain_layout(s, to.type) : nullptr;
-            if (moves && layout != nullptr && !bytes_class(s, layout, 0) && given.type != 0 &&
+            // (Nor are the bytes of one with a member that an assignment template takes when it is moved.)
+            const bool plain = layout != nullptr && bytes_class(s, layout, 0) && !(moves && holds_forwarding_constructor_template(s, layout, 0, false, true, true, kAssigns));
+            if (moves && layout != nullptr && !plain && given.type != 0 &&
                 canonical(s, given.type & ~kQualMask) == canonical(s, to.type & ~kQualMask)) {
                 // One that moves: base by base and member by member, each by its own
                 // function that moves if it has one.
@@ -11464,7 +11470,7 @@ Val assign_expr(Emit* e, u32 node) {
             }
             u64 part_offset = 0;
             bool part_down = false;
-            if (moves && layout != nullptr && !bytes_class(s, layout, 0) && given.type != 0 && canonical_type(s, given.type).kind == TypeKind::Record &&
+            if (moves && layout != nullptr && !plain && given.type != 0 && canonical_type(s, given.type).kind == TypeKind::Record &&
                 class_offset(s, given.type & ~kQualMask, to.type & ~kQualMask, &part_offset, &part_down) && !part_down &&
                 !in_virtual_base(s, given.type & ~kQualMask, to.type & ~kQualMask)) {
                 // (From an object of a class derived from it, "Path = FSoftClassPath(...)": its
@@ -11479,12 +11485,12 @@ Val assign_expr(Emit* e, u32 node) {
                 e->moving = false;
                 return left;
             }
-            if (moves && layout != nullptr && !bytes_class(s, layout, 0) && given.type != 0) {
+            if (moves && layout != nullptr && !plain && given.type != 0) {
                 bool by_part = false;
                 const Val assigned = assigned_part(e, node, to.type, layout, 0, true, &by_part);
                 if (by_part) return assigned;
             }
-            if (moves && layout != nullptr && !bytes_class(s, layout, 0) && given.type != 0) {
+            if (moves && layout != nullptr && !plain && given.type != 0) {
                 // (From something else the class is made from: a temporary of the class, moved from.)
                 Str converted = converted_for_reference(e, n.last, to.type, true);
                 if (e->why != nullptr) return Val{};
@@ -11498,7 +11504,7 @@ Val assign_expr(Emit* e, u32 node) {
                     return left;
                 }
             }
-            if (moves && layout != nullptr && !bytes_class(s, layout, 0) && s->p->nodes.data[n.last].kind == NodeKind::InitList) {
+            if (moves && layout != nullptr && !plain && s->p->nodes.data[n.last].kind == NodeKind::InitList) {
                 // ("x = {a, b}": a temporary of the class made from the list, moved from.)
                 bool of_lvalue = false;
                 const Str made = list_assigned(e, n.last, to.type & ~kQualMask, &of_lvalue);
@@ -11511,7 +11517,7 @@ Val assign_expr(Emit* e, u32 node) {
                 e->moving = false;
                 return left;
             }
-            if (moves && (layout == nullptr || !bytes_class(s, layout, 0))) return fail(e, "a move assignment that is defaulted, of a class that is not plain bytes");
+            if (moves && !plain) return fail(e, "a move assignment that is defaulted, of a class that is not plain bytes");
         }
     }
     Tok op = tok_at(s, n.tok).kind;

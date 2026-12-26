@@ -16702,7 +16702,7 @@ static bool rows_given(Emit* e, u32 item, QualType row, u64* rows) {
         if (n.kind == NodeKind::Designator || (n.kind == NodeKind::Pack && !body_pack_use(&e->typer, item, &use))) return false;
         const u64 count = n.kind == NodeKind::Pack ? use.count : 1;
         const u32 pattern = n.kind == NodeKind::Pack ? n.first : item;
-        if (!is_array && canonical_type(s, row).kind == TypeKind::Record && n.kind != NodeKind::Pack && takes_elided(e, item, row)) return false;
+        if (!is_array && canonical_type(s, row).kind == TypeKind::Record && n.kind != NodeKind::Pack && n.next != 0 && takes_elided(e, item, row)) return false;  // (the last one starts one row)
         if (!is_array || p->nodes.data[pattern].kind == NodeKind::InitList || literal_for_array(e, pattern, row) != 0) whole += count;
         else numbers += count;
     }

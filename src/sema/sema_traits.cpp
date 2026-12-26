@@ -3319,6 +3319,10 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
                 if (held & kClassUnknown) result = Answer::Unknown;
             }
             if (t.kind != TypeKind::Record) continue;
+            // (One that declares a move and no copy: its deleted copy is the best for a const object, before any constructor template.)
+            u32 part_facts = 0;
+            Why part_why = Why::None;
+            if (class_facts(s, t.a, t.d, &part_facts, &part_why, 0) && (part_facts & kClassMoveNoCopy) && !(part_facts & kClassUnknown)) return Answer::No;
             QualType whole = type_record(s, t.a, t.d);
             // (A member of a union not copied trivially, and an anonymous union that holds one.)
             const bool anonymous = i >= base_count && (p->decls.data[t.a].flags & kDeclUnion) && p->decls.data[t.a].name == 0;
@@ -3731,7 +3735,7 @@ bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args
         const bool inside = user != 0 && class_may_use(s, Entity{pc.a, pc.d}, user);
         if (inside) ++s->access_inside;
         // (An xvalue is moved, not copied: the class's constructors say.)
-        bool impossible = (args[i].category != kXvalue && class_copy_deleted_by_members(s, pc.a, pc.d)) || class_constructible_from(s, param & ~kQualMask, args[i]) == 0;
+        bool impossible = (args[i].category != kXvalue && class_copy_deleted_by_members(s, pc.a, pc.d) && !copied_from_non_const(s, param & ~kQualMask, args[i])) || class_constructible_from(s, param & ~kQualMask, args[i]) == 0;
         // (A parameter is copy-initialized: not by an explicit copy constructor.)
         if (!impossible && args[i].category == kLvalue) {
             Why why = Why::None;
@@ -3757,6 +3761,10 @@ int class_constructible_from(Sema* s, QualType cls, const Expr& arg) {
     Why why = Why::None;
     if (!trait_value(s, Trait::IsConstructible, types, 2, &value, &why)) return -1;
     return value.bits != 0 ? 1 : 0;
+}
+
+bool copied_from_non_const(Sema* s, QualType cls, const Expr& arg) {
+    return arg.category == kLvalue && !(qt_quals(canonical(s, arg.type)) & (kQualConst | kQualVolatile)) && class_constructible_from(s, cls, arg) == 1;
 }
 
 bool trait_is_a_number(Sema* s, u32 tok) {
@@ -4114,6 +4122,14 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             ((!(rvalue && (facts & (kClassNonTrivialMove | kClassDefaultedMove))) && move_declared(s, c0.a, c0.d, &declared) && !declared.copy_or_move_ctor) ||
              takes_non_const_alone(s, Entity{c0.a, c0.d}, kNameConstructor, (qt_quals(canonical(s, plain.kind != source.kind ? source.a : types[1])) & kQualConst) != 0))) {
             result = Answer::No;
+        }
+        // (From an object that is not const, by the "T(T&)" it is given: each base and member from one that is not const either.)
+        u32 def = 0;
+        u32 env = 0;
+        if (non_const_lvalue && trait == Trait::IsConstructible && plain.kind == TypeKind::Record && plain.a == c0.a && plain.d == c0.d && class_facts(s, c0.a, c0.d, &facts, why, 0) &&
+            (facts & kClassCopyNonConst) && !(facts & kClassUnknown) && move_declared(s, c0.a, c0.d, &declared) && !declared.copy_or_move_ctor &&
+            class_pattern(s, c0.a, c0.d, &def, &env, why) && !(p->decls.data[def].flags & kDeclUnion)) {
+            result = parts_taken(s, trait, def, env, false, true);
         }
         // (Its one move defaulted, and deleted for what a base or member does not do: ignored, which leaves the copy, deleted for the
         // move it declares or as it says.)

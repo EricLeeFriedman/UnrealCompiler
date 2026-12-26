@@ -640,6 +640,7 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
                 // A constructor template: with its arguments deduced from the one argument, a
                 // constructor like any other.
                 u32 fn = d.target;
+                if (base_self != 0 && own_template_takes_the_same(s, def, env, x, of_env)) continue;
                 bool conditional = explicit_is_conditional(s, fn);
                 if (!conditional && (has_keyword(s, x, Kw::explicit_) || has_keyword(s, fn, Kw::explicit_))) continue;
                 {
@@ -1370,7 +1371,7 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         // (A class made from an lvalue, or a const one, by the copy its members delete: "T(const T&) = default" of
         // a class holding a reference to an rvalue is not there to make it, so it is not converted to.)
         if (f.kind == TypeKind::Record && (arg.category == kLvalue || (qt_quals(canonical(s, arg.type)) & kQualConst)) && arg.category != kPrvalue &&
-            class_copy_deleted_by_members(s, f.a, f.d)) {
+            class_copy_deleted_by_members(s, f.a, f.d) && !copied_from_non_const(s, to, arg)) {
             return conv_of(Rank::None);
         }
         Conv c = conv_of(Rank::Exact);
@@ -1384,7 +1385,7 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             const DeclSyntax* chosen = made.kind == Overload::Chosen ? syntax_or_null(s, made.decl) : nullptr;
             if ((chosen != nullptr && (chosen->extra & kSyntaxDeleted)) || (made.kind == Overload::None && made.surely_none)) c.deleted_copy = true;
             // (A copy the class does not declare, deleted by the move it does: taken for an lvalue or a const object.)
-            if (!c.deleted_copy && (arg.category == kLvalue || (qt_quals(canonical(s, arg.type)) & kQualConst)) && class_implicit_copy_deleted(s, f.a, f.d)) c.deleted_copy = true;
+            if (!c.deleted_copy && (arg.category == kLvalue || (qt_quals(canonical(s, arg.type)) & kQualConst)) && class_implicit_copy_deleted(s, f.a, f.d) && !copied_from_non_const(s, to, arg)) c.deleted_copy = true;
             --s->copy_probe;
         }
         return c;

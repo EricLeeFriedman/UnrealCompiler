@@ -10112,7 +10112,7 @@ static void report_deleted_copy(Typer* t, u32 tok, QualType to, const Expr& valu
     const Type made = canonical_type(s, to);
     const Type from = canonical_type(s, value.type);
     if (made.kind != TypeKind::Record || from.kind != TypeKind::Record || made.a != from.a || made.d != from.d) return;
-    bool deleted = class_implicit_copy_deleted(s, made.a, made.d);
+    bool deleted = class_implicit_copy_deleted(s, made.a, made.d) && !copied_from_non_const(s, canonical(s, to) & ~kQualMask, value);
     if (!deleted) {
         const OverloadResult r = resolve_constructor(s, canonical(s, to) & ~kQualMask, &value, 1, true, false);
         if (r.kind != Overload::Chosen || r.implicit != kImplicitNone || r.decl == 0 || r.decl >= p->decls.count) return;

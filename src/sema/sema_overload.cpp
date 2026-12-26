@@ -4461,7 +4461,13 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                     const Type nb = canonical_type(s, named_base);
                     const Found in_named = lookup_in_class(s, nb.a, nb.d, d.name, &found, &found_inst, &why, 0);
                     follow = in_named == Found::Yes;
-                    if (in_named == Found::No && d.name == kNameOperatorTok + static_cast<u32>(Tok::Equal)) copied_only = canonical(s, named_base) & ~kQualMask;
+                    if (d.name == kNameOperatorTok + static_cast<u32>(Tok::Equal)) {
+                        // (Every class has an operator= of its own, which hides those its bases declare.)
+                        u32 def = 0;
+                        u32 env = 0;
+                        if (follow && class_pattern(s, nb.a, nb.d, &def, &env, &why) && p->decls.data[found].scope != p->decls.data[def].own_scope) follow = false;
+                        if (!follow && in_named != Found::Unknown) copied_only = canonical(s, named_base) & ~kQualMask;
+                    }
                 } else if (class_bases(s, p->scopes.data[scope].owner, inst, &bases, &count, &why)) {
                     Found in_base = Found::No;
                     for (u32 i = 0; i < count && in_base == Found::No; ++i) {

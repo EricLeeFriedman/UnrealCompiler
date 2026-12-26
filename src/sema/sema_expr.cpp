@@ -9709,7 +9709,7 @@ static bool implicit_assignment_call(Typer* t, u32 node, const Node& callee, con
     const bool brings = class_uses_base_assignment(s, self);
     if (declares && !brings) return false;
     Expr from = type_expr(t, callee.next, depth + 1);
-    if (brings) {
+    if (brings || templates) {
         const Expr operands[2] = {lvalue(self), from};
         if (weighed_assignment(t, operands, node_key(t, node), out)) return true;
         if (declares) return false;

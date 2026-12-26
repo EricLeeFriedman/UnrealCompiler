@@ -19,3 +19,5 @@ void d3(Cl& r, Cl q) { r = q; }
 void e1x() { try { thr(); } catch (int) {} catch (int) {} } // error
 void e2x() { try { thr(); } catch (B0&) {} catch (B0&) {} } // error
 void e3x() { try { thr(); } catch (int) {} catch (char) {} catch (B0*) {} catch (B0&) {} catch (const char*) {} catch (char*) {} }
+void arms_not_taken() { char a = true ? 1 : 300; char b = false ? 300 : 1; }
+void const_after() { try { } catch (int) { } catch (const int&) { } }

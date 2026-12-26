@@ -2151,8 +2151,13 @@ void check_constant_conversion(BugWalk* w, u32 value, QualType to) {
     const Node& chosen = p->nodes.data[node];
     if (chosen.kind == NodeKind::Conditional) {
         const u32 then = p->nodes.data[chosen.first].next;
-        if (then != chosen.last) check_constant_conversion(w, then, to);
-        check_constant_conversion(w, chosen.last, to);
+        // (Of a condition that is a constant, the arm it takes.)
+        const Type condition = value_type(w, chosen.first);
+        Value taken = {};
+        Why unknown = Why::None;
+        const bool known = condition.kind == TypeKind::Builtin && builtin_is_integer(condition.builtin) && eval_node(s, chosen.first, w->t->env, &taken, &unknown);
+        if (then != chosen.last && (!known || taken.bits != 0)) check_constant_conversion(w, then, to);
+        if (then == chosen.last || !known || taken.bits == 0) check_constant_conversion(w, chosen.last, to);
         return;
     }
     if ((s->options.warnings_more & kMoreLiteralConversion) && chosen.kind == NodeKind::Number && to != 0 && !is_unresolved(s, to)) {
@@ -2222,7 +2227,6 @@ void check_constant_conversion(BugWalk* w, u32 value, QualType to) {
     if (changes) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::ConstantChanged);
 }
 
-// The arguments of the call at `node`, each put into its parameter.
 void check_listed(BugWalk* w, u32 list, QualType type);
 
 // "f({1})": the lists among a call's arguments, each for what its parameter is.
@@ -2249,6 +2253,7 @@ void check_listed_arguments(BugWalk* w, u32 node) {
     }
 }
 
+// The arguments of the call at `node`, each put into its parameter.
 void check_converted_arguments(BugWalk* w, u32 node) {
     Sema* s = w->s;
     const Parser* p = s->p;
@@ -2282,16 +2287,6 @@ void check_logical_constant(BugWalk* w, const Node& n) {
 }
 
 // "S s = {1};" of a class with more members, and "int m[2][2] = {1, 2, 3, 4};".
-// The "}" of the list that opens at `tok`, where clang says what is missing from it.
-u32 closing_brace(Sema* s, u32 tok) {
-    u32 depth = 0;
-    for (u32 t = tok; t < s->p->toks.count; ++t) {
-        if (tok_is(s, t, Tok::LBrace)) ++depth;
-        else if (tok_is(s, t, Tok::RBrace) && --depth == 0) return t;
-    }
-    return tok;
-}
-
 void check_listed(BugWalk* w, u32 list, QualType type) {
     Sema* s = w->s;
     const Parser* p = s->p;
@@ -2337,7 +2332,7 @@ void check_listed(BugWalk* w, u32 list, QualType type) {
                 named = tok_at(s, p->nodes.data[item].tok).kind != Tok::Identifier || tok_at(s, p->nodes.data[item].tok).ident == d.name;
             }
             if (named) continue;
-            sema_report(s, closing_brace(s, n.tok), DiagSeverity::Warning, DiagCode::MissingFieldInitializer);
+            sema_report(s, closing_brace(s, list), DiagSeverity::Warning, DiagCode::MissingFieldInitializer);
             return;
         }
         return;
@@ -2360,7 +2355,7 @@ void check_listed(BugWalk* w, u32 list, QualType type) {
         if (member == 0 || is_unresolved(s, member)) return;
         const Type t = canonical_type(s, member);
         if (t.kind == TypeKind::Array && (t.flags & kTypeIncomplete)) continue;
-        sema_report(s, closing_brace(s, n.tok), DiagSeverity::Warning, DiagCode::MissingFieldInitializer);
+        sema_report(s, closing_brace(s, list), DiagSeverity::Warning, DiagCode::MissingFieldInitializer);
         return;
     }
 }
@@ -2383,7 +2378,7 @@ u32 handled_class(BugWalk* w, const Node& handler, bool* pointer, u32* inst) {
     return t.a;
 }
 
-// What a handler takes, without a reference or "const" of its own; 0 where that is not known.
+// What a handler takes, without a reference, or the "const" of an object it holds itself; 0 where that is not known.
 QualType handled_type(BugWalk* w, const Node& handler) {
     Sema* s = w->s;
     const Parser* p = s->p;
@@ -2392,8 +2387,8 @@ QualType handled_type(BugWalk* w, const Node& handler) {
     QualType type = decl < p->decls.count ? decl_type(s, decl, 0) : 0;
     if (type == 0 || is_unresolved(s, type)) return 0;
     const Type t = canonical_type(s, type);
-    if (t.kind == TypeKind::LValueRef) type = t.a;
-    return is_unresolved(s, type) ? 0 : canonical(s, type) & ~kQualMask;
+    if (t.kind == TypeKind::LValueRef) return is_unresolved(s, t.a) ? 0 : canonical(s, t.a);
+    return canonical(s, type) & ~kQualMask;
 }
 
 void check_handlers(BugWalk* w, const Node& n) {

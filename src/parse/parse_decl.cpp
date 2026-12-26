@@ -3705,6 +3705,7 @@ bool starts_declaration(Parser* p) {
         return result;
     }
     if (t.kind != Tok::ColonColon && t.kind != Tok::Identifier) return false;
+    bool cast_or_auto = false;  // "auto(": a declaration only with an initializer, or a function's
     if (t.kind == Tok::Identifier && t.reserved != 0) {
         Kw k = kw_of(t);
         if (at_decl_specifier_keyword(k)) return true;
@@ -3716,20 +3717,12 @@ bool starts_declaration(Parser* p) {
             case Kw::atomic_:
                 if (peek(p).kind == Tok::LParen) return true;
                 break;
-            case Kw::auto_: {
+            case Kw::auto_:
                 if (peek(p).kind == Tok::LBrace) return false;
                 if (peek(p).kind != Tok::LParen) return true;
-                // ("auto (*p)[3] = &a;" declares; "auto(x)" is a cast.)
-                Tok inside = p->pos + 2 < p->toks.count ? p->toks.data[p->pos + 2].kind : Tok::None;
-                if (inside == Tok::Star || inside == Tok::Amp || inside == Tok::AmpAmp) return true;
-                // ("auto (a::*p)(void) = &a::f;": a pointer to member.)
-                u32 q = p->pos + 2;
-                while (q + 1 < p->toks.count && (p->toks.data[q].kind == Tok::Identifier || p->toks.data[q].kind == Tok::ColonColon)) {
-                    if (p->toks.data[q].kind == Tok::ColonColon && p->toks.data[q + 1].kind == Tok::Star) return true;
-                    ++q;
-                }
-                return false;
-            }
+                // ("auto (r) = 5;" declares, "auto(x) + 1" is a cast: told by what follows the declarator.)
+                cast_or_auto = true;
+                break;
             case Kw::decltype_:
             case Kw::typename_:
             case Kw::typeof_:
@@ -3757,8 +3750,8 @@ bool starts_declaration(Parser* p) {
             if (parse_declarator(p, &d, kDeclaratorNamed | kDeclaratorMaybeInit) && d.has_name) {
                 // "T(a)(1);" declares a, with (1) its initializer.
                 Tok after = tk(p);
-                result = after == Tok::Semi || after == Tok::Equal || after == Tok::Comma || after == Tok::LBrace || after == Tok::Colon ||
-                         after == Tok::LParen;
+                result = (after == Tok::Semi && (!cast_or_auto || d.is_function)) || after == Tok::Equal || after == Tok::Comma ||
+                         after == Tok::LBrace || after == Tok::Colon || after == Tok::LParen || at_kw(p, Kw::attribute);
                 if (after == Tok::LParen) {
                     // "T(a)(1)(2);" is a call: the initializer "(1)" is not followed by another "(".
                     u32 q = p->pos, depth = 0;

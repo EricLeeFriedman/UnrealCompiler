@@ -2458,7 +2458,25 @@ static bool name_ends_declarator(Sema* s, u32 name, u32 end) {
         if (at >= end) return false;
         tok = at + 1;
     }
+    while (tok + 1 < end && kw_at(s, tok) == Kw::attribute && tok_is(s, tok + 1, Tok::LParen)) {
+        const u32 after = skip_group(s, tok + 1, end);
+        if (after <= tok + 1) return false;
+        tok = after;
+    }
     return tok == end;
+}
+
+// The parentheses that only group a declarator around its name, "(r)", "(*(p))": as many of them close right after the
+// name as open before it, so that they say nothing of the type. 0 where there are none, or others.
+static u32 grouping_parens(Sema* s, const DeclSyntax* sx, u32 name) {
+    u32 count = 0;
+    for (u32 tok = sx->decl_first; tok < name; ++tok) {
+        if (tok_is(s, tok, Tok::LParen)) ++count;
+    }
+    for (u32 i = 1; i <= count; ++i) {
+        if (name + i >= sx->decl_end || !tok_is(s, name + i, Tok::RParen)) return 0;
+    }
+    return count;
 }
 
 bool simple_declarator(Sema* s, u32 decl, Tok* op) {
@@ -2466,20 +2484,21 @@ bool simple_declarator(Sema* s, u32 decl, Tok* op) {
     if (sx == nullptr) return false;
     u32 name = s->p->decls.data[decl].tok;
     *op = Tok::None;
-    if (sx->decl_first == name) return name_ends_declarator(s, name, sx->decl_end);
-    if (sx->decl_first < name && name_ends_declarator(s, name, sx->decl_end)) {
-        // ("auto& __restrict x": the words between that change nothing of the type.)
-        for (u32 tok = sx->decl_first + 1; tok < name; ++tok) {
-            Kw k = kw_at(s, tok);
-            if (k != Kw::restrict_ && k != Kw::unaligned) return false;
+    if (sx->decl_first > name || !name_ends_declarator(s, name + grouping_parens(s, sx, name), sx->decl_end)) return false;
+    // ("auto& __restrict x": the words between that change nothing of the type.)
+    Tok found = Tok::None;
+    for (u32 tok = sx->decl_first; tok < name; ++tok) {
+        const Tok k = tok_at(s, tok).kind;
+        if (k == Tok::LParen) continue;
+        if (found == Tok::None && (k == Tok::Amp || k == Tok::AmpAmp || k == Tok::Star)) {
+            found = k;
+            continue;
         }
-        Tok k = tok_at(s, sx->decl_first).kind;
-        if (k == Tok::Amp || k == Tok::AmpAmp || k == Tok::Star) {
-            *op = k;
-            return true;
-        }
+        const Kw word = kw_at(s, tok);
+        if (found == Tok::None || (word != Kw::restrict_ && word != Kw::unaligned)) return false;
     }
-    return false;
+    *op = found;
+    return true;
 }
 
 static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count, bool skip_templates = false, u32 name_tok = 0);
@@ -2561,10 +2580,11 @@ static bool pointer_declarator(Sema* s, u32 decl, u32* quals, u32* count, Tok* r
     const DeclSyntax* sx = syntax_or_null(s, decl);
     if (sx == nullptr) return false;
     u32 name = s->p->decls.data[decl].tok;
-    if (sx->decl_first >= name || !name_ends_declarator(s, name, sx->decl_end)) return false;
+    if (sx->decl_first >= name || !name_ends_declarator(s, name + grouping_parens(s, sx, name), sx->decl_end)) return false;
     *count = 0;
     *ref = Tok::None;
     for (u32 tok = sx->decl_first; tok < name; ++tok) {
+        if (tok_is(s, tok, Tok::LParen)) continue;
         if (*ref != Tok::None) return false;
         if (*count != 0 && (tok_is(s, tok, Tok::Amp) || tok_is(s, tok, Tok::AmpAmp))) {
             *ref = tok_at(s, tok).kind;

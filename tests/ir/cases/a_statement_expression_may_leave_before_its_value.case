@@ -24,8 +24,30 @@ int leaves(int x) {
     }
     return x + ({ return 7; 2; });
 }
+// The temporaries made before it in the same expression are ended on the way out.
+struct Temp {
+    int v;
+    int* count;
+    Temp(int v, int* count) : v(v), count(count) {}
+    ~Temp() { *count = *count * 3 + v; }
+};
+int leaving(int* count) {
+    int total = 0;
+    for (int i = 0; i < 4; ++i) {
+        total += Temp(1, count).v + ({
+            if (i == 1) continue;
+            if (i == 3) break;
+            5;
+        });
+    }
+    for (int i = 0; i < 2; ++i) total += Temp(2, count).v + ({ if (i) return total + Temp(3, count).v + ({ return total; 1; }); 4; });
+    return total;
+}
+
 int run(void) {
     int count = 0;
     int total = sum(9, &count);
-    return total * 10000 + count * 10 + leaves(3);
+    int order = 0;
+    int left = leaving(&order);
+    return total * 10000 + count * 10 + leaves(3) + left * 100000 + order * 7;
 }

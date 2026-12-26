@@ -51,3 +51,8 @@ void f(S& s, E v, G g, H h, int n) {
     s.e = F; // error
     s.a += 9;
 }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wconversion"
+void quiet(S& s, E v) { s.a = 4; s.e = v; }
+#pragma clang diagnostic pop
+void loud(S& s) { s.a = 4; } // error

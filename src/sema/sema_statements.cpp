@@ -2174,7 +2174,8 @@ void check_constant_conversion(BugWalk* w, u32 value, QualType to) {
     if (!(s->options.warnings_more & kMoreConstantConversion) || w->unreached) return;
     bool from_signed = false;
     const u32 from_size = number_size(s, given.type, &from_signed);
-    if (from_size == 0 || from_size > 8 || !eval_node(s, node, w->t->env, &found, &why)) return;
+    // (What is no wider, and signed as it is or signed no more, is what it was.)
+    if (from_size == 0 || from_size > 8 || from_size < size || (from_size == size && from_signed == to_signed) || !eval_node(s, node, w->t->env, &found, &why)) return;
     u64 bits = found.bits;
     if (from_size < 8) {
         const u64 mask = (u64{1} << (from_size * 8)) - 1;
@@ -2743,14 +2744,14 @@ void check_unsequenced(BugWalk* w, const Node& n) {
     const Tok op = static_cast<Tok>(n.op);
     const bool arithmetic = op == Tok::Plus || op == Tok::Minus || op == Tok::Star || op == Tok::Slash || op == Tok::Percent || op == Tok::Amp || op == Tok::Pipe || op == Tok::Caret ||
                             op == Tok::EqualEqual || op == Tok::ExclaimEqual || is_relational(op);
-    if (!arithmetic || !built_in_operator(w, static_cast<u32>(&n - p->nodes.data))) return;
+    if (!arithmetic) return;
     u32 var = modified_within(w, n.first, 0);
     u32 other = n.last;
     if (var == 0) {
         var = modified_within(w, n.last, 0);
         other = n.first;
     }
-    if (var != 0 && mentions_evaluated(w, other, var, 0)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::Unsequenced);
+    if (var != 0 && mentions_evaluated(w, other, var, 0) && built_in_operator(w, static_cast<u32>(&n - p->nodes.data))) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::Unsequenced);
 }
 
 // "2 ^ 8" and "10 ^ 6", written in decimal.

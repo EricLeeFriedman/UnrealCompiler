@@ -1,0 +1,103 @@
+// Calls given lists in braces, among templates that cannot take them: what a list deduces, and how an inner "{}" or "{1}" ranks.
+namespace std {
+typedef decltype(sizeof 0) size_t;
+template <class E>
+class initializer_list {
+    const E* First;
+    const E* Last;
+
+public:
+    constexpr initializer_list() : First(nullptr), Last(nullptr) {}
+    constexpr size_t size() const { return static_cast<size_t>(Last - First); }
+};
+}  // namespace std
+struct S {
+    int v;
+    S(int n = 5) : v(n) {}
+};
+struct Num {
+    operator int() const { return 3; }
+};
+struct Agg {
+    int a;
+    double d;
+};
+template <class T>
+struct Box {
+    T t;
+    Box(T x) : t(x) {}
+};
+template <class T, class U>
+struct Two {
+    T a;
+    U b;
+    Two() : a(), b() {}
+    Two(T x, U y) : a(x), b(y) {}
+};
+
+// "{}" makes an int by no conversion and a class by a constructor.
+int first(std::initializer_list<int> l) { return 10 + int(l.size()); }
+int first(std::initializer_list<Two<int, int>> l) { return 20 + int(l.size()); }
+template <class T = int>
+int second(std::initializer_list<T> l) {
+    return 10 + int(l.size());
+}
+template <class T = int>
+int second(std::initializer_list<Two<T, T>> l) {
+    return 20 + int(l.size());
+}
+// An element that is no Box<T> or no pointer deduces nothing: the template does not take the call.
+template <class T>
+int third(std::initializer_list<Box<T>>) {
+    return 1;
+}
+template <class T>
+int third(std::initializer_list<const T*>) {
+    return 2;
+}
+int third(const S& s) { return 100 + s.v; }
+// Two lists that deduce T differently.
+template <class T, int N>
+int fourth(const T (&)[N], const T (&)[2]) {
+    return N;
+}
+int fourth(const S& a, const S& b) { return a.v * 10 + b.v; }
+// Of "{}" an array's bound is not deduced, but its default is taken.
+template <class T = int, int N = 1>
+int fifth(const T (&a)[N][2]) {
+    return N * 10 + a[0][1];
+}
+template <class T = int>
+int sixth(const T (&a)[2]) {
+    return a[0] * 10 + a[1];
+}
+// No number or pointer is made of a list in a list.
+int seventh(bool) { return 1; }
+int seventh(int*) { return 2; }
+int seventh(const int (&a)[1]) { return 30 + a[0]; }
+// The literal 0 in braces is a null pointer.
+int eighth(const char* p) { return p == nullptr ? 4 : 5; }
+template <class T>
+int eighth(T&&) {
+    return 6;
+}
+// A class a list makes and what a conversion function gives rank alike: the function that is no template.
+int ninth(const Agg& g) { return g.a + int(g.d); }
+template <class... T>
+int ninth(int&&, T...) {
+    return 50;
+}
+
+int run() {
+    Num n;
+    if (first({{}}) != 11 || first({{}, {}}) != 12) return 1;
+    if (second({{}}) != 11) return 2;
+    if (third({7}) != 107 || third({}) != 105) return 3;
+    if (fourth({1}, {'a'}) != 10 + 'a') return 4;
+    if (fifth({}) != 10) return 5;
+    if (sixth({{}, {}}) != 0 || sixth({{3}, 4}) != 34 || sixth<int>({{}, 6}) != 6) return 6;
+    if (seventh({{8}}) != 38) return 7;
+    if (eighth({0}) != 4) return 8;
+    if (ninth({n}) != 3) return 9;
+    return 0;
+}

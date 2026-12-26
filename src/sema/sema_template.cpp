@@ -2626,9 +2626,61 @@ static bool list_elements_typed(Sema* s, const Expr& list) {
     return true;
 }
 
+// Whether element type `of` of a parameter, naming parameters to deduce, deduces nothing that takes an initializer of type `held`:
+// "W<T>" or a row "T[2]" given a number or a pointer, "const T*" given a number or an object, and "W<T>" given an object of a class
+// that is no W and has no bases ([temp.deduct.call]/4: no conversion is looked at).
+static bool element_refuses(Sema* s, QualType of, QualType held) {
+    const Type want = type_of(s, canonical(s, of));
+    Type given = canonical_type(s, held);
+    if (given.kind == TypeKind::LValueRef || given.kind == TypeKind::RValueRef) given = canonical_type(s, given.a);
+    const bool number = given.kind == TypeKind::Builtin || given.kind == TypeKind::Enum;
+    if (given.kind == TypeKind::Record && want.kind == TypeKind::Record && want.d != 0) {
+        const u32 of_template = given.d != 0 ? s->insts.data[given.d].tmpl : 0;
+        Why why = Why::None;
+        const RecordLayout* layout = of_template != s->insts.data[want.d].tmpl ? layout_of(s, given.a, given.d, &why) : nullptr;
+        return layout != nullptr && layout->base_count == 0 && layout->vbase_count == 0;
+    }
+    if (given.kind == TypeKind::Record) return want.kind == TypeKind::Pointer || want.kind == TypeKind::Array || want.kind == TypeKind::DependentArray;
+    // (An array and a function are pointers here.)
+    if (given.kind == TypeKind::Array || given.kind == TypeKind::Function) return want.kind != TypeKind::Param && want.kind != TypeKind::Pointer && want.kind != TypeKind::Unresolved;
+    if (want.kind == TypeKind::Pointer) return number;
+    if ((want.kind == TypeKind::Record && want.d != 0) || want.kind == TypeKind::Array || want.kind == TypeKind::DependentArray) return number || given.kind == TypeKind::Pointer;
+    return false;
+}
+
+// The element type `of` of a std::initializer_list or an array, deduced from each initializer of `list` that is no list itself; one
+// that is deduces nothing but for a list or an array ([temp.deduct.call]/1). 1 if that is done, 0 if deduction fails, -1 if not told.
+static int deduce_list_elements(Deduction* d, QualType of, const Expr& list) {
+    Sema* s = d->s;
+    const Type want = type_of(s, canonical(s, of));
+    const bool takes_lists = initializer_list_element(s, canonical(s, of)) != 0 || want.kind == TypeKind::Array || want.kind == TypeKind::DependentArray;
+    if (list.list_count == 0) return 1;
+    if (list.list_lists != 0) return takes_lists ? -1 : 1;
+    const u32 types = list.list_elems != 0 ? list.list_elems : list.list_deep_elems;
+    const bool uniform = types == 0 && list.list_uniform && list.type != 0 && !is_unresolved(s, list.type);
+    if ((types == 0 && !uniform) || !names_deducible(s, of, 0)) return -1;
+    const int slot = want.kind == TypeKind::Param ? slot_of(d, want.a) : -1;
+    bool told = true;
+    for (u32 k = 0; k < (uniform ? 1u : u32{list.list_count}); ++k) {
+        const QualType held = uniform ? list.type : s->type_lists.data[types - 1 + k];
+        if (held == 0) {
+            told = told && !takes_lists;
+            continue;
+        }
+        if (is_unresolved(s, held)) return -1;
+        if (element_refuses(s, of, held)) return 0;
+        const bool known = slot >= 0 && d->slots[slot].kind == ArgKind::Type && !is_unresolved(s, d->slots[slot].type);
+        const Expr element = expr_of_declared(s, held, false);
+        if (element.type != 0 && deduce_from_argument(d, of, element)) continue;
+        if (known) return 0;
+        told = false;
+    }
+    return told ? 1 : -1;
+}
+
 // A reference to an array, "const T (&)[N]", given a list in braces: N from how many initializers there are, and T from
 // them where they say it, [temp.deduct.call]/1. 1 if that is deduced, 0 if nothing is, -1 if the list does not fit.
-static int deduce_array_from_list(Deduction* d, QualType param, const Expr& list) {
+static int deduce_array_from_list(Deduction* d, QualType param, const Expr& list, u32 written_count) {
     Sema* s = d->s;
     const Type ht = type_of(s, canonical(s, param));
     // (A list of initializers all of one type given to a reference to an array whose bound
@@ -2659,7 +2711,12 @@ static int deduce_array_from_list(Deduction* d, QualType param, const Expr& list
             // each initializer is converted to that type.)
             if (element_type.kind == TypeKind::Param) {
                 int element_slot = slot_of(d, element_type.a);
-                if (element_slot >= 0 && d->slots[element_slot].kind == ArgKind::Type) element = (canonical(s, d->slots[element_slot].type) & ~kQualMask) | qt_quals(spelled);
+                if (element_slot >= 0 && d->slots[element_slot].kind == ArgKind::Type) {
+                    const QualType known = canonical(s, d->slots[element_slot].type) & ~kQualMask;
+                    // (By an argument before this one, "f({1}, {'a'})": the two must agree.)
+                    if (written_count == 0 && !list.list_whole && known != held) return -1;
+                    element = known | qt_quals(spelled);
+                }
             }
             QualType made = type_array(s, element, bounded ? rt.b : list.list_count, false) | qt_quals(referred);
             if (deduce_type(d, referred, made, 0)) return 1;
@@ -3432,7 +3489,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                     fits = expr_converts(s, args[i], param) != 0;
                     continue;
                 }
-                if (!args[i].list_whole && deduce_array_from_list(&deduction, param, args[i]) > 0) continue;
+                if (!args[i].list_whole && deduce_array_from_list(&deduction, param, args[i], 0) > 0) continue;
                 fits = false;
                 if ((args[i].list_uniform || args[i].list_elems != 0) && lt.kind == TypeKind::Record && lt.d != 0) {
                     const Inst& li = s->insts.data[lt.d];
@@ -3673,7 +3730,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 if (kind == TypeKind::Array || kind == TypeKind::DependentArray) {
                     // (For an array member, its element and bound are deduced from the list as a
                     // parameter "T (&&)[N]" would, "O{{1, 2, 3}, 9}".)
-                    if (is_unresolved(s, param)) fits = deduce_array_from_list(&deduction, type_reference(s, canonical(s, param), true), args[i]) != -1;
+                    if (is_unresolved(s, param)) fits = deduce_array_from_list(&deduction, type_reference(s, canonical(s, param), true), args[i], 0) != -1;
                 }
                 ++i;
                 continue;
@@ -6496,10 +6553,26 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                         if (deduce_from_argument(&d, innermost, element)) continue;
                     }
                 }
+                if (written_count == 0) {
+                    const int made = deduce_list_elements(&d, of, actual);
+                    if (made == 0) return 0;
+                    if (made > 0) continue;
+                }
             }
-            if (const int made = deduce_array_from_list(&d, param, actual); made != 0) {
+            // ("{}" says nothing of an array either.)
+            if (const TypeKind array = type_of(s, ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef ? canonical(s, ht.a) : held).kind;
+                actual.list_count == 0 && (array == TypeKind::Array || array == TypeKind::DependentArray)) {
+                continue;
+            }
+            if (const int made = deduce_array_from_list(&d, param, actual, written_count); made != 0) {
                 if (made < 0) return 0;
                 continue;
+            }
+            if (const Type at = ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef ? type_of(s, canonical(s, ht.a)) : Type{};
+                written_count == 0 && (at.kind == TypeKind::Array || at.kind == TypeKind::DependentArray)) {
+                const int made = deduce_list_elements(&d, at.a, actual);
+                if (made == 0 || (made > 0 && at.kind == TypeKind::DependentArray && !deduce_bound(&d, at.b, actual.list_count))) return 0;
+                if (made > 0) continue;
             }
             // (Given to a pointer, a template's parameter itself, or a specialization of a class
             // template that is not std::initializer_list: nothing is deduced from the list,

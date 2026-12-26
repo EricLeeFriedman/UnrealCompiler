@@ -9057,6 +9057,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     bool rows_told = true;
     QualType elems[kMaxListElems] = {};
     u32 lengths[kMaxListElems] = {};
+    QualType alone[kMaxListElems] = {};  // what a list of one initializer holds, or 0
     bool deep = false;  // one of them is a list that holds something
     u32 recorded = 0;
     u64 nulls = 0;
@@ -9144,6 +9145,15 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
             if (items == 0 || (list.list_lists != 0 && inner + 1 < list.list_lists)) list.list_lists = static_cast<u8>(inner + 1);
             if (recorded == items && recorded < kMaxListElems) {
                 lengths[recorded] = inner;
+                if (inner == 1 && flat) {
+                    const Expr one = type_expr(t, p->nodes.data[item].first, depth + 1);
+                    if (one.type != 0 && !is_unresolved(s, one.type) && !one.is_list && one.bit_width == 0 && one.address_set == 0 &&
+                        canonical_type(s, one.type).builtin != Builtin::Void) {
+                        const QualType held = canonical(s, one.type);
+                        if (one.is_null) nulls |= u64{1} << recorded;
+                        alone[recorded] = one.category != kPrvalue ? type_reference(s, held, one.category == kXvalue) : held;
+                    }
+                }
                 deep = deep || inner != 0;
                 elems[recorded++] = 0;  // ("{}": recorded as 0)
             }
@@ -9196,6 +9206,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         (deep ? list.list_deep_elems : list.list_elems) = s->type_lists.count + 1;
         for (u32 i = 0; i < recorded; ++i) s->type_lists.push(elems[i]);
         for (u32 i = 0; deep && i < recorded; ++i) s->type_lists.push(lengths[i]);
+        for (u32 i = 0; deep && i < recorded; ++i) s->type_lists.push(alone[i]);
         list.list_nulls = nulls;
     }
     if (row_count != 0 && list.list_lists != 0) {
@@ -9560,6 +9571,44 @@ static bool list_narrows(Typer* t, u32 list, QualType to, u32 depth) {
     return false;
 }
 
+// Whether the list in braces at `list` makes an array of type `array`, of a known bound, or a scalar from none or one, "{{1}, {}}" for
+// "const int (&)[2]": 1 if it does, 0 if that is ill-formed, -1 if that is not judged.
+static int list_makes(Typer* t, u32 list, QualType type, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Type made = canonical_type(s, type);
+    const bool array = made.kind == TypeKind::Array;
+    if (depth > 64 || (array && (made.b == 0 || (made.flags & kTypeIncomplete)))) return -1;
+    const QualType element = (array ? canonical(s, made.a) : canonical(s, type)) & ~kQualMask;
+    const Type e = canonical_type(s, element);
+    const bool scalar = e.kind == TypeKind::Builtin || e.kind == TypeKind::Pointer || e.kind == TypeKind::MemberPointer || e.kind == TypeKind::Enum;
+    if (p->nodes.data[list].first == 0 && e.kind != TypeKind::Record) return scalar || (array && e.kind == TypeKind::Array) ? 1 : -1;
+    int all = p->nodes.data[list].first != 0 ? 1 : constructors_for(s, element, nullptr, 0, true, true, true).kind == Overload::Chosen ? 1 : -1;
+    u64 count = 0;
+    for (u32 item = p->nodes.data[list].first; item != 0 && all != 0; item = p->nodes.data[item].next) {
+        const NodeKind kind = p->nodes.data[item].kind;
+        if (kind == NodeKind::Pack || kind == NodeKind::Designator) return -1;
+        if (++count > (array ? made.b : 1)) return 0;
+        int one = -1;
+        if (kind == NodeKind::InitList) {
+            if (e.kind == TypeKind::Record) {
+                const OverloadResult how = constructor_for(t, element, item, false, depth + 1);
+                one = how.kind == Overload::Chosen || how.kind == Overload::None ? 1 : -1;
+            } else if (array && (scalar || e.kind == TypeKind::Array)) {
+                one = list_makes(t, item, element, depth + 1);
+            }
+        } else if (scalar || e.kind == TypeKind::Record) {
+            const Expr given = type_expr(t, item, depth + 1);
+            if (given.type != 0 && !is_unresolved(s, given.type) && !given.is_list) {
+                one = given.bit_width == 0 ? item_converts_to_number(t, item, given.type, element) : -1;
+                if (one < 0 && (e.kind != TypeKind::Builtin || canonical_type(s, given.type).kind == TypeKind::Record) && expr_converts(s, given, element) == 1) one = 1;
+            }
+        }
+        all = one == 0 || all == 1 ? one : all;
+    }
+    return all;
+}
+
 static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr* args, const u32* list_nodes, u32 listed, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -9711,6 +9760,11 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
                 made = how.kind == Overload::Chosen || how.kind == Overload::None;
             }
             continue;
+        }
+        if (pc.kind == TypeKind::Array) {
+            const int judged = list_makes(t, list_nodes[i], param, depth);
+            if (judged == 1) continue;
+            if (judged == 0) t->invalid = true;
         }
         OverloadResult how = pc.kind == TypeKind::Record ? constructor_for(t, param & ~kQualMask, list_nodes[i], false, depth + 1) : OverloadResult{};
         made = pc.kind == TypeKind::Record && (how.kind == Overload::Chosen || how.kind == Overload::None);

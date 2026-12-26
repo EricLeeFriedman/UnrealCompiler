@@ -5562,7 +5562,7 @@ int ending_throws(Sema* s, QualType type) {
     Type c = canonical_type(s, type);
     while (c.kind == TypeKind::Array) c = canonical_type(s, c.a);
     if (c.kind == TypeKind::Closure) {
-        const u32 facts = closure_facts(s, type, 0);
+        const u32 facts = closure_facts(s, type_closure(s, c.a, c.d, c.b), 0);
         if (facts & kClassThrowingDtor) return 1;
         if (!(facts & (kClassUnknown | kClassDeletedDtor))) return 0;
         // (One that holds no objects, its captures all by reference ("[&Callback]", "[&]",

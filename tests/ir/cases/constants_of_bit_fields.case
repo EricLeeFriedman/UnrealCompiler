@@ -1,0 +1,68 @@
+// Bit-fields in a constant's evaluation: read with the sign of their type, written as many bits as they have, and taken by an operator
+// as an int where that holds them. An aggregate base given its members in braces.
+typedef unsigned char u8;
+struct Bits {
+    unsigned a : 3;
+    unsigned long long b : 5;
+    long long c : 4;
+    u8 d : 4;
+    unsigned e : 32;
+    unsigned long long f : 40;
+    int g : 3;
+    bool operator==(const Bits&) const = default;
+};
+enum Small : u8 {};
+struct Of { Small s : 4; unsigned short w : 9; };
+struct Base { int x; short y; };
+struct Derived : Base {
+    int d;
+    constexpr Derived(int k) : Base{k, 3}, d(k + 1) {}
+};
+constexpr Bits first{5, 9, -3, 12, 7, 9, -2};
+
+constexpr int reads() { Bits b = first; return b.d * 1000 + b.b * 10 + b.c + b.g; }
+constexpr int reads_others() { Of o{(Small)9, 300}; return o.s * 1000 + o.w; }
+constexpr int as_int() { Bits b = first; return (b.a - 6 < 0) * 32 + (b.b - 10 < 0) * 16 + (b.d - 13 < 0) * 8 + (b.e - 10 < 0) * 4 + (b.f - 10 < 0) * 2 + (~b.a < 0); }
+constexpr int steps() { Bits b = first; ++b.d; ++b.d; ++b.d; ++b.d; return b.d * 10 + b.a++ + ++b.a; }
+constexpr int steps_past() { Bits b = first; int r = 0; for (int i = 0; i < 4; ++i) r = r * 10 + b.a++; return r * 10 + b.a; }
+constexpr int compound() { Bits b = first; b.d += 9; b.a -= 6; b.g += 5; return b.d * 100 + b.a * 10 + b.g; }
+constexpr int then_divided() { Bits b = first; (b.a += 7) /= 2; b.d *= 3; b.d /= 3; b.c = 9; b.c /= 2; return b.a * 100 + b.d * 10 + b.c; }
+constexpr int value_of_assignment() { Bits b = first; return (b.d = 20) * 10 + (b.g = 6); }
+constexpr bool the_same() { Bits x = first, y = first; x.a = 13; return x == y; }
+constexpr int of_a_base() { Derived d(4); return d.x * 100 + d.y * 10 + d.d; }
+
+extern const int value0 = reads();
+extern const int value1 = reads_others();
+extern const int value2 = as_int();
+extern const int value3 = steps();
+extern const int value4 = steps_past();
+extern const int value5 = compound();
+extern const int value6 = then_divided();
+extern const int value7 = value_of_assignment();
+extern const int value8 = the_same();
+extern const int value9 = of_a_base();
+
+int run() {
+    int bad = 0;
+    bad = bad * 2 + (value0 != 12085);
+    bad = bad * 2 + (reads() != 12085);
+    bad = bad * 2 + (value1 != 9300);
+    bad = bad * 2 + (reads_others() != 9300);
+    bad = bad * 2 + (value2 != 57);
+    bad = bad * 2 + (as_int() != 57);
+    bad = bad * 2 + (value3 != 12);
+    bad = bad * 2 + (steps() != 12);
+    bad = bad * 2 + (value4 != 56701);
+    bad = bad * 2 + (steps_past() != 56701);
+    bad = bad * 2 + (value5 != 573);
+    bad = bad * 2 + (compound() != 573);
+    bad = bad * 2 + (value6 != 207);
+    bad = bad * 2 + (then_divided() != 207);
+    bad = bad * 2 + (value7 != 38);
+    bad = bad * 2 + (value_of_assignment() != 38);
+    bad = bad * 2 + (value8 != 1);
+    bad = bad * 2 + (the_same() != 1);
+    bad = bad * 2 + (value9 != 435);
+    bad = bad * 2 + (of_a_base() != 435);
+    return bad;
+}

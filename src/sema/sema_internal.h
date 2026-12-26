@@ -166,6 +166,7 @@ bool inst_complete(Sema* s, u32 inst, Why* why);
 bool class_pattern(Sema* s, u32 decl, u32 inst, u32* def, u32* member_inst, Why* why);
 // Whether the type is, or is an array of, a class the translation unit never defines.
 bool never_defined_class(Sema* s, QualType type);
+void report_ambiguous_class(Sema* s, const Type& c, u32 tok);
 // Whether "sizeof(type)", or with `align` "alignof(type)", is certainly ill-formed in C++: void, a function, an array of unknown bound or a
 // class never defined, or a reference to one.
 bool type_has_no_size(Sema* s, QualType type, bool align);
@@ -193,7 +194,6 @@ u32 function_template_inst(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 
 // function's declaration with them, 0 if the template cannot take the call (too few or too
 // many arguments, a parameter that cannot be deduced, a substitution failure), -1 if that is
 // not decided here.
-struct Expr;
 int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst);
 // For deduce_call's `argc`: the function's address is taken with its arguments written, "&f<A>".
 // deduce_call's argc where a function's address is taken: nothing is deduced from a call. With
@@ -617,7 +617,6 @@ u32 builtin_size(Builtin b);
 
 enum : u8 { kPrvalue = 0, kLvalue = 1, kXvalue = 2 };
 
-// What is known about an expression. `type` is 0 if it is not known.
 // address_set of an argument that names overloaded functions not settled yet: it deduces nothing, and takes the parameter it is given to.
 constexpr u32 kUnsettledSet = 0xFFFFFFFFu;
 // address_set of an argument that names overloaded functions: Sema::type_lists holds at `address_inst` how many, then the pointer to each.
@@ -632,58 +631,7 @@ constexpr u32 kFunctionSet = 0xFFFFFFFEu;
 
 // The most types Expr::list_row_elems holds.
 constexpr u32 kMaxListRowElems = 64;
-
-struct Expr {
-    QualType type;
-    u8 category;
-    u8 bit_width;  // a bit-field's width + 1, which decides how it is promoted; 0 if it is none
-    bool is_null;  // the literal 0 or nullptr: converts to any pointer
-    bool is_string;  // a string literal: also converts to "char*" (wchar_t* and the others for a wide one; clang and MSVC accept it, with a warning)
-    bool is_list;  // an argument that is a list in braces, "f({a, b})": it has no type of its own, and
-                   // makes an object of whatever class the parameter is, if that class can be made of it
-    u8 list_count; // how many initializers such a list has, 255 for more
-    bool list_whole;    // it is a variable's whole initializer, "T x{a, b}", for a constructor from a std::initializer_list alone
-    bool list_uniform;  // they all have `type`, the first one's, as far as that was looked into
-    u8 list_category;   // the first initializer's category, as `category` is
-    u8 list_quals;      // and its qualifiers, which `type` leaves out
-    u64 list_nulls;     // bit i set: the i-th initializer of `list_elems` is the literal 0 or nullptr, whose type there is int or nullptr_t
-    bool list_zero;     // its only initializer is the literal 0 of a number's type: it fits any number, so it never narrows
-    bool list_literal;  // its only initializer is an integer literal, "{1}": it fits any integer type, so it never narrows to one
-    u8 list_nested;     // its only initializer is itself a list in braces: how many that one has,
-                        // + 1 (255 for more); 0 if it is not that
-    u8 list_lists;      // every initializer is itself a list in braces: how many the shortest has,
-                        // + 1 (255 for more); 0 if they are not all lists
-    u8 list_widest;     // the most initializers one of its initializers that is a list has, of those
-                        // that hold no list, pack or designator: "{{1, 2}, {3}}" has 2
-    QualType list_mixed[2]; // the two types they are of where they are of two and list_rows is 0, "{{1, 2.5}, {3, 4}}"
-    QualType list_rows; // every initializer of those inner lists is of this one type; 0 if not so, or not
-                        // looked into (more than 16 of them, or an inner list that is not flat)
-    QualType list_deep; // lists three or more deep, "{{{1, 2}, {3}}, {{4}}}": the one type of every innermost
-    u8 list_depth;      // initializer, and how many braces are around each; 0 if not so
-    u8 list_deep_widest;  // and how many the longest of the innermost lists has
-    u32 list_elems;     // of a list of a few initializers none of which is a list but "{}", a pack
-                        // or a null pointer constant: where their types start in Sema::type_lists,
-                        // + 1, each a reference for one that is not a prvalue (an lvalue's "T&", an
-                        // xvalue's "T&&"), 0 for "{}"; 0 if not recorded
-    u32 list_deep_elems; // where some initializers are lists that hold something and some are none, "{*k, {0, 0}}", and list_elems
-                        // is 0: the types as there, 0 for a list, then as many numbers, how many each list has, and as many
-                        // types, that of the one initializer of a list of one or 0 (its bit in list_nulls says whether it is a null); 0 if not recorded
-    u32 list_row_elems; // where every initializer is a list, "{{1, s}, {2, s}}": the types of what the first
-                        // list_row_count of them hold, list_row_size each, as list_elems has them; 0 if
-                        // not recorded
-    u8 list_row_count;
-    u8 list_row_size;
-    u64 list_row_nulls; // bit i set: the i-th of those is a null pointer constant, as list_nulls
-    QualType list_inner;  // its only initializer is a list of one initializer that is not a list,
-                          // "{{i}}": that one's type, a reference for one that is not a prvalue; 0 if not
-    QualType list_inner_first;  // its only initializer is a list of two or more whose first is not a
-                                // list, "{{K, V}}": that first one's type, as list_inner; 0 if not
-    u32 address_set;    // an argument "&f" or "&C::f" naming function templates, no arguments
-    u32 address_inst;   // written: one of them and the instance it is in. It has no type of its
-                        // own; it converts to a pointer whose type deduces one ([temp.deduct.funcaddr])
-    u32 designated;     // a list whose first initializer is designated, "{.X = 1}": the name, X
-};
-UC_ASSERT_PLAIN_DATA(Expr);
+constexpr u32 kMaxNestedItems = 16;
 
 // Which function of the set `arg` (kFunctionSet) a parameter of type `to` takes, [over.over]: 1 + its number, 0 for none.
 u32 function_of_set(Sema* s, const Expr& arg, QualType to);
@@ -1756,6 +1704,9 @@ bool class_copy_deleted_by_members(Sema* s, u32 decl, u32 inst);
 // Whether the function chosen takes a by-value parameter of a class that the lvalue given cannot be copied to.
 bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args, u32 argc, u32 user);
 bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst);
+// Whether the lvalue `arg` of the class `cls`, not const, makes another by the "C(C&)" the class is given, where its "C(const C&)" is deleted
+// or not there: a member or base takes no const object, and another's constructor template takes this one.
+bool copied_from_non_const(Sema* s, QualType cls, const Expr& arg);
 // Whether a value of type `source` can be assigned to `target` (a reference type for an lvalue),
 // as __is_assignable says: 1, 0, or -1 where that is not decided.
 int assignable_types(Sema* s, QualType target, QualType source);

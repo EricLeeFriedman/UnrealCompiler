@@ -1,0 +1,15 @@
+struct A { int x; int m() { return 1; } template<class T> int t(T) { return 2; } static int s() { return 3; } private: int p; typedef int Q; };
+struct D : A {};
+struct B { int y; };
+template <class T> int f() {
+    int r = 0;
+    __if_exists(T::x) { r |= 1; }
+    __if_exists(T::m) { r |= 2; }
+    __if_exists(T::t) { r |= 4; }
+    __if_exists(T::s) { r |= 8; }
+    __if_exists(T::p) { r |= 16; }
+    __if_exists(T::Q) { r |= 32; }
+    __if_not_exists(T::m) { r |= 64; }
+    return r;
+}
+int run() { return f<A>() * 1000000 + f<B>() * 1000 + f<D>(); }

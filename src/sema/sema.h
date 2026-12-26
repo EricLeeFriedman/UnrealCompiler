@@ -712,6 +712,7 @@ enum class DiagCode : u16 {
     ClassRedefined,
     UnionMembersInitialized,
     NarrowingConversion,
+    ExplicitInCopyList,  // "T x = {1};" where the constructor chosen is explicit
     TooManyInitializers,
     DeclaresNothing,
     TypedefConflicting,
@@ -774,6 +775,62 @@ constexpr u32 kClassWordsPacked = 2;     // says "__attribute__((packed))" (says
 constexpr u32 kClassWordsAccessAsked = 4;
 constexpr u32 kClassWordsOneAccess = 8;  // its fields are all of one access (fields_same_access)
 
+// What is known about an expression. `type` is 0 if it is not known.
+struct Expr {
+    QualType type;
+    u8 category;
+    u8 bit_width;  // a bit-field's width + 1, which decides how it is promoted; 0 if it is none
+    bool is_null;  // the literal 0 or nullptr: converts to any pointer
+    bool is_string;  // a string literal: also converts to "char*" (wchar_t* and the others for a wide one; clang and MSVC accept it, with a warning)
+    bool is_list;  // an argument that is a list in braces, "f({a, b})": it has no type of its own, and
+                   // makes an object of whatever class the parameter is, if that class can be made of it
+    u8 list_count; // how many initializers such a list has, 255 for more
+    bool list_whole;    // it is a variable's whole initializer, "T x{a, b}", for a constructor from a std::initializer_list alone
+    bool list_uniform;  // they all have `type`, the first one's, as far as that was looked into
+    u8 list_category;   // the first initializer's category, as `category` is
+    u8 list_quals;      // and its qualifiers, which `type` leaves out
+    u16 list_strings;   // bit i set: the i-th initializer, of the first 16, is a string literal, or a list with one in it (see is_string)
+    u64 list_nulls;     // bit i set: the i-th initializer of `list_elems` is the literal 0 or nullptr, whose type there is int or nullptr_t
+    bool list_zero;     // its only initializer is the literal 0 of a number's type: it fits any number, so it never narrows
+    bool list_literal;  // its only initializer is an integer literal, "{1}": it fits any integer type, so it never narrows to one
+    u8 list_nested;     // its only initializer is itself a list in braces: how many that one has,
+                        // + 1 (255 for more); 0 if it is not that
+    u8 list_lists;      // every initializer is itself a list in braces: how many the shortest has,
+                        // + 1 (255 for more); 0 if they are not all lists
+    u8 list_widest;     // the most initializers one of its initializers that is a list has, of those
+                        // that hold no list, pack or designator: "{{1, 2}, {3}}" has 2
+    QualType list_mixed[2]; // the two types they are of where they are of two and list_rows is 0, "{{1, 2.5}, {3, 4}}"
+    QualType list_rows; // every initializer of those inner lists is of this one type; 0 if not so, or not
+                        // looked into (more than 16 of them, or an inner list that is not flat)
+    QualType list_deep; // lists three or more deep, "{{{1, 2}, {3}}, {{4}}}": the one type of every innermost
+    u8 list_depth;      // initializer, and how many braces are around each; 0 if not so
+    u8 list_deep_widest;  // and how many the longest of the innermost lists has
+    u32 list_elems;     // of a list of a few initializers none of which is a list but "{}", a pack
+                        // or a null pointer constant: where their types start in Sema::type_lists,
+                        // + 1, each a reference for one that is not a prvalue (an lvalue's "T&", an
+                        // xvalue's "T&&"), 0 for "{}"; 0 if not recorded
+    u32 list_deep_elems; // where some initializers are lists that hold something and some are none, "{*k, {0, 0}}", and list_elems
+                        // is 0: the types as there, 0 for a list, then as many numbers, how many each list has, and as many
+                        // types, that of the one initializer of a list of one or 0 (its bit in list_nulls says whether it is a null); 0 if not recorded
+    u32 list_row_elems; // where every initializer is a list, "{{1, s}, {2, s}}": the types of what the first
+                        // list_row_count of them hold, list_row_size each, as list_elems has them; 0 if
+                        // not recorded
+    u8 list_row_count;
+    u8 list_row_size;
+    u64 list_row_nulls; // bit i set: the i-th of those is a null pointer constant, as list_nulls
+    QualType list_inner;  // its only initializer is a list of one initializer that is not a list,
+                          // "{{i}}": that one's type, a reference for one that is not a prvalue; 0 if not
+    QualType list_inner_first;  // its only initializer is a list of two or more whose first is not a
+                                // list, "{{K, V}}": that first one's type, as list_inner; 0 if not
+    u32 list_items;     // where an initializer is itself a list, each of them as an argument of its own: where they start in
+                        // Sema::list_items, + 1, `list_count` of them; 0 if not recorded (more than kMaxNestedItems, a pack, a designator)
+    u32 address_set;    // an argument "&f" or "&C::f" naming function templates, no arguments
+    u32 address_inst;   // written: one of them and the instance it is in. It has no type of its
+                        // own; it converts to a pointer whose type deduces one ([temp.deduct.funcaddr])
+    u32 designated;     // a list whose first initializer is designated, "{.X = 1}": the name, X
+};
+UC_ASSERT_PLAIN_DATA(Expr);
+
 struct Sema {
     Parser* p;
     SemaOptions options;
@@ -791,6 +848,7 @@ struct Sema {
     Array<Type> types;            // [0] unused
     HashIndex type_hash;         // of `types`, by type_key
     Array<QualType> type_lists;   // function parameter types
+    Array<Expr> list_items;       // the initializers of lists in braces that hold lists (Expr::list_items)
     Array<DeclInfo> info;         // by declaration, then one for each (declaration, instance) asked about
     HashMap<u64, u32> info_index; // instance << 32 | declaration to its DeclInfo
     Array<u32> tag_keys;          // by declaration: its tag_key + 1, once asked for
@@ -965,6 +1023,9 @@ struct Sema {
     u32 own_pattern;                    // a class template's definition whose constructors are read as guides: its typedefs
                                         //   that are just its parameters are read as those parameters (deduce_class_arguments)
     u32 copy_probe;                     // inside this many probes of whether a class can be copied (convert_value's), which do not nest
+    QualType copied_class;        // the class copied_from_non_const asks about, and how deep such questions are: one asked again
+    u32 copied_depth;             // while it is being answered (a constructor that takes the class by value) has no answer
+    u32 copied_cut;               // how many had none: a conversion judged by one is not kept
     u32 access_inside;                  // inside constructing_throws: a private constructor may be reachable (the code's own
                                         //   class or friends), not the outside's
     u32 const_pack_at;                  // 1 + the element a pack expansion is being evaluated for, 0 in none

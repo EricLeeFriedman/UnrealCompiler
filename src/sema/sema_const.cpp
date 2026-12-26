@@ -1147,7 +1147,14 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
             };
             QualType a = pointer(n.first);
             QualType b = pointer(right);
-            if (op == Tok::Minus) return b == 0 ? a : 0;
+            if ((a != 0) == (b != 0) || (b != 0 && op == Tok::Minus)) return 0;
+            // (With an object of a class, or what is not told, "x + "ab"", an operator function may be meant.)
+            const u32 other = a != 0 ? right : n.first;
+            const QualType with = s->p->nodes.data[other].kind == NodeKind::Number ? type_builtin(s, Builtin::Int) : expression_type(e, other, depth + 1);
+            if (with == 0 || is_unresolved(s, with)) return 0;
+            Type number = canonical_type(s, with);
+            if (number.kind == TypeKind::LValueRef || number.kind == TypeKind::RValueRef) number = canonical_type(s, number.a);
+            if (number.kind != TypeKind::Builtin && number.kind != TypeKind::Enum) return 0;
             return a != 0 ? a : b;
         }
         case NodeKind::Construct: {
@@ -1692,7 +1699,15 @@ int requirement_holds(Eval* e, const Node& r) {
         fail(e, why == Why::None ? Why::Constraint : why);
         return -1;
     }
+    if (c.d != 0 && (s->insts.data[c.d].flags & kInstAmbiguous)) return 0;
+    if (r.reserved & kRequirementNamed) return 1;
     if (p->decls.data[decl].kind == DeclKind::FunctionTemplate) return 0;
+    // (A type is no expression.)
+    if (p->decls.data[decl].kind == DeclKind::Class || p->decls.data[decl].kind == DeclKind::Enum || p->decls.data[decl].kind == DeclKind::Typedef) return 0;
+    if (const u8 access = p->decls.data[decl].reserved & kDeclAccessMask; access == kDeclPrivate || access == kDeclProtected) {
+        QualType unused = 0;
+        if (requirement_expr(s, r.first, e->env, &unused) == 0) return 0;
+    }
     if (p->decls.data[decl].kind == DeclKind::Function) {
         // (A member function that is not static is only called or has its address taken, and of several no one is meant.)
         // (One defined outside the class is there twice.)
@@ -11823,7 +11838,10 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
             for (u32 param = n.ref, steps = 0; param != 0 && steps < 32; param = s->p->decls.data[param].next, ++steps) {
                 if (s->p->decls.data[param].kind != DeclKind::Param) break;
                 QualType type = decl_type(s, param, e->env.inst);
-                if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Substitution) {
+                // (Or is void, of "requires(T a)", which no parameter with a name is.)
+                const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+                const bool is_void = c.kind == TypeKind::Builtin && c.builtin == Builtin::Void && s->p->decls.data[param].name != 0;
+                if (is_void || (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Substitution)) {
                     *out = make_value(0, 32, false);
                     out->type = type_builtin(s, Builtin::Bool);
                     return true;

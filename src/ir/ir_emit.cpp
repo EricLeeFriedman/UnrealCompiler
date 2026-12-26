@@ -29815,10 +29815,12 @@ static bool may_capture(const Sema* s, u32 lambda, u32 decl) {
 }
 
 // Whether the parameter `at` of a function that is no declaration known here is certainly no reference: a closure's own, or that of the
-// function a pointer called gives ("f(1, kFlag)" of "auto f = [](int a, bool b) {...}" or "int (*f)(int, bool)").
-static bool taken_by_value(Emit* e, u32 lambda, u32 callee, u32 at) {
+// function a pointer called gives ("f(1, kFlag)" of "auto f = [](int a, bool b) {...}" or "int (*f)(int, bool)"). Its type is
+// *value, 0 if each call has its own.
+static bool taken_by_value(Emit* e, u32 lambda, u32 callee, u32 at, QualType* value) {
     Sema* s = e->s;
     const Parser* p = s->p;
+    *value = 0;
     if (callee == 0) return false;
     const u32 outside = typed_inside_begin(e, lambda);
     const QualType type = body_expr(&e->typer, callee).type;
@@ -29827,7 +29829,11 @@ static bool taken_by_value(Emit* e, u32 lambda, u32 callee, u32 at) {
     if (type == 0 || is_unresolved(s, type) || (p->nodes.data[callee].kind == NodeKind::Name && canonical_type(s, type).kind == TypeKind::Function)) return false;
     Type c = canonical_type(s, type);
     if (c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer) c = canonical_type(s, c.a);
-    if (c.kind == TypeKind::Function) return at < c.c && !is_reference(s, s->type_lists.data[c.b + at]);
+    if (c.kind == TypeKind::Function) {
+        if (at >= c.c || is_reference(s, s->type_lists.data[c.b + at])) return false;
+        *value = s->type_lists.data[c.b + at];
+        return true;
+    }
     if (c.kind != TypeKind::Closure) return false;
     u32 param = p->nodes.data[c.a].ref;
     if (at >= p->nodes.data[c.a].op) return false;
@@ -29835,10 +29841,15 @@ static bool taken_by_value(Emit* e, u32 lambda, u32 callee, u32 at) {
     if (param == 0 || (p->decls.data[param].flags & kDeclPack)) return false;
     // (Written "const auto& b": told by what is before its name, as its type is each call's.)
     const QualType taken = expr_decl_type(s, param, c.d);
-    if (taken != 0 && !is_unresolved(s, taken)) return !is_reference(s, taken);
+    if (taken != 0 && !is_unresolved(s, taken)) {
+        *value = taken;
+        return !is_reference(s, taken);
+    }
     const u32 before = p->decls.data[param].tok - 1;
     return tok_at(s, before).kind == Tok::Identifier && kw_at(s, before) == Kw::auto_;
 }
+
+static void capture_constructed(Emit* e, u32 lambda, QualType type, u32 init, bool direct, u32 first, u32 depth);
 
 // What is given to function `fn` (0: one not known here) in `inst`, whose parameters from `param` on take `arg` and the
 // expressions after it: captured where the parameter is a reference, "std::max(kA, kB)", which may outlive the call.
@@ -29850,8 +29861,13 @@ static void capture_given(Emit* e, u32 lambda, u32 fn, u32 inst, u32 param, u32 
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
     for (u32 at = param; arg != 0; arg = p->nodes.data[arg].next, ++at) {
         if (!may_name_constant(e, lambda, arg, 0)) continue;
+        QualType value = 0;
         if (ft.kind == TypeKind::Function) {
-            if (at >= ft.c || !is_reference(s, s->type_lists.data[ft.b + at])) continue;
+            if (at >= ft.c) continue;
+            if (!is_reference(s, s->type_lists.data[ft.b + at])) {
+                capture_constructed(e, lambda, s->type_lists.data[ft.b + at], arg, false, first, depth);
+                continue;
+            }
             // (A number of another type is converted: what is bound is a temporary, not the constant.)
             const u32 outside = typed_inside_begin(e, lambda);
             const QualType given = body_expr(&e->typer, arg).type;
@@ -29861,7 +29877,9 @@ static void capture_given(Emit* e, u32 lambda, u32 fn, u32 inst, u32 param, u32 
                 (canonical(s, given) & ~kQualMask) != wanted) {
                 continue;
             }
-        } else if (fn == 0 && taken_by_value(e, lambda, callee, at)) {
+        } else if (fn == 0 && taken_by_value(e, lambda, callee, at, &value)) {
+            // (An object made from it, "Any(const int&)", may take it by reference.)
+            capture_constructed(e, lambda, value, arg, false, first, depth);
             continue;
         }
         capture_places(e, lambda, arg, first, depth);

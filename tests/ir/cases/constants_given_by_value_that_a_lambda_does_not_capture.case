@@ -169,6 +169,48 @@ int d7() {
     Ix a;
     return Z([&] { return a[k] + a(k) + (a + k); });
 }
+struct Any {
+    int v;
+    Any(const int& r) : v(r) {}
+};
+struct AnyT {
+    int v;
+    template <class T>
+    AnyT(const T& r) : v(r + 1) {}
+};
+struct AnyV {
+    int v;
+    AnyV(int r) : v(r) {}
+};
+int fa(Any a) { return a.v; }
+template <class L>
+int sz(L l) {
+    return (int)sizeof(l) * 1000 + l();
+}
+int g1() {
+    constexpr int k = 5;
+    auto f = [](Any a) { return a.v; };
+    return sz([=] { return f(k); });
+}
+int g2() {
+    constexpr int k = 5;
+    auto f = [](AnyT a) { return a.v; };
+    return sz([=] { return f(k); });
+}
+int g3() {
+    constexpr int k = 5;
+    auto f = [](AnyV a) { return a.v; };
+    return sz([=] { return f(k); });
+}
+int g4() {
+    constexpr int k = 5;
+    int (*f)(Any) = fa;
+    return sz([=] { return f(k); });
+}
+int g5() {
+    constexpr int k = 5;
+    return sz([=] { return fa(k); });
+}
 
 static unsigned answers = 0;
 static void told(int answer) { answers = answers * 31 + answer; }
@@ -196,6 +238,11 @@ static void part0() {
     told(d5());
     told(d6());
     told(d7());
+    told(g1());
+    told(g2());
+    told(g3());
+    told(g4());
+    told(g5());
 }
 int run() {
     part0();

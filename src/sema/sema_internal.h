@@ -571,7 +571,8 @@ bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, 
 int implicit_assignment_deleted(Sema* s, QualType self);
 // Whether the class `self` declares no copy or move assignment and brings none in from a base, so is given its own beside
 // whatever else it declares.
-bool weighs_given_assignments(Sema* s, QualType self, bool* can_move, bool* templates);
+// `used_base` is the base whose given assignments "using" brings in, or 0; `base_bare` that it declares no operator= at all.
+bool weighs_given_assignments(Sema* s, QualType self, bool* can_move, bool* templates, QualType* used_base, bool* base_moves, bool* base_bare);
 // Whether std::is_constructible<cls, the type of `arg`> holds, as arg is an expression: 1 or 0, -1 if not decided.
 int class_constructible_from(Sema* s, QualType cls, const Expr& arg);
 // std::strong_ordering and its kin, by name: the class <compare> declares, or 0.
@@ -1472,6 +1473,7 @@ int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands,
 // `with_reversed`, also with the two operands swapped, as C++20 tries operator==.
 // "a = b" by what a class declares and the assignments it is given (sema_overload). How much of the result holds: nothing,
 // only that it can not be written, or what was chosen too.
+bool converts_by_several(Sema* s, const Expr& value, QualType to);
 enum class AssignmentTold : u8 { Nothing, Refusal, All };
 OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, AssignmentTold* told);
 OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed);

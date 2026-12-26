@@ -23,4 +23,14 @@ template<class X> int all(X x) {
     X two[2] = {x, x}; for (B& q : two) { CK(19, q.v, 20) } for (const B& q : two) { CK(20, q.v, cw) } const X (&ct)[2] = two; for (const B& q : ct) { if (sizeof(X) != sizeof(A)) CK(21, q.v, 10) }
     return bad;
 }
-int run() { return all(A(Tag(), 1)) + 100 * all(E{1, 2}); }
+// Beside a conversion function template, which may be the only one that fits, or not fit at all.
+D d9(Tag(), 9);
+struct G { template<class U> operator U&() const { static U u(Tag(), 77); return u; } operator const B&() const { return sb; } };
+struct G1 { template<class U> operator U&() { static U u(Tag(), 78); return u; } operator const B&() { return sb; } };
+struct G2 { template<class U> operator U*() { return 0; } operator const B&() { return sb; } operator D&() { return d9; } };
+template<class X> int by_template(X x, int wanted) {
+    B& l = x; const B& c = x;
+    return (l.v != wanted) + (f(x) != wanted) + (static_cast<B&>(x).v != wanted) + (c.v != 10) + (fc(x) != 10);
+}
+int templates() { return by_template(G(), 77) + by_template(G1(), 78) + by_template(G2(), 9); }
+int run() { return 10000 * templates() + all(A(Tag(), 1)) + 100 * all(E{1, 2}); }

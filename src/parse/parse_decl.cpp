@@ -3663,6 +3663,38 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
     return parse_simple_declaration(p, ctx, kEndSemi, nullptr);
 }
 
+// After the first declarator of "T(a)...", at what follows it: whether the rest of the statement reads as the
+// declaration's, [stmt.ambig]: each initializer is stepped over, and each "," has a declarator after it. A list of
+// more than one that no ";" ends, "if (T(a), x)", is no condition's declaration. (Where an initializer has a "<",
+// whose "," may be a template argument's, the rest is not looked at.)
+static bool later_declarators_declare(Parser* p) {
+    bool listed = false;
+    for (u32 steps = 0; steps < 4096; ++steps) {
+        // To the "," or ";" that ends this declarator's initializer.
+        for (u32 depth = 0;; bump(p)) {
+            const Tok k = tk(p);
+            if (k == Tok::Eof) return true;
+            if (depth == 0 && k == Tok::Semi) return true;
+            if (depth == 0 && (k == Tok::RParen || k == Tok::RBrace || k == Tok::RSquare)) return !listed;
+            if (depth == 0 && k == Tok::Comma) break;
+            if (depth == 0 && k == Tok::Less) return true;
+            if (k == Tok::LParen || k == Tok::LBrace || k == Tok::LSquare) ++depth;
+            if (k == Tok::RParen || k == Tok::RBrace || k == Tok::RSquare) --depth;
+        }
+        bump(p);  // ","
+        listed = true;
+        Declarator d = {};
+        const bool parsed = parse_declarator(p, &d, kDeclaratorNamed | kDeclaratorMaybeInit) && d.has_name;
+        declarator_leave(p, &d);
+        if (!parsed) return false;
+        const Tok after = tk(p);
+        const bool follows = after == Tok::Semi || after == Tok::Equal || after == Tok::Comma || after == Tok::LBrace || after == Tok::Colon ||
+                             after == Tok::LParen || after == Tok::RParen || at_kw(p, Kw::attribute) || at_kw(p, Kw::asm_);
+        if (!follows) return false;
+    }
+    return true;
+}
+
 bool starts_declaration(Parser* p) {
     const PpToken& t = cur(p);
     if (t.kind == Tok::LSquare && peek(p).kind == Tok::LSquare) {
@@ -3736,6 +3768,13 @@ bool starts_declaration(Parser* p) {
                         else if (kind == Tok::RParen && --depth == 0) { ++q; break; }
                     }
                     if (q < p->toks.count && p->toks.data[q].kind == Tok::LParen) result = false;
+                }
+                // "T(a), ++a;" is an expression: each declarator of the list must be one.
+                if (result && after != Tok::Semi) {
+                    declarator_leave(p, &d);
+                    result = later_declarators_declare(p);
+                    look_end(p, mark);
+                    return result;
                 }
             }
             declarator_leave(p, &d);

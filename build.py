@@ -517,7 +517,7 @@ def tests(bin_dir, info, out):
                      {"skip": "SKIPPED:"})
     t["ir.debug_info"] = ([py, str(REPO / "tests/ir/debug_info_test.py"), b("ucc-frontend"), str(out / "tests" / "ir_debug_info")], {})
     t["ir.many_cases"] = ([py, str(REPO / "tests/ir/many_cases_test.py"), b("ucc-frontend"), str(out / "tests" / "ir_many_cases")], {})
-    t["sema.diag"] = ([py, str(REPO / "tests/sema/diag_test.py"), b("ucc-frontend")], {})
+    t["sema.diag"] = ([py, str(REPO / "tests/sema/diag_test.py"), b("ucc-frontend")], {"timeout": 300})  # (with a sanitizer)
     t["exec.unit"] = ([b("uc_exec_test")], {})
     t["exec.end_to_end"] = ([py, str(REPO / "tests/exec/end_to_end_test.py"), "--ucc-build", b("ucc-build")], {})
     t["exec.workers"] = ([py, str(REPO / "tests/exec/worker_test.py"), "--ucc-build", b("ucc-build"), "--shim", b("ucc-shim"),

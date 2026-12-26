@@ -1,0 +1,38 @@
+// The address of an object converted to a pointer to a base that is not at its start, and then to a pointer to void: the base's
+// address, not the object's. In constants, in what functions run for constants give and in tables. And the constructor or function
+// a pointer to a base chooses, though it points into a whole object.
+struct A { int a = 1; }; struct S { int s = 3; int t = 4; }; struct D : A, S { int d = 6; };
+struct Void { const void* p; constexpr Void(const void* q) : p(q) {} };
+struct Member { void* p; constexpr Member(S* q) : p(q) {} constexpr Member(S& q) : p(&q) {} };
+struct Assigned { void* p; S* all[2]; constexpr Assigned(D* q) : p(q), all{q, q} { p = all[1]; } };
+struct Same { bool same; constexpr Same(D* q, S* r) : same(q == r && static_cast<void*>(static_cast<S*>(q)) == r) {} };
+struct Pick { int which; constexpr Pick(const void*) : which(0) {} constexpr Pick(const S*) : which(1) {} constexpr Pick(const D*) : which(2) {} };
+D g;
+constexpr D known{};
+constexpr D row[3]{};
+constexpr const S* part = &known;
+constexpr const void* from_name = part;
+const void* from_const = part;
+Void of_cast((const S*)&known), of_row((const S*)&row[1]);
+Member by_pointer(&g), by_reference(g);
+Assigned assigned(&g);
+Same same(&g, &g);
+const void* table[2] = {(S*)&g, static_cast<const S*>(&known)};
+constexpr const void* kept_in_array() { const S* v[2] = {nullptr, &known}; return v[1]; }
+constexpr const S* gives_part() { return &row[2]; }
+Void of_array{kept_in_array()}, of_call{gives_part()};
+constexpr Pick pick_part(part), pick_cast((const S*)&known), pick_call(gives_part()), pick_whole(&known);
+int picked() { return pick_part.which * 1000 + pick_cast.which * 100 + pick_call.which * 10 + pick_whole.which; }
+int locals() {
+    static D own;
+    static Member m(&own);
+    static const void* const p = (S*)&own;
+    return m.p == p;
+}
+int run() {
+    const S* const at = &g;
+    int ok = from_name == part && from_const == part && of_cast.p == part && of_row.p == static_cast<const S*>(&row[1]) && by_pointer.p == at && by_reference.p == at;
+    ok += 2 * (assigned.p == at && same.same && table[0] == at && table[1] == part);
+    ok += 4 * (of_array.p == part && of_call.p == gives_part());
+    return ok * 100000 + picked() * 10 + locals();
+}

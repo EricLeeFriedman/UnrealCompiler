@@ -8513,7 +8513,12 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
             // surrogate call function, [over.call.object]; it returns what that function does.)
             Type target = by_conversion == 1 && converted.type != 0 && !is_unresolved(s, converted.type) ? canonical_type(s, converted.type) : Type{};
             u32 surrogate_inst = 0;
-            const bool several = !any_list && surrogate_function(s, object, args, at, &surrogate_inst) != 0;
+            bool tied = false;
+            const bool several = !any_list && surrogate_function(s, object, args, at, &surrogate_inst, &tied) != 0;
+            // (Two surrogates that fit equally well: ambiguous.)
+            if (tied && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c) {
+                sema_report(s, p->nodes.data[callee].tok, DiagSeverity::Error, DiagCode::AmbiguousCall);
+            }
             if (several || (by_conversion != 0 && target.kind != TypeKind::Pointer && target.kind != TypeKind::Function)) {
                 // (Of several, "operator int()" beside it: the one to a pointer.)
                 u32 pointer_inst = 0;
@@ -19116,6 +19121,15 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             // (Asked after the operands, which are typed in their own order; not of GNU's "a ?: b".)
             const u32 then = n.first != 0 ? p->nodes.data[n.first].next : 0;
             if (e.type != 0 && then != 0 && p->nodes.data[then].next != 0) report_condition(t, n.first, false);
+            // ("b ? m : M()" makes an M of m, by a copy.)
+            if (e.type != 0 && e.category == kPrvalue && !p->lang_c && !t->in_template && !is_unresolved(s, e.type) && canonical_type(s, e.type).kind == TypeKind::Record) {
+                for (u32 arm = then; arm != 0; arm = p->nodes.data[arm].next) {
+                    if (is_throw_operand(p, arm)) continue;
+                    const Expr value = type_expr(t, arm, depth + 1);
+                    report_deleted_copy(t, p->nodes.data[arm].tok, e.type, value);
+                    report_deleted_copy_to_convert(t, p->nodes.data[arm].tok, e.type, value);
+                }
+            }
             return e;
         }
         case NodeKind::Fold: return fold_expr(t, node, depth);
@@ -25844,7 +25858,6 @@ bool conditional_operand_becomes_const(Sema* s, const Expr& operand, const Expr&
 
 u32 std_class_template(Sema* s, Str name) { return std_member(s, name, DeclKind::ClassTemplate); }
 
-// The member `name` of the class `cls`: its declaration and the instance it is in.
 u32 call_begins(const Parser* p, u32 callee) {
     for (u32 steps = 0; steps < 16 && p->nodes.data[callee].kind == NodeKind::Member && p->nodes.data[callee].first != 0; ++steps) callee = p->nodes.data[callee].first;
     const Node& n = p->nodes.data[callee];
@@ -25887,6 +25900,7 @@ u32 implicit_constructor_token(Sema* s, const RecordLayout& layout) {
     return tok;
 }
 
+// The member `name` of the class `cls`: its declaration and the instance it is in.
 bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst) {
     const Parser* p = s->p;
     StrId id = {};
@@ -28999,6 +29013,16 @@ static bool says_nodiscard(Sema* s, u32 decl, bool warn_too = true) {
     return false;
 }
 
+bool expr_says_overloadable(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    for (u32 d = decl, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
+        if (p->decls.data[d].kind != DeclKind::Function) continue;
+        const DeclSyntax* x = syntax_or_null(s, d);
+        if (x != nullptr && attribute_names(s, x->spec_first, x->decl_end, str_lit("overloadable"), str_lit("__overloadable__"))) return true;
+    }
+    return false;
+}
+
 bool expr_says_lifetimebound(Sema* s, u32 decl) {
     const Parser* p = s->p;
     for (u32 d = decl, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
@@ -29580,6 +29604,7 @@ static void check_global_initializer(Sema* s, u32 decl) {
             (canonical_type(s, type).d == 0 || tok_is(s, d.tok - 1, Tok::Greater))) {
             const u32 only = k != NodeKind::ParenInit ? d.init : p->nodes.data[d.init].first != 0 && p->nodes.data[p->nodes.data[d.init].first].next == 0 ? p->nodes.data[d.init].first : 0;
             if (only != 0 && p->nodes.data[only].kind != NodeKind::InitList) report_deleted_copy(&t, d.tok, type, type_expr(&t, only, 0));
+            if (only == d.init) report_deleted_copy_to_convert(&t, d.tok, type, type_expr(&t, only, 0));
         }
         if (!p->lang_c && canonical_type(s, type).kind == TypeKind::Record) report_object_not_made(&t, decl, type, constructor_for(&t, type, d.init, false, 0));
     }
@@ -31654,7 +31679,6 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_constexpr_variable(s, decl);
     for (u32 decl : checked.decls) check_constexpr_import(s, decl);
     for (u32 decl : checked.decls) check_function_statements(s, decl);
-    for (u32 decl : checked.decls) check_deprecated_class_of_variable(s, decl);
     if (s->options.warnings_more & kMoreUnknownAttributes) {
         for (u32 k = 0; k < p->unknown_attribute_count; ++k) {
             const u32 tok = p->unknown_attributes[k];
@@ -31722,6 +31746,10 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         check_shadows(s, uses, checked.here);
         temp_end(temp);
         arena_reset_to(arena, mark);
+    }
+    if (s->options.warnings & kWarnDeprecatedDeclarations) {
+        // (After what tells of variables declared again: it asks for a variable's type, which a wrong typedef changes.)
+        for (u32 decl : checked.decls) check_deprecated_class_of_variable(s, decl);
     }
     if (s->options.warnings & kWarnDeprecated) {
         for (u32 decl : checked.decls) check_deprecated_copy(s, decl);

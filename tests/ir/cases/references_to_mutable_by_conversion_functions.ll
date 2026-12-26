@@ -21,6 +21,16 @@ L0:
 
 @"?sd@@3UD@@A" = dso_local global [4 x i8] zeroinitializer, align 4
 
+define internal void @"global.init.2"() {
+L0:
+  %m0 = alloca [1 x i8], align 1
+  %t0 = load i8, ptr %m0, align 1
+  %t1 = call ptr @"??0D@@QEAA@UTag@@H@Z"(ptr @"?d9@@3UD@@A", i8 %t0, i32 9)
+  ret void
+}
+
+@"?d9@@3UD@@A" = dso_local global [4 x i8] zeroinitializer, align 4
+
 define dso_local i32 @"?f@@YAHAEAUB@@@Z"(ptr %a0) {
 L0:
   %v51 = alloca ptr, align 8
@@ -75,24 +85,43 @@ L0:
   ret ptr %t1
 }
 
+define dso_local i32 @"?templates@@YAHXZ"() {
+L0:
+  %m0 = alloca [1 x i8], align 1
+  %m1 = alloca [1 x i8], align 1
+  %m2 = alloca [1 x i8], align 1
+  %t0 = load i8, ptr %m0, align 1
+  %t1 = call i32 @"??$by_template@UG@@@@YAHUG@@H@Z"(i8 %t0, i32 77)
+  %t2 = load i8, ptr %m1, align 1
+  %t3 = call i32 @"??$by_template@UG1@@@@YAHUG1@@H@Z"(i8 %t2, i32 78)
+  %t4 = add nsw i32 %t1, %t3
+  %t5 = load i8, ptr %m2, align 1
+  %t6 = call i32 @"??$by_template@UG2@@@@YAHUG2@@H@Z"(i8 %t5, i32 9)
+  %t7 = add nsw i32 %t4, %t6
+  ret i32 %t7
+}
+
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [1 x i8], align 1
   %m2 = alloca [8 x i8], align 4
-  %t0 = load i8, ptr %m1, align 1
-  %t1 = call ptr @"??0A@@QEAA@UTag@@H@Z"(ptr %m0, i8 %t0, i32 1)
-  %t2 = load i32, ptr %m0, align 4
-  %t3 = call i32 @"??$all@UA@@@@YAHUA@@@Z"(i32 %t2)
+  %t0 = call i32 @"?templates@@YAHXZ"()
+  %t1 = mul nsw i32 10000, %t0
+  %t2 = load i8, ptr %m1, align 1
+  %t3 = call ptr @"??0A@@QEAA@UTag@@H@Z"(ptr %m0, i8 %t2, i32 1)
+  %t4 = load i32, ptr %m0, align 4
+  %t5 = call i32 @"??$all@UA@@@@YAHUA@@@Z"(i32 %t4)
+  %t6 = add nsw i32 %t1, %t5
   call void @llvm.memset.p0.i64(ptr align 4 %m2, i8 0, i64 8, i1 false)
   store i32 1, ptr %m2, align 4
-  %t4 = getelementptr inbounds i8, ptr %m2, i64 4
-  store i32 2, ptr %t4, align 4
-  %t5 = load i64, ptr %m2, align 4
-  %t6 = call i32 @"??$all@UE@@@@YAHUE@@@Z"(i64 %t5)
-  %t7 = mul nsw i32 100, %t6
-  %t8 = add nsw i32 %t3, %t7
-  ret i32 %t8
+  %t7 = getelementptr inbounds i8, ptr %m2, i64 4
+  store i32 2, ptr %t7, align 4
+  %t8 = load i64, ptr %m2, align 4
+  %t9 = call i32 @"??$all@UE@@@@YAHUE@@@Z"(i64 %t8)
+  %t10 = mul nsw i32 100, %t9
+  %t11 = add nsw i32 %t6, %t10
+  ret i32 %t11
 }
 
 define linkonce_odr dso_local ptr @"??0B@@QEAA@UTag@@H@Z"(ptr %this, i8 %a0, i32 %a1) comdat {
@@ -159,6 +188,138 @@ L0:
 }
 
 $"??BA@@QEGAAAEBUB@@XZ" = comdat any
+
+define linkonce_odr dso_local i32 @"??$by_template@UG@@@@YAHUG@@H@Z"(i8 %a0, i32 %a1) comdat {
+L0:
+  %v120 = alloca [1 x i8], align 1
+  %v121 = alloca i32, align 4
+  %v124 = alloca ptr, align 8
+  %v125 = alloca ptr, align 8
+  store i8 %a0, ptr %v120, align 1
+  store i32 %a1, ptr %v121, align 4
+  %t0 = call ptr @"??$?BUB@@@G@@QEBAAEAUB@@XZ"(ptr %v120)
+  store ptr %t0, ptr %v124, align 8
+  %t1 = call ptr @"??BG@@QEBAAEBUB@@XZ"(ptr %v120)
+  store ptr %t1, ptr %v125, align 8
+  %t2 = load ptr, ptr %v124, align 8
+  %t3 = load i32, ptr %t2, align 4
+  %t4 = load i32, ptr %v121, align 4
+  %t5 = icmp ne i32 %t3, %t4
+  %t6 = call ptr @"??$?BUB@@@G@@QEBAAEAUB@@XZ"(ptr %v120)
+  %t7 = call i32 @"?f@@YAHAEAUB@@@Z"(ptr %t6)
+  %t8 = load i32, ptr %v121, align 4
+  %t9 = icmp ne i32 %t7, %t8
+  %t10 = zext i1 %t5 to i32
+  %t11 = zext i1 %t9 to i32
+  %t12 = add nsw i32 %t10, %t11
+  %t13 = call ptr @"??$?BUB@@@G@@QEBAAEAUB@@XZ"(ptr %v120)
+  %t14 = load i32, ptr %t13, align 4
+  %t15 = load i32, ptr %v121, align 4
+  %t16 = icmp ne i32 %t14, %t15
+  %t17 = zext i1 %t16 to i32
+  %t18 = add nsw i32 %t12, %t17
+  %t19 = load ptr, ptr %v125, align 8
+  %t20 = load i32, ptr %t19, align 4
+  %t21 = icmp ne i32 %t20, 10
+  %t22 = zext i1 %t21 to i32
+  %t23 = add nsw i32 %t18, %t22
+  %t24 = call ptr @"??BG@@QEBAAEBUB@@XZ"(ptr %v120)
+  %t25 = call i32 @"?fc@@YAHAEBUB@@@Z"(ptr %t24)
+  %t26 = icmp ne i32 %t25, 10
+  %t27 = zext i1 %t26 to i32
+  %t28 = add nsw i32 %t23, %t27
+  ret i32 %t28
+}
+
+$"??$by_template@UG@@@@YAHUG@@H@Z" = comdat any
+
+define linkonce_odr dso_local i32 @"??$by_template@UG1@@@@YAHUG1@@H@Z"(i8 %a0, i32 %a1) comdat {
+L0:
+  %v120 = alloca [1 x i8], align 1
+  %v121 = alloca i32, align 4
+  %v124 = alloca ptr, align 8
+  %v125 = alloca ptr, align 8
+  store i8 %a0, ptr %v120, align 1
+  store i32 %a1, ptr %v121, align 4
+  %t0 = call ptr @"??$?BUB@@@G1@@QEAAAEAUB@@XZ"(ptr %v120)
+  store ptr %t0, ptr %v124, align 8
+  %t1 = call ptr @"??BG1@@QEAAAEBUB@@XZ"(ptr %v120)
+  store ptr %t1, ptr %v125, align 8
+  %t2 = load ptr, ptr %v124, align 8
+  %t3 = load i32, ptr %t2, align 4
+  %t4 = load i32, ptr %v121, align 4
+  %t5 = icmp ne i32 %t3, %t4
+  %t6 = call ptr @"??$?BUB@@@G1@@QEAAAEAUB@@XZ"(ptr %v120)
+  %t7 = call i32 @"?f@@YAHAEAUB@@@Z"(ptr %t6)
+  %t8 = load i32, ptr %v121, align 4
+  %t9 = icmp ne i32 %t7, %t8
+  %t10 = zext i1 %t5 to i32
+  %t11 = zext i1 %t9 to i32
+  %t12 = add nsw i32 %t10, %t11
+  %t13 = call ptr @"??$?BUB@@@G1@@QEAAAEAUB@@XZ"(ptr %v120)
+  %t14 = load i32, ptr %t13, align 4
+  %t15 = load i32, ptr %v121, align 4
+  %t16 = icmp ne i32 %t14, %t15
+  %t17 = zext i1 %t16 to i32
+  %t18 = add nsw i32 %t12, %t17
+  %t19 = load ptr, ptr %v125, align 8
+  %t20 = load i32, ptr %t19, align 4
+  %t21 = icmp ne i32 %t20, 10
+  %t22 = zext i1 %t21 to i32
+  %t23 = add nsw i32 %t18, %t22
+  %t24 = call ptr @"??BG1@@QEAAAEBUB@@XZ"(ptr %v120)
+  %t25 = call i32 @"?fc@@YAHAEBUB@@@Z"(ptr %t24)
+  %t26 = icmp ne i32 %t25, 10
+  %t27 = zext i1 %t26 to i32
+  %t28 = add nsw i32 %t23, %t27
+  ret i32 %t28
+}
+
+$"??$by_template@UG1@@@@YAHUG1@@H@Z" = comdat any
+
+define linkonce_odr dso_local i32 @"??$by_template@UG2@@@@YAHUG2@@H@Z"(i8 %a0, i32 %a1) comdat {
+L0:
+  %v120 = alloca [1 x i8], align 1
+  %v121 = alloca i32, align 4
+  %v124 = alloca ptr, align 8
+  %v125 = alloca ptr, align 8
+  store i8 %a0, ptr %v120, align 1
+  store i32 %a1, ptr %v121, align 4
+  %t0 = call ptr @"??BG2@@QEAAAEAUD@@XZ"(ptr %v120)
+  store ptr %t0, ptr %v124, align 8
+  %t1 = call ptr @"??BG2@@QEAAAEBUB@@XZ"(ptr %v120)
+  store ptr %t1, ptr %v125, align 8
+  %t2 = load ptr, ptr %v124, align 8
+  %t3 = load i32, ptr %t2, align 4
+  %t4 = load i32, ptr %v121, align 4
+  %t5 = icmp ne i32 %t3, %t4
+  %t6 = call ptr @"??BG2@@QEAAAEAUD@@XZ"(ptr %v120)
+  %t7 = call i32 @"?f@@YAHAEAUB@@@Z"(ptr %t6)
+  %t8 = load i32, ptr %v121, align 4
+  %t9 = icmp ne i32 %t7, %t8
+  %t10 = zext i1 %t5 to i32
+  %t11 = zext i1 %t9 to i32
+  %t12 = add nsw i32 %t10, %t11
+  %t13 = call ptr @"??BG2@@QEAAAEAUD@@XZ"(ptr %v120)
+  %t14 = load i32, ptr %t13, align 4
+  %t15 = load i32, ptr %v121, align 4
+  %t16 = icmp ne i32 %t14, %t15
+  %t17 = zext i1 %t16 to i32
+  %t18 = add nsw i32 %t12, %t17
+  %t19 = load ptr, ptr %v125, align 8
+  %t20 = load i32, ptr %t19, align 4
+  %t21 = icmp ne i32 %t20, 10
+  %t22 = zext i1 %t21 to i32
+  %t23 = add nsw i32 %t18, %t22
+  %t24 = call ptr @"??BG2@@QEAAAEBUB@@XZ"(ptr %v120)
+  %t25 = call i32 @"?fc@@YAHAEBUB@@@Z"(ptr %t24)
+  %t26 = icmp ne i32 %t25, 10
+  %t27 = zext i1 %t26 to i32
+  %t28 = add nsw i32 %t23, %t27
+  ret i32 %t28
+}
+
+$"??$by_template@UG2@@@@YAHUG2@@H@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0A@@QEAA@UTag@@H@Z"(ptr %this, i8 %a0, i32 %a1) comdat {
 L0:
@@ -923,6 +1084,96 @@ L59:
 
 $"??$all@UE@@@@YAHUE@@@Z" = comdat any
 
+define linkonce_odr dso_local ptr @"??$?BUB@@@G@@QEBAAEAUB@@XZ"(ptr %this) comdat {
+L0:
+  %m0 = alloca [1 x i8], align 1
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load atomic i32, ptr @"?$TSS0@?1???$?BUB@@@G@@QEBAAEAUB@@XZ@4HA" unordered, align 4
+  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = icmp sgt i32 %t0, %t2
+  br i1 %t3, label %L1, label %L3
+L1:
+  call void @_Init_thread_header(ptr @"?$TSS0@?1???$?BUB@@@G@@QEBAAEAUB@@XZ@4HA")
+  %t4 = load atomic i32, ptr @"?$TSS0@?1???$?BUB@@@G@@QEBAAEAUB@@XZ@4HA" unordered, align 4
+  %t5 = icmp eq i32 %t4, -1
+  br i1 %t5, label %L2, label %L3
+L2:
+  %v104 = getelementptr inbounds i8, ptr @"?u@?1???$?BUB@@@G@@QEBAAEAUB@@XZ@4U2@A", i64 0
+  %t6 = load i8, ptr %m0, align 1
+  %t7 = call ptr @"??0B@@QEAA@UTag@@H@Z"(ptr %v104, i8 %t6, i32 77)
+  call void @_Init_thread_footer(ptr @"?$TSS0@?1???$?BUB@@@G@@QEBAAEAUB@@XZ@4HA")
+  br label %L3
+L3:
+  ret ptr @"?u@?1???$?BUB@@@G@@QEBAAEAUB@@XZ@4U2@A"
+}
+
+$"??$?BUB@@@G@@QEBAAEAUB@@XZ" = comdat any
+
+define linkonce_odr dso_local ptr @"??BG@@QEBAAEBUB@@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  ret ptr @"?sb@@3UB@@A"
+}
+
+$"??BG@@QEBAAEBUB@@XZ" = comdat any
+
+define linkonce_odr dso_local ptr @"??$?BUB@@@G1@@QEAAAEAUB@@XZ"(ptr %this) comdat {
+L0:
+  %m0 = alloca [1 x i8], align 1
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load atomic i32, ptr @"?$TSS0@?1???$?BUB@@@G1@@QEAAAEAUB@@XZ@4HA" unordered, align 4
+  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = icmp sgt i32 %t0, %t2
+  br i1 %t3, label %L1, label %L3
+L1:
+  call void @_Init_thread_header(ptr @"?$TSS0@?1???$?BUB@@@G1@@QEAAAEAUB@@XZ@4HA")
+  %t4 = load atomic i32, ptr @"?$TSS0@?1???$?BUB@@@G1@@QEAAAEAUB@@XZ@4HA" unordered, align 4
+  %t5 = icmp eq i32 %t4, -1
+  br i1 %t5, label %L2, label %L3
+L2:
+  %v111 = getelementptr inbounds i8, ptr @"?u@?1???$?BUB@@@G1@@QEAAAEAUB@@XZ@4U2@A", i64 0
+  %t6 = load i8, ptr %m0, align 1
+  %t7 = call ptr @"??0B@@QEAA@UTag@@H@Z"(ptr %v111, i8 %t6, i32 78)
+  call void @_Init_thread_footer(ptr @"?$TSS0@?1???$?BUB@@@G1@@QEAAAEAUB@@XZ@4HA")
+  br label %L3
+L3:
+  ret ptr @"?u@?1???$?BUB@@@G1@@QEAAAEAUB@@XZ@4U2@A"
+}
+
+$"??$?BUB@@@G1@@QEAAAEAUB@@XZ" = comdat any
+
+define linkonce_odr dso_local ptr @"??BG1@@QEAAAEBUB@@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  ret ptr @"?sb@@3UB@@A"
+}
+
+$"??BG1@@QEAAAEBUB@@XZ" = comdat any
+
+define linkonce_odr dso_local ptr @"??BG2@@QEAAAEAUD@@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  ret ptr @"?d9@@3UD@@A"
+}
+
+$"??BG2@@QEAAAEAUD@@XZ" = comdat any
+
+define linkonce_odr dso_local ptr @"??BG2@@QEAAAEBUB@@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  ret ptr @"?sb@@3UB@@A"
+}
+
+$"??BG2@@QEAAAEBUB@@XZ" = comdat any
+
 define linkonce_odr dso_local ptr @"??0M@@QEAA@AEAUA@@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -1004,6 +1255,7 @@ define internal void @"global.init.ordered"() {
 L0:
   call void @"global.init.0"()
   call void @"global.init.1"()
+  call void @"global.init.2"()
   ret void
 }
 
@@ -1026,6 +1278,22 @@ $"?sr@?1???$all@UE@@@@YAHUE@@@Z@4AEAUB@@EA" = comdat any
 $"?$TSS0@?1???$all@UE@@@@YAHUE@@@Z@4HA" = comdat any
 
 @"?$TSS0@?1???$all@UE@@@@YAHUE@@@Z@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+
+$"?u@?1???$?BUB@@@G@@QEBAAEAUB@@XZ@4U2@A" = comdat any
+
+@"?u@?1???$?BUB@@@G@@QEBAAEAUB@@XZ@4U2@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
+
+$"?$TSS0@?1???$?BUB@@@G@@QEBAAEAUB@@XZ@4HA" = comdat any
+
+@"?$TSS0@?1???$?BUB@@@G@@QEBAAEAUB@@XZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+
+$"?u@?1???$?BUB@@@G1@@QEAAAEAUB@@XZ@4U2@A" = comdat any
+
+@"?u@?1???$?BUB@@@G1@@QEAAAEAUB@@XZ@4U2@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
+
+$"?$TSS0@?1???$?BUB@@@G1@@QEAAAEAUB@@XZ@4HA" = comdat any
+
+@"?$TSS0@?1???$?BUB@@@G1@@QEAAAEAUB@@XZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

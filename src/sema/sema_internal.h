@@ -469,6 +469,9 @@ UC_ASSERT_PLAIN_DATA(ConstString);
 // A pointer `v` the evaluator made, given to a pointer of type `to`, that is a variable's
 // address (or an element's or a member's in it): that address, in *out. False if it is not one.
 bool constant_pointer_address(Sema* s, const Value& v, QualType to, ConstString* out);
+// Pointer `v`, the value of the constant expression `node`, moved to the part of its object that the expression's type names where `to` is
+// a pointer to void, which names none. False where that is not known.
+bool constant_pointer_for_void(Sema* s, u32 node, Env env, QualType to, Value* v);
 // The same, with pointers into string literals too: up to `cap` of them in `strings`, their
 // characters copied into `keep`, and *count how many.
 bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count);
@@ -1261,6 +1264,10 @@ QualType string_literal_type(Sema* s, u32 node);
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
 // Whether a declaration of the member function `decl` says [[clang::lifetimebound]] of its object.
 bool expr_says_lifetimebound(Sema* s, u32 decl);
+// Whether a declaration of the function says "__attribute__((overloadable))".
+bool expr_says_overloadable(Sema* s, u32 decl);
+// Whether a parameter of the union `to` takes a value of a member's type ("transparent_union").
+bool union_takes_member(Sema* s, QualType to);
 bool expr_param_says_lifetimebound(Sema* s, u32 decl, u32 index);
 bool expr_says_noreturn(Sema* s, u32 decl);
 bool expr_owner_class(Sema* s, u32 decl);
@@ -1712,7 +1719,7 @@ bool class_converts_to_no_number(Sema* s, QualType cls);
 // The conversion function to a pointer or reference to function whose function takes these arguments, a surrogate call
 // function ([over.call.object]), ranked among all of the class's and its bases' as overload resolution ranks. 0 where
 // there is none or it is not told.
-u32 surrogate_function(Sema* s, const Expr& object, const Expr* args, u32 argc, u32* inst);
+u32 surrogate_function(Sema* s, const Expr& object, const Expr* args, u32 argc, u32* inst, bool* tied = nullptr);
 // The same of those to what converts to a number (a scoped enumeration does not): for a cast to
 // a number.
 u32 class_number_function(Sema* s, QualType cls, bool explicit_too, u32* inst);

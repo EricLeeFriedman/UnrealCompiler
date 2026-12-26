@@ -5889,6 +5889,22 @@ bool converts_by_several(Sema* s, const Expr& value, QualType to) {
     return made.rank == Rank::User && made.user_several;
 }
 
+// Whether a constructor of the class is declared "explicit", or "explicit(...)" which may be.
+static bool has_explicit_constructor(Sema* s, QualType self) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, self);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return true;
+    const u32 scope = p->decls.data[def].own_scope;
+    const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConstructor) : nullptr;
+    for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+        if (p->decls.data[x].scope == scope && has_keyword(s, x, Kw::explicit_)) return true;
+    }
+    return false;
+}
+
 // "a = b" of a class that declares operator= but not its copy or move assignment, or none where a base does: what is weighed
 // is what the class declares and the assignments it is given, a base's being hidden by those, [class.copy.assign]. `*told`
 // is Nothing for any other class, and where that is not told. `operands[0]` is of the class.
@@ -5979,7 +5995,9 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, Assignmen
     *told = templates ? AssignmentTold::All : AssignmentTold::Refusal;
     if (out.kind == Overload::Chosen && out.implicit == kImplicitCopy && deleted != 0) out.kind = Overload::None;
     // (Chosen for an object that two constructors make, neither the better: weighed as any conversion is, and ill-formed then.)
-    if (out.kind == Overload::Chosen && out.implicit != kImplicitNone && canonical_type(s, operands[1].type).kind != TypeKind::Record && class_constructible_from(s, self, operands[1]) == 0) {
+    // (An explicit constructor makes no operand, and is weighed there all the same: not told where the class has one.)
+    if (out.kind == Overload::Chosen && out.implicit != kImplicitNone && canonical_type(s, operands[1].type).kind != TypeKind::Record && !has_explicit_constructor(s, self) &&
+        class_constructible_from(s, self, operands[1]) == 0) {
         out.kind = Overload::None;
     }
     return out;

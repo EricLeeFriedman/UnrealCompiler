@@ -13,6 +13,9 @@ struct ToBase { operator Base(); };
 // Two constructors make the object from a double alike.
 struct Tied { Tied(int); Tied(long); Tied& operator=(const char*); };
 
+// An explicit constructor makes no operand.
+struct Explicit { explicit Explicit(int); Explicit(double); Explicit& operator=(const char*); };
+
 // Two conversion functions, neither the better.
 struct IntOrLong { operator int() const; operator long() const; };
 struct Target { Target& operator=(int); };
@@ -47,5 +50,6 @@ int run() {
     r = r * 2 + At<Undefined*, Number>;
     r = r * 2 + At<int*, Number>;
     r = r * 2 + Assign<Moves&, Other>;
+    r = r * 2 + Assign<Explicit&, long>;
     return r;
 }

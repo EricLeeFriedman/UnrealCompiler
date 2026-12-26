@@ -122,6 +122,7 @@ QualType type_array(Sema* s, QualType element, u64 bound, bool incomplete) {
 QualType without_quals(Sema* s, QualType type, u32 remove) {
     const QualType whole = canonical(s, type);
     const Type t = type_of(s, whole);
+    if (t.kind == TypeKind::DependentArray) return type_dependent_array(s, without_quals(s, t.a, remove), t.b);
     if (t.kind != TypeKind::Array) return whole & ~remove;
     return type_array(s, without_quals(s, t.a, remove), t.b, (t.flags & kTypeIncomplete) != 0);
 }

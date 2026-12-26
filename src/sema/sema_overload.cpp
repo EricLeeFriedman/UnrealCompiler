@@ -6049,6 +6049,7 @@ static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr*
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
         if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;  // (a template names no surrogate)
+        if (explicit_in(s, x, env) > 0) continue;                                  // (nor an explicit one)
         const QualType gives = conversion_target(s, x, env);
         if (gives == 0 || is_unresolved(s, gives)) return false;
         Type g = canonical_type(s, gives);
@@ -6091,7 +6092,31 @@ static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr*
     return true;
 }
 
-u32 surrogate_function(Sema* s, const Expr& object, const Expr* args, u32 argc, u32* inst) {
+// Whether the surrogates of `set`, of which none was chosen, are certainly two of the best: no conversion function
+// hides another (they give different types), none depends on a constraint or the object's value category, and every
+// argument's conversion is a standard one.
+static bool surrogates_tied(const Set* set, const OverloadResult& r) {
+    Sema* s = set->s;
+    if (r.kind == Overload::Chosen || r.why != kWhyAmbiguous || set->list.count < 2) return false;
+    for (u32 i = 0; i < set->list.count; ++i) {
+        const Candidate& c = set->list.data[i];
+        if (c.state != kViable || has_trailing_requires(s, c.decl)) return false;
+        const QualType own = decl_type(s, c.decl, c.inst);
+        if (own == 0 || (canonical_type(s, own).flags & (kTypeRefLValue | kTypeRefRValue))) return false;
+        for (u32 k = 1; k < c.conv_count; ++k) {
+            const Rank rank = c.conv[k].rank;
+            if (rank != Rank::Exact && rank != Rank::Promotion && rank != Rank::Conversion) return false;
+        }
+        const QualType gives = canonical(s, conversion_target(s, c.decl, c.inst));
+        for (u32 j = 0; j < i; ++j) {
+            const Candidate& other = set->list.data[j];
+            if (canonical(s, conversion_target(s, other.decl, other.inst)) == gives) return false;
+        }
+    }
+    return true;
+}
+
+u32 surrogate_function(Sema* s, const Expr& object, const Expr* args, u32 argc, u32* inst, bool* tied) {
     if (object.type == 0 || argc >= kMaxArgs) return 0;
     const Type c = canonical_type(s, object.type);
     if (c.kind != TypeKind::Record) return 0;
@@ -6109,6 +6134,7 @@ u32 surrogate_function(Sema* s, const Expr& object, const Expr* args, u32 argc, 
             found = r.decl;
             *inst = r.inst;
         }
+        if (tied != nullptr) *tied = surrogates_tied(&set, r);
     }
     temp_end(temp);
     return found;

@@ -21381,6 +21381,8 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         return;
     }
     if (typed.type == 0 || canonical(s, typed.type & ~kQualMask) != canonical(s, type & ~kQualMask)) {
+        // (C: an argument for a parameter of a transparent union.)
+        if (typed.type != 0 && s->p->lang_c && union_from_member(e, type, node, to)) return;
         fail(e, "an object made from something that is not one of its class");
         return;
     }

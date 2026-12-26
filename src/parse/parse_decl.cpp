@@ -1726,7 +1726,7 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                 // ("template <typename T> void O<T>::Q::f(T)" where Q is a typedef of a class that is no template's: the
                 // head is the member's own, as clang takes it.)
                 if (p->head_count == 1 && n.template_qualifiers == 1 && n.fixed_qualifiers == 0 && !d->has_template_args && !(p->scopes.data[n.scope].flags & kScopeTemplated) &&
-                    !p->heads.data[p->head_first].empty) {
+                    !p->heads.data[p->head_first].empty && n.name_tok >= 2 && p->toks.data[n.name_tok - 2].kind == Tok::Identifier) {
                     d->template_qualifiers = 0;
                     n.template_qualifiers = 0;
                 }

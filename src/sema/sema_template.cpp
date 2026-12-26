@@ -3185,7 +3185,12 @@ static int constraint_holds(Sema* s, u32 node, Env env, u32 depth) {
     Why why = Why::None;
     if (!eval_truth_node(s, node, env, &v, &why)) {
         // (An expression that cannot be formed with these arguments, "T{} + T{}" of a class with no "operator+", is not satisfied.)
-        return why == Why::Substitution || unevaluated_invalid(s, node, env) ? 0 : -1;
+        if (why == Why::Substitution || unevaluated_invalid(s, node, env)) return 0;
+        // (Nor one with a "decltype" that cannot, of a call with too many arguments.)
+        ++s->judged_operands;
+        const bool told = eval_truth_node(s, node, env, &v, &why);
+        --s->judged_operands;
+        if (!told) return why == Why::Substitution ? 0 : -1;
     }
     return v.bits != 0 ? 1 : 0;
 }
@@ -4440,6 +4445,16 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
 int requires_clause_holds(Sema* s, u32 tok, Env env) { return clause_holds(s, tok, env); }
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst) { return clause_holds(s, trailing_requires(s, fn), Env{inst, fn}); }
 bool has_trailing_requires(const Sema* s, u32 fn) { return trailing_requires(s, fn) != 0; }
+
+// Whether a function template has constraints: a concept for a parameter, or a requires-clause in its head or after its declarator.
+bool function_template_constrained(const Sema* s, u32 tmpl) {
+    const Parser* p = s->p;
+    if (has_requires(s, tmpl) || (p->decls.data[tmpl].target != 0 && has_trailing_requires(s, p->decls.data[tmpl].target))) return true;
+    for (u32 c = p->decls.data[tmpl].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind == DeclKind::TemplateTypeParam && is_constrained_param(s, c)) return true;
+    }
+    return false;
+}
 
 // Whether the tokens from `a` and from `b`, `n` of each, are the same.
 static bool same_tokens(Sema* s, u32 a, u32 b, u32 n) {
@@ -6587,7 +6602,8 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
                 if (!floating_arg(s, value_type, arg_of_value(s, v), &d->slots[i])) return -1;
                 continue;
             } else if (!(canonical_type(s, value_type).kind == TypeKind::Record ? eval_node(s, pd.init, env, &v, &w) : eval_number_node(s, pd.init, env, &v, &w))) {
-                if (w == Why::Substitution || (w != Why::Dependent && never_constant_node(s, pd.init, env, 0) != 0)) return 0;
+                // (Nor is one that needs the whole of a class defined nowhere, "size_t N = sizeof(std::tuple_size<T>)".)
+                if (w == Why::Substitution || w == Why::Incomplete || (w != Why::Dependent && never_constant_node(s, pd.init, env, 0) != 0)) return 0;
                 s->unsure = s->unsure || w == Why::Call;  // (no constant perhaps, "int = deref(P)" of a null P)
                 return -1;
             }
@@ -7656,6 +7672,11 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     QualType made = decl_type(s, fn, inst);
     if (made == 0) return -1;
     if (!is_unresolved(s, made) && !s->p->lang_c && empty_array_made(s, templated_type(s, tmpl, parent), made, 0)) return 0;
+    if (const Type mt = canonical_type(s, made); mt.kind == TypeKind::Function && mt.a != 0 && !is_unresolved(s, mt.a)) {
+        // (No function returns an array or a function, "T f()" with a T that is one.)
+        const TypeKind returned = canonical_type(s, mt.a).kind;
+        if (returned == TypeKind::Array || returned == TypeKind::Function) return 0;
+    }
     if (is_unresolved(s, made)) {
         // (A result the body says, "decltype(auto)", which is not worked out, where the
         // parameters are: the instance takes the call, and is chosen or not by them.)
@@ -9161,9 +9182,9 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
                 return true;
             }
         }
-        // (A call of a function that is not constexpr, "e<d(T{}, T{})>": where a template's
-        // arguments are substituted, they do not fit.)
-        if (env.inst != 0 && w != Why::Dependent && calls_runtime_function(s, *node, env)) w = Why::Substitution;
+        // (A call of a function that is not constexpr, "e<d(T{}, T{})>", or a variable that is no
+        // constant: where a template's arguments are substituted, they do not fit.)
+        if (env.inst != 0 && w != Why::Dependent && (calls_runtime_function(s, *node, env) || never_constant_node(s, *node, env) == kNeverConstant)) w = Why::Substitution;
         *out = dependent_arg(w == Why::None ? Why::Constant : w);
         return true;
     }

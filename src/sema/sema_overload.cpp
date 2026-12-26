@@ -7284,7 +7284,10 @@ int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands,
     if (equal && count == 2) {
         const OverloadResult three = resolve_operator(s, function, kNameOperatorTok + static_cast<u32>(Tok::Spaceship), operands, 2, true);
         const DeclSyntax* written = three.kind == Overload::Chosen && three.decl != 0 ? syntax_or_null(s, three.decl) : nullptr;
-        if (three.kind != Overload::None && (written == nullptr || (written->extra & kSyntaxDefaulted))) return -1;
+        if (three.kind != Overload::None &&
+            (written == nullptr || ((written->extra & kSyntaxDefaulted) && !declares_equality(s, s->p->scopes.data[s->p->decls.data[three.decl].scope].owner)))) {
+            return -1;
+        }
         // (An operator<=> that the class writes itself hides a base's, but not the operator== that base, or the class by another
         // operator<=>, is given.)
         for (u32 i = 0; i < 2; ++i) {
@@ -8356,8 +8359,10 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             break;
         }
         if (ad.scope != scope || ad.kind == DeclKind::FunctionTemplate || (ad.flags & kDeclTemplated)) continue;
+        // (Nor is a base's that a using-declaration names the class's own, "using Base::operator=;", [class.copy.assign]/8.)
+        if (ad.kind == DeclKind::UsingDecl) continue;
         if (ad.kind != DeclKind::Function) {
-            declares_assignment = true;  // a using-declaration: not followed
+            declares_assignment = true;
             break;
         }
         QualType at = decl_type(s, x, env);
@@ -10272,6 +10277,31 @@ bool block_directives_open(Sema* s, u32 from, u32 before) {
     return block_directives(s, from, before, &one, 1) != 0;
 }
 
+// Whether those of `list` are all templates of which none is better than another: each gives its own parameter, "operator T()", bound to the
+// object alike, and none has constraints.
+static bool templates_alike(Sema* s, const ConversionChoice* list, u32 count) {
+    if (count < 2) return false;
+    for (u32 i = 0; i < count; ++i) {
+        const ConversionChoice& one = list[i];
+        const QualType written = one.is_template ? conversion_target(s, one.fn, 0) : 0;
+        if (written == 0 || type_of(s, canonical(s, written)).kind != TypeKind::Param || (qt_quals(canonical(s, written)) & kQualMask) != 0) return false;
+        if (one.flags != list[0].flags || one.cls.decl != list[0].cls.decl || one.cls.inst != list[0].cls.inst) return false;
+        if (function_template_constrained(s, s->p->decls.data[one.fn].parent)) return false;
+    }
+    return true;
+}
+
+// The same for a value of a class: where two such templates make it, no constructor that takes one is told which is meant.
+bool conversion_templates_tied(Sema* s, const Expr& object, QualType to) {
+    if (object.type == 0 || is_unresolved(s, object.type) || canonical_type(s, object.type).kind != TypeKind::Record) return false;
+    Temp temp = temp_begin(&s->scratch);
+    ConversionChoice* list = push_array<ConversionChoice>(&s->scratch, kMostConversions);
+    u32 count = 0;
+    const bool tied = gather_conversions(s, canonical_type(s, object.type), canonical(s, to) & ~kQualMask, true, list, &count) && templates_alike(s, list, count);
+    temp_end(temp);
+    return tied;
+}
+
 // Whether the conversion functions of `object`'s class, at least one of them a template, certainly have no best one for a value of type `to`.
 static bool conversions_with_template_tied(Sema* s, const Expr& object, QualType to, bool direct) {
     Temp temp = temp_begin(&s->scratch);
@@ -10282,7 +10312,8 @@ static bool conversions_with_template_tied(Sema* s, const Expr& object, QualType
     for (u32 i = 0; i < count && known; ++i) templates += list[i].is_template;
     Conv after = {};
     const bool lvalue = object.category == kLvalue;
-    const bool tied = known && templates <= 1 && pick_conversion(s, list, count, object.type, !lvalue, lvalue, canonical(s, to) & ~kQualMask, direct, &known, &after) == ~0u && known;
+    const bool tied = known && templates <= 1 ? pick_conversion(s, list, count, object.type, !lvalue, lvalue, canonical(s, to) & ~kQualMask, direct, &known, &after) == ~0u && known
+                                              : known && templates_alike(s, list, count);
     temp_end(temp);
     return tied;
 }

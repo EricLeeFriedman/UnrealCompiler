@@ -1760,6 +1760,15 @@ static bool eval_constraint(Sema* s, u32 node, Env env, Value* out, Why* why, u3
         }
     }
     if (eval_node(s, node, env, out, &inner)) return true;
+    if (inner != Why::Substitution && env.inst != 0 && s->judged_operands == 0) {
+        // (Not told: once more, with the operands of "decltype" and "sizeof" judged.)
+        Why judged = Why::None;
+        ++s->judged_operands;
+        const bool told = eval_node(s, node, env, out, &judged);
+        --s->judged_operands;
+        if (told) return true;
+        if (judged == Why::Substitution) inner = judged;
+    }
     if (inner == Why::Substitution) {
         *out = bool_value(s, false);
         return true;
@@ -1927,7 +1936,16 @@ int requirement_holds(Eval* e, const Node& r) {
         while (end > n.extra && !tok_is(s, end - 1, Tok::ColonColon)) --end;
     }
     const PpToken& name = tok_at(s, n.tok);
-    if (n.kind != NodeKind::Name || end != n.tok || end <= n.extra + 1 || name.kind != Tok::Identifier || name.reserved != 0) {
+    const bool of_class_or_namespace = n.kind == NodeKind::Name && end == n.tok && end > n.extra + 1 && name.kind == Tok::Identifier && name.reserved == 0;
+    QualType qualifier = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (of_class_or_namespace && !read_qualifier(s, n.extra, end - 1, e->env, &qualifier, &is_namespace, &why)) {
+        if (why == Why::Substitution) return 0;
+        fail(e, why == Why::None ? Why::Constraint : why);
+        return -1;
+    }
+    if (!of_class_or_namespace || is_namespace) {
         // Any other expression: whether the expression typer finds it well-formed with the
         // arguments, as far as that is certain, and for "{ e } -> C" what decltype((e)) is.
         QualType of_expression = 0;
@@ -1940,15 +1958,7 @@ int requirement_holds(Eval* e, const Node& r) {
         fail(e, Why::Constraint);
         return -1;
     }
-    QualType qualifier = 0;
-    bool is_namespace = false;
-    Why why = Why::None;
-    if (!read_qualifier(s, n.extra, end - 1, e->env, &qualifier, &is_namespace, &why)) {
-        if (why == Why::Substitution) return 0;
-        fail(e, why == Why::None ? Why::Constraint : why);
-        return -1;
-    }
-    if (is_namespace || qualifier == 0) {
+    if (qualifier == 0) {
         fail(e, Why::Constraint);
         return -1;
     }
@@ -9402,7 +9412,16 @@ bool names_changing(Sema* s, u32 node, u32 depth, bool in_call) {
     if (node == 0) return false;
     if (depth > 64) return true;
     const Node& n = p->nodes.data[node];
-    if (n.kind == NodeKind::Call || n.kind == NodeKind::Assign || n.kind == NodeKind::Postfix) return true;
+    if (n.kind == NodeKind::Assign || n.kind == NodeKind::Postfix) return true;
+    if (n.kind == NodeKind::Call) {
+        // (One of a constexpr function by its name has a value where its arguments do.)
+        const Node& callee = p->nodes.data[n.first];
+        u32 named = callee.kind == NodeKind::Name ? callee.ref : 0;
+        for (u32 steps = 0; named != 0 && steps < 4 && p->decls.data[named].kind == DeclKind::UsingDecl; ++steps) named = p->decls.data[named].target;
+        const DeclKind kind = named != 0 ? p->decls.data[named].kind : DeclKind::None;
+        const u32 fn = kind == DeclKind::Function ? named : kind == DeclKind::FunctionTemplate ? p->decls.data[named].target : 0;
+        if (fn == 0 || !is_constexpr_function(s, fn)) return true;
+    }
     if (n.kind == NodeKind::Unary && (tok_at(s, n.tok).kind == Tok::PlusPlus || tok_at(s, n.tok).kind == Tok::MinusMinus)) return true;
     if (n.kind == NodeKind::Name && n.ref != 0 && !in_call) {
         const Decl& d = p->decls.data[n.ref];
@@ -10577,6 +10596,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     bool converts = false;  // the one chosen does
     // (One takes an argument by a class's conversion function, or braces, which are not weighed here.)
     bool unweighed = (empty_args | one_args) != 0;
+    bool undecided = false;  // a template whose arguments could not all be told
     bool zero_to_pointer = false;  // one of them takes a number of value 0 as a pointer
     // (Called by its address: that function alone, not others of its name.)
     for (u32 x = found; x != 0 && steps < 256; x = by_address || named_by_types != 0 ? 0 : p->decls.data[x].prev_named, ++steps) {
@@ -10702,6 +10722,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 ++substitution_failed;
                 continue;
             }
+            // (Not told, "template <class T, int N = sizeof(Traits<T>)>" with Traits<T> not defined: overload resolution proper says, below.)
+            undecided = undecided || (all_typed && deduced < 0);
             candidate_inst = deduced == 1 ? made : function_template_inst(s, x, inst, written.data, written.count);
         }
         QualType type = decl_type(s, fn, candidate_inst);
@@ -10954,13 +10976,14 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         fn_type = type;
     }
     temp_end(args_temp);
-    if ((converts || zero_to_pointer || unweighed || take_count > 1) && !by_address) {
+    undecided = undecided && candidates > 1;
+    if ((converts || zero_to_pointer || unweighed || undecided || take_count > 1) && !by_address) {
         u32 fn = 0;
         u32 fn_inst = 0;
         if (take_count <= 16 && call_node != 0 && operator_function(s, call_node, e->env, &fn, &fn_inst, nullptr)) {
             const u32 defined = definition_of(s, fn, fn_inst);
             if (defined != 0) fn = defined;
-            bool taken = unweighed;
+            bool taken = unweighed || undecided;
             for (u32 i = 0; i < take_count; ++i) taken = taken || takes[i] == fn;
             if (!taken) return fail(e, Why::Call);
             if (fn != chosen || ambiguous) {
@@ -10971,7 +10994,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             }
         } else if ((converts && take_count > 1) || zero_to_pointer) {
             return fail(e, Why::Call);
-        } else if (take_count > 1) {
+        } else if (take_count > 1 || undecided) {
             s->unsure = true;  // (chosen by the values alone)
         }
     }
@@ -14291,7 +14314,8 @@ bool calls_runtime_function(Sema* s, u32 node, Env env, u32 depth) {
     if (!operator_function(s, node, env, &fn, &inst, nullptr) || inst != 0 || fn == 0) return false;
     const Decl& d = p->decls.data[fn];
     if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, fn)) return false;
-    if (p->scopes.data[d.scope].kind != ScopeKind::Namespace || syntax_or_null(s, fn) == nullptr) return false;
+    const ScopeKind home = p->scopes.data[d.scope].kind;
+    if ((home != ScopeKind::Namespace && home != ScopeKind::Class) || syntax_or_null(s, fn) == nullptr) return false;
     const u32 defined = definition_of(s, fn, 0);
     return !is_constexpr_function(s, fn) && (defined == 0 || !is_constexpr_function(s, defined));
 }

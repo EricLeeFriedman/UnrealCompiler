@@ -12614,6 +12614,10 @@ static void judge_operands(Typer* t, u32 tok, const OverloadResult& r, const Exp
         else sema_report(s, tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);
         return;
     }
+    // (An operand taken by value is copied, from a volatile one by a constructor that says so.)
+    Expr taken[2] = {};
+    for (u32 i = object; i < count; ++i) taken[i - object] = operands[r.reversed ? count - 1 - i : i];
+    judge_by_value_copies(t, r, taken, count - object);
 }
 
 // A complete class that is no template and made from none: what the errors below can be sure of.
@@ -13098,7 +13102,9 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             note_operator(t, 0, 0, three.why);
             return unknown();
         }
-        const DeclSyntax* tx = three.kind == Overload::Chosen && three.decl != 0 ? syntax_or_null(s, three.decl) : nullptr;
+        // (None beside an operator== that the class declares, one that does not take these operands, [class.compare.default]/4.)
+        const bool gives = three.kind == Overload::Chosen && three.decl != 0 && !declares_equality(s, s->p->scopes.data[s->p->decls.data[three.decl].scope].owner);
+        const DeclSyntax* tx = gives ? syntax_or_null(s, three.decl) : nullptr;
         // (An operator<=> of the class's own, or its base's, that takes the other operand better, "operator<=>(int)" beside the defaulted one, gives no
         // operator==: the one the defaulted gives takes an object made of that operand.)
         for (u32 i = 0; i < count && count == 2 && (tx == nullptr || !(tx->extra & kSyntaxDefaulted)); ++i) {
@@ -13316,6 +13322,19 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
 }
 
 }  // namespace
+
+// Whether the class definition `def` declares an operator==, as a member or a friend: a defaulted operator<=> gives it none then.
+bool declares_equality(Sema* s, u32 def) {
+    const Parser* p = s->p;
+    const u32 equal = kNameOperatorTok + static_cast<u32>(Tok::EqualEqual);
+    if (def == 0 || p->decls.data[def].kind != DeclKind::Class) return false;
+    if (p->names.find((u64{p->decls.data[def].own_scope} << 32) | equal) != nullptr) return true;
+    for (u32 x = p->decls.data[def].first_child; x != 0; x = p->decls.data[x].next) {
+        const Decl& d = p->decls.data[x];
+        if ((d.flags & kDeclFriend) && d.kind == DeclKind::Function && d.name == equal) return true;
+    }
+    return false;
+}
 
 // The nearest class above that of `type` (canonical, no qualifiers) whose operator<=> is defaulted, which gives it an operator==; 0
 // where there is none or an operator== on the way hides it.
@@ -20380,6 +20399,23 @@ static int designated_made(Typer* t, QualType self, u32 first, u32 depth) {
     return all;
 }
 
+static bool is_void_value(Sema* s, QualType type) {
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    return c.kind == TypeKind::Builtin && c.builtin == Builtin::Void;
+}
+
+// Whether the argument `arg` of a call, or one of the pack that it expands, has the type void.
+static bool void_given(Typer* t, u32 arg, u32 depth) {
+    if (t->s->p->nodes.data[arg].kind != NodeKind::Pack) return is_void_value(t->s, type_expr(t, arg, 0).type);
+    Given given = {};
+    if (!given_values(t, arg, depth, &given)) return false;
+    for (u32 i = 0; i < given.count; ++i) {
+        if (is_void_value(t->s, given.values[i].type)) return true;
+    }
+    return false;
+}
+
 // Whether an object of type `made` is made so from the initializers from node `first` on, each of which is valid by itself: 1, 0, or -1
 // where that is not told. Not of references, nor of one value in parentheses for what is no class, which is a cast.
 static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth) {
@@ -20395,6 +20431,9 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
     }
     Given given = {};
     if (!given_values(t, first, depth, &given)) return -1;
+    for (u32 i = 0; i < given.count; ++i) {
+        if (is_void_value(s, given.values[i].type)) return 0;
+    }
     GivenAt in = {&given, 0, braces};
     if (c.kind == TypeKind::Array) {
         if (c.flags & kTypeIncomplete) return given.count == 0 && form == Form::None ? 0 : -1;
@@ -20982,6 +21021,13 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             // (A lambda-expression: well-formed, its object of a class of its own; what calling
             // it takes is the call's to judge, "[]<class U>(const optional<U>&) {}(obj)".)
             return type_expr(t, node, 0).type != 0 ? 1 : -1;
+        case NodeKind::TypeTrait: {
+            // ("{ __is_same(decltype(f(a)), int) };": whatever it says, where each type it is given can be formed.)
+            Value v = {};
+            Why why = Why::None;
+            if (eval_type_trait(s, node, t->env, &v, &why)) return 1;
+            return why == Why::Substitution ? 0 : -1;
+        }
         case NodeKind::Name: {
             Expr e = type_expr(t, node, 0);
             if (t->invalid || names_method_without_object(t, n) || qualified_name_refused(t, n, false, false)) return 0;
@@ -21037,6 +21083,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 int one = expr_valid(t, arg, depth + 1);
                 if (one == 0) return 0;
                 if (one < 0) all = -1;
+                // (Nothing takes an argument of type void, not even "...".)
+                if (one > 0 && void_given(t, arg, depth)) return 0;
             }
             if (all <= 0) return all;
             Expr e = type_expr(t, node, 0);
@@ -31432,7 +31480,20 @@ static void check_static_assert(Sema* s, const StaticAssertNote& note, bool writ
     }
     Value v = {};
     Why why = Why::None;
-    if (!p->lang_c && (names_something(p, note.node, 0) || written_by_hand(s, note.node, 0)) && (!s->unsure || plainly_valued(s, note.node, t.env, 0)) && eval_truth_node(s, note.node, t.env, &v, &why) && v.object == 0 && v.bits == 0 &&
+    s->asked_early = false;
+    s->assert_at = first_token(p, note.node, 0);
+    const bool evaluated = !p->lang_c && (names_something(p, note.node, 0) || written_by_hand(s, note.node, 0)) && eval_truth_node(s, note.node, t.env, &v, &why);
+    if (evaluated && v.object == 0 && v.bits == 0) {
+        // (What is asked may have been worked out before: by the types that are named.)
+        for (u32 tok = s->assert_at; tok < p->tok_ref.count && !tok_is(s, tok, Tok::Semi); ++tok) {
+            const u32 named = p->tok_ref.data[tok];
+            const DeclKind kind = named != 0 ? p->decls.data[named].kind : DeclKind::None;
+            if (kind == DeclKind::Class || kind == DeclKind::Typedef) s->asked_early = s->asked_early || defined_later(s, decl_type(s, named, 0), 0);
+        }
+    }
+    s->assert_at = 0;
+    if (evaluated && !s->asked_early && v.object == 0 && v.bits == 0 &&
+        (!s->unsure || plainly_valued(s, note.node, t.env, 0)) &&
         (p->decls.data[owner].kind != DeclKind::Class || !holds_initialized_class(p, owner) || plainly_valued(s, note.node, t.env, 0)) &&
         (s->trivial_asked.count == 0 || plainly_valued(s, note.node, t.env, 0) || !unusual_copies_asked(s))) {
         sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::StaticAssertFailed);
@@ -31444,9 +31505,13 @@ void check_instance_assert(Sema* s, u32 index, Env env) {
     const u32 node = s->p->static_asserts.data[index].node;
     Value v = {};
     Why why = Why::None;
-    if (eval_truth_node(s, node, env, &v, &why) && v.object == 0 && v.bits == 0) {
+    // (Silent where a guess was made for this one. Those made for others do not count: the instances of a program are many.)
+    const bool unsure_before = s->unsure;
+    s->unsure = false;
+    if (eval_truth_node(s, node, env, &v, &why) && v.object == 0 && v.bits == 0 && !s->unsure) {
         sema_report(s, first_token(s->p, node, 0), DiagSeverity::Error, DiagCode::StaticAssertFailed);
     }
+    s->unsure = s->unsure || unsure_before;
 }
 
 // Whether a variable's declaration needs no whole class: "extern" with no initializer, or a static member that is not inline.

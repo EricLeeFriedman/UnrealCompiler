@@ -8993,6 +8993,9 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
                 return true;
             }
         }
+        // (A call of a function that is not constexpr, "e<d(T{}, T{})>": where a template's
+        // arguments are substituted, they do not fit.)
+        if (env.inst != 0 && w != Why::Dependent && calls_runtime_function(s, *node, env)) w = Why::Substitution;
         *out = dependent_arg(w == Why::None ? Why::Constant : w);
         return true;
     }

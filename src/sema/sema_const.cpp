@@ -13906,6 +13906,29 @@ u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed) {
     return e.never;
 }
 
+bool calls_runtime_function(Sema* s, u32 node, Env env, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 32) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Paren || n.kind == NodeKind::Unary || n.kind == NodeKind::Binary) {
+        for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+            // (Not past "&&" or "||", whose second operand may not be reached.)
+            if (child != n.first && (n.op == static_cast<u16>(Tok::AmpAmp) || n.op == static_cast<u16>(Tok::PipePipe))) break;
+            if (calls_runtime_function(s, child, env, depth + 1)) return true;
+        }
+        return false;
+    }
+    if (n.kind != NodeKind::Call) return false;
+    u32 fn = 0;
+    u32 inst = 0;
+    if (!operator_function(s, node, env, &fn, &inst, nullptr) || inst != 0 || fn == 0) return false;
+    const Decl& d = p->decls.data[fn];
+    if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, fn)) return false;
+    if (p->scopes.data[d.scope].kind != ScopeKind::Namespace || syntax_or_null(s, fn) == nullptr) return false;
+    const u32 defined = definition_of(s, fn, 0);
+    return !is_constexpr_function(s, fn) && (defined == 0 || !is_constexpr_function(s, defined));
+}
+
 bool eval_number_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     if (!eval_node(s, node, env, out, why)) return false;
     if (!is_record_value(s, *out)) return true;

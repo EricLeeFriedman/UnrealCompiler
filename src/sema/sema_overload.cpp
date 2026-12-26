@@ -228,7 +228,9 @@ int compare_conv(const Conv& a, const Conv& b) {
         // lvalue reference bound to a function beats an rvalue reference bound to it
         // ([over.ics.rank]/3.2.4: Forward<F&>'s "T& Forward(T&)" for a function F).
         // (Neither's the implicit object parameter of a member with no ref-qualifier, [over.ics.rank]/3.2.3.)
-        if (a.rref != b.rref && !a.implicit_object && !b.implicit_object) return a.rref != (a.function && b.function) ? -1 : 1;
+        if (a.rref != b.rref && !a.implicit_object && !b.implicit_object &&
+            // (Nor is a function bound itself told from the pointer it becomes, where the reference to the function is the rvalue one.)
+            !(a.rref ? a.function && !b.function : b.function && !a.function)) return a.rref != (a.function && b.function) ? -1 : 1;
         // (Of references to one type but for these: an array itself and the pointer it becomes are not.)
         // (Nor an array and something else that one list makes, but for the one initializer itself: by the qualifiers of the elements then.)
         const bool alike = (a.rank != Rank::Exact || a.ref_made == b.ref_made) &&
@@ -241,7 +243,8 @@ int compare_conv(const Conv& a, const Conv& b) {
     // Two qualification conversions of one pointer: the one to the less qualified pointee, if
     // the other's qualifiers include all of its own ([over.ics.rank]/3.2.5): "At<T>*" to
     // "const At<T>*" before to "const volatile At<T>*".
-    if (a.qualifies && a.pointee_told && b.pointee_told && a.pointee_quals != b.pointee_quals) {
+    // (Not of a reference bound to the pointer itself, "const int* const&", and a pointer made of its value: as clang has it.)
+    if (a.qualifies && a.pointee_told && b.pointee_told && a.pointee_quals != b.pointee_quals && (a.is_ref && !a.ref_made) == (b.is_ref && !b.ref_made)) {
         if ((a.pointee_quals | b.pointee_quals) == b.pointee_quals) return -1;
         if ((a.pointee_quals | b.pointee_quals) == a.pointee_quals) return 1;
     }
@@ -2294,7 +2297,8 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
             note_user_function(&c, told, after);
         }
         c.is_ref = true;
-        c.ref_made = true;
+        // (A "const int* const&" is bound to an "int*" itself.)
+        c.ref_made = !(c.rank == Rank::Exact && c.qualifies && arg.category != kPrvalue && (ft.kind == TypeKind::Pointer || ft.kind == TypeKind::MemberPointer));
         c.ref_quals = static_cast<u8>(tq);
         c.perfect = false;
         if (c.rank == Rank::User && c.user_fn == 0 && ft.kind == TypeKind::Record && depth <= 4) {
@@ -5641,12 +5645,34 @@ static bool converted_alike(const Candidate& a, const Candidate& b);
 static bool made_apart(Sema* s, const Candidate& a, u32 i, const Candidate& b, u32 j);
 static QualType converted_to(Sema* s, const Candidate& c, u32 i);
 
+// compare_conv of two standard conversions of one rank, `i` of `a` and `j` of `b`: the qualifiers of what references are bound to tell only
+// two references to one type apart, [over.ics.rank]/3.2.6 (not "const V&" and "B&" for an object derived from both, nor "int (&)[]" and
+// "const int (&)[3]"), and those a pointer adds only two similar pointers, 3.2.1 and 3.2.5 (not "const V*" and "B*").
+static int compare_standard(Sema* s, const Candidate& a, u32 i, const Candidate& b, u32 j) {
+    const Conv& x = a.conv[i];
+    const Conv& y = b.conv[j];
+    // (What a list in braces makes: compare_conv.)
+    const bool references = x.is_ref && y.is_ref && x.ref_quals != y.ref_quals && x.list_array_count == 0 && y.list_array_count == 0;
+    const bool pointers = x.rank == Rank::Conversion && (x.qualifies != y.qualifies || (x.qualifies && x.pointee_quals != y.pointee_quals));
+    if ((!references && !pointers) || x.implicit_object || y.implicit_object) return compare_conv(x, y);
+    const QualType one = converted_to(s, a, i);
+    const QualType other = converted_to(s, b, j);
+    if (one == 0 || other == 0 || one == other || is_unresolved(s, one) || is_unresolved(s, other)) return compare_conv(x, y);
+    Conv alike = y;
+    if (references && without_quals(s, one, kQualMask) != without_quals(s, other, kQualMask)) alike.ref_quals = x.ref_quals;
+    if (pointers && !similar_types(s, one, other)) {
+        alike.qualifies = x.qualifies;
+        alike.pointee_told = false;
+    }
+    return compare_conv(x, alike);
+}
+
 // compare_conv of conversion `i` of `a` and `j` of `b`: two that make objects by different functions are not told by how the references
 // bind them, "f(A&&)" by a constructor of A beside "f(const B&)" by one of B.
 static int compare_conversions(Sema* s, const Candidate& a, u32 i, const Candidate& b, u32 j) {
     const Conv& x = a.conv[i];
     const Conv& y = b.conv[j];
-    const int order = compare_conv(x, y);
+    const int order = x.rank == y.rank && x.rank <= Rank::Conversion ? compare_standard(s, a, i, b, j) : compare_conv(x, y);
     if (x.rank == Rank::User && y.rank == Rank::User && x.user_fn != 0 && x.user_fn == y.user_fn && x.user_fn != ~0u && s->p->decls.data[s->p->decls.data[x.user_fn].parent].kind == DeclKind::FunctionTemplate) {
         // (A template made for two types is two functions.)
         const QualType one = converted_to(s, a, i);
@@ -5921,7 +5947,7 @@ static bool templates_tied(Sema* s, const Candidate& a, const Candidate& b) {
                 pack_order(s, a, b) == 0;
     for (u32 i = object_compared(a, b) ? 0 : 1; i < a.conv_count && tied; ++i) {
         const Rank rank = a.conv[i].rank;
-        tied = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion || rank == Rank::Ellipsis) && !a.conv[i].list_not_judged && compare_conv(a.conv[i], b.conv[i]) == 0;
+        tied = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion || rank == Rank::Ellipsis) && !a.conv[i].list_not_judged && compare_conversions(s, a, i, b, i) == 0;
     }
     if (!tied || (of_instance && (!names_own_parameters_alone(s, a.tmpl, given) || !names_own_parameters_alone(s, b.tmpl, given)))) return false;
     if (a.has_object != b.has_object) return member_and_free_apart(s, a, b);
@@ -5970,7 +5996,7 @@ static bool made_alike(Sema* s, const Candidate& a, const Candidate& b, u32 i) {
 // Whether each of two functions is better for a different argument, "f(T&, const U&)" and "f(const T&, U&)" of two ints, or
 // "f(void*, int)" and "f(T*, long)": the conversions decide before whether one is a template, or the more specialized, is asked,
 // [over.match.best]/2.
-static bool better_crosswise(const Candidate& a, const Candidate& b) {
+static bool better_crosswise(Sema* s, const Candidate& a, const Candidate& b) {
     if (a.reversed || b.reversed || a.has_object != b.has_object || a.maybe_hidden || b.maybe_hidden) return false;
     if (a.implicit != kImplicitNone || b.implicit != kImplicitNone || a.conv_count != b.conv_count) return false;
     bool a_better = false;
@@ -5981,7 +6007,7 @@ static bool better_crosswise(const Candidate& a, const Candidate& b) {
         const Rank low = min_of(a.conv[i].rank, b.conv[i].rank);
         const Rank high = max_of(a.conv[i].rank, b.conv[i].rank);
         if (low == Rank::Unknown || high == Rank::Unknown || (low == Rank::User && high == Rank::User) || a.conv[i].list_not_judged || b.conv[i].list_not_judged) return false;
-        const int order = compare_conv(a.conv[i], b.conv[i]);
+        const int order = compare_conversions(s, a, i, b, i);
         a_better = a_better || order < 0;
         b_better = b_better || order > 0;
     }
@@ -6027,7 +6053,7 @@ static bool surely_tied(Sema* s, const Candidate& a, const Candidate& b) {
     const auto given = [](const Candidate& c) {
         return (c.implicit == kImplicitCopy || c.implicit == kImplicitMove) && c.conv_count == 1 && c.conv[0].rank == Rank::User && c.conv[0].user_several;
     };
-    return compare_candidates(s, a, b) == 0 && ((given(a) && given(b)) || templates_tied(s, a, b) || functions_tied(s, a, b) || function_and_maker_tied(s, a, b) || better_crosswise(a, b));
+    return compare_candidates(s, a, b) == 0 && ((given(a) && given(b)) || templates_tied(s, a, b) || functions_tied(s, a, b) || function_and_maker_tied(s, a, b) || better_crosswise(s, a, b));
 }
 
 OverloadResult choose(Set* set) {
@@ -6696,7 +6722,7 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
                 Candidate as_any = given;
                 as_any.implicit = kImplicitNone;
                 ++pairs;
-                all = all && d.state == kViable && given.state == kViable && better_crosswise(d, as_any);
+                all = all && d.state == kViable && given.state == kViable && better_crosswise(s, d, as_any);
             }
         }
         if (pairs != 0 && all) out.surely_ambiguous = true;

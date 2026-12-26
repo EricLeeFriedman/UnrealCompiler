@@ -1906,11 +1906,10 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                     }
                     if (slot >= 0 && !bind_slot(d, slot, bound)) return false;
                 }
-            } else if (at.flags & kTypeNoexceptParam) {
-                return false;
             }
-            // (A pattern that does not throw takes only a function type that does not; one that may, either.)
-            if ((pt.flags & kTypeNoexcept) && !(at.flags & kTypeNoexcept)) return false;
+            // (A pattern that does not throw takes only a function type that does not; one that may, either. One of a template it is
+            // compared with, "noexcept(Z)", is taken by both, as clang has it.)
+            if ((pt.flags & kTypeNoexcept) && !(at.flags & (kTypeNoexcept | kTypeNoexceptParam))) return false;
             // (The calling convention is part of the type: "R __vectorcall(A...)" and "R(A...)".)
             if ((pt.flags ^ at.flags) & kTypeVectorcall) return false;
             if (!deduce_type(d, pt.a, at.a, depth + 1)) return false;
@@ -5440,8 +5439,9 @@ static bool type_deducible_from(Sema* s, u32 general, QualType general_type, Qua
         if (ft.kind == TypeKind::PackExpansion) return false;
         if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) pattern = canonical(s, pt.a);
         if (ft.kind == TypeKind::LValueRef || ft.kind == TypeKind::RValueRef) from = canonical(s, ft.a);
-        pattern &= ~kQualMask;
-        from &= ~kQualMask;
+        // (An array's qualifiers are its elements': "const T[N]" and "T[3]".)
+        pattern = without_quals(s, pattern, kQualMask);
+        from = without_quals(s, from, kQualMask);
         if (!is_unresolved(s, pattern)) {
             if (pattern != from) return false;
             continue;
@@ -5521,8 +5521,12 @@ static int type_reference_order(Sema* s, QualType a, QualType b, u32 argc, bool 
             }
             continue;
         }
-        u32 aq = canonical(s, ap.a) & kQualMask;
-        u32 bq = canonical(s, bp.a) & kQualMask;
+        const auto quals_of = [&](QualType type) {
+            while (type_of(s, type).kind == TypeKind::Array || type_of(s, type).kind == TypeKind::DependentArray) type = canonical(s, type_of(s, type).a);
+            return qt_quals(type);
+        };
+        const u32 aq = quals_of(canonical(s, ap.a));
+        const u32 bq = quals_of(canonical(s, bp.a));
         if (aq == bq) continue;
         if ((aq & bq) == aq) {
             a_fewer = true;

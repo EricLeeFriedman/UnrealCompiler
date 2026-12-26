@@ -30064,17 +30064,19 @@ static void capture_constructed(Emit* e, u32 lambda, QualType type, u32 init, bo
     if (ft.kind == TypeKind::Function && ft.c != 0 && is_reference(s, s->type_lists.data[ft.b])) capture_places(e, lambda, init, first, depth);
 }
 
-// Whether the lambda at `lambda` takes "auto" or has a template parameter list.
-static bool lambda_is_template(Emit* e, u32 lambda) {
-    Sema* s = e->s;
+// Whether the lambda at `lambda` takes "auto" or has a template parameter list. (By what is
+// written: asking for the types here would keep them, as they are in no call.)
+static bool lambda_is_template(const Sema* s, u32 lambda) {
     const Parser* p = s->p;
     const Node& n = p->nodes.data[lambda];
     const u32 less = skip_group(s, n.tok, p->toks.count);
     if (less < p->toks.count && tok_is(s, less, Tok::Less)) return true;
     u32 param = n.ref;
     for (u32 i = 0; param != 0 && i < n.op; param = p->decls.data[param].next, ++i) {
-        const QualType type = declared_type(e, param);
-        if (type == 0 || is_unresolved(s, type)) return true;
+        const DeclSyntax* sx = syntax_or_null(s, param);
+        for (u32 tok = sx != nullptr ? sx->spec_first : 0; tok != 0 && tok < sx->decl_end; ++tok) {
+            if (kw_at(s, tok) == Kw::auto_) return true;
+        }
     }
     return false;
 }
@@ -30083,47 +30085,56 @@ static bool lambda_is_template(Emit* e, u32 lambda) {
 // of it and those inside it gone through that is such a one, or 0.
 static u32 scans_template(Emit* e, u32 lambda) {
     const Parser* p = e->s->p;
-    if (lambda_is_template(e, lambda)) return p->nodes.data[lambda].tok;
+    if (lambda_is_template(e->s, lambda)) return p->nodes.data[lambda].tok;
     for (u32 i = 0; i < e->scanned_count; ++i) {
-        if (lambda_is_template(e, e->scanned[i])) return p->nodes.data[e->scanned[i]].tok;
+        if (lambda_is_template(e->s, e->scanned[i])) return p->nodes.data[e->scanned[i]].tok;
     }
     return 0;
 }
 
 static bool is_statement(NodeKind kind) { return kind >= NodeKind::Compound && kind <= NodeKind::Body; }
 
-// While the captures of the lambda at `lambda` are looked for: whether what the tokens from
-// `tok` to `end` (0: to the end of an expression) say depends on the parameters of it or of one
-// inside it that is gone through. Clang decides what a lambda captures where it is written, and
-// a constant read there, "[=](auto q) { return q + k; }", may yet turn out to be used as an object.
-static bool scanned_depends(Emit* e, u32 lambda, u32 tok, u32 end) {
-    Sema* s = e->s;
+// Whether what the tokens from `tok` to `end` (0: to the end of an expression) say depends on the
+// parameters of the lambda that begins at token `from`, or of one inside it.
+static bool tokens_depend(const Sema* s, u32 from, u32 tok, u32 end, u32 depth) {
     const Parser* p = s->p;
-    const u32 from = scans_template(e, lambda);
-    if (from == 0) return false;
+    if (depth > 16) return true;
     u32 open = 0;
     for (; tok < (end != 0 ? end : p->toks.count); ++tok) {
         const Tok kind = tok_at(s, tok).kind;
         if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) {
             // (A lambda's class is a dependent one there.)
             const Tok before = tok_at(s, tok - 1).kind;
-            if (kind == Tok::LSquare && before != Tok::Identifier && before != Tok::RSquare && before != Tok::RParen && !tok_is(s, tok + 1, Tok::LSquare) && before != Tok::LSquare) return true;
+            if (kind == Tok::LSquare && before != Tok::Identifier && before != Tok::RSquare && before != Tok::RParen && before != Tok::LSquare && !tok_is(s, tok + 1, Tok::LSquare)) return true;
             ++open;
         } else if (kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare) {
             if (open == 0) break;
             --open;
-        } else if (open == 0 && kind == Tok::Semi) {
+        } else if (kind == Tok::Semi && open == 0) {
             break;
         }
         const u32 decl = kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
         if (decl == 0 || p->decls.data[decl].tok < from) continue;
         const Decl& d = p->decls.data[decl];
-        if (d.kind == DeclKind::TemplateTypeParam || d.kind == DeclKind::TemplateValueParam || d.kind == DeclKind::TemplateTemplateParam) return true;
-        if (d.kind != DeclKind::Var && d.kind != DeclKind::Param && d.kind != DeclKind::Binding) continue;
-        const QualType type = declared_type(e, decl);
-        if (type == 0 || is_unresolved(s, type)) return true;
+        // (Of a variable, by its type, or by what it is made from.)
+        if (d.kind != DeclKind::Var && d.kind != DeclKind::Param) return true;
+        const DeclSyntax* sx = syntax_or_null(s, decl);
+        if (sx == nullptr || sx->spec_first == 0) return true;
+        for (u32 at = sx->spec_first; at < sx->decl_end; ++at) {
+            if (kw_at(s, at) == Kw::auto_ && (d.kind == DeclKind::Param || d.init == 0 || tokens_depend(s, from, first_token(p, d.init, 0), 0, depth + 1))) return true;
+        }
+        if (tokens_depend(s, from, sx->spec_first, d.tok, depth + 1)) return true;
     }
     return false;
+}
+
+// While the captures of the lambda at `lambda` are looked for: whether those tokens depend on
+// the parameters of it or of one inside it that is gone through. Clang decides what a lambda
+// captures where it is written, and a constant read there, "[=](auto q) { return q + k; }", may
+// yet turn out to be used as an object.
+static bool scanned_depends(Emit* e, u32 lambda, u32 tok, u32 end) {
+    const u32 from = scans_template(e, lambda);
+    return from != 0 && tokens_depend(e->s, from, tok, end, 0);
 }
 
 // The variables the lambda at `lambda` names from around it, found in its body (and in the

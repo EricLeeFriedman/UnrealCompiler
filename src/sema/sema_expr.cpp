@@ -6279,9 +6279,25 @@ static void report_deprecated_use(Typer* t, u32 tok, u32 decl) {
 }
 
 
+// What decl_is_deprecated said of the classes last asked about: most declarations are of a few, and it reads their tokens.
+struct DeprecatedClasses {
+    u32 cls[256];
+    u8 deprecated[256];
+};
+UC_ASSERT_PLAIN_DATA(DeprecatedClasses);
+
+static bool class_is_deprecated(Sema* s, DeprecatedClasses* known, u32 cls) {
+    const u32 at = cls & 255;
+    if (known->cls[at] != cls) {
+        known->cls[at] = cls;
+        known->deprecated[at] = decl_is_deprecated(s, cls);
+    }
+    return known->deprecated[at] != 0;
+}
+
 // "Old o;", "void f(Old*);", "Old* f();" and "typedef Old T;" where the class is marked deprecated, written where
 // nothing marked so holds it.
-static void check_deprecated_class_written(Sema* s, u32 decl) {
+static void check_deprecated_class_written(Sema* s, DeprecatedClasses* known, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (!(s->options.warnings & kWarnDeprecatedDeclarations) || (d.kind != DeclKind::Var && d.kind != DeclKind::Param && d.kind != DeclKind::Field && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef)) return;
@@ -6295,7 +6311,7 @@ static void check_deprecated_class_written(Sema* s, u32 decl) {
     }
     if (type == 0 || is_unresolved(s, type)) return;
     const Type object = canonical_type(s, type);
-    if (object.kind != TypeKind::Record || object.a == 0 || object.a >= p->decls.count || object.d != 0 || !decl_is_deprecated(s, object.a)) return;
+    if (object.kind != TypeKind::Record || object.a == 0 || object.a >= p->decls.count || object.d != 0 || !class_is_deprecated(s, known, object.a)) return;
     // (clang says it where the class's name is written, and of a typedef of it where that is written.)
     const DeclSyntax* x = syntax_or_null(s, decl);
     if (x == nullptr) return;
@@ -32320,7 +32336,8 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     }
     if (s->options.warnings & kWarnDeprecatedDeclarations) {
         // (After what tells of variables declared again: it asks for a declaration's type, which a wrong typedef changes.)
-        for (u32 decl : checked.decls) check_deprecated_class_written(s, decl);
+        DeprecatedClasses known = {};
+        for (u32 decl : checked.decls) check_deprecated_class_written(s, &known, decl);
     }
     if (s->options.warnings & kWarnDeprecated) {
         for (u32 decl : checked.decls) check_deprecated_copy(s, decl);

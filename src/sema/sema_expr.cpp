@@ -2659,6 +2659,7 @@ namespace {
 static Expr list_argument(Typer* t, u32 node, u32 depth);
 static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr* args, const u32* list_nodes, u32 listed, u32 depth);
 }  // namespace
+static OverloadResult constructor_of_args(Typer* t, QualType type, u32 list, const Expr* args, u32 argc, bool copy_init, bool braces, u32 depth);
 
 // "T{a, b}" with a class template T: the arguments a constructor that takes a
 // std::initializer_list deduces from the list, its elements all of one type (or each known,
@@ -20312,6 +20313,37 @@ Expr unevaluated_expr(Sema* s, u32 node, Env env, bool* invalid) {
     --s->unevaluated;
     if (t.invalid) *invalid = true;
     return e.type == 0 || is_unresolved(s, e.type) ? Expr{} : e;
+}
+
+Expr list_expr(Sema* s, u32 node, Env env) {
+    Typer t = {};
+    if (!unevaluated_typer(s, node, env, &t)) return Expr{};
+    ++s->unevaluated;
+    const Expr list = list_argument(&t, node, 0);
+    --s->unevaluated;
+    return t.invalid ? Expr{} : list;
+}
+
+OverloadResult braced_constructor(Sema* s, QualType cls, u32 list, Env env) {
+    const Parser* p = s->p;
+    OverloadResult out = {};
+    Typer t = {};
+    if (!unevaluated_typer(s, list, env, &t)) return out;
+    Temp temp = temp_begin(&s->scratch);
+    Expr* args = push_array<Expr>(&s->scratch, kMaxCallArgs);
+    u32 argc = 0;
+    bool told = true;
+    ++s->unevaluated;
+    for (u32 item = p->nodes.data[list].first; item != 0 && told; item = p->nodes.data[item].next, ++argc) {
+        told = argc < kMaxCallArgs && p->nodes.data[item].kind != NodeKind::Pack;
+        if (!told) break;
+        args[argc] = p->nodes.data[item].kind == NodeKind::InitList ? list_argument(&t, item, 1) : type_expr(&t, item, 1);
+        told = args[argc].type != 0 && !is_unresolved(s, args[argc].type);
+    }
+    if (told && !t.invalid) out = constructor_of_args(&t, cls, list, args, argc, false, true, 0);
+    --s->unevaluated;
+    temp_end(temp);
+    return out;
 }
 
 void note_lambda_site(Sema* s, u32 node, Env env) {

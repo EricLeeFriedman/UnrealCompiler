@@ -1469,6 +1469,10 @@ OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 
 // Of the constructors `cls` declares from a std::initializer_list alone, the best for `list`, all that is written in
 // braces, [over.match.list]. Chosen, None where none takes it, or Unknown.
 OverloadResult best_list_constructor(Sema* s, QualType cls, const Expr& list, bool copy_init);
+// The braces at `list`, no operand of anything evaluated, as an argument of a call. No type where that is not told.
+Expr list_expr(Sema* s, u32 list, Env env);
+// The constructor of `cls` that "cls{...}" with the braces at `list` calls. Not Chosen where that is not told.
+OverloadResult braced_constructor(Sema* s, QualType cls, u32 list, Env env);
 // resolve_constructor, but with `sure`, Overload::None only where the class's constructors were
 // all seen and none can take the arguments: an answer, not a gap.
 OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure);

@@ -1770,6 +1770,12 @@ static Answer layout_compatible(Sema* s, QualType a, QualType b, Why* why, u32 d
 // reference to such an object, one the class cannot be copied or moved from: then none is made. (`direct`: "T x(v)", for which an
 // explicit constructor or conversion function may be chosen too.)
 static bool converted_object_not_copied(Sema* s, QualType cls, QualType from, bool direct, Why* why) {
+    // (An object of a derived class has one: no function converts it to that, [class.conv.fct]/4.)
+    const Type fc = canonical_type(s, from);
+    const Type object = fc.kind == TypeKind::LValueRef || fc.kind == TypeKind::RValueRef ? canonical_type(s, fc.a) : fc;
+    const Type wanted = canonical_type(s, cls);
+    bool derived = false;
+    if (object.kind == TypeKind::Record && is_base_of(s, Entity{wanted.a, wanted.d}, Entity{object.a, object.d}, &derived, why, 0) && derived) return false;
     u32 converter_inst = 0;
     const u32 converter = class_conversion_to(s, from, cls, &converter_inst, direct);
     const QualType gives = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
@@ -4125,10 +4131,14 @@ bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args
         // (An xvalue is moved, not copied: the class's constructors say.)
         bool impossible = (args[i].category != kXvalue && class_copy_deleted_by_members(s, pc.a, pc.d) && !copied_from_non_const(s, param & ~kQualMask, args[i])) || class_constructible_from(s, object, args[i]) == 0;
         // (That is direct-initialization: an explicit constructor may be the one that cannot make it, and is none here.)
-        if (impossible && !of_itself && args[i].category == kLvalue) {
+        if (impossible && !of_itself) {
             const OverloadResult copied = resolve_constructor(s, object, &args[i], 1, true, false);
             const OverloadResult direct = resolve_constructor(s, object, &args[i], 1, false, false);
-            impossible = copied.kind != Overload::Chosen || direct.kind != Overload::Chosen || (copied.decl == direct.decl && copied.inst == direct.inst) || by_value_copy_impossible(s, copied, &args[i], 1, user);
+            // (Nor is a class's deleted copy what makes it where another constructor takes the object by reference.)
+            const QualType maker = copied.kind == Overload::Chosen && copied.implicit == kImplicitNone && copied.decl != 0 ? decl_type(s, copied.decl, copied.inst) : 0;
+            const Type mt = maker != 0 && !is_unresolved(s, maker) ? canonical_type(s, maker) : Type{};
+            const TypeKind taken = mt.kind == TypeKind::Function && mt.c != 0 ? type_of(s, canonical(s, s->type_lists.data[mt.b])).kind : TypeKind::None;
+            impossible = copied.kind != Overload::Chosen || direct.kind != Overload::Chosen || (taken == TypeKind::LValueRef || taken == TypeKind::RValueRef ? chosen_unusable(s, copied.decl, object) : copied.decl == direct.decl && copied.inst == direct.inst) || by_value_copy_impossible(s, copied, &args[i], 1, user);
         }
         // (A parameter is copy-initialized: not by an explicit copy constructor.)
         if (!impossible && args[i].category == kLvalue) {
@@ -5266,6 +5276,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                             // as that function is declared, "strong_ordering::operator
                             // weak_ordering() const noexcept".)
                             if (converter_fn == 0 && chosen.kind == Overload::Chosen && plain.kind == TypeKind::Record && (plain.a != c0.a || plain.d != c0.d) &&
+                                !derived_from(s, plain, c0) &&
                                 (chosen.implicit != kImplicitNone || (chosen.decl != 0 && takes_own_class(s, chosen.decl, canonical(s, t0) & ~kQualMask, chosen.inst)))) {
                                 // (Or the copy or move it has or is given, of what the other class's conversion function makes.)
                                 converter_fn = class_conversion_to(s, canonical(s, source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? source.a : types[1]),

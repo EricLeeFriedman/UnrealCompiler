@@ -479,16 +479,25 @@ bool has_designator(const Parser* p, u32 list) {
     return false;
 }
 
-// Whether `list` has a chain of designators, ".a.b" or "[2].x", in C++ (clang's extension).
-bool has_chain(const Parser* p, u32 list) {
-    for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next) {
-        NodeKind kind = p->nodes.data[item].kind;
-        if (kind == NodeKind::Designator) {
-            for (u32 child = p->nodes.data[item].first; child != 0; child = p->nodes.data[child].next) {
-                if (p->nodes.data[child].kind == NodeKind::Designator) return true;
-            }
+// Whether a C++ list has what is read as C reads it: a chain of designators, GNU's range, or an
+// element written after one that comes later ("{ [5] = 1, [2] = 3 }").
+bool has_c_designators(CInit* c, u32 list) {
+    const Parser* p = c->s->p;
+    u32 least = 0;
+    for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next, ++least) {
+        const Node& n = p->nodes.data[item];
+        if (n.kind == NodeKind::InitList && has_c_designators(c, item)) return true;
+        if (n.kind != NodeKind::Designator) continue;
+        if (n.op == 1) return true;
+        for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+            const NodeKind kind = p->nodes.data[child].kind;
+            if (kind == NodeKind::Designator || (kind == NodeKind::InitList && has_c_designators(c, child))) return true;
         }
-        if (kind == NodeKind::InitList && has_chain(p, item)) return true;
+        u32 index = 0;
+        if (n.first != n.last && index_of(c, n.first, &index)) {
+            if (index < least) return true;
+            least = index;
+        }
     }
     return false;
 }
@@ -509,15 +518,20 @@ bool elides_braces(Sema* s, u32 list, QualType type) {
 }
 
 // Whether rewrite_list has something to do for `list`.
-bool needs_rewrite(Sema* s, u32 list, QualType type) {
-    if (!s->p->lang_c) return has_chain(s->p, list);
+bool needs_rewrite(Sema* s, u32 list, QualType type, Env env) {
+    if (!s->p->lang_c) {
+        CInit c = {};
+        c.s = s;
+        c.env = env;
+        return has_c_designators(&c, list);
+    }
     return has_designator(s->p, list) || elides_braces(s, list, type);
 }
 
 // Rewrites `list`, the initializer of an object of `type`, if it has designators.
 void rewrite_list(Sema* s, u32 list, QualType type, Env env) {
     Parser* p = s->p;
-    if (list == 0 || p->nodes.data[list].kind != NodeKind::InitList || !needs_rewrite(s, list, type)) return;
+    if (list == 0 || p->nodes.data[list].kind != NodeKind::InitList || !needs_rewrite(s, list, type, env)) return;
     if (type == 0 || is_unresolved(s, type) || !is_aggregate(s, type)) return;
     CInit c = {};
     c.s = s;
@@ -555,7 +569,7 @@ void c_designated_inits(Sema* s) {
         if (p->lang_c) {
             if (u32 list = literal_list(s, d.init, type, Env{0, decl})) p->decls.data[decl].init = list;
         }
-        if (p->nodes.data[p->decls.data[decl].init].kind != NodeKind::InitList || !needs_rewrite(s, p->decls.data[decl].init, type)) continue;
+        if (p->nodes.data[p->decls.data[decl].init].kind != NodeKind::InitList || !needs_rewrite(s, p->decls.data[decl].init, type, Env{0, decl})) continue;
         rewrite_list(s, p->decls.data[decl].init, type, Env{0, decl});
     }
     // "(T){...}": the type is written in the node before the list. Each is read where it is

@@ -1403,6 +1403,7 @@ bool bind_slot(Deduction* d, int slot, const TArg& arg) {
 bool deduce_arg(Deduction* d, const TArg& pattern, const TArg& arg);
 bool deduce_list(Deduction* d, const TArg* pattern, u32 np, const TArg* args, u32 na);
 bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth);
+bool type_is_told(Sema* s, QualType type, u32 depth);
 
 // Whether template `tmpl`'s parameter `param`, its `index`th, has a default argument on any of the template's declarations.
 static bool param_has_default(Sema* s, u32 tmpl, u32 param, u32 index) {
@@ -1750,12 +1751,18 @@ static bool value_param_from(Sema* s, u32 param, u32 given, u32 place) {
 // Whether value parameter `param` takes `arg`, an argument of a template-id that is for the parameter `given` of its template: of the
 // type the value has where `given` is "auto", or else of the type of `given`. (An address keeps its own type there, "&S::k" for a
 // "const int S::*". And for a partial specialization clang takes a number of another type, if it is the same number.)
-static bool argument_fits(const Deduction* d, int slot, u32 param, const TArg& arg, u32 given) {
+static bool argument_fits(Deduction* d, int slot, u32 param, const TArg& arg, u32 given) {
     Sema* s = d->s;
     const bool any = given == 0 || auto_part(s, given) != 0;
     if (d->ordering && !d->function && given != 0) {
         const TArg each = arg.kind == ArgKind::Expansion ? s->targs.data[arg.value] : arg;
         if (each.kind == ArgKind::ValueParam && !value_param_from(s, param, static_cast<u32>(each.value), given)) return false;
+        if (each.kind == ArgKind::ValueParam && auto_part(s, given) != 0 && auto_part(s, param) == 0) {
+            // (In a place that is "auto" the type of the value is deduced too: "R (C::*V)(A...)" is more specialized than "T C::*V".)
+            const QualType own = decl_type_written(s, param);
+            const QualType its = decl_type_written(s, static_cast<u32>(each.value));
+            if (own != 0 && its != 0 && is_unresolved(s, own) && type_is_told(s, own, 0) && type_is_told(s, its, 0) && !deduce_type(d, own, its, 0)) return false;
+        }
     }
     if (arg.kind != ArgKind::Value) return true;
     if (!value_type_fits(s, param, arg, true) && (any || arg.reserved2 == kArgAutoType)) return false;
@@ -2431,8 +2438,6 @@ bool better_spec(Sema* s, const Match& m, const Match& best) {
     // the one without, as an argument is a function type that is not noexcept.)
     return defined == best_defined && spec_written_noexcept(s, best.spec) && !spec_written_noexcept(s, m.spec);
 }
-
-bool type_is_told(Sema* s, QualType type, u32 depth);
 
 // Whether nothing in a template argument is an expression or a member of a parameter, so that a deduction from it, or of it, that fails has
 // really failed.
@@ -6187,6 +6192,16 @@ static bool constraints_not_compared(Sema* s, u32 a_fn, const Deduction* da, u32
     return false;
 }
 
+bool names_own_parameters_alone(Sema* s, u32 tmpl, u32 argc) {
+    const u32 fn = s->p->decls.data[tmpl].target;
+    const QualType written = fn != 0 ? decl_type_written(s, fn) : 0;
+    const Type ft = written != 0 ? canonical_type(s, written) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c < argc) return false;
+    Deduction d = {};
+    deduction_begin(s, &d, tmpl);
+    return !parameters_name(s, &d, d.count, ft, argc);
+}
+
 bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     const Parser* p = s->p;
     u32 a_fn = p->decls.data[a].target;
@@ -6201,8 +6216,10 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     // told by the other's parameters.)
     if (from_a != from_b) {
         if (function_template_order(s, a, b, argc) != 0 || !parameters_are_told(s, from_b ? a_fn : b_fn, argc)) return false;
-    } else if (from_a && reference_qualifier_order(s, a, b, argc) != 0) {
-        return false;
+    } else if (from_a) {
+        const int order = reference_qualifier_order(s, a, b, argc);
+        // (Of each the references of one parameter are the nearer, "f(const T&, U&&)" and "f(T&, const U&)": neither is the more specialized.)
+        if (order != 0 && (order != 2 || !parameters_are_told(s, a_fn, argc) || !parameters_are_told(s, b_fn, argc))) return false;
     }
     if (!from_a && !from_b && (!parameters_are_told(s, a_fn, argc) || !parameters_are_told(s, b_fn, argc))) return false;
     Deduction da = {};

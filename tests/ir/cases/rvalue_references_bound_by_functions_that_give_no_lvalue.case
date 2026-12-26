@@ -1,0 +1,16 @@
+// "T&& t = s;" by the conversion function that gives no lvalue, where one that gives an lvalue would take the object better.
+int log;
+struct B { int v; };
+struct D : B {};
+D d0;
+struct L3 { operator D() const { log = log * 10 + 1; return D{{4}}; } operator D&() { log = log * 10 + 2; return d0; } };
+struct L6 { operator D&&() const { log = log * 10 + 3; return static_cast<D&&>(d0); } operator D&() { log = log * 10 + 4; return d0; } };
+struct L7 { operator D&&() const { log = log * 10 + 5; return static_cast<D&&>(d0); } operator B&() { log = log * 10 + 6; return d0; } };
+int run() {
+    d0.v = 7;
+    L3 a; L6 b; L7 c;
+    B&& r1 = a; B&& r2 = b; B&& r3 = c; D&& r4 = a; D&& r5 = b;
+    B&& r6(a);
+    B&& r7 = static_cast<B&&>(a);
+    return log == 1351311 && r1.v == 4 && r2.v == 7 && r3.v == 7 && r4.v == 4 && &r5 == &d0 && &r2 == &d0 && r6.v == 4 ? 0 : 1;
+}

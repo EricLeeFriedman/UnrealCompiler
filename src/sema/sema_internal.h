@@ -231,6 +231,9 @@ bool function_templates_alike(Sema* s, u32 a, u32 b, u32 argc);
 // `argc` arguments: each deducible from the other, and neither more constrained.
 bool matches_by_pack(Sema* s, u32 decl, u32 first, const TArg* binds, u32 count);
 bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc);
+// Whether the first `argc` parameters of function template `tmpl` name no parameter but its own: none of the class template it is a
+// member of.
+bool names_own_parameters_alone(Sema* s, u32 tmpl, u32 argc);
 // Whether function templates `a` and `b` look like two declarations of one template: in one
 // scope, with as many template parameters and function parameters, each one's parameter types
 // deducible from the other's, and no constraint on either. Two that a call finds both viable
@@ -1744,9 +1747,18 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
 // What an object of a class is made for, by class_converter.
 enum class Bound : u8 {
     Value,  // another object
-    LRef,   // a "const T&"
+    LRef,   // a "const T&", or a "T&" whose T is given without its qualifiers
     RRef,   // a "T&&"
+    LRefToMutable,  // a "T&" whose T is certainly not const
 };
+// By a reference to `referred`, with its qualifiers; or by one of type `reference`.
+inline Bound bound_to(Sema* s, QualType referred, bool rvalue) {
+    return rvalue ? Bound::RRef : (qt_quals(canonical(s, referred)) & kQualConst) != 0 ? Bound::LRef : Bound::LRefToMutable;
+}
+inline Bound bound_by(Sema* s, QualType reference) {
+    const Type t = canonical_type(s, reference);
+    return bound_to(s, t.a, t.kind == TypeKind::RValueRef);
+}
 // class_conversion_to for an object of an unrelated class `to` (`from`: a reference to it, or its class where it is an lvalue),
 // but 0 where a constructor of `to` is better than each conversion function, or where the one chosen gives an object of a derived class.
 // (`to` with the qualifiers of what a reference refers to, where they are known.)

@@ -1,0 +1,25 @@
+// An object is made of one of a derived class by its move constructor, whatever conversion function to the base the derived class has.
+struct Moved { int v; Moved(int n) : v(n) {} Moved(Moved&& o) : v(o.v) { o.v = 0; } };
+struct Base : Moved { using Moved::Moved; };
+extern Base other;
+struct ToRef : Base { using Base::Base; operator Base&() const& { return other; } };
+struct ToConst : Base { using Base::Base; operator const Base&() const { return other; } };
+struct ToMoved : Base { using Base::Base; operator Moved&&() const { return static_cast<Moved&&>(other); } operator Moved&() && { return other; } };
+Base other(9);
+static_assert(__is_constructible(Base, ToRef) && __is_convertible(ToRef, Base) && __is_constructible(Base, ToConst) && __is_constructible(Moved, ToMoved));
+static_assert(!__is_constructible(Base, ToRef&) && !__is_constructible(Base, const ToConst&));
+template <class To, class From> constexpr bool taken = requires(void (*f)(To), From&& x) { f(static_cast<From&&>(x)); };
+static_assert(taken<Base, ToRef> && taken<Base, ToConst> && taken<Moved, ToMoved> && !taken<Base, ToRef&>);
+// By a constructor that takes another object by reference, where the copy is deleted.
+struct Source; struct Made : Moved { Made(const Source&); };
+struct Source : Made { Source(); };
+Made::Made(const Source&) : Moved(5) {}
+Source::Source() : Made(*this) {}
+static_assert(taken<Made, const Source&> && !taken<Made, Made&>);
+int value(Base b) { return b.v; }
+int value_of_made(Made m) { return m.v; }
+int run() {
+    ToRef a(1); ToConst b(2); ToMoved c(3); const Source d;
+    Moved m(static_cast<ToMoved&&>(c));
+    return value(static_cast<ToRef&&>(a)) == 1 && value(static_cast<ToConst&&>(b)) == 2 && m.v == 3 && value_of_made(d) == 5 ? 0 : 1;
+}

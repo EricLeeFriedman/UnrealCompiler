@@ -1,0 +1,37 @@
+// The types of values given to "auto" parameters order the partial specializations that take them.
+struct M { int x; long long y; void set(int) {} int get(char, char) const { return 0; } int plain() { return 0; } static int st(int) { return 0; } };
+template <class T> struct Tag {};
+template <auto V> struct S;
+template <class T, T* V> struct S<V> { static const int v = 1; };
+template <class C, class T, T C::*V> struct S<V> { static const int v = 2; };
+template <class C, class R, class... A, R (C::*V)(A...)> struct S<V> { static const int v = 3; };
+template <class C, class R, class... A, R (C::*V)(A...) const> struct S<V> { static const int v = 4; };
+template <class R, class... A, R (*V)(A...)> struct S<V> { static const int v = 5; };
+template <class R, class A, R (*V)(A)> struct S<V> { static const int v = 6; };
+template <class C, class R, R (C::*V)()> struct S<V> { static const int v = 7; };
+template <class C, int C::*V> struct S<V> { static const int v = 8; };
+int g; int two(int, int) { return 0; } void none() {}
+int q13 = S<&g>::v;
+int q14 = S<&M::x>::v;
+int q15 = S<&M::y>::v;
+int q16 = S<&M::set>::v;
+int q17 = S<&M::get>::v;
+int q18 = S<&M::plain>::v;
+int q19 = S<&M::st>::v;
+int q20 = S<&two>::v;
+int q21 = S<&none>::v;
+template <auto V, class T> struct Q;
+template <class T, T V> struct Q<V, T> { static const int v = 1; };
+template <class T, T* V> struct Q<V, T*> { static const int v = 2; };
+template <int V> struct Q<V, int> { static const int v = 3; };
+int q26 = Q<&g, int*>::v;
+int q27 = Q<3, int>::v;
+int q28 = Q<3l, long>::v;
+template <auto... Vs> struct P { static const int v = 0; };
+template <class T, T V, T... Vs> struct P<V, Vs...> { static const int v = 2; };
+template <class A, class B, A V, B W> struct P<V, W> { static const int v = 3; };
+template <class A, A V, A W> struct P<V, W> { static const int v = 4; };
+int p1 = P<1, 2, 3>::v;
+int p2 = P<1, 2l>::v;
+int p3 = P<1, 2>::v;
+int run() { return p1 == 2 && p2 == 3 && p3 == 4 && q13 == 1 && q14 == 8 && q15 == 2 && q16 == 3 && q17 == 4 && q18 == 7 && q19 == 6 && q20 == 5 && q21 == 5 && q26 == 2 && q27 == 3 && q28 == 1 ? 0 : 1; }

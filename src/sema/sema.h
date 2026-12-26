@@ -713,6 +713,7 @@ enum class DiagCode : u16 {
     NegativeArraySize,
     ClassRedefined,
     UnionMembersInitialized,
+    MemberInitializedTwice,
     NarrowingConversion,
     ExplicitInCopyList,  // "T x = {1};" where the constructor chosen is explicit
     TooManyInitializers,

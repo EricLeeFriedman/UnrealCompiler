@@ -9291,6 +9291,14 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
             if (c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void)) sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::NotCallable);
         }
     }
+    // ("v.x()" of a data member that is a number.)
+    if (e.type == 0 && through != 0 && bn.kind == NodeKind::Member && checked_here(t) && !p->lang_c && !tok_is(t->s, bn.tok - 1, Tok::Tilde)) {
+        const Expr value = type_expr(t, through, depth + 1);
+        if (value.type != 0 && !is_unresolved(t->s, value.type) && value.category != kPrvalue) {
+            const Type c = canonical_type(t->s, value.type);
+            if (c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void)) sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::NotCallable);
+        }
+    }
     // (The result by value must be of a complete class, [expr.call]; not asked inside decltype.)
     if (e.type != 0 && e.category == kPrvalue) require_complete(t, e.type, n.tok, DiagCode::IncompleteCast);
     return e;
@@ -30239,6 +30247,14 @@ static void check_member_initializers(Sema* s, u32 decl) {
         const Node& n = p->nodes.data[child];
         if (n.kind != NodeKind::MemInit || n.extra != n.tok + 1) continue;
         if (n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Field) {
+            // ("a(0), a(1)": one member, initialized twice.)
+            for (u32 before = p->nodes.data[d.init].first; before != child && before != 0; before = p->nodes.data[before].next) {
+                const Node& other = p->nodes.data[before];
+                if (other.kind == NodeKind::MemInit && other.ref == n.ref) {
+                    sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberInitializedTwice);
+                    break;
+                }
+            }
             check_member_value(s, decl, n);
             continue;
         }

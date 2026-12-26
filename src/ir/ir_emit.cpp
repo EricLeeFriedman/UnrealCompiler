@@ -1423,15 +1423,18 @@ bool bytes_class(Sema* s, const RecordLayout* layout, u32 depth) {
 
 bool copy_trivial(Sema* s, QualType type, u32 depth);
 
-// Whether a class has a constructor template that takes one reference to a template parameter
+// The name of "operator=".
+static constexpr u32 kAssigns = kNameOperatorTok + static_cast<u32>(Tok::Equal);
+
+// Whether a class has a constructor template (or, for `name` kAssigns, an assignment template) that takes one reference to a template parameter
 // that is not const, "template <class T> X(T &)" or "X(T &&)": what the copy of an object that is
 // not const (a mutable member) chooses over the copy constructor, as a match that needs no added
 // "const". For `moving`, "X(T &&)" alone: what a class with a copy constructor and no move is moved by.
-static bool has_forwarding_constructor_template(Sema* s, const RecordLayout* layout, bool moving = false) {
+static bool has_forwarding_constructor_template(Sema* s, const RecordLayout* layout, bool moving = false, u32 name = kNameConstructor) {
     const Parser* p = s->p;
     for (u32 child = p->decls.data[layout->decl].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
-        if (d.kind != DeclKind::FunctionTemplate || d.name != kNameConstructor || (d.flags & kDeclFriend) || d.target == 0) continue;
+        if (d.kind != DeclKind::FunctionTemplate || d.name != name || (d.flags & kDeclFriend) || d.target == 0) continue;
         const DeclSyntax* sx = syntax_or_null(s, d.target);
         if (sx != nullptr && (sx->extra & kSyntaxDeleted)) continue;
         // (The first parameter's own type: the function's is not made while it depends on the template's.)
@@ -1463,15 +1466,15 @@ static bool has_forwarding_constructor_template(Sema* s, const RecordLayout* lay
 // class's own constructor has been chosen. A part is copied from one that is not const where the copy of what holds it takes
 // that, `nonconst`, or the member is mutable: an implicit "const C&" copies the others from const ones. For `moving`, the parts
 // are moved from.
-static bool holds_forwarding_constructor_template(Sema* s, const RecordLayout* layout, u32 depth, bool own, bool nonconst, bool moving) {
+static bool holds_forwarding_constructor_template(Sema* s, const RecordLayout* layout, u32 depth, bool own, bool nonconst, bool moving, u32 name = kNameConstructor) {
     if (depth > kClassDepth) return false;
-    if (own && has_forwarding_constructor_template(s, layout, moving)) return true;
+    if (own && has_forwarding_constructor_template(s, layout, moving, name)) return true;
     const RecordLayout copy = *layout;
     Why why = Why::None;
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
         const RecordLayout* inner = base.decl != 0 ? layout_of(s, base.decl, base.inst, &why) : nullptr;
-        if (inner != nullptr && holds_forwarding_constructor_template(s, inner, depth + 1, nonconst, nonconst, moving)) return true;
+        if (inner != nullptr && holds_forwarding_constructor_template(s, inner, depth + 1, nonconst, nonconst, moving, name)) return true;
     }
     for (u32 i = 0; i < copy.field_count; ++i) {
         const u32 field = s->field_decls.data[copy.first_field + i];
@@ -1484,7 +1487,7 @@ static bool holds_forwarding_constructor_template(Sema* s, const RecordLayout* l
         const RecordLayout* inner = sema_type_layout(s, type & ~kQualMask, &why);
         // (An unnamed struct or union is no object to take as it is: its members are.)
         const bool named = s->p->decls.data[field].kind == DeclKind::Field;
-        if (inner != nullptr && holds_forwarding_constructor_template(s, inner, depth + 1, named && from_nonconst, from_nonconst, moving)) return true;
+        if (inner != nullptr && holds_forwarding_constructor_template(s, inner, depth + 1, named && from_nonconst, from_nonconst, moving, name)) return true;
     }
     return false;
 }
@@ -4176,7 +4179,7 @@ static void write_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, b
 
 void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assign = false, bool of_volatile = false) {
     if (e->why != nullptr || layout->size == 0) return;
-    if (from.len != 0 && (!bytes_class(e->s, layout, 0) || (!assign && holds_forwarding_constructor_template(e->s, layout, 0, e->moving || e->copy_nonconst, e->moving || e->copy_nonconst, e->moving)))) {
+    if (from.len != 0 && (!bytes_class(e->s, layout, 0) || holds_forwarding_constructor_template(e->s, layout, 0, e->moving || e->copy_nonconst, e->moving || e->copy_nonconst, e->moving, assign ? kAssigns : kNameConstructor))) {
         // A class with a copy of its own, or members that have: not its bytes.
         copy_object(e, to, from, layout_type(e->s, layout), assign, 0);
         return;
@@ -5097,7 +5100,7 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
     // class's bytes would do. From a const object only a mutable member is one that is not const.)
     const bool members_move = e->moving && (!chosen || choice.moving);
     const bool members_nonconst = members_move || (source_nonconst && (chosen ? choice.nonconst : copied_from_nonconst(s, type, false)));
-    if (!(chosen && choice.decl != 0) && bytes_class(s, &layout, 0) && !(!assign && holds_forwarding_constructor_template(s, &layout, 0, (e->moving || source_nonconst) && !chosen, members_nonconst, members_move))) {
+    if (!(chosen && choice.decl != 0) && bytes_class(s, &layout, 0) && !holds_forwarding_constructor_template(s, &layout, 0, (e->moving || source_nonconst) && !chosen, members_nonconst, members_move, assign ? kAssigns : kNameConstructor)) {
         write_bytes(e, to, from, plain_layout(s, type), assign, false);
         return;
     }
@@ -5274,8 +5277,9 @@ static void copy_members(Emit* e, Str to, Str from, QualType type, const RecordL
             QualType held = canonical(s, field_type);
             while (canonical_type(s, held).kind == TypeKind::Array) held = canonical(s, canonical_type(s, held).a);
             Why held_why = Why::None;
-            const RecordLayout* of = !assign && canonical_type(s, held).kind == TypeKind::Record ? sema_type_layout(s, held & ~kQualMask, &held_why) : nullptr;
-            if (!bytes_type(s, field_type, 0) || (of != nullptr && holds_forwarding_constructor_template(s, of, 0, nonconst_field || e->moving, nonconst_field || e->moving, e->moving))) {
+            // (An array member is assigned as bytes where its class allows, as clang does, whatever template would take an element.)
+            const RecordLayout* of = !(assign && canonical_type(s, field_type).kind == TypeKind::Array) && canonical_type(s, held).kind == TypeKind::Record ? sema_type_layout(s, held & ~kQualMask, &held_why) : nullptr;
+            if (!bytes_type(s, field_type, 0) || (of != nullptr && holds_forwarding_constructor_template(s, of, 0, nonconst_field || e->moving, nonconst_field || e->moving, e->moving, assign ? kAssigns : kNameConstructor))) {
                 // An array of objects copied each by its own: element by element, in order.
                 QualType element = canonical_type(s, field_type).a & ~kQualMask;
                 u64 count = canonical_type(s, field_type).b;
@@ -9323,7 +9327,13 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
     bool outer_local = local && d.kind == DeclKind::Var &&
                        ((e->typer.lambda_count != 0 && d.tok < p->nodes.data[e->typer.lambdas[e->typer.lambda_count - 1]].tok) ||
                         (e->typer.function != 0 && d.tok < p->decls.data[e->typer.function].tok));
-    if (outer_local && !wants_place(e, node) && (has_specifier(s, decl, Kw::constexpr_) || (qt_quals(canonical(s, declared)) & kQualConst))) {
+    // (Wanted as an object, unless by way of a choice that gives a value, "const int& r = b ? k : 1;".)
+    bool as_object = wants_place(e, node);
+    if (as_object && outer_local && e->place_of != node && p->nodes.data[e->place_of].kind == NodeKind::Conditional) {
+        const Expr chosen = body_expr(&e->typer, e->place_of);
+        as_object = chosen.type == 0 || chosen.category != kPrvalue;
+    }
+    if (outer_local && !as_object && (has_specifier(s, decl, Kw::constexpr_) || (qt_quals(canonical(s, declared)) & kQualConst))) {
         // A constant number of the function a lambda or a local class is written in, which the
         // lambda does not capture: its value. ("throw magic;" in a member function of a class
         // in the function that declares "constexpr int magic".)
@@ -29876,6 +29886,10 @@ static bool taken_by_value(Emit* e, u32 lambda, u32 callee, u32 at, QualType* va
     e->typer.lambda_count = outside;
     // (A function's own name: a call that depends on a generic lambda's parameters, for which clang-cl captures what it names.)
     const Node& called = p->nodes.data[callee];
+    if (called.kind == NodeKind::Name && tok_at(s, called.tok).kind == Tok::Identifier) {
+        const Str builtin = ident_text(s, tok_at(s, called.tok).ident);
+        if (str_eq(builtin, str_lit("__builtin_expect")) || str_eq(builtin, str_lit("__builtin_expect_with_probability"))) return true;
+    }
     const bool by_name = called.kind == NodeKind::Name && (called.ref == 0 || (p->decls.data[called.ref].kind != DeclKind::Var && p->decls.data[called.ref].kind != DeclKind::Param));
     if (type == 0 || is_unresolved(s, type) || (by_name && canonical_type(s, type).kind == TypeKind::Function)) return false;
     Type c = canonical_type(s, type);
@@ -29941,6 +29955,22 @@ static bool binds_constant(Emit* e, u32 lambda, QualType to, u32 item) {
     const QualType wanted = canonical(s, canonical_type(s, to).a) & ~kQualMask;
     return is_unresolved(s, wanted) || canonical_type(s, given).kind != TypeKind::Builtin || canonical_type(s, wanted).kind != TypeKind::Builtin ||
            (canonical(s, given) & ~kQualMask) == wanted;
+}
+
+// Whether the reference `to` given the value at `bound` is certainly bound to a temporary and not to the constant there: a
+// number of another type, or a choice that gives a value, "b ? k : 1".
+static bool binds_temporary(Emit* e, u32 lambda, QualType to, u32 bound) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (!may_name_constant(e, lambda, bound, 0)) return false;
+    if (!binds_constant(e, lambda, to, bound)) return true;
+    u32 value = bound;
+    while (p->nodes.data[value].kind == NodeKind::Paren && p->nodes.data[value].first != 0) value = p->nodes.data[value].first;
+    if (p->nodes.data[value].kind != NodeKind::Conditional) return false;
+    const u32 outside = typed_inside_begin(e, lambda);
+    const Expr chosen = body_expr(&e->typer, value);
+    e->typer.lambda_count = outside;
+    return chosen.type != 0 && !is_unresolved(s, chosen.type) && chosen.category == kPrvalue;
 }
 
 // What an object of type `to`, a reference or a part of a list's object, is made from at `item`: the constants it refers to.
@@ -30244,21 +30274,32 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
     if (n.kind == NodeKind::Compound) {
         // (And one that is a statement of its own.)
         for (u32 one = n.first; one != 0; one = p->nodes.data[one].next) {
-            if (may_name_constant(e, lambda, one, 0)) capture_places(e, lambda, one, first, depth);
+            u32 stated = past_case_labels(p, one);
+            while (p->nodes.data[stated].kind == NodeKind::Label && p->nodes.data[stated].last != 0) stated = past_case_labels(p, p->nodes.data[stated].last);
+            if (may_name_constant(e, lambda, stated, 0)) capture_places(e, lambda, stated, first, depth);
         }
     }
+    if (n.kind == NodeKind::For && n.first != 0 && may_name_constant(e, lambda, n.first, 0)) capture_places(e, lambda, n.first, first, depth);
     if (n.kind == NodeKind::DeclStmt) {
         // The variables it declares: what their initializers name.
         for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {
             const Decl& d = p->decls.data[decl];
-            if (d.kind == DeclKind::Var && d.init != 0 && (tok_is(s, d.tok - 1, Tok::Amp) || tok_is(s, d.tok - 1, Tok::AmpAmp))) {
+            const DeclSyntax* spelled = d.kind == DeclKind::Var && d.init != 0 ? syntax_or_null(s, decl) : nullptr;
+            bool may_refer = d.kind == DeclKind::Var && d.init != 0 && (tok_is(s, d.tok - 1, Tok::Amp) || tok_is(s, d.tok - 1, Tok::AmpAmp));
+            for (u32 at = spelled != nullptr ? spelled->spec_first : 0; spelled != nullptr && at < spelled->spec_end; ++at) may_refer = may_refer || kw_at(s, at) == Kw::decltype_;
+            if (may_refer) {
+                // (A reference by its declarator or its type, "decltype((k)) a = k;".)
                 const u32 bound = p->nodes.data[d.init].kind == NodeKind::InitList || p->nodes.data[d.init].kind == NodeKind::ParenInit ? p->nodes.data[d.init].first : d.init;
                 const QualType to = declared_type(e, decl);
-                if (to == 0 || is_unresolved(s, to) || !is_reference(s, to) || !may_name_constant(e, lambda, bound, 0) || binds_constant(e, lambda, to, bound)) capture_places(e, lambda, d.init, first, depth);
+                const bool known = to != 0 && !is_unresolved(s, to) && is_reference(s, to);
+                if ((known || tok_is(s, d.tok - 1, Tok::Amp) || tok_is(s, d.tok - 1, Tok::AmpAmp)) && !(known && binds_temporary(e, lambda, to, bound))) {
+                    capture_places(e, lambda, d.init, first, depth);
+                }
             }
             if (d.kind == DeclKind::Var && d.init != 0) {
                 // ("decltype(q) z = k;": how it is made from `k` is not known where it is written.)
-                if (gives_constant(e, lambda, d.init, 0) && scanned_depends(e, lambda, n.tok, d.tok)) capture_places(e, lambda, d.init, first, depth);
+                const DeclSyntax* typed_as = syntax_or_null(s, decl);
+                if (gives_constant(e, lambda, d.init, 0) && typed_as != nullptr && scanned_depends(e, lambda, typed_as->spec_first, typed_as->spec_end)) capture_places(e, lambda, d.init, first, depth);
                 const NodeKind written = p->nodes.data[d.init].kind;
                 const bool list = written == NodeKind::ParenInit || written == NodeKind::InitList;
                 if (list ? any_names_constant(e, lambda, p->nodes.data[d.init].first) : may_name_constant(e, lambda, d.init, 0)) {
@@ -30267,7 +30308,8 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
             }
             if ((d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition) && d.init != 0) {
                 const bool outer = e->scans_dependent;
-                e->scans_dependent = scanned_depends(e, lambda, first_token(p, d.init, 0), 0);
+                // (Each declarator by itself: up to the name of the next.)
+                e->scans_dependent = scanned_depends(e, lambda, first_token(p, d.init, 0), decl + 1 < n.extra ? p->decls.data[decl + 1].tok : 0);
                 find_captures(e, lambda, d.init, first, depth + 1);
                 e->scans_dependent = outer;
             }
@@ -30282,10 +30324,9 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         }
         if (body) e->scanned[e->scanned_count++] = node;
         const bool outer = e->scans_dependent;
-        // (Each expression of a statement is looked at by itself; a condition of "if constexpr" is only its value.)
-        const bool value_only = n.kind == NodeKind::If && n.op != 0;
+        // (Each expression of a statement is looked at by itself.)
         if (body) e->scans_dependent = false;
-        else if (is_statement(n.kind)) e->scans_dependent = !value_only && !is_statement(p->nodes.data[child].kind) && scanned_depends(e, lambda, first_token(p, child, 0), 0);
+        else if (is_statement(n.kind)) e->scans_dependent = !is_statement(p->nodes.data[child].kind) && scanned_depends(e, lambda, first_token(p, child, 0), 0);
         find_captures(e, lambda, child, first, depth + 1);
         e->scans_dependent = outer;
         if (body) --e->scanned_count;

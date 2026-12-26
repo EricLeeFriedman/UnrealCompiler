@@ -8628,6 +8628,20 @@ static bool gather_conversions(Sema* s, const Type& fc, QualType to, bool direct
             one.fn = x;
             one.inst = env;
             one.is_template = d.kind == DeclKind::FunctionTemplate;
+            // (A template of a base is hidden by one of a class derived from it that converts to the same, as any of them is.)
+            bool hidden = false;
+            for (u32 k = 0; k < next && one.is_template && !hidden && known; ++k) {
+                bool derived = false;
+                u32 other_def = 0;
+                u32 other_env = 0;
+                if (!is_base_of(s, classes[next], classes[k], &derived, &why, 0) || !derived || !class_pattern(s, classes[k].decl, classes[k].inst, &other_def, &other_env, &why)) continue;
+                const u32 other_scope = p->decls.data[other_def].own_scope;
+                const u32* others = other_scope != 0 ? p->names.find((u64{other_scope} << 32) | kNameConversion) : nullptr;
+                for (u32 y = others != nullptr ? *others : 0, seen = 0; y != 0 && seen < 128 && !hidden; y = p->decls.data[y].prev_named, ++seen) {
+                    hidden = p->decls.data[y].scope == other_scope && p->decls.data[y].kind == DeclKind::FunctionTemplate && conversion_template_hides(s, y, other_env, x, env);
+                }
+            }
+            if (hidden) continue;
             if (one.is_template) {
                 one.fn = d.target;
                 if (one.fn == 0) {

@@ -1,0 +1,26 @@
+// A conversion function template of a base is hidden by one of the derived class that converts to the same ("operator T()"), and not
+// by one that converts to another form ("operator T*()").
+static int ran = 0;
+struct C0 { C0() {} template <class T> operator T() const { ran = ran * 10 + 1; return T(); } };
+struct C1 : C0 { C1() {} C1(const C0&) {} template <class T> operator T() const { ran = ran * 10 + 2; return T(1); } };
+struct D1 : C1 {};
+static int cells[2] = {40, 50};
+struct P0 { template <class T> operator T() const { return T(7); } };
+struct P1 : P0 { template <class T> operator T*() const { return cells; } };
+int run() {
+  ran = 0;
+  C1 a; const C1 k; D1 d;
+  bool b = a;
+  int i = d;
+  double f = static_cast<double>(k);
+  int x = a ? 1 : 2;
+  int y = false ? static_cast<C1&&>(a) : true;
+  int z = false ? static_cast<D1&&>(d) : false;
+  C0& base = a;
+  long l = base;
+  P1 p;
+  int n = p;
+  int* q = p;
+  int sum = b + i * 2 + static_cast<int>(f) * 4 + x * 8 + y * 16 + z * 32 + static_cast<int>(l) * 64 + n * 128 + q[1] * 1024;
+  return sum * 7 + ran % 100000;
+}

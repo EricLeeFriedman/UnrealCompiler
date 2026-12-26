@@ -5756,6 +5756,18 @@ int template_hides_brought(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst
     return type_is_told(s, at.a, 0) && type_is_told(s, bt.a, 0) ? 0 : -1;
 }
 
+bool conversion_template_hides(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst) {
+    if (template_hides_brought(s, own, own_inst, brought, inst) != 1) return false;
+    // ("operator T*()" does not hide "operator T()": the type converted to is part of the name.)
+    const Type a = canonical_type(s, expr_decl_type(s, s->p->decls.data[own].target, own_inst));
+    const Type b = canonical_type(s, expr_decl_type(s, s->p->decls.data[brought].target, inst));
+    Deduction da = {};
+    Deduction db = {};
+    deduction_begin(s, &da, own);
+    deduction_begin(s, &db, brought);
+    return same_by_position(s, canonical(s, a.a), canonical(s, b.a), da, db, 0);
+}
+
 bool takes_alike(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst) {
     const Parser* p = s->p;
     const bool templates = p->decls.data[a].kind == DeclKind::FunctionTemplate;

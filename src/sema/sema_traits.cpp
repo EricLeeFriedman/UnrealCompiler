@@ -3870,7 +3870,8 @@ int implicit_assignment_deleted(Sema* s, QualType self) {
     Why why = Why::None;
     if (c.kind != TypeKind::Record || !class_facts(s, c.a, c.d, &facts, &why, 0) || (facts & kClassUnknown)) return -1;
     if (facts & kClassReferenceOrConst) return 2;
-    return (facts & (kClassDeletedCopyAssign | kClassMoveNoCopyAssign)) != 0 ? 1 : 0;
+    if (facts & kClassMoveNoCopyAssign) return 3;
+    return (facts & kClassDeletedCopyAssign) != 0 ? 1 : 0;
 }
 
 int assignable_types(Sema* s, QualType target, QualType source) {

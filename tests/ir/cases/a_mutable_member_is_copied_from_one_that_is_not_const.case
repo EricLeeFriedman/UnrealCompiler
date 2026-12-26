@@ -1,0 +1,22 @@
+// The deleted "N(const N&)" lets the implicit copy of what holds an N take a const object, and a mutable member is
+// copied from one that is not const.
+struct N {
+    int v;
+    N(int a) : v(a) {}
+    N(N& o) : v(o.v + 1) {}
+    N(const N&) = delete;
+};
+struct A {
+    mutable N n;
+    A() : n(1) {}
+};
+
+int run() {
+    A a;
+    const A c;
+    A b = a;
+    A d = c;
+    int told = __is_constructible(A, A&) * 8 + __is_constructible(A, const A&) * 4 + __is_constructible(A, A&&) * 2 +
+               __is_constructible(A, const A&&);
+    return told * 10000 + b.n.v * 100 + d.n.v;
+}

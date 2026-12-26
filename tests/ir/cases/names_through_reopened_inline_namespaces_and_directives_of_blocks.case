@@ -1,0 +1,186 @@
+namespace U {
+inline namespace V {
+namespace N {
+struct A {};
+int f(A) { return 1; }
+inline int g() { return 2; }
+}  // namespace N
+}  // namespace V
+namespace N {
+int f(int) { return 3; }
+struct B {
+    int k() { return 4; }
+};
+int h(B) { return 5; }
+}  // namespace N
+}  // namespace U
+namespace D1 {
+int x1(int) { return 1; }
+}  // namespace D1
+namespace D2 {
+using namespace D1;
+int x2(int) { return 2; }
+}  // namespace D2
+namespace D3 {
+int x1(double) { return 3; }
+using namespace D2;
+int c() { return x1(1); }
+int c2() { return x2(1); }
+}  // namespace D3
+namespace O {
+int y(int) { return 1; }
+namespace I {
+namespace J {
+int y(double) { return 2; }
+}  // namespace J
+namespace K {
+int c() {
+    using namespace J;
+    return y(1);
+}
+}  // namespace K
+}  // namespace I
+}  // namespace O
+namespace P1 {
+int z(long) { return 1; }
+}  // namespace P1
+namespace P2 {
+int z(int) { return 2; }
+}  // namespace P2
+int z3() {
+    using namespace P1;
+    using namespace P2;
+    return z(1);
+}
+namespace Q {
+enum E { e1 };
+inline namespace QI {
+enum F { f1 };
+struct S {
+    enum G { g1 };
+    friend int fr(G) { return 9; }
+};
+int q(F) { return 1; }
+}  // namespace QI
+int q2(F) { return 2; }
+int q(E) { return 3; }
+int q3(S::G) { return 4; }
+}  // namespace Q
+namespace R {
+template <class T>
+struct Tm {};
+template <class T>
+int r(T) {
+    return 6;
+}
+struct Ho {
+    template <class T>
+    struct In {};
+    friend int rf(...) { return 7; }
+};
+}  // namespace R
+namespace R2 {
+template <template <class> class X>
+struct W {};
+}  // namespace R2
+namespace M {
+struct Ou {
+    struct In {};
+    friend int mf(In) { return 8; }
+};
+struct Ba {
+    friend int bf(...) { return 1; }
+};
+}  // namespace M
+template <class T>
+int late(T t) {
+    return ll(t);
+}
+namespace L {
+struct Z {};
+int ll(Z) { return 1; }
+}  // namespace L
+int ov(double) { return 1; }
+template <class T>
+int ti(T t) {
+    return ov(1) * 10 + ov(t);
+}
+int ov(int) { return 2; }
+namespace L2 {
+struct Y {};
+int oy(const Y&) { return 1; }
+}  // namespace L2
+template <class T>
+int tn(T) {
+    return oy(L2::Y{});
+}
+namespace L2 {
+int oy(Y&&) { return 2; }
+}  // namespace L2
+namespace L3 {
+struct Y {};
+int operator+(const Y&, int) { return 1; }
+}  // namespace L3
+template <class T>
+int to(T) {
+    return L3::Y{} + 1;
+}
+template <class T>
+int to2(T) {
+    return L3::Y{} + T(1);
+}
+namespace L3 {
+int operator+(Y&&, int) { return 2; }
+}  // namespace L3
+int gg(int) { return 1; }
+namespace GG {
+int gg(int) { return 2; }
+int a() { return ::gg(1); }
+int (*pg)(int) = ::gg;
+int (*ph)(int) = &gg;
+}  // namespace GG
+namespace inl {
+inline namespace a1 {
+int w(int) { return 1; }
+}  // namespace a1
+namespace a2 {
+int w(int) { return 2; }
+}  // namespace a2
+using a2::w;
+int w(char) { return 3; }
+}  // namespace inl
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(f(U::N::A()));
+    told(U::N::g());
+    told(U::N::f(1));
+    told(U::V::N::f(1));
+    told(h(U::N::B()));
+    told(D3::c());
+    told(D3::c2());
+    told(O::I::K::c());
+    told(z3());
+    told(q(Q::f1));
+    told(q2(Q::f1));
+    told(q(Q::e1));
+    told(q3(Q::S::g1));
+    told(fr(Q::S::g1));
+    told(r(R2::W<R::Tm>()));
+    told(rf(R2::W<R::Ho::In>()));
+    told(mf(M::Ou::In()));
+    told(late(L::Z()));
+    told(ti(1));
+    told(tn(1));
+    told(to(1));
+    told(to2(1));
+    told(GG::a());
+    told(GG::pg(1));
+    told(GG::ph(1));
+    told(inl::w('c'));
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

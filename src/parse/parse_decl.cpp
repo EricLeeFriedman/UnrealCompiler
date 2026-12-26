@@ -2210,6 +2210,21 @@ static bool names_later_member(const Parser* p, const DeferredParse& init) {
 
 // ---- namespaces, using, templates -----------------------------------------------------------
 
+// The namespace `name` declared in one of the inline namespaces of the namespace of scope `scope`, 0 if there is none.
+static u32 namespace_in_inline_one(Parser* p, u32 scope, u32 name, u32 depth) {
+    for (u32 l = p->scopes.data[scope].first_link; l != 0 && depth < 64; l = p->links.data[l].next) {
+        const u32 linked = p->links.data[l].scope;
+        const Scope& s = p->scopes.data[linked];
+        if (s.kind != ScopeKind::Namespace || s.parent != scope || s.owner == 0 || !(p->decls.data[s.owner].flags & kDeclInline)) continue;
+        for (u32 d = lookup_local(p, linked, name); d != 0; d = p->decls.data[d].prev_named) {
+            if (p->decls.data[d].kind == DeclKind::Namespace) return d;
+        }
+        const u32 inner = namespace_in_inline_one(p, linked, name, depth + 1);
+        if (inner != 0) return inner;
+    }
+    return 0;
+}
+
 bool parse_namespace(Parser* p) {
     bool is_inline = eat_kw(p, Kw::inline_);
     u32 key_tok = p->pos;
@@ -2245,6 +2260,11 @@ bool parse_namespace(Parser* p) {
                 existing = d;
                 break;
             }
+        }
+        // (One in an inline namespace of this one is that namespace, opened again, [namespace.def]/2.)
+        if (existing == 0 && name != kNameAnonNamespace) {
+            existing = namespace_in_inline_one(p, scope, name, 0);
+            if (existing != 0) p->scopes.data[p->decls.data[existing].own_scope].reserved |= kScopeOpenedAround;
         }
         if (existing != 0 && (p->decls.data[existing].flags & kDeclInline)) is_inline = true;
         u32 ns = declare(p, DeclKind::Namespace, name, name_tok, scope, is_inline ? kDeclInline : 0);

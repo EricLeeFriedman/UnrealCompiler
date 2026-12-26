@@ -1,0 +1,30 @@
+// What is associated with an argument ([basic.lookup.argdep]/3): the namespace around an inline one for an enumeration too, the
+// namespace of a template given as an argument, and of the class a member class is written in the class alone, not its bases.
+namespace N1 { inline namespace I { enum class K { k }; enum E { e }; struct S {}; template<class T> struct W {}; struct Holder { template<class T> struct In {}; friend int ff(...) { return 21; } }; }
+template<class T> int g(T) { return 6; } int h(...) { return 7; } int wo(...) { return 8; } }
+namespace N2 { template<template<class> class Q> struct TT {}; template<template<class> class... Q> struct TP {}; template<class T, template<class> class Q> struct TM {}; }
+struct Base { friend int b(...) { return 1; } friend int o(const Base&) { return 2; } };
+inline int b(int) { return 3; }
+struct Outer : Base { struct In {}; friend int m(const In&) { return 4; } template<class T> struct IT {}; struct Deep { struct Er {}; }; friend int z(...) { return 9; } };
+template<class T> struct TO : Base { struct In {}; friend int tm(const In&) { return 5; } enum En { q }; };
+inline int z(int) { return 0; } 
+int b(const Outer::In&, int = 0) { return 14; }
+int t1() { return g(N1::K::k); } int t2() { return h(N1::e); } int t3() { return wo(N2::TT<N1::W>{}); }
+int t5() { return ff(N2::TT<N1::Holder::In>{}); } int t6() { return m(Outer::In{}); } int t7() { return tm(TO<int>::In{}); }
+int t8() { return b(Outer::In{}); } int t9() { return z(Outer::IT<int>{}); } int t10() { return wo(N2::TM<int, N1::W>{}); }
+int t11() { return o(Outer{}); } int t12() { return wo(N2::TP<N1::W>{}); }
+int run() {
+    int all = 0;
+    all = all * 3 + t1();
+    all = all * 3 + t2();
+    all = all * 3 + t3();
+    all = all * 3 + t5();
+    all = all * 3 + t6();
+    all = all * 3 + t7();
+    all = all * 3 + t8();
+    all = all * 3 + t9();
+    all = all * 3 + t10();
+    all = all * 3 + t11();
+    all = all * 3 + t12();
+    return all;
+}

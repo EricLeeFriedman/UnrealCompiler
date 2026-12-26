@@ -1,0 +1,43 @@
+// "b ? kept : static_cast<A&&>(a)" with a const A `kept` is an A copied from either, never moved from `a`. Beside an A that is not const
+// it is moved, and of an xvalue of a derived class the A in it is meant: an lvalue.
+struct A {
+    int v = 1;
+    constexpr A() {}
+    constexpr A(int x) : v(x) {}
+    constexpr A(const A& o) : v(o.v + 10) {}
+    constexpr A(A&& o) : v(o.v + 100) { o.v = 0; }
+};
+struct D : A {};
+template <class T, class U> constexpr bool same = false;
+template <class T> constexpr bool same<T, T> = true;
+
+const A kept(5);
+constexpr int made(bool b) {
+    const A k(3);
+    A a(7);
+    A r = b ? k : static_cast<A&&>(a);
+    A q = b ? static_cast<A&&>(a) : k;
+    return r.v * 1000 + q.v * 10 + a.v;
+}
+static_assert(made(false) == 17137 && made(true) == 13177);
+
+struct Whole { A part[2]; int n = 4; };
+template <class T> int of(const T& k, bool b) {
+    T a;
+    const T& r = b ? k : static_cast<T&&>(a);
+    return r.part[1].v * 7 + a.part[1].v + r.n;
+}
+int run() {
+    int h = 0;
+    for (int b = 0; b < 2; ++b) {
+        h = h * 31 + made(b != 0);
+        A a(2), n(8);
+        h = h * 31 + (b ? n : static_cast<A&&>(a)).v + a.v * 3;
+        D d;
+        h = h * 31 + (&(b ? kept : static_cast<D&&>(d)) == (b ? &kept : &d));
+        h = h * 31 + same<decltype(b ? kept : static_cast<D&&>(d)), const A&> + 2 * same<decltype(b ? kept : static_cast<A&&>(a)), const A>;
+        h = h * 31 + of(Whole{}, b != 0);
+        h %= 1000003;
+    }
+    return h;
+}

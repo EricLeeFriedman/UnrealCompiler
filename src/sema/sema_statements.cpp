@@ -539,6 +539,266 @@ void check_arithmetic(BugWalk* w, const Node& n, bool guarded) {
     }
 }
 
+u32 std_move_argument(BugWalk* w, u32 node);
+
+bool points_into_temporary(BugWalk* w, u32 node, bool reference, u32 depth);
+
+// Whether the object at `node` is a temporary that is gone at the end of the statement, or a part of one.
+bool temporary_object(BugWalk* w, u32 node, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    node = unparenthesized(p, node);
+    if (node == 0 || depth > 32) return false;
+    const Expr e = body_expr(w->t, node);
+    if (e.type == 0 || is_unresolved(s, e.type)) return false;
+    const Type type = canonical_type(s, e.type);
+    const Node& n = p->nodes.data[node];
+    // (A member of one is an xvalue; a reference member or a static one is an lvalue, and lives on.)
+    if (n.kind == NodeKind::Member && tok_is(s, n.tok - 1, Tok::Period)) return e.category != kLvalue && temporary_object(w, n.first, depth + 1);
+    // (And an element of an array that is one.)
+    if (n.kind == NodeKind::Subscript) {
+        const Type base = value_type(w, n.first);
+        if (base.kind == TypeKind::Array) return points_into_temporary(w, n.first, false, depth + 1);
+    }
+    if ((n.kind == NodeKind::NamedCast || n.kind == NodeKind::CStyleCast) && e.category != kPrvalue) return temporary_object(w, n.last, depth + 1);
+    const u32 moved = std_move_argument(w, node);
+    if (moved != 0) return temporary_object(w, moved, depth + 1);
+    if (e.category != kPrvalue) return type.kind == TypeKind::Record && points_into_temporary(w, node, true, depth + 1);
+    return type.kind == TypeKind::Record;
+}
+
+// Whether the function `decl`, called on the object at `object`, gives what lives no longer than a temporary there.
+bool bound_to_temporary(BugWalk* w, u32 decl, u32 object, bool arrow, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (decl == 0 || decl >= p->decls.count || object == 0) return false;
+    if (p->scopes.data[p->decls.data[decl].scope].kind != ScopeKind::Class || is_static_member(s, decl) || !expr_says_lifetimebound(s, decl)) return false;
+    return arrow ? points_into_temporary(w, object, false, depth + 1) : temporary_object(w, object, depth + 1);
+}
+
+// Whether the pointer (or, for `reference`, the reference's referee) that `node` gives is in such a temporary: an array
+// member of one, or what a function gives of one that says its result lives no longer than its object.
+bool points_into_temporary(BugWalk* w, u32 node, bool reference, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    node = unparenthesized(p, node);
+    if (node == 0 || depth > 32) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Conditional) {
+        const u32 then = p->nodes.data[n.first].next;
+        return then != 0 && (points_into_temporary(w, then, reference, depth + 1) || points_into_temporary(w, n.last, reference, depth + 1));
+    }
+    if (n.kind == NodeKind::Comma) return points_into_temporary(w, n.last, reference, depth + 1);
+    const Expr e = body_expr(w->t, node);
+    if (e.type == 0 || is_unresolved(s, e.type)) return false;
+    const Type type = canonical_type(s, e.type);
+    // (A reference to a pointer that is returned by value keeps that pointer, which is no better for it.)
+    if (reference && e.category == kPrvalue) return type.kind == TypeKind::Pointer && points_into_temporary(w, node, false, depth + 1);
+    if (n.kind == NodeKind::NamedCast || n.kind == NodeKind::CStyleCast) {
+        // (A temporary that a reference is bound to through a cast lives as long as the reference.)
+        if (reference) return points_into_temporary(w, n.last, true, depth + 1);
+        if (type.kind != TypeKind::Pointer) return false;
+        const Type from = value_type(w, n.last);
+        if (from.kind == TypeKind::Record) {
+            u32 inst = 0;
+            const u32 conversion = class_conversion_to(s, body_expr(w->t, n.last).type, e.type, &inst, true);
+            return bound_to_temporary(w, conversion, n.last, false, depth);
+        }
+        return (from.kind == TypeKind::Pointer || from.kind == TypeKind::Array) && points_into_temporary(w, n.last, false, depth + 1);
+    }
+    if (n.kind == NodeKind::Unary && tok_is(s, n.tok, Tok::Amp)) {
+        const u32 of = unparenthesized(p, n.first);
+        if (p->nodes.data[of].kind == NodeKind::Unary && tok_is(s, p->nodes.data[of].tok, Tok::Star) && value_type(w, p->nodes.data[of].first).kind == TypeKind::Pointer) {
+            return points_into_temporary(w, p->nodes.data[of].first, false, depth + 1);
+        }
+        return !reference && p->nodes.data[of].kind == NodeKind::Call && points_into_temporary(w, of, true, depth + 1);
+    }
+    if (reference && n.kind == NodeKind::Unary && tok_is(s, n.tok, Tok::Star) && value_type(w, n.first).kind == TypeKind::Pointer) return points_into_temporary(w, n.first, false, depth + 1);
+    if (n.kind == NodeKind::Subscript) {
+        const Type base = value_type(w, n.first);
+        // (A reference to an element of a temporary's array keeps the temporary.)
+        if (base.kind == TypeKind::Array && reference) return false;
+        if (base.kind == TypeKind::Array && type.kind == TypeKind::Array) return points_into_temporary(w, n.first, false, depth + 1);
+    }
+    if (!reference) {
+        if (n.kind == NodeKind::Member && type.kind == TypeKind::Array) return temporary_object(w, node, depth + 1);
+        if (n.kind == NodeKind::Binary && (tok_is(s, n.tok, Tok::Plus) || tok_is(s, n.tok, Tok::Minus))) {
+            const Type left = value_type(w, n.first);
+            const bool first = left.kind == TypeKind::Pointer || left.kind == TypeKind::Array;
+            return (first || tok_is(s, n.tok, Tok::Plus)) && points_into_temporary(w, first ? n.first : n.last, false, depth + 1);
+        }
+        if (type.kind != TypeKind::Pointer) return false;
+    }
+    if (reference) {
+        const u32 moved = std_move_argument(w, node);
+        if (moved != 0) return temporary_object(w, moved, depth + 1);
+    }
+    u32 object = 0;
+    bool arrow = false;
+    if (n.kind == NodeKind::Call && n.first != 0) {
+        const Node& callee = p->nodes.data[n.first];
+        if (callee.kind == NodeKind::Member) {
+            object = callee.first;
+            arrow = tok_is(s, callee.tok - 1, Tok::Arrow);
+        } else {
+            // "object(1)": only where operator() is what is called, so that a function's name is not typed as a value.
+            u32 called = 0;
+            u32 in = 0;
+            if (body_callee(w->t, node, &called, &in) && called != 0 && called < p->decls.count && p->decls.data[called].name == kNameOperatorCall) object = n.first;
+        }
+    } else if (n.kind == NodeKind::Unary || n.kind == NodeKind::Subscript || n.kind == NodeKind::Binary) {
+        object = n.first;
+    }
+    u32 decl = 0;
+    u32 inst = 0;
+    if (object == 0 || !body_callee(w->t, node, &decl, &inst)) return false;
+    return bound_to_temporary(w, decl, object, arrow, depth);
+}
+
+// A pointer, or for `reference` a reference, given `value`; `to` is its type, where that is known.
+void check_dangling_as(BugWalk* w, u32 value, QualType to, bool reference) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings & kWarnDangling) || value == 0) return;
+    const Node& written = p->nodes.data[value];
+    if (written.kind == NodeKind::ParenInit || written.kind == NodeKind::InitList) {
+        const Type object = to != 0 && !is_unresolved(s, to) ? canonical_type(s, to) : Type{};
+        if (written.kind == NodeKind::InitList && object.kind == TypeKind::Array && !is_unresolved(s, object.a) && canonical_type(s, object.a).kind == TypeKind::Pointer) {
+            for (u32 item = written.first; item != 0; item = p->nodes.data[item].next) check_dangling_as(w, item, object.a, false);
+            return;
+        }
+        if (written.first == 0 || written.first != written.last) return;
+        value = written.first;
+    }
+    bool dangles = points_into_temporary(w, value, reference, 0);
+    // ("const char* p = object;" through a conversion function.)
+    const Expr given = body_expr(w->t, value);
+    if (!dangles && !reference && to != 0 && !is_unresolved(s, to) && given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind == TypeKind::Record) {
+        u32 inst = 0;
+        dangles = bound_to_temporary(w, class_conversion_to(s, given.type, to, &inst, false), value, false, 0);
+    }
+    if (dangles) sema_report(s, p->nodes.data[value].tok, DiagSeverity::Warning, DiagCode::DanglingTemporary);
+}
+
+void check_dangling(BugWalk* w, u32 value, QualType to) {
+    Sema* s = w->s;
+    const Type type = to != 0 && !is_unresolved(s, to) ? canonical_type(s, to) : Type{};
+    if (type.kind == TypeKind::Pointer || type.kind == TypeKind::Array) check_dangling_as(w, value, to, false);
+    else if (type.kind == TypeKind::LValueRef || type.kind == TypeKind::RValueRef) check_dangling_as(w, value, to, true);
+}
+
+// The same of a local, whose type "auto" and "decltype(auto)" may leave to the value.
+void check_dangling_local(BugWalk* w, u32 decl, u32 value) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const Decl& v = p->decls.data[decl];
+    const QualType to = decl_type(s, decl, 0);
+    if (!(s->options.warnings & kWarnDangling) || (to != 0 && !is_unresolved(s, to))) return check_dangling(w, value, to);
+    if (v.tok < 3 || p->nodes.data[value].kind == NodeKind::ParenInit || p->nodes.data[value].kind == NodeKind::InitList) return;
+    const Expr given = body_expr(w->t, value);
+    if (given.type == 0 || is_unresolved(s, given.type)) return;
+    const bool pointer = canonical_type(s, given.type).kind == TypeKind::Pointer;
+    if (tok_is(s, v.tok - 1, Tok::Amp) || tok_is(s, v.tok - 1, Tok::AmpAmp)) return check_dangling_as(w, value, 0, true);
+    if (tok_is(s, v.tok - 1, Tok::RParen) && kw_at(s, v.tok - 4) == Kw::decltype_) {
+        if (given.category != kPrvalue) return check_dangling_as(w, value, 0, true);
+    } else if (kw_at(s, v.tok - 1) != Kw::auto_ && !tok_is(s, v.tok - 1, Tok::Star)) {
+        return;
+    }
+    if (pointer) check_dangling_as(w, value, given.type, false);
+}
+
+// "value" put into a bit-field of `width` bits declared of type `field`.
+void check_bitfield_value(BugWalk* w, u64 width, QualType field, u32 value, u32 at) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings & (kWarnBitfieldConstant | kWarnSingleBitfieldConstant | kWarnBitfieldEnum)) || width == 0 || width >= 64 || field == 0 || is_unresolved(s, field)) return;
+    const u32 node = unparenthesized(p, value);
+    if (node == 0) return;
+    const Type to = canonical_type(s, field);
+    bool to_signed = false;
+    if (to.kind == TypeKind::Builtin && builtin_is_integer(to.builtin) && to.builtin != Builtin::Bool) {
+        to_signed = builtin_is_signed(to.builtin);
+    } else if (to.kind == TypeKind::Enum) {
+        const QualType under = decl_type(s, to.a, 0);
+        if (under == 0 || is_unresolved(s, under)) return;
+        to_signed = !expr_is_scoped_enum(s, to) && builtin_is_signed(canonical_type(s, under).builtin);
+    } else {
+        return;
+    }
+    const Expr given = body_expr(w->t, node);
+    if (given.type == 0 || is_unresolved(s, given.type)) return;
+    const Type from = canonical_type(s, given.type);
+    Type number = from;
+    if (from.kind == TypeKind::Enum) {
+        const QualType under = decl_type(s, from.a, 0);
+        if (under == 0 || is_unresolved(s, under)) return;
+        number = canonical_type(s, under);
+    }
+    if (number.kind != TypeKind::Builtin || !builtin_is_integer(number.builtin)) return;
+    Value v = {};
+    Why why = Why::None;
+    if (eval_node(s, node, w->t->env, &v, &why)) {
+        const u64 bytes = bytes_of(s, given.type);
+        if (v.object != 0 || bytes == 0 || bytes > 8) return;
+        const bool from_signed = builtin_is_signed(number.builtin);
+        u64 bits = number.builtin == Builtin::Bool ? 1 : bytes * 8;
+        const u64 raw = bits < 64 ? v.bits & ((u64{1} << bits) - 1) : v.bits;
+        const u64 whole = from_signed && bits < 64 && (raw >> (bits - 1)) ? raw | ~((u64{1} << bits) - 1) : raw;
+        const bool negative = from_signed && static_cast<i64>(whole) < 0;
+        const Node& written = p->nodes.data[node];
+        // ("-1" and "~0" take only the bits that their value needs.)
+        if ((!from_signed || negative) && written.kind == NodeKind::Unary && (tok_is(s, written.tok, Tok::Minus) || tok_is(s, written.tok, Tok::Tilde))) {
+            const i64 as_signed = static_cast<i64>(bits < 64 && (raw >> (bits - 1)) ? raw | ~((u64{1} << bits) - 1) : raw);
+            u32 needed = 1;
+            while (needed < 64 && (as_signed < -(i64{1} << (needed - 1)) || as_signed >= (i64{1} << (needed - 1)))) ++needed;
+            bits = needed;
+        }
+        if (bits <= width) return;
+        u64 kept = whole & ((u64{1} << width) - 1);
+        if (to_signed && (kept >> (width - 1))) kept |= ~((u64{1} << width) - 1);
+        if (kept == whole && negative == (to_signed && static_cast<i64>(kept) < 0)) return;
+        sema_report(s, at, DiagSeverity::Warning, width == 1 && whole == 1 ? DiagCode::BitfieldTruncatedSingle : DiagCode::BitfieldTruncated);
+        return;
+    }
+    if (from.kind != TypeKind::Enum || !(s->options.warnings & kWarnBitfieldEnum)) return;
+    // Not a constant: whether every enumerator fits.
+    u32 positive = 0;
+    u32 negative = 0;  // bits of the lowest one, with its sign
+    for (u32 child = p->decls.data[from.a].first_child; child != 0; child = p->decls.data[child].next) {
+        if (p->decls.data[child].kind != DeclKind::Enumerator) continue;
+        Value one = {};
+        if (!decl_value_any(s, child, 0, &one, &why)) return;
+        const bool below = builtin_is_signed(number.builtin) && static_cast<i64>(one.width == 32 ? static_cast<u64>(static_cast<i64>(static_cast<i32>(one.bits))) : one.bits) < 0;
+        u64 size = one.width == 32 ? one.bits & 0xffffffffu : one.bits;
+        if (below) size = ~(one.width == 32 ? static_cast<u64>(static_cast<i64>(static_cast<i32>(one.bits))) : one.bits);
+        u32 used = 0;
+        while (used < 64 && (size >> used) != 0) ++used;
+        if (below) negative = max_of(negative, used + 1);
+        else positive = max_of(positive, used);
+    }
+    if (positive == 0 && negative == 0) positive = 1;
+    const bool signed_enum = negative != 0;
+    if (signed_enum && !to_signed) sema_report(s, at, DiagSeverity::Warning, DiagCode::BitfieldEnumUnsigned);
+    else if (to_signed && !signed_enum && positive == width) sema_report(s, at, DiagSeverity::Warning, DiagCode::BitfieldEnumSigned);
+    if ((signed_enum ? max_of(positive + 1, negative) : positive) > width) sema_report(s, at, DiagSeverity::Warning, DiagCode::BitfieldEnumNarrow);
+}
+
+// The same for the initializer a bit-field's declaration or a constructor gives it.
+void check_bitfield_member(BugWalk* w, u32 field, u32 init) {
+    Sema* s = w->s;
+    const DeclSyntax* syntax = syntax_or_null(s, field);
+    if (!(s->options.warnings & (kWarnBitfieldConstant | kWarnSingleBitfieldConstant | kWarnBitfieldEnum)) || init == 0 || syntax == nullptr || syntax->extra == 0) return;
+    const Node& n = s->p->nodes.data[init];
+    if (n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList) {
+        if (n.first == 0 || n.first != n.last) return;
+        init = n.first;
+    }
+    Value width = {};
+    Why why = Why::None;
+    if (!eval_number_node(s, syntax->extra, Env{0, field}, &width, &why)) return;
+    check_bitfield_value(w, width.bits, decl_type(s, field, 0), init, s->p->nodes.data[init].tok);
+}
+
 // "x = x" of a variable of a number's, enumeration's or pointer's type.
 void check_self_assignment(BugWalk* w, const Node& n) {
     Sema* s = w->s;
@@ -1088,6 +1348,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
                 const Decl& v = p->decls.data[x];
                 if (v.kind == DeclKind::Var && v.parent == n.last && v.init != 0) {
                     check_move_into(w, v.init, decl_type(s, x, 0));
+                    check_dangling_local(w, x, v.init);
                     bug_walk(w, v.init, guarded, depth + 1);
                 }
             }
@@ -1117,6 +1378,8 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::Call: check_memory_call(w, n); check_moved_arguments(w, node); break;
         case NodeKind::MemInit:
             if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && n.first == n.last) check_move_into(w, n.first, decl_type(s, n.ref, 0));
+            if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && n.first == n.last) check_dangling(w, n.first, decl_type(s, n.ref, 0));
+            if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && n.first == n.last) check_bitfield_member(w, n.ref, n.first);
             break;
         case NodeKind::Delete:
             if (s->options.warnings & kWarnMismatchedNewDelete) check_delete(w, n);
@@ -1135,6 +1398,12 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::Assign: check_arithmetic(w, n, guarded); check_self_assignment(w, n); check_self_move(w, n);
             if (tok_is(s, n.tok, Tok::Equal) && (s->options.warnings & kWarnPessimizingMove) && n.first != 0 && std_move_argument(w, n.last) != 0) check_move(w, n.last, body_expr(w->t, n.first).type, false);
             check_moved_operand(w, node);
+            if (tok_is(s, n.tok, Tok::Equal) && n.first != 0 && written_here(p, n.tok)) {
+                const Expr left = body_expr(w->t, n.first);
+                if (left.bit_width != 0) check_bitfield_value(w, left.bit_width - 1u, left.type, n.last, n.tok);
+                const NodeKind to = p->nodes.data[n.first].kind;
+                if ((to == NodeKind::Name || to == NodeKind::Member || to == NodeKind::Subscript || to == NodeKind::Unary) && left.type != 0 && !is_unresolved(s, left.type) && canonical_type(s, left.type).kind == TypeKind::Pointer) check_dangling(w, n.last, left.type);
+            }
             break;
         default: break;
     }
@@ -1238,7 +1507,7 @@ void check_statement_mistakes(Sema* s, u32 decl) {
         w.gives_value = !w.gives_nothing && r.kind != TypeKind::None && !has_specifier(s, decl, Kw::auto_) && !has_specifier(s, decl, Kw::decltype_);
     }
     statements(&w, d.init, nullptr, false, 0);
-    if ((s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnUnreachableCode | kWarnUnreachableJump)) && !t.in_template && !p->lang_c && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
+    if ((s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnUnreachableCode | kWarnUnreachableJump | kWarnBitfieldEnum)) && !t.in_template && !p->lang_c && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
         BugWalk bugs = {};
         bugs.s = s;
         bugs.t = &t;
@@ -1282,7 +1551,7 @@ void initializer_lambdas(BugWalk* w, u32 decl, u32 node, u32 depth) {
 void check_initializer_moves(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (!(s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnPessimizingMove)) || p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field) || d.init == 0) return;
+    if (!(s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnPessimizingMove | kWarnBitfieldEnum | kWarnDangling)) || p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field) || d.init == 0) return;
     if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
     const ScopeKind home = p->scopes.data[d.scope].kind;
     if (home != ScopeKind::Namespace && home != ScopeKind::Class) return;
@@ -1291,6 +1560,14 @@ void check_initializer_moves(Sema* s, u32 decl) {
     w.s = s;
     w.t = &t;
     initializer_lambdas(&w, decl, d.init, 0);
+    if (d.kind == DeclKind::Field) {
+        body_begin_variable(s, &t, decl);
+        check_bitfield_member(&w, decl, d.init);
+    }
+    if (s->options.warnings & kWarnDangling) {
+        body_begin_variable(s, &t, decl);
+        check_dangling(&w, d.init, decl_type(s, decl, 0));
+    }
     if (!(s->options.warnings & kWarnPessimizingMove)) return;
     const Node& n = p->nodes.data[d.init];
     const bool wrapped = n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList;

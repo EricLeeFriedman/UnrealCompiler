@@ -1,0 +1,21 @@
+// "namespace N" in U, beside one of that name in an inline namespace of U, is that namespace ([namespace.def]/2).
+namespace U {
+inline namespace V {
+namespace N {
+struct S {
+    int member();
+};
+int first() { return 1; }
+}  // namespace N
+}  // namespace V
+namespace N {
+int S::member() { return 2; }
+int declared(int n) { return n + first(); }
+int number = 30;
+int second() { return 4; }
+}  // namespace N
+}  // namespace U
+int run() {
+    U::N::S s;
+    return s.member() + U::V::N::declared(5) + U::N::number + U::N::second() + U::V::N::second();
+}

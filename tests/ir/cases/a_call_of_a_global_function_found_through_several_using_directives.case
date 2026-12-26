@@ -1,0 +1,11 @@
+// "::f(x)" where the global namespace has no f of its own: of all the namespaces its using-directives name ([namespace.qual]/2).
+namespace A {
+int f(long) { return 1; }
+}  // namespace A
+namespace B {
+int f(int) { return 2; }
+int f(const char*) { return 3; }
+}  // namespace B
+using namespace A;
+using namespace B;
+int run() { return ::f(1L) + ::f(1) * 10 + (::f)("s") * 100; }

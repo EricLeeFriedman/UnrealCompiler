@@ -2012,6 +2012,7 @@ define internal i32 @"?t17@n3@@YAHXZ"() personality ptr @__CxxFrameHandler3 {
 L0:
   %v341 = alloca [16 x i8], align 8
   %v342 = alloca [4 x i8], align 4
+  %e0 = getelementptr inbounds i8, ptr %v341, i64 8
   %t0 = getelementptr inbounds i8, ptr %v341, i64 8
   store i32 1, ptr %t0, align 4
   %t1 = getelementptr inbounds i8, ptr %v341, i64 8
@@ -2032,6 +2033,7 @@ define internal i32 @"?t18@n3@@YAHXZ"() personality ptr @__CxxFrameHandler3 {
 L0:
   %v344 = alloca [16 x i8], align 8
   %v345 = alloca [4 x i8], align 4
+  %e0 = getelementptr inbounds i8, ptr %v344, i64 8
   %t0 = getelementptr inbounds i8, ptr %v344, i64 8
   store i32 1, ptr %t0, align 4
   %t1 = getelementptr inbounds i8, ptr %v344, i64 8

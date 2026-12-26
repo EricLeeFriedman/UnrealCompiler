@@ -70,6 +70,7 @@ QualType decl_type(Sema* s, u32 decl, u32 inst);
 QualType decl_type_written(Sema* s, u32 decl);
 // The declaration that stands for a class or enum as a type: its first declaration in its scope.
 u32 tag_key(Sema* s, u32 decl);
+bool surely_independent(Sema* s, u32 node, u32 depth);
 // The definition of the class or enum `key` names, or 0.
 u32 tag_definition(Sema* s, u32 decl);
 // The definition of enumeration `decl` as instance `inst` of the class template it is a member of has it: one the
@@ -98,6 +99,9 @@ int closure_base_converts(Sema* s, QualType cls, QualType to, u32 depth);
 bool read_class_template_name(Sema* s, u32 first, u32 end, Env env, u32* key, u32* owner);
 // The type a name at *pos stands for, with its qualifiers and template arguments.
 QualType read_type_name_at(Sema* s, u32* pos, u32 end, Env env);
+// Whether `type` is one that cannot be: an array of references, a pointer to a reference, a function that returns one, and their like.
+bool cannot_be_formed(Sema* s, QualType type);
+
 // What is written before the last "::" of a qualified name, in tokens [first, end): a namespace
 // (*is_namespace) or a type. False with *why if it is neither or is not known.
 bool read_qualifier(Sema* s, u32 first, u32 end, Env env, QualType* type, bool* is_namespace, Why* why);
@@ -326,6 +330,10 @@ bool same_args(Sema* s, const TArg* a, u32 na, const TArg* b, u32 nb);
 bool arg_is_dependent(const Sema* s, const TArg& a);
 
 // ---- classes (sema_layout.cpp) --------------------------------------------------------------
+
+// How many objects of type `element`, an aggregate, the clauses from `first` make, braces left out, "T a[] = {1, 2, 3, 4};".
+// False where that is not told.
+bool count_initialized(Sema* s, u32 first, Env env, QualType element, u64* count);
 
 const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why);
 // The alignment a field of type `t` requires whatever "#pragma pack" says (an alignment attribute on
@@ -703,6 +711,7 @@ struct Typer {
     u64 op_key;         // the operator expression being typed, as Sema::callees names a call: what
                         // operator_expr decides is kept under it. 0 where nothing is kept
     u32 op_tok;         // that expression's operator token, or 0
+    u32 op_node;        // and the expression, where its token is op_tok
     u32 auto_params[kMaxAutoBound];    // in the body of a lambda with "auto" parameters, called with arguments of
     QualType auto_types[kMaxAutoBound];  // some types: those parameters and what each is declared as for that call
     u32 auto_count;
@@ -1228,6 +1237,8 @@ QualType string_literal_type(Sema* s, u32 node);
 // The function the Call (or the operator expression) at `node` means, and the instance it is
 // in. False if it is not resolved to a function: a built-in, a closure, a function pointer.
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
+// Whether a declaration of the member function `decl` says [[clang::lifetimebound]] of its object.
+bool expr_says_lifetimebound(Sema* s, u32 decl);
 // Whether the call at `node` names an allocation function by "operator new" and the like with no
 // declaration in sight, or none that takes these arguments: one every translation unit has.
 bool body_implicit_allocation(Typer* t, u32 node);
@@ -1529,6 +1540,9 @@ int expr_converts(Sema* s, const Expr& value, QualType to);
 // Which conversion of `value` is the better one, [over.ics.rank]: 1 to type `a`, -1 to type `b`, 0 neither or not judged.
 int expr_conversion_order(Sema* s, const Expr& value, QualType a, QualType b);
 bool expr_copy_deleted(Sema* s, const Expr& value, QualType to);
+// Whether the operand of a conditional, an xvalue beside a "const T" lvalue of its class T, is taken as a const one: the result is an object
+// copied from it, not moved, "c ? kept : MoveTemp(x)" ([expr.cond]/4.1 and /6, as clang-cl has them).
+bool conditional_operand_becomes_const(Sema* s, const Expr& operand, const Expr& other);
 // Whether an object of class `cls` can be made into `to` by one of its conversion functions,
 // its bases' included: 1 if so, 0 if not, -1 if that is not known.
 int converts_by_function(Sema* s, QualType cls, QualType to);

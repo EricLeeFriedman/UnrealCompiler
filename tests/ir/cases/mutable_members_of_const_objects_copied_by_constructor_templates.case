@@ -1,0 +1,204 @@
+int lg = 0;
+int t(int r) {
+    int q = lg * 100 + r;
+    lg = 0;
+    return q;
+}
+struct TF {
+    int v;
+    TF() = default;
+    TF(const TF&) = default;
+    template <class T>
+    TF(T& o) : v(o.v + 7) {
+        lg = lg * 10 + 3;
+    }
+};
+struct M {
+    mutable TF t;
+};
+struct MA {
+    mutable TF t[2];
+};
+struct AM {
+    M m[2];
+    int z;
+};
+struct MM {
+    const M m{};
+};
+struct MU {
+    mutable struct {
+        TF t;
+    } u;
+};
+struct MB : M {
+    int k;
+};
+struct MC : M {
+    MC() = default;
+    MC(const MC&) = default;
+};
+struct MV {
+    virtual int f() { return 1; }
+    mutable TF t{};
+};
+template <class T>
+struct Bx {
+    T a;
+    int b;
+};
+struct MT {
+    mutable Bx<TF> b;
+};
+struct MN {
+    TF n;
+    M m;
+};
+struct FW {
+    int v;
+    FW() = default;
+    FW(const FW&) = default;
+    template <class T>
+    FW(T&& o) : v(o.v + 5) {
+        lg = lg * 10 + 2;
+    }
+};
+struct MF {
+    mutable FW f;
+};
+struct MG {
+    mutable TF f;
+    MG() = default;
+    MG(MG&&) = default;
+    MG(const MG&) = default;
+};
+int a1() {
+    const M a{};
+    M b = a;
+    return t(b.t.v);
+}
+int a3() {
+    const AM a{};
+    AM b = a;
+    return t(b.m[1].t.v);
+}
+int a4() {
+    MM a{};
+    MM b = a;
+    return t(b.m.t.v);
+}
+int a5() {
+    const MU a{};
+    MU b = a;
+    return t(b.u.t.v);
+}
+int a6() {
+    const MB a{};
+    MB b = a;
+    return t(b.t.v);
+}
+int a7() {
+    const MC a{};
+    MC b = a;
+    return t(b.t.v);
+}
+int a8() {
+    const MV a;
+    MV b = a;
+    return t(b.t.v);
+}
+int a9() {
+    const MT a{};
+    MT b = a;
+    return t(b.b.a.v);
+}
+int b1() {
+    const MN a{};
+    MN b = a;
+    return t(b.m.t.v + b.n.v * 50);
+}
+int b2() {
+    const MF a{};
+    MF b = a;
+    return t(b.f.v);
+}
+int b3() {
+    MF a{};
+    MF b = static_cast<MF&&>(a);
+    return t(b.f.v);
+}
+int b4() {
+    MG a{};
+    MG b = static_cast<MG&&>(a);
+    return t(b.f.v);
+}
+int b5() {
+    const MG a{};
+    MG b = static_cast<const MG&&>(a);
+    return t(b.f.v);
+}
+int by(M m) { return m.t.v; }
+int b6() {
+    const M a{};
+    return t(by(a));
+}
+int b9() {
+    const M a{};
+    M b[2] = {a, a};
+    return t(b[1].t.v);
+}
+int e1() {
+    const M a{};
+    M b{};
+    b = a;
+    return t(b.t.v);
+}
+int e2() {
+    const AM a{};
+    auto [x, y] = a;
+    return t(x[0].t.v);
+}
+const M gm{};
+M rr() { return gm; }
+int e4() { return t(rr().t.v); }
+int e6() {
+    bool c = lg == 0;
+    const M a{};
+    M b{};
+    const M d = c ? a : b;
+    return t(d.t.v);
+}
+int e8() {
+    const MU a{};
+    MU b(a), d{b};
+    return t(d.u.t.v);
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(a1());
+    told(a3());
+    told(a4());
+    told(a5());
+    told(a6());
+    told(a7());
+    told(a8());
+    told(a9());
+    told(b1());
+    told(b2());
+    told(b3());
+    told(b4());
+    told(b5());
+    told(b6());
+    told(b9());
+    told(e1());
+    told(e2());
+    told(e4());
+    told(e6());
+    told(e8());
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

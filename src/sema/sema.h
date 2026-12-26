@@ -642,6 +642,12 @@ enum class DiagCode : u16 {
     SelfAssignField,
     FormatSecurity,
     PessimizingMove,
+    BitfieldTruncated,
+    DanglingTemporary,
+    BitfieldTruncatedSingle,
+    BitfieldEnumUnsigned,
+    BitfieldEnumSigned,
+    BitfieldEnumNarrow,
     RedundantMove,
     CharSubscript,
     BoolNegatedBitwise,
@@ -918,7 +924,10 @@ struct Sema {
                                         //   using-directives of the blocks open there. 0: none counted
     bool lookup_no_adl;                 // for the next resolve_call: the name is in parentheses, so they are not
     bool operator_adl_all;              // with operator_tok: the operands' namespaces are looked in whole, as in a template's instance
-    bool lookup_adl_all;                // with lookup_before: the arguments' namespaces are looked in
+    u32 operator_node;                  //   and the expression, if known: not where it does not depend on the template
+    bool lookup_adl_all;                // with lookup_before: the arguments' namespaces are looked in whole
+    bool lookup_settled;                // with lookup_before, in a template's instance: only where nothing declared before it takes the arguments, as
+                                        //   cl.exe and clang-cl leave such a call for the instance. Taken and cleared by it
     QualType adl_extra[8];              // for the next unqualified call's lookup: more types whose namespaces are looked in too (the
     u32 adl_extra_count;                //   function types of an overloaded name given as an argument), taken and cleared by it
     bool contrived_object;              // a call with no object, "T::f(x)" where there is no "this": a member function that takes one fits it as any
@@ -957,6 +966,11 @@ struct Sema {
                                         //   class or friends), not the outside's
     u32 const_pack_at;                  // 1 + the element a pack expansion is being evaluated for, 0 in none
     u32 judged_operands;                // inside this many nested requirements of a function body: a "decltype" or "sizeof" operand is judged by the rules for calls
+    HashMap<u64, u32> unequal_told;     // instance << 32 | operator== at namespace scope: whether an operator!= is beside it (unequal_beside)
+    HashMap<u64, u32> no_conversions;   // instance << 32 | class: those with no conversion function (all_conversion_functions)
+    u32 static_asked;                   // the function declared_static was asked about last, and what it told
+    bool static_told;
+    bool only_checking;                 // sema_check runs: nothing is generated from what is worked out from here on
     u32 unevaluated;                    // inside this many operands that are only judged, not evaluated:
                                         //   the functions they name are not wanted as bodies
     u32 closure_waits;                  // how many times what a class is was not known for want of the captures of a

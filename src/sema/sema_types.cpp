@@ -745,6 +745,10 @@ static u64 warning_bit(DiagCode code) {
         case DiagCode::SelfAssignField: return kWarnSelfAssignField;
         case DiagCode::FormatSecurity: return kWarnFormatSecurity;
         case DiagCode::PessimizingMove: return kWarnPessimizingMove;
+        case DiagCode::BitfieldTruncated: return kWarnBitfieldConstant;
+        case DiagCode::DanglingTemporary: return kWarnDangling;
+        case DiagCode::BitfieldTruncatedSingle: return kWarnSingleBitfieldConstant;
+        case DiagCode::BitfieldEnumUnsigned: case DiagCode::BitfieldEnumSigned: case DiagCode::BitfieldEnumNarrow: return kWarnBitfieldEnum;
         case DiagCode::RedundantMove: return kWarnRedundantMove;
         case DiagCode::CharSubscript: return kWarnCharSubscripts;
         case DiagCode::BoolNegatedBitwise: return kWarnBoolOperation;
@@ -1033,6 +1037,12 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::SelfAssignField: return "a member assigned to itself";
         case DiagCode::FormatSecurity: return "a format that is not a string literal";
         case DiagCode::PessimizingMove: return "std::move here keeps the object from being built in place";
+        case DiagCode::DanglingTemporary: return "this is left pointing into a temporary, which is gone at the end of the statement";
+        case DiagCode::BitfieldTruncated: return "the bit-field cannot hold this constant, which changes its value";
+        case DiagCode::BitfieldTruncatedSingle: return "a signed bit-field of one bit cannot hold 1";
+        case DiagCode::BitfieldEnumUnsigned: return "a signed enumeration's value in an unsigned bit-field: negative ones become positive";
+        case DiagCode::BitfieldEnumSigned: return "a signed bit-field needs one more bit for the largest values of the enumeration";
+        case DiagCode::BitfieldEnumNarrow: return "the bit-field is too narrow for all values of the enumeration";
         case DiagCode::RedundantMove: return "std::move here does what would be done without it";
         case DiagCode::CharSubscript: return "an array index of type char, which may be negative";
         case DiagCode::BoolNegatedBitwise: return "\"~\" of a bool is never false; \"!\" was likely meant";
@@ -1270,6 +1280,8 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->bad_template_ids.init(&s->arena, 64);
     s->range_vars.init(&s->arena, 1 << 8);
     s->inst_exprs.init(&s->arena, 1 << 10);
+    s->unequal_told.init(&s->arena, 1 << 6);
+    s->no_conversions.init(&s->arena, 1 << 8);
     s->closure_results.init(&s->arena, 1 << 8);
     s->closure_sizes.init(&s->arena, 1 << 6);
     s->plain_classes.init(&s->arena, 1 << 8);

@@ -5704,11 +5704,13 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, Assignmen
     bool can_move = false;
     bool templates = false;
     if (c.kind != TypeKind::Record || operands[1].type == 0 || is_unresolved(s, operands[1].type) || operands[1].is_list || operands[1].address_set != 0 ||
-        (qt_quals(canonical(s, operands[0].type)) & kQualMask) || !weighs_given_assignments(s, self, &can_move, &templates)) {
+        (qt_quals(canonical(s, operands[0].type)) & kQualVolatile) || !weighs_given_assignments(s, self, &can_move, &templates)) {
         return out;
     }
     // (A copy deleted by a member that can still be moved leaves the move to be told: not judged here.)
-    const int deleted = implicit_assignment_deleted(s, self);
+    // (A const object takes none of those it is given.)
+    const bool constant = (qt_quals(canonical(s, operands[0].type)) & kQualConst) != 0;
+    const int deleted = constant ? 0 : implicit_assignment_deleted(s, self);
     if (deleted < 0 || deleted == 1) return out;
     Temp temp = temp_begin(&s->scratch);
     Set set = {};
@@ -5720,7 +5722,7 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, Assignmen
     object.category = kLvalue;
     const Conv bound = convert_argument(s, object, type_reference(s, self, false));
     // (A move that is defaulted and deleted is no candidate, [class.copy.assign].)
-    for (u32 move = 0; move < (can_move && deleted == 0 ? 2u : 1u); ++move) {
+    for (u32 move = 0; move < (constant ? 0u : can_move && deleted == 0 ? 2u : 1u); ++move) {
         const Conv given = convert_argument(s, operands[1], type_reference(s, move != 0 ? self : self | kQualConst, move != 0));
         if (given.rank == Rank::None) continue;
         Candidate made = {};
@@ -6158,6 +6160,12 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
     // (No order of a pointer and a std::nullptr_t.)
     const auto only_null = [&](const OperandTypes& side) { return side.count == 1 && type_of(s, side.types[0]).kind == TypeKind::Builtin && type_of(s, side.types[0]).builtin == Builtin::NullPtr; };
     const bool no_order = compares && !equal && (only_null(sides[0]) || only_null(sides[1]));
+    // (A number of no class keeps its type when the built-in operator is chosen, [over.match.oper]/11: no floating one counts
+    // a pointer on. What a class gives is converted.)
+    const auto counts = [&](u32 i) {
+        const Type c = canonical_type(s, operands[i].type);
+        return c.kind != TypeKind::Builtin || c.builtin == Builtin::NullPtr || builtin_is_integer(c.builtin);
+    };
     for (u32 i = 0; i < all.count; ++i) {
         const QualType type = all.types[i];
         const Type t = type_of(s, type);
@@ -6177,8 +6185,8 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
         if (compares && !(no_order && t.kind == TypeKind::Pointer) && (t.kind == TypeKind::Pointer || t.kind == TypeKind::Enum || (equal && (null || t.kind == TypeKind::MemberPointer)))) add_built_in(set, operands, type, type, false);
         if (op == Tok::Minus && objects(type)) add_built_in(set, operands, type, type, false);
         // (A pointer that the operand itself is or is made, as clang-cl has it: not the 0 of "k[0]".)
-        if (steps && objects(type) && has_operand_type(sides[0], type)) add_built_in(set, operands, type, distance, false);
-        if (steps && op != Tok::Minus && objects(type) && has_operand_type(sides[1], type)) add_built_in(set, operands, distance, type, false);
+        if (steps && objects(type) && has_operand_type(sides[0], type) && counts(1)) add_built_in(set, operands, type, distance, false);
+        if (steps && op != Tok::Minus && objects(type) && has_operand_type(sides[1], type) && counts(0)) add_built_in(set, operands, distance, type, false);
     }
     return true;
 }

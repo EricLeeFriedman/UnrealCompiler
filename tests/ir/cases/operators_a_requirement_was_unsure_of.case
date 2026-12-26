@@ -1,0 +1,35 @@
+// Whether an operator can be written where that was not told: a requirement says yes or no as clang does.
+template<class T> T&& dv() noexcept;
+template<class L, class R> concept Assign = requires { dv<L>() = dv<R>(); };
+template<class L, class R> concept Add = requires { dv<L>() += dv<R>(); };
+template<class L, class R> concept At = requires { dv<L>()[dv<R>()]; };
+enum E { e0 };
+template<class T> concept In = __is_integral(T);
+template<class T> struct W {};
+
+// A const object takes none of the assignments it is given.
+struct Made { Made() {} Made(int) {} };
+
+// A floating number keeps its type when the built-in operator is chosen: it counts no pointer on.
+struct Pointer { operator int*() const { return 0; } };
+
+// Where no operator of the class takes the operands, the built-in one of what they convert to.
+struct Constrained { operator int*() const { return 0; } template<In U> bool operator[](const U&) const; };
+struct Enumerated { operator E() const; template<class U> bool operator[](const W<U>&); };
+
+// A conversion function of an lvalue alone does not make the right operand of an rvalue.
+struct Twice { operator E() & { return e0; } operator double() { return 0; } bool operator+=(const long&) { return true; } };
+
+int run() {
+    int r = 0;
+    r = r * 2 + Assign<const Made&, long>;
+    r = r * 2 + Assign<Made&, long>;
+    r = r * 2 + At<Pointer, double>;
+    r = r * 2 + At<double, Pointer&>;
+    r = r * 2 + At<Pointer, int>;
+    r = r * 2 + At<const Constrained&, E>;
+    r = r * 2 + At<Enumerated&, Pointer&>;
+    r = r * 2 + At<Enumerated&, int*>;
+    r = r * 2 + Add<Twice&, Twice>;
+    return r;
+}

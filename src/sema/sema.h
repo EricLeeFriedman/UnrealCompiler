@@ -646,6 +646,8 @@ enum class DiagCode : u16 {
     PessimizingMove,
     BitfieldTruncated,
     DanglingTemporary,
+    UninitializedSelf,
+    UninitializedMember,
     BitfieldTruncatedSingle,
     BitfieldEnumUnsigned,
     BitfieldEnumSigned,

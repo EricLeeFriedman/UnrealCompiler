@@ -1578,6 +1578,118 @@ void check_lambda_body(BugWalk* w, u32 node, u32 depth, bool said_falls_off) {
     bug_walk(&b, n.last, false, depth + 1);
 }
 
+// What is looked for in an initializer: a variable in its own, or in a member's the members that have no value yet.
+struct Unset {
+    u32 decl;    // the variable, or the member being initialized
+    bool member;  // and then every member of its class from it on
+};
+UC_ASSERT_PLAIN_DATA(Unset);
+
+bool is_unset(BugWalk* w, Unset unset, u32 ref) {
+    const Parser* p = w->s->p;
+    if (ref == 0 || ref >= p->decls.count) return false;
+    if (!unset.member) return ref == unset.decl;
+    const Decl& d = p->decls.data[ref];
+    return ref >= unset.decl && d.kind == DeclKind::Field && d.scope == p->decls.data[unset.decl].scope;
+}
+
+// Says of the first place in `node` that reads what `unset` names; `read`: whether the node's own value is read, and not
+// only where it is. What is not told to read it is left alone.
+bool find_unset_reads(BugWalk* w, u32 node, Unset unset, bool read, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 100) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Name:
+            // (An array's name is where it is.)
+            if (!read || !is_unset(w, unset, n.ref) || value_type(w, node).kind == TypeKind::Array) return false;
+            sema_report(s, n.tok, DiagSeverity::Warning, unset.member ? DiagCode::UninitializedMember : DiagCode::UninitializedSelf);
+            return true;
+        case NodeKind::Member: {
+            const bool arrow = tok_is(s, n.tok - 1, Tok::Arrow);
+            u32 field = 0;
+            u32 inst = 0;
+            if (read && !arrow && (!body_member(w->t, node, &field, &inst) || field >= p->decls.count || p->decls.data[field].kind != DeclKind::Field)) return false;
+            return find_unset_reads(w, n.first, unset, arrow || read, depth + 1);
+        }
+        case NodeKind::Paren: return find_unset_reads(w, n.first, unset, read, depth + 1);
+        case NodeKind::Unary: return find_unset_reads(w, n.first, unset, !tok_is(s, n.tok, Tok::Amp), depth + 1);
+        case NodeKind::Postfix: return find_unset_reads(w, n.first, unset, true, depth + 1);
+        case NodeKind::Binary:
+            if (tok_is(s, n.tok, Tok::Comma)) return find_unset_reads(w, n.last, unset, read, depth + 1);
+            return find_unset_reads(w, n.first, unset, true, depth + 1) || find_unset_reads(w, n.last, unset, true, depth + 1);
+        case NodeKind::Comma: return find_unset_reads(w, n.last, unset, read, depth + 1);
+        case NodeKind::Assign:
+            return find_unset_reads(w, n.first, unset, !tok_is(s, n.tok, Tok::Equal), depth + 1) || find_unset_reads(w, n.last, unset, true, depth + 1);
+        case NodeKind::Conditional: {
+            const u32 then = p->nodes.data[n.first].next;
+            return find_unset_reads(w, n.first, unset, true, depth + 1) || (then != 0 && (find_unset_reads(w, then, unset, read, depth + 1) || find_unset_reads(w, n.last, unset, read, depth + 1)));
+        }
+        case NodeKind::CStyleCast: case NodeKind::NamedCast:
+            return find_unset_reads(w, n.last, unset, body_expr(w->t, node).category == kPrvalue || read, depth + 1);
+        case NodeKind::Subscript: {
+            const bool pointer = value_type(w, n.first).kind == TypeKind::Pointer;
+            return find_unset_reads(w, n.first, unset, pointer, depth + 1) || (n.first != n.last && find_unset_reads(w, n.last, unset, true, depth + 1));
+        }
+        case NodeKind::Call: {
+            if (n.first == 0) return false;
+            u32 decl = 0;
+            u32 inst = 0;
+            if (!body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count) return false;
+            const Node& callee = p->nodes.data[n.first];
+            // ("member.f()" reads the object it is called on.)
+            if (callee.kind == NodeKind::Member && !is_static_member(s, decl) && find_unset_reads(w, callee.first, unset, true, depth + 1)) return true;
+            const QualType made = decl_type(s, decl, inst);
+            if (made == 0 || is_unresolved(s, made)) return false;
+            const Type function = canonical_type(s, made);
+            if (function.kind != TypeKind::Function) return false;
+            u32 at = 0;
+            for (u32 arg = callee.next; arg != 0 && at < function.c; arg = p->nodes.data[arg].next, ++at) {
+                const QualType param = s->type_lists.data[function.b + at];
+                if (param == 0 || is_unresolved(s, param)) continue;
+                const TypeKind kind = canonical_type(s, param).kind;
+                if (kind != TypeKind::LValueRef && kind != TypeKind::RValueRef && find_unset_reads(w, arg, unset, true, depth + 1)) return true;
+            }
+            return false;
+        }
+        default: return false;
+    }
+}
+
+// The same of what initializes an object of type `type`: "x = value", "x(value)" or "x{value}".
+void check_unset_reads(BugWalk* w, u32 value, QualType type, Unset unset) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings & kWarnUninitialized) || value == 0 || type == 0 || is_unresolved(s, type)) return;
+    const Type object = canonical_type(s, type);
+    const Node& n = p->nodes.data[value];
+    const bool wrapped = n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList;
+    const bool reference = object.kind == TypeKind::LValueRef || object.kind == TypeKind::RValueRef;
+    u32 only = wrapped ? (n.first == n.last ? n.first : 0) : value;
+    // ("int x = x;" is how one says to leave it, and clang says nothing of it.)
+    if (!unset.member && !reference && object.kind != TypeKind::Record && n.kind != NodeKind::InitList && unparenthesized(p, value) != 0 && p->nodes.data[unparenthesized(p, value)].kind == NodeKind::Name) return;
+    if (!unset.member && !reference && object.kind != TypeKind::Record && n.kind == NodeKind::ParenInit && only != 0 && p->nodes.data[only].kind == NodeKind::Name) return;
+    if (reference) {
+        // (A reference bound to what has no value is not read; one bound to itself is bound to nothing.)
+        only = only != 0 ? unparenthesized(p, only) : 0;
+        if (only != 0 && p->nodes.data[only].kind == NodeKind::Name && p->nodes.data[only].ref == unset.decl) sema_report(s, p->nodes.data[only].tok, DiagSeverity::Warning, DiagCode::UninitializedSelf);
+        return;
+    }
+    if (object.kind == TypeKind::Record) {
+        // (An object copied from itself, or from a member that is not made yet: of another class, the constructor says.)
+        if (only == 0) return;
+        const u32 named = unparenthesized(p, only);
+        if (named == 0) return;
+        const Expr given = body_expr(w->t, named);
+        if (given.type != 0 && !is_unresolved(s, given.type) && (canonical(s, given.type) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) find_unset_reads(w, named, unset, p->nodes.data[named].kind != NodeKind::Call, 0);
+        return;
+    }
+    for (u32 item = wrapped ? n.first : value; item != 0; item = wrapped ? p->nodes.data[item].next : 0) {
+        if (find_unset_reads(w, item, unset, true, 0)) return;
+    }
+}
+
 // Every node of a function's body. `guarded`: under something that may keep it from being reached.
 void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
     Sema* s = w->s;
@@ -1605,6 +1717,8 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
                 if (v.kind == DeclKind::Var && v.parent == n.last && v.init != 0) {
                     check_move_into(w, v.init, decl_type(s, x, 0));
                     check_dangling_local(w, x, v.init);
+                    // (One that is static is zero until then, which clang says under another name.)
+                    if (!has_specifier(s, x, Kw::static_)) check_unset_reads(w, v.init, decl_type(s, x, 0), Unset{x, false});
                     bug_walk(w, v.init, guarded, depth + 1);
                 }
             }
@@ -1633,6 +1747,10 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::Return: check_returned_address(w, n.first); check_move(w, n.first, w->result, true); break;
         case NodeKind::Call: check_memory_call(w, n); check_moved_arguments(w, node); break;
         case NodeKind::MemInit:
+            if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0) {
+                // (Each argument by itself, where there are several.)
+                if (n.first == n.last) check_unset_reads(w, n.first, decl_type(s, n.ref, 0), Unset{n.ref, true});
+            }
             if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && n.first == n.last) check_move_into(w, n.first, decl_type(s, n.ref, 0));
             if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && n.first == n.last) check_dangling(w, n.first, decl_type(s, n.ref, 0));
             if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && n.first == n.last) check_bitfield_member(w, n.ref, n.first);
@@ -1808,7 +1926,7 @@ void initializer_lambdas(BugWalk* w, u32 decl, u32 node, u32 depth) {
 void check_initializer_moves(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (!(s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnPessimizingMove | kWarnBitfieldEnum | kWarnDangling)) || p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field) || d.init == 0) return;
+    if (!(s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnPessimizingMove | kWarnBitfieldEnum | kWarnDangling | kWarnUninitialized)) || p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field) || d.init == 0) return;
     if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
     const ScopeKind home = p->scopes.data[d.scope].kind;
     if (home != ScopeKind::Namespace && home != ScopeKind::Class) return;
@@ -1820,6 +1938,10 @@ void check_initializer_moves(Sema* s, u32 decl) {
     if (d.kind == DeclKind::Field) {
         body_begin_variable(s, &t, decl);
         check_bitfield_member(&w, decl, d.init);
+    }
+    if ((s->options.warnings & kWarnUninitialized) && d.kind == DeclKind::Var && home == ScopeKind::Namespace) {
+        body_begin_variable(s, &t, decl);
+        check_unset_reads(&w, d.init, decl_type(s, decl, 0), Unset{decl, false});
     }
     if (s->options.warnings & kWarnDangling) {
         body_begin_variable(s, &t, decl);

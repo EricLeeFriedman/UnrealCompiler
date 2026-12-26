@@ -348,6 +348,7 @@ u32 local_of(BugWalk* w, u32 node, u32 depth) {
 }
 
 bool temporary_object(BugWalk* w, u32 node, u32 depth);
+bool member_of_result(BugWalk* w, u32 node, u32 depth);
 bool points_into_temporary(BugWalk* w, u32 node, bool reference, u32 depth);
 bool value_dangles(BugWalk* w, u32 value, QualType to, bool reference);
 bool object_dangles(BugWalk* w, u32 value, QualType to);
@@ -628,6 +629,26 @@ u32 std_move_argument(BugWalk* w, u32 node);
 
 bool points_into_temporary(BugWalk* w, u32 node, bool reference, u32 depth);
 
+// "f(temporary).m": a member, held in the object itself, of what a function gives by reference.
+bool member_of_result(BugWalk* w, u32 node, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    node = unparenthesized(p, node);
+    if (node == 0 || p->nodes.data[node].kind != NodeKind::Member || !tok_is(s, p->nodes.data[node].tok - 1, Tok::Period)) return false;
+    const u32 object = unparenthesized(p, p->nodes.data[node].first);
+    if (object == 0 || depth > 32) return false;
+    const bool call = p->nodes.data[object].kind == NodeKind::Call && body_expr(w->t, object).category != kPrvalue;
+    if (!call && p->nodes.data[object].kind != NodeKind::Member) return false;
+    u32 field = 0;
+    u32 inst = 0;
+    if (!body_member(w->t, node, &field, &inst) || field == 0 || field >= p->decls.count || p->decls.data[field].kind != DeclKind::Field) return false;
+    const QualType type = decl_type(s, field, inst);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const TypeKind kind = canonical_type(s, type).kind;
+    if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) return false;
+    return call ? temporary_object(w, object, depth + 1) : member_of_result(w, object, depth + 1);
+}
+
 // Whether the object at `node` is a temporary that is gone at the end of the statement, or a part of one.
 bool temporary_object(BugWalk* w, u32 node, u32 depth) {
     Sema* s = w->s;
@@ -640,6 +661,7 @@ bool temporary_object(BugWalk* w, u32 node, u32 depth) {
     const Node& n = p->nodes.data[node];
     // ("return object.view();" of a local of a class.)
     if (w->leaving && n.kind == NodeKind::Name && local_of(w, node, 0) != 0) return true;
+    if (member_of_result(w, node, depth)) return true;
     // (A member of one is an xvalue; a reference member or a static one is an lvalue, and lives on.)
     if (n.kind == NodeKind::Member && tok_is(s, n.tok - 1, Tok::Period)) {
         // (One of a cast's result is an lvalue where the cast is one, and is the temporary's all the same.)
@@ -731,6 +753,7 @@ bool points_into_temporary(BugWalk* w, u32 node, bool reference, u32 depth) {
     if (n.kind == NodeKind::Comma) return points_into_temporary(w, n.last, reference, depth + 1);
     const Expr e = body_expr(w->t, node);
     if (e.type == 0 || is_unresolved(s, e.type)) return false;
+    if (reference && n.kind == NodeKind::Member && member_of_result(w, node, depth)) return true;
     if (reference && n.kind == NodeKind::Construct && depth < 8 && canonical_type(s, e.type).kind == TypeKind::Record) return object_dangles(w, node, e.type);
     const Type type = canonical_type(s, e.type);
     // (A reference to a pointer that is returned by value keeps that pointer, which is no better for it.)
@@ -764,6 +787,8 @@ bool points_into_temporary(BugWalk* w, u32 node, bool reference, u32 depth) {
             const TypeKind base = value_type(w, element.first).kind;
             if (base == TypeKind::Pointer) return points_into_temporary(w, element.first, false, depth + 1);
             if (base != TypeKind::Record) return false;
+        } else if (element.kind == NodeKind::Member) {
+            return member_of_result(w, of, depth + 1);
         } else if (element.kind != NodeKind::Call) {
             return false;
         }
@@ -1783,7 +1808,12 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
                 if (n.first == n.last) check_unset_reads(w, n.first, decl_type(s, n.ref, 0), Unset{n.ref, true});
             }
             if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && n.first == n.last) check_move_into(w, n.first, decl_type(s, n.ref, 0));
-            if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && n.first == n.last) check_dangling(w, n.first, decl_type(s, n.ref, 0));
+            if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && n.first == n.last) {
+                // (A parameter taken by value is gone when the constructor returns, and the member is not.)
+                w->leaving = true;
+                check_dangling(w, n.first, decl_type(s, n.ref, 0));
+                w->leaving = false;
+            }
             if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && n.first == n.last) check_bitfield_member(w, n.ref, n.first);
             break;
         case NodeKind::New: if ((s->options.warnings & kWarnDangling) && written_here(p, n.tok)) check_new_pointer(w, n); break;

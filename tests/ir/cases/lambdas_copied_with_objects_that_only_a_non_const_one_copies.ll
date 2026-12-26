@@ -229,28 +229,6 @@ L0:
   %t123 = mul i32 %t122, 11
   %t124 = add i32 %t121, %t123
   %t125 = and i32 %t124, 16777215
-  %t126 = getelementptr inbounds i8, ptr %v52, i64 2
-  %t127 = getelementptr inbounds i8, ptr %v51, i64 2
-  %t128 = getelementptr inbounds i8, ptr %v50, i64 3
-  %t129 = getelementptr inbounds i8, ptr %v50, i64 1
-  %t130 = getelementptr inbounds i8, ptr %v49, i64 3
-  %t131 = getelementptr inbounds i8, ptr %v49, i64 1
-  %t132 = getelementptr inbounds i8, ptr %v48, i64 1
-  %t133 = getelementptr inbounds i8, ptr %v47, i64 1
-  %t134 = getelementptr inbounds i8, ptr %v46, i64 5
-  %t135 = getelementptr inbounds i8, ptr %v46, i64 4
-  %t136 = getelementptr inbounds i8, ptr %v46, i64 2
-  %t137 = getelementptr inbounds i8, ptr %v46, i64 1
-  %t138 = getelementptr inbounds i8, ptr %v45, i64 5
-  %t139 = getelementptr inbounds i8, ptr %v45, i64 4
-  %t140 = getelementptr inbounds i8, ptr %v45, i64 2
-  %t141 = getelementptr inbounds i8, ptr %v45, i64 1
-  %t142 = getelementptr inbounds i8, ptr %v43, i64 4
-  %t143 = getelementptr inbounds i8, ptr %v43, i64 2
-  %t144 = getelementptr inbounds i8, ptr %v43, i64 1
-  %t145 = getelementptr inbounds i8, ptr %v42, i64 4
-  %t146 = getelementptr inbounds i8, ptr %v42, i64 2
-  %t147 = getelementptr inbounds i8, ptr %v42, i64 1
   ret i32 %t125
 }
 

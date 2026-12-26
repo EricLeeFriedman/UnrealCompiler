@@ -88,24 +88,13 @@ L0:
 
 define dso_local i32 @"?run@n6@@YAHXZ"() {
 L0:
-  %m0 = alloca [8 x i8], align 4
-  %m1 = alloca [8 x i8], align 4
   %t0 = sitofp i32 1000 to float
   %t1 = fmul float 0x404F65DC20000000, %t0
   %t2 = fptosi float %t1 to i32
-  %t3 = sitofp i32 3 to float
-  %t4 = sitofp i32 4 to float
-  %t5 = call ptr @"??0V@n6@@QEAA@MM@Z"(ptr %m0, float %t3, float %t4)
-  %t6 = load i64, ptr %m0, align 4
-  %t7 = sitofp i32 2 to float
-  %t8 = sitofp i32 1 to float
-  %t9 = call ptr @"??0V@n6@@QEAA@MM@Z"(ptr %m1, float %t8, float %t7)
-  %t10 = load i64, ptr %m1, align 4
-  %t11 = call float @"?dot@n6@@YAMUV@1@0@Z"(i64 %t10, i64 %t6)
-  %t12 = fptosi float %t11 to i32
-  %t13 = mul nsw i32 %t12, 1000000
-  %t14 = add nsw i32 %t2, %t13
-  ret i32 %t14
+  %t3 = fptosi float 0x4026000000000000 to i32
+  %t4 = mul nsw i32 %t3, 1000000
+  %t5 = add nsw i32 %t2, %t4
+  ret i32 %t5
 }
 
 define dso_local i32 @"?run@n7@@YAHXZ"() {
@@ -513,47 +502,6 @@ L0:
 }
 
 $"?f@n11@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local ptr @"??0V@n6@@QEAA@MM@Z"(ptr %this, float %a0, float %a1) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v135 = alloca float, align 4
-  %v136 = alloca float, align 4
-  store ptr %this, ptr %this.addr, align 8
-  store float %a0, ptr %v135, align 4
-  store float %a1, ptr %v136, align 4
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load float, ptr %v135, align 4
-  store float %t2, ptr %t1, align 4
-  %t3 = getelementptr inbounds i8, ptr %t1, i64 4
-  %t4 = load float, ptr %v136, align 4
-  store float %t4, ptr %t3, align 4
-  %t5 = load ptr, ptr %this.addr, align 8
-  ret ptr %t5
-}
-
-$"??0V@n6@@QEAA@MM@Z" = comdat any
-
-define linkonce_odr dso_local float @"?dot@n6@@YAMUV@1@0@Z"(i64 %a0, i64 %a1) comdat {
-L0:
-  %v138 = alloca [8 x i8], align 4
-  %v139 = alloca [8 x i8], align 4
-  store i64 %a0, ptr %v138, align 4
-  store i64 %a1, ptr %v139, align 4
-  %t0 = load float, ptr %v138, align 4
-  %t1 = load float, ptr %v139, align 4
-  %t2 = fmul float %t0, %t1
-  %t3 = getelementptr inbounds i8, ptr %v138, i64 4
-  %t4 = load float, ptr %t3, align 4
-  %t5 = getelementptr inbounds i8, ptr %v139, i64 4
-  %t6 = load float, ptr %t5, align 4
-  %t7 = fmul float %t4, %t6
-  %t8 = fadd float %t2, %t7
-  ret float %t8
-}
-
-$"?dot@n6@@YAMUV@1@0@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??A?$Arr@H$04@n17@@QEBAAEBHH@Z"(ptr %this, i32 %a0) comdat {
 L0:

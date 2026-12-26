@@ -24,3 +24,8 @@ V ret2(){ return V(mk()); } // error
 struct W{ V v; W():v(mk()){} W(int):v(*mk()){} }; // error
 void kept() { V n(lr()); V o(*lr()); V a; V p(a); V q = make(lr()); V r = a; V s("x"); V t = lr(); const V& u = V("x"); V w(*lr(), 3); }
 V kept_returned(V a) { return a; } V kept_made() { return make(lr()); }
+struct Tn { int n; }; Tn tn();
+const int& a1() { return tn().n; } // error
+const int& a2(int n) { return 3 + n; } // error
+const int& a3(int x) { return -x; } // error
+const int& a4(int& n) { return n; } const int& a5(Tn& t) { return t.n; } const int& a6(int* p) { return *p; }

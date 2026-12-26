@@ -344,6 +344,7 @@ u32 local_of(BugWalk* w, u32 node, u32 depth) {
     return kind == TypeKind::LValueRef || kind == TypeKind::RValueRef ? 0 : n.ref;
 }
 
+bool temporary_object(BugWalk* w, u32 node, u32 depth);
 bool points_into_temporary(BugWalk* w, u32 node, bool reference, u32 depth);
 bool value_dangles(BugWalk* w, u32 value, QualType to, bool reference);
 bool object_dangles(BugWalk* w, u32 value, QualType to);
@@ -381,9 +382,10 @@ void check_returned_temporary(BugWalk* w, u32 node, TypeKind kind) {
             Why why = Why::None;
             dangles = (from.a == to.a && from.d == to.d) || (is_base_of(s, Entity{to.a, to.d}, Entity{from.a, from.d}, &derived, &why, 0) && derived);
         }
-        // ("return 3;": the number is put in a temporary.)
-        const u32 literal = unparenthesized(p, node);
-        dangles = dangles || (to.kind == TypeKind::Builtin && literal != 0 && (p->nodes.data[literal].kind == NodeKind::Number || p->nodes.data[literal].kind == NodeKind::Bool));
+        // ("return 3 + n;": the number is put in a temporary; "return tr().n;" is a part of one.)
+        dangles = dangles || (to.kind == TypeKind::Builtin && from.kind == TypeKind::Builtin && given.category == kPrvalue);
+        const u32 part = unparenthesized(p, node);
+        dangles = dangles || (part != 0 && p->nodes.data[part].kind == NodeKind::Member && temporary_object(w, part, 0));
     }
     if (dangles || value_dangles(w, node, w->result, reference)) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, DiagCode::ReturnStackAddress);
 }
@@ -501,7 +503,6 @@ void check_memory_call(BugWalk* w, const Node& call) {
     }
 }
 
-// "delete p" of a local that was given "new T[n]", and "delete[] p" of one given "new T".
 // "new const char*(value)": what is made keeps the pointer.
 void check_new_pointer(BugWalk* w, const Node& made) {
     Sema* s = w->s;
@@ -526,6 +527,7 @@ void check_new_pointer(BugWalk* w, const Node& made) {
     }
 }
 
+// "delete p" of a local that was given "new T[n]", and "delete[] p" of one given "new T".
 void check_delete(BugWalk* w, const Node& del) {
     Sema* s = w->s;
     const Parser* p = s->p;

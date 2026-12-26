@@ -5160,6 +5160,25 @@ static QualType templated_type(Sema* s, u32 tmpl, u32 inst) {
     return fn == 0 ? 0 : inst != 0 ? decl_type(s, fn, inst) : decl_type_written(s, fn);
 }
 
+// Whether one of the first `argc` parameters of function `fn` is written with the template parameter `param`.
+static bool named_by_parameters(const Sema* s, u32 fn, u32 argc, u32 param) {
+    const Parser* p = s->p;
+    u32 at = 0;
+    for (u32 c = fn != 0 ? p->decls.data[fn].first_child : 0; c != 0 && at < argc; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind != DeclKind::Param) continue;
+        ++at;
+        const DeclSyntax* sx = syntax_or_null(s, c);
+        if (sx == nullptr) return true;
+        for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
+            if (tok_at(s, tok).kind == Tok::Identifier && p->tok_ref.data[tok] == param) return true;
+        }
+        for (u32 tok = sx->decl_first; tok < sx->decl_end; ++tok) {
+            if (tok_at(s, tok).kind == Tok::Identifier && p->tok_ref.data[tok] == param) return true;
+        }
+    }
+    return false;
+}
+
 // deducible_from, of the function types `general_type` (template `general`'s) and `special_type`.
 static bool type_deducible_from(Sema* s, u32 general, QualType general_type, QualType special_type, u32 argc, bool swap, u32 first = 0) {
     const Parser* p = s->p;
@@ -5180,20 +5199,29 @@ static bool type_deducible_from(Sema* s, u32 general, QualType general_type, Qua
         // A parameter pack takes whatever is left, and nothing but a pack is deduced from one:
         // so of two templates alike up to here, the one without the pack is the more specialized.
         if (pt.kind == TypeKind::PackExpansion) {
-            // (Both a pack: what the special one repeats must give what the general one does, "const wrap<Args>&..." is
-            // not deducible from "const Args&...".)
-            if (ft.kind == TypeKind::PackExpansion && i + 1 == gt.c) {
-                QualType element = canonical(s, pt.a);
-                QualType given = canonical(s, ft.a);
-                const Type et = type_of(s, element);
-                const Type gt2 = type_of(s, given);
-                if (et.kind == TypeKind::LValueRef || et.kind == TypeKind::RValueRef) element = canonical(s, et.a);
-                if (gt2.kind == TypeKind::LValueRef || gt2.kind == TypeKind::RValueRef) given = canonical(s, gt2.a);
-                element &= ~kQualMask;
-                given &= ~kQualMask;
-                if (is_unresolved(s, element) && type_of(s, element).kind != TypeKind::Param && !deduce_type(&d, element, given, 0)) return false;
+            if (i + 1 != gt.c) return false;
+            QualType element = canonical(s, pt.a);
+            const Type et = type_of(s, element);
+            if (et.kind == TypeKind::LValueRef || et.kind == TypeKind::RValueRef) element = canonical(s, et.a);
+            element &= ~kQualMask;
+            if (!is_unresolved(s, element) || type_of(s, element).kind == TypeKind::Param) break;
+            // (What the special one has there, or its pack repeats, must each give what the general one's pack does: "const wrap<Args>&..." is
+            // not deducible from "const Args&...", nor "Ts*..." from "T (&)[N]".)
+            TArg before[kMaxParams] = {};
+            for (u32 k = 0; k < d.count; ++k) before[k] = d.slots[k];
+            for (u32 j = i; j < argc && j < st.c; ++j) {
+                QualType given = canonical(s, s->type_lists.data[st.b + j]);
+                const bool pack = type_of(s, given).kind == TypeKind::PackExpansion;
+                if (pack) given = canonical(s, type_of(s, given).a);
+                const Type of = type_of(s, given);
+                if (of.kind == TypeKind::LValueRef || of.kind == TypeKind::RValueRef) given = canonical(s, of.a);
+                for (u32 k = 0; k < d.count; ++k) {
+                    if (p->decls.data[d.params[k]].flags & kDeclPack) d.slots[k] = before[k];
+                }
+                if (!deduce_type(&d, element, given & ~kQualMask, 0)) return false;
+                if (pack) break;
             }
-            return i + 1 == gt.c;
+            break;
         }
         if (ft.kind == TypeKind::PackExpansion) return false;
         if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) pattern = canonical(s, pt.a);
@@ -5219,11 +5247,11 @@ static bool type_deducible_from(Sema* s, u32 general, QualType general_type, Qua
     // "Add<TI>(typename TI::FValueType)" beats "Add<TI, TV>(TV)".)
     if (non_deduced) {
         for (u32 i = 0; i < d.count; ++i) {
-            // (One with a default is taken to be named nowhere: "template <class _Dx2 = _Dx, ...>
-            // unique_ptr(pointer)".)
-            const DeclSyntax* sx = syntax_or_null(s, d.params[i]);
-            if (sx != nullptr && sx->spec_first != 0) continue;
-            if (p->decls.data[d.params[i]].kind == DeclKind::TemplateTypeParam && !(p->decls.data[d.params[i]].flags & kDeclPack) && d.slots[i].kind == ArgKind::None) return false;
+            // (Not one that these parameters do not name: "template <class _Dx2 = _Dx, ...> unique_ptr(pointer)".)
+            if (p->decls.data[d.params[i]].kind == DeclKind::TemplateTypeParam && !(p->decls.data[d.params[i]].flags & kDeclPack) && d.slots[i].kind == ArgKind::None &&
+                named_by_parameters(s, templated_function(p, general), argc, d.params[i])) {
+                return false;
+            }
         }
     }
     return true;
@@ -5826,6 +5854,10 @@ static bool constraints_not_compared(Sema* s, u32 a_fn, const Deduction* da, u32
         const Decl& x = p->decls.data[da->params[i]];
         const Decl& y = p->decls.data[db->params[i]];
         if (x.kind != y.kind || (x.flags & kDeclPack) != (y.flags & kDeclPack)) return true;
+        if (x.kind != DeclKind::TemplateValueParam) continue;
+        const QualType x_type = decl_type_written(s, da->params[i]);
+        const QualType y_type = decl_type_written(s, db->params[i]);
+        if (x_type != 0 && y_type != 0 && !is_unresolved(s, x_type) && !is_unresolved(s, y_type) && canonical(s, x_type) != canonical(s, y_type)) return true;
     }
     const Type at = canonical_type(s, decl_type_written(s, a_fn));
     const Type bt = canonical_type(s, decl_type_written(s, b_fn));
@@ -5840,6 +5872,7 @@ static bool constraints_not_compared(Sema* s, u32 a_fn, const Deduction* da, u32
         const bool x_refers = xt.kind == TypeKind::LValueRef || xt.kind == TypeKind::RValueRef;
         const bool y_refers = yt.kind == TypeKind::LValueRef || yt.kind == TypeKind::RValueRef;
         if ((x_refers || y_refers) && (xt.kind != yt.kind || qt_quals(canonical(s, xt.a)) != qt_quals(canonical(s, yt.a)))) return true;
+        if (type_is_told(s, x, 0) && type_is_told(s, y, 0) && !same_by_position(s, x, y, *da, *db, 0)) return true;
     }
     return false;
 }
@@ -6715,6 +6748,8 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             const Type given = canonical_type(s, list[k].type);
             const TypeKind kind = given.kind == TypeKind::LValueRef || given.kind == TypeKind::RValueRef ? canonical_type(s, given.a).kind : given.kind;
             unrelated = kind == TypeKind::Record || kind == TypeKind::Closure || kind == TypeKind::Enum || kind == TypeKind::Builtin;
+            // (Nor is a pointer to a member a pointer, or a pointer one to a member.)
+            unrelated = unrelated || (named.kind == TypeKind::Pointer ? kind == TypeKind::MemberPointer : kind == TypeKind::Pointer);
         }
         if (unrelated) {
             temp_end(temp);
@@ -6892,6 +6927,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 // (Nor from an array for a reference to a pointer, "T* const&" given a "char[8]": an array decays only for a parameter that is
                 // no reference, [temp.deduct.call]/2.)
                 if (want.kind == TypeKind::Pointer && given.kind == TypeKind::Array && pt.kind != want.kind) return 0;
+                if (want.kind == TypeKind::Pointer ? given.kind == TypeKind::MemberPointer : given.kind == TypeKind::Pointer || given.kind == TypeKind::Array) return 0;
                 const Type wanted_to = canonical_type(s, want.a);
                 const bool simple = want.kind == TypeKind::MemberPointer || wanted_to.kind == TypeKind::Param || wanted_to.kind == TypeKind::Function;
                 if (simple && (given.kind == TypeKind::Builtin || given.kind == TypeKind::Enum)) return 0;

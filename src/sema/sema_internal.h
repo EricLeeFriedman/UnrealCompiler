@@ -572,6 +572,12 @@ bool decl_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
 bool decl_value_any(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
 // The value of a constant of a floating type.
 bool decl_floating(Sema* s, u32 decl, u32 inst, double* out);
+// Where what takes a default is written, for "__builtin_LINE()" and its kind in that default: the first token of the call whose callee is node
+// `callee`; the closing brace of the list in braces at node `list`; and for an object made by no written constructor the class's name, or
+// the default constructor that is declared "= default".
+u32 call_begins(const Parser* p, u32 callee);
+u32 closing_brace(const Sema* s, u32 list);
+u32 implicit_constructor_token(Sema* s, const RecordLayout& layout);
 // The member `name` of the class `cls`: its declaration and the instance it is in.
 bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst);
 // std::source_location::__impl, which "__builtin_source_location()" points to; 0 if not declared.

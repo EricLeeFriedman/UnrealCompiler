@@ -25437,6 +25437,33 @@ bool conditional_operand_becomes_const(Sema* s, const Expr& operand, const Expr&
 u32 std_class_template(Sema* s, Str name) { return std_member(s, name, DeclKind::ClassTemplate); }
 
 // The member `name` of the class `cls`: its declaration and the instance it is in.
+u32 call_begins(const Parser* p, u32 callee) {
+    for (u32 steps = 0; steps < 16 && p->nodes.data[callee].kind == NodeKind::Member && p->nodes.data[callee].first != 0; ++steps) callee = p->nodes.data[callee].first;
+    const Node& n = p->nodes.data[callee];
+    return n.kind == NodeKind::Name && n.extra != 0 && n.extra < n.tok ? n.extra : n.tok;
+}
+
+u32 closing_brace(const Sema* s, u32 list) {
+    u32 brace = s->p->nodes.data[list].tok;
+    for (u32 depth = 0; brace + 1 < s->p->toks.count; ++brace) {
+        if (tok_is(s, brace, Tok::LBrace)) ++depth;
+        if (tok_is(s, brace, Tok::RBrace) && --depth == 0) break;
+    }
+    return brace;
+}
+
+u32 implicit_constructor_token(Sema* s, const RecordLayout& layout) {
+    const Parser* p = s->p;
+    const u32 cls = layout.name_decl != 0 ? layout.name_decl : layout.decl;
+    u32 tok = p->decls.data[cls].tok;
+    for (u32 c = p->decls.data[cls].first_child; c != 0; c = p->decls.data[c].next) {
+        const DeclSyntax* sx = p->decls.data[c].name == kNameConstructor ? syntax_or_null(s, c) : nullptr;
+        const QualType made = sx != nullptr && (sx->extra & kSyntaxDefaulted) ? decl_type(s, c, layout.inst) : 0;
+        if (made != 0 && canonical_type(s, made).c == 0) tok = p->decls.data[c].tok;
+    }
+    return tok;
+}
+
 bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst) {
     const Parser* p = s->p;
     StrId id = {};

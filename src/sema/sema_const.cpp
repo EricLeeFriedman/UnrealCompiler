@@ -4567,7 +4567,8 @@ static bool range_end_pointer(Eval* e, const Value& range, Str word, Value* out,
     if (chosen == 0 || !is_constexpr_function(s, chosen)) return false;
     Value none[1] = {};
     *returns = canonical_type(s, fn_type).a;
-    return run_function(e, chosen, inst, fn_type, none, 0, range, out, depth + 1) && out->object != 0 && !is_record_value(s, *out);
+    // (Null where an empty list begins and ends.)
+    return run_function(e, chosen, inst, fn_type, none, 0, range, out, depth + 1) && !is_record_value(s, *out) && (out->object != 0 || (out->width != 0 && out->bits == 0));
 }
 
 // "for (auto& x : w)" over an array of numbers: x each element in turn. A reference is given
@@ -4658,6 +4659,7 @@ static Flow exec_range_for(Eval* e, const Node& n, Value* result, u32 depth) {
             fail(e, Why::Call);
             return Flow::Fail;
         }
+        if (first_at.object == 0) return Flow::Next;
         range = first_at;
         elements = (end_at.bits - first_at.bits) / stride;
         element_type = pointer.a;
@@ -7762,13 +7764,15 @@ static bool list_of_items(Eval* e, QualType list, u32 first, Value* out, u32 dep
 
 // "T{a, b}" of a class whose constructor from a std::initializer_list takes what is in the braces, node `list_node`
 // ([over.match.list]/1.1): the object it makes. *taken false, with nothing done, if the class has no such constructor or it is not chosen.
+// (`list_node` 0: "{}", for an element or a member that a list leaves out.)
 static bool list_constructed(Eval* e, QualType type, u32 list_node, u32 site, Value* out, u32 depth, bool* taken) {
     Sema* s = e->s;
     const Parser* p = s->p;
     *taken = false;
     if (e->cells == nullptr || canonical_type(s, type).kind != TypeKind::Record) return false;
-    const u32 first = p->nodes.data[list_node].first;
-    const OverloadResult r = braced_constructor(s, canonical(s, type) & ~kQualMask, list_node, e->env);
+    const u32 first = list_node != 0 ? p->nodes.data[list_node].first : 0;
+    const QualType self = canonical(s, type) & ~kQualMask;
+    const OverloadResult r = first != 0 ? braced_constructor(s, self, list_node, e->env) : resolve_constructor(s, self, nullptr, 0, true, true);
     if (r.kind != Overload::Chosen || r.list_element == 0 || r.implicit != kImplicitNone) return false;
     const QualType made = decl_type(s, r.decl, r.inst);
     const Type ft = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
@@ -7906,7 +7910,7 @@ static bool local_object_in(Eval* e, QualType type, u32 init, u32 site, Value* o
         // "{a, b}" of an aggregate: its members from those.
         return aggregate_object(e, canonical(s, type) & ~kQualMask, init, in.first, out, depth);
     }
-    if (list_node != 0) {
+    if (list_node != 0 || init == 0) {
         bool taken = false;
         if (list_constructed(e, type, list_node, site, out, depth, &taken)) return true;
         if (taken) return fail(e, Why::Call);
@@ -9788,6 +9792,19 @@ static bool of_class(const Sema* s, QualType type) {
 }
 
 // Braces of numbers of one type, "{a, b}" or "{Ts::value...}", as the array they make.
+static bool list_array(Eval* e, u32 node, Value* out, u32 depth);
+
+// The array that braces, node `list`, make for a parameter that refers to one of type `array`: a pointer to its first element, as such an
+// argument is passed. (One of no known bound: as many elements as are written.)
+static bool listed_array(Eval* e, QualType array, u32 list, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Type c = canonical_type(s, array);
+    if (e->cells == nullptr) return fail(e, Why::Call);
+    const bool made = c.b == 0 || (c.flags & kTypeIncomplete) ? list_array(e, list, out, depth) : aggregate_object(e, array, list, s->p->nodes.data[list].first, out, depth + 1);
+    out->type = 0;
+    return made || fail(e, Why::Call);
+}
+
 static bool list_array(Eval* e, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -10393,6 +10410,16 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         const bool with_lists = p->nodes.data[arg].kind == NodeKind::InitList || (empty_args | list_args | one_args) != 0;
         lists_wrote.wrote = lists_wrote.wrote || (attempt.wrote && with_lists);
         lists_wrote.made = lists_wrote.made || (attempt.made && with_lists);
+        if (!worked_out && p->nodes.data[arg].kind == NodeKind::InitList && p->nodes.data[p->nodes.data[arg].first].kind == NodeKind::InitList) {
+            // ("{{}}", no value by itself: made once the function is known.)
+            attempt_again(e, attempt);
+            e->why = Why::None;
+            e->never = never;
+            args[argc] = {};
+            empty_args |= 1u << argc;
+            ++argc;
+            continue;
+        }
         if (!worked_out) {
             // A pointer to member ("&S::m", "P{}"): its type alone, for a function that does
             // not read it (Unreal's TIsMemberPointerToFunction). Reading it fails.
@@ -10742,6 +10769,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 // (Braces made an array: for a reference to an array of their type and length.)
                 const Type lt = canonical_type(s, args[i].type);
                 viable = ct.kind == TypeKind::Array && ct.b == lt.b && (canonical(s, ct.a) & ~kQualMask) == lt.a;
+                // (Of another, "{1, 2}" for three objects of a class: overload resolution proper says, below.)
+                if (!viable && ct.kind == TypeKind::Array) unweighed = true;
                 continue;
             }
             if (args[i].object != 0 || ct.kind == TypeKind::Pointer || ct.kind == TypeKind::Array) {
@@ -10929,7 +10958,12 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         } else if (of_class(s, param)) {
             unweighed = true;  // (made below)
         } else {
-            args[i].type = 0;  // (a pointer to the array's first, as passed)
+            // (An array of another length or other elements than the list's: made below. This one is right as it is: a pointer to its first.)
+            const Type held = canonical_type(s, args[i].type);
+            const Type pc = is_unresolved(s, param) ? Type{} : canonical_type(s, param);
+            const Type wanted_array = pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef ? type_of(s, canonical(s, pc.a)) : Type{};
+            if (wanted_array.kind == TypeKind::Array && wanted_array.b != 0 && (wanted_array.b != held.b || ((canonical(s, wanted_array.a) ^ canonical(s, held.a)) & ~kQualMask) != 0)) unweighed = true;
+            else args[i].type = 0;
         }
     }
     for (u32 i = 0; i < argc && i < ft.c; ++i) {
@@ -10962,8 +10996,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 continue;
             }
             if (kind == TypeKind::Array) {
-                if (!list_array(e, arg_nodes[i], &args[i], depth)) return fail(e, Why::Call);
-                args[i].type = 0;  // (a pointer to the array's first, as passed)
+                if (!listed_array(e, param, arg_nodes[i], &args[i], depth)) return false;
                 continue;
             }
             if (number) args[i] = p->nodes.data[arg_nodes[i]].first == 0 ? convert_to(s, int_value(0), param, &ok) : Value{};
@@ -10976,10 +11009,9 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             } else if (e->cells == nullptr || !local_object(e, param, arg_nodes[i], &args[i], depth + 1)) {
                 return fail(e, Why::Call);
             }
-        } else if ((one_args & (1u << i)) && kind == TypeKind::Array) {
+        } else if (((one_args | list_args) & (1u << i)) && kind == TypeKind::Array) {
             attempt_again(e, lists_wrote);
-            if (!list_array(e, arg_nodes[i], &args[i], depth)) return fail(e, Why::Call);
-            args[i].type = 0;  // (a pointer to the array's first, as passed)
+            if (!listed_array(e, param, arg_nodes[i], &args[i], depth)) return false;
         } else if (number && (is_closure_value(s, args[i]) || (args[i].object != 0 && kind == TypeKind::Builtin && !is_record_value(s, args[i])))) {
             // (A pointer that is not null; or a lambda that captures nothing, by its conversion to a pointer to its function.)
             if (canonical_type(s, param).kind != TypeKind::Builtin || canonical_type(s, param).builtin != Builtin::Bool) return fail(e, Why::Call);

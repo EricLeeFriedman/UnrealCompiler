@@ -18933,6 +18933,17 @@ void make_elements(Emit* e, QualType element, Str array, u64 count, u64 element_
     parts_done(e, parts);
 }
 
+// Whether "{}" makes an object of class `type` by a constructor from a std::initializer_list, given an empty one: no default
+// constructor takes that. (An element or a member that a list leaves out is made from "{}".)
+static bool made_from_no_elements(Emit* e, QualType type, OverloadResult* made) {
+    const RecordLayout* layout = plain_layout(e->s, type);
+    if (layout == nullptr || !(layout->flags & kLayoutUserCtor)) return false;
+    const OverloadResult r = resolve_constructor(e->s, type & ~kQualMask, nullptr, 0, true, true);
+    if (r.kind != Overload::Chosen || r.list_element == 0) return false;
+    if (made != nullptr) *made = r;
+    return true;
+}
+
 u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -19127,7 +19138,7 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
     while (canonical_type(s, object).kind == TypeKind::Array) object = canonical_type(s, object).a;
     u64 object_size = 0;
     const RecordLayout* object_layout = canonical_type(s, object).kind == TypeKind::Record ? plain_layout(s, object) : nullptr;
-    if (e->why == nullptr && index < c.b && object_layout != nullptr && !special_trivial(s, object_layout, kSpecialDefault, 0) &&
+    if (e->why == nullptr && index < c.b && object_layout != nullptr && (!special_trivial(s, object_layout, kSpecialDefault, 0) || made_from_no_elements(e, object, nullptr)) &&
         sema_size_align(s, object, &object_size, &align, &why) && object_size != 0) {
         const u32 site_before = e->object_site;
         if (e->list_site != 0) e->object_site = e->list_site;
@@ -19451,6 +19462,8 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
             if (sc.kind != kNone && sc.kind != kVoid && p->nodes.data[from].kind == NodeKind::InitList) {
                 // A number or a pointer in braces, ".FirstArraySlice = {}" (zero) or "{v}".
                 u32 inner = p->nodes.data[from].first;
+                // (Also in more braces than one, "{{v}}".)
+                while (inner != 0 && p->nodes.data[inner].kind == NodeKind::InitList && p->nodes.data[inner].next == 0) inner = p->nodes.data[inner].first;
                 if (inner == 0 && is_bit_field) {
                     store_member(e, constant(e, field_type & ~kQualMask, 0), address, layout, field, bits);
                     return true;
@@ -20639,6 +20652,7 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
                      p->nodes.data[n.first].kind == NodeKind::Pack && body_pack_use(&e->typer, n.first, &use) && use.count == 0;
     }
     OverloadResult r = copies_temporary ? copied : body_constructor(&e->typer, type, init, direct);
+    if (init == 0 && r.kind != Overload::Chosen && r.why == kWhyNoCandidate) made_from_no_elements(e, type, &r);
     if (by_constructor && init != 0 && (r.kind != Overload::Chosen || r.converter != 0)) {
         const OverloadResult only = constructors_by_standard(s, canonical(s, type) & ~kQualMask, body_expr(&e->typer, init));
         if (only.kind == Overload::Chosen) r = only;

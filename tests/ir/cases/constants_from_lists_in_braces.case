@@ -1,0 +1,108 @@
+// Constants worked out from calls given a list in braces for a reference to an array or to a class: each element made from its
+// initializer, and those left out from "{}".
+namespace std {
+using size_t = decltype(sizeof(0));
+template <class E> class initializer_list {
+    const E* first;
+    const E* last;
+
+public:
+    constexpr initializer_list() noexcept : first(nullptr), last(nullptr) {}
+    constexpr const E* begin() const noexcept { return first; }
+    constexpr const E* end() const noexcept { return last; }
+};
+}  // namespace std
+
+struct Listed {
+    int sum;
+    constexpr Listed(std::initializer_list<int> list) : sum(100) {
+        for (int x : list) sum += x;
+    }
+};
+struct Plain {
+    int value;
+    constexpr Plain(int k = 3) : value(k) {}
+};
+struct Pair { int a; int b; };
+struct Row { Listed first[3]; Listed last; };
+struct Holds {
+    Listed own[2];
+    constexpr Holds(const Listed& v) : own{v} {}
+};
+struct Derived : Listed { int n; };
+
+constexpr Listed one{5};
+constexpr Plain two{5};
+constexpr int pair(const Pair& x) { return x.a; }
+constexpr int listed(const Listed (&x)[3]) { return x[0].sum * 1000 + x[2].sum; }
+constexpr int plain(const Plain (&x)[3]) { return x[0].value * 10 + x[2].value; }
+constexpr int numbers(const int (&x)[3]) { return x[0] * 10 + x[2]; }
+constexpr int pairs(const Pair (&x)[3]) { return x[0].a * 10 + x[2].a; }
+constexpr int which(const Plain (&)[2]) { return 1; }
+constexpr int which(const Plain (&)[3]) { return 2; }
+
+template <int N> struct Is { static constexpr int value = N; };
+extern const int c1;
+const int c1 = Is<listed({one})>::value;
+extern const int c2;
+const int c2 = Is<listed({one, one, one})>::value;
+extern const int c3;
+const int c3 = Is<plain({two})>::value;
+extern const int c4;
+const int c4 = Is<plain({1, 2})>::value;
+extern const int c5;
+const int c5 = Is<numbers({1, 2})>::value;
+extern const int c6;
+const int c6 = Is<pairs({{1, 2}, {3}})>::value;
+extern const int c7;
+const int c7 = Is<numbers({1})>::value;
+extern const int c8;
+const int c8 = Is<pair({{}}) + 1>::value;
+extern const int c9;
+const int c9 = Is<pair({{4}, 3})>::value;
+extern const int c10;
+const int c10 = Is<plain({{1}, {2}, {3}})>::value;
+extern const int c11;
+const int c11 = Is<listed({{1}, {2}, {3}})>::value;
+constexpr Row row{{one}};
+extern const int c12;
+const int c12 = Is<row.first[2].sum + row.last.sum>::value;
+constexpr Holds holds(one);
+extern const int c13;
+const int c13 = Is<holds.own[1].sum>::value;
+constexpr Derived derived{};
+extern const int c14;
+const int c14 = Is<derived.sum + derived.n>::value;
+constexpr Listed rows[2][2] = {{one}, {}};
+extern const int c15;
+const int c15 = Is<rows[1][1].sum + rows[0][1].sum>::value;
+extern const int c16;
+const int c16 = Is<which({1, 2, 3})>::value;
+
+constexpr int local() {
+    Listed a[4] = {{1}, one};
+    int total = 0;
+    for (const Listed& v : a) total += v.sum;
+    return total;
+}
+static_assert(local() == 406);
+
+int run() {
+    if (c1 != 105100) return 1;
+    if (c2 != 105105) return 2;
+    if (c3 != 53) return 3;
+    if (c4 != 13) return 4;
+    if (c5 != 10) return 5;
+    if (c6 != 10) return 6;
+    if (c7 != 10) return 7;
+    if (c8 != 1) return 8;
+    if (c9 != 4) return 9;
+    if (c10 != 13) return 10;
+    if (c11 != 101103) return 11;
+    if (c12 != 200) return 12;
+    if (c13 != 100) return 13;
+    if (c14 != 100) return 14;
+    if (c15 != 200) return 15;
+    if (c16 != 2) return 16;
+    return 0;
+}

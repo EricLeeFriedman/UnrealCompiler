@@ -244,6 +244,7 @@ void note_callee(Sema* s, u64 call, u32 fn, u32 inst) {
 
 // Where validity is judged: a function chosen that is deleted makes the expression ill-formed.
 static bool member_access_denied(Typer* t, u32 member, u32 named_class);
+static bool judged_through_hidden_base(Typer* t, u32 member, Entity named);
 static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth, bool to_pointer = false);
 static bool report_function_access(Typer* t, u32 tok, u32 fn, QualType object);
 static bool report_base_access(Typer* t, u32 tok, Entity derived, Entity base);
@@ -284,6 +285,19 @@ static bool base_hidden(Typer* t, const Type& derived, const Type& base);
 static bool base_barred(Typer* t, Entity from, Entity base) {
     if (base_is_repeated(t->s, from, base) && !is_direct_base(t->s, from, base)) return true;
     return base_hidden(t, canonical_type(t->s, type_record(t->s, from.decl, from.inst)), canonical_type(t->s, type_record(t->s, base.decl, base.inst)));
+}
+
+// Whether `x` and `y` are pointers to a class and to a base of it that is hidden from the code, or a class and such a base themselves.
+static bool pointers_across_hidden(Typer* t, QualType x, QualType y) {
+    Sema* s = t->s;
+    if (x == 0 || y == 0 || is_unresolved(s, x) || is_unresolved(s, y)) return false;
+    Type a = canonical_type(s, x);
+    Type b = canonical_type(s, y);
+    if (a.kind == TypeKind::Pointer && b.kind == TypeKind::Pointer) {
+        a = canonical_type(s, a.a);
+        b = canonical_type(s, b.a);
+    }
+    return a.kind == TypeKind::Record && b.kind == TypeKind::Record && (base_hidden(t, a, b) || base_hidden(t, b, a));
 }
 
 // Whether converting `value` to `to` (with `direct`, as a cast does) certainly takes such a base, base_given.
@@ -7201,6 +7215,16 @@ static bool plainly_accessible(Sema* s, const Typer* t, u32 member, Entity named
     return (declared_access(m) == MemberAccess::Public || t->cls == owner) && definition_of(s, named) == owner;
 }
 
+// Where validity is judged: whether `member`, found in class `named`, is one of a base that the code has no access to. (Of several
+// functions of the name, all are, where one that the base declares public is.)
+static bool judged_through_hidden_base(Typer* t, u32 member, Entity named) {
+    Sema* s = t->s;
+    if (!t->judging || s->p->lang_c || named.decl == 0 || !bases_doubtful(s, named)) return false;
+    const Decl& m = s->p->decls.data[member];
+    if (m.kind != DeclKind::Field && m.kind != DeclKind::Var && ((m.kind != DeclKind::Function && m.kind != DeclKind::FunctionTemplate) || declared_access(m) != MemberAccess::Public)) return false;
+    return s->p->scopes.data[m.scope].owner != definition_of(s, named) && member_hidden(s, member, named, nullptr, access_context(s, t));
+}
+
 // A member, a field, a variable, an enumerator or a function chosen, named at `n` in code as it is written: an error where it is
 // private or protected and the code has no access to it. (`to_pointer`: in "&A::member", where a protected one is for a derived
 // class's code only by that class's name.)
@@ -7369,6 +7393,18 @@ bool class_may_use(Sema* s, Entity cls, u32 user) {
     add_to_context(&c, user);
     add_around(s->p, &c);
     return !c.whole || in_class_or_friend(s, cls, c);
+}
+
+// Whether `member`, found in class `named`, may not be used there by the code `user` (a class or function, or what is declared in one).
+bool member_hidden_at(Sema* s, u32 member, Entity named, u32 user) {
+    if (user == 0 || s->p->lang_c) return false;
+    const Decl& m = s->p->decls.data[member];
+    if (declared_access(m) == MemberAccess::Public && (s->p->scopes.data[m.scope].owner == definition_of(s, named) || !bases_doubtful(s, named))) return false;
+    AccessContext c = {};
+    c.whole = true;
+    add_to_context(&c, user);
+    add_around(s->p, &c);
+    return member_hidden(s, member, named, nullptr, c);
 }
 
 // The type that a member's qualifier of one name stands for by the object's class `cls` alone, "Base" of "this->Base::f()": a typedef
@@ -7632,6 +7668,10 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
             t->invalid = true;
             return false;
         }
+    }
+    if (found == Found::Yes && judged_through_hidden_base(t, *decl, cls)) {
+        t->invalid = true;
+        return false;
     }
     if (found == Found::Yes && s->p->decls.data[*decl].kind != DeclKind::Function) report_deprecated_use(t, n.tok, *decl);
     return found == Found::Yes;
@@ -20089,9 +20129,9 @@ static int throw_valid(Typer* t, const Expr& value, u32 operand) {
     const Type c = canonical_type(s, value.type);
     if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) return 0;
     if (c.kind == TypeKind::Pointer) {
-        // (A pointer to a class that is only declared cannot be thrown.)
+        // (A pointer to a class that is only declared, or to an array of a bound not known, cannot be thrown.)
         const Type pointee = canonical_type(s, c.a);
-        if (pointee.kind == TypeKind::Record && never_defined_class(s, canonical(s, c.a) & ~kQualMask)) return 0;
+        if ((pointee.kind == TypeKind::Record && never_defined_class(s, canonical(s, c.a) & ~kQualMask)) || (pointee.kind == TypeKind::Array && (pointee.flags & kTypeIncomplete))) return 0;
     }
     if (c.kind != TypeKind::Record) return 1;
     if (class_is_abstract(s, value.type) || end_barred(t, value.type)) return 0;
@@ -20294,7 +20334,7 @@ static bool closure_argument_refused(Typer* t, u32 callee) {
 }
 
 // The latest declaration of the member that "T::name" names in the class T, or 0 where it names none or that is not told.
-static u32 qualified_member(Typer* t, const Node& n) {
+static u32 qualified_member(Typer* t, const Node& n, Entity* named = nullptr) {
     Sema* s = t->s;
     if (n.kind != NodeKind::Name || n.extra == 0 || n.extra >= n.tok || !tok_is(s, n.tok - 1, Tok::ColonColon) || tok_at(s, n.tok).kind != Tok::Identifier) return 0;
     QualType qualifier = 0;
@@ -20304,6 +20344,7 @@ static u32 qualified_member(Typer* t, const Node& n) {
     const Type cls = canonical_type(s, qualifier);
     u32 member = 0;
     u32 member_inst = 0;
+    if (named != nullptr) *named = Entity{cls.a, cls.d};
     return cls.kind == TypeKind::Record && lookup_in_class(s, cls.a, cls.d, tok_at(s, n.tok).ident, &member, &member_inst, &why, 0) == Found::Yes ? member : 0;
 }
 
@@ -20311,10 +20352,12 @@ static u32 qualified_member(Typer* t, const Node& n) {
 // of several functions.
 static bool qualified_name_refused(Typer* t, const Node& n, bool address, bool alone) {
     const Parser* p = t->s->p;
-    const u32 member = qualified_member(t, n);
+    Entity named = {};
+    const u32 member = qualified_member(t, n, &named);
     if (member == 0) return false;
     const Decl& d = p->decls.data[member];
     if (d.kind == DeclKind::Class || d.kind == DeclKind::Enum || d.kind == DeclKind::Typedef) return true;
+    if (judged_through_hidden_base(t, member, named)) return true;
     if (d.kind != DeclKind::Function) return member_access_denied(t, member, 0);
     // (One defined outside the class is there twice.)
     const QualType own = decl_type(t->s, member, t->env.inst);
@@ -20605,6 +20648,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 Expr right = compares ? type_expr(t, p->nodes.data[n.first].next, 0) : Expr{};
                 const Type lc = right.type != 0 ? canonical_type(s, left.type) : Type{};
                 const Type rc = right.type != 0 ? canonical_type(s, right.type) : Type{};
+                if (right.type != 0 && pointers_across_hidden(t, left.type, right.type)) return 0;
                 if (lc.kind == TypeKind::Pointer && rc.kind == TypeKind::Pointer) {
                     QualType la = canonical(s, lc.a) & ~kQualMask;
                     QualType ra = canonical(s, rc.a) & ~kQualMask;
@@ -20813,6 +20857,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             QualType target = node_type(t, n.first);
             if (target == 0 && t->invalid) return 0;
             if (target != 0 && cast_by_unusable(t, from, target)) return 0;
+            if (target != 0 && n.kind == NodeKind::NamedCast && (kw_at(s, n.tok) == Kw::static_cast_ || kw_at(s, n.tok) == Kw::dynamic_cast_) && pointers_across_hidden(t, from.type, target)) return 0;
             if (target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Record && class_is_abstract(s, canonical(s, target) & ~kQualMask)) return 0;
             if (target != 0 && !is_unresolved(s, target) && from.type != 0 && !is_unresolved(s, from.type) && !p->lang_c && (n.kind == NodeKind::CStyleCast || kw_at(s, n.tok) == Kw::static_cast_)) {
                 const TypeKind kind = canonical_type(s, target).kind;
@@ -20948,6 +20993,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     // ("T()": no reference, array or function is made so, nor an object that is not ended.)
                     const TypeKind kind = canonical_type(s, target).kind;
                     if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef || kind == TypeKind::Array || kind == TypeKind::Function || end_barred(t, target)) return 0;
+                    if (kind == TypeKind::Record && never_defined_class(s, canonical(s, target) & ~kQualMask)) return 0;
                 }
                 if (target != 0 && !is_unresolved(s, target) && operand != 0 && !several && !listed && !p->lang_c) {
                     // ("T(a)" of a reference or void: the cast "(T)a".)
@@ -20992,6 +21038,15 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     if ((c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) && held == 0) {
                         return canonical_type(s, c.a).kind == TypeKind::Record ? object_made(t, canonical(s, c.a) & ~kQualMask, Form::Braces, 0, depth) : 1;
                     }
+                }
+                if (target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Record && listed && !several && !p->lang_c && tok_is(s, p->nodes.data[operand].tok - 1, Tok::LParen)) {
+                    // ("T({a, b})": one argument, which the class's own copy or move takes too, the object made of the list.)
+                    const int inner = expr_valid(t, operand, depth + 1);
+                    if (inner <= 0) return inner;
+                    if (end_barred(t, target)) return 0;
+                    const bool copied = class_is_aggregate(s, target) && !class_not_aggregate(s, target);
+                    const int made = copied ? object_made(t, target, Form::CopyBraces, p->nodes.data[operand].first, depth) : 0;
+                    return made != 0 ? made : object_made(t, target, Form::Parens, operand, depth);
                 }
                 if (target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Record && listed && several) {
                     // ("T(a, {})")
@@ -21180,6 +21235,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     const TypeKind kind = canonical_type(s, target).kind;
                     const int all = expr_valid(t, operand, depth + 1);
                     if (all <= 0) return all;
+                    if (kind == TypeKind::Pointer && p->nodes.data[item].kind != NodeKind::InitList && takes_barred_base(t, type_expr(t, item, 0), target, false)) return 0;
                     if (kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer || kind == TypeKind::MemberPointer || kind == TypeKind::Array) {
                         if (const int made = object_made(t, target, Form::Braces, item, depth); made >= 0) return made;
                     }
@@ -21430,12 +21486,12 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     if (class_constructible_from(s, canonical(s, whole.type) & ~kQualMask, one) == 0) return 0;
                 }
             }
-            if (whole.type != 0) return 1;
             u32 yes = p->nodes.data[n.first].next;
             u32 no = yes != 0 ? p->nodes.data[yes].next : 0;
-            if (no == 0) return -1;
+            if (no == 0) return whole.type != 0 ? 1 : -1;
             Expr a = type_expr(t, yes, 0);
             Expr b = type_expr(t, no, 0);
+            if (whole.type != 0) return a.type != 0 && b.type != 0 && pointers_across_hidden(t, a.type, b.type) ? 0 : 1;
             if (a.type == 0 || b.type == 0) return -1;
             const Type ca = canonical_type(s, a.type);
             const Type cb = canonical_type(s, b.type);
@@ -22811,8 +22867,9 @@ static QualType instance_decltype(Sema* s, u32 operand, Env env, bool* invalid) 
     }
     ++s->unevaluated;
     Expr e = type_expr(&t, operand, 0);
-    // (One with no type may be one that certainly has none: the alias is no type then.)
-    if (e.type == 0 && !t.invalid && expr_valid(&t, operand, 0) == 0) t.invalid = true;
+    // (One with no type may be one that certainly has none, and one with a type may be an expression that is not valid,
+    // "static_cast<A>(b)" of a b that no A is made from: the alias is no type then.)
+    if (!t.invalid && expr_valid(&t, operand, 0) == 0) t.invalid = true;
     // (Nor one whose value is discarded, "decltype((void)(declval<S&>() << declval<T>()))" or
     // "decltype(declval<T>().foo(), void())": void whatever its operand, which may have none.)
     if (e.type != 0 && !t.invalid && discards_invalid(&t, operand, e.type, 0)) t.invalid = true;
@@ -30699,7 +30756,7 @@ static void check_static_assert(Sema* s, const StaticAssertNote& note, bool writ
     }
     Value v = {};
     Why why = Why::None;
-    if (!p->lang_c && (names_something(p, note.node, 0) || written_by_hand(s, note.node, 0)) && plainly_valued(s, note.node, t.env, 0) && eval_number_node(s, note.node, t.env, &v, &why) && v.object == 0 && v.bits == 0) sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::StaticAssertFailed);
+    if (!p->lang_c && (names_something(p, note.node, 0) || written_by_hand(s, note.node, 0)) && eval_truth_node(s, note.node, t.env, &v, &why) && v.object == 0 && v.bits == 0) sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::StaticAssertFailed);
 }
 
 // A static_assert in a template, with the arguments of the instance `env` is in.

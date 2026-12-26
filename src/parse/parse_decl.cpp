@@ -2074,7 +2074,12 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     if (guide_for != 0) made->target = guide_for;
     if (kind == DeclKind::Property) made->target = p->property_clause;
     // A specialization of a variable template: semantic analysis finds it from the template.
-    if (kind == DeclKind::Var && (c.is_specialization || d->has_template_args)) made->target = d->name_decl;
+    if (kind == DeclKind::Var && (c.is_specialization || d->has_template_args)) {
+        u32 of = d->name_decl;
+        // ("using impl::test;" and then "template <> bool lib::test<S> = true;": the template it names.)
+        for (u32 steps = 0; of != 0 && p->decls.data[of].kind == DeclKind::UsingDecl && p->decls.data[of].target != 0 && steps < 8; ++steps) of = p->decls.data[of].target;
+        made->target = of;
+    }
     if (kind == DeclKind::Typedef) {
         if (ds->is_dependent) {
             made->flags |= kDeclDependent;
@@ -3422,7 +3427,14 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                         u32 saved_scope = p->scope;
                         ParentSave saved_parent = parent_begin(p, decl);
                         if (d.proto_scope != 0) p->scope = d.proto_scope;
+                        // (A member function is not declared yet where its clause is: "void empty() requires requires { empty(r); }" names
+                        // what the namespace has.)
+                        const u64 own_name = decl != 0 && p->tentative == 0 && p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Class ? u64{p->decls.data[decl].scope} << 32 | d.name : 0;
+                        u32* latest = own_name != 0 ? p->names.find(own_name) : nullptr;
+                        const u32 own = latest != nullptr && (*latest == decl || p->decls.data[*latest].target == decl) ? *latest : 0;
+                        if (own != 0) *latest = p->decls.data[own].prev_named;
                         ok = parse_requires_clause(p);
+                        if (own != 0) *p->names.find(own_name) = own;
                         p->scope = saved_scope;
                         parent_end(p, saved_parent);
                         if (!ok) break;

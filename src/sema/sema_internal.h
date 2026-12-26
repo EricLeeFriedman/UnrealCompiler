@@ -481,6 +481,7 @@ bool floating_at(Sema* s, u32 tok, double* out);
 bool eval_arg_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 TArg arg_of_value(Sema* s, const Value& v);
 bool floating_arg(Sema* s, QualType type, const TArg& in, TArg* out);
+bool number_fits(Sema* s, const Value& v, QualType type);
 // Whether another function of the same scope, name and type differs from `decl` only in a "pass_object_size" parameter.
 bool object_size_twin(Sema* s, u32 decl);
 bool floating_type(const Sema* s, QualType t);
@@ -643,7 +644,7 @@ bool nan_payload(Str quoted, bool f32, u64* payload);
 bool quiet_nan_bits(Str quoted, bool f32, u64* bits);
 // Whether expression `node` names a variable or parameter that is not const, or calls, assigns
 // or increments: what __builtin_constant_p does not take for a constant.
-bool names_changing(Sema* s, u32 node, u32 depth);
+bool names_changing(Sema* s, u32 node, u32 depth, bool in_call = false);
 // GNU's "__builtin_choose_expr(c, a, b)" at `node`: a if the constant c is not zero, else b; 0
 // where c is no constant.
 u32 chosen_operand(Sema* s, u32 node, Env env);
@@ -1778,6 +1779,7 @@ bool copied_from_non_const(Sema* s, QualType cls, const Expr& arg);
 // as __is_assignable says: 1, 0, or -1 where that is not decided.
 int assignable_types(Sema* s, QualType target, QualType source);
 bool class_may_use(Sema* s, Entity cls, u32 user);
+bool member_hidden_at(Sema* s, u32 member, Entity named, u32 user);
 bool class_end_barred(Sema* s, QualType type, u32 user);
 int constructing_throws(Sema* s, const QualType* types, u32 count);
 // Whether "to = from" of two objects of one class may throw, by the assignment operator it takes: 1, 0, or -1 if not told.

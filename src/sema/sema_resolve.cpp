@@ -807,6 +807,12 @@ static bool private_alias_hidden(Sema* s, Env env, u32 member) {
     return true;
 }
 
+// Whether `member`, a type found in class `named`, is one of a base that the code has no access to.
+static bool type_hidden_at(Sema* s, Env env, u32 member, Entity named) {
+    const DeclKind kind = s->p->decls.data[member].kind;
+    return (kind == DeclKind::Typedef || kind == DeclKind::Class || kind == DeclKind::Enum) && bases_doubtful(s, named) && member_hidden_at(s, member, named, env.of);
+}
+
 // ---- names ----------------------------------------------------------------------------------
 
 enum class NamedKind : u8 { None, Type, Namespace, Template, Value };
@@ -1396,7 +1402,7 @@ Named read_name(Reader* r, bool* single_param) {
                                 if (member.late) member = named_none(s, Why::Template, first);
                                 // (A private type alias named from outside its class: no such member for the name written, as in
                                 // "typename Traits::comparison_category" tried by a template that is not the class's own.)
-                                else if (private_alias_hidden(s, r->env, found)) member = named_none(s, Why::Substitution, first);
+                                else if (private_alias_hidden(s, r->env, found) || type_hidden_at(s, r->env, found, Entity{cls, cls_inst})) member = named_none(s, Why::Substitution, first);
                                 break;
                             case Found::Unknown: member = named_none(s, why, first); break;
                             default: member = named_none(s, Why::Substitution, first); break;
@@ -3305,6 +3311,13 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
             result = adjust_parameter(s, result);
             if (is_array) result &= ~kQualMask;
         }
+    }
+    if (s->p->decls.data[decl].kind == DeclKind::Typedef && inst == 0) {
+        // (Declared again, it is aligned as its declarations before say too: "typedef int T __attribute__((aligned(64))); typedef int T;".)
+        const Decl& mine = s->p->decls.data[decl];
+        u32 before = mine.prev_named;
+        while (before != 0 && (s->p->decls.data[before].kind != DeclKind::Typedef || s->p->decls.data[before].scope != mine.scope)) before = s->p->decls.data[before].prev_named;
+        if (before != 0 && decl_type(s, before, 0) != 0) align = max_of(align, info_of(s, before, 0)->align);
     }
     info = info_of(s, decl, inst);
     info->type = result;

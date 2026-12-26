@@ -1123,7 +1123,8 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         *ok = true;  // ("static_cast<T&&>(t)" of a "T" that is std::nullptr_t, "constexpr auto d = nullptr;")
         return v;
     }
-    if (!builtin_is_integer(b)) {
+    // (A _BitInt's value is not worked out: it has a width of its own.)
+    if (!builtin_is_integer(b) || b == Builtin::BitInt || b == Builtin::UBitInt) {
         *ok = false;
         return v;
     }
@@ -9093,7 +9094,7 @@ static int constant_p_call(Eval* e, const Node& callee, u32 first_arg, Value* ou
     u32 inner = first_arg;
     while (inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren) inner = p->nodes.data[inner].first;
     bool known = inner != 0 && p->nodes.data[inner].kind == NodeKind::String;
-    if (!known && !names_changing(s, first_arg, 0)) {
+    if (!known && !names_changing(s, first_arg, 0, e->frame != nullptr)) {
         Why before = e->why;
         u8 never = e->never;
         Value value = {};
@@ -9317,15 +9318,16 @@ static u32 declared_align_of(Eval* e, u32 operand) {
 }  // namespace
 
 // Whether expression `node` names a variable or parameter that is not const, or calls,
-// assigns or increments: what __builtin_constant_p does not take for a constant.
-bool names_changing(Sema* s, u32 node, u32 depth) {
+// assigns or increments: what __builtin_constant_p does not take for a constant. (`in_call`:
+// in a call being evaluated, whose parameters and variables have values.)
+bool names_changing(Sema* s, u32 node, u32 depth, bool in_call) {
     const Parser* p = s->p;
     if (node == 0) return false;
     if (depth > 64) return true;
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::Call || n.kind == NodeKind::Assign || n.kind == NodeKind::Postfix) return true;
     if (n.kind == NodeKind::Unary && (tok_at(s, n.tok).kind == Tok::PlusPlus || tok_at(s, n.tok).kind == Tok::MinusMinus)) return true;
-    if (n.kind == NodeKind::Name && n.ref != 0) {
+    if (n.kind == NodeKind::Name && n.ref != 0 && !in_call) {
         const Decl& d = p->decls.data[n.ref];
         if (d.kind == DeclKind::Param) return true;
         if (d.kind == DeclKind::Var) {
@@ -9334,7 +9336,7 @@ bool names_changing(Sema* s, u32 node, u32 depth) {
         }
     }
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
-        if (names_changing(s, child, depth + 1)) return true;
+        if (names_changing(s, child, depth + 1, in_call)) return true;
     }
     return false;
 }
@@ -10082,7 +10084,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         by_address = found != 0 && found < p->decls.count && p->decls.data[found].kind == DeclKind::Function;
         if (!by_address) return fail(e, Why::Call);
         object_call = false;
-    } else if (object_call || named_kind == DeclKind::Var || named_kind == DeclKind::Param) {
+    } else if (object_call || named_kind == DeclKind::Var || named_kind == DeclKind::Param || named_kind == DeclKind::TemplateValueParam) {
         known = eval(&read, callee_node, &callee_value, depth + 1);
         if (known && function_address_value(s, callee_value)) {
             found = static_cast<u32>(callee_value.bits);
@@ -12789,6 +12791,25 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
     if (cells->living_count > living) cells->living_count = living;  // (what it made so far: it may be evaluated another way)
     return false;
 }
+// Whether the dynamic_cast of `operand` to `type` is to the class it is known as or to a base of it. Any other asks what class the
+// whole object is of, which a value does not say: such a cast is made when the program runs.
+static bool casts_up(Eval* e, u32 operand, QualType type, u32 depth) {
+    Sema* s = e->s;
+    const QualType given = expression_type(e, operand, depth + 1);
+    if (given == 0 || is_unresolved(s, given)) return false;
+    const auto pointee = [s](QualType of) {
+        Type c = canonical_type(s, of);
+        if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, c.a);
+        return c.kind == TypeKind::Pointer ? canonical_type(s, c.a) : c;
+    };
+    const Type from = pointee(given);
+    const Type to = pointee(type);
+    if (from.kind != TypeKind::Record || to.kind != TypeKind::Record) return false;
+    bool derives = from.a == to.a && from.d == to.d;
+    Why why = Why::None;
+    return derives || (is_base_of(s, Entity{to.a, to.d}, Entity{from.a, from.d}, &derives, &why, 0) && derives);
+}
+
 static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
     if (node == 0 || depth > 256) return fail(e, Why::Constant);
@@ -13179,6 +13200,14 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             if (n.kind == NodeKind::Alignof && c.kind == NodeKind::Type) {
                 u32 by_type = sema_required_align(s, type);
                 if (by_type != ~0u) align = max_of(align, by_type);
+                // ("__unaligned int": 1, but not of a pointer to one.)
+                bool unaligned = false;
+                bool plain = true;
+                for (u32 tok = c.tok; tok < c.extra && plain; ++tok) {
+                    unaligned = unaligned || kw_at(s, tok) == Kw::unaligned;
+                    plain = !tok_is(s, tok, Tok::Star) && !tok_is(s, tok, Tok::Amp) && !tok_is(s, tok, Tok::AmpAmp) && !tok_is(s, tok, Tok::LParen) && !tok_is(s, tok, Tok::Less);
+                }
+                if (unaligned && plain) align = 1;
             }
             // (clang's "__builtin_omp_required_simd_align(T)": a vector register's, whatever T is.)
             if (n.kind == NodeKind::Alignof && str_eq(ident_text(s, s->p->toks.data[n.tok].ident), str_lit("__builtin_omp_required_simd_align"))) align = 16;
@@ -13288,6 +13317,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 return true;
             }
             if (is_unresolved(s, type)) return fail(e, unresolved_why(s, type));
+            if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::dynamic_cast_ && !casts_up(e, operand, type, depth)) return fail(e, Why::Call);
             TypeKind made = canonical_type(s, type).kind;
             if (n.kind == NodeKind::Construct && e->cells != nullptr && (made == TypeKind::Record || made == TypeKind::Vector)) {
                 // An object of a class, made in the call's cells.
@@ -14111,6 +14141,21 @@ bool floating_arg(Sema* s, QualType type, const TArg& in, TArg* out) {
     return true;
 }
 
+// Whether the whole number `v` is one of integer type `type` too: no other may be a template's argument of it. (Yes of other types.)
+bool number_fits(Sema* s, const Value& v, QualType type) {
+    if (v.object != 0 || (v.type != 0 && (is_unresolved(s, v.type) || canonical_type(s, v.type).kind != TypeKind::Builtin)) || is_floating(s, v)) return true;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Builtin || !builtin_is_integer(c.builtin) || (v.width != 32 && v.width != 64)) return true;
+    bool ok = false;
+    const Value to = convert_to(s, v, type, &ok);
+    if (!ok) return true;
+    const i64 before = v.width == 64 || v.is_unsigned ? static_cast<i64>(v.bits) : value_signed(v);
+    const i64 after = to.width == 64 || to.is_unsigned ? static_cast<i64>(to.bits) : value_signed(to);
+    const bool before_negative = !v.is_unsigned && before < 0;
+    const bool after_negative = !to.is_unsigned && after < 0;
+    return before == after && before_negative == after_negative;
+}
+
 // Whether two types differ only in qualifiers, an array's element's too.
 bool same_but_qualifiers(const Sema* s, QualType from, QualType to) {
     for (u32 depth = 0; depth < 16; ++depth) {
@@ -14172,7 +14217,11 @@ bool eval_truth_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
         Eval of_object = {s, env, Why::None, nullptr, 0};
         return param_or_variable(s->p, s->p->nodes.data[node]) && convert_operand(&of_object, node, nullptr, Tok::Question, out, 0) && !own_kind(s, *out) && out->object == 0;
     }
-    if (!is_record_value(s, *out)) return true;
+    if (!is_record_value(s, *out)) {
+        // (A data member's offset may be 0, and -0.0's bits are not.)
+        if (data_member_value(s, *out) || is_floating(s, *out)) *out = bool_value(s, is_true(s, *out));
+        return true;
+    }
     Eval e = {s, env, Why::None, nullptr, 0};
     bool truth = false;
     if (condition_value(&e, *out, node, &truth, 0)) {

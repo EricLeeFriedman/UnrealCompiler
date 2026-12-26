@@ -6361,6 +6361,19 @@ static bool whole_class_asked(Sema* s, u32 node, Env env) {
     return c.kind == TypeKind::Record && class_pattern(s, c.a, c.d, &def, &member_inst, &why) && def != 0;
 }
 
+// Whether the default argument of the value parameter `param`, whose type is `type` here, certainly gives no value of it: "T = 1" of
+// a T that is void, a class or a pointer.
+static bool default_value_refused(Sema* s, u32 param, QualType type, Env env) {
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) return true;
+    const u32 init = s->p->decls.data[param].init;
+    // (A number for a number: number_fits.)
+    if (c.kind == TypeKind::Builtin || s->p->nodes.data[init].kind == NodeKind::InitList) return false;
+    bool invalid = false;
+    const Expr given = unevaluated_expr(s, init, env, &invalid);
+    return invalid || (given.type != 0 && !is_unresolved(s, given.type) && expr_converts(s, given, type) == 0);
+}
+
 // The default arguments of the template's parameters nothing was deduced for (a pack nothing
 // was deduced for is empty): 1, or 0 where one has none or its substitution fails, -1 where it
 // is not known.
@@ -6415,6 +6428,7 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
                     raw.reserved = kArgBraced;
                     raw.value = u64{pd.init} | (u64{env.inst} << 32);
                 } else if (!closure_value_arg(s, pd.init, env, &raw) && !object_value_arg(s, pd.init, env, &raw)) {
+                    if (!is_unresolved(s, value_type) && default_value_refused(s, param, value_type, env)) return 0;
                     if (!eval_arg_node(s, pd.init, env, &v, &w)) return w == Why::Substitution ? 0 : -1;
                     if (v.object != 0) return -1;
                     raw = arg_of_value(s, v);
@@ -6426,6 +6440,7 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
                 continue;
             }
             if (is_unresolved(s, value_type)) return unresolved_why(s, value_type) == Why::Substitution ? 0 : -1;
+            if (default_value_refused(s, param, value_type, env)) return 0;
             Value v = {};
             Why w = Why::None;
             if (s->only_checking && pd.name == 0 && whole_class_asked(s, pd.init, env)) {
@@ -6441,6 +6456,7 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
             } else if (!(canonical_type(s, value_type).kind == TypeKind::Record ? eval_node(s, pd.init, env, &v, &w) : eval_number_node(s, pd.init, env, &v, &w))) {
                 return w == Why::Substitution ? 0 : -1;
             }
+            if (!number_fits(s, v, value_type)) return 0;
             TArg value = {};
             value.kind = ArgKind::Value;
             value.type = canonical(s, value_type);

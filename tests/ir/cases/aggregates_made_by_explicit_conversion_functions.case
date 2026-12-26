@@ -1,0 +1,28 @@
+// "T x(a);" where the class of a converts to the aggregate T by a function that
+// is explicit: that makes it, and a is no part of it.
+struct Pair {
+  int a;
+  int b;
+};
+struct Empty {};
+struct From {
+  int n;
+  explicit operator Pair() const { return {n, n + 1}; }
+  explicit operator Empty() const { return {}; }
+};
+struct Any {
+  template <class T> explicit operator T() const { return T{}; }
+};
+int run() {
+  From f{4};
+  Any any;
+  Pair p(f);
+  Pair q = Pair(f);
+  Pair *r = new Pair(f);
+  Pair s(any);
+  Empty e(f);
+  Empty g(any);
+  int n = p.a + q.b * 10 + r->b * 100 + s.a + int(sizeof(e) + sizeof(g));
+  delete r;
+  return n;
+}

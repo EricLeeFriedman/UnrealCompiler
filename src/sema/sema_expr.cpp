@@ -13525,9 +13525,17 @@ bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, 
     return true;
 }
 
+// Whether `base` is a base of `derived` that is not for others to convert to. (A friend or a member may: not looked at.)
+bool base_is_not_public(Sema* s, QualType derived, QualType base) {
+    const Type d = canonical_type(s, derived);
+    const Type b = canonical_type(s, base);
+    if (d.kind != TypeKind::Record || b.kind != TypeKind::Record) return false;
+    return class_reaches_base(s, d.a, d.d, b.a, b.d, false, 0) && !class_reaches_base(s, d.a, d.d, b.a, b.d, true, 0);
+}
+
 // The classes "using X::operator=;" of the class `self` brings assignments in from, and those X brings in the same way.
 // False where one is not told.
-static bool brought_assignment_bases(Sema* s, QualType self, QualType* out, u32* count, u32 cap, u32 depth) {
+static bool brought_assignment_bases(Sema* s, QualType self, QualType* out, bool* hidden, u32* count, u32 cap, u32 depth) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, self);
     u32 def = 0;
@@ -13551,8 +13559,11 @@ static bool brought_assignment_bases(Sema* s, QualType self, QualType* out, u32*
         for (u32 i = 0; i < *count; ++i) again = again || out[i] == base;
         if (again) continue;
         if (*count == cap) return false;
+        // (In a part of the class that is not public, what it brings in is not for others.)
+        const u8 access = d.reserved & kDeclAccessMask;
+        hidden[*count] = access == kDeclPrivate || access == kDeclProtected;
         out[(*count)++] = base;
-        if (!brought_assignment_bases(s, base, out, count, cap, depth + 1)) return false;
+        if (!brought_assignment_bases(s, base, out, hidden, count, cap, depth + 1)) return false;
     }
     return true;
 }
@@ -13560,12 +13571,15 @@ static bool brought_assignment_bases(Sema* s, QualType self, QualType* out, u32*
 bool weighs_given_assignments(Sema* s, QualType self, bool* can_move, bool* templates, BroughtBases* brought) {
     bool declares = false;
     brought->count = 0;
-    if (!assignment_members(s, self, &declares, can_move, templates) || declares) return false;
-    if (!class_uses_base_assignment(s, self)) return true;
+    if (!assignment_members(s, self, &declares, can_move, templates)) return false;
+    // (A class that declares its copy or move assignment is given neither, but "using" brings the base's in all the same.)
+    brought->declares_own = declares;
+    if (!class_uses_base_assignment(s, self)) return !declares;
     // ("using Base::operator=;": those the base is given are brought in with what it declares.)
     QualType all[kBroughtBases] = {};
+    bool hidden[kBroughtBases] = {};
     u32 count = 0;
-    if (!brought_assignment_bases(s, self, all, &count, kBroughtBases, 0) || count == 0) return false;
+    if (!brought_assignment_bases(s, self, all, hidden, &count, kBroughtBases, 0) || count == 0) return false;
     for (u32 i = 0; i < count; ++i) {
         bool base_declares = false;
         bool base_moves = false;
@@ -13573,6 +13587,7 @@ bool weighs_given_assignments(Sema* s, QualType self, bool* can_move, bool* temp
         if (!assignment_members(s, all[i], &base_declares, &base_moves, &base_templates)) return false;
         if (base_declares) continue;
         brought->moves[brought->count] = base_moves;
+        brought->hidden[brought->count] = hidden[i];
         brought->types[brought->count++] = all[i];
     }
     return true;
@@ -14464,6 +14479,8 @@ static void report_invalid_paren_parts(Sema* s, Typer* t, QualType type, u32 fir
         }
         const Expr value = type_expr(t, first, 0);
         if (value.type == 0 || is_unresolved(s, value.type) || expr_converts(s, value, canonical(s, type) & ~kQualMask) != 0) return;
+        // (Nor by a conversion function that is explicit, which "T(x)" may use.)
+        if (canonical_type(s, value.type).kind == TypeKind::Record && !class_converts_to_no(s, value, type, true)) return;
     }
     const Type c = canonical_type(s, type);
     Why why = Why::None;

@@ -572,7 +572,7 @@ bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst);
 bool template_takes_better(Sema* s, u32 function, const Expr* operands, QualType self, bool can_move);
 bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, bool* templates);
 // Of sema_traits: whether the assignments the class is given are deleted: 0 neither, 1 the copy (the move may not be), 2 both
-// (a member that is const or a reference), -1 not told.
+// (a member that is const or a reference), 3 the copy because the class declares a move and no copy, -1 not told.
 int implicit_assignment_deleted(Sema* s, QualType self);
 // Whether the class `self` declares no copy or move assignment and brings none in from a base, so is given its own beside
 // whatever else it declares.
@@ -581,8 +581,11 @@ constexpr u32 kBroughtBases = 8;
 struct BroughtBases {
     QualType types[kBroughtBases];
     bool moves[kBroughtBases];  // that base is given a move assignment too
+    bool hidden[kBroughtBases];  // brought in by a "using" that is not public
     u32 count;
+    bool declares_own;  // the class declares its copy or move assignment, so is given none
 };
+bool base_is_not_public(Sema* s, QualType derived, QualType base);
 bool weighs_given_assignments(Sema* s, QualType self, bool* can_move, bool* templates, BroughtBases* brought);
 // Whether std::is_constructible<cls, the type of `arg`> holds, as arg is an expression: 1 or 0, -1 if not decided.
 int class_constructible_from(Sema* s, QualType cls, const Expr& arg);

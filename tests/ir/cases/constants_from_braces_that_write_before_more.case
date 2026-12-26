@@ -1,0 +1,44 @@
+// Braces whose items write, before another argument that writes: a constant gets them in the order written, whether the function is
+// overloaded, a member, a template or a lambda.
+constexpr int nxt(int&n){return ++n;}struct T3{int a,b,c;};
+constexpr int fo(T3 t,int k){return t.a*1000+t.b*100+t.c*10+k;}constexpr int fo(const char*,int k){return k;}
+struct O{int s;constexpr O(T3 t,int k):s(t.a*1000+t.b*100+t.c*10+k){}constexpr O(const char*,int k):s(k){}constexpr int m(T3 t,int k)const{return t.a*100+t.b*10+k;}constexpr int m(const char*,int)const{return 1;}static constexpr int st(T3 t,int k){return t.a*100+t.b*10+k;}
+constexpr int one(T3 t,int k)const{return t.a*100+t.b*10+k;}};
+template<class T>constexpr int tf(T3 t,T k){return t.a*100+t.b*10+k;}
+constexpr int j1(){int n=0;return fo({nxt(n),nxt(n)},nxt(n));}
+constexpr int j2(){int n=0;return O({nxt(n),nxt(n)},nxt(n)).s;}
+constexpr int j3(){int n=0;O o({},0);return o.m({nxt(n),nxt(n)},nxt(n));}
+constexpr int j4(){int n=0;return O::st({nxt(n),nxt(n)},nxt(n));}
+constexpr int j5(){int n=0;O o({},0);return o.one({nxt(n),nxt(n)},nxt(n));}
+constexpr int j6(){int n=0;return tf({nxt(n),nxt(n)},nxt(n));}
+constexpr int j7(){int n=0;auto l=[](T3 t,int k){return t.a*100+t.b*10+k;};return l({nxt(n),nxt(n)},nxt(n));}
+constexpr int j8(){int n=0;return fo({nxt(n)},nxt(n));}
+constexpr int j9(){int n=0;return tf({n++,nxt(n)},n);}
+struct U{int a,b;};
+template<class X>struct W{constexpr int m(T3 t,int k)const{return t.a*100+t.b*10+k;}constexpr int m(const char*,int)const{return 1;}};
+constexpr int f(T3 t,int k){return t.a*100+t.b*10+k;}constexpr int f(U u,int k){return 9000+u.a*100+u.b*10+k;}
+constexpr int f(const T3&t,int k,int z){return t.a*100+t.b*10+k+z*1000;}
+namespace N{constexpr int g(T3 t,int k){return t.a*100+t.b*10+k;}constexpr int g(int,int){return 0;}}
+constexpr int k1(){int n=0;W<int> w{};return w.m({nxt(n),nxt(n)},nxt(n));}
+constexpr int k2(){int n=0;return f({nxt(n),nxt(n),nxt(n)},nxt(n));}
+constexpr int k3(){int n=0;return f({nxt(n),nxt(n)},nxt(n),nxt(n));}
+constexpr int k4(){int n=0;return N::g({nxt(n),nxt(n)},nxt(n));}
+constexpr int k5(){int n=0;auto l=[](const T3&t,int k){return t.a*100+t.b*10+k;};return l({nxt(n)},nxt(n));}
+int run() {
+  unsigned r = 7;
+  { constexpr auto v = j1(); r = r * 31 + static_cast<unsigned>(v); }
+  { constexpr auto v = j2(); r = r * 31 + static_cast<unsigned>(v); }
+  { constexpr auto v = j3(); r = r * 31 + static_cast<unsigned>(v); }
+  { constexpr auto v = j4(); r = r * 31 + static_cast<unsigned>(v); }
+  { constexpr auto v = j5(); r = r * 31 + static_cast<unsigned>(v); }
+  { constexpr auto v = j6(); r = r * 31 + static_cast<unsigned>(v); }
+  { constexpr auto v = j7(); r = r * 31 + static_cast<unsigned>(v); }
+  { constexpr auto v = j8(); r = r * 31 + static_cast<unsigned>(v); }
+  { constexpr auto v = j9(); r = r * 31 + static_cast<unsigned>(v); }
+  { constexpr auto v = k1(); r = r * 31 + static_cast<unsigned>(v); }
+  { constexpr auto v = k2(); r = r * 31 + static_cast<unsigned>(v); }
+  { constexpr auto v = k3(); r = r * 31 + static_cast<unsigned>(v); }
+  { constexpr auto v = k4(); r = r * 31 + static_cast<unsigned>(v); }
+  { constexpr auto v = k5(); r = r * 31 + static_cast<unsigned>(v); }
+  return static_cast<int>(r % 100000007);
+}

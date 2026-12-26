@@ -6844,12 +6844,21 @@ static QualType constructor_by_types(Eval* e, QualType type, u32 first) {
 
 // The type of the one of the functions named `found` (a member's object `object`) that takes the arguments from `first` on, chosen by
 // their types alone; 0 if not told.
-static QualType function_by_types(Eval* e, u32 found, u32 inst, const Value& object, u32 first, u32* decl) {
+static QualType function_by_types(Eval* e, u32 found, u32 inst, const Expr* object, u32 callee_tok, u32 first, u32* decl) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const DeclKind kind = p->decls.data[found].kind;
     if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate) return 0;
     Temp temp = temp_begin(&s->scratch);
+    // (The template arguments written for the call, "u<P>(...)".)
+    Array<TArg> written = {};
+    written.init(&s->scratch, 8);
+    Why why = Why::None;
+    const u32 less = callee_tok + 1;
+    if (tok_is(s, less, Tok::Less) && skip_template_args(s, less) != 0 && !read_template_args(s, less, e->env, &written, &why)) {
+        temp_end(temp);
+        return 0;
+    }
     Expr* typed = push_array_zero<Expr>(&s->scratch, kMaxCallArgs);
     u32 argc = 0;
     bool told = true;
@@ -6859,11 +6868,7 @@ static QualType function_by_types(Eval* e, u32 found, u32 inst, const Value& obj
         if (told) typed[argc] = p->nodes.data[arg].kind == NodeKind::InitList ? list_expr(s, arg, e->env) : unevaluated_expr(s, arg, e->env, &invalid);
         told = told && !invalid && typed[argc].type != 0;
     }
-    Expr given = {};
-    given.type = object.type;
-    given.category = kLvalue;
-    const bool member = is_record_value(s, object);
-    const OverloadResult r = told ? resolve_call(s, e->env.of, found, p->decls.data[found].name, inst, member ? &given : nullptr, typed, argc, false, nullptr, 0) : OverloadResult{};
+    const OverloadResult r = told ? resolve_call(s, e->env.of, found, p->decls.data[found].name, inst, object, typed, argc, false, written.count != 0 ? written.data : nullptr, written.count) : OverloadResult{};
     temp_end(temp);
     const QualType chosen = r.kind == Overload::Chosen && r.decl != 0 ? decl_type(s, r.decl, r.inst) : 0;
     if (chosen == 0 || is_unresolved(s, chosen) || canonical_type(s, chosen).kind != TypeKind::Function) return 0;
@@ -8884,7 +8889,7 @@ static bool call_closure_value(Eval* e, const Value& closure, u32 first_arg, Val
     Expr typed[16] = {};
     u32 argc = 0;
     // (Braces with items that write are made in their turn, objects of the class the parameter is of.)
-    u32 param = !generic && ct.kind == TypeKind::Closure && list_in_turn(e, first_arg) ? p->nodes.data[ct.a].ref : 0;
+    u32 param = ct.kind == TypeKind::Closure && list_in_turn(e, first_arg) ? p->nodes.data[ct.a].ref : 0;
     for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
         if (p->nodes.data[arg].kind == NodeKind::Pack) {
             if (!expanded_args(e, arg, args, typed, &argc, 16, depth, places, place_types)) return fail(e, Why::Call);
@@ -8895,6 +8900,8 @@ static bool call_closure_value(Eval* e, const Value& closure, u32 first_arg, Val
         if (param != 0) param = p->decls.data[param].next;
         if (cls != 0) {
             if (e->cells == nullptr || !local_object(e, cls, arg, &args[argc], depth + 1)) return fail(e, Why::Call);
+            typed[argc].type = cls;
+            typed[argc].category = kPrvalue;
             ++argc;
             continue;
         }
@@ -9250,7 +9257,21 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         if (before == 0 || p->decls.data[before].scope != p->decls.data[found].scope) only_type = decl_type(s, found, inst);
     }
     u32 named_by_types = 0;  // the function the arguments' types choose, where braces are made in their turn by its parameters
-    if (only_type == 0 && list_in_turn(e, first_arg)) only_type = function_by_types(e, found, inst, this_value, first_arg, &named_by_types);
+    if (only_type == 0 && list_in_turn(e, first_arg)) {
+        // (What the function is called on, with its const and whether it is a temporary.)
+        Expr on = {};
+        on.category = kLvalue;
+        const bool member = is_record_value(s, this_value);
+        if (member) {
+            on.type = const_object ? this_value.type | kQualConst : this_value.type;
+            if (callee.kind == NodeKind::Member && static_cast<Tok>(callee.op) != Tok::Arrow) {
+                bool invalid = false;
+                const Expr told = unevaluated_expr(s, callee.first, e->env, &invalid);
+                if (!invalid && told.type != 0 && !is_unresolved(s, told.type)) on = told;
+            }
+        }
+        only_type = function_by_types(e, found, inst, member ? &on : nullptr, callee.tok, first_arg, &named_by_types);
+    }
     const Type only_fn = only_type != 0 && !is_unresolved(s, only_type) ? canonical_type(s, only_type) : Type{};
     for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
         if (p->nodes.data[arg].kind == NodeKind::Pack) {

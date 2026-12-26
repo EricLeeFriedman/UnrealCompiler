@@ -1,0 +1,176 @@
+// "T x = s;" with s of another class: T's constructors and s's conversion functions are weighed together. What a function gives, where that
+// is no T itself, is given to the constructor that takes it best, a template too.
+static int h = 0;
+static void note(int x) { h = h * 7 + x; }
+static int seen() {
+  const int was = h;
+  h = 0;
+  return was;
+}
+
+struct ByValue {
+  ByValue() = default;
+  template <class U> ByValue(U) { note(1); }
+  ByValue(const ByValue&) { note(2); }
+};
+struct ByValuePart : ByValue {};
+struct ByRvalue {
+  ByRvalue() = default;
+  template <class U> ByRvalue(const U&&) { note(1); }
+  ByRvalue(const ByRvalue&) { note(2); }
+};
+struct ByRvaluePart : ByRvalue {};
+struct Explicit {
+  Explicit() = default;
+  template <class U> explicit Explicit(U&) { note(1); }
+  Explicit(const Explicit&) { note(2); }
+};
+struct ExplicitPart : Explicit {};
+
+template <class T> T& kept() {
+  static T one;
+  return one;
+}
+template <class P> struct GivesPart {
+  operator P() { note(3); return P(); }
+};
+template <class P> struct GivesPartReference {
+  operator P&() { note(4); return kept<P>(); }
+};
+template <class T, class P> struct GivesBoth {
+  operator T() const { note(5); return T(); }
+  operator P&() { note(4); return kept<P>(); }
+};
+template <class T> struct GivesRvalue {
+  operator T&&() { note(6); return static_cast<T&&>(kept<T>()); }
+};
+template <class T> struct OnlyRvalue {
+  operator T() && { note(6); return T(); }
+};
+struct Farther : ByValuePart {};
+struct TwoParts {
+  operator Farther() { note(5); return Farther(); }
+  operator ByValuePart() { note(3); return ByValuePart(); }
+};
+
+template <class T> static void take(T) { note(6); }
+template <class T> static void refer(const T&) { note(6); }
+template <class T, class S> static T make(S& s) { return s; }
+
+template <class T, class S> static int copied() {
+  S s;
+  T x = s;
+  return seen();
+}
+template <class T, class S> static int direct() {
+  S s;
+  T x(s);
+  return seen();
+}
+template <class T, class S> static int listed() {
+  S s;
+  T x = {s};
+  return seen();
+}
+template <class T, class S> static int passed() {
+  take<T>(S());
+  return seen();
+}
+template <class T, class S> static int returned() {
+  S s;
+  T x = make<T>(s);
+  return seen();
+}
+template <class T, class S> static int bound() {
+  S s;
+  refer<T>(s);
+  return seen();
+}
+
+int run() {
+  int bad = 0;
+  int at = 0;
+#define CHECK(x, wanted) ++at; if (x != wanted && bad == 0) bad = at
+  CHECK((copied<ByValue, GivesPart<ByValuePart>>()), 22);
+  CHECK((direct<ByValue, GivesPart<ByValuePart>>()), 1);
+  CHECK((listed<ByValue, GivesPart<ByValuePart>>()), 1);
+  CHECK((passed<ByValue, GivesPart<ByValuePart>>()), 160);
+  CHECK((returned<ByValue, GivesPart<ByValuePart>>()), 22);
+  CHECK((bound<ByValue, GivesPart<ByValuePart>>()), 27);
+  CHECK((copied<ByValue, GivesPartReference<ByValuePart>>()), 211);
+  CHECK((direct<ByValue, GivesPartReference<ByValuePart>>()), 1);
+  CHECK((listed<ByValue, GivesPartReference<ByValuePart>>()), 1);
+  CHECK((passed<ByValue, GivesPartReference<ByValuePart>>()), 1483);
+  CHECK((returned<ByValue, GivesPartReference<ByValuePart>>()), 211);
+  CHECK((bound<ByValue, GivesPartReference<ByValuePart>>()), 34);
+  CHECK((copied<ByValue, GivesBoth<ByValue, ByValuePart>>()), 211);
+  CHECK((direct<ByValue, GivesBoth<ByValue, ByValuePart>>()), 1);
+  CHECK((listed<ByValue, GivesBoth<ByValue, ByValuePart>>()), 1);
+  CHECK((passed<ByValue, GivesBoth<ByValue, ByValuePart>>()), 1483);
+  CHECK((returned<ByValue, GivesBoth<ByValue, ByValuePart>>()), 211);
+  CHECK((bound<ByValue, GivesBoth<ByValue, ByValuePart>>()), 34);
+  CHECK((copied<ByValue, GivesRvalue<ByValue>>()), 44);
+  CHECK((direct<ByValue, GivesRvalue<ByValue>>()), 1);
+  CHECK((listed<ByValue, GivesRvalue<ByValue>>()), 1);
+  CHECK((passed<ByValue, GivesRvalue<ByValue>>()), 314);
+  CHECK((returned<ByValue, GivesRvalue<ByValue>>()), 44);
+  CHECK((bound<ByValue, GivesRvalue<ByValue>>()), 48);
+  CHECK((copied<ByValue, OnlyRvalue<ByValue>>()), 1);
+  CHECK((direct<ByValue, OnlyRvalue<ByValue>>()), 1);
+  CHECK((listed<ByValue, OnlyRvalue<ByValue>>()), 1);
+  CHECK((passed<ByValue, OnlyRvalue<ByValue>>()), 48);
+  CHECK((returned<ByValue, OnlyRvalue<ByValue>>()), 1);
+  CHECK((bound<ByValue, OnlyRvalue<ByValue>>()), 13);
+  CHECK((copied<ByRvalue, GivesPart<ByRvaluePart>>()), 22);
+  CHECK((direct<ByRvalue, GivesPart<ByRvaluePart>>()), 23);
+  CHECK((listed<ByRvalue, GivesPart<ByRvaluePart>>()), 23);
+  CHECK((passed<ByRvalue, GivesPart<ByRvaluePart>>()), 160);
+  CHECK((returned<ByRvalue, GivesPart<ByRvaluePart>>()), 22);
+  CHECK((bound<ByRvalue, GivesPart<ByRvaluePart>>()), 27);
+  CHECK((copied<ByRvalue, GivesPartReference<ByRvaluePart>>()), 30);
+  CHECK((direct<ByRvalue, GivesPartReference<ByRvaluePart>>()), 30);
+  CHECK((listed<ByRvalue, GivesPartReference<ByRvaluePart>>()), 30);
+  CHECK((passed<ByRvalue, GivesPartReference<ByRvaluePart>>()), 216);
+  CHECK((returned<ByRvalue, GivesPartReference<ByRvaluePart>>()), 30);
+  CHECK((bound<ByRvalue, GivesPartReference<ByRvaluePart>>()), 34);
+  CHECK((copied<ByRvalue, GivesBoth<ByRvalue, ByRvaluePart>>()), 30);
+  CHECK((direct<ByRvalue, GivesBoth<ByRvalue, ByRvaluePart>>()), 5);
+  CHECK((listed<ByRvalue, GivesBoth<ByRvalue, ByRvaluePart>>()), 5);
+  CHECK((passed<ByRvalue, GivesBoth<ByRvalue, ByRvaluePart>>()), 216);
+  CHECK((returned<ByRvalue, GivesBoth<ByRvalue, ByRvaluePart>>()), 30);
+  CHECK((bound<ByRvalue, GivesBoth<ByRvalue, ByRvaluePart>>()), 34);
+  CHECK((copied<ByRvalue, GivesRvalue<ByRvalue>>()), 43);
+  CHECK((direct<ByRvalue, GivesRvalue<ByRvalue>>()), 44);
+  CHECK((listed<ByRvalue, GivesRvalue<ByRvalue>>()), 44);
+  CHECK((passed<ByRvalue, GivesRvalue<ByRvalue>>()), 307);
+  CHECK((returned<ByRvalue, GivesRvalue<ByRvalue>>()), 43);
+  CHECK((bound<ByRvalue, GivesRvalue<ByRvalue>>()), 48);
+  CHECK((passed<ByRvalue, OnlyRvalue<ByRvalue>>()), 48);
+  CHECK((copied<Explicit, GivesPart<ExplicitPart>>()), 23);
+  CHECK((direct<Explicit, GivesPart<ExplicitPart>>()), 1);
+  CHECK((passed<Explicit, GivesPart<ExplicitPart>>()), 167);
+  CHECK((returned<Explicit, GivesPart<ExplicitPart>>()), 23);
+  CHECK((bound<Explicit, GivesPart<ExplicitPart>>()), 27);
+  CHECK((copied<Explicit, GivesPartReference<ExplicitPart>>()), 29);
+  CHECK((direct<Explicit, GivesPartReference<ExplicitPart>>()), 1);
+  CHECK((passed<Explicit, GivesPartReference<ExplicitPart>>()), 209);
+  CHECK((returned<Explicit, GivesPartReference<ExplicitPart>>()), 29);
+  CHECK((bound<Explicit, GivesPartReference<ExplicitPart>>()), 34);
+  CHECK((copied<Explicit, GivesBoth<Explicit, ExplicitPart>>()), 29);
+  CHECK((direct<Explicit, GivesBoth<Explicit, ExplicitPart>>()), 1);
+  CHECK((passed<Explicit, GivesBoth<Explicit, ExplicitPart>>()), 209);
+  CHECK((returned<Explicit, GivesBoth<Explicit, ExplicitPart>>()), 29);
+  CHECK((bound<Explicit, GivesBoth<Explicit, ExplicitPart>>()), 34);
+  CHECK((copied<Explicit, GivesRvalue<Explicit>>()), 44);
+  CHECK((direct<Explicit, GivesRvalue<Explicit>>()), 1);
+  CHECK((passed<Explicit, GivesRvalue<Explicit>>()), 314);
+  CHECK((returned<Explicit, GivesRvalue<Explicit>>()), 44);
+  CHECK((bound<Explicit, GivesRvalue<Explicit>>()), 48);
+  CHECK((direct<Explicit, OnlyRvalue<Explicit>>()), 1);
+  CHECK((passed<Explicit, OnlyRvalue<Explicit>>()), 48);
+  CHECK((copied<ByValue, TwoParts>()), 22);
+  CHECK((direct<ByValue, TwoParts>()), 1);
+  CHECK((passed<ByValue, TwoParts>()), 160);
+  CHECK((bound<ByValue, TwoParts>()), 27);
+  return bad;
+}

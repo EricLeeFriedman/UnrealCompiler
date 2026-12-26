@@ -1330,16 +1330,17 @@ static Giver class_giver(Sema* s, const Expr& arg, QualType to, bool made, bool 
         const Type gc = type_of(s, given);
         if (gc.kind != TypeKind::Record) continue;
         const int up = gc.a == wt.a && gc.d == wt.d ? 0 : base_distance(s, Entity{gc.a, gc.d}, Entity{wt.a, wt.d}, 0);
-        if (up == -1) continue;
+        if (up == -1 || (up > 0 && found[i].is_explicit)) continue;  // (an explicit one gives the class itself or nothing)
         if (up < 0 || found[i].repeated || found[i].is_explicit || (qt_quals(given) & kQualVolatile)) return Giver::Untold;
         givers[count++] = {i, Entity{gc.a, gc.d}, qt_quals(given), up, reference ? gives.kind : TypeKind::None};
     }
-    if (count == 0 || constructor_conversion(s, arg, wt, depth) != Rank::None) return Giver::Untold;
+    if (count == 0) return Giver::Untold;
     const auto fits = [&](const ClassGiver& g) { return (g.quals & ~quals) == 0; };
     u32 best = 0;
     Giver one = Giver::None;
-    // (A reference to const is first bound to what is returned as an lvalue.)
+    // (A reference to const is first bound to what is returned as an lvalue, whatever the class's constructors take.)
     if (tc.kind == TypeKind::LValueRef) one = best_giver(s, found, givers, count, [&](const ClassGiver& g) { return g.refers == TypeKind::LValueRef && fits(g); }, &best);
+    if (one == Giver::None && constructor_conversion(s, arg, wt, depth) != Rank::None) return Giver::Untold;
     if (refers && one == Giver::None && !lvalue_only) {
         const bool lvalues = tc.kind == TypeKind::LValueRef;
         one = best_giver(s, found, givers, count, [&](const ClassGiver& g) { return (lvalues || g.refers != TypeKind::LValueRef) && fits(g) && (made || g.depth == 0); }, &best);
@@ -5306,6 +5307,17 @@ static bool same_params_after_object(Sema* s, const Candidate& a, const Candidat
 }
 
 static bool converted_alike(const Candidate& a, const Candidate& b);
+
+// Of two conversion functions that take the object alike, which gives the better object for a class made from it: one of that class (void
+// here), then one of the nearer of two classes derived from it, where the farther is derived from the nearer.
+static int nearer_conversion(Sema* s, QualType a, QualType b) {
+    const Type ac = canonical_type(s, a);
+    const Type bc = canonical_type(s, b);
+    if (ac.kind != TypeKind::Record || bc.kind != TypeKind::Record) return ac.kind != TypeKind::Record ? -1 : 1;
+    if (base_distance(s, Entity{bc.a, bc.d}, Entity{ac.a, ac.d}, 0) > 0) return -1;
+    return base_distance(s, Entity{ac.a, ac.d}, Entity{bc.a, bc.d}, 0) > 0 ? 1 : 0;
+}
+
 int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
     const int order = compare_candidates_as_functions(s, a, b);
     if (order == 0 && a.rewritten != b.rewritten && converted_alike(a, b)) return a.rewritten ? 1 : -1;
@@ -5351,6 +5363,10 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
     // both ways, "template <bool O> bool operator==(const TMVVMFieldVariant<O>&) const".)
     if (a.decl != 0 && a.decl == b.decl && same_instance(s, a.inst, b.inst) && a.reversed != b.reversed && a.implicit == b.implicit) return a.reversed ? 1 : -1;
     if (a_better) return 0;
+    if (a.implicit == kImplicitConversion && b.implicit == kImplicitConversion && a.result != b.result) {
+        const int nearer = nearer_conversion(s, a.result, b.result);
+        if (nearer != 0) return nearer;
+    }
     // (Where an object is made "T x(s)" or "T{s}", a constructor before a conversion function of s's class, whichever is a template: as
     // cl.exe and clang-cl have it, CWG 2327.)
     if (a.loses_ties != b.loses_ties) return a.loses_ties ? 1 : -1;
@@ -7405,6 +7421,7 @@ static int add_conversions(Set* set, const Expr& arg, QualType self, bool copy_i
     const bool lvalue_only = weighed == Weighed::LRefOnly || weighed == Weighed::LRefOnlyExplicit;
     const bool value_only = weighed == Weighed::Value && (!copy_init || braces);
     const bool rvalue_only = weighed == Weighed::RRef || weighed == Weighed::RRefExplicit;
+    const bool part_too = !value_only && !lvalue_only;
     if (!gather_conversions(s, from, self, explicit_too, list, &count)) return -1;
     const u32 quals = qt_quals(canonical(s, arg.type));
     const bool lvalue = arg.category == kLvalue;
@@ -7413,7 +7430,15 @@ static int add_conversions(Set* set, const Expr& arg, QualType self, bool copy_i
         const ConversionChoice& f = list[i];
         const Type gives = canonical_type(s, f.gives);
         const bool refers = gives.kind == TypeKind::LValueRef || gives.kind == TypeKind::RValueRef;
-        if ((canonical(s, refers ? gives.a : f.gives) & ~kQualMask) != self || (f.is_explicit && !explicit_too)) continue;
+        const QualType whole = canonical(s, refers ? gives.a : f.gives);
+        if (f.is_explicit && !explicit_too) continue;
+        if ((whole & ~kQualMask) != self) {
+            // (An object is made of one of a derived class too, by the constructor that takes that.)
+            const Type wc = part_too ? type_of(s, whole) : Type{};
+            const int up = wc.kind == TypeKind::Record ? base_distance(s, Entity{wc.a, wc.d}, Entity{to.a, to.d}, 0) : -1;
+            if (up == -1 || f.is_explicit) continue;  // (an explicit one gives the class itself or nothing)
+            if (up < 0 || (qt_quals(whole) & kQualVolatile)) return -1;
+        }
         if (value_only && refers) continue;
         // (A "const T" is not what a "T&&" is bound to.)
         if (rvalue_only && (gives.kind == TypeKind::LValueRef || (qt_quals(canonical(s, refers ? gives.a : f.gives)) & kQualConst))) continue;
@@ -7444,7 +7469,9 @@ static int add_conversions(Set* set, const Expr& arg, QualType self, bool copy_i
         made.decl = f.fn;
         made.inst = f.inst;
         made.is_template = f.is_template;
-        made.result = type_builtin(s, Builtin::Void);
+        const Type gives = canonical_type(s, f.gives);
+        const QualType whole = canonical(s, gives.kind == TypeKind::LValueRef || gives.kind == TypeKind::RValueRef ? gives.a : f.gives) & ~kQualMask;
+        made.result = whole == self ? type_builtin(s, Builtin::Void) : whole;  // (what nearer_conversion compares)
         made.state = kViable;
         Conv object = conv_of(Rank::Exact);
         object.is_ref = true;
@@ -7525,17 +7552,6 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return out;
     u32 scope = p->decls.data[def].own_scope;
     if (scope == 0) return out;
-    if (copy_init && !braces && !standard_only && argc == 1 && weighed == Weighed::Value && !args[0].is_list && canonical_type(s, args[0].type).kind == TypeKind::Record) {
-        // (The best conversion function gives an object of a derived class: the constructor that takes that.)
-        ConversionFound chosen = {};
-        Conv after = {};
-        if (class_giver(s, args[0], self, true, false, 0, &chosen, &after) == Giver::One && after.depth != 0) {
-            const Expr given = expr_of_declared(s, chosen.target, false);
-            out = constructors_in(s, cls, &given, 1, false, false, sure, false, Weighed::Not);  // (directly, [dcl.init]/17.6.3: an explicit one too)
-            out.weighed = out.kind == Overload::Chosen;
-            return out;
-        }
-    }
     out.why = kWhyTooMany;
     // What the class declares: which of the constructors it is given without declaring them
     // depends on it.
@@ -7961,7 +7977,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         // The conversion function they stand for, if one that is no template: it is set against
         // each constructor by how s binds to its object, "Fmt&" for one that is not const.
         u32 converter_inst = 0;
-        u32 converter = class_conversion_to(s, args[0].type, self, &converter_inst, false);
+        u32 converter = functions == 0 ? 0 : class_conversion_to(s, args[0].type, self, &converter_inst, false);  // (0: that there is none is told)
         if (converter != 0 && (s->p->decls.data[converter].flags & kDeclTemplated)) converter = 0;
         // (Asked for the constructor alone: no function is set against it.)
         if (standard_only) converter = 0;
@@ -7973,7 +7989,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         // (Where the one the object picks gives an lvalue of a class derived from this one, "operator D&()" before "operator D()
         // const": the copy constructor takes that, not the move.)
         bool lvalue_given = false;
-        if (converter == 0) {
+        if (converter == 0 && functions != 0) {
             u32 part_inst = 0;
             const u32 part = class_conversion_to_part(s, canonical(s, args[0].type) & ~kQualMask, self, (qt_quals(canonical(s, args[0].type)) & kQualConst) != 0, args[0].category != kLvalue, &part_inst);
             const QualType gives = part != 0 ? conversion_target(s, part, part_inst) : 0;
@@ -8071,6 +8087,18 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         const bool converts = out.kind == Overload::Chosen && out.implicit == kImplicitConversion;
         const u32 converter = converts ? out.decl : 0;
         const u32 converter_inst = converts ? out.inst : 0;
+        const QualType gives = converts ? conversion_target(s, converter, converter_inst) : 0;
+        const bool whole = gives != 0 && canonical_type(s, gives).kind == TypeKind::Record && (canonical(s, gives) & ~kQualMask) == self;
+        if (converts && !whole && weighed == Weighed::Value && copy_init && !braces) {
+            // (A reference, or an object of a derived class: the constructor that takes that, directly, [dcl.init]/17.6.3: an explicit one too.)
+            temp_end(temp);
+            const Expr given = expr_of_declared(s, gives, false);
+            out = constructors_in(s, cls, &given, 1, false, false, sure, false, Weighed::Not);
+            out.weighed = true;
+            out.converter = converter;
+            out.converter_inst = converter_inst;
+            return out;
+        }
         if (converts) {
             // The constructor that would take what the function makes, and is not called.
             set.list.count = 0;
@@ -8106,7 +8134,9 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         for (const Candidate& cand : set.list) {
             if (cand.decl != out.decl || cand.inst != out.inst || cand.implicit != out.implicit || !takes_the_class(s, cand, self)) continue;
             const QualType object = type_reference(s, canonical(s, args[0].type), args[0].category != kLvalue);
-            out.converter = class_converter(s, object, self, &out.converter_inst, true, cand.conv[0].rref ? Bound::RRef : Bound::LRef);
+            const QualType declared = cand.implicit == kImplicitNone ? decl_type(s, cand.decl, cand.inst) : 0;
+            const QualType taken = declared != 0 ? canonical(s, canonical_type(s, s->type_lists.data[canonical_type(s, declared).b]).a) : cand.implicit == kImplicitCopy ? self | kQualConst : self;
+            out.converter = class_or_derived_converter(s, object, taken, &out.converter_inst, true, cand.conv[0].rref ? Bound::RRef : Bound::LRef);
             out.weighed = out.converter != 0;
             break;
         }
@@ -9484,18 +9514,20 @@ static Giver giver_for(Sema* s, const Expr& value, QualType to, bool explicit_to
     return one;
 }
 
-static u32 converter_for(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too, Bound bound) {
+// (*derived: it gives an object of a class derived from `to`.)
+static u32 converter_for(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too, Bound bound, bool* derived) {
     const Type ft = canonical_type(s, from);
     Expr value = {};
     value.type = ft.kind == TypeKind::LValueRef || ft.kind == TypeKind::RValueRef ? canonical(s, ft.a) : canonical(s, from);
     value.category = ft.kind == TypeKind::RValueRef ? u8{kXvalue} : ft.kind == TypeKind::LValueRef ? u8{kLvalue} : kCategoryUntold;
     ConversionFound chosen = {};
-    bool derived = false;
-    const Giver one = giver_for(s, value, to, explicit_too, bound, &chosen, &derived);
+    *derived = false;
+    const Giver one = giver_for(s, value, to, explicit_too, bound, &chosen, derived);
     if (one != Giver::Untold) {
         *inst = chosen.inst;
-        return derived ? 0 : chosen.decl;
+        return chosen.decl;
     }
+    *derived = false;
     if (value.category == kCategoryUntold) value.category = kLvalue;
     to = canonical(s, to) & ~kQualMask;
     if (canonical_type(s, value.type).kind == TypeKind::Record && canonical_type(s, to).kind == TypeKind::Record) {
@@ -9511,12 +9543,17 @@ static u32 converter_for(Sema* s, QualType from, QualType to, u32* inst, bool ex
             if (!r.weighed || r.converter == 0) r = constructors_in(s, to, &value, 1, true, false, false, true, explicit_too ? Weighed::LRefExplicit : Weighed::LRef);
         }
         if (r.weighed && (r.converter != 0 || r.kind == Overload::Chosen)) {
-            *inst = r.converter_inst;
-            // (A reference to a derived class is bound directly, before any temporary: class_conversion_to_base names that one.)
-            if (bound == Bound::LRef && (r.converter == 0 || canonical_type(s, conversion_target(s, r.converter, r.converter_inst)).kind == TypeKind::Record)) {
-                u32 derived_inst = 0;
-                if (conversion_to_base(s, value.type, to, (qt_quals(canonical(s, value.type)) & kQualConst) != 0, value.category != kLvalue, kGivesLRef, &derived_inst) != 0) return 0;
+            const QualType target = r.converter != 0 ? conversion_target(s, r.converter, r.converter_inst) : 0;
+            const Type gives = target != 0 ? canonical_type(s, target) : Type{};
+            const bool refers = gives.kind == TypeKind::LValueRef || gives.kind == TypeKind::RValueRef;
+            // (A reference to a derived class is bound directly, before any temporary.)
+            if (bound == Bound::LRef && !refers) {
+                const u32 direct = conversion_to_base(s, value.type, to, (qt_quals(canonical(s, value.type)) & kQualConst) != 0, value.category != kLvalue, kGivesLRef, inst);
+                *derived = direct != 0;
+                if (direct != 0) return direct;
             }
+            *inst = r.converter_inst;
+            *derived = target != 0 && (canonical(s, refers ? gives.a : target) & ~kQualMask) != to;
             return r.converter;
         }
     }
@@ -9524,9 +9561,17 @@ static u32 converter_for(Sema* s, QualType from, QualType to, u32* inst, bool ex
 }
 
 u32 class_converter(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too, Bound bound) {
-    const u32 fn = converter_for(s, from, to, inst, explicit_too, bound);
+    bool derived = false;
+    const u32 fn = converter_for(s, from, to, inst, explicit_too, bound, &derived);
+    if (derived) return 0;
     if (fn != 0 && bound != Bound::Value) *inst = deduced_for_reference(s, fn, *inst, type_reference(s, canonical(s, to), bound == Bound::RRef));
     return fn;
+}
+
+u32 class_or_derived_converter(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too, Bound bound) {
+    bool derived = false;
+    const u32 fn = converter_for(s, from, to, inst, explicit_too, bound, &derived);
+    return derived ? fn : class_converter(s, from, to, inst, explicit_too, bound);
 }
 
 // ---- an object of a class converted to a number, an enumeration or a pointer: certainly ambiguous ----
@@ -10223,8 +10268,8 @@ static bool holds_part(Sema* s, QualType from, QualType to) {
     return is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &derived, &why, 0) && derived;
 }
 
-// The one of the two below: `by_value`, or by reference.
-static u32 conversion_to_derived(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, bool by_value, u32* inst, bool explicit_too, Bound bound) {
+// The one of the two below: `by_value`, or by reference. (`weigh`: against the constructors of `to`, which ask this in turn.)
+static u32 conversion_to_derived(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, bool by_value, u32* inst, bool explicit_too, Bound bound, bool weigh = true) {
     if (holds_part(s, from, to)) return 0;
     // (One that gives an lvalue of a derived class binds an lvalue reference directly, before one that makes a temporary,
     // [dcl.init.ref]/5.1.2.)
@@ -10239,6 +10284,13 @@ static u32 conversion_to_derived(Sema* s, QualType from, QualType to, bool from_
     bool derived = false;
     const Giver one = giver_for(s, value, to, explicit_too, bound, &chosen, &derived);
     if (one == Giver::Untold) {
+        // (By how it is weighed against the class's constructors, where one gives an object of a derived class then.)
+        u32 weighed_inst = 0;
+        const u32 weighed = weigh ? converter_for(s, type_reference(s, value.type, rvalue), to, &weighed_inst, explicit_too, bound, &derived) : 0;
+        if (derived && weighed != 0) {
+            *inst = weighed_inst;
+            return by_value == (canonical_type(s, conversion_target(s, weighed, weighed_inst)).kind == TypeKind::Record) ? weighed : 0;
+        }
         const u8 gives = by_value ? kGivesValue : bound == Bound::RRef ? kGivesRRef : bound == Bound::LRef ? kGivesLRef : kGivesLRef | kGivesRRef;
         const u32 fn = conversion_to_base(s, from, to, from_const, rvalue, gives, inst);
         return fn == 0 && !by_value && bound == Bound::LRef ? conversion_to_base(s, from, to, from_const, rvalue, kGivesRRef, inst) : fn;
@@ -10258,10 +10310,10 @@ u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool 
     return conversion_to_derived(s, from, to, from_const, rvalue, true, inst, explicit_too, bound);
 }
 
-// Either of them, for an object that is made.
+// Either of them, for an object that is made, by the functions alone.
 u32 class_conversion_to_part(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst) {
-    const u32 fn = class_conversion_to_base(s, from, to, from_const, rvalue, inst, false, Bound::Value);
-    return fn != 0 ? fn : class_conversion_to_derived_value(s, from, to, from_const, rvalue, inst, false, Bound::Value);
+    const u32 fn = conversion_to_derived(s, from, to, from_const, rvalue, false, inst, false, Bound::Value, false);
+    return fn != 0 ? fn : conversion_to_derived(s, from, to, from_const, rvalue, true, inst, false, Bound::Value, false);
 }
 
 QualType conversion_target(Sema* s, u32 fn, u32 inst) {

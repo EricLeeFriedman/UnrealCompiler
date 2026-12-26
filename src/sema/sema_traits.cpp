@@ -3242,6 +3242,14 @@ static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth) {
 // Whether the copy constructor a class does not declare can copy each base and field from a
 // const lvalue of it: No if one cannot be ("Off(const Off&) = delete" in a member makes the
 // class's own copy deleted), Unknown where one is not told.
+// Whether the copy of a class takes a "const C&" as it is: where each member can be copied from a const one, by a deleted
+// constructor too, [class.copy.ctor]/7.
+static bool copied_as_const(Sema* s, Entity cls) {
+    u32 facts = 0;
+    Why why = Why::None;
+    return class_facts(s, cls.decl, cls.inst, &facts, &why, 0) && !(facts & kClassCopyNonConst);
+}
+
 static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
     const Parser* p = s->p;
     u32 def = 0;
@@ -3257,6 +3265,7 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
         u32 c = i < base_count ? 0 : p->decls.data[def].first_child;
         for (bool first = true; first || c != 0; first = false) {
             QualType type = 0;
+            bool mutable_field = false;
             if (i < base_count) {
                 type = type_record(s, bases[i].decl, bases[i].inst);
             } else {
@@ -3266,6 +3275,7 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
                 }
                 if (c == 0) break;
                 type = p->decls.data[c].kind == DeclKind::Field ? decl_type(s, c, env) : type_record(s, tag_key(s, c), env);
+                mutable_field = has_specifier(s, c, Kw::mutable_);
                 c = p->decls.data[c].next;
             }
             if (type == 0 || is_unresolved(s, type)) return Answer::Unknown;
@@ -3312,7 +3322,8 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
                 }
                 if (made == Answer::Yes || access == kDeclProtected) break;
             }
-            QualType operands[2] = {whole, type_reference(s, whole | kQualConst, false)};
+            // (A mutable member is copied from one that is not const: see moved_by_members.)
+            QualType operands[2] = {whole, type_reference(s, mutable_field && copied_as_const(s, Entity{t.a, t.d}) ? whole : whole | kQualConst, false)};
             Value v = {};
             Why inner = Why::None;
             u32 base_facts = 0;
@@ -3615,14 +3626,15 @@ static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls, bool from_
                 }
                 continue;
             }
-            // (With the member's own qualifiers: a const member is moved as "const T&&". The class's copy takes a
-            // "const C&" only where every member, a mutable one too, can be copied from a const one, [class.copy.ctor]/7.)
+            // (With the member's own qualifiers: a const member is moved as "const T&&".)
             u32 quals = 0;
             element_type(s, type, &quals);
             quals &= kQualMask;
             QualType whole = type_record(s, held.decl, held.inst) | quals;
+            // (A mutable member is copied from one that is not const, where the class's copy takes a "const C&" as it is.)
+            const bool as_is = !base && has_specifier(s, c, Kw::mutable_) && copied_as_const(s, held);
             QualType types[2] = {assign ? type_reference(s, whole, false) : whole,
-                                 copying != 0 ? type_reference(s, whole | kQualConst, false) : type_reference(s, whole, true)};
+                                 copying != 0 ? type_reference(s, as_is ? whole : whole | kQualConst, false) : type_reference(s, whole, true)};
             Value one = {};
             if (!trait_value(s, variant ? plain : assign ? Trait::IsAssignable : Trait::IsConstructible, types, 2, &one, &why)) return Answer::Unknown;
             all = one.bits != 0;

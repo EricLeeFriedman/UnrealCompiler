@@ -1617,9 +1617,9 @@ static bool value_type_fits(Sema* s, u32 param, const TArg& arg, bool exact) {
         const bool functions = given.kind == wanted.kind && canonical_type(s, given.a).kind == TypeKind::Function && canonical_type(s, wanted.a).kind == TypeKind::Function;
         if (functions && !exact) return true;
         if (wanted.kind == TypeKind::Pointer || wanted.kind == TypeKind::MemberPointer) return exact ? (canonical(s, own) & ~kQualMask) == (canonical(s, arg.type) & ~kQualMask) : similar_types(s, own, arg.type);
-        return !number && (wanted.kind != TypeKind::Builtin || (arg.reserved == 0 && arg.value == 0));
+        return !number && wanted.kind != TypeKind::Record && (wanted.kind != TypeKind::Builtin || (arg.reserved == 0 && arg.value == 0));
     }
-    if (wanted.kind == TypeKind::Pointer || wanted.kind == TypeKind::MemberPointer) return false;
+    if (wanted.kind == TypeKind::Pointer || wanted.kind == TypeKind::MemberPointer || wanted.kind == TypeKind::Record) return false;
     if (!number) return wanted.kind != TypeKind::Builtin || (given.kind == TypeKind::Builtin && given.builtin == Builtin::NullPtr);
     if (given.kind == TypeKind::Builtin && given.builtin == Builtin::NullPtr) return false;
     return !exact || (canonical(s, own) & ~kQualMask) == (canonical(s, arg.type) & ~kQualMask);
@@ -1655,7 +1655,7 @@ static bool argument_fits(const Deduction* d, int slot, u32 param, const TArg& a
         const Type y = canonical_type(s, its);
         const bool number = (x.kind == TypeKind::Builtin && x.builtin != Builtin::NullPtr) || x.kind == TypeKind::Enum;
         if (number != ((y.kind == TypeKind::Builtin && y.builtin != Builtin::NullPtr) || y.kind == TypeKind::Enum)) return false;
-        if (number && d->function && (canonical(s, own) & ~kQualMask) != (canonical(s, its) & ~kQualMask)) return false;
+        if (number && (d->function || x.kind == TypeKind::Enum) && (canonical(s, own) & ~kQualMask) != (canonical(s, its) & ~kQualMask)) return false;
     }
     return number_kept(s, param, arg);
 }

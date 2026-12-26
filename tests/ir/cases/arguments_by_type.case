@@ -21,12 +21,14 @@ template<bool B> struct X<U8<B>> { enum { v = 1 }; };
 template<int N> struct X<Av<N>> { enum { v = 2 }; };
 template<double D> struct X<Av<D>> { enum { v = 3 }; };
 template<Q q> struct X<Av<q>> { enum { v = 4 }; };
+enum E { e0, e1 };
+template<E e> struct X<Is<e>> { enum { v = 1 }; };
 template<class> struct Y { enum { v = 0 }; };
 template<template<auto...> class C, int* P> struct Y<C<P>> { enum { v = 1 }; };
 template<template<auto...> class C, int... N> struct Y<C<N...>> { enum { v = 2 }; };
 extern "C" {
 extern const int called[] = {f(U8<1>()), g(U8<1>()), h(Is<1, 1>()), k<1>(U8<1>()), m(Cs<int, 1>())};
-extern const int chosen[] = {X<U8<1>>::v, X<U8<2>>::v, X<Av<1>>::v, X<Av<1u>>::v, X<Av<1.0>>::v, X<Av<1.0f>>::v, X<Av<Q{1, 2}>>::v};
+extern const int chosen[] = {X<U8<1>>::v, X<U8<2>>::v, X<Av<1>>::v, X<Av<1u>>::v, X<Av<1.0>>::v, X<Av<1.0f>>::v, X<Av<Q{1, 2}>>::v, X<Is<1>>::v};
 extern const int through[] = {Y<U8<1>>::v, Y<Is<1, 2>>::v, Y<Av<1>>::v, Y<Av<1u>>::v, Y<Av<Q{}>>::v, Y<Av<>>::v};
 }
 int run() {
@@ -34,5 +36,5 @@ int run() {
     for (int c : called) sum = sum * 3 + static_cast<unsigned>(c);
     for (int c : chosen) sum = sum * 5 + static_cast<unsigned>(c);
     for (int c : through) sum = sum * 3 + static_cast<unsigned>(c);
-    return static_cast<int>(sum) == -855432343 ? 0 : 1;
+    return static_cast<int>(sum) == 17802765 ? 0 : 1;
 }

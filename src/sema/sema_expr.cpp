@@ -2167,13 +2167,24 @@ static bool read_clauses_for(Sema* s, ClauseReader* at, Env env, QualType type, 
         }
         return true;
     }
-    if (c.kind == TypeKind::Record && plain_aggregate(s, type) && !clause_makes_whole(s, clause, env, type)) {
+    bool aggregate = c.kind == TypeKind::Record && plain_aggregate(s, type);
+    if (c.kind == TypeKind::Record && !aggregate) {
+        // (With bases, which come before the members.)
         Why why = Why::None;
         const RecordLayout* layout = sema_type_layout(s, type, &why);
-        if (layout == nullptr || layout->field_count == 0) return false;
+        aggregate = layout != nullptr && layout->base_count != 0 && layout->vbase_count == 0 && class_is_aggregate(s, type);
+    }
+    if (aggregate && !clause_makes_whole(s, clause, env, type)) {
+        Why why = Why::None;
+        const RecordLayout* layout = sema_type_layout(s, type, &why);
+        if (layout == nullptr || layout->field_count + layout->base_count == 0) return false;
         const u32 count = (layout->flags & kLayoutUnion) != 0 ? 1 : layout->field_count;
         const u32 first = layout->first_field;
         const u32 inst = layout->inst;
+        for (u32 b = 0; b < layout->base_count && at->clause != 0; ++b) {
+            const BasePlace base = s->bases.data[layout->first_base + b];
+            if (base.decl == 0 || !read_clauses_for(s, at, env, type_record(s, base.decl, base.inst), depth + 1)) return false;
+        }
         for (u32 f = 0; f < count && at->clause != 0; ++f) {
             const u32 field = s->field_decls.data[first + f];
             if (p->decls.data[field].name == 0) return false;

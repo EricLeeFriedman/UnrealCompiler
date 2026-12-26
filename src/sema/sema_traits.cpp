@@ -3607,7 +3607,13 @@ static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth) {
             Why inner = Why::None;
             if (i < base_count) {
                 // (A base is made as a part of the class, abstract or with constructors only a derived class may call.)
-                const Answer part = defaulted_may_throw(s, whole, 0, kNameConstructor) ? Answer::No : class_value_init(s, whole, t, Trait::IsNothrowConstructible, &inner, false);
+                Answer part = defaulted_may_throw(s, whole, 0, kNameConstructor) ? Answer::No : class_value_init(s, whole, t, Trait::IsNothrowConstructible, &inner, false);
+                if (part == Answer::Unknown) {
+                    // (By a protected one, as that says.)
+                    const OverloadResult r = constructors_for(s, whole, nullptr, 0, false, false, true);
+                    const DeclSyntax* fx = r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 ? syntax_or_null(s, r.decl) : nullptr;
+                    if (fx != nullptr && !(fx->extra & (kSyntaxDefaulted | kSyntaxDeleted)) && nothrow_in(s, r.decl, r.inst) == 0) part = Answer::No;
+                }
                 if (part == Answer::No) return part;
                 if (part == Answer::Unknown) result = part;
                 break;

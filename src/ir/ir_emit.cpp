@@ -4480,7 +4480,7 @@ UC_ASSERT_PLAIN_DATA(SpecialChoice);
 enum : u32 { kShapeKnown = 1, kShapeSeveral = 2, kShapeTemplates = 4 };
 
 // What class `layout` has among its constructors, or with `assign` its operator=: kShapeTemplates for a template, kShapeSeveral for
-// functions that take an object of the class in more ways than "const A&" and "A&&" (or by value alone), of which own_special does not
+// functions that take an object of the class in more ways than "const A&" and "A&&" (or by value alone) or have "&&" after it, of which own_special does not
 // tell the one that is called.
 static u32 special_shape(Sema* s, const RecordLayout* layout, bool assign) {
     const u64 key = (u64{layout->inst} << 32) | layout->decl;
@@ -4517,6 +4517,7 @@ static u32 special_shape(Sema* s, const RecordLayout* layout, bool assign) {
         if (!reference) ++by_value;
         const u32 quals = reference ? qt_quals(canonical(s, taken.a)) : 0;
         if (reference && quals != (taken.kind == TypeKind::LValueRef ? u32{kQualConst} : 0u)) shape |= kShapeSeveral;
+        if (assign && (ft.flags & kTypeRefRValue)) shape |= kShapeSeveral;  // (An lvalue is assigned to by none of these.)
     }
     if (by_value != 0 && taking > 1) shape |= kShapeSeveral;
     if (sure) s->special_shapes[assign].put(key, shape);
@@ -30729,6 +30730,19 @@ bool lambda_body_names_this(Emit* e, u32 lambda, u32 depth) {
     return names;
 }
 
+// Whether token `tok` is the ")" after the condition of an "if", "switch" or "while".
+static bool ends_condition(const Sema* s, u32 tok) {
+    if (!tok_is(s, tok, Tok::RParen)) return false;
+    u32 open = tok;
+    for (u32 depth = 1; depth != 0 && open > 1;) {
+        --open;
+        if (tok_is(s, open, Tok::RParen)) ++depth;
+        if (tok_is(s, open, Tok::LParen)) --depth;
+    }
+    const Kw before = kw_at(s, open - 1);
+    return before == Kw::if_ || before == Kw::switch_ || before == Kw::while_ || (before == Kw::constexpr_ && open > 1 && kw_at(s, open - 2) == Kw::if_);
+}
+
 // How many of the captures of a lambda, from `first` on, come before "this", used at token
 // `named`: those listed before it, or first used before it in the body. As clang has them: each
 // is captured where it is used, but a constant only once the whole expression is read.
@@ -30741,7 +30755,7 @@ static u32 captures_before_this(Emit* e, u32 lambda, u32 first, u32 listed, u32 
         if (c.used >= named) return i;
         if (in_list || !is_local_constant(e, c.decl)) continue;
         u32 at = c.used;
-        while (at < named && !tok_is(e->s, at, Tok::Semi)) ++at;
+        while (at < named && !tok_is(e->s, at, Tok::Semi) && !ends_condition(e->s, at)) ++at;
         if (at >= named) return i;
     }
     return in_list ? listed : all;

@@ -1,6 +1,8 @@
 // Where a closure holds "this" beside variables that a "sizeof", a "decltype"
 // or a "noexcept" names first: what is not evaluated is no use of them, nor of
-// "this". Each answer has the closure's size and the place of "this".
+// "this". A constant is captured once its whole expression is read, of which
+// the ")" of a condition is an end too. Each answer has the closure's size and
+// the place of "this".
 #define R(...)                                                                 \
   auto l = __VA_ARGS__;                                                        \
   unsigned h = sizeof(l) * 7 + (unsigned)l();                                  \
@@ -187,6 +189,46 @@ struct S {
       return b[0] + m + y;
     })
   }
+  static int sum(const int &a) { return a; }
+  int e1(int x, int y) {
+    const int k = 3;
+    R([=] {
+      if (sum(k))
+        return m + x;
+      return y;
+    })
+  }
+  int e2(int x, int y) {
+    const int k = 3;
+    R([=] {
+      switch (sum(k)) {
+      case 3:
+        return m + x;
+      }
+      return y;
+    })
+  }
+  int e3(int x, int y) {
+    const int k = 3;
+    R([=] {
+      int n = 0;
+      while (sum(k) > n)
+        n += m;
+      return n + x;
+    })
+  }
+  int e4(int x, int y) {
+    const int k = 3;
+    R([=] {
+      if constexpr (sizeof(k) == 4)
+        return m + sum(k) + x;
+      return y;
+    })
+  }
+  int e5(int x, int y) {
+    const int k = 3;
+    R([=] { return (sum(k)) + m + x; })
+  }
   struct Two {
     int a, b;
   };
@@ -226,5 +268,10 @@ int run() {
   h = h * 31 + (unsigned)s.d3(2, 3);
   h = h * 31 + (unsigned)s.d4(2, 3);
   h = h * 31 + (unsigned)s.d5(2, 3);
+  h = h * 31 + (unsigned)s.e1(2, 3);
+  h = h * 31 + (unsigned)s.e2(2, 3);
+  h = h * 31 + (unsigned)s.e3(2, 3);
+  h = h * 31 + (unsigned)s.e4(2, 3);
+  h = h * 31 + (unsigned)s.e5(2, 3);
   return (int)(h & 0x7fffffff);
 }

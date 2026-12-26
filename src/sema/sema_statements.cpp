@@ -346,7 +346,9 @@ u32 local_of(BugWalk* w, u32 node, u32 depth) {
 
 bool points_into_temporary(BugWalk* w, u32 node, bool reference, u32 depth);
 bool value_dangles(BugWalk* w, u32 value, QualType to, bool reference);
+bool object_dangles(BugWalk* w, u32 value, QualType to);
 void check_dangling(BugWalk* w, u32 value, QualType to);
+bool object_dangles(BugWalk* w, u32 value, QualType to);
 void check_dangling_as(BugWalk* w, u32 value, QualType to, bool reference);
 void check_closure_captures(BugWalk* w, u32 value, QualType to, u32 depth);
 
@@ -355,6 +357,10 @@ void check_returned_temporary(BugWalk* w, u32 node, TypeKind kind) {
     Sema* s = w->s;
     const Parser* p = s->p;
     const bool reference = kind == TypeKind::LValueRef || kind == TypeKind::RValueRef;
+    if (kind == TypeKind::Record) {
+        if (w->result != 0 && object_dangles(w, node, w->result)) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, DiagCode::ReturnStackAddress);
+        return;
+    }
     if (!reference && kind != TypeKind::Pointer) return;
     if (w->result == 0) {
         // ("auto f()" returns what its value says, by value.)
@@ -391,6 +397,8 @@ void check_returned_address(BugWalk* w, u32 value) {
     const TypeKind kind = w->result != 0 ? canonical_type(s, w->result).kind : TypeKind::Pointer;
     u32 node = unparenthesized(p, value);
     if (node == 0) return;
+    // ("return view;" of a class that keeps what a temporary held.)
+    if (kind == TypeKind::Record) return check_returned_temporary(w, node, kind);
     if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) {
         // ("static_cast<T&&>(local)" names the local still.)
         const Node& cast = p->nodes.data[node];
@@ -646,22 +654,16 @@ bool bound_to_temporary(BugWalk* w, u32 decl, u32 object, bool arrow, u32 depth)
 
 bool value_dangles(BugWalk* w, u32 value, QualType to, bool reference);
 
-// Whether an argument of the call at `node` is a temporary, or in one, and its parameter says the result lives no
-// longer than it does.
-bool argument_dangles(BugWalk* w, u32 node, u32 depth) {
+// The same of the arguments from `first` (only that one for `alone`), given to the function or constructor `decl`.
+bool parameters_dangle(BugWalk* w, u32 decl, u32 inst, u32 first, u32 alone, u32 depth) {
     Sema* s = w->s;
     const Parser* p = s->p;
-    const u32 callee = p->nodes.data[node].first;
-    u32 decl = 0;
-    u32 inst = 0;
-    if (callee == 0 || p->nodes.data[callee].next == 0 || !body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count) return false;
-    // ("object(1)" calls a member, whose parameters are the arguments all the same.)
     const QualType made = decl_type(s, decl, inst);
     if (made == 0 || is_unresolved(s, made)) return false;
     const Type function = canonical_type(s, made);
     if (function.kind != TypeKind::Function) return false;
     u32 at = 0;
-    for (u32 arg = p->nodes.data[callee].next; arg != 0 && at < function.c; arg = p->nodes.data[arg].next, ++at) {
+    for (u32 arg = first; arg != 0 && at < function.c; arg = arg == alone ? 0 : p->nodes.data[arg].next, ++at) {
         const QualType param = s->type_lists.data[function.b + at];
         if (param == 0 || is_unresolved(s, param) || !expr_param_says_lifetimebound(s, decl, at)) continue;
         const Type type = canonical_type(s, param);
@@ -679,6 +681,19 @@ bool argument_dangles(BugWalk* w, u32 node, u32 depth) {
     return false;
 }
 
+// Whether an argument of the call at `node` is a temporary, or in one, and its parameter says the result lives no
+// longer than it does.
+bool argument_dangles(BugWalk* w, u32 node, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const u32 callee = p->nodes.data[node].first;
+    u32 decl = 0;
+    u32 inst = 0;
+    if (callee == 0 || p->nodes.data[callee].next == 0 || !body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count) return false;
+    // ("object(1)" calls a member, whose parameters are the arguments all the same.)
+    return parameters_dangle(w, decl, inst, p->nodes.data[callee].next, 0, depth);
+}
+
 // Whether the pointer (or, for `reference`, the reference's referee) that `node` gives is in such a temporary: an array
 // member of one, or what a function gives of one that says its result lives no longer than its object.
 bool points_into_temporary(BugWalk* w, u32 node, bool reference, u32 depth) {
@@ -694,9 +709,10 @@ bool points_into_temporary(BugWalk* w, u32 node, bool reference, u32 depth) {
     if (n.kind == NodeKind::Comma) return points_into_temporary(w, n.last, reference, depth + 1);
     const Expr e = body_expr(w->t, node);
     if (e.type == 0 || is_unresolved(s, e.type)) return false;
+    if (reference && n.kind == NodeKind::Construct && depth < 8 && canonical_type(s, e.type).kind == TypeKind::Record) return object_dangles(w, node, e.type);
     const Type type = canonical_type(s, e.type);
     // (A reference to a pointer that is returned by value keeps that pointer, which is no better for it.)
-    if (reference && e.category == kPrvalue) return type.kind == TypeKind::Pointer && points_into_temporary(w, node, false, depth + 1);
+    if (reference && e.category == kPrvalue && !(n.kind == NodeKind::Call && type.kind == TypeKind::Record)) return type.kind == TypeKind::Pointer && points_into_temporary(w, node, false, depth + 1);
     if (n.kind == NodeKind::NamedCast || n.kind == NodeKind::CStyleCast) {
         // (A temporary that a reference is bound to through a cast lives as long as the reference.)
         if (reference) return points_into_temporary(w, n.last, true, depth + 1);
@@ -760,7 +776,7 @@ bool points_into_temporary(BugWalk* w, u32 node, bool reference, u32 depth) {
     u32 object = 0;
     bool arrow = false;
     // (What a function gives by value is not of its arguments, unless it is a pointer.)
-    if (n.kind == NodeKind::Call && (e.category != kPrvalue || type.kind == TypeKind::Pointer) && argument_dangles(w, node, depth)) return true;
+    if (n.kind == NodeKind::Call && (reference || e.category != kPrvalue || type.kind == TypeKind::Pointer) && argument_dangles(w, node, depth)) return true;
     if (n.kind == NodeKind::Call && n.first != 0) {
         const Node& callee = p->nodes.data[n.first];
         if (callee.kind == NodeKind::Member) {
@@ -823,6 +839,41 @@ void check_closure_captures(BugWalk* w, u32 value, QualType to, u32 depth) {
     }
 }
 
+// Whether an object of the class `to` made of `value` keeps what a temporary held: a constructor or a function marked
+// its parameter, or the object it is called on, as one that the result lives no longer than.
+bool object_dangles(BugWalk* w, u32 value, QualType to) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (value == 0) return false;
+    const QualType self = canonical(s, to) & ~kQualMask;
+    const Node& n = p->nodes.data[value];
+    if (n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList) {
+        if (n.first == 0) return false;
+        const OverloadResult how = constructor_for(w->t, self, value, true, 0);
+        if (how.kind == Overload::Chosen) return parameters_dangle(w, how.decl, how.inst, n.first, 0, 0);
+        return false;
+    }
+    const u32 node = unparenthesized(p, value);
+    if (node == 0) return false;
+    const Node& written = p->nodes.data[node];
+    const Expr given = body_expr(w->t, node);
+    if (given.type == 0 || is_unresolved(s, given.type)) return false;
+    const bool same = (canonical(s, given.type) & ~kQualMask) == self;
+    if (written.kind == NodeKind::Call && same) return given.category == kPrvalue && points_into_temporary(w, node, true, 0);
+    // ("T(a, b)" is made as "T x(a, b)" is.)
+    if (written.kind == NodeKind::Construct) {
+        const u32 first = written.first != 0 ? p->nodes.data[written.first].next : 0;
+        if (first == 0) return false;
+        if (same && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0) return object_dangles(w, first, to);
+        if (!same) return false;
+        const OverloadResult how = constructor_for(w->t, self, node, false, 0);
+        return how.kind == Overload::Chosen && parameters_dangle(w, how.decl, how.inst, first, 0, 0);
+    }
+    if (same) return false;
+    const OverloadResult how = constructor_for(w->t, self, value, false, 0);
+    return how.kind == Overload::Chosen && parameters_dangle(w, how.decl, how.inst, node, node, 0);
+}
+
 // A pointer, or for `reference` a reference, given `value`; `to` is its type, where that is known.
 void check_dangling_as(BugWalk* w, u32 value, QualType to, bool reference) {
     Sema* s = w->s;
@@ -846,6 +897,9 @@ void check_dangling(BugWalk* w, u32 value, QualType to) {
     const Type type = to != 0 && !is_unresolved(s, to) ? canonical_type(s, to) : Type{};
     if (type.kind == TypeKind::Pointer || type.kind == TypeKind::Array) check_dangling_as(w, value, to, false);
     else if (type.kind == TypeKind::LValueRef || type.kind == TypeKind::RValueRef) check_dangling_as(w, value, to, true);
+    else if (type.kind == TypeKind::Record && value != 0 && (s->options.warnings & kWarnDangling) && object_dangles(w, value, to)) {
+        sema_report(s, s->p->nodes.data[value].tok, DiagSeverity::Warning, DiagCode::DanglingTemporary);
+    }
 }
 
 // The same of a local, whose type "auto" and "decltype(auto)" may leave to the value.
@@ -861,6 +915,8 @@ void check_dangling_local(BugWalk* w, u32 decl, u32 value) {
     const Expr given = body_expr(w->t, value);
     if (given.type == 0 || is_unresolved(s, given.type)) return;
     const bool pointer = canonical_type(s, given.type).kind == TypeKind::Pointer;
+    // ("auto view = make(temporary);")
+    if (kw_at(s, v.tok - 1) == Kw::auto_ && canonical_type(s, given.type).kind == TypeKind::Record) return check_dangling(w, value, given.type);
     if (tok_is(s, v.tok - 1, Tok::Amp) || tok_is(s, v.tok - 1, Tok::AmpAmp)) return check_dangling_as(w, value, 0, true);
     if (tok_is(s, v.tok - 1, Tok::RParen) && kw_at(s, v.tok - 4) == Kw::decltype_) {
         if (given.category != kPrvalue) return check_dangling_as(w, value, 0, true);

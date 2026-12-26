@@ -1145,6 +1145,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::DeclaresNothing: return "a declaration that declares nothing";
         case DiagCode::NarrowingConversion: return "non-constant-expression cannot be narrowed in initializer list";
         case DiagCode::ExplicitInCopyList: return "the constructor chosen for this list is explicit, and no object is made by one here";
+        case DiagCode::ListElementsDiffer: return "\"auto\" cannot be deduced from this list: its elements have no type or different ones";
         case DiagCode::TooManyInitializers: return "more initializers than there is something to initialize";
         case DiagCode::UnionMembersInitialized: return "more than one member of a union has a default member initializer";
         case DiagCode::ClassRedefined: return "a class is defined twice in one scope";

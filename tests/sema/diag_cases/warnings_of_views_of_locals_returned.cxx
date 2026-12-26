@@ -35,3 +35,9 @@ void more(St s) {
 }
 auto mm() { return fv(mk()); } // error
 const int& nn(int a) { return fr(a, gi); } // error
+// (A cast to another class makes an object that may keep nothing.)
+struct W { W(const St&); }; struct U { U(const St& s LB); U(const W&); };
+void cast_elsewhere() { U a = static_cast<W>(mk()); U b = (W)mk(); }
+U cast_returned() { St x; return (W)x; }
+struct R { R(const St&); operator const St&() const; };
+void cast_converted() { U a = static_cast<const St&>(R(mk())); }

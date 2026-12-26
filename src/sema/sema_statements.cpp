@@ -649,7 +649,16 @@ bool temporary_object(BugWalk* w, u32 node, u32 depth) {
         const Type base = value_type(w, n.first);
         if (base.kind == TypeKind::Array) return points_into_temporary(w, n.first, false, depth + 1);
     }
-    if ((n.kind == NodeKind::NamedCast || n.kind == NodeKind::CStyleCast) && e.category != kPrvalue) return temporary_object(w, n.last, depth + 1);
+    if ((n.kind == NodeKind::NamedCast || n.kind == NodeKind::CStyleCast) && e.category != kPrvalue) {
+        // (A cast of an object to a class it is not one of calls its conversion function, which may refer to anything.)
+        const Type from = value_type(w, n.last);
+        if (type.kind == TypeKind::Record && from.kind == TypeKind::Record && (from.a != type.a || from.d != type.d)) {
+            bool derived = false;
+            Why why = Why::None;
+            if (!is_base_of(s, Entity{type.a, type.d}, Entity{from.a, from.d}, &derived, &why, 0) || !derived) return false;
+        }
+        return temporary_object(w, n.last, depth + 1);
+    }
     const u32 moved = std_move_argument(w, node);
     if (moved != 0) return temporary_object(w, moved, depth + 1);
     if (e.category != kPrvalue) return type.kind == TypeKind::Record && points_into_temporary(w, node, true, depth + 1);
@@ -878,10 +887,11 @@ bool object_dangles(BugWalk* w, u32 value, QualType to) {
         return then != 0 && (object_dangles(w, then, to) || object_dangles(w, written.last, to));
     }
     if (written.kind == NodeKind::Comma) return object_dangles(w, written.last, to);
-    if (written.kind == NodeKind::CStyleCast || written.kind == NodeKind::NamedCast) return object_dangles(w, written.last, to);
     const Expr given = body_expr(w->t, node);
     if (given.type == 0 || is_unresolved(s, given.type)) return false;
     const bool same = (canonical(s, given.type) & ~kQualMask) == self;
+    // (A cast to the class being made is that object. One to another class makes an object that may keep nothing.)
+    if (same && (written.kind == NodeKind::CStyleCast || written.kind == NodeKind::NamedCast)) return object_dangles(w, written.last, to);
     if (written.kind == NodeKind::Call && same) return given.category == kPrvalue && points_into_temporary(w, node, true, 0);
     // ("T(a, b)" is made as "T x(a, b)" is.)
     if (written.kind == NodeKind::Construct) {

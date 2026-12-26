@@ -2187,8 +2187,10 @@ static bool read_clauses_for(Sema* s, ClauseReader* at, Env env, QualType type, 
         }
         for (u32 f = 0; f < count && at->clause != 0; ++f) {
             const u32 field = s->field_decls.data[first + f];
-            if (p->decls.data[field].name == 0) return false;
-            if (!read_clauses_for(s, at, env, decl_type(s, field, inst), depth + 1)) return false;
+            const QualType held = decl_type(s, field, inst);
+            // (An unnamed bit-field takes no initializer; an anonymous union or struct does.)
+            if (p->decls.data[field].name == 0 && !is_unresolved(s, held) && canonical_type(s, held).kind != TypeKind::Record) continue;
+            if (!read_clauses_for(s, at, env, held, depth + 1)) return false;
         }
         return true;
     }

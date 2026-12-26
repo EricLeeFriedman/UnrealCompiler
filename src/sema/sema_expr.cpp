@@ -13305,9 +13305,28 @@ bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, 
     return true;
 }
 
-bool weighs_given_assignments(Sema* s, QualType self, bool* can_move, bool* templates) {
+bool weighs_given_assignments(Sema* s, QualType self, bool* can_move, bool* templates, QualType* used_base, bool* base_moves, bool* base_bare) {
     bool declares = false;
-    return assignment_members(s, self, &declares, can_move, templates) && !declares && !class_uses_base_assignment(s, self);
+    *used_base = 0;
+    *base_moves = false;
+    *base_bare = false;
+    if (!assignment_members(s, self, &declares, can_move, templates) || declares) return false;
+    if (!class_uses_base_assignment(s, self)) return true;
+    // ("using Base::operator=;" of the one base: those it is given are brought in with what it declares.)
+    const Type c = canonical_type(s, self);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why) || count != 1 || bases[0].decl == 0) return false;
+    const QualType base = type_record(s, bases[0].decl, bases[0].inst);
+    bool base_declares = false;
+    bool base_templates = false;
+    if (class_uses_base_assignment(s, base) || !assignment_members(s, base, &base_declares, base_moves, &base_templates)) return false;
+    if (!base_declares) *used_base = base;
+    *base_bare = !base_declares && !base_templates;
+    return true;
 }
 
 // Whether the type is, or is an array of, a class the translation unit never defines: not a
@@ -17301,7 +17320,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                         Expr made = side;
                         if (canonical_type(s, side.type).kind == TypeKind::Record && class_operand_conversion(s, side, false, &made, OperandWanted{0, true, false}) != 1) continue;
                         const Type pc = canonical_type(s, decayed(s, made));
-                        if (pc.kind == TypeKind::Pointer) return lvalue(canonical(s, pc.a));
+                        if (pc.kind != TypeKind::Pointer) continue;
+                        // (A pointer to a class that is not defined counts on to nothing.)
+                        require_complete(t, canonical(s, pc.a), n.tok, DiagCode::IncompletePointee);
+                        return t->invalid ? unknown() : lvalue(canonical(s, pc.a));
                     }
                 }
             }
@@ -19117,6 +19139,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 }
                 if (target.kind == TypeKind::Record || left.category != kLvalue || (canonical(s, left.type) & kQualConst)) return -1;
                 if (value.type == 0) return -1;
+                if (target.kind == TypeKind::Builtin && !is_unresolved(s, value.type) && converts_by_several(s, value, canonical(s, left.type) & ~kQualMask)) return 0;
                 return expr_converts(s, value, canonical(s, left.type) & ~kQualMask);
             }
             Expr e = type_expr(t, node, 0);
@@ -19268,6 +19291,15 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     };
                     const auto counted = [](const Type& c) { return c.kind == TypeKind::Builtin || c.kind == TypeKind::Enum || c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer; };
                     if ((lc.kind == TypeKind::Pointer && !objects(lc)) || (rc.kind == TypeKind::Pointer && !objects(rc) && counted(lc))) return 0;
+                    // (Nor one to a class that is not defined, whose elements have no size: "t[u]" of a u that converts to a number too.)
+                    const Type sides[2] = {lc, rc};
+                    for (const Type& side : sides) {
+                        const Type pointee = side.kind == TypeKind::Pointer ? canonical_type(s, side.a) : Type{};
+                        u32 def = 0;
+                        u32 env = 0;
+                        Why why = Why::None;
+                        if (pointee.kind == TypeKind::Record && pointee.a != 0 && !class_pattern(s, pointee.a, pointee.d, &def, &env, &why) && why == Why::Incomplete) return 0;
+                    }
                     if (counted(lc) && counted(rc) && !(objects(lc) && whole(rc)) && !(whole(lc) && objects(rc))) return 0;
                     if (e.type == 0 && lc.kind == TypeKind::Record) {
                         // (Of a class with no such operator that converts to nothing.)

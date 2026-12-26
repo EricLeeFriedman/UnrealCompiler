@@ -1,31 +1,32 @@
 // A constant of value 0 beside an operand of a class is a null pointer for an operator that takes one. In a template it is one whatever its value
 // depends on where another operand, argument or the object is of a type that does, and for every constructor.
 struct X {
-    int operator+(int*) const;
-    int operator-(long) const;
-    int operator-(void*) const;
-    int operator<(int X::*) const;
-    int operator==(int*) const;
-    int m(...);
-    int m(int*);
-    static int s(...);
-    static int s(int*);
+    int operator+(int*) const { return 10; }
+    int operator-(long) const { return 73; }
+    int operator-(void*) const { return 514; }
+    int operator<(int X::*) const { return 574; }
+    int operator==(int*) const { return 994; }
+    int m(...) { return 907; }
+    int m(int*) { return 298; }
+    static int s(...) { return 71; }
+    static int s(int*) { return 500; }
 };
-int operator*(const X&, char*);
-int operator*(int*, const X&);
-int g(const X&, ...);
-int g(const X&, int*);
-int h(...);
-int h(int*);
+int operator*(const X&, char*) { return 476; }
+int operator*(int*, const X&) { return 308; }
+int g(const X&, ...) { return 141; }
+int g(const X&, int*) { return 990; }
+int h(...) { return 879; }
+int h(int*) { return 102; }
 struct Y {
     static const int v = 0;
     enum { e = 0 };
 };
 struct C {
-    C(int*);
-    C(...);
-    C(int, int*);
-    C(int, ...);
+    int made;
+    C(int*) : made(717) {}
+    C(...) : made(986) {}
+    C(int, int*) : made(851) {}
+    C(int, ...) : made(915) {}
 };
 const int z = 0;
 constexpr int zero() { return 0; }
@@ -39,7 +40,10 @@ template <class T, class V, int N> int templated(T& x, X& y, int i) {
     C d = C(i, N);
     C e{N};
     return x + int() + (x + k) + (x + c) + (x * k) + (x + (1 - 1)) + (x + N) + (x < k) + g(x, N) + g(y, N) + g(y, k) + x.m(N) + y.m(N) + y.m(k) + T::s(N) + X::s(N) +
-           (&x)->m(N) + h(N) + h(N * 0) + h(V::v) + h(V::e);
+           a.made * 3 + b.made * 5 + d.made * 7 + e.made * 11 + (&x)->m(N) + h(N) + h(N * 0) + h(V::v) + h(V::e);
 }
 
-int run(X& x) { return plain(x) + templated<X, Y, 0>(x, x, 1); }
+int run() {
+    X x = {};
+    return plain(x) + templated<X, Y, 0>(x, x, 1);
+}

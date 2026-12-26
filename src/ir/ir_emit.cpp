@@ -432,7 +432,9 @@ struct Module {
 };
 
 enum : u32 { kMaxTemps = 2048 };
-inline constexpr u32 kMaxParts = 4096;  // (a constructor's bases and members)
+// The bases and members of a constructor's class that have destructors, which an exception that
+// leaves the constructor destroys (an engine's scene class has about a hundred).
+constexpr u32 kMaxParts = 4096;
 // EmitStacks::temp_part. (kPartElements: the elements of an array made so far, as many as the slot `temp_flag` says, `temp_type` the
 // type of one.)
 // kPartCall: a call to make as an exception passes, `temp_type` which function (kCall...), `temp_at` what is after "call void ".
@@ -509,9 +511,6 @@ struct EhRegion {
     u32 next;
 };
 UC_ASSERT_PLAIN_DATA(EhRegion);
-
-// The bases and members of a constructor's class that have destructors, which an exception that
-// leaves the constructor destroys (an engine's scene class has about a hundred).
 
 // A class on the way from an object's class to the base a constructor it inherits is of: the base it goes on to
 // among its own, and where it is in the object.

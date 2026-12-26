@@ -2227,6 +2227,7 @@ void check_constant_conversion(BugWalk* w, u32 value, QualType to) {
     if (changes) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::ConstantChanged);
 }
 
+// "S s = {1};" of a class with more members, and "int m[2][2] = {1, 2, 3, 4};".
 void check_listed(BugWalk* w, u32 list, QualType type);
 
 // "f({1})": the lists among a call's arguments, each for what its parameter is.
@@ -2286,7 +2287,7 @@ void check_logical_constant(BugWalk* w, const Node& n) {
     if (plain || (value.bits != 0 && value.bits != 1)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::LogicalOfConstant);
 }
 
-// "S s = {1};" of a class with more members, and "int m[2][2] = {1, 2, 3, 4};".
+// Whether member `field` is a bit-field with no name, not an unnamed union or class.
 bool unnamed_bitfield(Sema* s, u32 field) {
     if (s->p->decls.data[field].name != 0) return false;
     const QualType type = decl_type(s, field, 0);

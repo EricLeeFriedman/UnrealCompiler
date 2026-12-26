@@ -474,6 +474,31 @@ static bool repeated_base(Sema* s, const BaseSpec* bases, u32 base_count, Entity
     return false;
 }
 
+// Whether the first member of class `at`, or that member's own first one, or for a union any, is of a class that `cls` is derived from:
+// `cls` is then of no standard layout, [class.prop]/3.7. (What `at` inherits is not looked at, as clang has it.)
+static bool begins_with_base(Sema* s, Entity cls, Entity at, u32 depth) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (depth > 16 || !class_pattern(s, at.decl, at.inst, &def, &env, &why)) return false;
+    const bool is_union = (p->decls.data[def].flags & kDeclUnion) != 0;
+    for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& member = p->decls.data[c];
+        const bool unnamed = member.kind == DeclKind::Class && (member.reserved & kClassAnonymousMember) != 0;
+        if (!unnamed && (member.kind != DeclKind::Field || member.name == 0)) continue;
+        const QualType type = unnamed ? type_record(s, tag_key(s, c), env) : decl_type(s, c, env);
+        Entity held = {};
+        if (type != 0 && !is_unresolved(s, type) && member_class(s, type, &held)) {
+            bool derived = false;
+            if (is_base_of(s, held, cls, &derived, &why, 0) && derived) return true;
+            if (begins_with_base(s, cls, held, depth + 1)) return true;
+        }
+        if (!is_union) return false;
+    }
+    return false;
+}
+
 u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[def];
@@ -580,6 +605,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 // (A reference to an rvalue cannot be copied: the implicit copy is deleted.)
                 if (ct.kind == TypeKind::RValueRef) facts |= kClassDeletedCopy;
                 keeps_value = true;
+                facts |= kClassNotStandardLayout;
             } else if (const_throughout(s, type)) {
                 // (An array of const objects of a class: as that class is made.)
                 u32 quals = 0;
@@ -822,6 +848,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
         if (facts & kClassHasFields) facts |= kClassNotStandardLayout;  // fields in it and in a base
         facts |= kClassHasFields;
         if (!fields_same_access(s, def)) facts |= kClassNotStandardLayout;
+        if (base_count != 0 && !(facts & (kClassNotStandardLayout | kClassUnknown)) && begins_with_base(s, self, self, 0)) facts |= kClassNotStandardLayout;
     }
     return facts;
 }
@@ -962,6 +989,20 @@ static bool has_volatile_member_function(Sema* s, const Type& c) {
 
 Answer class_trait(Sema* s, Trait trait, QualType type, Why* why);
 
+// Whether the class defined at `def` declares a default constructor "= default" in itself.
+static bool defaulted_default(Sema* s, u32 def) {
+    const Parser* p = s->p;
+    for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& member = p->decls.data[c];
+        if (member.kind != DeclKind::Function || member.name != kNameConstructor || (member.flags & kDeclFriend) || has_trailing_requires(s, c)) continue;
+        const DeclSyntax* sx = syntax_or_null(s, c);
+        bool takes = false;
+        for (u32 param = member.first_child; param != 0 && !takes; param = p->decls.data[param].next) takes = p->decls.data[param].kind == DeclKind::Param;
+        if (!takes && sx != nullptr && (sx->extra & kSyntaxDefaulted)) return true;
+    }
+    return false;
+}
+
 // The answers about classes that are asked again and again (Sema::class_answers): classes share members and bases, and walking
 // each as a tree takes time exponential in the depth. One that could not be told is asked again once anything more has been
 // instantiated, and none is kept that was reached inside a question about itself.
@@ -1094,7 +1135,6 @@ static i64 record_unique_bits(Sema* s, QualType type, const Type& c, Why* why, u
         bool is_bit_field = false;
         u32 width = field_bit_width(s, field, layout->inst, &is_bit_field);
         if (is_bit_field) {
-            if (width == 0) return -2;
             total += width;
             continue;
         }
@@ -2180,8 +2220,10 @@ static Answer members_assignable_walk(Sema* s, u32 def, u32 env, bool rvalue, bo
         // A union is assigned bit for bit, where all it holds is.
         u32 facts = 0;
         if (!class_facts(s, def, env, &facts, &why, 0)) return Answer::Unknown;
-        const u32 against = kClassUnknown | kClassNonTrivialCopyAssign | kClassDeletedCopy | (rvalue ? kClassNonTrivialMoveAssign : 0u);
-        if (facts & against) return Answer::Unknown;
+        if (facts & kClassUnknown) return Answer::Unknown;
+        // (One it holds that is not: its own is deleted.)
+        if (facts & (rvalue ? kClassNonTrivialMoveAssign : kClassNonTrivialCopyAssign | kClassDeletedCopyAssign)) return no;
+        if (facts & (kClassNonTrivialCopyAssign | kClassDeletedCopy)) return Answer::Unknown;
         return facts & kClassReferenceOrConst ? no : Answer::Yes;
     }
     Answer result = Answer::Yes;
@@ -2189,7 +2231,6 @@ static Answer members_assignable_walk(Sema* s, u32 def, u32 env, bool rvalue, bo
     u32 base_count = 0;
     if (!class_bases(s, def, env, &bases, &base_count, &why)) return Answer::Unknown;
     for (u32 i = 0; i < base_count; ++i) {
-        if (bases[i].is_virtual) return Answer::Unknown;
         Answer base = class_assignable(s, canonical(s, type_record(s, bases[i].decl, bases[i].inst)) & ~kQualMask, 0, rvalue, false, depth + 1, true, def);
         if (base == Answer::No) return no;
         if (base == Answer::Unknown) result = Answer::Unknown;
@@ -2238,7 +2279,7 @@ static Answer members_assignable_walk(Sema* s, u32 def, u32 env, bool rvalue, bo
             if (!lambda_captures_nothing(s, m.a)) return no;
             continue;
         }
-        if (!is_scalar_type(m)) result = Answer::Unknown;
+        if (!is_scalar_type(m) && m.kind != TypeKind::Vector) result = Answer::Unknown;
     }
     return result;
 }
@@ -3420,6 +3461,18 @@ static bool holds_what_never_moves(Sema* s, Entity cls) {
     return false;
 }
 
+// Whether operator= `fn` of the instance `env` may be a copy or move assignment of its class `cls`: not "C& operator=(int)".
+static bool takes_own_class(Sema* s, u32 fn, QualType cls, u32 env) {
+    const QualType type = decl_type(s, fn, env);
+    if (type == 0 || is_unresolved(s, type)) return true;
+    const Type ft = canonical_type(s, type);
+    if (ft.kind != TypeKind::Function || ft.c != 1 || is_unresolved(s, s->type_lists.data[ft.b])) return true;
+    const Type first = canonical_type(s, s->type_lists.data[ft.b]);
+    const Type taken = first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef ? canonical_type(s, first.a) : first;
+    const Type own = canonical_type(s, cls);
+    return taken.kind == TypeKind::Record && taken.a == own.a;
+}
+
 static bool move_declared(Sema* s, u32 decl, u32 inst, MoveDeclared* out) {
     const Parser* p = s->p;
     u32 def = 0;
@@ -3438,6 +3491,7 @@ static bool move_declared(Sema* s, u32 decl, u32 inst, MoveDeclared* out) {
         if (member.flags & kDeclFriend) continue;
         const u8 access = member.reserved & kDeclAccessMask;
         // (One deleted is no more there for a friend than for the rest: "private: Entry(const Entry&) = delete;".)
+        if (member.name == kNameOperatorTok + static_cast<u32>(Tok::Equal) && member.kind == DeclKind::Function && !takes_own_class(s, c, type_record(s, decl, inst), env)) continue;
         const DeclSyntax* sx = syntax_or_null(s, c);
         const bool deleted = sx != nullptr && (sx->extra & kSyntaxDeleted) != 0;
         const bool nobodys = access == kDeclPrivate && !others;
@@ -3561,8 +3615,8 @@ static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls, bool from_
     if (declared.anything) {
         return !from_const && !assign && (facts & kClassMoveNoCopy) && !declared.copy_or_move_ctor ? Answer::No : Answer::Unknown;
     }
-    if (facts & (kClassUnknown | kClassVirtualBases | kClassDeletedDtor)) return Answer::Unknown;
-    if (trivially && (facts & kClassPolymorphic)) return Answer::Unknown;
+    if (facts & (kClassUnknown | kClassDeletedDtor)) return Answer::Unknown;
+    if (trivially && (facts & (kClassPolymorphic | kClassVirtualBases))) return Answer::Unknown;
     u32 def = 0;
     u32 env = 0;
     const BaseSpec* bases = nullptr;
@@ -5406,7 +5460,9 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                 // (Else, with no constructor written, the implicit default one, constexpr where the
                 // members and bases are, which are asked below: a class with a private base.)
                 if (!is_aggregate) {
-                    bool constexpr_ctor = (facts & (kClassUserCtor | kClassDeletedDefault)) == 0;
+                    // (A trivial one makes it literal all the same; none is constexpr where a base is virtual.)
+                    const bool given_default = (facts & kClassDeletedDefault) == 0 && ((facts & kClassUserCtor) == 0 || defaulted_default(s, def));
+                    bool constexpr_ctor = given_default && (facts & kClassVirtualBases) == 0;
                     const u32* ctors = p->names.find((u64{scope} << 32) | kNameConstructor);
                     u32 steps = 0;
                     bool judged = true;
@@ -5459,7 +5515,11 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                 }
                 QualType base_type = type_record(s, tag_key(s, base_layout->name_decl != 0 ? base_layout->name_decl : base_layout->decl), base_layout->inst);
                 Value one = {};
-                all = trait_value(s, Trait::IsLiteral, &base_type, 1, &one, why) && one.bits != 0;
+                all = trait_value(s, Trait::IsLiteral, &base_type, 1, &one, why);
+                if (all && one.bits == 0) {
+                    all = false;
+                    result = Answer::No;
+                }
             }
             for (u32 i = 0; i < layout->field_count && all; ++i) {
                 u32 field = s->field_decls.data[layout->first_field + i];
@@ -5469,7 +5529,11 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                     break;
                 }
                 Value one = {};
-                all = trait_value(s, Trait::IsLiteral, &member, 1, &one, why) && one.bits != 0;
+                all = trait_value(s, Trait::IsLiteral, &member, 1, &one, why);
+                if (all && one.bits == 0) {
+                    all = false;
+                    result = Answer::No;
+                }
             }
             if (all) result = Answer::Yes;
             break;
@@ -5540,6 +5604,12 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
     }
     const u32 cut_before = s->models_cut;
     const bool told = trait_value_walk(s, trait, types, count, out, why);
+    if (trait == Trait::IsNothrowConstructible && told && out->bits != 0) {
+        // (Nor without throwing where it cannot be at all: a union whose destructor a member deletes.)
+        Value made = {};
+        Why made_why = Why::None;
+        if (trait_value(s, Trait::IsConstructible, types, count, &made, &made_why) && made.bits == 0) out->bits = 0;
+    }
     keep_class_answer(s, key, !told ? Answer::Unknown : answer(out->bits != 0), cut_before);
     return told;
 }

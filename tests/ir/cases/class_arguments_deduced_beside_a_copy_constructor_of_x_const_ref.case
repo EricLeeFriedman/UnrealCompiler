@@ -19,6 +19,9 @@ template <class... M> struct Lock {
     int count() { return sizeof...(M); }
 };
 
+// (A guide with a pack that no argument tells takes none.)
+template <class... T> Lock(typename T::allowed...) -> Lock<T...>;
+
 int run() {
     Mutex a = {};
     Mutex b = {};

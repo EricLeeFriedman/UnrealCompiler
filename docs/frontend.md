@@ -1172,6 +1172,10 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   `-Wself-move` (`std::move`), `-Wsizeof-pointer-div`, `-Wsizeof-array-div`, `-Wsizeof-array-argument`,
   `-Wstring-compare`, `-Wswitch-bool`, `-Warray-bounds` (a constant index outside the array) and `-Wuninitialized` (a variable in its own
   initializer, and a member used in a constructor's initializers before it is set; not yet what takes following a function's paths).
+- More of what Unreal's `/W4` turns on, not in templates: the `-parentheses` of `a || b && c`, `x & 1 == 0`, `if ((a == b))` and
+  `out << a == b`; `-Wreorder-init-list` (designators out of the class's order); `-Wpointer-bool-conversion` and
+  `-Wundefined-bool-conversion` (`&x`, a function, an array or `this` taken as true or false); `-Wfor-loop-analysis` (a condition
+  nothing in the loop changes, a variable stepped in the header and again at the end of the body).
 - Pointers and references to temporaries: `-Wdangling` (on with no flag; an error in Unreal's newest build settings) for
   a pointer or reference left pointing into a temporary: its array member, or what a member function marked
   `[[clang::lifetimebound]]` gives of it (as `*FString`), a pointer made with `new` or captured by a lambda that is kept, what a `[[clang::lifetimebound]]` parameter of a function or constructor keeps (a string view made of a temporary string), what `return` gives of a local through them, and what

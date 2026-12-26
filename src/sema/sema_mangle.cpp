@@ -84,10 +84,13 @@ Str unnamed_type_name(Sema* s, u32 cls, u32 inst) {
     const u32 own = tag_key(s, cls);
     for (u32 x = d.next, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].next, ++steps) {
         const Decl& xd = p->decls.data[x];
-        if (xd.kind != DeclKind::Field && xd.kind != DeclKind::Var) continue;
+        // (Or a typedef of a pointer to it, "typedef struct { ... } *BP;". Not of an array: below.)
+        if (xd.kind != DeclKind::Field && xd.kind != DeclKind::Var && xd.kind != DeclKind::Typedef) continue;
         if (xd.name == 0 || xd.name >= kNameSpecial) continue;
         QualType type = decl_type(s, x, local ? inst : 0);
         if (type == 0 || is_unresolved(s, type)) continue;
+        // (A typedef of an array of it names nothing: a variable declared after does.)
+        if (xd.kind == DeclKind::Typedef && canonical_type(s, type).kind != TypeKind::Pointer) continue;
         // (Of it, or an array of it or a pointer to it: "struct { ... } Table[4];".)
         Type tc = canonical_type(s, type);
         while (tc.kind == TypeKind::Array || tc.kind == TypeKind::Pointer) tc = canonical_type(s, tc.a);
@@ -1708,9 +1711,18 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false, u32
         for (u32 param = p->nodes.data[lambda].ref, i = 0; param != 0 && i < p->nodes.data[lambda].op && !bound; param = p->decls.data[param].next, ++i) bound = param == first;
         for (u32 i = 0; i < own_count && !bound; ++i) bound = own[i] == first;
     }
+    // (Or its instance for one element of an expansion that repeats the lambda: named by that too, so that each has a name.)
+    bool of_element = false;
+    const u32 element_params = inst != 0 ? s->insts.data[inst].call_params : 0;
+    if (element_params != 0) {
+        u32 packs[8] = {};
+        const u32 pack_total = lambda_unexpanded_packs(s, lambda, packs, 8);
+        const u32 bind_count = s->insts.data[inst].bind_count;
+        for (u32 i = 0; i < pack_total && !of_element; ++i) of_element = packs[i] == s->call_params.data[element_params - 1 + bind_count - 1];
+    }
     if (is_generic && !generic && !bound) return false;
     const u32 call = inst;
-    if (bound) {
+    if (bound || of_element) {
         put(m, str_lit("??$?R"));
         const Inst in = s->insts.data[inst];
         // (A template's arguments have names and types numbered of their own.)
@@ -1720,10 +1732,11 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false, u32
         for (u32 pass = 0; pass < 2; ++pass) {
             // Those written, "[]<class T>", then what each "auto" is.
             for (u32 k = 0; k < in.bind_count; ++k) {
-                const u32 param = s->call_params.data[params - 1 + k];
+                const u32 param = s->call_params.data[in.call_params - 1 + k];
                 if ((p->decls.data[param].kind == DeclKind::Param) != (pass == 1)) continue;
                 TArg arg = s->targs.data[in.first_bind + k];
-                if (pass == 1 && names_auto(s, param)) arg = auto_argument(s, param, arg);
+                if (pass == 1 && (p->decls.data[param].flags & kDeclPack) && arg.kind == ArgKind::Type) arg.type = canonical(s, arg.type);
+                else if (pass == 1 && names_auto(s, param)) arg = auto_argument(s, param, arg);
                 else if (pass == 1) continue;
                 if (!put_template_arg(m, arg, 0)) return false;
             }

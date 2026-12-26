@@ -74,7 +74,6 @@ void keyword_table_init(KeywordTable* table, PpSession* session, Arena* arena) {
             case Kw::public_: case Kw::reinterpret_cast_: case Kw::requires_: case Kw::static_cast_: case Kw::template_:
             case Kw::this_: case Kw::throw_: case Kw::true_: case Kw::try_: case Kw::typeid_: case Kw::typename_:
             case Kw::using_: case Kw::virtual_: case Kw::wchar_t_: case Kw::interface_: case Kw::super:
-            case Kw::if_exists: case Kw::if_not_exists:
                 kw = Kw::none;
                 break;
             case Kw::type_trait:  // (clang has these two in C, and no other)
@@ -253,10 +252,12 @@ void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
     const bool msvc = spelled_as(p, t[0], "warning");
     if (!clang && !msvc) return;
     const u64 old = p->diag_off;
+    const u64 old_more = p->diag_off_more;
     bool push = false;
     bool pop = false;
     int set = -1;    // 1: turned off, 0: on again
     u64 named = 0;   // the warnings it is about
+    u64 named_more = 0;
     if (clang) {
         if (!spelled_as(p, t[1], "diagnostic") || count < 3) return;
         push = spelled_as(p, t[2], "push");
@@ -271,9 +272,10 @@ void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
                 std::memcpy(off, "-Wno-", 5);
                 std::memcpy(off + 5, text.data + 3, text.len - 4);
                 named = ~sema_apply_warning_flag(~u64{0}, Str{off, text.len + 1});
+                named_more = ~sema_apply_more_warning_flag(~u64{0}, Str{off, text.len + 1});
             }
             p->arena.pos = mark;
-            if (named != 0) set = ignored ? 1 : 0;
+            if (named != 0 || named_more != 0) set = ignored ? 1 : 0;
         }
     } else if (t[1].kind == Tok::LParen && count > 2) {
         push = spelled_as(p, t[2], "push");
@@ -294,12 +296,20 @@ void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
             }
         }
     }
-    if (push && p->diag_depth < 32) p->diag_stack[p->diag_depth++] = p->diag_off;
-    if (pop && p->diag_depth > 0) p->diag_off = p->diag_stack[--p->diag_depth];
+    if (push && p->diag_depth < 32) {
+        p->diag_stack[p->diag_depth] = p->diag_off;
+        p->diag_stack_more[p->diag_depth++] = p->diag_off_more;
+    }
+    if (pop && p->diag_depth > 0) {
+        p->diag_off = p->diag_stack[--p->diag_depth];
+        p->diag_off_more = p->diag_stack_more[p->diag_depth];
+    }
     if (set == 1) p->diag_off |= named;
     if (set == 0) p->diag_off &= ~named;
-    if (p->diag_off != old) {
-        DiagChange change = {p->toks.count, p->diag_off};
+    if (set == 1) p->diag_off_more |= named_more;
+    if (set == 0) p->diag_off_more &= ~named_more;
+    if (p->diag_off != old || p->diag_off_more != old_more) {
+        DiagChange change = {p->toks.count, p->diag_off, p->diag_off_more};
         p->diag_changes.push(change);
     }
 }
@@ -342,6 +352,12 @@ u64 parse_warnings_off_at(const Parser* p, u32 tok) {
     return off;
 }
 
+u64 parse_more_warnings_off_at(const Parser* p, u32 tok) {
+    u64 off = 0;
+    for (u64 i = 0; i < p->diag_changes.count && p->diag_changes.data[i].tok <= tok; ++i) off = p->diag_changes.data[i].off_more;
+    return off;
+}
+
 // ---- set up ---------------------------------------------------------------------------------
 
 namespace {
@@ -360,7 +376,10 @@ void take_tokens(Parser* p, u32 from) {
     u32 call = p->pp_calls;
     for (u32 i = from; i < pp->out.count; ++i) {
         const PpToken& token = pp->out.data[i];
-        if (call < pp->calls.count && pp->calls.data[call].tok == i) p->calls.push(PpCall{p->toks.count, pp->calls.data[call++].loc});
+        if (call < pp->calls.count && pp->calls.data[call].tok == i) {
+            const PpCall& from_macro = pp->calls.data[call++];
+            p->calls.push(PpCall{p->toks.count, from_macro.loc, from_macro.end});
+        }
         if (token.kind == Tok::PragmaBegin) {
             in_pragma = true;
             pragma_first = i + 1;
@@ -557,20 +576,28 @@ void parse_token_place(Parser* p, u32 tok, Str* file, u32* line) {
     if (tok < p->toks.count) pp_presumed(p->pp, p->toks.data[tok].loc, file, line);
 }
 
+// The macro call whose expansion has token `tok`, or null for one written in a file.
+static const PpCall* token_macro_call(const Parser* p, u32 tok) {
+    if (p->toks.data[tok].flags & kPpFileLoc) return nullptr;
+    // The last call that starts at the token or before it.
+    u32 low = 0, high = p->calls.count;
+    while (low < high) {
+        u32 mid = (low + high) / 2;
+        if (p->calls.data[mid].tok <= tok) low = mid + 1;
+        else high = mid;
+    }
+    return low != 0 ? &p->calls.data[low - 1] : nullptr;
+}
+
 // Where token `tok` is written, or where the macro was used whose body has it.
 static u32 token_use_loc(const Parser* p, u32 tok) {
-    u32 loc = p->toks.data[tok].loc;
-    if (!(p->toks.data[tok].flags & kPpFileLoc)) {
-        // The last call that starts at the token or before it.
-        u32 low = 0, high = p->calls.count;
-        while (low < high) {
-            u32 mid = (low + high) / 2;
-            if (p->calls.data[mid].tok <= tok) low = mid + 1;
-            else high = mid;
-        }
-        if (low != 0) loc = p->calls.data[low - 1].loc;
-    }
-    return loc;
+    const PpCall* call = token_macro_call(p, tok);
+    return call != nullptr ? call->loc : p->toks.data[tok].loc;
+}
+
+u32 parse_token_use_end(const Parser* p, u32 tok) {
+    const PpCall* call = token_macro_call(p, tok);
+    return call != nullptr ? call->end : p->toks.data[tok].loc;
 }
 
 void parse_token_use(Parser* p, u32 tok, Str* file, u32* line) {
@@ -774,7 +801,7 @@ struct AttrArity {
     u8 max;
 };
 
-static const AttrArity kAttrArity[] = {
+static constexpr AttrArity kAttrArity[] = {
     // takes no arguments
     {"noreturn", 0, 0}, {"cdecl", 0, 0}, {"fastcall", 0, 0}, {"stdcall", 0, 0}, {"thiscall", 0, 0}, {"vectorcall", 0, 0},
     {"noinline", 0, 0}, {"nomerge", 0, 0}, {"always_inline", 0, 0}, {"unused", 0, 0}, {"loader_uninitialized", 0, 0},
@@ -807,6 +834,7 @@ static const AttrArity kAttrArity[] = {
     {"requires_shared_capability", 1, 255}, {"callable_when", 1, 255}, {"locks_excluded", 1, 255},
     {"exclusive_locks_required", 1, 255}, {"shared_locks_required", 1, 255}, {"no_sanitize", 1, 255},
 };
+static constexpr auto kAttrArityLengths = name_lengths(kAttrArity);
 
 // Whether every argument of the attribute is a string literal in Attr.td.
 static bool attribute_takes_strings(Str name) {
@@ -902,8 +930,9 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets) 
                         str_eq(name, str_lit("deprecated")) || str_eq(name, str_lit("nodiscard"));
         bool replacement = !brackets && str_eq(name, str_lit("deprecated"));
         if (scoped ? known_scope : (!brackets || standard)) {
-            for (const AttrArity& a : kAttrArity) {
-                if (!str_eq(name, str_from_cstr(a.name))) continue;
+            for (u32 at = 0; at < sizeof(kAttrArity) / sizeof(kAttrArity[0]); ++at) {
+                const AttrArity& a = kAttrArity[at];
+                if (!str_eq(name, Str{a.name, kAttrArityLengths.of[at]})) continue;
                 u32 saved = p->pos;
                 if (count < a.min || count > a.max + (replacement ? 1u : 0u)) {
                     p->pos = name_tok;

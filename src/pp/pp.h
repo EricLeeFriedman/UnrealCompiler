@@ -282,6 +282,7 @@ enum : u8 { kPpCtxFile, kPpCtxBody, kPpCtxBuffer, kPpCtxArg };
 struct PpCall {
     u32 tok;  // in Pp::out; in Parser::calls, in Parser::toks
     u32 loc;  // of the macro's name
+    u32 end;  // where the call ends: its ")", or the name again
 };
 UC_ASSERT_PLAIN_DATA(PpCall);
 

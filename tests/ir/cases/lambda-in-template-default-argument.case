@@ -1,0 +1,14 @@
+// A declaration in a lambda's body in a default argument of a function template claims no template head.
+template <typename = int>
+int f(int a = ([](int b = [] { static int i = 40; return ++i; }()) { static int i = 1; return b + i++; }())) { return a; }
+template <typename = int>
+struct X {
+  int f(int a = ([] { enum { Size = 41 }; static int i = Size; return ++i; }())) { return a; }
+};
+
+int run() {
+  int r = f<>() * 1000;
+  r += f<>() * 100;
+  X<int> x;
+  return r + x.f() + x.f();
+}

@@ -204,9 +204,15 @@ static Str join(Arena* arena, Str a, const char* b) {
     return {out, a.len + n};
 }
 
+static void cc_warning_flag(CcCompile* cc, Str flag) {
+    cc->warnings = sema_apply_warning_flag(cc->warnings, flag);
+    cc->warnings_more = sema_apply_more_warning_flag(cc->warnings_more, flag);
+}
+
 CcCompile cc_read(Arena* arena, Slice<Str> args) {
     CcCompile cc = {};
     cc.warnings = kWarnClangDefault;
+    cc.warnings_more = kMoreClangDefault;
     bool compile_only = false;
     bool creates_pch = false;
     Str pch = {};
@@ -301,11 +307,14 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
             }
             cc.pack = number ? n : 1;
         }
-        if (a.len > 2 && a.data[0] == '-' && a.data[1] == 'W') cc.warnings = sema_apply_warning_flag(cc.warnings, a);
+        if (a.len > 2 && a.data[0] == '-' && a.data[1] == 'W') cc_warning_flag(&cc, a);
         // (clang-cl's levels: /W1 to /W3 are -Wall, /W4 adds -Wextra, /Wall is -Weverything.)
-        if (is(a, "/W1") || is(a, "-W1") || is(a, "/W2") || is(a, "-W2") || is(a, "/W3") || is(a, "-W3")) cc.warnings = sema_apply_warning_flag(cc.warnings, str_lit("-Wall"));
-        if (is(a, "/W4") || is(a, "-W4")) cc.warnings = sema_apply_warning_flag(sema_apply_warning_flag(cc.warnings, str_lit("-Wall")), str_lit("-Wextra"));
-        if (is(a, "/Wall")) cc.warnings = sema_apply_warning_flag(cc.warnings, str_lit("-Weverything"));
+        if (is(a, "/W1") || is(a, "-W1") || is(a, "/W2") || is(a, "-W2") || is(a, "/W3") || is(a, "-W3")) cc_warning_flag(&cc, str_lit("-Wall"));
+        if (is(a, "/W4") || is(a, "-W4")) {
+            cc_warning_flag(&cc, str_lit("-Wall"));
+            cc_warning_flag(&cc, str_lit("-Wextra"));
+        }
+        if (is(a, "/Wall")) cc_warning_flag(&cc, str_lit("-Weverything"));
         quiet = quiet || is(a, "/W0") || is(a, "-W0") || is(a, "/w") || is(a, "-w");
         if (a.len < 2 || (a.data[0] != '/' && a.data[0] != '-')) continue;
         Str flag = after(a, 1);
@@ -316,7 +325,10 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
         else if (is(flag, "MTd")) runtime = "libcmtd";
         else if (is(flag, "vd0") || is(flag, "vd1") || is(flag, "vd2")) cc.vtordisp = static_cast<u32>(flag.data[2] - '0') + 1;
     }
-    if (quiet) cc.warnings = 0;
+    if (quiet) {
+        cc.warnings = 0;
+        cc.warnings_more = 0;
+    }
     if (!no_default_libs) {
         Str* libs = push_array<Str>(arena, 2);
         libs[0] = str_from_cstr(runtime);

@@ -427,6 +427,7 @@ struct SemaOptions {
     // comparison that accepts both.
     u32 mark_defaulted_values;
     u64 warnings;  // the kWarn bits of the warnings that are on: none unless -W flags turn them on
+    u64 warnings_more;  // the kMore bits, the second word of them
     // 0: what clang-cl accepts is accepted, with its -fms-compatibility and -fms-extensions, as Unreal
     // is built. 1: the standard's rules, as clang has them without those two.
     u32 strict;
@@ -562,6 +563,7 @@ enum class DiagCode : u16 {
     NoMember,
     MemberInTwoBases,
     AmbiguousConstructor,
+    StaticFunctionInBlock,
     AmbiguousConversion,
     BaseInTwoPlaces,
     VirtualBaseToDerived,
@@ -648,6 +650,17 @@ enum class DiagCode : u16 {
     PessimizingMove,
     BitfieldTruncated,
     DanglingTemporary,
+    DanglingParameter,
+    LogicalAndInOr,
+    BitwiseBesideComparison,
+    EqualityParentheses,
+    ShiftBesideComparison,
+    DesignatorOutOfOrder,
+    AddressAlwaysTrue,
+    ReferenceAlwaysTrue,
+    ThisAlwaysTrue,
+    LoopConditionNotModified,
+    LoopSteppedTwice,
     UninitializedSelf,
     UninitializedMember,
     ArrayIndexPast,
@@ -1028,6 +1041,7 @@ struct Sema {
                                         //   began (an address), 0 outside one: how deep its calls go
     TArg explicit_own[kMaxExplicitOwn]; // the template arguments written for a call of a lambda with template parameters
     u32 explicit_own_count;             //   of its own, "f.operator()<T>()", while that call is typed: how many (bind_auto_params)
+    u32 addressed_name;                 // the name of the functions "(&f)(x)" takes by address, while that call is typed
     u32 own_pattern;                    // a class template's definition whose constructors are read as guides: its typedefs
                                         //   that are just its parameters are read as those parameters (deduce_class_arguments)
     u32 copy_probe;                     // inside this many probes of whether a class can be copied (convert_value's), which do not nest

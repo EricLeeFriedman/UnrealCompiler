@@ -1,0 +1,38 @@
+// An object of a base in an initializer list without braces around the element is the base's, not the element; an unnamed
+// bit-field takes no initializer, and an anonymous union takes one.
+struct A { int a, b; };
+struct E {};
+struct F : E, A { int g; };
+struct W { int v; W(int v) : v(v) {} W() : v(-1) {} };
+struct Y : W { int q; };
+struct Em : E { E e; int i; };
+struct Bf : A { int m : 3; int : 4; int n : 9; };
+struct Cn : A { union { int u; float f; }; };
+F gf[] = {E{}, A{1, 2}, 3, E(), A{4}, 5};
+Y gy[] = {W(1), 2, 3};
+Em gem[] = {E{}, E{}, 3, E{}, E{}, 4};
+static unsigned h = 7;
+static void note(int x) { h = h * 31 + static_cast<unsigned>(x); }
+static void take(const F& v) { note(v.a); note(v.b); note(v.g); }
+static void take(const Bf& v) { note(v.a); note(v.b); note(v.m); note(v.n); }
+static void take(const Cn& v) { note(v.a); note(v.b); note(v.u); }
+static volatile int same;
+int run() {
+  h = 7;
+  int n = same + 4;
+  for (const F& v : gf) take(v);
+  note(gy[0].v); note(gy[0].q); note(gy[1].v); note(gy[1].q);
+  for (const Em& v : gem) note(v.i);
+  F lf[] = {E{}, A{6, 7}, 8};
+  take(lf[0]); note(sizeof(lf) / sizeof(lf[0]));
+  F* pf = new F[n]{E{}, A{9, 10}, 11, E{}, A{12, 13}, 14};
+  for (int i = 0; i < n; ++i) take(pf[i]);
+  delete[] pf;
+  Bf* pb = new Bf[n]{1, 2, 3, 4, 5, 6};
+  for (int i = 0; i < n; ++i) take(pb[i]);
+  delete[] pb;
+  Cn* pc = new Cn[n]{1, 2, 3, 4, 5, 6};
+  for (int i = 0; i < n; ++i) take(pc[i]);
+  delete[] pc;
+  return static_cast<int>(h % 100000007);
+}

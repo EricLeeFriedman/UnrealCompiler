@@ -1391,7 +1391,7 @@ struct CLibraryFunction {
     const char* name;
     const char* signature;
 };
-static const CLibraryFunction kCLibrary[] = {
+static constexpr CLibraryFunction kCLibrary[] = {
     {"abort", "v"},          {"exit", "vi"},          {"_Exit", "vi"},           {"malloc", "v*z"},
     {"calloc", "v*zz"},      {"realloc", "v*v*z"},    {"free", "vv*"},           {"memset", "v*v*iz"},
     {"memchr", "v*vC*iz"},   {"strcpy", "c*c*cC*"},   {"strncpy", "c*c*cC*z"},   {"strcat", "c*c*cC*"},
@@ -1407,7 +1407,7 @@ static const CLibraryFunction kCLibrary[] = {
 // The rest of <math.h> that "__builtin_<name>" calls by its own name, as clang does. A plain
 // call of one of these names that nothing declares, in C, is left an "int f()", as cl.exe and
 // clang with -fno-builtin have it.
-static const CLibraryFunction kCMath[] = {
+static constexpr CLibraryFunction kCMath[] = {
     {"expf", "ff"},            {"expl", "ee"},            {"logf", "ff"},            {"logl", "ee"},
     {"sinf", "ff"},            {"sinl", "ee"},            {"cosf", "ff"},            {"cosl", "ee"},
     {"sqrtl", "ee"},           {"powf", "fff"},           {"powl", "eee"},           {"fmodf", "fff"},
@@ -1432,6 +1432,9 @@ static const CLibraryFunction kCMath[] = {
     {"fdiml", "eee"},          {"remainder", "ddd"},      {"remainderf", "fff"},     {"remainderl", "eee"},
     {"nextafter", "ddd"},      {"nextafterf", "fff"},     {"nextafterl", "eee"},
 };
+
+static constexpr auto kCLibraryLengths = name_lengths(kCLibrary);
+static constexpr auto kCMathLengths = name_lengths(kCMath);
 
 const char* c_library_signature(u32 index) {
     u32 first = sizeof(kCLibrary) / sizeof(kCLibrary[0]);
@@ -1460,10 +1463,10 @@ static void implicit_c_declaration(Parser* p, u32 callee) {
     if (text.len > 10 && std::memcmp(text.data, "__builtin_", 10) == 0) {
         Str rest = Str{text.data + 10, text.len - 10};
         for (u32 i = 0; i < sizeof(kCLibrary) / sizeof(kCLibrary[0]) && library == 0; ++i) {
-            if (rest.len == std::strlen(kCLibrary[i].name) && std::memcmp(rest.data, kCLibrary[i].name, rest.len) == 0) library = i + 1;
+            if (str_eq(rest, Str{kCLibrary[i].name, kCLibraryLengths.of[i]})) library = i + 1;
         }
         for (u32 i = 0; i < sizeof(kCMath) / sizeof(kCMath[0]) && library == 0; ++i) {
-            if (rest.len == std::strlen(kCMath[i].name) && std::memcmp(rest.data, kCMath[i].name, rest.len) == 0) {
+            if (str_eq(rest, Str{kCMath[i].name, kCMathLengths.of[i]})) {
                 library = static_cast<u32>(sizeof(kCLibrary) / sizeof(kCLibrary[0])) + i + 1;
             }
         }
@@ -1483,7 +1486,7 @@ static void implicit_c_declaration(Parser* p, u32 callee) {
         for (u32 i = 0; i < sizeof(kCLibrary) / sizeof(kCLibrary[0]) && library == 0; ++i) {
             const char* sig = kCLibrary[i].signature;
             bool not_int = sig[0] != 'i' && !(sig[0] == 'v' && sig[1] != '*');
-            if (not_int && text.len == std::strlen(kCLibrary[i].name) && std::memcmp(text.data, kCLibrary[i].name, text.len) == 0) library = i + 1;
+            if (not_int && str_eq(text, Str{kCLibrary[i].name, kCLibraryLengths.of[i]})) library = i + 1;
         }
     }
     u32 parent = p->parent;
@@ -1902,7 +1905,15 @@ bool parse_lambda(Parser* p) {
                 // is not marked kScopeOfLambda, as it holds what the captures declare.)
                 p->lambda_scopes.put(p->scope, made);
             }
+            // (A declaration in the body claims no template head still open around the lambda: one in a default argument
+            // of a template's parameter, "template <class = int> void f(int = [] { static int i; return i; }());".)
+            const u32 saved_first = p->head_first;
+            const u32 saved_count = p->head_count;
+            p->head_first += p->head_count;
+            p->head_count = 0;
             ok = parse_compound_statement(p);
+            p->head_first = saved_first;
+            p->head_count = saved_count;
             node_add(p, made, p->node);
         }
     }
@@ -2204,7 +2215,31 @@ bool parse_braced_init_list(Parser* p) {
     if (!expect(p, Tok::LBrace, "expected '{'")) return false;
     u32 saved = nest_begin(p);
     bool ok = true;
-    while (ok && !at(p, Tok::RBrace)) {
+    u32 groups = 0;  // of "__if_exists (x) {" whose condition holds: what they list is this list's
+    while (ok) {
+        if (at(p, Tok::RBrace)) {
+            if (groups == 0) break;
+            bump(p);
+            --groups;
+            eat(p, Tok::Comma);
+            continue;
+        }
+        if (at_kw(p, Kw::if_exists) || at_kw(p, Kw::if_not_exists)) {
+            const NameExists wanted = at_kw(p, Kw::if_exists) ? NameExists::Yes : NameExists::No;
+            bump(p);
+            const u32 condition = p->pos;
+            NameExists exists = NameExists::NotKnown;
+            ok = parse_exists_condition(p, &exists);
+            if (!ok) break;
+            if (exists == wanted) {
+                bump(p);
+                ++groups;
+            } else {
+                ok = skip_exists_group(p, condition, exists != NameExists::NotKnown);
+                eat(p, Tok::Comma);
+            }
+            continue;
+        }
         // Designators: .name = value, .name{value}, [index] = value.
         u32 designator = 0;
         // (C++ has no chain of designators, but clang takes one as an extension, ".a.b = 1" and
@@ -2244,7 +2279,7 @@ bool parse_braced_init_list(Parser* p) {
             ok = parse_initializer_clause(p);
             node_add(p, inner, p->node);
             if (ok) node_add(p, made, designator);
-            if (!eat(p, Tok::Comma)) break;
+            if (!eat(p, Tok::Comma) && (groups == 0 || !at(p, Tok::RBrace))) break;
             continue;
         }
         if (at(p, Tok::Period) && is_ident(peek(p))) {
@@ -2283,7 +2318,7 @@ bool parse_braced_init_list(Parser* p) {
             bump(p);
         }
         if (ok) node_add(p, made, element);
-        if (!eat(p, Tok::Comma)) break;
+        if (!eat(p, Tok::Comma) && (groups == 0 || !at(p, Tok::RBrace))) break;
     }
     nest_end(p, saved);
     p->node = made;

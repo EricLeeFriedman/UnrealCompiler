@@ -35,3 +35,26 @@ struct U8 { int a, b; U8() { a = 1; b = a; } };
 union U9 { int a; int b; U9() : b(1) {} };
 struct U10 { int a = b; int b; U10() : a(1) {} };
 struct U11 { U10 s; int* p; int k = 0; int m; U11() : m(k) { p = &m; } };
+namespace std { template<class T> T&& move(T& t) { return static_cast<T&&>(t); } }
+struct Sv { int v; int ar[2]; Sv(); Sv(int); Sv(const Sv&); Sv(Sv&&); int f() const; static int sf(); };
+struct Sw { int v; Sw(const int&); Sw(int, int); };
+struct Sg { int x, y; };
+struct Sgr { int& r; int y; };
+void sv1() { Sv p(p.v); } // error
+void sv2() { Sw p(p.v); }
+void sv3() { Sv p(p.sf()); }
+void sv4() { Sv p(p.ar[0]); }
+void sv5() { Sw p(1, p.v); } // error
+void sv6() { Sg a{1, a.x}; }
+void sv7() { Sg a{a.y, 1}; } // error
+void sv8() { Sgr a{a.y, 1}; }
+void sv9() { Sv p = std::move(p); } // error
+void sv10() { Sv p(std::move(p)); } // error
+void sv11() { Sv p = p.v; } // error
+void sv12() { int x = std::move(x); } // error
+struct Sm1 { Sv p, q; Sm1() : p(q.v), q(1) {} }; // error
+struct Sm2 { Sv p; int b; Sm2() : p(std::move(p)), b(0) {} }; // error
+struct Sm3 { Sg x; int b; Sm3() : x{b, 1}, b(1) {} }; // error
+struct Sm4 { Sw p, q; Sm4() : p(q.v), q(1, 2) {} };
+struct Sm5 { Sg x; Sm5() : x{1, x.x} {} };
+struct Sm6 { Sg x, y; Sm6() : x{1, y.x}, y{1, 2} {} }; // error

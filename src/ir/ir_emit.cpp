@@ -6326,8 +6326,8 @@ Val constant_expr(Emit* e, u32 node, QualType type) {
     Why why = Why::None;
     // (In a lambda with "auto" parameters or template parameters of its own, one that names
     // them is read with this call's: "constexpr bool IsConst = same_as<L, const L>;".)
-    // (Not inside an expansion of their pack, whose element is bound already.)
-    bool bind = (e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0) && e->typer.pack_at == 0;
+    // (In an expansion of their pack its element is bound already, and stays.)
+    bool bind = e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0;
     u32 pushed = bind ? bind_auto_subs(&e->typer) : 0;
     // (In an expansion, "(noexcept(t) && ...)": a pack named is that element's.)
     u32 outer = e->s->const_pack_at;
@@ -8852,7 +8852,7 @@ static bool local_number(Emit* e, u32 decl, Value* out) {
     u32 init = p->decls.data[decl].init;
     if (init == 0) return false;
     Typer* t = &e->typer;
-    const u32 pushed = (t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0 || t->outer_packs != 0) && t->pack_at == 0 ? bind_auto_subs(t) : 0;
+    const u32 pushed = t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0 || t->outer_packs != 0 ? bind_auto_subs(t) : 0;
     Why why = Why::None;
     bool ok = scalar_node(s, init, t->env, out, &why);
     if (!ok) {
@@ -14863,6 +14863,60 @@ static Val address_argument(Emit* e, u32 node) {
     return convert(e, v, type_pointer(e->s, type_builtin(e->s, Builtin::Void)), false);
 }
 
+// "__builtin_FILE()" and its kind: a string of the module's, `text` with its zero.
+Str place_text(Emit* e, Str text) {
+    u64 start = arena_pos(e->scratch);
+    char* bytes = static_cast<char*>(arena_push(e->scratch, text.len + 1, 1));
+    if (text.len != 0) std::memcpy(bytes, text.data, text.len);
+    bytes[text.len] = 0;
+    u32 index = e->m->strings.push(Str{reinterpret_cast<const char*>(e->scratch->base) + start, text.len + 1});
+    e->m->string_units.push(1);
+    char* made = static_cast<char*>(arena_push(e->scratch, 24, 1));
+    int len = std::snprintf(made, 24, "@.str.%u", index);
+    return Str{made, static_cast<u64>(len)};
+}
+
+// "__builtin_source_location()": a constant std::source_location::__impl of this place, its
+// members by their names, and its address. `type` is the pointer's.
+Val source_location_object(Emit* e, QualType type, Str file, Str function, u32 line, u32 column) {
+    Sema* s = e->s;
+    Module* m = e->m;
+    Why why = Why::None;
+    const RecordLayout* found = sema_type_layout(s, canonical(s, canonical_type(s, type).a) & ~kQualMask, &why);
+    if (found == nullptr || found->base_count != 0 || found->field_count != 4) return fail(e, "a std::source_location::__impl of another shape");
+    const RecordLayout layout = *found;
+    const Str names[4] = {str_lit("_M_file_name"), str_lit("_M_function_name"), str_lit("_M_line"), str_lit("_M_column")};
+    const Str file_at = place_text(e, file);
+    const Str function_at = place_text(e, function);
+    u32 which[4] = {};
+    for (u32 i = 0; i < 4; ++i) {
+        const u32 name = s->p->decls.data[s->field_decls.data[layout.first_field + i]].name;
+        const Str spelled = name != 0 && name < kNameSpecial ? ident_text(s, name) : str_lit("");
+        while (which[i] < 4 && !str_eq(spelled, names[which[i]])) ++which[i];
+        if (which[i] == 4) return fail(e, "a std::source_location::__impl of another shape");
+    }
+    char* text = static_cast<char*>(arena_push(e->scratch, 32, 1));
+    const int len = std::snprintf(text, 32, "@.srcloc.%u", m->static_definitions.count);
+    const Str object = Str{text, static_cast<u64>(len)};
+    const u64 at = arena_pos(m->scratch);
+    putf(m->scratch, "%.*s = private unnamed_addr constant { ", S(object));
+    for (u32 i = 0; i < 4; ++i) putf(m->scratch, "%s%s", i != 0 ? ", " : "", which[i] < 2 ? "ptr" : "i32");
+    put(m->scratch, str_lit(" } { "));
+    for (u32 i = 0; i < 4; ++i) {
+        if (i != 0) put(m->scratch, str_lit(", "));
+        if (which[i] == 0) putf(m->scratch, "ptr %.*s", S(file_at));
+        if (which[i] == 1) putf(m->scratch, "ptr %.*s", S(function_at));
+        if (which[i] >= 2) putf(m->scratch, "i32 %u", which[i] == 2 ? line : column);
+    }
+    put(m->scratch, str_lit(" }\n\n"));
+    m->static_definitions.push(Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at});
+    Val v = {};
+    v.type = type;
+    v.scalar = scalar_of(s, type);
+    v.text = object;
+    return v;
+}
+
 Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -15753,13 +15807,13 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         v.text = str_lit("false");  // nothing generated runs at compile time
         return v;
     }
-    bool wants_file = str_eq(name, str_lit("__builtin_FILE"));
+    const bool wants_file_name = str_eq(name, str_lit("__builtin_FILE_NAME"));  // (the file without its folders)
+    bool wants_file = str_eq(name, str_lit("__builtin_FILE")) || wants_file_name;
     bool wants_function = str_eq(name, str_lit("__builtin_FUNCTION")) || str_eq(name, str_lit("__builtin_FUNCSIG"));
     bool wants_column = str_eq(name, str_lit("__builtin_COLUMN"));
-    if ((wants_file || wants_function || wants_column || str_eq(name, str_lit("__builtin_LINE"))) && argc == 0) {
-        // Where the call is written. In what a macro expands to, that is where the macro is
-        // used: taken from the nearest token before it that the file itself spells, which is
-        // on the line the use starts on or, in a use over several lines, one of its lines.
+    const bool wants_record = str_eq(name, str_lit("__builtin_source_location"));  // (all of them, as one object)
+    if ((wants_file || wants_function || wants_column || wants_record || str_eq(name, str_lit("__builtin_LINE"))) && argc == 0) {
+        // Where the call is written. In what a macro expands to, that is where the use of the macro ends.
         // (Written in a default argument, it is where the call that leaves the argument out is.)
         u32 at = e->call_site != 0 ? e->call_site : p->nodes.data[n.first].tok;
         if (at & kSiteList) {
@@ -15770,18 +15824,27 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             }
             at = brace;
         }
-        for (u32 steps = 0; at > 0 && steps < 65536 && !(p->toks.data[at].flags & kPpFileLoc); ++steps) --at;
+        const u32 loc = parse_token_use_end(p, at);
         Str file = {};
         u32 line = 0;
-        if (!pp_presumed(p->pp, p->toks.data[at].loc, &file, &line)) return fail(e, "the place of a call that is not known");
-        if (wants_column) {
-            u32 column = 0;
-            if (!pp_column(p->pp, p->toks.data[at].loc, &column)) return fail(e, "the place of a call that is not known");
-            return constant(e, type, column);
+        if (!pp_presumed(p->pp, loc, &file, &line)) return fail(e, "the place of a call that is not known");
+        u32 column = 0;
+        if ((wants_column || wants_record) && !pp_column(p->pp, loc, &column)) return fail(e, "the place of a call that is not known");
+        if (wants_column) return constant(e, type, column);
+        const Str path = file;
+        if (wants_file_name) {
+            u64 from = file.len;
+            while (from != 0 && file.data[from - 1] != '/' && file.data[from - 1] != '\\') --from;
+            file = Str{file.data + from, file.len - from};
         }
         // (__builtin_FUNCSIG is what __FUNCSIG__ is in that function, as cl.exe writes it.)
         const bool wants_signature = str_eq(name, str_lit("__builtin_FUNCSIG")) && !p->lang_c && e->site_class == 0;
         Str signature = wants_signature ? cl_function_signature(s, e->fn, e->inst, e->scratch) : Str{};
+        // (std::source_location's is the whole signature, as in __PRETTY_FUNCTION__; none at namespace scope.)
+        if (wants_record && (p->decls.data[e->fn].kind == DeclKind::Function || e->site_class != 0)) {
+            if (e->site_class == 0 && e->lambda_number == 0) signature = pretty_function_text(s, e->fn, e->inst, e->scratch);
+            if (signature.len == 0) return fail(e, "the name of a function for a std::source_location");
+        }
         if (signature.len != 0) file = signature;
         if (wants_function && e->site_class != 0) {
             const u32 named = p->decls.data[e->site_class].name;
@@ -15818,16 +15881,9 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
                 file = Str{made, len};
             }
         }
+        if (wants_record) return source_location_object(e, type, path, signature, line, column);
         if (!wants_file && !wants_function) return constant(e, type, line);
-        u64 start = arena_pos(e->scratch);
-        char* bytes = static_cast<char*>(arena_push(e->scratch, file.len + 1, 1));
-        std::memcpy(bytes, file.data, file.len);
-        bytes[file.len] = 0;
-        u32 index = e->m->strings.push(Str{reinterpret_cast<const char*>(e->scratch->base) + start, file.len + 1});
-        e->m->string_units.push(1);
-        char* text = static_cast<char*>(arena_push(e->scratch, 24, 1));
-        int len = std::snprintf(text, 24, "@.str.%u", index);
-        v.text = Str{text, static_cast<u64>(len)};
+        v.text = place_text(e, file);
         return v;
     }
     if (str_eq(name, str_lit("__builtin_wmemchr")) && argc == 3) {
@@ -19018,7 +19074,8 @@ bool takes_elided(Emit* e, u32 item, QualType type) {
     if (from == to) return false;
     u64 offset = 0;
     bool down = false;
-    if (class_offset(s, from, to, &offset, &down)) return false;
+    // (An object of a base of the class is its base's initializer, "D d[] = {B{}, 1}".)
+    if (class_offset(s, from, to, &offset, &down) && !down) return false;
     u32 converter_inst = 0;
     return class_conversion_to(s, from, to, &converter_inst, false) == 0;
 }
@@ -21347,6 +21404,8 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         return;
     }
     if (typed.type == 0 || canonical(s, typed.type & ~kQualMask) != canonical(s, type & ~kQualMask)) {
+        // (C: an argument for a parameter of a transparent union.)
+        if (typed.type != 0 && s->p->lang_c && union_from_member(e, type, node, to)) return;
         fail(e, "an object made from something that is not one of its class");
         return;
     }
@@ -22777,7 +22836,7 @@ static Val expr_here(Emit* e, u32 node) {
             {
                 // (In a lambda with "auto" parameters or template parameters of its own, a type
                 // that names them is read with this call's types: "sizeof(V)".)
-                u32 pushed = (e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0) && e->typer.pack_at == 0 ? bind_auto_subs(&e->typer) : 0;
+                u32 pushed = e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0 ? bind_auto_subs(&e->typer) : 0;
                 bool evaluated = scalar_node(s, node, e->typer.env, &value, &why);
                 s->pack_subs.truncate(s->pack_subs.count - pushed);
                 if (evaluated) return constant_of(e, typed.type, value);
@@ -28337,7 +28396,7 @@ static void collect_label(Emit* e, u32 node, Scalar sc, u32* default_label, Case
         Why why = Why::None;
         u32 high_node = n.op != 0 && n.first != 0 ? p->nodes.data[n.first].next : 0;
         // (In a generic lambda, "case sizeof(x):": read with this call's types.)
-        const bool bind = (e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0) && e->typer.pack_at == 0;
+        const bool bind = e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0;
         const u32 pushed = bind ? bind_auto_subs(&e->typer) : 0;
         const bool known = eval_number_node(e->s, n.first, e->typer.env, &value, &why) && (n.op == 0 || eval_number_node(e->s, high_node, e->typer.env, &high, &why));
         e->s->pack_subs.truncate(e->s->pack_subs.count - pushed);
@@ -30056,7 +30115,7 @@ static void capture_given(Emit* e, u32 lambda, u32 fn, u32 inst, u32 param, u32 
                 capture_constructed(e, lambda, s->type_lists.data[ft.b + at], arg, false, first, depth);
                 continue;
             }
-            if (!binds_constant(e, lambda, s->type_lists.data[ft.b + at], arg)) continue;
+            if (!binds_constant(e, lambda, s->type_lists.data[ft.b + at], arg) || binds_temporary(e, lambda, s->type_lists.data[ft.b + at], arg)) continue;
         } else if (fn == 0 && taken_by_value(e, lambda, callee, at, &value)) {
             // (An object made from it, "Any(const int&)", may take it by reference.)
             capture_constructed(e, lambda, value, arg, false, first, depth);
@@ -31990,6 +32049,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         e->inst = info.inst;
         e->initializers = 0;
     }
+    u32 element_packs = 0;
     if (!placed) {
         fail(e, "a lambda with auto parameters written where that is not followed");
     } else if (e->typer.lambda_count == kMaxLambdaDepth) {
@@ -31998,6 +32058,8 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         e->typer.lambdas[e->typer.lambda_count++] = info.node;
         e->typer.lambda_generated = info.node;
         e->typer.lambda_returns = ft.a;
+        // (One of "pattern..." generated at its calls: the template's packs stand for its element.)
+        element_packs = info.remote && e->typer.pack_at != 0 ? element_packs_begin(s, info.node, e->typer.env, e->typer.pack_at - 1) : 0;
         e->this_class = info.this_offset != kNoThis ? info.this_class : 0;
         e->result = ft.a;
         if (ft.a != 0 && !is_unresolved(s, ft.a)) {
@@ -32207,16 +32269,9 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         }
         params_destroyed_first_to_last(e, params_from);
         e->body = ln.last;
-        // (Template parameters of values of its own, "[]<uint32... I>(TIntegerSequence<uint32,
-        // I...>)", are what this call's types make them all through the body.)
-        u32 own_values = 0;
-        for (u32 i = 0; i < e->typer.own_value_count; ++i) {
-            PackSub sub = {};
-            sub.param = e->typer.own_values[i];
-            sub.arg = e->typer.own_value_args[i];
-            s->pack_subs.push(sub);
-            ++own_values;
-        }
+        // (The types its "auto" parameters have, and its template parameters of values, "[]<uint32... I>(TIntegerSequence<uint32,
+        // I...>)", are what this call makes them all through the body: "zc<decltype(Bound)>::value" of a variable made with them.)
+        const u32 call_bound = e->typer.pack_at == 0 ? bind_auto_subs(&e->typer) : 0;
         find_named_returns(e, ln.last);
         put_local_slots(e, ln.last, 0);
         e->escape_at = arena_pos(e->out);
@@ -32274,7 +32329,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             }
         }
         statement(e, ln.last);
-        s->pack_subs.truncate(s->pack_subs.count - own_values);
+        s->pack_subs.truncate(s->pack_subs.count - call_bound);
         labels_placed(e);
         if (e->coroutine) co_end(e, ln.last, co_returned, result);
         if (e->why == nullptr && !e->terminated) leave(e);
@@ -32300,6 +32355,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         put(e->out, str_lit("}\n\n"));
         put_needed_features(e);
     }
+    if (element_packs != 0) pack_end(s, element_packs);
     if (e->eh_begun) eh_give_back(e);
     bool ok = e->why == nullptr;
     if (!ok) {

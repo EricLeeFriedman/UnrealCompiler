@@ -118,7 +118,9 @@ namespace {
 
 bool text_is(const Sema* s, u32 tok, const char* text) {
     const PpToken& t = tok_at(s, tok);
-    return t.kind == Tok::Identifier && str_eq(ident_text(s, t.ident), str_from_cstr(text));
+    if (t.kind != Tok::Identifier) return false;
+    const Str name = ident_text(s, t.ident);
+    return name.len != 0 && name.data[0] == text[0] && str_eq(name, str_from_cstr(text));
 }
 
 bool is_name_token(const PpToken& t) { return t.kind == Tok::Identifier && t.reserved == 0; }
@@ -358,7 +360,7 @@ static u32 gnu_attribute_in(Sema* s, u32 first, u32 end, Str word) {
 }
 
 // The words sema_writes_gnu_attribute answers for by looking, a bit each in Sema::gnu_words.
-static const char* const kGnuWords[] = {"weak", "internal_linkage", "section", "sysv_abi", "naked", "mode", "noinline", "always_inline", "optnone"};
+static constexpr Str kGnuWords[] = {str_lit("weak"), str_lit("internal_linkage"), str_lit("section"), str_lit("sysv_abi"), str_lit("naked"), str_lit("mode"), str_lit("noinline"), str_lit("always_inline"), str_lit("optnone")};
 constexpr u32 kGnuWordCount = sizeof(kGnuWords) / sizeof(kGnuWords[0]);
 
 u32 gnu_words_written(Sema* s) {
@@ -377,7 +379,7 @@ u32 gnu_words_written(Sema* s) {
             else if (depth == 2 && t.kind == Tok::Identifier) {
                 Str name = ident_text(s, t.ident);
                 for (u32 k = 0; k < kGnuWordCount; ++k) {
-                    if (attribute_spells(name, str_from_cstr(kGnuWords[k]))) s->gnu_words |= 1u << k;
+                    if (attribute_spells(name, kGnuWords[k])) s->gnu_words |= 1u << k;
                 }
             }
         }
@@ -387,7 +389,7 @@ u32 gnu_words_written(Sema* s) {
 
 bool sema_writes_gnu_attribute(Sema* s, Str word) {
     u32 at = 0;
-    while (at < kGnuWordCount && !str_eq(word, str_from_cstr(kGnuWords[at]))) ++at;
+    while (at < kGnuWordCount && !str_eq(word, kGnuWords[at])) ++at;
     if (at == kGnuWordCount) return true;
     return (gnu_words_written(s) & (1u << at)) != 0;
 }
@@ -2956,6 +2958,16 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
             bound = bound || (d.kind == DeclKind::Typedef && (kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam) &&
                               (p->decls.data[s->pack_subs.data[i].param].flags & kDeclPack) && s->pack_subs.data[i].arg.kind != ArgKind::Pack &&
                               !expands_a_pack(s, decl));
+        }
+    }
+    // (Or a parameter that names a pack with no "..." of its own, "requires (Types t)" in a fold
+    // over Types: what it is for one element.)
+    if (d.kind == DeclKind::Param && !(d.flags & kDeclPack) && s->pack_subs.count != 0 && !bound) {
+        const DeclSyntax* written = syntax_or_null(s, decl);
+        for (u32 tok = written != nullptr ? written->spec_first : 0; tok != 0 && tok < d.tok && !bound; ++tok) {
+            const u32 named = p->tok_ref.data[tok];
+            if (named == 0 || p->decls.data[named].kind != DeclKind::TemplateTypeParam || !(p->decls.data[named].flags & kDeclPack)) continue;
+            for (u32 i = s->pack_subs.count; i-- > 0 && !bound;) bound = s->pack_subs.data[i].param == named && s->pack_subs.data[i].arg.kind != ArgKind::Pack;
         }
     }
     u32 type_cuts = 0;

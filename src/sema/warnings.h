@@ -101,9 +101,45 @@ enum : u64 {
     kWarnEverything = kWarnStatementDefaults | kWarnStatementAll | kWarnParentheses | kWarnReorder | kWarnUndef | kWarnMacroRedefined | kWarnExtraTokens | kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor | kWarnShadow | kWarnUnusedComparison | kWarnUnusedButSetVariable | kWarnUnusedButSetParameter | kWarnUnusedResult | kWarnUnusedVariable | kWarnImplicitFallthrough | kWarnDeprecated | kWarnFormat | kWarnIgnoredAttributes | kWarnUnusedValue | kWarnReturnType | kWarnUnusedLabel | kWarnUnusedParameter | kWarnSignCompare | kWarnTautologicalCompare | kWarnInaccessibleBase | kWarnBitfieldEnum,
 };
 
+// The warnings for which the word above has no bit left: a second word of them, kept beside it.
+enum : u64 {
+    kMoreLogicalOpParentheses = u64{1} << 0,     // "a || b && c"
+    kMoreParenthesesEquality = u64{1} << 1,      // "if ((a == b))"
+    kMoreOverloadedShiftParentheses = u64{1} << 2,
+    kMoreReorderInitList = u64{1} << 3,          // ".b = 1, .a = 2"
+    kMorePointerBool = u64{1} << 4,              // a function, array or "&x" tested for truth
+    kMoreUndefinedBool = u64{1} << 5,            // "this" or "&reference" tested for truth
+    kMoreForLoopAnalysis = u64{1} << 6,
+
+    kMoreClangDefault = kMoreParenthesesEquality | kMoreOverloadedShiftParentheses | kMoreReorderInitList | kMorePointerBool | kMoreUndefinedBool,
+    kMoreAll = kMoreClangDefault | kMoreLogicalOpParentheses | kMoreForLoopAnalysis,  // (-Wall, -Wextra)
+};
+
 // The preprocessor's warnings among `warnings` (PpOptions::warnings).
 inline u32 sema_pp_warnings(u64 warnings) {
     return ((warnings & kWarnUndef) ? kPpWarnUndef : 0u) | ((warnings & kWarnMacroRedefined) ? kPpWarnMacroRedefined : 0u) | ((warnings & kWarnExtraTokens) ? kPpWarnExtraTokens : 0u);
+}
+
+// The same of the second word: returns `more` with the flag applied.
+inline u64 sema_apply_more_warning_flag(u64 more, Str flag) {
+    struct Named {
+        const char* name;
+        u64 bits;
+    };
+    static const Named kNamed[] = {
+        {"parentheses", kMoreLogicalOpParentheses | kMoreParenthesesEquality | kMoreOverloadedShiftParentheses}, {"logical-op-parentheses", kMoreLogicalOpParentheses}, {"parentheses-equality", kMoreParenthesesEquality},
+        {"overloaded-shift-op-parentheses", kMoreOverloadedShiftParentheses}, {"reorder", kMoreReorderInitList}, {"reorder-init-list", kMoreReorderInitList}, {"pointer-bool-conversion", kMorePointerBool}, {"undefined-bool-conversion", kMoreUndefinedBool},
+        {"bool-conversion", kMorePointerBool | kMoreUndefinedBool}, {"conversion", kMorePointerBool | kMoreUndefinedBool}, {"for-loop-analysis", kMoreForLoopAnalysis}, {"loop-analysis", kMoreForLoopAnalysis},
+        {"all", kMoreAll}, {"extra", kMoreAll}, {"everything", kMoreAll},
+    };
+    if (flag.len < 3 || flag.data[0] != '-' || flag.data[1] != 'W') return more;
+    Str name = {flag.data + 2, flag.len - 2};
+    const bool off = name.len > 3 && name.data[0] == 'n' && name.data[1] == 'o' && name.data[2] == '-';
+    if (off) name = Str{name.data + 3, name.len - 3};
+    for (const Named& n : kNamed) {
+        if (str_eq(name, str_from_cstr(n.name))) return off ? (more & ~n.bits) : (more | n.bits);
+    }
+    return more;
 }
 
 // `flag` is one command-line argument ("-Wunused-variable", "-Wno-unused"); returns `warnings` with it applied.

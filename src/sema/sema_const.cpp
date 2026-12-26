@@ -9011,7 +9011,7 @@ static int number_test_builtin_call(Eval* e, Str text, u32 first_arg, Value* out
         Test test;
         u32 count;
     };
-    static const Named kNamed[] = {
+    static constexpr Named kNamed[] = {
         {"__builtin_isnan", IsNan, 1},          {"__builtin_isinf", IsInf, 1},                 {"__builtin_isfinite", IsFinite, 1},
         {"__builtin_isnormal", IsNormal, 1},    {"__builtin_signbit", SignBit, 1},             {"__builtin_signbitf", SignBit, 1},
         {"__builtin_signbitl", SignBit, 1},     {"__builtin_fpclassify", Classify, 6},         {"__builtin_isgreater", Greater, 2},
@@ -9019,9 +9019,10 @@ static int number_test_builtin_call(Eval* e, Str text, u32 first_arg, Value* out
         {"__builtin_islessgreater", LessGreater, 2},   {"__builtin_isunordered", Unordered, 2}, {"__builtin_abs", Abs, 1},
         {"__builtin_labs", Abs, 1},             {"__builtin_llabs", Abs, 1},
     };
+    static constexpr auto kLengths = name_lengths(kNamed);
     Named named = {};
     for (u32 i = 0; i < sizeof(kNamed) / sizeof(kNamed[0]) && named.test == None; ++i) {
-        if (str_eq(text, str_from_cstr(kNamed[i].name))) named = kNamed[i];
+        if (str_eq(text, Str{kNamed[i].name, kLengths.of[i]})) named = kNamed[i];
     }
     if (named.test == None) return 0;
     Value given[6] = {};
@@ -9088,7 +9089,7 @@ static int bit_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u32 de
         Op op;
         u8 width;
     };
-    static const Named kNamed[] = {
+    static constexpr Named kNamed[] = {
         {"popcount", Ones, 32},       {"popcountl", Ones, 32},       {"popcountll", Ones, 64},     {"clz", Leading, 32},
         {"clzl", Leading, 32},        {"clzll", Leading, 64},        {"ctz", Trailing, 32},        {"ctzl", Trailing, 32},
         {"ctzll", Trailing, 64},      {"ffs", FirstSet, 32},         {"ffsl", FirstSet, 32},       {"ffsll", FirstSet, 64},
@@ -9101,8 +9102,9 @@ static int bit_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u32 de
     };
     const Str stem = {text.data + 10, text.len - 10};
     const Named* named = nullptr;
-    for (const Named& one : kNamed) {
-        if (str_eq(stem, str_from_cstr(one.name))) named = &one;
+    static constexpr auto kLengths = name_lengths(kNamed);
+    for (u32 i = 0; i < sizeof(kNamed) / sizeof(kNamed[0]); ++i) {
+        if (str_eq(stem, Str{kNamed[i].name, kLengths.of[i]})) named = &kNamed[i];
     }
     if (named == nullptr) return 0;
     const u32 width = named->width;
@@ -9249,19 +9251,23 @@ static int place_call(Eval* e, const Node& callee, Value* out) {
     bool file = str_eq(text, str_lit("__builtin_FILE"));
     bool line = str_eq(text, str_lit("__builtin_LINE"));
     bool column = str_eq(text, str_lit("__builtin_COLUMN"));
+    const bool file_name = str_eq(text, str_lit("__builtin_FILE_NAME"));
+    file = file || file_name;
     if (!file && !line && !column) return 0;
     if (e->in_default_argument) return fail(e, Why::Constant) ? 1 : -1;
-    // (In what a macro expands to, where the macro is used: the nearest token before it that the
-    // file itself spells.)
-    u32 at = callee.tok;
-    for (u32 steps = 0; at > 0 && steps < 65536 && !(p->toks.data[at].flags & kPpFileLoc); ++steps) --at;
+    const u32 at = parse_token_use_end(p, callee.tok);
     Str name = {};
     u32 number = 0;
-    if (!pp_presumed(p->pp, p->toks.data[at].loc, &name, &number)) return fail(e, Why::Constant) ? 1 : -1;
-    if (column && !pp_column(p->pp, p->toks.data[at].loc, &number)) return fail(e, Why::Constant) ? 1 : -1;
+    if (!pp_presumed(p->pp, at, &name, &number)) return fail(e, Why::Constant) ? 1 : -1;
+    if (column && !pp_column(p->pp, at, &number)) return fail(e, Why::Constant) ? 1 : -1;
     if (!file) {
         *out = make_value(number, 32, true);
         return 1;
+    }
+    if (file_name) {
+        u64 from = name.len;
+        while (from != 0 && name.data[from - 1] != '/' && name.data[from - 1] != '\\') --from;
+        name = Str{name.data + from, name.len - from};
     }
     return string_of_text(e, name, out) || fail(e, Why::Constant) ? 1 : -1;
 }
@@ -9812,6 +9818,15 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 if (e->why == Why::Constant) e->why = saved == Why::None ? Why::Call : saved;
                 return false;
             }
+        }
+        // (In an instance, "f(a)" of a type the template's argument gives: the function its arguments' namespaces add is the one
+        // the instance's typing chose.)
+        u32 chosen = 0;
+        u32 chosen_inst = 0;
+        if (e->env.inst != 0 && found != 0 && (callee.extra == 0 || callee.extra == callee.tok) && call_node != 0 && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Namespace &&
+            operator_function(s, call_node, e->env, &chosen, &chosen_inst, nullptr) && chosen != 0 && p->decls.data[chosen].scope != p->decls.data[found].scope) {
+            found = chosen;
+            inst = chosen_inst;
         }
         // ("f()" naming a member function, in another of the same object's: that object.)
         if (found != 0 && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class && is_record_value(s, e->this_value)) {
@@ -12976,8 +12991,10 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             // unless another is known not to hold.
             bool undecided = false;
             Why undecided_why = Why::Constraint;
-            if (e->frame != nullptr || (s->emit_typer != nullptr && s->emit_typer->lambda_count != 0)) {
-                // (Or in a lambda being generated.)
+            const bool in_expansion = s->const_pack_at != 0 || (s->emit_typer != nullptr && s->emit_typer->pack_at != 0);
+            if (e->frame != nullptr || (s->emit_typer != nullptr && s->emit_typer->lambda_count != 0) || (n.ref != 0 && in_expansion)) {
+                // (Or in a lambda being generated, or with a parameter of its own inside an
+                // expansion, "requires (Types t)".)
                 // In a constexpr function's body, run for a call: as its typer judges it, with
                 // the requires-expression's parameters and the function's names in scope.
                 int holds = function_requires(s, node, e->env);

@@ -236,6 +236,12 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc);
 // and that pass this are one template, or the call would be ambiguous.
 bool function_template_again(Sema* s, u32 a, u32 b);
 int template_hides_brought(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst);
+// Whether conversion function template `own` of a class hides `brought`, one of its base's.
+bool conversion_template_hides(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst);
+// Which of two conversion function templates is the more specialized, by what they convert to: -1 `a`, 1 `b`, 0 neither.
+int conversion_template_order(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst);
+// Whether a conversion function template converts to its own parameter, "operator T", "operator const T&": T takes any qualifiers.
+bool converts_to_any(Sema* s, u32 tmpl, u32 inst);
 // Whether two functions, or two function templates, certainly take parameters of the same types, whatever they return and whatever object
 // they are called on.
 bool takes_alike(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst);
@@ -309,6 +315,9 @@ bool find_base_packs(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u3
 // Makes element `index` of each of those packs what the pack's name stands for, until pack_end.
 void pack_begin(Sema* s, const u32* packs, u32 found, Env env, u32 index);
 void pack_end(Sema* s, u32 found);
+// For a lambda written in "pattern..." whose body is generated later, where the expansion is not:
+// binds the template packs it names to element `index` of them. How many, for pack_end.
+u32 element_packs_begin(Sema* s, u32 lambda, Env env, u32 index);
 // Whether each of `packs` is bound to arguments that end with another pack's expansion, "X..." given to an alias's "A...", and to as many
 // before it (*leading). forwarded_begin then has each stand for that expansion's pattern, until pack_end.
 bool packs_forwarded(Sema* s, const u32* packs, u32 found, Env env, u32* leading);
@@ -565,6 +574,8 @@ bool decl_value_any(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
 bool decl_floating(Sema* s, u32 decl, u32 inst, double* out);
 // The member `name` of the class `cls`: its declaration and the instance it is in.
 bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst);
+// std::source_location::__impl, which "__builtin_source_location()" points to; 0 if not declared.
+QualType std_source_location_impl(Sema* s);
 // For class type `self`: *declares if it declares an operator= of its own, and *can_move if it
 // declares no copy constructor, move constructor or destructor, which is when a class that
 // declares no operator= is given one that moves. False if the class cannot be read.
@@ -723,6 +734,7 @@ Str unnamed_enum_variable_name(Sema* s, u32 cls);
 // Sema::type_lists, and how many.
 // Whether the lambda at `node` names a pack that an expansion around it would step.
 bool lambda_names_unexpanded_pack(Sema* s, u32 node);
+u32 lambda_unexpanded_packs(Sema* s, u32 node, u32* packs, u32 cap);  // those packs, up to `cap` (8 at most)
 // The pack an init-capture pack "[...x = a]" or "[...x = a * 2]" steps with; else `decl`.
 u32 made_pack_source(Sema* s, u32 decl);
 bool lambda_pack(const Typer* t, u32 decl, u32* types, u32* count);
@@ -1222,6 +1234,7 @@ bool expr_says_lifetimebound(Sema* s, u32 decl);
 bool expr_param_says_lifetimebound(Sema* s, u32 decl, u32 index);
 bool expr_says_noreturn(Sema* s, u32 decl);
 bool expr_owner_class(Sema* s, u32 decl);
+bool expr_says_weak(Sema* s, u32 decl);
 // Whether the call at `node` names an allocation function by "operator new" and the like with no
 // declaration in sight, or none that takes these arguments: one every translation unit has.
 bool body_implicit_allocation(Typer* t, u32 node);

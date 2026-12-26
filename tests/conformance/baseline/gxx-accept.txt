@@ -576,6 +576,7 @@ cpp0x/decltype57.C
 cpp0x/decltype58.C
 cpp0x/decltype59.C
 cpp0x/decltype6.C
+cpp0x/decltype60.C
 cpp0x/decltype61.C
 cpp0x/decltype62.C
 cpp0x/decltype69.C
@@ -776,6 +777,7 @@ cpp0x/initlist-new1.C
 cpp0x/initlist-new2.C
 cpp0x/initlist-new3.C
 cpp0x/initlist-new5.C
+cpp0x/initlist-overload1.C
 cpp0x/initlist-pmf1.C
 cpp0x/initlist-postfix-open-square.C
 cpp0x/initlist-protected.C
@@ -860,6 +862,7 @@ cpp0x/lambda/lambda-const9.C
 cpp0x/lambda/lambda-constexpr1.C
 cpp0x/lambda/lambda-constexpr2.C
 cpp0x/lambda/lambda-conv10.C
+cpp0x/lambda/lambda-conv12.C
 cpp0x/lambda/lambda-conv14.C
 cpp0x/lambda/lambda-conv3.C
 cpp0x/lambda/lambda-conv4.C
@@ -877,6 +880,7 @@ cpp0x/lambda/lambda-defarg4.C
 cpp0x/lambda/lambda-defarg5.C
 cpp0x/lambda/lambda-defarg6.C
 cpp0x/lambda/lambda-defarg7.C
+cpp0x/lambda/lambda-defarg8.C
 cpp0x/lambda/lambda-dependent1.C
 cpp0x/lambda/lambda-direct-init.C
 cpp0x/lambda/lambda-eh3.C
@@ -1021,6 +1025,7 @@ cpp0x/noexcept80.C
 cpp0x/noexcept84.C
 cpp0x/noexcept85.C
 cpp0x/noexcept86.C
+cpp0x/nolinkage1a.cc
 cpp0x/nondeduced1.C
 cpp0x/nondeduced2.C
 cpp0x/nondeduced3.C
@@ -1719,6 +1724,7 @@ cpp1y/lambda-generic-this4.C
 cpp1y/lambda-generic-this5.C
 cpp1y/lambda-generic-trailing1.C
 cpp1y/lambda-generic-uneval1.C
+cpp1y/lambda-generic-using1.C
 cpp1y/lambda-generic-variadic10.C
 cpp1y/lambda-generic-variadic11.C
 cpp1y/lambda-generic-variadic12.C
@@ -2059,6 +2065,7 @@ cpp1z/fold-lambda3.C
 cpp1z/fold-lambda4.C
 cpp1z/fold10.C
 cpp1z/fold11.C
+cpp1z/fold2.C
 cpp1z/fold4.C
 cpp1z/fold7.C
 cpp1z/fold8.C
@@ -2117,6 +2124,7 @@ cpp1z/noexcept-type22.C
 cpp1z/noexcept-type24.C
 cpp1z/noexcept-type25.C
 cpp1z/noexcept-type26.C
+cpp1z/noexcept-type27.C
 cpp1z/noexcept-type5.C
 cpp1z/nontype-auto1.C
 cpp1z/nontype-auto10.C
@@ -2221,6 +2229,7 @@ cpp2a/array-conv12.C
 cpp2a/array-conv13.C
 cpp2a/array-conv14.C
 cpp2a/array-conv16.C
+cpp2a/array-conv2.C
 cpp2a/attr-likely4.C
 cpp2a/attr-likely5.C
 cpp2a/attr-likely6.C
@@ -2308,6 +2317,7 @@ cpp2a/concepts-pr67147.C
 cpp2a/concepts-pr67692.C
 cpp2a/concepts-pr68434.C
 cpp2a/concepts-pr68683.C
+cpp2a/concepts-pr68828.C
 cpp2a/concepts-pr71368.C
 cpp2a/concepts-pr71385.C
 cpp2a/concepts-pr71965.C
@@ -2432,6 +2442,7 @@ cpp2a/constexpr-new18.C
 cpp2a/constexpr-new19.C
 cpp2a/constexpr-new20.C
 cpp2a/constexpr-new21.C
+cpp2a/constexpr-new22.C
 cpp2a/constexpr-new5.C
 cpp2a/constexpr-new6.C
 cpp2a/constexpr-try4.C
@@ -2505,6 +2516,7 @@ cpp2a/lambda-pack-init3.C
 cpp2a/lambda-pack-init6.C
 cpp2a/lambda-requires1.C
 cpp2a/lambda-targ1.C
+cpp2a/lambda-targ2.C
 cpp2a/lambda-targ2a.C
 cpp2a/lambda-targ3.C
 cpp2a/lambda-targ4.C
@@ -2515,6 +2527,7 @@ cpp2a/lambda-uneval10.C
 cpp2a/lambda-uneval11.C
 cpp2a/lambda-uneval13.C
 cpp2a/lambda-uneval15.C
+cpp2a/lambda-uneval17.C
 cpp2a/lambda-uneval4.C
 cpp2a/lambda-uneval7.C
 cpp2a/lambda-uneval8.C
@@ -2617,6 +2630,7 @@ cpp2a/spaceship-sfinae1.C
 cpp2a/spaceship-synth11.C
 cpp2a/spaceship-union1.C
 cpp2a/srcloc14.C
+cpp2a/srcloc19.C
 cpp2a/typename11.C
 cpp2a/typename12.C
 cpp2a/typename13.C
@@ -3348,6 +3362,7 @@ lookup/using50.C
 lookup/using52.C
 lookup/using54.C
 lookup/using56.C
+lookup/using57.C
 lookup/using60.C
 lookup/using62.C
 lookup/using63.C
@@ -3398,6 +3413,7 @@ overload/rvalue2.C
 overload/rvalue3.C
 overload/scope1.C
 overload/template1.C
+overload/template6.C
 overload/using1.C
 overload/virtual1.C
 parse/access1.C
@@ -4043,6 +4059,7 @@ template/member7.C
 template/member8.C
 template/member9.C
 template/memclass2.C
+template/memclass3.C
 template/memclass4.C
 template/memclass5.C
 template/memfriend1.C
@@ -4075,6 +4092,7 @@ template/non-const1.C
 template/non-deducible1.C
 template/non-dependent11.C
 template/non-dependent12.C
+template/non-dependent14.C
 template/non-dependent15.C
 template/non-dependent16.C
 template/non-dependent16a.C
@@ -4464,10 +4482,12 @@ template/warn1.C
 template/wrap1.C
 tls/thread_local13-aux.cc
 tls/thread_local14-aux.cc
+torture/20070621-1.C
 torture/20080625-1.C
 torture/20090329-1.C
 torture/20090706-1.C
 torture/20120420-1.C
+torture/20121105-1.C
 torture/PR58294.C
 torture/init-list1.C
 torture/ipa-cp-1.C
@@ -4523,6 +4543,7 @@ torture/pr40460.C
 torture/pr40492.C
 torture/pr40991.C
 torture/pr41144.C
+torture/pr41183.C
 torture/pr41257-2.C
 torture/pr41257.C
 torture/pr41273.C
@@ -4581,6 +4602,7 @@ torture/pr53693.C
 torture/pr53752.C
 torture/pr54563.C
 torture/pr54647.C
+torture/pr54735.C
 torture/pr54902.C
 torture/pr55260-2.C
 torture/pr55355.C

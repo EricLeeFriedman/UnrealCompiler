@@ -32,7 +32,7 @@ void t7(S& s) { s.m(1, 0); s.m(1, (char*)0); }  // error
 struct A { A(int); }; struct B { B(int); }; int b4(A); int b4(B); int b4(const A&, int);
 void t8() { b4(1); }  // error
 struct C : A { C(int); }; int b5(A); int b5(C);
-void t9() { b5(1); }
+void t9() { b5(1); }  // error
 struct D : A { operator int(); operator C(); };
 int b6(C); int b6(int*); int b6(char);
 void t10(D d) { b6(d); }  // error

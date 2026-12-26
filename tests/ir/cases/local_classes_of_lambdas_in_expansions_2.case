@@ -1,0 +1,30 @@
+// The same with virtual functions, static locals, value packs, lambdas in lambdas, and a class that leaves its lambda.
+int total = 0;
+struct Shape { virtual int area() const = 0; virtual ~Shape() {} };
+template <class... X> struct Count { static constexpr int value = sizeof...(X); };
+template <class... T> int a(T... t) { return (0 + ... + [&] { struct L { T v; int n() { return sizeof...(T) * 10 + Count<T..., T>::value; } }; return L{t}.n() + int(sizeof(L)); }()); }
+template <int... N> int b() { return (0 + ... + [] { struct L { int d[N]; int get() { return N; } }; return L{}.get() * int(sizeof(L)); }()); }
+template <int... N> int b2() { int r = 0; ([&] { enum E { first = N, second }; enum class K : char { x = N }; r = r * 10 + second + int(K::x); }(), ...); return r; }
+template <class... T> int sum(T... t) { return (0 + ... + int(t.v)); }
+template <class... T> int c(T... t) { return sum([&] { struct L { T v; }; return L{t}; }()...); }
+template <class... T> struct D { template <class... U> static int d(U... u) { return (0 + ... + [&] { struct L { T x; U y; int get() const { return int(x) * 10 + int(y); } }; return L{T(sizeof(T)), u}.get(); }()); } };
+template <class... T> int e(T... t) { int r = 0; ([&] { struct S : Shape { T v; S(T x) : v(x) {} int area() const override { return int(v * 2); } ~S() { total += sizeof(T); } }; S s(t); const Shape& q = s; r += q.area(); }(), ...); return r; }
+template <class... T> int f(T... t) { int r = 0; ([&] { [&] { struct L { T v; int n = [] { return int(sizeof(T)); }(); }; L l{t}; r = r * 10 + l.n; }(); }(), ...); return r; }
+template <class... T> int g(T... t) { int r = 0; ([&](auto k) { struct L { T v; decltype(k) w; static int s() { return sizeof(L); } }; r = r * 100 + L::s(); L l{t, k}; r += l.v == t; }('c'), ...); return r; }
+template <class... T> int h(T... t) { return (0 + ... + [&] { struct L { static int& counter() { static int n = sizeof(T); return n; } }; L::counter() += 1; return L::counter(); }()); }
+template <class... T> int i(T... t) { int r = 0; ([&] { struct L { T v; bool operator==(const L& o) const { return v == o.v; } }; L one{t}, two{t}; L* p = &one; const L l[2] = {one, two}; r += (*p == two) + (l[1] == one) + (sizeof(l) == 2 * sizeof(T)); }(), ...); return r; }
+template <class... T> int j(T... t) { int r = 0; ([&] { using U = T; struct L { U v; }; L l; l.v = t; auto [x] = l; r = r * 10 + sizeof(x); }(), ...); return r; }
+int run() {
+    if (a(1, 'a', 2.0) != 3 * 34 + 4 + 1 + 8) return 1;
+    if (b<1, 2, 3>() != 4 + 16 + 36) return 2;
+    if (b2<1, 2>() != 35) return 3;
+    if (c(1, 'a', 2.0) != 100) return 4;
+    if (D<int, char, long long>::d('a', 2, 3.0) != 40 + 97 + 10 + 2 + 80 + 3) return 5;
+    if (e(1, 2.0f, 3.0) != 12 || total != 16) return 6;
+    if (f(1, 'a', 2.0) != 418) return 7;
+    if (g(1, 'a', 2.0) != 90317) return 8;
+    if (h(1, 'a', 2.0) != 5 + 2 + 9) return 9;
+    if (i(1, 'a', 2.0) != 9) return 10;
+    if (j(1, 'a', 2.0) != 418) return 11;
+    return 0;
+}

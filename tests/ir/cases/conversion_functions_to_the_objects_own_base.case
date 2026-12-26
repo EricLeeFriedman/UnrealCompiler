@@ -1,0 +1,26 @@
+// A conversion function to the class itself or to a base of it is never used: the object is taken by the constructor that fits it best.
+int called = 0;
+struct B { int how; B() : how(0) {} B(const B&) : how(1) {} template <class T> B(T&&) : how(2) {} };
+struct E : B { operator B&() { called = 1; return *this; } };
+struct C : B { operator B() const { called = 1; return *this; } };
+struct P { int how; P() : how(0) {} P(const P&) : how(1) {} P(P&&) : how(2) {} };
+struct Q : P { operator P&() { called = 1; return *this; } operator const P&() const { called = 1; return *this; } };
+int by(B b) { return b.how; }
+int bp(P b) { return b.how; }
+int ref(const B& b) { return b.how; }
+B give(E& e) { return e; }
+int run() {
+    E e; const E ce; C c; const C cc; Q q; const Q cq;
+    B b = e; if (b.how != 2) return 1;
+    if (by(e) != 2) return 2;
+    B b1(e); if (b1.how != 2) return 3;
+    B b2{e}; if (b2.how != 2) return 4;
+    if (by(ce) != 2 || by(E()) != 2 || by(c) != 2 || by(cc) != 2) return 5;
+    if (bp(q) != 1 || bp(cq) != 1 || bp(Q()) != 2) return 6;
+    if (ref(e) != 0 || ref(ce) != 0 || ref(cc) != 0) return 7;
+    if (give(e).how != 2) return 8;
+    P p = static_cast<Q&&>(q); if (p.how != 2) return 9;
+    P l[2] = {q, Q()}; if (l[0].how != 1 || l[1].how != 2) return 10;
+    if (called != 0) return 11;
+    return 0;
+}

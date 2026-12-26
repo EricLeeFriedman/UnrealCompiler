@@ -1,0 +1,113 @@
+// A built-in operator, through a conversion function, beside operator functions that are worse or take nothing; and whether an operand that
+// converts in two ways makes a requirement hold.
+template <class T> T&& make() noexcept;
+enum Kind { kFirst, kSecond };
+int called = 0;
+
+struct Both {
+    operator Kind() const { called += 1; return kSecond; }
+    operator double() { called += 100; return 5; }
+};
+struct Single {
+    operator Kind() const { called += 1; return kSecond; }
+};
+bool operator==(const int&, Kind) { called += 1000; return false; }
+bool operator!=(const long&, const Kind&) { called += 10000; return false; }
+
+namespace apart {
+struct Single {
+    operator Kind() const { called += 1; return kSecond; }
+};
+bool operator==(const int&, Kind) { called += 1000; return false; }
+bool equal(Kind k, Single& s) { return k == s; }
+bool unequal(Kind k, Single& s) { return k != s; }
+}
+
+struct Index {
+    int at;
+    operator int() { called += 7; return at; }
+    operator bool() const { called += 1; return at != 0; }
+    bool operator[](const Index&) const { called += 1000; return true; }
+};
+struct Pointer {
+    int* to;
+    operator int*() & { called += 1; return to; }
+    operator bool() const { called += 100; return true; }
+    template <class U> bool operator[](U*) const { called += 1000; return true; }
+};
+
+struct Tied {
+    operator Kind() const { return kFirst; }
+    operator double() const { return 0; }
+    bool operator=(bool) const { return true; }
+    bool operator+=(bool) const { return true; }
+};
+template <class X, class Y> int assigns() {
+    if constexpr (requires { make<X>() = make<Y>(); }) return 1;
+    else return 0;
+}
+template <class X, class Y> int adds() {
+    if constexpr (requires { make<X>() += make<Y>(); }) return 1;
+    else return 0;
+}
+template <class X, class Y> int indexes() {
+    if constexpr (requires { make<X>()[make<Y>()]; }) return 1;
+    else return 0;
+}
+template <class X, class Y> int equals() {
+    if constexpr (requires { make<X>() == make<Y>(); }) return 1;
+    else return 0;
+}
+
+// Compared with a pointer by a function, which no built-in operator does.
+enum Mark { kMark };
+bool operator==(Mark&&, int*&) { called += 1; return true; }
+
+// "number += text": the class converts to a pointer alone, which no built-in "+=" adds to a number, so the number becomes a Text.
+struct Text {
+    Text(int) {}
+    operator const char*() const { called += 100; return "x"; }
+    friend bool operator+=(Text&&, const bool& b) { called += 1; return b; }
+};
+
+int run() {
+    Both both;
+    Single single;
+    apart::Single other;
+    if (!(kFirst != both) || called != 1) return 1;
+    if (!(kSecond == both) || called != 2) return 2;
+    if (kSecond != single || called != 3) return 3;
+    if (!(kSecond == single) || called != 4) return 4;
+    if (!apart::equal(kSecond, other) || called != 5) return 5;
+    if (apart::unequal(kSecond, other) || called != 6) return 6;
+
+    int values[3] = {10, 11, 12};
+    int* p = values;
+    const Index one = {1};
+    Index two = {2};
+    Pointer pointer = {values};
+    called = 0;
+    if (one[p] != 11 || called != 1) return 7;
+    if (p[one] != 11 || called != 2) return 8;
+    if (two[p] != 12 || called != 9) return 9;
+    if (pointer[kSecond] != 11 || called != 10) return 10;
+    if (pointer[2] != 12 || called != 11) return 11;
+    if (&pointer[kFirst] != values || called != 12) return 12;
+
+    if (assigns<const Tied&, const Tied&>() != 0) return 13;
+    if (assigns<const Tied&, bool>() != 1) return 14;
+    if (adds<const Tied&, const Tied&>() != 0) return 15;
+    if (indexes<const Index&, int*&>() != 1) return 16;
+    if (indexes<Pointer&, Kind>() != 1) return 17;
+    if (indexes<const Pointer&, Kind>() != 0) return 18;
+
+    if (equals<Mark, int*&>() != 1) return 19;
+    if (equals<Mark&, int*&>() != 0) return 20;
+    if (equals<Kind, int*&>() != 0) return 21;
+    called = 0;
+    if (!(Mark(kMark) == p) || called != 1) return 22;
+    int number = 3;
+    const Text text(1);
+    if (!(number += text) || called != 102 || number != 3) return 23;
+    return 0;
+}

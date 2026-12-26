@@ -9583,9 +9583,11 @@ static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr
                 if (floating) { ok = false; break; }
                 // (The rank of the integer after the promotions: int, long or long long.)
                 u32 rank = b == Builtin::Long || b == Builtin::ULong ? 1 : b == Builtin::LongLong || b == Builtin::ULongLong ? 2 : b == Builtin::Int128 || b == Builtin::UInt128 ? 3 : 0;
-                // (A bit-field of no more bits than an int has is promoted to one, whatever its type.)
-                if (arg_types[v.arg].bit_width != 0 && arg_types[v.arg].bit_width <= 33) rank = 0;
-                if (v.length == 0 || v.length == 1 || v.length == 2) ok = rank == 0;
+                // (A bit-field of no more bits than an int has is promoted to one, whatever its type. In C++ clang takes one as its
+                // own type too.)
+                const bool to_int = arg_types[v.arg].bit_width != 0 && arg_types[v.arg].bit_width <= 33;
+                if (to_int && p->lang_c) rank = 0;
+                if (v.length == 0 || v.length == 1 || v.length == 2) ok = rank == 0 || to_int;
                 else if (v.length == 3) ok = rank == 1;
                 else if (v.length == 4) ok = rank == 2;
                 break;

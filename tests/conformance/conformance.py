@@ -796,7 +796,7 @@ OTHER_ABI = {
     "SemaCXX/funcdname.cpp", "SemaCXX/has_unique_object_reps_member_ptr.cpp", "SemaCXX/has_unique_object_reps_no_unique_addr.cpp", "SemaCXX/vtordisp-mode.cpp",
 }
 
-# clang's tests that are not counted for another reason, each with it.
+# clang's tests that are not counted as valid programs for another reason, each with it. (Their expected errors still are looked at.)
 NOT_COUNTED = {
     "Parser/if-scope-c90.c": "needs -std=c90, a mode clang-cl does not have",
     # "__assume(a != 0)" with no semicolon under _MSC_VER: clang-cl says "expected ';' after expression".
@@ -872,8 +872,6 @@ def compiles_as_cxx(run, path):
 def run_verify_test(args, relative):
     if relative in OTHER_ABI:
         return "not-counted", "clang rejects it for Windows"
-    if relative in NOT_COUNTED:
-        return "not-counted", NOT_COUNTED[relative]
     path = os.path.join(args.cache, CLANG_TEST, relative)
     text = open(path, encoding="utf-8", errors="replace").read()
     runs = [r for r in run_lines(text) if "%clang_cc1" in r and "-verify" in r and "|" not in r and not r.strip().startswith("not ")]

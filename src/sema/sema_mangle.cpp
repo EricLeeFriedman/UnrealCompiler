@@ -84,11 +84,13 @@ Str unnamed_type_name(Sema* s, u32 cls, u32 inst) {
     const u32 own = tag_key(s, cls);
     for (u32 x = d.next, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].next, ++steps) {
         const Decl& xd = p->decls.data[x];
-        // (Or a typedef of a pointer to it, "typedef struct { ... } *BP;".)
+        // (Or a typedef of a pointer to it, "typedef struct { ... } *BP;". Not of an array: below.)
         if (xd.kind != DeclKind::Field && xd.kind != DeclKind::Var && xd.kind != DeclKind::Typedef) continue;
         if (xd.name == 0 || xd.name >= kNameSpecial) continue;
         QualType type = decl_type(s, x, local ? inst : 0);
         if (type == 0 || is_unresolved(s, type)) continue;
+        // (A typedef of an array of it names nothing: a variable declared after does.)
+        if (xd.kind == DeclKind::Typedef && canonical_type(s, type).kind != TypeKind::Pointer) continue;
         // (Of it, or an array of it or a pointer to it: "struct { ... } Table[4];".)
         Type tc = canonical_type(s, type);
         while (tc.kind == TypeKind::Array || tc.kind == TypeKind::Pointer) tc = canonical_type(s, tc.a);

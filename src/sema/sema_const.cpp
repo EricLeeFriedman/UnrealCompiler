@@ -12795,8 +12795,10 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
 // whole object is of, which a value does not say: such a cast is made when the program runs.
 static bool casts_up(Eval* e, u32 operand, QualType type, u32 depth) {
     Sema* s = e->s;
-    const QualType given = expression_type(e, operand, depth + 1);
-    if (given == 0 || is_unresolved(s, given)) return false;
+    QualType given = expression_type(e, operand, depth + 1);
+    bool invalid = false;
+    if (given == 0) given = unevaluated_type(s, operand, e->env, &invalid);
+    if (given == 0 || invalid || is_unresolved(s, given)) return false;
     const auto pointee = [s](QualType of) {
         Type c = canonical_type(s, of);
         if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, c.a);

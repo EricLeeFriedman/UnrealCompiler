@@ -13999,6 +13999,16 @@ bool variable_with_bound_elsewhere(const Parser* p, u32 node) {
     return decl != 0 && p->decls.data[decl].kind == DeclKind::Var;
 }
 
+// Whether the type is a class that two partial specializations define equally well: it is never complete.
+static bool ambiguous_class(Sema* s, QualType type) {
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    return c.kind == TypeKind::Record && c.d != 0 && class_pattern(s, c.a, c.d, &def, &env, &why) && (s->insts.data[c.d].flags & kInstAmbiguous) != 0;
+}
+
 bool type_has_no_size(Sema* s, QualType type, bool align) {
     if (type == 0 || is_unresolved(s, type)) return false;
     Type c = canonical_type(s, type);
@@ -18946,7 +18956,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 if (of != 0 && !is_unresolved(s, of) && typed_for_code(t)) report_ambiguous_class(s, canonical_type(s, of), n.tok);
                 const bool no_size = !p->lang_c && type_has_no_size(s, of, n.kind == NodeKind::Alignof);
                 if (no_size && as_written(t) && !never_defined_class(s, of)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
-                if ((no_size && t->judging) || (of != 0 && is_unresolved(s, of) && unresolved_why(s, of) == Why::Substitution)) {
+                if (((no_size || ambiguous_class(s, of)) && t->judging) || (of != 0 && is_unresolved(s, of) && unresolved_why(s, of) == Why::Substitution)) {
                     t->invalid = true;
                     return unknown();
                 }
@@ -20410,6 +20420,28 @@ static bool copied_here(Typer* t, QualType type, const Expr& from) {
     return made != 0;
 }
 
+// Whether the expression at `node` is "x.f" or "p->f" of a member function f, which can only be called.
+static bool names_member_function(Typer* t, u32 node) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    const Node n = p->nodes.data[node];
+    const PpToken& word = tok_at(s, n.tok);
+    if (n.kind != NodeKind::Member || n.first == 0 || word.kind != Tok::Identifier || word.reserved != 0) return false;
+    const Expr object = type_expr(t, n.first, 0);
+    if (object.type == 0 || is_unresolved(s, object.type)) return false;
+    Type c = canonical_type(s, object.type);
+    if (n.op == static_cast<u16>(Tok::Arrow)) {
+        if (c.kind != TypeKind::Pointer) return false;
+        c = canonical_type(s, c.a);
+    }
+    u32 found = 0;
+    u32 inst = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || lookup_in_class(s, c.a, c.d, word.ident, &found, &inst, &why, 0) != Found::Yes) return false;
+    return p->decls.data[found].kind == DeclKind::Function || p->decls.data[found].kind == DeclKind::FunctionTemplate;
+}
+
 int expr_valid(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -20535,6 +20567,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             // "x.m" and "p->m": the object first; then a member of that name, which a class
             // certainly lacks if neither it nor a base declares one.
             if (n.first == 0) return -1;
+            if (names_member_function(t, n.first)) return 0;
             int object_ok = expr_valid(t, n.first, depth + 1);
             if (object_ok <= 0) return object_ok;
             Expr e = type_expr(t, node, 0);
@@ -26472,7 +26505,14 @@ static QualType deduce_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualT
             // (A data member, "return InValue.X;": its declared type.)
             return declared_type_of_name(&t, p->nodes.data[value]);
         }
-        if (e.category == kLvalue) return type_reference(s, type, false);
+        if (e.category == kLvalue) {
+            // ("return (x);" of a variable of the function's own: C++23 has it an rvalue. The standard compiled for is not known here.)
+            u32 inner = value;
+            while (p->nodes.data[inner].kind == NodeKind::Paren && p->nodes.data[inner].first != 0) inner = p->nodes.data[inner].first;
+            const u32 named = p->nodes.data[inner].kind == NodeKind::Name ? p->nodes.data[inner].ref : 0;
+            if (named != 0 && ((p->decls.data[named].flags & kDeclLocal) || p->decls.data[named].kind == DeclKind::Param)) s->unsure = true;
+            return type_reference(s, type, false);
+        }
         if (e.category != kPrvalue) return type_reference(s, type, true);
         return c.kind == TypeKind::Record ? type : type & ~kQualMask;
     }
@@ -30713,6 +30753,18 @@ static bool in_generic_lambda(Sema* s, u32 scope) {
     return false;
 }
 
+// Whether class `cls` holds a class with a default member initializer, which is not made by default until `cls` is complete: a
+// static_assert between its members is told what holds there, and the answers here are those of after it.
+static bool holds_initialized_class(const Parser* p, u32 cls) {
+    for (u32 c = p->decls.data[cls].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind != DeclKind::Class) continue;
+        for (u32 f = p->decls.data[c].first_child; f != 0; f = p->decls.data[f].next) {
+            if (p->decls.data[f].kind == DeclKind::Field && p->decls.data[f].init != 0) return true;
+        }
+    }
+    return false;
+}
+
 // `written_here`: in a file that is checked for all mistakes.
 static void check_static_assert(Sema* s, const StaticAssertNote& note, bool written_here) {
     const Parser* p = s->p;
@@ -30759,6 +30811,7 @@ static void check_static_assert(Sema* s, const StaticAssertNote& note, bool writ
     Value v = {};
     Why why = Why::None;
     if (!p->lang_c && (names_something(p, note.node, 0) || written_by_hand(s, note.node, 0)) && (!s->unsure || plainly_valued(s, note.node, t.env, 0)) && eval_truth_node(s, note.node, t.env, &v, &why) && v.object == 0 && v.bits == 0 &&
+        (p->decls.data[owner].kind != DeclKind::Class || !holds_initialized_class(p, owner) || plainly_valued(s, note.node, t.env, 0)) &&
         (s->trivial_asked.count == 0 || plainly_valued(s, note.node, t.env, 0) || !unusual_copies_asked(s))) {
         sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::StaticAssertFailed);
     }

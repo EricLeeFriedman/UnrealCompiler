@@ -1,0 +1,29 @@
+struct B { virtual void baz() {} int b = 1; };
+struct B2 { virtual void baz2() {} int b2 = 2; };
+struct D : B, B2 { int d = 3; };
+constexpr int down() {
+  B b;
+  B* b1 = &b;
+  if (D* p = dynamic_cast<D*>(b1)) return 1;
+  D d;
+  B2* b2 = &d;
+  if (D* p = dynamic_cast<D*>(b2)) return p->d;
+  return 0;
+}
+constexpr int across() {
+  D d;
+  B* b = &d;
+  if (B2* p = dynamic_cast<B2*>(b)) return p->b2;
+  return 0;
+}
+constexpr int up() {
+  D d;
+  B2& b = dynamic_cast<B2&>(d);
+  return b.b2 + dynamic_cast<B*>(&d)->b * 10;
+}
+constexpr int v = down();
+constexpr int w = across();
+constexpr int x = up();
+constexpr bool known(int n) { return __builtin_constant_p(n); }
+constexpr bool k = known(4);
+int run() { return v + w * 10 + x * 100 + k * 1000000; }

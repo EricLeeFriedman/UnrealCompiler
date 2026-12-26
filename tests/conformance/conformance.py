@@ -784,10 +784,11 @@ def compiles_nothing(text, skipped):
 OTHER_HOST = re.compile(r"REQUIRES:.*\bsystem-(?!windows|linux)\w+")
 
 # clang's tests that clang itself rejects for x86_64-pc-windows-msvc, whatever they are tested for: a bit-field wider than its type, or
-# an operator new whose size is an unsigned int or long and not the target's size_t.
+# an operator new whose size is an unsigned int or long and not the target's size_t, or sizes and names of 32-bit Windows or of Linux.
 OTHER_ABI = {
     "CodeGenCXX/bitfield-layout.cpp", "CodeGenCXX/no-unique-address.cpp", "CodeGenCXX/pr54845.cpp", "CodeGenCoroutines/coro-alloc.cpp",
     "CodeGenCXX/DynArrayInit.cpp", "SemaCXX/warn-new-overaligned-2.cpp", "SemaCXX/warn-new-overaligned-3.cpp",
+    "SemaCXX/funcdname.cpp", "SemaCXX/has_unique_object_reps_member_ptr.cpp", "SemaCXX/has_unique_object_reps_no_unique_addr.cpp", "SemaCXX/vtordisp-mode.cpp",
 }
 
 # (What a RUN line asks for that we do not have: another language or target, Apple's blocks and clang's other

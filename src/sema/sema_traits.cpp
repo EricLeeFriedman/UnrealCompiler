@@ -1330,6 +1330,7 @@ static i64 record_unique_bits(Sema* s, QualType type, const Type& c, Why* why, u
         }
         bool is_bit_field = false;
         u32 width = field_bit_width(s, field, layout->inst, &is_bit_field);
+        if (is_bit_field && fd.name == 0) continue;  // (padding)
         if (is_bit_field) {
             // (One wider than its type: the rest is padding.)
             const Type bc = canonical_type(s, decl_type(s, field, layout->inst));
@@ -6166,6 +6167,7 @@ static bool unusual_copies(Sema* s, Entity cls, u32 depth) {
         const u32 kind = d.name == kNameConstructor ? 0 : 1;
         if (d.kind == DeclKind::FunctionTemplate) templates[kind] = true;
         if (d.kind != DeclKind::Function) continue;
+        if (has_explicit_object_param(p, c)) return true;
         const Type ft = canonical_type(s, decl_type(s, c, env));
         if (ft.kind != TypeKind::Function || ft.c == 0) continue;
         const Type first = canonical_type(s, s->type_lists.data[ft.b]);

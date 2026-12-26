@@ -1258,6 +1258,10 @@ QualType string_literal_type(Sema* s, u32 node);
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
 // Whether a declaration of the member function `decl` says [[clang::lifetimebound]] of its object.
 bool expr_says_lifetimebound(Sema* s, u32 decl);
+// Whether a declaration of the function says "__attribute__((overloadable))".
+bool expr_says_overloadable(Sema* s, u32 decl);
+// Whether a parameter of the union `to` takes a value of a member's type ("transparent_union").
+bool union_takes_member(Sema* s, QualType to);
 bool expr_param_says_lifetimebound(Sema* s, u32 decl, u32 index);
 bool expr_says_noreturn(Sema* s, u32 decl);
 bool expr_owner_class(Sema* s, u32 decl);

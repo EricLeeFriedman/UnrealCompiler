@@ -28736,6 +28736,16 @@ static bool says_nodiscard(Sema* s, u32 decl, bool warn_too = true) {
     return false;
 }
 
+bool expr_says_overloadable(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    for (u32 d = decl, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
+        if (p->decls.data[d].kind != DeclKind::Function) continue;
+        const DeclSyntax* x = syntax_or_null(s, d);
+        if (x != nullptr && attribute_names(s, x->spec_first, x->decl_end, str_lit("overloadable"), str_lit("__overloadable__"))) return true;
+    }
+    return false;
+}
+
 bool expr_says_lifetimebound(Sema* s, u32 decl) {
     const Parser* p = s->p;
     for (u32 d = decl, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {

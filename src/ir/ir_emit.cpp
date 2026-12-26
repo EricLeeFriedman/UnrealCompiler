@@ -462,6 +462,17 @@ const u32 kMaxGotoLabels = 128;
 
 // The stacks of a function being generated whose entries are read only below their counts (in
 // Emit) and written in full when pushed: most of Emit's size, which emit_clear leaves as it is.
+// A statement expression being generated: what a jump out of it needs.
+inline constexpr u32 kMaxJumpedFrom = 16;
+struct JumpedFrom {
+    u32 block;
+    u32 clean;  // how many of clean_at were alive when it began
+    u32 temps;  // how many temporaries were then waiting
+    u32 loop_depth;
+    u32 continue_to;
+};
+UC_ASSERT_PLAIN_DATA(JumpedFrom);
+
 struct EmitStacks {
     u32 goto_chain[kMaxGotoLabels][16];        // for a label reached: the statements it is in, outermost first,
     u32 goto_chain_clean[kMaxGotoLabels][16];  //   with the objects alive where each began (Emit::goto_depth)
@@ -678,6 +689,9 @@ struct Emit {
     u32 variable_count;
     u32 temp_count;
     u32 temp_floor;  // the temporaries below this one wait for an expression the statements being generated are inside (a statement expression's)
+    JumpedFrom jumped[kMaxJumpedFrom];  // the statement expressions being generated, outermost first
+    u32 jumped_count;
+    u32 jumps_out_of;  // (set for destroy_down_to) how many of them, the innermost, the jump being made leaves
     u32 loop_clean[64];    // by loop or switch: how many of clean_at were alive when it began (a break leaves those)
     u32 continue_clean[64];  //   and how many when the loop a continue goes back to began
     // The catch handlers the code is in, innermost last: how many objects were alive when each
@@ -5719,13 +5733,47 @@ void params_destroyed_first_to_last(Emit* e, u32 from) {
     eh_mark(e);
 }
 
+// Ends the temporaries that wait for the expression the statement expression `jumped[k]` is in,
+// as a jump out of it does: the last made first. They stay listed: the expression goes on.
+static void destroy_waiting(Emit* e, u32 k) {
+    const u32 from = k != 0 ? e->jumped[k - 1].temps : 0;
+    for (u32 i = e->jumped[k].temps; i-- > from && e->why == nullptr;) {
+        const u8 part = e->stacks.temp_part[i];
+        if (part == kPartLasting) continue;
+        if (part != kPartNone || ending_throws(e->s, e->stacks.temp_type[i]) == 1) {
+            fail(e, "a jump out of a statement expression that leaves an object partly made");
+            return;
+        }
+        const Str flag = e->stacks.temp_flag[i];
+        if (flag.len == 0) {
+            destroy_object(e, e->stacks.temp_at[i], e->stacks.temp_type[i], 0);
+        } else if (!ends_with_nothing(e, i)) {
+            destroy_if_made(e, e->stacks.temp_at[i], e->stacks.temp_held[i], flag, e->stacks.temp_type[i]);
+        }
+    }
+}
+
+// A jump whose way out of a statement expression is not followed (a computed goto, "__leave",
+// "co_return"): refused where temporaries wait for the expression around one.
+static bool jump_passes_temporaries(Emit* e) {
+    if (e->jumped_count == 0 || e->jumped[e->jumped_count - 1].temps == 0) return false;
+    fail(e, "a jump of this kind out of a statement expression with temporaries waiting");
+    return true;
+}
+
 // Destroys the variables made since `down_to` of them were alive, last made first. They stay
 // listed: this is one way out of their block, and there may be others.
 void destroy_down_to(Emit* e, u32 down_to) {
     const u32 alive = e->clean_count;
     u32 handlers = e->handler_depth;
     const u32 regions = e->eh_region_count;
+    // (The temporaries that wait around a statement expression the jump leaves are ended after
+    // what was made inside it.)
+    u32 out_of = e->jumps_out_of;
+    u32 frame = e->jumped_count;
+    e->jumps_out_of = 0;
     for (u32 i = alive; i-- > down_to && e->why == nullptr;) {
+        for (; out_of != 0 && i < e->jumped[frame - 1].clean; --out_of) destroy_waiting(e, --frame);
         // (What a destructor throws of an object made before a try or a handler that is left goes on from around that.)
         while (!e->seh_personality && e->eh_region_count > 1 && i < e->eh_regions[e->eh_region_count - 1].base_clean) --e->eh_region_count;
         // (What was alive before a catch handler began is destroyed after the handler is left,
@@ -5773,6 +5821,7 @@ void destroy_down_to(Emit* e, u32 down_to) {
         }
         destroy_object(e, e->clean_at[i], e->clean_type[i], 0);
     }
+    for (; out_of != 0 && e->why == nullptr; --out_of) destroy_waiting(e, --frame);
     e->eh_leaving = false;
     e->eh_region_count = regions;
     if (e->clean_count != alive) {
@@ -5785,6 +5834,7 @@ void destroy_down_to(Emit* e, u32 down_to) {
 void leave(Emit* e) {
     if (e->why != nullptr || e->terminated) return;
     flush_temps(e);
+    e->jumps_out_of = e->jumped_count;
     destroy_down_to(e, 0);
 }
 
@@ -10413,7 +10463,7 @@ u64 pointee_size(Emit* e, QualType pointer) {
 Str pointer_add(Emit* e, Val pointer, Val index, bool negate) {
     u64 size = pointee_size(e, pointer.type);
     Str variable = {};
-    if (size == 0 && e->s->p->lang_c && canonical_type(e->s, pointer.type).kind == TypeKind::Pointer) {
+    if (size == 0 && canonical_type(e->s, pointer.type).kind == TypeKind::Pointer) {
         // (A pointer to a variable-length array, "int (*data)[width]": its size computed here.)
         variable = variable_bytes(e, canonical_type(e->s, pointer.type).a, 0);
         if (e->why != nullptr) return Str{};
@@ -20169,7 +20219,8 @@ void converted_into(Emit* e, u32 node, const Expr& source, QualType from, QualTy
 // GNU C's cast to a union, "(union U) x", and an argument given for a parameter of a
 // transparent union, "try(&i)" for "UNION U": the member of x's type given x, the rest zero.
 // (For a transparent union, a pointer to another type gives the first member that is a pointer.)
-// Whether it is made.
+// Whether it is made. (The caller asks union_takes_member for a parameter; a cast needs no
+// attribute.)
 static bool union_from_member(Emit* e, QualType type, u32 init, Str to) {
     Sema* s = e->s;
     Why why = Why::None;
@@ -20178,7 +20229,7 @@ static bool union_from_member(Emit* e, QualType type, u32 init, Str to) {
     Expr given = body_expr(&e->typer, init);
     if (layout == nullptr || !(layout->flags & kLayoutUnion) || given.type == 0) return false;
     QualType wanted = canonical(s, given.type) & ~kQualMask;
-    bool pointer = scalar_of(s, wanted).kind == kPointer || canonical_type(s, wanted).kind == TypeKind::Array;
+    bool pointer = scalar_of(s, wanted).kind == kPointer || canonical_type(s, wanted).kind == TypeKind::Array || given.is_null;
     u32 chosen = 0;
     QualType chosen_type = 0;
     for (u32 pass = 0; pass < 2 && chosen == 0; ++pass) {
@@ -20656,7 +20707,8 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
             return;
         }
     }
-    if (r.kind != Overload::Chosen && p->lang_c && init != 0 && union_from_member(e, type, init, to)) return;
+    // (Only an argument comes here, which converts only for a transparent union.)
+    if (r.kind != Overload::Chosen && p->lang_c && init != 0 && union_takes_member(s, type) && union_from_member(e, type, init, to)) return;
     if (r.kind != Overload::Chosen) {
         switch (r.why) {
             case kWhyTemplate: fail(e, "an object whose constructor is a template whose arguments are not deduced"); break;
@@ -21462,7 +21514,7 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
     }
     if (typed.type == 0 || canonical(s, typed.type & ~kQualMask) != canonical(s, type & ~kQualMask)) {
         // (C: an argument for a parameter of a transparent union.)
-        if (typed.type != 0 && s->p->lang_c && union_from_member(e, type, node, to)) return;
+        if (typed.type != 0 && s->p->lang_c && union_takes_member(s, type) && union_from_member(e, type, node, to)) return;
         fail(e, "an object made from something that is not one of its class");
         return;
     }
@@ -22040,15 +22092,24 @@ static Val statement_expr(Emit* e, u32 node) {
     e->scope_nodes[e->scope_depth] = block;
     e->scope_ids[e->scope_depth++] = ++e->scope_next;
     u32 around = debug_block_enter(e, block);
+    if (e->jumped_count == kMaxJumpedFrom) return fail(e, "statement expressions nested this deep");
+    JumpedFrom from = {};
+    from.block = block;
+    from.clean = alive;
+    from.temps = e->temp_count;
+    from.loop_depth = e->loop_depth;
+    from.continue_to = e->loop_depth != 0 ? e->continue_to[e->loop_depth - 1] : kNoLabel;
+    e->jumped[e->jumped_count++] = from;
     for (u32 child = p->nodes.data[block].first; child != 0 && child != last; child = p->nodes.data[child].next) statement(e, child);
     Val result = {};
     result.type = type_builtin(s, Builtin::Void);
     result.scalar = Scalar{kVoid, 0, false};
     bool kept = false;  // (whether `result` is a temporary to end with the expression it is in)
     Scalar sc = scalar_of(s, typed.type);
-    if (last != 0 && e->why == nullptr && e->terminated) {
-        fail(e, "a statement expression that leaves before its value");
-    } else if (last != 0 && e->why == nullptr && sc.kind != kNone && sc.kind != kVoid) {
+    // (One that always leaves before its value, "({ break; 1; })": the value, and what uses it,
+    // are generated where nothing arrives.)
+    if (last != 0 && e->why == nullptr) ensure_block(e);
+    if (last != 0 && e->why == nullptr && sc.kind != kNone && sc.kind != kVoid) {
         result = rvalue_for(e, last, typed.type);
     } else if (last != 0 && e->why == nullptr && sc.kind == kNone) {
         // (An object, "({ struct large t; t.x = 2; t; }).x": a copy of it, made before the
@@ -22094,6 +22155,7 @@ static Val statement_expr(Emit* e, u32 node) {
     }
     flush_temps(e);
     e->temp_floor = floor_was;
+    --e->jumped_count;
     --e->scope_depth;
     if (e->why != nullptr) return Val{};
     if (!e->terminated) destroy_down_to(e, alive);
@@ -22927,7 +22989,7 @@ static Val expr_here(Emit* e, u32 node) {
             u64 size = 0;
             u32 align = 0;
             Val counted = {};
-            if (p->lang_c && variable_array_size(e, operand.type, &counted)) return convert(e, counted, typed.type, false);
+            if (variable_array_size(e, operand.type, &counted)) return convert(e, counted, typed.type, false);
             if (operand.type == 0 || !sema_size_align(s, operand.type, &size, &align, &why)) return fail(e, "a sizeof with no value here");
             return constant(e, typed.type, size);
         }
@@ -24908,6 +24970,13 @@ void variable_array(Emit* e, u32 decl, QualType type) {
     }
     QualType element = c.a;
     u32 align = 0;
+    // (Its elements are not constructed or destroyed here: of a class with either to do, it is left.)
+    QualType innermost = element;
+    while (canonical_type(s, innermost).kind == TypeKind::Array) innermost = canonical_type(s, innermost).a;
+    if (canonical_type(s, innermost).kind == TypeKind::Record && (!default_does_nothing(e, innermost, 0) || needs_destruction(s, innermost, 0))) {
+        fail(e, "a variable-length array of a class with a constructor or a destructor");
+        return;
+    }
     if (!is_variable_array(s, type) || contains_variable_array(s, element)) {
         // "double work[x][y][z]": every bound is evaluated here, outermost first, and the whole is one allocation of
         // bytes (a subscript steps by the size of one element, variable_bytes, from the bounds kept here).
@@ -28191,7 +28260,14 @@ void statement_inner(Emit* e, u32 node) {
                 return;
             }
             // What was made inside the loop (or the switch) and is still alive ends here.
+            for (u32 i = e->jumped_count; i-- > 0;) {
+                const bool leaves = n.kind == NodeKind::Break ? e->jumped[i].loop_depth >= e->loop_depth
+                                                              : e->jumped[i].loop_depth != 0 && e->jumped[i].continue_to == e->continue_to[e->loop_depth - 1];
+                if (!leaves) break;
+                ++e->jumps_out_of;
+            }
             if (!e->terminated) destroy_down_to(e, n.kind == NodeKind::Break ? e->loop_clean[e->loop_depth - 1] : e->continue_clean[e->loop_depth - 1]);
+            e->jumps_out_of = 0;
             branch(e, n.kind == NodeKind::Break ? e->break_to[e->loop_depth - 1] : e->continue_to[e->loop_depth - 1]);
             return;
         case NodeKind::Switch: switch_statement(e, n); return;
@@ -28235,7 +28311,7 @@ void statement_inner(Emit* e, u32 node) {
             // enter a statement, or pass a declaration of an object with a destructor going
             // forward, is not followed.
             if (n.kind == NodeKind::Goto && n.op != 0) {
-                computed_goto(e, n.first);
+                if (!jump_passes_temporaries(e)) computed_goto(e, n.first);
                 return;
             }
             u32 name = p->toks.data[n.kind == NodeKind::Label ? n.tok : n.extra].ident;
@@ -28251,6 +28327,8 @@ void statement_inner(Emit* e, u32 node) {
                 e->goto_labels[at] = e->labels++;
                 ++e->goto_count;
             }
+            u32 out_of = 0;
+            while (n.kind == NodeKind::Goto && out_of < e->jumped_count && !has_label(p, e->jumped[e->jumped_count - 1 - out_of].block, name, 0)) ++out_of;
             u32 scope = e->scope_depth != 0 ? e->scope_ids[e->scope_depth - 1] : 0;
             // (Which of the objects alive was made last: the same one, and as many, is the same
             // objects.)
@@ -28291,7 +28369,9 @@ void statement_inner(Emit* e, u32 node) {
                     fail(e, "a goto into a statement");
                     return;
                 }
+                e->jumps_out_of = out_of;
                 if (!e->terminated) destroy_down_to(e, e->goto_clean[at]);
+                e->jumps_out_of = 0;
             } else {
                 // Forward out of statements to a label after them: what was declared in those
                 // statements ends here. (The statement the label is in is the innermost one
@@ -28310,12 +28390,16 @@ void statement_inner(Emit* e, u32 node) {
                 }
                 e->goto_clean[at] = alive;
                 e->goto_last[at] = alive_last;
+                e->jumps_out_of = out_of;
                 if (!e->terminated) destroy_down_to(e, alive);
+                e->jumps_out_of = 0;
             }
             if (!e->terminated) branch(e, e->goto_labels[at]);
             return;
         }
-        case NodeKind::CoReturn: co_return_statement(e, node); return;
+        case NodeKind::CoReturn:
+            if (!jump_passes_temporaries(e)) co_return_statement(e, node);
+            return;
         case NodeKind::Handler:
         case NodeKind::SehTry: seh_try_statement(e, node); return;
         case NodeKind::SehLeave:
@@ -28324,6 +28408,7 @@ void statement_inner(Emit* e, u32 node) {
                 return;
             }
             e->seh_left = true;
+            if (jump_passes_temporaries(e)) return;
             if (!e->terminated) destroy_down_to(e, e->seh_leave_clean);
             branch(e, e->seh_leave);
             return;

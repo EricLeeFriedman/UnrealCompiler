@@ -6214,8 +6214,10 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     // told by the other's parameters.)
     if (from_a != from_b) {
         if (function_template_order(s, a, b, argc) != 0 || !parameters_are_told(s, from_b ? a_fn : b_fn, argc)) return false;
-    } else if (from_a && reference_qualifier_order(s, a, b, argc) != 0) {
-        return false;
+    } else if (from_a) {
+        const int order = reference_qualifier_order(s, a, b, argc);
+        // (Of each the references of one parameter are the nearer, "f(const T&, U&&)" and "f(T&, const U&)": neither is the more specialized.)
+        if (order != 0 && (order != 2 || !parameters_are_told(s, a_fn, argc) || !parameters_are_told(s, b_fn, argc))) return false;
     }
     if (!from_a && !from_b && (!parameters_are_told(s, a_fn, argc) || !parameters_are_told(s, b_fn, argc))) return false;
     Deduction da = {};

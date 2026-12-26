@@ -29345,7 +29345,7 @@ static void check_global_initializer(Sema* s, u32 decl) {
         }
         return;
     }
-    if (k == NodeKind::InitList || k == NodeKind::Body || k == NodeKind::Lambda) return;
+    if (k == NodeKind::InitList || k == NodeKind::Body) return;
     Typer t = {};
     typer_begin(s, &t, decl);
     if (t.in_template) return;

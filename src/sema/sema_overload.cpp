@@ -7882,6 +7882,21 @@ static bool no_element_takes(Sema* s, Entity cls, const Expr& x) {
     return first.kind != TypeKind::None && first.kind != TypeKind::Array && expr_converts(s, x, element) == 0;
 }
 
+// Whether, of the constructors that take one list in braces, "T a({1});", each is given an object of a class that the list makes,
+// and two are given objects of different classes: no such conversion is better than another.
+static bool lists_made_two_ways(const Array<Candidate>& list) {
+    const Candidate* one = nullptr;
+    bool two = false;
+    for (const Candidate& c : list) {
+        const bool copies = c.implicit == kImplicitCopy || c.implicit == kImplicitMove;
+        if (c.state != kViable || c.conv_count != 1 || c.conv[0].rank != Rank::User || c.conv[0].list_class == 0 || c.conv[0].list_not_judged) return false;
+        if (!copies && (c.is_template || c.tmpl != 0 || c.implicit != kImplicitNone || c.maybe_hidden || c.decl == 0)) return false;
+        if (one == nullptr) one = &c;
+        two = two || c.conv[0].list_class != one->conv[0].list_class;
+    }
+    return two;
+}
+
 // Whether one of the conversion functions of `arg`'s class returns an object of class `cls`, or with `derived_too` of one derived from it, no reference.
 static bool returns_object(Sema* s, const Expr& arg, QualType cls, bool derived_too) {
     const Type c = arg.is_list || arg.type == 0 ? Type{} : canonical_type(s, arg.type);
@@ -8445,6 +8460,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         }
     }
     out = choose(&set);
+    if (argc == 1 && args[0].is_list && out.kind != Overload::Chosen && out.why == kWhyAmbiguous && !out.surely_ambiguous) out.surely_ambiguous = lists_made_two_ways(set.list);
     if (!copy_init) find_makers(s, &out, args, argc, 0);
     if (!copy_init && argc == 1 && out.kind == Overload::Chosen && out.worst == 3 && (out.implicit == kImplicitCopy || out.implicit == kImplicitMove)) {
         // (The same of the copy or the move constructor that the class does not declare.)

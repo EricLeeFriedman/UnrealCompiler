@@ -6068,8 +6068,9 @@ static bool function_template_same_types(Sema* s, u32 a, u32 b) {
     return true;
 }
 
-bool function_template_redefined(Sema* s, u32 a, u32 b) {
-    if (function_template_same_types(s, a, b)) return true;
+bool function_template_redefined(Sema* s, u32 a, u32 b) { return function_template_same_types(s, a, b) || function_template_written_again(s, a, b); }
+
+bool function_template_written_again(Sema* s, u32 a, u32 b) {
     const Parser* p = s->p;
     const u32 a_fn = p->decls.data[a].target;
     const u32 b_fn = p->decls.data[b].target;

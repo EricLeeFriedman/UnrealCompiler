@@ -249,6 +249,8 @@ bool takes_alike(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst);
 bool qualifiers_hide(u32 own, u32 brought);
 // Whether they are certainly one template, so that defining both is a redefinition.
 bool function_template_redefined(Sema* s, u32 a, u32 b);
+// Whether two function templates are written alike, but for the names of their parameters, and so are the same one. No type is read.
+bool function_template_written_again(Sema* s, u32 a, u32 b);
 // The same of `a` and `b`, two functions or two static data members defined outside one class template, "C<T>::f" and "C<U>::f".
 bool class_template_member_redefined(Sema* s, u32 a, u32 b);
 // The template arguments of the qualifier of a member defined outside its class, "C<A, B>::f": the token after its '<' and its

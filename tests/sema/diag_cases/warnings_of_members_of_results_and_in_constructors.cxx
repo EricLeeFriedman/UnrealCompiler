@@ -30,3 +30,8 @@ struct Pd { const char* v; Pd(Po s) : v(s.b) {} };
 struct Pe { int* v; Pe(int* s) : v(s) {} };
 struct Pf { int* v; Pf(int& s) : v(&s) {} };
 struct Pg { int** v; Pg(int* s) : v(&s) {} }; // error
+struct Rn { int& r; int v; static int st; };
+struct Ph { int& v; Ph(Rn s) : v(s.r) {} };
+struct Pi { int* v; Pi(Rn s) : v(&s.r) {} };
+struct Pj { int* v; Pj(Rn s) : v(&s.v) {} }; // error
+struct Pk { int* v; Pk(Rn s) : v(&s.st) {} };

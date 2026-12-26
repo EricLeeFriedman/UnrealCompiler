@@ -385,7 +385,20 @@ u32 local_of(BugWalk* w, u32 node, u32 depth) {
     node = unparenthesized(p, node);
     if (node == 0 || depth > 32) return 0;
     const Node& n = p->nodes.data[node];
-    if (n.kind == NodeKind::Member) return tok_is(s, n.tok - 1, Tok::Period) ? local_of(w, n.first, depth + 1) : 0;
+    if (n.kind == NodeKind::Member) {
+        u32 field = 0;
+        u32 inst = 0;
+        if (!tok_is(s, n.tok - 1, Tok::Period)) return 0;
+        // (What a member that is a reference is bound to is somewhere else, and so is a static one.)
+        if (body_member(w->t, node, &field, &inst)) {
+            if (field < p->decls.count && p->decls.data[field].kind != DeclKind::Field) return 0;
+            const QualType type = decl_type(s, field, inst);
+            if (type == 0 || is_unresolved(s, type)) return 0;
+            const TypeKind kind = canonical_type(s, type).kind;
+            if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) return 0;
+        }
+        return local_of(w, n.first, depth + 1);
+    }
     if (n.kind == NodeKind::Subscript) return value_type(w, n.first).kind == TypeKind::Array ? local_of(w, n.first, depth + 1) : 0;
     if (n.kind != NodeKind::Name || n.ref == 0 || n.ref >= p->decls.count) return 0;
     const Decl& d = p->decls.data[n.ref];
@@ -1794,6 +1807,16 @@ bool names_unset(BugWalk* w, u32 node, Unset unset) {
     return unset.member && n.kind == NodeKind::Member && tok_is(s, n.tok - 1, Tok::Arrow) && kw_at(s, p->nodes.data[n.first].tok) == Kw::this_ && body_member(w->t, node, &field, &inst) && is_unset(w, unset, field);
 }
 
+// Whether `node` names the variable or member being initialized itself, and not a member after it.
+bool names_very(BugWalk* w, u32 node, Unset unset) {
+    node = unparenthesized(w->s->p, node);
+    if (!names_unset(w, node, unset)) return false;
+    const Node& n = w->s->p->nodes.data[node];
+    u32 field = n.ref;
+    u32 inst = 0;
+    return (n.kind != NodeKind::Member || body_member(w->t, node, &field, &inst)) && field == unset.decl;
+}
+
 // Whether something in `node` gives what `unset` names a value, or hands out where it is: an assignment, "&x", "f(x)" of
 // a "T&". What is read after that is not told to have none.
 bool sets_unset(BugWalk* w, u32 node, Unset unset, u32 depth) {
@@ -1858,7 +1881,7 @@ bool find_unset_reads(BugWalk* w, u32 node, Unset unset, bool read, u32 depth) {
             if (read && !arrow && (!body_member(w->t, node, &field, &inst) || field >= p->decls.count || p->decls.data[field].kind != DeclKind::Field)) return false;
             // (An array member is where it is; "a.y" of "A a{1, a.y}" has a value by then if it is listed before.)
             if (read && !arrow && value_type(w, node).kind == TypeKind::Array) return false;
-            if (unset.from != 0 && !arrow && body_member(w->t, node, &field, &inst) && field < unset.from && names_unset(w, n.first, unset)) return false;
+            if (unset.from != 0 && !arrow && body_member(w->t, node, &field, &inst) && field < unset.from && names_very(w, n.first, unset)) return false;
             return find_unset_reads(w, n.first, unset, arrow || read, depth + 1);
         }
         case NodeKind::Paren: return find_unset_reads(w, n.first, unset, read, depth + 1);
@@ -1951,7 +1974,7 @@ bool find_unset_reads_listed(BugWalk* w, u32 value, QualType self, Unset unset) 
         const TypeKind kind = canonical_type(s, type).kind;
         if (kind == TypeKind::Array || kind == TypeKind::Record) return false;
         Unset so_far = unset;
-        if (!unset.member) so_far.from = field;
+        so_far.from = field;
         if (find_unset_reads(w, item, so_far, kind != TypeKind::LValueRef && kind != TypeKind::RValueRef, 0)) return true;
     }
     return false;
@@ -2134,7 +2157,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
             if (n.kind == NodeKind::Subscript) check_array_index(w, node);
             else if (tok_is(s, n.tok, Tok::Amp)) {
                 if (node != w->read_back) w->address_of = unparenthesized(p, n.first);
-            } else if (tok_is(s, n.tok, Tok::Star)) {
+            } else if (tok_is(s, n.tok, Tok::Star) && node != w->address_of && node != w->unread) {
                 w->read_back = unparenthesized(p, n.first); // ("*&a[3]" reads it.)
             }
             check_bool_and_char(w, n);

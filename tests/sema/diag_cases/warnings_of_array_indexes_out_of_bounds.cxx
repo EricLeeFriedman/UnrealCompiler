@@ -38,3 +38,4 @@ void ix2() { gb[i1] = 0; }
 void ix3() { 3[gb] = 0; } // error
 void ix4() { int x = *&gb[3]; (void)x; } // error
 void ix5() { int* p = &3[gb]; (void)p; }
+void ix6() { int* p = &*&gb[3]; (void)p; (void)*&gb[3]; }

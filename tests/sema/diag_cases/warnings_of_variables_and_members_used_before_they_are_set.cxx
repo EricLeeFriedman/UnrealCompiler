@@ -56,3 +56,5 @@ struct Sm1 { Sv p, q; Sm1() : p(q.v), q(1) {} }; // error
 struct Sm2 { Sv p; int b; Sm2() : p(std::move(p)), b(0) {} }; // error
 struct Sm3 { Sg x; int b; Sm3() : x{b, 1}, b(1) {} }; // error
 struct Sm4 { Sw p, q; Sm4() : p(q.v), q(1, 2) {} };
+struct Sm5 { Sg x; Sm5() : x{1, x.x} {} };
+struct Sm6 { Sg x, y; Sm6() : x{1, y.x}, y{1, 2} {} }; // error

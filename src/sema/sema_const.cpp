@@ -6842,6 +6842,36 @@ static QualType constructor_by_types(Eval* e, QualType type, u32 first) {
     return chosen != 0 && !is_unresolved(s, chosen) && canonical_type(s, chosen).kind == TypeKind::Function ? chosen : 0;
 }
 
+// The type of the one of the functions named `found` (a member's object `object`) that takes the arguments from `first` on, chosen by
+// their types alone; 0 if not told.
+static QualType function_by_types(Eval* e, u32 found, u32 inst, const Value& object, u32 first, u32* decl) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const DeclKind kind = p->decls.data[found].kind;
+    if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate) return 0;
+    Temp temp = temp_begin(&s->scratch);
+    Expr* typed = push_array_zero<Expr>(&s->scratch, kMaxCallArgs);
+    u32 argc = 0;
+    bool told = true;
+    for (u32 arg = first; arg != 0 && told; arg = p->nodes.data[arg].next, ++argc) {
+        bool invalid = false;
+        told = argc < kMaxCallArgs && p->nodes.data[arg].kind != NodeKind::Pack;
+        if (told) typed[argc] = p->nodes.data[arg].kind == NodeKind::InitList ? list_expr(s, arg, e->env) : unevaluated_expr(s, arg, e->env, &invalid);
+        told = told && !invalid && typed[argc].type != 0;
+    }
+    Expr given = {};
+    given.type = object.type;
+    given.category = kLvalue;
+    const bool member = is_record_value(s, object);
+    const OverloadResult r = told ? resolve_call(s, e->env.of, found, p->decls.data[found].name, inst, member ? &given : nullptr, typed, argc, false, nullptr, 0) : OverloadResult{};
+    temp_end(temp);
+    const QualType chosen = r.kind == Overload::Chosen && r.decl != 0 ? decl_type(s, r.decl, r.inst) : 0;
+    if (chosen == 0 || is_unresolved(s, chosen) || canonical_type(s, chosen).kind != TypeKind::Function) return 0;
+    const u32 parent = p->decls.data[r.decl].parent;
+    if (p->decls.data[r.decl].kind == DeclKind::Function && !(parent != 0 && p->decls.data[parent].kind == DeclKind::FunctionTemplate)) *decl = r.decl;
+    return chosen;
+}
+
 static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 depth, Value* args, Expr* typed) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -8853,12 +8883,21 @@ static bool call_closure_value(Eval* e, const Value& closure, u32 first_arg, Val
     Value args[16] = {};
     Expr typed[16] = {};
     u32 argc = 0;
+    // (Braces with items that write are made in their turn, objects of the class the parameter is of.)
+    u32 param = !generic && ct.kind == TypeKind::Closure && list_in_turn(e, first_arg) ? p->nodes.data[ct.a].ref : 0;
     for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
         if (p->nodes.data[arg].kind == NodeKind::Pack) {
             if (!expanded_args(e, arg, args, typed, &argc, 16, depth, places, place_types)) return fail(e, Why::Call);
             continue;
         }
         if (argc >= 16) return fail(e, Why::Call);
+        const QualType cls = param != 0 && !(p->decls.data[param].flags & kDeclPack) && p->nodes.data[arg].kind == NodeKind::InitList ? class_of_parameter(e->s, expr_decl_type(e->s, param, ct.d)) : 0;
+        if (param != 0) param = p->decls.data[param].next;
+        if (cls != 0) {
+            if (e->cells == nullptr || !local_object(e, cls, arg, &args[argc], depth + 1)) return fail(e, Why::Call);
+            ++argc;
+            continue;
+        }
         if (!eval_argument(e, arg, &args[argc], &places[argc], &place_types[argc], depth)) return false;
         if (places[argc].width == 0) {
             places[argc] = argument_place(e, arg, args[argc], depth);
@@ -9210,6 +9249,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         const u32 before = p->decls.data[found].prev_named;
         if (before == 0 || p->decls.data[before].scope != p->decls.data[found].scope) only_type = decl_type(s, found, inst);
     }
+    u32 named_by_types = 0;  // the function the arguments' types choose, where braces are made in their turn by its parameters
+    if (only_type == 0 && list_in_turn(e, first_arg)) only_type = function_by_types(e, found, inst, this_value, first_arg, &named_by_types);
     const Type only_fn = only_type != 0 && !is_unresolved(s, only_type) ? canonical_type(s, only_type) : Type{};
     for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
         if (p->nodes.data[arg].kind == NodeKind::Pack) {
@@ -9370,6 +9411,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
          ++hops) {
         found = p->decls.data[found].target;
     }
+    // (The one the types chose alone is the candidate: the values, objects made of braces, would not choose it again.)
+    if (named_by_types != 0) found = named_by_types;
     u32 scope = p->decls.data[found].scope;
     u32 steps = 0;
     // (Each candidate there is taken away by substitution failing, in its deduction or its
@@ -9386,7 +9429,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     bool unweighed = (empty_args | one_args) != 0;
     bool zero_to_pointer = false;  // one of them takes a number of value 0 as a pointer
     // (Called by its address: that function alone, not others of its name.)
-    for (u32 x = found; x != 0 && steps < 256; x = by_address ? 0 : p->decls.data[x].prev_named, ++steps) {
+    for (u32 x = found; x != 0 && steps < 256; x = by_address || named_by_types != 0 ? 0 : p->decls.data[x].prev_named, ++steps) {
         const Decl d = p->decls.data[x];
         if (d.scope != scope || (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate)) continue;
         u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;

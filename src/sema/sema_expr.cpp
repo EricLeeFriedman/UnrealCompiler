@@ -9451,6 +9451,7 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     t->called_member = member ? bn.first : 0;
     // ("(&f)(x)": the functions of that name are taken by address: compare_candidates.)
     const u32 outer_addressed = t->s->addressed_name;
+    t->s->addressed_name = 0;  // (not of a call among the arguments, "(&f)(f(x))")
     if (bn.kind == NodeKind::Unary && static_cast<Tok>(bn.op) == Tok::Amp && bn.first != 0) {
         u32 operand = bn.first;
         while (p->nodes.data[operand].kind == NodeKind::Paren && p->nodes.data[operand].first != 0) operand = p->nodes.data[operand].first;

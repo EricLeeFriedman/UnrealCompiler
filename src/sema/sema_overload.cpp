@@ -378,7 +378,13 @@ static u32 find_required_params(Sema* s, u32 fn, u32* count, bool* pack, bool* s
     if (def == fn || def == 0) {
         // (One of its name is defined outside the class, but not found to be this one: its type may not be known yet.)
         outside_definitions(s);
-        *sure = s->outside_defs.find((u64{fd.scope} << 32) | fd.name) == nullptr;
+        const u32* head = s->outside_defs.find((u64{fd.scope} << 32) | fd.name);
+        const QualType own = head != nullptr ? decl_type(s, fn, 0) : 0;
+        *sure = head == nullptr || (own != 0 && !is_unresolved(s, own));
+        for (u32 at = head != nullptr ? *head : 0; at != 0 && *sure; at = s->outside_list.data[at - 1].inst) {
+            const QualType other = decl_type(s, s->outside_list.data[at - 1].decl, 0);
+            *sure = other != 0 && !is_unresolved(s, other);
+        }
         return needed;
     }
     u64 defaulted = 0;
@@ -880,7 +886,8 @@ static bool all_conversion_functions(Sema* s, Entity from, bool without_template
 }
 
 // Whether class `cls` is known whole and each conversion function it or a base has is to something that is no class, nor a reference to one.
-static bool never_converts_to_class(Sema* s, Entity cls) {
+// (With `part`, a class: that is not that one, nor one derived from it.)
+static bool never_converts_to_class(Sema* s, Entity cls, QualType part = 0) {
     if (cls.inst != 0 && (s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw))) return false;
     ConversionFound found[kConversionsKept] = {};
     u32 count = 0;
@@ -889,7 +896,13 @@ static bool never_converts_to_class(Sema* s, Entity cls) {
         if (found[i].target == 0 || is_unresolved(s, found[i].target) || (s->p->decls.data[found[i].decl].flags & kDeclTemplated)) return false;
         Type to = canonical_type(s, found[i].target);
         if (to.kind == TypeKind::LValueRef || to.kind == TypeKind::RValueRef) to = canonical_type(s, to.a);
-        if (to.kind == TypeKind::Record) return false;
+        if (to.kind != TypeKind::Record) continue;
+        if (part == 0) return false;
+        const Type pc = canonical_type(s, part);
+        bool derived = false;
+        Why why = Why::None;
+        if (pc.kind != TypeKind::Record || (tag_key(s, to.a) == tag_key(s, pc.a) && to.d == pc.d)) return false;
+        if (is_base_of(s, Entity{pc.a, pc.d}, Entity{to.a, to.d}, &derived, &why, 0) ? derived : why != Why::Incomplete) return false;
     }
     return true;
 }
@@ -7691,9 +7704,9 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     }
     bool same_class_argument = argc == 1 && (canonical(s, args[0].type) & ~kQualMask) == self;
     if (braces) {
-        if (takes_list && argc == 0 && !default_ctor && !inherits && list_constructors == 1 && list_constructor != 0) {
-            // "T{}" of a class with no default constructor: the one from a list, given an empty
-            // one ([over.match.list]).
+        if (takes_list && argc == 0 && !default_ctor && !inherits && list_any_alone == 1 && list_constructor != 0) {
+            // "T{}" of a class with no default constructor: the one that takes a list alone, given an
+            // empty one ([over.match.list]).
             out.kind = Overload::Chosen;
             out.why = kWhyNone;
             out.worst = 3;
@@ -8162,7 +8175,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         // candidate here, "FBox(Element.Bounds)" of a Bounds that converts to an FBox. The constructors that take the braces whole as a
         // std::initializer_list were ruled out above.)
         const Type given = argc == 1 ? canonical_type(s, args[0].type) : Type{};
-        const bool class_argument = given.kind == TypeKind::Record && !never_converts_to_class(s, Entity{given.a, given.d});
+        const bool class_argument = given.kind == TypeKind::Record && !never_converts_to_class(s, Entity{given.a, given.d}, self);
         out.surely_none = (any_declared || inherits || no_element) && !copy_init && !class_argument && !(braces && (template_lists || std_list_element(s, self) != 0));
     }
     if (out.kind == Overload::None && (!sure || list_untold)) out.kind = Overload::Unknown;  // some constructor is meant: one this did not see

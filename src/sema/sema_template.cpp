@@ -5829,7 +5829,10 @@ static bool same_by_position(Sema* s, QualType x, QualType y, const Deduction& d
             if (tx.d == 0 || ty.d == 0) return tx.a == ty.a && tx.d == ty.d && !(s->p->decls.data[tx.a].flags & (kDeclTemplated | kDeclSpecialization));
             const Inst x_inst = s->insts.data[tx.d];
             const Inst y_inst = s->insts.data[ty.d];
-            bool same = tag_key(s, tx.a) == tag_key(s, ty.a) && x_inst.parent == 0 && y_inst.parent == 0 && x_inst.arg_count == y_inst.arg_count;
+            // ("TT<int>" of a template template parameter: the one at the same place.)
+            const u32 place = param_place(da, x_inst.tmpl);
+            const bool one_template = tag_key(s, tx.a) == tag_key(s, ty.a) || (place < da.count && place == param_place(db, y_inst.tmpl));
+            bool same = one_template && x_inst.parent == 0 && y_inst.parent == 0 && x_inst.arg_count == y_inst.arg_count;
             for (u32 i = 0; i < x_inst.arg_count && same; ++i) {
                 same = same_arg_by_position(s, s->targs.data[x_inst.first_arg + i], s->targs.data[y_inst.first_arg + i], da, db, depth + 1);
             }

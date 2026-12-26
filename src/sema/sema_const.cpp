@@ -9255,14 +9255,11 @@ static int place_call(Eval* e, const Node& callee, Value* out) {
     file = file || file_name;
     if (!file && !line && !column) return 0;
     if (e->in_default_argument) return fail(e, Why::Constant) ? 1 : -1;
-    // (In what a macro expands to, where the macro is used: the nearest token before it that the
-    // file itself spells.)
-    u32 at = callee.tok;
-    for (u32 steps = 0; at > 0 && steps < 65536 && !(p->toks.data[at].flags & kPpFileLoc); ++steps) --at;
+    const u32 at = parse_token_use_end(p, callee.tok);
     Str name = {};
     u32 number = 0;
-    if (!pp_presumed(p->pp, p->toks.data[at].loc, &name, &number)) return fail(e, Why::Constant) ? 1 : -1;
-    if (column && !pp_column(p->pp, p->toks.data[at].loc, &number)) return fail(e, Why::Constant) ? 1 : -1;
+    if (!pp_presumed(p->pp, at, &name, &number)) return fail(e, Why::Constant) ? 1 : -1;
+    if (column && !pp_column(p->pp, at, &number)) return fail(e, Why::Constant) ? 1 : -1;
     if (!file) {
         *out = make_value(number, 32, true);
         return 1;

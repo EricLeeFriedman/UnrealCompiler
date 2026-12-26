@@ -15813,9 +15813,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     bool wants_column = str_eq(name, str_lit("__builtin_COLUMN"));
     const bool wants_record = str_eq(name, str_lit("__builtin_source_location"));  // (all of them, as one object)
     if ((wants_file || wants_function || wants_column || wants_record || str_eq(name, str_lit("__builtin_LINE"))) && argc == 0) {
-        // Where the call is written. In what a macro expands to, that is where the macro is
-        // used: taken from the nearest token before it that the file itself spells, which is
-        // on the line the use starts on or, in a use over several lines, one of its lines.
+        // Where the call is written. In what a macro expands to, that is where the use of the macro ends.
         // (Written in a default argument, it is where the call that leaves the argument out is.)
         u32 at = e->call_site != 0 ? e->call_site : p->nodes.data[n.first].tok;
         if (at & kSiteList) {
@@ -15826,12 +15824,12 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             }
             at = brace;
         }
-        for (u32 steps = 0; at > 0 && steps < 65536 && !(p->toks.data[at].flags & kPpFileLoc); ++steps) --at;
+        const u32 loc = parse_token_use_end(p, at);
         Str file = {};
         u32 line = 0;
-        if (!pp_presumed(p->pp, p->toks.data[at].loc, &file, &line)) return fail(e, "the place of a call that is not known");
+        if (!pp_presumed(p->pp, loc, &file, &line)) return fail(e, "the place of a call that is not known");
         u32 column = 0;
-        if ((wants_column || wants_record) && !pp_column(p->pp, p->toks.data[at].loc, &column)) return fail(e, "the place of a call that is not known");
+        if ((wants_column || wants_record) && !pp_column(p->pp, loc, &column)) return fail(e, "the place of a call that is not known");
         if (wants_column) return constant(e, type, column);
         const Str path = file;
         if (wants_file_name) {
@@ -15842,11 +15840,16 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         // (__builtin_FUNCSIG is what __FUNCSIG__ is in that function, as cl.exe writes it.)
         const bool wants_signature = str_eq(name, str_lit("__builtin_FUNCSIG")) && !p->lang_c && e->site_class == 0;
         Str signature = wants_signature ? cl_function_signature(s, e->fn, e->inst, e->scratch) : Str{};
+        // (std::source_location's is the whole signature, as in __PRETTY_FUNCTION__; none at namespace scope.)
+        if (wants_record && (p->decls.data[e->fn].kind == DeclKind::Function || e->site_class != 0)) {
+            if (e->site_class == 0 && e->lambda_number == 0) signature = pretty_function_text(s, e->fn, e->inst, e->scratch);
+            if (signature.len == 0) return fail(e, "the name of a function for a std::source_location");
+        }
         if (signature.len != 0) file = signature;
         if (wants_function && e->site_class != 0) {
             const u32 named = p->decls.data[e->site_class].name;
             file = named != 0 && named < kNameSpecial ? ident_text(s, named) : str_lit("");
-        } else if ((wants_function || wants_record) && signature.len == 0) {
+        } else if (wants_function && signature.len == 0) {
             // The function the call is in, by its name alone, where its signature is not composed.
             const Decl& in = p->decls.data[e->fn];
             // (At namespace scope, in no function: empty.)
@@ -15878,7 +15881,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
                 file = Str{made, len};
             }
         }
-        if (wants_record) return source_location_object(e, type, path, file, line, column);
+        if (wants_record) return source_location_object(e, type, path, signature, line, column);
         if (!wants_file && !wants_function) return constant(e, type, line);
         v.text = place_text(e, file);
         return v;

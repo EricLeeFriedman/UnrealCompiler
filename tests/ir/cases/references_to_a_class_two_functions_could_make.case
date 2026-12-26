@@ -1,0 +1,69 @@
+struct Tag {};
+
+// A "const D" returned binds to no "D&&": the constructor makes it.
+struct B1;
+struct D1 { int v; D1(Tag, int n) : v(n) {} D1(const D1& o) : v(o.v) {} D1(D1&& o) : v(o.v) {} D1(B1&&) : v(1) {} };
+struct B1 { int v; operator const D1() { return D1(Tag(), 2); } };
+int one(D1&& a) { return a.v; }
+
+struct B2;
+struct D2 { int v; D2(Tag, int n) : v(n) {} D2(const D2& o) : v(o.v) {} D2(D2&& o) : v(o.v) {} D2(const B2&) : v(3) {} template <class T> D2(T) : v(4) {} };
+struct B2 { int v; operator const D2() const { return D2(Tag(), 5); } };
+int two(D2&& a) { return a.v; }
+
+// A base's template makes the object, beside a function that returns an lvalue.
+struct D3 { int v; D3(Tag, int n) : v(n) {} D3(const D3& o) : v(o.v) {} D3(D3&& o) : v(o.v) {} };
+D3 kept(Tag(), 6);
+struct A3 { template <class T> operator T() { return T(Tag(), 7); } };
+struct C3 : A3 { operator const D3&() const { return kept; } };
+struct C4 : A3 { operator D3&() const { return kept; } };
+struct A5 { operator D3() { return D3(Tag(), 8); } template <class T> operator T() { return T(Tag(), 9); } };
+struct C5 : A5 { operator const D3&() const { return kept; } };
+int three(D3&& a) { return a.v; }
+
+// "const A&": the constructor takes the object better than the function that returns a derived class's "C&&".
+struct B6;
+struct A6 { int v; A6(int n) : v(n) {} A6(const A6& o) : v(o.v) {} A6(A6&& o) : v(o.v) {} A6(B6&&) : v(10) {} };
+struct C6 : A6 { C6(int n) : A6(n) {} C6(const C6& o) : A6(o.v) {} };
+C6 moved(11);
+struct B6 { int v; operator C6&&() const { return static_cast<C6&&>(moved); } };
+int six(const A6& a) { return a.v; }
+
+// An lvalue of a derived class is bound before a constructor or a template is looked at.
+struct D7;
+struct B7 { int v; B7(Tag, int n) : v(n) {} B7(const B7& o) : v(o.v) {} template <class T> B7(T) : v(12) {} };
+struct C7 { int v; operator D7&() const&; template <class T> operator T() const { return T(Tag(), 13); } };
+struct D7 : B7 { D7(Tag t, int n) : B7(t, n) {} };
+D7 derived(Tag(), 14);
+C7::operator D7&() const& { return derived; }
+int seven(const B7& a) { return a.v; }
+
+// Of two functions that return a derived class's object, the one that gives the nearer class.
+struct A8 { int v; A8(int n) : v(n) {} A8(const A8& o) : v(o.v) {} };
+struct B8 : A8 { B8(int n) : A8(n) {} };
+struct C8 : B8 { C8(int n) : B8(n) {} };
+B8 nearer(15);
+C8 farther(16);
+struct D8 { int v; operator B8&() { return nearer; } operator C8&() { return farther; } };
+struct E8 { int v; operator C8&() { return farther; } operator B8&() { return nearer; } };
+int eight(const A8& a) { return a.v; }
+
+int run() {
+    B1 b1 = {};
+    if (one(static_cast<B1&&>(b1)) != 1 || one(B1()) != 1) return 1;
+    const B2 b2 = {};
+    if (two(b2) != 3) return 2;
+    if (three(C3()) != 7) return 3;
+    if (three(C4()) != 7) return 4;
+    if (three(C5()) != 8) return 5;
+    if (six(B6()) != 10) return 6;
+    const A6& bound = B6();
+    if (bound.v != 10) return 7;
+    const C7 c7 = {};
+    if (seven(c7) != 14) return 8;
+    if (seven(static_cast<const C7&&>(c7)) != 14) return 9;
+    D8 d8 = {};
+    E8 e8 = {};
+    if (eight(d8) != 15 || eight(e8) != 15) return 10;
+    return 0;
+}

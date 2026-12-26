@@ -865,6 +865,26 @@ static bool number_is_alignment(Str digits) {
 
 static bool is_underscored(Str s) { return s.len > 4 && s.data[0] == '_' && s.data[1] == '_' && s.data[s.len - 1] == '_' && s.data[s.len - 2] == '_'; }
 
+// Whether clang may know the attribute at `name_tok` of a "[[ ]]": one of a vendor's scope it has, or one of the
+// standard's. (Of a scope it has, every name is taken as known.)
+static bool attribute_is_known(Parser* p, bool scoped, u32 name_tok, Str name) {
+    static const char* const kScopes[] = {"gnu", "__gnu__", "clang", "_Clang", "__clang__", "msvc", "gsl", "omp", "riscv", "sycl", "intel", "vk", "hlsl"};
+    static const char* const kStandard[] = {"noreturn", "_Noreturn", "carries_dependency", "deprecated", "fallthrough", "likely", "unlikely", "maybe_unused", "nodiscard", "no_unique_address",
+                                            "assume", "indeterminate"};
+    if (scoped) {
+        const Str scope = pp_spelling(p->pp, &p->arena, p->toks.data[name_tok - 2]);
+        for (const char* known : kScopes) {
+            if (str_eq(scope, str_from_cstr(known))) return true;
+        }
+        return false;
+    }
+    if (name.len > 4 && name.data[0] == '_' && name.data[1] == '_') name = Str{name.data + 2, name.len - 4};
+    for (const char* known : kStandard) {
+        if (str_eq(name, str_from_cstr(known))) return true;
+    }
+    return false;
+}
+
 // The tokens [first, last) are an attribute list ("a, gnu::b(1, 2)", the inside of [[ ]] or of
 // __attribute__(( ))): reports one whose argument count is not what the attribute takes. Only
 // names this knows are looked at, and only in the spellings clang gives them.
@@ -887,6 +907,11 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets) 
             i += 2;
             name_tok = i;
             name = pp_spelling(p->pp, &p->arena, p->toks.data[i]);
+        }
+        if (brackets && !p->lang_c && !attribute_is_known(p, scoped, name_tok, name)) {
+            bool noted = false;
+            for (u32 k = 0; k < p->unknown_attribute_count && !noted; ++k) noted = p->unknown_attributes[k] == name_tok;
+            if (!noted && p->unknown_attribute_count < 64) p->unknown_attributes[p->unknown_attribute_count++] = name_tok;
         }
         ++i;
         u32 count = 0;

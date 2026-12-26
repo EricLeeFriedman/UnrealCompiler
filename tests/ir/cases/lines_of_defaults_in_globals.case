@@ -1,0 +1,68 @@
+// "__builtin_LINE()" in the default initializer of a member of a constant object at namespace scope: the closing brace of an aggregate's list,
+// also for an array's elements the list leaves out, or the class where its implicit constructor makes the object.
+struct V
+{
+  virtual int f() { return 1; }
+  int l = __builtin_LINE();
+};
+class
+ R {
+  int s = 1;
+ public:
+  int l = __builtin_LINE();
+};
+struct
+ X {
+  int q;
+  int w =
+   __builtin_LINE();
+};
+V gv{};
+V gv2;
+constexpr V cv{};
+constexpr V cv2;
+R gr{};
+R gr2;
+constexpr R cr{};
+constexpr R cr2;
+X gx[3] = { {1},
+ {2}
+ };
+constexpr X cx[3] = { {1},
+ {2}
+ };
+constexpr R crs[2] = { {}
+ };
+constexpr R crt[2] = {
+ };
+R grt[2] = {
+ };
+X gx0[2]{
+};
+X gx1[2];
+struct
+ Y {
+  int v = 3;
+  int w =
+   __builtin_LINE();
+};
+Y b[2] = { {},
+ };
+Y c[2] = { {1},
+ };
+Y d[4] = { {1},
+ };
+Y d1[4] = { {1}, {}
+ };
+
+int run() {
+    int sum = gv.l + gv2.l * 3 + gr.l * 5 + gr2.l * 7 + cr.l * 11 + crs[0].l * 13 + crt[1].l * 17;
+    for (const X& x : gx) sum = sum * 3 + x.w;
+    for (const X& x : gx0) sum = sum * 3 + x.w;
+    for (const X& x : gx1) sum = sum * 3 + x.w;
+    for (const Y& y : b) sum = sum * 3 + y.w;
+    for (const Y& y : c) sum = sum * 3 + y.w;
+    for (const Y& y : d) sum = sum * 3 + y.w;
+    for (const Y& y : d1) sum = sum * 3 + y.w;
+    return sum & 0xffffff;
+}

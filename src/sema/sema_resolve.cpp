@@ -153,6 +153,10 @@ u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_
     for (u32 t = first; t < end;) {
         const PpToken& tok = tok_at(s, t);
         Kw k = kw_of(tok);
+        if (k == Kw::none && tok.kind != Tok::LSquare && tok.kind != Tok::LBrace) {
+            ++t;
+            continue;
+        }
         if (tok.kind == Tok::LSquare && t + 1 < end && tok_is(s, t + 1, Tok::LSquare)) {
             u32 after = skip_group(s, t, end);
             for (u32 i = t; i + 2 < after; ++i) {

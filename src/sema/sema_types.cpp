@@ -704,6 +704,22 @@ static u64 more_warning_bit(DiagCode code) {
         case DiagCode::AddressAlwaysTrue: return kMorePointerBool;
         case DiagCode::ReferenceAlwaysTrue: case DiagCode::ThisAlwaysTrue: return kMoreUndefinedBool;
         case DiagCode::LoopConditionNotModified: case DiagCode::LoopSteppedTwice: return kMoreForLoopAnalysis;
+        case DiagCode::ConstantChanged: return kMoreConstantConversion;
+        case DiagCode::LiteralChanged: return kMoreLiteralConversion;
+        case DiagCode::LogicalOfConstant: return kMoreConstantLogicalOperand;
+        case DiagCode::MissingFieldInitializer: return kMoreMissingFieldInitializers;
+        case DiagCode::MissingBraces: return kMoreMissingBraces;
+        case DiagCode::HandlerOfBaseFirst: case DiagCode::ThrowFromNoexcept: return kMoreExceptions;
+        case DiagCode::IntegerToPointer: return kMoreIntToPointerCast;
+        case DiagCode::PointerToSmallerInteger: return kMorePointerToIntCast;
+        case DiagCode::UnknownAttribute: return kMoreUnknownAttributes;
+        case DiagCode::PureVirtualCall: return kMorePureCall;
+        case DiagCode::NullDereference: return kMoreNullDereference;
+        case DiagCode::Unsequenced: return kMoreUnsequenced;
+        case DiagCode::XorAsPower: return kMoreXorAsPower;
+        case DiagCode::ShiftCountNegative: return kMoreShiftCountNegative;
+        case DiagCode::TransposedMemset: return kMoreTransposedMemset;
+        case DiagCode::AbsoluteValueWrong: return kMoreAbsoluteValue;
         default: return 0;
     }
 }
@@ -762,6 +778,8 @@ static u64 warning_bit(DiagCode code) {
         case DiagCode::DanglingTemporary: return kWarnDangling;
         case DiagCode::DanglingParameter: return kWarnDangling;
         case DiagCode::BitwiseBesideComparison: return kWarnParentheses;
+        case DiagCode::SelfAssignOverloaded: return kWarnSelfAssign;
+        case DiagCode::ShadowedFieldChanged: return kWarnShadow;
         case DiagCode::ArrayIndexPast: case DiagCode::ArrayIndexBefore: return kWarnArrayBounds;
         case DiagCode::UninitializedSelf: case DiagCode::UninitializedMember: return kWarnUninitialized;
         case DiagCode::BitfieldTruncatedSingle: return kWarnSingleBitfieldConstant;
@@ -1067,6 +1085,25 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ThisAlwaysTrue: return "\"this\" is always true";
         case DiagCode::LoopConditionNotModified: return "nothing in the loop changes what its condition reads";
         case DiagCode::LoopSteppedTwice: return "the loop's variable is stepped here and in its header";
+        case DiagCode::ConstantChanged: return "this constant does not fit the type, which changes its value";
+        case DiagCode::LiteralChanged: return "this number loses its fraction, or does not fit";
+        case DiagCode::LogicalOfConstant: return "a logical operator with a constant operand: the bitwise one may be what was meant";
+        case DiagCode::MissingFieldInitializer: return "not every member is given an initializer";
+        case DiagCode::MissingBraces: return "braces are missing around the initializer of an element";
+        case DiagCode::HandlerOfBaseFirst: return "an earlier handler of a base class takes this exception";
+        case DiagCode::ThrowFromNoexcept: return "this throws out of a function that says it does not";
+        case DiagCode::IntegerToPointer: return "this integer is smaller than the pointer it is cast to";
+        case DiagCode::PointerToSmallerInteger: return "this pointer is cast to an integer that is smaller than it";
+        case DiagCode::UnknownAttribute: return "this attribute is not known, and is ignored";
+        case DiagCode::PureVirtualCall: return "a pure virtual function is called from a constructor or destructor of its class";
+        case DiagCode::NullDereference: return "a null pointer is written or read through";
+        case DiagCode::Unsequenced: return "a variable is changed and also used, in no set order";
+        case DiagCode::XorAsPower: return "\"^\" is exclusive or, not a power";
+        case DiagCode::ShiftCountNegative: return "shift count is negative";
+        case DiagCode::TransposedMemset: return "memset of no bytes: are the last two arguments the wrong way round?";
+        case DiagCode::AbsoluteValueWrong: return "this absolute value function does not take this argument's type";
+        case DiagCode::SelfAssignOverloaded: return "the variable is assigned to itself";
+        case DiagCode::ShadowedFieldChanged: return "the parameter is changed here, not the member it hides";
         case DiagCode::UninitializedSelf: return "this is used within its own initialization, before it has a value";
         case DiagCode::UninitializedMember: return "this member is used before it has a value";
         case DiagCode::ArrayIndexPast: return "the array index is past the end of the array";

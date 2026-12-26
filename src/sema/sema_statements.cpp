@@ -2168,6 +2168,7 @@ void check_truth(BugWalk* w, u32 node) {
     const bool reference = kind == TypeKind::LValueRef || kind == TypeKind::RValueRef;
     if (address) {
         if (d.kind == DeclKind::Function) return;  // ("&f" is how one says it is meant.)
+        if (d.kind == DeclKind::Field && operand.kind == NodeKind::Name && value_type(w, node).kind != TypeKind::Pointer) return;  // ("&S::m", a pointer to member)
         sema_report(s, n.tok, DiagSeverity::Warning, reference ? DiagCode::ReferenceAlwaysTrue : DiagCode::AddressAlwaysTrue);
     } else if (kind == TypeKind::Function || (kind == TypeKind::Array && d.kind != DeclKind::Param)) {
         sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::AddressAlwaysTrue);
@@ -2246,7 +2247,7 @@ bool loop_may_change(BugWalk* w, u32 node, const u32* vars, u32 count, bool read
     if (depth > 100) return true;
     const Node& n = p->nodes.data[node];
     switch (n.kind) {
-        case NodeKind::Return: case NodeKind::Break: case NodeKind::Goto: case NodeKind::Lambda: return true;
+        case NodeKind::Return: case NodeKind::Break: case NodeKind::Goto: case NodeKind::Lambda: case NodeKind::Asm: return true;
         case NodeKind::Sizeof: case NodeKind::Noexcept: case NodeKind::Type: return false;
         case NodeKind::Name:
             for (u32 i = 0; i < count; ++i) {

@@ -28539,13 +28539,14 @@ bool expr_says_noreturn(Sema* s, u32 decl) {
     return false;
 }
 
-// Whether the class `decl` owns what it points to: marked [[gsl::Owner]], or one of the standard library's, which clang
-// takes to be.
+// Whether `decl` is declared weak: there may be none of it.
 bool expr_says_weak(Sema* s, u32 decl) {
     const DeclSyntax* x = syntax_or_null(s, decl);
     return x != nullptr && (attribute_names(s, x->spec_first, x->decl_end, str_lit("weak"), str_lit("__weak__")) || attribute_names(s, x->spec_first, x->decl_end, str_lit("selectany"), str_lit("selectany")));
 }
 
+// Whether the class `decl` owns what it points to: marked [[gsl::Owner]], or one of the standard library's, which clang
+// takes to be.
 bool expr_owner_class(Sema* s, u32 decl) {
     const Parser* p = s->p;
     if (decl == 0 || decl >= p->decls.count) return false;

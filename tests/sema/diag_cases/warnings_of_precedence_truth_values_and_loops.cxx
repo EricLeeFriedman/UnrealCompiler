@@ -45,3 +45,5 @@ if((x==1)){}if(x&1==0){}
 #pragma clang diagnostic pop
 if((x==1)){} // error
 }
+struct Mp { int k; int m() { return &Mp::k ? 1 : 2; } };
+void lp_asm() { for (int i = 0; i < 3;) { __asm { inc i } } }

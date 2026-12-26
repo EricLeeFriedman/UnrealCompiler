@@ -1914,7 +1914,8 @@ bool deduce_arg(Deduction* d, const TArg& pattern, const TArg& arg) {
             int slot = slot_of(d, static_cast<u32>(pattern.value));
             if (slot < 0) return true;
             // (A pointer for "int N": no value of it, "A<&S::m>" is no "A<N>".)
-            if (!value_type_fits(s, static_cast<u32>(pattern.value), arg, false)) return false;
+            // (Nor a number that its type does not hold, "R<300, 2>" beside "template <char N> struct R<N, 2>".)
+            if (!value_type_fits(s, static_cast<u32>(pattern.value), arg, false) || !number_kept(s, static_cast<u32>(pattern.value), arg)) return false;
             // (Ordering two partial specializations, an expression of the other's parameters,
             // "H<-N>" against "H<M>": M stands for it, as a value of its own.)
             if (arg.kind != ArgKind::Value && arg.kind != ArgKind::ValueParam && !(d->ordering && arg.kind == ArgKind::Dependent)) return false;
@@ -7316,6 +7317,8 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
     if (holds != 1) return holds;
     QualType made = conversion_target(s, fn, inst);
     if (made == 0 || is_unresolved(s, made)) return -1;
+    // (No function returns an object of an abstract class: that is deduced for none.)
+    if (canonical_type(s, made).kind == TypeKind::Record && class_is_abstract(s, canonical(s, made) & ~kQualMask)) return 0;
     // What it gives, a reference to it or not: the class wanted, or (not followed) one derived
     // from it.
     const Type mt = canonical_type(s, made);

@@ -1153,7 +1153,14 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
             };
             QualType a = pointer(n.first);
             QualType b = pointer(right);
-            if (op == Tok::Minus) return b == 0 ? a : 0;
+            if ((a != 0) == (b != 0) || (b != 0 && op == Tok::Minus)) return 0;
+            // (With an object of a class, or what is not told, "x + "ab"", an operator function may be meant.)
+            const u32 other = a != 0 ? right : n.first;
+            const QualType with = s->p->nodes.data[other].kind == NodeKind::Number ? type_builtin(s, Builtin::Int) : expression_type(e, other, depth + 1);
+            if (with == 0 || is_unresolved(s, with)) return 0;
+            Type number = canonical_type(s, with);
+            if (number.kind == TypeKind::LValueRef || number.kind == TypeKind::RValueRef) number = canonical_type(s, number.a);
+            if (number.kind != TypeKind::Builtin && number.kind != TypeKind::Enum) return 0;
             return a != 0 ? a : b;
         }
         case NodeKind::Construct: {

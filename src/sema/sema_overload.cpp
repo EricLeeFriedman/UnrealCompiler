@@ -1634,7 +1634,9 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
             }
             if (tpt.kind == TypeKind::Builtin && tpt.builtin == Builtin::Void) {
                 // (From a pointer to a function too, as cl.exe has it: Windows code keeps functions in "void*".)
-                if (!adds) return conv_of(Rank::None);
+                // (An array's qualifiers are its elements'.)
+                for (Type at = fpt; at.kind == TypeKind::Array; at = canonical_type(s, at.a)) fq |= qt_quals(canonical(s, at.a));
+                if ((fq & ~tq) != 0) return conv_of(Rank::None);
                 Conv c = conv_of(Rank::Conversion);
                 c.to_void = true;
                 // (To "const void*" from a pointer to what is not const: worse than to "void*".)
@@ -1655,7 +1657,7 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                 c.pointee_quals = static_cast<u8>(tq);
                 return c;
             }
-            if (fpt.kind == TypeKind::Pointer && tpt.kind == TypeKind::Pointer) {
+            if (fpt.kind == tpt.kind && (fpt.kind == TypeKind::Pointer || fpt.kind == TypeKind::MemberPointer)) {
                 // Pointers to pointers that differ further in, "T**" to "const T* const*": a
                 // conversion of qualifiers, if what is pointed to at the end is one type, each
                 // level only gains qualifiers, and every level above one that gains some
@@ -1676,7 +1678,10 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                     else deeper = true;
                     const Type ta = type_of(s, a);
                     const Type tb = type_of(s, b);
-                    if (ta.kind != TypeKind::Pointer || tb.kind != TypeKind::Pointer) {
+                    // (A pointer to a member is a level as well, of the same class.)
+                    const bool members = ta.kind == TypeKind::MemberPointer && tb.kind == TypeKind::MemberPointer &&
+                                         (canonical(s, ta.b) & ~kQualMask) == (canonical(s, tb.b) & ~kQualMask);
+                    if (!members && (ta.kind != TypeKind::Pointer || tb.kind != TypeKind::Pointer)) {
                         if ((a & ~kQualMask) != (b & ~kQualMask)) return conv_of(ta.kind == tb.kind && (ta.kind == TypeKind::Function || ta.kind == TypeKind::Array) ? Rank::Unknown : Rank::None);
                         break;
                     }
@@ -1929,8 +1934,8 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         // (Or elements that are pointers and gain qualifiers further in, "const int* const (&)[2]"
         // of an array of "int*", which the elements' own const allows, [conv.qual].)
         bool qualified_further = false;
-        if ((target_element & ~kQualMask) != (from_element & ~kQualMask) && (target_quals & kQualConst) && type_of(s, target_element).kind == TypeKind::Pointer &&
-            type_of(s, from_element).kind == TypeKind::Pointer && similar_types(s, from_element, target_element)) {
+        if ((target_element & ~kQualMask) != (from_element & ~kQualMask) && (target_quals & kQualConst) &&
+            (type_of(s, target_element).kind == TypeKind::Pointer || type_of(s, target_element).kind == TypeKind::MemberPointer) && similar_types(s, from_element, target_element)) {
             Expr element = arg;
             element.type = from_element & ~kQualMask;
             element.category = kPrvalue;
@@ -2104,7 +2109,8 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
     }
     // (An lvalue pointer that differs in the qualifiers below alone, "const T*&&" given an "int*" variable: a related type,
     // so no temporary is made of it, [dcl.init.ref]/5.4.4 as clang has it.)
-    if (lvalue && ft.kind == tt.kind && (tt.kind == TypeKind::Pointer || tt.kind == TypeKind::MemberPointer) && similar_types(s, from, target)) return conv_of(Rank::None);
+    // (Nor of one about to end that is const where the reference's own type is not.)
+    if ((lvalue || (arg.category == kXvalue && (fq & ~tq & (kQualConst | kQualVolatile)) != 0)) && ft.kind == tt.kind && (tt.kind == TypeKind::Pointer || tt.kind == TypeKind::MemberPointer) && similar_types(s, from, target)) return conv_of(Rank::None);
     Conv c = convert_value(s, arg, target, user_ok, contextual, depth);
     c.is_ref = true;
     c.rref = true;
@@ -8041,17 +8047,88 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     }
     if (out.kind == Overload::None) {
         // (Not where an argument is of a class with conversion functions: one to the class, or to what a constructor takes,
-        // is not a candidate here, "FBox(Element.Bounds)" of a Bounds that converts to an FBox.)
+        // is not a candidate here, "FBox(Element.Bounds)" of a Bounds that converts to an FBox. The constructors that take the braces
+        // whole as a std::initializer_list were ruled out above.)
         bool class_argument = false;
         for (u32 i = 0; i < argc && !class_argument; ++i) {
             const Type given = canonical_type(s, args[i].type);
             class_argument = given.kind == TypeKind::Record && !never_converts(s, Entity{given.a, given.d});
         }
-        out.surely_none = (any_declared || inherits || no_element) && !copy_init && !class_argument && !(braces && (takes_list || template_lists || std_list_element(s, self) != 0));
+        out.surely_none = (any_declared || inherits || no_element) && !copy_init && !class_argument && !(braces && (template_lists || std_list_element(s, self) != 0));
     }
     if (out.kind == Overload::None && (!sure || list_untold)) out.kind = Overload::Unknown;  // some constructor is meant: one this did not see
     temp_end(temp);
     return out;
+}
+
+bool bases_doubtful(Sema* s, Entity cls, u32 depth) {
+    u32 def = 0;
+    u32 env = 0;
+    u32 count = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    if (depth > 16 || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return false;
+    if (count > 1) return true;
+    return count == 1 && bases[0].decl != 0 && (bases[0].access != kBaseSpecPublic || bases_doubtful(s, Entity{bases[0].decl, bases[0].inst}, depth + 1));
+}
+
+bool base_given(Sema* s, const Expr& value, QualType to, bool direct, Entity* from, Entity* base, u32 depth) {
+    if (depth > 4 || value.type == 0 || value.is_list || to == 0 || is_unresolved(s, value.type) || is_unresolved(s, to)) return false;
+    const Type vc = canonical_type(s, value.type);
+    const Type tc = canonical_type(s, to);
+    const Type given = vc.kind == TypeKind::Pointer ? canonical_type(s, vc.a) : vc;
+    if (given.kind != TypeKind::Record || !bases_doubtful(s, Entity{given.a, given.d})) return false;
+    const bool refers = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
+    const Type object = refers || (tc.kind == TypeKind::Pointer && vc.kind == TypeKind::Pointer) ? canonical_type(s, tc.a) : tc;
+    if (object.kind != TypeKind::Record) return false;
+    const bool same = object.a == given.a && object.d == given.d;
+    if ((vc.kind == TypeKind::Record && refers) || (vc.kind == TypeKind::Pointer && tc.kind == TypeKind::Pointer)) {
+        if (same) return false;
+        if (base_distance(s, Entity{given.a, given.d}, Entity{object.a, object.d}, 0) > 0) {
+            *from = Entity{given.a, given.d};
+            *base = Entity{object.a, object.d};
+            return base_conversion_barred(s, *from, *base);
+        }
+        if (tc.kind == TypeKind::Pointer) return false;
+    }
+    if (same && vc.kind == TypeKind::Record) return false;
+    const OverloadResult made = resolve_constructor(s, type_record(s, object.a, object.d), &value, 1, !direct, false);
+    if (made.kind != Overload::Chosen || made_by_conversion(s, made) || made.base_from.decl == 0) return false;
+    *from = made.base_from;
+    *base = made.base_to;
+    return true;
+}
+
+// Of the constructor of class `cls` chosen for `args`: OverloadResult::base_from. (With `copy_init` no argument is converted by a
+// constructor again, [over.best.ics]/4: only the arguments themselves are looked at.)
+static void note_barred_bases(Sema* s, OverloadResult* chosen, QualType cls, const Expr* args, u32 argc, bool copy_init) {
+    if (chosen->kind != Overload::Chosen || chosen->converter != 0) return;
+    const bool copies = chosen->implicit == kImplicitCopy || chosen->implicit == kImplicitMove;
+    if (!copies && (chosen->implicit != kImplicitNone || chosen->decl == 0)) return;
+    for (u32 i = 0; i < argc && chosen->base_from.decl == 0; ++i) {
+        // (Most arguments are of no class, or of one whose bases are all told.)
+        if (args[i].type == 0 || args[i].is_list || is_unresolved(s, args[i].type)) continue;
+        Type given = canonical_type(s, args[i].type);
+        if (given.kind == TypeKind::Pointer) given = canonical_type(s, given.a);
+        if (given.kind != TypeKind::Record || !bases_doubtful(s, Entity{given.a, given.d})) continue;
+        QualType param = copies ? type_reference(s, (canonical(s, cls) & ~kQualMask) | kQualConst, false) : 0;
+        if (!copies) {
+            const QualType type = decl_type(s, chosen->decl, chosen->inst);
+            const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+            if (ft.kind != TypeKind::Function || i >= ft.c) return;
+            param = s->type_lists.data[ft.b + i];
+        }
+        const Type pc = canonical_type(s, param);
+        const Type object = pc.kind == TypeKind::Record ? pc : canonical_type(s, pc.a);
+        if (object.kind != TypeKind::Record) continue;
+        const bool own = type_record(s, object.a, object.d) == (canonical(s, cls) & ~kQualMask);
+        if ((copy_init || own) && base_distance(s, Entity{given.a, given.d}, Entity{object.a, object.d}, 0) <= 0) continue;
+        Entity from = {};
+        Entity base = {};
+        if (!base_given(s, args[i], param, false, &from, &base)) continue;
+        chosen->base_from = from;
+        chosen->base_to = base;
+    }
 }
 
 OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure) {
@@ -8076,6 +8153,7 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
     const u32 pointers_before = s->numbers_to_pointers;
     OverloadResult out = constructors_in(s, cls, args, argc, copy_init, braces, sure, false);
     out.number_to_pointer = s->numbers_to_pointers != pointers_before;
+    note_barred_bases(s, &out, cls, args, argc, copy_init);
     if (out.kind == Overload::Chosen && s->models_cut == cut_before) {
         const u32 words = (sizeof(OverloadResult) + 7) / 8;
         const u32 at = s->operator_result_words.count;

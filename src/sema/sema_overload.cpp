@@ -1387,6 +1387,22 @@ static bool convert_by_giver(Sema* s, const Expr& arg, QualType to, u32 depth, C
 
 Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType to, Type t, bool contextual);
 
+// GNU C's transparent union: a parameter of one takes a value of a member's type, or for a
+// pointer member any pointer. (The attribute is not kept: C accepts no such call without it.)
+static bool member_of_union(Sema* s, const Type& u, const Type& from, QualType to, QualType given) {
+    if (!(s->p->decls.data[u.a].flags & kDeclUnion)) return false;
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(s, to, &why);
+    if (layout == nullptr) return false;
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        const QualType member = decl_type(s, s->field_decls.data[layout->first_field + i], layout->inst);
+        if (member == 0 || is_unresolved(s, member)) continue;
+        if (from.kind == TypeKind::Pointer && canonical_type(s, member).kind == TypeKind::Pointer) return true;
+        if ((canonical(s, member) & ~kQualMask) == given) return true;
+    }
+    return false;
+}
+
 Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextual, u32 depth) {
     QualType from = canonical(s, arg.type) & ~kQualMask;
     to = canonical(s, to) & ~kQualMask;
@@ -1422,6 +1438,9 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             --s->copy_probe;
         }
         return c;
+    }
+    if (s->p->lang_c && t.kind == TypeKind::Record && (f.kind == TypeKind::Pointer || f.kind == TypeKind::Enum || is_number(f)) && member_of_union(s, t, f, to, from)) {
+        return conv_of(Rank::Conversion);
     }
     if (f.kind == TypeKind::Closure && t.kind != TypeKind::Record) {
         // A lambda that captures nothing converts to a pointer to function; whether this one
@@ -4880,7 +4899,16 @@ void associate_type(Sema* s, Associated* a, QualType type, u32 depth) {
             // written in tells where that is. (One whose place is not known adds none.)
             const u64* fn = s->lambda_functions.find(c.a);
             u32 written_in = fn != nullptr ? static_cast<u32>(*fn & 0xFFFFFFFFu) : 0;
-            if (written_in == 0) break;
+            if (written_in == 0) {
+                // (One in a template's parameters, "template <char C = f([] {})>": from the scope its captures are in.)
+                for (u32 scope = 1; scope < p->scopes.count; ++scope) {
+                    const u32* lambda = p->lambda_scopes.find(scope);
+                    if (lambda == nullptr || *lambda != c.a) continue;
+                    associate_namespace(p, a, scope);
+                    break;
+                }
+                break;
+            }
             u32 sc = p->decls.data[written_in].scope;
             associate_namespace(p, a, sc);
             break;
@@ -5351,6 +5379,21 @@ static int inheriting_constructor_order(Sema* s, const Candidate& a, const Candi
 
 static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Candidate& b);
 
+static bool named_at(Sema* s, u32 tok, const char* text) {
+    const PpToken& t = tok_at(s, tok);
+    return t.kind == Tok::Identifier && str_eq(ident_text(s, t.ident), str_from_cstr(text));
+}
+
+// Whether a parameter of the function `decl` is written with GNU's "__attribute__((pass_object_size(N)))".
+static bool passes_object_size(Sema* s, u32 decl) {
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (sx == nullptr) return false;
+    for (u32 tok = sx->decl_first; tok < sx->decl_end; ++tok) {
+        if (named_at(s, tok, "pass_object_size") || named_at(s, tok, "__pass_object_size__")) return true;
+    }
+    return false;
+}
+
 // Whether two functions that are not templates take alike parameters after the object, one of them
 // declared with an explicit object ("int f(this S&) requires C" beside "static int f()" or the
 // member "int f() &"): the object, however it is written, is not a parameter to compare.
@@ -5547,6 +5590,12 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
         return 0;
     }
     if (a.reversed != b.reversed) return a.reversed ? 1 : -1;  // the operator as written, before the rewritten one
+    // Last, as clang has it: one with a "pass_object_size" parameter before one with none.
+    if (a.decl != 0 && b.decl != 0 && a.decl != b.decl) {
+        const bool a_sized = passes_object_size(s, a.decl);
+        // (Taken by address, "(&f)(x)", it is no candidate: clang gives such a function no address.)
+        if (a_sized != passes_object_size(s, b.decl)) return a_sized != (s->p->decls.data[a.decl].name == s->addressed_name) ? -1 : 1;
+    }
     return 0;
 }
 
@@ -8891,7 +8940,9 @@ static u32 pick_conversion(Sema* s, const ConversionChoice* list, u32 count, Qua
             if (plain != to || gc.kind != TypeKind::LValueRef || (quals & ~to_quals) != 0) continue;
             after[i] = conv_of(Rank::Exact);
             after[i].is_ref = true;
-            after[i].ref_quals = static_cast<u8>(quals);
+            // ("operator T&" for a "const int&": T is const int.)
+            const bool any = f.is_template && quals != to_quals && converts_to_any(s, s->p->decls.data[f.fn].parent, f.env);
+            after[i].ref_quals = static_cast<u8>(any ? to_quals : quals);
             continue;
         }
         after[i] = plain == to ? conv_of(Rank::Exact) : convert_value(s, value, to, false, to_bool && direct, 0);
@@ -9625,6 +9676,12 @@ static u32 converter_for(Sema* s, QualType from, QualType to, u32* inst, bool ex
     }
     *derived = false;
     if (value.category == kCategoryUntold) value.category = kLvalue;
+    if (const TypeKind kind = canonical_type(s, to).kind; bound != Bound::Value && (kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer || kind == TypeKind::MemberPointer)) {
+        // (A reference to a number or a pointer: [dcl.init.ref]/5.)
+        u32 fn = 0;
+        QualType holder = 0;
+        if (value_conversion(s, type_reference(s, value.type, value.category != kLvalue), type_reference(s, canonical(s, to), bound == Bound::RRef), explicit_too, &fn, inst, &holder) == 1) return fn;
+    }
     to = canonical(s, to) & ~kQualMask;
     if (canonical_type(s, value.type).kind == TypeKind::Record && canonical_type(s, to).kind == TypeKind::Record) {
         OverloadResult r = {};

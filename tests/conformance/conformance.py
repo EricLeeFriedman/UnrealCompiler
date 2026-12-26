@@ -235,8 +235,12 @@ def std_defines(run, cxx):
     """The `__cplusplus` or `__STDC_VERSION__` the RUN line's -std=<name> gives, as lines to add to
     the predefines (the defaults are C++20 and C17); nothing without a -std= we know."""
     m = re.search(r"-std=(?:gnu|c)(?:\+\+)?(\w+)" if cxx else r"-std=(?:gnu|c|iso)(\w+)", run)
-    if not m:
+    # (lit's "%std_cxx98-14" runs each of those standards: the newest of them here. One with no upper end, "%std_cxx20-",
+    # includes our default.)
+    ranged = None if m or not cxx else re.search(r"%std_cxx(?:\d+-)?(\d+)(?![-\d])", run)
+    if not m and not ranged:
         return ""
+    m = m or ranged
     table = CXX_STD if cxx else C_STD
     if m.group(1) not in table:
         return ""
@@ -790,6 +794,8 @@ OTHER_ABI = {
 # extensions off by default, and runs that do something else than compile.)
 UNSUPPORTED_MODE = re.compile(r"-x\s*(objective|cl|cuda|hip|hlsl)|-fobjc|-cl-std|-fopenmp|-fsycl|-fcuda|-emit-|-ast-|-fmodules|-triple\s+(?!x86_64|i[3-6]86)"
                               r"|-funknown-anytype|-f(no-)?char8_t|-code-completion-at|\s-fixit\b")
+# (Modules made by another run and Apple's frameworks. A test of errors may hold without them, so those are still run.)
+NEEDS_ANOTHER_RUN = re.compile(r"-fprebuilt-module-path|-fmodule-file=|\s-F\s*%S")
 
 
 def preprocesses_only(run):
@@ -823,6 +829,11 @@ def runs_for_our_targets(runs):
     """The RUN lines but those for another processor written "-triple=...", where the file has more: its other runs still count."""
     ours = [r for r in runs if not re.search(r"-triple=(?!x86_64|i[3-6]86|%)", r)]
     return ours
+
+
+def compiles_another_file(runs):
+    """Whether the runs compile pieces that split-file makes of the file ("%t.dir/a.cpp"), which are no program put together."""
+    return not any(re.search(r"%s(?=\s|$)", r) for r in runs)
 
 
 def needs_blocks(run, errors):
@@ -932,8 +943,12 @@ def run_accept_test(args, relative):
     runs = runs_for_our_targets(runs)
     if not runs:
         return "not-counted", "a language, target or mode we do not compile"
-    if any(UNSUPPORTED_MODE.search(r) or asks_about_another_target(text, r) for r in runs):
+    if any(UNSUPPORTED_MODE.search(r) or NEEDS_ANOTHER_RUN.search(r) or asks_about_another_target(text, r) for r in runs):
         return "not-counted", "a language, target or mode we do not compile"
+    if compiles_another_file(runs):
+        return "not-counted", "compiles pieces of the file that split-file makes"
+    if "#if __has_feature(cxx_exceptions)\n#error" in text:
+        return "not-counted", "needs exceptions disabled"
     if OTHER_HOST.search(text):
         return "not-counted", "needs a host we do not run on"
     compiled = False

@@ -86,6 +86,7 @@ int main(int argc, char** argv) {
     u32 prefix_includes = 0;        // --prefix-includes: the prefix is the first n forced includes
     bool share = false;             // with --ir, write <output file>.share (--share-index)
     u64 warnings = 0;               // -W flags: the sema warnings that are on
+    u64 warnings_more = 0;
     u32 strict = 0;                 // --strict: the standard's rules, not clang-cl's (SemaOptions::strict)
     bool check_sources = false;     // --check-sources: with --ir, the checks of ucc.exe after the module
     bool pch_types = false;         // --pch-types: the first forced include's classes are declared only
@@ -130,6 +131,7 @@ int main(int argc, char** argv) {
             trace_path = argv[++i];
         } else if (argv[i][0] == '-' && argv[i][1] == 'W') {
             warnings = sema_apply_warning_flag(warnings, str_from_cstr(argv[i]));
+            warnings_more = sema_apply_more_warning_flag(warnings_more, str_from_cstr(argv[i]));
         } else {
             list_path = nullptr;
             break;
@@ -248,6 +250,7 @@ int main(int argc, char** argv) {
             options.default_pack = job.pack;
             options.mark_defaulted_values = 1;
             options.warnings = warnings;
+            options.warnings_more = warnings_more;
             options.strict = strict;
             sema_begin(&sema, &parser, options);
             IrOptions object_options = ir_options;
@@ -345,6 +348,7 @@ int main(int argc, char** argv) {
             if (trace_path != nullptr && last) options.trace = &trace_arena;
             options.mark_defaulted_values = types ? 0 : 1;
             options.warnings = warnings;
+            options.warnings_more = warnings_more;
             options.strict = strict;
             options.source_files_only = check_sources ? 1 : 0;
             options.main_file = job.options.main_file;

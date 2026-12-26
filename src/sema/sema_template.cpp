@@ -5801,7 +5801,23 @@ int conversion_template_order(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst) {
     const QualType second = type_function(s, nothing, &y, 1, 0);
     const bool a_from_b = type_deducible_from(s, a, first, second, 1, false);
     const bool b_from_a = type_deducible_from(s, b, second, first, 1, false);
-    return a_from_b == b_from_a ? 0 : b_from_a ? -1 : 1;
+    if (a_from_b != b_from_a) return b_from_a ? -1 : 1;
+    const Type ac = canonical_type(s, converts_to_of(s, a, a_inst, false));
+    const Type bc = canonical_type(s, converts_to_of(s, b, b_inst, false));
+    const bool a_lvalue = ac.kind == TypeKind::LValueRef;
+    const bool b_lvalue = bc.kind == TypeKind::LValueRef;
+    if (!a_from_b || (!a_lvalue && ac.kind != TypeKind::RValueRef) || (!b_lvalue && bc.kind != TypeKind::RValueRef)) return 0;
+    // (Of two references alike: the one to an lvalue, then the more qualified, "const T&" before "T&", [temp.deduct.partial]/9.)
+    if (a_lvalue != b_lvalue) return a_lvalue ? -1 : 1;
+    const u32 a_quals = qt_quals(canonical(s, ac.a));
+    const u32 b_quals = qt_quals(canonical(s, bc.a));
+    if (a_quals == b_quals) return 0;
+    return (b_quals & ~a_quals) == 0 ? -1 : (a_quals & ~b_quals) == 0 ? 1 : 0;
+}
+
+bool converts_to_any(Sema* s, u32 tmpl, u32 inst) {
+    const QualType to = converts_to_of(s, tmpl, inst, true);
+    return to != 0 && type_of(s, to).kind == TypeKind::Param;
 }
 
 bool takes_alike(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst) {

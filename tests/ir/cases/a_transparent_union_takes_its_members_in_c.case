@@ -1,0 +1,12 @@
+// A parameter of a transparent union takes a member's value, where the function's name is a union's
+// too, "union wait" and "wait(&status)".
+typedef union { union wait *u; int *i; } Status __attribute__((__transparent_union__));
+int wait(Status s) { *s.i += 3; return *s.i; }
+
+int run(void) {
+    int status = 4;
+    int a = wait(&status);
+    Status by_value;
+    by_value.i = &status;
+    return a * 100 + wait(by_value);
+}

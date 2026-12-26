@@ -240,6 +240,8 @@ int template_hides_brought(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst
 bool conversion_template_hides(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst);
 // Which of two conversion function templates is the more specialized, by what they convert to: -1 `a`, 1 `b`, 0 neither.
 int conversion_template_order(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst);
+// Whether a conversion function template converts to its own parameter, "operator T", "operator const T&": T takes any qualifiers.
+bool converts_to_any(Sema* s, u32 tmpl, u32 inst);
 // Whether two functions, or two function templates, certainly take parameters of the same types, whatever they return and whatever object
 // they are called on.
 bool takes_alike(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst);
@@ -572,6 +574,8 @@ bool decl_value_any(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
 bool decl_floating(Sema* s, u32 decl, u32 inst, double* out);
 // The member `name` of the class `cls`: its declaration and the instance it is in.
 bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst);
+// std::source_location::__impl, which "__builtin_source_location()" points to; 0 if not declared.
+QualType std_source_location_impl(Sema* s);
 // For class type `self`: *declares if it declares an operator= of its own, and *can_move if it
 // declares no copy constructor, move constructor or destructor, which is when a class that
 // declares no operator= is given one that moves. False if the class cannot be read.
@@ -1230,6 +1234,7 @@ bool expr_says_lifetimebound(Sema* s, u32 decl);
 bool expr_param_says_lifetimebound(Sema* s, u32 decl, u32 index);
 bool expr_says_noreturn(Sema* s, u32 decl);
 bool expr_owner_class(Sema* s, u32 decl);
+bool expr_says_weak(Sema* s, u32 decl);
 // Whether the call at `node` names an allocation function by "operator new" and the like with no
 // declaration in sight, or none that takes these arguments: one every translation unit has.
 bool body_implicit_allocation(Typer* t, u32 node);

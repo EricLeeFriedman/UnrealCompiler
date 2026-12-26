@@ -29,10 +29,8 @@ C/C99/n835.c
 C/drs/dr411.c
 C/drs/dr464.c
 C/drs/dr483.c
-CXX/basic/basic.link/p2.cpp
 CXX/basic/basic.link/p6.cpp
 CXX/basic/basic.lookup/basic.lookup.argdep/p2-template-id.cpp
-CXX/basic/basic.lookup/basic.lookup.argdep/p4-friend-in-reachable-class.cpp
 CXX/basic/basic.lookup/basic.lookup.classref/p3.cpp
 CXX/basic/basic.lookup/basic.lookup.classref/p4-cxx11.cpp
 CXX/basic/basic.lookup/basic.lookup.qual/namespace.qual/p3.cpp
@@ -77,6 +75,7 @@ CXX/dcl.decl/dcl.init/dcl.init.ref/basic.cpp
 CXX/dcl.decl/dcl.init/dcl.init.ref/p1.cpp
 CXX/dcl.decl/dcl.init/dcl.init.string/p1.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p2.cpp
+CXX/dcl.decl/dcl.name/p1.cpp
 CXX/drs/cwg273.cpp
 CXX/drs/cwg722.cpp
 CXX/except/except.spec/canonical.cpp
@@ -101,17 +100,12 @@ CXX/expr/p9.cpp
 CXX/lex/lex.literal/lex.ccon/p1.cpp
 CXX/lex/lex.literal/lex.string/p4.cpp
 CXX/lex/lex.trigraph/p3.cpp
-CXX/module/basic/basic.link/module-declaration.cpp
-CXX/module/dcl.dcl/dcl.module/p5.cpp
-CXX/module/module.reach/p4/TransitiveImport.cpp
 CXX/module/module.unit/p7/t1.cpp
 CXX/module/module.unit/p7/t2.cpp
 CXX/module/module.unit/p7/t3.cpp
 CXX/module/module.unit/p7/t4.cpp
 CXX/module/module.unit/p7/t5.cpp
 CXX/module/module.unit/p7/t7.cpp
-CXX/module/module.unit/p7/t8.cpp
-CXX/module/module.unit/p8.cpp
 CXX/over/over.built/p14.cpp
 CXX/over/over.built/p24.cpp
 CXX/over/over.built/p25.cpp
@@ -203,6 +197,7 @@ Parser/cxx2a-abbreviated-templates.cpp
 Parser/declspec-supported.c
 Parser/gcc-for-loop-init-compatibility.c
 Parser/knr_parameter_attributes.c
+Parser/ms-if-exists.c
 Parser/namelookup-bug-1.c
 Parser/namelookup-bug-2.c
 Parser/parmvardecl_conversion.c
@@ -304,6 +299,7 @@ Sema/int-arith-convert.c
 Sema/invalid-cast.cpp
 Sema/local-class-friend.cpp
 Sema/logical-op-parentheses.c
+Sema/many-logical-ops.c
 Sema/mingw-macro-qualified-type.c
 Sema/mms-bitfields.c
 Sema/ms-keyword-system-header.c
@@ -330,6 +326,7 @@ Sema/struct-cast.c
 Sema/suppress-deprecated.c
 Sema/suspicious-pragma-pack.c
 Sema/tautological-constant-enum-compare.c
+Sema/transparent-union-pointer.c
 Sema/typedef-prototype.c
 Sema/undefined-internal-typeof-c23.c
 Sema/unnamed-bitfield-init.c
@@ -384,6 +381,7 @@ SemaCXX/attr-extension-diags.cpp
 SemaCXX/attr-nodebug.cpp
 SemaCXX/attr-notail.cpp
 SemaCXX/bitfield.cpp
+SemaCXX/bool-increment-SFINAE.cpp
 SemaCXX/builtin-exception-spec.cpp
 SemaCXX/builtin-ptrtomember-overload.cpp
 SemaCXX/builtin-std-move-nobuiltin.cpp
@@ -399,6 +397,7 @@ SemaCXX/constexpr-explicit-object-lambda.cpp
 SemaCXX/constexpr-single-element-array.cpp
 SemaCXX/constexpr-turing-cxx2a.cpp
 SemaCXX/constexpr-turing.cpp
+SemaCXX/coreturn-eh.cpp
 SemaCXX/coroutine-dealloc.cpp
 SemaCXX/coroutine-no-move-ctor.cpp
 SemaCXX/crash-GH121274.cpp
@@ -438,6 +437,7 @@ SemaCXX/has_unique_object_reps_no_unique_addr.cpp
 SemaCXX/imaginary-constants.cpp
 SemaCXX/indirect-goto.cpp
 SemaCXX/issue547.cpp
+SemaCXX/lambda-attributes.cpp
 SemaCXX/lambda-expressions-gh56071.cpp
 SemaCXX/lambdas-implicit-explicit-template.cpp
 SemaCXX/libcxx_move_hack.cpp
@@ -528,6 +528,7 @@ SemaTemplate/enum-argument.cpp
 SemaTemplate/example-typelist.cpp
 SemaTemplate/exception-spec-crash.cpp
 SemaTemplate/function-pointer-qualifier.cpp
+SemaTemplate/generic-lambda.cpp
 SemaTemplate/gh57362.cpp
 SemaTemplate/gh57943.cpp
 SemaTemplate/gh61159.cpp

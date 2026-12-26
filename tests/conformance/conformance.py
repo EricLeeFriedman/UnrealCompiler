@@ -791,9 +791,11 @@ OTHER_ABI = {
 }
 
 # (What a RUN line asks for that we do not have: another language or target, Apple's blocks and clang's other
-# extensions off by default, modules made by another run, Apple's frameworks ("-F"), and runs that do something else than compile.)
+# extensions off by default, and runs that do something else than compile.)
 UNSUPPORTED_MODE = re.compile(r"-x\s*(objective|cl|cuda|hip|hlsl)|-fobjc|-cl-std|-fopenmp|-fsycl|-fcuda|-emit-|-ast-|-fmodules|-triple\s+(?!x86_64|i[3-6]86)"
-                              r"|-funknown-anytype|-f(no-)?char8_t|-code-completion-at|\s-fixit\b|-fprebuilt-module-path|-fmodule-file=|\s-F\s*%S")
+                              r"|-funknown-anytype|-f(no-)?char8_t|-code-completion-at|\s-fixit\b")
+# (Modules made by another run and Apple's frameworks. A test of errors may hold without them, so those are still run.)
+NEEDS_ANOTHER_RUN = re.compile(r"-fprebuilt-module-path|-fmodule-file=|\s-F\s*%S")
 
 
 def preprocesses_only(run):
@@ -941,7 +943,7 @@ def run_accept_test(args, relative):
     runs = runs_for_our_targets(runs)
     if not runs:
         return "not-counted", "a language, target or mode we do not compile"
-    if any(UNSUPPORTED_MODE.search(r) or asks_about_another_target(text, r) for r in runs):
+    if any(UNSUPPORTED_MODE.search(r) or NEEDS_ANOTHER_RUN.search(r) or asks_about_another_target(text, r) for r in runs):
         return "not-counted", "a language, target or mode we do not compile"
     if compiles_another_file(runs):
         return "not-counted", "compiles pieces of the file that split-file makes"

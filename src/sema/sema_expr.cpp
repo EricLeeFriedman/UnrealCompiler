@@ -12837,6 +12837,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                 return builtin;
             }
         }
+        if (possible == 0 && operators_tied(t, other)) sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
         if (other.kind == Overload::Unknown) {
             note_operator(t, 0, 0, other.why);
             return unknown();
@@ -18913,7 +18914,20 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 const Expr pair[2] = {object, index};
                 OperandWanted wanted = operand_wanted(s, Tok::LSquare, object, index, true);
                 if (wanted.by.decl == 0) wanted = OperandWanted{0, true, false};
-                if (report_ambiguous_operand(t, n.tok, Tok::LSquare, pair, 2) || class_operand_conversion(s, object, false, &converted, wanted) != 1) return unknown();
+                if (report_ambiguous_operand(t, n.tok, Tok::LSquare, pair, 2)) return unknown();
+                const int gives = class_operand_conversion(s, object, false, &converted, wanted);
+                if (gives != 1) {
+                    // (Nothing that a built-in "[]" takes.)
+                    Expr any = {};
+                    if (gives == 0 && class_operand_conversion(s, object, false, &any, OperandWanted{0, true, false}) == 0) {
+                        t->invalid = t->invalid || t->judging;
+                        const u32 op_tok = t->op_tok;
+                        t->op_tok = n.tok;
+                        report_invalid_operands(t, Tok::LSquare, pair, 2);
+                        t->op_tok = op_tok;
+                    }
+                    return unknown();
+                }
                 if (canonical_type(s, converted.type).kind == TypeKind::Pointer) {
                     object = converted;
                 } else {

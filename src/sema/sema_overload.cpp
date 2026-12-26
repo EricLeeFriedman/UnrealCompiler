@@ -5813,17 +5813,22 @@ static bool member_and_free_apart(Sema* s, const Candidate& a, const Candidate& 
 
 // Whether two candidates, each a function template, are certainly as good as each other for the arguments and as specialized.
 static bool templates_tied(Sema* s, const Candidate& a, const Candidate& b) {
+    const u32 given = a.conv_count - (a.has_object ? 1u : 0u);
+    // (Members of a class template's instance: of the one class, and with nothing of the class's own parameters in theirs.)
+    const bool own_alone = a.has_object == b.has_object && (!a.tmpl_of_instance && !b.tmpl_of_instance);
+    const bool of_instance = !own_alone && a.has_object && b.has_object && a.tmpl != 0 && b.tmpl != 0 && a.tmpl_owner == b.tmpl_owner &&
+                             s->p->decls.data[a.tmpl].scope == s->p->decls.data[b.tmpl].scope;
     bool tied = a.is_template && b.is_template && a.tmpl != 0 && b.tmpl != 0 && a.reversed == b.reversed &&
                 (!a.has_object || !b.has_object || a.inherited || b.inherited || s->p->decls.data[a.tmpl].scope == s->p->decls.data[b.tmpl].scope) &&
-                (a.has_object != b.has_object || (!a.tmpl_of_instance && !b.tmpl_of_instance)) && !a.maybe_hidden && !b.maybe_hidden && a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.conv_count == b.conv_count &&
+                (a.has_object != b.has_object || own_alone || of_instance) && !a.maybe_hidden && !b.maybe_hidden && a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.conv_count == b.conv_count &&
                 pack_order(s, a, b) == 0;
     for (u32 i = object_compared(a, b) ? 0 : 1; i < a.conv_count && tied; ++i) {
         const Rank rank = a.conv[i].rank;
         tied = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion || rank == Rank::Ellipsis) && !a.conv[i].list_not_judged && compare_conv(a.conv[i], b.conv[i]) == 0;
     }
-    if (!tied) return false;
+    if (!tied || (of_instance && (!names_own_parameters_alone(s, a.tmpl, given) || !names_own_parameters_alone(s, b.tmpl, given)))) return false;
     if (a.has_object != b.has_object) return member_and_free_apart(s, a, b);
-    return function_templates_surely_tied(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
+    return function_templates_surely_tied(s, a.tmpl, b.tmpl, given);
 }
 
 // Whether conversion `i` of `a` and `j` of `b`, each by a constructor or a conversion function, are certainly by different functions:

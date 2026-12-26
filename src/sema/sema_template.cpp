@@ -6187,6 +6187,16 @@ static bool constraints_not_compared(Sema* s, u32 a_fn, const Deduction* da, u32
     return false;
 }
 
+bool names_own_parameters_alone(Sema* s, u32 tmpl, u32 argc) {
+    const u32 fn = s->p->decls.data[tmpl].target;
+    const QualType written = fn != 0 ? decl_type_written(s, fn) : 0;
+    const Type ft = written != 0 ? canonical_type(s, written) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c < argc) return false;
+    Deduction d = {};
+    deduction_begin(s, &d, tmpl);
+    return !parameters_name(s, &d, d.count, ft, argc);
+}
+
 bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     const Parser* p = s->p;
     u32 a_fn = p->decls.data[a].target;

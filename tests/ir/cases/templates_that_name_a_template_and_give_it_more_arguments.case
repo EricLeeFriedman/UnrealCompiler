@@ -15,10 +15,6 @@ template <class T> struct C { static constexpr int v = 0; }; template <class T, 
 template <class T> struct D { static constexpr int v = 0; }; template <class T, template <class> class TT> struct D<TT<T>> { static constexpr int v = 1; }; template <class T, class X> struct D<Two<T, X>> { static constexpr int v = 2; };
 template<class T,template<class> class TT> Tag<3> l(TT<T>, TT<T>);
 template<class T,class U> Tag<4> l(Two<T,U>, Two<T,U>);
-template<class T,template<class...> class TT> Tag<3> m(TT<T>);
-template<class T,class...X> Tag<4> m(Tup<T,X...>);
-template<class T,template<class...> class TT> Tag<3> n(TT<T>);
-template<class T,class X> Tag<4> n(Two<T,X>);
 template<class T,template<class...> class TT> Tag<3> o(TT<T>);
 template<class T,template<class...> class TT,class...X> Tag<4> o(TT<T,X...>);
 template<class T,template<class,class...> class TT> Tag<3> q(TT<T>);
@@ -33,6 +29,6 @@ int run() {
     if (C<Tup<int>>::v != 2 || C<One<int>>::v != 1) return 7;
     if (D<Two<int>>::v != 2 || D<Two<int, int>>::v != 2 || D<One<int>>::v != 1) return 8;
     if (decltype(l(Two<int>(), Two<int>()))::v != 4) return 9;
-    if (decltype(m(Tup<int>()))::v != 4 || decltype(n(Two<int>()))::v != 4 || decltype(o(Tup<int>()))::v != 3 || decltype(q(Tup<int>()))::v != 4) return 10;
+    if (decltype(o(Tup<int>()))::v != 3 || decltype(q(Tup<int>()))::v != 4) return 10;
     return 0;
 }

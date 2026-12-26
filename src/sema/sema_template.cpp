@@ -1936,13 +1936,13 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                 }
                 if (template_param && d->ordering && !given_param && matched == flat.count && pin.arg_count < flat.count) {
                     // (So where the other names a template and passes it more, "TT<T>" beside "Tup<T, X...>" or "Two<T, U>": all but a pack
-                    // for one that is none. What TT is not given is its default there, but not where TT's own parameters are a pack: a
-                    // partial specialization with that one is not the more general.)
+                    // for one that is none. What TT is not given is its default there, but not where a pack of TT's takes
+                    // what it is given, nor, of partial specializations, where it has one at all: clang 20.1.8 takes neither for the more general.)
                     bool plain = true;
                     for (u32 k = 0; k < pin.arg_count && plain; ++k) plain = s->targs.data[pin.first_arg + k].kind != ArgKind::Expansion && flat.data[k].kind != ArgKind::Expansion;
                     u32 own[kMaxParams] = {};
-                    const u32 own_count = plain && !d->function ? template_params(s, pin.tmpl, own, kMaxParams) : 0;
-                    for (u32 k = 0; k < own_count && plain; ++k) plain = !(s->p->decls.data[own[k]].flags & kDeclPack);
+                    const u32 own_count = plain ? template_params(s, pin.tmpl, own, kMaxParams) : 0;
+                    for (u32 k = 0; k < own_count && (!d->function || k < pin.arg_count) && plain; ++k) plain = !(s->p->decls.data[own[k]].flags & kDeclPack);
                     if (plain) matched = pin.arg_count;
                 }
                 const bool ok = value_types_fit(d, ain.tmpl, 0, s->targs.data + pin.first_arg, pin.arg_count, flat.data, matched) &&

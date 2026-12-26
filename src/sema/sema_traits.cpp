@@ -1842,6 +1842,16 @@ static Answer converts_unchecked(Sema* s, QualType from, QualType to, Why* why) 
             if (judged == 0 && value.type != 0 && class_given(s, value, ct)) return Answer::Yes;
             return judged < 0 ? Answer::Unknown : answer(judged == 1);
         }
+        if (st.kind == rt.kind && (st.kind == TypeKind::Pointer || st.kind == TypeKind::MemberPointer || st.kind == TypeKind::Array) && similar_types(s, source, target)) {
+            // (Two pointers, or arrays of them, that differ in the qualifiers further in: as an argument given to a parameter.)
+            Expr value = expr_of_declared(s, from, false);
+            if (!from_lvalue) {
+                value.type = source;
+                value.category = kXvalue;
+            }
+            const int judged = value.type != 0 ? expr_converts(s, value, ct) : -1;
+            if (judged >= 0) return answer(judged == 1);
+        }
         if (tt.kind == TypeKind::LValueRef && !const_ref) return Answer::No;
         // A temporary of the target's type, if the source converts to it.
         return converts(s, source & ~kQualMask, target & ~kQualMask, why);
@@ -1942,7 +1952,12 @@ static Answer converts_unchecked(Sema* s, QualType from, QualType to, Why* why) 
             if ((a & ~kQualMask) == (b & ~kQualMask)) return Answer::Yes;
             if (noexcept_narrows(s, a, b)) return Answer::Yes;
             // (A pointer to a function too, as the Microsoft compiler and clang-cl have it.)
-            if (bt.kind == TypeKind::Builtin && bt.builtin == Builtin::Void) return Answer::Yes;
+            if (bt.kind == TypeKind::Builtin && bt.builtin == Builtin::Void) {
+                // (An array's qualifiers are its elements', "const int (*)[3]".)
+                u32 quals = 0;
+                element_type(s, a, &quals);
+                return answer((quals & ~qt_quals(b) & (kQualConst | kQualVolatile)) == 0);
+            }
             if (at.kind == TypeKind::Record && bt.kind == TypeKind::Record) {
                 bool derived = false;
                 if (!is_base_of(s, Entity{bt.a, bt.d}, Entity{at.a, at.d}, &derived, why, 0)) return Answer::Unknown;
@@ -4544,6 +4559,8 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             if (count == 2) result = converts(s, types[0], types[1], why);
             // (What is made is ended too.)
             if (count == 2 && result != Answer::No && class_end_refused(s, types[1], true)) result = Answer::No;
+            // (Nor is an object of an abstract class made at all.)
+            if (count == 2 && result != Answer::No && canonical_type(s, types[1]).kind == TypeKind::Record && class_is_abstract(s, types[1])) result = Answer::No;
             break;
         case Trait::IsConstructible:
         case Trait::IsNothrowConstructible:
@@ -4638,7 +4655,8 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                 // of another (std::movable<int[3]>, of views::all's viewable_range of an array).
                 const Type source = canonical_type(s, types[1]);
                 const Type plain = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical_type(s, source.a) : source;
-                if (plain.kind == TypeKind::Array) result = Answer::No;
+                // (But a pointer that it holds may point to that array, "(void*[3])(a)" in C++20, "const void* p[1](a)".)
+                if (plain.kind == TypeKind::Array) result = is_scalar_type(canonical_type(s, c0.a)) ? converts(s, types[1], canonical(s, c0.a) & ~kQualMask, why) : Answer::No;
                 if (plain.kind == TypeKind::Array || element.kind != TypeKind::Record) break;
             }
             if (count == 2 && element.kind != TypeKind::Record && c0.kind != TypeKind::Array) {

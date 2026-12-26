@@ -16318,6 +16318,52 @@ static bool drops_qualifiers(Sema* s, QualType from, QualType to) {
     return (object_qualifiers(s, from) & ~object_qualifiers(s, to) & (kQualConst | kQualVolatile)) != 0;
 }
 
+enum class CastsAway : u32 { No, Unrelated, Adds, Yes };
+
+// A pointer, a member pointer or an array: what a level of a type is, or nothing.
+static bool is_type_level(const Type& t) { return t.kind == TypeKind::Pointer || t.kind == TypeKind::MemberPointer || t.kind == TypeKind::Array; }
+
+// Whether a cast from a pointee of `from` to one of `to` casts away const or volatile at any level that both have, [expr.const.cast]/8:
+// it drops one, or adds one below a level that is not const, "reinterpret_cast<const A**>(A**)". `Unrelated` where the levels down to
+// there are not of the same kinds, a pointer beside a member pointer: clang only warns of it, though substitution fails. `Adds`
+// where nothing is dropped on the way there.
+static CastsAway casts_away_qualifiers(Sema* s, QualType from, QualType to) {
+    bool all_const = true;
+    bool same_kinds = true;
+    u32 to_outer = 0;  // of an array of `to` whose elements are looked at
+    for (u32 depth = 0; depth < 32; ++depth) {
+        Type f = canonical_type(s, from);
+        Type t = canonical_type(s, to);
+        // (An array among them is one level with its elements.)
+        while (f.kind == TypeKind::Array && t.kind == TypeKind::Array) {
+            to_outer |= qt_quals(canonical(s, to));
+            from = canonical(s, f.a) | qt_quals(canonical(s, from));
+            to = t.a;
+            f = canonical_type(s, from);
+            t = canonical_type(s, to);
+        }
+        if (f.kind == TypeKind::Array && is_type_level(t)) {
+            same_kinds = false;
+            to_outer |= qt_quals(canonical(s, to));
+            from = canonical(s, f.a) | qt_quals(canonical(s, from));
+            to = t.a;
+            continue;
+        }
+        const u32 cv = kQualConst | kQualVolatile;
+        const u32 given = object_qualifiers(s, from) & cv;
+        const u32 wanted = (object_qualifiers(s, to) | to_outer) & cv;
+        if ((given & ~wanted) != 0 || (given != wanted && !all_const)) return !same_kinds ? CastsAway::Unrelated : (given & ~wanted) != 0 ? CastsAway::Yes : CastsAway::Adds;
+        all_const = all_const && (wanted & kQualConst) != 0;
+        if (!is_type_level(f) || !is_type_level(t)) return CastsAway::No;
+        same_kinds = same_kinds && f.kind == t.kind;
+        // (The qualifiers of an array are its elements'.)
+        from = f.kind == TypeKind::Array ? canonical(s, f.a) | qt_quals(canonical(s, from)) : f.a;
+        to_outer = t.kind == TypeKind::Array ? to_outer | qt_quals(canonical(s, to)) : 0;
+        to = t.a;
+    }
+    return CastsAway::No;
+}
+
 // Whether `word`_cast<`to`>(value) is certainly not a cast the language has, the value's type and the target known.
 static bool named_cast_not_allowed(Sema* s, Kw word, QualType to, const Expr& from) {
     const Type tc = canonical_type(s, to);
@@ -16337,19 +16383,21 @@ static bool named_cast_not_allowed(Sema* s, Kw word, QualType to, const Expr& fr
         return !from_null && (dc.kind != TypeKind::Pointer || !similar_types(s, to, source));
     }
     if (word == Kw::reinterpret_cast_) {
-        if (to_ref) return glvalue && drops_qualifiers(s, from.type, tc.a);
+        // (One that only adds const where that is not safe is told where validity is judged, not as an error.)
+        if (to_ref) return glvalue && casts_away_qualifiers(s, from.type, tc.a) == CastsAway::Yes;
         if (tc.kind == TypeKind::Record || (tc.kind == TypeKind::Builtin && (tc.builtin == Builtin::Void || tc.builtin == Builtin::NullPtr || is_floating(tc.builtin)))) return true;
         // (An integer or an enumeration is only cast to its own type.)
         if (to_number) return from_number && (canonical(s, source) & ~kQualMask) != (canonical(s, to) & ~kQualMask);
         if (tc.kind == TypeKind::Pointer) {
             if (dc.kind == TypeKind::Record || (dc.kind == TypeKind::Builtin && (is_floating(dc.builtin) || dc.builtin == Builtin::NullPtr))) return true;
-            return dc.kind == TypeKind::Pointer && drops_qualifiers(s, dc.a, tc.a);
+            return dc.kind == TypeKind::Pointer && casts_away_qualifiers(s, dc.a, tc.a) == CastsAway::Yes;
         }
         return false;
     }
     if (word == Kw::static_cast_) {
         // ("static_cast<int&>(c)" of a const int: the same object, its const dropped.)
-        if (to_ref && glvalue && (canonical(s, from.type) & ~kQualMask) == (canonical(s, tc.a) & ~kQualMask) && drops_qualifiers(s, from.type, tc.a)) return true;
+        // (Nor one of "const int*" as an "int*&", or the other way round.)
+        if (to_ref && glvalue && similar_types(s, tc.a, from.type) && casts_away_qualifiers(s, from.type, tc.a) >= CastsAway::Adds) return true;
         if (tc.kind == TypeKind::Pointer) {
             if (from_null) return false;
             if (from_number) return true;
@@ -16357,7 +16405,7 @@ static bool named_cast_not_allowed(Sema* s, Kw word, QualType to, const Expr& fr
             const Type tp = canonical_type(s, tc.a);
             const Type fp = canonical_type(s, dc.a);
             if (tp.kind == TypeKind::Function || fp.kind == TypeKind::Function) return false;
-            if (drops_qualifiers(s, dc.a, tc.a)) return true;
+            if (casts_away_qualifiers(s, dc.a, tc.a) >= CastsAway::Adds) return true;
             if ((tp.kind == TypeKind::Builtin && tp.builtin == Builtin::Void) || (fp.kind == TypeKind::Builtin && fp.builtin == Builtin::Void)) return false;
             if (tp.kind == TypeKind::Record && fp.kind == TypeKind::Record) return static_cast_certainly_invalid(s, to, source);
             return !similar_types(s, tc.a, dc.a);
@@ -16406,12 +16454,14 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
     const Type tc = canonical_type(s, to);
     const Type fc = canonical_type(s, from.type);
     const bool is_static = word == Kw::static_cast_;
-    if (fc.kind == TypeKind::Function || tc.kind == TypeKind::MemberPointer || fc.kind == TypeKind::MemberPointer || tc.kind == TypeKind::Array) return -1;
+    if (fc.kind == TypeKind::Function || tc.kind == TypeKind::MemberPointer || tc.kind == TypeKind::Array) return -1;
+    if (fc.kind == TypeKind::MemberPointer && tc.kind != TypeKind::LValueRef && tc.kind != TypeKind::RValueRef) return -1;
     if (word == Kw::dynamic_cast_) return dynamic_cast_judged(s, to, from);
     const bool to_ref = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
     if (!to_ref && (tc.kind == TypeKind::Record || fc.kind == TypeKind::Record)) return is_static ? -1 : 0;
     if (named_cast_not_allowed(s, word, to, from)) return 0;
     const bool glvalue = from.category == kLvalue || from.category == kXvalue;
+    if (word == Kw::reinterpret_cast_ && to_ref && glvalue && casts_away_qualifiers(s, from.type, tc.a) != CastsAway::No) return 0;
     if (to_ref) {
         const Type target = canonical_type(s, tc.a);
         // (No reinterpret_cast makes a temporary, nor a const_cast one of a number.)
@@ -16422,7 +16472,7 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
         const bool drops = drops_qualifiers(s, from.type, tc.a);
         // (An array of unknown bound is not made one of a known bound.)
         if (target.kind == TypeKind::Array && fc.kind == TypeKind::Array && (fc.flags & kTypeIncomplete) && !(target.flags & kTypeIncomplete)) return 0;
-        if (target.kind != TypeKind::Record || fc.kind != TypeKind::Record) return similar_types(s, tc.a, from.type) ? (taken && !drops ? 1 : 0) : -1;
+        if (target.kind != TypeKind::Record || fc.kind != TypeKind::Record) return similar_types(s, tc.a, from.type) ? (taken && casts_away_qualifiers(s, from.type, tc.a) == CastsAway::No ? 1 : 0) : -1;
         // (To the class itself or a base of it, or from a class down to one derived from it.)
         const Entity given = {fc.a, fc.d};
         const Entity wanted = {target.a, target.d};
@@ -16455,6 +16505,7 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
     if (tc.kind != TypeKind::Pointer) return -1;
     if (from_nullptr && word == Kw::const_cast_) return 0;
     if (dc.kind != TypeKind::Pointer) return !is_static && from_number ? 1 : -1;
+    if (word == Kw::reinterpret_cast_ && casts_away_qualifiers(s, dc.a, tc.a) != CastsAway::No) return 0;
     if (!is_static) return similar_types(s, to, source) && word == Kw::reinterpret_cast_ ? expr_converts(s, from, to) : 1;
     const Type tp = canonical_type(s, tc.a);
     const Type fp = canonical_type(s, dc.a);
@@ -19302,6 +19353,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             QualType target = node_type(t, n.first);
             if (target == 0 && t->invalid) return 0;
             if (target != 0 && cast_by_unusable(t, from, target)) return 0;
+            if (target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Record && class_is_abstract(s, canonical(s, target) & ~kQualMask)) return 0;
             if (target != 0 && !is_unresolved(s, target) && from.type != 0 && !is_unresolved(s, from.type) && !p->lang_c && (n.kind == NodeKind::CStyleCast || kw_at(s, n.tok) == Kw::static_cast_)) {
                 const TypeKind kind = canonical_type(s, target).kind;
                 const int made = kind == TypeKind::LValueRef || kind == TypeKind::RValueRef ? reference_cast(t, from, target, n.kind == NodeKind::CStyleCast) : -1;

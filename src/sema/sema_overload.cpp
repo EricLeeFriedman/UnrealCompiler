@@ -1632,7 +1632,9 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
             }
             if (tpt.kind == TypeKind::Builtin && tpt.builtin == Builtin::Void) {
                 // (From a pointer to a function too, as cl.exe has it: Windows code keeps functions in "void*".)
-                if (!adds) return conv_of(Rank::None);
+                // (An array's qualifiers are its elements'.)
+                for (Type at = fpt; at.kind == TypeKind::Array; at = canonical_type(s, at.a)) fq |= qt_quals(canonical(s, at.a));
+                if ((fq & ~tq) != 0) return conv_of(Rank::None);
                 Conv c = conv_of(Rank::Conversion);
                 c.to_void = true;
                 // (To "const void*" from a pointer to what is not const: worse than to "void*".)
@@ -1653,7 +1655,7 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                 c.pointee_quals = static_cast<u8>(tq);
                 return c;
             }
-            if (fpt.kind == TypeKind::Pointer && tpt.kind == TypeKind::Pointer) {
+            if (fpt.kind == tpt.kind && (fpt.kind == TypeKind::Pointer || fpt.kind == TypeKind::MemberPointer)) {
                 // Pointers to pointers that differ further in, "T**" to "const T* const*": a
                 // conversion of qualifiers, if what is pointed to at the end is one type, each
                 // level only gains qualifiers, and every level above one that gains some
@@ -1674,7 +1676,10 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                     else deeper = true;
                     const Type ta = type_of(s, a);
                     const Type tb = type_of(s, b);
-                    if (ta.kind != TypeKind::Pointer || tb.kind != TypeKind::Pointer) {
+                    // (A pointer to a member is a level as well, of the same class.)
+                    const bool members = ta.kind == TypeKind::MemberPointer && tb.kind == TypeKind::MemberPointer &&
+                                         (canonical(s, ta.b) & ~kQualMask) == (canonical(s, tb.b) & ~kQualMask);
+                    if (!members && (ta.kind != TypeKind::Pointer || tb.kind != TypeKind::Pointer)) {
                         if ((a & ~kQualMask) != (b & ~kQualMask)) return conv_of(ta.kind == tb.kind && (ta.kind == TypeKind::Function || ta.kind == TypeKind::Array) ? Rank::Unknown : Rank::None);
                         break;
                     }
@@ -1927,8 +1932,8 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         // (Or elements that are pointers and gain qualifiers further in, "const int* const (&)[2]"
         // of an array of "int*", which the elements' own const allows, [conv.qual].)
         bool qualified_further = false;
-        if ((target_element & ~kQualMask) != (from_element & ~kQualMask) && (target_quals & kQualConst) && type_of(s, target_element).kind == TypeKind::Pointer &&
-            type_of(s, from_element).kind == TypeKind::Pointer && similar_types(s, from_element, target_element)) {
+        if ((target_element & ~kQualMask) != (from_element & ~kQualMask) && (target_quals & kQualConst) &&
+            (type_of(s, target_element).kind == TypeKind::Pointer || type_of(s, target_element).kind == TypeKind::MemberPointer) && similar_types(s, from_element, target_element)) {
             Expr element = arg;
             element.type = from_element & ~kQualMask;
             element.category = kPrvalue;
@@ -2102,7 +2107,8 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
     }
     // (An lvalue pointer that differs in the qualifiers below alone, "const T*&&" given an "int*" variable: a related type,
     // so no temporary is made of it, [dcl.init.ref]/5.4.4 as clang has it.)
-    if (lvalue && ft.kind == tt.kind && (tt.kind == TypeKind::Pointer || tt.kind == TypeKind::MemberPointer) && similar_types(s, from, target)) return conv_of(Rank::None);
+    // (Nor of one about to end that is const where the reference's own type is not.)
+    if ((lvalue || (arg.category == kXvalue && (fq & ~tq & (kQualConst | kQualVolatile)) != 0)) && ft.kind == tt.kind && (tt.kind == TypeKind::Pointer || tt.kind == TypeKind::MemberPointer) && similar_types(s, from, target)) return conv_of(Rank::None);
     Conv c = convert_value(s, arg, target, user_ok, contextual, depth);
     c.is_ref = true;
     c.rref = true;

@@ -475,6 +475,8 @@ bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 bool eval_arg_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 TArg arg_of_value(Sema* s, const Value& v);
 bool floating_arg(Sema* s, QualType type, const TArg& in, TArg* out);
+// Whether another function of the same scope, name and type differs from `decl` only in a "pass_object_size" parameter.
+bool object_size_twin(Sema* s, u32 decl);
 bool floating_type(const Sema* s, QualType t);
 // What never_constant_node found: a variable read, a call or a division by zero; or only signed
 // overflow or a shift too far, which Microsoft's mode folds in an unscoped enumeration.

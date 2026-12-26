@@ -3811,6 +3811,9 @@ bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out) {
         return true;
     }
     u64 start = out->pos;
+    // (Beside one that differs only in "pass_object_size", which clang names apart and we do not:
+    // no name, so that neither is generated or called.)
+    if (s->p->decls.data[decl].kind == DeclKind::Function && object_size_twin(s, decl)) return false;
     if (!mangle_uncached(s, decl, inst, out, nullptr)) return false;
     u32 len = static_cast<u32>(out->pos - start);
     u64 at = s->mangled_text.count;

@@ -192,6 +192,7 @@ struct LambdaInfo {
     bool this_const;     //   (written in a const member function: a const copy)
     bool has_objects;    // a capture is a copy of an object with a constructor or a destructor: the
                          // closure is ended where it was made, and is not copied yet
+    bool ends_objects;   //   and ending one of them does something: its class has a destructor that does
     bool called;         // something written calls it, or takes its address
     bool invoker;        // "lambda.N.invoke", the function it converts to, is defined
     bool vector_invoker; //   and "lambda.N.invoke.vector", the __vectorcall one
@@ -1589,10 +1590,10 @@ static bool ends_with_destructor(Sema* s, QualType type, u32 depth, bool* sure) 
     const Type c = canonical_type(s, type);
     if (c.kind == TypeKind::Array) return ends_with_destructor(s, c.a, depth + 1, sure);
     if (c.kind == TypeKind::Closure) {
-        // (A closure that holds copies of objects: they are ended with it.)
+        // (A closure that holds copies of objects with destructors: they are ended with it.)
         const u64* known = s->closure_sizes.find(closure_key(c.a, c.d, c.b));
         if (known == nullptr) *sure = false;
-        return known != nullptr && (*known & kClosureHasObjects);
+        return known != nullptr && (*known & kClosureEndsObjects);
     }
     if (c.kind != TypeKind::Record) return false;
     const u32 key = canonical(s, type) & ~kQualMask;
@@ -5394,7 +5395,7 @@ const LambdaInfo* closure_with_objects(const Module* m, Sema* s, QualType type) 
 // Notes that the variable or parameter of `type` at `address` is alive and is to be destroyed
 // when its block is left.
 void push_clean(Emit* e, Str address, QualType type) {
-    if (e->why != nullptr || (!needs_destruction(e->s, type, 0) && closure_with_objects(e->m, e->s, type) == nullptr)) return;
+    if (e->why != nullptr || !needs_destruction(e->s, type, 0)) return;
     if (e->clean_count == 128) {
         fail(e, "this many objects with destructors alive at once");
         return;
@@ -5411,7 +5412,7 @@ void push_clean(Emit* e, Str address, QualType type) {
 // Notes that the temporary at `address` (made only where `flag`'s byte says) is alive until its block is left, as a reference
 // that extends it keeps it: destroyed there only if it was made.
 void push_clean_flagged(Emit* e, Str address, QualType type, Str flag, Str held) {
-    if (e->why != nullptr || (!needs_destruction(e->s, type, 0) && closure_with_objects(e->m, e->s, type) == nullptr)) return;
+    if (e->why != nullptr || !needs_destruction(e->s, type, 0)) return;
     if (e->clean_count == 128) {
         fail(e, "this many objects with destructors alive at once");
         return;
@@ -5464,6 +5465,13 @@ static void push_finally(Emit* e, Str fn) {
     push_cleanup_call(e, Str{}, fn);
 }
 
+// Whether the `i`th temporary listed is a closure whose ending does nothing.
+static bool ends_with_nothing(const Emit* e, u32 i) {
+    if (e->stacks.temp_part[i] != kPartNone) return false;
+    const QualType type = e->stacks.temp_type[i];
+    return type != 0 && canonical_type(e->s, type).kind == TypeKind::Closure && !needs_destruction(e->s, type, 0);
+}
+
 // Runs the "__finally" block whose function is `fn`: `abnormal` where its "__try" is not left by its end.
 static void run_finally(Emit* e, Str fn, bool abnormal) {
     use_intrinsic(e, "ptr @llvm.localaddress()");
@@ -5474,7 +5482,8 @@ static void run_finally(Emit* e, Str fn, bool abnormal) {
 
 // Notes that the temporary of `type` at `address` is to be destroyed when the expression is done.
 // (Called once it has been made: what was made for its arguments is listed before it, and so
-// destroyed after it, [class.temporary]/4.)
+// destroyed after it, [class.temporary]/4. A closure that holds objects is listed though ending it does nothing: what is made
+// of it is told by that.)
 void push_temp(Emit* e, Str address, QualType type) {
     if (e->why != nullptr || (!needs_destruction(e->s, type, 0) && closure_with_objects(e->m, e->s, type) == nullptr)) return;
     if (e->temp_count == kMaxTemps) {
@@ -5532,7 +5541,7 @@ static void remove_temp(Emit* e, u32 i) {
 // elements of an array of `type`s of which that says how many are made.
 static void made_part(Emit* e, Str to, u64 offset, QualType type, Str made, u8 kind) {
     if (!e->m->unwind || e->eh_region_count == 0 || e->why != nullptr) return;
-    if (!needs_destruction(e->s, type, 0) && closure_with_objects(e->m, e->s, type) == nullptr) return;
+    if (!needs_destruction(e->s, type, 0)) return;
     if (e->temp_count == kMaxTemps) return (void)fail(e, "this many members with destructors");
     const Str at = offset_address(e, to, offset);
     const u32 i = e->temp_count++;
@@ -5651,7 +5660,7 @@ void flush_temps(Emit* e) {
         const Str flag = e->stacks.temp_flag[i];
         if (flag.len == 0) {
             destroy_object(e, e->stacks.temp_at[i], e->stacks.temp_type[i], 0);
-        } else {
+        } else if (!ends_with_nothing(e, i)) {
             destroy_if_made(e, e->stacks.temp_at[i], e->stacks.temp_held[i], flag, e->stacks.temp_type[i]);
         }
     }
@@ -30508,6 +30517,7 @@ i32 lambda_info(Emit* e, u32 lambda) {
             info.this_class = e->this_class;
             info.this_object = !bytes_type(s, e->this_class, 0) || needs_destruction(s, e->this_class, 0) || holds_what_templates_copy(s, e->this_class);
             info.has_objects = info.has_objects || info.this_object;
+            info.ends_objects = info.ends_objects || needs_destruction(s, e->this_class, 0);
             this_placed = true;
         }
         if (i == info.capture_count) break;
@@ -30529,11 +30539,12 @@ i32 lambda_info(Emit* e, u32 lambda) {
             if (cc.kind == TypeKind::Closure) {
                 ok = closure_size(e, c->type, &size, &align);
                 if (!ok) return -1;
-                if (closure_with_objects(m, s, c->type) != nullptr) {
+                if (const LambdaInfo* inside = closure_with_objects(m, s, c->type)) {
                     // (A closure that holds objects: copied as its captures are, and ended
                     // with this one.)
                     c->object = true;
                     info.has_objects = true;
+                    info.ends_objects = info.ends_objects || inside->ends_objects;
                 }
             } else if (cc.kind == TypeKind::Record || cc.kind == TypeKind::Array) {
                 // (A class whose layout waits for a lambda's closure among its arguments,
@@ -30560,6 +30571,7 @@ i32 lambda_info(Emit* e, u32 lambda) {
                 if (ok && !plain) {
                     c->object = true;
                     info.has_objects = true;
+                    info.ends_objects = info.ends_objects || closures || needs_destruction(s, c->type, 0);
                 }
             } else if (sc.kind != kNone && sc.kind != kVoid) {
                 ok = sema_size_align(s, c->type, &bytes, &align, &why);
@@ -30591,7 +30603,7 @@ i32 lambda_info(Emit* e, u32 lambda) {
     if (info.size == 0) info.size = 1;
     // (Known to semantic analysis now: a class with a member of the closure's type is laid out.)
     s->closure_sizes.put(closure_key(lambda, info.inst, info.bind),
-                         u64{info.size} | (u64{info.align} << 32) | (u64{required} << kClosureRequiredShift) | (info.has_objects ? kClosureHasObjects : 0));
+                         u64{info.size} | (u64{info.align} << 32) | (u64{required} << kClosureRequiredShift) | (info.has_objects ? kClosureHasObjects : 0) | (info.ends_objects ? kClosureEndsObjects : 0));
     for (u32 i = 0; i < info.capture_count; ++i) {
         if (m->captures.data[info.first_capture + i].element == 0) continue;
         // (An init-capture pack's elements are named by the pack it declares.)
@@ -38763,6 +38775,7 @@ static u32 eh_target_now(Emit* e) {
         code = e->clean_eh_out[at];
     }
     for (u32 i = r.base_temp; i < e->temp_count && e->why == nullptr; ++i) {
+        if (ends_with_nothing(e, i)) continue;
         if (e->stacks.temp_eh_key[i] != e->stacks.temp_at[i].data || e->stacks.temp_eh_in[i] != code) {
             e->stacks.temp_eh_key[i] = e->stacks.temp_at[i].data;
             e->stacks.temp_eh_in[i] = code;

@@ -173,7 +173,7 @@ L0:
   ret i32 %t1
 }
 
-define linkonce_odr dso_local i32 @"??$copies@U?$B@UTL@@@@@@YAHXZ"() comdat personality ptr @__CxxFrameHandler3 {
+define linkonce_odr dso_local i32 @"??$copies@U?$B@UTL@@@@@@YAHXZ"() comdat {
 L0:
   %v76 = alloca [4 x i8], align 4
   %v77 = alloca [4 x i8], align 4
@@ -187,63 +187,29 @@ L0:
   %t0 = call ptr @"??0TL@@QEAA@XZ"(ptr %v76)
   %t1 = call ptr @"??0TL@@QEAA@XZ"(ptr %v77)
   %t2 = call ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %v78, ptr %v76)
-  %t3 = invoke ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %v79, ptr %v78)
-          to label %L7 unwind label %L1
-L7:
+  %t3 = call ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %v79, ptr %v78)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v80, ptr align 4 %v78, i64 4, i1 false)
-  %t4 = invoke ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %v81, ptr %v77)
-          to label %L8 unwind label %L3
-L8:
+  %t4 = call ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %v81, ptr %v77)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v82, ptr align 4 %v76, i64 4, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v84, ptr align 4 %v82, i64 4, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v85, ptr align 4 %v76, i64 4, i1 false)
-  %t5 = invoke i32 @"lambda.0"(ptr %v78)
-          to label %L9 unwind label %L6
-L9:
+  %t5 = call i32 @"lambda.0"(ptr %v78)
   %t6 = mul nsw i32 %t5, 100
-  %t7 = invoke i32 @"lambda.0"(ptr %v79)
-          to label %L10 unwind label %L6
-L10:
+  %t7 = call i32 @"lambda.0"(ptr %v79)
   %t8 = add nsw i32 %t6, %t7
   %t9 = mul nsw i32 %t8, 100
-  %t10 = invoke i32 @"lambda.0"(ptr %v80)
-          to label %L11 unwind label %L6
-L11:
+  %t10 = call i32 @"lambda.0"(ptr %v80)
   %t11 = add nsw i32 %t9, %t10
   %t12 = mul nsw i32 %t11, 10
-  %t13 = invoke i32 @"lambda.1"(ptr %v81)
-          to label %L12 unwind label %L6
-L12:
+  %t13 = call i32 @"lambda.1"(ptr %v81)
   %t14 = add nsw i32 %t12, %t13
   %t15 = mul nsw i32 %t14, 100
-  %t16 = invoke i32 @"lambda.2"(ptr %v84)
-          to label %L13 unwind label %L6
-L13:
+  %t16 = call i32 @"lambda.2"(ptr %v84)
   %t17 = add nsw i32 %t15, %t16
   %t18 = mul nsw i32 %t17, 10
-  %t19 = invoke i32 @"??$sum@U?$B@UTL@@@@@@YAHAEBU?$B@UTL@@@@@Z"(ptr %v85)
-          to label %L14 unwind label %L6
-L14:
+  %t19 = call i32 @"??$sum@U?$B@UTL@@@@@@YAHAEBU?$B@UTL@@@@@Z"(ptr %v85)
   %t20 = add nsw i32 %t18, %t19
   ret i32 %t20
-L1:
-  %cl1 = cleanuppad within none []
-  cleanupret from %cl1 unwind to caller
-L2:
-  %cl2 = cleanuppad within none []
-  cleanupret from %cl2 unwind label %L1
-L3:
-  %cl3 = cleanuppad within none []
-  cleanupret from %cl3 unwind label %L2
-L4:
-  %cl4 = cleanuppad within none []
-  cleanupret from %cl4 unwind label %L3
-L5:
-  %cl5 = cleanuppad within none []
-  cleanupret from %cl5 unwind label %L4
-L6:
-  %cl6 = cleanuppad within none []
-  cleanupret from %cl6 unwind label %L5
 }
 
 $"??$copies@U?$B@UTL@@@@@@YAHXZ" = comdat any
@@ -278,7 +244,7 @@ L0:
   ret i32 %t1
 }
 
-define linkonce_odr dso_local i32 @"??$copies@U?$D@UTL@@@@@@YAHXZ"() comdat personality ptr @__CxxFrameHandler3 {
+define linkonce_odr dso_local i32 @"??$copies@U?$D@UTL@@@@@@YAHXZ"() comdat {
 L0:
   %v76 = alloca [8 x i8], align 4
   %v77 = alloca [8 x i8], align 4
@@ -299,73 +265,35 @@ L0:
   %t7 = getelementptr inbounds i8, ptr %v78, i64 4
   %t8 = getelementptr inbounds i8, ptr %v76, i64 4
   %t9 = call ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %t7, ptr %t8)
-  %t10 = invoke ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %v79, ptr %v78)
-          to label %L7 unwind label %L1
-L7:
+  %t10 = call ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %v79, ptr %v78)
   %t11 = getelementptr inbounds i8, ptr %v79, i64 4
   %t12 = getelementptr inbounds i8, ptr %v78, i64 4
-  %t13 = invoke ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %t11, ptr %t12)
-          to label %L8 unwind label %L1
-L8:
+  %t13 = call ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %t11, ptr %t12)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v80, ptr align 4 %v78, i64 8, i1 false)
-  %t14 = invoke ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %v81, ptr %v77)
-          to label %L9 unwind label %L3
-L9:
+  %t14 = call ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %v81, ptr %v77)
   %t15 = getelementptr inbounds i8, ptr %v81, i64 4
   %t16 = getelementptr inbounds i8, ptr %v77, i64 4
-  %t17 = invoke ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %t15, ptr %t16)
-          to label %L10 unwind label %L3
-L10:
+  %t17 = call ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %t15, ptr %t16)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v82, ptr align 4 %v76, i64 8, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v84, ptr align 4 %v82, i64 8, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v85, ptr align 4 %v76, i64 8, i1 false)
-  %t18 = invoke i32 @"lambda.3"(ptr %v78)
-          to label %L11 unwind label %L6
-L11:
+  %t18 = call i32 @"lambda.3"(ptr %v78)
   %t19 = mul nsw i32 %t18, 100
-  %t20 = invoke i32 @"lambda.3"(ptr %v79)
-          to label %L12 unwind label %L6
-L12:
+  %t20 = call i32 @"lambda.3"(ptr %v79)
   %t21 = add nsw i32 %t19, %t20
   %t22 = mul nsw i32 %t21, 100
-  %t23 = invoke i32 @"lambda.3"(ptr %v80)
-          to label %L13 unwind label %L6
-L13:
+  %t23 = call i32 @"lambda.3"(ptr %v80)
   %t24 = add nsw i32 %t22, %t23
   %t25 = mul nsw i32 %t24, 10
-  %t26 = invoke i32 @"lambda.4"(ptr %v81)
-          to label %L14 unwind label %L6
-L14:
+  %t26 = call i32 @"lambda.4"(ptr %v81)
   %t27 = add nsw i32 %t25, %t26
   %t28 = mul nsw i32 %t27, 100
-  %t29 = invoke i32 @"lambda.5"(ptr %v84)
-          to label %L15 unwind label %L6
-L15:
+  %t29 = call i32 @"lambda.5"(ptr %v84)
   %t30 = add nsw i32 %t28, %t29
   %t31 = mul nsw i32 %t30, 10
-  %t32 = invoke i32 @"??$sum@U?$D@UTL@@@@@@YAHAEBU?$D@UTL@@@@@Z"(ptr %v85)
-          to label %L16 unwind label %L6
-L16:
+  %t32 = call i32 @"??$sum@U?$D@UTL@@@@@@YAHAEBU?$D@UTL@@@@@Z"(ptr %v85)
   %t33 = add nsw i32 %t31, %t32
   ret i32 %t33
-L1:
-  %cl1 = cleanuppad within none []
-  cleanupret from %cl1 unwind to caller
-L2:
-  %cl2 = cleanuppad within none []
-  cleanupret from %cl2 unwind label %L1
-L3:
-  %cl3 = cleanuppad within none []
-  cleanupret from %cl3 unwind label %L2
-L4:
-  %cl4 = cleanuppad within none []
-  cleanupret from %cl4 unwind label %L3
-L5:
-  %cl5 = cleanuppad within none []
-  cleanupret from %cl5 unwind label %L4
-L6:
-  %cl6 = cleanuppad within none []
-  cleanupret from %cl6 unwind label %L5
 }
 
 $"??$copies@U?$D@UTL@@@@@@YAHXZ" = comdat any
@@ -400,7 +328,7 @@ L0:
   ret i32 %t1
 }
 
-define linkonce_odr dso_local i32 @"??$copies@U?$A@UTF@@@@@@YAHXZ"() comdat personality ptr @__CxxFrameHandler3 {
+define linkonce_odr dso_local i32 @"??$copies@U?$A@UTF@@@@@@YAHXZ"() comdat {
 L0:
   %v76 = alloca [4 x i8], align 4
   %v77 = alloca [4 x i8], align 4
@@ -415,66 +343,28 @@ L0:
   %t1 = call ptr @"??0TF@@QEAA@XZ"(ptr %v77)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v78, ptr align 4 %v76, i64 4, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v79, ptr align 4 %v78, i64 4, i1 false)
-  %t2 = invoke ptr @"??$?0UTF@@@TF@@QEAA@$$QEAU0@@Z"(ptr %v80, ptr %v78)
-          to label %L7 unwind label %L2
-L7:
+  %t2 = call ptr @"??$?0UTF@@@TF@@QEAA@$$QEAU0@@Z"(ptr %v80, ptr %v78)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v81, ptr align 4 %v77, i64 4, i1 false)
-  %t3 = invoke ptr @"??$?0UTF@@@TF@@QEAA@$$QEAU0@@Z"(ptr %v82, ptr %v76)
-          to label %L8 unwind label %L4
-L8:
-  %t4 = invoke ptr @"??$?0UTF@@@TF@@QEAA@$$QEAU0@@Z"(ptr %v84, ptr %v82)
-          to label %L9 unwind label %L5
-L9:
-  %t5 = invoke ptr @"??$?0UTF@@@TF@@QEAA@$$QEAU0@@Z"(ptr %v85, ptr %v76)
-          to label %L10 unwind label %L6
-L10:
-  %t6 = invoke i32 @"lambda.6"(ptr %v78)
-          to label %L11 unwind label %L6
-L11:
+  %t3 = call ptr @"??$?0UTF@@@TF@@QEAA@$$QEAU0@@Z"(ptr %v82, ptr %v76)
+  %t4 = call ptr @"??$?0UTF@@@TF@@QEAA@$$QEAU0@@Z"(ptr %v84, ptr %v82)
+  %t5 = call ptr @"??$?0UTF@@@TF@@QEAA@$$QEAU0@@Z"(ptr %v85, ptr %v76)
+  %t6 = call i32 @"lambda.6"(ptr %v78)
   %t7 = mul nsw i32 %t6, 100
-  %t8 = invoke i32 @"lambda.6"(ptr %v79)
-          to label %L12 unwind label %L6
-L12:
+  %t8 = call i32 @"lambda.6"(ptr %v79)
   %t9 = add nsw i32 %t7, %t8
   %t10 = mul nsw i32 %t9, 100
-  %t11 = invoke i32 @"lambda.6"(ptr %v80)
-          to label %L13 unwind label %L6
-L13:
+  %t11 = call i32 @"lambda.6"(ptr %v80)
   %t12 = add nsw i32 %t10, %t11
   %t13 = mul nsw i32 %t12, 10
-  %t14 = invoke i32 @"lambda.7"(ptr %v81)
-          to label %L14 unwind label %L6
-L14:
+  %t14 = call i32 @"lambda.7"(ptr %v81)
   %t15 = add nsw i32 %t13, %t14
   %t16 = mul nsw i32 %t15, 100
-  %t17 = invoke i32 @"lambda.8"(ptr %v84)
-          to label %L15 unwind label %L6
-L15:
+  %t17 = call i32 @"lambda.8"(ptr %v84)
   %t18 = add nsw i32 %t16, %t17
   %t19 = mul nsw i32 %t18, 10
-  %t20 = invoke i32 @"??$sum@U?$A@UTF@@@@@@YAHAEBU?$A@UTF@@@@@Z"(ptr %v85)
-          to label %L16 unwind label %L6
-L16:
+  %t20 = call i32 @"??$sum@U?$A@UTF@@@@@@YAHAEBU?$A@UTF@@@@@Z"(ptr %v85)
   %t21 = add nsw i32 %t19, %t20
   ret i32 %t21
-L1:
-  %cl1 = cleanuppad within none []
-  cleanupret from %cl1 unwind to caller
-L2:
-  %cl2 = cleanuppad within none []
-  cleanupret from %cl2 unwind label %L1
-L3:
-  %cl3 = cleanuppad within none []
-  cleanupret from %cl3 unwind label %L2
-L4:
-  %cl4 = cleanuppad within none []
-  cleanupret from %cl4 unwind label %L3
-L5:
-  %cl5 = cleanuppad within none []
-  cleanupret from %cl5 unwind label %L4
-L6:
-  %cl6 = cleanuppad within none []
-  cleanupret from %cl6 unwind label %L5
 }
 
 $"??$copies@U?$A@UTF@@@@@@YAHXZ" = comdat any
@@ -509,7 +399,7 @@ L0:
   ret i32 %t1
 }
 
-define linkonce_odr dso_local i32 @"??$copies@U?$B@UTF@@@@@@YAHXZ"() comdat personality ptr @__CxxFrameHandler3 {
+define linkonce_odr dso_local i32 @"??$copies@U?$B@UTF@@@@@@YAHXZ"() comdat {
 L0:
   %v76 = alloca [4 x i8], align 4
   %v77 = alloca [4 x i8], align 4
@@ -523,71 +413,29 @@ L0:
   %t0 = call ptr @"??0TF@@QEAA@XZ"(ptr %v76)
   %t1 = call ptr @"??0TF@@QEAA@XZ"(ptr %v77)
   %t2 = call ptr @"??$?0AEAUTF@@@TF@@QEAA@AEAU0@@Z"(ptr %v78, ptr %v76)
-  %t3 = invoke ptr @"??$?0AEAUTF@@@TF@@QEAA@AEAU0@@Z"(ptr %v79, ptr %v78)
-          to label %L7 unwind label %L1
-L7:
-  %t4 = invoke ptr @"??$?0UTF@@@TF@@QEAA@$$QEAU0@@Z"(ptr %v80, ptr %v78)
-          to label %L8 unwind label %L2
-L8:
-  %t5 = invoke ptr @"??$?0AEAUTF@@@TF@@QEAA@AEAU0@@Z"(ptr %v81, ptr %v77)
-          to label %L9 unwind label %L3
-L9:
-  %t6 = invoke ptr @"??$?0UTF@@@TF@@QEAA@$$QEAU0@@Z"(ptr %v82, ptr %v76)
-          to label %L10 unwind label %L4
-L10:
-  %t7 = invoke ptr @"??$?0UTF@@@TF@@QEAA@$$QEAU0@@Z"(ptr %v84, ptr %v82)
-          to label %L11 unwind label %L5
-L11:
-  %t8 = invoke ptr @"??$?0UTF@@@TF@@QEAA@$$QEAU0@@Z"(ptr %v85, ptr %v76)
-          to label %L12 unwind label %L6
-L12:
-  %t9 = invoke i32 @"lambda.9"(ptr %v78)
-          to label %L13 unwind label %L6
-L13:
+  %t3 = call ptr @"??$?0AEAUTF@@@TF@@QEAA@AEAU0@@Z"(ptr %v79, ptr %v78)
+  %t4 = call ptr @"??$?0UTF@@@TF@@QEAA@$$QEAU0@@Z"(ptr %v80, ptr %v78)
+  %t5 = call ptr @"??$?0AEAUTF@@@TF@@QEAA@AEAU0@@Z"(ptr %v81, ptr %v77)
+  %t6 = call ptr @"??$?0UTF@@@TF@@QEAA@$$QEAU0@@Z"(ptr %v82, ptr %v76)
+  %t7 = call ptr @"??$?0UTF@@@TF@@QEAA@$$QEAU0@@Z"(ptr %v84, ptr %v82)
+  %t8 = call ptr @"??$?0UTF@@@TF@@QEAA@$$QEAU0@@Z"(ptr %v85, ptr %v76)
+  %t9 = call i32 @"lambda.9"(ptr %v78)
   %t10 = mul nsw i32 %t9, 100
-  %t11 = invoke i32 @"lambda.9"(ptr %v79)
-          to label %L14 unwind label %L6
-L14:
+  %t11 = call i32 @"lambda.9"(ptr %v79)
   %t12 = add nsw i32 %t10, %t11
   %t13 = mul nsw i32 %t12, 100
-  %t14 = invoke i32 @"lambda.9"(ptr %v80)
-          to label %L15 unwind label %L6
-L15:
+  %t14 = call i32 @"lambda.9"(ptr %v80)
   %t15 = add nsw i32 %t13, %t14
   %t16 = mul nsw i32 %t15, 10
-  %t17 = invoke i32 @"lambda.10"(ptr %v81)
-          to label %L16 unwind label %L6
-L16:
+  %t17 = call i32 @"lambda.10"(ptr %v81)
   %t18 = add nsw i32 %t16, %t17
   %t19 = mul nsw i32 %t18, 100
-  %t20 = invoke i32 @"lambda.11"(ptr %v84)
-          to label %L17 unwind label %L6
-L17:
+  %t20 = call i32 @"lambda.11"(ptr %v84)
   %t21 = add nsw i32 %t19, %t20
   %t22 = mul nsw i32 %t21, 10
-  %t23 = invoke i32 @"??$sum@U?$B@UTF@@@@@@YAHAEBU?$B@UTF@@@@@Z"(ptr %v85)
-          to label %L18 unwind label %L6
-L18:
+  %t23 = call i32 @"??$sum@U?$B@UTF@@@@@@YAHAEBU?$B@UTF@@@@@Z"(ptr %v85)
   %t24 = add nsw i32 %t22, %t23
   ret i32 %t24
-L1:
-  %cl1 = cleanuppad within none []
-  cleanupret from %cl1 unwind to caller
-L2:
-  %cl2 = cleanuppad within none []
-  cleanupret from %cl2 unwind label %L1
-L3:
-  %cl3 = cleanuppad within none []
-  cleanupret from %cl3 unwind label %L2
-L4:
-  %cl4 = cleanuppad within none []
-  cleanupret from %cl4 unwind label %L3
-L5:
-  %cl5 = cleanuppad within none []
-  cleanupret from %cl5 unwind label %L4
-L6:
-  %cl6 = cleanuppad within none []
-  cleanupret from %cl6 unwind label %L5
 }
 
 $"??$copies@U?$B@UTF@@@@@@YAHXZ" = comdat any
@@ -622,7 +470,7 @@ L0:
   ret i32 %t1
 }
 
-define linkonce_odr dso_local i32 @"??$copies@U?$A@UTC@@@@@@YAHXZ"() comdat personality ptr @__CxxFrameHandler3 {
+define linkonce_odr dso_local i32 @"??$copies@U?$A@UTC@@@@@@YAHXZ"() comdat {
 L0:
   %v76 = alloca [4 x i8], align 4
   %v77 = alloca [4 x i8], align 4
@@ -637,66 +485,28 @@ L0:
   %t1 = call ptr @"??0TC@@QEAA@XZ"(ptr %v77)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v78, ptr align 4 %v76, i64 4, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v79, ptr align 4 %v78, i64 4, i1 false)
-  %t2 = invoke ptr @"??$?0UTC@@@TC@@QEAA@$$QEBU0@@Z"(ptr %v80, ptr %v78)
-          to label %L7 unwind label %L2
-L7:
+  %t2 = call ptr @"??$?0UTC@@@TC@@QEAA@$$QEBU0@@Z"(ptr %v80, ptr %v78)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v81, ptr align 4 %v77, i64 4, i1 false)
-  %t3 = invoke ptr @"??$?0UTC@@@TC@@QEAA@$$QEBU0@@Z"(ptr %v82, ptr %v76)
-          to label %L8 unwind label %L4
-L8:
-  %t4 = invoke ptr @"??$?0UTC@@@TC@@QEAA@$$QEBU0@@Z"(ptr %v84, ptr %v82)
-          to label %L9 unwind label %L5
-L9:
-  %t5 = invoke ptr @"??$?0UTC@@@TC@@QEAA@$$QEBU0@@Z"(ptr %v85, ptr %v76)
-          to label %L10 unwind label %L6
-L10:
-  %t6 = invoke i32 @"lambda.12"(ptr %v78)
-          to label %L11 unwind label %L6
-L11:
+  %t3 = call ptr @"??$?0UTC@@@TC@@QEAA@$$QEBU0@@Z"(ptr %v82, ptr %v76)
+  %t4 = call ptr @"??$?0UTC@@@TC@@QEAA@$$QEBU0@@Z"(ptr %v84, ptr %v82)
+  %t5 = call ptr @"??$?0UTC@@@TC@@QEAA@$$QEBU0@@Z"(ptr %v85, ptr %v76)
+  %t6 = call i32 @"lambda.12"(ptr %v78)
   %t7 = mul nsw i32 %t6, 100
-  %t8 = invoke i32 @"lambda.12"(ptr %v79)
-          to label %L12 unwind label %L6
-L12:
+  %t8 = call i32 @"lambda.12"(ptr %v79)
   %t9 = add nsw i32 %t7, %t8
   %t10 = mul nsw i32 %t9, 100
-  %t11 = invoke i32 @"lambda.12"(ptr %v80)
-          to label %L13 unwind label %L6
-L13:
+  %t11 = call i32 @"lambda.12"(ptr %v80)
   %t12 = add nsw i32 %t10, %t11
   %t13 = mul nsw i32 %t12, 10
-  %t14 = invoke i32 @"lambda.13"(ptr %v81)
-          to label %L14 unwind label %L6
-L14:
+  %t14 = call i32 @"lambda.13"(ptr %v81)
   %t15 = add nsw i32 %t13, %t14
   %t16 = mul nsw i32 %t15, 100
-  %t17 = invoke i32 @"lambda.14"(ptr %v84)
-          to label %L15 unwind label %L6
-L15:
+  %t17 = call i32 @"lambda.14"(ptr %v84)
   %t18 = add nsw i32 %t16, %t17
   %t19 = mul nsw i32 %t18, 10
-  %t20 = invoke i32 @"??$sum@U?$A@UTC@@@@@@YAHAEBU?$A@UTC@@@@@Z"(ptr %v85)
-          to label %L16 unwind label %L6
-L16:
+  %t20 = call i32 @"??$sum@U?$A@UTC@@@@@@YAHAEBU?$A@UTC@@@@@Z"(ptr %v85)
   %t21 = add nsw i32 %t19, %t20
   ret i32 %t21
-L1:
-  %cl1 = cleanuppad within none []
-  cleanupret from %cl1 unwind to caller
-L2:
-  %cl2 = cleanuppad within none []
-  cleanupret from %cl2 unwind label %L1
-L3:
-  %cl3 = cleanuppad within none []
-  cleanupret from %cl3 unwind label %L2
-L4:
-  %cl4 = cleanuppad within none []
-  cleanupret from %cl4 unwind label %L3
-L5:
-  %cl5 = cleanuppad within none []
-  cleanupret from %cl5 unwind label %L4
-L6:
-  %cl6 = cleanuppad within none []
-  cleanupret from %cl6 unwind label %L5
 }
 
 $"??$copies@U?$A@UTC@@@@@@YAHXZ" = comdat any
@@ -731,7 +541,7 @@ L0:
   ret i32 %t1
 }
 
-define linkonce_odr dso_local i32 @"??$copies@U?$N@UTL@@@@@@YAHXZ"() comdat personality ptr @__CxxFrameHandler3 {
+define linkonce_odr dso_local i32 @"??$copies@U?$N@UTL@@@@@@YAHXZ"() comdat {
 L0:
   %v76 = alloca [4 x i8], align 4
   %v77 = alloca [4 x i8], align 4
@@ -745,71 +555,29 @@ L0:
   %t0 = call ptr @"??0TL@@QEAA@XZ"(ptr %v76)
   %t1 = call ptr @"??0TL@@QEAA@XZ"(ptr %v77)
   %t2 = call ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %v78, ptr %v76)
-  %t3 = invoke ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %v79, ptr %v78)
-          to label %L7 unwind label %L1
-L7:
-  %t4 = invoke ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %v80, ptr %v78)
-          to label %L8 unwind label %L2
-L8:
-  %t5 = invoke ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %v81, ptr %v77)
-          to label %L9 unwind label %L3
-L9:
-  %t6 = invoke ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %v82, ptr %v76)
-          to label %L10 unwind label %L4
-L10:
-  %t7 = invoke ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %v84, ptr %v82)
-          to label %L11 unwind label %L5
-L11:
-  %t8 = invoke ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %v85, ptr %v76)
-          to label %L12 unwind label %L6
-L12:
-  %t9 = invoke i32 @"lambda.15"(ptr %v78)
-          to label %L13 unwind label %L6
-L13:
+  %t3 = call ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %v79, ptr %v78)
+  %t4 = call ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %v80, ptr %v78)
+  %t5 = call ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %v81, ptr %v77)
+  %t6 = call ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %v82, ptr %v76)
+  %t7 = call ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %v84, ptr %v82)
+  %t8 = call ptr @"??$?0UTL@@@TL@@QEAA@AEAU0@@Z"(ptr %v85, ptr %v76)
+  %t9 = call i32 @"lambda.15"(ptr %v78)
   %t10 = mul nsw i32 %t9, 100
-  %t11 = invoke i32 @"lambda.15"(ptr %v79)
-          to label %L14 unwind label %L6
-L14:
+  %t11 = call i32 @"lambda.15"(ptr %v79)
   %t12 = add nsw i32 %t10, %t11
   %t13 = mul nsw i32 %t12, 100
-  %t14 = invoke i32 @"lambda.15"(ptr %v80)
-          to label %L15 unwind label %L6
-L15:
+  %t14 = call i32 @"lambda.15"(ptr %v80)
   %t15 = add nsw i32 %t13, %t14
   %t16 = mul nsw i32 %t15, 10
-  %t17 = invoke i32 @"lambda.16"(ptr %v81)
-          to label %L16 unwind label %L6
-L16:
+  %t17 = call i32 @"lambda.16"(ptr %v81)
   %t18 = add nsw i32 %t16, %t17
   %t19 = mul nsw i32 %t18, 100
-  %t20 = invoke i32 @"lambda.17"(ptr %v84)
-          to label %L17 unwind label %L6
-L17:
+  %t20 = call i32 @"lambda.17"(ptr %v84)
   %t21 = add nsw i32 %t19, %t20
   %t22 = mul nsw i32 %t21, 10
-  %t23 = invoke i32 @"??$sum@U?$N@UTL@@@@@@YAHAEBU?$N@UTL@@@@@Z"(ptr %v85)
-          to label %L18 unwind label %L6
-L18:
+  %t23 = call i32 @"??$sum@U?$N@UTL@@@@@@YAHAEBU?$N@UTL@@@@@Z"(ptr %v85)
   %t24 = add nsw i32 %t22, %t23
   ret i32 %t24
-L1:
-  %cl1 = cleanuppad within none []
-  cleanupret from %cl1 unwind to caller
-L2:
-  %cl2 = cleanuppad within none []
-  cleanupret from %cl2 unwind label %L1
-L3:
-  %cl3 = cleanuppad within none []
-  cleanupret from %cl3 unwind label %L2
-L4:
-  %cl4 = cleanuppad within none []
-  cleanupret from %cl4 unwind label %L3
-L5:
-  %cl5 = cleanuppad within none []
-  cleanupret from %cl5 unwind label %L4
-L6:
-  %cl6 = cleanuppad within none []
-  cleanupret from %cl6 unwind label %L5
 }
 
 $"??$copies@U?$N@UTL@@@@@@YAHXZ" = comdat any

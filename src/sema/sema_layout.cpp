@@ -441,7 +441,7 @@ u32 required_by_type(Sema* s, QualType t) {
             case TypeKind::Closure: {
                 // What its captures require, as the generator laid it out.
                 const u64* known = s->closure_sizes.find(closure_key(ty.a, ty.d, ty.b));
-                u32 required = known != nullptr ? static_cast<u32>((*known & ~kClosureHasObjects) >> kClosureRequiredShift) : 0;
+                u32 required = known != nullptr ? static_cast<u32>((*known & ~(kClosureHasObjects | kClosureEndsObjects)) >> kClosureRequiredShift) : 0;
                 return required > 1 ? required : 0;
             }
             case TypeKind::Record: {

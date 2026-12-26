@@ -534,8 +534,6 @@ L0:
   %t11 = mul nsw i32 %t10, 1000
   %t12 = add nsw i32 %t9, %t11
   %t13 = call i32 @"?t@@YAHH@Z"(i32 %t12)
-  %t14 = getelementptr inbounds i8, ptr %v171, i64 4
-  %t15 = getelementptr inbounds i8, ptr %v169, i64 4
   ret i32 %t13
 }
 

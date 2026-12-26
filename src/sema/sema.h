@@ -86,8 +86,10 @@ enum : u16 {
 // Why a type, a value or a layout is not known.
 // In Sema::closure_sizes: the closure holds a copy of an object with a constructor or a destructor.
 inline constexpr u64 kClosureHasObjects = u64{1} << 63;
+// And one whose class has a destructor that does something, so that ending the closure does.
+inline constexpr u64 kClosureEndsObjects = u64{1} << 62;
 // (closure_sizes: the size in bits 0-31, the alignment in bits 32-47, the alignment its
-// captures require whatever "#pragma pack" says in bits 48-62.)
+// captures require whatever "#pragma pack" says in bits 48-61.)
 inline constexpr u64 kClosureAlignMask = 0xFFFF;
 inline constexpr u32 kClosureRequiredShift = 48;
 
@@ -821,7 +823,7 @@ struct Sema {
     HashMap<u64, u64> inst_exprs; // an expression's Node | the instance its body is typed in << 32, to what
                                   //   expr_types, expr_info and expr_bits hold for a body outside every instance
     HashMap<u64, u64> closure_sizes;    // a Lambda node | instance << 32 to its closure's size | alignment << 32,
-                                        //   as the generator lays the closure out (| kClosureHasObjects)
+                                        //   as the generator lays the closure out (| kClosureHasObjects, | kClosureEndsObjects)
     HashMap<u64, u32> plain_classes;    // a class definition | instance << 32 the generator has found plain
                                         //   (plain_class in ir_emit.cpp): asked again for every object made
     HashMap<u64, u32> vtables_kept;     // a class definition | instance << 32 to its first table in

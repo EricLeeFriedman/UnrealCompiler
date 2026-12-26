@@ -74,7 +74,6 @@ void keyword_table_init(KeywordTable* table, PpSession* session, Arena* arena) {
             case Kw::public_: case Kw::reinterpret_cast_: case Kw::requires_: case Kw::static_cast_: case Kw::template_:
             case Kw::this_: case Kw::throw_: case Kw::true_: case Kw::try_: case Kw::typeid_: case Kw::typename_:
             case Kw::using_: case Kw::virtual_: case Kw::wchar_t_: case Kw::interface_: case Kw::super:
-            case Kw::if_exists: case Kw::if_not_exists:
                 kw = Kw::none;
                 break;
             case Kw::type_trait:  // (clang has these two in C, and no other)
@@ -253,10 +252,12 @@ void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
     const bool msvc = spelled_as(p, t[0], "warning");
     if (!clang && !msvc) return;
     const u64 old = p->diag_off;
+    const u64 old_more = p->diag_off_more;
     bool push = false;
     bool pop = false;
     int set = -1;    // 1: turned off, 0: on again
     u64 named = 0;   // the warnings it is about
+    u64 named_more = 0;
     if (clang) {
         if (!spelled_as(p, t[1], "diagnostic") || count < 3) return;
         push = spelled_as(p, t[2], "push");
@@ -271,9 +272,10 @@ void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
                 std::memcpy(off, "-Wno-", 5);
                 std::memcpy(off + 5, text.data + 3, text.len - 4);
                 named = ~sema_apply_warning_flag(~u64{0}, Str{off, text.len + 1});
+                named_more = ~sema_apply_more_warning_flag(~u64{0}, Str{off, text.len + 1});
             }
             p->arena.pos = mark;
-            if (named != 0) set = ignored ? 1 : 0;
+            if (named != 0 || named_more != 0) set = ignored ? 1 : 0;
         }
     } else if (t[1].kind == Tok::LParen && count > 2) {
         push = spelled_as(p, t[2], "push");
@@ -294,12 +296,20 @@ void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
             }
         }
     }
-    if (push && p->diag_depth < 32) p->diag_stack[p->diag_depth++] = p->diag_off;
-    if (pop && p->diag_depth > 0) p->diag_off = p->diag_stack[--p->diag_depth];
+    if (push && p->diag_depth < 32) {
+        p->diag_stack[p->diag_depth] = p->diag_off;
+        p->diag_stack_more[p->diag_depth++] = p->diag_off_more;
+    }
+    if (pop && p->diag_depth > 0) {
+        p->diag_off = p->diag_stack[--p->diag_depth];
+        p->diag_off_more = p->diag_stack_more[p->diag_depth];
+    }
     if (set == 1) p->diag_off |= named;
     if (set == 0) p->diag_off &= ~named;
-    if (p->diag_off != old) {
-        DiagChange change = {p->toks.count, p->diag_off};
+    if (set == 1) p->diag_off_more |= named_more;
+    if (set == 0) p->diag_off_more &= ~named_more;
+    if (p->diag_off != old || p->diag_off_more != old_more) {
+        DiagChange change = {p->toks.count, p->diag_off, p->diag_off_more};
         p->diag_changes.push(change);
     }
 }
@@ -339,6 +349,12 @@ bool parse_optimize_off_at(const Parser* p, u32 tok) {
 u64 parse_warnings_off_at(const Parser* p, u32 tok) {
     u64 off = 0;
     for (u64 i = 0; i < p->diag_changes.count && p->diag_changes.data[i].tok <= tok; ++i) off = p->diag_changes.data[i].off;
+    return off;
+}
+
+u64 parse_more_warnings_off_at(const Parser* p, u32 tok) {
+    u64 off = 0;
+    for (u64 i = 0; i < p->diag_changes.count && p->diag_changes.data[i].tok <= tok; ++i) off = p->diag_changes.data[i].off_more;
     return off;
 }
 

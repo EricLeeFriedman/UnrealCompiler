@@ -1,0 +1,21 @@
+// A closure a class derives from is called with a braced list too, and a using-declaration of one closure's "operator()"
+// hides the other closures'.
+template <class L> struct Held : L { using L::operator(); };
+template <class F, class G> struct First : F, G { using F::operator(); };
+template <typename T, typename U = T> struct A { using type = U; };
+template <typename F, typename... G> struct B : B<F>::type, B<G...>::type {
+  using type = B;
+  using B<F>::type::operator();
+};
+template <typename F> struct B<F> { using type = F; };
+
+int run() {
+  auto l1 = [](int x) { return x + 1; };
+  auto l2 = [](float x) { return 7; };
+  Held<decltype(l1)> h{l1};
+  int r = h({}) * 10 + h(2);
+  First<decltype(l1), decltype(l2)> f{l1, l2};
+  r = r * 100 + f(3) * 10 + f({});
+  typename B<decltype(l1), decltype(l2)>::type g{l1, l2};
+  return r * 100 + g({4});
+}

@@ -9281,6 +9281,8 @@ static int place_call(Eval* e, const Node& callee, Value* out) {
     bool file = str_eq(text, str_lit("__builtin_FILE"));
     bool line = str_eq(text, str_lit("__builtin_LINE"));
     bool column = str_eq(text, str_lit("__builtin_COLUMN"));
+    const bool file_name = str_eq(text, str_lit("__builtin_FILE_NAME"));
+    file = file || file_name;
     if (!file && !line && !column) return 0;
     if (e->in_default_argument) return fail(e, Why::Constant) ? 1 : -1;
     // (In what a macro expands to, where the macro is used: the nearest token before it that the
@@ -9294,6 +9296,11 @@ static int place_call(Eval* e, const Node& callee, Value* out) {
     if (!file) {
         *out = make_value(number, 32, true);
         return 1;
+    }
+    if (file_name) {
+        u64 from = name.len;
+        while (from != 0 && name.data[from - 1] != '/' && name.data[from - 1] != '\\') --from;
+        name = Str{name.data + from, name.len - from};
     }
     return string_of_text(e, name, out) || fail(e, Why::Constant) ? 1 : -1;
 }
@@ -9844,6 +9851,15 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 if (e->why == Why::Constant) e->why = saved == Why::None ? Why::Call : saved;
                 return false;
             }
+        }
+        // (In an instance, "f(a)" of a type the template's argument gives: the function its arguments' namespaces add is the one
+        // the instance's typing chose.)
+        u32 chosen = 0;
+        u32 chosen_inst = 0;
+        if (e->env.inst != 0 && found != 0 && (callee.extra == 0 || callee.extra == callee.tok) && call_node != 0 && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Namespace &&
+            operator_function(s, call_node, e->env, &chosen, &chosen_inst, nullptr) && chosen != 0 && p->decls.data[chosen].scope != p->decls.data[found].scope) {
+            found = chosen;
+            inst = chosen_inst;
         }
         // ("f()" naming a member function, in another of the same object's: that object.)
         if (found != 0 && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class && is_record_value(s, e->this_value)) {
@@ -13008,8 +13024,10 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             // unless another is known not to hold.
             bool undecided = false;
             Why undecided_why = Why::Constraint;
-            if (e->frame != nullptr || (s->emit_typer != nullptr && s->emit_typer->lambda_count != 0)) {
-                // (Or in a lambda being generated.)
+            const bool in_expansion = s->const_pack_at != 0 || (s->emit_typer != nullptr && s->emit_typer->pack_at != 0);
+            if (e->frame != nullptr || (s->emit_typer != nullptr && s->emit_typer->lambda_count != 0) || (n.ref != 0 && in_expansion)) {
+                // (Or in a lambda being generated, or with a parameter of its own inside an
+                // expansion, "requires (Types t)".)
                 // In a constexpr function's body, run for a call: as its typer judges it, with
                 // the requires-expression's parameters and the function's names in scope.
                 int holds = function_requires(s, node, e->env);

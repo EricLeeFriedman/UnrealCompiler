@@ -912,6 +912,49 @@ static int compare_object(u32 a, u32 b) {
     return (a & quals & ~b) == 0 ? -1 : (b & quals & ~a) == 0 ? 1 : 0;
 }
 
+// What a conversion function `fn` of type `ft` binds its object by, as the flags of a function type: its qualifiers, or those of the
+// parameter "this const D& self" where it is declared with one (an object by value: as a const one).
+static u32 object_flags(Sema* s, u32 fn, const Type& ft) {
+    if (!has_explicit_object_param(s->p, fn) || ft.c == 0) return ft.flags;
+    const QualType self = canonical(s, s->type_lists.data[ft.b]);
+    const Type sc = type_of(s, self);
+    if (sc.kind != TypeKind::LValueRef && sc.kind != TypeKind::RValueRef) return kTypeConst;
+    const u32 quals = qt_quals(canonical(s, sc.a));
+    u32 flags = kTypeRefRValue;
+    if (sc.kind == TypeKind::LValueRef) flags = kTypeRefLValue;
+    if (quals & kQualConst) flags |= kTypeConst;
+    if (quals & kQualVolatile) flags |= kTypeVolatile;
+    return flags;
+}
+
+// Whether conversion function `x`, no template, of instance `env` is out of the question by constraints: its requires-clause does not
+// hold, or another of the class, alike in what it converts and to what, holds and is more constrained, [over.match.best]/2.
+static bool constraints_leave_out(Sema* s, u32 x, u32 env) {
+    const Parser* p = s->p;
+    const bool constrained = has_trailing_requires(s, x);
+    if (constrained && trailing_clause_holds(s, x, env) == 0) return true;
+    const u32 scope = p->decls.data[x].scope;
+    const u32* named = p->names.find((u64{scope} << 32) | kNameConversion);
+    u32 flags = 0;
+    QualType target = 0;
+    for (u32 other = named != nullptr ? *named : 0, steps = 0; other != 0 && steps < 128; other = p->decls.data[other].prev_named, ++steps) {
+        const Decl& d = p->decls.data[other];
+        if (other == x || d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || !has_trailing_requires(s, other)) continue;
+        if (target == 0) {
+            const QualType type = decl_type(s, x, env);
+            target = conversion_target(s, x, env);
+            if (type == 0 || target == 0 || is_unresolved(s, type) || is_unresolved(s, target)) return false;
+            flags = object_flags(s, x, canonical_type(s, type));
+        }
+        const QualType other_type = decl_type(s, other, env);
+        const QualType other_target = conversion_target(s, other, env);
+        if (other_type == 0 || other_target == 0 || is_unresolved(s, other_type) || is_unresolved(s, other_target)) continue;
+        if (canonical(s, other_target) != canonical(s, target) || object_flags(s, other, canonical_type(s, other_type)) != flags) continue;
+        if (trailing_clause_holds(s, other, env) == 1 && (!constrained || trailing_clause_order(s, other, x) < 0)) return true;
+    }
+    return false;
+}
+
 // Whether conversion function `x` of instance `env` is one of `found`, or is one of them declared again.
 static bool conversion_is_among(Sema* s, const ConversionFound* found, u32 count, u32 x, u32 env) {
     for (u32 i = 0; i < count; ++i) {
@@ -1011,7 +1054,7 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
         if (is_explicit != 0) continue;
         // ("operator bool() const requires (Select != 0)": a function whose clause does not hold
         // is no candidate.)
-        if (has_trailing_requires(s, x) && trailing_clause_holds(s, x, env) == 0) continue;
+        if (constraints_leave_out(s, x, env)) continue;
         QualType target = conversion_target(s, x, env);
         if (target == 0 || is_unresolved(s, target)) {
             *unknown = true;
@@ -7706,21 +7749,6 @@ static bool converts_better(u32 a, u32 b, bool is_const, bool rvalue) {
     return !(a & kTypeVolatile) && (b & kTypeVolatile) && ((a ^ b) & kTypeConst) == 0;
 }
 
-// What a conversion function `fn` of type `ft` binds its object by, as the flags of a function type: its qualifiers, or those of the
-// parameter "this const D& self" where it is declared with one (an object by value: as a const one).
-static u32 object_flags(Sema* s, u32 fn, const Type& ft) {
-    if (!has_explicit_object_param(s->p, fn) || ft.c == 0) return ft.flags;
-    const QualType self = canonical(s, s->type_lists.data[ft.b]);
-    const Type sc = type_of(s, self);
-    if (sc.kind != TypeKind::LValueRef && sc.kind != TypeKind::RValueRef) return kTypeConst;
-    const u32 quals = qt_quals(canonical(s, sc.a));
-    u32 flags = kTypeRefRValue;
-    if (sc.kind == TypeKind::LValueRef) flags = kTypeRefLValue;
-    if (quals & kQualConst) flags |= kTypeConst;
-    if (quals & kQualVolatile) flags |= kTypeVolatile;
-    return flags;
-}
-
 // The class among `classes` that hides the conversion to `target` that classes[at] declares, or -1: one derived from that
 // class that declares one to the same type, [class.member.lookup]/6 (which a virtual base's other path does not undo).
 static int conversion_hider(Sema* s, const Entity* classes, u32 count, u32 at, QualType target) {
@@ -7882,7 +7910,7 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
             if (lvalue && (flags & kTypeRefRValue)) continue;
             // (Nor one whose requires-clause does not hold: view_interface's "operator bool()
             // const requires _Can_empty<const _Derived>" of a view that is empty only unconst.)
-            if (has_trailing_requires(s, fn_decl) && trailing_clause_holds(s, fn_decl, fn_env) == 0) continue;
+            if (constraints_leave_out(s, fn_decl, fn_env)) continue;
             QualType target = conversion_target(s, fn_decl, fn_env);
             if (target == 0 || is_unresolved(s, target)) return -1;
             if (virtual_seen && !visible_known && conversion_hider(s, stack, count, next, target) >= 0) continue;
@@ -8001,8 +8029,8 @@ u32 conversion_named(Sema* s, u32 found, u32 inst, u32 quals, bool rvalue) {
         const QualType target = x == found ? gives : conversion_target(s, x, inst);
         const QualType type = decl_type(s, x, inst);
         if (target == 0 || is_unresolved(s, target) || canonical(s, target) != canonical(s, gives)) continue;
-        // (With constraints, which are looked at is for the caller's lookup.)
-        if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function || has_trailing_requires(s, x)) return found;
+        if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function || (has_trailing_requires(s, x) && trailing_clause_holds(s, x, inst) < 0)) return found;
+        if (constraints_leave_out(s, x, inst)) continue;
         const u32 flags = object_flags(s, x, canonical_type(s, type));
         if ((quals & kQualConst) != 0 && !(flags & kTypeConst)) continue;
         if ((quals & kQualVolatile) != 0 && !(flags & kTypeVolatile)) continue;
@@ -8074,6 +8102,7 @@ static bool gather_conversions(Sema* s, const Type& fc, QualType to, bool direct
                 if (holds == 0) continue;
                 if (holds < 0) known = false;
             }
+            if (!one.is_template && constraints_leave_out(s, x, env)) continue;
             const DeclSyntax* syntax = syntax_or_null(s, one.fn);
             one.deleted = syntax != nullptr && (syntax->extra & kSyntaxDeleted);
             const int is_explicit = explicit_in(s, one.fn, one.inst);
@@ -8633,7 +8662,7 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
         }
         // (Not one whose constraints the class does not satisfy, "explicit operator bool()
         // requires requires { ranges::empty(_Cast()); }" of view_interface.)
-        if (has_trailing_requires(s, x) && trailing_clause_holds(s, x, env) == 0) continue;
+        if (constraints_leave_out(s, x, env)) continue;
         // (For an rvalue, of "operator T() const&" and "operator T() &&" the second, and
         // "operator T() &" not at all; for an lvalue, not "operator T() &&".)
         QualType type = decl_type(s, x, env);

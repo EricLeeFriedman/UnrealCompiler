@@ -27904,8 +27904,72 @@ static void name_injected_class(Sema* s, u32 tmpl, u64 from, Arena* arena) {
     }
 }
 
-Str implicit_constructor_text(Sema* s, u32 cls, Arena* arena) {
+// " [T = int, N = 3]" of the instances `chain`, the innermost first: every parameter of them, the outermost first. (One
+// with no name is left out.) False where one cannot be written.
+static bool put_instance_params(Sema* s, const u32* chain, u32 depth, Arena* arena) {
     const Parser* p = s->p;
+    auto put = [&](Str text) { std::memcpy(arena_push(arena, text.len, 1), text.data, text.len); };
+    bool any = false;
+    bool ok = true;
+    for (u32 c = depth; c-- > 0 && ok;) {
+        const Inst in = s->insts.data[chain[c]];
+        u32 params[32];  // plain-data-ok: template_params fills `count`
+        const u32 count = template_params(s, in.tmpl, params, 32);
+        ok = count == in.bind_count;
+        for (u32 i = 0; i < count && ok; ++i) {
+            const Decl& pd = p->decls.data[params[i]];
+            if (pd.name == 0 || pd.name >= kNameSpecial) continue;
+            put(any ? str_lit(", ") : str_lit(" ["));
+            any = true;
+            put(ident_text(s, pd.name));
+            put(str_lit(" = "));
+            char printed[512];  // plain-data-ok: filled up to `len`
+            TArg arg = s->targs.data[in.first_bind + i];
+            // (A value kept with no type is of its parameter's: "7U" of "template <unsigned u>".)
+            if (arg.kind == ArgKind::Value && arg.type == 0 && pd.kind == DeclKind::TemplateValueParam) {
+                const QualType own = decl_type(s, params[i], chain[c]);
+                if (own != 0 && !is_unresolved(s, own)) arg.type = own;
+            }
+            const u32 len = sema_print_template_argument_cxx(s, arg, printed, sizeof(printed));
+            ok = len != 0 && len < 512;
+            for (u32 k = 0; k < len && ok; ++k) ok = printed[k] != '?' && printed[k] != '`';
+            if (ok) put(Str{printed, len});
+        }
+    }
+    if (any) put(str_lit("]"));
+    return ok;
+}
+
+// The implicit default constructor of class `cls`, "ns::S::S()", as std::source_location names it; in instance `inst` of
+// a class template "ns::S<int *>::S() [T = int *]". Empty where it is not composed.
+Str implicit_constructor_text(Sema* s, u32 cls, u32 inst, Arena* arena) {
+    const Parser* p = s->p;
+    if (inst != 0) {
+        u32 instances[8] = {};
+        u32 count = 0;
+        for (u32 at = inst; at != 0; at = s->insts.data[at].parent) {
+            if (count == 8 || (s->insts.data[at].flags & (kInstDependent | kInstRaw)) || s->insts.data[at].tmpl == 0) return Str{};
+            instances[count++] = at;
+        }
+        const u32 name = p->decls.data[cls].name;
+        if (name == 0 || name >= kNameSpecial) return Str{};
+        const u64 from = arena->pos;
+        char printed[512];  // plain-data-ok: filled up to `len`
+        const u32 len = sema_print_type_cxx(s, type_record(s, tag_key(s, cls), inst), printed, sizeof(printed));
+        bool good = len != 0 && len < 512;
+        for (u32 k = 0; k < len && good; ++k) good = printed[k] != '?' && printed[k] != '`';
+        if (!good) return Str{};
+        auto add = [&](Str text) { std::memcpy(arena_push(arena, text.len, 1), text.data, text.len); };
+        add(Str{printed, len});
+        add(str_lit("::"));
+        add(ident_text(s, name));
+        add(str_lit("()"));
+        if (!put_instance_params(s, instances, count, arena)) {
+            arena_reset_to(arena, from);
+            return Str{};
+        }
+        return Str{reinterpret_cast<const char*>(arena->base) + from, arena->pos - from};
+    }
     u32 chain[32] = {};
     u32 depth = 0;
     for (u32 decl = cls; decl != 0;) {
@@ -28051,33 +28115,9 @@ Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena) {
     }
     put(str_lit(")"));
     if (ft.flags & kTypeConst) put(str_lit(" const"));
-    // " [T = int, N = 3]": every parameter around it, the outermost first. (One with no name is left out.)
     // (A friend defined in a class template is written with none.)
-    bool any = false;
     const bool friend_of_template = !member && has_specifier(s, declared, Kw::friend_);
-    for (u32 c = friend_of_template ? 0 : depth; c-- > 0 && ok;) {
-        const Inst in = s->insts.data[chain[c]];
-        u32 params[32];  // plain-data-ok: template_params fills `count`
-        const u32 count = template_params(s, in.tmpl, params, 32);
-        ok = count == in.bind_count;
-        for (u32 i = 0; i < count && ok; ++i) {
-            const Decl& pd = p->decls.data[params[i]];
-            if (pd.name == 0 || pd.name >= kNameSpecial) continue;
-            put(any ? str_lit(", ") : str_lit(" ["));
-            any = true;
-            put(ident_text(s, pd.name));
-            put(str_lit(" = "));
-            char printed[512];  // plain-data-ok: filled up to `len`
-            TArg arg = s->targs.data[in.first_bind + i];
-            // (A value kept with no type is of its parameter's: "7U" of "template <unsigned u>".)
-            if (arg.kind == ArgKind::Value && arg.type == 0 && pd.kind == DeclKind::TemplateValueParam) {
-                const QualType own = decl_type(s, params[i], chain[c]);
-                if (own != 0 && !is_unresolved(s, own)) arg.type = own;
-            }
-            put_printed(printed, sema_print_template_argument_cxx(s, arg, printed, sizeof(printed)));
-        }
-    }
-    if (any) put(str_lit("]"));
+    ok = ok && (friend_of_template || put_instance_params(s, chain, depth, arena));
     put(Str{after, after_len});
     if (!ok) {
         arena_reset_to(arena, start);

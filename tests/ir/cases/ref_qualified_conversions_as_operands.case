@@ -1,0 +1,93 @@
+// Conversion functions with "&" and "&&": which one a built-in operator, a call, a cast and a reference take the object by, and what
+// a requires-expression says of an operand that none or two of them fit.
+template <class T> T&& made();
+enum Colour { kRed = 5 };
+struct Nothing {};
+
+struct ByCategory {
+    operator int() & { return 1; }
+    operator int() const & { return 2; }
+    operator int() && { return 3; }
+    operator int() const && { return 4; }
+};
+struct Mixed {
+    operator char() const && { return 1; }
+    operator Colour() const { return kRed; }
+    operator Nothing() & { return {}; }
+};
+struct Place {
+    int* at;
+    operator int&() & { return *at; }
+    operator const long&() const &&;
+};
+struct Pointer {
+    int* at;
+    operator int*() const & { return at; }
+    explicit operator Colour() const { return kRed; }
+};
+struct Fraction { operator double() { return 1.5; } };
+struct NotConst { operator int() { return 2; } };
+struct LongTwice {
+    const long& kept;
+    operator long() const { return 1; }
+    operator const long&() const { return kept; }
+};
+struct IntOrBool {
+    int* at;
+    operator int&() { return *at; }
+    operator bool() const && { return true; }
+};
+
+int g(long);
+int takes(int&&) { return 1; }
+int takes(const double&) { return 2; }
+int bound(const int& x) { return x; }
+
+template <class T> concept Added = requires { made<T>() + 1; };
+template <class T> concept Compared = requires { made<T>() == 1; };
+template <class T> concept Changed = requires { made<T>() += 1; };
+template <class T> concept Stepped = requires { ++made<T>(); };
+template <class T> concept Pointed = requires { *made<T>(); made<T>()[0]; };
+template <class T> concept Counts = requires(int* p) { p += made<T>(); };
+template <class T> concept Sized = requires { new int[made<T>()]; };
+template <class T> concept Passed = requires { g(made<T>()); };
+template <class T> concept Asked = requires { made<T>() ? 1 : 2; };
+template <class T> concept Long = requires { static_cast<const long&>(made<T>()); };
+
+int same(bool a, bool b) { return a == b ? 1 : 0; }
+
+int asked() {
+    int right = 0;
+    right += same(Added<ByCategory&>, true) + same(Added<const ByCategory>, true) + same(Added<Mixed>, false) + same(Added<Mixed&>, true);
+    right += same(Compared<Mixed>, false) + same(Compared<const Mixed&>, true) + same(Passed<Mixed>, false) + same(Passed<Mixed&>, true);
+    right += same(Changed<Place&>, true) + same(Changed<Place>, false) + same(Stepped<Place&>, true) + same(Stepped<Place>, false);
+    right += same(Changed<ByCategory&>, false) + same(Pointed<Pointer>, true) + same(Pointed<Mixed>, false);
+    right += same(Counts<ByCategory>, true) + same(Counts<Fraction>, false);
+    right += same(Sized<ByCategory>, true) + same(Sized<NotConst&>, true) + same(Sized<const NotConst&>, false) + same(Sized<Nothing>, false) + same(Sized<int*>, false);
+    right += same(Asked<Pointer>, true) + same(Asked<Mixed>, false) + same(Asked<Nothing>, false);
+    right += same(Long<Mixed&>, true) + same(Long<Mixed>, false) + same(Long<const Place>, true) + same(Long<Nothing>, false);
+    return right;
+}
+
+int run() {
+    if (asked() != 29) return 1;
+    ByCategory a = {};
+    const ByCategory b = {};
+    if (a + 10 != 11 || b + 10 != 12 || ByCategory() + 10 != 13 || static_cast<const ByCategory&&>(b) + 10 != 14) return 2;
+    int n = 7;
+    Place place = {&n};
+    place += 3;
+    ++place;
+    if (n != 11) return 3;
+    int list[4] = {1, 2, 3, 4};
+    Pointer p = {list + 1};
+    if (*p != 2 || p[2] != 4 || !p) return 4;
+    // (A "const int&" is bound to what the function that returns a reference refers to, converted.)
+    const long kept = 9;
+    LongTwice twice = {kept};
+    if (bound(twice) != 9) return 5;
+    // (No "int&&" is bound by a function that returns an "int&", and that one is the better.)
+    IntOrBool either = {&n};
+    if (takes(static_cast<IntOrBool&&>(either)) != 2) return 6;
+    return 0;
+}

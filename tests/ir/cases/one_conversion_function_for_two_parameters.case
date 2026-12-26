@@ -1,0 +1,57 @@
+namespace std { template <class E> struct initializer_list { const E* a; const E* b; const E* begin() const { return a; } const E* end() const { return b; } unsigned long long size() const { return b - a; } }; }
+static unsigned h = 0;
+static void note(int x) { h = h * 131 + static_cast<unsigned>(x) + 1; }
+
+struct B0 {};
+struct B1 : B0 {};
+struct B2 : B1 {};
+struct R { operator B1&() const { static B1 b; return b; } };
+struct Cr { operator const B2&() const { static B2 b; return b; } };
+struct Val { operator B2() const { return B2(); } };
+// What follows the one conversion function tells the two apart.
+int w(B1&) { note(701); return 2; }
+int w(B0) { note(702); return 3; }
+int q(B2) { note(700); return 1; }
+int q(const B1&) { note(703); return 3; }
+int v(B2) { note(704); return 1; }
+int v(B1) { note(705); return 3; }
+
+// An inherited list constructor that a nearer one of the same parameters hides.
+struct C0 { C0() {} C0(std::initializer_list<int> l) { note(7); } };
+struct C1 : C0 { using C0::C0; explicit C1(std::initializer_list<int> l) { note(107); } };
+struct C3 : C1 { using C1::C1; };
+
+// A base's constructor template that the class's own of the same parameters hides, also where its own is no candidate.
+struct T0 {
+    int v = 6;
+    T0() {}
+    explicit T0(int a) : v(a) { note(4); }
+    template <class T> explicit T0(T t) : v(static_cast<int>(sizeof(t)) + 40) { note(8); }
+};
+struct T1 : T0 {
+    using T0::T0;
+    template <class T> T1(T t) { note(108); }
+    operator int() { note(120); return v + 1; }
+};
+struct T3 : T1 { using T1::T1; };
+
+// A member operator whose second operand a constructor makes, beside the built-in "==" through conversion functions.
+struct E1 { operator int() volatile { note(121); return 5; } };
+struct E2 {
+    E2() {}
+    template <class T> E2(T t) { note(208); }
+    template <class T> operator T() const { note(224); return T(); }
+    bool operator==(const E2&) const { note(250); return true; }
+};
+
+int run() {
+    h = 0;
+    { R a; note(w(a)); }
+    note(q(Cr()));
+    note(v(Val()));
+    { C3 x{1, 2}; (void)x; }
+    { T3 x((T1())); note(x.v); }
+    { T1 x((T1())); note(x.v); }
+    note(E2() == E1());
+    return static_cast<int>(h % 100000007);
+}

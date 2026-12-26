@@ -1,0 +1,46 @@
+static unsigned h = 0;
+static void note(int x) { h = h * 131 + static_cast<unsigned>(x) + 1; }
+
+struct A { int a = 0; };
+struct B : A {
+    int v = 4;
+    B() {}
+    B(const B& o) : v(o.v) { note(2); }
+    B(const A&) : v(5) { note(4); }
+    template <class T> B(T t) : v(static_cast<int>(sizeof(t)) + 40) { note(8); }
+};
+// "B(T)" with T = B is never made: a D made from a B takes "B(const A&)".
+struct D : B {
+    using B::B;
+    D() {}
+};
+
+struct V { int v = 4; V(int a, int b = 1) : v(a * 10 + b) { note(6); } };
+struct C1 {
+    operator int() && { note(120); return 8; }
+    operator const V&() const { static V c(2); return c; }
+};
+// An explicit one hides the base's to the same type all the same.
+struct C2 : C1 { explicit operator int() && { note(220); return 3; } };
+
+struct E { int v = 1; E() {} E(int a) : v(a) { note(104); } };
+struct F : E {
+    using E::E;
+    explicit F(int a) : E() { v = a; note(105); }
+    bool operator==(const F& o) const { note(150); return v == o.v; }
+};
+bool operator==(const E& a, int b) { note(51); return a.v == b; }
+
+struct L { explicit L(int a) { note(7); } explicit L(__SIZE_TYPE__ a, int b) {} };
+struct K { K(int a) { note(9); } };
+int q(const K&) { note(700); return 1; }
+int q(L&&) { note(701); return 2; }
+
+int run() {
+    h = 0;
+    { B b; D d(b); note(d.v); }
+    { C2 a; note(static_cast<V>(static_cast<C2&&>(a)).v); }
+    note(F(3) == 3);
+    note(q({1}));
+    return static_cast<int>(h % 100000007);
+}

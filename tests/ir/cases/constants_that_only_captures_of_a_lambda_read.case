@@ -1,0 +1,72 @@
+template <class T>
+const T& larger(const T& a, const T& b) {
+    return a < b ? b : a;
+}
+long wide(const long& a) { return a; }
+int same(const int& a) { return a; }
+template <class F>
+int called(F l) {
+    return static_cast<int>(l());
+}
+template <class F>
+int called_and_size(F l) {
+    return static_cast<int>(l()) * 1000 + static_cast<int>(sizeof(l));
+}
+struct Two {
+    int a;
+    int b;
+};
+int one() {
+    constexpr int a = 2;
+    return called([b = a] { return larger(b, 1); });
+}
+int sum() {
+    constexpr int a = 2;
+    return called([b = a + 1] { return b; });
+}
+int parts() {
+    constexpr int a = 4;
+    return called([b = Two{a, a + 1}] { return b.a * 10 + b.b; });
+}
+int referred() {
+    constexpr int a = 5;
+    return called([&b = a] { return b; });
+}
+int at_once() {
+    constexpr int a = 6;
+    return [b = a] { return b; }();
+}
+int by_default() {
+    constexpr int a = 7;
+    return [](int x = a) { return x; }();
+}
+int nested() {
+    constexpr int a = 8;
+    return [b = [c = a] { return c; }] { return b(); }();
+}
+int converted() {
+    constexpr int a = 3;
+    return called_and_size([&] { return wide(a); });
+}
+int bound() {
+    constexpr int a = 3;
+    return called_and_size([=] { return same(a); });
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(one());
+    told(sum());
+    told(parts());
+    told(referred());
+    told(at_once());
+    told(by_default());
+    told(nested());
+    told(converted());
+    told(bound());
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

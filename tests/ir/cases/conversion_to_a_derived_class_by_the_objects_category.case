@@ -1,0 +1,48 @@
+// "operator D() const &" and "operator D() &&", "operator D&() &" and "operator D&&() &&": which one gives the part of a base
+// is by whether the object is an lvalue; a "const A&" takes what is given as an lvalue first.
+struct A {
+    int v;
+    A(int x = 0) : v(x) {}
+    A(const A& o) : v(o.v + 1) {}
+    A(A&& o) : v(o.v + 2) {}
+    A& operator=(const A& o) { v = o.v + 3; return *this; }
+    A& operator=(A&& o) { v = o.v + 4; return *this; }
+};
+struct D : A { D(int x) : A(x) {} };
+struct V { operator D() const & { return D(10); } operator D() && { return D(20); } };
+struct R {
+    D a{30}, b{40}, c{50};
+    operator D&() & { return a; }
+    operator D&&() && { return static_cast<D&&>(b); }
+    operator const D&() const & { return c; }
+};
+template <class T> T&& c_move(T& t) { return static_cast<T&&>(t); }
+int c_value(A x) { return x.v; }
+int c_const(const A& x) { return x.v; }
+int c_rvalue(A&& x) { return x.v; }
+
+int run() {
+    V w;
+    const V cw{};
+    R r;
+    A a, b, c;
+    a = w;
+    b = V();
+    c = c_move(w);
+    int n = a.v + b.v * 3 + c.v * 5;
+    n = n * 31 + c_value(w) + c_value(V()) * 3 + c_const(cw) * 5 + c_rvalue(c_move(w)) * 7;
+    A d = w, e = V();
+    const A& f = w;
+    A&& g = V();
+    n = n * 31 + d.v + e.v * 3 + f.v * 5 + g.v * 7;
+    const A& h = r;
+    const A& i = c_move(r);
+    const A& j = R();
+    A&& k = c_move(r);
+    n = n * 31 + h.v + i.v * 3 + j.v * 5 + k.v * 7;
+    n = n * 31 + c_const(r) + c_const(c_move(r)) * 3 + c_const(R()) * 5 + c_rvalue(R()) * 7;
+    a = r;
+    const R cr{};
+    b = cr;
+    return n * 31 + a.v + b.v * 3;
+}

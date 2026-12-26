@@ -281,6 +281,12 @@ Found lookup_super(Sema* s, Env env, u32 name, Entity* found, u32 cap, u32* coun
 // not among them.
 constexpr u32 kMostNamespaces = 32;
 u32 qualified_functions(Sema* s, u32 name_tok, u32 name, u32 first, u32* out);
+// The chains of declarations that make up what a function's name stands for, `decl` what was found and `name_tok` the name's
+// token where it is qualified (else 0): a head for each scope, the ones using-declarations name among them. Walk a head by
+// prev_named, taking the declarations of its scope. How many, 0 where `decl` is no member of a namespace or a class.
+u32 function_chains(Sema* s, u32 decl, u32 name_tok, u32* heads);
+// The name token of `n` where it is qualified, "A::f", else 0.
+inline u32 qualified_tok(const Node& n) { return n.extra != 0 && n.extra != n.tok ? n.tok : 0; }
 // Whether `decl` is a member of an explicit specialization of a class template, and the declaration `of` is not in that one.
 // The parser looks in every specialization of the template that a class inherits from, "struct D : A<char> { type x; };", so
 // that a name it found there may be another specialization's: it is to be looked up again in the bases as they are.
@@ -1411,6 +1417,7 @@ enum : u8 {
     kWhyArgument,     // an argument has no type
     kWhyTooMany,      // more candidates, classes or arguments than are looked at, or a lookup that failed
     kWhyTemplate,     // a function template whose arguments are not deduced could take the call
+    kWhyClause,       // a function template whose constraints are not told, its arguments deduced, could take the call
     kWhyConversion,   // a conversion that is not judged decides it
     kWhyAmbiguous,    // no candidate is better than all others by the rules followed
     kWhyNoCandidate,  // nothing found can take the arguments
@@ -1649,7 +1656,8 @@ enum class Bound : u8 {
     RRef,   // a "T&&"
 };
 // class_conversion_to for an object of an unrelated class `to` (`from`: a reference to it, or its class where it is an lvalue),
-// but 0 where a constructor of `to` is better than each conversion function.
+// but 0 where a constructor of `to` is better than each conversion function, or where the one chosen gives an object of a derived class.
+// (`to` with the qualifiers of what a reference refers to, where they are known.)
 u32 class_converter(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too, Bound bound);
 bool class_conversion_deleted(Sema* s, QualType object, QualType to, bool explicit_too);
 // The constructor or conversion function that `value` is converted to `to` by, implicitly or, `explicit_too`, not: 0 where none is or it
@@ -1672,20 +1680,28 @@ bool class_conversion_several(Sema* s, const Expr& object);
 bool class_conversion_several_integers(Sema* s, const Expr& object);
 // Whether the class of `object` has certainly no conversion function to the enumeration `to`.
 bool class_gives_no(Sema* s, const Expr& object, QualType to);
+// Whether no implicit conversion function of its class gives `object` as a number or an enumeration, and all of them are known.
+bool class_gives_no_number(Sema* s, const Expr& object);
 // Whether the field `decl` is a "__declspec(property(...))".
 bool field_is_property(Sema* s, u32 decl);
 // Whether "T x = object;" of a class T is ambiguous: a constructor of T and a conversion function of the object's class make it, and
 // neither is better. The same of "const T& x = object;" and "T&& x = object;".
 bool class_made_two_ways(Sema* s, const Expr& object, QualType to);
-u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, u32* inst);
-u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, u32* inst);
+// Whether one of the class's conversion functions, the best of them and public, gives what `to` is made of or bound to, a class or a
+// reference to one that no constructor makes of the object. False too where that is not told.
+bool class_given(Sema* s, const Expr& object, QualType to);
+// The conversion function of `from` that gives an object of a class derived from `to` where class_converter finds none: by reference, or
+// by value.
+u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst, bool explicit_too, Bound bound);
+u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst, bool explicit_too, Bound bound);
+u32 class_conversion_to_part(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst);
 // "template <class T> operator Box<T>() const;": conversion function template `tmpl`, a member
 // in `parent`, with its arguments deduced from the class `to` that is wanted. 1 with the
 // instance, 0 if it does not convert to that, -1 if that is not decided.
 int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out);
 // Of the function templates named as function template `found` is (in instance `found_inst`),
 // the one instance whose function is of type `wanted`, the address given to a pointer to it.
-bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, u32* decl, u32* inst);
+bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, u32* decl, u32* inst, u32 name_tok = 0);
 
 // ---- type traits (sema_traits.cpp) ----------------------------------------------------------
 
@@ -1695,7 +1711,7 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why);
 bool trait_is_a_number(Sema* s, u32 tok);
 bool class_copy_deleted_by_members(Sema* s, u32 decl, u32 inst);
 // Whether the function chosen takes a by-value parameter of a class that the lvalue given cannot be copied to.
-bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args, u32 argc);
+bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args, u32 argc, u32 user);
 bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst);
 // Whether a value of type `source` can be assigned to `target` (a reference type for an lvalue),
 // as __is_assignable says: 1, 0, or -1 where that is not decided.

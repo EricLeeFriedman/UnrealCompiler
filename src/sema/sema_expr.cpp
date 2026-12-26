@@ -6817,6 +6817,10 @@ bool conversion_written(Sema* s, Env env, u32 op_tok, Entity cls, u32* decl, u32
     for (u32 pass = 0; pass < 4; ++pass) {
         const DeclKind wanted = pass % 2 == 0 ? DeclKind::Function : DeclKind::FunctionTemplate;
         const bool of_bases = pass >= 2;
+        // (Of several templates that give the type, the most specialized.)
+        u32 best = 0;
+        u32 best_env = 0;
+        u32 best_inst = 0;
         u32 count = 0;
         stack[count++] = cls;
         for (u32 next = 0; next < count; ++next) {
@@ -6833,9 +6837,12 @@ bool conversion_written(Sema* s, Env env, u32 op_tok, Entity cls, u32* decl, u32
                     // "a.operator int()" of "template <class T> operator T()": its instance for it.
                     u32 made = 0;
                     if (d.target != 0 && deduce_conversion(s, x, pattern_env, target, &made) == 1) {
-                        *decl = d.target;
-                        *inst = made;
-                        return true;
+                        if (best == 0 || conversion_template_order(s, x, pattern_env, best, best_env) < 0) {
+                            best = x;
+                            best_env = pattern_env;
+                            best_inst = made;
+                        }
+                        continue;
                     }
                     all_told = false;
                     continue;
@@ -6857,6 +6864,11 @@ bool conversion_written(Sema* s, Env env, u32 op_tok, Entity cls, u32* decl, u32
             if (!class_bases(s, def, pattern_env, &bases, &base_count, &why)) return false;
             if (count + base_count > 32) all_told = false;
             for (u32 i = 0; i < base_count && count < 32; ++i) stack[count++] = Entity{bases[i].decl, bases[i].inst};
+        }
+        if (best != 0) {
+            *decl = p->decls.data[best].target;
+            *inst = best_inst;
+            return true;
         }
     }
     if (none != nullptr) *none = all_told;
@@ -13261,7 +13273,11 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
             bool from_template = pattern != 0;
             const DeclSyntax* sx = syntax_or_null(s, from_template ? pattern : decl);
             bool is_static = (d.kind == DeclKind::Function || from_template) && sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
-            bool member = d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::Class;
+            // (A conversion function template's specialization the type named deduced, "&A::operator int": the pattern's
+            // parent is the template.)
+            u32 owner = d.parent;
+            if (owner != 0 && d.name == kNameConversion && p->decls.data[owner].kind == DeclKind::FunctionTemplate) owner = p->decls.data[owner].parent;
+            bool member = owner != 0 && p->decls.data[owner].kind == DeclKind::Class;
             // (Of several functions the one meant is told by the type wanted.)
             if (member && !from_template && (d.kind != DeclKind::Function || !several_functions(s, decl))) report_member_access(t, operand, decl, depth, true);
             if (member && !is_static && (d.kind == DeclKind::Field || d.kind == DeclKind::Function || from_template)) {
@@ -13269,7 +13285,7 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                 // in STableRow<T>. Of a data member of an unnamed union or struct, "&FParticleOrder::Z"
                 // of "union { float Z; uint32 C; };", the class around it. A class with no name may be
                 // named otherwise, "&decltype(x)::m".)
-                u32 parent = d.parent;
+                u32 parent = owner;
                 for (u32 hops = 0; d.kind == DeclKind::Field && parent != 0 && p->decls.data[parent].kind == DeclKind::Class && p->decls.data[parent].name == 0 &&
                                    (p->decls.data[parent].reserved & kClassAnonymousMember) != 0 && hops < 8; ++hops) {
                     parent = p->decls.data[parent].parent;

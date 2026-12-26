@@ -1,0 +1,24 @@
+// "&A::operator int" of conversion function templates alone: the specialization for the type written.
+template <class T> struct Second { int v; };
+struct A {
+    int base = 4;
+    template <class U> operator Second<U>() { return Second<U>{base}; }
+    template <class U> operator U*() { return nullptr; }
+    template <class U> operator U() const { return U(base * 2); }
+};
+struct B {};
+template <class T> struct First {
+    template <class U> operator Second<U>() { return Second<U>{5}; }
+    template <class U> operator First<U>() { return First<U>{}; }
+    int tag() { return 9; }
+};
+int run() {
+    Second<B> (A::*pf)() = &A::operator Second<B>;
+    int* (A::*q)() = &A::operator int*;
+    long (A::*r)() const = &A::operator long;
+    First<B> (First<int>::*g)() = &First<int>::operator First<B>;
+    A a;
+    First<int> fi;
+    auto s = &A::operator int;
+    return (a.*pf)().v * 1000 + ((a.*q)() == nullptr) * 100 + (int)(a.*r)() + (fi.*g)().tag() + a.operator Second<B>().v + (a.*s)();
+}

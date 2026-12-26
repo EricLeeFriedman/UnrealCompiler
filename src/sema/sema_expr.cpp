@@ -13455,27 +13455,56 @@ bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, 
     return true;
 }
 
-bool weighs_given_assignments(Sema* s, QualType self, bool* can_move, bool* templates, QualType* used_base, bool* base_moves, bool* base_bare) {
-    bool declares = false;
-    *used_base = 0;
-    *base_moves = false;
-    *base_bare = false;
-    if (!assignment_members(s, self, &declares, can_move, templates) || declares) return false;
-    if (!class_uses_base_assignment(s, self)) return true;
-    // ("using Base::operator=;" of the one base: those it is given are brought in with what it declares.)
+// The classes "using X::operator=;" of the class `self` brings assignments in from, and those X brings in the same way.
+// False where one is not told.
+static bool brought_assignment_bases(Sema* s, QualType self, QualType* out, u32* count, u32 cap, u32 depth) {
+    const Parser* p = s->p;
     const Type c = canonical_type(s, self);
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
-    const BaseSpec* bases = nullptr;
+    if (depth > 8 || c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+    const u32 scope = p->decls.data[def].own_scope;
+    const u32* assigns = scope != 0 ? p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal))) : nullptr;
+    for (u32 x = assigns != nullptr ? *assigns : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.kind != DeclKind::UsingDecl) continue;
+        QualType base = 0;
+        bool is_namespace = false;
+        const u32 head = using_qualifier_start(s, d.tok);
+        if (!tok_is(s, d.tok - 1, Tok::ColonColon) || head >= d.tok || !read_qualifier(s, head, d.tok - 1, Env{env, x}, &base, &is_namespace, &why) || is_namespace || base == 0 ||
+            is_unresolved(s, base) || canonical_type(s, base).kind != TypeKind::Record) {
+            return false;
+        }
+        base = canonical(s, base) & ~kQualMask;
+        bool again = false;
+        for (u32 i = 0; i < *count; ++i) again = again || out[i] == base;
+        if (again) continue;
+        if (*count == cap) return false;
+        out[(*count)++] = base;
+        if (!brought_assignment_bases(s, base, out, count, cap, depth + 1)) return false;
+    }
+    return true;
+}
+
+bool weighs_given_assignments(Sema* s, QualType self, bool* can_move, bool* templates, BroughtBases* brought) {
+    bool declares = false;
+    brought->count = 0;
+    if (!assignment_members(s, self, &declares, can_move, templates) || declares) return false;
+    if (!class_uses_base_assignment(s, self)) return true;
+    // ("using Base::operator=;": those the base is given are brought in with what it declares.)
+    QualType all[kBroughtBases] = {};
     u32 count = 0;
-    if (!class_pattern(s, c.a, c.d, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why) || count != 1 || bases[0].decl == 0) return false;
-    const QualType base = type_record(s, bases[0].decl, bases[0].inst);
-    bool base_declares = false;
-    bool base_templates = false;
-    if (class_uses_base_assignment(s, base) || !assignment_members(s, base, &base_declares, base_moves, &base_templates)) return false;
-    if (!base_declares) *used_base = base;
-    *base_bare = !base_declares && !base_templates;
+    if (!brought_assignment_bases(s, self, all, &count, kBroughtBases, 0) || count == 0) return false;
+    for (u32 i = 0; i < count; ++i) {
+        bool base_declares = false;
+        bool base_moves = false;
+        bool base_templates = false;
+        if (!assignment_members(s, all[i], &base_declares, &base_moves, &base_templates)) return false;
+        if (base_declares) continue;
+        brought->moves[brought->count] = base_moves;
+        brought->types[brought->count++] = all[i];
+    }
     return true;
 }
 
@@ -19821,6 +19850,18 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                         Why why = Why::None;
                         Expr converted = {};
                         if (lookup_in_class(s, lc.a, lc.d, kNameOperatorSubscript, &found, &found_inst, &why, 0) == Found::No && class_scalar_conversion(s, left, false, &converted) == 0) return 0;
+                    }
+                    // (Nor what a class converts to such a pointer.)
+                    const Expr given[2] = {left, right};
+                    for (const Expr& side : given) {
+                        Expr made = {};
+                        if (canonical_type(s, side.type).kind != TypeKind::Record || class_scalar_conversion(s, side, false, &made) != 1) continue;
+                        const Type mc = canonical_type(s, made.type);
+                        const Type pointee = mc.kind == TypeKind::Pointer ? canonical_type(s, mc.a) : Type{};
+                        u32 def = 0;
+                        u32 env = 0;
+                        Why why = Why::None;
+                        if (pointee.kind == TypeKind::Record && pointee.a != 0 && !class_pattern(s, pointee.a, pointee.d, &def, &env, &why) && why == Why::Incomplete) return 0;
                     }
                     Expr index = {};
                     if (e.type == 0 && counted(lc) && rc.kind == TypeKind::Record && class_scalar_conversion(s, right, false, &index) == 0) return 0;

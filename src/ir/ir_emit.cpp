@@ -20707,8 +20707,9 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
             return;
         }
     }
-    // (Only an argument comes here, which converts only for a transparent union.)
-    if (r.kind != Overload::Chosen && p->lang_c && init != 0 && union_takes_member(s, type) && union_from_member(e, type, init, to)) return;
+    // ("(union U) s" of a structure, whose operand is made directly here; an argument converts only
+    // for a transparent union.)
+    if (r.kind != Overload::Chosen && p->lang_c && init != 0 && (direct || union_takes_member(s, type)) && union_from_member(e, type, init, to)) return;
     if (r.kind != Overload::Chosen) {
         switch (r.why) {
             case kWhyTemplate: fail(e, "an object whose constructor is a template whose arguments are not deduced"); break;
@@ -27775,6 +27776,132 @@ static void computed_goto(Emit* e, u32 target) {
     e->terminated = true;
 }
 
+// (These two apart from statement_inner, which a chain of "else if" enters once for each: what
+// they keep on the stack would count for every one.)
+
+// "break;" and "continue;".
+static void break_or_continue(Emit* e, const Node& n) {
+    if (e->loop_depth == 0) {
+        fail(e, "break or continue outside a loop");
+        return;
+    }
+    if (n.kind == NodeKind::Continue && e->continue_to[e->loop_depth - 1] == kNoLabel) {
+        fail(e, "continue outside a loop");
+        return;
+    }
+    // What was made inside the loop (or the switch) and is still alive ends here.
+    for (u32 i = e->jumped_count; i-- > 0;) {
+        const bool leaves = n.kind == NodeKind::Break ? e->jumped[i].loop_depth >= e->loop_depth
+                                                      : e->jumped[i].loop_depth != 0 && e->jumped[i].continue_to == e->continue_to[e->loop_depth - 1];
+        if (!leaves) break;
+        ++e->jumps_out_of;
+    }
+    if (!e->terminated) destroy_down_to(e, n.kind == NodeKind::Break ? e->loop_clean[e->loop_depth - 1] : e->continue_clean[e->loop_depth - 1]);
+    e->jumps_out_of = 0;
+    branch(e, n.kind == NodeKind::Break ? e->break_to[e->loop_depth - 1] : e->continue_to[e->loop_depth - 1]);
+}
+
+// "name: statement" and "goto name;".
+static void label_or_goto(Emit* e, const Node& n) {
+    const Parser* p = e->s->p;
+    if (e->seh_finally && n.kind == NodeKind::Goto && n.op == 0 && !has_label(p, e->body, p->toks.data[n.extra].ident, 0)) {
+        // (Out of the block: undefined, as a return is.)
+        ensure_block(e);
+        put(e->out, str_lit("  unreachable\n"));
+        e->terminated = true;
+        return;
+    }
+    // A goto leaves the statements it is in for one around them, or stays in its own:
+    // what was declared since the label's place ends, as at a break. One that would
+    // enter a statement, or pass a declaration of an object with a destructor going
+    // forward, is not followed.
+    if (n.kind == NodeKind::Goto && n.op != 0) {
+        if (!jump_passes_temporaries(e)) computed_goto(e, n.first);
+        return;
+    }
+    u32 name = p->toks.data[n.kind == NodeKind::Label ? n.tok : n.extra].ident;
+    u32 at = 0;
+    while (at < e->goto_count && e->goto_names[at] != name) ++at;
+    bool is_new = at == e->goto_count;
+    if (is_new) {
+        if (at == kMaxGotoLabels) {
+            fail(e, "a function with this many labels");
+            return;
+        }
+        e->goto_names[at] = name;
+        e->goto_labels[at] = e->labels++;
+        ++e->goto_count;
+    }
+    u32 out_of = 0;
+    while (n.kind == NodeKind::Goto && out_of < e->jumped_count && !has_label(p, e->jumped[e->jumped_count - 1 - out_of].block, name, 0)) ++out_of;
+    u32 scope = e->scope_depth != 0 ? e->scope_ids[e->scope_depth - 1] : 0;
+    // (Which of the objects alive was made last: the same one, and as many, is the same
+    // objects.)
+    u32 last = e->clean_count != 0 ? e->clean_made_as[e->clean_count - 1] : 0;
+    if (n.kind == NodeKind::Label) {
+        if (!is_new && (e->goto_placed[at] || e->goto_clean[at] != e->clean_count || e->goto_last[at] != last)) {
+            // (A goto forward was to here: the same objects must be alive here as there,
+            // into a statement too, "goto L; ... else { L: ... }", if what it passes
+            // has no destructor.)
+            fail(e, e->goto_placed[at] ? "a label met twice" : "a goto forward past what is declared");
+            return;
+        }
+        e->goto_placed[at] = true;
+        e->goto_clean[at] = e->clean_count;
+        e->goto_scope[at] = scope;
+        e->goto_depth[at] = e->scope_depth < 16 ? e->scope_depth : 16;
+        for (u32 i = 0; i < e->goto_depth[at]; ++i) {
+            e->stacks.goto_chain[at][i] = e->scope_ids[i];
+            e->stacks.goto_chain_clean[at][i] = e->scope_clean[i];
+        }
+        if (!e->terminated) branch(e, e->goto_labels[at]);
+        begin_block(e, e->goto_labels[at]);
+        statement(e, n.last);
+        return;
+    }
+    if (!is_new && e->goto_placed[at]) {
+        // Back to a label: the statement it is in must still be open.
+        bool open = e->goto_scope[at] == 0;
+        for (u32 i = 0; i < e->scope_depth && !open; ++i) open = e->scope_ids[i] == e->goto_scope[at];
+        if (!open && e->scope_depth < 16 && e->goto_depth[at] < 16) {
+            // (Or back into a statement that has ended, where nothing declared in it
+            // was alive at the label: the statements both are in, and below them none.)
+            u32 common = 0;
+            while (common < e->goto_depth[at] && common < e->scope_depth && e->stacks.goto_chain[at][common] == e->scope_ids[common]) ++common;
+            open = common < e->goto_depth[at] && e->stacks.goto_chain_clean[at][common] == e->goto_clean[at];
+        }
+        if (!open || e->goto_clean[at] > e->clean_count) {
+            fail(e, "a goto into a statement");
+            return;
+        }
+        e->jumps_out_of = out_of;
+        if (!e->terminated) destroy_down_to(e, e->goto_clean[at]);
+        e->jumps_out_of = 0;
+    } else {
+        // Forward out of statements to a label after them: what was declared in those
+        // statements ends here. (The statement the label is in is the innermost one
+        // around both.)
+        u32 alive = e->clean_count;
+        for (u32 i = e->scope_depth; i-- > 0;) {
+            if (has_label(p, e->scope_nodes[i], name, 0)) {
+                if (i + 1 < e->scope_depth) alive = e->scope_clean[i + 1];
+                break;
+            }
+        }
+        u32 alive_last = alive != 0 ? e->clean_made_as[alive - 1] : 0;
+        if (!is_new && (e->goto_clean[at] != alive || e->goto_last[at] != alive_last)) {
+            fail(e, "gotos to one label from places with different objects alive");
+            return;
+        }
+        e->goto_clean[at] = alive;
+        e->goto_last[at] = alive_last;
+        e->jumps_out_of = out_of;
+        if (!e->terminated) destroy_down_to(e, alive);
+        e->jumps_out_of = 0;
+    }
+    if (!e->terminated) branch(e, e->goto_labels[at]);
+}
+
 void statement_inner(Emit* e, u32 node) {
     if (e->why != nullptr || node == 0) return;
     Sema* s = e->s;
@@ -28250,26 +28377,7 @@ void statement_inner(Emit* e, u32 node) {
             return;
         }
         case NodeKind::Break:
-        case NodeKind::Continue:
-            if (e->loop_depth == 0) {
-                fail(e, "break or continue outside a loop");
-                return;
-            }
-            if (n.kind == NodeKind::Continue && e->continue_to[e->loop_depth - 1] == kNoLabel) {
-                fail(e, "continue outside a loop");
-                return;
-            }
-            // What was made inside the loop (or the switch) and is still alive ends here.
-            for (u32 i = e->jumped_count; i-- > 0;) {
-                const bool leaves = n.kind == NodeKind::Break ? e->jumped[i].loop_depth >= e->loop_depth
-                                                              : e->jumped[i].loop_depth != 0 && e->jumped[i].continue_to == e->continue_to[e->loop_depth - 1];
-                if (!leaves) break;
-                ++e->jumps_out_of;
-            }
-            if (!e->terminated) destroy_down_to(e, n.kind == NodeKind::Break ? e->loop_clean[e->loop_depth - 1] : e->continue_clean[e->loop_depth - 1]);
-            e->jumps_out_of = 0;
-            branch(e, n.kind == NodeKind::Break ? e->break_to[e->loop_depth - 1] : e->continue_to[e->loop_depth - 1]);
-            return;
+        case NodeKind::Continue: break_or_continue(e, n); return;
         case NodeKind::Switch: switch_statement(e, n); return;
         case NodeKind::Case:
         case NodeKind::Default: {
@@ -28298,105 +28406,7 @@ void statement_inner(Emit* e, u32 node) {
         }
         case NodeKind::Try: try_statement(e, node); return;
         case NodeKind::Label:
-        case NodeKind::Goto: {
-            if (e->seh_finally && n.kind == NodeKind::Goto && n.op == 0 && !has_label(p, e->body, p->toks.data[n.extra].ident, 0)) {
-                // (Out of the block: undefined, as a return is.)
-                ensure_block(e);
-                put(e->out, str_lit("  unreachable\n"));
-                e->terminated = true;
-                return;
-            }
-            // A goto leaves the statements it is in for one around them, or stays in its own:
-            // what was declared since the label's place ends, as at a break. One that would
-            // enter a statement, or pass a declaration of an object with a destructor going
-            // forward, is not followed.
-            if (n.kind == NodeKind::Goto && n.op != 0) {
-                if (!jump_passes_temporaries(e)) computed_goto(e, n.first);
-                return;
-            }
-            u32 name = p->toks.data[n.kind == NodeKind::Label ? n.tok : n.extra].ident;
-            u32 at = 0;
-            while (at < e->goto_count && e->goto_names[at] != name) ++at;
-            bool is_new = at == e->goto_count;
-            if (is_new) {
-                if (at == kMaxGotoLabels) {
-                    fail(e, "a function with this many labels");
-                    return;
-                }
-                e->goto_names[at] = name;
-                e->goto_labels[at] = e->labels++;
-                ++e->goto_count;
-            }
-            u32 out_of = 0;
-            while (n.kind == NodeKind::Goto && out_of < e->jumped_count && !has_label(p, e->jumped[e->jumped_count - 1 - out_of].block, name, 0)) ++out_of;
-            u32 scope = e->scope_depth != 0 ? e->scope_ids[e->scope_depth - 1] : 0;
-            // (Which of the objects alive was made last: the same one, and as many, is the same
-            // objects.)
-            u32 last = e->clean_count != 0 ? e->clean_made_as[e->clean_count - 1] : 0;
-            if (n.kind == NodeKind::Label) {
-                if (!is_new && (e->goto_placed[at] || e->goto_clean[at] != e->clean_count || e->goto_last[at] != last)) {
-                    // (A goto forward was to here: the same objects must be alive here as there,
-                    // into a statement too, "goto L; ... else { L: ... }", if what it passes
-                    // has no destructor.)
-                    fail(e, e->goto_placed[at] ? "a label met twice" : "a goto forward past what is declared");
-                    return;
-                }
-                e->goto_placed[at] = true;
-                e->goto_clean[at] = e->clean_count;
-                e->goto_scope[at] = scope;
-                e->goto_depth[at] = e->scope_depth < 16 ? e->scope_depth : 16;
-                for (u32 i = 0; i < e->goto_depth[at]; ++i) {
-                    e->stacks.goto_chain[at][i] = e->scope_ids[i];
-                    e->stacks.goto_chain_clean[at][i] = e->scope_clean[i];
-                }
-                if (!e->terminated) branch(e, e->goto_labels[at]);
-                begin_block(e, e->goto_labels[at]);
-                statement(e, n.last);
-                return;
-            }
-            if (!is_new && e->goto_placed[at]) {
-                // Back to a label: the statement it is in must still be open.
-                bool open = e->goto_scope[at] == 0;
-                for (u32 i = 0; i < e->scope_depth && !open; ++i) open = e->scope_ids[i] == e->goto_scope[at];
-                if (!open && e->scope_depth < 16 && e->goto_depth[at] < 16) {
-                    // (Or back into a statement that has ended, where nothing declared in it
-                    // was alive at the label: the statements both are in, and below them none.)
-                    u32 common = 0;
-                    while (common < e->goto_depth[at] && common < e->scope_depth && e->stacks.goto_chain[at][common] == e->scope_ids[common]) ++common;
-                    open = common < e->goto_depth[at] && e->stacks.goto_chain_clean[at][common] == e->goto_clean[at];
-                }
-                if (!open || e->goto_clean[at] > e->clean_count) {
-                    fail(e, "a goto into a statement");
-                    return;
-                }
-                e->jumps_out_of = out_of;
-                if (!e->terminated) destroy_down_to(e, e->goto_clean[at]);
-                e->jumps_out_of = 0;
-            } else {
-                // Forward out of statements to a label after them: what was declared in those
-                // statements ends here. (The statement the label is in is the innermost one
-                // around both.)
-                u32 alive = e->clean_count;
-                for (u32 i = e->scope_depth; i-- > 0;) {
-                    if (has_label(p, e->scope_nodes[i], name, 0)) {
-                        if (i + 1 < e->scope_depth) alive = e->scope_clean[i + 1];
-                        break;
-                    }
-                }
-                u32 alive_last = alive != 0 ? e->clean_made_as[alive - 1] : 0;
-                if (!is_new && (e->goto_clean[at] != alive || e->goto_last[at] != alive_last)) {
-                    fail(e, "gotos to one label from places with different objects alive");
-                    return;
-                }
-                e->goto_clean[at] = alive;
-                e->goto_last[at] = alive_last;
-                e->jumps_out_of = out_of;
-                if (!e->terminated) destroy_down_to(e, alive);
-                e->jumps_out_of = 0;
-            }
-            if (!e->terminated) branch(e, e->goto_labels[at]);
-            return;
-        }
+        case NodeKind::Goto: label_or_goto(e, n); return;
         case NodeKind::CoReturn:
             if (!jump_passes_temporaries(e)) co_return_statement(e, node);
             return;

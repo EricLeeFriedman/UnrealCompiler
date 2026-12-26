@@ -15854,6 +15854,18 @@ static bool weighed_assignment(Typer* t, const Expr* operands, u64 key, Expr* ou
     return true;
 }
 
+// The same for "a = {...}", where it is the class's own copy or move that takes what the list makes. False for any other.
+static bool weighed_list_assignment(Typer* t, const Expr* operands, u64 key, Expr* out) {
+    Sema* s = t->s;
+    const QualType self = canonical(s, operands[0].type) & ~kQualMask;
+    AssignmentTold told = AssignmentTold::Nothing;
+    const OverloadResult r = assignment_with_implicit(s, operands, false, &told);
+    if (told != AssignmentTold::All || r.kind != Overload::Chosen || r.implicit == kImplicitNone || (canonical(s, r.value.type) & ~kQualMask) != self) return false;
+    if (key != 0) s->callees.put(key, (u64{r.implicit == kImplicitMove ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(self));
+    *out = r.value;
+    return true;
+}
+
 Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 right_node = s->p->nodes.data[n.first].next;
@@ -15920,6 +15932,9 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         Expr list = list_argument(t, right_node, depth + 1);
         if (!list.is_list) return unknown();
         Expr pair[2] = {operands[0], list};
+        // (One the class is given may take what the list makes better than one it declares, "x = {}" beside "operator=(const Base&)".)
+        Expr given = {};
+        if (weighed_list_assignment(t, pair, t->op_key, &given)) return given;
         // (Where the class declares none that takes it, the assignment it is given, below.)
         OverloadResult r = typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Equal), pair, 2, false);
         // (A base's operator= is hidden by the one the class is given: only the class's own.)
@@ -15944,7 +15959,10 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         bool can_move = false;
         bool templates = false;
         QualType self = canonical(s, operands[0].type) & ~kQualMask;
-        if (r.kind == Overload::None && assignment_members(s, self, &declares, &can_move, &templates) && !declares && templates) return lvalue(self);
+        if (r.kind == Overload::None && assignment_members(s, self, &declares, &can_move, &templates) && !declares && templates) {
+            if (t->op_key != 0) s->callees.put(t->op_key, (u64{can_move ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(self));
+            return lvalue(self);
+        }
         // (A class whose every operator= that is no template takes the class itself, where the
         // list's conversion to it is not judged: each takes an object the list makes, a
         // temporary, so the one an rvalue of the class is given wins, "Pair = {Entry, N}" by
@@ -16068,6 +16086,11 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                                 const Type ct = ctor != 0 && !is_unresolved(s, ctor) ? canonical_type(s, ctor) : Type{};
                                 const Type first = ct.kind == TypeKind::Function && ct.c != 0 ? canonical_type(s, s->type_lists.data[ct.b]) : Type{};
                                 temporary = !(first.kind == TypeKind::LValueRef && (canonical(s, first.a) & ~kQualMask) == self);
+                            }
+                            // (Or one whose conversion function gives an object of the class itself.)
+                            if (made.kind == Overload::Chosen && made.decl == 0 && made.converter != 0) {
+                                const QualType given = conversion_target(s, made.converter, made.converter_inst);
+                                temporary = given != 0 && !is_unresolved(s, given) && canonical_type(s, given).kind != TypeKind::LValueRef;
                             }
                             if (temporary) note = (u64{can_move ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(self);
                         }

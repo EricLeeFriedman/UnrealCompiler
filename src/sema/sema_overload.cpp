@@ -6143,7 +6143,8 @@ static bool declares_assignment_from(Sema* s, QualType self, QualType param) {
 // is what the class declares and the assignments it is given, a base's being hidden by those, [class.copy.assign]. `*told`
 // is Nothing for any other class, and where that is not told. `operands[0]` is of the class.
 // (`outside`: asked for one that is no member or friend, to which a base that is not public is none. Where one that is given is
-// chosen, `implicit` says whether it is the copy or the move, and the value is of the class it is of.)
+// chosen, `implicit` says whether it is the copy or the move, and the value is of the class it is of. operands[1] may be a list in
+// braces, but not for one from outside.)
 OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outside, AssignmentTold* told) {
     OverloadResult out = {};
     out.kind = Overload::Unknown;
@@ -6153,7 +6154,8 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
     bool can_move = false;
     bool templates = false;
     BroughtBases brought = {};
-    if (c.kind != TypeKind::Record || operands[1].type == 0 || is_unresolved(s, operands[1].type) || operands[1].is_list || operands[1].address_set != 0 ||
+    const bool list = operands[1].is_list && !outside;
+    if (c.kind != TypeKind::Record || (!list && (operands[1].type == 0 || is_unresolved(s, operands[1].type) || operands[1].is_list)) || operands[1].address_set != 0 ||
         (qt_quals(canonical(s, operands[0].type)) & kQualVolatile) || !weighs_given_assignments(s, self, &can_move, &templates, &brought)) {
         return out;
     }
@@ -6165,7 +6167,10 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
     const bool own_deleted = brought.declares_own && deleted == 3;
     if (deleted == 3) deleted = 1;
     if (brought.declares_own && !own_deleted && deleted > 0) deleted = 0;
-    if (deleted < 0 || (deleted == 1 && can_move && !own_deleted)) return out;
+    // (Of an expression it is: the move is there, and where the copy is chosen all the same nothing is told.)
+    const bool moves_only = deleted == 1 && can_move && !own_deleted;
+    if (deleted < 0 || (moves_only && outside)) return out;
+    if (moves_only) deleted = 0;
     for (u32 i = 0; i < brought.count && !constant; ++i) {
         if (implicit_assignment_deleted(s, brought.types[i]) != 0) return out;
     }
@@ -6241,13 +6246,18 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
         if (made && apart) out.surely_ambiguous = true;
     }
     temp_end(temp);
+    if (moves_only && of == self && out.implicit == kImplicitCopy) {
+        out = {};
+        out.kind = Overload::Unknown;
+        return out;
+    }
     // (Where the class declares no operator=, an assignment it is given may yet be deleted by what is not looked at here, or
     // take only what is not const.)
     *told = templates ? AssignmentTold::All : AssignmentTold::Refusal;
     if (out.kind == Overload::Chosen && out.implicit == kImplicitCopy && of == self && deleted != 0) out.kind = Overload::None;
     // (Chosen for an object that two constructors make, neither the better: weighed as any conversion is, and ill-formed then.)
     // (An explicit constructor makes no operand, and is weighed there all the same: not told where the class has one.)
-    if (out.kind == Overload::Chosen && of == self && canonical_type(s, operands[1].type).kind != TypeKind::Record && !has_explicit_constructor(s, self) &&
+    if (out.kind == Overload::Chosen && of == self && !list && canonical_type(s, operands[1].type).kind != TypeKind::Record && !has_explicit_constructor(s, self) &&
         class_constructible_from(s, self, operands[1]) == 0) {
         out.kind = Overload::None;
     }

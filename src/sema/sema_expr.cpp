@@ -14095,13 +14095,29 @@ static bool no_function_fits(Typer* t, QualType type, u32 node) {
 }
 
 // "S s{.b = 1, .a = 2};": clang warns of a member named after one the class declares later.
+// Whether the member `field` is one named `name`, or an anonymous class or union that has such a one.
+static bool holds_name(Sema* s, u32 field, u32 name, u32 depth) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[field];
+    if (d.name == name) return true;
+    if (d.name != 0 || depth > 8) return false;
+    const QualType type = decl_type(s, field, 0);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type t = canonical_type(s, type);
+    if (t.kind != TypeKind::Record || t.a == 0 || t.a >= p->decls.count) return false;
+    for (u32 inner = p->decls.data[t.a].first_child; inner != 0; inner = p->decls.data[inner].next) {
+        if (p->decls.data[inner].kind == DeclKind::Field && holds_name(s, inner, name, depth + 1)) return true;
+    }
+    return false;
+}
+
 static void report_designator_order(Sema* s, const RecordLayout& layout, u32 first) {
     const Parser* p = s->p;
     u32 last = 0;
     bool any = false;
     for (u32 node = first; node != 0 && p->nodes.data[node].kind == NodeKind::Designator && tok_at(s, p->nodes.data[node].tok).kind == Tok::Identifier; node = p->nodes.data[node].next) {
         u32 at = 0;
-        while (at < layout.field_count && p->decls.data[s->field_decls.data[layout.first_field + at]].name != tok_at(s, p->nodes.data[node].tok).ident) ++at;
+        while (at < layout.field_count && !holds_name(s, s->field_decls.data[layout.first_field + at], tok_at(s, p->nodes.data[node].tok).ident, 0)) ++at;
         if (at == layout.field_count) return;
         if (any && at < last && p->nodes.data[node].last != 0) sema_report(s, p->nodes.data[p->nodes.data[node].last].tok, DiagSeverity::Warning, DiagCode::DesignatorOutOfOrder);
         last = at;

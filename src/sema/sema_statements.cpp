@@ -2495,7 +2495,34 @@ bool loop_may_change(BugWalk* w, u32 node, const u32* vars, u32 count, bool read
     if (depth > 100) return true;
     const Node& n = p->nodes.data[node];
     switch (n.kind) {
-        case NodeKind::Return: case NodeKind::Break: case NodeKind::Goto: case NodeKind::Lambda: case NodeKind::Asm: return true;
+        case NodeKind::Return: case NodeKind::Break: case NodeKind::Goto: case NodeKind::Asm: return true;
+        case NodeKind::Lambda: {
+            // (What a lambda copies it cannot change; one that names "&" may have any of them.)
+            u32 open = 0;
+            for (u32 t = n.tok, steps = 0; t < p->toks.count && steps < 256; ++t, ++steps) {
+                if (tok_is(s, t, Tok::LSquare)) ++open;
+                else if (tok_is(s, t, Tok::RSquare) && --open == 0) return false;
+                else if (tok_is(s, t, Tok::Amp)) return true;
+            }
+            return true;
+        }
+        case NodeKind::Call: {
+            u32 decl = 0;
+            u32 inst = 0;
+            if (n.first == 0 || !body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count) break;
+            const QualType made = decl_type(s, decl, inst);
+            const Type function = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
+            if (function.kind != TypeKind::Function) break;
+            if (loop_may_change(w, n.first, vars, count, false, depth + 1)) return true;
+            u32 at = 0;
+            for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next, ++at) {
+                // (What a parameter takes by value is only read.)
+                const QualType param = at < function.c ? s->type_lists.data[function.b + at] : 0;
+                const TypeKind kind = param != 0 && !is_unresolved(s, param) ? canonical_type(s, param).kind : TypeKind::None;
+                if (loop_may_change(w, arg, vars, count, kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer, depth + 1)) return true;
+            }
+            return false;
+        }
         case NodeKind::Sizeof: case NodeKind::Noexcept: case NodeKind::Type: return false;
         case NodeKind::Name:
             for (u32 i = 0; i < count; ++i) {
@@ -2899,7 +2926,7 @@ void initializer_lambdas(BugWalk* w, u32 decl, u32 node, u32 depth) {
 void check_initializer_moves(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (!(s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnPessimizingMove | kWarnBitfieldEnum | kWarnDangling | kWarnUninitialized)) || p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field) || d.init == 0) return;
+    if (!(s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnPessimizingMove | kWarnBitfieldEnum | kWarnDangling | kWarnUninitialized) || s->options.warnings_more != 0) || p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field) || d.init == 0) return;
     if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
     const ScopeKind home = p->scopes.data[d.scope].kind;
     if (home != ScopeKind::Namespace && home != ScopeKind::Class) return;
@@ -2911,6 +2938,11 @@ void check_initializer_moves(Sema* s, u32 decl) {
     if (d.kind == DeclKind::Field) {
         body_begin_variable(s, &t, decl);
         check_bitfield_member(&w, decl, d.init);
+    }
+    // (What no function holds has its lists looked at here.)
+    if (s->options.warnings_more != 0 && d.kind == DeclKind::Var && home == ScopeKind::Namespace) {
+        body_begin_variable(s, &t, decl);
+        if (p->nodes.data[d.init].kind == NodeKind::InitList) check_listed(&w, d.init, decl_type(s, decl, 0));
     }
     if ((s->options.warnings & kWarnUninitialized) && d.kind == DeclKind::Var && home == ScopeKind::Namespace) {
         body_begin_variable(s, &t, decl);

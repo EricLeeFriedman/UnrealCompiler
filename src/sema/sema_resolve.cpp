@@ -2958,6 +2958,16 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                               !expands_a_pack(s, decl));
         }
     }
+    // (Or a parameter that names a pack with no "..." of its own, "requires (Types t)" in a fold
+    // over Types: what it is for one element.)
+    if (d.kind == DeclKind::Param && !(d.flags & kDeclPack) && s->pack_subs.count != 0 && !bound) {
+        const DeclSyntax* written = syntax_or_null(s, decl);
+        for (u32 tok = written != nullptr ? written->spec_first : 0; tok != 0 && tok < d.tok && !bound; ++tok) {
+            const u32 named = p->tok_ref.data[tok];
+            if (named == 0 || p->decls.data[named].kind != DeclKind::TemplateTypeParam || !(p->decls.data[named].flags & kDeclPack)) continue;
+            for (u32 i = s->pack_subs.count; i-- > 0 && !bound;) bound = s->pack_subs.data[i].param == named && s->pack_subs.data[i].arg.kind != ArgKind::Pack;
+        }
+    }
     u32 type_cuts = 0;
     if (!as_written && !bound) {
         if (info->state & kInfoTypeDone) return info->type;

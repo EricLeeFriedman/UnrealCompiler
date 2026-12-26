@@ -4388,9 +4388,27 @@ struct InnerExpansions {
 };
 UC_ASSERT_PLAIN_DATA(InnerExpansions);
 
+static u32 capture_end(Sema* s, u32 first);
+
 static void inner_expansions(Sema* s, u32 node, InnerExpansions* out, u32 depth) {
     const Parser* p = s->p;
     if (node == 0 || depth > 64) return;
+    // A requires-expression's own parameter packs, "requires (Args... args)": not the packs of
+    // an expansion around it.
+    if (p->nodes.data[node].kind == NodeKind::Requires) {
+        for (u32 param = p->nodes.data[node].ref, steps = 0; param != 0 && steps < 32; param = p->decls.data[param].next, ++steps) {
+            if (p->decls.data[param].kind != DeclKind::Param) break;
+            const DeclSyntax* sx = syntax_or_null(s, param);
+            if (!(p->decls.data[param].flags & kDeclPack) || sx == nullptr || sx->spec_first == 0) continue;
+            if (out->count == 8) {
+                out->overflow = true;
+                return;
+            }
+            out->first[out->count] = sx->spec_first;
+            out->end[out->count] = capture_end(s, sx->spec_first);
+            ++out->count;
+        }
+    }
     for (u32 child = p->nodes.data[node].first; child != 0; child = p->nodes.data[child].next) {
         const Node& c = p->nodes.data[child];
         u32 end = 0;
@@ -12820,7 +12838,9 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             // Against the built-in operator: a function that takes the operands exactly wins,
             // and so does one that needs no constructor or conversion function where the
             // built-in operator would need one for a class operand.
-            if (possible == 0 || r.worst == 1 || (any_class && r.worst < 3)) {
+            // (For "," and a unary "&" there is no built-in candidate beside a function that
+            // takes the operands, [over.match.oper]/3.3, whatever it converts them by.)
+            if (possible == 0 || r.worst == 1 || (any_class && r.worst < 3) || op == Tok::Comma || (op == Tok::Amp && count == 1)) {
                 want_body(s, r.decl, r.inst);
                 note_operator(t, r.decl, r.inst, kWhyNone, r.reversed);
                 return r.value;
@@ -23208,6 +23228,8 @@ int function_requires(Sema* s, u32 node, Env env) {
     } else {
         typer_begin(s, &t, fn);
     }
+    // (Inside an expansion, "(requires (Types t) { t + 1; } && ...)": typed apart for each element.)
+    t.pack_at = s->const_pack_at != 0 ? s->const_pack_at : s->emit_typer != nullptr ? s->emit_typer->pack_at : 0;
     return body_requires(&t, node);
 }
 
@@ -26560,6 +26582,26 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
             }
             // (Where it deduces nothing, the slots are left as they are.)
             if (args[i].type != 0) deduce_own_params(s, own, own_count, declared, &args[i], 0, own_slots);
+        }
+        // (One nothing is deduced for is its default, "[]<class U = T>(U u = {})" called with nothing.)
+        for (u32 k = 0; k < own_count; ++k) {
+            const Decl& od = p->decls.data[own[k]];
+            const DeclSyntax* sx = syntax_or_null(s, own[k]);
+            if (own_slots[k].kind != ArgKind::None || od.kind != DeclKind::TemplateTypeParam || (od.flags & kDeclPack) || sx == nullptr || sx->spec_first == 0) continue;
+            u32 pushed = 0;
+            for (u32 j = 0; j < k; ++j) {
+                if (own_slots[j].kind == ArgKind::None) continue;
+                PackSub sub = {};
+                sub.param = own[j];
+                sub.arg = own_slots[j];
+                s->pack_subs.push(sub);
+                ++pushed;
+            }
+            const QualType written = read_type_id(s, sx->spec_first, sx->spec_end, there.env);
+            s->pack_subs.truncate(s->pack_subs.count - pushed);
+            if (written == 0 || is_unresolved(s, written)) continue;
+            own_slots[k].kind = ArgKind::Type;
+            own_slots[k].type = canonical(s, written);
         }
         i = 0;
         for (u32 param = n.ref; param != 0 && i < count; param = p->decls.data[param].next, ++i) {

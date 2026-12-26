@@ -27466,11 +27466,15 @@ void gnu_asm(Emit* e, u32 node) {
         bool equal = c.len != 0 && c.data[0] == '=';
         Str letters = plus || equal ? Str{c.data + 1, c.len - 1} : c;
         while (letters.len != 0 && letters.data[0] == '&') letters = Str{letters.data + 1, letters.len - 1};
+        // (Of alternatives, "m,r", the first of each operand's: a set that goes together.)
+        for (u64 k = 0; k < letters.len; ++k) {
+            if (letters.data[k] == ',') letters.len = k;
+        }
         bool reg = true;
         bool digits = !is_output[i];
         for (u64 k = 0; k < letters.len; ++k) {
             char l = letters.data[k];
-            if (l != 'r' && l != 'm' && l != 'g' && l != 'q' && l != 'x' && l != 'i' && l != 'n') reg = false;
+            if (l != 'r' && l != 'm' && l != 'g' && l != 'q' && l != 'x' && l != 'i' && l != 'n' && l != 'o') reg = false;
             if (l < '0' || l > '9') digits = false;
         }
         // (An input tied to a named output, "[name]": as its number.)
@@ -27514,6 +27518,10 @@ void gnu_asm(Emit* e, u32 node) {
         if (is_output[i]) {
             Val place = expr(e, children[i]);
             if (e->why != nullptr) return;
+            // (One no register holds, a class "+rm": in memory, where it may be.)
+            if (!memory && place.is_lvalue && (place.scalar.kind == kNone || place.scalar.kind == kVoid)) {
+                for (u64 k = 0; k < letters.len; ++k) memory = memory || letters.data[k] == 'm';
+            }
             if (memory) {
                 u64 size = 0;
                 u32 align = 0;
@@ -27550,7 +27558,11 @@ void gnu_asm(Emit* e, u32 node) {
             continue;
         }
         if (memory) {
+            // (Its object is wanted, "m" (D) of a constant: not its value.)
+            const u32 outer_place = e->place_of;
+            e->place_of = place_root(e->s->p, children[i]);
             Val place = expr(e, children[i]);
+            e->place_of = outer_place;
             if (e->why != nullptr) return;
             u64 size = 0;
             u32 align = 0;

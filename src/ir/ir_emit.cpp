@@ -27364,13 +27364,16 @@ static u32 cons_add(char* buf, u32 len, const char* fmt, ...) {
     return added < 0 ? len : len + static_cast<u32>(added) > 255 ? 255 : len + static_cast<u32>(added);
 }
 
+static void label_or_goto(Emit* e, const Node& n);
+
 void gnu_asm(Emit* e, u32 node) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
     u32 end = n.extra != 0 ? n.extra : static_cast<u32>(p->toks.count);
     u32 tok = n.tok + 1;
-    while (kw_at(s, tok) == Kw::volatile_ || kw_at(s, tok) == Kw::inline_) ++tok;
+    bool jumps = false;  // "asm goto": it may go on at one of the labels of its fifth part
+    for (; kw_at(s, tok) == Kw::volatile_ || kw_at(s, tok) == Kw::inline_ || kw_at(s, tok) == Kw::goto_; ++tok) jumps = jumps || kw_at(s, tok) == Kw::goto_;
     if (!tok_is(s, tok, Tok::LParen)) {
         fail(e, "assembly in braces");
         return;
@@ -27400,6 +27403,8 @@ void gnu_asm(Emit* e, u32 node) {
     u32 operand_count = 0;
     Str clobbers[16] = {};
     u32 clobber_count = 0;
+    u32 labels[16] = {};  // the tokens that name them
+    u32 label_count = 0;
     u32 section = 0;
     while (tok < end && !tok_is(s, tok, Tok::RParen)) {
         if (tok_is(s, tok, Tok::Colon) || tok_is(s, tok, Tok::ColonColon)) {
@@ -27412,6 +27417,14 @@ void gnu_asm(Emit* e, u32 node) {
             continue;
         }
         u32 name = 0;
+        if (jumps && section == 4 && tok_at(s, tok).kind == Tok::Identifier) {
+            if (label_count == 16) {
+                fail(e, "assembly with this many labels");
+                return;
+            }
+            labels[label_count++] = tok++;
+            continue;
+        }
         if (tok_is(s, tok, Tok::LSquare)) {
             // "[name]" "constraint" (expression): the text may say "%[name]" for it.
             if (section == 0 || section > 2 || tok + 2 >= end || tok_at(s, tok + 1).kind != Tok::Identifier || !tok_is(s, tok + 2, Tok::RSquare) ||
@@ -27636,6 +27649,19 @@ void gnu_asm(Emit* e, u32 node) {
         }
         first = false;
     }
+    if (jumps) {
+        // (Its ways out come before what it clobbers. One with outputs, or whose text names a label, "%l", is left.)
+        bool named = false;
+        for (u64 i = 0; i + 1 < text.len; ++i) named = named || (text.data[i] == '%' && text.data[i + 1] == 'l');
+        if (output_operands != 0 || named || label_count == 0) {
+            fail(e, "an asm goto of this kind");
+            return;
+        }
+        for (u32 i = 0; i < label_count; ++i) {
+            clen = cons_add(cbuf, clen, "%s!i", first ? "" : ",");
+            first = false;
+        }
+    }
     for (u32 i = 0; i < clobber_count; ++i) {
         Str c = clobbers[i];
         if (str_eq(c, str_lit("cc"))) continue;  // (the flags, clobbered always)
@@ -27661,7 +27687,7 @@ void gnu_asm(Emit* e, u32 node) {
         result = temp_name(e);
         putf(e->out, "  %.*s = call %.*s asm sideeffect \"", S(result), S(shape));
     } else {
-        put(e->out, str_lit("  call void asm sideeffect \""));
+        put(e->out, jumps ? str_lit("  callbr void asm sideeffect \"") : str_lit("  call void asm sideeffect \""));
     }
     for (u64 i = 0; i < text.len; ++i) {
         char c = text.data[i];
@@ -27733,6 +27759,24 @@ void gnu_asm(Emit* e, u32 node) {
         comma = true;
     }
     put(e->out, str_lit(")\n"));
+    if (jumps) {
+        // Each way out is a block that goes to its label as "goto" does.
+        const u32 on = e->labels++;
+        const u32 from = e->labels;
+        e->labels += label_count;
+        putf(e->out, "      to label %%L%u [", on);
+        for (u32 i = 0; i < label_count; ++i) putf(e->out, "%slabel %%L%u", i != 0 ? ", " : "", from + i);
+        put(e->out, str_lit("]\n"));
+        e->terminated = true;
+        for (u32 i = 0; i < label_count && e->why == nullptr; ++i) {
+            begin_block(e, from + i);
+            Node jump = {};
+            jump.kind = NodeKind::Goto;
+            jump.extra = labels[i];
+            label_or_goto(e, jump);
+        }
+        begin_block(e, on);
+    }
     for (u32 k = 0; k < outputs; ++k) {
         Val made = {};
         made.text = result;

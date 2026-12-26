@@ -15404,6 +15404,16 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         }
         return fail(e, "an atomic operation not generated yet");
     }
+    if (str_eq(name, str_lit("__atomic_always_lock_free")) && argc == 2) {
+        // A constant (see the evaluator). The pointer is not evaluated.
+        Value value = {};
+        Why why = Why::None;
+        if (!scalar_node(s, node, e->typer.env, &value, &why)) return fail(e, "a __atomic_always_lock_free of this");
+        v.type = type_builtin(s, Builtin::Bool);
+        v.scalar = scalar_of(s, v.type);
+        v.text = value.bits != 0 ? str_lit("true") : str_lit("false");
+        return v;
+    }
     bool c11 = name.len > 13 && std::memcmp(name.data, "__c11_atomic_", 13) == 0;
     if (c11 || (name.len > 9 && std::memcmp(name.data, "__atomic_", 9) == 0)) {
         // An atomic operation on what the first argument points to, always in the strictest

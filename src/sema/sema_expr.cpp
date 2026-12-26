@@ -8721,7 +8721,7 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_ffs", Builtin::Int},          {"__builtin_ffsl", Builtin::Int},       {"__builtin_ffsll", Builtin::Int},
         {"__builtin_clrsb", Builtin::Int},        {"__builtin_clrsbl", Builtin::Int},     {"__builtin_clrsbll", Builtin::Int},
         {"__builtin_parity", Builtin::Int},       {"__builtin_parityl", Builtin::Int},    {"__builtin_parityll", Builtin::Int},
-        {"__builtin_constant_p", Builtin::Int}, {"__builtin_classify_type", Builtin::Int},
+        {"__builtin_constant_p", Builtin::Int}, {"__builtin_classify_type", Builtin::Int}, {"__atomic_always_lock_free", Builtin::Bool},
         {"__builtin_huge_vall", Builtin::LongDouble}, {"__builtin_infl", Builtin::LongDouble}, {"__builtin_nanl", Builtin::LongDouble},
         {"__popcnt", Builtin::UInt},              {"__popcnt64", Builtin::ULongLong},
         {"__lzcnt16", Builtin::UShort},           {"__lzcnt", Builtin::UInt},

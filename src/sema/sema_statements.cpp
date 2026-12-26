@@ -2371,7 +2371,8 @@ void check_throw(BugWalk* w, const Node& n) {
     const QualType type = decl_type(s, w->function, 0);
     if (type == 0 || is_unresolved(s, type)) return;
     const Type function = canonical_type(s, type);
-    if (function.kind == TypeKind::Function && (function.flags & kTypeNoexcept)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::ThrowFromNoexcept);
+    // (What a coroutine's body throws, its promise's unhandled_exception takes.)
+    if (function.kind == TypeKind::Function && (function.flags & kTypeNoexcept) && !is_coroutine(s, p->decls.data[w->function].init)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::ThrowFromNoexcept);
 }
 
 // What is tested for truth and cannot be false: "&x", a function, an array, "this".

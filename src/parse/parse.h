@@ -711,6 +711,9 @@ void parse_token_place(Parser* p, u32 tok, Str* file, u32* line);
 // The same, but for a token that a macro's body has, where the macro was used: what a debugger steps to.
 void parse_token_use(Parser* p, u32 tok, Str* file, u32* line);
 // The file alone (`near`: pp_presumed_file's).
+// Where token `tok` is written; for one of a macro's expansion where the use of the macro ends, which is where __LINE__ and
+// __builtin_LINE() have it.
+u32 parse_token_use_end(const Parser* p, u32 tok);
 Str parse_token_use_file(const Parser* p, u32 tok, u32* near);
 // The warnings #pragma diagnostic / #pragma warning have turned off at token `tok`, as kWarn bits.
 u64 parse_warnings_off_at(const Parser* p, u32 tok);

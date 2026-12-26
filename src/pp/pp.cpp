@@ -2228,7 +2228,7 @@ void pp_run(Pp* pp) {
     for (;;) {
         pp_lex(pp, &t, true);
         if (t.kind == Tok::Eof) break;
-        if (!(t.flags & kPpFileLoc) && (pp->calls.count == 0 || pp->calls.last().loc != pp->call_loc)) pp->calls.push(PpCall{pp->out.count, pp->call_loc});
+        if (!(t.flags & kPpFileLoc) && (pp->calls.count == 0 || pp->calls.last().loc != pp->call_loc)) pp->calls.push(PpCall{pp->out.count, pp->call_loc, pp->expansion_end});
         pp->out.push(t);
     }
 }

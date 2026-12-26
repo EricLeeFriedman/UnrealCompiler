@@ -1,0 +1,25 @@
+// Of several conversion function templates the most specialized one converts the object: "const T&" before "T&", and either before "T&&".
+struct A1 { template<class T> operator const T&() const { static T t = (T)41; return t; } template<class T> operator T&() const { static T t = (T)42; return const_cast<T&>(t); } };
+struct A2 { template<class T> operator const T&() const { static T t = (T)41; return t; } };
+struct A3 : A2 { template<class T> operator T&() const { static T t = (T)42; return t; } };
+struct A4 { template<class T> operator T&() { static T t = (T)44; return t; } template<class T> operator T&&() { static T t = (T)45; return (T&&)t; } };
+struct A5 { template<class T> operator const T&() { static T t = (T)46; return t; } template<class T> operator T&&() { static T t = (T)47; return (T&&)t; } };
+struct A7 { template<class T> operator const T() { return (T)49; } template<class T> operator T&() { static T t = (T)50; return t; } };
+struct A8 { operator int&() const { static int v = 51; return v; } operator int&&() const { static int v = 52; return (int&&)v; } };
+
+int run()
+{
+    int h = 0;
+    { A1 a; const int& r = a; h = h * 7 + r; }
+    { A3 a; const int& r = a; h = h * 7 + r; }
+    { A3 a; int r = a; h = h * 7 + r; }
+    { A4 a; int&& r = a; h = h * 7 + r; }
+    { A4 a; int r = a; h = h * 7 + r; }
+    { A5 a; const int& r = a; h = h * 7 + r; }
+    { A5 a; int r = a; h = h * 7 + r; }
+    { A7 a; const int& r = a; h = h * 7 + r; }
+    { A1 a; int r = a; h = h * 7 + r; }
+    { A4 a; const int& r = a; h = h * 7 + r; }
+    { A8 a; const int& r = a; h = h * 7 + r; }
+    return h;
+}

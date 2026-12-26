@@ -1789,6 +1789,7 @@ CodeGenCXX/optnone-and-attributes.cpp
 CodeGenCXX/overload-binop-implicitconvert.cpp
 CodeGenCXX/p2085.cpp
 CodeGenCXX/partial-destruction.cpp
+CodeGenCXX/pass-object-size.cpp
 CodeGenCXX/placement-new-ms-__noop.cpp
 CodeGenCXX/pod-member-memcpys.cpp
 CodeGenCXX/powerpc-byval.cpp
@@ -1906,6 +1907,7 @@ CodeGenCXX/try-catch.cpp
 CodeGenCXX/type-cache-2.cpp
 CodeGenCXX/type-cache-3.cpp
 CodeGenCXX/type-cache.cpp
+CodeGenCXX/type_visibility.cpp
 CodeGenCXX/typeid-cxx11.cpp
 CodeGenCXX/typeid.cpp
 CodeGenCXX/unaligned.cpp

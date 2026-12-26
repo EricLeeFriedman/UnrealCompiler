@@ -1,0 +1,51 @@
+// A free "==" template beside a class's member one taken with its operands exchanged: each is the more specialized for one operand, so the one
+// that is taken as written is called.
+template <class T> concept IsClass = __is_class(T);
+int called = 0;
+
+struct Left {
+    template <IsClass T, class U> friend bool operator==(const T&, U&&) { called = 1; return true; }
+};
+struct Right {
+    template <class U> bool operator==(U&&) const { called = 2; return true; }
+};
+
+namespace derived {
+struct Base {
+    template <class U> bool operator==(U&&) const { called = 3; return true; }
+};
+struct Derived : Base {};
+template <class T, class U> bool operator==(const T&, U&&) { called = 4; return true; }
+}
+
+namespace by_value {
+template <class T> struct Holder {};
+struct Member {
+    template <class U> bool operator==(U&&) const { called = 5; return true; }
+};
+template <class T, class U> bool operator==(T&, U) { called = 6; return true; }
+}
+
+namespace member_better {
+struct Plain {};
+struct Member {
+    template <class U> bool operator==(const U&) const { called = 7; return true; }
+};
+template <class T, class U> bool operator==(T&&, U&&) { called = 8; return true; }
+}
+
+int run() {
+    const Left left;
+    const Right right;
+    if (!(left == right) || called != 1) return 1;
+    const derived::Derived object;
+    const derived::Base base;
+    if (!(object == base) || called != 4) return 2;
+    by_value::Holder<int> holder;
+    by_value::Member member;
+    if (!(holder == member) || called != 6) return 3;
+    const member_better::Plain plain;
+    const member_better::Member other;
+    if (!(plain == other) || called != 7) return 4;
+    return 0;
+}

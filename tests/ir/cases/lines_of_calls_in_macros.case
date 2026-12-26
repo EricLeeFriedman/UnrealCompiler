@@ -1,0 +1,35 @@
+// "__builtin_LINE()" and "__builtin_COLUMN()" in what a macro expands to: where the use of the macro ends, as "__LINE__".
+namespace std {
+struct source_location {
+    struct __impl { const char* _M_file_name; const char* _M_function_name; unsigned _M_line; unsigned _M_column; };
+    const __impl* p = nullptr;
+    static source_location now(const __impl* q = __builtin_source_location()) noexcept { source_location r; r.p = q; return r; }
+};
+}
+int at(int x, int line = __builtin_LINE(), int column = __builtin_COLUMN()) { return (line * 100 + column) * 10 + x; }
+int length(std::source_location l = std::source_location::now()) { int n = 0; while (l.p->_M_function_name[n] != 0) ++n; return n; }
+template <class T> struct S { int m(T) const { return length(); } };
+#define AT(x) at(x)
+#define BOTH(x, y) (at(x) * 7 + at(y))
+#define NESTED(x) AT(x)
+#define LINE __builtin_LINE()
+
+int run() {
+    int sum = 0;
+
+    AT(1);
+    sum = sum * 3 + AT(1);
+    sum = sum * 3 + BOTH(2,
+                         3);
+    sum = sum * 3 + NESTED(
+        4
+    );
+    if (sum != 0)
+        AT(5), sum += LINE;
+    constexpr int lines[2] = {
+        LINE,
+        LINE};
+    sum = sum * 3 + lines[0] * 100 + lines[1];
+    S<int> s;
+    return (sum % 100000) * 100 + length() * 7 + s.m(1);
+}

@@ -203,17 +203,17 @@ L0:
 
 @.str.2 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
 
-@.str.3 = private unnamed_addr constant [4 x i8] c"run\00", align 1
+@.str.3 = private unnamed_addr constant [10 x i8] c"int run()\00", align 1
 
 @.str.4 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
 
-@.str.5 = private unnamed_addr constant [4 x i8] c"run\00", align 1
+@.str.5 = private unnamed_addr constant [10 x i8] c"int run()\00", align 1
 
 @.str.6 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
 
 @.str.7 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
 
-@.str.8 = private unnamed_addr constant [2 x i8] c"A\00", align 1
+@.str.8 = private unnamed_addr constant [7 x i8] c"A::A()\00", align 1
 
 @.srcloc.0 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.0, ptr @.str.1, i32 18, i32 13 }
 

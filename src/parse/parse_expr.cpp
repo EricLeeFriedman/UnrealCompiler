@@ -1391,7 +1391,7 @@ struct CLibraryFunction {
     const char* name;
     const char* signature;
 };
-static const CLibraryFunction kCLibrary[] = {
+static constexpr CLibraryFunction kCLibrary[] = {
     {"abort", "v"},          {"exit", "vi"},          {"_Exit", "vi"},           {"malloc", "v*z"},
     {"calloc", "v*zz"},      {"realloc", "v*v*z"},    {"free", "vv*"},           {"memset", "v*v*iz"},
     {"memchr", "v*vC*iz"},   {"strcpy", "c*c*cC*"},   {"strncpy", "c*c*cC*z"},   {"strcat", "c*c*cC*"},
@@ -1407,7 +1407,7 @@ static const CLibraryFunction kCLibrary[] = {
 // The rest of <math.h> that "__builtin_<name>" calls by its own name, as clang does. A plain
 // call of one of these names that nothing declares, in C, is left an "int f()", as cl.exe and
 // clang with -fno-builtin have it.
-static const CLibraryFunction kCMath[] = {
+static constexpr CLibraryFunction kCMath[] = {
     {"expf", "ff"},            {"expl", "ee"},            {"logf", "ff"},            {"logl", "ee"},
     {"sinf", "ff"},            {"sinl", "ee"},            {"cosf", "ff"},            {"cosl", "ee"},
     {"sqrtl", "ee"},           {"powf", "fff"},           {"powl", "eee"},           {"fmodf", "fff"},
@@ -1432,6 +1432,9 @@ static const CLibraryFunction kCMath[] = {
     {"fdiml", "eee"},          {"remainder", "ddd"},      {"remainderf", "fff"},     {"remainderl", "eee"},
     {"nextafter", "ddd"},      {"nextafterf", "fff"},     {"nextafterl", "eee"},
 };
+
+static constexpr auto kCLibraryLengths = name_lengths(kCLibrary);
+static constexpr auto kCMathLengths = name_lengths(kCMath);
 
 const char* c_library_signature(u32 index) {
     u32 first = sizeof(kCLibrary) / sizeof(kCLibrary[0]);
@@ -1460,10 +1463,10 @@ static void implicit_c_declaration(Parser* p, u32 callee) {
     if (text.len > 10 && std::memcmp(text.data, "__builtin_", 10) == 0) {
         Str rest = Str{text.data + 10, text.len - 10};
         for (u32 i = 0; i < sizeof(kCLibrary) / sizeof(kCLibrary[0]) && library == 0; ++i) {
-            if (rest.len == std::strlen(kCLibrary[i].name) && std::memcmp(rest.data, kCLibrary[i].name, rest.len) == 0) library = i + 1;
+            if (str_eq(rest, Str{kCLibrary[i].name, kCLibraryLengths.of[i]})) library = i + 1;
         }
         for (u32 i = 0; i < sizeof(kCMath) / sizeof(kCMath[0]) && library == 0; ++i) {
-            if (rest.len == std::strlen(kCMath[i].name) && std::memcmp(rest.data, kCMath[i].name, rest.len) == 0) {
+            if (str_eq(rest, Str{kCMath[i].name, kCMathLengths.of[i]})) {
                 library = static_cast<u32>(sizeof(kCLibrary) / sizeof(kCLibrary[0])) + i + 1;
             }
         }
@@ -1483,7 +1486,7 @@ static void implicit_c_declaration(Parser* p, u32 callee) {
         for (u32 i = 0; i < sizeof(kCLibrary) / sizeof(kCLibrary[0]) && library == 0; ++i) {
             const char* sig = kCLibrary[i].signature;
             bool not_int = sig[0] != 'i' && !(sig[0] == 'v' && sig[1] != '*');
-            if (not_int && text.len == std::strlen(kCLibrary[i].name) && std::memcmp(text.data, kCLibrary[i].name, text.len) == 0) library = i + 1;
+            if (not_int && str_eq(text, Str{kCLibrary[i].name, kCLibraryLengths.of[i]})) library = i + 1;
         }
     }
     u32 parent = p->parent;

@@ -240,6 +240,8 @@ int template_hides_brought(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst
 bool conversion_template_hides(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst);
 // Which of two conversion function templates is the more specialized, by what they convert to: -1 `a`, 1 `b`, 0 neither.
 int conversion_template_order(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst);
+// Whether a conversion function template converts to its own parameter, "operator T", "operator const T&": T takes any qualifiers.
+bool converts_to_any(Sema* s, u32 tmpl, u32 inst);
 // Whether two functions, or two function templates, certainly take parameters of the same types, whatever they return and whatever object
 // they are called on.
 bool takes_alike(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst);
@@ -732,6 +734,7 @@ Str unnamed_enum_variable_name(Sema* s, u32 cls);
 // Sema::type_lists, and how many.
 // Whether the lambda at `node` names a pack that an expansion around it would step.
 bool lambda_names_unexpanded_pack(Sema* s, u32 node);
+u32 lambda_unexpanded_packs(Sema* s, u32 node, u32* packs, u32 cap);  // those packs, up to `cap` (8 at most)
 // The pack an init-capture pack "[...x = a]" or "[...x = a * 2]" steps with; else `decl`.
 u32 made_pack_source(Sema* s, u32 decl);
 bool lambda_pack(const Typer* t, u32 decl, u32* types, u32* count);

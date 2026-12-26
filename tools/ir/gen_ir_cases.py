@@ -349,7 +349,7 @@ def build_and_run(clang, folder, source, exe, optimize):
     level = "-O2" if optimize else "-O0"
     dll = os.path.exists(os.path.join(folder, "dll.cpp"))
     if os.name == "nt":
-        command = [clang, "--target=x86_64-pc-windows-msvc", "-msse4.2", "-w", level, *language(source), cpp_standard(source), "driver.cpp", "-o", exe] + (["dll.cpp"] if dll else [])
+        command = [clang, "--target=x86_64-pc-windows-msvc", "-msse4.2", "-w", level, *language(source), *([] if source.endswith(".c") else [cpp_standard(source)]), "driver.cpp", "-o", exe] + (["dll.cpp"] if dll else [])
     else:
         error = retarget(clang, folder, source, exe + ".ll") or (retarget(clang, folder, "dll.cpp", "dll.ll") if dll else "")
         if error:

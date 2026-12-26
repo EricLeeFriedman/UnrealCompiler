@@ -3882,6 +3882,15 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
     return trait_value(s, trait, types, count, out, why);
 }
 
+int implicit_assignment_deleted(Sema* s, QualType self) {
+    const Type c = canonical_type(s, self);
+    u32 facts = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || !class_facts(s, c.a, c.d, &facts, &why, 0) || (facts & kClassUnknown)) return -1;
+    if (facts & kClassReferenceOrConst) return 2;
+    return (facts & (kClassDeletedCopyAssign | kClassMoveNoCopyAssign)) != 0 ? 1 : 0;
+}
+
 int assignable_types(Sema* s, QualType target, QualType source) {
     QualType types[2] = {target, source};
     Value v = {};
@@ -4022,6 +4031,19 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
     QualType t0 = canonical(s, types[0]);
     const Type c0 = type_of(s, t0);
     u32 q0 = qt_quals(t0);
+    // (A class that declares an operator= beside the assignments it is given.)
+    if (trait == Trait::IsAssignable && count == 2 && (c0.kind == TypeKind::LValueRef || c0.kind == TypeKind::RValueRef || c0.kind == TypeKind::Record)) {
+        const Expr operands[2] = {expr_of_declared(s, types[0], false), expr_of_declared(s, types[1], false)};
+        if (operands[0].type != 0 && operands[1].type != 0) {
+            AssignmentTold told = AssignmentTold::Nothing;
+            const OverloadResult r = assignment_with_implicit(s, operands, &told);
+            const bool none = r.kind == Overload::None || r.surely_ambiguous;
+            if (told != AssignmentTold::Nothing && (none || (told == AssignmentTold::All && r.kind == Overload::Chosen && r.implicit != kImplicitNone))) {
+                out->bits = none ? 0 : 1;
+                return true;
+            }
+        }
+    }
     if (c0.kind == TypeKind::Array) {
         u32 element_quals = 0;
         element_type(s, t0, &element_quals);

@@ -250,8 +250,27 @@ static bool constructor_barred(Typer* t, const OverloadResult& r) {
     return (r.decl != 0 && r.implicit == kImplicitNone && member_access_denied(t, r.decl, 0)) || (r.hidden_maker != 0 && member_access_denied(t, r.hidden_maker, 0));
 }
 
+// Whether the function chosen takes an object of a class that is never defined by value: no such argument or parameter can be
+// made, [expr.call].
+static bool takes_the_undefined_by_value(Sema* s, const OverloadResult& r) {
+    if (r.kind != Overload::Chosen || r.decl == 0 || r.implicit != kImplicitNone) return false;
+    const QualType declared = decl_type(s, r.decl, r.inst);
+    if (declared == 0 || is_unresolved(s, declared)) return false;
+    const Type f = canonical_type(s, declared);
+    if (f.kind != TypeKind::Function) return false;
+    for (u32 i = 0; i < f.c; ++i) {
+        const Type param = canonical_type(s, s->type_lists.data[f.b + i]);
+        u32 def = 0;
+        u32 env = 0;
+        Why why = Why::None;
+        if (param.kind == TypeKind::Record && param.a != 0 && !class_pattern(s, param.a, param.d, &def, &env, &why) && why == Why::Incomplete) return true;
+    }
+    return false;
+}
+
 void judge_result(Typer* t, const OverloadResult& r) {
     judge_chosen(t, r.decl);
+    if (t->judging && takes_the_undefined_by_value(t->s, r)) t->invalid = true;
     if (t->judging && (r.deleted_arg || (r.hidden_maker != 0 && member_access_denied(t, r.hidden_maker, 0)))) t->invalid = true;
 }
 
@@ -12548,7 +12567,8 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                 }
                 if (better < 0) return builtin;
             }
-            if (possible == 1 && any_class && !postfix) {
+            // (Where validity is judged, also where it is not told whether a built-in one takes the operands.)
+            if ((possible == 1 || (possible == -1 && t->judging)) && any_class && !postfix) {
                 BestOperator best = {};
                 if (operator_fits(s, t->function, op, name, operands, count, &best) == 1) {
                     if (best.built_in) return builtin;
@@ -13366,6 +13386,11 @@ bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, 
         }
     }
     return true;
+}
+
+bool weighs_given_assignments(Sema* s, QualType self, bool* can_move, bool* templates) {
+    bool declares = false;
+    return assignment_members(s, self, &declares, can_move, templates) && !declares && !class_uses_base_assignment(s, self);
 }
 
 // Whether the type is, or is an array of, a class the translation unit never defines: not a
@@ -15433,6 +15458,16 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
             }
         }
     }
+    // (Asked whether it can be written: by a class that declares an operator= beside the assignments it is given.)
+    if (op == Tok::Equal && t->judging && !put && ca.kind == TypeKind::Record && operands[0].type != 0) {
+        AssignmentTold told = AssignmentTold::Nothing;
+        const OverloadResult r = assignment_with_implicit(s, operands, &told);
+        if (told != AssignmentTold::Nothing && (r.kind == Overload::None || r.surely_ambiguous)) {
+            t->invalid = true;
+            return unknown();
+        }
+        if (told == AssignmentTold::All && r.kind == Overload::Chosen && r.implicit != kImplicitNone) return lvalue(canonical(s, operands[0].type) & ~kQualMask);
+    }
     // (The operator's token, where the using-directives of the blocks around it are found: "using
     // namespace UE::MovieScene; Field |= Type;". Typing the operands set it to theirs.)
     t->op_tok = n.tok;
@@ -17434,9 +17469,20 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             const Type oc = canonical_type(s, object.type);
             if (t->judging && index.type != 0 && !p->lang_c && (oc.kind == TypeKind::Record || oc.kind == TypeKind::Closure || canonical_type(s, index.type).kind == TypeKind::Record)) {
                 const Expr operands[2] = {object, index};
-                if (operator_fits(s, t->function, Tok::LSquare, kNameOperatorSubscript, operands, 2, nullptr) == 0) {
+                BestOperator best = {};
+                const int fits = operator_fits(s, t->function, Tok::LSquare, kNameOperatorSubscript, operands, 2, &best);
+                if (fits == 0) {
                     t->invalid = true;
                     return unknown();
+                }
+                // (The built-in one of a pointer the object or the index is, or is made: "e[p]" is "p[e]".)
+                if (fits == 1 && best.built_in) {
+                    for (const Expr& side : operands) {
+                        Expr made = side;
+                        if (canonical_type(s, side.type).kind == TypeKind::Record && class_operand_conversion(s, side, false, &made, OperandWanted{0, true, false}) != 1) continue;
+                        const Type pc = canonical_type(s, decayed(s, made));
+                        if (pc.kind == TypeKind::Pointer) return lvalue(canonical(s, pc.a));
+                    }
                 }
             }
             if (oc.kind == TypeKind::Pointer) require_complete(t, canonical(s, oc.a), n.tok, DiagCode::IncompletePointee);
@@ -27392,6 +27438,32 @@ bool expr_says_lifetimebound(Sema* s, u32 decl) {
         const DeclSyntax* x = syntax_or_null(s, d);
         // (One among the parameters is a parameter's, which attribute_names leaves out.)
         if (x != nullptr && attribute_names(s, x->spec_first, x->decl_end, str_lit("lifetimebound"), str_lit("lifetimebound"))) return true;
+    }
+    return false;
+}
+
+// The same of the parameter at `index`: "f(const T& value [[clang::lifetimebound]])".
+bool expr_param_says_lifetimebound(Sema* s, u32 decl, u32 index) {
+    const Parser* p = s->p;
+    for (u32 d = decl, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
+        const Decl& r = p->decls.data[d];
+        if (r.kind != DeclKind::Function || (d != decl && canonical(s, decl_type(s, d, 0)) != canonical(s, decl_type(s, decl, 0)))) continue;
+        u32 at = 0;
+        for (u32 c = r.first_child; c != 0; c = p->decls.data[c].next) {
+            if (p->decls.data[c].kind != DeclKind::Param || at++ != index) continue;
+            const DeclSyntax* x = syntax_or_null(s, c);
+            if (x == nullptr) break;
+            // ("[[...]] const T& value": one written first is before the specifiers.)
+            u32 first = x->spec_first;
+            while (first > 8 && tok_is(s, first - 1, Tok::RSquare) && tok_is(s, first - 2, Tok::RSquare)) {
+                u32 open = first - 3;
+                while (open > 0 && first - open < 16 && !tok_is(s, open, Tok::LSquare)) --open;
+                if (!tok_is(s, open, Tok::LSquare) || !tok_is(s, open - 1, Tok::LSquare)) break;
+                first = open - 1;
+            }
+            if (attribute_names(s, first, x->decl_end, str_lit("lifetimebound"), str_lit("lifetimebound"))) return true;
+            break;
+        }
     }
     return false;
 }

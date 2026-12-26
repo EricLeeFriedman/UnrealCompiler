@@ -63,6 +63,7 @@ HOST_TRIPLE = "x86_64-pc-linux-gnu"
 # the modules can still be written there; Windows still checks them in full.
 HOST_DIFFERENCES = {
     "closures_holding_what_constructor_templates_take": "catching needs the Windows runtime",
+    "thrown_local_variables_are_moved": "catching needs the Windows runtime",
     "addresses_in_a_function_that_handles_exceptions_are_formed_in_the_entry_block": "catching needs the Windows runtime",
     "static_member_of_a_dllimport_class_template_instance_is_not_defined": "the host has no dllimport",
     "variadic_function_definitions_with_va_start": "a Windows va_list is not the host's",

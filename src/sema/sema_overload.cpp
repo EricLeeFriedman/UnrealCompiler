@@ -161,7 +161,9 @@ int compare_conv(const Conv& a, const Conv& b) {
     // (Nor is one through a conversion function told from one through another, whatever each binds.)
     if (a.rank == Rank::User && b.rank == Rank::User && a.user_fn != 0 && b.user_fn != 0 && a.user_fn != b.user_fn) return 0;
     const bool one_function = a.rank == Rank::User && b.rank == Rank::User && ((a.user_fn != 0 && a.user_fn == b.user_fn) || (a.from_closure && b.from_closure));
-    if (a.rank == Rank::User && a.is_ref && b.is_ref && a.rref != b.rref && !(one_function && a.second_rank != b.second_rank)) return a.rref ? -1 : 1;
+    // (To the nearer of two bases of what it gives comes before that too, as for an object given itself.)
+    const bool nearer = one_function && (a.second_rank != b.second_rank || (a.second_depth != 0 && b.second_depth != 0 && a.second_depth != b.second_depth));
+    if (a.rank == Rank::User && a.is_ref && b.is_ref && a.rref != b.rref && !nearer) return a.rref ? -1 : 1;
     if (one_function) {
         // (One conversion function for both: the conversion after it, "operator void*()" to a
         // void* before to a const void*.)
@@ -5635,7 +5637,8 @@ OverloadResult choose(Set* set) {
         for (u32 k = 0; k < set->list.count && wins; ++k) {
             const Candidate& other = set->list.data[k];
             if (k == i || other.state != kViable) continue;
-            if (other.decl == c.decl && other.inst == c.inst && other.reversed == c.reversed && other.implicit == c.implicit) continue;
+            // (Two assignments that are given, of the class and of a base, are told apart by what they return.)
+            if (other.decl == c.decl && other.inst == c.inst && other.reversed == c.reversed && other.implicit == c.implicit && (c.implicit == kImplicitNone || other.result == c.result)) continue;
             // A function declared twice (found once by its name and once among the arguments'
             // namespaces, where a later declaration is seen too): one function.
             // (Two conversion functions, surrogate call functions, are two whatever their types say.)
@@ -6106,10 +6109,31 @@ static bool has_explicit_constructor(Sema* s, QualType self) {
     return false;
 }
 
+// Whether class `self` (canonical) declares an operator= that takes exactly `param`.
+static bool declares_assignment_from(Sema* s, QualType self, QualType param) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, self);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+    const u32 scope = p->decls.data[def].own_scope;
+    const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal))) : nullptr;
+    for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+        if (p->decls.data[x].scope != scope || p->decls.data[x].kind != DeclKind::Function) continue;
+        const QualType type = decl_type(s, x, env);
+        const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+        if (ft.kind == TypeKind::Function && ft.c == 1 && canonical(s, s->type_lists.data[ft.b]) == canonical(s, param)) return true;
+    }
+    return false;
+}
+
 // "a = b" of a class that declares operator= but not its copy or move assignment, or none where a base does: what is weighed
 // is what the class declares and the assignments it is given, a base's being hidden by those, [class.copy.assign]. `*told`
 // is Nothing for any other class, and where that is not told. `operands[0]` is of the class.
-OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, AssignmentTold* told) {
+// (`outside`: asked for one that is no member or friend, to which a base that is not public is none. Where one that is given is
+// chosen, `implicit` says whether it is the copy or the move, and the value is of the class it is of.)
+OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outside, AssignmentTold* told) {
     OverloadResult out = {};
     out.kind = Overload::Unknown;
     *told = AssignmentTold::Nothing;
@@ -6153,36 +6177,32 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, Assignmen
     object.category = kLvalue;
     const Conv bound = convert_argument(s, object, type_reference(s, self, false));
     // (A move that is defaulted and deleted is no candidate, [class.copy.assign]. The class's own, then those of the base.)
-    u64 hidden_mask = 0;
     const u32 own_count = constant ? 0u : brought.declares_own ? (own_deleted ? 1u : 0u) : can_move && deleted == 0 ? 2u : 1u;
     for (u32 i = 0; i < own_count + (constant ? 0u : brought.count * 2); ++i) {
         const u32 from = i < own_count ? 0 : (i - own_count) / 2;
         const u32 move = i < own_count ? i : (i - own_count) % 2;
         if (i >= own_count && move != 0 && !brought.moves[from]) continue;
         const QualType taken = i < own_count ? self : brought.types[from];
-        if (base_is_not_public(s, operands[1].type, taken)) continue;
-        const Conv given = convert_argument(s, operands[1], type_reference(s, move != 0 ? taken : taken | kQualConst, move != 0));
+        if (outside && base_is_not_public(s, operands[1].type, taken)) continue;
+        // (What the class declares itself hides one brought in that takes the same, [namespace.udecl]/14.)
+        const QualType param = type_reference(s, move != 0 ? taken : taken | kQualConst, move != 0);
+        if (i >= own_count && declares_assignment_from(s, self, param)) continue;
+        const Conv given = convert_argument(s, operands[1], param);
         if (given.rank == Rank::None) continue;
         Candidate made = {};
-        // (A base's is told apart from the class's own copy, which may be deleted: by the name of the other.)
-        made.implicit = move != 0 || i >= own_count ? kImplicitMove : kImplicitCopy;
-        const bool not_public = i >= own_count && brought.hidden[from];
-        made.result = type_reference(s, self, false);
+        made.implicit = move != 0 ? kImplicitMove : kImplicitCopy;
+        made.result = type_reference(s, taken, false);
         made.state = given.rank == Rank::Unknown ? kMaybe : kViable;
         made.has_object = true;
         made.conv[made.conv_count++] = bound;
         made.conv[made.conv_count++] = given;
-        if (not_public) hidden_mask |= u64{1} << (set.list.count & 63);
         set.list.push(made);
     }
     out = choose(&set);
     // (One that may not be named from outside, chosen: no assignment to be had.)
-    if (out.kind == Overload::Chosen && out.implicit == kImplicitMove && set.list.count != 0 && hidden_mask != 0) {
-        bool all_hidden = true;
-        for (u32 i = 0; i < set.list.count; ++i) {
-            if (set.list.data[i].implicit != kImplicitNone && set.list.data[i].state == kViable) all_hidden = all_hidden && ((hidden_mask >> (i & 63)) & 1) != 0;
-        }
-        if (all_hidden) out.kind = Overload::None;
+    const QualType of = out.kind == Overload::Chosen && out.implicit != kImplicitNone ? canonical(s, out.value.type) & ~kQualMask : 0;
+    for (u32 i = 0; i < brought.count && outside && of != 0 && of != self; ++i) {
+        if (brought.types[i] == of && brought.hidden[i]) out.kind = Overload::None;
     }
     // (Each declared one and each one given the better for one operand: an assignment it is given is compared as any function is.)
     if (out.kind != Overload::Chosen) {
@@ -6213,10 +6233,10 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, Assignmen
     // (Where the class declares no operator=, an assignment it is given may yet be deleted by what is not looked at here, or
     // take only what is not const.)
     *told = templates ? AssignmentTold::All : AssignmentTold::Refusal;
-    if (out.kind == Overload::Chosen && out.implicit == kImplicitCopy && deleted != 0) out.kind = Overload::None;
+    if (out.kind == Overload::Chosen && out.implicit == kImplicitCopy && of == self && deleted != 0) out.kind = Overload::None;
     // (Chosen for an object that two constructors make, neither the better: weighed as any conversion is, and ill-formed then.)
     // (An explicit constructor makes no operand, and is weighed there all the same: not told where the class has one.)
-    if (out.kind == Overload::Chosen && out.implicit != kImplicitNone && canonical_type(s, operands[1].type).kind != TypeKind::Record && !has_explicit_constructor(s, self) &&
+    if (out.kind == Overload::Chosen && of == self && canonical_type(s, operands[1].type).kind != TypeKind::Record && !has_explicit_constructor(s, self) &&
         class_constructible_from(s, self, operands[1]) == 0) {
         out.kind = Overload::None;
     }

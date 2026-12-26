@@ -9556,6 +9556,7 @@ static bool without_this(Typer* t) {
     return t->free_function || is_static_member(t->s, f);
 }
 
+static bool weighed_assignment(Typer* t, const Expr* operands, u64 key, Expr* out);
 static bool class_uses_base_assignment(Sema* s, QualType self);
 
 // Whether class `cls` declares an operator= that is const or names its object, "S& operator=(this S&, const S&)", or one that is not told.
@@ -9704,8 +9705,15 @@ static bool implicit_assignment_call(Typer* t, u32 node, const Node& callee, con
     bool can_move = false;
     bool templates = false;
     QualType self = canonical(s, type_record(s, qc.a, qc.d)) & ~kQualMask;
-    if (callee.next == 0 || p->nodes.data[callee.next].next != 0 || !assignment_members(s, self, &declares, &can_move, &templates) || declares) return false;
+    if (callee.next == 0 || p->nodes.data[callee.next].next != 0 || !assignment_members(s, self, &declares, &can_move, &templates)) return false;
+    const bool brings = class_uses_base_assignment(s, self);
+    if (declares && !brings) return false;
     Expr from = type_expr(t, callee.next, depth + 1);
+    if (brings) {
+        const Expr operands[2] = {lvalue(self), from};
+        if (weighed_assignment(t, operands, node_key(t, node), out)) return true;
+        if (declares) return false;
+    }
     const bool same = from.type != 0 && (canonical(s, from.type) & ~kQualMask) == self;
     // (Or where all it declares takes numbers and pointers, "operator=(int)", for an object of
     // a class derived from it: the copy or the move takes that better than a conversion does.)
@@ -13671,36 +13679,6 @@ static bool class_uses_base_assignment(Sema* s, QualType self) {
     return false;
 }
 
-// The one base of class `self` where the only operator= in the class is that base's, "using Base::operator=;", and an object of `from`,
-// which is derived from that base and not from `self`, is assigned to it: the base's takes it, a conversion by a constructor of `self`
-// being worse. 0 where it is not that.
-static QualType used_base_assigned(Sema* s, QualType self, QualType from) {
-    const Parser* p = s->p;
-    const Type c = canonical_type(s, self);
-    const Type fc = canonical_type(s, from);
-    u32 def = 0;
-    u32 env = 0;
-    Why why = Why::None;
-    if (c.kind != TypeKind::Record || fc.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return 0;
-    const u32 scope = p->decls.data[def].own_scope;
-    const u32* assigns = scope != 0 ? p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal))) : nullptr;
-    bool any = false;
-    for (u32 x = assigns != nullptr ? *assigns : 0; x != 0; x = p->decls.data[x].prev_named) {
-        if (p->decls.data[x].scope != scope) continue;
-        if (p->decls.data[x].kind != DeclKind::UsingDecl) return 0;
-        any = true;
-    }
-    const BaseSpec* bases = nullptr;
-    u32 count = 0;
-    if (!any || !class_bases(s, def, env, &bases, &count, &why) || count != 1) return 0;
-    const Entity base = {bases[0].decl, bases[0].inst};
-    const Entity given = {fc.a, fc.d};
-    bool from_base = false;
-    bool from_self = false;
-    if (!is_base_of(s, base, given, &from_base, &why, 0) || !from_base || !is_base_of(s, Entity{c.a, c.d}, given, &from_self, &why, 0) || from_self) return 0;
-    return canonical(s, type_record(s, base.decl, base.inst)) & ~kQualMask;
-}
-
 // Whether the expression at `node` is made of what C++98 lets an integral constant expression be made of: no call.
 static bool made_without_calls(const Parser* p, u32 node, u32 depth) {
     if (depth > 32) return false;
@@ -15844,6 +15822,24 @@ static bool names_property(Typer* t, u32 node) {
     return decl != 0 && p->decls.data[decl].kind == DeclKind::Field && field_is_property(t->s, decl);
 }
 
+// "a = b" of a class that declares an operator= beside the assignments it is given, or brings a base's in by "using Base::operator=;":
+// which it is of all there are, its own and each base's, declared or given. It is noted for `key`. False where that is not told.
+static bool weighed_assignment(Typer* t, const Expr* operands, u64 key, Expr* out) {
+    Sema* s = t->s;
+    AssignmentTold told = AssignmentTold::Nothing;
+    const OverloadResult r = assignment_with_implicit(s, operands, false, &told);
+    if (told != AssignmentTold::All || r.kind != Overload::Chosen) return false;
+    if (r.implicit != kImplicitNone) {
+        const QualType of = canonical(s, r.value.type) & ~kQualMask;
+        if (key != 0) s->callees.put(key, (u64{r.implicit == kImplicitMove ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(of));
+    } else {
+        judge_result(t, r);
+        if (key != 0) note_callee(s, key, r.decl, r.inst);
+    }
+    *out = r.value;
+    return true;
+}
+
 Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 right_node = s->p->nodes.data[n.first].next;
@@ -15885,12 +15881,12 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     // (Asked whether it can be written: by a class that declares an operator= beside the assignments it is given.)
     if (op == Tok::Equal && t->judging && !put && ca.kind == TypeKind::Record && operands[0].type != 0) {
         AssignmentTold told = AssignmentTold::Nothing;
-        const OverloadResult r = assignment_with_implicit(s, operands, &told);
+        const OverloadResult r = assignment_with_implicit(s, operands, true, &told);
         if (told != AssignmentTold::Nothing && (r.kind == Overload::None || r.surely_ambiguous)) {
             t->invalid = true;
             return unknown();
         }
-        if (told == AssignmentTold::All && r.kind == Overload::Chosen && r.implicit != kImplicitNone) return lvalue(canonical(s, operands[0].type) & ~kQualMask);
+        if (told == AssignmentTold::All && r.kind == Overload::Chosen && r.implicit != kImplicitNone) return r.value;
     }
     // (The operator's token, where the using-directives of the blocks around it are found: "using
     // namespace UE::MovieScene; Field |= Type;". Typing the operands set it to theirs.)
@@ -15964,6 +15960,8 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                     return unknown();
                 }
             }
+            Expr assigned = {};
+            if (weighed_assignment(t, operands, t->op_key, &assigned)) return assigned;
             Expr quick = class_assignment(s, operands[0], operands[1]);
             {
                 // A class whose only operator= are templates, assigned an object of itself:
@@ -15998,30 +15996,6 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                         if (t->op_key != 0) s->callees.put(t->op_key, (u64{0xFFFFFFFFu} << 32) | kWhyClass);
                         return lvalue(whole);
                     }
-                }
-            }
-            if (quick.type == 0 && operands[1].type != 0 && canonical_type(s, operands[1].type).kind == TypeKind::Record) {
-                // "using Base::operator=;" and an object of that base assigned: the base's own
-                // copy or move assignment, given to it and not declared, on the object's part of
-                // that base ("Identity = FTransformAnimationAttribute{...}").
-                QualType whole = canonical(s, operands[0].type) & ~kQualMask;
-                QualType base = canonical(s, operands[1].type) & ~kQualMask;
-                const Type wc = canonical_type(s, whole);
-                bool is_base = false;
-                Why base_why = Why::None;
-                bool base_declares = true;
-                bool base_moves = false;
-                bool base_templates = false;
-                // (Or an object derived from that base, whose part of it is assigned.)
-                if (const QualType used = base != whole ? used_base_assigned(s, whole, base) : 0; used != 0) base = used;
-                const Type bc = canonical_type(s, base);
-                if (base != whole && class_uses_base_assignment(s, whole) && is_base_of(s, Entity{bc.a, bc.d}, Entity{wc.a, wc.d}, &is_base, &base_why, 0) && is_base &&
-                    assignment_members(s, base, &base_declares, &base_moves, &base_templates) && !base_declares && !base_templates) {
-                    if (t->op_key != 0) {
-                        bool moves = operands[1].category != kLvalue && base_moves;
-                        s->callees.put(t->op_key, (u64{moves ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(base));
-                    }
-                    return lvalue(base);
                 }
             }
             if (quick.type != 0 && operands[1].type != 0 && t->op_key != 0) {

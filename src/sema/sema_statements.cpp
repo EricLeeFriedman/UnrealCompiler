@@ -296,6 +296,8 @@ struct BugWalk {
     bool deduces;     // "auto f()": it returns what is returned
     u32 lambda;       // the lambda whose body is walked; 0 for the function's own
     bool leaving;     // looking at what is returned, where a local goes away as a temporary does
+    bool unreached;   // under a condition that is a constant, or after a jump, so that this may be left out
+    u32 address_of;   // the operand of the "&" last walked
 };
 UC_ASSERT_PLAIN_DATA(BugWalk);
 
@@ -1578,6 +1580,35 @@ void check_lambda_body(BugWalk* w, u32 node, u32 depth, bool said_falls_off) {
     bug_walk(&b, n.last, false, depth + 1);
 }
 
+// "a[3]" of an array of three: a constant index outside it. ("&a[3]" is one past the end, which may be pointed at.)
+void check_array_index(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (!(s->options.warnings & kWarnArrayBounds) || w->unreached || n.first == n.last) return;
+    const Type array = value_type(w, n.first);
+    if (array.kind != TypeKind::Array || (array.flags & (kTypeIncomplete | kTypeVariable))) return;
+    Value value = {};
+    Why why = Why::None;
+    const Type index = value_type(w, n.last);
+    if (index.kind != TypeKind::Builtin || !builtin_is_integer(index.builtin) || !eval_node(s, n.last, w->t->env, &value, &why)) return;
+    const bool negative = builtin_is_signed(index.builtin) && static_cast<i64>(value.bits) < 0;
+    if (!negative && (value.bits < array.b || (value.bits == array.b && w->address_of == node))) return;
+    // (The last member of a class may stand for as many as there is room for.)
+    const u32 base = unparenthesized(p, n.first);
+    if (base != 0 && p->nodes.data[base].kind == NodeKind::Member) {
+        u32 field = 0;
+        u32 inst = 0;
+        if (!body_member(w->t, base, &field, &inst) || field == 0 || field >= p->decls.count || p->decls.data[field].kind != DeclKind::Field) return;
+        bool followed = false;
+        for (u32 next = p->decls.data[field].next; next != 0 && !followed; next = p->decls.data[next].next) {
+            followed = p->decls.data[next].kind == DeclKind::Field && !is_static_member(s, next);
+        }
+        if (!followed) return;
+    }
+    sema_report(s, p->nodes.data[base].tok, DiagSeverity::Warning, negative ? DiagCode::ArrayIndexBefore : DiagCode::ArrayIndexPast);
+}
+
 // What is looked for in an initializer: a variable in its own, or in a member's the members that have no value yet.
 struct Unset {
     u32 decl;    // the variable, or the member being initialized
@@ -1766,7 +1797,11 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
                 }
             }
             break;
-        case NodeKind::Unary: case NodeKind::Subscript: check_bool_and_char(w, n); break;
+        case NodeKind::Unary: case NodeKind::Subscript:
+            if (n.kind == NodeKind::Subscript) check_array_index(w, node);
+            else if (tok_is(s, n.tok, Tok::Amp)) w->address_of = unparenthesized(p, n.first);
+            check_bool_and_char(w, n);
+            break;
         case NodeKind::Compound: check_unreachable(w, n); check_empty_loops(w, n); break;
         case NodeKind::Body: check_empty_loops(w, n); break;
         case NodeKind::Binary: check_arithmetic(w, n, guarded); check_operators(w, n); check_moved_operand(w, node); break;
@@ -1787,12 +1822,23 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
                           (n.kind == NodeKind::Binary && (tok_is(s, n.tok, Tok::AmpAmp) || tok_is(s, n.tok, Tok::PipePipe)));
     // (After a statement that may not go on, what follows may be dead, which clang says nothing of.)
     bool left = false;
+    const bool unreached = w->unreached;
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
         bug_walk(w, child, guarded || left || (branches && child != n.first), depth + 1);
+        // (What a constant condition guards may be left out, and clang says nothing of such a place.)
+        if (branches && !w->unreached && child != n.last && (s->options.warnings & kWarnArrayBounds)) {
+            Value value = {};
+            Why why = Why::None;
+            const Type type = value_type(w, child);
+            w->unreached = (type.kind == TypeKind::Builtin || type.kind == TypeKind::Pointer) && eval_node(s, child, w->t->env, &value, &why);
+        }
+        const NodeKind jump = p->nodes.data[child].kind;
+        if (n.kind == NodeKind::Compound && (jump == NodeKind::Return || jump == NodeKind::Break || jump == NodeKind::Continue || jump == NodeKind::Goto || jump == NodeKind::Throw)) w->unreached = true;
         const NodeKind kind = p->nodes.data[child].kind;
         left = left || (n.kind == NodeKind::Compound && kind != NodeKind::DeclStmt && kind != NodeKind::Assign && kind != NodeKind::Postfix && kind != NodeKind::Unary && kind != NodeKind::Null);
         if (child == n.last) break;
     }
+    w->unreached = unreached;
 }
 
 // Whether evaluating `node` certainly calls `function`, and whether it calls anything else (`*other`).

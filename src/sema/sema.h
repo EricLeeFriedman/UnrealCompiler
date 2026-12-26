@@ -648,6 +648,8 @@ enum class DiagCode : u16 {
     DanglingTemporary,
     UninitializedSelf,
     UninitializedMember,
+    ArrayIndexPast,
+    ArrayIndexBefore,
     BitfieldTruncatedSingle,
     BitfieldEnumUnsigned,
     BitfieldEnumSigned,

@@ -12385,8 +12385,11 @@ static void judge_operands(Typer* t, u32 tok, const OverloadResult& r, const Exp
     for (u32 i = 0; i < ft.c && i + object < count; ++i) {
         const Expr& operand = operands[r.reversed ? count - 1 - (i + object) : i + object];
         const QualType param = s->type_lists.data[ft.b + i];
-        if (operand.type == 0 || operand.is_list || is_unresolved(s, operand.type) || is_unresolved(s, param) || canonical_type(s, operand.type).kind != TypeKind::Record) continue;
-        if (!class_conversion_tied(s, operand, param, false)) continue;
+        if (operand.type == 0 || operand.is_list || is_unresolved(s, operand.type) || is_unresolved(s, param)) continue;
+        // (A number that two constructors of the parameter's class take alike, or an object by two conversion functions.)
+        const TypeKind kind = canonical_type(s, operand.type).kind;
+        if (kind != TypeKind::Record && kind != TypeKind::Builtin) continue;
+        if (!(kind == TypeKind::Record ? class_conversion_tied(s, operand, param, false) : class_made_two_ways(s, operand, param))) continue;
         if (t->judging) t->invalid = true;
         else sema_report(s, tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);
         return;
@@ -16399,7 +16402,7 @@ static bool weighed_assignment(Typer* t, const Expr* operands, u64 key, Expr* ou
     return true;
 }
 
-// "a = b" of a class whose every operator= is told, those it is given too, and none takes b, or the copy that takes it is deleted: an
+// "a = b" of a class whose every operator= is told, those it is given too, and none or no best one takes b, or the copy that does is deleted: an
 // error in code as written. (Deleted for an object of the class or of one derived from it: report_not_assignable tells that.)
 static bool report_nothing_assigns(Typer* t, u32 tok, const Expr* operands) {
     Sema* s = t->s;
@@ -16408,6 +16411,10 @@ static bool report_nothing_assigns(Typer* t, u32 tok, const Expr* operands) {
     if (c.kind != TypeKind::Record || !class_defined(s, c.a, c.d) || (c.d != 0 && (s->insts.data[c.d].flags & (kInstDependent | kInstRaw)))) return false;
     const Assigns none = what_assigns(s, operands);
     if (none == Assigns::Untold) return false;
+    if (none == Assigns::Several) {
+        sema_report(s, tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
+        return true;
+    }
     if (none != Assigns::Nothing) {
         const QualType self = canonical(s, operands[0].type) & ~kQualMask;
         // (What is private may be reachable here, by a friend: only what no code can assign is told.)

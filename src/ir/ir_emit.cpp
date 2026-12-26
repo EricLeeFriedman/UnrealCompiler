@@ -20149,9 +20149,9 @@ static bool union_from_member(Emit* e, QualType type, u32 init, Str to) {
     const Type uc = canonical_type(s, type);
     const RecordLayout* layout = uc.kind == TypeKind::Record ? layout_of(s, uc.a, uc.d, &why) : nullptr;
     Expr given = body_expr(&e->typer, init);
-    if (layout == nullptr || !(layout->flags & kLayoutUnion) || given.type == 0) return false;
+    if (layout == nullptr || !(layout->flags & kLayoutUnion) || given.type == 0 || !union_takes_member(s, type)) return false;
     QualType wanted = canonical(s, given.type) & ~kQualMask;
-    bool pointer = scalar_of(s, wanted).kind == kPointer || canonical_type(s, wanted).kind == TypeKind::Array;
+    bool pointer = scalar_of(s, wanted).kind == kPointer || canonical_type(s, wanted).kind == TypeKind::Array || given.is_null;
     u32 chosen = 0;
     QualType chosen_type = 0;
     for (u32 pass = 0; pass < 2 && chosen == 0; ++pass) {

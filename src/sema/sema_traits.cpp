@@ -342,6 +342,27 @@ struct AssignSeen {
 UC_ASSERT_PLAIN_DATA(AssignSeen);
 const u32 kAssignsKept = 8;
 
+// Whether constructor `x` of instance `inst`, of type `type`, is not eligible, [class.prop]/1, [special]/6: another of the class with the same
+// parameters has a requires-clause that holds and is more constrained ("O(const O&) {}" beside "O(const O&) requires C<T> = default;").
+static bool constructor_beaten(Sema* s, u32 x, const Type& type, u32 inst) {
+    const Parser* p = s->p;
+    const bool constrained = has_trailing_requires(s, x);
+    const u32 scope = p->decls.data[x].scope;
+    const u32* named = p->names.find((u64{scope} << 32) | kNameConstructor);
+    for (u32 other = named != nullptr ? *named : 0, steps = 0; other != 0 && steps < 128; other = p->decls.data[other].prev_named, ++steps) {
+        const Decl& d = p->decls.data[other];
+        if (other == x || d.scope != scope || d.kind != DeclKind::Function || !has_trailing_requires(s, other)) continue;
+        const QualType other_type = decl_type(s, other, inst);
+        if (other_type == 0 || is_unresolved(s, other_type)) continue;
+        const Type ot = canonical_type(s, other_type);
+        if (ot.kind != TypeKind::Function || ot.c != type.c) continue;
+        bool same = true;
+        for (u32 i = 0; i < type.c && same; ++i) same = canonical(s, s->type_lists.data[ot.b + i]) == canonical(s, s->type_lists.data[type.b + i]);
+        if (same && trailing_clause_holds(s, other, inst) == 1 && (!constrained || trailing_clause_order(s, other, x) < 0)) return true;
+    }
+    return false;
+}
+
 // The access of each field of `def` in order: 0 public, 1 protected, 2 private. Returns whether
 // they all have the same.
 static bool same_access_in_text(const Sema* s, u32 def) {
@@ -596,6 +617,9 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     bool some_made = false;           // a member is of a class whose default constructor is not trivial
     u32 plain_dtor = 0;               // the facts of its destructor with no requires-clause
     bool provided_dtor = false;
+    bool provided_constrained = false;
+    u32 constrained_decl = 0;  // the most constrained of those whose requires-clause holds
+    u32 chosen_dtor = 0;       // and what it adds
     bool declares_copy_assign = false;
     AssignSeen assigns[kAssignsKept] = {};  // its copy and move assignments whose clauses hold
     u32 assign_count = 0;
@@ -690,7 +714,10 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 if (provided) dtor |= kClassNonTrivialDtor;
                 if (extra & kSyntaxVirtual) dtor |= kClassVirtualDtor | kClassNonTrivialDtor | kClassPolymorphic;
                 if (constrained) {
-                    facts |= dtor;
+                    if (constrained_decl != 0 && trailing_clause_order(s, c, constrained_decl) >= 0) continue;
+                    constrained_decl = c;
+                    chosen_dtor = dtor;
+                    provided_constrained = provided;
                     constrained_dtor = true;
                 } else {
                     plain_dtor = dtor;
@@ -706,6 +733,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
             }
             if (is_ctor) facts |= kClassUserCtor;
             // Which special member it is, from its parameters.
+            bool beaten = false;
             QualType type = decl_type(s, c, inst);
             if (type == 0 || canonical_type(s, type).kind != TypeKind::Function) {
                 facts |= kClassUnknown;
@@ -718,6 +746,11 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 if (p->decls.data[param].kind != DeclKind::Param) continue;
                 if (p->decls.data[param].init == 0 && !(p->decls.data[param].flags & kDeclPack)) required = index + 1;
                 ++index;
+            }
+            if (is_ctor && required <= 1 && constructor_beaten(s, c, ft, inst)) {
+                provided = false;
+                extra &= ~kSyntaxDeleted;
+                beaten = true;
             }
             if (is_ctor && required == 0) {
                 facts |= kClassDefaultCtor;
@@ -761,7 +794,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                     bool constrained = has_trailing_requires(s, c);
                     int holds = constrained ? trailing_clause_holds(s, c, inst) : 1;
                     if (holds < 0) facts |= kClassUnknown;
-                    if (holds == 0) continue;
+                    if (holds == 0 || beaten) continue;
                     if (provided) facts |= move ? kClassNonTrivialMove : kClassNonTrivialCopy;
                     if (provided && !move && declared_noexcept(s, c) != 1 && !declared_nothrow_spec(s, c)) throwing_copy = true;
                     if (provided && !move && declared_noexcept(s, c) == 0 && !declared_nothrow_spec(s, c)) facts |= kClassThrowingCopy;
@@ -827,8 +860,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     if (own_default) facts &= ~kClassDeletedDefault;
     // (A destructor of its own with a body is not deleted by a base's or member's that others cannot call: LLVM's
     // MachineRegionInfo, a friend of the base whose destructor is private.)
-    if (provided_dtor && !constrained_dtor) facts &= ~kClassDeletedDtor;
-    if (!constrained_dtor) facts |= plain_dtor;
+    if (constrained_dtor ? provided_constrained : provided_dtor) facts &= ~kClassDeletedDtor;
+    facts |= constrained_dtor ? chosen_dtor : plain_dtor;
     // (A deleted copy constructor counts where no constrained one that holds is chosen over it, and
     // copy constructors it declares none of which holds leave it none, deleted.)
     // (A copy constructor of its own with a body copies as it says: a base's or member's deleted

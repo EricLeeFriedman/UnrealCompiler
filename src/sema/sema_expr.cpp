@@ -19322,6 +19322,18 @@ static QualType new_type(Typer* t, u32 node, u32 written) {
     return pointer.kind == TypeKind::Pointer ? canonical(t->s, pointer.a) : 0;
 }
 
+// Whether an object of class `type` may be made from `from`, an lvalue or an xvalue of the class, where `t` is: not surely refused.
+static bool copied_here(Typer* t, QualType type, const Expr& from) {
+    Sema* s = t->s;
+    const Type c = canonical_type(s, type);
+    const u32 user = t->function != 0 ? t->function : t->cls;
+    const bool inside = user != 0 && class_may_use(s, Entity{c.a, c.d}, user);
+    if (inside) ++s->access_inside;
+    const int made = class_constructible_from(s, canonical(s, type) & ~kQualMask, from);
+    if (inside) --s->access_inside;
+    return made != 0;
+}
+
 int expr_valid(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -19765,14 +19777,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             if (from.type == 0 || to.type == 0) return -1;
             if ((canonical(s, from.type) & ~kQualMask) == (canonical(s, to.type) & ~kQualMask)) {
                 // (Of a class, another object: not of one that cannot be copied.)
-                const Type tc = canonical_type(s, to.type);
-                if (to.category != kPrvalue || from.category == kPrvalue || tc.kind != TypeKind::Record) return 1;
-                const u32 user = t->function != 0 ? t->function : t->cls;
-                const bool inside = user != 0 && class_may_use(s, Entity{tc.a, tc.d}, user);
-                if (inside) ++s->access_inside;
-                const int made = class_constructible_from(s, canonical(s, to.type) & ~kQualMask, from);
-                if (inside) --s->access_inside;
-                return made == 0 ? 0 : 1;
+                if (to.category != kPrvalue || from.category == kPrvalue || canonical_type(s, to.type).kind != TypeKind::Record) return 1;
+                return copied_here(t, to.type, from) ? 1 : 0;
             }
             // A static_cast (or a cast written in parentheses) to a type the value converts to
             // implicitly, "static_cast<Base*>(derived)": well-formed.
@@ -19897,6 +19903,11 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     }
                 }
                 if (target != 0 && !is_unresolved(s, target) && operand != 0 && canonical_type(s, target).kind == TypeKind::Record && class_is_abstract(s, target)) return 0;
+                if (target != 0 && !is_unresolved(s, target) && operand != 0 && !several && !listed && !p->lang_c && canonical_type(s, target).kind == TypeKind::Record) {
+                    // ("T(t)" of an object of the class itself.)
+                    const Expr from = type_expr(t, operand, 0);
+                    if (from.type != 0 && from.category != kPrvalue && (canonical(s, from.type) & ~kQualMask) == (canonical(s, target) & ~kQualMask) && !copied_here(t, target, from)) return 0;
+                }
                 if (target != 0 && !is_unresolved(s, target) && listed && !several && !p->lang_c) {
                     // ("T{}" and "T{a}" of a function, void or a reference: that is bound to what it holds, or to an object made of nothing.)
                     const Type c = canonical_type(s, target);

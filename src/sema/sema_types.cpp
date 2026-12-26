@@ -746,6 +746,7 @@ static u64 warning_bit(DiagCode code) {
         case DiagCode::FormatSecurity: return kWarnFormatSecurity;
         case DiagCode::PessimizingMove: return kWarnPessimizingMove;
         case DiagCode::BitfieldTruncated: return kWarnBitfieldConstant;
+        case DiagCode::DanglingTemporary: return kWarnDangling;
         case DiagCode::BitfieldTruncatedSingle: return kWarnSingleBitfieldConstant;
         case DiagCode::BitfieldEnumUnsigned: case DiagCode::BitfieldEnumSigned: case DiagCode::BitfieldEnumNarrow: return kWarnBitfieldEnum;
         case DiagCode::RedundantMove: return kWarnRedundantMove;
@@ -1036,6 +1037,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::SelfAssignField: return "a member assigned to itself";
         case DiagCode::FormatSecurity: return "a format that is not a string literal";
         case DiagCode::PessimizingMove: return "std::move here keeps the object from being built in place";
+        case DiagCode::DanglingTemporary: return "this is left pointing into a temporary, which is gone at the end of the statement";
         case DiagCode::BitfieldTruncated: return "the bit-field cannot hold this constant, which changes its value";
         case DiagCode::BitfieldTruncatedSingle: return "a signed bit-field of one bit cannot hold 1";
         case DiagCode::BitfieldEnumUnsigned: return "a signed enumeration's value in an unsigned bit-field: negative ones become positive";

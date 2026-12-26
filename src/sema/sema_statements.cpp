@@ -644,6 +644,41 @@ bool bound_to_temporary(BugWalk* w, u32 decl, u32 object, bool arrow, u32 depth)
     return arrow ? points_into_temporary(w, object, false, depth + 1) : temporary_object(w, object, depth + 1);
 }
 
+bool value_dangles(BugWalk* w, u32 value, QualType to, bool reference);
+
+// Whether an argument of the call at `node` is a temporary, or in one, and its parameter says the result lives no
+// longer than it does.
+bool argument_dangles(BugWalk* w, u32 node, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const u32 callee = p->nodes.data[node].first;
+    u32 decl = 0;
+    u32 inst = 0;
+    if (callee == 0 || p->nodes.data[callee].next == 0 || !body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count) return false;
+    // ("object(1)" calls a member, whose parameters are the arguments all the same.)
+    const QualType made = decl_type(s, decl, inst);
+    if (made == 0 || is_unresolved(s, made)) return false;
+    const Type function = canonical_type(s, made);
+    if (function.kind != TypeKind::Function) return false;
+    u32 at = 0;
+    for (u32 arg = p->nodes.data[callee].next; arg != 0 && at < function.c; arg = p->nodes.data[arg].next, ++at) {
+        const QualType param = s->type_lists.data[function.b + at];
+        if (param == 0 || is_unresolved(s, param) || !expr_param_says_lifetimebound(s, decl, at)) continue;
+        const Type type = canonical_type(s, param);
+        if (type.kind == TypeKind::Pointer) {
+            if (value_dangles(w, arg, param, false)) return true;
+        } else if (type.kind == TypeKind::LValueRef || type.kind == TypeKind::RValueRef) {
+            const Expr given = body_expr(w->t, arg);
+            if (given.type == 0 || is_unresolved(s, given.type) || is_unresolved(s, type.a)) continue;
+            const TypeKind from = canonical_type(s, given.type).kind;
+            // (A value, or an object made of one of another type, is a temporary that the parameter is bound to.)
+            if (given.category == kPrvalue || (canonical_type(s, type.a).kind == TypeKind::Record && from != TypeKind::Record)) return true;
+            if (temporary_object(w, arg, depth + 1) || points_into_temporary(w, arg, true, depth + 1)) return true;
+        }
+    }
+    return false;
+}
+
 // Whether the pointer (or, for `reference`, the reference's referee) that `node` gives is in such a temporary: an array
 // member of one, or what a function gives of one that says its result lives no longer than its object.
 bool points_into_temporary(BugWalk* w, u32 node, bool reference, u32 depth) {
@@ -724,6 +759,8 @@ bool points_into_temporary(BugWalk* w, u32 node, bool reference, u32 depth) {
     }
     u32 object = 0;
     bool arrow = false;
+    // (What a function gives by value is not of its arguments, unless it is a pointer.)
+    if (n.kind == NodeKind::Call && (e.category != kPrvalue || type.kind == TypeKind::Pointer) && argument_dangles(w, node, depth)) return true;
     if (n.kind == NodeKind::Call && n.first != 0) {
         const Node& callee = p->nodes.data[n.first];
         if (callee.kind == NodeKind::Member) {

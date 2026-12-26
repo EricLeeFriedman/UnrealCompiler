@@ -10,6 +10,11 @@ template <template <class, class> class TT, class T, class U> int g(TT<T, U>);
 template <class T, class U> int g(Pair<T, U>);
 int c = g(Pair<int, char>());
 
+// (Nor "TT<T>" from "UU<T, U>" where U is given to a pack of UU's.)
+template <template <class> class TT, class T> int h(TT<T>);
+template <template <class, class...> class TT, class T, class U> int h(TT<T, U>);
+int d = h(Two<int>());  // error
+
 // What the parameter has no place for stands for the template's own defaults, which are of one template: not so in Second and Third.
 template <class, class> struct First;
 template <template <class, class> class TT, class T, class U, class V> struct First<TT<T, U>, TT<V, U>> {};

@@ -1,0 +1,32 @@
+// "__builtin_source_location()" and "__builtin_FILE_NAME()": where the call is written, in a default
+// argument where the call that leaves it out is. (The function's name is not compared: clang writes it in full.)
+namespace std {
+class source_location {
+    struct __impl;
+public:
+    static constexpr source_location current(const __impl* p = __builtin_source_location()) noexcept { source_location r; r.m = p; return r; }
+    unsigned line() const { return m->_M_line; }
+    unsigned column() const { return m->_M_column; }
+private:
+    struct __impl { const char* _M_file_name; const char* _M_function_name; unsigned _M_line; unsigned _M_column; };
+    const __impl* m = nullptr;
+};
+}
+using SL = std::source_location;
+
+unsigned where(SL s = SL::current()) { return s.line() * 1000 + s.column(); }
+SL global = SL::current();
+struct A { SL at = SL::current(); A() {} };
+int length(const char* s) { int n = 0; while (s[n] != 0) ++n; return n; }
+
+int run() {
+    unsigned h = where();
+    SL here = SL::current();
+    A a;
+    h = h * 31 + here.line() * 100 + here.column();
+    h = h * 31 + global.line() * 100 + global.column();
+    h = h * 31 + a.at.line() * 100 + a.at.column();
+    const char* name = __builtin_FILE_NAME();
+    for (int i = 0; i < length(name); ++i) h += name[i] == '/' || name[i] == '\\' ? 1000u : 0u;
+    return static_cast<int>(h % 1000000);
+}

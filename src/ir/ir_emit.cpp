@@ -14859,6 +14859,60 @@ static Val address_argument(Emit* e, u32 node) {
     return convert(e, v, type_pointer(e->s, type_builtin(e->s, Builtin::Void)), false);
 }
 
+// "__builtin_FILE()" and its kind: a string of the module's, `text` with its zero.
+Str place_text(Emit* e, Str text) {
+    u64 start = arena_pos(e->scratch);
+    char* bytes = static_cast<char*>(arena_push(e->scratch, text.len + 1, 1));
+    std::memcpy(bytes, text.data, text.len);
+    bytes[text.len] = 0;
+    u32 index = e->m->strings.push(Str{reinterpret_cast<const char*>(e->scratch->base) + start, text.len + 1});
+    e->m->string_units.push(1);
+    char* made = static_cast<char*>(arena_push(e->scratch, 24, 1));
+    int len = std::snprintf(made, 24, "@.str.%u", index);
+    return Str{made, static_cast<u64>(len)};
+}
+
+// "__builtin_source_location()": a constant std::source_location::__impl of this place, its
+// members by their names, and its address. `type` is the pointer's.
+Val source_location_object(Emit* e, QualType type, Str file, Str function, u32 line, u32 column) {
+    Sema* s = e->s;
+    Module* m = e->m;
+    Why why = Why::None;
+    const RecordLayout* found = sema_type_layout(s, canonical(s, canonical_type(s, type).a) & ~kQualMask, &why);
+    if (found == nullptr || found->base_count != 0 || found->field_count != 4) return fail(e, "a std::source_location::__impl of another shape");
+    const RecordLayout layout = *found;
+    const Str names[4] = {str_lit("_M_file_name"), str_lit("_M_function_name"), str_lit("_M_line"), str_lit("_M_column")};
+    const Str file_at = place_text(e, file);
+    const Str function_at = place_text(e, function);
+    u32 which[4] = {};
+    for (u32 i = 0; i < 4; ++i) {
+        const u32 name = s->p->decls.data[s->field_decls.data[layout.first_field + i]].name;
+        const Str spelled = name != 0 && name < kNameSpecial ? ident_text(s, name) : str_lit("");
+        while (which[i] < 4 && !str_eq(spelled, names[which[i]])) ++which[i];
+        if (which[i] == 4) return fail(e, "a std::source_location::__impl of another shape");
+    }
+    char* text = static_cast<char*>(arena_push(e->scratch, 32, 1));
+    const int len = std::snprintf(text, 32, "@.srcloc.%u", m->static_definitions.count);
+    const Str object = Str{text, static_cast<u64>(len)};
+    const u64 at = arena_pos(m->scratch);
+    putf(m->scratch, "%.*s = private unnamed_addr constant { ", S(object));
+    for (u32 i = 0; i < 4; ++i) putf(m->scratch, "%s%s", i != 0 ? ", " : "", which[i] < 2 ? "ptr" : "i32");
+    put(m->scratch, str_lit(" } { "));
+    for (u32 i = 0; i < 4; ++i) {
+        if (i != 0) put(m->scratch, str_lit(", "));
+        if (which[i] == 0) putf(m->scratch, "ptr %.*s", S(file_at));
+        if (which[i] == 1) putf(m->scratch, "ptr %.*s", S(function_at));
+        if (which[i] >= 2) putf(m->scratch, "i32 %u", which[i] == 2 ? line : column);
+    }
+    put(m->scratch, str_lit(" }\n\n"));
+    m->static_definitions.push(Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at});
+    Val v = {};
+    v.type = type;
+    v.scalar = scalar_of(s, type);
+    v.text = object;
+    return v;
+}
+
 Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -15749,10 +15803,12 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         v.text = str_lit("false");  // nothing generated runs at compile time
         return v;
     }
-    bool wants_file = str_eq(name, str_lit("__builtin_FILE"));
+    const bool wants_file_name = str_eq(name, str_lit("__builtin_FILE_NAME"));  // (the file without its folders)
+    bool wants_file = str_eq(name, str_lit("__builtin_FILE")) || wants_file_name;
     bool wants_function = str_eq(name, str_lit("__builtin_FUNCTION")) || str_eq(name, str_lit("__builtin_FUNCSIG"));
     bool wants_column = str_eq(name, str_lit("__builtin_COLUMN"));
-    if ((wants_file || wants_function || wants_column || str_eq(name, str_lit("__builtin_LINE"))) && argc == 0) {
+    const bool wants_record = str_eq(name, str_lit("__builtin_source_location"));  // (all of them, as one object)
+    if ((wants_file || wants_function || wants_column || wants_record || str_eq(name, str_lit("__builtin_LINE"))) && argc == 0) {
         // Where the call is written. In what a macro expands to, that is where the macro is
         // used: taken from the nearest token before it that the file itself spells, which is
         // on the line the use starts on or, in a use over several lines, one of its lines.
@@ -15770,10 +15826,14 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         Str file = {};
         u32 line = 0;
         if (!pp_presumed(p->pp, p->toks.data[at].loc, &file, &line)) return fail(e, "the place of a call that is not known");
-        if (wants_column) {
-            u32 column = 0;
-            if (!pp_column(p->pp, p->toks.data[at].loc, &column)) return fail(e, "the place of a call that is not known");
-            return constant(e, type, column);
+        u32 column = 0;
+        if ((wants_column || wants_record) && !pp_column(p->pp, p->toks.data[at].loc, &column)) return fail(e, "the place of a call that is not known");
+        if (wants_column) return constant(e, type, column);
+        const Str path = file;
+        if (wants_file_name) {
+            u64 from = file.len;
+            while (from != 0 && file.data[from - 1] != '/' && file.data[from - 1] != '\\') --from;
+            file = Str{file.data + from, file.len - from};
         }
         // (__builtin_FUNCSIG is what __FUNCSIG__ is in that function, as cl.exe writes it.)
         const bool wants_signature = str_eq(name, str_lit("__builtin_FUNCSIG")) && !p->lang_c && e->site_class == 0;
@@ -15782,7 +15842,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         if (wants_function && e->site_class != 0) {
             const u32 named = p->decls.data[e->site_class].name;
             file = named != 0 && named < kNameSpecial ? ident_text(s, named) : str_lit("");
-        } else if (wants_function && signature.len == 0) {
+        } else if ((wants_function || wants_record) && signature.len == 0) {
             // The function the call is in, by its name alone, where its signature is not composed.
             const Decl& in = p->decls.data[e->fn];
             // (At namespace scope, in no function: empty.)
@@ -15814,16 +15874,9 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
                 file = Str{made, len};
             }
         }
+        if (wants_record) return source_location_object(e, type, path, file, line, column);
         if (!wants_file && !wants_function) return constant(e, type, line);
-        u64 start = arena_pos(e->scratch);
-        char* bytes = static_cast<char*>(arena_push(e->scratch, file.len + 1, 1));
-        std::memcpy(bytes, file.data, file.len);
-        bytes[file.len] = 0;
-        u32 index = e->m->strings.push(Str{reinterpret_cast<const char*>(e->scratch->base) + start, file.len + 1});
-        e->m->string_units.push(1);
-        char* text = static_cast<char*>(arena_push(e->scratch, 24, 1));
-        int len = std::snprintf(text, 24, "@.str.%u", index);
-        v.text = Str{text, static_cast<u64>(len)};
+        v.text = place_text(e, file);
         return v;
     }
     if (str_eq(name, str_lit("__builtin_wmemchr")) && argc == 3) {

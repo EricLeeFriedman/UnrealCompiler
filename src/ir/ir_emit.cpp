@@ -32211,16 +32211,9 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         }
         params_destroyed_first_to_last(e, params_from);
         e->body = ln.last;
-        // (Template parameters of values of its own, "[]<uint32... I>(TIntegerSequence<uint32,
-        // I...>)", are what this call's types make them all through the body.)
-        u32 own_values = 0;
-        for (u32 i = 0; i < e->typer.own_value_count; ++i) {
-            PackSub sub = {};
-            sub.param = e->typer.own_values[i];
-            sub.arg = e->typer.own_value_args[i];
-            s->pack_subs.push(sub);
-            ++own_values;
-        }
+        // (The types its "auto" parameters have, and its template parameters of values, "[]<uint32... I>(TIntegerSequence<uint32,
+        // I...>)", are what this call makes them all through the body: "zc<decltype(Bound)>::value" of a variable made with them.)
+        const u32 call_bound = e->typer.pack_at == 0 ? bind_auto_subs(&e->typer) : 0;
         find_named_returns(e, ln.last);
         put_local_slots(e, ln.last, 0);
         e->escape_at = arena_pos(e->out);
@@ -32278,7 +32271,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             }
         }
         statement(e, ln.last);
-        s->pack_subs.truncate(s->pack_subs.count - own_values);
+        s->pack_subs.truncate(s->pack_subs.count - call_bound);
         labels_placed(e);
         if (e->coroutine) co_end(e, ln.last, co_returned, result);
         if (e->why == nullptr && !e->terminated) leave(e);

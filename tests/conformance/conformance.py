@@ -235,8 +235,12 @@ def std_defines(run, cxx):
     """The `__cplusplus` or `__STDC_VERSION__` the RUN line's -std=<name> gives, as lines to add to
     the predefines (the defaults are C++20 and C17); nothing without a -std= we know."""
     m = re.search(r"-std=(?:gnu|c)(?:\+\+)?(\w+)" if cxx else r"-std=(?:gnu|c|iso)(\w+)", run)
-    if not m:
+    # (lit's "%std_cxx98-14" runs each of those standards: the newest of them here. One with no upper end, "%std_cxx20-",
+    # includes our default.)
+    ranged = None if m or not cxx else re.search(r"%std_cxx(?:\d+-)?(\d+)(?![-\d])", run)
+    if not m and not ranged:
         return ""
+    m = m or ranged
     table = CXX_STD if cxx else C_STD
     if m.group(1) not in table:
         return ""

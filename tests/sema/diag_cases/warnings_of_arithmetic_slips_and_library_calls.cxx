@@ -15,3 +15,7 @@ void fine(int* p, int i){ int& r=*(int*)0; int* q=&*(int*)0; unsigned long long 
 void seq(int i,int j,int* p){ i = ++j; i = j++ + p[0]; i = (i++, 0); bool b = i++ && i; int a = i++ << i; j = i++ + j; *p++ = *p; p[i] = i; }
 void pw(){ int a=0x2^8; int b=2^0x8; int c=3^8; int d=2 xor 8; int e=16^2; }
 namespace N { int abs(int); } void av2(int i, long l, float f, double d, short s){ abs(i); abs(l); abs(s); fabs(f); fabs(d); fabsf(f); llabs(i); N::abs(3); }
+void dead(int i){ if (0) *(int*)0=1; i = false ? i << -1 : 1; if (false) i = i++ + i; }
+#define NONE 0
+void meant(char* p){ memset(p,1,NONE); memset(p,1,(0)); memset(p,'\0',0); memset(p,false,0); }
+namespace N { double fabs(double); double fabs(unsigned); int labs(long); double own(unsigned u, double d){ return fabs(u) + labs(u) + labs(d); } }

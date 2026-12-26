@@ -18,3 +18,4 @@ void c2(){ Old* p3; } // error
 typedef int Fine; Fine o5;
 struct [[deprecated("use New")]] Old2{};
 Old2 o6; // error
+enum Small { small1 }; enum class Tiny : unsigned char { t }; void enums(Small s, Tiny t){ int* p = (int*)s; p = (int*)t; }

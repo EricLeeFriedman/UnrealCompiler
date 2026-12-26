@@ -865,9 +865,6 @@ static bool number_is_alignment(Str digits) {
 
 static bool is_underscored(Str s) { return s.len > 4 && s.data[0] == '_' && s.data[1] == '_' && s.data[s.len - 1] == '_' && s.data[s.len - 2] == '_'; }
 
-// The tokens [first, last) are an attribute list ("a, gnu::b(1, 2)", the inside of [[ ]] or of
-// __attribute__(( ))): reports one whose argument count is not what the attribute takes. Only
-// names this knows are looked at, and only in the spellings clang gives them.
 // Whether clang may know the attribute at `name_tok` of a "[[ ]]": one of a vendor's scope it has, or one of the
 // standard's. (Of a scope it has, every name is taken as known.)
 static bool attribute_is_known(Parser* p, bool scoped, u32 name_tok, Str name) {
@@ -888,6 +885,9 @@ static bool attribute_is_known(Parser* p, bool scoped, u32 name_tok, Str name) {
     return false;
 }
 
+// The tokens [first, last) are an attribute list ("a, gnu::b(1, 2)", the inside of [[ ]] or of
+// __attribute__(( ))): reports one whose argument count is not what the attribute takes. Only
+// names this knows are looked at, and only in the spellings clang gives them.
 static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets) {
     if (p->tentative != 0) return;
     u32 i = first;

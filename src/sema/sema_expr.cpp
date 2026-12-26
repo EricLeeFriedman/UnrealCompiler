@@ -14123,7 +14123,6 @@ static bool no_function_fits(Typer* t, QualType type, u32 node) {
     return true;
 }
 
-// "S s{.b = 1, .a = 2};": clang warns of a member named after one the class declares later.
 // Whether the member `field` is one named `name`, or an anonymous class or union that has such a one.
 static bool holds_name(Sema* s, u32 field, u32 name, u32 depth) {
     const Parser* p = s->p;
@@ -14140,6 +14139,7 @@ static bool holds_name(Sema* s, u32 field, u32 name, u32 depth) {
     return false;
 }
 
+// "S s{.b = 1, .a = 2};": clang warns of a member named after one the class declares later.
 static void report_designator_order(Sema* s, const RecordLayout& layout, u32 first) {
     const Parser* p = s->p;
     u32 last = 0;

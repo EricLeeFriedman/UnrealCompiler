@@ -2129,7 +2129,7 @@ bool is_bool(Sema* s, QualType type) {
 }
 
 // Whether "unreached" is worth working out: something says nothing of what is not reached.
-bool minds_reach(const Sema* s) { return (s->options.warnings & kWarnArrayBounds) || (s->options.warnings_more & (kMoreConstantConversion | kMoreExceptions)); }
+bool minds_reach(const Sema* s) { return (s->options.warnings & kWarnArrayBounds) || (s->options.warnings_more & (kMoreConstantConversion | kMoreExceptions | kMoreNullDereference | kMoreUnsequenced | kMoreShiftCountNegative | kMoreTransposedMemset)); }
 
 // The bytes of a number of type `type`, with whether it is signed; 0 of what is not one, or is a truth value.
 u32 number_size(Sema* s, QualType type, bool* is_signed) {
@@ -2623,9 +2623,8 @@ void check_pointer_cast(BugWalk* w, u32 node) {
     const Type from = value_type(w, n.last, &given);
     bool is_signed = false;
     if (to.kind == TypeKind::Pointer && c_style && from.kind != TypeKind::Pointer) {
-        u32 size = number_size(s, given.type, &is_signed);
-        if (from.kind == TypeKind::Enum) size = 4;
-        // (A constant is cast to a pointer in silence.)
+        // (An enum, a truth value and a constant are cast to a pointer in silence.)
+        const u32 size = number_size(s, given.type, &is_signed);
         Value value = {};
         Why why = Why::None;
         if (size != 0 && size < 8 && !eval_node(s, n.last, w->t->env, &value, &why)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::IntegerToPointer);
@@ -2675,7 +2674,7 @@ void check_pure_call(BugWalk* w, u32 node) {
 void check_null_dereference(BugWalk* w, u32 value) {
     Sema* s = w->s;
     const Parser* p = s->p;
-    if (!(s->options.warnings_more & kMoreNullDereference) || value == 0) return;
+    if (!(s->options.warnings_more & kMoreNullDereference) || w->unreached || value == 0) return;
     const u32 node = unparenthesized(p, value);
     if (node == 0) return;
     const Node& n = p->nodes.data[node];
@@ -2740,7 +2739,7 @@ bool mentions_evaluated(BugWalk* w, u32 node, u32 var, u32 depth) {
 void check_unsequenced(BugWalk* w, const Node& n) {
     Sema* s = w->s;
     const Parser* p = s->p;
-    if (!(s->options.warnings_more & kMoreUnsequenced) || !written_here(p, n.tok)) return;
+    if (!(s->options.warnings_more & kMoreUnsequenced) || w->unreached || !written_here(p, n.tok)) return;
     const Tok op = static_cast<Tok>(n.op);
     const bool arithmetic = op == Tok::Plus || op == Tok::Minus || op == Tok::Star || op == Tok::Slash || op == Tok::Percent || op == Tok::Amp || op == Tok::Pipe || op == Tok::Caret ||
                             op == Tok::EqualEqual || op == Tok::ExclaimEqual || is_relational(op);
@@ -2776,7 +2775,7 @@ void check_negative_shift(BugWalk* w, const Node& n) {
     Sema* s = w->s;
     const Parser* p = s->p;
     const Tok op = static_cast<Tok>(n.op);
-    if (!(s->options.warnings_more & kMoreShiftCountNegative) || (op != Tok::LessLess && op != Tok::GreaterGreater && op != Tok::LessLessEqual && op != Tok::GreaterGreaterEqual) || !written_here(p, n.tok)) return;
+    if (!(s->options.warnings_more & kMoreShiftCountNegative) || w->unreached || (op != Tok::LessLess && op != Tok::GreaterGreater && op != Tok::LessLessEqual && op != Tok::GreaterGreaterEqual) || !written_here(p, n.tok)) return;
     const u32 by = unparenthesized(p, n.last);
     const Node& count = p->nodes.data[by];
     if (count.kind != NodeKind::Unary || !tok_is(s, count.tok, Tok::Minus)) return;
@@ -2800,10 +2799,14 @@ void check_library_call(BugWalk* w, u32 node) {
     if (str_eq(name, str_lit("memset"))) {
         const u32 second = p->nodes.data[first].next;
         const u32 third = second != 0 ? p->nodes.data[second].next : 0;
-        u64 value = 1;
+        if (!(s->options.warnings_more & kMoreTransposedMemset) || w->unreached || third == 0 || p->nodes.data[third].next != 0) return;
+        // (A size in parentheses or from a macro is meant.)
+        const Node& bytes = p->nodes.data[third];
         u64 size = 1;
-        if (!(s->options.warnings_more & kMoreTransposedMemset) || third == 0 || p->nodes.data[third].next != 0) return;
-        if (integer_literal(w, third, &size) && size == 0 && !(integer_literal(w, second, &value) && value == 0)) sema_report(s, p->nodes.data[third].tok, DiagSeverity::Warning, DiagCode::TransposedMemset);
+        if (bytes.kind != NodeKind::Number || !written_here(p, bytes.tok) || !integer_literal(w, third, &size) || size != 0) return;
+        Value fill = {};
+        Why why = Why::None;
+        if (!eval_node(s, second, w->t->env, &fill, &why) || fill.bits != 0) sema_report(s, p->nodes.data[third].tok, DiagSeverity::Warning, DiagCode::TransposedMemset);
         return;
     }
     if (!(s->options.warnings_more & kMoreAbsoluteValue) || p->nodes.data[first].next != 0 || tok_is(s, callee.tok - 1, Tok::ColonColon)) return;
@@ -2812,7 +2815,7 @@ void check_library_call(BugWalk* w, u32 node) {
     if (!integer && !floating) return;
     u32 decl = 0;
     u32 inst = 0;
-    if (!body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count || p->scopes.data[p->decls.data[decl].scope].kind != ScopeKind::Namespace) return;
+    if (!body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count || !(p->decls.data[decl].reserved & kDeclCLinkage)) return;  // (another function of the name is the program's own)
     const QualType made = decl_type(s, decl, inst);
     const Type function = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
     if (function.kind != TypeKind::Function || function.c != 1) return;

@@ -996,6 +996,7 @@ int trailing_clause_holds(Sema* s, u32 fn, u32 inst);
 int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn);
 // Whether class `type` has a pure virtual function that is not overridden.
 bool class_is_abstract(Sema* s, QualType type);
+bool has_virtual_destructor(Sema* s, u32 decl, u32 inst);  // (false where that is not known)
 bool class_deletes_without_virtual_destructor(Sema* s, u32 decl, u32 inst);
 // Whether the class has a vtable; false where that cannot be told.
 bool class_is_dynamic(Sema* s, u32 decl, u32 inst);

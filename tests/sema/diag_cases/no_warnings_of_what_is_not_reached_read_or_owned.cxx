@@ -21,3 +21,4 @@ int f17() { try { throw 1; } catch (int) {} return ga[4]; } // error
 void f18() { cond() ? die() : void(); ga[4] = 1; } // error
 void f19() { cond() && (die(), 1); ga[4] = 1; } // error
 void s2() { int x = true ? 1 : x; int y = (int)y; }
+void s3() { int y = (long)y; unsigned k = static_cast<int>(k); int i((int)i); }

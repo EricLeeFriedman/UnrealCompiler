@@ -236,8 +236,7 @@ bool calls_noreturn(Typer* t, u32 node, u32 depth) {
     if (n.kind == NodeKind::DeclStmt) {
         for (u32 x = n.ref; x < n.extra && x < p->decls.count; ++x) {
             const Decl& v = p->decls.data[x];
-            // (One that is static is made once, if it is reached at all.)
-            if (v.kind == DeclKind::Var && v.parent == n.last && v.init != 0 && !has_specifier(s, x, Kw::static_) && calls_noreturn(t, v.init, depth + 1)) return true;
+            if (v.kind == DeclKind::Var && v.parent == n.last && v.init != 0 && calls_noreturn(t, v.init, depth + 1)) return true;
         }
         return false;
     }
@@ -266,7 +265,7 @@ bool surely_completes(Typer* t, u32 node, u32 depth, bool calls_return) {
     if (node == 0 || depth > 200) return false;
     const Node& n = p->nodes.data[node];
     switch (n.kind) {
-        case NodeKind::Null: case NodeKind::DeclStmt: case NodeKind::Assign: case NodeKind::Postfix: case NodeKind::RangeFor: return !calls_return || !calls_noreturn(t, node, 0);
+        case NodeKind::Null: case NodeKind::DeclStmt: case NodeKind::Assign: case NodeKind::Postfix: case NodeKind::RangeFor: return !calls_noreturn(t, node, 0);
         case NodeKind::Unary: return tok_is(t->s, n.tok, Tok::PlusPlus) || tok_is(t->s, n.tok, Tok::MinusMinus);
         case NodeKind::Body: return n.op == 0 && surely_completes(t, n.last, depth + 1, calls_return);
         case NodeKind::Compound:
@@ -281,7 +280,7 @@ bool surely_completes(Typer* t, u32 node, u32 depth, bool calls_return) {
             if (n.reserved & 1) condition = p->nodes.data[condition].next;
             const u32 then = p->nodes.data[condition].next;
             const bool has_else = (n.reserved & 2) != 0;
-            if (calls_return && calls_noreturn(t, condition, 0)) return false;
+            if (calls_noreturn(t, condition, 0)) return false;
             const int truth = constant_truth(t, condition, 0);
             if (truth == 1) return surely_completes(t, then, depth + 1, calls_return);
             if (truth == 0) return !has_else || surely_completes(t, n.last, depth + 1, calls_return);
@@ -290,12 +289,12 @@ bool surely_completes(Typer* t, u32 node, u32 depth, bool calls_return) {
         case NodeKind::While: {
             u32 condition = n.first;
             if (n.reserved) condition = p->nodes.data[condition].next;
-            if (calls_return && calls_noreturn(t, condition, 0)) return false;
+            if (calls_noreturn(t, condition, 0)) return false;
             return condition != n.last && constant_truth(t, condition, 0) != 1;
         }
         case NodeKind::For: {
             const u32 condition = p->nodes.data[n.first].next;
-            if (calls_return && (calls_noreturn(t, n.first, 0) || calls_noreturn(t, condition, 0))) return false;
+            if (calls_noreturn(t, n.first, 0) || calls_noreturn(t, condition, 0)) return false;
             return p->nodes.data[condition].kind != NodeKind::None && constant_truth(t, condition, 0) != 1;
         }
         case NodeKind::Try:
@@ -1837,6 +1836,24 @@ bool find_unset_reads(BugWalk* w, u32 node, Unset unset, bool read, u32 depth) {
     }
 }
 
+// The bytes of a number or pointer of type `type`; 0 of anything else, which no cast is taken to leave alone.
+u32 scalar_size(Sema* s, QualType type) {
+    const Type t = canonical_type(s, type);
+    if (t.kind == TypeKind::Pointer) return 8;
+    if (t.kind == TypeKind::Builtin && builtin_is_integer(t.builtin)) return builtin_size(t.builtin);
+    return 0;
+}
+
+bool is_noop_cast(BugWalk* w, u32 cast, u32 operand) {
+    Sema* s = w->s;
+    const Expr made = body_expr(w->t, cast);
+    const Expr given = body_expr(w->t, operand);
+    if (made.type == 0 || given.type == 0 || is_unresolved(s, made.type) || is_unresolved(s, given.type)) return false;
+    if ((canonical(s, made.type) & ~kQualMask) == (canonical(s, given.type) & ~kQualMask)) return true;
+    const u32 size = scalar_size(s, made.type);
+    return size != 0 && size == scalar_size(s, given.type);
+}
+
 // The same of what initializes an object of type `type`: "x = value", "x(value)" or "x{value}".
 void check_unset_reads(BugWalk* w, u32 value, QualType type, Unset unset) {
     Sema* s = w->s;
@@ -1851,12 +1868,12 @@ void check_unset_reads(BugWalk* w, u32 value, QualType type, Unset unset) {
     const bool wrapped = n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList;
     const bool reference = object.kind == TypeKind::LValueRef || object.kind == TypeKind::RValueRef;
     u32 only = wrapped ? (n.first == n.last ? n.first : 0) : value;
-    // ("int x = (int)x;" is the same as "int x = x;".)
-    for (u32 at = unparenthesized(p, value); !unset.member && object.kind != TypeKind::Record && object.kind != TypeKind::LValueRef && object.kind != TypeKind::RValueRef && at != 0 && p->nodes.data[at].kind == NodeKind::CStyleCast;) {
-        const Expr given = body_expr(w->t, at);
-        if (given.type == 0 || is_unresolved(s, given.type) || (canonical(s, given.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask)) break;
-        at = unparenthesized(p, p->nodes.data[at].last);
-        if (at != 0 && p->nodes.data[at].kind == NodeKind::Name) return;
+    // ("int x = (int)x;" is the same as "int x = x;", as is any cast that leaves the size of a number or pointer alone.)
+    for (u32 at = unparenthesized(p, n.kind == NodeKind::ParenInit && only != 0 ? only : value); !unset.member && object.kind != TypeKind::Record && !reference && at != 0 && (p->nodes.data[at].kind == NodeKind::CStyleCast || p->nodes.data[at].kind == NodeKind::NamedCast);) {
+        const u32 inner = unparenthesized(p, p->nodes.data[at].last);
+        if (inner == 0 || !is_noop_cast(w, at, inner)) break;
+        at = inner;
+        if (p->nodes.data[at].kind == NodeKind::Name) return;
     }
     // ("int x = x;" is how one says to leave it, and clang says nothing of it.)
     if (!unset.member && !reference && object.kind != TypeKind::Record && n.kind != NodeKind::InitList && unparenthesized(p, value) != 0 && p->nodes.data[unparenthesized(p, value)].kind == NodeKind::Name) return;

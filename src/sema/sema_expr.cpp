@@ -12450,13 +12450,8 @@ static void report_class_not_made(Typer* t, QualType to, u32 value_node, const E
         return;
     }
     if (expr_converts(s, value, canonical(s, to) & ~kQualMask) != 0) return report_converted_by_deleted(t, s->p->nodes.data[value_node].tok, value, to);
-    // ("return x;" and "return (x);" of a local or a parameter is first taken as an rvalue, [class.copy.elision]: one declared
-    // "auto" too.)
-    u32 inner = value_node;
-    while (s->p->nodes.data[inner].kind == NodeKind::Paren && s->p->nodes.data[inner].first != 0) inner = s->p->nodes.data[inner].first;
-    const u32 named = s->p->nodes.data[inner].kind == NodeKind::Name ? s->p->nodes.data[inner].ref : 0;
-    const QualType held = returned && named != 0 ? decl_type(s, named, 0) : 0;
-    if (held != 0 && (is_unresolved(s, held) || canonical_type(s, held).kind != TypeKind::LValueRef) && value.category == kLvalue) {
+    // ("return x;" and "return (x);" of a local or a parameter is first taken as an rvalue, [class.copy.elision].)
+    if (returned && value.category == kLvalue && may_be_moved_out(s, value_node)) {
         Expr moved = value;
         moved.category = kXvalue;
         if (expr_converts(s, moved, canonical(s, to) & ~kQualMask) != 0) return;
@@ -14070,6 +14065,7 @@ static bool may_be_moved_out(Sema* s, u32 node) {
     if (named.kind != NodeKind::Name || named.ref == 0) return false;
     const Decl& d = p->decls.data[named.ref];
     if (d.kind != DeclKind::Param && !(d.kind == DeclKind::Var && (d.flags & kDeclLocal))) return false;
+    if (d.kind == DeclKind::Var && (has_specifier(s, named.ref, Kw::static_) || has_specifier(s, named.ref, Kw::extern_) || has_specifier(s, named.ref, Kw::thread_local_))) return false;
     const QualType type = decl_type(s, named.ref, 0);
     return type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::LValueRef;
 }
@@ -14573,7 +14569,7 @@ static bool report_constant_narrowing(Sema* s, Typer* t, QualType type, u32 node
     if (to.kind != TypeKind::Builtin || value.type == 0 || is_unresolved(s, value.type) || value.is_list || value.is_null) return false;
     const Type from = canonical_type(s, value.type);
     // (A pointer made a bool narrows.)
-    if (to.builtin == Builtin::Bool && (from.kind == TypeKind::Pointer || from.kind == TypeKind::MemberPointer)) {
+    if (to.builtin == Builtin::Bool && (from.kind == TypeKind::Pointer || from.kind == TypeKind::MemberPointer || from.kind == TypeKind::Array || from.kind == TypeKind::Function)) {
         sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::NarrowingConversion);
         return true;
     }
@@ -14888,7 +14884,7 @@ static void report_invalid_list(Sema* s, Typer* t, QualType type, u32 list, u32 
         }
     }
     if (c.kind == TypeKind::Array) {
-        if ((kind == NodeKind::String || kind == NodeKind::Paren) && canonical_type(s, c.a).kind != TypeKind::Pointer) {
+        if ((kind == NodeKind::String || kind == NodeKind::Paren) && canonical_type(s, c.a).kind != TypeKind::Pointer && canonical_type(s, c.a).kind != TypeKind::Record) {
             // (The characters of an array, which is all it takes.)
             const Type element = canonical_type(s, c.a);
             const u32 more = p->nodes.data[first].next;
@@ -24627,7 +24623,7 @@ static void report_narrowing_constructor(Typer* t, QualType made, u32 init, cons
         const Type pt = canonical_type(s, param);
         if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) param = pt.a;
         // (A first parameter of class type may be a std::initializer_list, which takes the whole list.)
-        if (i == 0 && canonical_type(s, param).kind == TypeKind::Record) values = false;
+        if (i == 0 && canonical_type(s, param).kind == TypeKind::Record && std_list_element(s, param) != 0) values = false;
         else if (!report_constant_narrowing(s, t, param, arg)) report_narrowing(s, t, param, arg);
     }
 }

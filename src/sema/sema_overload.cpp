@@ -3605,18 +3605,11 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         if (arg.list_count == 1 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).builtin != Builtin::Void) {
             // (One initializer, whose type is known: not, where no constructor of the class takes
             // it in braces, "TMap" of FStringFormatArg given {uint32} beside a TArray of them.
-            // Whether it is an lvalue is not known, so it must fit as neither. An argument is
-            // copy-list-initialized: an explicit constructor makes no conversion of it,
-            // "FLinkerInstancingContext({Tag})" by its copy constructor beside its explicit
-            // one from a TSet<FName>.)
-            Expr element = expr_of_declared(s, arg.type, false);
-            element.is_string = list_string(arg, 0);
-            element.is_null = arg.list_zero;
-            element.category = kLvalue;
-            if (constructors_for(s, target, &element, 1, true, true, true).kind == Overload::None) {
-                element.category = kPrvalue;
-                if (constructors_for(s, target, &element, 1, true, true, true).kind == Overload::None && !starts_base(s, element, target & ~kQualMask)) return conv_of(Rank::None);
-            }
+            // An argument is copy-list-initialized: an explicit constructor makes no conversion
+            // of it, "FLinkerInstancingContext({Tag})" by its copy constructor beside its
+            // explicit one from a TSet<FName>.)
+            const Expr element = list_element(s, arg);
+            if (constructors_for(s, target, &element, 1, true, true, true).kind == Overload::None && !starts_base(s, element, target & ~kQualMask)) return conv_of(Rank::None);
         }
         if (arg.list_count == 1 && arg.list_inner != 0) {
             // (One initializer that is a list of one, "{{i}}": not, where no constructor of the

@@ -27674,6 +27674,61 @@ static void check_decltype_alias(Sema* s, u32 decl) {
     decl_type(s, decl, 0);
 }
 
+// The statement or declaration from `tok`, up to its ";" or the "}" that closes it: where it names a parameter pack and has no "..."
+// at all, nothing expands the name, an error. Returns the token after it.
+static u32 report_unexpanded_in(Sema* s, u32 tok, u32 end) {
+    const Parser* p = s->p;
+    u32 depth = 0;
+    u32 named = 0;
+    bool expanded = false;
+    for (; tok < end; ++tok) {
+        const Tok kind = tok_at(s, tok).kind;
+        if (kind == Tok::LParen || kind == Tok::LSquare || kind == Tok::LBrace) {
+            ++depth;
+        } else if (kind == Tok::RParen || kind == Tok::RSquare || kind == Tok::RBrace) {
+            if (depth == 0) break;
+            --depth;
+            if (depth == 0 && kind == Tok::RBrace) {
+                ++tok;
+                break;
+            }
+        } else if (kind == Tok::Semi && depth == 0) {
+            ++tok;
+            break;
+        } else if (kind == Tok::Ellipsis) {
+            expanded = true;
+        }
+        const u32 ref = named == 0 ? p->tok_ref.data[tok] : 0;
+        if (ref == 0 || !(p->decls.data[ref].flags & kDeclPack) || (tok != 0 && (tok_is(s, tok - 1, Tok::Period) || tok_is(s, tok - 1, Tok::Arrow) || tok_is(s, tok - 1, Tok::ColonColon)))) continue;
+        const DeclKind of = p->decls.data[ref].kind;
+        if (of == DeclKind::Param || of == DeclKind::TemplateTypeParam || of == DeclKind::TemplateValueParam || of == DeclKind::TemplateTemplateParam) named = tok;
+    }
+    if (named != 0 && !expanded) sema_report(s, named, DiagSeverity::Error, DiagCode::UnexpandedPack);
+    return tok;
+}
+
+// The statements of a function's body, and a member or an alias, that name a pack and do not expand it.
+static void check_unexpanded_packs(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || (d.flags & kDeclHidden) || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    const u32 count = p->toks.count;
+    if (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate) {
+        if (d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body) return;
+        const u32 open = p->nodes.data[d.init].tok;
+        if (!tok_is(s, open, Tok::LBrace)) return;
+        const u32 end = skip_group(s, open, count);
+        for (u32 tok = open + 1; tok + 1 < end;) {
+            const u32 next = report_unexpanded_in(s, tok, end - 1);
+            tok = next > tok ? next : tok + 1;
+        }
+    } else if (d.kind == DeclKind::Field || d.kind == DeclKind::Var || d.kind == DeclKind::Typedef) {
+        if (d.flags & kDeclLocal) return;  // (a statement of a body)
+        const DeclSyntax* x = syntax_or_null(s, decl);
+        if (x != nullptr) report_unexpanded_in(s, x->spec_first, count);
+    }
+}
+
 static bool report_bad_template_id(Sema* s, u32 tok) {
     const u32* bad = s->bad_template_ids.find(tok);
     if (bad == nullptr) return false;
@@ -29309,6 +29364,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_using_declaration(s, decl);
     for (u32 decl : checked.decls) check_incomplete_object(s, decl);
     for (u32 decl : checked.decls) check_template_id(s, decl);
+    for (u32 decl : checked.decls) check_unexpanded_packs(s, decl);
     for (u32 decl : checked.decls) check_reference_initialized(s, decl);
     {
         u32 before = 0;

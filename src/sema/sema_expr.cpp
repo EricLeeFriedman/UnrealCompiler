@@ -27002,6 +27002,32 @@ bool expr_says_lifetimebound(Sema* s, u32 decl) {
     return false;
 }
 
+// The same of the parameter at `index`: "f(const T& value [[clang::lifetimebound]])".
+bool expr_param_says_lifetimebound(Sema* s, u32 decl, u32 index) {
+    const Parser* p = s->p;
+    for (u32 d = decl, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
+        const Decl& r = p->decls.data[d];
+        if (r.kind != DeclKind::Function || (d != decl && canonical(s, decl_type(s, d, 0)) != canonical(s, decl_type(s, decl, 0)))) continue;
+        u32 at = 0;
+        for (u32 c = r.first_child; c != 0; c = p->decls.data[c].next) {
+            if (p->decls.data[c].kind != DeclKind::Param || at++ != index) continue;
+            const DeclSyntax* x = syntax_or_null(s, c);
+            if (x == nullptr) break;
+            // ("[[...]] const T& value": one written first is before the specifiers.)
+            u32 first = x->spec_first;
+            while (first > 8 && tok_is(s, first - 1, Tok::RSquare) && tok_is(s, first - 2, Tok::RSquare)) {
+                u32 open = first - 3;
+                while (open > 0 && first - open < 16 && !tok_is(s, open, Tok::LSquare)) --open;
+                if (!tok_is(s, open, Tok::LSquare) || !tok_is(s, open - 1, Tok::LSquare)) break;
+                first = open - 1;
+            }
+            if (attribute_names(s, first, x->decl_end, str_lit("lifetimebound"), str_lit("lifetimebound"))) return true;
+            break;
+        }
+    }
+    return false;
+}
+
 // Whether a value of `type`, made and then thrown away, was of a class or enumeration marked so.
 static bool type_says_nodiscard(Sema* s, QualType type) {
     if (type == 0 || is_unresolved(s, type)) return false;

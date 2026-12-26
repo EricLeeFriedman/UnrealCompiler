@@ -20425,6 +20425,39 @@ static bool copied_here(Typer* t, QualType type, const Expr& from) {
     return made != 0;
 }
 
+// Whether a constructor of class `made` that takes one argument, and is not its copy or move, may take the list that `first` begins.
+static bool list_makes_a_parameter(Typer* t, QualType made, u32 first, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, made);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return true;
+    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.name != kNameConstructor || (d.flags & kDeclFriend)) continue;
+        if (d.kind != DeclKind::Function) return true;
+        const Type ft = canonical_type(s, decl_type(s, child, env));
+        if (ft.kind != TypeKind::Function || ft.c == 0) continue;
+        u32 required = 0;
+        u32 index = 0;
+        for (u32 param = d.first_child; param != 0; param = p->decls.data[param].next) {
+            if (p->decls.data[param].kind != DeclKind::Param) continue;
+            ++index;
+            if (p->decls.data[param].init == 0) required = index;
+        }
+        if (required > 1) continue;
+        QualType type = canonical(s, s->type_lists.data[ft.b]);
+        const Type pt = canonical_type(s, type);
+        if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) type = canonical(s, pt.a);
+        const Type of = canonical_type(s, type);
+        if (of.kind == TypeKind::Record && of.a == c.a && of.d == c.d) continue;
+        if (of.kind == TypeKind::Array || (of.kind == TypeKind::Record && object_made(t, type & ~kQualMask, Form::CopyBraces, first, depth + 1) != 0)) return true;
+    }
+    return false;
+}
+
 // Whether the expression at `node` is "x.f" or "p->f" of a member function f, which can only be called.
 static bool names_member_function(Typer* t, u32 node) {
     Sema* s = t->s;
@@ -21085,8 +21118,10 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     if (inner <= 0) return inner;
                     if (end_barred(t, target)) return 0;
                     const bool copied = class_is_aggregate(s, target) && !class_not_aggregate(s, target);
-                    const int made = copied ? object_made(t, target, Form::CopyBraces, p->nodes.data[operand].first, depth) : 0;
-                    return made != 0 ? made : object_made(t, target, Form::Parens, operand, depth);
+                    int made = copied ? object_made(t, target, Form::CopyBraces, p->nodes.data[operand].first, depth) : 0;
+                    if (made == 0) made = object_made(t, target, Form::Parens, operand, depth);
+                    if (made >= 0 || copied || list_makes_a_parameter(t, target, p->nodes.data[operand].first, depth)) return made;
+                    // (Not told: as "T{a, b}", below, where nothing else could take the list.)
                 }
                 if (target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Record && listed && several) {
                     // ("T(a, {})")

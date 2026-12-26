@@ -17,7 +17,9 @@ struct B { virtual void f() {} int b = 1; };
 struct C { virtual void g() {} int c = 2; };
 struct D : B, C { int d = 3; };
 constexpr int up() { D d; B* b = dynamic_cast<B*>(&d); return b->b; }
-static_assert(up() == 1);
+constexpr int down() { B b; B* b1 = &b; if (dynamic_cast<D*>(b1)) return 1; D d; C* c = &d; if (D* p = dynamic_cast<D*>(c)) return p->d; return 0; }
+constexpr int across() { D d; B* b = &d; if (C* p = dynamic_cast<C*>(b)) return p->c; return 0; }
+static_assert(up() == 1 && down() == 3 && across() == 2);
 static_assert(up() == 2);  // error
 // Bit-fields without a name are padding, and so are bits a _BitInt does not have.
 struct U { int i : 24; int : 8; };

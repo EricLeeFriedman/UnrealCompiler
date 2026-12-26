@@ -24,3 +24,14 @@ struct N{int a;int b;N(int v):a(v),b(a){}};
 struct T{int a;int b;T():a(true?0:b),b(0){}}; // error
 struct U{int a;int b;U():a(b=1),b(a){}};
 struct V{int a;int b;V():a([this]{return b;}()),b(0){}};
+struct U1 { int a, b; U1() : b(a) {} }; // error
+struct U2 { int a = b; int b = 1; U2() {} }; // error
+struct U3 { int a; int b = a; U3() {} }; // error
+struct U4 { int a; int b = a; U4() : a(1) {} };
+struct U5 { int a, b; U5() : b(a) { a = 1; } }; // error
+struct U6 { int a = 1, b = a; U6() {} };
+struct U7 { int a, b; U7() : U7(1) {} U7(int x) : a(x), b(a) {} };
+struct U8 { int a, b; U8() { a = 1; b = a; } };
+union U9 { int a; int b; U9() : b(1) {} };
+struct U10 { int a = b; int b; U10() : a(1) {} };
+struct U11 { U10 s; int* p; int k = 0; int m; U11() : m(k) { p = &m; } };

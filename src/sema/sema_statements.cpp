@@ -1668,15 +1668,33 @@ void check_array_index(BugWalk* w, u32 node) {
 struct Unset {
     u32 decl;    // the variable, or the member being initialized
     bool member;  // and then every member of its class from it on
+    u32 ctor;     // the constructor; 0 to look no further back than the member itself
 };
 UC_ASSERT_PLAIN_DATA(Unset);
+
+// Whether the constructor `ctor` has an initializer for the member `field`.
+bool initializes(const Parser* p, u32 ctor, u32 field) {
+    const u32 body = p->decls.data[ctor].init;
+    for (u32 child = body != 0 ? p->nodes.data[body].first : 0; child != 0; child = p->nodes.data[child].next) {
+        const Node& n = p->nodes.data[child];
+        if (n.kind == NodeKind::MemInit && n.ref == field) return true;
+    }
+    return false;
+}
 
 bool is_unset(BugWalk* w, Unset unset, u32 ref) {
     const Parser* p = w->s->p;
     if (ref == 0 || ref >= p->decls.count) return false;
     if (!unset.member) return ref == unset.decl;
     const Decl& d = p->decls.data[ref];
-    return ref >= unset.decl && d.kind == DeclKind::Field && d.scope == p->decls.data[unset.decl].scope;
+    if (d.kind != DeclKind::Field || d.scope != p->decls.data[unset.decl].scope) return false;
+    if (ref >= unset.decl) return true;
+    // (One before it has no value either, where nothing gives it one: "C() : b(a) {}".)
+    if (unset.ctor == 0 || d.init != 0 || is_static_member(w->s, ref) || initializes(p, unset.ctor, ref)) return false;
+    const QualType type = decl_type(w->s, ref, 0);
+    if (type == 0 || is_unresolved(w->s, type)) return false;
+    const TypeKind kind = canonical_type(w->s, type).kind;
+    return kind == TypeKind::Builtin || kind == TypeKind::Pointer || kind == TypeKind::Enum;
 }
 
 // Whether `node` names what `unset` does: "x", or for a member "m" and "this->m".
@@ -1851,7 +1869,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
                     check_move_into(w, v.init, decl_type(s, x, 0));
                     check_dangling_local(w, x, v.init);
                     // (One that is static is zero until then, which clang says under another name.)
-                    if (!has_specifier(s, x, Kw::static_)) check_unset_reads(w, v.init, decl_type(s, x, 0), Unset{x, false});
+                    if (!has_specifier(s, x, Kw::static_)) check_unset_reads(w, v.init, decl_type(s, x, 0), Unset{x, false, 0});
                     bug_walk(w, v.init, guarded, depth + 1);
                 }
             }
@@ -1887,7 +1905,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::MemInit:
             if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0) {
                 // (Each argument by itself, where there are several.)
-                if (n.first == n.last) check_unset_reads(w, n.first, decl_type(s, n.ref, 0), Unset{n.ref, true});
+                if (n.first == n.last) check_unset_reads(w, n.first, decl_type(s, n.ref, 0), Unset{n.ref, true, w->function});
             }
             if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && n.first == n.last) check_move_into(w, n.first, decl_type(s, n.ref, 0));
             if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && n.first == n.last) {
@@ -2026,6 +2044,29 @@ void check_recursion(BugWalk* w, u32 block) {
 
 }  // namespace
 
+// "int b = a;" of a member, where the constructor `ctor` leaves it to do what it says and nothing has set "a" yet.
+void check_unset_in_defaults(Sema* s, u32 ctor) {
+    const Parser* p = s->p;
+    const Scope& home = p->scopes.data[p->decls.data[ctor].scope];
+    if (home.kind != ScopeKind::Class || home.owner == 0 || (home.flags & kScopeTemplated) || kw_at(s, p->decls.data[home.owner].tok - 1) == Kw::union_) return;
+    // (One that hands over to another of the class's runs none.)
+    const u32 body = p->decls.data[ctor].init;
+    for (u32 child = p->nodes.data[body].first; child != 0; child = p->nodes.data[child].next) {
+        const Node& n = p->nodes.data[child];
+        if (n.kind == NodeKind::MemInit && n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].name == p->decls.data[home.owner].name) return;
+    }
+    for (u32 field = p->decls.data[home.owner].first_child; field != 0; field = p->decls.data[field].next) {
+        const Decl& d = p->decls.data[field];
+        if (d.kind != DeclKind::Field || d.init == 0 || is_static_member(s, field) || initializes(p, ctor, field)) continue;
+        Typer t = {};
+        BugWalk w = {};
+        w.s = s;
+        w.t = &t;
+        body_begin_variable(s, &t, field);
+        check_unset_reads(&w, d.init, decl_type(s, field, 0), Unset{field, true, ctor});
+    }
+}
+
 void check_statement_mistakes(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[decl];
@@ -2060,6 +2101,7 @@ void check_statement_mistakes(Sema* s, u32 decl) {
             else bugs.deduces = has_specifier(s, decl, Kw::auto_) && !has_specifier(s, decl, Kw::decltype_);
         }
         const Node& body = p->nodes.data[d.init];
+        if (d.name == kNameConstructor && (s->options.warnings & kWarnUninitialized)) check_unset_in_defaults(s, decl);
         check_empty_loops(&bugs, body);
         for (u32 child = body.first; child != 0; child = p->nodes.data[child].next) bug_walk(&bugs, child, false, 0);
         check_recursion(&bugs, body.last);
@@ -2106,7 +2148,7 @@ void check_initializer_moves(Sema* s, u32 decl) {
     }
     if ((s->options.warnings & kWarnUninitialized) && d.kind == DeclKind::Var && home == ScopeKind::Namespace) {
         body_begin_variable(s, &t, decl);
-        check_unset_reads(&w, d.init, decl_type(s, decl, 0), Unset{decl, false});
+        check_unset_reads(&w, d.init, decl_type(s, decl, 0), Unset{decl, false, 0});
     }
     if (s->options.warnings & kWarnDangling) {
         body_begin_variable(s, &t, decl);

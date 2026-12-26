@@ -13673,11 +13673,13 @@ bool same_but_qualifiers(const Sema* s, QualType from, QualType to) {
     return false;
 }
 
-u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed) {
+u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed, bool* had) {
     Eval e = {s, env, Why::None, nullptr, 0};
     e.followed = static_cast<u8>(followed);
     Value out = {};
-    if (!eval(&e, node, &out, 0)) note_read(&e, node);
+    const bool ok = eval(&e, node, &out, 0);
+    if (!ok) note_read(&e, node);
+    if (had != nullptr) *had = ok;
     return e.never;
 }
 

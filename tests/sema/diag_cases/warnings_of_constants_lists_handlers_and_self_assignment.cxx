@@ -30,3 +30,8 @@ void t4()noexcept(false){throw 1;}
 void t5()noexcept{if(0)throw 1;}
 void t6(int x)noexcept{if(x)throw 1;} // error
 void t7()noexcept{auto l=[]{throw 1;};}
+struct Q1:private B{};struct Q2:B{};struct Q3:Q2,C{};void y1(){try{}catch(B&){}catch(Q1&){}catch(Q3&){}}
+void y2(){try{}catch(B*const&){}catch(C*){}}
+void y3()noexcept{try{t3();}catch(...){throw;}}
+void y4()noexcept{try{t3();}catch(C&){throw 1;}}
+void y5(){try{}catch(B*){}catch(C*){}} // error

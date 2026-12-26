@@ -5386,6 +5386,9 @@ static bool named_at(Sema* s, u32 tok, const char* text) {
 
 // Whether a parameter of the function `decl` is written with GNU's "__attribute__((pass_object_size(N)))".
 static bool passes_object_size(Sema* s, u32 decl) {
+    StrId word = {};
+    // (Hardly any file has the word at all.)
+    if (!strtab_find(&s->p->pp->session->idents, str_lit("pass_object_size"), &word) && !strtab_find(&s->p->pp->session->idents, str_lit("__pass_object_size__"), &word)) return false;
     const DeclSyntax* sx = syntax_or_null(s, decl);
     if (sx == nullptr) return false;
     for (u32 tok = sx->decl_first; tok < sx->decl_end; ++tok) {
@@ -5959,7 +5962,6 @@ bool object_size_twin(Sema* s, u32 decl) {
     }
     return false;
 }
-
 
 // What using-declaration `decl` of a class (in `inst`) names: the member of the base its qualifier names, "using H<double>::v;", or
 // where that is not read, of the first base that has the name.

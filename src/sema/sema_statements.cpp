@@ -371,7 +371,7 @@ struct BugWalk {
     bool sets_member; // an initializer of this constructor assigns, or hands out, a member not yet initialized
     bool keeping;     // looking at what a constructor's initializer keeps
     u32 read_back;    // the operand of the last "*", whose "&" takes no address that stays one
-    u32 tries;        // the "try" blocks around
+    u32 tries;        // the "try" statements around, their handlers too
 };
 UC_ASSERT_PLAIN_DATA(BugWalk);
 
@@ -2295,8 +2295,9 @@ u32 handled_class(BugWalk* w, const Node& handler, bool* pointer, u32* inst) {
     QualType type = decl < p->decls.count ? decl_type(s, decl, 0) : 0;
     if (type == 0 || is_unresolved(s, type)) return 0;
     Type t = canonical_type(s, type);
-    if (t.kind == TypeKind::LValueRef) t = canonical_type(s, t.a);
-    *pointer = t.kind == TypeKind::Pointer;
+    const bool reference = t.kind == TypeKind::LValueRef;
+    if (reference) t = canonical_type(s, t.a);
+    *pointer = !reference && t.kind == TypeKind::Pointer;
     if (*pointer) t = canonical_type(s, t.a);
     if (t.kind != TypeKind::Record) return 0;
     *inst = t.d;
@@ -2319,7 +2320,8 @@ void check_handlers(BugWalk* w, const Node& n) {
             const u32 base = other.kind == NodeKind::Handler ? handled_class(w, other, &other_pointer, &other_inst) : 0;
             bool derived = false;
             Why why = Why::None;
-            if (base != 0 && base != found && pointer == other_pointer && is_base_of(s, Entity{base, other_inst}, Entity{found, inst}, &derived, &why, 0) && derived) {
+            if (base != 0 && base != found && pointer == other_pointer && is_base_of(s, Entity{base, other_inst}, Entity{found, inst}, &derived, &why, 0) && derived &&
+                !base_conversion_barred(s, Entity{found, inst}, Entity{base, other_inst})) {
                 sema_report(s, handler.tok, DiagSeverity::Warning, DiagCode::HandlerOfBaseFirst);
                 break;
             }
@@ -2361,7 +2363,7 @@ void check_changed_parameter(BugWalk* w, u32 target, u32 at) {
     }
 }
 
-// "throw" in a function that says it throws nothing, with no "try" around it.
+// "throw" in a function that says it throws nothing, with no "try" around it. (Nor in a handler, of which clang says nothing.)
 void check_throw(BugWalk* w, const Node& n) {
     Sema* s = w->s;
     const Parser* p = s->p;
@@ -2722,7 +2724,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
     const bool unreached = w->unreached;
     if (n.kind == NodeKind::Postfix || (n.kind == NodeKind::Unary && (tok_is(s, n.tok, Tok::PlusPlus) || tok_is(s, n.tok, Tok::MinusMinus)))) check_changed_parameter(w, n.first, n.tok);
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
-        const bool tried = n.kind == NodeKind::Try && child == n.first;
+        const bool tried = n.kind == NodeKind::Try;
         w->tries += tried;
         bug_walk(w, child, guarded || left || (branches && child != n.first), depth + 1);
         w->tries -= tried;

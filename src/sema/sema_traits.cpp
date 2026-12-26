@@ -4064,9 +4064,12 @@ bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args
         const Type mc = refers ? type_of(s, made_type) : pc;
         if (mc.kind != TypeKind::Record) continue;
         bool of_class = mc.a == ac.a && mc.d == ac.d;
+        const bool of_itself = of_class;
         if (!of_class && base_apart(s, mc, ac) && !class_given(s, args[i], param)) {
             // (An object of another class, made by a constructor that takes this one by value, "template <class T> A(T)".)
             const OverloadResult made = resolve_constructor(s, made_type, &args[i], 1, true, false);
+            // (Or a function gives an lvalue of what cannot be copied.)
+            if (!refers && made.weighed && made.converter != 0 && made.surely_none && made.kind == Overload::None) return true;
             if (made.kind == Overload::Chosen && made.converter == 0 && by_value_copy_impossible(s, made, &args[i], 1, user)) return true;
             continue;
         }
@@ -4082,7 +4085,13 @@ bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args
         const bool inside = user != 0 && class_may_use(s, Entity{pc.a, pc.d}, user);
         if (inside) ++s->access_inside;
         // (An xvalue is moved, not copied: the class's constructors say.)
-        bool impossible = (args[i].category != kXvalue && class_copy_deleted_by_members(s, pc.a, pc.d) && !copied_from_non_const(s, param & ~kQualMask, args[i])) || class_constructible_from(s, param & ~kQualMask, args[i]) == 0;
+        bool impossible = (args[i].category != kXvalue && class_copy_deleted_by_members(s, pc.a, pc.d) && !copied_from_non_const(s, param & ~kQualMask, args[i])) || class_constructible_from(s, object, args[i]) == 0;
+        // (That is direct-initialization: an explicit constructor may be the one that cannot make it, and is none here.)
+        if (impossible && !of_itself && args[i].category == kLvalue) {
+            const OverloadResult copied = resolve_constructor(s, object, &args[i], 1, true, false);
+            const OverloadResult direct = resolve_constructor(s, object, &args[i], 1, false, false);
+            impossible = copied.kind != Overload::Chosen || direct.kind != Overload::Chosen || (copied.decl == direct.decl && copied.inst == direct.inst) || by_value_copy_impossible(s, copied, &args[i], 1, user);
+        }
         // (A parameter is copy-initialized: not by an explicit copy constructor.)
         if (!impossible && args[i].category == kLvalue) {
             Why why = Why::None;

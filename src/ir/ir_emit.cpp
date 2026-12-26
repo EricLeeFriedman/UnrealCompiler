@@ -1437,11 +1437,18 @@ static bool has_forwarding_constructor_template(Sema* s, const RecordLayout* lay
         // ("T &" or "T &&": the parameter's type is one word that names a template type parameter, and the
         // declarator has a reference.)
         const DeclSyntax* ps = syntax_or_null(s, param);
-        if (ps == nullptr || ps->spec_end != ps->spec_first + 1) continue;
-        u32 named = p->tok_ref.data[ps->spec_first];
+        if (ps == nullptr || ps->spec_end <= ps->spec_first || ps->spec_end > ps->spec_first + 2) continue;
+        // ("const T &&" takes what is moved before the copy does too; "const T &" is not before it.)
+        const bool is_const = ps->spec_end == ps->spec_first + 2;
+        u32 type_at = ps->spec_first;
+        if (is_const) {
+            if (kw_at(s, type_at) == Kw::const_) ++type_at;
+            else if (kw_at(s, type_at + 1) != Kw::const_) continue;
+        }
+        u32 named = p->tok_ref.data[type_at];
         if (named == 0 || p->decls.data[named].kind != DeclKind::TemplateTypeParam) continue;
         for (u32 t = ps->decl_first; t < ps->decl_end; ++t) {
-            if ((!moving && tok_is(s, t, Tok::Amp)) || tok_is(s, t, Tok::AmpAmp)) return true;
+            if ((!moving && !is_const && tok_is(s, t, Tok::Amp)) || tok_is(s, t, Tok::AmpAmp)) return true;
         }
     }
     return false;
@@ -30489,6 +30496,9 @@ i32 lambda_info(Emit* e, u32 lambda) {
                 u32 each = 0;
                 if (closures && !closure_size(e, innermost, &each, &align)) return -1;
                 plain = plain && (!closures || closure_with_objects(m, s, innermost) == nullptr);
+                // (Nor is one that a constructor template takes when it, or the closure, is copied or moved: the template runs.)
+                const RecordLayout* held = plain && canonical_type(s, innermost).kind == TypeKind::Record ? plain_layout(s, innermost & ~kQualMask) : nullptr;
+                plain = plain && (held == nullptr || !holds_forwarding_constructor_template(s, held, 0, true, true, false));
                 ok = (cc.kind == TypeKind::Array ? plain || closures || plain_layout(s, innermost) != nullptr : plain_layout(s, c->type) != nullptr) &&
                      sema_size_align(s, c->type, &bytes, &align, &why);
                 size = static_cast<u32>(bytes);
@@ -37770,7 +37780,10 @@ static Str eh_special(Emit* e, QualType type, u32 kind, Str complete, bool even_
     DeclaredSpecials declared = declared_specials(s, &layout);
     u32 own = better != 0 ? better : declared.decl[kind];
     const u32 own_inst = better != 0 ? better_inst : layout.inst;
-    if (own != 0 && (better != 0 || !declared.defaulted[kind]) && complete.len == 0) {
+    // (One picked before the class's copy and declared "= default", "N(N&)" beside "N(const N&)", is generated as that would be.)
+    const DeclSyntax* picked = better != 0 ? syntax_or_null(s, better) : nullptr;
+    const bool written = better != 0 ? picked == nullptr || !(picked->extra & kSyntaxDefaulted) : !declared.defaulted[kind];
+    if (own != 0 && written && complete.len == 0) {
         u64 at = arena_pos(m->scratch);
         if (!sema_mangle(s, own, own_inst, m->scratch)) {
             fail(e, "a thrown object whose copy or destructor has no mangled name yet");

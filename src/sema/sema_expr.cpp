@@ -10365,8 +10365,19 @@ static void report_deleted_copy(Typer* t, u32 tok, QualType to, const Expr& valu
     if (to == 0 || is_unresolved(s, to) || value.type == 0 || is_unresolved(s, value.type) || value.is_list || value.category != kLvalue) return;
     const Type made = canonical_type(s, to);
     const Type from = canonical_type(s, value.type);
-    if (made.kind != TypeKind::Record || from.kind != TypeKind::Record || made.a != from.a || made.d != from.d) return;
-    if (copy_is_deleted(s, to, value)) sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+    if (made.kind != TypeKind::Record || from.kind != TypeKind::Record) return;
+    if (made.a == from.a && made.d == from.d) {
+        if (copy_is_deleted(s, to, value)) sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+        return;
+    }
+    // ("C c = derived;" where the constructor chosen for it is written deleted.)
+    bool derived = false;
+    Why why = Why::None;
+    if (!is_base_of(s, Entity{made.a, made.d}, Entity{from.a, from.d}, &derived, &why, 0) || !derived) return;
+    const OverloadResult r = resolve_constructor(s, canonical(s, to) & ~kQualMask, &value, 1, true, false);
+    if (r.kind != Overload::Chosen || r.implicit != kImplicitNone || r.decl == 0 || r.decl >= p->decls.count) return;
+    const DeclSyntax* x = syntax_or_null(s, r.decl);
+    if (x != nullptr && (x->extra & kSyntaxDeleted)) sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
 }
 
 // The same of an argument that function `fn` takes by value as its parameter `at`.
@@ -13652,7 +13663,7 @@ bool never_defined_class(Sema* s, QualType type) {
     const Decl& cls = p->decls.data[c.a];
     if (c.d != 0) {
         // ("U<int> u;" of a template that is only declared.)
-        if (instance_of_no_definition(s, c.d) && tag_definition(s, c.a) == 0) return true;
+        if (instance_of_no_definition(s, c.d)) return true;
         // (One a block in a template declares, "Stat<struct Tag>()": nothing outside the block can define it.)
         return cls.kind == DeclKind::Class && !(cls.flags & (kDeclTemplated | kDeclSpecialization)) && p->scopes.data[cls.scope].kind == ScopeKind::Block &&
                !(s->insts.data[c.d].flags & (kInstDependent | kInstRaw)) && tag_definition(s, c.a) == 0;
@@ -14343,6 +14354,21 @@ static bool part_made_of_nothing(Sema* s, const RecordLayout& layout, u32 at, u3
 
 // The elements of the array or the members of the aggregate `type`, made of the initializers from `*item` on, which is left at the first
 // that is not used: all that it needs, where the braces around an aggregate in a list are left out. False where that is not followed.
+// Whether the string literal at `node` has more characters, its null among them, than the array `type` of them holds.
+static bool string_overflows(Sema* s, QualType type, u32 node) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, type);
+    if (p->nodes.data[node].kind != NodeKind::String || c.kind != TypeKind::Array || (c.flags & (kTypeIncomplete | kTypeVariable)) || c.b == 0) return false;
+    const Type element = canonical_type(s, c.a);
+    if (element.kind != TypeKind::Builtin || !builtin_is_integer(element.builtin) || element.builtin == Builtin::Bool) return false;
+    const Expr e = string_type(s, p->nodes.data[node]);
+    if (e.type == 0 || is_unresolved(s, e.type)) return false;
+    const Type lit = type_of(s, e.type);
+    if (lit.kind != TypeKind::Array) return false;
+    const Type lit_element = canonical_type(s, lit.a);
+    return lit_element.kind == TypeKind::Builtin && builtin_size(lit_element.builtin) == builtin_size(element.builtin) && lit.b - 1 >= c.b;
+}
+
 static bool report_invalid_parts(Sema* s, Typer* t, QualType type, u32 list, u32* item, u32 depth) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, type);
@@ -14393,7 +14419,10 @@ static bool report_invalid_parts(Sema* s, Typer* t, QualType type, u32 list, u32
             // (A string fills an array of characters.)
             const Type element = canonical_type(s, pc.a);
             const bool characters = element.kind == TypeKind::Builtin && builtin_is_integer(element.builtin);
-            if (kind == NodeKind::String && characters) continue;
+            if (kind == NodeKind::String && characters) {
+                if (string_overflows(s, part, node)) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::StringTooLong);
+                continue;
+            }
             if (pc.b == 0 || (kind == NodeKind::Paren && characters)) return false;
             *item = node;
             if (!report_invalid_parts(s, t, part, list, item, depth + 1)) return false;
@@ -14427,10 +14456,26 @@ static bool report_invalid_parts(Sema* s, Typer* t, QualType type, u32 list, u32
         }
         report_invalid_scalar(s, t, part, node, false);
     }
+    const u64 reached = at;
     // (What they do not reach is made of nothing.)
     bool made = c.kind != TypeKind::Array || unbounded || at >= count || made_of_nothing(s, c.a, depth);
     for (; c.kind == TypeKind::Record && !(layout.flags & kLayoutUnion) && made && at < count; ++at) made = part_made_of_nothing(s, layout, static_cast<u32>(at), depth);
     if (!made) sema_report(s, p->nodes.data[list].tok, DiagSeverity::Error, DiagCode::NoMatchingConstructor);
+    // ("HE h = {1};" leaves members to be made from nothing: not by a constructor that is deleted, private or explicit.)
+    if (*item == 0 && c.kind == TypeKind::Record && !(layout.flags & kLayoutUnion)) {
+        for (at = reached < layout.base_count ? layout.base_count : reached; made && at < count; ++at) {
+            const u32 member = s->field_decls.data[layout.first_field + at - layout.base_count];
+            const Decl& field = p->decls.data[member];
+            if (field.kind != DeclKind::Field || field.name == 0 || field.init != 0) continue;
+            const QualType part = aggregate_part_type(s, layout, static_cast<u32>(at));
+            if (part == 0 || is_unresolved(s, part) || canonical_type(s, part).kind != TypeKind::Record) continue;
+            const OverloadResult r = constructor_for(t, part, 0, false, 0);
+            const u32 tok = p->nodes.data[list].tok;
+            report_deleted_constructor(s, t, tok, r);
+            report_private_constructor(s, t, tok, part, r);
+            report_explicit_constructor(s, t, list, r);
+        }
+    }
     return true;
 }
 
@@ -14444,11 +14489,23 @@ static void report_invalid_list(Sema* s, Typer* t, QualType type, u32 list, u32 
     if (first == 0) {
         u32 none = 0;
         const TypeKind made = canonical_type(s, type).kind;
+        // ("T x{};" of a class that is no aggregate, whose default constructor is deleted.)
+        if (depth == 0 && made == TypeKind::Record && class_not_aggregate(s, type) && std_list_element(s, type) == 0) {
+            report_deleted_constructor(s, t, p->nodes.data[list].tok, constructor_for(t, type, 0, false, 0));
+        }
         if ((made == TypeKind::Record && std_list_element(s, type) == 0) || made == TypeKind::Array) report_invalid_parts(s, t, type, list, &none, depth);
         return;
     }
     const Type c = canonical_type(s, type);
     const NodeKind kind = p->nodes.data[first].kind;
+    // ("T x{1};" of a class with a virtual function or base, and only the constructors the language gives.)
+    if (c.kind == TypeKind::Record && depth == 0 && kind == NodeKind::Number && class_not_aggregate(s, type) && std_list_element(s, type) == 0) {
+        Why why = Why::None;
+        const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+        if (layout != nullptr && !(layout->flags & kLayoutUserCtor) && ((layout->flags & kLayoutPolymorphic) || layout->vbase_count != 0) && layout->base_count <= layout->vbase_count) {
+            return sema_report(s, p->nodes.data[first].tok, DiagSeverity::Error, DiagCode::NoMatchingConstructor);
+        }
+    }
     // ("T b{a};" of an aggregate from one of itself is a copy, which report_deleted_copy judges, and not its first member's value.)
     if (c.kind == TypeKind::Record && p->nodes.data[first].next == 0 && kind != NodeKind::InitList && kind != NodeKind::Designator && kind != NodeKind::Pack) {
         const Expr value = type_expr(t, first, 0);
@@ -14470,6 +14527,7 @@ static void report_invalid_list(Sema* s, Typer* t, QualType type, u32 list, u32 
             // (The characters of an array, which is all it takes.)
             const Type element = canonical_type(s, c.a);
             const u32 more = p->nodes.data[first].next;
+            if (string_overflows(s, type, first)) sema_report(s, p->nodes.data[first].tok, DiagSeverity::Error, DiagCode::StringTooLong);
             if (kind == NodeKind::String && element.kind == TypeKind::Builtin && more != 0 && p->nodes.data[more].kind != NodeKind::Pack && p->nodes.data[more].kind != NodeKind::Designator) {
                 sema_report(s, p->nodes.data[more].tok, DiagSeverity::Error, DiagCode::TooManyInitializers);
             }
@@ -28571,6 +28629,12 @@ static void check_global_initializer(Sema* s, u32 decl) {
         QualType nty = decl_type(s, decl, 0);
         if (!nt.in_template && nty != 0 && !is_unresolved(s, nty)) {
             report_invalid_list(s, &nt, nty, d.init, 0);
+            // ("C g{c};" at namespace scope: a copy.)
+            const u32 only = p->nodes.data[d.init].first;
+            if (d.kind == DeclKind::Var && only != 0 && p->nodes.data[only].next == 0 && p->nodes.data[only].kind != NodeKind::InitList && p->nodes.data[only].kind != NodeKind::Designator &&
+                p->nodes.data[only].kind != NodeKind::Pack && canonical_type(s, nty).kind == TypeKind::Record && canonical_type(s, nty).d == 0 && std_list_element(s, nty) == 0) {
+                report_deleted_copy(&nt, d.tok, nty, type_expr(&nt, only, 0));
+            }
             if (canonical_type(s, nty).kind == TypeKind::RValueRef) report_invalid_conversion(s, &nt, nty, d.init, true);
             nty = canonical(s, made_for(s, nty)) & ~kQualMask;
             if (d.kind == DeclKind::Var && !p->lang_c && canonical_type(s, nty).kind == TypeKind::Record && !plain_aggregate(s, nty) && std_list_element(s, nty) == 0) {
@@ -28594,7 +28658,10 @@ static void check_global_initializer(Sema* s, u32 decl) {
         if (canonical_type(s, type).kind == TypeKind::RValueRef && only != 0 && p->nodes.data[only].next == 0) return report_invalid_conversion(s, &t, type, only, true);
         if (canonical_type(s, type).kind != TypeKind::Record) return report_several_values(s, &t, type, only);
         OverloadResult r = constructor_for(&t, type, d.init, true, 0);
-        report_no_constructor(s, &t, d.tok, r);
+        // ("C g(c);" at namespace scope: a copy.)
+        const bool copy = d.kind == DeclKind::Var && only != 0 && p->nodes.data[only].kind != NodeKind::InitList && said_as_deleted_copy(&t, type, only);
+        if (copy) report_deleted_copy(&t, d.tok, type, type_expr(&t, only, 0));
+        else report_no_constructor(s, &t, d.tok, r);
         report_ambiguous_constructor(s, &t, d.tok, r);
         report_deleted_constructor(s, &t, d.tok, r);
         report_private_constructor(s, &t, d.tok, type, r);
@@ -28608,8 +28675,10 @@ static void check_global_initializer(Sema* s, u32 decl) {
             report_invalid_initialization(s, &t, decl, type);
             // ("S g = a;" at namespace scope: a copy.)
             // (Not "Foo g = a;" of a class template, whose arguments are deduced and may make another class.)
-            if (d.kind == DeclKind::Var && canonical_type(s, type).kind == TypeKind::Record && k != NodeKind::InitList && (canonical_type(s, type).d == 0 || tok_is(s, d.tok - 1, Tok::Greater))) {
-                report_deleted_copy(&t, d.tok, type, type_expr(&t, d.init, 0));
+            if ((d.kind == DeclKind::Var || d.kind == DeclKind::Field) && canonical_type(s, type).kind == TypeKind::Record && k != NodeKind::InitList &&
+                (canonical_type(s, type).d == 0 || tok_is(s, d.tok - 1, Tok::Greater))) {
+                const u32 only = k != NodeKind::ParenInit ? d.init : p->nodes.data[d.init].first != 0 && p->nodes.data[p->nodes.data[d.init].first].next == 0 ? p->nodes.data[d.init].first : 0;
+                if (only != 0 && p->nodes.data[only].kind != NodeKind::InitList) report_deleted_copy(&t, d.tok, type, type_expr(&t, only, 0));
             }
         }
     }
@@ -28656,6 +28725,31 @@ static void check_auto_from_list(Sema* s, u32 decl) {
 
 // The "return e;" statements of a function (not of a lambda in it), each value checked against the function's
 // return type where it is a number, a pointer or a reference: see report_invalid_conversion.
+// The copy "return x;" makes of an object of the class returned: of anything but a local or a parameter, which
+// is moved from; a const one is moved from only by a constructor that takes it so, and a static one not at all.
+static void report_returned_copy(Typer* t, u32 tok, QualType type, u32 value_node) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (canonical_type(s, type).kind != TypeKind::Record || p->nodes.data[value_node].kind == NodeKind::InitList) return;
+    u32 at = value_node;
+    while (p->nodes.data[at].kind == NodeKind::Paren && p->nodes.data[at].first != 0) at = p->nodes.data[at].first;
+    const u32 decl = p->nodes.data[at].kind == NodeKind::Name ? p->nodes.data[at].ref : 0;
+    const bool local = may_be_moved_out(s, value_node) && !(decl != 0 && (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_)));
+    Expr value = type_expr(t, value_node, 0);
+    if (value.type == 0 || is_unresolved(s, value.type) || value.category != kLvalue || ((canonical(s, value.type) ^ canonical(s, type)) & ~kQualMask) != 0) return;
+    if (local) {
+        if (!(qt_quals(canonical(s, value.type)) & kQualConst)) return;
+        Expr moved = value;
+        moved.category = kXvalue;
+        const OverloadResult r = resolve_constructor(s, canonical(s, type) & ~kQualMask, &moved, 1, true, false);
+        if (r.kind != Overload::Chosen || r.implicit != kImplicitNone || r.decl == 0 || r.decl >= p->decls.count) return;
+        const DeclSyntax* x = syntax_or_null(s, r.decl);
+        if (x == nullptr || !(x->extra & kSyntaxDeleted)) return;
+        return sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+    }
+    report_deleted_copy(t, tok, type, value);
+}
+
 static void check_return_values(Sema* s, Typer* t, QualType type, u32 node, u32 depth) {
     const Parser* p = s->p;
     for (; node != 0; node = p->nodes.data[node].next) {
@@ -28667,12 +28761,7 @@ static void check_return_values(Sema* s, Typer* t, QualType type, u32 node, u32 
                     report_made_by_list(t, type, n.first, false);
                     if (canonical_type(s, type).kind == TypeKind::Record && p->nodes.data[n.first].kind != NodeKind::InitList) report_class_not_made(t, type, n.first, type_expr(t, n.first, 0), true);
                     // ("return Member;", "return *x;" and "return reference;" copy, where "return Local;" moves.)
-                    if (canonical_type(s, type).kind == TypeKind::Record && p->nodes.data[n.first].kind != NodeKind::InitList && !may_be_moved_out(s, n.first)) {
-                        const Expr value = type_expr(t, n.first, 0);
-                        if (value.type != 0 && !is_unresolved(s, value.type) && value.category == kLvalue && ((canonical(s, value.type) ^ canonical(s, type)) & ~kQualMask) == 0) {
-                            report_deleted_copy(t, n.tok, type, value);
-                        }
-                    }
+                    report_returned_copy(t, n.tok, type, n.first);
                 }
                 continue;
             case NodeKind::Body: case NodeKind::Compound: case NodeKind::If: case NodeKind::Switch: case NodeKind::While: case NodeKind::Do:
@@ -29052,6 +29141,8 @@ static void report_captures(Typer* t, u32 lambda) {
                 bool wrong = false;
                 for (u32 i = 0; i < count; ++i) wrong = wrong || seen[i] == word.ident;
                 if (count < 32) seen[count++] = word.ident;
+                // (An init-capture's own "[x = y]" copies y.)
+                if (!amp && next == name + 3 && tok_is(s, name + 1, Tok::Equal) && tok_at(s, name + 2).kind == Tok::Identifier) report_copy_captured(t, name + 2, p->tok_ref.data[name + 2]);
                 if (simple) {
                     wrong = wrong || (by_default == Tok::Amp && amp) || (by_default == Tok::Equal && !amp);
                     const u32 decl = p->tok_ref.data[name];
@@ -29147,7 +29238,13 @@ static void check_conditions(Sema* s, Typer* t, u32 node, u32 depth) {
             }
             case NodeKind::Body: case NodeKind::Compound: case NodeKind::RangeFor: case NodeKind::Label: case NodeKind::Case:
             case NodeKind::Default: case NodeKind::Try: case NodeKind::Handler: case NodeKind::SehTry: case NodeKind::SehExcept: case NodeKind::SehFinally: break;
-            default: continue;
+            default: {
+                // ("[p]{};" as a statement of its own: its captures are judged like any other's.)
+                u32 at = node;
+                while (p->nodes.data[at].kind == NodeKind::Paren && p->nodes.data[at].first != 0) at = p->nodes.data[at].first;
+                if (p->nodes.data[at].kind == NodeKind::Lambda) type_expr(t, at, 0);
+                continue;
+            }
         }
         if (n.kind == NodeKind::RangeFor) report_range_element(t, node);
         if (depth < 100) check_conditions(s, t, n.first, depth + 1);
@@ -29166,6 +29263,25 @@ static void check_function_conditions(Sema* s, u32 decl) {
     check_conditions(s, &t, d.init, 0);
 }
 
+static void report_returned_copies(Typer* t, QualType type, u32 node, u32 depth) {
+    const Parser* p = t->s->p;
+    for (; node != 0; node = p->nodes.data[node].next) {
+        const Node& n = p->nodes.data[node];
+        switch (n.kind) {
+            case NodeKind::Return:
+                if (n.first != 0 && p->nodes.data[n.first].next == 0) report_returned_copy(t, n.tok, type, n.first);
+                continue;
+            case NodeKind::Body: case NodeKind::Compound: case NodeKind::If: case NodeKind::Switch: case NodeKind::While: case NodeKind::Do:
+            case NodeKind::For: case NodeKind::RangeFor: case NodeKind::Label: case NodeKind::Case: case NodeKind::Default: case NodeKind::Try:
+            case NodeKind::Handler:
+                if (n.kind == NodeKind::If && n.op != 0) continue;
+                if (depth < 100) report_returned_copies(t, type, n.first, depth + 1);
+                break;
+            default: continue;
+        }
+    }
+}
+
 static void check_returns(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -29180,6 +29296,8 @@ static void check_returns(Sema* s, u32 decl) {
         typer_begin_body(s, &body, decl);
         QualType first = 0;
         if (!body.in_template) report_return_types(s, &body, d.init, &first, 0);
+        // ("auto f(C& a) { return a; }" copies.)
+        if (!body.in_template && first != 0 && !is_unresolved(s, first) && canonical_type(s, first).kind == TypeKind::Record) report_returned_copies(&body, first, d.init, 0);
         return;
     }
     QualType ft = decl_type(s, decl, 0);
@@ -29555,7 +29673,14 @@ static bool only_out_of_reach(Sema* s, u32 ident, u32 scope) {
     const Parser* p = s->p;
     for (u32 steps = 0; scope != 0 && steps < 64; ++steps) {
         const Scope& sc = p->scopes.data[scope];
-        if (sc.kind == ScopeKind::Class || (sc.kind == ScopeKind::Namespace && sc.owner != 0 && sc.owner != p->global_decl)) return false;
+        if (sc.kind == ScopeKind::Namespace && sc.owner != 0 && sc.owner != p->global_decl) return false;
+        if (sc.kind == ScopeKind::Class) {
+            // (A class with bases may have the name from one of them.)
+            const BaseSpec* bases = nullptr;
+            u32 base_count = 0;
+            Why why = Why::None;
+            if (sc.owner == 0 || !class_bases(s, sc.owner, 0, &bases, &base_count, &why) || base_count != 0) return false;
+        }
         scope = sc.lexical != 0 ? sc.lexical : sc.parent;
     }
     bool found = false;
@@ -29604,18 +29729,7 @@ static void check_string_fits(Sema* s, u32 decl) {
     if (p->nodes.data[init].kind != NodeKind::String) return;
     QualType type = decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type)) return;
-    const Type c = canonical_type(s, type);
-    if (c.kind != TypeKind::Array || (c.flags & (kTypeIncomplete | kTypeVariable))) return;
-    const Type element = canonical_type(s, c.a);
-    if (element.kind != TypeKind::Builtin || !builtin_is_integer(element.builtin) || element.builtin == Builtin::Bool) return;
-    Expr e = string_type(s, p->nodes.data[init]);
-    if (e.type == 0 || is_unresolved(s, e.type)) return;
-    const Type lit = type_of(s, e.type);
-    if (lit.kind != TypeKind::Array) return;
-    const Type lit_element = canonical_type(s, lit.a);
-    if (lit_element.kind != TypeKind::Builtin || builtin_size(lit_element.builtin) != builtin_size(element.builtin)) return;
-    u64 chars = lit.b - 1;
-    if (chars >= c.b) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StringTooLong);
+    if (string_overflows(s, type, init)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StringTooLong);
 }
 
 // "double operator+(double, double);": an operator function of a namespace needs a parameter that is a class or an enumeration.
@@ -30180,13 +30294,21 @@ static void check_missing_noexcept(Sema* s, u32 decl) {
 static void check_member_value(Sema* s, u32 constructor, const Node& n) {
     const Parser* p = s->p;
     const Decl& field = p->decls.data[n.ref];
-    if (p->lang_c || n.first == 0 || p->nodes.data[n.first].kind == NodeKind::Pack || !tok_is(s, n.extra, Tok::LParen) ||
-        decl_is_dependent(s, n.ref) || (field.flags & (kDeclTemplated | kDeclPack))) return;
+    if (p->lang_c || n.first == 0 || p->nodes.data[n.first].kind == NodeKind::Pack || decl_is_dependent(s, n.ref) || (field.flags & (kDeclTemplated | kDeclPack))) return;
     const QualType type = decl_type(s, n.ref, 0);
     if (type == 0 || is_unresolved(s, type)) return;
     Typer t = {};
     typer_begin(s, &t, constructor);
     if (t.in_template) return;
+    if (!tok_is(s, n.extra, Tok::LParen)) {
+        // ("c{x}" of a class without list constructors: a copy of x.)
+        const u32 item = p->nodes.data[n.first].kind == NodeKind::InitList ? p->nodes.data[n.first].first : n.first;
+        if (item != 0 && p->nodes.data[item].next == 0 && p->nodes.data[item].kind != NodeKind::InitList && p->nodes.data[item].kind != NodeKind::Designator &&
+            canonical_type(s, type).kind == TypeKind::Record && std_list_element(s, type) == 0) {
+            report_deleted_copy(&t, n.tok, type, type_expr(&t, item, 0));
+        }
+        return;
+    }
     if (p->nodes.data[n.first].next != 0) return report_several_values(s, &t, type, n.first);
     report_invalid_conversion(s, &t, type, n.first, true);
     // ("c(x)" from a "const C&" of a class that cannot be copied.)
@@ -30259,7 +30381,16 @@ static void check_member_initializers(Sema* s, u32 decl) {
             continue;
         }
         // (Nothing found: no member and no base. Found, but a variable or a function: not one either.)
-        if (n.ref != 0 && p->decls.data[n.ref].kind != DeclKind::Var && p->decls.data[n.ref].kind != DeclKind::Function) continue;
+        if (n.ref != 0 && p->decls.data[n.ref].kind != DeclKind::Var && p->decls.data[n.ref].kind != DeclKind::Function) {
+            // ("C(x)" for a base C that cannot be copied.)
+            if (n.first != 0 && p->nodes.data[n.first].next == 0 && p->nodes.data[n.first].kind != NodeKind::InitList && p->nodes.data[n.first].kind != NodeKind::Pack && tok_is(s, n.extra, Tok::LParen)) {
+                Typer t = {};
+                typer_begin(s, &t, decl);
+                const QualType base = read_type_id(s, n.tok, n.extra, Env{0, decl});
+                if (!t.in_template && base != 0 && !is_unresolved(s, base) && canonical_type(s, base).kind == TypeKind::Record) report_deleted_copy(&t, n.tok, base, type_expr(&t, n.first, 0));
+            }
+            continue;
+        }
         const PpToken& word = tok_at(s, n.tok);
         if (word.kind != Tok::Identifier || word.reserved != 0) continue;
         Str text = ident_text(s, word.ident);
@@ -30418,7 +30549,7 @@ static void check_parts_made(Sema* s, u32 decl) {
         // ("member{t}": from the list in its braces; "member({t})" gives a constructor one.)
         const bool braces = init.first != 0 && p->nodes.data[init.first].kind == NodeKind::InitList && p->nodes.data[init.first].next == 0 && !tok_is(s, p->nodes.data[init.first].tok - 1, Tok::LParen);
         const OverloadResult r = constructor_for(&t, canonical(s, made) & ~kQualMask, braces ? init.first : child, true, 0);
-        report_no_constructor(s, &t, init.tok, r);
+        if (!(init.first != 0 && said_as_deleted_copy(&t, made, init.first))) report_no_constructor(s, &t, init.tok, r);
         report_constructor_base(s, &t, init.tok, r);
     }
     const Entity self = {cls, 0};

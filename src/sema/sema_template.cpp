@@ -9420,11 +9420,11 @@ u32 enum_definition_in(Sema* s, u32 decl, u32 inst) {
     return general != 0 || found == 0 ? general : decl;
 }
 
-bool instance_of_no_definition(const Sema* s, u32 inst) {
+bool instance_of_no_definition(Sema* s, u32 inst) {
     const Inst& in = s->insts.data[inst];
     if ((in.flags & (kInstDependent | kInstRaw)) || in.tmpl == 0 || s->p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate) return false;
     const TemplateInfo* ti = info_or_null(s, in.tmpl);
-    return ti != nullptr && ti->definition == 0 && ti->first_spec == 0;
+    return ti != nullptr && ti->definition == 0 && ti->first_spec == 0 && tag_definition(s, s->p->decls.data[in.tmpl].target) == 0;
 }
 
 bool class_pattern(Sema* s, u32 decl, u32 inst, u32* def, u32* member_inst, Why* why) {

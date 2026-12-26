@@ -8627,10 +8627,10 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
                 sema_report(s, p->nodes.data[callee].tok, DiagSeverity::Error, told == Surrogates::Tied ? DiagCode::AmbiguousCall : DiagCode::NoMatchingFunction);
             }
             if (t->judging && !any_list) {
-                // (Judged: nor is it a call where two fit equally well, where the one to a function is explicit, or where the code
+                // (Judged: nor is it a call where two fit equally well or none does, where the one to a function is explicit, or where the code
                 // has no access to it.)
                 Expr implicit = {};
-                if (tied || (by_conversion == 1 && class_scalar_conversion(s, object, false, &implicit) == 0)) {
+                if (told != Surrogates::Unknown || (by_conversion == 1 && class_scalar_conversion(s, object, false, &implicit) == 0)) {
                     t->invalid = true;
                     return unknown();
                 }
@@ -22199,8 +22199,6 @@ static int function_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
 
 bool function_never_throws(Sema* s, u32 fn, u32 inst) { return function_throws(s, fn, inst, 0) == 0; }
 
-// Whether evaluating the expression at `node`, typed by `t`, may throw: 0 if it certainly does
-// not, 1 if it certainly may (something in it may throw and is evaluated), -1 if not told.
 // Whether making the parameters of operator function `fn`, which binary operator `node` calls, from its operands may throw: 1 if it
 // may, 0 if not, -1 if that is not told.
 static int operands_made_throw(Typer* t, u32 node, u32 fn, u32 inst) {
@@ -22231,6 +22229,8 @@ static int operands_made_throw(Typer* t, u32 node, u32 fn, u32 inst) {
     return result;
 }
 
+// Whether evaluating the expression at `node`, typed by `t`, may throw: 0 if it certainly does
+// not, 1 if it certainly may (something in it may throw and is evaluated), -1 if not told.
 static int expression_throws(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;

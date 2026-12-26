@@ -23,3 +23,7 @@ constexpr int vc = fc();  // error
 struct T { int* p; constexpr T(int v) : p(new int(v)) {} constexpr ~T() { delete p; } constexpr int get() const { return *p; } };
 static_assert(T(5).get() == 5);
 constexpr int w = T(6).get();
+struct W { int* p; constexpr W() : p(new int(1)) {} constexpr ~W() { delete p; } };
+constexpr W kept;  // error
+struct F { int v; constexpr F() : v(0) { int* p = new int(1); v = *p; delete p; } };
+constexpr F freed;

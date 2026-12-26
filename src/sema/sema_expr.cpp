@@ -68,23 +68,58 @@ static bool ellipsis_follows(Sema* s, u32 tok, u32 end) {
     return false;
 }
 
-// Whether the lambda at `node` names a pack that an expansion around it steps: not only in
-// expansions of its own, "[](auto b) { int x[] = {(a + b)...}; }" of an outer "a".
-bool lambda_names_unexpanded_pack(Sema* s, u32 node) {
+// The packs the lambda at `node` names that an expansion around it steps: not those it names only
+// in expansions of its own, "[](auto b) { int x[] = {(a + b)...}; }" of an outer "a". The token of
+// each name, up to `cap` of them; how many.
+static u32 unexpanded_pack_names(Sema* s, u32 node, u32* toks, u32 cap) {
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
-    if (n.last == 0) return false;
+    if (n.last == 0) return 0;
     u32 open = p->nodes.data[n.last].tok;
     u32 end = open != 0 && tok_is(s, open, Tok::LBrace) ? skip_group(s, open, p->toks.count) : 0;
-    for (u32 tok = n.tok; tok < end; ++tok) {
+    u32 found = 0;
+    for (u32 tok = n.tok; tok < end && found < cap; ++tok) {
         u32 ref = p->tok_ref.data[tok];
         if (ref == 0 || !(p->decls.data[ref].flags & kDeclPack) || stepped_within(s, n.last, tok, 0)) continue;
         // (A local's initializer is not under the body's Node, "int x[] = {(a + b)...};".)
         if (sizeof_pack_operand(s, tok) || ellipsis_follows(s, tok, end)) continue;
         DeclKind kind = p->decls.data[ref].kind;
-        if (kind == DeclKind::Param || kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam) return true;
+        if (kind == DeclKind::Param || kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam) toks[found++] = tok;
     }
-    return false;
+    return found;
+}
+
+bool lambda_names_unexpanded_pack(Sema* s, u32 node) {
+    u32 tok = 0;
+    return unexpanded_pack_names(s, node, &tok, 1) != 0;
+}
+
+u32 element_packs_begin(Sema* s, u32 node, Env env, u32 index) {
+    if (env.inst == 0) return 0;
+    u32 toks[8] = {};
+    const u32 named = unexpanded_pack_names(s, node, toks, 8);
+    u32 packs[8] = {};
+    u32 found = 0;
+    for (u32 i = 0; i < named; ++i) {
+        u32 one[8] = {};
+        u32 ones = 0;
+        u32 count = 0;
+        if (!find_packs(s, toks[i], toks[i] + 1, env, one, 8, &ones, &count) || index >= count) continue;
+        for (u32 k = 0; k < ones; ++k) {
+            bool seen = false;
+            for (u32 j = 0; j < found; ++j) seen = seen || packs[j] == one[k];
+            if (!seen && found < 8) packs[found++] = one[k];
+        }
+    }
+    // (Those the expansion binds already, where it is being typed or generated, stay.)
+    u32 kept = 0;
+    for (u32 i = 0; i < found; ++i) {
+        bool bound = false;
+        for (u32 k = 0; k < s->pack_subs.count && !bound; ++k) bound = s->pack_subs.data[k].param == packs[i] && s->pack_subs.data[k].arg.kind != ArgKind::Pack;
+        if (!bound) packs[kept++] = packs[i];
+    }
+    if (kept != 0) pack_begin(s, packs, kept, env, index);
+    return kept;
 }
 
 namespace {
@@ -3992,7 +4027,7 @@ static bool closure_constraints_refuse(Sema* s, u32 lambda, u32 clause, Env env,
 // `bound`: for a lambda with "auto" parameters, the types its parameters have in one call
 // (`bound_count` of them, fewer than n.op for a pack given no arguments): the result for that
 // call, with `t` the typer where the lambda is written.
-QualType closure_result(Typer* t, u32 lambda, const QualType* bound = nullptr, u32 bound_count = 0) {
+static QualType closure_result_typed(Typer* t, u32 lambda, const QualType* bound, u32 bound_count) {
     Sema* s = t->s;
     const Parser* p = s->p;
     const Node n = p->nodes.data[lambda];
@@ -4196,6 +4231,14 @@ QualType closure_result(Typer* t, u32 lambda, const QualType* bound = nullptr, u
     // (Not kept where the limit on judged operands cut it short: asked again.)
     if (result == 0 && cut_short(s, cuts)) s->closure_results.remove(key);
     else s->closure_results.put(key, result);
+    return result;
+}
+
+QualType closure_result(Typer* t, u32 lambda, const QualType* bound = nullptr, u32 bound_count = 0) {
+    // (One of "pattern..." typed where the expansion is not: the template's packs are its element's.)
+    const u32 element = t->pack_at != 0 ? element_packs_begin(t->s, lambda, t->env, t->pack_at - 1) : 0;
+    const QualType result = closure_result_typed(t, lambda, bound, bound_count);
+    if (element != 0) pack_end(t->s, element);
     return result;
 }
 
@@ -4409,6 +4452,23 @@ bool body_pack_use(Typer* t, u32 pack_node, PackUse* out) {
     return pack_use_between(t, first_token(p, n.first, 0), n.tok, out, &inner);
 }
 
+// The packs a fold's operand from `first` to `end` steps: not those an expansion written in it
+// expands itself, "([a](auto... b) { return (b + ...) + a; }(1, 2) + ...)".
+static bool fold_pack_use(Typer* t, u32 fold_node, u32 first, u32 end, PackUse* out) {
+    InnerExpansions inner = {};
+    inner_expansions(t->s, fold_node, &inner, 0);
+    template_argument_expansions(t->s, first, end, &inner);
+    if (inner.overflow) return false;
+    u32 kept = 0;  // (those in the operand asked about)
+    for (u32 i = 0; i < inner.count; ++i) {
+        if (inner.first[i] < first || inner.end[i] > end) continue;
+        inner.first[kept] = inner.first[i];
+        inner.end[kept++] = inner.end[i];
+    }
+    inner.count = kept;
+    return pack_use_between(t, first, end, out, &inner);
+}
+
 bool body_fold_use(Typer* t, u32 fold_node, FoldUse* out) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -4420,12 +4480,12 @@ bool body_fold_use(Typer* t, u32 fold_node, FoldUse* out) {
     if (n.first == n.last) {
         out->pattern = n.first;
         out->left = tok_is(s, n.tok + 1, Tok::Ellipsis);
-        return pack_use_between(t, n.tok + 1, close, &out->use, nullptr);
+        return fold_pack_use(t, fold_node, n.tok + 1, close, &out->use);
     }
     // Two operands: the one that names a pack is the pattern.
     u32 second = first_token(p, n.last, 0);
     if (second <= n.tok + 1 || second >= close) return false;
-    if (pack_use_between(t, n.tok + 1, second, &out->use, nullptr)) {
+    if (fold_pack_use(t, fold_node, n.tok + 1, second, &out->use)) {
         out->pattern = n.first;
         out->first = n.last;
         return true;
@@ -4433,7 +4493,7 @@ bool body_fold_use(Typer* t, u32 fold_node, FoldUse* out) {
     out->pattern = n.last;
     out->first = n.first;
     out->left = true;
-    return pack_use_between(t, second, close, &out->use, nullptr);
+    return fold_pack_use(t, fold_node, second, close, &out->use);
 }
 
 // Whether the name at `tok` is a "sizeof...(a)"'s, which an expansion does not step through.
@@ -25905,6 +25965,21 @@ static bool lambda_pack_types(Sema* s, u32 param, Env env, QualType* out, u32 ca
     return true;
 }
 
+// The type of a lambda's parameter that names a template parameter pack outside any "..." of its
+// own, where the pack stands for element `index`; 0 if it names none, or that is not made.
+static QualType element_param_type(Sema* s, u32 param, Env env, u32 index) {
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    if (sx == nullptr || env.inst == 0) return 0;
+    u32 packs[8] = {};
+    u32 found = 0;
+    u32 count = 0;
+    if (!find_packs(s, sx->spec_first, sx->decl_end, env, packs, 8, &found, &count) || found == 0 || index >= count) return 0;
+    pack_begin(s, packs, found, env, index);
+    QualType type = decl_type_fresh(s, param, env.inst);
+    pack_end(s, found);
+    return type != 0 && !is_unresolved(s, type) ? type : 0;
+}
+
 // The Typer for the lambda of `closure`, as it is where the lambda is written. *here: it is written directly in the one `t` is typing,
 // and typed with that one's parameters as this call of it has them ("[&](auto&&... V) { return [&](auto&&... W) {...}(V...); }").
 static bool closure_typer(const Typer* t, QualType closure, Typer* there, bool* here) {
@@ -25914,7 +25989,10 @@ static bool closure_typer(const Typer* t, QualType closure, Typer* there, bool* 
             static_cast<u32>(*site & 0xFFFFFFFFu) == t->function;
     if (!*here) return closure_site(s, there, closure);
     *there = *t;
-    there->pack_at = 0;
+    // (One of "pattern..." that names the pack stays at its element, "[a]{ return [a] { return a; }(); }...".)
+    const Type c = canonical_type(s, closure);
+    const u32 pack_at = c.b != 0 ? s->closure_bind_list.data[c.b - 1].pack_at : 0;
+    there->pack_at = pack_at != 0 && lambda_names_unexpanded_pack(s, s->closure_bind_list.data[c.b - 1].lambda) ? pack_at : 0;
     return true;
 }
 
@@ -26026,6 +26104,13 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
             if (bound != 0 && !is_unresolved(s, bound)) {
                 type = bound;
                 generic = true;  // (given to closure_result, which reads none of them so)
+            }
+        }
+        if ((type == 0 || is_unresolved(s, type)) && there.pack_at != 0) {
+            // ("[](T t) {...}(u)..." of a template's pack T: T is the element's where the lambda is.)
+            if (QualType bound = element_param_type(s, param, there.env, there.pack_at - 1)) {
+                type = bound;
+                generic = true;  // (a class for each element: each its own result)
             }
         }
         if ((type == 0 || is_unresolved(s, type)) && count != 0 && names_earlier_param(s, c.a, param)) {
@@ -27096,7 +27181,8 @@ QualType body_lambda_local_type(Typer* t, u32 decl) {
         // (Or values given for its own template parameters, "Model<F> M;".)
         for (u32 i = 0; i < t->own_value_count && !names; ++i) names = t->own_values[i] == ref;
     }
-    if (!names) return 0;
+    // (Or a template's pack, in "pattern...": "T v = t;" is the element's.)
+    if (!names) return t->pack_at != 0 ? pack_element_local_type(t, decl) : 0;
     u32 pushed = bind_auto_subs(t);
     // ("A<sizeof(e)> x;" of an "auto e = d;": typed in this typer, as the body is.)
     const Typer* outer = s->emit_typer;

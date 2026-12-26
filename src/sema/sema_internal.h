@@ -307,6 +307,9 @@ bool find_base_packs(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u3
 // Makes element `index` of each of those packs what the pack's name stands for, until pack_end.
 void pack_begin(Sema* s, const u32* packs, u32 found, Env env, u32 index);
 void pack_end(Sema* s, u32 found);
+// For a lambda written in "pattern..." whose body is generated later, where the expansion is not:
+// binds the template packs it names to element `index` of them. How many, for pack_end.
+u32 element_packs_begin(Sema* s, u32 lambda, Env env, u32 index);
 // Whether each of `packs` is bound to arguments that end with another pack's expansion, "X..." given to an alias's "A...", and to as many
 // before it (*leading). forwarded_begin then has each stand for that expansion's pattern, until pack_end.
 bool packs_forwarded(Sema* s, const u32* packs, u32 found, Env env, u32* leading);

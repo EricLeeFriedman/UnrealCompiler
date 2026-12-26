@@ -30037,7 +30037,7 @@ static void capture_given(Emit* e, u32 lambda, u32 fn, u32 inst, u32 param, u32 
                 capture_constructed(e, lambda, s->type_lists.data[ft.b + at], arg, false, first, depth);
                 continue;
             }
-            if (!binds_constant(e, lambda, s->type_lists.data[ft.b + at], arg)) continue;
+            if (!binds_constant(e, lambda, s->type_lists.data[ft.b + at], arg) || binds_temporary(e, lambda, s->type_lists.data[ft.b + at], arg)) continue;
         } else if (fn == 0 && taken_by_value(e, lambda, callee, at, &value)) {
             // (An object made from it, "Any(const int&)", may take it by reference.)
             capture_constructed(e, lambda, value, arg, false, first, depth);
@@ -31971,6 +31971,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         e->inst = info.inst;
         e->initializers = 0;
     }
+    u32 element_packs = 0;
     if (!placed) {
         fail(e, "a lambda with auto parameters written where that is not followed");
     } else if (e->typer.lambda_count == kMaxLambdaDepth) {
@@ -31979,6 +31980,8 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         e->typer.lambdas[e->typer.lambda_count++] = info.node;
         e->typer.lambda_generated = info.node;
         e->typer.lambda_returns = ft.a;
+        // (One of "pattern..." generated at its calls: the template's packs stand for its element.)
+        element_packs = info.remote && e->typer.pack_at != 0 ? element_packs_begin(s, info.node, e->typer.env, e->typer.pack_at - 1) : 0;
         e->this_class = info.this_offset != kNoThis ? info.this_class : 0;
         e->result = ft.a;
         if (ft.a != 0 && !is_unresolved(s, ft.a)) {
@@ -32281,6 +32284,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         put(e->out, str_lit("}\n\n"));
         put_needed_features(e);
     }
+    if (element_packs != 0) pack_end(s, element_packs);
     if (e->eh_begun) eh_give_back(e);
     bool ok = e->why == nullptr;
     if (!ok) {

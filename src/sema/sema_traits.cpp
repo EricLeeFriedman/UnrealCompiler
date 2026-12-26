@@ -1233,6 +1233,13 @@ static i64 unique_bits(Sema* s, QualType type, Why* why, u32 depth, bool any_cop
                 case Builtin::Int128: case Builtin::UInt128: return 128;
                 case Builtin::Float16: case Builtin::Float: case Builtin::Double: case Builtin::LongDouble: case Builtin::Float128: case Builtin::BFloat16:
                     return -1;  // (+0 and -0 are equal, and NaNs of other bits)
+                case Builtin::BitInt: case Builtin::UBitInt: {
+                    // (Its bits, unless it is padded.)
+                    u64 size = 0;
+                    u32 align = 0;
+                    if (!sema_size_align(s, type, &size, &align, why)) return -2;
+                    return size * 8 == c.a ? static_cast<i64>(c.a) : -1;
+                }
                 default: return -1;
             }
         case TypeKind::Enum: {
@@ -1324,6 +1331,9 @@ static i64 record_unique_bits(Sema* s, QualType type, const Type& c, Why* why, u
         bool is_bit_field = false;
         u32 width = field_bit_width(s, field, layout->inst, &is_bit_field);
         if (is_bit_field) {
+            // (One wider than its type: the rest is padding.)
+            const Type bc = canonical_type(s, decl_type(s, field, layout->inst));
+            if (bc.kind == TypeKind::Builtin && (bc.builtin == Builtin::BitInt || bc.builtin == Builtin::UBitInt) && width > bc.a) return -1;
             total += width;
             continue;
         }
@@ -6034,6 +6044,13 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
 
 bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* out, Why* why) {
     bool kept = false;
+    if (count != 0 && (trait == Trait::HasTrivialCopy || trait == Trait::HasTrivialAssign || trait == Trait::IsTriviallyConstructible || trait == Trait::IsTriviallyAssignable)) {
+        Type of = canonical_type(s, types[0]);
+        if (of.kind == TypeKind::LValueRef || of.kind == TypeKind::RValueRef) of = canonical_type(s, of.a);
+        const Entity cls = {of.a, of.d};
+        const Entity last = s->trivial_asked.count != 0 ? s->trivial_asked.data[s->trivial_asked.count - 1] : Entity{};
+        if (of.kind == TypeKind::Record && (last.decl != cls.decl || last.inst != cls.inst)) s->trivial_asked.push(cls);
+    }
     if (count == 1 || count == 2) {
         switch (trait) {
             case Trait::IsConstructible: case Trait::IsTriviallyConstructible: case Trait::IsNothrowConstructible:
@@ -6128,6 +6145,61 @@ static bool class_has(Sema* s, QualType type, u32 wanted) {
     u32 facts = 0;
     Why why = Why::None;
     return c.kind == TypeKind::Record && class_facts(s, c.a, c.d, &facts, &why, 0) && (facts & wanted) != 0;
+}
+
+// Whether class `cls` or a part of it is copied, moved or assigned in ways of its own: by several copy constructors or several move
+// constructors (or such assignments), by ones of different access, for an object of one reference kind only, or by a template that is
+// better for an rvalue, or for a mutable member, than what is not declared.
+static bool unusual_copies(Sema* s, Entity cls, u32 depth) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (depth > 4 || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
+    const u32 key = tag_key(s, def);
+    u32 copies[2] = {};  // of the constructors, then of the assignments
+    u32 moves[2] = {};
+    bool templates[2] = {};
+    for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& d = p->decls.data[c];
+        if ((d.flags & kDeclFriend) || (d.name != kNameConstructor && d.name != kNameOperatorTok + static_cast<u32>(Tok::Equal))) continue;
+        const u32 kind = d.name == kNameConstructor ? 0 : 1;
+        if (d.kind == DeclKind::FunctionTemplate) templates[kind] = true;
+        if (d.kind != DeclKind::Function) continue;
+        const Type ft = canonical_type(s, decl_type(s, c, env));
+        if (ft.kind != TypeKind::Function || ft.c == 0) continue;
+        const Type first = canonical_type(s, s->type_lists.data[ft.b]);
+        if (first.kind != TypeKind::LValueRef && first.kind != TypeKind::RValueRef) continue;
+        const Type of = canonical_type(s, first.a);
+        if (of.kind != TypeKind::Record || tag_key(s, of.a) != key) continue;
+        if ((d.reserved & kDeclAccessMask) == kDeclPrivate || (ft.flags & (kTypeRefLValue | kTypeRefRValue))) return true;
+        ++(first.kind == TypeKind::LValueRef ? copies : moves)[kind];
+    }
+    for (u32 i = 0; i < 2; ++i) {
+        if (copies[i] > 1 || moves[i] > 1 || (templates[i] && copies[i] != 0 && moves[i] == 0)) return true;
+    }
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    for (u32 i = 0;; ++i) {
+        // (Asked again each time: looking into a base may move them.)
+        if (!class_bases(s, def, env, &bases, &count, &why) || i >= count) break;
+        if (bases[i].decl != 0 && unusual_copies(s, Entity{bases[i].decl, bases[i].inst}, depth + 1)) return true;
+    }
+    for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind != DeclKind::Field) continue;
+        const QualType type = decl_type(s, c, env);
+        Entity member = {};
+        if (type == 0 || is_unresolved(s, type) || !member_class(s, type, &member)) continue;
+        if (has_specifier(s, c, Kw::mutable_) || unusual_copies(s, member, depth + 1)) return true;
+    }
+    return false;
+}
+
+bool unusual_copies_asked(Sema* s) {
+    for (u32 i = 0; i < s->trivial_asked.count; ++i) {
+        if (unusual_copies(s, s->trivial_asked.data[i], 0)) return true;
+    }
+    return false;
 }
 
 bool copies_by_constructor(Sema* s, QualType type) { return class_has(s, type, kClassNonTrivialCopy | kClassNonTrivialMove); }

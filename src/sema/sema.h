@@ -873,6 +873,7 @@ struct Sema {
     SemaOptions options;
     Arena arena;
     Arena scratch;                // for what lives during one call; nothing in `arena` grows into it
+    bool unsure;                  // an answer in this file is a guess that clang may not share: no static_assert that needs more than plain numbers is said to be false
     bool print_limited;           // a type's name is being printed: print_budget more types in it, then nothing
     u32 print_budget;
     // These tables each have an arena of their own, so they grow in place and a reference to one
@@ -974,6 +975,7 @@ struct Sema {
     Array<Entity> special_list;         //   in special_list, as outside_defs. Filled the first time one is
     bool special_built;                 //   asked for.
     Array<Entity> exported_bases;       // the instances of class templates (`decl` their class, `inst`) that a class declared
+    Array<Entity> trivial_asked;        // the classes a trait asked for trivial copies, moves or assignments of: see unusual_copies_asked
     bool exported_bases_built;          //   "__declspec(dllexport)" here derives from directly: exported
                                         //   with it. Filled the first time one is asked about.
     u32 gnu_words;                      // which of the words asked about on hot paths are written in an

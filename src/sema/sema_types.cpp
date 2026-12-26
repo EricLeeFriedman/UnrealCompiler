@@ -1380,6 +1380,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->member_class_next_all.init(&s->arena, 1 << 4);
     s->member_class_insts.init(&s->arena, 1 << 4);
     s->exported_bases.init(&s->arena, 16);
+    s->trivial_asked.init(&s->arena, 64);
     s->instantiated_here.init(&s->arena, 16);
     s->imported_members.init(&s->arena, 4);
     s->extern_instances.init(&s->arena, 4);

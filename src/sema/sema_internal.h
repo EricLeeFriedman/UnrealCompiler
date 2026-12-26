@@ -551,6 +551,9 @@ bool copies_trivially(Sema* s, QualType type);
 // Whether copying or moving an object of class `type` runs a constructor the program wrote, the class's own, a
 // base's or a member's. False where not told, and for what is no class.
 bool copies_by_constructor(Sema* s, QualType type);
+// Whether a trait was asked about the trivial copies, moves or assignments of a class whose copies are not of the usual kinds, for
+// which the answer (one for all copies of a class, one for all moves) may not be clang's.
+bool unusual_copies_asked(Sema* s);
 bool assigns_by_operator(Sema* s, QualType type);  // the same of assigning one, by an operator=
 // Whether a const object of class `type` is copied, not only one that is not: false of "T(T&)".
 bool copies_from_const(Sema* s, QualType type);

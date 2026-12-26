@@ -7100,6 +7100,8 @@ static bool may_be_friend(Sema* s, u32 cls, const AccessContext& c) {
                 const Decl& around = p->decls.data[c.decls[i]];
                 if (is_operator ? around.name < kNameSpecial : around.name != word.ident) continue;
                 if (a_function && around.kind == DeclKind::Function && !(around.flags & kDeclFriend) && p->scopes.data[around.scope].kind == ScopeKind::Class) continue;
+                // ("friend struct A<int>;": one specialization, which the code may be in another of.)
+                if (around.kind == DeclKind::Class && tok_is(s, at + 1, Tok::Less)) s->unsure = true;
                 return true;
             }
             if (!tok_is(s, at + 1, Tok::Semi) && !tok_is(s, at + 1, Tok::Comma) && !tok_is(s, at + 1, Tok::Ellipsis)) continue;
@@ -20846,7 +20848,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             Expr from = type_expr(t, operand, 0);
             if (n.kind == NodeKind::NamedCast && from.type != 0 && !is_unresolved(s, from.type)) {
                 const QualType named = node_type(t, n.first);
-                if (named != 0 && !is_unresolved(s, named) && kw_at(s, n.tok) == Kw::static_cast_ && canonical_type(s, from.type).kind == TypeKind::Record) {
+                if (named != 0 && !is_unresolved(s, named) && (kw_at(s, n.tok) == Kw::static_cast_ || kw_at(s, n.tok) == Kw::dynamic_cast_) && canonical_type(s, from.type).kind == TypeKind::Record) {
                     Type nc = canonical_type(s, named);
                     if (nc.kind == TypeKind::LValueRef || nc.kind == TypeKind::RValueRef) nc = canonical_type(s, nc.a);
                     if (nc.kind == TypeKind::Record && base_hidden(t, canonical_type(s, from.type), nc)) return 0;
@@ -30756,7 +30758,10 @@ static void check_static_assert(Sema* s, const StaticAssertNote& note, bool writ
     }
     Value v = {};
     Why why = Why::None;
-    if (!p->lang_c && (names_something(p, note.node, 0) || written_by_hand(s, note.node, 0)) && eval_truth_node(s, note.node, t.env, &v, &why) && v.object == 0 && v.bits == 0) sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::StaticAssertFailed);
+    if (!p->lang_c && (names_something(p, note.node, 0) || written_by_hand(s, note.node, 0)) && (!s->unsure || plainly_valued(s, note.node, t.env, 0)) && eval_truth_node(s, note.node, t.env, &v, &why) && v.object == 0 && v.bits == 0 &&
+        (s->trivial_asked.count == 0 || plainly_valued(s, note.node, t.env, 0) || !unusual_copies_asked(s))) {
+        sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::StaticAssertFailed);
+    }
 }
 
 // A static_assert in a template, with the arguments of the instance `env` is in.

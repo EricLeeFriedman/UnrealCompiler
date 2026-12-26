@@ -6454,7 +6454,9 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
                 if (!floating_arg(s, value_type, arg_of_value(s, v), &d->slots[i])) return -1;
                 continue;
             } else if (!(canonical_type(s, value_type).kind == TypeKind::Record ? eval_node(s, pd.init, env, &v, &w) : eval_number_node(s, pd.init, env, &v, &w))) {
-                return w == Why::Substitution ? 0 : -1;
+                if (w == Why::Substitution || (w != Why::Dependent && never_constant_node(s, pd.init, env, 0) != 0)) return 0;
+                s->unsure = s->unsure || w == Why::Call;  // (no constant perhaps, "int = deref(P)" of a null P)
+                return -1;
             }
             if (!number_fits(s, v, value_type)) return 0;
             TArg value = {};

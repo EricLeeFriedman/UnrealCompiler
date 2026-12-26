@@ -1,0 +1,47 @@
+// Closures are objects of classes: an array of them is made, copied, captured, allocated and
+// ended element by element, each copy of a capture made and ended as clang does it.
+int copies = 0, gone = 0;
+struct C {
+    int v;
+    C(int x) : v(x) {}
+    C(const C& o) : v(o.v + 1) { ++copies; }
+    ~C() { gone = gone * 3 + v; }
+};
+
+template <class F> int use(F f) {
+    int h = 0;
+    {
+        F a[2][2] = {{f, f}, {f, F(f)}};
+        h = h * 7 + a[1][1](1) + a[0][1](2);
+    }
+    {
+        F* p = new F[3]{f, f, f};
+        h = h * 7 + p[2](1);
+        delete[] p;
+    }
+    {
+        struct S { F m[2]; };
+        S s{{f, f}};
+        S* q = new S(s);
+        h = h * 7 + q->m[1](1);
+        delete q;
+    }
+    {
+        F a[2] = {f, f};
+        auto w = [a] { return a[0](1) + a[1](2); };
+        auto w2 = w;
+        auto [x, y] = a;
+        for (F g : a) h = h * 7 + g(2);
+        h = h * 7 + w2() + x(3) + y(4);
+    }
+    return h;
+}
+
+int run() {
+    int h = 0;
+    {
+        C c(3);
+        h = use([c](int y) { return c.v * 10 + y; });
+    }
+    return h * 1000 + copies * 100 + gone % 100;
+}

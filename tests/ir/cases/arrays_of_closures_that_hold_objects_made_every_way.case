@@ -1,0 +1,179 @@
+int lg = 0;
+int live = 0;
+struct C {
+    int v;
+    C(int x) : v(x) { ++live; }
+    C(const C& o) : v(o.v) {
+        ++live;
+        lg = lg * 3 + 1;
+    }
+    C(C&& o) : v(o.v) {
+        ++live;
+        o.v = 0;
+        lg = lg * 3 + 2;
+    }
+    ~C() {
+        --live;
+        lg = lg * 5 + v;
+    }
+};
+int t(int r) {
+    int q = (lg % 100003) * 1000 + r * 10 + live;
+    lg = 0;
+    return q;
+}
+template <class F>
+F mk(F f) {
+    return f;
+}
+int a1() {
+    C c(3);
+    auto f = [c] { return c.v; };
+    {
+        decltype(f) a[3] = {f, f, f};
+        int h = 0;
+        for (auto& g : a) h = h * 5 + g();
+        lg += h;
+    }
+    return t(1);
+}
+int a2() {
+    C c(2);
+    auto f = [c] { return c.v; };
+    {
+        decltype(f) a[2] = {f, static_cast<decltype(f)&&>(f)};
+        auto w = [b = a] { return b[1](); };
+        lg += w();
+    }
+    return t(1);
+}
+int a3() {
+    C c(2);
+    auto f = [c] { return c.v; };
+    {
+        decltype(f) a[2] = {f, f};
+        auto w = [a] { return a[0](); };
+        auto v = static_cast<decltype(w)&&>(w);
+        lg += v() + w();
+    }
+    return t(1);
+}
+int a4() {
+    int q = 5;
+    auto f = [q] { return q; };
+    auto g = [&q] { return ++q; };
+    decltype(f) a[2] = {f, f};
+    decltype(g) b[2] = {g, g};
+    b[0]();
+    return t(a[1]() + b[1]());
+}
+int a5() {
+    auto f = [](int x) { return x + 1; };
+    decltype(f) a[3] = {};
+    decltype(f) b[2];
+    return t(a[2](1) + b[1](2) + (int)sizeof(a));
+}
+int a6() {
+    auto f = [] { return 4; };
+    auto* p = new decltype(f)[3];
+    int r = p[1]();
+    delete[] p;
+    auto* q = new decltype(f)[2]();
+    r += q[0]();
+    delete[] q;
+    return t(r);
+}
+int a7() {
+    C c(2);
+    auto f = [c] { return c.v; };
+    {
+        int n = 3;
+        lg = 0;
+        auto* p = new decltype(f)[2]{f, f};
+        lg += p[1]();
+        delete[] p;
+    }
+    return t(1);
+}
+int a8() {
+    C c(2);
+    auto f = [c] { return c.v; };
+    {
+        struct S {
+            decltype(f) m[2];
+            int z;
+        };
+        S s{{f, f}, 3};
+        S u = s;
+        S v = static_cast<S&&>(u);
+        lg += v.m[0]() + v.z;
+    }
+    return t(1);
+}
+int a9() {
+    C c(2);
+    auto f = [c] { return c.v; };
+    {
+        decltype(f) a[2] = {f, f};
+        auto [x, y] = a;
+        auto [z, w] = static_cast<decltype(a)&&>(a);
+        auto& [r, s] = a;
+        lg += x() + w() * 2 + r();
+    }
+    return t(1);
+}
+int cnt(int n) {
+    C c(n);
+    auto f = [n] { return n; };
+    static decltype(f) s[2] = {f, f};
+    return s[1]();
+}
+int b4() { return t(cnt(3) * 10 + cnt(4)); }
+int b5() {
+    auto f = [] { return 7; };
+    decltype(f) a[2][2] = {};
+    auto w = [a] { return a[1][1](); };
+    decltype(f) d = a[0][1];
+    d = a[1][0];
+    return t(w() + d());
+}
+int b6() {
+    C c(2);
+    auto f = [c] { return c.v; };
+    {
+        decltype(f) a[2][2] = {{f, f}, {f, f}};
+        auto w = [=] { return a[1][0](); };
+        lg += w();
+        for (auto& r : a)
+            for (auto g : r) lg += g();
+    }
+    return t(1);
+}
+int b7() {
+    int k = 2;
+    auto f = [k](auto x) { return x * k; };
+    decltype(f) a[2] = {f, f};
+    return t(a[1](3) + (int)a[0](1.5));
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(a1());
+    told(a2());
+    told(a3());
+    told(a4());
+    told(a5());
+    told(a6());
+    told(a7());
+    told(a8());
+    told(a9());
+    told(b4());
+    told(b5());
+    told(b6());
+    told(b7());
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

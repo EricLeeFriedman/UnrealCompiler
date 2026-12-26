@@ -1,0 +1,205 @@
+int lg = 0;
+struct K;
+struct C {
+    int v;
+    C(int a) : v(a) {}
+    C(const C& o) : v(o.v + 100) { lg = lg * 10 + 1; }
+    C(C&& o) : v(o.v + 200) { lg = lg * 10 + 2; }
+    C(const K&);
+};
+struct K {
+    mutable C c{1};
+    operator C&() const { return c; }
+};
+C::C(const K&) : v(50) { lg = lg * 10 + 3; }
+struct K2 {
+    mutable C c{1};
+    operator C() const { return C(7); }
+    operator C&() const&&;
+};
+struct K3 {
+    mutable C c{1};
+    operator C&&() const { return static_cast<C&&>(c); }
+};
+struct K4 {
+    mutable C c{5};
+    operator const C&() const { return c; }
+};
+int t(int r) {
+    int q = lg * 1000 + r;
+    lg = 0;
+    return q;
+}
+int x(C&& a) { return a.v; }
+int y(const C& a) { return a.v; }
+int z(C a) { return a.v; }
+struct H {
+    C&& r;
+};
+K k;
+K3 k3;
+K4 k4;
+int a1() {
+    C&& r = k;
+    return t(r.v);
+}
+int a2() { return t(x(k)); }
+int a3() { return t(static_cast<C&&>(k).v); }
+int a4() {
+    const C& r = k;
+    return t(r.v);
+}
+int a6() {
+    C r(k);
+    return t(r.v);
+}
+int a8() {
+    C&& r = k3;
+    return t(r.v);
+}
+int a9() { return t(x(k3)); }
+int b1() { return t(y(k)); }
+int b2() { return t(y(k4)); }
+int b4() { return t(((C&&)k).v); }
+int b5() {
+    const C&& r = k;
+    return t(r.v);
+}
+int b6() {
+    C& r = k;
+    return t(r.v);
+}
+int b7() { return t(C(k).v); }
+int b8() {
+    H h{k};
+    return t(h.r.v);
+}
+struct N {
+    int v;
+    N(int a) : v(a) {}
+    N(N& o) : v(o.v + 1) {}
+};
+struct NC {
+    int v;
+    NC(int a) : v(a) {}
+    NC(const NC& o) : v(o.v + 1) {}
+    NC(NC&& o) : v(o.v + 2) {}
+};
+struct AO {
+    int v;
+    AO& operator=(const AO&);
+};
+struct UD {
+    int q;
+    ~UD() {}
+};
+struct M1 {
+    mutable N n;
+    NC c;
+};
+struct M2 {
+    struct {
+        NC c;
+    };
+    int i;
+};
+struct M3 {
+    NC c;
+    AO a;
+};
+struct M4 {
+    union {
+        int i;
+        float f;
+    };
+    NC c;
+};
+struct M5 {
+    mutable NC c;
+};
+struct M6 {
+    const NC c;
+};
+struct M7 {
+    struct {
+        struct {
+            NC c;
+        };
+    };
+    UD d;
+};
+struct M8 {
+    union {
+        NC* p;
+    };
+    NC c;
+    AO a;
+};
+#define CT(T) __is_constructible(T, T&&) * 8 + __is_constructible(T, const T&) * 4 + __is_constructible(T, T&) * 2 + __is_constructible(T, const T&&)
+template <class T>
+int mv(T& a) {
+    T b(static_cast<T&&>(a));
+    return b.c.v;
+}
+int m2() {
+    M2 a{{NC(1)}, 2};
+    return mv(a);
+}
+int m3() {
+    M3 a{NC(1), {}};
+    return mv(a);
+}
+int m4() {
+    M4 a{{3}, NC(1)};
+    return mv(a);
+}
+int m5() {
+    M5 a{NC(1)};
+    return mv(a);
+}
+int m6() {
+    M6 a{NC(1)};
+    return mv(a);
+}
+int m7() {
+    M7 a{{{NC(1)}}, {}};
+    return mv(a);
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(a1());
+    told(a2());
+    told(a3());
+    told(a4());
+    told(a6());
+    told(a8());
+    told(a9());
+    told(b1());
+    told(b2());
+    told(b4());
+    told(b5());
+    told(b6());
+    told(b7());
+    told(CT(M1));
+    told(CT(M2));
+    told(CT(M3));
+    told(CT(M4));
+    told(CT(M5));
+    told(CT(M6));
+    told(CT(M7));
+    told(CT(M8));
+    told(CT(H));
+    told(b8());
+    told(m2());
+    told(m3());
+    told(m4());
+    told(m5());
+    told(m6());
+    told(m7());
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

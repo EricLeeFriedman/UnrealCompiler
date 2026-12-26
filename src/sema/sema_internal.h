@@ -99,6 +99,9 @@ int closure_base_converts(Sema* s, QualType cls, QualType to, u32 depth);
 bool read_class_template_name(Sema* s, u32 first, u32 end, Env env, u32* key, u32* owner);
 // The type a name at *pos stands for, with its qualifiers and template arguments.
 QualType read_type_name_at(Sema* s, u32* pos, u32 end, Env env);
+// Whether `type` is one that cannot be: an array of references, a pointer to a reference, a function that returns one, and their like.
+bool cannot_be_formed(Sema* s, QualType type);
+
 // What is written before the last "::" of a qualified name, in tokens [first, end): a namespace
 // (*is_namespace) or a type. False with *why if it is neither or is not known.
 bool read_qualifier(Sema* s, u32 first, u32 end, Env env, QualType* type, bool* is_namespace, Why* why);
@@ -327,6 +330,10 @@ bool same_args(Sema* s, const TArg* a, u32 na, const TArg* b, u32 nb);
 bool arg_is_dependent(const Sema* s, const TArg& a);
 
 // ---- classes (sema_layout.cpp) --------------------------------------------------------------
+
+// How many objects of type `element`, an aggregate, the clauses from `first` make, braces left out, "T a[] = {1, 2, 3, 4};".
+// False where that is not told.
+bool count_initialized(Sema* s, u32 first, Env env, QualType element, u64* count);
 
 const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why);
 // The alignment a field of type `t` requires whatever "#pragma pack" says (an alignment attribute on

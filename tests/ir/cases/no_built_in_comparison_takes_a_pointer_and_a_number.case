@@ -1,0 +1,19 @@
+static unsigned h = 0;
+static void note(int x) { h = h * 131 + static_cast<unsigned>(x) + 1; }
+
+// One class converts to pointers and the other to numbers: the function is the one "==".
+struct C0 {
+    int v0 = 8;
+    template <class T> operator T*() const { note(25); return nullptr; }
+    friend bool operator==(const C0& a, int b) { note(51); return a.v0 == b; }
+};
+struct C1 { operator double() const { note(122); return 8.5; } };
+
+int run() {
+    h = 0;
+    C0 a;
+    const C1 k;
+    note(static_cast<C0&&>(a) == k);
+    note(k != a);
+    return static_cast<int>(h % 100000007);
+}

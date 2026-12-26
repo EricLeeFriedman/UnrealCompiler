@@ -2070,6 +2070,14 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         // "&f" of function templates: to a pointer to a function, or to a member, of a type
         // one of them deduces, exactly; to nothing else.
         const Type tc = canonical_type(s, to);
+        const bool refers = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
+        if (user_ok && depth <= 4 && (refers ? canonical_type(s, tc.a) : tc).kind == TypeKind::Record && (tc.kind != TypeKind::LValueRef || (qt_quals(canonical(s, tc.a)) & kQualMask) == kQualConst)) {
+            // (Or to a class, by a constructor that takes it.)
+            Conv made = conv_of(constructor_conversion(s, arg, refers ? canonical_type(s, tc.a) : tc, depth));
+            made.is_ref = refers;
+            made.rref = tc.kind == TypeKind::RValueRef;
+            return made;
+        }
         // (Or to a reference to a function, [over.over]: "x * f" of "operator*(X, int (&)(int))".)
         QualType function = tc.kind == TypeKind::Pointer || tc.kind == TypeKind::MemberPointer || tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef ? canonical(s, tc.a) & ~kQualMask : 0;
         u32 decl = 0;

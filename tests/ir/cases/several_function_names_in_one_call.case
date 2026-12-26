@@ -1,0 +1,17 @@
+// Several arguments of one call that name function templates or several functions.
+struct X { int g; X(int (*f)(int)) : g(f(3)) {} };
+template <class T> int tf(T a) { return static_cast<int>(a) + 5; }
+template <class T> T tg(T a) { return a * 2; }
+int fo(int a) { return a + 1; }
+int fo(long long) { return -1; }
+int two(int (*a)(int), int (*b)(int)) { return a(1) * 10 + b(1); }
+int mixed(const X& x, double (*b)(double), X&& y, int (&c)(int)) { return x.g * 100 + static_cast<int>(b(2.0)) + y.g + c(1); }
+template <class T> int deduced(T a, int (*b)(int), int (*c)(T)) { return static_cast<int>(a) + b(1) + c(a); }
+int check(int have, int want) { return have == want ? 0 : 1; }
+int run() {
+    int bad = check(two(tf, tg), 62) + check(two(&tg, &tf), 26) + check(two(tf, fo), 62) + check(two(fo, &tg), 22);
+    bad += check(mixed(tf, tg, fo, tg), 810) + check(mixed(&fo, &tg, &tf, tf), 418);
+    bad += check(deduced(3, tf, fo), 13) + check(deduced(3, tf, tf), 17);
+    X x(tf), y(fo); bad += check(x.g * 10 + y.g, 84);
+    return bad;
+}

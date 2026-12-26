@@ -1,0 +1,19 @@
+// Functions named by a template or by several, assigned to objects that a constructor makes of them.
+struct X { int g; X() : g(0) {} X(int (*f)(int)) : g(f(3)) {} };
+struct Y { int g; Y() : g(0) {} Y(int (*f)(int)) : g(f(3)) {} Y& operator=(int) { g = 0; return *this; } };
+template <class T> int tf(T a) { return static_cast<int>(a) + 5; }
+int fo(int a) { return a * 2; }
+int fo(long long a) { return -1; }
+int check(int have, int want) { return have == want ? 0 : 1; }
+int sink(X x) { return x.g; }
+X back() { return tf; }
+struct M { X m = tf; X n; M() : n(tf) {} };
+int run() {
+    int bad = 0;
+    X x; x = fo; bad += check(x.g, 6); x = &fo; bad += check(x.g, 6);  x = tf; bad += check(x.g, 8);  x = &tf; bad += check(x.g, 8);
+    Y y; y = fo; bad += check(y.g, 6); y = tf; bad += check(y.g, 8);
+    X i = tf; X l = {tf}; X q[2] = {tf, fo}; M m;
+    bad += check(sink(tf), 8) + check(sink(&fo), 6) + check(sink({tf}), 8) + check(back().g, 8) + check(m.m.g + m.n.g, 16) + check(i.g + l.g + q[0].g + q[1].g, 30);
+    bad += check((1 ? X(tf) : X(fo)).g, 8) + check(static_cast<X>(tf).g + ((X)tf).g, 16);
+    return bad;
+}

@@ -5737,6 +5737,9 @@ static bool deduced_result(Sema* s, u32 tmpl) {
 
 // The class or other type, without a reference, of the parameter that conversion `i` of candidate `c` is to; 0 if not known.
 static QualType converted_to(Sema* s, const Candidate& c, u32 i) {
+    if (c.has_object && i == 1 && c.decl == 0 && (c.implicit == kImplicitCopy || c.implicit == kImplicitMove)) {
+        return canonical(s, canonical_type(s, c.result).a) & ~kQualMask;  // (an assignment the class is given)
+    }
     if (c.decl == 0 || (c.has_object && i == 0)) return 0;
     if (c.has_object) --i;
     const QualType type = decl_type(s, c.decl, c.inst);
@@ -6471,6 +6474,7 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
         made.has_object = true;
         made.conv[made.conv_count++] = bound;
         made.conv[made.conv_count++] = given;
+        if (given.rank == Rank::User) made.conv[1].maker_class = made_by_constructor_of(s, operands[1], param);
         set.list.push(made);
     }
     out = choose(&set);
@@ -6500,7 +6504,7 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
         bool apart = false;
         for (const Candidate& one : set.list) {
             made = made && one.state == kViable && one.conv[1].rank == Rank::User && compare_conv(one.conv[0], set.list.data[0].conv[0]) == 0;
-            apart = apart || (made && (one.conv[1].user_several || one.conv[1].user_fn != set.list.data[0].conv[1].user_fn));
+            apart = apart || (made && (one.conv[1].user_several || one.conv[1].user_fn != set.list.data[0].conv[1].user_fn || made_apart(s, one, 1, set.list.data[0], 1)));
         }
         if (made && apart) out.surely_ambiguous = true;
     }

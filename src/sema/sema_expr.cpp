@@ -16282,6 +16282,12 @@ static bool weighed_assignment(Typer* t, const Expr* operands, u64 key, Expr* ou
     Sema* s = t->s;
     AssignmentTold told = AssignmentTold::Nothing;
     const OverloadResult r = assignment_with_implicit(s, operands, false, &told);
+    // ("b = 1" of a class with "operator=(A)", where the one is made an A as well as an object of the class itself.)
+    if (told == AssignmentTold::All && r.kind != Overload::Chosen && r.surely_ambiguous && t->op_tok != 0 && checked_here(t)) {
+        sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
+        *out = unknown();
+        return true;
+    }
     if (told != AssignmentTold::All || r.kind != Overload::Chosen) return false;
     if (r.implicit != kImplicitNone) {
         const QualType of = canonical(s, r.value.type) & ~kQualMask;

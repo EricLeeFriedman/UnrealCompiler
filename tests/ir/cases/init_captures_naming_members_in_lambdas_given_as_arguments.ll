@@ -88,13 +88,9 @@ L0:
 
 define internal i32 @"lambda.5"(ptr %closure) {
 L0:
-  %this.addr = alloca ptr, align 8
   %v35 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   store ptr %c0, ptr %v35, align 8
-  %this.at = getelementptr inbounds i8, ptr %closure, i64 8
-  %this = load ptr, ptr %this.at, align 8
-  store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %v35, align 8
   %t1 = load ptr, ptr %t0, align 8
   %t2 = call i32 @"?Get@W@@QEBAHXZ"(ptr %t1)
@@ -104,7 +100,7 @@ L0:
 define internal i32 @"lambda.2"(ptr %closure) {
 L0:
   %m0 = alloca [4 x i8], align 4
-  %m1 = alloca [16 x i8], align 8
+  %m1 = alloca [8 x i8], align 8
   %this.addr = alloca ptr, align 8
   %this.at = getelementptr inbounds i8, ptr %closure, i64 0
   %this = load ptr, ptr %this.at, align 8
@@ -112,12 +108,9 @@ L0:
   call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 4, i1 false)
   %t0 = load ptr, ptr %this.addr, align 8
   store ptr %t0, ptr %m1, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = getelementptr inbounds i8, ptr %m1, i64 8
-  store ptr %t1, ptr %t2, align 8
-  %t3 = call ptr @"??$Text_Lambda@V<lambda_1>@?1???R<lambda_3>@?1??Gen@R@@QEAAHXZ@QEBA@XZ@@Args@@QEAAAEAU0@$$QEAV<lambda_1>@?1???R<lambda_3>@?1??Gen@R@@QEAAHXZ@QEBA@XZ@@Z"(ptr %m0, ptr %m1)
-  %t4 = load i32, ptr %t3, align 4
-  ret i32 %t4
+  %t1 = call ptr @"??$Text_Lambda@V<lambda_1>@?1???R<lambda_3>@?1??Gen@R@@QEAAHXZ@QEBA@XZ@@Args@@QEAAAEAU0@$$QEAV<lambda_1>@?1???R<lambda_3>@?1??Gen@R@@QEAAHXZ@QEBA@XZ@@Z"(ptr %m0, ptr %m1)
+  %t2 = load i32, ptr %t1, align 4
+  ret i32 %t2
 }
 
 define linkonce_odr dso_local i32 @"?Gen@R@@QEAAHXZ"(ptr %this) comdat {

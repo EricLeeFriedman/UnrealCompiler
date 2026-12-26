@@ -131,6 +131,7 @@ OTHER_CLANG_DIFFERENCES = {
     "pointers_to_member_functions": "clang 18 at -O2",
     "member_function_pointers_of_classes_with_several_bases": "clang 18 at -O2",
     "a_list_constructor_takes_one_object_of_its_own_class_first": "clang 18 copies the object: it does not have CWG 2137",
+    "this_in_a_closure_beside_calls_in_dependent_bases": "clang 18 captures \"this\" after the arguments",
 }
 
 

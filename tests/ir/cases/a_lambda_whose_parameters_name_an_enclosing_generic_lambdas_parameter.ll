@@ -18,22 +18,22 @@ L0:
   %v45 = alloca i32, align 4
   %v47 = alloca i32, align 4
   %v48 = alloca i8, align 1
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 8
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v43, align 8
-  %this.at = getelementptr inbounds i8, ptr %closure, i64 8
+  %this.at = getelementptr inbounds i8, ptr %closure, i64 0
   %this = load ptr, ptr %this.at, align 8
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v45, align 4
   store i32 1, ptr %v47, align 4
-  %t0 = load ptr, ptr %v43, align 8
-  store ptr %t0, ptr %m0, align 8
-  %t1 = getelementptr inbounds i8, ptr %m0, i64 8
-  %t2 = load i32, ptr %v47, align 4
-  store i32 %t2, ptr %t1, align 4
-  %t3 = load ptr, ptr %this.addr, align 8
-  %t4 = getelementptr inbounds i8, ptr %m0, i64 16
-  store ptr %t3, ptr %t4, align 8
+  %t0 = getelementptr inbounds i8, ptr %m0, i64 8
+  %t1 = load ptr, ptr %v43, align 8
+  store ptr %t1, ptr %t0, align 8
+  %t2 = getelementptr inbounds i8, ptr %m0, i64 16
+  %t3 = load i32, ptr %v47, align 4
+  store i32 %t3, ptr %t2, align 4
+  %t4 = load ptr, ptr %this.addr, align 8
+  store ptr %t4, ptr %m0, align 8
   %t5 = call zeroext i1 @"??$apply@HV<lambda_2_8d2e32824d274ce3>@?1??go@S@@QEAAHXZ@@@YA_N$$QEAV<lambda_2_8d2e32824d274ce3>@?1??go@S@@QEAAHXZ@@Z"(ptr %m0)
   %t6 = zext i1 %t5 to i8
   store i8 %t6, ptr %v48, align 1
@@ -50,22 +50,22 @@ L0:
   %v45 = alloca double, align 8
   %v47 = alloca i32, align 4
   %v48 = alloca i8, align 1
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 8
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v43, align 8
-  %this.at = getelementptr inbounds i8, ptr %closure, i64 8
+  %this.at = getelementptr inbounds i8, ptr %closure, i64 0
   %this = load ptr, ptr %this.at, align 8
   store ptr %this, ptr %this.addr, align 8
   store double %a0, ptr %v45, align 8
   store i32 1, ptr %v47, align 4
-  %t0 = load ptr, ptr %v43, align 8
-  store ptr %t0, ptr %m0, align 8
-  %t1 = getelementptr inbounds i8, ptr %m0, i64 8
-  %t2 = load i32, ptr %v47, align 4
-  store i32 %t2, ptr %t1, align 4
-  %t3 = load ptr, ptr %this.addr, align 8
-  %t4 = getelementptr inbounds i8, ptr %m0, i64 16
-  store ptr %t3, ptr %t4, align 8
+  %t0 = getelementptr inbounds i8, ptr %m0, i64 8
+  %t1 = load ptr, ptr %v43, align 8
+  store ptr %t1, ptr %t0, align 8
+  %t2 = getelementptr inbounds i8, ptr %m0, i64 16
+  %t3 = load i32, ptr %v47, align 4
+  store i32 %t3, ptr %t2, align 4
+  %t4 = load ptr, ptr %this.addr, align 8
+  store ptr %t4, ptr %m0, align 8
   %t5 = call zeroext i1 @"??$apply@NV<lambda_2_883c47ca5639ff1f>@?1??go@S@@QEAAHXZ@@@YA_N$$QEAV<lambda_2_883c47ca5639ff1f>@?1??go@S@@QEAAHXZ@@Z"(ptr %m0)
   %t6 = zext i1 %t5 to i8
   store i8 %t6, ptr %v48, align 1
@@ -82,10 +82,10 @@ L0:
   %v44 = alloca [16 x i8], align 8
   store ptr %this, ptr %this.addr, align 8
   store i32 0, ptr %v43, align 4
-  store ptr %v43, ptr %m0, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = getelementptr inbounds i8, ptr %m0, i64 8
-  store ptr %t0, ptr %t1, align 8
+  %t0 = getelementptr inbounds i8, ptr %m0, i64 8
+  store ptr %v43, ptr %t0, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  store ptr %t1, ptr %m0, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v44, ptr align 8 %m0, i64 16, i1 false)
   %t2 = call zeroext i1 @"lambda.1"(ptr %v44, i32 1)
   %t3 = call zeroext i1 @"lambda.3"(ptr %v44, double 0x4000000000000000)
@@ -103,12 +103,12 @@ L0:
   %v47 = alloca ptr, align 8
   %v49 = alloca ptr, align 8
   %v50 = alloca i32, align 4
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 8
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v43, align 8
-  %c1 = getelementptr inbounds i8, ptr %closure, i64 8
+  %c1 = getelementptr inbounds i8, ptr %closure, i64 16
   store ptr %c1, ptr %v47, align 8
-  %this.at = getelementptr inbounds i8, ptr %closure, i64 16
+  %this.at = getelementptr inbounds i8, ptr %closure, i64 0
   %this = load ptr, ptr %this.at, align 8
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v49, align 8
@@ -201,12 +201,12 @@ L0:
   %v47 = alloca ptr, align 8
   %v49 = alloca ptr, align 8
   %v50 = alloca i32, align 4
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 8
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v43, align 8
-  %c1 = getelementptr inbounds i8, ptr %closure, i64 8
+  %c1 = getelementptr inbounds i8, ptr %closure, i64 16
   store ptr %c1, ptr %v47, align 8
-  %this.at = getelementptr inbounds i8, ptr %closure, i64 16
+  %this.at = getelementptr inbounds i8, ptr %closure, i64 0
   %this = load ptr, ptr %this.at, align 8
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v49, align 8

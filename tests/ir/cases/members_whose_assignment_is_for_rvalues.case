@@ -1,0 +1,112 @@
+// Members and bases with an operator= that has "&&" after its parameters: as
+// each is assigned to as an lvalue, it is not the one called.
+struct B1 {
+  int v = 1;
+  B1 &operator=(const B1 &) & {
+    v = 11;
+    return *this;
+  }
+  B1 &operator=(B1 &&) && {
+    v = 12;
+    return *this;
+  }
+};
+struct B4 {
+  int v = 1;
+  B4 &operator=(const B4 &) & {
+    v = 13;
+    return *this;
+  }
+  B4 &operator=(const B4 &) && {
+    v = 14;
+    return *this;
+  }
+  B4 &operator=(B4 &&) & {
+    v = 15;
+    return *this;
+  }
+};
+struct B5 {
+  int v = 1;
+  B5 &operator=(const B5 &) & {
+    v = 16;
+    return *this;
+  }
+  B5 &operator=(const B5 &) && {
+    v = 17;
+    return *this;
+  }
+};
+template <class M> struct H {
+  int p = 5;
+  M m;
+  int q = 6;
+};
+template <class M> struct Ha {
+  M m[2];
+  int q = 6;
+};
+template <class M> struct Hb : M {
+  int q = 6;
+};
+template <class M> struct Hd {
+  M m;
+  Hd() = default;
+  Hd(const Hd &) = default;
+  Hd &operator=(const Hd &) = default;
+  Hd &operator=(Hd &&) = default;
+};
+template <class T, int K = 0> int go() {
+  int r = 0;
+  {
+    T a, b;
+    a = b;
+    r = r * 31 + ((int *)&a)[K];
+  }
+  {
+    T a, b;
+    a = (T &&)b;
+    r = r * 31 + ((int *)&a)[K];
+  }
+  {
+    T a;
+    a = T();
+    r = r * 31 + ((int *)&a)[K];
+  }
+  {
+    T a, b;
+    const T &c = b;
+    a = c;
+    r = r * 31 + ((int *)&a)[K];
+  }
+  {
+    T b;
+    r = r * 31 + ((int *)&(T() = b))[K];
+  }
+  {
+    T b;
+    r = r * 31 + ((int *)&(T() = (T &&)b))[K];
+  }
+  return r;
+}
+int run() {
+  unsigned h = 0;
+  h = h * 31 + (unsigned)go<H<B1>, 1>();
+  h = h * 31 + (unsigned)go<Ha<B1>, 0>();
+  h = h * 31 + (unsigned)go<Ha<B1>, 1>();
+  h = h * 31 + (unsigned)go<Hb<B1>, 0>();
+  h = h * 31 + (unsigned)go<Hd<B1>, 0>();
+  h = h * 31 + (unsigned)go<H<B4>, 1>();
+  h = h * 31 + (unsigned)go<Ha<B4>, 0>();
+  h = h * 31 + (unsigned)go<Ha<B4>, 1>();
+  h = h * 31 + (unsigned)go<Hb<B4>, 0>();
+  h = h * 31 + (unsigned)go<Hd<B4>, 0>();
+  h = h * 31 + (unsigned)go<H<B5>, 1>();
+  h = h * 31 + (unsigned)go<Ha<B5>, 0>();
+  h = h * 31 + (unsigned)go<Ha<B5>, 1>();
+  h = h * 31 + (unsigned)go<Hb<B5>, 0>();
+  h = h * 31 + (unsigned)go<Hd<B5>, 0>();
+  h = h * 31 + (unsigned)go<B4>();
+  h = h * 31 + (unsigned)go<B5>();
+  return (int)(h & 0x7fffffff);
+}

@@ -30,11 +30,11 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v70, align 4
   store ptr %a1, ptr %v71, align 8
-  %t0 = load ptr, ptr %v71, align 8
-  store ptr %t0, ptr %m1, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = getelementptr inbounds i8, ptr %m1, i64 8
-  store ptr %t1, ptr %t2, align 8
+  %t0 = getelementptr inbounds i8, ptr %m1, i64 8
+  %t1 = load ptr, ptr %v71, align 8
+  store ptr %t1, ptr %t0, align 8
+  %t2 = load ptr, ptr %this.addr, align 8
+  store ptr %t2, ptr %m1, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %m1, i64 16, i1 false)
   %t3 = load i32, ptr %v70, align 4
   %t4 = call zeroext i1 @"??$Visit@V<lambda_1>@?1???$Set@UAny@@@Out@@QEAAXHAEBH@Z@@?$Multi@US3@@US5@@@@SA_NHV<lambda_1>@?1???$Set@UAny@@@Out@@QEAAXHAEBH@Z@@Z"(i32 %t3, ptr %m0)
@@ -76,10 +76,10 @@ L0:
   %v76 = alloca [3 x i8], align 1
   %v77 = alloca [3 x i8], align 1
   %v79 = alloca [8 x i8], align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 8
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v71, align 8
-  %this.at = getelementptr inbounds i8, ptr %closure, i64 8
+  %this.at = getelementptr inbounds i8, ptr %closure, i64 0
   %this = load ptr, ptr %this.at, align 8
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v74, align 8
@@ -207,10 +207,10 @@ L0:
   %v76 = alloca [5 x i8], align 1
   %v77 = alloca [5 x i8], align 1
   %v79 = alloca [8 x i8], align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 8
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v71, align 8
-  %this.at = getelementptr inbounds i8, ptr %closure, i64 8
+  %this.at = getelementptr inbounds i8, ptr %closure, i64 0
   %this = load ptr, ptr %this.at, align 8
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v74, align 8

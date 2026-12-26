@@ -1,0 +1,97 @@
+// Where a closure holds "this" beside a call of a base's member function by a
+// qualified name: before what the arguments use if the qualifier depends on a
+// template's parameters (clang 20; clang 18 has it after them), else after
+// them.
+#define R(...)                                                                 \
+  auto l = __VA_ARGS__;                                                        \
+  unsigned h = sizeof(l) * 7 + (unsigned)l();                                  \
+  const unsigned char *q = (const unsigned char *)&l;                          \
+  int at = -1;                                                                 \
+  for (unsigned i = 0; i + 8 <= sizeof(l); i += 8)                             \
+    if (*(C *const *)(q + i) == this)                                          \
+      at = (int)i;                                                             \
+  return (int)(h * 100 + (unsigned)at);
+struct Ba {
+  int w;
+  int bo(int a) { return a + w; }
+  int bo(char *) { return 1; }
+  template <class T> int bt(T a) { return a + w; }
+};
+template <class P> struct DB {
+  int w;
+  template <class T> int gt(T a) { return a + w; }
+  int go(int a) { return a + w; }
+  int go(char *) { return 1; }
+};
+template <class P> struct E : DB<P> {
+  using C = E;
+  using Super = DB<P>;
+  typedef DB<P> Sup2;
+  int v;
+  int a1(int n, int m) {
+    R([&] { return DB<P>::gt(n) + m; })
+  }
+  int a2(int n, int m) {
+    R([&] { return DB<P>::template gt<int>(n) + m; })
+  }
+  int a3(int n, int m) {
+    R([&] { return Super::gt(n) + m; })
+  }
+  int a4(int n, int m) {
+    R([&] { return Sup2::template gt<int>(n) + m; })
+  }
+  int a5(int n, int m) {
+    R([&] { return DB<P>::go(n) + m; })
+  }
+  int a6(int n, int m) {
+    R([&] { return Super::go(n) + m; })
+  }
+  int a7(int n, int m) {
+    R([&] { return E::Super::gt(n) + m; })
+  }
+  int o(int n, int m);
+};
+template <class T> int E<T>::o(int n, int m) {
+  R([&] { return DB<T>::gt(n) + Super::go(m); })
+}
+template <class P> struct F : Ba {
+  using C = F;
+  using Super = Ba;
+  int v;
+  int b1(int n, int m) {
+    R([&] { return Super::bt(n) + m; })
+  }
+  int b2(int n, int m) {
+    R([&] { return Super::bo(n) + m; })
+  }
+};
+template <class P> struct G : DB<int> {
+  using C = G;
+  using Super = DB<int>;
+  int v;
+  int b3(int n, int m) {
+    R([&] { return Super::gt(n) + m; })
+  }
+  int b4(int n, int m) {
+    R([&] { return DB<int>::go(n) + m; })
+  }
+};
+E<int> e = {{7}, 9};
+F<int> f = {{7}, 9};
+G<int> g = {{7}, 9};
+int run() {
+  unsigned h = 0;
+  h = h * 31 + (unsigned)e.a1(2, 3);
+  h = h * 31 + (unsigned)e.a2(2, 3);
+  h = h * 31 + (unsigned)e.a3(2, 3);
+  h = h * 31 + (unsigned)e.a4(2, 3);
+  h = h * 31 + (unsigned)e.a5(2, 3);
+  h = h * 31 + (unsigned)e.a6(2, 3);
+  h = h * 31 + (unsigned)e.a7(2, 3);
+  h = h * 31 + (unsigned)e.o(2, 3);
+  h = h * 31 + (unsigned)f.b1(2, 3);
+  h = h * 31 + (unsigned)f.b2(2, 3);
+  h = h * 31 + (unsigned)g.b3(2, 3);
+  h = h * 31 + (unsigned)g.b4(2, 3);
+  return (int)(h & 0x7fffffff);
+}

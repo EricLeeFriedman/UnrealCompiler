@@ -955,6 +955,11 @@ Value value_of_arg(const Sema* s, const TArg& arg) {
     }
     Value v = make_value(arg.value, 64, false);
     if (arg.type == 0) return v;
+    if (const Type& c = canonical_type(s, arg.type); c.kind == TypeKind::Builtin && c.builtin == Builtin::NullPtr) {
+        v = make_value(0, 64, true);  // (as "nullptr" itself)
+        v.type = canonical(s, arg.type) & ~kQualMask;
+        return v;
+    }
     if (const Type& c = canonical_type(s, arg.type); c.kind == TypeKind::MemberPointer && canonical_type(s, c.a).kind != TypeKind::Function) {
         v.type = canonical(s, arg.type) & ~kQualMask;  // (see data_member_value)
         return v;

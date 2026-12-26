@@ -212,7 +212,7 @@ int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false);
 int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 argc);
 // The same of a member function template of class `cls`, in the instance `member_inst`, and one that is no member: `argc` counts the
 // object, which the member takes as a first parameter. `swap`: as above.
-int member_beside_free_order(Sema* s, u32 member, u32 member_inst, QualType cls, u32 free, u32 free_inst, u32 argc, bool swap = false);
+int member_beside_free_order(Sema* s, u32 member, u32 member_inst, QualType cls, u32 free, u32 free_inst, u32 argc, bool swap = false, bool* apart = nullptr);
 void convert_concept_arg(Sema* s, u32 decl, u32 param, TArg* args, u32 i);
 // The word that ends type template parameter `param`'s constraint, the concept's name ("Col" of
 // "Col... Ts", "integral" of "std::integral T", "sentinel_for" of "sentinel_for<It> S"); 0 for
@@ -566,6 +566,12 @@ bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst);
 // is still given its copy and move assignments beside those, for an object of the class.)
 bool template_takes_better(Sema* s, u32 function, const Expr* operands, QualType self, bool can_move);
 bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, bool* templates);
+// Of sema_traits: whether the assignments the class is given are deleted: 0 neither, 1 the copy (the move may not be), 2 both
+// (a member that is const or a reference), -1 not told.
+int implicit_assignment_deleted(Sema* s, QualType self);
+// Whether the class `self` declares no copy or move assignment and brings none in from a base, so is given its own beside
+// whatever else it declares.
+bool weighs_given_assignments(Sema* s, QualType self, bool* can_move, bool* templates);
 // Whether std::is_constructible<cls, the type of `arg`> holds, as arg is an expression: 1 or 0, -1 if not decided.
 int class_constructible_from(Sema* s, QualType cls, const Expr& arg);
 // std::strong_ordering and its kin, by name: the class <compare> declares, or 0.
@@ -1464,6 +1470,10 @@ int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands,
 // operands, among the members of the first operand's class and the functions that are not
 // members, found from function `function` and through the operands' namespaces. With
 // `with_reversed`, also with the two operands swapped, as C++20 tries operator==.
+// "a = b" by what a class declares and the assignments it is given (sema_overload). How much of the result holds: nothing,
+// only that it can not be written, or what was chosen too.
+enum class AssignmentTold : u8 { Nothing, Refusal, All };
+OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, AssignmentTold* told);
 OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed);
 // A template argument as __PRETTY_FUNCTION__ writes it, a pack as "<a, b>": its length.
 u32 sema_print_template_argument_cxx(Sema* s, const TArg& arg, char* out, u32 cap);

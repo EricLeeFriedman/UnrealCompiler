@@ -30703,10 +30703,6 @@ static void check_static_assert(Sema* s, const StaticAssertNote& note, bool writ
         sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
         return;
     }
-    if (!p->lang_c && allocates_or_calls(p, note.node, 0) && misuses_heap(s, note.node, 0, t.env)) {
-        sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
-        return;
-    }
     Value v = {};
     Why why = Why::None;
     if (!p->lang_c && (names_something(p, note.node, 0) || written_by_hand(s, note.node, 0)) && plainly_valued(s, note.node, t.env, 0) && eval_number_node(s, note.node, t.env, &v, &why) && v.object == 0 && v.bits == 0) sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::StaticAssertFailed);

@@ -2287,6 +2287,12 @@ void check_logical_constant(BugWalk* w, const Node& n) {
 }
 
 // "S s = {1};" of a class with more members, and "int m[2][2] = {1, 2, 3, 4};".
+bool unnamed_bitfield(Sema* s, u32 field) {
+    if (s->p->decls.data[field].name != 0) return false;
+    const QualType type = decl_type(s, field, 0);
+    return type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind != TypeKind::Record;
+}
+
 void check_listed(BugWalk* w, u32 list, QualType type) {
     Sema* s = w->s;
     const Parser* p = s->p;
@@ -2338,7 +2344,8 @@ void check_listed(BugWalk* w, u32 list, QualType type) {
         return;
     }
     for (u32 item = n.first; item != 0; item = p->nodes.data[item].next, field = p->decls.data[field].next) {
-        while (field != 0 && (p->decls.data[field].kind != DeclKind::Field || is_static_member(s, field))) field = p->decls.data[field].next;
+        // (A bit-field with no name is given nothing.)
+        while (field != 0 && (p->decls.data[field].kind != DeclKind::Field || is_static_member(s, field) || unnamed_bitfield(s, field))) field = p->decls.data[field].next;
         const NodeKind written = p->nodes.data[item].kind;
         if (field == 0 || written == NodeKind::Designator || written == NodeKind::Pack) return;
         const QualType member = decl_type(s, field, 0);
@@ -2721,6 +2728,8 @@ void check_pointer_cast(BugWalk* w, u32 node) {
     if (!c_style && kw_at(s, n.tok) != Kw::reinterpret_cast_) return;
     Expr made = {};
     const Type to = value_type(w, node, &made);
+    // (A cast to a reference makes no integer.)
+    if (made.category != kPrvalue) return;
     Expr given = {};
     const Type from = value_type(w, n.last, &given);
     bool is_signed = false;
@@ -2869,7 +2878,10 @@ void check_xor_as_power(BugWalk* w, const Node& n) {
     const Str power = pp_spelling(p->pp, &s->scratch, p->toks.data[right.tok]);
     bool decimal = power.len > 0 && power.data[0] >= '0' && power.data[0] <= '9' && (power.len == 1 || power.data[0] != '0');
     for (u32 i = 0; i < power.len; ++i) decimal = decimal && power.data[i] >= '0' && power.data[i] <= '9';
-    if (str_eq(op, str_lit("^")) && (str_eq(base, str_lit("2")) || str_eq(base, str_lit("10"))) && decimal) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::XorAsPower);
+    // (Past what 64 bits hold, clang says nothing of a power of 2.)
+    u32 exponent = 0;
+    for (u32 i = 0; decimal && i < power.len && exponent <= 64; ++i) exponent = exponent * 10 + static_cast<u32>(power.data[i] - '0');
+    if (str_eq(op, str_lit("^")) && ((str_eq(base, str_lit("2")) && exponent <= 64) || str_eq(base, str_lit("10"))) && decimal) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::XorAsPower);
     s->scratch.pos = mark;
 }
 
@@ -2953,7 +2965,8 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
     if (n.kind == NodeKind::Try) check_handlers(w, n);
     if (n.kind == NodeKind::CStyleCast || n.kind == NodeKind::NamedCast) check_pointer_cast(w, node);
     // ("T{1}", "s = {1}".)
-    if (n.kind == NodeKind::Construct && n.first != 0 && p->nodes.data[n.first].next != 0 && p->nodes.data[p->nodes.data[n.first].next].kind == NodeKind::InitList) {
+    if (n.kind == NodeKind::Construct && n.first != 0 && p->nodes.data[n.first].next != 0 && p->nodes.data[p->nodes.data[n.first].next].kind == NodeKind::InitList && body_expr(w->t, node).category == kPrvalue) {
+        // (One of a reference's type makes no object.)
         check_listed(w, p->nodes.data[n.first].next, body_expr(w->t, node).type);
     }
     if (n.kind == NodeKind::Assign && n.last != 0 && p->nodes.data[n.last].kind == NodeKind::InitList && tok_is(s, n.tok, Tok::Equal)) check_listed(w, n.last, body_expr(w->t, n.first).type);

@@ -20324,9 +20324,12 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
 
 void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     const u32 site_before = e->object_site;
+    const u32 list_before = e->list_site;
     if (init != 0 && site_is_initializer(e->s, init)) e->object_site = kSiteStart | init;
+    if (init != 0) e->list_site = 0;  // (written, "M()" in "{M(), 1}": not left out by the list around it)
     construct_here(e, type, init, direct, to);
     e->object_site = site_before;
+    e->list_site = list_before;
 }
 
 // The closing parenthesis of "(a, b)", "T(a, b)" or "member(a, b)", node `init`, or (not `whole`) the one after the only operand `init`; the operand
@@ -36177,7 +36180,11 @@ static bool image_reference(Emit* e, ConstImage* image, QualType referred, u32 n
 
 static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth) {
     const u32 before = e->list_site;
-    if (node != 0 && e->s->p->nodes.data[node].kind == NodeKind::InitList) e->list_site = kSiteList | node;
+    if (node != 0) {
+        const Node& n = e->s->p->nodes.data[node];
+        const bool braces = n.kind == NodeKind::InitList || (n.kind == NodeKind::Construct && tok_at(e->s, n.tok).kind == Tok::LBrace);
+        e->list_site = braces ? kSiteList | node : 0;
+    }
     const bool made = image_value_here(e, image, type, node, offset, depth);
     e->list_site = before;
     return made;

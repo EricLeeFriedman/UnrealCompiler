@@ -1314,6 +1314,8 @@ struct Deduction {
                              //   type a function's address is given to, as reference collapsing
                              //   makes "T&&" of an lvalue reference
     bool ambiguous_base;     // a class argument has two bases that are specializations of the parameter's template and give different arguments
+    u32 rests[kMaxParams];   // `ordering`, for a template template parameter that is deduced: the first of the arguments its template
+    u32 rest_counts[kMaxParams];  //   has for its last parameters whatever is written, in targs, and how many. Set where the slot is
     u32 other_base;          // the instance of the one base an argument that did not match has of the parameter's template
     bool class_params;       // the parameters are a class template's, deduced from its constructors:
                              //   "T&&" of one is not a forwarding reference, [temp.deduct.call]/3
@@ -1402,21 +1404,92 @@ bool deduce_arg(Deduction* d, const TArg& pattern, const TArg& arg);
 bool deduce_list(Deduction* d, const TArg* pattern, u32 np, const TArg* args, u32 na);
 bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth);
 
-// Whether template `given` is no argument for template template parameter `param`: one of its parameters is a value where the other
-// has a type, "template <int...> struct Is" for "template <class...> class C", [temp.arg.template]/3.
-static bool template_kinds_differ(Sema* s, u32 param, u32 given) {
+// Whether template `tmpl`'s parameter `param`, its `index`th, has a default argument on any of the template's declarations.
+static bool param_has_default(Sema* s, u32 tmpl, u32 param, u32 index) {
+    const Parser* p = s->p;
+    const TemplateInfo* ti = p->decls.data[tmpl].kind == DeclKind::ClassTemplate ? info_or_null(s, tmpl) : nullptr;
+    u32 decl = ti != nullptr ? ti->first_decl : 0;
+    for (;;) {
+        const Decl& pd = p->decls.data[param];
+        const DeclSyntax* sx = syntax_or_null(s, param);
+        if (pd.kind == DeclKind::TemplateValueParam ? pd.init != 0 : sx != nullptr && sx->spec_first != 0) return true;
+        if (decl == 0) return false;
+        u32 params[kMaxParams] = {};
+        if (index < template_params(s, decl, params, kMaxParams)) param = params[index];
+        decl = s->link.data[decl];
+    }
+}
+
+// Whether template `given` is an argument for template template parameter `param`, going by their parameter lists as clang does,
+// [temp.arg.template]/4: a value for a value, a type for a type, and no parameter of `param` left over. `by_pack`, if not null, is set
+// where a pack of `given` takes a parameter that is no pack.
+// `ordering`: two templates are ordered, one written "param<...>" and the other "given<...>" with the arguments `rest` from its
+// argument `first` on, which stand for the defaults of `given`'s parameters there. A pack of `given` then takes a pack alone.
+static bool template_takes(Sema* s, u32 param, u32 given, bool ordering, u32 first, const TArg* rest, u32 rest_count, bool* by_pack) {
     const Parser* p = s->p;
     u32 wanted[kMaxParams] = {};
     u32 own[kMaxParams] = {};
     const u32 wanted_count = template_params(s, param, wanted, kMaxParams);
     const u32 own_count = template_params(s, given, own, kMaxParams);
-    for (u32 i = 0, w = 0; i < own_count && w < wanted_count; ++i) {
+    u32 at = 0;
+    for (u32 w = 0; w < wanted_count; ++w) {
         const Decl& to = p->decls.data[wanted[w]];
-        if (to.kind != p->decls.data[own[i]].kind) return true;
-        if (!(to.flags & kDeclPack)) ++w;
+        if (to.flags & kDeclPack) {
+            // (Each parameter left takes the pack's pattern. Where none is left the pack may be empty, but not for an order.)
+            if (ordering && at == own_count) return false;
+            for (; at < own_count; ++at) {
+                if (p->decls.data[own[at]].kind != to.kind) return false;
+            }
+            return true;
+        }
+        if (at == own_count || p->decls.data[own[at]].kind != to.kind) return false;
+        if (!(p->decls.data[own[at]].flags & kDeclPack)) {
+            ++at;
+        } else if (ordering) {
+            return false;
+        } else if (by_pack != nullptr) {
+            *by_pack = true;
+        }
     }
-    return false;
+    // (What stands for a pack of `given` is a pack too. The arguments may be written one by one, or those for the pack as one.)
+    for (u32 i = 0; i < rest_count; ++i) {
+        const bool in_pack = own_count != 0 && first + i + 1 >= own_count && (p->decls.data[own[own_count - 1]].flags & kDeclPack) != 0;
+        if (rest[i].kind != ArgKind::Pack) {
+            if (in_pack && rest[i].kind != ArgKind::Expansion) return false;
+            continue;
+        }
+        for (u32 k = 0; k < pack_count(rest[i]); ++k) {
+            if (s->targs.data[pack_first(rest[i]) + k].kind != ArgKind::Expansion) return false;
+        }
+    }
+    if (rest_count != 0) at = max_of(at, first + rest_count);
+    for (; at < own_count; ++at) {
+        if (!(p->decls.data[own[at]].flags & kDeclPack) && !param_has_default(s, given, own[at], at)) return false;
+    }
+    return true;
 }
+
+}  // namespace
+
+// Whether, of the arguments `binds` deduced for the parameters of `decl` (a function template or a partial specialization) from its
+// `first`th on, or given to those of a class template, a template has a pack where the template template parameter it is given for has a
+// parameter that is no pack: clang 20 takes such a match only where there is no other.
+bool matches_by_pack(Sema* s, u32 decl, u32 first, const TArg* binds, u32 count) {
+    u32 params[kMaxParams];  // plain-data-ok: template_params fills `n`
+    const u32 n = template_params(s, decl, params, kMaxParams);
+    bool by_pack = false;
+    for (u32 i = first; i < n && i < count && !by_pack; ++i) {
+        if (s->p->decls.data[params[i]].kind != DeclKind::TemplateTemplateParam) continue;
+        const bool pack = binds[i].kind == ArgKind::Pack;
+        for (u32 k = 0; k < (pack ? pack_count(binds[i]) : 1) && !by_pack; ++k) {
+            const TArg given = pack ? s->targs.data[pack_first(binds[i]) + k] : binds[i];
+            if (given.kind == ArgKind::Template) template_takes(s, params[i], static_cast<u32>(given.value), false, 0, nullptr, 0, &by_pack);
+        }
+    }
+    return by_pack;
+}
+
+namespace {
 
 // Marks the parameter packs of `d` that a type names.
 void mark_packs_type(Deduction* d, QualType t, bool* marks, u32 depth);
@@ -1873,20 +1946,37 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                                                    type_record(s, s->p->decls.data[ain.tmpl].target, at.d), depth + 1);
             }
             bool template_param = s->p->decls.data[pin.tmpl].kind == DeclKind::TemplateTemplateParam;
-            bool given_param = false;
+            u32 defaults = 0;
             if (template_param) {
                 // (Ordering two partial specializations, the other's template template parameter
                 // is a template of its own: "_List1<_List2<_Items...>>" beside
                 // "_List1<_List2<_Items...>, _Lists...>".)
                 const Decl& given = s->p->decls.data[ain.tmpl];
-                given_param = d->ordering && given.kind == DeclKind::TemplateTemplateParam;
+                const bool given_param = d->ordering && given.kind == DeclKind::TemplateTemplateParam;
                 if (!given_param && (given.kind != DeclKind::ClassTemplate || given.target != at.a)) return false;
-                if (template_kinds_differ(s, pin.tmpl, ain.tmpl)) return false;
+                if (d->ordering) {
+                    // (The arguments beyond those the parameter has a place for are its defaults, but where it has a pack: as clang has it,
+                    // P0522 and CWG 2398.)
+                    u32 own[kMaxParams] = {};
+                    const u32 own_count = template_params(s, pin.tmpl, own, kMaxParams);
+                    bool any_pack = false;
+                    for (u32 k = 0; k < own_count && k < ain.arg_count; ++k) any_pack = any_pack || (s->p->decls.data[own[k]].flags & kDeclPack);
+                    if (!any_pack && own_count < ain.arg_count) defaults = ain.arg_count - own_count;
+                }
+                if (!template_takes(s, pin.tmpl, ain.tmpl, d->ordering, ain.arg_count - defaults, s->targs.data + ain.first_arg + (ain.arg_count - defaults), defaults, nullptr)) return false;
                 int slot = slot_of(d, pin.tmpl);
                 if (slot >= 0) {
                     TArg bound = {};
                     bound.kind = ArgKind::Template;
                     bound.value = (u64{ain.parent} << 32) | ain.tmpl;
+                    // (Two templates with other arguments for the parameters left are not one, "TT<T>, TT<U>" beside "UU<T, V>, UU<U, W>".)
+                    const u32 rest = ain.first_arg + (ain.arg_count - defaults);
+                    if (d->slots[slot].kind == ArgKind::None) {
+                        d->rests[slot] = rest;
+                        d->rest_counts[slot] = defaults;
+                    } else if (d->ordering && !args_equal(s, s->targs.data + d->rests[slot], d->rest_counts[slot], s->targs.data + rest, defaults)) {
+                        return false;
+                    }
                     if (!bind_slot(d, slot, bound)) return false;
                 }
             } else {
@@ -1907,7 +1997,9 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                 flat.init(&s->scratch, 8);
                 flatten_args(s, s->targs.data + ain.first_arg, ain.arg_count, &flat);
                 u32 matched = flat.count;
-                if (template_param && pin.arg_count < flat.count) {
+                if (defaults != 0) {
+                    matched = min_of(ain.arg_count - defaults, flat.count);
+                } else if (template_param && pin.arg_count < flat.count) {
                     // ("C<V>" for a template template parameter of "typename..." given "set<int>" of
                     // "template <class T, class U = void> struct set": the arguments after those
                     // written are the template's defaults, which C<V> then has as well.)
@@ -1928,11 +2020,6 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                         defaulted = def != 0 && !is_unresolved(s, def) && canonical(s, def) == canonical(s, flat.data[k].type);
                     }
                     if (defaulted) matched = pin.arg_count;
-                    // (Ordering two templates, the other's own template template parameter of more
-                    // parameters, "template <class, class> class Base" for "Base<O, A>": deduced as
-                    // if its last were defaulted, so "template <class> class Base" taking "Base<O>"
-                    // is the more general of the two, as clang has it (P0522, CWG2398).)
-                    if (pack_free && given_param && own_count == flat.count) matched = pin.arg_count;
                 }
                 const bool ok = value_types_fit(d, ain.tmpl, 0, s->targs.data + pin.first_arg, pin.arg_count, flat.data, matched) &&
                                 deduce_list(d, s->targs.data + pin.first_arg, pin.arg_count, flat.data, matched);
@@ -1987,7 +2074,13 @@ bool deduce_arg(Deduction* d, const TArg& pattern, const TArg& arg) {
             if (s->p->decls.data[tmpl].kind == DeclKind::TemplateTemplateParam) {
                 int slot = slot_of(d, tmpl);
                 if (slot < 0) return true;
-                return arg.kind == ArgKind::Template && bind_slot(d, slot, arg);
+                if (arg.kind != ArgKind::Template || !template_takes(s, tmpl, static_cast<u32>(arg.value), d->ordering, 0, nullptr, 0, nullptr)) return false;
+                if (d->slots[slot].kind == ArgKind::None) {
+                    d->rest_counts[slot] = 0;
+                } else if (d->ordering && d->rest_counts[slot] != 0) {
+                    return false;
+                }
+                return bind_slot(d, slot, arg);
             }
             return arg.kind == ArgKind::Template && arg.value == pattern.value;
         }
@@ -2430,8 +2523,12 @@ static Found choose_spec_here(Sema* s, const TemplateInfo* ti, u32 parent, const
     const Parser* p = s->p;
     // The best match so far: each match is weighed against it as it is found, so there is no
     // limit on how many match (gtest's Types<T1, ..., T50> has 49 that match Types<A>).
-    Match best = {};
-    Match rival = {};  // one that ties with it, where *ambiguous
+    // (Class templates: those that match by a pack, matches_by_pack, apart: they count only where nothing else matches, and the arguments
+    // of the template itself are given so too. That is clang 20's rule.)
+    Match best[2] = {};
+    Match rival[2] = {};  // one that ties with it, where `tied`
+    bool tied[2] = {};
+    u32 found[2] = {};
     u32 n = 0;
     Why unknown = Why::None;
     *chosen = {};
@@ -2460,17 +2557,20 @@ static Found choose_spec_here(Sema* s, const TemplateInfo* ti, u32 parent, const
             Match m = {};
             Why w = Why::None;
             switch (match_spec(s, ti->key, parent, args, count, spec, &m, &w)) {
-                case Found::Yes:
-                    if (n++ == 0) {
-                        best = m;
-                    } else if (better_spec(s, m, best)) {
-                        best = m;
-                        *ambiguous = *ambiguous && specs_surely_tied(s, best, rival);
-                    } else if (pass == 1 && !*ambiguous && specs_surely_tied(s, best, m)) {
-                        rival = m;
-                        *ambiguous = true;
+                case Found::Yes: {
+                    const u32 at = pass == 1 && kind == DeclKind::Class && matches_by_pack(s, spec, 0, s->targs.data + m.first_bind, m.bind_count) ? 1 : 0;
+                    ++n;
+                    if (found[at]++ == 0) {
+                        best[at] = m;
+                    } else if (better_spec(s, m, best[at])) {
+                        best[at] = m;
+                        tied[at] = tied[at] && specs_surely_tied(s, best[at], rival[at]);
+                    } else if (pass == 1 && !tied[at] && specs_surely_tied(s, best[at], m)) {
+                        rival[at] = m;
+                        tied[at] = true;
                     }
                     break;
+                }
                 case Found::Unknown:
                     if (unknown == Why::None) unknown = w == Why::None ? Why::Template : w;
                     break;
@@ -2482,7 +2582,9 @@ static Found choose_spec_here(Sema* s, const TemplateInfo* ti, u32 parent, const
             return Found::Unknown;
         }
     }
-    if (n != 0) *chosen = best;
+    const u32 at = found[0] == 0 && found[1] != 0 && matches_by_pack(s, ti->key, 0, args, count) ? 1 : 0;
+    if (found[at] != 0) *chosen = best[at];
+    *ambiguous = tied[at];
     return Found::Yes;
 }
 
@@ -5371,7 +5473,13 @@ bool deducible_from(Sema* s, u32 general, u32 special, u32 argc, bool swap = fal
 // reference where the other has an rvalue one). -1 if `a` has more
 // somewhere and fewer nowhere, which makes it the more specialized (`const volatile T&` takes
 // less than `const T&` does); 1 if `b`; 0 if they are alike; 2 if each has more somewhere.
-static int type_reference_order(Sema* s, QualType a, QualType b, u32 argc, bool swap, u32 first = 0) {
+// (`a_tmpl` and `b_tmpl`, where given: a bare parameter of each is compared only where it is the same one of its list, the first or the
+// second, as clang has it: it asks whether the two are one type.)
+static int type_reference_order(Sema* s, QualType a, QualType b, u32 argc, bool swap, u32 first = 0, u32 a_tmpl = 0, u32 b_tmpl = 0) {
+    u32 a_params[kMaxParams];  // plain-data-ok: filled below where it is read
+    u32 b_params[kMaxParams];  // plain-data-ok: the same
+    const u32 a_count = a_tmpl != 0 && b_tmpl != 0 ? template_params(s, a_tmpl, a_params, kMaxParams) : 0;
+    const u32 b_count = a_count != 0 ? template_params(s, b_tmpl, b_params, kMaxParams) : 0;
     const Type at = type_of(s, type_of(s, a).canonical);
     const Type bt = type_of(s, type_of(s, b).canonical);
     bool a_fewer = false;
@@ -5382,6 +5490,15 @@ static int type_reference_order(Sema* s, QualType a, QualType b, u32 argc, bool 
         bool a_ref = ap.kind == TypeKind::LValueRef || ap.kind == TypeKind::RValueRef;
         bool b_ref = bp.kind == TypeKind::LValueRef || bp.kind == TypeKind::RValueRef;
         if (!a_ref || !b_ref) continue;
+        const Type a_to = type_of(s, canonical(s, ap.a));
+        const Type b_to = type_of(s, canonical(s, bp.a));
+        if (a_to.kind == TypeKind::Param && b_to.kind == TypeKind::Param && a_count != 0 && b_count != 0) {
+            u32 a_at = 0;
+            u32 b_at = 0;
+            while (a_at < a_count && a_params[a_at] != a_to.a) ++a_at;
+            while (b_at < b_count && b_params[b_at] != b_to.a) ++b_at;
+            if (a_at < a_count && b_at < b_count && a_at != b_at) continue;
+        }
         // (An lvalue reference beside an rvalue one, "T&" and "T&&": the lvalue reference is the
         // more specialized, [temp.deduct.partial]/9.)
         if (ap.kind != bp.kind) {
@@ -5408,7 +5525,7 @@ static int type_reference_order(Sema* s, QualType a, QualType b, u32 argc, bool 
 }
 
 int reference_qualifier_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false, u32 first = 0) {
-    return type_reference_order(s, templated_type(s, a, 0), templated_type(s, b, 0), argc, swap, first);
+    return type_reference_order(s, templated_type(s, a, 0), templated_type(s, b, 0), argc, swap, first, a, b);
 }
 
 }  // namespace
@@ -8045,6 +8162,8 @@ bool specializes_nothing(Sema* s, u32 class_decl) {
         if (param_constraint_word(s, param) != 0 || ((p->decls.data[param].flags ^ p->decls.data[primary.params[count]].flags) & kDeclPack)) return false;
         // ("template <auto V> struct A; template <int* V> struct A<V>" takes fewer values.)
         if (kind == DeclKind::TemplateValueParam && !one_plain_type(s, param, primary.params[count])) return false;
+        // ("template <template <class...> class TT> struct A; template <template <class> class TT> struct A<TT>" takes fewer templates.)
+        if (kind == DeclKind::TemplateTemplateParam && !same_template_params(s, param, primary.params[count])) return false;
         last = param;
         ++tok;
         if (tok_is(s, tok, Tok::Ellipsis) != ((p->decls.data[param].flags & kDeclPack) != 0)) return false;
@@ -8982,6 +9101,9 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
                 return true;
             }
         }
+        // (A call of a function that is not constexpr, "e<d(T{}, T{})>": where a template's
+        // arguments are substituted, they do not fit.)
+        if (env.inst != 0 && w != Why::Dependent && calls_runtime_function(s, *node, env)) w = Why::Substitution;
         *out = dependent_arg(w == Why::None ? Why::Constant : w);
         return true;
     }

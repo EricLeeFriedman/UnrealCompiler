@@ -1,0 +1,17 @@
+// "(union G)2.5f" stores the member of that type; only an argument needs "transparent_union".
+union G { int x; float y; };
+static int take(union G g) { return g.x; }
+static float takef(union G g) { return g.y; }
+typedef union { int *ip; long long *lp; } U __attribute__((__transparent_union__));
+static int first(U u) { return u.ip ? *u.ip : -1; }
+union S { int i; struct s { int a, b, c; } s; };
+static struct s make(int a) { struct s y = {a, 2, 3}; return y; }
+static int third(union S u) { return u.s.c; }
+static int structures(void) {
+    struct s y = {1, 2};
+    union S z = (union S)y;
+    int sum = z.s.b;
+    z = (union S)make(4);
+    return sum + z.s.a * 10 + third((union S)make(5)) * 100 + ((union S)y).s.a * 1000;
+}
+int run(void) { union G g = (union G)2.5f; int v = 7; return (int)(g.y * 10) * 1000 + take((union G)9) * 100 + (int)takef((union G)3.5f) * 10 + first(&v) + first(0) + structures(); }

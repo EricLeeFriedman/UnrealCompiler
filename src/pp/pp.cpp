@@ -2312,11 +2312,7 @@ bool pp_in_macro_definition(Pp* pp, u32 loc) {
     return at + 6 <= tables->text.len && __builtin_memcmp(text + at, "define", 6) == 0;
 }
 
-bool pp_in_system_header(Pp* pp, u32 loc) {
-    if (loc >= kPpScratchBase) return false;
-    const PpTuFile& f = pp->tu_files.data[tu_file_at(pp, loc)];
-    return f.system != 0 || (f.line_system != 0 && loc >= f.line_from);
-}
+bool pp_in_system_header(Pp* pp, u32 loc) { return pp_in_system_header(pp, loc, &pp->near_file); }
 
 bool pp_column(Pp* pp, u32 loc, u32* column) {
     if (loc >= kPpScratchBase) return false;

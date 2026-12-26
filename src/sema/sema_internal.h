@@ -229,6 +229,7 @@ int function_template_constraint_order(Sema* s, u32 a, u32 b, u32 argc);
 bool function_templates_alike(Sema* s, u32 a, u32 b, u32 argc);
 // Whether two function templates are certainly as specialized as each other for a call with
 // `argc` arguments: each deducible from the other, and neither more constrained.
+bool matches_by_pack(Sema* s, u32 decl, u32 first, const TArg* binds, u32 count);
 bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc);
 // Whether function templates `a` and `b` look like two declarations of one template: in one
 // scope, with as many template parameters and function parameters, each one's parameter types
@@ -463,6 +464,9 @@ UC_ASSERT_PLAIN_DATA(ConstString);
 // A pointer `v` the evaluator made, given to a pointer of type `to`, that is a variable's
 // address (or an element's or a member's in it): that address, in *out. False if it is not one.
 bool constant_pointer_address(Sema* s, const Value& v, QualType to, ConstString* out);
+// Pointer `v`, the value of the constant expression `node`, moved to the part of its object that the expression's type names where `to` is
+// a pointer to void, which names none. False where that is not known.
+bool constant_pointer_for_void(Sema* s, u32 node, Env env, QualType to, Value* v);
 // The same, with pointers into string literals too: up to `cap` of them in `strings`, their
 // characters copied into `keep`, and *count how many.
 bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count);
@@ -472,11 +476,14 @@ bool constant_node_image(Sema* s, u32 node, Env env, QualType type, u8* out, u64
 // The value of a constant expression. False with *why if it cannot be evaluated: Dependent if
 // that is because a template parameter has no argument.
 bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+bool floating_at(Sema* s, u32 tok, double* out);
 // The same for a template's argument, which may be a floating number too; `v` as the argument it is; and argument `in`, a
 // floating number, as a parameter of type `type` holds it (false if either is no floating one).
 bool eval_arg_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 TArg arg_of_value(Sema* s, const Value& v);
 bool floating_arg(Sema* s, QualType type, const TArg& in, TArg* out);
+// Whether another function of the same scope, name and type differs from `decl` only in a "pass_object_size" parameter.
+bool object_size_twin(Sema* s, u32 decl);
 bool floating_type(const Sema* s, QualType t);
 // What never_constant_node found: a variable read, a call or a division by zero; or only signed
 // overflow or a shift too far, which Microsoft's mode folds in an unscoped enumeration.
@@ -484,7 +491,13 @@ constexpr u8 kNeverConstant = 1;
 constexpr u8 kNeverArithmetic = 2;
 // Whether the expression at `node` is certainly not a constant one; false where it is one and
 // where this has no answer.
-u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed = 0);
+u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed = 0, bool* had = nullptr);  // *had: it gave a value
+// Whether the expression calls a namespace's function that is not constexpr, so that it is
+// certainly no constant.
+bool calls_runtime_function(Sema* s, u32 node, Env env, u32 depth = 0);
+// Whether evaluating the expression at `node`, or making an object of class `type` (0 if not one) from the initializer at
+// `node`, certainly uses "new" and "delete" as no constant may: memory left, used after it is gone, or deleted wrongly.
+bool misuses_heap(Sema* s, u32 node, QualType type, Env env);
 // Whether the expression at `node` is written with numbers alone.
 bool number_expression(Sema* s, u32 node);
 // The same where a number is wanted, an array's bound or a bit-field's width: of an object of a class, what its conversion
@@ -572,6 +585,21 @@ bool decl_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
 bool decl_value_any(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
 // The value of a constant of a floating type.
 bool decl_floating(Sema* s, u32 decl, u32 inst, double* out);
+// Where what takes a default is written, for "__builtin_LINE()" and its kind in that default: the first token of the call whose callee is node
+// `callee`; the closing brace of the list in braces at node `list`; and for an object made by no written constructor the class's name, or
+// the default constructor that is declared "= default".
+u32 call_begins(const Parser* p, u32 callee);
+u32 closing_brace(const Sema* s, u32 list);
+// The same kept as a node until it is asked for, in place of a token, and the token it is.
+enum : u32 {
+    kSiteList = 0x80000000u,   // a list in braces: its closing brace
+    kSiteStart = 0x40000000u,  // an expression: its first token
+};
+u32 site_token(const Sema* s, u32 site);
+// Whether what makes an object from the initializer at node `init` is where that begins, "= H(1)", "= {1}" or an argument "1"; else it is
+// where the object's name is, or the type after "new", as for "h(1)" and "h{1}".
+bool site_is_initializer(const Sema* s, u32 init);
+u32 implicit_constructor_token(Sema* s, const RecordLayout& layout);
 // The member `name` of the class `cls`: its declaration and the instance it is in.
 bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst);
 // std::source_location::__impl, which "__builtin_source_location()" points to; 0 if not declared.
@@ -1231,6 +1259,10 @@ QualType string_literal_type(Sema* s, u32 node);
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
 // Whether a declaration of the member function `decl` says [[clang::lifetimebound]] of its object.
 bool expr_says_lifetimebound(Sema* s, u32 decl);
+// Whether a declaration of the function says "__attribute__((overloadable))".
+bool expr_says_overloadable(Sema* s, u32 decl);
+// Whether a parameter of the union `to` takes a value of a member's type ("transparent_union").
+bool union_takes_member(Sema* s, QualType to);
 bool expr_param_says_lifetimebound(Sema* s, u32 decl, u32 index);
 bool expr_says_noreturn(Sema* s, u32 decl);
 bool expr_owner_class(Sema* s, u32 decl);
@@ -1464,6 +1496,15 @@ QualType base_given_equality(Sema* s, QualType type, u32 depth);
 bool converts_by_several(Sema* s, const Expr& value, QualType to);
 enum class AssignmentTold : u8 { Nothing, Refusal, All };
 OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outside, AssignmentTold* told);
+// What "a = b" of a class has, `operands` being a and b, where no operator= does it.
+enum class Assigns : u8 {
+    Untold,         // some may, or not all is known
+    Nothing,        // none takes b
+    Deleted,        // the copy the class is given does, which is deleted
+    DeletedOfMade,  // and it takes an object that b is converted to
+};
+Assigns what_assigns(Sema* s, const Expr* operands);
+bool class_uses_base_assignment(Sema* s, QualType self);
 OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed);
 // A template argument as __PRETTY_FUNCTION__ writes it, a pack as "<a, b>": its length.
 u32 sema_print_template_argument_cxx(Sema* s, const TArg& arg, char* out, u32 cap);
@@ -1670,7 +1711,7 @@ bool class_converts_to_no_number(Sema* s, QualType cls);
 // The conversion function to a pointer or reference to function whose function takes these arguments, a surrogate call
 // function ([over.call.object]), ranked among all of the class's and its bases' as overload resolution ranks. 0 where
 // there is none or it is not told.
-u32 surrogate_function(Sema* s, const Expr& object, const Expr* args, u32 argc, u32* inst);
+u32 surrogate_function(Sema* s, const Expr& object, const Expr* args, u32 argc, u32* inst, bool* tied = nullptr);
 // The same of those to what converts to a number (a scoped enumeration does not): for a cast to
 // a number.
 u32 class_number_function(Sema* s, QualType cls, bool explicit_too, u32* inst);

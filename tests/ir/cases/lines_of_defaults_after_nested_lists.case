@@ -1,0 +1,56 @@
+// "__builtin_LINE()" in a default member initializer that a list leaves out, where the list's last item is a list of its own or the
+// object is made with parentheses: the line of the closing brace or parenthesis.
+struct A { int v; constexpr A(int x = 0) : v(x) {} };
+struct Pair { A a; A b; int k = __builtin_LINE(); };
+struct One { A a; int k = __builtin_LINE(); };
+struct Holds { One z; int j = __builtin_LINE(); };
+struct Members {
+    One z;
+    One y{ {}
+    };
+    Members() : z{ {}
+    } {}
+    Members(int) : z(A(),
+        2), y(A()
+    ) {}
+    Members(long) : z(
+        A()) {}
+};
+int of(const One& one) { return one.k; }
+One returned() { return { {}
+    }; }
+int locals() {
+    constexpr Pair both = { {},
+        {} };
+    const Pair last{ {}, {}
+    };
+    One braces{ {}
+    };
+    One parens(A(1)
+    );
+    One cast = static_cast<One>(
+        A());
+    One* made = new One(
+        A());
+    One given = One(
+        A(), 5);
+    return both.k + 3 * last.k + 5 * braces.k + 7 * parens.k + 11 * cast.k + 13 * made->k + 17 * given.k;
+}
+int nested() {
+    Holds one{ {}
+    };
+    Holds two{ { {}
+        }
+    };
+    One row[2] = { { {}
+        },
+        A() };
+    auto kept = [z = One{ {}
+    }] { return z.k; };
+    return one.j + 3 * one.z.k + 5 * two.j + 7 * two.z.k + 11 * row[0].k + 13 * row[1].k + 17 * kept() + 19 * of({ {}
+    });
+}
+int run() {
+    Members m1, m2(1), m3(1L);
+    return locals() + 1000 * nested() + 100000 * (m1.z.k + 3 * m1.y.k + 5 * m2.z.k + 7 * m2.y.k + 11 * m3.z.k + 13 * m3.y.k) + returned().k;
+}

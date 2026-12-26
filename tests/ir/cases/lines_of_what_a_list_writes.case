@@ -1,0 +1,24 @@
+// "__builtin_LINE()" in the default member initializers of an object that a list writes, "M()" in "{M(), 1}": of that object, not of the
+// list around it, which says only where what it leaves out is made.
+struct M { int m = __builtin_LINE(); };
+struct Pair { M a; M b; int c = __builtin_LINE(); };
+struct Twice { M a[2]; int k = __builtin_LINE(); };
+M given() { return M(); }
+Pair of_value{ M(), M{}
+ };
+Pair of_call{ M(), given()
+ };
+Pair in_parens( M{}, M()
+ );
+constexpr Pair constant{ M(), M{}
+ };
+Twice rows{ { M(), {} }
+ };
+int sum(const Pair& p) { return p.a.m + 100 * p.b.m + 10000 * p.c; }
+int run() {
+    const int here = sum(Pair{ M(), M{}
+ });
+    const int parens = sum(Pair( true ? M() : M{}, (M())
+ ));
+    return sum(of_value) + 3 * sum(of_call) + 5 * sum(in_parens) + 7 * sum(constant) + 11 * (rows.a[0].m + 100 * rows.a[1].m + 10000 * rows.k) + 13 * here + 17 * parens;
+}

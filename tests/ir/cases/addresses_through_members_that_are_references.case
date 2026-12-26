@@ -1,0 +1,44 @@
+// "&o.r" at file level, of a member that is a reference: where what it is bound to is, and not where the reference is in the object.
+struct P { int a, b; int c[3]; };
+struct Z { int z; };
+struct D : P, Z {};
+struct R { int& r; int v; };
+struct A { int (&a)[3]; P& p; int (&f)(); int*& q; D& d; };
+int g = 5;
+int ga[3] = {1, 2, 3};
+P gp{11, 12, {13, 14, 15}};
+D gd{{1, 2, {3, 4, 5}}, {6}};
+int fn() { return 21; }
+int* gq = &g;
+R s1{g, 1};
+A s2{ga, gp, fn, gq, gd};
+constexpr A s3{ga, gp, fn, gq, gd};
+int* p1 = &s1.r;
+int* p2 = &s1.v;
+int* p3 = s2.a;
+int* p4 = &s2.a[1];
+int* p5 = s2.a + 2;
+int* p6 = &s2.p.c[2];
+int (*p7)() = s2.f;
+int** p8 = &s2.q;
+Z* p9 = &s2.d;
+int* p10 = &s3.p.b;
+int& r1 = s1.r;
+int& r2 = s3.a[2];
+Z& r3 = s2.d;
+struct T { int* a; int& r; };
+T table[2] = {{s2.a, s1.r}, {&s3.p.a, s3.p.c[0]}};
+int local() {
+    static int* q = &s1.r;
+    static int& w = s2.p.b;
+    return *q * 1000 + w;
+}
+int run() {
+    g = 50;
+    ga[1] = 20;
+    gd.z = 60;
+    int h = 0;
+    const int all[] = {*p1, *p2, *p3, *p4, *p5, *p6, p7(), **p8, p9->z, *p10, r1, r2, r3.z, *table[0].a, table[0].r, *table[1].a, table[1].r, local()};
+    for (int v : all) h = (h * 31 + v) % 1000003;
+    return h;
+}

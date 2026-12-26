@@ -4777,6 +4777,15 @@ bool body_initializer_packs(Typer* t, u32 initializer, PackUse* out) {
     return true;
 }
 
+// Whether `param` is a parameter pack of a requires-expression: in no function's scope.
+static bool requirement_pack(Sema* s, u32 param) {
+    if (param == 0) return false;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[param];
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    return d.kind == DeclKind::Param && (d.flags & kDeclPack) && sx != nullptr && sx->spec_first != 0 && p->scopes.data[d.scope].kind != ScopeKind::Function;
+}
+
 u32 body_pack_begin(Typer* t, const PackUse& use, u32 index) {
     u32 before = t->pack_at;
     pack_begin(t->s, use.packs, use.found, t->env, index);
@@ -4805,6 +4814,18 @@ u32 body_pack_begin(Typer* t, const PackUse& use, u32 index) {
             sub.arg.type = t->s->type_lists.data[types + first + index];
         }
         t->s->pack_subs.push(sub);
+    } else if (requirement_pack(t->s, use.param)) {
+        // (A requires-expression's parameter pack, "requires (T... ts) { (ts + ...); }": its
+        // element's type, as the template's pack has it.)
+        const DeclSyntax* sx = syntax_or_null(t->s, use.param);
+        u32 ellipsis = sx->spec_first;
+        while (ellipsis < sx->decl_end && !tok_is(t->s, ellipsis, Tok::Ellipsis)) ++ellipsis;
+        const QualType element = ellipsis < sx->decl_end ? read_type_id(t->s, sx->spec_first, ellipsis, t->env) : 0;
+        PackSub sub = {};
+        sub.param = use.param;
+        sub.arg.kind = ArgKind::Type;
+        sub.arg.type = element != 0 && !is_unresolved(t->s, element) ? element : 0;
+        t->s->pack_subs.push(sub);
     }
     t->pack_at = index + 1;
     return before;
@@ -4813,7 +4834,7 @@ u32 body_pack_begin(Typer* t, const PackUse& use, u32 index) {
 void body_pack_end(Typer* t, const PackUse& use, u32 before) {
     u32 types_at = 0;
     u32 elements = 0;
-    const bool stepped = use.param != 0 && (lambda_pack(t, use.param, &types_at, &elements) || use.lambda);
+    const bool stepped = use.param != 0 && (lambda_pack(t, use.param, &types_at, &elements) || use.lambda || requirement_pack(t->s, use.param));
     u32 whole = t->auto_pack != 0 && t->auto_pack != use.param ? 1u : 0u;
     for (u32 i = t->outer_packs; i != 0; i = t->s->outer_packs.data[i - 1].next) whole += t->s->outer_packs.data[i - 1].param != use.param ? 1u : 0u;
     pack_end(t->s, use.found + (stepped ? 1u : 0u) + whole);
@@ -9430,6 +9451,7 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     t->called_member = member ? bn.first : 0;
     // ("(&f)(x)": the functions of that name are taken by address: compare_candidates.)
     const u32 outer_addressed = t->s->addressed_name;
+    t->s->addressed_name = 0;  // (not of a call among the arguments, "(&f)(f(x))")
     if (bn.kind == NodeKind::Unary && static_cast<Tok>(bn.op) == Tok::Amp && bn.first != 0) {
         u32 operand = bn.first;
         while (p->nodes.data[operand].kind == NodeKind::Paren && p->nodes.data[operand].first != 0) operand = p->nodes.data[operand].first;
@@ -16696,6 +16718,29 @@ static QualType qualification_composite(Sema* s, QualType a, QualType b, bool* a
     return plain | quals;
 }
 
+// Whether "c ? [](auto) { return 1.0; } : [](int) { return 7; }", which came to the pointer type
+// `made`, has a generic lambda whose call for those parameters does not return what the pointer
+// does: it does not convert to it, [expr.prim.lambda.closure].
+static bool generic_to_pointer_fails(Typer* t, const Expr& a, const Expr& b, QualType made) {
+    Sema* s = t->s;
+    const Type pointer = canonical_type(s, made);
+    if (a.type == 0 || b.type == 0 || pointer.kind != TypeKind::Pointer) return false;
+    const Type fn = canonical_type(s, pointer.a);
+    if (fn.kind != TypeKind::Function || fn.c > kMaxCallArgs) return false;
+    for (u32 side = 0; side < 2; ++side) {
+        const Expr* one = side == 0 ? &a : &b;
+        const Type c = is_unresolved(s, one->type) ? Type{} : canonical_type(s, one->type);
+        if (c.kind != TypeKind::Closure || lambda_generic(s, c.a, c.d) != 1) continue;
+        Expr args[kMaxCallArgs] = {};
+        for (u32 i = 0; i < fn.c; ++i) args[i] = of_declared(s, s->type_lists.data[fn.b + i], false);
+        const QualType called = body_closure_function(t, one->type, args, fn.c);
+        if (called == 0 || is_unresolved(s, called)) continue;
+        const QualType returns = canonical_type(s, called).a;
+        if (returns != 0 && !is_unresolved(s, returns) && (canonical(s, returns) & ~kQualMask) != (canonical(s, fn.a) & ~kQualMask)) return true;
+    }
+    return false;
+}
+
 Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 yes = s->p->nodes.data[n.first].next;
@@ -16746,6 +16791,11 @@ Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
     if (pointer(b) && null_by_value(t, yes, a)) a.is_null = true;
     bool invalid = false;
     Expr e = conditional_of(s, a, b, &invalid);
+    if (e.type != 0 && depth < 48 && generic_to_pointer_fails(t, a, b, e.type)) {
+        t->invalid = true;
+        if (checked_here(t)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+        return unknown();
+    }
     // (Judged, "void*" beside a pointer to a function, which MSVC takes in ordinary code: no.)
     if (t->judging && e.type != 0 && a.type != 0 && b.type != 0 && !is_unresolved(s, a.type) && !is_unresolved(s, b.type)) {
         const auto pointee = [&](const Expr& x) {
@@ -20280,6 +20330,12 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             if (t->invalid || names_method_without_object(t, n) || qualified_name_refused(t, n, false, false)) return 0;
             return e.type != 0 ? 1 : -1;
         }
+        case NodeKind::Fold: {
+            // "(ts + ...)": as typing it finds, each step's operator looked for with its operands.
+            const Expr e = type_expr(t, node, 0);
+            if (t->invalid) return 0;
+            return e.type != 0 ? 1 : -1;
+        }
         case NodeKind::Pack: {
             // "pattern...": the pattern for each element of its packs.
             PackUse use = {};
@@ -22270,6 +22326,10 @@ static void bind_call_types(Typer* typer, u32 fn) {
             u32 owner = p->decls.data[sub.param].parent;
             for (u32 steps = 0; owner != 0 && owner != fn && steps < 64; ++steps) owner = p->decls.data[owner].parent;
             if (owner != fn) continue;
+            // (Bound again above, by a call of the same lambda of another instance, "wrap(wrap(f, 1), 1)()": the newest.)
+            bool bound_again = false;
+            for (u32 j = i + 1; j < s->pack_subs.count && !bound_again; ++j) bound_again = s->pack_subs.data[j].param == sub.param && s->pack_subs.data[j].arg.kind == sub.arg.kind;
+            if (bound_again) continue;
             if (sub.arg.kind == ArgKind::Pack) {
                 // (Its pack, "const TArrayView<T>&... Views": each element's type, for what
                 // expands it, "decltype(Callback(Views[0]..., 0))".)
@@ -25448,6 +25508,33 @@ bool conditional_operand_becomes_const(Sema* s, const Expr& operand, const Expr&
 u32 std_class_template(Sema* s, Str name) { return std_member(s, name, DeclKind::ClassTemplate); }
 
 // The member `name` of the class `cls`: its declaration and the instance it is in.
+u32 call_begins(const Parser* p, u32 callee) {
+    for (u32 steps = 0; steps < 16 && p->nodes.data[callee].kind == NodeKind::Member && p->nodes.data[callee].first != 0; ++steps) callee = p->nodes.data[callee].first;
+    const Node& n = p->nodes.data[callee];
+    return n.kind == NodeKind::Name && n.extra != 0 && n.extra < n.tok ? n.extra : n.tok;
+}
+
+u32 closing_brace(const Sema* s, u32 list) {
+    u32 brace = s->p->nodes.data[list].tok;
+    for (u32 depth = 0; brace + 1 < s->p->toks.count; ++brace) {
+        if (tok_is(s, brace, Tok::LBrace)) ++depth;
+        if (tok_is(s, brace, Tok::RBrace) && --depth == 0) break;
+    }
+    return brace;
+}
+
+u32 implicit_constructor_token(Sema* s, const RecordLayout& layout) {
+    const Parser* p = s->p;
+    const u32 cls = layout.name_decl != 0 ? layout.name_decl : layout.decl;
+    u32 tok = p->decls.data[cls].tok;
+    for (u32 c = p->decls.data[cls].first_child; c != 0; c = p->decls.data[c].next) {
+        const DeclSyntax* sx = p->decls.data[c].name == kNameConstructor ? syntax_or_null(s, c) : nullptr;
+        const QualType made = sx != nullptr && (sx->extra & kSyntaxDefaulted) ? decl_type(s, c, layout.inst) : 0;
+        if (made != 0 && canonical_type(s, made).c == 0) tok = p->decls.data[c].tok;
+    }
+    return tok;
+}
+
 bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst) {
     const Parser* p = s->p;
     StrId id = {};
@@ -26468,6 +26555,8 @@ static bool closure_typer(const Typer* t, QualType closure, Typer* there, bool* 
     const u64* site = s->lambda_functions.find(canonical_type(s, closure).a);
     *here = site != nullptr && t->lambda_count != 0 && static_cast<u32>(*site >> 32) == t->lambdas[t->lambda_count - 1] &&
             static_cast<u32>(*site & 0xFFFFFFFFu) == t->function;
+    // (Not one of another instance of the function, "wrap(wrap(f))": typed where it is from.)
+    *here = *here && canonical_type(s, closure).d == t->body_inst;
     if (!*here) return closure_site(s, there, closure);
     *there = *t;
     // (One of "pattern..." that names the pack stays at its element, "[a]{ return [a] { return a; }(); }...".)

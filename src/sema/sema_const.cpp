@@ -149,7 +149,10 @@ struct Eval {
     Value** returned_place;  // for a call whose result is assigned to, "r[i] = v" by a class's
                              // operator[]: where its return statement puts the place it names
                              // (or null, if that is not known and it held kPlaceIfKnown)
-    bool in_default_argument;  // a parameter's default argument: where a call is written is not known
+    bool in_default_argument;  // a parameter's default argument
+    u32 call_site;             // in one, or in a default member initializer: the token where the call or the object is that takes it, which is where
+                               // "__builtin_LINE()" is (of one within another, the outermost's), or kNoSite where that is not known; else 0
+    u32 braces;                // the list in braces an aggregate is being made from, or 0
     u32 call_node;             // the call eval_call is about to make, for eval_call_in (which is given a copy)
     bool without_suffix;       // of the string evaluated its characters are wanted, whatever suffix it has
     u32 seek;                  // a switch jumping to its label inside the body: that Case or Default node, until it is reached
@@ -167,6 +170,22 @@ struct Eval {
     u32 member_bits;
     QualType member_type;
 };
+
+constexpr u32 kNoSite = ~0u;  // Eval::call_site
+
+// Eval::call_site, or where the generator makes an object whose member's default initializer this evaluates (Sema::default_site).
+static u32 site_of(const Eval* e) {
+    const DefaultSite& at = e->s->default_site;
+    return e->call_site == 0 && at.member != 0 && e->env.of == at.member ? at.tok : e->call_site;
+}
+
+// Goes on to the default initializer of member `field` (of instance `inst` of its class), which an object made at token `site` takes.
+static void enter_default_member(Eval* e, u32 inst, u32 field, u32 site) {
+    e->call_site = site_of(e);
+    if (e->call_site == 0) e->call_site = site != 0 ? site : kNoSite;
+    e->env = Env{inst, field};
+    e->frame = nullptr;
+}
 
 // A parameter declared inside a function's body, not one of the function's own: a
 // requires-expression's, or a lambda's ("[]<uint32... I>(const T (&V)[N], ...)"), whose scope no
@@ -2561,6 +2580,17 @@ static bool member_leaves(Sema* s, const RecordLayout* layout, u32* out, u32* in
 static QualType innermost_element(Sema* s, QualType element_type);
 bool fill_slots(Eval* e, QualType type, u32 object, u32 at, u32* item, bool own_list, u32 depth);
 
+// The same from the whole list `list` (0 where none is written), whose first initializer is *item.
+static bool fill_slots_of(Eval* e, QualType type, u32 object, u32 at, u32 list, u32* item, u32 depth) {
+    const u32 around = e->braces;
+    // (A class that is no aggregate is made by its constructor.)
+    const bool filled = canonical_type(e->s, type).kind != TypeKind::Record || class_is_aggregate(e->s, type);
+    e->braces = filled && list != 0 && e->s->p->nodes.data[list].kind == NodeKind::InitList ? list : 0;
+    const bool ok = fill_slots(e, type, object, at, item, true, depth);
+    e->braces = around;
+    return ok;
+}
+
 // Whether it matters which object of class `type` one is: a class with a copy or a move constructor of its own, or a destructor.
 static bool has_own_life(Sema* s, QualType type) { return copies_by_constructor(s, type) || !ends_trivially(s, type); }
 
@@ -4176,7 +4206,7 @@ static bool array_of_arrays(Eval* e, const Node& in, QualType type, Value* point
         type = type_array(s, array.a, rows, false);
     }
     u32 item = in.first;
-    if (!new_block(e, type, slot_count(s, type, 0), pointer) || !fill_slots(e, type, pointer->object, 0, &item, true, depth) || item != 0) return false;
+    if (!new_block(e, type, slot_count(s, type, 0), pointer) || !fill_slots_of(e, type, pointer->object, 0, 0, &item, depth) || item != 0) return false;
     pointer->type = 0;
     return true;
 }
@@ -5086,7 +5116,7 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
                     Value objects = {};
                     u32 item = init != 0 ? p->nodes.data[init].first : 0;
                     if ((init != 0 && p->nodes.data[init].kind != NodeKind::InitList) || !new_block(e, type, slot_count(s, type, 0), &objects) ||
-                        !fill_slots(e, type, objects.object, 0, &item, true, depth + 1) || item != 0 || !living_named(e, objects, type)) {
+                        !fill_slots_of(e, type, objects.object, 0, init, &item, depth + 1) || item != 0 || !living_named(e, objects, type)) {
                         fail(e, Why::Call);
                         return Flow::Fail;
                     }
@@ -5936,6 +5966,9 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
         }
         base_slot += slot_count(s, base_type, 0);
     }
+    // (Where a default member initializer is taken, as clang has it: at the constructor.)
+    const u32 maker = e->env.of;
+    const u32 site = body != 0 && maker != 0 && p->decls.data[maker].name == kNameConstructor ? p->decls.data[maker].tok : body == 0 ? implicit_constructor_token(s, *layout) : 0;
     const u32 living = e->cells != nullptr ? e->cells->living_count : 0;
     u32 used = 0;
     // Its members, and those of the unnamed structs and unions in it in their place (of a union,
@@ -5974,19 +6007,13 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
             // A union's member other than its first: the union holds its first's slots only, so
             // it is taken where its bytes are zeros, as those slots' are already.
             Eval in_class = *e;
-            if (mi == 0) {
-                in_class.env = Env{leaf_insts[i], field};
-                in_class.frame = nullptr;
-            }
+            if (mi == 0) enter_default_member(&in_class, leaf_insts[i], field, site);
             if (!zero_member(&in_class, type, init, depth + 1)) return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
             continue;
         }
         if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) {
             Eval in_class = *e;
-            if (mi == 0) {
-                in_class.env = Env{leaf_insts[i], field};
-                in_class.frame = nullptr;
-            }
+            if (mi == 0) enter_default_member(&in_class, leaf_insts[i], field, site);
             Value bound = {};
             u32 at = 0;
             QualType slot_type = 0;
@@ -6006,10 +6033,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
             // ("m()" and "m{}" value-initialize it: by its constructor, or as an aggregate.)
             u32 value_node = listed && in.first != 0 && in.first == in.last ? in.first : init;
             Eval in_class = *e;
-            if (mi == 0) {
-                in_class.env = Env{leaf_insts[i], field};
-                in_class.frame = nullptr;
-            }
+            if (mi == 0) enter_default_member(&in_class, leaf_insts[i], field, site);
             Value v = {};
             // (Arguments that are not one object of its type initialize it as an aggregate, or
             // by its constructor: "_Storage{_Value}" of an _Atomic_padded<bool>, "Element(Value)"
@@ -6051,8 +6075,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
                 // default constructor, or zeros), the same for each, "Bytes InlineData[64];" of
                 // a TInlineAllocator.
                 Eval in_class = *e;
-                in_class.env = Env{leaf_insts[i], field};
-                in_class.frame = nullptr;
+                enter_default_member(&in_class, leaf_insts[i], field, site);
                 if (!ends_trivially(s, element)) {
                     // (Each by itself, for what it does.)
                     const u32 one_slots = slot_count(s, element, 0);
@@ -6093,12 +6116,9 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
                 u32 at = 0;
                 QualType slot_type = 0;
                 Eval in_class = *e;
-                if (mi == 0) {
-                    in_class.env = Env{leaf_insts[i], field};
-                    in_class.frame = nullptr;
-                }
+                if (mi == 0) enter_default_member(&in_class, leaf_insts[i], field, site);
                 u32 item = in.first;
-                if (!field_slot(s, record, field, &at, &slot_type, 0) || !fill_slots(&in_class, type, e->this_value.object, static_cast<u32>(e->this_value.bits) + at, &item, true, depth + 1) || item != 0) {
+                if (!field_slot(s, record, field, &at, &slot_type, 0) || !fill_slots_of(&in_class, type, e->this_value.object, static_cast<u32>(e->this_value.bits) + at, init, &item, depth + 1) || item != 0) {
                     return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
                 }
                 continue;
@@ -6109,10 +6129,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
                 u32 at = 0;
                 QualType slot_type = 0;
                 Eval in_class = *e;
-                if (mi == 0) {
-                    in_class.env = Env{leaf_insts[i], field};
-                    in_class.frame = nullptr;
-                }
+                if (mi == 0) enter_default_member(&in_class, leaf_insts[i], field, site);
                 if (!field_slot(s, record, field, &at, &slot_type, 0) || !fill_array(&in_class, type, in, e->this_value.object, static_cast<u32>(e->this_value.bits) + at, depth + 1)) {
                     return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
                 }
@@ -6132,10 +6149,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
         if (value_node != 0) {
             // (A default member initializer is read in the class, not in the constructor.)
             Eval in_class = *e;
-            if (mi == 0) {
-                in_class.env = Env{leaf_insts[i], field};
-                in_class.frame = nullptr;
-            }
+            if (mi == 0) enter_default_member(&in_class, leaf_insts[i], field, site);
             if (!eval(&in_class, value_node, &v, depth + 1)) return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
         }
         Value converted = {};
@@ -6450,6 +6464,7 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
         if (i++ < argc) continue;
         Eval given = {s, Env{r.inst, ctor}, Why::None, nullptr, e->calls, e->cells, Value{}};
         given.in_default_argument = true;
+        given.call_site = site_of(e) != 0 ? site_of(e) : kNoSite;
         filled = full_count < kMaxCallArgs && pd.init != 0 && eval(&given, pd.init, &full[full_count], depth + 1);
         ++full_count;
     }
@@ -6682,7 +6697,7 @@ static bool eval_new(Eval* e, u32 node, Value* out, u32 depth) {
         // (One more slot, for an array of no elements.)
         if (!heap_block(e, whole, static_cast<u32>(slots) + (slots == 0), &object)) return fail(e, Why::Call);
         u32 item = in.first;
-        if (slots != 0 && (!fill_slots(e, whole, object.object, 0, &item, true, depth + 1) || item != 0)) return fail(e, Why::Call);
+        if (slots != 0 && (!fill_slots_of(e, whole, object.object, 0, init, &item, depth + 1) || item != 0)) return fail(e, Why::Call);
         if (slots == 0 && item != 0) return fail(e, Why::Call);
         // (Numbers and pointers given nothing have no value until they are written.)
         const TypeKind held = canonical_type(s, innermost_element(s, element)).kind;
@@ -6860,8 +6875,7 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
                 // (Or of an object, "std::atomic<bool> b = false;" in "D d{};": made as the
                 // member's declaration makes it, and its slots copied.)
                 Eval in_class = *e;
-                in_class.env = Env{layout->inst, field};
-                in_class.frame = nullptr;
+                enter_default_member(&in_class, layout->inst, field, e->braces != 0 ? closing_brace(s, e->braces) : 0);
                 Value v = {};
                 if (!local_object(&in_class, ft, init, &v, depth + 1)) return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
                 Value part = make_value(at + offset, 64, true);
@@ -6880,8 +6894,7 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
             }
             Value v = int_value(0);
             Eval in_class = *e;
-            in_class.env = Env{layout->inst, field};
-            in_class.frame = nullptr;
+            enter_default_member(&in_class, layout->inst, field, e->braces != 0 ? closing_brace(s, e->braces) : 0);
             if (init != 0 && !eval(&in_class, init, &v, depth + 1)) return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
             Value converted = {};
             const bool ok = scalar_value(e, v, init, ft, direct, &converted, depth + 1);
@@ -6957,9 +6970,10 @@ bool fill_slots(Eval* e, QualType type, u32 object, u32 at, u32* item, bool own_
         }
         if (!own_list && *item != 0 && p->nodes.data[*item].kind == NodeKind::InitList) {
             // Its own braces.
-            u32 inner = p->nodes.data[*item].first;
-            *item = p->nodes.data[*item].next;
-            if (!fill_slots(e, type, object, at, &inner, true, depth + 1)) return false;
+            const u32 list = *item;
+            u32 inner = p->nodes.data[list].first;
+            *item = p->nodes.data[list].next;
+            if (!fill_slots_of(e, type, object, at, list, &inner, depth + 1)) return false;
             return inner == 0 || fail(e, Why::Call);  // (more initializers than it holds)
         }
         // (Not a number, which is the first of what it holds, evaluated for that.)
@@ -7068,8 +7082,8 @@ bool fill_slots(Eval* e, QualType type, u32 object, u32 at, u32* item, bool own_
     return true;
 }
 
-// An aggregate of class type `record` from the braced list whose first initializer is `first`.
-bool aggregate_object(Eval* e, QualType record, u32 first, Value* out, u32 depth) {
+// An aggregate of class type `record` from the braced list `list` (0 where that is not known), whose first initializer is `first`.
+bool aggregate_object(Eval* e, QualType record, u32 list, u32 first, Value* out, u32 depth) {
     Sema* s = e->s;
     if (first != 0 && s->p->nodes.data[first].next == 0 && s->p->nodes.data[first].kind != NodeKind::InitList) {
         // (Of one object of the class itself, "A b{a};": a copy of it, not its first member made
@@ -7085,7 +7099,7 @@ bool aggregate_object(Eval* e, QualType record, u32 first, Value* out, u32 depth
     u32 length = slot_count(s, record, 0);
     if (length == 0 || !new_block(e, record, length, out)) return fail(e, Why::Call);
     u32 item = first;
-    if (!fill_slots(e, record, out->object, static_cast<u32>(out->bits), &item, true, depth + 1)) return false;
+    if (!fill_slots_of(e, record, out->object, static_cast<u32>(out->bits), list, &item, depth + 1)) return false;
     return item == 0 || fail(e, Why::Call);
 }
 
@@ -7506,7 +7520,7 @@ static bool list_of_items(Eval* e, QualType list, u32 first, Value* out, u32 dep
     const u32 stride = slot_count(s, element, 0);
     Value array = {};
     if (stride == 0) return fail(e, Why::Call);
-    if (count != 0 && (!aggregate_object(e, type_array(s, element, count, false), first, &array, depth + 1) || array.object == 0)) return fail(e, Why::Call);
+    if (count != 0 && (!aggregate_object(e, type_array(s, element, count, false), 0, first, &array, depth + 1) || array.object == 0)) return fail(e, Why::Call);
     if (types[1] == 0 || is_unresolved(s, types[1]) || !new_block(e, canonical(s, list) & ~kQualMask, 2, out)) return fail(e, Why::Call);
     Value begin = make_value(array.bits, 64, true);
     begin.object = array.object;
@@ -7665,7 +7679,7 @@ static bool local_object_in(Eval* e, QualType type, u32 init, Value* out, u32 de
     }
     if (init != 0 && (in.kind == NodeKind::InitList || (vector && in.kind == NodeKind::ParenInit)) && (vector || filled_aggregate(s, type))) {
         // "{a, b}" of an aggregate: its members from those.
-        return aggregate_object(e, canonical(s, type) & ~kQualMask, in.first, out, depth);
+        return aggregate_object(e, canonical(s, type) & ~kQualMask, init, in.first, out, depth);
     }
     if (list_node != 0) {
         bool taken = false;
@@ -9404,8 +9418,8 @@ static int floating_builtin_call(Eval* e, const Node& callee, u32 first_arg, Val
 // "__builtin_FILE()", "__builtin_LINE()", "__builtin_COLUMN()" written where they are called
 // (UE's ensure records, "static constexpr FStaticEnsureRecord ENSURE_Static(..., __builtin_FILE(),
 // __builtin_LINE(), ...)"): where the call is written, as the code generator has it. 1 if it is
-// worked out, -1 if not, 0 for a call that is none of them. (In a default argument, where the
-// call that leaves it out is written is not followed: no constant.)
+// worked out, -1 if not, 0 for a call that is none of them. (In a default argument or default member initializer: at
+// Eval::call_site.)
 static int place_call(Eval* e, const Node& callee, Value* out) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -9418,8 +9432,9 @@ static int place_call(Eval* e, const Node& callee, Value* out) {
     const bool file_name = str_eq(text, str_lit("__builtin_FILE_NAME"));
     file = file || file_name;
     if (!file && !line && !column) return 0;
-    if (e->in_default_argument) return fail(e, Why::Constant) ? 1 : -1;
-    const u32 at = parse_token_use_end(p, callee.tok);
+    const u32 site = site_of(e);
+    if (site == kNoSite) return fail(e, Why::Constant) ? 1 : -1;
+    const u32 at = parse_token_use_end(p, site != 0 ? site : callee.tok);
     Str name = {};
     u32 number = 0;
     if (!pp_presumed(p->pp, at, &name, &number)) return fail(e, Why::Constant) ? 1 : -1;
@@ -10662,6 +10677,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         if (argc >= 16 || p->decls.data[c].init == 0) return fail(e, Why::Call);
         Eval inner = {s, Env{body_inst, chosen}, Why::None, nullptr, e->calls, e->cells, Value{}};
         inner.in_default_argument = true;
+        inner.call_site = site_of(e) != 0 ? site_of(e) : call_begins(p, n.first);
         const Node given = p->nodes.data[p->decls.data[c].init];
         QualType param_type = given.kind == NodeKind::InitList && given.first == 0 ? decl_type(s, c, body_inst) : 0;
         if (param_type != 0 && !is_unresolved(s, param_type) && canonical_type(s, param_type).kind == TypeKind::Record && e->cells != nullptr) {
@@ -13572,7 +13588,7 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                 cells_make(&own, &s->scratch, eval_cells(s) + 2 * slot_count(s, record, 0));
                 Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
                 Value made = {};
-                ok = aggregate_object(&e, record, in.first, &made, 1) && all_deleted(&e, made);
+                ok = aggregate_object(&e, record, init, in.first, &made, 1) && all_deleted(&e, made);
                 u32 length = ok ? slot_count(s, record, 0) : 0;
                 u64 have = 0;
                 const Value* slots = ok ? block_slots(&e, made.object, &have) : nullptr;
@@ -13775,6 +13791,16 @@ bool resolve_name_node(Sema* s, u32 node, Env env, u32* decl, u32* inst) {
     return resolve_name(&e, s->p->nodes.data[node], decl, inst);
 }
 
+// The value of the floating number written at `tok`; false where it is not one.
+bool floating_at(Sema* s, u32 tok, double* out) {
+    const u64 mark = s->scratch.pos;
+    Value v = {};
+    const bool read = floating_of_text(s, pp_spelling(s->p->pp, &s->scratch, s->p->toks.data[tok]), &v);
+    if (read) std::memcpy(out, &v.bits, sizeof(*out));
+    s->scratch.pos = mark;
+    return read;
+}
+
 bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     Eval e = {s, env, Why::None, nullptr, 0};
     // (A floating value is the evaluator's own: what asks for a value here reads its bits as
@@ -13856,6 +13882,29 @@ u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed) {
     Value out = {};
     if (!eval(&e, node, &out, 0)) note_read(&e, node);
     return e.never;
+}
+
+bool calls_runtime_function(Sema* s, u32 node, Env env, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 32) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Paren || n.kind == NodeKind::Unary || n.kind == NodeKind::Binary) {
+        for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+            // (Not past "&&" or "||", whose second operand may not be reached.)
+            if (child != n.first && (n.op == static_cast<u16>(Tok::AmpAmp) || n.op == static_cast<u16>(Tok::PipePipe))) break;
+            if (calls_runtime_function(s, child, env, depth + 1)) return true;
+        }
+        return false;
+    }
+    if (n.kind != NodeKind::Call) return false;
+    u32 fn = 0;
+    u32 inst = 0;
+    if (!operator_function(s, node, env, &fn, &inst, nullptr) || inst != 0 || fn == 0) return false;
+    const Decl& d = p->decls.data[fn];
+    if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, fn)) return false;
+    if (p->scopes.data[d.scope].kind != ScopeKind::Namespace || syntax_or_null(s, fn) == nullptr) return false;
+    const u32 defined = definition_of(s, fn, 0);
+    return !is_constexpr_function(s, fn) && (defined == 0 || !is_constexpr_function(s, defined));
 }
 
 bool eval_number_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
@@ -14733,7 +14782,7 @@ bool braced_object_arg(Sema* s, QualType record, const TArg& in, TArg* out) {
     // of their own and braces left out.)
     bool aggregate = plain_aggregate(s, record);
     if (aggregate) {
-        ok = aggregate_object(&e, record, p->nodes.data[node].first, &object, 0) && keep_result(&e, &object, ~0u);
+        ok = aggregate_object(&e, record, node, p->nodes.data[node].first, &object, 0) && keep_result(&e, &object, ~0u);
     }
     for (u32 c = p->nodes.data[node].first; !aggregate && c != 0 && ok; c = p->nodes.data[c].next) {
         NodeKind kind = p->nodes.data[c].kind;
@@ -15091,7 +15140,7 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
     cells_make(&own, &s->scratch, static_cast<u32>(1024 + (size < (1u << 16) ? 32 * size : (2u << 20))) + text_cells(s));
     Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
     Value v = {};
-    bool ok = array ? aggregate_object(&e, record, s->p->nodes.data[d.init].first, &v, 1)
+    bool ok = array ? aggregate_object(&e, record, d.init, s->p->nodes.data[d.init].first, &v, 1)
                     : local_object(&e, record, d.init, &v, 1) && is_record_value(s, v) && (canonical(s, v.type) & ~kQualMask) == record;
     ok = ok && all_deleted(&e, v);
     u64 have = 0;

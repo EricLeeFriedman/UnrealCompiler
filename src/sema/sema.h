@@ -661,6 +661,15 @@ enum class DiagCode : u16 {
     ThisAlwaysTrue,
     LoopConditionNotModified,
     LoopSteppedTwice,
+    ConstantChanged,
+    LiteralChanged,
+    LogicalOfConstant,
+    MissingFieldInitializer,
+    MissingBraces,
+    HandlerOfBaseFirst,
+    ThrowFromNoexcept,
+    SelfAssignOverloaded,
+    ShadowedFieldChanged,
     UninitializedSelf,
     UninitializedMember,
     ArrayIndexPast,
@@ -851,6 +860,13 @@ struct Expr {
     u32 designated;     // a list whose first initializer is designated, "{.X = 1}": the name, X
 };
 UC_ASSERT_PLAIN_DATA(Expr);
+
+// Where the object is made that takes the default initializer of `member` (0 for none): what "__builtin_LINE()" there is.
+struct DefaultSite {
+    u32 member;
+    u32 tok;
+};
+UC_ASSERT_PLAIN_DATA(DefaultSite);
 
 struct Sema {
     Parser* p;
@@ -1052,6 +1068,7 @@ struct Sema {
     u32 copied_cut;               // how many had none: a conversion judged by one is not kept
     u32 access_inside;                  // inside constructing_throws: a private constructor may be reachable (the code's own
                                         //   class or friends), not the outside's
+    DefaultSite default_site;           // the default member initializer the generator puts in an object's image
     u32 const_pack_at;                  // 1 + the element a pack expansion is being evaluated for, 0 in none
     u32 judged_operands;                // inside this many nested requirements of a function body: a "decltype" or "sizeof" operand is judged by the rules for calls
     HashMap<u64, u32> unequal_told;     // instance << 32 | operator== at namespace scope: whether an operator!= is beside it (unequal_beside)

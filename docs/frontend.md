@@ -1176,6 +1176,10 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   `out << a == b`; `-Wreorder-init-list` (designators out of the class's order); `-Wpointer-bool-conversion` and
   `-Wundefined-bool-conversion` (`&x`, a function, an array or `this` taken as true or false); `-Wfor-loop-analysis` (a condition
   nothing in the loop changes, a variable stepped in the header and again at the end of the body).
+- Also not in templates: `-Wconstant-conversion` and `-Wliteral-conversion` (a constant that does not fit where it goes),
+  `-Wconstant-logical-operand`, `-Wmissing-field-initializers` and `-Wmissing-braces`, `-Wself-assign-overloaded`,
+  `-Wshadow-field-in-constructor-modified` (with `-Wshadow`) and `-Wexceptions` (a handler after its base's, a `throw`
+  out of a `noexcept` function).
 - Pointers and references to temporaries: `-Wdangling` (on with no flag; an error in Unreal's newest build settings) for
   a pointer or reference left pointing into a temporary: its array member, or what a member function marked
   `[[clang::lifetimebound]]` gives of it (as `*FString`), a pointer made with `new` or captured by a lambda that is kept, what a `[[clang::lifetimebound]]` parameter of a function or constructor keeps (a string view made of a temporary string), what `return` gives of a local through them, and what

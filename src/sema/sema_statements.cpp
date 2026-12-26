@@ -371,6 +371,7 @@ struct BugWalk {
     bool sets_member; // an initializer of this constructor assigns, or hands out, a member not yet initialized
     bool keeping;     // looking at what a constructor's initializer keeps
     u32 read_back;    // the operand of the last "*", whose "&" takes no address that stays one
+    u32 tries;        // the "try" statements around, their handlers too
 };
 UC_ASSERT_PLAIN_DATA(BugWalk);
 
@@ -2127,6 +2128,253 @@ bool is_bool(Sema* s, QualType type) {
     return t.kind == TypeKind::Builtin && t.builtin == Builtin::Bool;
 }
 
+// Whether "unreached" is worth working out: something says nothing of what is not reached.
+bool minds_reach(const Sema* s) { return (s->options.warnings & kWarnArrayBounds) || (s->options.warnings_more & (kMoreConstantConversion | kMoreExceptions)); }
+
+// The bytes of a number of type `type`, with whether it is signed; 0 of what is not one, or is a truth value.
+u32 number_size(Sema* s, QualType type, bool* is_signed) {
+    if (type == 0 || is_unresolved(s, type)) return 0;
+    const Type t = canonical_type(s, type);
+    if (t.kind != TypeKind::Builtin || !builtin_is_integer(t.builtin) || t.builtin == Builtin::Bool || t.builtin == Builtin::BitInt || t.builtin == Builtin::UBitInt) return 0;
+    *is_signed = builtin_is_signed(t.builtin);
+    return builtin_size(t.builtin);
+}
+
+// "char c = 300;" and "int x = 3.7;": a constant that is something else in the type it is put in.
+void check_constant_conversion(BugWalk* w, u32 value, QualType to) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & (kMoreConstantConversion | kMoreLiteralConversion)) || value == 0) return;
+    const u32 node = unparenthesized(p, value);
+    if (node == 0 || !written_here(p, p->nodes.data[node].tok)) return;
+    bool to_signed = false;
+    const u32 size = number_size(s, to, &to_signed);
+    if (size == 0 || size > 8) return;
+    const u32 width = size * 8;
+    const Node& n = p->nodes.data[node];
+    const bool negated = n.kind == NodeKind::Unary && tok_is(s, n.tok, Tok::Minus);
+    const u32 number = negated ? unparenthesized(p, n.first) : node;
+    const Expr given = body_expr(w->t, node);
+    if (number == 0 || given.type == 0 || is_unresolved(s, given.type)) return;
+    const Type from = canonical_type(s, given.type);
+    Value found = {};
+    Why why = Why::None;
+    if (from.kind == TypeKind::Builtin && (from.builtin == Builtin::Float || from.builtin == Builtin::Double || from.builtin == Builtin::LongDouble)) {
+        // (Only of a number written out: what is worked out from others is another warning's.)
+        double v = 0;
+        if (!(s->options.warnings_more & kMoreLiteralConversion) || p->nodes.data[number].kind != NodeKind::Number || !floating_at(s, p->nodes.data[number].tok, &v)) return;
+        if (negated) v = -v;
+        const double limit = width == 64 ? 18446744073709551616.0 : static_cast<double>(u64{1} << width);
+        const double high = to_signed ? limit / 2 : limit;
+        const double low = to_signed ? -limit / 2 : 0;
+        const bool fits = v < high && v >= low && v == static_cast<double>(to_signed ? static_cast<double>(static_cast<i64>(v)) : static_cast<double>(static_cast<u64>(v)));
+        if (!fits) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::LiteralChanged);
+        return;
+    }
+    if (!(s->options.warnings_more & kMoreConstantConversion) || w->unreached) return;
+    bool from_signed = false;
+    const u32 from_size = number_size(s, given.type, &from_signed);
+    if (from_size == 0 || from_size > 8 || !eval_node(s, node, w->t->env, &found, &why)) return;
+    u64 bits = found.bits;
+    if (from_size < 8) {
+        const u64 mask = (u64{1} << (from_size * 8)) - 1;
+        bits &= mask;
+        if (from_signed && (bits >> (from_size * 8 - 1))) bits |= ~mask;
+    }
+    const bool negative = from_signed && static_cast<i64>(bits) < 0;
+    u32 needed = 0;
+    for (u64 rest = negative ? ~bits : bits; rest != 0; rest >>= 1) ++needed;
+    if (negative) ++needed;
+    bool changes = needed > width;
+    // ("signed char c = 200;": one that was not below 0 and is now. Written in hexadecimal or octal it is meant.)
+    if (!changes && needed == width && to_signed && from_signed && !negative) {
+        const Node& literal = p->nodes.data[number];
+        changes = true;
+        if (literal.kind == NodeKind::Number && !negated) {
+            const u64 mark = s->scratch.pos;
+            const Str text = pp_spelling(p->pp, &s->scratch, p->toks.data[literal.tok]);
+            changes = text.len == 0 || text.data[0] != '0';
+            s->scratch.pos = mark;
+        }
+    }
+    if (changes) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::ConstantChanged);
+}
+
+// The arguments of the call at `node`, each put into its parameter.
+void check_converted_arguments(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const u32 callee = p->nodes.data[node].first;
+    u32 decl = 0;
+    u32 inst = 0;
+    if (!(s->options.warnings_more & (kMoreConstantConversion | kMoreLiteralConversion)) || callee == 0 || p->nodes.data[callee].next == 0 || !body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count) return;
+    const QualType made = decl_type(s, decl, inst);
+    const Type function = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
+    if (function.kind != TypeKind::Function) return;
+    u32 at = 0;
+    for (u32 arg = p->nodes.data[callee].next; arg != 0 && at < function.c; arg = p->nodes.data[arg].next, ++at) check_constant_conversion(w, arg, s->type_lists.data[function.b + at]);
+}
+
+// "x && 5": the right side is a constant, and neither is a truth value.
+void check_logical_constant(BugWalk* w, const Node& n) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & kMoreConstantLogicalOperand) || !written_here(p, n.tok) || n.first == 0 || n.last == 0) return;
+    const u32 right = unparenthesized(p, n.last);
+    if (right == 0) return;
+    const Type left_type = value_type(w, n.first);
+    const Type right_type = value_type(w, right);
+    auto whole = [](const Type& t) { return t.kind == TypeKind::Builtin && builtin_is_integer(t.builtin); };
+    if (!whole(left_type) || left_type.builtin == Builtin::Bool || !whole(right_type)) return;
+    Value value = {};
+    Why why = Why::None;
+    if (!eval_node(s, right, w->t->env, &value, &why)) return;
+    const bool plain = right_type.builtin != Builtin::Bool && written_here(p, p->nodes.data[right].tok);
+    if (plain || (value.bits != 0 && value.bits != 1)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::LogicalOfConstant);
+}
+
+// "S s = {1};" of a class with more members, and "int m[2][2] = {1, 2, 3, 4};".
+void check_listed(BugWalk* w, u32 list, QualType type) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingBraces)) || list == 0 || type == 0 || is_unresolved(s, type)) return;
+    const Node& n = p->nodes.data[list];
+    if (n.kind != NodeKind::InitList || n.first == 0 || !written_here(p, n.tok)) return;
+    const Type object = canonical_type(s, type);
+    if (object.kind == TypeKind::Array) {
+        if (object.a == 0 || is_unresolved(s, object.a) || canonical_type(s, object.a).kind != TypeKind::Array || !(s->options.warnings_more & kMoreMissingBraces)) return;
+        // ("{0}" is how one says all of it is 0.)
+        const u32 only = unparenthesized(p, n.first);
+        if (n.first == n.last && p->nodes.data[only].kind == NodeKind::Number && value_type(w, only).kind == TypeKind::Builtin) {
+            Value value = {};
+            Why why = Why::None;
+            if (eval_node(s, only, w->t->env, &value, &why) && value.bits == 0) return;
+        }
+        const Type element = canonical_type(s, canonical_type(s, object.a).a);
+        if (element.kind != TypeKind::Builtin || (element.kind == TypeKind::Builtin && element.builtin >= Builtin::Char && element.builtin <= Builtin::Char32)) return;
+        for (u32 item = n.first; item != 0; item = p->nodes.data[item].next) {
+            const NodeKind kind = p->nodes.data[item].kind;
+            if (kind == NodeKind::Number) {
+                sema_report(s, p->nodes.data[item].tok, DiagSeverity::Warning, DiagCode::MissingBraces);
+                return;
+            }
+            if (kind != NodeKind::InitList) return;
+        }
+        return;
+    }
+    if (object.kind != TypeKind::Record || !(s->options.warnings_more & kMoreMissingFieldInitializers) || object.a == 0 || object.a >= p->decls.count || (p->decls.data[object.a].flags & kDeclUnion) || has_bases(s, object.a) || !class_is_aggregate(s, type)) return;
+    u32 field = p->decls.data[object.a].first_child;
+    for (u32 item = n.first; item != 0; item = p->nodes.data[item].next, field = p->decls.data[field].next) {
+        while (field != 0 && (p->decls.data[field].kind != DeclKind::Field || is_static_member(s, field))) field = p->decls.data[field].next;
+        const NodeKind written = p->nodes.data[item].kind;
+        // (A list within, or one left out around a member that is a class or an array, is followed no further.)
+        if (field == 0 || written == NodeKind::Designator || written == NodeKind::Pack) return;
+        const QualType member = decl_type(s, field, 0);
+        if (member == 0 || is_unresolved(s, member)) return;
+        const TypeKind kind = canonical_type(s, member).kind;
+        if (kind == TypeKind::Array || kind == TypeKind::Record) return;
+    }
+    for (; field != 0; field = p->decls.data[field].next) {
+        const Decl& d = p->decls.data[field];
+        if (d.kind != DeclKind::Field || is_static_member(s, field) || d.name == 0 || d.init != 0) continue;
+        const QualType member = decl_type(s, field, 0);
+        if (member == 0 || is_unresolved(s, member)) return;
+        const Type t = canonical_type(s, member);
+        if (t.kind == TypeKind::Array && (t.flags & kTypeIncomplete)) continue;
+        sema_report(s, p->nodes.data[n.last].tok, DiagSeverity::Warning, DiagCode::MissingFieldInitializer);
+        return;
+    }
+}
+
+// The class a handler takes, through a reference or a pointer, which `pointer` says; 0 if it is none.
+u32 handled_class(BugWalk* w, const Node& handler, bool* pointer, u32* inst) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (handler.first == handler.last || handler.first == 0 || p->nodes.data[handler.first].kind != NodeKind::DeclStmt) return 0;
+    const u32 decl = p->nodes.data[handler.first].ref;
+    QualType type = decl < p->decls.count ? decl_type(s, decl, 0) : 0;
+    if (type == 0 || is_unresolved(s, type)) return 0;
+    Type t = canonical_type(s, type);
+    const bool reference = t.kind == TypeKind::LValueRef;
+    if (reference) t = canonical_type(s, t.a);
+    *pointer = !reference && t.kind == TypeKind::Pointer;
+    if (*pointer) t = canonical_type(s, t.a);
+    if (t.kind != TypeKind::Record) return 0;
+    *inst = t.d;
+    return t.a;
+}
+
+void check_handlers(BugWalk* w, const Node& n) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & kMoreExceptions)) return;
+    for (u32 later = n.first; later != 0; later = p->nodes.data[later].next) {
+        const Node& handler = p->nodes.data[later];
+        bool pointer = false;
+        u32 inst = 0;
+        const u32 found = handler.kind == NodeKind::Handler ? handled_class(w, handler, &pointer, &inst) : 0;
+        for (u32 earlier = n.first; found != 0 && earlier != later; earlier = p->nodes.data[earlier].next) {
+            const Node& other = p->nodes.data[earlier];
+            bool other_pointer = false;
+            u32 other_inst = 0;
+            const u32 base = other.kind == NodeKind::Handler ? handled_class(w, other, &other_pointer, &other_inst) : 0;
+            bool derived = false;
+            Why why = Why::None;
+            if (base != 0 && base != found && pointer == other_pointer && is_base_of(s, Entity{base, other_inst}, Entity{found, inst}, &derived, &why, 0) && derived &&
+                !base_conversion_barred(s, Entity{found, inst}, Entity{base, other_inst})) {
+                sema_report(s, handler.tok, DiagSeverity::Warning, DiagCode::HandlerOfBaseFirst);
+                break;
+            }
+        }
+    }
+}
+
+// "a = a;" of a class, whose own operator is run.
+void check_self_assignment_of_class(BugWalk* w, const Node& n) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings & kWarnSelfAssign) || !tok_is(s, n.tok, Tok::Equal) || !written_here(p, n.tok) || n.first == 0 || n.last == 0) return;
+    const Node& left = p->nodes.data[n.first];
+    const Node& right = p->nodes.data[n.last];
+    if (left.kind != NodeKind::Name || right.kind != NodeKind::Name || left.ref == 0 || left.ref != right.ref || left.ref >= p->decls.count) return;
+    const DeclKind kind = p->decls.data[left.ref].kind;
+    if (kind != DeclKind::Var && kind != DeclKind::Param) return;
+    const QualType type = decl_type(s, left.ref, 0);
+    if (type == 0 || is_unresolved(s, type) || (canonical(s, type) & kQualVolatile) || canonical_type(s, type).kind != TypeKind::Record) return;
+    sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::SelfAssignOverloaded);
+}
+
+// A constructor's parameter that has a member's name, assigned or stepped in the body.
+void check_changed_parameter(BugWalk* w, u32 target, u32 at) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings & kWarnShadow) || w->lambda != 0 || p->decls.data[w->function].name != kNameConstructor) return;
+    target = unparenthesized(p, target);
+    if (target == 0 || p->nodes.data[target].kind != NodeKind::Name) return;
+    const u32 ref = p->nodes.data[target].ref;
+    if (ref == 0 || ref >= p->decls.count || p->decls.data[ref].kind != DeclKind::Param || p->decls.data[ref].name == 0) return;
+    const Scope& home = p->scopes.data[p->decls.data[w->function].scope];
+    for (u32 field = home.owner != 0 ? p->decls.data[home.owner].first_child : 0; field != 0; field = p->decls.data[field].next) {
+        const Decl& d = p->decls.data[field];
+        if (d.kind == DeclKind::Field && d.name == p->decls.data[ref].name) {
+            sema_report(s, at, DiagSeverity::Warning, DiagCode::ShadowedFieldChanged);
+            return;
+        }
+    }
+}
+
+// "throw" in a function that says it throws nothing, with no "try" around it. (Nor in a handler, of which clang says nothing.)
+void check_throw(BugWalk* w, const Node& n) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & kMoreExceptions) || w->lambda != 0 || w->tries != 0 || w->unreached || !written_here(p, n.tok)) return;
+    const QualType type = decl_type(s, w->function, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type function = canonical_type(s, type);
+    // (What a coroutine's body throws, its promise's unhandled_exception takes.)
+    if (function.kind == TypeKind::Function && (function.flags & kTypeNoexcept) && !is_coroutine(s, p->decls.data[w->function].init)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::ThrowFromNoexcept);
+}
+
 // What is tested for truth and cannot be false: "&x", a function, an array, "this".
 void check_truth(BugWalk* w, u32 node) {
     Sema* s = w->s;
@@ -2348,6 +2596,9 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
     }
     check_truth_values(w, node);
     if (n.kind == NodeKind::For) check_for_loop(w, n);
+    if (n.kind == NodeKind::Try) check_handlers(w, n);
+    if (n.kind == NodeKind::Binary && (tok_is(s, n.tok, Tok::AmpAmp) || tok_is(s, n.tok, Tok::PipePipe))) check_logical_constant(w, n);
+
     switch (n.kind) {
         case NodeKind::Sizeof: check_sizeof_argument(w, n); return;
         case NodeKind::Alignof: case NodeKind::Noexcept: case NodeKind::Typeid: case NodeKind::TypeTrait: case NodeKind::Requires: case NodeKind::Type: return;
@@ -2355,7 +2606,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
             check_moved_captures(w, n);
             check_lambda_body(w, node, depth, check_lambda_end(w, n));
             return;
-        case NodeKind::Throw: check_moved_temporary(w, n.first); break;
+        case NodeKind::Throw: check_moved_temporary(w, n.first); check_throw(w, n); break;
         case NodeKind::DeclStmt:
             for (u32 x = n.ref; x < n.extra && x < p->decls.count; ++x) {
                 const Decl& v = p->decls.data[x];
@@ -2363,6 +2614,9 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
                     check_move_into(w, v.init, decl_type(s, x, 0));
                     check_dangling_local(w, x, v.init);
                     if (is_bool(s, decl_type(s, x, 0))) check_truth(w, v.init);
+                    if (p->nodes.data[v.init].kind == NodeKind::InitList) check_listed(w, v.init, decl_type(s, x, 0));
+                    else if (p->nodes.data[v.init].kind != NodeKind::ParenInit) check_constant_conversion(w, v.init, decl_type(s, x, 0));
+                    else if (p->nodes.data[v.init].first == p->nodes.data[v.init].last) check_constant_conversion(w, p->nodes.data[v.init].first, decl_type(s, x, 0));
                     // (One that is static is zero until then, which clang says under another name.)
                     if (!has_specifier(s, x, Kw::static_)) check_unset_reads(w, v.init, decl_type(s, x, 0), Unset{x, false, 0, 0});
                     bug_walk(w, v.init, guarded, depth + 1);
@@ -2394,8 +2648,10 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
             check_returned_address(w, n.first);
             check_move(w, n.first, w->result, true);
             if (is_bool(s, w->result)) check_truth(w, n.first);
+            if (n.first != 0 && w->result != 0 && p->nodes.data[n.first].kind != NodeKind::InitList) check_constant_conversion(w, n.first, w->result);
+            if (n.first != 0 && w->result != 0 && p->nodes.data[n.first].kind == NodeKind::InitList) check_listed(w, n.first, w->result);
             break;
-        case NodeKind::Call: check_memory_call(w, n); check_moved_arguments(w, node);
+        case NodeKind::Call: check_memory_call(w, n); check_moved_arguments(w, node); check_converted_arguments(w, node);
             if ((s->options.warnings & kWarnArrayBounds) && n.first != 0 && p->nodes.data[n.first].next != 0) {
                 const PpToken& name = p->toks.data[p->nodes.data[n.first].tok];
                 if (name.kind == Tok::Identifier && str_eq(strtab_get(&p->pp->session->idents, StrId{name.ident}), str_lit("__builtin_constant_p"))) w->unread = unparenthesized(p, p->nodes.data[n.first].next);
@@ -2448,7 +2704,8 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::Body: check_empty_loops(w, n); break;
         case NodeKind::Binary: check_arithmetic(w, n, guarded); check_operators(w, n); check_moved_operand(w, node); break;
         case NodeKind::Assign: if (tok_is(s, n.tok, Tok::Equal) && value_type(w, n.first).kind == TypeKind::Builtin && value_type(w, n.first).builtin == Builtin::Bool) check_truth(w, n.last);
-            check_arithmetic(w, n, guarded); check_self_assignment(w, n); check_self_move(w, n);
+            check_arithmetic(w, n, guarded); check_self_assignment(w, n); check_self_move(w, n); check_self_assignment_of_class(w, n); check_changed_parameter(w, n.first, n.tok);
+            if (tok_is(s, n.tok, Tok::Equal) && p->nodes.data[n.last].kind != NodeKind::InitList && value_type(w, n.first).kind == TypeKind::Builtin) check_constant_conversion(w, n.last, body_expr(w->t, n.first).type);
             if (tok_is(s, n.tok, Tok::Equal) && (s->options.warnings & kWarnPessimizingMove) && n.first != 0 && std_move_argument(w, n.last) != 0) check_move(w, n.last, body_expr(w->t, n.first).type, false);
             check_moved_operand(w, node);
             if (tok_is(s, n.tok, Tok::Equal) && n.first != 0 && written_here(p, n.tok)) {
@@ -2466,16 +2723,20 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
     // (After a statement that may not go on, what follows may be dead, which clang says nothing of.)
     bool left = false;
     const bool unreached = w->unreached;
+    if (n.kind == NodeKind::Postfix || (n.kind == NodeKind::Unary && (tok_is(s, n.tok, Tok::PlusPlus) || tok_is(s, n.tok, Tok::MinusMinus)))) check_changed_parameter(w, n.first, n.tok);
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        const bool tried = n.kind == NodeKind::Try;
+        w->tries += tried;
         bug_walk(w, child, guarded || left || (branches && child != n.first), depth + 1);
+        w->tries -= tried;
         // (What a constant condition guards may be left out, and clang says nothing of such a place.)
-        if (branches && !w->unreached && child != n.last && (s->options.warnings & kWarnArrayBounds)) {
+        if (branches && !w->unreached && child != n.last && minds_reach(s)) {
             Value value = {};
             Why why = Why::None;
             const Type type = value_type(w, child);
             w->unreached = (type.kind == TypeKind::Builtin || type.kind == TypeKind::Pointer) && eval_node(s, child, w->t->env, &value, &why);
         }
-        if (n.kind == NodeKind::Compound && !w->unreached && (s->options.warnings & kWarnArrayBounds) && !surely_completes(w->t, child, 0, true)) w->unreached = true;
+        if (n.kind == NodeKind::Compound && !w->unreached && minds_reach(s) && !surely_completes(w->t, child, 0, true)) w->unreached = true;
         const NodeKind kind = p->nodes.data[child].kind;
         left = left || (n.kind == NodeKind::Compound && kind != NodeKind::DeclStmt && kind != NodeKind::Assign && kind != NodeKind::Postfix && kind != NodeKind::Unary && kind != NodeKind::Null);
         if (child == n.last) break;
@@ -2593,7 +2854,7 @@ void check_statement_mistakes(Sema* s, u32 decl) {
         w.gives_value = !w.gives_nothing && r.kind != TypeKind::None && !has_specifier(s, decl, Kw::auto_) && !has_specifier(s, decl, Kw::decltype_);
     }
     statements(&w, d.init, nullptr, false, 0);
-    if ((s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnUnreachableCode | kWarnUnreachableJump | kWarnBitfieldEnum)) && !t.in_template && !p->lang_c && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
+    if ((s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnUnreachableCode | kWarnUnreachableJump | kWarnBitfieldEnum) || s->options.warnings_more != 0) && !t.in_template && !p->lang_c && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
         BugWalk bugs = {};
         bugs.s = s;
         bugs.t = &t;

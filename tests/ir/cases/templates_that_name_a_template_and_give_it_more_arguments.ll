@@ -66,29 +66,17 @@ L22:
 L23:
   ret i32 9
 L24:
-  %t15 = icmp ne i32 4, 4
+  %t15 = icmp ne i32 3, 3
   br i1 %t15, label %L26, label %L25
 L25:
   %t16 = icmp ne i32 4, 4
   br label %L26
 L26:
   %t17 = phi i1 [ true, %L24 ], [ %t16, %L25 ]
-  br i1 %t17, label %L28, label %L27
+  br i1 %t17, label %L27, label %L28
 L27:
-  %t18 = icmp ne i32 3, 3
-  br label %L28
-L28:
-  %t19 = phi i1 [ true, %L26 ], [ %t18, %L27 ]
-  br i1 %t19, label %L30, label %L29
-L29:
-  %t20 = icmp ne i32 4, 4
-  br label %L30
-L30:
-  %t21 = phi i1 [ true, %L28 ], [ %t20, %L29 ]
-  br i1 %t21, label %L31, label %L32
-L31:
   ret i32 10
-L32:
+L28:
   ret i32 0
 }
 

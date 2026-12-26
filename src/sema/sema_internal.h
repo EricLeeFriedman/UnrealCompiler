@@ -472,11 +472,14 @@ bool constant_node_image(Sema* s, u32 node, Env env, QualType type, u8* out, u64
 // The value of a constant expression. False with *why if it cannot be evaluated: Dependent if
 // that is because a template parameter has no argument.
 bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+bool floating_at(Sema* s, u32 tok, double* out);
 // The same for a template's argument, which may be a floating number too; `v` as the argument it is; and argument `in`, a
 // floating number, as a parameter of type `type` holds it (false if either is no floating one).
 bool eval_arg_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 TArg arg_of_value(Sema* s, const Value& v);
 bool floating_arg(Sema* s, QualType type, const TArg& in, TArg* out);
+// Whether another function of the same scope, name and type differs from `decl` only in a "pass_object_size" parameter.
+bool object_size_twin(Sema* s, u32 decl);
 bool floating_type(const Sema* s, QualType t);
 // What never_constant_node found: a variable read, a call or a division by zero; or only signed
 // overflow or a shift too far, which Microsoft's mode folds in an unscoped enumeration.
@@ -485,6 +488,9 @@ constexpr u8 kNeverArithmetic = 2;
 // Whether the expression at `node` is certainly not a constant one; false where it is one and
 // where this has no answer.
 u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed = 0);
+// Whether the expression calls a namespace's function that is not constexpr, so that it is
+// certainly no constant.
+bool calls_runtime_function(Sema* s, u32 node, Env env, u32 depth = 0);
 // Whether the expression at `node` is written with numbers alone.
 bool number_expression(Sema* s, u32 node);
 // The same where a number is wanted, an array's bound or a bit-field's width: of an object of a class, what its conversion
@@ -572,6 +578,12 @@ bool decl_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
 bool decl_value_any(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
 // The value of a constant of a floating type.
 bool decl_floating(Sema* s, u32 decl, u32 inst, double* out);
+// Where what takes a default is written, for "__builtin_LINE()" and its kind in that default: the first token of the call whose callee is node
+// `callee`; the closing brace of the list in braces at node `list`; and for an object made by no written constructor the class's name, or
+// the default constructor that is declared "= default".
+u32 call_begins(const Parser* p, u32 callee);
+u32 closing_brace(const Sema* s, u32 list);
+u32 implicit_constructor_token(Sema* s, const RecordLayout& layout);
 // The member `name` of the class `cls`: its declaration and the instance it is in.
 bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst);
 // std::source_location::__impl, which "__builtin_source_location()" points to; 0 if not declared.

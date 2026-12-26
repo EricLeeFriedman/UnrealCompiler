@@ -1,0 +1,103 @@
+// The same with constant and other objects and temporaries, "this" in a constant member function, template arguments written in the
+// call, generic lambdas and a function pointer: the function each call runs is the one a run-time call would.
+constexpr int next(int& n) { return n = n * 3 + 1; }
+struct P { int a, b; }; struct Q3 { int a, b, c; }; struct N { P p; int k; };
+struct W { int v; constexpr W(int a, int b) : v(a * 7 + b) {} };
+constexpr int m(P p, int c) { return p.a * 100 + p.b * 10 + c; }
+constexpr int f(P p, int c) { return m(p, c) + 1; } constexpr int f(P p, long long c) { return m(p, int(c)) + 2; } constexpr int f(P p, int c, int d) { return m(p, c) * 3 + d; }
+constexpr int g(P p, int c) { return m(p, c) + 1; } constexpr int g(Q3 p, int c) { return p.a + p.b * 5 + p.c * 9 + c; } constexpr int g(W w, const char*) { return w.v; }
+template <class T> constexpr int t(P p, T c) { return m(p, int(c)) + int(sizeof(T)); }
+template <class T> constexpr int u(T p, int c) { return m(P{p.a, p.b}, c) + int(sizeof(T)); }
+template <class T, class U = T> constexpr int v(T c, P p, U d) { return m(p, int(c)) + int(d) * int(sizeof(U)); }
+template <int I> constexpr int w(P p, int c) { return m(p, c) + I; } template <int I> constexpr int w(P p, long long c) { return m(p, int(c)) * I; }
+constexpr int r(const P& p, int c) { return m(p, c) + 4; } constexpr int r(P&& p, int c) { return m(p, c) + 5; }
+constexpr int s(P p, int c = 4, int d = 9) { return m(p, c) * d; } constexpr int s(P p, const char*) { return p.a; }
+constexpr int z(P p, int c, P q) { return m(p, c) * 11 + m(q, 1); } constexpr int z(P p, int c, W q) { return 0; } 
+constexpr int a(const int (&x)[2], int c) { return x[0] * 9 + x[1] * 5 + c; } constexpr int a(const int (&x)[3], int c) { return x[0] * 9 + x[1] * 5 + x[2] * 3 + c; }
+constexpr int o(P p, void*) { return p.a; } constexpr int o(P p, int c) { return m(p, c); }
+template <class... A> constexpr int pk(P p, A... x) { return m(p, 1) + (int(x) + ... + 0) * 3; } constexpr int pk(P p) { return p.b; }
+struct M { int k; constexpr int f(P p, int c) const { return m(p, c) + k; } constexpr int f(P p, int c) { return m(p, c) + k * 2; } constexpr int h(P p, int c) & { return m(p, c) + 3; } constexpr int h(P p, int c) && { return m(p, c) + 4; }
+  template <class T> constexpr int t(P p, T c) const { return m(p, int(c)) + k + int(sizeof(T)); } static constexpr int st(P p, int c) { return m(p, c) + 6; } static constexpr int st(P p, char c) { return m(p, c) + 7; }
+  constexpr int operator()(P p, int c) const { return m(p, c) + 8; } constexpr int operator()(Q3 p, long c) const { return p.a; } constexpr int in(int n) const { return f({next(n), next(n)}, next(n)); } };
+struct MD : M { using M::f; constexpr int f(P p, const char*) const { return 5; } constexpr MD(int k) : M{k} {} };
+namespace ns { struct T { int a, b; }; constexpr int adl(T x, P p, int c) { return m(p, c) + x.a; } constexpr int adl(T x, P p, long c) { return m(p, int(c)) + x.b; } } using ns::adl;
+constexpr int adl(int, P p, int c) { return m(p, c); }
+template <class T> struct Tm { T k; constexpr int f(P p, T c) const { return m(p, int(c)) + int(k); } constexpr int f(P p, T c, T d) const { return m(p, int(c)) - int(d); } };
+#define C(N, ...) constexpr int c##N = [] { int n = 1; return __VA_ARGS__; }(); static_assert(c##N != -1);
+C(0, f({next(n), next(n)}, next(n))) C(1, f({next(n), next(n)}, (long long)next(n))) C(2, f({next(n), next(n)}, next(n), next(n))) C(3, 1) C(4, g({next(n), next(n), next(n)}, next(n))) C(5, g({next(n), next(n)}, "x"))
+C(6, t({next(n), next(n)}, next(n))) C(7, t({next(n), next(n)}, (char)next(n))) C(8, t<long long>({next(n), next(n)}, next(n))) C(9, u<P>({next(n), next(n)}, next(n))) C(10, u<Q3>({next(n), next(n)}, next(n)))
+C(11, v(next(n), {next(n), next(n)}, next(n))) C(12, v<char>(next(n) , {next(n), next(n)}, next(n))) C(13, v<int, long long>(next(n), {next(n), next(n)}, next(n)))
+C(14, w<3>({next(n), next(n)}, next(n))) C(15, w<3>({next(n), next(n)}, (long long)next(n))) C(16, r({next(n), next(n)}, next(n))) C(17, r(P{next(n), next(n)}, next(n)))
+C(18, s({next(n), next(n)}, next(n))) C(19, s({next(n), next(n)})) C(20, z({next(n), next(n)}, next(n), P{next(n), next(n)})) C(21, a({next(n), next(n)}, next(n))) C(22, a({next(n), next(n), next(n)}, next(n)))
+C(23, o({next(n), next(n)}, 0) + n) C(24, o({next(n), next(n)}, nullptr) + n) C(25, pk({next(n), next(n)}, next(n), next(n))) C(26, pk({next(n), next(n)}))
+C(27, M{5}.f({next(n), next(n)}, next(n))) C(29, M{5}.h({next(n), next(n)}, next(n))) C(30, M{5}.t({next(n), next(n)}, next(n))) C(31, M::st({next(n), next(n)}, next(n))) C(32, M{2}({next(n), next(n)}, next(n)))
+C(33, M{2}.in(n)) C(34, MD{3}.f({next(n), next(n)}, next(n))) C(35, adl(ns::T{1, 2}, {next(n), next(n)}, next(n))) C(36, Tm<int>{4}.f({next(n), next(n)}, next(n))) C(37, Tm<long long>{4}.f({next(n), next(n)}, next(n), next(n)))
+constexpr M cm{9}; C(38, cm.f({next(n), next(n)}, next(n))) constexpr int c39 = [] { M mm{9}; int n = 2; return mm.f({next(n), next(n)}, next(n)) + mm.h({next(n), next(n)}, next(n)); }();
+C(40, [](P p, int c) { return m(p, c); }({next(n), next(n)}, next(n))) C(41, [](auto p, int c) { return p + c; }(next(n), next(n))) C(42, [](P p, auto c) { return m(p, int(c)) + int(sizeof(c)); }({next(n), next(n)}, (char)next(n))) C(43, [k = 3](const P& p, int c, W w) { return m(p, c) * k + w.v; }({next(n), next(n)}, next(n), {next(n), next(n)}))
+C(44, [](int q, P p, int c) { return m(p, c) - q; }(next(n), {next(n), next(n)}, next(n))) C(45, z({next(n), next(n)}, n++, P{n++, next(n)})) C(46, f({.a = next(n), .b = next(n)}, next(n))) C(47, f({next(n)}, next(n)))
+C(48, [](N x, int c) { return m(x.p, x.k) + c; }({{next(n), next(n)}, next(n)}, next(n))) constexpr int (*fp)(P, int) = f; C(49, fp({next(n), next(n)}, next(n)))
+// "->": the object is what the pointer points to, with its const.
+struct A { int k; constexpr int f(P p, int c) { return m(p, c) + k; } constexpr int f(P p, int c) const { return m(p, c) + k * 3; }
+  constexpr int in(int n) const { return this->f({next(n), next(n)}, next(n)); } constexpr int out(int n) { return this->f({next(n), next(n)}, next(n)); } };
+constexpr A ca{7};
+constexpr int d1 = ca.in(1);
+constexpr int d2 = [] { A a{7}; return a.out(1); }();
+constexpr int d3 = [] { const A* p = &ca; int n = 1; return p->f({next(n), next(n)}, next(n)); }();
+constexpr int d4 = [] { A a{7}; A* p = &a; int n = 1; return p->f({next(n), next(n)}, next(n)); }();
+int run() {
+  unsigned r = 7;
+  r = r * 31 + static_cast<unsigned>(c0);
+  r = r * 31 + static_cast<unsigned>(c1);
+  r = r * 31 + static_cast<unsigned>(c2);
+  r = r * 31 + static_cast<unsigned>(c3);
+  r = r * 31 + static_cast<unsigned>(c4);
+  r = r * 31 + static_cast<unsigned>(c5);
+  r = r * 31 + static_cast<unsigned>(c6);
+  r = r * 31 + static_cast<unsigned>(c7);
+  r = r * 31 + static_cast<unsigned>(c8);
+  r = r * 31 + static_cast<unsigned>(c9);
+  r = r * 31 + static_cast<unsigned>(c10);
+  r = r * 31 + static_cast<unsigned>(c11);
+  r = r * 31 + static_cast<unsigned>(c12);
+  r = r * 31 + static_cast<unsigned>(c13);
+  r = r * 31 + static_cast<unsigned>(c14);
+  r = r * 31 + static_cast<unsigned>(c15);
+  r = r * 31 + static_cast<unsigned>(c16);
+  r = r * 31 + static_cast<unsigned>(c17);
+  r = r * 31 + static_cast<unsigned>(c18);
+  r = r * 31 + static_cast<unsigned>(c19);
+  r = r * 31 + static_cast<unsigned>(c20);
+  r = r * 31 + static_cast<unsigned>(c21);
+  r = r * 31 + static_cast<unsigned>(c22);
+  r = r * 31 + static_cast<unsigned>(c23);
+  r = r * 31 + static_cast<unsigned>(c24);
+  r = r * 31 + static_cast<unsigned>(c25);
+  r = r * 31 + static_cast<unsigned>(c26);
+  r = r * 31 + static_cast<unsigned>(c27);
+  r = r * 31 + static_cast<unsigned>(c29);
+  r = r * 31 + static_cast<unsigned>(c30);
+  r = r * 31 + static_cast<unsigned>(c31);
+  r = r * 31 + static_cast<unsigned>(c32);
+  r = r * 31 + static_cast<unsigned>(c33);
+  r = r * 31 + static_cast<unsigned>(c34);
+  r = r * 31 + static_cast<unsigned>(c35);
+  r = r * 31 + static_cast<unsigned>(c36);
+  r = r * 31 + static_cast<unsigned>(c37);
+  r = r * 31 + static_cast<unsigned>(c38);
+  r = r * 31 + static_cast<unsigned>(c39);
+  r = r * 31 + static_cast<unsigned>(c40);
+  r = r * 31 + static_cast<unsigned>(c41);
+  r = r * 31 + static_cast<unsigned>(c42);
+  r = r * 31 + static_cast<unsigned>(c43);
+  r = r * 31 + static_cast<unsigned>(c44);
+  r = r * 31 + static_cast<unsigned>(c45);
+  r = r * 31 + static_cast<unsigned>(c46);
+  r = r * 31 + static_cast<unsigned>(c47);
+  r = r * 31 + static_cast<unsigned>(c48);
+  r = r * 31 + static_cast<unsigned>(c49);
+  r = r * 31 + static_cast<unsigned>(d1);
+  r = r * 31 + static_cast<unsigned>(d2);
+  r = r * 31 + static_cast<unsigned>(d3);
+  r = r * 31 + static_cast<unsigned>(d4);
+  return static_cast<int>(r % 100000007);
+}

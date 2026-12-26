@@ -164,6 +164,7 @@ struct Capture {
     bool is_const;   // a copy of a const closure, whose type does not say so
     u32 element;     // of the enclosing function's parameter pack ("[&Args...]"): which element, + 1; else 0
     u32 used;        // the token that names it where it is captured
+    u32 bound;       // or no variable: how many elements a variable-length array declared outside has, by the node of its bound
 };
 UC_ASSERT_PLAIN_DATA(Capture);
 
@@ -24970,6 +24971,20 @@ void params_variable_bounds(Emit* e, const u32* params, u32 count) {
     }
 }
 
+// The count of the bound at `node`: as it was kept where its array was declared, or for a type written in a
+// parameter, "int (*)[width]", evaluated here.
+static Str bound_count(Emit* e, u32 node) {
+    for (u32 i = 0; i < e->variable_count; ++i) {
+        if (e->variable_bounds[i] == node) return e->variable_counts[i];
+    }
+    Val bound = rvalue(e, node);
+    if (e->why != nullptr || bound.scalar.kind != kInt) {
+        fail(e, "a variable-length array whose bound is not an integer");
+        return Str{};
+    }
+    return to_scalar(e, bound, Scalar{kInt, 64, bound.scalar.is_signed}, false);
+}
+
 // The variable bounds of `type`'s array levels, outermost first, each evaluated here and kept for
 // variable_bytes. One already kept (a typedef's, when what is declared by it is made) is not again.
 static void evaluate_bounds(Emit* e, QualType type) {
@@ -30477,7 +30492,21 @@ static void capture_bounds(Emit* e, u32 lambda, QualType type, u32 first, u32 de
     Sema* s = e->s;
     for (QualType level = type; level != 0 && !is_unresolved(s, level) && contains_variable_array(s, level) && e->why == nullptr; level = canonical_type(s, level).a) {
         const Type lc = canonical_type(s, level);
-        if (lc.flags & kTypeVariable) find_captures(e, lambda, lc.b, first, depth + 1);
+        if (!(lc.flags & kTypeVariable)) continue;
+        // (One written in the lambda is evaluated there, from what it names. One from outside was evaluated
+        // where it is written: the closure holds how many there were.)
+        const Parser* p = s->p;
+        if (p->nodes.data[lc.b].tok >= p->nodes.data[lambda].tok) {
+            find_captures(e, lambda, lc.b, first, depth + 1);
+            continue;
+        }
+        bool held = false;
+        for (u32 i = first; i < e->m->captures.count; ++i) held = held || e->m->captures.data[i].bound == lc.b;
+        if (held) continue;
+        Capture c = {};
+        c.bound = lc.b;
+        c.type = type_builtin(s, Builtin::ULongLong);
+        e->m->captures.push(c);
     }
 }
 
@@ -30497,6 +30526,12 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
     if (n.kind == NodeKind::Sizeof && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Type) {
         const Node& of = p->nodes.data[n.first];
         capture_bounds(e, lambda, read_type_id(s, of.tok, of.extra, e->typer.env), first, depth);
+    }
+    if (n.kind == NodeKind::Sizeof && n.first != 0 && p->nodes.data[n.first].kind != NodeKind::Type) {
+        const u32 outside = typed_inside_begin(e, lambda);
+        const QualType of = body_expr(&e->typer, n.first).type;
+        e->typer.lambda_count = outside;
+        capture_bounds(e, lambda, of != 0 && !is_unresolved(s, of) && is_reference(s, of) ? canonical_type(s, of).a : of, first, depth);
     }
     if (n.kind == NodeKind::Sizeof || n.kind == NodeKind::Alignof || n.kind == NodeKind::Noexcept) return;
     if (n.kind == NodeKind::Name && n.ref != 0) {
@@ -30849,6 +30884,7 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
         }
         c.used = e->capture_named;
         e->m->captures.push(c);
+        if (!is_init) capture_bounds(e, lambda, c.type, first, depth);
     }
 }
 
@@ -31704,6 +31740,13 @@ Val lambda_expr(Emit* e, u32 node) {
         Scalar sc = scalar_of(s, c.type);
         u32 size = 0;
         u32 align = 1;
+        if (c.bound != 0) {
+            const Str held = bound_count(e, c.bound);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(held), S(field));
+            continue;
+        }
         if (c.is_init) {
             u32 init = p->decls.data[c.decl].init;
             PackUse use = {};
@@ -32413,6 +32456,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                 break;
             }
             const Capture& c = m->captures.data[info.first_capture + i];
+            if (c.bound != 0) continue;
             if (c.element != 0) {
                 // (An element of the enclosing function's parameter pack: its slot is as that
                 // function's is, and holds the address of the closure's copy or of the element.)
@@ -32494,6 +32538,18 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             }
             putf(e->out, "  %%c%u = getelementptr inbounds i8, ptr %%closure, i64 %u\n", i, c.offset);
             note_address(e, 'c', i, str_lit("%closure"), c.offset);
+            if (c.bound != 0) {
+                char* held = static_cast<char*>(arena_push(e->scratch, 16, 1));
+                const int length = std::snprintf(held, 16, "%%b%u", i);
+                putf(e->out, "  %%b%u = load i64, ptr %%c%u, align 8\n", i, i);
+                if (e->variable_count == 32) {
+                    fail(e, "too many variable-length array bounds");
+                    break;
+                }
+                e->variable_bounds[e->variable_count] = c.bound;
+                e->variable_counts[e->variable_count++] = Str{held, static_cast<u64>(length)};
+                continue;
+            }
             if (c.by_ref || (!c.is_init && canonical_type(s, c.type).kind == TypeKind::Function)) {  // (a copy of a reference to a function holds its address)
                 putf(e->out, "  %%r%u = load ptr, ptr %%c%u, align 8\n  store ptr %%r%u, ptr %%v%u, align 8\n", i, i, i, slot);
             } else {

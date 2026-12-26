@@ -6010,7 +6010,7 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     // told by the other's parameters.)
     if (from_a != from_b) {
         if (function_template_order(s, a, b, argc) != 0 || !parameters_are_told(s, from_b ? a_fn : b_fn, argc)) return false;
-    } else if (reference_qualifier_order(s, a, b, argc) != 0) {
+    } else if (from_a && reference_qualifier_order(s, a, b, argc) != 0) {
         return false;
     }
     if (!from_a && !from_b && (!parameters_are_told(s, a_fn, argc) || !parameters_are_told(s, b_fn, argc))) return false;
@@ -6127,14 +6127,19 @@ int member_beside_free_order(Sema* s, u32 member, u32 member_inst, QualType cls,
     const QualType with_object = type_function(s, mt.a, params, mt.c + 1, static_cast<u16>(mt.flags & kTypeVariadic));
     const bool member_from_free = type_deducible_from(s, member, with_object, free_type, argc, false);
     const bool free_from_member = type_deducible_from(s, free, free_type, with_object, argc, false);
-    // (Unless, the operands swapped, the free one is the more specialized for one of them: a "const T&" where the member takes a
-    // "U&". Then each is for one, and neither is, [temp.deduct.partial]/9.)
+    // (Unless, the operands swapped, the other one is the more specialized for an operand each takes anything for: a "const T&" where
+    // the member takes a "U&" or "U&&". Then each is for one, and neither is, [temp.deduct.partial]/9.)
     if (member_from_free != free_from_member) {
-        const Type given = type_of(s, canonical(s, params[0]));
-        const Type taken = type_of(s, canonical(s, s->type_lists.data[ft.b]));
-        const bool other_way = swap && free_from_member && given.kind == TypeKind::LValueRef && taken.kind == TypeKind::LValueRef && is_unresolved(s, given.a) &&
-                               is_unresolved(s, taken.a) && qt_quals(given.a) != qt_quals(taken.a) && (qt_quals(given.a) | qt_quals(taken.a)) == qt_quals(taken.a);
-        return other_way ? 0 : free_from_member ? -1 : 1;
+        const int better = free_from_member ? -1 : 1;
+        for (u32 i = 0; swap && i < 2; ++i) {
+            const Type given = type_of(s, canonical(s, params[i]));
+            const Type taken = type_of(s, canonical(s, s->type_lists.data[ft.b + i]));
+            if ((given.kind != TypeKind::LValueRef && given.kind != TypeKind::RValueRef) || type_of(s, canonical(s, given.a) & ~kQualMask).kind != TypeKind::Param) continue;
+            if ((taken.kind != TypeKind::LValueRef && taken.kind != TypeKind::RValueRef) || type_of(s, canonical(s, taken.a) & ~kQualMask).kind != TypeKind::Param) continue;
+            const int order = type_reference_order(s, with_object, free_type, i + 1, false, i);
+            if (order != 0 && order != better) return 0;
+        }
+        return better;
     }
     if (apart != nullptr) *apart = true;
     if (!member_from_free) return 0;

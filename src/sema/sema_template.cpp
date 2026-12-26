@@ -1324,6 +1324,7 @@ struct Deduction {
                              //   another argument's type for them wins
     bool ordering;           // two templates are ordered: the other's parameters are unique
                              //   invented values, which no expression of this one's stands for
+    bool function;           // the parameters are a function template's, not a partial specialization's
 };
 
 int slot_of(Deduction* d, u32 param) {
@@ -1600,10 +1601,16 @@ static bool value_type_fits(Sema* s, u32 param, const TArg& arg, bool exact) {
     const Type given = canonical_type(s, arg.type);
     const bool address = given.kind == TypeKind::Pointer || given.kind == TypeKind::MemberPointer;
     // (A number's type is told only where a parameter declared "auto" has it.)
-    if (!address && (arg.reserved2 != kArgAutoType || arg.reserved != 0)) return true;
+    const bool made = arg.reserved == kArgObject || arg.reserved == kArgFloating;
+    if (!address && !made && (arg.reserved2 != kArgAutoType || arg.reserved != 0)) return true;
     const QualType own = decl_type_written(s, param);
+    if (made && auto_part(s, param) == 1) return own == 0 || canonical_type(s, own).kind != TypeKind::Pointer;  // ("auto* P")
     if (own == 0 || is_unresolved(s, own)) return true;
     const Type wanted = canonical_type(s, own);
+    if (made) {
+        const bool floating = arg.reserved == kArgFloating && wanted.kind == TypeKind::Builtin && (wanted.builtin == Builtin::Float || wanted.builtin == Builtin::Double || wanted.builtin == Builtin::LongDouble);
+        return wanted.kind == TypeKind::LValueRef || (canonical(s, own) & ~kQualMask) == (canonical(s, arg.type) & ~kQualMask) || (!exact && floating);
+    }
     const bool number = wanted.kind == TypeKind::Enum || (wanted.kind == TypeKind::Builtin && wanted.builtin != Builtin::NullPtr);
     if (address) {
         // (A function that is noexcept is one for a parameter that does not say so.)
@@ -1618,27 +1625,63 @@ static bool value_type_fits(Sema* s, u32 param, const TArg& arg, bool exact) {
     return !exact || (canonical(s, own) & ~kQualMask) == (canonical(s, arg.type) & ~kQualMask);
 }
 
-// Whether each value among the arguments of a template-id has the type of the value parameter that stands in its place in `pattern`.
-// (An address given to a parameter of `tmpl` that is not "auto" is converted to that one's type, "const int S::*", and is of it, though
-// it keeps its own.)
-static bool value_types_fit(Sema* s, u32 tmpl, const TArg* pattern, u32 np, const TArg* args, u32 na) {
+// Whether the type of value parameter `param` holds the number `arg`, where both are told: "bool V" is not made what I<2> has.
+static bool number_kept(Sema* s, u32 param, const TArg& arg) {
+    const QualType own = decl_type_written(s, param);
+    if (arg.kind != ArgKind::Value || arg.reserved != 0 || own == 0 || is_unresolved(s, own)) return true;
+    const Type wanted = canonical_type(s, own);
+    if (wanted.kind != TypeKind::Builtin || !builtin_is_integer(wanted.builtin)) return true;
+    const u32 bits = wanted.builtin == Builtin::Bool ? 1 : static_cast<u32>(builtin_size(wanted.builtin)) * 8;
+    if (bits >= 64) return true;
+    if (!builtin_is_signed(wanted.builtin)) return (arg.value >> bits) == 0;
+    const i64 value = static_cast<i64>(arg.value);
+    return value >= -(i64{1} << (bits - 1)) && value < (i64{1} << (bits - 1));
+}
+
+// Whether value parameter `param` takes `arg`, an argument of a template-id that is for the parameter `given` of its template: of the
+// type the value has where `given` is "auto", or else of the type of `given`. (An address keeps its own type there, "&S::k" for a
+// "const int S::*". And for a partial specialization clang takes a number of another type, if it is the same number.)
+static bool argument_fits(const Deduction* d, int slot, u32 param, const TArg& arg, u32 given) {
+    Sema* s = d->s;
+    const bool any = given == 0 || auto_part(s, given) != 0;
+    if (arg.kind != ArgKind::Value) return true;
+    if (!value_type_fits(s, param, arg, true) && (any || arg.reserved2 == kArgAutoType)) return false;
+    // (A value written for the parameter is not deduced again.)
+    if (any || arg.reserved2 == kArgAutoType || slot < 0 || d->slots[slot].kind != ArgKind::None) return true;
+    const QualType own = decl_type_written(s, param);
+    const QualType its = decl_type_written(s, given);
+    if (own != 0 && its != 0 && !is_unresolved(s, own) && !is_unresolved(s, its)) {
+        const Type x = canonical_type(s, own);
+        const Type y = canonical_type(s, its);
+        const bool number = (x.kind == TypeKind::Builtin && x.builtin != Builtin::NullPtr) || x.kind == TypeKind::Enum;
+        if (number != ((y.kind == TypeKind::Builtin && y.builtin != Builtin::NullPtr) || y.kind == TypeKind::Enum)) return false;
+        if (number && d->function && (canonical(s, own) & ~kQualMask) != (canonical(s, its) & ~kQualMask)) return false;
+    }
+    return number_kept(s, param, arg);
+}
+
+// Whether each value among the arguments of a template-id of `tmpl`, the first of them its argument `first`, fits the value parameter
+// that stands in its place in `pattern`.
+static bool value_types_fit(Deduction* d, u32 tmpl, u32 first, const TArg* pattern, u32 np, const TArg* args, u32 na) {
+    Sema* s = d->s;
     u32 params[kMaxParams];  // plain-data-ok: template_params fills `count`
     u32 count = kMaxParams + 1;
     for (u32 i = 0; i < np && i < na; ++i) {
         if (pattern[i].kind == ArgKind::Pack && args[i].kind == ArgKind::Pack) {
-            if (!value_types_fit(s, tmpl, s->targs.data + pack_first(pattern[i]), pack_count(pattern[i]), s->targs.data + pack_first(args[i]), pack_count(args[i]))) return false;
-        } else if (pattern[i].kind == ArgKind::Expansion) {
-            const TArg each = s->targs.data[pattern[i].value];
-            for (u32 k = i; k < na && each.kind == ArgKind::ValueParam; ++k) {
-                if (!value_type_fits(s, static_cast<u32>(each.value), args[k], true)) return false;
-            }
-            return true;
-        } else if (pattern[i].kind == ArgKind::ValueParam && args[i].kind == ArgKind::Value) {
-            if (value_type_fits(s, static_cast<u32>(pattern[i].value), args[i], true)) continue;
-            if (count > kMaxParams) count = template_params(s, tmpl, params, kMaxParams);
-            const u32 given = count == 0 ? 0 : params[i < count ? i : count - 1];
-            if (args[i].reserved2 == kArgAutoType || given == 0 || auto_part(s, given) != 0) return false;
+            if (!value_types_fit(d, tmpl, first + i, s->targs.data + pack_first(pattern[i]), pack_count(pattern[i]), s->targs.data + pack_first(args[i]), pack_count(args[i]))) return false;
+            continue;
         }
+        const bool expansion = pattern[i].kind == ArgKind::Expansion;
+        const TArg each = expansion ? s->targs.data[pattern[i].value] : pattern[i];
+        if (each.kind == ArgKind::ValueParam) {
+            const u32 param = static_cast<u32>(each.value);
+            const int slot = slot_of(d, param);
+            if (count > kMaxParams) count = template_params(s, tmpl, params, kMaxParams);
+            for (u32 k = i; k < (expansion ? na : i + 1); ++k) {
+                if (!argument_fits(d, slot, param, args[k], count == 0 ? 0 : params[first + k < count ? first + k : count - 1])) return false;
+            }
+        }
+        if (expansion) return true;
     }
     return true;
 }
@@ -1850,11 +1893,12 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                     // is the more general of the two, as clang has it (P0522, CWG2398).)
                     if (pack_free && given_param && own_count == flat.count) matched = pin.arg_count;
                 }
-                bool ok = deduce_list(d, s->targs.data + pin.first_arg, pin.arg_count, flat.data, matched);
+                const bool ok = value_types_fit(d, ain.tmpl, 0, s->targs.data + pin.first_arg, pin.arg_count, flat.data, matched) &&
+                                deduce_list(d, s->targs.data + pin.first_arg, pin.arg_count, flat.data, matched);
                 temp_end(temp);
                 return ok;
             }
-            return value_types_fit(s, pin.tmpl, s->targs.data + pin.first_arg, pin.arg_count, s->targs.data + ain.first_arg, ain.arg_count) &&
+            return value_types_fit(d, pin.tmpl, 0, s->targs.data + pin.first_arg, pin.arg_count, s->targs.data + ain.first_arg, ain.arg_count) &&
                    deduce_list(d, s->targs.data + pin.first_arg, pin.arg_count, s->targs.data + ain.first_arg, ain.arg_count);
         }
         default: return false;
@@ -1943,6 +1987,7 @@ void deduction_begin(Sema* s, Deduction* d, u32 spec) {
     d->written_types = 0;
     d->from_bound = 0;
     d->ordering = false;
+    d->function = s->p->decls.data[spec].kind == DeclKind::FunctionTemplate;
 }
 
 // ---- choosing a definition ------------------------------------------------------------------

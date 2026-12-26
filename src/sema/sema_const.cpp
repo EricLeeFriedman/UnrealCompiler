@@ -109,6 +109,7 @@ struct Cells {
     bool spoiled;      // something is written that the evaluation would not have written (attempt_again): its value is not known
     Attempt* attempt;  // the innermost in progress
     u32 allocated;     // how many objects "new" made that "delete" has not ended
+    bool for_image;    // for the bytes of an object in the function being generated, whose static variables have addresses (own_static)
     Living* living;    // room for kMostLiving, in the order they were begun
     u32 living_count;
 };
@@ -170,6 +171,10 @@ struct Eval {
     u32 member_bits;
     QualType member_type;
 };
+
+// The bits of a pointer into a variable whose contents are not known, at a place that is not known either: a virtual base of it.
+constexpr u64 kLostPlace = u64{1} << 40;
+static bool opaque_variable_block(const Sema* s, u32 object);
 
 constexpr u32 kNoSite = ~0u;  // Eval::call_site
 
@@ -963,8 +968,39 @@ bool function_address_value(const Sema* s, const Value& v) {
 
 
 // The value an integer of type `t` would hold: the type's width and sign, then promoted.
+// Pointer `v` to a variable whose contents are not known, whose bits count bytes (opaque_variable_block), as one of type `t`: moved to where the
+// base is, or back to the derived class. What the program's type says is all that says where it points once it is a "void*".
+static void convert_opaque(Sema* s, QualType t, Value* v) {
+    const Type from = canonical_type(s, v->type);
+    const Type to = canonical_type(s, t);
+    if (from.kind != TypeKind::Pointer) return;
+    const QualType from_class = canonical(s, from.a) & ~kQualMask;
+    const QualType to_class = canonical(s, to.a) & ~kQualMask;
+    if (from_class != to_class && canonical_type(s, from_class).kind == TypeKind::Record && canonical_type(s, to_class).kind == TypeKind::Record && v->bits < kLostPlace) {
+        Why why = Why::None;
+        const RecordLayout* one = sema_type_layout(s, from_class, &why);
+        const RecordLayout* other = sema_type_layout(s, to_class, &why);
+        u64 offset = 0;
+        bool base = false;
+        if (one != nullptr && other != nullptr && plain_base_offset(s, one, other, &offset, 0)) {
+            v->bits += offset;
+        } else if (one != nullptr && other != nullptr && plain_base_offset(s, other, one, &offset, 0) && v->bits >= offset) {
+            v->bits -= offset;
+        } else if (is_base_of(s, Entity{canonical_type(s, to_class).a, canonical_type(s, to_class).d}, Entity{canonical_type(s, from_class).a, canonical_type(s, from_class).d}, &base, &why, 0) && base) {
+            v->bits = kLostPlace;  // (a virtual base)
+        }
+    }
+    v->type = type_of(s, t).canonical;
+}
+
 Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
     const Type& c = canonical_type(s, t);
+    if (c.kind == TypeKind::Pointer && v.object != 0 && opaque_variable_block(s, v.object) && v.type != 0 && !is_unresolved(s, v.type) && !is_unresolved(s, c.a) &&
+        canonical_type(s, v.type).kind == TypeKind::Pointer) {
+        *ok = true;
+        convert_opaque(const_cast<Sema*>(s), t, &v);
+        return v;
+    }
     Builtin b = Builtin::None;
     if (v.object != 0 && (c.kind == TypeKind::Builtin || c.kind == TypeKind::Enum || c.kind == TypeKind::Pointer) && is_record_value(s, v)) {
         *ok = false;  // (an object of a class: only a function of its class makes a number of it, member_value)
@@ -1190,12 +1226,20 @@ constexpr u32 kNodeUnknown = ~0u;
 
 // `v`, the value of expression `node` (kNodeUnknown if that is not kept), as a variable, member, element or parameter of type `type`, a number or a
 // pointer, is given it: converted, by the class's conversion function where it is an object, an explicit one too in a `direct` initialization.
+static bool loses_class(Sema* s, QualType to, const Value& v);
+static bool move_for_void(Eval* e, u32 node, QualType to, Value* v, u32 depth);
+static bool pointer_as(Eval* e, u32 node, QualType to, Value* v, u32 depth);
+
 static bool scalar_value(Eval* e, const Value& v, u32 node, QualType type, bool direct, Value* out, u32 depth) {
     bool ok = false;
     if (is_record_value(e->s, v)) {
         const QualType target = canonical(e->s, type) & ~kQualMask;
         u32 inst = 0;
         return conversion_function(e, v, node, target, direct, &inst) != 0 && cast_by_conversion(e, v, node, target, direct, out, depth);
+    }
+    if (loses_class(e->s, type, v)) {
+        *out = v;
+        return move_for_void(e, node, type, out, depth);
     }
     *out = convert_to(e->s, v, type, &ok);
     return ok;
@@ -2843,6 +2887,15 @@ static bool addressable_array_var(Sema* s, u32 decl, u32 inst) {
     return true;
 }
 
+// Whether `decl` is a static variable of the function the evaluated expression is written in, whose address the generator can write. (What is
+// in one that is const may be known: not asked for those.)
+static bool own_static(const Eval* e, u32 decl) {
+    const Parser* p = e->s->p;
+    if (e->cells == nullptr || !e->cells->for_image || e->frame != nullptr || decl == 0) return false;
+    const Decl& d = p->decls.data[decl];
+    return d.kind == DeclKind::Var && (d.flags & kDeclLocal) && has_specifier(e->s, decl, Kw::static_) && !has_specifier(e->s, decl, Kw::thread_local_);
+}
+
 // A name of an array variable of static storage whose elements are not known here ("static
 // FTestPair StaticPaths[] = {...};", not const): a pointer to its first element, into a block
 // of the variable's own that holds nothing (see opaque_variable_block), and in *whole its type.
@@ -2906,6 +2959,7 @@ bool array_elements(Eval* e, const Node& in, QualType element_type, u64* length,
             if (ok && !is_unresolved(s, element_type)) {
                 const Value given = element;
                 if (!to_pointer || given.object == 0 || is_record_value(s, given)) ok = scalar_value(e, given, pattern, element_type, false, &element, depth + 1);
+                else ok = pointer_as(e, pattern, element_type, &element, depth);
             }
             if (!ok || (element.object != 0 && !(to_pointer && outlives(e, element, at)))) return false;
             cells_cut(cells, at);  // (the objects made for it, "N{4, 1}.a", are gone: the elements are one after another)
@@ -3103,6 +3157,17 @@ static QualType named_class(Eval* e, const Node& n, QualType object) {
 // Makes `object` the part of it that is its base `base`, if that is one.
 static void part_of_base(Sema* s, QualType base, Value* object) {
     u32 at = 0;
+    if (base != 0 && is_record_value(s, *object) && opaque_variable_block(s, object->object)) {
+        // (Of a variable whose contents are not known, `bits` counts bytes.)
+        Why why = Why::None;
+        const RecordLayout* whole = sema_type_layout(s, object->type, &why);
+        const RecordLayout* part = sema_type_layout(s, base, &why);
+        u64 bytes = 0;
+        if (whole == nullptr || part == nullptr || whole == part || !plain_base_offset(s, whole, part, &bytes, 0)) return;
+        object->bits += bytes;
+        object->type = base;
+        return;
+    }
     if (base == 0 || !is_record_value(s, *object) || !base_slot_of(s, object->type, base, &at, 0)) return;
     object->bits += at;
     object->type = base;
@@ -3126,14 +3191,28 @@ static u32 parts_of_class(Sema* s, QualType derived, u32 key, u32 depth) {
 // Object `v` as a reference or a variable of `type` names it: whole, though `type` is a base's, as a cast back finds the rest of it;
 // but where the object has several parts of that class, the one that is meant.
 static Value as_named(Sema* s, QualType type, const Value& v) {
-    if (type == 0 || !is_record_value(s, v) || is_unresolved(s, type)) return v;
+    if (type == 0 || v.object == 0 || is_unresolved(s, type)) return v;
+    const bool opaque = opaque_variable_block(s, v.object);
+    if (!is_record_value(s, v)) {
+        bool ok = false;
+        return opaque && canonical_type(s, type).kind == TypeKind::Pointer ? convert_to(s, v, type, &ok) : v;
+    }
     Type c = canonical_type(s, type);
     if ((c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) && !is_unresolved(s, c.a)) c = canonical_type(s, canonical(s, c.a) & ~kQualMask);
     const QualType named = c.kind == TypeKind::Record ? c.canonical & ~kQualMask : 0;
-    if (named == 0 || named == (canonical(s, v.type) & ~kQualMask) || parts_of_class(s, v.type, tag_key(s, c.a), 0) < 2) return v;
+    if (named == 0 || named == (canonical(s, v.type) & ~kQualMask) || (!opaque && parts_of_class(s, v.type, tag_key(s, c.a), 0) < 2)) return v;
     Value part = v;
     part_of_base(s, named, &part);
     return part;
+}
+
+// A pointer into a variable whose contents are not known, as `type` (or what it refers to) holds it: converted to a pointer to
+// another class it is moved, as its `bits` count bytes. Any other value is given back.
+static Value opaque_as(Sema* s, QualType type, const Value& v) {
+    if (type == 0 || !opaque_variable_block(s, v.object) || is_record_value(s, v) || is_unresolved(s, type)) return v;
+    const Type c = canonical_type(s, type);
+    const bool refers = c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef;
+    return as_named(s, refers ? c.a : type, v);
 }
 
 // A pointer to objects of a class (or an array of them, which decays to one), as the expression at
@@ -3239,6 +3318,44 @@ static bool move_to_class(Sema* s, QualType element, Value* v) {
     }
     v->type = type_pointer(s, element);
     return true;
+}
+
+// Whether pointer `v`, converted to `to` (or bound to a reference to it), becomes a pointer to void, which no longer tells of what
+// class the object it points to was meant. (One into a variable whose contents are not known has moved already: opaque_as.)
+static bool loses_class(Sema* s, QualType to, const Value& v) {
+    if (v.object == 0 || to == 0 || v.type == 0 || is_unresolved(s, to) || is_record_value(s, v) || is_closure_value(s, v) || opaque_variable_block(s, v.object) || is_unresolved(s, v.type)) return false;
+    Type c = canonical_type(s, to);
+    if ((c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) && !is_unresolved(s, c.a)) c = canonical_type(s, c.a);
+    if (c.kind != TypeKind::Pointer || is_unresolved(s, c.a)) return false;
+    const Type pointee = canonical_type(s, c.a);
+    return pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void && canonical_type(s, v.type).kind == TypeKind::Pointer;
+}
+
+// Pointer `v`, the value of the expression `node`, as it is where it is converted to `to`: a pointer keeps the place and the type it
+// was made with ("const Second* p = &data;": data's own), so one that becomes a pointer to void moves to the part `node`'s type names.
+static bool move_for_void(Eval* e, u32 node, QualType to, Value* v, u32 depth) {
+    if (node == 0 || node == kNodeUnknown || !loses_class(e->s, to, *v)) return true;
+    QualType element = 0;
+    class_stride(e, node, &element, nullptr, depth);
+    if (element == 0) {
+        // (Outside every call that has no answer for a name.)
+        Sema* s = e->s;
+        bool invalid = false;
+        const QualType type = unevaluated_expr(s, node, e->env, &invalid).type;
+        const Type c = type != 0 && !invalid && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+        if (c.kind != TypeKind::Pointer || is_unresolved(s, c.a) || canonical_type(s, c.a).kind != TypeKind::Record) return true;
+        element = canonical(s, c.a) & ~kQualMask;
+    }
+    return move_to_class(e->s, element, v);
+}
+
+static Value opaque_as(Sema* s, QualType type, const Value& v);
+
+// Pointer `v`, the value of the expression `node`, converted to `to`, a pointer too, as far as the place and the type it keeps change by
+// that. False if that is not known.
+static bool pointer_as(Eval* e, u32 node, QualType to, Value* v, u32 depth) {
+    *v = opaque_as(e->s, to, *v);
+    return move_for_void(e, node, to, v, depth);
 }
 
 // The slot at which an object of type `wanted` (unqualified) is that is `byte` bytes into an object of type `t`: that object itself, or
@@ -3439,7 +3556,13 @@ static bool compared_pointer(Eval* e, u32 node, Value* v, QualType* element, u32
         *element = named;
         return true;
     }
-    if (v->object == 0 || opaque_variable_block(s, v->object)) return true;
+    if (v->object == 0) return true;
+    if (opaque_variable_block(s, v->object)) {
+        // (One into a variable whose contents are not known has been converted wherever its type changed.)
+        const Type t = v->type != 0 && !is_unresolved(s, v->type) ? canonical_type(s, v->type) : Type{};
+        if (t.kind == TypeKind::Pointer && !is_unresolved(s, t.a) && canonical_type(s, t.a).kind == TypeKind::Record) *element = canonical(s, t.a) & ~kQualMask;
+        return true;
+    }
     class_stride(e, node, element, nullptr, depth);
     return *element == 0 || move_to_class(s, *element, v);
 }
@@ -3455,6 +3578,17 @@ static bool class_pointer_binary(Eval* e, Tok op, u32 left, u32 right, Value a, 
         if (of_left != 0 && of_right != 0 && of_left != of_right) {
             // (Pointers to a class and to a base of it: both to the base.)
             u32 at = 0;
+            if (opaque_variable_block(s, a.object) || opaque_variable_block(s, b.object)) {
+                bool to_left = false;
+                Why why = Why::None;
+                const Type left_class = canonical_type(s, of_left);
+                const Type right_class = canonical_type(s, of_right);
+                if (!is_base_of(s, Entity{left_class.a, left_class.d}, Entity{right_class.a, right_class.d}, &to_left, &why, 0)) return fail(e, Why::Constant);
+                Value* moved = to_left ? &b : &a;
+                *moved = opaque_as(s, type_pointer(s, to_left ? of_left : of_right), *moved);
+                if (moved->bits >= kLostPlace) return fail(e, Why::Constant);
+                return pointer_binary(e, op, a, b, out);
+            }
             const bool down = base_slot_of(s, of_right, of_left, &at, 0);
             if (!move_to_class(s, down ? of_left : of_right, down ? &b : &a)) return fail(e, Why::Constant);
         }
@@ -4138,6 +4272,16 @@ bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
         // A pointer into an array given another, or the null pointer: "_It = _UIt" of MSVC's
         // _Seek_wrapped.
         *place = value.object != 0 ? value : make_value(0, 64, true);
+        if (opaque_variable_block(s, value.object)) {
+            bool invalid = false;
+            const Expr to = unevaluated_expr(s, n.first, e->env, &invalid);
+            if (invalid || to.type == 0) return fail(e, Why::Call);
+            *place = opaque_as(s, to.type, value);
+        } else if (value.type != 0 && canonical_type(s, value.type).kind == TypeKind::Pointer) {
+            bool invalid = false;
+            const Expr to = unevaluated_expr(s, n.first, e->env, &invalid);
+            if (!move_for_void(e, n.last, to.type, place, depth)) return fail(e, Why::Call);
+        }
         *out = *place;
         return true;
     }
@@ -4375,9 +4519,11 @@ static bool returned_as_declared(Eval* e, u32 node, Value* result, u32 depth) {
     if (e->env.of == 0 || p->decls.data[e->env.of].kind != DeclKind::Function) return true;
     const TypeKind held = result->type != 0 ? canonical_type(s, result->type).kind : TypeKind::Builtin;
     bool number = !record && result->width != 0 && result->object == 0 && e->cells != nullptr && (held == TypeKind::Builtin || held == TypeKind::Enum);
-    if (!record && !number) return true;
+    const bool pointer = !record && result->object != 0 && held == TypeKind::Pointer;
+    if (!record && !number && !pointer) return true;
     QualType fn_type = decl_type(s, e->env.of, e->env.inst);
     const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
+    if (pointer) return ft.kind != TypeKind::Function || move_for_void(e, node, ft.a, result, depth);
     QualType returned = ft.kind == TypeKind::Function && !is_unresolved(s, ft.a) ? canonical(s, ft.a) & ~kQualMask : 0;
     if (returned == 0 || type_of(s, returned).kind != TypeKind::Record) return true;
     if (record && returned == (canonical(s, result->type) & ~kQualMask)) {
@@ -4642,6 +4788,21 @@ static bool bind_member(Eval* e, u32 node, QualType type, Value* out, u32 depth)
     bool invalid = false;
     const Expr x = unevaluated_expr(s, node, e->env, &invalid);
     if (x.type == 0 || invalid || x.category == kPrvalue || is_unresolved(s, x.type) || is_unresolved(s, to)) return false;
+    if (e->cells->for_image && (type_of(s, to).kind == TypeKind::Record ? type_of(s, x.type).kind == TypeKind::Record : binds_directly(s, type, x.type))) {
+        // (What a variable's address is given for, "D(*d)" with "&Global" for d, or a reference parameter given the variable.)
+        const Node& n = p->nodes.data[node];
+        const bool star = n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star && !class_operand(e, n.first);
+        Eval quiet = *e;
+        Value at = {};
+        if (star ? eval(&quiet, n.first, &at, depth + 1) && !is_record_value(s, at) : variable_address(&quiet, node, &at) || (n.kind == NodeKind::Name && eval(&quiet, node, &at, depth + 1))) {
+            if (at.object != 0 && opaque_variable_block(s, at.object) && at.type != 0) {
+                if (is_record_value(s, at)) at.type = type_pointer(s, at.type);
+                if (canonical_type(s, at.type).kind != TypeKind::Pointer) return false;
+                *out = at;
+                return true;
+            }
+        }
+    }
     if (type_of(s, to).kind != TypeKind::Record) return binds_directly(s, type, x.type) && scalar_address(e, node, out, depth);
     Value v = {};
     if (canonical_type(s, x.type).kind != TypeKind::Record || !eval(e, node, &v, depth + 1) || !is_record_value(s, v)) return false;
@@ -5276,6 +5437,10 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
                         return Flow::Fail;
                     }
                     if (ok) v = converted;
+                    if (kept && !pointer_as(e, init, type, &v, depth)) {
+                        fail(e, Why::Call);
+                        return Flow::Fail;
+                    }
                 } else if (is_record_value(s, v) && (!object_from(e, init, v, &v, depth) || !living_named(e, v, v.type))) {
                     fail(e, Why::Call);
                     return Flow::Fail;
@@ -5431,8 +5596,9 @@ bool is_constexpr_function(const Sema* s, u32 fn) {
 // A parameter's argument as the parameter's type holds it, where that is an integer type.
 Value as_param(Sema* s, u32 param, u32 inst, const Value& v) {
     if (is_record_value(s, v)) return as_named(s, decl_type(s, param, inst), v);
-    if (v.object != 0 || v.width == 0) return v;
+    if (v.width == 0) return v;
     QualType type = decl_type(s, param, inst);
+    if (v.object != 0) return type != 0 ? opaque_as(s, type, v) : v;
     if (type == 0 || is_unresolved(s, type)) return v;
     const Type ct = canonical_type(s, type);
     QualType target = ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef ? ct.a : type;
@@ -5558,6 +5724,7 @@ static bool fill_array(Eval* e, QualType array, const Node& in, u32 object, u32 
         if (!eval(e, value_node, &v, depth + 1)) return false;
         bool ok = pointer && !is_record_value(s, v) && (v.object != 0 || v.bits == 0 || function_address_value(s, v));
         Value converted = v;
+        if (pointer && !pointer_as(e, value_node, c.a, &converted, depth)) return fail(e, Why::Call);
         if (!pointer || is_record_value(s, v)) ok = scalar_value(e, v, value_node, c.a, false, &converted, depth + 1);
         Value* slots = block_slots(e, object, &have);
         if (!ok || slots == nullptr || at + index >= have) return fail(e, Why::Call);
@@ -6154,7 +6321,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
         }
         Value converted = {};
         bool ok = scalar_value(e, v, value_node, type, direct_initialized(s, init), &converted, depth + 1);
-        if (!ok && kind == TypeKind::Pointer && v.object != 0 && !is_record_value(s, v)) {
+        if (!ok && kind == TypeKind::Pointer && v.object != 0 && !is_record_value(s, v) && !loses_class(s, type, v)) {
             converted = v;  // (an address the evaluator holds)
             ok = true;
         }
@@ -6478,6 +6645,10 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
     frame.making = *out;
     for (u32 i = 0; filled && i < frame.count; ++i) {
         const QualType param = decl_type(s, frame.decls[i], r.inst);
+        if (i < argc && loses_class(s, param, frame.values[i]) && !is_unresolved(s, typed[i].type)) {
+            const Type given = canonical_type(s, typed[i].type);
+            if (given.kind == TypeKind::Pointer) filled = move_to_class(s, canonical(s, given.a) & ~kQualMask, &frame.values[i]);
+        }
         if (places != nullptr && i < argc && !(p->decls.data[frame.decls[i]].flags & kDeclPack)) {
             Value place = places[i];
             filled = place_for(s, param, typed[i].type, &place) && (place.width != 0 || !writes_a_number(s, param));  // (what it writes would be lost)
@@ -7071,7 +7242,7 @@ bool fill_slots(Eval* e, QualType type, u32 object, u32 at, u32* item, bool own_
     if (node != 0 && !eval(e, node, &v, depth + 1)) return false;
     Value converted = {};
     bool ok = scalar_value(e, v, node, type, false, &converted, depth + 1);
-    if (!ok && c.kind == TypeKind::Pointer && v.object != 0 && !is_record_value(s, v)) {
+    if (!ok && c.kind == TypeKind::Pointer && v.object != 0 && !is_record_value(s, v) && !loses_class(s, type, v)) {
         converted = v;  // (an address the evaluator holds)
         ok = true;
     }
@@ -7278,7 +7449,19 @@ static bool eval_argument(Eval* e, u32 node, Value* out, Value* place, QualType*
             return true;
         }
     }
-    if (!eval(e, node, out, depth + 1)) return false;
+    const Why why = e->why;
+    const u8 never = e->never;
+    if (!eval(e, node, out, depth + 1)) {
+        // (A variable's object, which a reference may be bound to though nothing is known of what is in it.)
+        Eval quiet = *e;
+        if (e->cells == nullptr || !e->cells->for_image || e->frame != nullptr || !variable_address(&quiet, node, out)) return false;
+        const QualType named = canonical(s, canonical_type(s, out->type).a) & ~kQualMask;
+        if (canonical_type(s, named).kind != TypeKind::Record) return false;
+        out->type = named;
+        e->why = why;
+        e->never = never;
+        return true;
+    }
     if (e->cells != nullptr && written_after(p, node)) name_argument(e, node, *out, place, type, depth);
     return true;
 }
@@ -7395,6 +7578,8 @@ static Expr constructor_arg(Eval* e, u32 arg, const Value& v, u32 depth) {
         const Expr told = unevaluated_expr(s, arg, e->env, &invalid);
         const TypeKind kind = !invalid && told.type != 0 && !is_unresolved(s, told.type) ? canonical_type(s, told.type).kind : TypeKind::None;
         if (told.category != kPrvalue && (kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer)) return told;
+        // ("(const Base*)&data": a pointer to a class keeps the type it was made with, but is chosen for as the expression says.)
+        if (kind == TypeKind::Pointer && v.object != 0 && !is_unresolved(s, canonical_type(s, told.type).a) && canonical_type(s, canonical_type(s, told.type).a).kind == TypeKind::Record) return told;
     }
     if (v.object == 0 && v.bits == 0 && v.width != 0) {
         // (The literal 0, which a pointer takes too.)
@@ -8716,6 +8901,7 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
         TypeKind kind = !is_unresolved(s, held) ? canonical_type(s, held).kind : TypeKind::None;
         if (kind == TypeKind::Array || kind == TypeKind::Pointer) result.type = canonical(s, held) & ~kQualMask;
     }
+    if (result.object != 0) result = opaque_as(s, ft.a, result);
     *out = result;
     return true;
 }
@@ -10758,6 +10944,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             if (!scalar_value(e, object, arg_nodes[i], param, false, &args[i], depth + 1)) return fail(e, Why::Call);
             places[i] = {};
             placed &= ~(1u << i);
+        } else if (kind == TypeKind::Pointer && !move_for_void(e, arg_nodes[i], param, &args[i], depth)) {
+            return fail(e, Why::Call);
         }
     }
     Value given[16];  // plain-data-ok: copied below up to `argc`
@@ -12153,7 +12341,7 @@ static bool cast_number(Eval* e, const Value& v, QualType type, Value* out) {
     if (canonical_type(s, to).kind == TypeKind::Pointer && is_closure_value(s, v)) return fail(e, Why::Constant);
     if (canonical_type(s, to).kind == TypeKind::Pointer && (v.object != 0 || v.bits == 0)) {
         // (A pointer into an array, or the null pointer, "T*(nullptr)": itself.)
-        *out = v.object != 0 ? v : make_value(0, 64, true);
+        *out = v.object != 0 ? opaque_as(s, to, v) : make_value(0, 64, true);
         // (The null pointer has the type it is cast to: "IsComposite((PropertyTraits*)nullptr)"
         // deduces T from it.)
         if (v.object == 0) out->type = canonical(s, to) & ~kQualMask;
@@ -12424,13 +12612,25 @@ static bool variable_address(Eval* e, u32 node, Value* out) {
         Eval probe = *e;
         if (!resolve_name(&probe, n, &decl, &inst)) return false;
         decl = value_decl(s, decl);
-        if (!addressable_array_var(s, decl, inst)) return false;
-        QualType type = decl_type(s, decl, 0);
-        if (type == 0 || is_unresolved(s, type)) return false;
+        // (A reference parameter given such a variable: that one.)
+        Value given = {};
+        const bool parameter = e->frame != nullptr && e->cells != nullptr && e->cells->for_image && p->decls.data[decl].kind == DeclKind::Param && eval(&probe, root, &given, 1) &&
+                               is_record_value(s, given) && opaque_variable_block(s, given.object);
+        const bool own = own_static(e, decl);
+        if (!parameter && !own && !addressable_array_var(s, decl, inst)) return false;
+        QualType type = parameter ? given.type : decl_type(s, decl, own ? inst : 0);
+        if (parameter) {
+            // (Named as its own class, which is not reached where it is a virtual base.)
+            const QualType declared = decl_type(s, decl, inst);
+            const Type dc = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
+            if ((dc.kind != TypeKind::LValueRef && dc.kind != TypeKind::RValueRef) || (canonical(s, dc.a) & ~kQualMask) != (canonical(s, type) & ~kQualMask)) return false;
+        }
+        if (type == 0 || is_unresolved(s, type) || (own && (canonical(s, type) & kQualConst))) return false;
         TypeKind kind = canonical_type(s, type).kind;
         if (kind == TypeKind::Array || kind == TypeKind::LValueRef || kind == TypeKind::RValueRef || kind == TypeKind::Function) return false;
-        at = persist_variable_block(s, decl, canonical(s, type) & ~kQualMask, nullptr, 0);
+        at = parameter ? given.object : persist_variable_block(s, decl, canonical(s, type) & ~kQualMask, nullptr, 0);
         if (at == 0 || !opaque_variable_block(s, at)) return false;
+        offset = given.bits;
         at_type = type;
     }
     // Its members named, outermost last: each found in the class of the one before.
@@ -13003,7 +13203,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 if (list.kind != NodeKind::InitList || list.first == 0 || list.first != list.last) return fail(e, Why::Constant);
                 Value v = {};
                 if (!eval(e, list.first, &v, depth + 1)) return false;
-                return cast_number(e, v, type, out);
+                return move_for_void(e, list.first, type, &v, depth) && cast_number(e, v, type, out);
             }
             if (e->cells != nullptr) return local_object(e, type, node, out, depth);
             Temp temp = temp_begin(&s->scratch);
@@ -13140,7 +13340,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 temp_end(temp);
                 return ok;
             }
-            return cast_number(e, v, type, out);
+            return move_for_void(e, operand, type, &v, depth) && cast_number(e, v, type, out);
         }
         case NodeKind::InitList: {
             if (n.first != 0 && n.first == n.last) return eval(e, n.first, out, depth + 1);
@@ -13625,6 +13825,7 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
                     const Value object = v;
                     ok = scalar_value(&e, object, init, type, direct, &v, 1);
                 }
+                if (ok && !is_auto && kind == TypeKind::Pointer) ok = move_for_void(&e, init, type, &v, 1);
                 if (!ok && (kind == TypeKind::Builtin || kind == TypeKind::Enum) && param_or_variable(p, p->nodes.data[init])) {
                     // (Of an object that is no constant but of an empty class, "constexpr bool v = t;".)
                     Eval of_object = {s, Env{inst, decl}, Why::None, nullptr, 0};
@@ -13654,8 +13855,9 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
             if (ok && v.object != 0) {
                 // An object or a pointer: as it is, if it outlives the evaluation.
                 ok = (v.object & kValuePersist) != 0;
-                result = v;
-                result_type = v.type;
+                result = is_auto ? v : opaque_as(s, type, v);
+                result_type = result.type;
+                if (ok && result.bits >> 32 != 0) ok = false;  // (kLostPlace: more than is kept below)
                 if (!ok) reason = Why::Constant;
             } else if (ok) {
                 if (is_auto) {
@@ -14897,6 +15099,7 @@ bool sink_variable(Sema* s, PointerSink* sink, const Value& v, QualType to, u64 
         // Given to a pointer to a base of the class it points at, that base's.)
         u64 bytes = v.bits;
         Why why = Why::None;
+        if (v.bits >= kLostPlace) return false;
         // (An array named whole, opaque_array_name: its first element.)
         bool whole = v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Array;
         if (v.type == 0 || is_unresolved(s, v.type) || (canonical_type(s, v.type).kind != TypeKind::Pointer && !whole) || canonical_type(s, to).kind != TypeKind::Pointer) return false;
@@ -14945,6 +15148,13 @@ bool write_object_in(Sema* s, QualType t, const Value* slots, u32 length, u32* a
     if (t == 0 || depth > 16 || is_unresolved(s, t)) return false;
     const Type c = canonical_type(s, t);
     switch (c.kind) {
+        case TypeKind::LValueRef:
+        case TypeKind::RValueRef: {
+            // A member that is a reference: the address of the variable it is bound to.
+            if (*at >= length || offset + 8 > size) return false;
+            const Value v = slots[(*at)++];
+            return v.object != 0 && sink_variable(s, sink, v, type_pointer(s, c.a), offset);
+        }
         case TypeKind::Builtin:
         case TypeKind::Enum:
         case TypeKind::Pointer: {
@@ -15087,6 +15297,11 @@ bool direct_initialized(const Sema* s, u32 init) {
     return n.kind == NodeKind::InitList && n.tok != 0 && !tok_is(s, n.tok - 1, Tok::Equal);
 }
 
+bool constant_pointer_for_void(Sema* s, u32 node, Env env, QualType to, Value* v) {
+    Eval e = {s, env, Why::None, nullptr, 0};
+    return move_for_void(&e, node, to, v, 1);
+}
+
 bool constant_pointer_address(Sema* s, const Value& v, QualType to, ConstString* out) {
     PointerSink sink = {nullptr, nullptr, out, 1, 0};
     return v.object != 0 && sink_variable(s, &sink, v, to, 0) && sink.count == 1;
@@ -15138,6 +15353,7 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
     // each: a TMap with TInlineSetAllocator<32> takes some three times its slots, and one with
     // TInlineSetAllocator<64> and a key of FGuid, FStaticCustomVersionRegistry's, still more.)
     cells_make(&own, &s->scratch, static_cast<u32>(1024 + (size < (1u << 16) ? 32 * size : (2u << 20))) + text_cells(s));
+    own.for_image = keep != nullptr;
     Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
     Value v = {};
     bool ok = array ? aggregate_object(&e, record, d.init, s->p->nodes.data[d.init].first, &v, 1)
@@ -15166,12 +15382,13 @@ bool constant_node_image(Sema* s, u32 node, Env env, QualType type, u8* out, u64
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
     cells_make(&own, &s->scratch, eval_cells(s));
+    own.for_image = keep != nullptr;
     Eval e = {s, env, Why::None, nullptr, 0, &own};
     Value v = {};
     if (pointer) {
         // (A pointer: a string literal's characters or a variable's address a constexpr call
         // gave, "static const TCHAR* V = CHARTEXT(CharType, "{`");".)
-        bool made = keep != nullptr && size == 8 && eval(&e, node, &v, 1) && v.object != 0 && all_deleted(&e, v);
+        bool made = keep != nullptr && size == 8 && eval(&e, node, &v, 1) && v.object != 0 && move_for_void(&e, node, record, &v, 1) && all_deleted(&e, v);
         PointerSink sink = {&own, keep, strings, cap, 0};
         if (made) {
             std::memset(out, 0, size);

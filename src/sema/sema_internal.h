@@ -463,6 +463,9 @@ UC_ASSERT_PLAIN_DATA(ConstString);
 // A pointer `v` the evaluator made, given to a pointer of type `to`, that is a variable's
 // address (or an element's or a member's in it): that address, in *out. False if it is not one.
 bool constant_pointer_address(Sema* s, const Value& v, QualType to, ConstString* out);
+// Pointer `v`, the value of the constant expression `node`, moved to the part of its object that the expression's type names where `to` is
+// a pointer to void, which names none. False where that is not known.
+bool constant_pointer_for_void(Sema* s, u32 node, Env env, QualType to, Value* v);
 // The same, with pointers into string literals too: up to `cap` of them in `strings`, their
 // characters copied into `keep`, and *count how many.
 bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count);

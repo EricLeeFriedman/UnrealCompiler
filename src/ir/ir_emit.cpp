@@ -33355,11 +33355,14 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
 Str address_constant(Module* m, u32 node, QualType pointer) {
     Sema* s = m->s;
     const Parser* p = s->p;
+    u32 casts[8] = {};  // the types of the casts left out here that may move the address, to a pointer to a base
+    u32 cast_count = 0;
     for (u32 steps = 0; node != 0 && steps < 8; ++steps) {
         const Node& n = p->nodes.data[node];
         if (n.kind == NodeKind::Paren) {
             node = n.first;
         } else if ((n.kind == NodeKind::CStyleCast || n.kind == NodeKind::NamedCast) && n.first != 0) {
+            if (!p->lang_c && !(n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::reinterpret_cast_)) casts[cast_count++] = n.first;
             node = p->nodes.data[n.first].next;
         } else {
             break;
@@ -33444,6 +33447,15 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
     if (canonical_type(s, of).kind == TypeKind::Record && canonical_type(s, pc.a).kind == TypeKind::Record &&
         ((class_offset(s, of & ~kQualMask, pc.a & ~kQualMask, &offset, &down) && offset != 0) || in_virtual_base(s, of & ~kQualMask, pc.a & ~kQualMask))) {
         return Str{};
+    }
+    // ("(Second*)&g" for a pointer to void, or for one to a part that Second and g's class both have.)
+    for (u32 i = 0; i < cast_count && canonical_type(s, of).kind == TypeKind::Record; ++i) {
+        const Node& type = p->nodes.data[casts[i]];
+        const QualType to = type.kind == NodeKind::Type ? read_type_id(s, type.tok, type.extra, Env{}) : 0;
+        const Type tc = to != 0 && !is_unresolved(s, to) ? canonical_type(s, to) : Type{};
+        if (tc.kind != TypeKind::Pointer) return Str{};
+        if (is_unresolved(s, tc.a) || canonical_type(s, tc.a).kind != TypeKind::Record) continue;
+        if ((class_offset(s, of & ~kQualMask, tc.a & ~kQualMask, &offset, &down) && offset != 0) || in_virtual_base(s, of & ~kQualMask, tc.a & ~kQualMask)) return Str{};
     }
     // (A static member declared constexpr in its class, with its value there: inline, defined
     // here with the first that names it. So is one declared inline there, with a value or none,
@@ -35206,7 +35218,10 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
                 init = p->nodes.data[init].first;
             }
             if (held != 0 && !is_unresolved(s, held) && (qt_quals(canonical(s, held)) & kQualConst) && scalar_of(s, held).kind == kPointer && init != 0) {
-                return image_scalar(e, image, type, init, offset, depth + 1);
+                // (For a pointer to void as that one's own type has it, which may be of a base of what it was given.)
+                const Type wanted = canonical_type(s, type);
+                const bool to_void = wanted.kind == TypeKind::Pointer && !is_unresolved(s, wanted.a) && canonical_type(s, wanted.a).kind == TypeKind::Builtin;
+                return image_scalar(e, image, to_void ? canonical(s, held) & ~kQualMask : type, init, offset, depth + 1);
             }
         }
     }
@@ -35319,6 +35334,7 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
         // (A variable's address, or a member's in it, a constexpr call gave: "TcParser::
         // GetTable<Vertex>()", "&Vertex::_table_.header".)
         ConstString address = {};
+        if (!constant_pointer_for_void(s, node, e->typer.env, type, &value)) return false;
         if (constant_pointer_address(s, value, type, &address)) return image_sunk(e, image, &address, 1, offset);
         // (Or a string literal's characters, kept only while it was evaluated: evaluated again,
         // and kept.)
@@ -35429,7 +35445,13 @@ static bool image_sunk(Emit* e, ConstImage* image, const ConstString* strings, u
             // declared in the module as its other uses are.)
             // (A static member declared inline in its class, "static constexpr Arg Params[]",
             // named only here: made with the module, as every object file that names it does.)
-            Str name = variable_address_text(e, str.variable);
+            // (Or a static variable of the function being generated.)
+            const bool local = (e->s->p->decls.data[str.variable].flags & kDeclLocal) != 0;
+            Str name = local ? static_local(e, str.variable) : variable_address_text(e, str.variable);
+            if (local && e->why != nullptr) {
+                e->why = nullptr;
+                return false;
+            }
             if (name.len == 0) return false;
             char* text = static_cast<char*>(arena_push(e->scratch, name.len + 96, 1));
             int len = str.element == 0 ? std::snprintf(text, name.len + 96, "%.*s", S(name))

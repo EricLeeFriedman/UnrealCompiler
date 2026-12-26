@@ -3347,6 +3347,7 @@ struct Candidate {
     bool reversed;     // an operator== tried with its operands swapped
     bool rewritten;    // an operator== that "!=" is rewritten to, beside operator!= (operator_fits alone tells)
     bool built_in;     // a built-in operator, `decl` 0: a candidate for operator_fits alone
+    bool uncounted;    // a built-in one that counts a pointer on by an operand that stays a floating number: chosen, it is ill-formed
     u8 implicit;       // a constructor the class does not declare: kImplicit, and `decl` is 0
     bool loses_ties;   // a conversion function beside constructors: one of those is chosen where they tie
     bool has_object;   // the first conversion is the object's a member is called on, not an argument's
@@ -5892,11 +5893,13 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, Assignmen
     bool can_move = false;
     bool templates = false;
     if (c.kind != TypeKind::Record || operands[1].type == 0 || is_unresolved(s, operands[1].type) || operands[1].is_list || operands[1].address_set != 0 ||
-        (qt_quals(canonical(s, operands[0].type)) & kQualMask) || !weighs_given_assignments(s, self, &can_move, &templates)) {
+        (qt_quals(canonical(s, operands[0].type)) & kQualVolatile) || !weighs_given_assignments(s, self, &can_move, &templates)) {
         return out;
     }
     // (A copy deleted by a member that can still be moved leaves the move to be told: not judged here.)
-    const int deleted = implicit_assignment_deleted(s, self);
+    // (A const object takes none of those it is given.)
+    const bool constant = (qt_quals(canonical(s, operands[0].type)) & kQualConst) != 0;
+    const int deleted = constant ? 0 : implicit_assignment_deleted(s, self);
     if (deleted < 0 || deleted == 1) return out;
     Temp temp = temp_begin(&s->scratch);
     Set set = {};
@@ -5908,7 +5911,7 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, Assignmen
     object.category = kLvalue;
     const Conv bound = convert_argument(s, object, type_reference(s, self, false));
     // (A move that is defaulted and deleted is no candidate, [class.copy.assign].)
-    for (u32 move = 0; move < (can_move && deleted == 0 ? 2u : 1u); ++move) {
+    for (u32 move = 0; move < (constant ? 0u : can_move && deleted == 0 ? 2u : 1u); ++move) {
         const Conv given = convert_argument(s, operands[1], type_reference(s, move != 0 ? self : self | kQualConst, move != 0));
         if (given.rank == Rank::None) continue;
         Candidate made = {};
@@ -6346,6 +6349,12 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
     // (No order of a pointer and a std::nullptr_t.)
     const auto only_null = [&](const OperandTypes& side) { return side.count == 1 && type_of(s, side.types[0]).kind == TypeKind::Builtin && type_of(s, side.types[0]).builtin == Builtin::NullPtr; };
     const bool no_order = compares && !equal && (only_null(sides[0]) || only_null(sides[1]));
+    // (A number of no class keeps its type when the built-in operator is chosen, [over.match.oper]/11: a floating one counts
+    // no pointer on, though the candidate is weighed. What a class gives is converted.)
+    const auto counts = [&](u32 i) {
+        const Type c = canonical_type(s, operands[i].type);
+        return c.kind != TypeKind::Builtin || c.builtin == Builtin::NullPtr || builtin_is_integer(c.builtin);
+    };
     for (u32 i = 0; i < all.count; ++i) {
         const QualType type = all.types[i];
         const Type t = type_of(s, type);
@@ -6365,8 +6374,12 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
         if (compares && !(no_order && t.kind == TypeKind::Pointer) && (t.kind == TypeKind::Pointer || t.kind == TypeKind::Enum || (equal && (null || t.kind == TypeKind::MemberPointer)))) add_built_in(set, operands, type, type, false);
         if (op == Tok::Minus && objects(type)) add_built_in(set, operands, type, type, false);
         // (A pointer that the operand itself is or is made, as clang-cl has it: not the 0 of "k[0]".)
+        const u32 before = set->list.count;
         if (steps && objects(type) && has_operand_type(sides[0], type)) add_built_in(set, operands, type, distance, false);
+        if (set->list.count != before && !counts(1)) set->list.data[set->list.count - 1].uncounted = true;
+        const u32 between = set->list.count;
         if (steps && op != Tok::Minus && objects(type) && has_operand_type(sides[1], type)) add_built_in(set, operands, distance, type, false);
+        if (set->list.count != between && !counts(0)) set->list.data[set->list.count - 1].uncounted = true;
     }
     return true;
 }
@@ -6446,6 +6459,7 @@ int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands,
         }
         if (best == nullptr) fits = known ? 0 : -1;
         if (best != nullptr && chosen != nullptr) *chosen = {best->decl, best->inst, best->rewritten, best->built_in};
+        if (best != nullptr && best->uncounted) fits = 0;
         for (const Candidate& c : set.list) {
             if (best != nullptr && c.decl == best->decl && c.inst == best->inst && c.reversed != best->reversed && better_for_each_operand(*best, c)) fits = 0;
         }

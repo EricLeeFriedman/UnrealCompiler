@@ -12484,7 +12484,8 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                 }
                 if (better < 0) return builtin;
             }
-            if (possible == 1 && any_class && !postfix) {
+            // (Where validity is judged, also where it is not told whether a built-in one takes the operands.)
+            if ((possible == 1 || (possible == -1 && t->judging)) && any_class && !postfix) {
                 BestOperator best = {};
                 if (operator_fits(s, t->function, op, name, operands, count, &best) == 1) {
                     if (best.built_in) return builtin;
@@ -17288,9 +17289,20 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             const Type oc = canonical_type(s, object.type);
             if (t->judging && index.type != 0 && !p->lang_c && (oc.kind == TypeKind::Record || oc.kind == TypeKind::Closure || canonical_type(s, index.type).kind == TypeKind::Record)) {
                 const Expr operands[2] = {object, index};
-                if (operator_fits(s, t->function, Tok::LSquare, kNameOperatorSubscript, operands, 2, nullptr) == 0) {
+                BestOperator best = {};
+                const int fits = operator_fits(s, t->function, Tok::LSquare, kNameOperatorSubscript, operands, 2, &best);
+                if (fits == 0) {
                     t->invalid = true;
                     return unknown();
+                }
+                // (The built-in one of a pointer the object or the index is, or is made: "e[p]" is "p[e]".)
+                if (fits == 1 && best.built_in) {
+                    for (const Expr& side : operands) {
+                        Expr made = side;
+                        if (canonical_type(s, side.type).kind == TypeKind::Record && class_operand_conversion(s, side, false, &made, OperandWanted{0, true, false}) != 1) continue;
+                        const Type pc = canonical_type(s, decayed(s, made));
+                        if (pc.kind == TypeKind::Pointer) return lvalue(canonical(s, pc.a));
+                    }
                 }
             }
             if (oc.kind == TypeKind::Pointer) require_complete(t, canonical(s, oc.a), n.tok, DiagCode::IncompletePointee);

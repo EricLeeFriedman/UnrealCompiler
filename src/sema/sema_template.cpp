@@ -3559,7 +3559,8 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             if (ft.kind != TypeKind::Function || canonical_type(s, ft.a).kind != TypeKind::Record) return 0;
             // (A guide whose arguments do not convert to its parameters does not take them:
             // "tuple(allocator_arg_t, Alloc, Types...)" given an int first.)
-            bool converts = true;
+            // (Nor one with too few: "scoped_lock(typename Tag::allow...)", whose pack is told by nothing, so of no element.)
+            bool converts = argc <= ft.c || (ft.flags & kTypeVariadic) != 0;
             for (u32 i = 0; i < argc && i < ft.c && converts; ++i) converts = expr_converts(s, args[i], s->type_lists.data[ft.b + i]) != 0;
             if (!converts) continue;
             QualType made = canonical(s, ft.a) & ~kQualMask;

@@ -5756,6 +5756,43 @@ int template_hides_brought(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst
     return type_is_told(s, at.a, 0) && type_is_told(s, bt.a, 0) ? 0 : -1;
 }
 
+// The type conversion function template `tmpl` converts to, as written, a function type's one parameter for deduction: no reference
+// and no top qualifiers, [temp.deduct.partial]/5 and /7 where `ordered`. 0 if not told.
+static QualType converts_to_of(Sema* s, u32 tmpl, u32 env, bool ordered) {
+    const u32 fn = s->p->decls.data[tmpl].target;
+    QualType to = fn != 0 ? conversion_target(s, fn, env) : 0;
+    if (to == 0) return 0;
+    if (ordered) {
+        const Type c = canonical_type(s, to);
+        if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) to = c.a;
+        to = canonical(s, to) & ~kQualMask;
+    }
+    return to;
+}
+
+bool conversion_template_hides(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst) {
+    const QualType a = converts_to_of(s, own, own_inst, false);
+    const QualType b = converts_to_of(s, brought, inst, false);
+    if (a == 0 || b == 0) return false;
+    Deduction da = {};
+    Deduction db = {};
+    deduction_begin(s, &da, own);
+    deduction_begin(s, &db, brought);
+    return same_by_position(s, canonical(s, a), canonical(s, b), da, db, 0);
+}
+
+int conversion_template_order(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst) {
+    const QualType x = converts_to_of(s, a, a_inst, true);
+    const QualType y = converts_to_of(s, b, b_inst, true);
+    if (x == 0 || y == 0) return 0;
+    const QualType nothing = type_builtin(s, Builtin::Void);
+    const QualType first = type_function(s, nothing, &x, 1, 0);
+    const QualType second = type_function(s, nothing, &y, 1, 0);
+    const bool a_from_b = type_deducible_from(s, a, first, second, 1, false);
+    const bool b_from_a = type_deducible_from(s, b, second, first, 1, false);
+    return a_from_b == b_from_a ? 0 : b_from_a ? -1 : 1;
+}
+
 bool takes_alike(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst) {
     const Parser* p = s->p;
     const bool templates = p->decls.data[a].kind == DeclKind::FunctionTemplate;

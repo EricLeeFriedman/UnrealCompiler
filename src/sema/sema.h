@@ -955,6 +955,9 @@ struct Sema {
                                         //   class or friends), not the outside's
     u32 const_pack_at;                  // 1 + the element a pack expansion is being evaluated for, 0 in none
     u32 judged_operands;                // inside this many nested requirements of a function body: a "decltype" or "sizeof" operand is judged by the rules for calls
+    HashMap<u64, u32> unequal_told;     // instance << 32 | operator== at namespace scope: whether an operator!= is beside it (unequal_beside)
+    u32 static_asked;                   // the function declared_static was asked about last, and what it told
+    bool static_told;
     bool only_checking;                 // sema_check runs: nothing is generated from what is worked out from here on
     u32 unevaluated;                    // inside this many operands that are only judged, not evaluated:
                                         //   the functions they name are not wanted as bodies

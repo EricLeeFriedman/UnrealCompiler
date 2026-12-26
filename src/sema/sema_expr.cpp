@@ -5847,7 +5847,7 @@ static void report_uncaptured(Typer* t, const Node& n, u32 decl) {
 // captures no "this": "[]{ return Health; }", "[x]{ Destroy(); }".
 // Whether member function `fn` is static: it says so, or it is defined outside its class and
 // every other declaration of the name there does.
-static bool declared_static(Sema* s, u32 fn) {
+static bool find_declared_static(Sema* s, u32 fn) {
     if (is_static_member(s, fn)) return true;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
@@ -5860,6 +5860,14 @@ static bool declared_static(Sema* s, u32 fn) {
         any = true;
     }
     return any;
+}
+
+static bool declared_static(Sema* s, u32 fn) {
+    // (Asked at each name in the function's body, and a class may have many members.)
+    if (s->static_asked == fn) return s->static_told;
+    s->static_asked = fn;
+    s->static_told = find_declared_static(s, fn);
+    return s->static_told;
 }
 
 static void report_uncalled_member(Typer* t, const Node& n, u32 decl);
@@ -6916,6 +6924,16 @@ static bool member_hidden(Sema* s, u32 member, Entity named, const Entity* objec
     return true;
 }
 
+// Whether member `member` of a class, named as one of class `named` (or alone, `named` empty), is certainly one the code `t` types
+// may use, told without what is around that code: its class's own, or one declared public in the very class named.
+static bool plainly_accessible(Sema* s, const Typer* t, u32 member, Entity named) {
+    const Decl& m = s->p->decls.data[member];
+    const u32 owner = s->p->scopes.data[m.scope].owner;
+    if (owner == 0) return false;
+    if (named.decl == 0) return t->cls == owner;
+    return (declared_access(m) == MemberAccess::Public || t->cls == owner) && definition_of(s, named) == owner;
+}
+
 // A member, a field, a variable, an enumerator or a function chosen, named at `n` in code as it is written: an error where it is
 // private or protected and the code has no access to it. (`to_pointer`: in "&A::member", where a protected one is for a derived
 // class's code only by that class's name.)
@@ -6968,7 +6986,7 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
     }
     // ("using Other::one;" of an enumerator, whose class need be no base.)
     if (m->kind == DeclKind::Enum && named.decl != 0 && !is_or_derives(s, named, p->scopes.data[m->scope].owner, 0)) return;
-    if (member_hidden(s, member, named, has_object ? &object : nullptr, access_context(s, t))) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+    if (!plainly_accessible(s, t, member, named) && member_hidden(s, member, named, has_object ? &object : nullptr, access_context(s, t))) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
 }
 
 // Whether `t` types C++ as it is written: no template, no instance of one, nothing that is only judged or not evaluated.
@@ -6985,7 +7003,7 @@ static bool report_function_access(Typer* t, u32 tok, u32 fn, QualType object) {
     const Entity cls = {c.a, c.d};
     // (A base's constructor that a using-declaration makes the class's own: with the access it has in the base.)
     if (d.name == kNameConstructor && s->p->scopes.data[d.scope].owner != definition_of(s, cls)) return false;
-    if (!member_hidden(s, fn, cls, &cls, access_context(s, t))) return false;
+    if (plainly_accessible(s, t, fn, cls) || !member_hidden(s, fn, cls, &cls, access_context(s, t))) return false;
     sema_report(s, tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
     return true;
 }
@@ -17305,20 +17323,36 @@ static void type_chosen_function(Typer* t, u32 node, u32 name, u32 fn, u32 inst,
     for (u32 x = node; x != 0 && x != name; x = p->nodes.data[x].first) keep_type(t, x, prvalue(pointer));
 }
 
+static bool links_a_chain(NodeKind kind) {
+    return kind == NodeKind::Call || kind == NodeKind::Member || kind == NodeKind::Binary || kind == NodeKind::Conditional || kind == NodeKind::Paren;
+}
+
+// The operand of the expression at `node` that a chain goes on with, 0 if there is none.
+static u32 chain_link(const Parser* p, u32 node) {
+    const Node& n = p->nodes.data[node];
+    if (!links_a_chain(n.kind)) return 0;
+    if (n.kind != NodeKind::Conditional) return n.first;
+    const u32 second = n.first != 0 ? p->nodes.data[n.first].next : 0;
+    return second != 0 ? p->nodes.data[second].next : 0;
+}
+
 // Types what the expression at `node` is a long chain of, innermost first, so that the depth typing goes to is not reached: the calls of
 // "StringSwitch<int>(Name).Case("a", 1).Case("b", 2)", the operands of "a + b + c", and of "a ? 1 : b ? 2 : c ? 3 : 0".
 static void type_chain(Typer* t, u32 node) {
     const Parser* p = t->s->p;
     constexpr u32 kStep = 48;
+    // (Nearly every expression is a shorter chain than that: found out before there is room for a long one's links.)
     u32 length = 0;
+    u32 link = node;
+    for (; link != 0 && length < kStep; ++length) link = chain_link(p, link);
+    if (link == 0) return;
     u32 at[256] = {};  // (every kStep-th link that has a type of its own)
     u32 count = 0;
-    for (u32 link = node; link != 0 && count < 256; ++length) {
-        const Node& n = p->nodes.data[link];
-        if (n.kind != NodeKind::Call && n.kind != NodeKind::Member && n.kind != NodeKind::Binary && n.kind != NodeKind::Conditional && n.kind != NodeKind::Paren) break;
-        if (length >= (count + 1) * kStep && n.kind != NodeKind::Member) at[count++] = link;
-        const u32 second = n.kind == NodeKind::Conditional && n.first != 0 ? p->nodes.data[n.first].next : 0;
-        link = n.kind != NodeKind::Conditional ? n.first : second != 0 ? p->nodes.data[second].next : 0;
+    for (; link != 0 && count < 256; ++length) {
+        const u32 next = chain_link(p, link);
+        if (next == 0 && !links_a_chain(p->nodes.data[link].kind)) break;
+        if (length >= (count + 1) * kStep && p->nodes.data[link].kind != NodeKind::Member) at[count++] = link;
+        link = next;
     }
     while (count > 0) type_expr(t, at[--count], 1);
 }

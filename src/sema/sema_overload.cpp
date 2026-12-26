@@ -3341,14 +3341,19 @@ static bool unequal_beside(Sema* s, u32 equal, u32 inst, const Expr* object) {
         while (scope != 0 && p->scopes.data[scope].kind != ScopeKind::Namespace) scope = p->scopes.data[scope].parent;
         const u32* found = p->names.find((u64{scope} << 32) | name);
         first = found != nullptr ? *found : 0;
+        // (A namespace has many of them, "std" some thirty, and each comparison asks about each operator== there.)
+        if (const u32* told = s->unequal_told.find((u64{inst} << 32) | equal)) return *told != 0;
     }
-    for (u32 x = first; x != 0; x = p->decls.data[x].prev_named) {
+    const u32 waits = s->closure_waits;
+    bool beside = false;
+    for (u32 x = first; x != 0 && !beside; x = p->decls.data[x].prev_named) {
         const Decl& other = p->decls.data[x];
         // (A friend is not declared in the namespace for this.)
         if (other.scope != scope || (other.flags & kDeclFriend) || (other.kind != DeclKind::Function && other.kind != DeclKind::FunctionTemplate)) continue;
-        if (takes_alike(s, equal, inst, x, first_inst)) return true;
+        beside = takes_alike(s, equal, inst, x, first_inst);
     }
-    return false;
+    if (p->scopes.data[scope].kind == ScopeKind::Namespace && s->closure_waits == waits) s->unequal_told.put((u64{inst} << 32) | equal, beside ? 1 : 0);
+    return beside;
 }
 
 // Adds function `fn` (or the function a template declares) as a candidate for the arguments.

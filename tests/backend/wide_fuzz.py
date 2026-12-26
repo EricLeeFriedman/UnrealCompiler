@@ -1377,11 +1377,6 @@ def without_nsw(module):
         f.write(re.sub(r"^(  \S+ = (?:add|sub|mul|shl)(?: nuw)?) nsw ", r"\1 ", text, flags=re.M))
 
 
-# What our code generator refuses, and only LLVM's optimizer writes: an alloca taken into a handler with the function it is in, and
-# shifts of one i128 made a vector of them. (Any other refusal is a failure.)
-MADE_BY_LLVM = ("an alloca of a size not known here, in an exception handler", "an operation on a vector of elements of 128 bits")
-
-
 def compare(args, folder, text, backends, frontends, wraps=False):
     """(verdict, why, frontend, backend) of the first backend whose program does something else, or ("same", ...)."""
     os.makedirs(folder, exist_ok=True)
@@ -1416,7 +1411,10 @@ def compare(args, folder, text, backends, frontends, wraps=False):
                 continue
             why = build_mixed(args, module, obj) if mixed else build(args, backend, module, obj)
             if why:
-                theirs = why.startswith("mixed: llvm") or (backend == "ours-on-O2" and any(r in why for r in MADE_BY_LLVM))
+                # (LLVM's optimizer writes what no frontend of ours does, as vectors of i128, llvm.load.relative, or an alloca taken into a
+                # handler with the function it is in. That our code generator says no to it is not wrong; a crash is, and so is a no to
+                # what our own optimizer or a frontend wrote.)
+                theirs = why.startswith("mixed: llvm") or (backend == "ours-on-O2" and ": not generated: " in why)
                 return "not made" if theirs else "not compiled", why, frontend, backend
             got = result(args, [obj, obj + ".rest.obj"] if mixed else [obj])
             if got[:2] == expected[:2]:

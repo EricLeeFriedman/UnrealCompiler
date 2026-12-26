@@ -2165,6 +2165,18 @@ static bool read_clauses_for(Sema* s, ClauseReader* at, Env env, QualType type, 
 }
 
 // An array of unknown bound, `type`, given its bound by the initializer at `init`, read in `env`.
+bool count_initialized(Sema* s, u32 first, Env env, QualType element, u64* count) {
+    ClauseReader at = {first, 0, 0};
+    u64 made = 0;
+    while (at.clause != 0) {
+        const u32 before = at.read;
+        if (!read_clauses_for(s, &at, env, element, 0) || (at.read == before && at.clause != 0)) return false;
+        if (at.read != before) ++made;  // (a pack with nothing in it is no element)
+    }
+    *count = made;
+    return true;
+}
+
 static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
     const Parser* p = s->p;
     u32 inst = env.inst;
@@ -2209,12 +2221,7 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
                 if (clause.kind != NodeKind::Designator) each_whole = clause_makes_whole(s, clause.kind == NodeKind::Pack && clause.first != 0 ? clause.first : child, env, c.a);
             }
             if (!each_whole) {
-                ClauseReader at = {n.first, 0, 0};
-                while (at.clause != 0) {
-                    const u32 before = at.read;
-                    if (!read_clauses_for(s, &at, env, c.a, 0) || (at.read == before && at.clause != 0)) return type;
-                    if (at.read != before) ++bound;  // (a pack with nothing in it is no element)
-                }
+                if (!count_initialized(s, n.first, env, c.a, &bound)) return type;
                 return type_array(s, canonical(s, c.a) | qt_quals(canonical(s, type)), bound, false);
             }
         }
@@ -11973,6 +11980,17 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             const bool number = oc.kind == TypeKind::Builtin && (builtin_is_integer(oc.builtin) || oc.builtin == Builtin::Float || oc.builtin == Builtin::Double) && !other.is_null;
             if (number && class_converts_to_no_number(s, type_reference(s, operands[i].type, operands[i].category != kLvalue))) possible = 0;
         }
+    }
+    // (Two objects compared, one of a class that converts to pointers and to no number, the other to numbers and to no pointer:
+    // no built-in comparison takes the two.)
+    if (possible == -1 && compares && count == 2 && canonical_type(s, operands[0].type).kind == TypeKind::Record && canonical_type(s, operands[1].type).kind == TypeKind::Record) {
+        const QualType a = type_reference(s, operands[0].type, operands[0].category != kLvalue);
+        const QualType b = type_reference(s, operands[1].type, operands[1].category != kLvalue);
+        const bool a_number = !class_converts_to_no_number(s, a);
+        const bool a_pointer = !class_converts_to_no_pointer(s, a);
+        const bool b_number = !class_converts_to_no_number(s, b);
+        const bool b_pointer = !class_converts_to_no_pointer(s, b);
+        if ((a_number && !a_pointer && b_pointer && !b_number) || (b_number && !b_pointer && a_pointer && !a_number)) possible = 0;
     }
     Expr builtin = unknown();
     if (possible == 1) {

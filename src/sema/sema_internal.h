@@ -328,6 +328,10 @@ bool arg_is_dependent(const Sema* s, const TArg& a);
 
 // ---- classes (sema_layout.cpp) --------------------------------------------------------------
 
+// How many objects of type `element`, an aggregate, the clauses from `first` make, braces left out, "T a[] = {1, 2, 3, 4};".
+// False where that is not told.
+bool count_initialized(Sema* s, u32 first, Env env, QualType element, u64* count);
+
 const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why);
 // The alignment a field of type `t` requires whatever "#pragma pack" says (an alignment attribute on
 // its typedef or class, or what a closure's captures require), 0 if none; ~0u if not known yet.

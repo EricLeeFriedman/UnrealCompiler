@@ -1447,6 +1447,31 @@ static bool has_forwarding_constructor_template(Sema* s, const RecordLayout* lay
     return false;
 }
 
+// Whether such a template is in the class or in a base or a member of it: a copy of an object that is not const is then
+// made member by member, the template run where the bytes would otherwise do.
+static bool holds_forwarding_constructor_template(Sema* s, const RecordLayout* layout, u32 depth) {
+    if (depth > kClassDepth) return false;
+    if (has_forwarding_constructor_template(s, layout)) return true;
+    const RecordLayout copy = *layout;
+    Why why = Why::None;
+    for (u32 i = 0; i < copy.base_count; ++i) {
+        const BasePlace base = s->bases.data[copy.first_base + i];
+        const RecordLayout* inner = base.decl != 0 ? layout_of(s, base.decl, base.inst, &why) : nullptr;
+        if (inner != nullptr && holds_forwarding_constructor_template(s, inner, depth + 1)) return true;
+    }
+    for (u32 i = 0; i < copy.field_count; ++i) {
+        const u32 field = s->field_decls.data[copy.first_field + i];
+        QualType type = s->p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, copy.inst) : type_record(s, tag_key(s, field), copy.inst);
+        if (type == 0 || is_unresolved(s, type)) continue;
+        type = canonical(s, type);
+        while (canonical_type(s, type).kind == TypeKind::Array) type = canonical(s, canonical_type(s, type).a);
+        if (canonical_type(s, type).kind != TypeKind::Record) continue;
+        const RecordLayout* inner = sema_type_layout(s, type & ~kQualMask, &why);
+        if (inner != nullptr && holds_forwarding_constructor_template(s, inner, depth + 1)) return true;
+    }
+    return false;
+}
+
 // Whether a class has a copy constructor that is trivial and not deleted, as clang's Microsoft
 // ABI asks of a class passed by value in a register (getRecordArgABI): its own declared
 // "= default" in the class, or the implicit one, which a move constructor or move assignment
@@ -4077,6 +4102,8 @@ u32 address_align(Emit* e, Str address, u32 align) {
 }
 
 // Whether a member of the class of `layout`, or of a member of its, is volatile.
+static bool holds_forwarding_constructor_template(Sema* s, const RecordLayout* layout, u32 depth);
+
 static bool has_volatile_member(Sema* s, const RecordLayout* layout, u32 depth) {
     for (u32 i = 0; i < layout->field_count && depth < 64; ++i) {
         QualType type = decl_type(s, s->field_decls.data[layout->first_field + i], layout->inst);
@@ -4094,7 +4121,7 @@ static bool has_volatile_member(Sema* s, const RecordLayout* layout, u32 depth) 
 
 void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assign = false, bool of_volatile = false) {
     if (e->why != nullptr || layout->size == 0) return;
-    if (from.len != 0 && !bytes_class(e->s, layout, 0)) {
+    if (from.len != 0 && (!bytes_class(e->s, layout, 0) || (e->copy_nonconst && !e->moving && !assign && holds_forwarding_constructor_template(e->s, layout, 0)))) {
         // A class with a copy of its own, or members that have: not its bytes.
         copy_object(e, to, from, layout_type(e->s, layout), assign, 0);
         return;
@@ -5024,14 +5051,16 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
         call_special(e, type, kind, to, from, part);
         return;
     }
-    if (bytes_class(s, &layout, 0)) {
-        copy_bytes(e, to, from, plain_layout(s, type), assign);
-        return;
-    }
     // (Not in the body of that one itself, one defaulted outside its class, "X::X(X&&) = default;":
     // that is member by member.)
     SpecialChoice choice = {};
     const bool chosen = !body && special_chosen(s, &layout, type, assign, e->moving, source_nonconst, move_const, no_explicit, &choice);
+    // (A constructor template, its own or a part's, may take one that is not const before the implicit copy does, however the
+    // class's bytes would do.)
+    if (!(chosen && choice.decl != 0) && bytes_class(s, &layout, 0) && !(source_nonconst && !e->moving && !assign && holds_forwarding_constructor_template(s, &layout, 0))) {
+        copy_bytes(e, to, from, plain_layout(s, type), assign);
+        return;
+    }
     if (chosen && choice.decl != 0) {
         e->copy_nonconst = source_nonconst;
         e->move_const = move_const;
@@ -5201,7 +5230,12 @@ static void copy_members(Emit* e, Str to, Str from, QualType type, const RecordL
                 fail(e, "a copy of an array whose size is not known");
                 return;
             }
-            if (!bytes_type(s, field_type, 0)) {
+            // (Also one of objects a constructor template takes as they are, copied from ones that are not const.)
+            QualType held = canonical(s, field_type);
+            while (canonical_type(s, held).kind == TypeKind::Array) held = canonical(s, canonical_type(s, held).a);
+            Why held_why = Why::None;
+            const RecordLayout* of = nonconst_field && !assign && canonical_type(s, held).kind == TypeKind::Record ? sema_type_layout(s, held & ~kQualMask, &held_why) : nullptr;
+            if (!bytes_type(s, field_type, 0) || (of != nullptr && holds_forwarding_constructor_template(s, of, 0))) {
                 // An array of objects copied each by its own: element by element, in order.
                 QualType element = canonical_type(s, field_type).a & ~kQualMask;
                 u64 count = canonical_type(s, field_type).b;
@@ -16890,13 +16924,17 @@ static bool rows_given(Emit* e, u32 item, QualType row, u64* rows) {
     }
     u64 whole = 0;
     u64 numbers = 0;
+    const u32 first = item;
     for (; item != 0; item = p->nodes.data[item].next) {
         const Node& n = p->nodes.data[item];
         PackUse use = {};
         if (n.kind == NodeKind::Designator || (n.kind == NodeKind::Pack && !body_pack_use(&e->typer, item, &use))) return false;
         const u64 count = n.kind == NodeKind::Pack ? use.count : 1;
         const u32 pattern = n.kind == NodeKind::Pack ? n.first : item;
-        if (!is_array && canonical_type(s, row).kind == TypeKind::Record && n.kind != NodeKind::Pack && takes_elided(e, item, row)) return false;
+        // (An object with its braces left out takes several clauses: counted as for "T a[] = {...}".)
+        if (!is_array && canonical_type(s, row).kind == TypeKind::Record && n.kind != NodeKind::Pack && takes_elided(e, item, row)) {
+            return count_initialized(s, first, e->typer.env, row, rows);
+        }
         if (!is_array || p->nodes.data[pattern].kind == NodeKind::InitList || literal_for_array(e, pattern, row) != 0) whole += count;
         else numbers += count;
     }

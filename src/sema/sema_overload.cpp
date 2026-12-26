@@ -8752,6 +8752,11 @@ u32 class_converter(Sema* s, QualType from, QualType to, u32* inst, bool explici
         }
         if (r.weighed && (r.converter != 0 || r.kind == Overload::Chosen)) {
             *inst = r.converter_inst;
+            // (A reference to a derived class is bound directly, before any temporary: class_conversion_to_base names that one.)
+            if (bound == Bound::LRef && (r.converter == 0 || canonical_type(s, conversion_target(s, r.converter, r.converter_inst)).kind == TypeKind::Record)) {
+                u32 derived_inst = 0;
+                if (conversion_to_base(s, value.type, to, (qt_quals(canonical(s, value.type)) & kQualConst) != 0, value.category != kLvalue, kGivesLRef, &derived_inst) != 0) return 0;
+            }
             return r.converter;
         }
     }
@@ -9434,6 +9439,12 @@ static bool holds_part(Sema* s, QualType from, QualType to) {
 // The one of the two below: `by_value`, or by reference.
 static u32 conversion_to_derived(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, bool by_value, u32* inst, bool explicit_too, Bound bound) {
     if (holds_part(s, from, to)) return 0;
+    // (One that gives an lvalue of a derived class binds an lvalue reference directly, before one that makes a temporary,
+    // [dcl.init.ref]/5.1.2.)
+    if (!by_value && bound == Bound::LRef) {
+        const u32 direct = conversion_to_base(s, from, to, from_const, rvalue, kGivesLRef, inst);
+        if (direct != 0) return direct;
+    }
     Expr value = {};
     value.type = (canonical(s, from) & ~kQualMask) | (from_const ? QualType{kQualConst} : QualType{0});
     value.category = rvalue ? kXvalue : kLvalue;

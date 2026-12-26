@@ -77,7 +77,12 @@ enum : u64 {
     kWarnCharSubscripts = u64{1} << 55,      // -Wchar-subscripts (-Wall)
     kWarnBoolOperation = u64{1} << 56,       // -Wbool-operation (-Wall): "~b"
     kWarnDeleteIncomplete = u64{1} << 57,    // -Wdelete-incomplete (on in clang)
-    kWarnStatementDefaults = kWarnReturnStackAddress | kWarnSizeofPointerMemaccess | kWarnDynamicClassMemaccess | kWarnMismatchedNewDelete | kWarnDivisionByZero |
+    // -Wbitfield-constant-conversion and its -Wsingle-bit-bitfield-constant-conversion (on in clang): a constant that a
+    // bit-field cannot hold. -Wbitfield-enum-conversion (off in clang, on in an Unreal build): an enumeration whose values it cannot.
+    kWarnBitfieldConstant = u64{1} << 58,
+    kWarnSingleBitfieldConstant = u64{1} << 59,
+    kWarnBitfieldEnum = u64{1} << 60,
+    kWarnStatementDefaults = kWarnBitfieldConstant | kWarnSingleBitfieldConstant | kWarnReturnStackAddress | kWarnSizeofPointerMemaccess | kWarnDynamicClassMemaccess | kWarnMismatchedNewDelete | kWarnDivisionByZero |
                              kWarnShiftCountOverflow | kWarnStringPlusInt | kWarnEmptyBody |
                              kWarnSelfAssignField | kWarnLogicalNotParentheses | kWarnShiftParentheses | kWarnSizeofDiv | kWarnSizeofArrayArgument | kWarnStringCompare | kWarnSwitchBool |
                              kWarnFormatSecurity | kWarnDeleteIncomplete,
@@ -85,7 +90,7 @@ enum : u64 {
     // What clang has on with no flag, of these.
     kWarnClangDefault = kWarnStatementDefaults | kWarnParentheses | kWarnMacroRedefined | kWarnExtraTokens | kWarnDeprecatedDeclarations | kWarnDeleteAbstractNonVirtualDtor | kWarnInaccessibleBase | kWarnReturnType | kWarnUnusedResult | kWarnUnusedComparison | kWarnTautologicalCompare | kWarnFormat | kWarnUnusedValue | kWarnIgnoredAttributes,
     kWarnAll = kWarnStatementAll | kWarnParentheses | kWarnReorder | kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor | kWarnUnusedComparison | kWarnUnusedButSetVariable | kWarnUnusedResult | kWarnUnusedVariable | kWarnFormat | kWarnTautologicalCompare | kWarnInaccessibleBase,  // (-Wall, -Wextra)
-    kWarnEverything = kWarnStatementDefaults | kWarnStatementAll | kWarnParentheses | kWarnReorder | kWarnUndef | kWarnMacroRedefined | kWarnExtraTokens | kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor | kWarnShadow | kWarnUnusedComparison | kWarnUnusedButSetVariable | kWarnUnusedButSetParameter | kWarnUnusedResult | kWarnUnusedVariable | kWarnImplicitFallthrough | kWarnDeprecated | kWarnFormat | kWarnIgnoredAttributes | kWarnUnusedValue | kWarnReturnType | kWarnUnusedLabel | kWarnUnusedParameter | kWarnSignCompare | kWarnTautologicalCompare | kWarnInaccessibleBase,
+    kWarnEverything = kWarnStatementDefaults | kWarnStatementAll | kWarnParentheses | kWarnReorder | kWarnUndef | kWarnMacroRedefined | kWarnExtraTokens | kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor | kWarnShadow | kWarnUnusedComparison | kWarnUnusedButSetVariable | kWarnUnusedButSetParameter | kWarnUnusedResult | kWarnUnusedVariable | kWarnImplicitFallthrough | kWarnDeprecated | kWarnFormat | kWarnIgnoredAttributes | kWarnUnusedValue | kWarnReturnType | kWarnUnusedLabel | kWarnUnusedParameter | kWarnSignCompare | kWarnTautologicalCompare | kWarnInaccessibleBase | kWarnBitfieldEnum,
 };
 
 // The preprocessor's warnings among `warnings` (PpOptions::warnings).
@@ -108,6 +113,7 @@ inline u64 sema_apply_warning_flag(u64 warnings, Str flag) {
         {"sizeof-pointer-div", kWarnSizeofDiv}, {"sizeof-array-div", kWarnSizeofDiv}, {"sizeof-array-argument", kWarnSizeofArrayArgument}, {"string-compare", kWarnStringCompare}, {"switch-bool", kWarnSwitchBool},
         {"self-move", kWarnSelfMove}, {"move", kWarnSelfMove | kWarnPessimizingMove | kWarnRedundantMove}, {"pessimizing-move", kWarnPessimizingMove}, {"redundant-move", kWarnRedundantMove}, {"char-subscripts", kWarnCharSubscripts}, {"bool-operation", kWarnBoolOperation}, {"delete-incomplete", kWarnDeleteIncomplete}, {"self-assign-field", kWarnSelfAssignField}, {"reorder", kWarnReorder}, {"reorder-ctor", kWarnReorder}, {"macro-redefined", kWarnMacroRedefined}, {"extra-tokens", kWarnExtraTokens},
         {"return-stack-address", kWarnReturnStackAddress}, {"sizeof-pointer-memaccess", kWarnSizeofPointerMemaccess}, {"dynamic-class-memaccess", kWarnDynamicClassMemaccess}, {"mismatched-new-delete", kWarnMismatchedNewDelete}, {"division-by-zero", kWarnDivisionByZero}, {"shift-count-overflow", kWarnShiftCountOverflow}, {"string-plus-int", kWarnStringPlusInt}, {"empty-body", kWarnEmptyBody}, {"infinite-recursion", kWarnInfiniteRecursion}, {"self-assign", kWarnSelfAssign | kWarnSelfAssignField}, {"range-loop-construct", kWarnRangeLoopConstruct}, {"overloaded-virtual", kWarnOverloadedVirtual},
+        {"constant-conversion", kWarnBitfieldConstant | kWarnSingleBitfieldConstant}, {"bitfield-constant-conversion", kWarnBitfieldConstant | kWarnSingleBitfieldConstant}, {"single-bit-bitfield-constant-conversion", kWarnSingleBitfieldConstant}, {"bitfield-enum-conversion", kWarnBitfieldEnum},
         {"delete-non-virtual-dtor", kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor},
         {"delete-non-abstract-non-virtual-dtor", kWarnDeleteNonVirtualDtor}, {"delete-abstract-non-virtual-dtor", kWarnDeleteAbstractNonVirtualDtor}, {"ignored-attributes", kWarnIgnoredAttributes}, {"inaccessible-base", kWarnInaccessibleBase},
         {"deprecated", kWarnDeprecated}, {"deprecated-declarations", kWarnDeprecatedDeclarations}, {"deprecated-copy", kWarnDeprecatedCopyDeclared | kWarnDeprecatedCopyProvided},

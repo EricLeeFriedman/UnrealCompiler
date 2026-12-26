@@ -539,6 +539,98 @@ void check_arithmetic(BugWalk* w, const Node& n, bool guarded) {
     }
 }
 
+// "value" put into a bit-field of `width` bits declared of type `field`.
+void check_bitfield_value(BugWalk* w, u64 width, QualType field, u32 value, u32 at) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings & (kWarnBitfieldConstant | kWarnSingleBitfieldConstant | kWarnBitfieldEnum)) || width == 0 || width >= 64 || field == 0 || is_unresolved(s, field)) return;
+    const u32 node = unparenthesized(p, value);
+    if (node == 0) return;
+    const Type to = canonical_type(s, field);
+    bool to_signed = false;
+    if (to.kind == TypeKind::Builtin && builtin_is_integer(to.builtin) && to.builtin != Builtin::Bool) {
+        to_signed = builtin_is_signed(to.builtin);
+    } else if (to.kind == TypeKind::Enum) {
+        const QualType under = decl_type(s, to.a, 0);
+        if (under == 0 || is_unresolved(s, under)) return;
+        to_signed = !expr_is_scoped_enum(s, to) && builtin_is_signed(canonical_type(s, under).builtin);
+    } else {
+        return;
+    }
+    const Expr given = body_expr(w->t, node);
+    if (given.type == 0 || is_unresolved(s, given.type)) return;
+    const Type from = canonical_type(s, given.type);
+    Type number = from;
+    if (from.kind == TypeKind::Enum) {
+        const QualType under = decl_type(s, from.a, 0);
+        if (under == 0 || is_unresolved(s, under)) return;
+        number = canonical_type(s, under);
+    }
+    if (number.kind != TypeKind::Builtin || !builtin_is_integer(number.builtin)) return;
+    Value v = {};
+    Why why = Why::None;
+    if (eval_node(s, node, w->t->env, &v, &why)) {
+        const u64 bytes = bytes_of(s, given.type);
+        if (v.object != 0 || bytes == 0 || bytes > 8) return;
+        const bool from_signed = builtin_is_signed(number.builtin);
+        u64 bits = number.builtin == Builtin::Bool ? 1 : bytes * 8;
+        const u64 raw = bits < 64 ? v.bits & ((u64{1} << bits) - 1) : v.bits;
+        const u64 whole = from_signed && bits < 64 && (raw >> (bits - 1)) ? raw | ~((u64{1} << bits) - 1) : raw;
+        const bool negative = from_signed && static_cast<i64>(whole) < 0;
+        const Node& written = p->nodes.data[node];
+        // ("-1" and "~0" take only the bits that their value needs.)
+        if ((!from_signed || negative) && written.kind == NodeKind::Unary && (tok_is(s, written.tok, Tok::Minus) || tok_is(s, written.tok, Tok::Tilde))) {
+            const i64 as_signed = static_cast<i64>(bits < 64 && (raw >> (bits - 1)) ? raw | ~((u64{1} << bits) - 1) : raw);
+            u32 needed = 1;
+            while (needed < 64 && (as_signed < -(i64{1} << (needed - 1)) || as_signed >= (i64{1} << (needed - 1)))) ++needed;
+            bits = needed;
+        }
+        if (bits <= width) return;
+        u64 kept = whole & ((u64{1} << width) - 1);
+        if (to_signed && (kept >> (width - 1))) kept |= ~((u64{1} << width) - 1);
+        if (kept == whole && negative == (to_signed && static_cast<i64>(kept) < 0)) return;
+        sema_report(s, at, DiagSeverity::Warning, width == 1 && whole == 1 ? DiagCode::BitfieldTruncatedSingle : DiagCode::BitfieldTruncated);
+        return;
+    }
+    if (from.kind != TypeKind::Enum || !(s->options.warnings & kWarnBitfieldEnum)) return;
+    // Not a constant: whether every enumerator fits.
+    u32 positive = 0;
+    u32 negative = 0;  // bits of the lowest one, with its sign
+    for (u32 child = p->decls.data[from.a].first_child; child != 0; child = p->decls.data[child].next) {
+        if (p->decls.data[child].kind != DeclKind::Enumerator) continue;
+        Value one = {};
+        if (!decl_value_any(s, child, 0, &one, &why)) return;
+        const bool below = builtin_is_signed(number.builtin) && static_cast<i64>(one.width == 32 ? static_cast<u64>(static_cast<i64>(static_cast<i32>(one.bits))) : one.bits) < 0;
+        u64 size = one.width == 32 ? one.bits & 0xffffffffu : one.bits;
+        if (below) size = ~(one.width == 32 ? static_cast<u64>(static_cast<i64>(static_cast<i32>(one.bits))) : one.bits);
+        u32 used = 0;
+        while (used < 64 && (size >> used) != 0) ++used;
+        if (below) negative = max_of(negative, used + 1);
+        else positive = max_of(positive, used);
+    }
+    if (positive == 0 && negative == 0) positive = 1;
+    const bool signed_enum = negative != 0;
+    if (signed_enum && !to_signed) sema_report(s, at, DiagSeverity::Warning, DiagCode::BitfieldEnumUnsigned);
+    else if (to_signed && !signed_enum && positive == width) sema_report(s, at, DiagSeverity::Warning, DiagCode::BitfieldEnumSigned);
+    if ((signed_enum ? max_of(positive + 1, negative) : positive) > width) sema_report(s, at, DiagSeverity::Warning, DiagCode::BitfieldEnumNarrow);
+}
+
+// The same for the initializer a bit-field's declaration or a constructor gives it.
+void check_bitfield_member(BugWalk* w, u32 field, u32 init) {
+    Sema* s = w->s;
+    const DeclSyntax* syntax = syntax_or_null(s, field);
+    if (!(s->options.warnings & (kWarnBitfieldConstant | kWarnSingleBitfieldConstant | kWarnBitfieldEnum)) || init == 0 || syntax == nullptr || syntax->extra == 0) return;
+    const Node& n = s->p->nodes.data[init];
+    if (n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList) {
+        if (n.first == 0 || n.first != n.last) return;
+        init = n.first;
+    }
+    Value width = {};
+    Why why = Why::None;
+    if (!eval_number_node(s, syntax->extra, Env{0, field}, &width, &why)) return;
+    check_bitfield_value(w, width.bits, decl_type(s, field, 0), init, s->p->nodes.data[init].tok);
+}
+
 // "x = x" of a variable of a number's, enumeration's or pointer's type.
 void check_self_assignment(BugWalk* w, const Node& n) {
     Sema* s = w->s;
@@ -1117,6 +1209,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::Call: check_memory_call(w, n); check_moved_arguments(w, node); break;
         case NodeKind::MemInit:
             if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && n.first == n.last) check_move_into(w, n.first, decl_type(s, n.ref, 0));
+            if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && n.first == n.last) check_bitfield_member(w, n.ref, n.first);
             break;
         case NodeKind::Delete:
             if (s->options.warnings & kWarnMismatchedNewDelete) check_delete(w, n);
@@ -1135,6 +1228,10 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::Assign: check_arithmetic(w, n, guarded); check_self_assignment(w, n); check_self_move(w, n);
             if (tok_is(s, n.tok, Tok::Equal) && (s->options.warnings & kWarnPessimizingMove) && n.first != 0 && std_move_argument(w, n.last) != 0) check_move(w, n.last, body_expr(w->t, n.first).type, false);
             check_moved_operand(w, node);
+            if (tok_is(s, n.tok, Tok::Equal) && n.first != 0 && written_here(p, n.tok)) {
+                const Expr left = body_expr(w->t, n.first);
+                if (left.bit_width != 0) check_bitfield_value(w, left.bit_width - 1u, left.type, n.last, n.tok);
+            }
             break;
         default: break;
     }
@@ -1238,7 +1335,7 @@ void check_statement_mistakes(Sema* s, u32 decl) {
         w.gives_value = !w.gives_nothing && r.kind != TypeKind::None && !has_specifier(s, decl, Kw::auto_) && !has_specifier(s, decl, Kw::decltype_);
     }
     statements(&w, d.init, nullptr, false, 0);
-    if ((s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnUnreachableCode | kWarnUnreachableJump)) && !t.in_template && !p->lang_c && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
+    if ((s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnUnreachableCode | kWarnUnreachableJump | kWarnBitfieldEnum)) && !t.in_template && !p->lang_c && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
         BugWalk bugs = {};
         bugs.s = s;
         bugs.t = &t;
@@ -1282,7 +1379,7 @@ void initializer_lambdas(BugWalk* w, u32 decl, u32 node, u32 depth) {
 void check_initializer_moves(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (!(s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnPessimizingMove)) || p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field) || d.init == 0) return;
+    if (!(s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnPessimizingMove | kWarnBitfieldEnum)) || p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field) || d.init == 0) return;
     if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
     const ScopeKind home = p->scopes.data[d.scope].kind;
     if (home != ScopeKind::Namespace && home != ScopeKind::Class) return;
@@ -1291,6 +1388,10 @@ void check_initializer_moves(Sema* s, u32 decl) {
     w.s = s;
     w.t = &t;
     initializer_lambdas(&w, decl, d.init, 0);
+    if (d.kind == DeclKind::Field) {
+        body_begin_variable(s, &t, decl);
+        check_bitfield_member(&w, decl, d.init);
+    }
     if (!(s->options.warnings & kWarnPessimizingMove)) return;
     const Node& n = p->nodes.data[d.init];
     const bool wrapped = n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList;

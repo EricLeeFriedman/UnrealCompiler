@@ -240,6 +240,8 @@ int template_hides_brought(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst
 bool conversion_template_hides(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst);
 // Which of two conversion function templates is the more specialized, by what they convert to: -1 `a`, 1 `b`, 0 neither.
 int conversion_template_order(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst);
+// Whether a conversion function template converts to its own parameter, "operator T", "operator const T&": T takes any qualifiers.
+bool converts_to_any(Sema* s, u32 tmpl, u32 inst);
 // Whether two functions, or two function templates, certainly take parameters of the same types, whatever they return and whatever object
 // they are called on.
 bool takes_alike(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst);

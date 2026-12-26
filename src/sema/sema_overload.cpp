@@ -8814,7 +8814,9 @@ static u32 pick_conversion(Sema* s, const ConversionChoice* list, u32 count, Qua
             if (plain != to || gc.kind != TypeKind::LValueRef || (quals & ~to_quals) != 0) continue;
             after[i] = conv_of(Rank::Exact);
             after[i].is_ref = true;
-            after[i].ref_quals = static_cast<u8>(quals);
+            // ("operator T&" for a "const int&": T is const int.)
+            const bool any = f.is_template && quals != to_quals && converts_to_any(s, s->p->decls.data[f.fn].parent, f.env);
+            after[i].ref_quals = static_cast<u8>(any ? to_quals : quals);
             continue;
         }
         after[i] = plain == to ? conv_of(Rank::Exact) : convert_value(s, value, to, false, to_bool && direct, 0);
@@ -9548,6 +9550,12 @@ static u32 converter_for(Sema* s, QualType from, QualType to, u32* inst, bool ex
     }
     *derived = false;
     if (value.category == kCategoryUntold) value.category = kLvalue;
+    if (const TypeKind kind = canonical_type(s, to).kind; bound != Bound::Value && (kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer || kind == TypeKind::MemberPointer)) {
+        // (A reference to a number or a pointer: [dcl.init.ref]/5.)
+        u32 fn = 0;
+        QualType holder = 0;
+        if (value_conversion(s, type_reference(s, value.type, value.category != kLvalue), type_reference(s, canonical(s, to), bound == Bound::RRef), explicit_too, &fn, inst, &holder) == 1) return fn;
+    }
     to = canonical(s, to) & ~kQualMask;
     if (canonical_type(s, value.type).kind == TypeKind::Record && canonical_type(s, to).kind == TypeKind::Record) {
         OverloadResult r = {};

@@ -30158,7 +30158,8 @@ static bool tokens_depend(const Sema* s, u32 from, u32 tok, u32 end, u32 depth) 
             break;
         }
         const u32 decl = kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
-        if (decl == 0 || p->decls.data[decl].tok < from) continue;
+        // (What is declared after it is a member of the class around.)
+        if (decl == 0 || p->decls.data[decl].tok < from || p->decls.data[decl].tok > tok) continue;
         const Decl& d = p->decls.data[decl];
         // (Of a variable, by its type, or by what it is made from.)
         if (d.kind != DeclKind::Var && d.kind != DeclKind::Param) return true;
@@ -30590,17 +30591,41 @@ bool overloads_need_this(Emit* e, u32 named, bool qualified) {
     return false;
 }
 
-// Whether a static one is in that set.
-static bool overloads_have_static(Sema* s, u32 named) {
+// Whether clang knows only after the arguments of the call at `node` that it needs "this": the name `named` before them has a static
+// function beside others, or it stands for templates or for several functions and the call depends on a template's parameters, where
+// it is written by its class or by what it gives.
+static bool needs_this_late(Emit* e, u32 node, u32 named) {
+    Sema* s = e->s;
     const Parser* p = s->p;
     const Decl& first = p->decls.data[named];
+    u32 count = 0;
+    bool several = false;
     for (u32 x = named; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
-        if (d.scope != first.scope || d.name != first.name || (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate)) continue;
-        const u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
-        if (fn != 0 && has_specifier(s, member_declaration(s, fn, 0), Kw::static_)) return true;
+        if (d.scope != first.scope || d.name != first.name) continue;
+        u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
+        for (u32 hops = 0; hops < 8 && fn != 0 && p->decls.data[fn].kind == DeclKind::UsingDecl; ++hops) fn = p->decls.data[fn].target;
+        several = several || p->decls.data[fn].kind == DeclKind::FunctionTemplate || d.kind == DeclKind::FunctionTemplate;
+        if (p->decls.data[fn].kind == DeclKind::FunctionTemplate) fn = p->decls.data[fn].target;
+        if (p->decls.data[fn].kind != DeclKind::Function) continue;
+        if (has_specifier(s, member_declaration(s, fn, 0), Kw::static_)) return true;
+        ++count;
     }
-    return false;
+    if (!several && count < 2) return false;
+    const Type own = e->this_class != 0 ? canonical_type(s, e->this_class) : Type{};
+    if (own.kind == TypeKind::Record && decl_is_dependent(s, own.a)) return true;
+    u32 from = 0;
+    if (e->fn != 0 && (p->decls.data[e->fn].flags & kDeclTemplated)) {
+        const u32 param = p->decls.data[p->decls.data[e->fn].parent].first_child;
+        from = param != 0 ? p->decls.data[param].tok : 0;
+    }
+    for (u32 i = 0; i < e->typer.lambda_count && from == 0; ++i) {
+        if (lambda_is_template(s, e->typer.lambdas[i])) from = p->nodes.data[e->typer.lambdas[i]].tok;
+    }
+    const u32 name = p->nodes.data[p->nodes.data[node].first].tok;
+    u32 open = name;
+    while (open < name + 64 && !tok_is(s, open, Tok::LParen)) ++open;
+    return from != 0 && tokens_depend(s, from, name + 1, tok_is(s, open, Tok::LParen) ? skip_group(s, open, p->toks.count) : 0, 0);
 }
 
 // Whether the call at `node` of the member function name `named` needs "this",
@@ -30658,8 +30683,7 @@ bool names_this(Emit* e, u32 node, u32 depth) {
         if (callee != 0 && member_function_name(p, callee)) {
             const bool needs = call_needs_this(e, node, callee);
             const u32 name = p->nodes.data[n.first].tok;
-            // (Beside a static one the function, and with it "this", is known after the arguments.)
-            const bool after = needs && overloads_have_static(s, callee);
+            const bool after = needs && needs_this_late(e, node, callee);
             if (needs && !after) return this_named_at(e, name);
             for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
                 if (names_this(e, arg, depth + 1)) return true;

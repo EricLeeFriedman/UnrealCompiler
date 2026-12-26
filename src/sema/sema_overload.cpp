@@ -2243,7 +2243,7 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
             u32 pick_fn = 0;
             Conv pick = {};
             QualType pick_target = 0;
-            conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target, arg.category, fq);
+            conversion_functions(s, Entity{ft.a, ft.d}, to, contextual, depth, &any, &unknown, &pick_fn, &pick, &pick_target, object_category(arg), fq);
             if (unknown) c.rank = Rank::Unknown;
             if (any && !unknown) c.rank = Rank::User;
         }
@@ -3776,6 +3776,7 @@ struct Candidate {
     QualType result;   // what it returns, 0 if that is not known
     u8 state;
     bool is_template;
+    u8 written;        // then: how many of its arguments the call writes, "f<int>(x)"
     bool reversed;     // an operator== tried with its operands swapped
     bool rewritten;    // an operator== that "!=" is rewritten to, beside operator!= (operator_fits alone tells)
     bool built_in;     // a built-in operator, `decl` 0: a candidate for operator_fits alone
@@ -4370,6 +4371,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
             c.tmpl = decl;
             c.tmpl_of_instance = inst != 0;
             c.tmpl_owner = inst;
+            c.written = static_cast<u8>(min_of<u32>(set->written_count, 255));
             inst = made;
             c.inst = made;
             deduced = true;
@@ -5644,6 +5646,13 @@ static bool converted_alike(const Candidate& a, const Candidate& b) {
     return alike;
 }
 
+// Whether what was deduced for a function template's parameters matches_by_pack.
+static bool deduced_by_pack(Sema* s, const Candidate& c) {
+    if (c.tmpl == 0 || c.inst == 0) return false;
+    const Inst in = s->insts.data[c.inst];
+    return in.tmpl == c.tmpl && matches_by_pack(s, c.tmpl, c.written, s->targs.data + in.first_bind, in.bind_count);
+}
+
 static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Candidate& b) {
     bool a_better = false;
     bool b_better = false;
@@ -5683,6 +5692,11 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
     // (Where an object is made "T x(s)" or "T{s}", a constructor before a conversion function of s's class, whichever is a template: as
     // cl.exe and clang-cl have it, CWG 2327.)
     if (a.loses_ties != b.loses_ties) return a.loses_ties ? 1 : -1;
+    // (One given "template <class...> struct Tup" for its "template <class> class TT" comes after one that is not, whichever is a template.)
+    if (a.is_template || b.is_template) {
+        const bool a_by_pack = deduced_by_pack(s, a);
+        if (a_by_pack != deduced_by_pack(s, b)) return a_by_pack ? 1 : -1;
+    }
     // A function that is not a template before one that is; of two templates, the more
     // specialized, where that can be told.
     if (a.is_template != b.is_template) return a.is_template ? 1 : -1;
@@ -6554,10 +6568,15 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
     if (brought.declares_own && !own_deleted && deleted > 0) deleted = 0;
     // (Of an expression it is: the move is there, and where the copy is chosen all the same nothing is told.)
     const bool moves_only = deleted == 1 && can_move && !own_deleted;
-    if (deleted < 0 || (moves_only && outside)) return out;
+    // (An object of the class that is no rvalue, or is const, is copied whether the move is there or not.)
+    const bool copied = !list && (canonical(s, operands[1].type) & ~kQualMask) == self && (operands[1].category == kLvalue || (qt_quals(canonical(s, operands[1].type)) & kQualConst) != 0);
+    if (deleted < 0 || (moves_only && outside && !copied)) return out;
     if (moves_only) deleted = 0;
+    bool brought_deleted[kBroughtBases] = {};
     for (u32 i = 0; i < brought.count && !constant; ++i) {
-        if (implicit_assignment_deleted(s, brought.types[i]) != 0) return out;
+        const int state = implicit_assignment_deleted(s, brought.types[i]);
+        if (state != 0 && ((state != 1 && state != 3) || brought.moves[i])) return out;
+        brought_deleted[i] = state != 0;
     }
     Temp temp = temp_begin(&s->scratch);
     Set set = {};
@@ -6631,16 +6650,33 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
         }
         if (made && apart) out.surely_ambiguous = true;
     }
+    // (All there is told of each, and none takes the value.)
+    bool all_told = !set.overflow;
+    for (const Candidate& one : set.list) all_told = all_told && one.state == kViable;
+    const bool empty = set.list.count == 0;
     temp_end(temp);
     if (moves_only && of == self && out.implicit == kImplicitCopy) {
+        const u8 worst = out.worst;
         out = {};
         out.kind = Overload::Unknown;
+        // (Deleted, whether the move is there or not.)
+        out.surely_none = all_told;
+        if (copied && all_told) {
+            out.kind = Overload::None;
+            *told = AssignmentTold::Refusal;
+        }
+        out.implicit = kImplicitCopy;
+        out.worst = worst;
         return out;
     }
     // (Where the class declares no operator=, an assignment it is given may yet be deleted by what is not looked at here, or
     // take only what is not const.)
     *told = templates ? AssignmentTold::All : AssignmentTold::Refusal;
     if (out.kind == Overload::Chosen && out.implicit == kImplicitCopy && of == self && deleted != 0) out.kind = Overload::None;
+    bool gone = out.kind == Overload::None && out.implicit == kImplicitCopy && of == self;
+    for (u32 i = 0; i < brought.count && of != self; ++i) gone = gone || (brought_deleted[i] && brought.types[i] == of);
+    if (gone) out.kind = Overload::None;
+    out.surely_none = all_told && (empty || gone);
     // (Chosen for an object that two constructors make, neither the better: weighed as any conversion is, and ill-formed then.)
     // (An explicit constructor makes no operand, and is weighed there all the same: not told where the class has one.)
     if (out.kind == Overload::Chosen && of == self && !list && canonical_type(s, operands[1].type).kind != TypeKind::Record && !has_explicit_constructor(s, self) &&
@@ -6648,6 +6684,36 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
         out.kind = Overload::None;
     }
     return out;
+}
+
+Assigns what_assigns(Sema* s, const Expr* operands) {
+    AssignmentTold told = AssignmentTold::Nothing;
+    const OverloadResult r = assignment_with_implicit(s, operands, false, &told);
+    if (told != AssignmentTold::Nothing || r.surely_none) {
+        if (!r.surely_none) return Assigns::Untold;
+        if (r.implicit != kImplicitNone) return r.worst == 3 ? Assigns::DeletedOfMade : Assigns::Deleted;
+        return told == AssignmentTold::All ? Assigns::Nothing : Assigns::Untold;
+    }
+    // (A class that declares its copy or move assignment, or one not told above: what it declares, all of it seen.)
+    const Type c = canonical_type(s, operands[0].type);
+    bool declares = false;
+    bool can_move = false;
+    bool templates = false;
+    if (c.kind != TypeKind::Record || operands[1].type == 0 || is_unresolved(s, operands[1].type) || operands[1].is_list || operands[1].address_set != 0 ||
+        (qt_quals(canonical(s, operands[0].type)) & (kQualConst | kQualVolatile)) || !assignment_members(s, canonical(s, operands[0].type) & ~kQualMask, &declares, &can_move, &templates) ||
+        !declares || class_uses_base_assignment(s, canonical(s, operands[0].type) & ~kQualMask)) {
+        return Assigns::Untold;
+    }
+    const u32 name = kNameOperatorTok + static_cast<u32>(Tok::Equal);
+    if (resolve_operator(s, 0, name, operands, 2, false).kind != Overload::None) return Assigns::Untold;
+    Temp temp = temp_begin(&s->scratch);
+    Set set = {};
+    set.s = s;
+    set.list.init(&s->scratch, 32);
+    add_member_candidates(&set, name, &operands[0], operands + 1, 1, false);
+    const bool none = set.list.count == 0 && !set.overflow;
+    temp_end(temp);
+    return none ? Assigns::Nothing : Assigns::Untold;
 }
 
 // The declarations of `name` unqualified lookup finds from namespace scope `scope` outwards, its using-directives

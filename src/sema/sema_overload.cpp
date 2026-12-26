@@ -876,14 +876,6 @@ static bool all_conversion_functions(Sema* s, Entity from, bool without_template
     return true;
 }
 
-// Whether class `cls` is known whole and neither it nor a base has a conversion function.
-static bool never_converts(Sema* s, Entity cls) {
-    if (cls.inst != 0 && (s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw))) return false;
-    ConversionFound found[kConversionsKept] = {};
-    u32 count = 0;
-    return all_conversion_functions(s, cls, false, found, &count) && count == 0;
-}
-
 // Whether class `cls` is known whole and each conversion function it or a base has is to something that is no class, nor a reference to one.
 static bool never_converts_to_class(Sema* s, Entity cls) {
     if (cls.inst != 0 && (s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw))) return false;
@@ -1455,9 +1447,11 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             }
         }
         if (may && t.kind == TypeKind::Pointer && type_of(s, canonical(s, t.a)).kind == TypeKind::Builtin && lambda_generic(s, f.a, f.d) == 0) {
-            // To "void*", from the pointer to its function.
+            // To "void*", from the pointer to its function, before to "const void*".
             Conv c = conv_of(Rank::User);
             c.second_rank = Rank::Conversion;
+            c.second_to_void = true;
+            c.second_qualifies = (qt_quals(canonical(s, t.a)) & kQualMask) != 0;
             c.from_closure = true;
             return c;
         }
@@ -8050,14 +8044,11 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         out.value = expr_of_declared(s, nothing, false);
     }
     if (out.kind == Overload::None) {
-        // (Not where an argument is of a class with conversion functions: one to the class, or to what a constructor takes,
-        // is not a candidate here, "FBox(Element.Bounds)" of a Bounds that converts to an FBox. The constructors that take the braces
-        // whole as a std::initializer_list were ruled out above.)
-        bool class_argument = false;
-        for (u32 i = 0; i < argc && !class_argument; ++i) {
-            const Type given = canonical_type(s, args[i].type);
-            class_argument = given.kind == TypeKind::Record && !never_converts(s, Entity{given.a, given.d});
-        }
+        // (Not where the one argument is of a class with a conversion function to a class, which may be this one: that is not a
+        // candidate here, "FBox(Element.Bounds)" of a Bounds that converts to an FBox. The constructors that take the braces whole as a
+        // std::initializer_list were ruled out above.)
+        const Type given = argc == 1 ? canonical_type(s, args[0].type) : Type{};
+        const bool class_argument = given.kind == TypeKind::Record && !never_converts_to_class(s, Entity{given.a, given.d});
         out.surely_none = (any_declared || inherits || no_element) && !copy_init && !class_argument && !(braces && (template_lists || std_list_element(s, self) != 0));
     }
     if (out.kind == Overload::None && (!sure || list_untold)) out.kind = Overload::Unknown;  // some constructor is meant: one this did not see
@@ -9790,6 +9781,11 @@ bool class_made_two_ways(Sema* s, const Expr& object, QualType to) {
     if (wanted.kind == TypeKind::LValueRef && (qt_quals(to) & (kQualConst | kQualVolatile)) != kQualConst) return false;
     const Type made = binds ? type_of(s, to) : wanted;
     const u32 quals = qt_quals(canonical(s, object.type));
+    if (from.kind != TypeKind::Record && made.kind == TypeKind::Record) {
+        // (What is no class has only the constructors of the other.)
+        const OverloadResult r = resolve_constructor(s, canonical(s, to) & ~kQualMask, &object, 1, true, false);
+        return r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous;
+    }
     if (from.kind != TypeKind::Record || made.kind != TypeKind::Record || (quals & kQualVolatile)) return false;
     if (from.a == made.a && from.d == made.d) return false;
     bool derived = false;

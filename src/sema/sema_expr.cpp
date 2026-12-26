@@ -10348,14 +10348,14 @@ static void report_incomplete_parameter(Typer* t, u32 tok, u32 fn, u32 at) {
 
 static void report_ambiguous_argument(Typer* t, u32 tok, u32 fn, u32 at, const Expr& arg) {
     Sema* s = t->s;
-    if (arg.type == 0 || arg.is_list || canonical_type(s, arg.type).kind == TypeKind::Builtin) return;
+    if (arg.type == 0 || arg.is_list) return;
     const QualType function = decl_type(s, fn, 0);
     if (function == 0 || is_unresolved(s, function)) return;
     const Type ft = canonical_type(s, function);
     if (ft.kind != TypeKind::Function || at >= ft.c) return;
+    if (canonical_type(s, arg.type).kind == TypeKind::Builtin) return (void)report_ambiguous_conversion(t, tok, arg, s->type_lists.data[ft.b + at], false);
     if (!report_ambiguous_base(t, tok, arg, s->type_lists.data[ft.b + at], false, false) && !report_given_base(t, tok, arg, s->type_lists.data[ft.b + at], false) &&
-        canonical_type(s, arg.type).kind == TypeKind::Record) {
-        report_ambiguous_conversion(t, tok, arg, s->type_lists.data[ft.b + at], false);
+        !report_ambiguous_conversion(t, tok, arg, s->type_lists.data[ft.b + at], false) && canonical_type(s, arg.type).kind == TypeKind::Record) {
         // (Passed by value: copied.)
         const QualType param = canonical(s, s->type_lists.data[ft.b + at]) & ~kQualMask;
         if (as_written(t) && arg.category == kLvalue && param == (canonical(s, arg.type) & ~kQualMask)) {
@@ -13869,7 +13869,7 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
             if (to.kind == TypeKind::Record && !class_made_two_ways(s, object, type)) return;
             object.category = kXvalue;
         }
-        if (object.type != 0 && !object.is_list && canonical_type(s, object.type).kind == TypeKind::Record && report_ambiguous_conversion(t, p->nodes.data[value_node].tok, object, type, direct)) return;
+        if (object.type != 0 && !object.is_list && report_ambiguous_conversion(t, p->nodes.data[value_node].tok, object, type, direct)) return;
     }
     bool to_pointer = to.kind == TypeKind::Pointer;
     bool to_number = to.kind == TypeKind::Builtin && to.builtin != Builtin::Void;
@@ -13968,10 +13968,13 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
     sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
 }
 
+static void report_ambiguous_constructor(Sema* s, Typer* t, u32 tok, const OverloadResult& r);
+
 // An object of a class made by a call of its constructors that none can take: an error, where
 // the class's constructors were all seen (OverloadResult::surely_none), in code as written (not a
-// template, not only judged).
+// template, not only judged). Or one that two of them take equally well.
 static void report_no_constructor(Sema* s, Typer* t, u32 tok, const OverloadResult& r) {
+    report_ambiguous_constructor(s, t, tok, r);
     if (!r.surely_none || r.kind == Overload::Chosen || s->p->lang_c || t->in_template || t->judging || s->unevaluated != 0) return;
     sema_report(s, tok, DiagSeverity::Error, DiagCode::NoMatchingConstructor);
 }
@@ -14330,6 +14333,7 @@ static bool report_invalid_parts(Sema* s, Typer* t, QualType type, u32 list, u32
             if (value.type == 0 || is_unresolved(s, value.type)) return false;
             if (((canonical(s, value.type) ^ canonical(s, part)) & ~kQualMask) == 0) continue;
             const int converts = expr_converts(s, value, canonical(s, part) & ~kQualMask);
+            if (converts != 0 && report_ambiguous_conversion(t, p->nodes.data[node].tok, value, part, false)) continue;
             if (converts == 1) continue;
             if (converts != 0) return false;
             if (!aggregate_of_parts(s, part)) {
@@ -15859,7 +15863,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
             report_class_not_made(t, self, right_node, operands[1], false);
             // (Nor what a constructor of it and a conversion function make alike.)
             const QualType taken = type_reference(s, self | kQualConst, false);
-            if (operands[1].type != 0 && !is_unresolved(s, operands[1].type) && canonical_type(s, operands[1].type).kind == TypeKind::Record) {
+            if (operands[1].type != 0 && !is_unresolved(s, operands[1].type)) {
                 if (t->judging && class_made_two_ways(s, operands[1], taken)) t->invalid = true;
                 report_ambiguous_conversion(t, n.tok, operands[1], taken, false);
             }
@@ -23933,9 +23937,11 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
         if (type == 0 || is_unresolved(s, type)) {
             // ("X x;" of a class template: its arguments are deduced here, which reports where there is nothing to deduce
             // them from.)
-            if (!is_auto) deduced_class_variable(t, decl, 0);
-            put_text(scratch, str_lit("?type"));
-            continue;
+            if (!is_auto) type = deduced_class_variable(t, decl, 0);
+            if (is_auto || type == 0 || is_unresolved(s, type)) {
+                put_text(scratch, str_lit("?type"));
+                continue;
+            }
         }
         Type c = canonical_type(s, type);
         if ((c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) && d.init != 0 && canonical_type(s, c.a).kind == TypeKind::Record) {
@@ -24003,7 +24009,12 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
             }
         }
         // (Or by a constructor and by a conversion function of the value's class, equally good.)
-        if ((r.kind == Overload::Chosen || (r.weighed && r.why == kWhyAmbiguous && r.surely_ambiguous)) && !direct && d.init != 0) report_ambiguous_conversion(t, p->nodes.data[d.init].tok, type_expr(t, d.init, 0), type, false);
+        // (Or by two constructors, or by none of those that take it without a second conversion, "X x = 0L;" by "X(const Y&)".)
+        if (!direct && d.init != 0 && p->nodes.data[d.init].kind != NodeKind::InitList) {
+            const Expr value = type_expr(t, d.init, 0);
+            if (r.kind == Overload::Chosen || r.why == kWhyAmbiguous) report_ambiguous_conversion(t, p->nodes.data[d.init].tok, value, type, false);
+            report_class_not_made(t, type, d.init, value, false);
+        }
         // (With no initializer: not the variable of a range-based for or of a catch, and not one declared extern.)
         if (direct || defined_with_nothing(s, decl)) report_no_constructor(s, t, d.tok, r);
         if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::InitList && r.kind == Overload::None && !p->lang_c && !t->in_template && !t->judging && t->body_inst == 0) {

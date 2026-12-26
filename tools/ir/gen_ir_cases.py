@@ -132,6 +132,7 @@ OTHER_CLANG_DIFFERENCES = {
     "member_function_pointers_of_classes_with_several_bases": "clang 18 at -O2",
     "a_list_constructor_takes_one_object_of_its_own_class_first": "clang 18 copies the object: it does not have CWG 2137",
     "this_in_a_closure_beside_calls_in_dependent_bases": "clang 18 captures \"this\" after the arguments",
+    "the_traits_of_unions_and_classes_whose_members_are_not_made_ended_or_assigned": "clang 18 asks a union's members for constexpr destructors",
 }
 
 

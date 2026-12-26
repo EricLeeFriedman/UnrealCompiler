@@ -1076,6 +1076,9 @@ static Answer constexpr_end(Sema* s, Entity cls, u32 depth) {
         if (written_constexpr(s, *found)) return Answer::Yes;
         if (sx == nullptr || !(sx->extra & kSyntaxDefaulted)) return Answer::No;
     }
+    // (That of a union ends no member, and is constexpr whatever theirs are: clang 20, where clang 18 asks them.)
+    const DeclSyntax* written = syntax_or_null(s, def);
+    if (written != nullptr && kw_at(s, written->spec_first) == Kw::union_) return Answer::Yes;
     Answer result = Answer::Yes;
     const BaseSpec* bases = nullptr;
     u32 base_count = 0;

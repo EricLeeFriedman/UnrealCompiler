@@ -1451,8 +1451,14 @@ static bool template_takes(Sema* s, u32 param, u32 given, bool ordering, u32 fir
             *by_pack = true;
         }
     }
+    // (What stands for a pack of `given` is a pack too. The arguments may be written one by one, or those for the pack as one.)
     for (u32 i = 0; i < rest_count; ++i) {
-        for (u32 k = 0; rest[i].kind == ArgKind::Pack && k < pack_count(rest[i]); ++k) {
+        const bool in_pack = own_count != 0 && first + i + 1 >= own_count && (p->decls.data[own[own_count - 1]].flags & kDeclPack) != 0;
+        if (rest[i].kind != ArgKind::Pack) {
+            if (in_pack && rest[i].kind != ArgKind::Expansion) return false;
+            continue;
+        }
+        for (u32 k = 0; k < pack_count(rest[i]); ++k) {
             if (s->targs.data[pack_first(rest[i]) + k].kind != ArgKind::Expansion) return false;
         }
     }

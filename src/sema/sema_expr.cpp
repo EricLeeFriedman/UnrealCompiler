@@ -27674,8 +27674,27 @@ static void check_decltype_alias(Sema* s, u32 decl) {
     decl_type(s, decl, 0);
 }
 
-// The statement or declaration from `tok`, up to its ";" or the "}" that closes it: where it names a parameter pack and has no "..."
-// at all, nothing expands the name, an error. Returns the token after it.
+// Whether the name at `tok` may be one that is declared there, "int a", "Bx<int> a{1};", "auto [a]", "enum {a}", and so no use of a
+// pack of that name around it: told by the tokens beside it, some uses with them.
+static bool may_declare_name(Sema* s, u32 tok) {
+    const Tok before = tok_at(s, tok - 1).kind;
+    const Kw kw = kw_at(s, tok - 1);
+    switch (before) {
+        case Tok::Period: case Tok::Arrow: case Tok::ColonColon: case Tok::Star: case Tok::Amp: case Tok::AmpAmp: case Tok::Greater:
+        case Tok::GreaterGreater: case Tok::RSquare: return true;
+        case Tok::Identifier: return !(kw == Kw::return_ || kw == Kw::throw_ || kw == Kw::const_ || kw == Kw::volatile_ || kw == Kw::typename_);
+        case Tok::LSquare: return kw_at(s, tok - 2) == Kw::auto_ || tok_is(s, tok - 2, Tok::Amp) || tok_is(s, tok - 2, Tok::AmpAmp);
+        case Tok::LBrace: return kw_at(s, tok - 2) == Kw::enum_ || kw_at(s, tok - 3) == Kw::enum_;
+        case Tok::Comma: {
+            const Tok after = tok_at(s, tok + 1).kind;
+            return after == Tok::Equal || after == Tok::Semi || after == Tok::LBrace || after == Tok::LSquare || after == Tok::LParen;
+        }
+        default: return false;
+    }
+}
+
+// The statement or declaration from `tok`, up to its ";" outside brackets (a "}" may be inside a pattern, "f(T{}...)"): where it
+// names a parameter pack and has no "..." at all, nothing expands the name, an error. Returns the token after it.
 static u32 report_unexpanded_in(Sema* s, u32 tok, u32 end) {
     const Parser* p = s->p;
     u32 depth = 0;
@@ -27688,10 +27707,6 @@ static u32 report_unexpanded_in(Sema* s, u32 tok, u32 end) {
         } else if (kind == Tok::RParen || kind == Tok::RSquare || kind == Tok::RBrace) {
             if (depth == 0) break;
             --depth;
-            if (depth == 0 && kind == Tok::RBrace) {
-                ++tok;
-                break;
-            }
         } else if (kind == Tok::Semi && depth == 0) {
             ++tok;
             break;
@@ -27699,7 +27714,7 @@ static u32 report_unexpanded_in(Sema* s, u32 tok, u32 end) {
             expanded = true;
         }
         const u32 ref = named == 0 ? p->tok_ref.data[tok] : 0;
-        if (ref == 0 || !(p->decls.data[ref].flags & kDeclPack) || (tok != 0 && (tok_is(s, tok - 1, Tok::Period) || tok_is(s, tok - 1, Tok::Arrow) || tok_is(s, tok - 1, Tok::ColonColon)))) continue;
+        if (ref == 0 || !(p->decls.data[ref].flags & kDeclPack) || tok == 0 || may_declare_name(s, tok)) continue;
         const DeclKind of = p->decls.data[ref].kind;
         if (of == DeclKind::Param || of == DeclKind::TemplateTypeParam || of == DeclKind::TemplateValueParam || of == DeclKind::TemplateTemplateParam) named = tok;
     }
@@ -27712,6 +27727,13 @@ static void check_unexpanded_packs(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (p->lang_c || (d.flags & kDeclHidden) || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    // (A declaration of a local class is a part of a statement of the body around it, which may expand it, and is looked at there.)
+    u32 steps = 0;
+    for (u32 scope = d.scope; scope != 0 && steps < 64; ++steps) {
+        const Scope& sc = p->scopes.data[scope];
+        if (sc.kind == ScopeKind::Function || sc.kind == ScopeKind::Block) return;
+        scope = sc.lexical != 0 ? sc.lexical : sc.parent;
+    }
     const u32 count = p->toks.count;
     if (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate) {
         if (d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body) return;

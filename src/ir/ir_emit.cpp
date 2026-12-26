@@ -1051,7 +1051,8 @@ Scalar scalar_of(Sema* s, QualType type) {
         case TypeKind::Vector: {
             // So many numbers side by side, which the machine has registers for.
             Scalar element = scalar_of(s, c.a);
-            if ((element.kind != kInt && element.kind != kFloat) || element.bits == 0) return none;
+            // (Of "__int128" no vector type is written here.)
+            if ((element.kind != kInt && element.kind != kFloat) || element.bits == 0 || element.bits > 64) return none;
             u32 lanes = c.b * 8 / element.bits;
             if (lanes == 0 || lanes > 256 || (lanes & (lanes - 1)) != 0) return none;
             Scalar v = {};

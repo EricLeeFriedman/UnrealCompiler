@@ -348,7 +348,7 @@ bool points_into_temporary(BugWalk* w, u32 node, bool reference, u32 depth);
 bool value_dangles(BugWalk* w, u32 value, QualType to, bool reference);
 void check_dangling(BugWalk* w, u32 value, QualType to);
 void check_dangling_as(BugWalk* w, u32 value, QualType to, bool reference);
-void check_closure_captures(BugWalk* w, u32 value, u32 depth);
+void check_closure_captures(BugWalk* w, u32 value, QualType to, u32 depth);
 
 // The same of what is returned: a temporary, or what points into one.
 void check_returned_temporary(BugWalk* w, u32 node, TypeKind kind) {
@@ -385,7 +385,7 @@ void check_returned_temporary(BugWalk* w, u32 node, TypeKind kind) {
 void check_returned_address(BugWalk* w, u32 value) {
     Sema* s = w->s;
     const Parser* p = s->p;
-    check_closure_captures(w, value, 0);
+    check_closure_captures(w, value, w->result, 0);
     if (!(s->options.warnings & kWarnReturnStackAddress) || (w->result == 0 && !w->deduces) || value == 0) return;
     // (What "auto" deduces from "&x" or an array is a pointer.)
     const TypeKind kind = w->result != 0 ? canonical_type(s, w->result).kind : TypeKind::Pointer;
@@ -507,9 +507,9 @@ void check_new_pointer(BugWalk* w, const Node& made) {
         else if (type != 0) init = child;
     }
     if (type == 0 || init == 0 || p->nodes.data[init].first == 0 || p->nodes.data[init].first != p->nodes.data[init].last) return;
-    check_closure_captures(w, p->nodes.data[init].first, 0);
     const QualType written = read_type_id(s, p->nodes.data[type].tok, p->nodes.data[type].extra, w->t->env);
     const u32 value = p->nodes.data[init].first;
+    check_closure_captures(w, value, kw_at(s, p->nodes.data[type].tok) == Kw::auto_ ? 0 : written, 0);
     if (written != 0 && !is_unresolved(s, written)) {
         if (canonical_type(s, written).kind == TypeKind::Pointer) check_dangling(w, value, written);
     } else if (kw_at(s, p->nodes.data[type].tok) == Kw::auto_) {
@@ -757,7 +757,7 @@ bool value_dangles(BugWalk* w, u32 value, QualType to, bool reference) {
 
 // "[p = make().get()]" in a closure that is kept: what made it is gone at the end of the statement. One that is called or
 // passed on there is not looked at, for the temporary lives as long.
-void check_closure_captures(BugWalk* w, u32 value, u32 depth) {
+void check_closure_captures(BugWalk* w, u32 value, QualType to, u32 depth) {
     Sema* s = w->s;
     const Parser* p = s->p;
     if (!(s->options.warnings & kWarnDangling) || depth > 8) return;
@@ -766,6 +766,11 @@ void check_closure_captures(BugWalk* w, u32 value, u32 depth) {
         value = unparenthesized(p, p->nodes.data[value].first);
     }
     if (value == 0 || p->nodes.data[value].kind != NodeKind::Lambda || !tok_is(s, p->nodes.data[value].tok, Tok::LSquare)) return;
+    // ("Fn f = [p = ...] {...};": another class is made from the closure, whose constructor may only call it.)
+    if (to != 0 && !is_unresolved(s, to)) {
+        const Expr made = body_expr(w->t, value);
+        if (made.type == 0 || is_unresolved(s, made.type) || (canonical(s, to) & ~kQualMask) != (canonical(s, made.type) & ~kQualMask)) return;
+    }
     u32 nesting = 0;
     for (u32 tok = p->nodes.data[value].tok; tok < p->toks.count && tok < p->nodes.data[value].tok + 256; ++tok) {
         if (tok_is(s, tok, Tok::LSquare)) ++nesting;
@@ -775,7 +780,7 @@ void check_closure_captures(BugWalk* w, u32 value, u32 depth) {
         u32 init = p->decls.data[ref].init;
         const Node& written = p->nodes.data[init];
         if ((written.kind == NodeKind::ParenInit || written.kind == NodeKind::InitList) && written.first != 0 && written.first == written.last) init = written.first;
-        check_closure_captures(w, init, depth + 1);
+        check_closure_captures(w, init, 0, depth + 1);
         const Expr given = body_expr(w->t, init);
         if (given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind == TypeKind::Pointer && !tok_is(s, tok - 1, Tok::Amp)) check_dangling_as(w, init, given.type, false);
     }
@@ -813,7 +818,7 @@ void check_dangling_local(BugWalk* w, u32 decl, u32 value) {
     const Decl& v = p->decls.data[decl];
     const QualType to = decl_type(s, decl, 0);
     // (A variable that is the closure itself, not an object made from it.)
-    if (v.tok >= 3 && (kw_at(s, v.tok - 1) == Kw::auto_ || tok_is(s, v.tok - 1, Tok::Amp) || tok_is(s, v.tok - 1, Tok::AmpAmp))) check_closure_captures(w, value, 0);
+    if (v.tok >= 3 && (kw_at(s, v.tok - 1) == Kw::auto_ || tok_is(s, v.tok - 1, Tok::Amp) || tok_is(s, v.tok - 1, Tok::AmpAmp))) check_closure_captures(w, value, 0, 0);
     if (!(s->options.warnings & kWarnDangling) || (to != 0 && !is_unresolved(s, to))) return check_dangling(w, value, to);
     if (v.tok < 3 || p->nodes.data[value].kind == NodeKind::ParenInit || p->nodes.data[value].kind == NodeKind::InitList) return;
     const Expr given = body_expr(w->t, value);
@@ -1688,7 +1693,7 @@ void check_initializer_moves(Sema* s, u32 decl) {
     }
     if (s->options.warnings & kWarnDangling) {
         body_begin_variable(s, &t, decl);
-        check_closure_captures(&w, d.init, 0);
+        check_closure_captures(&w, d.init, decl_type(s, decl, 0), 0);
         check_dangling(&w, d.init, decl_type(s, decl, 0));
     }
     if (!(s->options.warnings & kWarnPessimizingMove)) return;

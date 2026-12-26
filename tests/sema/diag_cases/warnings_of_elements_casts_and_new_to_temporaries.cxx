@@ -48,3 +48,10 @@ auto deduced() { return mk().get(); } // error
 struct DS : V {};
 const V& base_of_temporary() { return DS(); } // error
 const char** made_auto() { return new auto(mk().get()); } // error
+// (Another class made from a closure may only call it.)
+struct Fn { template<class F> Fn(F f) {} };
+Fn g1 = [p = mk().get()] { return *p; };
+auto g2 = [p = mk().get()] { return *p; }; // error
+struct Me { Fn f = [p = mk().get()] { return *p; }; Me() {} };
+Fn erased() { return [p = mk().get()] { return *p; }; }
+void erased_new() { auto f = new Fn([p = mk().get()] { return *p; }); Fn* g = new Fn{[p = mk().get()] { return *p; }}; }

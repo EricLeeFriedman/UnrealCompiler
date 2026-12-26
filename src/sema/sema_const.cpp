@@ -109,6 +109,7 @@ struct Cells {
     bool spoiled;      // something is written that the evaluation would not have written (attempt_again): its value is not known
     Attempt* attempt;  // the innermost in progress
     u32 allocated;     // how many objects "new" made that "delete" has not ended
+    bool misused;      // "new" or "delete" was used as no constant evaluation may (misuses_heap)
     Living* living;    // room for kMostLiving, in the order they were begun
     u32 living_count;
 };
@@ -2316,7 +2317,10 @@ Value* block_slots(Eval* e, u32 object, u64* length) {
         return s->const_cells.data + base + 1;
     }
     if (e->cells == nullptr || (object > e->cells->count && !(object > e->cells->cap && object < e->cells->end))) return nullptr;
-    if (object > e->cells->cap && e->cells->data[object - 1].object == kHeapGone) return nullptr;
+    if (object > e->cells->cap && e->cells->data[object - 1].object == kHeapGone) {
+        e->cells->misused = true;  // (read or written after "delete")
+        return nullptr;
+    }
     *length = e->cells->data[object - 1].bits;
     return e->cells->data + object;
 }
@@ -6525,6 +6529,7 @@ static bool eval_new(Eval* e, u32 node, Value* out, u32 depth) {
     } else if (array) {
         Value count = {};
         if (!eval(e, bound, &count, depth + 1)) return false;
+        if (count.object == 0 && !count.is_unsigned && value_signed(count) < 0) e->cells->misused = true;
         if (count.object != 0 || (!count.is_unsigned && value_signed(count) < 0) || count.bits > e->cells->end) return fail(e, Why::Call);
         whole = type_array(s, element, static_cast<u32>(count.bits), false);
     }
@@ -6560,7 +6565,11 @@ static bool eval_delete(Eval* e, u32 node, Value* out, u32 depth) {
     *out = Value{};
     if (is_record_value(s, v)) return fail(e, Why::Call);
     if (v.object == 0) return v.bits == 0 || fail(e, Why::Call);
-    if (!is_heap(e->cells, v)) return fail(e, Why::Call);
+    if (!is_heap(e->cells, v)) {
+        // (Deleted before, or the address of what "new" never made.)
+        e->cells->misused = true;
+        return fail(e, Why::Call);
+    }
     bool invalid = false;
     const Expr x = unevaluated_expr(s, n.first, e->env, &invalid);
     const Type pointer = x.type != 0 && !invalid && !is_unresolved(s, x.type) ? canonical_type(s, x.type) : Type{};
@@ -6570,12 +6579,19 @@ static bool eval_delete(Eval* e, u32 node, Value* out, u32 depth) {
     const QualType whole = e->cells->data[head].type;
     const Type wc = canonical_type(s, whole);
     const bool array = n.op != 0;
+    if (array != (wc.kind == TypeKind::Array)) e->cells->misused = true;
     if (array != (wc.kind == TypeKind::Array) || allocates_itself(s, named, array ? kNameOperatorDeleteArray : kNameOperatorDelete)) return fail(e, Why::Call);
     if (array ? v.bits != 0 || (canonical(s, wc.a) & ~kQualMask) != named : (canonical(s, whole) & ~kQualMask) != named) {
         // (By a base's pointer: only where the base's destructor is virtual.)
         const Type nc = canonical_type(s, named);
-        if (array || nc.kind != TypeKind::Record || !has_virtual_destructor(s, nc.a, nc.d)) return fail(e, Why::Call);
+        if (array || nc.kind != TypeKind::Record || !has_virtual_destructor(s, nc.a, nc.d)) {
+            bool base = false;
+            Why why = Why::None;
+            if (!array && nc.kind == TypeKind::Record && wc.kind == TypeKind::Record && is_base_of(s, Entity{nc.a, nc.d}, Entity{wc.a, wc.d}, &base, &why, 0) && base) e->cells->misused = true;
+            return fail(e, Why::Call);
+        }
     } else if (v.bits != 0) {
+        e->cells->misused = true;  // ("delete p + 1")
         return fail(e, Why::Call);
     }
     Value object = v;
@@ -6592,6 +6608,21 @@ static bool eval_delete(Eval* e, u32 node, Value* out, u32 depth) {
 }  // namespace
 
 bool function_is_constexpr(const Sema* s, u32 fn) { return is_constexpr_function(s, fn); }
+
+bool misuses_heap(Sema* s, u32 node, QualType type, Env env) {
+    Eval e = {s, env, Why::None, nullptr, 0};
+    Temp temp = temp_begin(&s->scratch);
+    Cells own = {};
+    cells_make(&own, &s->scratch, eval_cells(s));
+    e.cells = &own;
+    Value out = {};
+    const bool made = type != 0 ? local_object(&e, type, node, &out, 0) : eval(&e, node, &out, 0);
+    // (What is still there when the constant is had was never deleted: unless an object's ending was not run.)
+    // (A variable's own object stays; its temporaries end here, and what they delete is deleted.)
+    const bool misused = !own.spoiled && (own.misused || (made && !all_deleted(&e, out) && !own.missed && !own.spoiled));
+    temp_end(temp);
+    return misused;
+}
 
 // Whether class type `record` is an aggregate the evaluator fills from a braced list: no
 // constructor or destructor of its own, nothing virtual, no bases, members that are all named.
@@ -8210,6 +8241,7 @@ static bool kept_call_result(Eval* e, u32 fn, u32 inst, u64 key, Value* out) {
 // (kept in Sema::const_cells).
 static void keep_call_result(Eval* e, u32 fn, u32 inst, u64 key, const Value& result) {
     Sema* s = e->s;
+    if (e->cells != nullptr && e->cells->allocated != 0) return;  // (what it left is to be found again)
     ConstCall c = {};
     c.fn = fn;
     c.inst = inst;

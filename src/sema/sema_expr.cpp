@@ -7963,9 +7963,47 @@ static bool is_zero_constant(Sema* s, const Node& n) {
 
 static bool null_by_value(Typer* t, u32 node, const Expr& value);
 
-// Whether the argument `node` may be a null pointer by its value where a function takes it as a number: not one that depends on the
+// Whether the value of the constant `node` is settled where a template is written: no value parameter takes part in it, and no size of a type
+// that depends on the template, nor a local constant made of either. (What a type parameter makes, "T(0)", counts as settled, as clang has
+// it, though a local constant made of that does not.)
+static bool value_where_written(Sema* s, u32 node, bool local, u32 depth) {
+    const Parser* p = s->p;
+    if (depth > 16) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Number: case NodeKind::Char: case NodeKind::Bool: case NodeKind::Noexcept: return true;
+        case NodeKind::Type: return !local || surely_independent(s, node, depth);
+        case NodeKind::Name: {
+            const Decl& d = p->decls.data[n.ref];
+            if (d.kind == DeclKind::Enumerator) return !decl_is_dependent(s, n.ref);
+            if (d.kind == DeclKind::VarTemplate) return !local;
+            if (n.ref == 0 || d.kind != DeclKind::Var) return false;
+            // (A member of a class or a variable of a namespace, of a template or not.)
+            if (d.scope != 0 && p->scopes.data[d.scope].kind != ScopeKind::Block && p->scopes.data[d.scope].kind != ScopeKind::Function) return true;
+            return d.init != 0 && value_where_written(s, d.init, true, depth + 1);
+        }
+        case NodeKind::Sizeof: case NodeKind::Alignof: case NodeKind::TypeTrait:
+            for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
+                // (Of a variable or a value parameter, its type counts.)
+                const Node* operand = &p->nodes.data[c];
+                while (operand->kind == NodeKind::Paren && operand->first != 0) operand = &p->nodes.data[operand->first];
+                const QualType type = operand->kind == NodeKind::Name && operand->ref != 0 ? decl_type_written(s, operand->ref) : 0;
+                if ((type == 0 || is_unresolved(s, type)) && !surely_independent(s, c, depth + 1)) return false;
+            }
+            return true;
+        case NodeKind::Paren: case NodeKind::Unary: case NodeKind::Binary: case NodeKind::Conditional: case NodeKind::CStyleCast: case NodeKind::NamedCast:
+        case NodeKind::Construct: case NodeKind::ParenInit: case NodeKind::InitList:
+            for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
+                if (!value_where_written(s, c, local, depth + 1)) return false;
+            }
+            return true;
+        default: return false;
+    }
+}
+
+// Whether the argument `node` may be a null pointer by its value where a function takes it as a number: not one whose value depends on the
 // parameters of the template it is written in, "f(N)" with N 0, which settles the call as the number it is.
-static bool null_where_written(const Typer* t, u32 node) { return (t->body_inst == 0 && t->env.inst == 0) || surely_independent(t->s, node, 0); }
+static bool null_where_written(const Typer* t, u32 node) { return (t->body_inst == 0 && t->env.inst == 0) || value_where_written(t->s, node, false, 0); }
 
 // Whether `r`, of the operator functions of the program for an operator, says for code as it is written that two of them are
 // the best: an error, where no built-in operator takes the operands either.
@@ -13383,6 +13421,13 @@ static bool null_by_value(Typer* t, u32 node, const Expr& value) {
     if (node == 0 || s->p->lang_c || t->in_template || value.is_null || value.is_list || value.type == 0 || is_unresolved(s, value.type)) return false;
     const Type c = canonical_type(s, value.type);
     if (c.kind != TypeKind::Builtin || !builtin_is_integer(c.builtin) || !made_without_calls(s->p, node, 0)) return false;
+    // (Not "int{}", as clang has it, though "int()" is one.)
+    const Node* n = &s->p->nodes.data[node];
+    while (n->kind == NodeKind::Paren && n->first != 0) n = &s->p->nodes.data[n->first];
+    if (n->kind == NodeKind::Construct && n->first != 0) {
+        const u32 made_of = s->p->nodes.data[n->first].next;
+        if (made_of != 0 && s->p->nodes.data[made_of].kind == NodeKind::InitList && s->p->nodes.data[made_of].first == 0) return false;
+    }
     Value v = {};
     Why why = Why::None;
     return eval_node(s, node, t->env, &v, &why) && v.bits == 0;

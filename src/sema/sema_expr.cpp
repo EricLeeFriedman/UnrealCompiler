@@ -26282,6 +26282,26 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
             // (Where it deduces nothing, the slots are left as they are.)
             if (args[i].type != 0) deduce_own_params(s, own, own_count, declared, &args[i], 0, own_slots);
         }
+        // (One nothing is deduced for is its default, "[]<class U = T>(U u = {})" called with nothing.)
+        for (u32 k = 0; k < own_count; ++k) {
+            const Decl& od = p->decls.data[own[k]];
+            const DeclSyntax* sx = syntax_or_null(s, own[k]);
+            if (own_slots[k].kind != ArgKind::None || od.kind != DeclKind::TemplateTypeParam || (od.flags & kDeclPack) || sx == nullptr || sx->spec_first == 0) continue;
+            u32 pushed = 0;
+            for (u32 j = 0; j < k; ++j) {
+                if (own_slots[j].kind == ArgKind::None) continue;
+                PackSub sub = {};
+                sub.param = own[j];
+                sub.arg = own_slots[j];
+                s->pack_subs.push(sub);
+                ++pushed;
+            }
+            const QualType written = read_type_id(s, sx->spec_first, sx->spec_end, there.env);
+            s->pack_subs.truncate(s->pack_subs.count - pushed);
+            if (written == 0 || is_unresolved(s, written)) continue;
+            own_slots[k].kind = ArgKind::Type;
+            own_slots[k].type = canonical(s, written);
+        }
         i = 0;
         for (u32 param = n.ref; param != 0 && i < count; param = p->decls.data[param].next, ++i) {
             if (params[i] != 0) continue;

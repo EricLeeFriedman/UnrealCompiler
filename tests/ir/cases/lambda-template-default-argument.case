@@ -1,0 +1,7 @@
+// A lambda's template parameter that nothing is deduced for is its default.
+template <typename T> int f(T x) {
+  auto l = []<typename U = T>(U u = U(7)) { return int(u); };
+  auto m = []<class V = T, class W = V*>(W w = nullptr) { return w == nullptr ? 3 : 4; };
+  return l() * 100 + l(x) + m();
+}
+int run() { return f<int>(1) * 1000 + f<char>('a'); }

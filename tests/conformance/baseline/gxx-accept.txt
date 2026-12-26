@@ -652,6 +652,7 @@ cpp0x/extern_template-3.C
 cpp0x/extern_template-4.C
 cpp0x/extern_template-5.C
 cpp0x/fallthrough2.C
+cpp0x/fntmp-equiv1.C
 cpp0x/fntmpdefarg-partial1.C
 cpp0x/fntmpdefarg1.C
 cpp0x/fntmpdefarg10.C
@@ -1793,6 +1794,7 @@ cpp1y/pr67980.C
 cpp1y/pr68278.C
 cpp1y/pr68388.C
 cpp1y/pr68396.C
+cpp1y/pr69066.C
 cpp1y/pr70001.C
 cpp1y/pr71875.C
 cpp1y/pr77446.C

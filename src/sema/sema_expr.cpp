@@ -9418,6 +9418,9 @@ static bool without_this(Typer* t) {
 }
 
 static bool class_uses_base_assignment(Sema* s, QualType self);
+static QualType brought_base_given(Sema* s, QualType self, QualType from);
+static OverloadResult typed_operator(Typer* t, u32 name, const Expr* operands, u32 count, bool with_reversed);
+static OverloadResult own_assignment_for_derived(Sema* s, QualType self, const Expr& from, OverloadResult untold);
 
 // Whether class `cls` declares an operator= that is const or names its object, "S& operator=(this S&, const S&)", or one that is not told.
 static bool assigns_const_object(Sema* s, Entity cls) {
@@ -9565,8 +9568,25 @@ static bool implicit_assignment_call(Typer* t, u32 node, const Node& callee, con
     bool can_move = false;
     bool templates = false;
     QualType self = canonical(s, type_record(s, qc.a, qc.d)) & ~kQualMask;
-    if (callee.next == 0 || p->nodes.data[callee.next].next != 0 || !assignment_members(s, self, &declares, &can_move, &templates) || declares) return false;
+    if (callee.next == 0 || p->nodes.data[callee.next].next != 0 || !assignment_members(s, self, &declares, &can_move, &templates)) return false;
+    const bool brings = class_uses_base_assignment(s, self);
+    if (declares && !brings) return false;
     Expr from = type_expr(t, callee.next, depth + 1);
+    // ("using Base::operator=;" and an object of that base, which nothing declared takes: the base's own, on the object's part of it.)
+    if (brings && from.type != 0 && !is_unresolved(s, from.type) && (canonical(s, from.type) & ~kQualMask) != self) {
+        const QualType base = brought_base_given(s, self, from.type);
+        bool base_declares = true;
+        bool base_moves = false;
+        bool base_templates = false;
+        const Expr operands[2] = {lvalue(self), from};
+        if (base != 0 && assignment_members(s, base, &base_declares, &base_moves, &base_templates) && !base_declares && !base_templates &&
+            typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false).kind != Overload::Chosen) {
+            s->callees.put(node_key(t, node), (u64{from.category != kLvalue && base_moves ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(base));
+            *out = lvalue(base);
+            return true;
+        }
+    }
+    if (declares) return false;
     const bool same = from.type != 0 && (canonical(s, from.type) & ~kQualMask) == self;
     // (Or where all it declares takes numbers and pointers, "operator=(int)", for an object of
     // a class derived from it: the copy or the move takes that better than a conversion does.)
@@ -13175,6 +13195,77 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
 // declared: if all of the class's own do, that is the answer whichever is chosen.
 static bool class_uses_base_assignment(Sema* s, QualType self);
 
+// Whether an object of `from` is one of class `self`, or of a class derived from it, or has a conversion function to it.
+static bool given_as_itself(Sema* s, QualType from, QualType self) {
+    const QualType given = canonical(s, from) & ~kQualMask;
+    if (given == self) return true;
+    const Type g = canonical_type(s, given);
+    const Type c = canonical_type(s, self);
+    if (g.kind != TypeKind::Record || c.kind != TypeKind::Record) return false;
+    bool derived = false;
+    Why why = Why::None;
+    if (is_base_of(s, Entity{c.a, c.d}, Entity{g.a, g.d}, &derived, &why, 0) && derived) return true;
+    u32 inst = 0;
+    return class_conversion_to(s, from, self, &inst, false) != 0;
+}
+
+// The class "using X::operator=;" of `self` brings assignments in from that an object of `from` is, is derived from, or has a conversion
+// function to: 0 if none is.
+static QualType brought_base_given(Sema* s, QualType self, QualType from) {
+    const Type g = canonical_type(s, from);
+    bool can_move = false;
+    bool templates = false;
+    BroughtBases brought = {};
+    if (g.kind != TypeKind::Record || !weighs_given_assignments(s, self, &can_move, &templates, &brought)) return 0;
+    for (u32 i = 0; i < brought.count; ++i) {
+        const Type c = canonical_type(s, brought.types[i]);
+        bool derived = false;
+        Why why = Why::None;
+        u32 inst = 0;
+        if ((is_base_of(s, Entity{c.a, c.d}, Entity{g.a, g.d}, &derived, &why, 0) && derived) || class_conversion_to(s, from, brought.types[i], &inst, false) != 0) {
+            return brought.types[i];
+        }
+    }
+    return 0;
+}
+
+// The copy or move assignment class `self` declares itself that an object of a class derived from it, `from`, is given: the one that
+// takes "self&&" for one that is no lvalue and not const, else "const self&". `untold` where `from` is no such object or none is found.
+static OverloadResult own_assignment_for_derived(Sema* s, QualType self, const Expr& from, OverloadResult untold) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, self);
+    const Type g = canonical_type(s, from.type);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    bool derived = false;
+    if (g.kind != TypeKind::Record || !is_base_of(s, Entity{c.a, c.d}, Entity{g.a, g.d}, &derived, &why, 0) || !derived || !class_pattern(s, c.a, c.d, &def, &env, &why)) return untold;
+    const u32 scope = p->decls.data[def].own_scope;
+    const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal))) : nullptr;
+    const bool rvalue = from.category != kLvalue && !(qt_quals(canonical(s, from.type)) & kQualConst);
+    u32 copy = 0;
+    u32 move = 0;
+    for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.kind != DeclKind::Function) continue;
+        const QualType type = expr_decl_type(s, x, env);
+        const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+        if (ft.kind != TypeKind::Function || ft.c != 1) continue;
+        const Type taken = canonical_type(s, s->type_lists.data[ft.b]);
+        if ((taken.kind != TypeKind::LValueRef && taken.kind != TypeKind::RValueRef) || (canonical(s, taken.a) & ~kQualMask) != self) continue;
+        if (taken.kind == TypeKind::RValueRef) move = x;
+        else if (qt_quals(canonical(s, taken.a)) & kQualConst) copy = x;
+    }
+    const u32 chosen = rvalue && move != 0 ? move : copy;
+    if (chosen == 0) return untold;
+    OverloadResult out = untold;
+    out.kind = Overload::Chosen;
+    out.decl = chosen;
+    out.inst = c.d;
+    out.worst = 3;
+    return out;
+}
+
 Expr class_assignment(Sema* s, const Expr& a, const Expr& b) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, a.type);
@@ -13190,9 +13281,9 @@ Expr class_assignment(Sema* s, const Expr& a, const Expr& b) {
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
-        // ("using Base::operator=;": a base's, which an object of the class itself does not
-        // choose over the class's own copy or move.)
-        if (d.kind == DeclKind::UsingDecl && b.type != 0 && (canonical(s, b.type) & ~kQualMask) == self) continue;
+        // ("using Base::operator=;": a base's, which an object of the class itself, or one that
+        // is or converts itself to one, does not choose over the class's own copy or move.)
+        if (d.kind == DeclKind::UsingDecl && b.type != 0 && given_as_itself(s, b.type, self)) continue;
         if (++steps > 64 || d.kind != DeclKind::Function) return unknown();
         QualType type = expr_decl_type(s, x, env);
         if (type == 0 || is_unresolved(s, type)) return unknown();
@@ -15507,6 +15598,10 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                 bool base_templates = false;
                 // (Or an object derived from that base, whose part of it is assigned.)
                 if (const QualType used = base != whole ? used_base_assigned(s, whole, base) : 0; used != 0) base = used;
+                // (Or, beside what the class declares, one that takes none of it: the part of a base it brings in.)
+                if (base != whole && class_uses_base_assignment(s, whole) && typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false).kind != Overload::Chosen) {
+                    if (const QualType given = brought_base_given(s, whole, operands[1].type); given != 0) base = given;
+                }
                 const Type bc = canonical_type(s, base);
                 if (base != whole && class_uses_base_assignment(s, whole) && is_base_of(s, Entity{bc.a, bc.d}, Entity{wc.a, wc.d}, &is_base, &base_why, 0) && is_base &&
                     assignment_members(s, base, &base_declares, &base_moves, &base_templates) && !base_declares && !base_templates) {
@@ -15576,6 +15671,11 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                         }
                     } else {
                         OverloadResult r = typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
+                        // (Beside "using Base::operator=;" that brings nothing declared, an object of a class derived from
+                        // this one: the class's own copy or move takes it, nearer than any base's.)
+                        if (r.kind == Overload::Unknown && declares && class_uses_base_assignment(s, self)) {
+                            r = own_assignment_for_derived(s, self, operands[1], r);
+                        }
                         // (A class that declares its copy or move assignment is given no
                         // other: what it declares is all there is to choose from, and the one
                         // chosen need not take the value exactly, "ObjectPtr = DerivedPointer".)

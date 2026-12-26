@@ -1,0 +1,27 @@
+// "using P::operator=;" beside what a class declares: assigned from inside, through private bases and protected using-declarations, and by name.
+struct P{int v=0;};
+struct Q{int q=1;Q&operator=(const Q&o){q=o.q+100;return*this;}};
+struct T1:P{int t=5;using P::operator=;T1&operator=(int i){t=i;return*this;}};
+// private base, assigned from inside
+struct Pv:private P{Pv(int i){v=i;}void to(T1&t){t=*this;}friend void fr(T1&t,Pv&p){t=p;}friend struct Fr;};
+struct Fr{static void go(T1&t,const Pv&p){t=p;}};
+// a protected using, used from inside
+struct T2:P{int t=6;T2(){}T2(const T2&)=default;T2&operator=(const T2&o){t=o.t+1000;v=o.v;return*this;}protected:using P::operator=;public:void in(const P&p){*this=p;}friend void f2(T2&t,const P&p){t=p;}};
+struct T3:T2{void go(const P&p){T2::operator=(p);}void go2(T3&x,const P&p){x.T2::operator=(p);}};
+struct T4:private P{int t=7;T4&operator=(const T4&)=default;private:using P::operator=;public:void in(P&&p){*this=static_cast<P&&>(p);}int g(){return v;}};
+// own move beside it
+struct T5:P{int t=8;T5()=default;T5(T5&&)=default;T5&operator=(T5&&o){t=o.t+2000;v=o.v;return*this;}using P::operator=;};
+struct T6:P{int t=9;T6()=default;T6(const T6&)=default;T6&operator=(const T6&o){t=o.t+3000;v=o.v;return*this;}using P::operator=;};
+struct D5:T5{};struct D6:T6{};
+struct C6{operator T6()const{T6 r;r.t=1;r.v=2;return r;}};struct CP{operator P()const{P p;p.v=77;return p;}};
+template<class T,class U>concept As=requires(T&t,U&&u){t=static_cast<U&&>(u);};
+template<class T,class U>int as(){return As<T,U>;}
+int run(){int r=7;auto add=[&](int x){r=r*31+x;};
+ {T1 t;Pv p(3);p.to(t);add(t.v);add(t.t);Pv q(4);fr(t,q);add(t.v);Fr::go(t,Pv(9));add(t.v);t=5;add(t.t);}
+ {T2 t;P p;p.v=11;t.in(p);add(t.v);add(t.t);p.v=12;f2(t,p);add(t.v);T2 u;t=u;add(t.t);}
+ {T3 t,u;P p;p.v=13;t.go(p);add(t.v);t.go2(u,p);add(u.v);t=u;add(t.t);}
+ {T4 t,u;P p;p.v=14;t.in(static_cast<P&&>(p));add(t.g());u=t;add(u.g());}
+ {T5 t,u;P p;p.v=15;t=p;add(t.v);add(t.t);t=static_cast<P&&>(p);add(t.v);t=static_cast<T5&&>(u);add(t.t);D5 d;d.v=21;t=static_cast<D5&&>(d);add(t.v);add(t.t);t=CP();add(t.v);}
+ {T6 t,u;P p;p.v=16;t=p;add(t.v);add(t.t);t=u;add(t.t);t=static_cast<T6&&>(u);add(t.t);D6 d;d.v=22;t=d;add(t.v);add(t.t);t=C6();add(t.t);t=CP();add(t.v);}
+ add(as<T1,Pv>());add(as<T2,P>());add(as<T4,P>());add(as<T5,P>());add(as<T5,T5&>());add(as<T6,P>());add(as<T6,CP>());add(as<T5,CP>());add(as<T1,int>());add(as<T1,P&>());
+ return r;}

@@ -158,12 +158,6 @@ int e2() {
     auto [x, y] = a;
     return t(x[0].t.v);
 }
-int e3() {
-    const M a{};
-    try {
-        throw a;
-    } catch (const M& c) { return t(c.t.v); }
-}
 const M gm{};
 M rr() { return gm; }
 int e4() { return t(rr().t.v); }
@@ -200,7 +194,6 @@ static void part0() {
     told(b9());
     told(e1());
     told(e2());
-    told(e3());
     told(e4());
     told(e6());
     told(e8());

@@ -59,6 +59,7 @@ int a1() {
 }
 int a3() {
     C a;
+    a.v = 0;
     C b = mv(a);
     return t(b.v - a.v);
 }

@@ -3774,7 +3774,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         bool any_list = false;
         // (And with a null pointer, given to "A*" of the class's A: nothing is deduced from it there.)
         bool any_null = false;
-        for (u32 i = 0; i < argc; ++i) {
+        for (u32 i = 0; inst != 0 && i < argc; ++i) {
             any_list = any_list || args[i].is_list;
             any_null = any_null || args[i].is_null || (args[i].type != 0 && canonical_type(s, args[i].type).kind == TypeKind::Builtin && canonical_type(s, args[i].type).builtin == Builtin::NullPtr);
         }

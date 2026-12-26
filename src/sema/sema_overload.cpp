@@ -5916,18 +5916,19 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, Assignmen
     const QualType self = canonical(s, operands[0].type) & ~kQualMask;
     bool can_move = false;
     bool templates = false;
-    QualType base = 0;
-    bool base_moves = false;
-    bool base_bare = false;
+    BroughtBases brought = {};
     if (c.kind != TypeKind::Record || operands[1].type == 0 || is_unresolved(s, operands[1].type) || operands[1].is_list || operands[1].address_set != 0 ||
-        (qt_quals(canonical(s, operands[0].type)) & kQualVolatile) || !weighs_given_assignments(s, self, &can_move, &templates, &base, &base_moves, &base_bare)) {
+        (qt_quals(canonical(s, operands[0].type)) & kQualVolatile) || !weighs_given_assignments(s, self, &can_move, &templates, &brought)) {
         return out;
     }
     // (A copy deleted by a member that can still be moved leaves the move to be told: not judged here.)
     // (A const object takes none of those it is given.)
     const bool constant = (qt_quals(canonical(s, operands[0].type)) & kQualConst) != 0;
     const int deleted = constant ? 0 : implicit_assignment_deleted(s, self);
-    if (deleted < 0 || (deleted == 1 && can_move) || (base != 0 && !constant && implicit_assignment_deleted(s, base) != 0)) return out;
+    if (deleted < 0 || (deleted == 1 && can_move)) return out;
+    for (u32 i = 0; i < brought.count && !constant; ++i) {
+        if (implicit_assignment_deleted(s, brought.types[i]) != 0) return out;
+    }
     Temp temp = temp_begin(&s->scratch);
     Set set = {};
     set.s = s;
@@ -5935,10 +5936,10 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, Assignmen
     if (templates) add_member_candidates(&set, kNameOperatorTok + static_cast<u32>(Tok::Equal), &operands[0], operands + 1, 1, false);
     // (A using-declaration of a base that declares none stands for those given alone, which are added below: not the
     // one it is otherwise told as, which takes nothing that is known.)
-    if (base_bare) {
+    if (brought.count != 0) {
         u32 kept = 0;
         for (const Candidate& one : set.list) {
-            if (one.conv_count != 0) set.list.data[kept++] = one;
+            if (one.conv_count != 0 || one.is_template) set.list.data[kept++] = one;
         }
         set.list.count = kept;
     }
@@ -5948,10 +5949,11 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, Assignmen
     const Conv bound = convert_argument(s, object, type_reference(s, self, false));
     // (A move that is defaulted and deleted is no candidate, [class.copy.assign]. The class's own, then those of the base.)
     const u32 own_count = constant ? 0u : can_move && deleted == 0 ? 2u : 1u;
-    const u32 base_count = constant || base == 0 ? 0u : base_moves ? 2u : 1u;
-    for (u32 i = 0; i < own_count + base_count; ++i) {
-        const u32 move = i < own_count ? i : i - own_count;
-        const QualType taken = i < own_count ? self : base;
+    for (u32 i = 0; i < own_count + (constant ? 0u : brought.count * 2); ++i) {
+        const u32 from = i < own_count ? 0 : (i - own_count) / 2;
+        const u32 move = i < own_count ? i : (i - own_count) % 2;
+        if (i >= own_count && move != 0 && !brought.moves[from]) continue;
+        const QualType taken = i < own_count ? self : brought.types[from];
         const Conv given = convert_argument(s, operands[1], type_reference(s, move != 0 ? taken : taken | kQualConst, move != 0));
         if (given.rank == Rank::None) continue;
         Candidate made = {};

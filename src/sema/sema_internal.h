@@ -236,6 +236,10 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc);
 // and that pass this are one template, or the call would be ambiguous.
 bool function_template_again(Sema* s, u32 a, u32 b);
 int template_hides_brought(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst);
+// Whether conversion function template `own` of a class hides `brought`, one of its base's.
+bool conversion_template_hides(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst);
+// Which of two conversion function templates is the more specialized, by what they convert to: -1 `a`, 1 `b`, 0 neither.
+int conversion_template_order(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst);
 // Whether two functions, or two function templates, certainly take parameters of the same types, whatever they return and whatever object
 // they are called on.
 bool takes_alike(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst);

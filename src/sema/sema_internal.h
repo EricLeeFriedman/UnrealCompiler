@@ -1615,9 +1615,11 @@ bool conditional_operand_becomes_const(Sema* s, const Expr& operand, const Expr&
 // Whether an object of class `cls` can be made into `to` by one of its conversion functions,
 // its bases' included: 1 if so, 0 if not, -1 if that is not known.
 int converts_by_function(Sema* s, QualType cls, QualType to);
-// Whether class `record` is an aggregate with no bases, virtuals or user constructors, whose
+// Whether class `record` is an aggregate with no bases, virtuals or (C++20) constructors of its own, whose
 // members are all fields.
 bool plain_aggregate(Sema* s, QualType record);
+// Whether `cls` is an aggregate although it declares constructors (C++17 and before).
+bool aggregate_declaring_constructors(Sema* s, QualType cls);
 int constructor_is_explicit(Sema* s, u32 fn, u32 inst);
 int const_default_inits(Sema* s, QualType type, u32 depth);
 // Whether the implicit default constructor of the class `type` is certainly deleted.

@@ -3696,7 +3696,8 @@ static bool later_declarators_declare(Parser* p) {
         bump(p);  // ","
         listed = true;
         Declarator d = {};
-        const bool parsed = parse_declarator(p, &d, kDeclaratorNamed | kDeclaratorMaybeInit) && d.has_name;
+        // (No variable has template arguments of its own: "C(n), f<int>(m);" is an expression.)
+        const bool parsed = parse_declarator(p, &d, kDeclaratorNamed | kDeclaratorMaybeInit) && d.has_name && !d.has_template_args;
         declarator_leave(p, &d);
         if (!parsed) return false;
         const Tok after = tk(p);

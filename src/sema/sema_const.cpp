@@ -6959,6 +6959,21 @@ bool misuses_heap(Sema* s, u32 node, QualType type, Env env) {
     return misused;
 }
 
+// Whether `cls` is an aggregate although it declares constructors (C++17 and before).
+bool aggregate_declaring_constructors(Sema* s, QualType cls) {
+    if (!s->p->before_cxx20) return false;
+    const Type c = canonical_type(s, cls);
+    Why why = Why::None;
+    u32 def = 0;
+    u32 env = 0;
+    if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why) || !class_is_aggregate(s, cls)) return false;
+    for (u32 child = s->p->decls.data[def].first_child; child != 0; child = s->p->decls.data[child].next) {
+        const Decl& d = s->p->decls.data[child];
+        if (d.name == kNameConstructor && !(d.flags & kDeclFriend)) return true;
+    }
+    return false;
+}
+
 // Whether class type `record` is an aggregate the evaluator fills from a braced list: no
 // constructor of its own, nothing virtual, no bases, members that are all named.
 bool plain_aggregate(Sema* s, QualType record) {
@@ -6966,7 +6981,8 @@ bool plain_aggregate(Sema* s, QualType record) {
     Why why = Why::None;
     const RecordLayout* layout = c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : nullptr;
     if (layout == nullptr || layout->vbase_count != 0 || layout->base_count != 0) return false;
-    if (layout->flags & (kLayoutUserCtor | kLayoutPolymorphic | kLayoutVbptr)) return false;
+    if (layout->flags & (kLayoutPolymorphic | kLayoutVbptr)) return false;
+    if ((layout->flags & kLayoutUserCtor) && !aggregate_declaring_constructors(s, record)) return false;
     for (u32 i = 0; i < layout->field_count; ++i) {
         if (s->p->decls.data[s->field_decls.data[layout->first_field + i]].kind != DeclKind::Field) return false;
     }

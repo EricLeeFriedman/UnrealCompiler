@@ -385,6 +385,7 @@ inline u32 checks_begin_nodes(const Sema* s) { return checks_begin(s) > 1 ? s->p
 inline u32 checks_begin_tokens(const Sema* s) { return checks_begin(s) > 1 ? s->p->looked_tokens : 0; }
 // sema_statements.cpp
 void check_statement_mistakes(Sema* s, u32 decl);
+void check_instance_mistakes(Sema* s, u32 decl, u32 inst);
 void check_hidden_virtual(Sema* s, u32 decl);
 void check_initializer_moves(Sema* s, u32 decl);
 void check_const_variable_given_value(Sema* s, u32 decl);

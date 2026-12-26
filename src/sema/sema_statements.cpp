@@ -412,6 +412,10 @@ u32 unparenthesized(const Parser* p, u32 node) {
 // Whether the token is written in a file where it stands, and not by a macro.
 bool written_here(const Parser* p, u32 tok) { return (p->toks.data[tok].flags & kPpFileLoc) != 0; }
 
+// Whether the token is the program's own, written where it stands or by a macro that is not a system header's: clang
+// says what it finds in either.
+bool own_code(const Parser* p, u32 tok) { return written_here(p, tok) || (p->toks.data[tok].loc < kPpScratchBase && !pp_in_system_header(p->pp, p->toks.data[tok].loc)); }
+
 // The canonical type of the expression at `node`, without a reference; of kind None where that is not known.
 Type value_type(BugWalk* w, u32 node, Expr* out = nullptr) {
     const Expr e = body_expr(w->t, node);
@@ -449,7 +453,8 @@ u32 local_of(BugWalk* w, u32 node, u32 depth) {
     if (has_specifier(s, n.ref, Kw::static_) || has_specifier(s, n.ref, Kw::extern_) || has_specifier(s, n.ref, Kw::thread_local_)) return 0;
     // (In a lambda's body, its parameters and what the body declares: what it captures is not its own.)
     if (w->lambda != 0 && !(d.kind == DeclKind::Param && d.tok > p->nodes.data[w->lambda].tok) && d.tok <= p->nodes.data[p->nodes.data[w->lambda].last].tok) return 0;
-    const QualType type = decl_type(s, n.ref, 0);
+    // (In a template's instance, the type it has there.)
+    const QualType type = w->t->body_inst != 0 ? expr_decl_type(s, n.ref, w->t->body_inst) : decl_type(s, n.ref, 0);
     if (type == 0 || is_unresolved(s, type)) return 0;
     const TypeKind kind = canonical_type(s, type).kind;
     return kind == TypeKind::LValueRef || kind == TypeKind::RValueRef ? 0 : n.ref;
@@ -2769,7 +2774,7 @@ void check_pointer_cast(BugWalk* w, u32 node) {
     Sema* s = w->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
-    if (!(s->options.warnings_more & (kMoreIntToPointerCast | kMorePointerToIntCast)) || n.last == 0 || !written_here(p, n.tok)) return;
+    if (!(s->options.warnings_more & (kMoreIntToPointerCast | kMorePointerToIntCast)) || n.last == 0 || !own_code(p, n.tok)) return;
     const bool c_style = n.kind == NodeKind::CStyleCast;
     if (!c_style && kw_at(s, n.tok) != Kw::reinterpret_cast_) return;
     Expr made = {};
@@ -2835,7 +2840,7 @@ void check_null_dereference(BugWalk* w, u32 value) {
     const u32 node = unparenthesized(p, value);
     if (node == 0) return;
     const Node& n = p->nodes.data[node];
-    if (n.kind != NodeKind::Unary || !tok_is(s, n.tok, Tok::Star) || !written_here(p, n.tok)) return;
+    if (n.kind != NodeKind::Unary || !tok_is(s, n.tok, Tok::Star) || !own_code(p, n.tok)) return;
     const Type object = value_type(w, node);
     const Expr made = body_expr(w->t, node);
     if (object.kind == TypeKind::None || (canonical(s, made.type) & kQualVolatile)) return;
@@ -2897,7 +2902,7 @@ bool mentions_evaluated(BugWalk* w, u32 node, u32 var, u32 depth) {
 void check_unsequenced(BugWalk* w, const Node& n) {
     Sema* s = w->s;
     const Parser* p = s->p;
-    if (!(s->options.warnings_more & kMoreUnsequenced) || w->unreached || !written_here(p, n.tok)) return;
+    if (!(s->options.warnings_more & kMoreUnsequenced) || w->unreached || !own_code(p, n.tok)) return;
     const Tok op = static_cast<Tok>(n.op);
     const bool arithmetic = op == Tok::Plus || op == Tok::Minus || op == Tok::Star || op == Tok::Slash || op == Tok::Percent || op == Tok::Amp || op == Tok::Pipe || op == Tok::Caret ||
                             op == Tok::EqualEqual || op == Tok::ExclaimEqual || is_relational(op);
@@ -2943,7 +2948,7 @@ void check_negative_shift(BugWalk* w, const Node& n) {
     Sema* s = w->s;
     const Parser* p = s->p;
     const Tok op = static_cast<Tok>(n.op);
-    if (!(s->options.warnings_more & kMoreShiftCountNegative) || w->unreached || (op != Tok::LessLess && op != Tok::GreaterGreater && op != Tok::LessLessEqual && op != Tok::GreaterGreaterEqual) || !written_here(p, n.tok)) return;
+    if (!(s->options.warnings_more & kMoreShiftCountNegative) || w->unreached || (op != Tok::LessLess && op != Tok::GreaterGreater && op != Tok::LessLessEqual && op != Tok::GreaterGreaterEqual) || !own_code(p, n.tok)) return;
     const u32 by = unparenthesized(p, n.last);
     const Node& count = p->nodes.data[by];
     if (count.kind != NodeKind::Unary || !tok_is(s, count.tok, Tok::Minus)) return;
@@ -2958,7 +2963,7 @@ void check_library_call(BugWalk* w, u32 node) {
     const Parser* p = s->p;
     if (!(s->options.warnings_more & (kMoreTransposedMemset | kMoreAbsoluteValue))) return;
     const Node& n = p->nodes.data[node];
-    if (n.first == 0 || !written_here(p, p->nodes.data[n.first].tok)) return;
+    if (n.first == 0 || !own_code(p, p->nodes.data[n.first].tok)) return;
     const Node& callee = p->nodes.data[n.first];
     if (callee.kind != NodeKind::Name || p->toks.data[callee.tok].kind != Tok::Identifier) return;
     const Str name = ident_text(s, p->toks.data[callee.tok].ident);
@@ -2971,7 +2976,7 @@ void check_library_call(BugWalk* w, u32 node) {
         // (A size in parentheses or from a macro is meant.)
         const Node& bytes = p->nodes.data[third];
         u64 size = 1;
-        if (bytes.kind != NodeKind::Number || !written_here(p, bytes.tok) || !integer_literal(w, third, &size) || size != 0) return;
+        if (bytes.kind != NodeKind::Number || !(written_here(p, bytes.tok) || parse_token_is_argument(p, bytes.tok)) || !integer_literal(w, third, &size) || size != 0) return;
         Value fill = {};
         Why why = Why::None;
         // (clang takes a number or a character that is 0 as meant, not "false".)
@@ -3437,6 +3442,56 @@ void check_statement_mistakes(Sema* s, u32 decl) {
     if (w.gives_value && (s->options.warnings & kWarnReturnType) && !p->lang_c && surely_completes(&t, d.init, 0, false) && !is_entry_point(p, d.name) && !is_coroutine(s, d.init) && !expr_says_noreturn(s, decl) && !expr_says_own_return(s, decl)) {
         sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::FallsOffEnd);
     }
+}
+
+// The checks clang makes anew in an instance, over the nodes under `node`. What a constant condition or an
+// "if constexpr" may leave out is not looked into.
+static void instance_walk(BugWalk* w, u32 node, u32 depth) {
+    const Parser* p = w->s->p;
+    if (node == 0 || depth > 200) return;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Type: case NodeKind::Sizeof: case NodeKind::Noexcept: case NodeKind::Lambda: case NodeKind::Requires: return;
+        case NodeKind::If: {
+            if (n.op != 0) return;
+            u32 condition = n.first;
+            if (n.reserved & 1) condition = p->nodes.data[condition].next;
+            const NodeKind kind = p->nodes.data[condition].kind;
+            if (kind == NodeKind::Number || kind == NodeKind::Bool) return;
+            check_null_dereference(w, condition);
+            break;
+        }
+        case NodeKind::DeclStmt:
+            for (u32 d = n.ref; d < n.extra && d < p->decls.count; ++d) {
+                const Decl& v = p->decls.data[d];
+                if (v.kind == DeclKind::Var && v.init != 0) instance_walk(w, v.init, depth + 1);
+            }
+            return;
+        case NodeKind::Binary: check_unsequenced(w, n); check_null_dereference(w, n.first); check_null_dereference(w, n.last); break;
+        case NodeKind::Assign: check_null_dereference(w, n.first); check_null_dereference(w, n.last); break;
+        case NodeKind::CStyleCast: case NodeKind::NamedCast: check_pointer_cast(w, node); break;
+        case NodeKind::Call: check_library_call(w, node); break;
+        default: break;
+    }
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) instance_walk(w, child, depth + 1);
+}
+
+void check_instance_mistakes(Sema* s, u32 decl, u32 inst) {
+    const Parser* p = s->p;
+    constexpr u32 wanted = kMoreUnsequenced | kMoreIntToPointerCast | kMorePointerToIntCast | kMoreNullDereference | kMoreAbsoluteValue | kMoreTransposedMemset;
+    if (!(s->options.warnings_more & wanted) || p->lang_c || inst == 0 || decl >= p->decls.count) return;
+    const Decl d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || (d.flags & kDeclHidden)) return;
+    // (Most instances are the standard library's, whose warnings are never given.)
+    if (pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    Typer t = {};
+    body_begin(s, &t, decl, inst);
+    BugWalk w = {};
+    w.s = s;
+    w.t = &t;
+    w.function = decl;
+    const Node& body = p->nodes.data[d.init];
+    for (u32 child = body.first; child != 0; child = p->nodes.data[child].next) instance_walk(&w, child, 0);
 }
 
 // The lambdas in the initializer of a variable that no function holds, whose bodies no function's walk reaches.

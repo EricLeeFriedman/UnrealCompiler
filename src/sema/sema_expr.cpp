@@ -32369,6 +32369,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         if (type == 0 || is_unresolved(s, type)) continue;
         check_parts_made(s, body.decl, body.inst);
         check_instance_objects(s, body.decl, body.inst);
+        check_instance_mistakes(s, body.decl, body.inst);
         a.function = 0;
         a.inst = body.inst;
         a.undecided = false;

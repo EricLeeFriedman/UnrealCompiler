@@ -595,6 +595,12 @@ static u32 token_use_loc(const Parser* p, u32 tok) {
     return call != nullptr ? call->loc : p->toks.data[tok].loc;
 }
 
+bool parse_token_is_argument(const Parser* p, u32 tok) {
+    const PpCall* call = token_macro_call(p, tok);
+    const u32 loc = p->toks.data[tok].loc;
+    return call != nullptr && loc > call->loc && loc < call->end;
+}
+
 u32 parse_token_use_end(const Parser* p, u32 tok) {
     const PpCall* call = token_macro_call(p, tok);
     return call != nullptr ? call->end : p->toks.data[tok].loc;

@@ -106,6 +106,34 @@ L0:
   ret i32 %t6
 }
 
+define dso_local i32 @"?tenth@@YAHAEBUAgg@@@Z"(ptr %a0) {
+L0:
+  %v119 = alloca ptr, align 8
+  store ptr %a0, ptr %v119, align 8
+  ret i32 2
+}
+
+define dso_local i32 @"?eleventh@@YAHAEAY01$$CBUPoint@@@Z"(ptr %a0) {
+L0:
+  %v128 = alloca ptr, align 8
+  store ptr %a0, ptr %v128, align 8
+  %t0 = load ptr, ptr %v128, align 8
+  %t1 = sext i32 0 to i64
+  %t2 = mul i64 %t1, 8
+  %t3 = getelementptr inbounds i8, ptr %t0, i64 %t2
+  %t4 = getelementptr inbounds i8, ptr %t3, i64 4
+  %t5 = load i32, ptr %t4, align 4
+  %t6 = mul nsw i32 %t5, 10
+  %t7 = load ptr, ptr %v128, align 8
+  %t8 = sext i32 1 to i64
+  %t9 = mul i64 %t8, 8
+  %t10 = getelementptr inbounds i8, ptr %t7, i64 %t9
+  %t11 = getelementptr inbounds i8, ptr %t10, i64 4
+  %t12 = load i32, ptr %t11, align 4
+  %t13 = add nsw i32 %t6, %t12
+  ret i32 %t13
+}
+
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [16 x i8], align 8
@@ -124,7 +152,10 @@ L0:
   %m13 = alloca [8 x i8], align 4
   %m14 = alloca [4 x i8], align 4
   %m15 = alloca [16 x i8], align 8
-  %v111 = alloca [1 x i8], align 1
+  %m16 = alloca [16 x i8], align 8
+  %m17 = alloca [16 x i8], align 4
+  %m18 = alloca [16 x i8], align 4
+  %v135 = alloca [1 x i8], align 1
   store i32 0, ptr %m1, align 4
   store ptr %m1, ptr %m0, align 8
   %t0 = getelementptr inbounds i8, ptr %m0, i64 8
@@ -241,7 +272,7 @@ L23:
   ret i32 8
 L24:
   call void @llvm.memset.p0.i64(ptr align 8 %m15, i8 0, i64 16, i1 false)
-  %t45 = call i32 @"??BNum@@QEBAHXZ"(ptr %v111)
+  %t45 = call i32 @"??BNum@@QEBAHXZ"(ptr %v135)
   store i32 %t45, ptr %m15, align 4
   %t46 = call i32 @"?ninth@@YAHAEBUAgg@@@Z"(ptr %m15)
   %t47 = icmp ne i32 %t46, 3
@@ -249,6 +280,40 @@ L24:
 L25:
   ret i32 9
 L26:
+  call void @llvm.memset.p0.i64(ptr align 8 %m16, i8 0, i64 16, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 8 %m16, i8 0, i64 16, i1 false)
+  store ptr @.str.0, ptr %m16, align 8
+  %t48 = getelementptr inbounds i8, ptr %m16, i64 8
+  store ptr @.str.1, ptr %t48, align 8
+  %t49 = call i32 @"??$tenth@PEBD$00@@YAHAEAY101QEBD@Z"(ptr %m16)
+  %t50 = sext i8 98 to i32
+  %t51 = add nsw i32 100, %t50
+  %t52 = icmp ne i32 %t49, %t51
+  br i1 %t52, label %L27, label %L28
+L27:
+  ret i32 10
+L28:
+  call void @llvm.memset.p0.i64(ptr align 4 %m17, i8 0, i64 16, i1 false)
+  %t53 = call ptr @"??0Point@@QEAA@HH@Z"(ptr %m17, i32 1, i32 2)
+  %t54 = getelementptr inbounds i8, ptr %m17, i64 8
+  %t55 = call ptr @"??0Point@@QEAA@HH@Z"(ptr %t54, i32 3, i32 4)
+  %t56 = call i32 @"?eleventh@@YAHAEAY01$$CBUPoint@@@Z"(ptr %m17)
+  %t57 = icmp ne i32 %t56, 24
+  br i1 %t57, label %L30, label %L29
+L29:
+  call void @llvm.memset.p0.i64(ptr align 4 %m18, i8 0, i64 16, i1 false)
+  %t58 = call ptr @"??0Point@@QEAA@HH@Z"(ptr %m18, i32 1, i32 2)
+  %t59 = getelementptr inbounds i8, ptr %m18, i64 8
+  %t60 = call ptr @"??0Point@@QEAA@HH@Z"(ptr %t59, i32 3, i32 9)
+  %t61 = call i32 @"?eleventh@@YAHAEAY01$$CBUPoint@@@Z"(ptr %m18)
+  %t62 = icmp ne i32 %t61, 29
+  br label %L30
+L30:
+  %t63 = phi i1 [ true, %L28 ], [ %t62, %L29 ]
+  br i1 %t63, label %L31, label %L32
+L31:
+  ret i32 11
+L32:
   ret i32 0
 }
 
@@ -365,6 +430,54 @@ L0:
 }
 
 $"??BNum@@QEBAHXZ" = comdat any
+
+define linkonce_odr dso_local i32 @"??$tenth@PEBD$00@@YAHAEAY101QEBD@Z"(ptr %a0) comdat {
+L0:
+  %v112 = alloca ptr, align 8
+  store ptr %a0, ptr %v112, align 8
+  %t0 = mul nsw i32 1, 100
+  %t1 = load ptr, ptr %v112, align 8
+  %t2 = sext i32 0 to i64
+  %t3 = mul i64 %t2, 16
+  %t4 = getelementptr inbounds i8, ptr %t1, i64 %t3
+  %t5 = sext i32 1 to i64
+  %t6 = mul i64 %t5, 8
+  %t7 = getelementptr inbounds i8, ptr %t4, i64 %t6
+  %t8 = load ptr, ptr %t7, align 8
+  %t9 = sext i32 0 to i64
+  %t10 = getelementptr inbounds i8, ptr %t8, i64 %t9
+  %t11 = load i8, ptr %t10, align 1
+  %t12 = sext i8 %t11 to i32
+  %t13 = add nsw i32 %t0, %t12
+  ret i32 %t13
+}
+
+$"??$tenth@PEBD$00@@YAHAEAY101QEBD@Z" = comdat any
+
+define linkonce_odr dso_local ptr @"??0Point@@QEAA@HH@Z"(ptr %this, i32 %a0, i32 %a1) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  %v125 = alloca i32, align 4
+  %v126 = alloca i32, align 4
+  store ptr %this, ptr %this.addr, align 8
+  store i32 %a0, ptr %v125, align 4
+  store i32 %a1, ptr %v126, align 4
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  %t2 = load i32, ptr %v125, align 4
+  store i32 %t2, ptr %t1, align 4
+  %t3 = getelementptr inbounds i8, ptr %t1, i64 4
+  %t4 = load i32, ptr %v126, align 4
+  store i32 %t4, ptr %t3, align 4
+  %t5 = load ptr, ptr %this.addr, align 8
+  ret ptr %t5
+}
+
+$"??0Point@@QEAA@HH@Z" = comdat any
+
+@.str.0 = private unnamed_addr constant [2 x i8] c"a\00", align 1
+
+@.str.1 = private unnamed_addr constant [2 x i8] c"b\00", align 1
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

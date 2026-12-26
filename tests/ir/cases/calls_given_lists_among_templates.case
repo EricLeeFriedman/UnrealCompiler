@@ -87,6 +87,27 @@ template <class... T>
 int ninth(int&&, T...) {
     return 50;
 }
+// Rows of a list: each is the inner element type's.
+template <class T, int N>
+int tenth(const T (&a)[N][2]) {
+    return N * 100 + a[0][1][0];
+}
+template <class T>
+int tenth(T) {
+    return 1;
+}
+int tenth(const Agg&) { return 2; }
+// A list of two makes a class, and no number.
+struct Point {
+    int x;
+    int y;
+    Point(int a, int b = 9) : x(a), y(b) {}
+};
+int eleventh(const Point (&a)[2]) { return a[0].y * 10 + a[1].y; }
+template <class T>
+int eleventh(std::initializer_list<T>) {
+    return 1;
+}
 
 int run() {
     Num n;
@@ -99,5 +120,7 @@ int run() {
     if (seventh({{8}}) != 38) return 7;
     if (eighth({0}) != 4) return 8;
     if (ninth({n}) != 3) return 9;
+    if (tenth({{"a", "b"}}) != 100 + 'b') return 10;
+    if (eleventh({{1, 2}, {3, 4}}) != 24 || eleventh({{1, 2}, 3}) != 29) return 11;
     return 0;
 }

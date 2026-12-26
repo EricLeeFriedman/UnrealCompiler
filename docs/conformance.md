@@ -145,8 +145,8 @@ In CI on `main`, on 2026-12-26:
 | GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,441 | 1,441 | 100% |
 | llvm-test-suite `SingleSource`, C | 391 | 238 | 238 | 100% |
 | llvm-test-suite `SingleSource`, C++ (Windows) | 123 | 102 | 102 | 100% |
-| MSVC STL `tests/std` (Windows) | 822 | 801 | 795 | 99.3% |
-| clang `-verify`, C and C++ | 4,963 | 3,504 | 867 | 24.7% |
+| MSVC STL `tests/std` (Windows) | 822 | 802 | 796 | 99.3% |
+| clang `-verify`, C and C++ | 4,963 | 3,504 | 870 | 24.8% |
 | clang, valid code compiled (`clang-accept`) | 4,963 | 591 | 571 | 96.6% |
 | clang, more valid code checked (`clang-valid`) | | 2,100 | 2,095 | 99.8% |
 | lldb, compiler-rt and libc++abi test programs (`programs`) | | 1,955 | 1,952 | 99.8% |
@@ -159,7 +159,7 @@ GH_002431 passes only some of the time. GH_005315_destructor_tombstones runs 2 o
 at random, and the `weak_ptr::expired()` one discards a plain load, which optimization removes. That
 death test then exits cleanly, so it fails.
 
-Of clang's `-verify` tests that fail, 1,905 expect an error we do not give and 703 a
+Of clang's `-verify` tests that fail, 1,900 expect an error we do not give and 705 a
 warning. The frontend's errors are being added most common first (#595; warnings are #167 and
 #174). It now reports parse errors on the line clang does and keeps parsing after one, and sema
 reports an undeclared identifier, an unknown type name, a name a namespace or class does not have,

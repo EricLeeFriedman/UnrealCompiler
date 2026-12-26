@@ -20,6 +20,13 @@ template <class... T> struct S {
     }
 };
 template <class... A, class... B> void two(A... a, B... b) { g([&] { return a; }..., [b] { return b + 1; }...); }
+template <class... F> void add(int k, F... f) { (mix(f(k)), ...); }
+// (A pack named more often than any count of names kept, and then a second.)
+template <class... T, class... U> void often(void (*)(T...), void (*)(U...)) {
+    add(3, [](auto x) { T a = 1; T b = a; T c = static_cast<T>(b + static_cast<T>(sizeof(T))); T d = c; T e = static_cast<T>(d); T f = e; T g = f; T i = g; U j = 2; return static_cast<int>(i + j) + x; }...);
+}
+void first(int, short) {}
+void second(long long, char) {}
 
 int run() {
     nested(1, 2, 3);
@@ -27,5 +34,6 @@ int run() {
     S<int, short>::f(1, 2);
     two<int, long long>(1, 2, 3, 4);
     two<char>('\1', 2, 3);
+    often(first, second);
     return static_cast<int>(h % 1000000);
 }

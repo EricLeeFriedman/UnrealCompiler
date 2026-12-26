@@ -70,7 +70,7 @@ static bool ellipsis_follows(Sema* s, u32 tok, u32 end) {
 
 // The packs the lambda at `node` names that an expansion around it steps: not those it names only
 // in expansions of its own, "[](auto b) { int x[] = {(a + b)...}; }" of an outer "a". The token of
-// each name, up to `cap` of them; how many.
+// the first name of each, up to `cap` of them; how many.
 static u32 unexpanded_pack_names(Sema* s, u32 node, u32* toks, u32 cap) {
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
@@ -84,7 +84,10 @@ static u32 unexpanded_pack_names(Sema* s, u32 node, u32* toks, u32 cap) {
         // (A local's initializer is not under the body's Node, "int x[] = {(a + b)...};".)
         if (sizeof_pack_operand(s, tok) || ellipsis_follows(s, tok, end)) continue;
         DeclKind kind = p->decls.data[ref].kind;
-        if (kind == DeclKind::Param || kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam) toks[found++] = tok;
+        if (kind != DeclKind::Param && kind != DeclKind::TemplateTypeParam && kind != DeclKind::TemplateValueParam && kind != DeclKind::TemplateTemplateParam) continue;
+        bool seen = false;
+        for (u32 i = 0; i < found; ++i) seen = seen || p->tok_ref.data[toks[i]] == ref;
+        if (!seen) toks[found++] = tok;
     }
     return found;
 }

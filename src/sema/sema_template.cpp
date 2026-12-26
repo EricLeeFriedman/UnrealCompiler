@@ -3559,7 +3559,8 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             if (ft.kind != TypeKind::Function || canonical_type(s, ft.a).kind != TypeKind::Record) return 0;
             // (A guide whose arguments do not convert to its parameters does not take them:
             // "tuple(allocator_arg_t, Alloc, Types...)" given an int first.)
-            bool converts = true;
+            // (Nor one with too few: "scoped_lock(typename Tag::allow...)", whose pack is told by nothing, so of no element.)
+            bool converts = argc <= ft.c || (ft.flags & kTypeVariadic) != 0;
             for (u32 i = 0; i < argc && i < ft.c && converts; ++i) converts = expr_converts(s, args[i], s->type_lists.data[ft.b + i]) != 0;
             if (!converts) continue;
             QualType made = canonical(s, ft.a) & ~kQualMask;
@@ -3694,7 +3695,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             for (u32 k = sx != nullptr ? sx->spec_first : 0; sx != nullptr && k < sx->spec_end; ++k) {
                 if (tok_at(s, k).kind != Tok::Identifier || k >= p->tok_ref.count) continue;
                 u32 named = p->tok_ref.data[k];
-                own_name = named != 0 && (named == cls || named == tmpl || (p->decls.data[named].name == p->decls.data[tmpl].name && p->decls.data[named].kind == DeclKind::Class)) && !(k + 1 < p->toks.count && tok_is(s, k + 1, Tok::Less));
+                own_name = own_name || (named != 0 && (named == cls || named == tmpl || (p->decls.data[named].name == p->decls.data[tmpl].name && p->decls.data[named].kind == DeclKind::Class)) && !(k + 1 < p->toks.count && tok_is(s, k + 1, Tok::Less)));
             }
             if (own_name) continue;
         }
@@ -6126,7 +6127,15 @@ int member_beside_free_order(Sema* s, u32 member, u32 member_inst, QualType cls,
     const QualType with_object = type_function(s, mt.a, params, mt.c + 1, static_cast<u16>(mt.flags & kTypeVariadic));
     const bool member_from_free = type_deducible_from(s, member, with_object, free_type, argc, false);
     const bool free_from_member = type_deducible_from(s, free, free_type, with_object, argc, false);
-    if (member_from_free != free_from_member) return free_from_member ? -1 : 1;
+    // (Unless, the operands swapped, the free one is the more specialized for one of them: a "const T&" where the member takes a
+    // "U&". Then each is for one, and neither is, [temp.deduct.partial]/9.)
+    if (member_from_free != free_from_member) {
+        const Type given = type_of(s, canonical(s, params[0]));
+        const Type taken = type_of(s, canonical(s, s->type_lists.data[ft.b]));
+        const bool other_way = swap && free_from_member && given.kind == TypeKind::LValueRef && taken.kind == TypeKind::LValueRef && is_unresolved(s, given.a) &&
+                               is_unresolved(s, taken.a) && qt_quals(given.a) != qt_quals(taken.a) && (qt_quals(given.a) | qt_quals(taken.a)) == qt_quals(taken.a);
+        return other_way ? 0 : free_from_member ? -1 : 1;
+    }
     if (apart != nullptr) *apart = true;
     if (!member_from_free) return 0;
     const int order = type_reference_order(s, with_object, free_type, argc, false);
@@ -7424,6 +7433,11 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
     deduction_begin(s, &d, tmpl);
     if (d.count == 0 || d.count >= kMaxParams) return -1;
     Expr wanted = {};
+    // (Of a reference, what it refers to: with its qualifiers where the function returns a reference to a parameter of the template,
+    // "operator T&()" for a "const int&" is one that returns a "const int&".)
+    const Type refers = canonical_type(s, to);
+    const bool reference = refers.kind == TypeKind::LValueRef || refers.kind == TypeKind::RValueRef;
+    if (reference) to = refers.a;
     wanted.type = canonical(s, to) & ~kQualMask;
     wanted.category = kPrvalue;
     if (canonical_type(s, wanted.type).kind != TypeKind::Record) {
@@ -7458,6 +7472,12 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
         deduced_from = canonical(s, deduced_from) & ~kQualMask;
     }
     if (!deduce_from_argument(&d, deduced_from, wanted)) return 0;
+    if (const Type pc = canonical_type(s, pattern); reference && (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef)) {
+        const QualType referred = canonical(s, pc.a);
+        const Type named = type_of(s, referred);
+        const int slot = named.kind == TypeKind::Param ? slot_of(&d, named.a) : -1;
+        if (slot >= 0 && d.slots[slot].kind == ArgKind::Type) d.slots[slot].type = canonical(s, d.slots[slot].type) | (qt_quals(canonical(s, to)) & ~qt_quals(referred));
+    }
     // (A parameter only a non-deduced context names, "TArray<typename T::Type>&": its default.)
     if (int filled = deduce_defaults(s, &d, tmpl, parent); filled != 1) return filled;
     u32 inst = temp_inst(s, tmpl, parent, d.slots, d.count);
@@ -9398,6 +9418,13 @@ u32 enum_definition_in(Sema* s, u32 decl, u32 inst) {
     if (const u32 own = member_class_specialization(s, decl, inst); own != 0) return own;
     const u32 general = definition_of_no_other(s, decl, found);
     return general != 0 || found == 0 ? general : decl;
+}
+
+bool instance_of_no_definition(const Sema* s, u32 inst) {
+    const Inst& in = s->insts.data[inst];
+    if ((in.flags & (kInstDependent | kInstRaw)) || in.tmpl == 0 || s->p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate) return false;
+    const TemplateInfo* ti = info_or_null(s, in.tmpl);
+    return ti != nullptr && ti->definition == 0 && ti->first_spec == 0;
 }
 
 bool class_pattern(Sema* s, u32 decl, u32 inst, u32* def, u32* member_inst, Why* why) {

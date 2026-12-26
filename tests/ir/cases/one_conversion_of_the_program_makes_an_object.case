@@ -1,0 +1,43 @@
+// "X x = c;", an argument and a returned value of a number: a constructor of X takes the number itself, by a standard conversion or as one
+// of "...", and not an object that another class's constructor would first make of it ([over.best.ics]/4).
+struct Number {
+    int n;
+    Number(double d, int = 0) : n((int)d) {}
+};
+struct Any {
+    int k;
+    Any(...) : k(1) {}
+    Any(Number&&) : k(2) {}
+};
+struct Known {
+    int k;
+    template <class T>
+    Known(T*) : k(3) {}
+    Known(...) : k(4) {}
+    Known(Number) : k(5) {}
+};
+
+int given(Any a) { return a.k; }
+int referred(const Known& a) { return a.k; }
+Any returned(char c) { return c; }
+struct Holds { Any a; Known b; };
+
+int run() {
+    char c = 'c';
+    Any a = c;
+    Known b = c;
+    int bad = a.k != 1;
+    bad = bad * 2 + (b.k != 4);
+    bad = bad * 2 + (given(c) != 1);
+    bad = bad * 2 + (referred(c) != 4);
+    bad = bad * 2 + (referred(&c) != 3);
+    bad = bad * 2 + (returned(c).k != 1);
+    Holds h = {c, c};
+    bad = bad * 2 + (h.a.k * 10 + h.b.k != 14);
+    a = c;
+    bad = bad * 2 + (a.k != 1);
+    Any made = Number(1);
+    Known direct(Number(2));
+    bad = bad * 2 + (made.k * 10 + direct.k != 25);
+    return bad;
+}

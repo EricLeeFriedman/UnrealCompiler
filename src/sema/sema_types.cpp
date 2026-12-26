@@ -1147,6 +1147,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ExplicitInCopyList: return "the constructor chosen for this list is explicit, and no object is made by one here";
         case DiagCode::ListElementsDiffer: return "\"auto\" cannot be deduced from this list: its elements have no type or different ones";
         case DiagCode::TooManyInitializers: return "more initializers than there is something to initialize";
+        case DiagCode::MemberInitializedTwice: return "a member is initialized twice";
         case DiagCode::UnionMembersInitialized: return "more than one member of a union has a default member initializer";
         case DiagCode::ClassRedefined: return "a class is defined twice in one scope";
         case DiagCode::AnonymousBitFieldInit: return "an unnamed bit-field cannot have a default member initializer";

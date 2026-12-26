@@ -103,6 +103,8 @@ bool read_class_template_name(Sema* s, u32 first, u32 end, Env env, u32* key, u3
 QualType read_type_name_at(Sema* s, u32* pos, u32 end, Env env);
 // Whether `type` is one that cannot be: an array of references, a pointer to a reference, a function that returns one, and their like.
 bool cannot_be_formed(Sema* s, QualType type);
+// Whether instance `inst` is of a class template that is never defined and has no specialization.
+bool instance_of_no_definition(const Sema* s, u32 inst);
 
 // What is written before the last "::" of a qualified name, in tokens [first, end): a namespace
 // (*is_namespace) or a type. False with *why if it is neither or is not known.
@@ -1018,6 +1020,7 @@ struct RangeFor {
     bool is_array;
     bool differ_negated;   // "it != end" is by an operator==, whose answer is turned around
     bool differ_reversed;  //   and it takes end first
+    bool no_compare;       // nothing compares the iterator with the end
     u64 bound;             // an array's
     Expr over;             // the range expression
     QualType iterator;     // what begin gives: for an array, a pointer to its element
@@ -1433,6 +1436,8 @@ bool may_convert_by_template(Sema* s, QualType type);
 // Whether operator `op` (its function's name `name`) takes the operands, one of which is of a class or an enumeration: 1, and then
 // `*chosen` says by which; 0 where none does or several do alike; -1 where that is not known. `chosen` may be null.
 int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands, u32 count, BestOperator* chosen);
+// The nearest class above that of `type` whose operator<=> is defaulted, which gives it an operator==; 0 where there is none. (`depth`: 0)
+QualType base_given_equality(Sema* s, QualType type, u32 depth);
 
 // The operator function `name` (kNameOperatorTok + the token, kNameOperatorCall, ...) for the
 // operands, among the members of the first operand's class and the functions that are not
@@ -1595,6 +1600,7 @@ struct OperandWanted {
     bool place;        // what can be changed, by a function that gives a reference to it: "++x", "x += 1"
     Entity by;         // this conversion function, whatever the others say; 0 where it is not chosen yet
     bool integer;      // an integer or an enumeration alone: the condition of a "switch"
+    bool truth;        // a bool: an operand of "!x", "x && y" and "x || y"
 };
 UC_ASSERT_PLAIN_DATA(OperandWanted);
 // Which of the built-in operators `op` ([over.built]) takes `operands`, one of them an object of a class that has several conversion
@@ -1628,6 +1634,9 @@ bool conversion_binds_better(Sema* s, QualType cls, u32 a, u32 a_inst, u32 b, u3
 // instance it is a member in and `*holder`, the class it is a member of; 0 if there is none, -1 if that is not decided here. `to` a
 // reference: the one it is bound by, [over.match.ref], one that gives an lvalue it can refer to first where it is to an lvalue.
 int value_conversion(Sema* s, QualType from, QualType to, bool direct, u32* fn, u32* inst, QualType* holder);
+// Whether one conversion function of the class of `object` is the best that gives an lvalue (else an xvalue) that a reference to `to`,
+// a number, an enumeration or a pointer with its qualifiers, is bound to directly.
+bool class_refers_to(Sema* s, const Expr& object, QualType to, bool to_lvalue);
 // Whether `object`, of a class whose conversion functions are all known, is converted to `to`, a number, an enumeration or a pointer, by none.
 bool class_converts_to_no(Sema* s, const Expr& object, QualType to, bool direct);
 // The same as value_conversion, but 0 where two are as good or the one chosen is deleted too, and what the function gives in *value.
@@ -1701,7 +1710,7 @@ u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool 
 u32 class_conversion_to_part(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst);
 // "template <class T> operator Box<T>() const;": conversion function template `tmpl`, a member
 // in `parent`, with its arguments deduced from the class `to` that is wanted. 1 with the
-// instance, 0 if it does not convert to that, -1 if that is not decided.
+// instance, 0 if it does not convert to that, -1 if that is not decided. (Or from a reference to it, with its qualifiers.)
 int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out);
 // Of the function templates named as function template `found` is (in instance `found_inst`),
 // the one instance whose function is of type `wanted`, the address given to a pointer to it.

@@ -4744,7 +4744,16 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             bool has_default = !(facts & kClassUserCtor) || (facts & kClassDefaultCtor);
             // (A deleted one is none, nor is there a move where only the copy is written.)
             const bool copies = !(facts & (kClassNonTrivialCopy | kClassDeletedCopy));
-            const bool moves = !(facts & kClassNonTrivialMove) && (!(facts & kClassDeletedCopy) || (facts & kClassDefaultedMove));
+            MoveDeclared own = {};
+            if (!move_declared(s, c0.a, c0.d, &own)) break;
+            bool moves = !(facts & kClassNonTrivialMove) && (!own.no_move || (facts & kClassDefaultedMove));
+            if (moves && !copies) {
+                // (What a member with no move of its own is copied by counts.)
+                const QualType moved[2] = {t0 & ~kQualMask, type_reference(s, t0 & ~kQualMask, true)};
+                Value trivially = {};
+                if (!trait_value(s, Trait::IsTriviallyConstructible, moved, 2, &trivially, why)) break;
+                moves = trivially.bits != 0;
+            }
             if ((has_default && !(facts & (kClassNonTrivialDefault | kClassDeletedDefault))) || copies || moves) {
                 result = Answer::Yes;
                 break;

@@ -25,8 +25,17 @@ struct P1 { public: P1() = default; ~P1() = default; P1(const P1&) = delete; P1&
 struct P2 { public: P2() = default; ~P2() = default; P2(const P2&) = delete; P2& operator=(const P2&) = delete; private: int n{0}; };
 struct P3 { public: P3() {} ~P3() = default; P3(const P3&) = delete; P3& operator=(const P3&) = delete; private: int n; };
 static_assert(__builtin_is_implicit_lifetime(P1));
+// (clang 20.1.8 says these two are, by the deleted copy; the standard and later ones take no deleted constructor.)
 static_assert(!__builtin_is_implicit_lifetime(P2));
 static_assert(!__builtin_is_implicit_lifetime(P3));
+struct Copied { Copied(int); Copied(const Copied&); };
+struct Moved { Moved(int); Moved(const Moved&); Moved(Moved&&) = default; };
+struct HoldsCopied { HoldsCopied(int); Copied c; };
+struct HoldsMoved { HoldsMoved(int); Moved m; };
+static_assert(!__builtin_is_implicit_lifetime(Copied));
+static_assert(__builtin_is_implicit_lifetime(Moved));
+static_assert(!__builtin_is_implicit_lifetime(HoldsCopied));
+static_assert(__builtin_is_implicit_lifetime(HoldsMoved));
 }
 
 namespace operators_and_surrogates {

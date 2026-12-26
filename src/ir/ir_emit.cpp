@@ -721,6 +721,7 @@ struct Emit {
     u32 try_depth;               // how many try blocks and handlers deep what is generated is
     u32 eh_pad;                  // in a handler: 1 + the label of its catchpad, which a try in it is within
     u32 eh_dispatch;             // in a try block: 1 + the label of its catchswitch, where a try in it unwinds to
+    u32 try_tok;                 // where the innermost try block around what is written starts; 0 outside one, and in a handler what is around its try
     bool personality;            // the function has been given __CxxFrameHandler3 as its personality
     bool seh_personality;        //   or __C_specific_handler, for "__try"
     bool seh_filter;             // a "__except (filter)"'s function: _exception_info() is its first parameter
@@ -4951,6 +4952,9 @@ static bool closure_copied_from_nonconst(Emit* e, QualType type, u32 depth) {
     }
     return false;
 }
+
+// Whether `type`, a closure's, is const: it is copied where another would be moved, as its move constructor takes "F&&".
+static bool is_const_closure(Sema* s, QualType type) { return (canonical(s, type) & kQualConst) != 0; }
 
 // Copies the object of `type` at `from` to `to` where that is not copying bytes: by the
 // class's own copy constructor (or, for `assign`, its copy assignment), or with none of its
@@ -19392,7 +19396,7 @@ void closure_into(Emit* e, u32 init, Str address, QualType type, bool part) {
     } else if (closure_with_objects(e->m, s, type) != nullptr) {
         // Another closure: copied, or moved from one that is about to end.
         bool was = e->moving;
-        e->moving = typed.category != kLvalue;
+        e->moving = typed.category != kLvalue && !is_const_closure(s, typed.type);
         copy_closure(e, address, from.text, type);
         e->moving = was;
         return;
@@ -25275,7 +25279,8 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             } else if (p->nodes.data[init].kind != NodeKind::Lambda) {
                 // Another closure, "auto l2 = l;" or "auto l3 = MoveTemp(l);": copied, or moved
                 // from an xvalue, capture by capture.
-                e->moving = body_expr(&e->typer, init).category == kXvalue;
+                const Expr other = body_expr(&e->typer, init);
+                e->moving = other.category == kXvalue && !is_const_closure(s, other.type);
                 copy_closure(e, slot, made.text, type & ~kQualMask);
                 e->moving = false;
                 if (e->why != nullptr) return;
@@ -26067,7 +26072,7 @@ static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool di
             if (i != 0) made_part(e, to, each * (i - 1), element, Str{}, kPartObject);
             Str into = offset_address(e, to, each * i);
             Str out_of = offset_address(e, from.text, each * i);
-            e->moving = body_expr(&e->typer, init).category != kLvalue;
+            e->moving = body_expr(&e->typer, init).category != kLvalue && !is_const_closure(s, given_element) && !is_const_closure(s, from.type);
             copy_closure(e, into, out_of, element);
             e->moving = was;
         }
@@ -26079,7 +26084,9 @@ static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool di
         given.type = canonical(s, given_element) | qt_quals(canonical(s, from.type));
         given.category = body_expr(&e->typer, init).category == kLvalue ? kLvalue : kXvalue;
         const OverloadResult made = resolve_constructor(s, element, &given, 1, !direct, false);
-        const bool chosen = made.kind == Overload::Chosen && made.decl != 0 && made.implicit == kImplicitNone;
+        // (One declared "= default" copies as an implicit one does: there may be no function to call.)
+        const DeclSyntax* written = made.kind == Overload::Chosen && made.decl != 0 ? syntax_or_null(s, made.decl) : nullptr;
+        const bool chosen = made.kind == Overload::Chosen && made.decl != 0 && made.implicit == kImplicitNone && (written == nullptr || !(written->extra & kSyntaxDefaulted));
         const bool moved = made.kind == Overload::Chosen && made.implicit == kImplicitMove;
         const u32 parts = e->temp_count;
         for (u64 i = 0; i < count && e->why == nullptr; ++i) {
@@ -27014,7 +27021,7 @@ void range_for_statement(Emit* e, u32 node) {
                 return;
             }
             const bool was = e->moving;
-            e->moving = rf.element.category == kXvalue;
+            e->moving = rf.element.category == kXvalue && !is_const_closure(s, element.type);
             copy_closure(e, slot, element.text, held & ~kQualMask);
             e->moving = was;
             if (e->why != nullptr) return;
@@ -27866,7 +27873,7 @@ void statement_inner(Emit* e, u32 node) {
                     // (Made where the result is.)
                 } else if (closure_with_objects(e->m, s, e->result) != nullptr && !temporary) {
                     const Expr returned = body_expr(&e->typer, n.first);
-                    e->moving = returned.category == kXvalue || moved_when_returned(&e->typer, n.first, returned, 0);
+                    e->moving = !is_const_closure(s, returned.type) && (returned.category == kXvalue || moved_when_returned(&e->typer, n.first, returned, 0));
                     copy_closure(e, into, from.text, e->result & ~kQualMask);
                     e->moving = false;
                     if (e->why != nullptr) return;
@@ -38392,7 +38399,15 @@ Val throw_expr(Emit* e, u32 node) {
     Str slot = temp_slot(e, size != 0 ? static_cast<u32>(size) : 1, align);
     if (e->why != nullptr) return Val{};
     if (canonical_type(s, type).kind == TypeKind::Record) {
+        // (A local variable or parameter thrown by its name is moved from, as "return x;" does, where no try block that ends
+        // before the variable does is around the throw, [expr.prim.id.unqual]/4.)
+        u32 named = n.first;
+        while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
+        const u32 variable = p->nodes.data[named].kind == NodeKind::Name ? p->nodes.data[named].ref : 0;
+        const u32 outer_returned = e->typer.returned;
+        e->typer.returned = variable != 0 && p->decls.data[variable].tok > e->try_tok ? named : 0;
         object_into(e, n.first, slot, type);
+        e->typer.returned = outer_returned;
     } else {
         Val value = convert(e, rvalue(e, n.first), type, false);
         if (e->why != nullptr) return Val{};
@@ -39191,6 +39206,8 @@ void try_block(Emit* e, u32 block, u32 ctor, bool rethrow) {
     u32 outer = eh_target_now(e);
     ++e->try_depth;
     e->eh_dispatch = dispatch + 1;
+    const u32 outer_try = e->try_tok;
+    e->try_tok = p->nodes.data[block].tok;
     if (!eh_push(e, outer_pad, kEhDispatch | dispatch)) return;
     if (ctor != 0) member_initializers(e, ctor);
     const bool ends_object = rethrow && e->is_destructor;
@@ -39203,6 +39220,7 @@ void try_block(Emit* e, u32 block, u32 ctor, bool rethrow) {
     const u32 epilogue = e->epilogue;
     if (ends_object) e->epilogue = 0;
     e->eh_dispatch = outer_dispatch;
+    e->try_tok = outer_try;
     --e->try_depth;
     if (e->why != nullptr) return;
     if (!e->terminated) branch(e, after);

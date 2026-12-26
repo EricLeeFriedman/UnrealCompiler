@@ -6125,8 +6125,12 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, Assignmen
     // (A copy deleted by a member that can still be moved leaves the move to be told: not judged here.)
     // (A const object takes none of those it is given.)
     const bool constant = (qt_quals(canonical(s, operands[0].type)) & kQualConst) != 0;
-    const int deleted = constant ? 0 : implicit_assignment_deleted(s, self);
-    if (deleted < 0 || (deleted == 1 && can_move)) return out;
+    int deleted = constant ? 0 : implicit_assignment_deleted(s, self);
+    // (A class that declares a move assignment has a copy assignment all the same, a deleted one, which is weighed.)
+    const bool own_deleted = brought.declares_own && deleted == 3;
+    if (deleted == 3) deleted = 1;
+    if (brought.declares_own && !own_deleted && deleted > 0) deleted = 0;
+    if (deleted < 0 || (deleted == 1 && can_move && !own_deleted)) return out;
     for (u32 i = 0; i < brought.count && !constant; ++i) {
         if (implicit_assignment_deleted(s, brought.types[i]) != 0) return out;
     }
@@ -6149,24 +6153,37 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, Assignmen
     object.category = kLvalue;
     const Conv bound = convert_argument(s, object, type_reference(s, self, false));
     // (A move that is defaulted and deleted is no candidate, [class.copy.assign]. The class's own, then those of the base.)
-    const u32 own_count = constant ? 0u : can_move && deleted == 0 ? 2u : 1u;
+    u64 hidden_mask = 0;
+    const u32 own_count = constant ? 0u : brought.declares_own ? (own_deleted ? 1u : 0u) : can_move && deleted == 0 ? 2u : 1u;
     for (u32 i = 0; i < own_count + (constant ? 0u : brought.count * 2); ++i) {
         const u32 from = i < own_count ? 0 : (i - own_count) / 2;
         const u32 move = i < own_count ? i : (i - own_count) % 2;
         if (i >= own_count && move != 0 && !brought.moves[from]) continue;
         const QualType taken = i < own_count ? self : brought.types[from];
+        if (base_is_not_public(s, operands[1].type, taken)) continue;
         const Conv given = convert_argument(s, operands[1], type_reference(s, move != 0 ? taken : taken | kQualConst, move != 0));
         if (given.rank == Rank::None) continue;
         Candidate made = {};
-        made.implicit = move != 0 ? kImplicitMove : kImplicitCopy;
+        // (A base's is told apart from the class's own copy, which may be deleted: by the name of the other.)
+        made.implicit = move != 0 || i >= own_count ? kImplicitMove : kImplicitCopy;
+        const bool not_public = i >= own_count && brought.hidden[from];
         made.result = type_reference(s, self, false);
         made.state = given.rank == Rank::Unknown ? kMaybe : kViable;
         made.has_object = true;
         made.conv[made.conv_count++] = bound;
         made.conv[made.conv_count++] = given;
+        if (not_public) hidden_mask |= u64{1} << (set.list.count & 63);
         set.list.push(made);
     }
     out = choose(&set);
+    // (One that may not be named from outside, chosen: no assignment to be had.)
+    if (out.kind == Overload::Chosen && out.implicit == kImplicitMove && set.list.count != 0 && hidden_mask != 0) {
+        bool all_hidden = true;
+        for (u32 i = 0; i < set.list.count; ++i) {
+            if (set.list.data[i].implicit != kImplicitNone && set.list.data[i].state == kViable) all_hidden = all_hidden && ((hidden_mask >> (i & 63)) & 1) != 0;
+        }
+        if (all_hidden) out.kind = Overload::None;
+    }
     // (Each declared one and each one given the better for one operand: an assignment it is given is compared as any function is.)
     if (out.kind != Overload::Chosen) {
         u32 pairs = 0;

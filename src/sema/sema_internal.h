@@ -82,6 +82,8 @@ u32 specialized_member_class(Sema* s, u32 cls, u32 inst);
 QualType enumerator_type(Sema* s, u32 enumeration, u32 inst);
 // Inside a template: what is declared there depends on its parameters.
 bool decl_is_dependent(const Sema* s, u32 decl);
+// "false", "'\0'" or a constant number variable of value 0: a null pointer constant, as clang-cl has it (sema_expr.cpp).
+bool zero_constant(Sema* s, const Node& n);
 // Whether two explicit specializations of one class template have the same arguments (false if not certain).
 bool same_explicit_specialization(Sema* s, u32 a, u32 b);
 // The type written as a type-id in tokens [first, end): decl-specifiers and an abstract declarator.
@@ -1386,6 +1388,8 @@ struct OverloadResult {
     bool surely_none;  // by resolve_constructor, kind not Chosen: a class that declares constructors, all seen, none
                        // can take the arguments (not for copy-initialization, whose conversion functions
                        // are not looked at here, nor an aggregate made from its members)
+    bool number_to_pointer;  // by constructors_for: some constructor was not taken because an argument is a number, no null pointer
+                             // as it is written, and its parameter a pointer
     bool list_inner;  // with list_element, of "T{{a, b}}": the inner list fills it, not one element made
                       // of it ([over.match.list]: its elements make no E, so T's constructors are
                       // given {a, b} itself)

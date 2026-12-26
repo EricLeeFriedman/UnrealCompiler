@@ -7852,7 +7852,34 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
     return of_declared(s, canonical_type(s, best_function).a, false);
 }
 
+static bool made_without_calls(const Parser* p, u32 node, u32 depth);
+
+// Whether `n` is "false", the character 0 or a constant number variable of value 0, "const int n = 0;", of no template: a null pointer constant as
+// the literal 0 is, by C++98's rule (see null_by_value).
+static bool is_zero_constant(Sema* s, const Node& n) {
+    const Parser* p = s->p;
+    if (p->lang_c || s->options.strict) return false;
+    if (n.kind == NodeKind::Bool) return kw_at(s, n.tok) == Kw::false_;
+    Value v = {};
+    if (n.kind == NodeKind::Char) return character_value(s, n.tok, &v) && v.bits == 0;
+    if (n.kind != NodeKind::Name || n.ref == 0) return false;
+    const Decl& d = p->decls.data[n.ref];
+    if (d.kind != DeclKind::Var || d.init == 0 || (d.flags & kDeclTemplated)) return false;
+    const QualType type = decl_type(s, n.ref, 0);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const QualType whole = canonical(s, type);
+    const Type c = type_of(s, whole);
+    if (c.kind != TypeKind::Builtin || !builtin_is_integer(c.builtin) || (qt_quals(whole) & (kQualConst | kQualVolatile)) != kQualConst) return false;
+    if (!made_without_calls(p, d.init, 0) || decl_is_dependent(s, n.ref)) return false;
+    Why why = Why::None;
+    return decl_value(s, n.ref, 0, &v, &why) && v.bits == 0;
+}
+
 static bool null_by_value(Typer* t, u32 node, const Expr& value);
+
+// Whether the argument `node` may be a null pointer by its value where a function takes it as a number: not one that depends on the
+// parameters of the template it is written in, "f(N)" with N 0, which settles the call as the number it is.
+static bool null_where_written(const Typer* t, u32 node) { return (t->body_inst == 0 && t->env.inst == 0) || surely_independent(t->s, node, 0); }
 
 // Whether `r`, of the operator functions of the program for an operator, says for code as it is written that two of them are
 // the best: an error, where no built-in operator takes the operands either.
@@ -10892,12 +10919,13 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                             (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0));
     OverloadResult r = {};
     if (set_n == 0) {
+        const u32 pointers_before = s->numbers_to_pointers;
         r = resolve_now();
-        if (r.kind == Overload::None) {
+        if (r.kind == Overload::None || s->numbers_to_pointers != pointers_before) {
             // (With what is a null pointer constant by its value taken as one.)
             bool nulls = false;
             for (u32 i = 0; i < listed; ++i) {
-                if (written_args[i].use != 0 || !null_by_value(t, written_args[i].node, args[i])) continue;
+                if (written_args[i].use != 0 || (r.kind == Overload::Chosen && !null_where_written(t, written_args[i].node)) || !null_by_value(t, written_args[i].node, args[i])) continue;
                 args[i].is_null = true;
                 nulls = true;
             }
@@ -11362,7 +11390,11 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
         switch (op) {
             case Tok::Plus: case Tok::Minus: case Tok::Star: case Tok::Slash: return prvalue(type_complex(s, type_builtin(s, common)));
             case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::AmpAmp: case Tok::PipePipe: return prvalue(truth_type(s));
-            case Tok::Comma: return b;
+            case Tok::Comma: {
+                Expr last = b;
+                last.is_null = false;  // (no literal: "(1, 0)")
+                return last;
+            }
             case Tok::Equal: case Tok::PlusEqual: case Tok::MinusEqual: case Tok::StarEqual: case Tok::SlashEqual:
                 if (a.category != kLvalue) return unknown();
                 return lvalue(canonical(s, a.type));
@@ -11496,7 +11528,11 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
             if (left == Builtin::None || right == Builtin::None || is_floating(left) || is_floating(right)) return unknown();
             return prvalue(type_builtin(s, left));
         }
-        case Tok::Comma: return b;
+        case Tok::Comma: {
+            Expr last = b;
+            last.is_null = false;  // (no literal: "(1, 0)")
+            return last;
+        }
         case Tok::Equal: {
             // To a number, an enum or a pointer.
             if (a.category != kLvalue || ca.kind == TypeKind::Array || ca.kind == TypeKind::Function) return unknown();
@@ -16563,13 +16599,21 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             }
             return e.type != 0 ? e : number_literal_expr(t, n);
         }
-        case NodeKind::Char: return character_literal_expr(t, n);
+        case NodeKind::Char: {
+            Expr e = character_literal_expr(t, n);
+            e.is_null = is_zero_constant(s, n);
+            return e;
+        }
         case NodeKind::String: {
             Expr e = string_type(s, n);
             if (e.type == 0) e = function_name_type(t, n);
             return e.type != 0 ? e : literal_operator_expr(t, n);
         }
-        case NodeKind::Bool: return prvalue(type_builtin(s, Builtin::Bool));
+        case NodeKind::Bool: {
+            Expr e = prvalue(type_builtin(s, Builtin::Bool));
+            e.is_null = is_zero_constant(s, n);
+            return e;
+        }
         case NodeKind::Nullptr: {
             // (GNU "__null": a null pointer constant of a pointer-sized integer type.)
             Expr e = prvalue(type_builtin(s, kw_at(s, n.tok) != Kw::nullptr_ ? Builtin::LongLong : Builtin::NullPtr));
@@ -16626,7 +16670,11 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         default: break;
     }
     switch (n.kind) {
-        case NodeKind::Name: return name_expr(t, node, n, depth);
+        case NodeKind::Name: {
+            Expr e = name_expr(t, node, n, depth);
+            if (e.category == kLvalue && (qt_quals(e.type) & kQualConst) && !e.is_null) e.is_null = is_zero_constant(s, n);
+            return e;
+        }
         case NodeKind::Member: return member_expr(t, node, n, depth);
         case NodeKind::Call: return call_expr(t, node, n, depth);
         case NodeKind::Lambda: {
@@ -21995,13 +22043,14 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             return none;
         }
     }
+    const u32 pointers_before = s->numbers_to_pointers;
     OverloadResult made = constructor_of_args(t, type, init, args, argc, copy_init, braces, depth);
-    if (nulls_from != 0 && made.kind != Overload::Chosen && (made.kind == Overload::None || made.surely_none || made.why == kWhyNoCandidate)) {
+    if (nulls_from != 0 && (s->numbers_to_pointers != pointers_before || (made.kind != Overload::Chosen && (made.kind == Overload::None || made.surely_none || made.why == kWhyNoCandidate)))) {
         // (With what is a null pointer constant by its value taken as one: where no argument is a pack, whose elements have no node.)
         bool nulls = false;
         u32 arg = nulls_from;
         for (u32 i = 0; i < argc; ++i, arg = p->nodes.data[arg].next) {
-            if (!null_by_value(t, arg, args[i])) continue;
+            if ((made.kind == Overload::Chosen && !null_where_written(t, arg)) || !null_by_value(t, arg, args[i])) continue;
             args[i].is_null = true;
             nulls = true;
         }
@@ -22866,6 +22915,8 @@ void body_begin(Sema* s, Typer* t, u32 function, u32 inst) {
 void body_begin_variable(Sema* s, Typer* t, u32 variable) { typer_begin(s, t, variable); }
 
 void body_begin_variable_inst(Sema* s, Typer* t, u32 variable, u32 inst) { typer_begin_inst(s, t, variable, inst); }
+
+bool zero_constant(Sema* s, const Node& n) { return is_zero_constant(s, n); }
 
 u32 field_bit_width(Sema* s, u32 field, u32 inst, bool* is_bit_field) {
     const DeclSyntax* sx = syntax_or_null(s, field);

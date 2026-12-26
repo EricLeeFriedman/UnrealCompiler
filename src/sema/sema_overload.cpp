@@ -1339,6 +1339,8 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
     bool from_number = is_number(f);
     bool from_unscoped = f.kind == TypeKind::Enum && !expr_is_scoped_enum(s, f);
     bool from_null = arg.is_null || (f.kind == TypeKind::Builtin && f.builtin == Builtin::NullPtr);
+    // (Counted, for a call to ask whether the number is a null pointer by its value: null_by_value.)
+    if (from_number && !from_null && (t.kind == TypeKind::Pointer || t.kind == TypeKind::MemberPointer || (t.kind == TypeKind::Builtin && t.builtin == Builtin::NullPtr))) ++s->numbers_to_pointers;
     switch (t.kind) {
         case TypeKind::Builtin: {
             if (t.builtin == Builtin::Bool) {
@@ -2915,6 +2917,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
     u64 key = (u64{arg.type} << 32) | to;
     if (const u64* known = cache->find(key)) {
         u64 bits = *known;
+        s->numbers_to_pointers += (bits >> 62 & 1) != 0 ? 1 : 0;
         Conv c = {};
         c.rank = static_cast<Rank>(bits & 0xFF);
         c.ref_quals = static_cast<u8>((bits >> 8) & 0xFF);
@@ -2936,12 +2939,13 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         c.user_several = (bits >> 42 & 1) != 0;
         return c;
     }
+    const u32 pointers_before = s->numbers_to_pointers;
     Conv c = convert(s, arg, to, true, false, 0);
     if (c.user_fn != 0 || c.from_closure) return c;  // (what tells it from another is more than is kept)
     u64 bits = static_cast<u64>(c.rank) | (u64{c.ref_quals} << 8) | (u64{c.depth} << 16) | (u64{c.perfect} << 24) | (u64{c.is_ref} << 25) |
                (u64{c.rref} << 26) | (u64{c.qualifies} << 27) | (u64{c.to_bool} << 28) | (u64{c.to_void} << 29) | (u64{c.user_at_best} << 30) |
                (u64{c.function} << 31) | (u64{c.pointee_told} << 32) | (u64{c.pointee_quals} << 43) | (u64{c.promotes_to_underlying} << 40) | (u64{c.deleted_copy} << 41) | (u64{c.user_several} << 42) | (u64{c.ref_made} << 60) |
-               (u64{c.drops_const} << 61);
+               (u64{c.drops_const} << 61) | (u64{s->numbers_to_pointers != pointers_before} << 62);
     s->conversions[arg.is_string ? 3 : arg.category].put(key, bits);
     return c;
 }
@@ -7149,10 +7153,13 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
     if (const u32* known = s->constructor_results.find(key)) {
         OverloadResult out = {};
         std::memcpy(static_cast<void*>(&out), s->operator_result_words.data + *known, sizeof(OverloadResult));
+        s->numbers_to_pointers += out.number_to_pointer ? 1 : 0;
         return out;
     }
     const u32 cut_before = s->models_cut;
-    const OverloadResult out = constructors_in(s, cls, args, argc, copy_init, braces, sure, false);
+    const u32 pointers_before = s->numbers_to_pointers;
+    OverloadResult out = constructors_in(s, cls, args, argc, copy_init, braces, sure, false);
+    out.number_to_pointer = s->numbers_to_pointers != pointers_before;
     if (out.kind == Overload::Chosen && s->models_cut == cut_before) {
         const u32 words = (sizeof(OverloadResult) + 7) / 8;
         const u32 at = s->operator_result_words.count;

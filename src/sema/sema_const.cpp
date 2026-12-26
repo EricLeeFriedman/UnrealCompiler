@@ -1184,8 +1184,11 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
                 args[argc].category = arg_kind == NodeKind::Name ? kLvalue : kPrvalue;
                 ++argc;
             }
+            const u32 pointers_before = s->numbers_to_pointers;
             OverloadResult r = resolve_call(s, 0, found, s->p->decls.data[found].name, inst, nullptr, args, argc, false, nullptr, 0);
             if (r.kind != Overload::Chosen && r.kind != Overload::AllReturn) return 0;
+            // (A number, which may be a null pointer by its value, "f(n)" with "const int n = 0;": the typer's to say.)
+            if (s->numbers_to_pointers != pointers_before) return 0;
             // ("T::f()" of a member function that is not static: whether there is an object is the typer's to say.)
             const bool qualified = callee.extra != 0 && callee.extra < callee.tok && s->p->scopes.data[s->p->decls.data[found].scope].kind == ScopeKind::Class;
             if (qualified && (r.kind != Overload::Chosen || r.decl == 0 || !is_static_member(s, r.decl))) return 0;
@@ -6236,7 +6239,7 @@ static Expr constructor_arg(Eval* e, u32 arg, const Value& v, u32 depth) {
         // (The literal 0, which a pointer takes too.)
         u32 literal = arg;
         while (p->nodes.data[literal].kind == NodeKind::Paren && p->nodes.data[literal].first != 0) literal = p->nodes.data[literal].first;
-        x.is_null = p->nodes.data[literal].kind == NodeKind::Number && !is_floating(s, v);
+        x.is_null = !is_floating(s, v) && (p->nodes.data[literal].kind == NodeKind::Number || zero_constant(s, p->nodes.data[literal]));
     }
     if (x.type == 0 && p->nodes.data[arg].kind == NodeKind::String && v.object != 0) {
         // (A string literal, held as a pointer to its first character: chosen for as the
@@ -8739,6 +8742,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     u32 takes[16];  // plain-data-ok: filled below up to `take_count`
     u32 take_count = 0;
     bool converts = false;  // the one chosen does
+    bool zero_to_pointer = false;  // one of them takes a number of value 0 as a pointer
     // (Called by its address: that function alone, not others of its name.)
     for (u32 x = found; x != 0 && steps < 256; x = by_address ? 0 : p->decls.data[x].prev_named, ++steps) {
         const Decl d = p->decls.data[x];
@@ -8972,6 +8976,12 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             if (args[i].object != 0 || ct.kind == TypeKind::Pointer || ct.kind == TypeKind::Array) {
                 // A pointer into a local array, for a parameter that is a pointer.
                 viable = args[i].object != 0 && (ct.kind == TypeKind::Pointer || ct.kind == TypeKind::Array);
+                // (Or a number of value 0, which may be a null pointer constant, "f(0)": overload resolution proper says, below.)
+                if (ct.kind == TypeKind::Pointer && args[i].object == 0 && args[i].bits == 0 && args[i].width != 0 && !is_floating(s, args[i]) &&
+                    (args[i].type == 0 || canonical_type(s, args[i].type).kind == TypeKind::Builtin)) {
+                    viable = true;
+                    zero_to_pointer = true;
+                }
                 continue;
             }
             if (args[i].width == 0) {
@@ -9090,7 +9100,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         fn_type = type;
     }
     temp_end(args_temp);
-    if ((converts || take_count > 1) && !by_address) {
+    if ((converts || zero_to_pointer || take_count > 1) && !by_address) {
         u32 fn = 0;
         u32 fn_inst = 0;
         if (take_count <= 16 && call_node != 0 && operator_function(s, call_node, e->env, &fn, &fn_inst, nullptr)) {
@@ -9105,7 +9115,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 fn_type = decl_type(s, fn, fn_inst);
                 ambiguous = fn_type == 0 || is_unresolved(s, fn_type) || canonical_type(s, fn_type).kind != TypeKind::Function;
             }
-        } else if (converts && take_count > 1) {
+        } else if ((converts && take_count > 1) || zero_to_pointer) {
             return fail(e, Why::Call);
         }
     }

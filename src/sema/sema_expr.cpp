@@ -28203,6 +28203,47 @@ bool expr_param_says_lifetimebound(Sema* s, u32 decl, u32 index) {
     return false;
 }
 
+// Whether any declaration of the function `decl` says that it does not return.
+bool expr_says_noreturn(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    for (u32 d = decl, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
+        if (p->decls.data[d].kind != DeclKind::Function) continue;
+        const DeclSyntax* x = syntax_or_null(s, d);
+        if (x == nullptr) continue;
+        u32 first = x->spec_first;
+        while (first > 8 && tok_is(s, first - 1, Tok::RSquare) && tok_is(s, first - 2, Tok::RSquare)) {
+            u32 open = first - 3;
+            while (open > 0 && first - open < 16 && !tok_is(s, open, Tok::LSquare)) --open;
+            if (!tok_is(s, open, Tok::LSquare) || !tok_is(s, open - 1, Tok::LSquare)) break;
+            first = open - 1;
+        }
+        if (attribute_names(s, first, x->decl_end, str_lit("noreturn"), str_lit("_Noreturn"))) return true;
+    }
+    return false;
+}
+
+// Whether the class `decl` owns what it points to: marked [[gsl::Owner]], or one of the standard library's, which clang
+// takes to be.
+bool expr_owner_class(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    if (decl == 0 || decl >= p->decls.count) return false;
+    for (u32 scope = p->decls.data[decl].scope, steps = 0; scope != 0 && steps < 32; scope = p->scopes.data[scope].parent, ++steps) {
+        const Scope& home = p->scopes.data[scope];
+        if (home.kind == ScopeKind::Namespace && home.owner != 0 && tok_at(s, p->decls.data[home.owner].tok).kind == Tok::Identifier && str_eq(ident_text(s, tok_at(s, p->decls.data[home.owner].tok).ident), str_lit("std"))) return true;
+    }
+    for (u32 d = decl, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
+        const Decl& r = p->decls.data[d];
+        if (r.kind != DeclKind::Class) continue;
+        u32 first = r.tok > 24 ? r.tok - 24 : 0;
+        for (u32 t = r.tok; t > first; --t) {
+            const Kw key = kw_at(s, t - 1);
+            if (key == Kw::struct_ || key == Kw::class_) first = t;
+        }
+        if (attribute_names(s, first, r.tok, str_lit("Owner"), str_lit("Owner"))) return true;
+    }
+    return false;
+}
+
 // Whether a value of `type`, made and then thrown away, was of a class or enumeration marked so.
 static bool type_says_nodiscard(Sema* s, QualType type) {
     if (type == 0 || is_unresolved(s, type)) return false;

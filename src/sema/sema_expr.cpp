@@ -145,7 +145,9 @@ static u32 closure_bind(Typer* t, u32 node) {
             bind.own_value_args[i] = t->own_value_args[i];
         }
     }
-    u64 key = hash_u64((u64{t->body_inst} << 32) | node) ^ bind.variant ^ (u64{pack_at} * 0xD6E8FEB86659FD93ull);
+    // (Not by `variant`: the same types make the same class however they came to be read, "decltype(Bound)" of a variable and the
+    // variable itself.)
+    u64 key = hash_u64((u64{t->body_inst} << 32) | node) ^ (u64{pack_at} * 0xD6E8FEB86659FD93ull);
     for (u32 i = 0; i < count; ++i) {
         bind.params[i] = t->auto_params[i];
         bind.types[i] = canonical(s, t->auto_types[i]);
@@ -3945,6 +3947,7 @@ QualType auto_param_type(Sema* s, u32 param, const Expr& arg) {
 }
 
 // What closure_result says for a call whose types do not satisfy the lambda's constraints: no type has this number.
+int expr_valid(Typer* t, u32 node, u32 depth);
 const QualType kClosureRefused = 0xFFFFFFFFu;
 
 // Whether the constraints of the lambda at Node `lambda` certainly do not hold for a call's types, which are Sema::pack_subs from
@@ -4110,8 +4113,11 @@ QualType closure_result(Typer* t, u32 lambda, const QualType* bound = nullptr, u
     if (!generic && arrow != 0 && body_tok != 0 && !arrow_auto && !decltype_auto && !auto_form) {
         // (With this call's types, for "-> Base<C>&" of a lambda with template parameters.)
         u32 pushed = 0;
+        Typer probe = {};
+        bool probing = false;
         if (bound != nullptr && t->lambda_count < 8) {
-            Typer probe = *t;
+            probing = true;
+            probe = *t;
             probe.lambdas[probe.lambda_count++] = lambda;
             restore_explicit();
             bind_auto_params(&probe, lambda, bound, variant, bound_count);
@@ -4122,7 +4128,21 @@ QualType closure_result(Typer* t, u32 lambda, const QualType* bound = nullptr, u
             pushed = bind_auto_subs(t);
         }
         QualType written = read_type_id(s, arrow + 1, type_end, t->env);
+        // (One these types make ill-formed, "-> decltype(f(x, xs...))": the call has no function.)
+        bool failed = probing && written != 0 && is_unresolved(s, written) && unresolved_why(s, written) == Why::Substitution;
+        if (probing && !failed && kw_at(s, arrow + 1) == Kw::decltype_ && skip_group(s, arrow + 2, type_end) == type_end) {
+            if (const u32* operand = s->p->decltypes.find(arrow + 1); operand != nullptr && *operand != 0) {
+                probe.judging = true;
+                ++s->unevaluated;
+                failed = expr_valid(&probe, *operand, 0) == 0;
+                --s->unevaluated;
+            }
+        }
         s->pack_subs.truncate(s->pack_subs.count - pushed);
+        if (failed) {
+            s->closure_results.put(key, kClosureRefused);
+            return kClosureRefused;
+        }
         if (written != 0 && !is_unresolved(s, written)) result = written;
     } else if (!generic && body_tok != 0 && n.last != 0 && p->nodes.data[n.last].kind == NodeKind::Compound) {
         bool found = false;
@@ -21894,6 +21914,10 @@ static void bind_call_types(Typer* typer, u32 fn) {
                 t.auto_pack_count = pack_count(sub.arg);
                 continue;
             }
+            // (Bound again above, the same call's: once.)
+            bool had = false;
+            for (u32 k = 0; k < t.auto_count && !had; ++k) had = t.auto_params[k] == sub.param;
+            if (had) continue;
             t.auto_params[t.auto_count] = sub.param;
             t.auto_types[t.auto_count++] = sub.arg.type;
             variant = hash_u64(variant ^ canonical(s, sub.arg.type) ^ (u64{sub.param} << 32));

@@ -1902,6 +1902,35 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
 }
 
 // The implicit conversion sequence from `arg` to a parameter of type `to`.
+// Whether an object of class `cls`, which one of its constructors makes of `arg`, is rather made by a conversion function of arg's class that
+// returns an lvalue reference (One), or by either (Several): a "cls&&" is not bound to what that one returns, and overload choice looks no
+// further, [over.ics.ref]/3, "operator A&()" beside "template <class T> A(T)". Else Untold.
+static Giver made_by_lvalue(Sema* s, const Expr& arg, QualType cls) {
+    const Type from = canonical_type(s, arg.type);
+    const Type wanted = canonical_type(s, cls);
+    ConversionFound found[kConversionsKept] = {};
+    u32 count = 0;
+    if (!all_conversion_functions(s, Entity{from.a, from.d}, false, found, &count)) return Giver::Untold;
+    bool gives = false;
+    for (u32 i = 0; i < count && !gives; ++i) {
+        const Type reference = canonical_type(s, found[i].target);
+        const Type given = reference.kind == TypeKind::LValueRef && !found[i].is_explicit ? canonical_type(s, reference.a) : Type{};
+        if (given.kind == TypeKind::Record) gives = (given.a == wanted.a && given.d == wanted.d) || base_distance(s, Entity{given.a, given.d}, Entity{wanted.a, wanted.d}, 0) > 0;
+    }
+    if (!gives) return Giver::Untold;
+    if (s->makers_judged) {
+        ++s->copied_cut;  // (its own move constructor takes a "cls&&" too: not told of that one)
+        return Giver::Untold;
+    }
+    s->makers_judged = true;
+    const OverloadResult made = resolve_constructor(s, cls, &arg, 1, true, false);
+    s->makers_judged = false;
+    if (made.kind != Overload::Chosen) return made.why == kWhyAmbiguous && made.surely_ambiguous ? Giver::Several : Giver::Untold;
+    if (made.converter == 0) return Giver::Untold;
+    const QualType target = conversion_target(s, made.converter, made.converter_inst);
+    return target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::LValueRef ? Giver::One : Giver::Untold;
+}
+
 Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextual, u32 depth) {
     if (arg.address_set == kUnsettledSet) return conv_of(Rank::Exact);
     if (arg.address_set == kFunctionSet) {
@@ -2101,6 +2130,9 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
             return given;
         }
         Rank by_constructor = constructor_conversion(s, arg, tt, depth);
+        const Giver maker = by_constructor == Rank::User && !contextual ? made_by_lvalue(s, arg, target & ~kQualMask) : Giver::Untold;
+        if (maker != Giver::Untold) ++s->copied_cut;  // (not so for a variable: see expr_converts)
+        if (maker == Giver::One) return conv_of(Rank::None);
         bool any = by_constructor == Rank::User;
         bool unknown = by_constructor == Rank::Unknown;
         u32 pick_fn = 0;
@@ -2117,7 +2149,7 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
             const QualType gives = part != 0 ? conversion_target(s, part, inst) : 0;
             if (gives != 0 && !is_unresolved(s, gives) && canonical_type(s, gives).kind == TypeKind::LValueRef) return conv_of(Rank::None);
         }
-        if (made.rank == Rank::User && pick_fn == ~0u) made.user_several = true;
+        if (made.rank == Rank::User && (pick_fn == ~0u || maker == Giver::Several)) made.user_several = true;
         made.is_ref = true;
         made.rref = true;
         made.ref_quals = static_cast<u8>(tq);
@@ -7127,7 +7159,12 @@ int converts_by_function(Sema* s, QualType cls, QualType to) {
 }
 
 int expr_converts(Sema* s, const Expr& value, QualType to) {
+    // (What a "T&&" is bound to, once it is known that it is, no conversion function that returns an lvalue reference makes, [over.match.ref]:
+    // that one does not bar the constructors here.)
+    const bool judged = s->makers_judged;
+    s->makers_judged = true;
     Conv c = convert_argument(s, value, to);
+    s->makers_judged = judged;
     // (An rvalue reference that is bound, not an overload that is compared: see value_conversion_after.)
     if (c.rank == Rank::None && value.type != 0 && !value.is_list && canonical_type(s, to).kind == TypeKind::RValueRef && canonical_type(s, value.type).kind == TypeKind::Record) {
         u32 fn = 0;

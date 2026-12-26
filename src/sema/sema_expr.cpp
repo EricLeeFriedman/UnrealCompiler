@@ -11529,7 +11529,12 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     OverloadResult r = {};
     if (set_n == 0) {
         const u32 pointers_before = s->numbers_to_pointers;
+        // ("(f)(x)" of the one function of that name calls it with no overload choice, whose rule for a "T&&" is then not asked.)
+        const u32 earlier = callee.kind == NodeKind::Paren ? p->decls.data[found].prev_named : 0;
+        const bool chooses = s->makers_judged;
+        s->makers_judged = chooses || (callee.kind == NodeKind::Paren && (earlier == 0 || p->decls.data[earlier].scope != p->decls.data[found].scope));
         r = resolve_now();
+        s->makers_judged = chooses;
         if (r.kind == Overload::None || s->numbers_to_pointers != pointers_before) {
             // (With what is a null pointer constant by its value taken as one.)
             bool nulls = false;

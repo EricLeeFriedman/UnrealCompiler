@@ -20,8 +20,6 @@ L0:
   %v30 = alloca ptr, align 8
   %v29 = alloca ptr, align 8
   %v37 = alloca ptr, align 8
-  %v38 = alloca ptr, align 8
-  %v39 = alloca ptr, align 8
   %v32 = alloca i32, align 4
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   %r0 = load ptr, ptr %c0, align 8
@@ -32,12 +30,6 @@ L0:
   %c2 = getelementptr inbounds i8, ptr %closure, i64 16
   %r2 = load ptr, ptr %c2, align 8
   store ptr %r2, ptr %v37, align 8
-  %c3 = getelementptr inbounds i8, ptr %closure, i64 24
-  %r3 = load ptr, ptr %c3, align 8
-  store ptr %r3, ptr %v38, align 8
-  %c4 = getelementptr inbounds i8, ptr %closure, i64 32
-  %r4 = load ptr, ptr %c4, align 8
-  store ptr %r4, ptr %v39, align 8
   %t0 = load ptr, ptr %v37, align 8
   %t1 = load i32, ptr %t0, align 4
   store i32 %t1, ptr %v32, align 4
@@ -61,9 +53,7 @@ define internal void @"lambda.1"(ptr %closure) {
 L0:
   %v30 = alloca ptr, align 8
   %v29 = alloca ptr, align 8
-  %v37 = alloca ptr, align 8
   %v38 = alloca ptr, align 8
-  %v39 = alloca ptr, align 8
   %v32 = alloca i64, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   %r0 = load ptr, ptr %c0, align 8
@@ -73,13 +63,7 @@ L0:
   store ptr %r1, ptr %v29, align 8
   %c2 = getelementptr inbounds i8, ptr %closure, i64 16
   %r2 = load ptr, ptr %c2, align 8
-  store ptr %r2, ptr %v37, align 8
-  %c3 = getelementptr inbounds i8, ptr %closure, i64 24
-  %r3 = load ptr, ptr %c3, align 8
-  store ptr %r3, ptr %v38, align 8
-  %c4 = getelementptr inbounds i8, ptr %closure, i64 32
-  %r4 = load ptr, ptr %c4, align 8
-  store ptr %r4, ptr %v39, align 8
+  store ptr %r2, ptr %v38, align 8
   %t0 = load ptr, ptr %v38, align 8
   %t1 = load i64, ptr %t0, align 8
   store i64 %t1, ptr %v32, align 8
@@ -104,8 +88,6 @@ define internal void @"lambda.2"(ptr %closure) {
 L0:
   %v30 = alloca ptr, align 8
   %v29 = alloca ptr, align 8
-  %v37 = alloca ptr, align 8
-  %v38 = alloca ptr, align 8
   %v39 = alloca ptr, align 8
   %v32 = alloca i16, align 2
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
@@ -116,13 +98,7 @@ L0:
   store ptr %r1, ptr %v29, align 8
   %c2 = getelementptr inbounds i8, ptr %closure, i64 16
   %r2 = load ptr, ptr %c2, align 8
-  store ptr %r2, ptr %v37, align 8
-  %c3 = getelementptr inbounds i8, ptr %closure, i64 24
-  %r3 = load ptr, ptr %c3, align 8
-  store ptr %r3, ptr %v38, align 8
-  %c4 = getelementptr inbounds i8, ptr %closure, i64 32
-  %r4 = load ptr, ptr %c4, align 8
-  store ptr %r4, ptr %v39, align 8
+  store ptr %r2, ptr %v39, align 8
   %t0 = load ptr, ptr %v39, align 8
   %t1 = load i16, ptr %t0, align 2
   store i16 %t1, ptr %v32, align 2
@@ -145,9 +121,9 @@ L0:
 
 define linkonce_odr dso_local i32 @"??$Sum@HAEA_JAEAF@@YAHH$$QEAHAEA_JAEAF@Z"(i32 %a0, ptr %a1, ptr %a2, ptr %a3) comdat {
 L0:
-  %m0 = alloca [40 x i8], align 8
-  %m1 = alloca [40 x i8], align 8
-  %m2 = alloca [40 x i8], align 8
+  %m0 = alloca [24 x i8], align 8
+  %m1 = alloca [24 x i8], align 8
+  %m2 = alloca [24 x i8], align 8
   %v25 = alloca i32, align 4
   %v37 = alloca ptr, align 8
   %v38 = alloca ptr, align 8
@@ -167,41 +143,23 @@ L0:
   %t2 = getelementptr inbounds i8, ptr %m0, i64 16
   %t3 = load ptr, ptr %v37, align 8
   store ptr %t3, ptr %t2, align 8
-  %t4 = getelementptr inbounds i8, ptr %m0, i64 24
-  %t5 = load ptr, ptr %v38, align 8
-  store ptr %t5, ptr %t4, align 8
-  %t6 = getelementptr inbounds i8, ptr %m0, i64 32
-  %t7 = load ptr, ptr %v39, align 8
-  store ptr %t7, ptr %t6, align 8
   call void @"lambda.0"(ptr %m0)
   store ptr %v30, ptr %m1, align 8
-  %t8 = getelementptr inbounds i8, ptr %m1, i64 8
-  store ptr %v29, ptr %t8, align 8
-  %t9 = getelementptr inbounds i8, ptr %m1, i64 16
-  %t10 = load ptr, ptr %v37, align 8
-  store ptr %t10, ptr %t9, align 8
-  %t11 = getelementptr inbounds i8, ptr %m1, i64 24
-  %t12 = load ptr, ptr %v38, align 8
-  store ptr %t12, ptr %t11, align 8
-  %t13 = getelementptr inbounds i8, ptr %m1, i64 32
-  %t14 = load ptr, ptr %v39, align 8
-  store ptr %t14, ptr %t13, align 8
+  %t4 = getelementptr inbounds i8, ptr %m1, i64 8
+  store ptr %v29, ptr %t4, align 8
+  %t5 = getelementptr inbounds i8, ptr %m1, i64 16
+  %t6 = load ptr, ptr %v38, align 8
+  store ptr %t6, ptr %t5, align 8
   call void @"lambda.1"(ptr %m1)
   store ptr %v30, ptr %m2, align 8
-  %t15 = getelementptr inbounds i8, ptr %m2, i64 8
-  store ptr %v29, ptr %t15, align 8
-  %t16 = getelementptr inbounds i8, ptr %m2, i64 16
-  %t17 = load ptr, ptr %v37, align 8
-  store ptr %t17, ptr %t16, align 8
-  %t18 = getelementptr inbounds i8, ptr %m2, i64 24
-  %t19 = load ptr, ptr %v38, align 8
-  store ptr %t19, ptr %t18, align 8
-  %t20 = getelementptr inbounds i8, ptr %m2, i64 32
-  %t21 = load ptr, ptr %v39, align 8
-  store ptr %t21, ptr %t20, align 8
+  %t7 = getelementptr inbounds i8, ptr %m2, i64 8
+  store ptr %v29, ptr %t7, align 8
+  %t8 = getelementptr inbounds i8, ptr %m2, i64 16
+  %t9 = load ptr, ptr %v39, align 8
+  store ptr %t9, ptr %t8, align 8
   call void @"lambda.2"(ptr %m2)
-  %t22 = load i32, ptr %v29, align 4
-  ret i32 %t22
+  %t10 = load i32, ptr %v29, align 4
+  ret i32 %t10
 }
 
 $"??$Sum@HAEA_JAEAF@@YAHH$$QEAHAEA_JAEAF@Z" = comdat any

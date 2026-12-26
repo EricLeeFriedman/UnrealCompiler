@@ -695,6 +695,7 @@ struct Emit {
     u32 scanned[kMaxLambdaDepth];  // while a lambda's captures are looked for: the lambdas inside it whose bodies are gone through
     u32 scanned_count;
     u32 capture_named;             // the token that names what is captured
+    u32 capture_element;           // of the lambda whose captures are looked for, written in "pattern...": the element it is for, + 1
     u32 this_named;                // the token where names_this found the first use of "this"
     bool scans_dependent;          // (and what is gone through depends on an "auto" parameter of one of them)
     const ClosureCall* closure;  // set for one call: it is of a closure, not of a declared function
@@ -2518,8 +2519,8 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
     if (to.kind == kPointer) {
         if (from.kind == kPointer) return v.text;
         if (from.kind == kInt && str_eq(v.text, str_lit("0"))) return str_lit("null");  // a null pointer constant
-        // ("RetT(false)" of a pointer type, OpenVDB's ValueAccessor: the number the bool is.)
-        if (from.kind == kBool && is_explicit && str_eq(v.text, str_lit("false"))) return str_lit("null");
+        // ("RetT(false)" of a pointer type, OpenVDB's ValueAccessor: the number the bool is. It is a null pointer constant too.)
+        if (from.kind == kBool && str_eq(v.text, str_lit("false"))) return str_lit("null");
         // (C converts an integer to a pointer without a cast too, which clang only warns about.)
         if ((from.kind != kInt && from.kind != kBool) || (!is_explicit && !e->s->p->lang_c)) {
             fail(e, "a conversion to a pointer");
@@ -5827,6 +5828,7 @@ Val operator_call(Emit* e, u32 node);
 void prepare_lambdas(Emit* e, u32 node, u32 depth, bool functions = false);
 bool closures_wanted(Emit* e, QualType type);
 Val conditional_made(Emit* e, u32 node, Str into);
+Val referent_for(Emit* e, Val v, QualType reference, bool direct = false);
 void list_constructed(Emit* e, QualType type, const OverloadResult& r, const u32* nodes, u32 count, Str to);
 static bool inherited_into(Emit* e, QualType type, const OverloadResult& r, const u32* args, u32 argc, bool braced, Str to);
 // The value of `node` as a variable, member or parameter of type `target` is given it. `direct`: in "x(a)" or "x{a}", where an
@@ -11213,7 +11215,7 @@ Val binary_expr(Emit* e, u32 node) {
     return v;
 }
 
-static Val changed_place(Emit* e, u32 node);
+static Val changed_place(Emit* e, u32 node, Tok op, u32 other);
 
 Tok compound_operator(Tok op) {
     switch (op) {
@@ -11631,8 +11633,8 @@ Val assign_expr(Emit* e, u32 node) {
             return left;
         }
     }
-    Val right = op == Tok::Equal ? rvalue_for(e, n.last, body_expr(&e->typer, n.first).type) : rvalue(e, n.last);
-    Val left = op == Tok::Equal ? expr(e, n.first) : changed_place(e, n.first);
+    Val right = op == Tok::Equal ? rvalue_for(e, n.last, body_expr(&e->typer, n.first).type) : is_object(e, n.last) ? pointer_operand(e, op, n.last, n.first, false) : rvalue(e, n.last);
+    Val left = op == Tok::Equal ? expr(e, n.first) : changed_place(e, n.first, op, n.last);
     if (e->why != nullptr) return Val{};
     if (!left.is_lvalue || left.scalar.kind == kNone) return fail(e, "an assignment to this");
     Val value = {};
@@ -11661,7 +11663,7 @@ Val assign_expr(Emit* e, u32 node) {
 
 // ++ and --, before or after: the new value is stored, and `*old` is the value before.
 Val increment(Emit* e, u32 operand, bool up, Val* old) {
-    Val left = changed_place(e, operand);
+    Val left = changed_place(e, operand, up ? Tok::PlusPlus : Tok::MinusMinus, 0);
     if (e->why != nullptr) return Val{};
     if (!left.is_lvalue) return fail(e, "an increment of this");
     if (left.bit_width == 0 && is_atomic(e, left)) {
@@ -11873,7 +11875,7 @@ Val unary_expr(Emit* e, u32 node) {
         case Tok::Plus:
         case Tok::Minus:
         case Tok::Tilde: {
-            Val operand = rvalue(e, n.first);
+            Val operand = rvalue(e, n.first, is_object(e, n.first) ? operand_wanted(s, op, body_expr(&e->typer, n.first), Expr{}, true) : OperandWanted{});
             if (e->why != nullptr) return Val{};
             if (op == Tok::Plus && operand.scalar.kind == kPointer && v.scalar.kind == kPointer) {
                 // "+p", and "+a" of an array, which is its first element's address.
@@ -12480,7 +12482,15 @@ Val conditional_made(Emit* e, u32 node, Str into) {
                 const Type to = canonical_type(s, typed.type);
                 if (to.kind != TypeKind::Record || !is_base_of(s, Entity{to.a, to.d}, Entity{operand_class.a, operand_class.d}, &derived, &why, 0) || !derived) {
                     // (An operand of another class, "c ? proxy : value": what its conversion function returns a reference to.)
-                    values[i] = converted_for_reference(e, operands[i], typed.type, typed.category == kXvalue, false);
+                    if (sc.kind != kNone) {
+                        Val object = with_address(e, expr(e, operands[i]));
+                        if (e->why != nullptr) return Val{};
+                        object.rvalue = operand_type.category != kLvalue;
+                        const Val referred = referent_for(e, object, type_reference(s, typed.type, typed.category == kXvalue));
+                        values[i] = referred.is_lvalue ? referred.text : Str{};
+                    } else {
+                        values[i] = converted_for_reference(e, operands[i], typed.type, typed.category == kXvalue, false);
+                    }
                     if (e->why != nullptr) return Val{};
                     if (values[i].len == 0) return fail(e, "a conditional of lvalues of two classes, one converted by a conversion function");
                     ensure_block(e);
@@ -12801,7 +12811,7 @@ static bool lambda_for_pointer(Emit* e, u32 node, QualType referred) {
 // returns refers to ("operator double&()"), or else the value it returns ("operator double()"
 // for a "const double&", [dcl.init.ref]/5.4.1), again for a temporary.
 // (`direct`: a cast to it, which explicit conversion functions make too.)
-Val referent_for(Emit* e, Val v, QualType reference, bool direct = false) {
+Val referent_for(Emit* e, Val v, QualType reference, bool direct) {
     Sema* s = e->s;
     if (e->why != nullptr) return Val{};
     const QualType referred = canonical_type(s, reference).a;
@@ -12838,13 +12848,14 @@ Val referent_for(Emit* e, Val v, QualType reference, bool direct = false) {
     return through_conversion_to(e, v, to, v.rvalue, direct);
 }
 
-// What "++x" or "x += y" changes: the operand `node`, or for an object of a class what its conversion function to a reference gives.
-static Val changed_place(Emit* e, u32 node) {
+// What `op`, "++x" or "x += y" (`other`: the node of y, or 0), changes: the operand `node`, or for an object of a class what its conversion function to a reference gives.
+static Val changed_place(Emit* e, u32 node, Tok op, u32 other) {
     Sema* s = e->s;
     Val v = expr(e, node);
     if (e->why != nullptr || !v.is_lvalue || v.scalar.kind != kNone || v.type == 0 || canonical_type(s, v.type).kind != TypeKind::Record) return v;
     u32 inst = 0;
-    OperandWanted wanted = {};
+    const Expr beside = other != 0 ? body_expr(&e->typer, other) : Expr{};
+    OperandWanted wanted = operand_wanted(s, op, body_expr(&e->typer, node), beside, true);
     wanted.place = true;
     const u32 fn = class_operand_function(s, object_as(e, node, v), false, &inst, wanted);
     const QualType returned = fn != 0 ? conversion_target(s, fn, inst) : 0;
@@ -27830,6 +27841,12 @@ void statement_inner(Emit* e, u32 node) {
                 if (e->why != nullptr) return;
                 // (A function, "F& pick() { return c ? f : g; }": its address, the value its name is.)
                 if (!object.is_lvalue && object.scalar.kind == kPointer && canonical_type(s, canonical_type(s, e->result).a).kind == TypeKind::Function) object.is_lvalue = true;
+                if (object.is_lvalue && object.scalar.kind == kNone && object.type != 0 && canonical_type(s, object.type).kind == TypeKind::Record) {
+                    // (An object of a class: what its conversion function to a number or a pointer gives.)
+                    object.rvalue = body_expr(&e->typer, returned).category != kLvalue;
+                    object = referent_for(e, object, e->result);
+                    if (e->why != nullptr) return;
+                }
                 Str bound = {};
                 if (!object.is_lvalue && object.scalar.kind != kNone && object.scalar.kind != kVoid) {
                     // A number or pointer that is made by a conversion, "const int* const& f() { return ptr; }" for an "int*": the
@@ -30468,7 +30485,9 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
                 if (e->m->captures.data[i].decl == decl) return;
             }
             bool by_ref = body_capture_mode(s, lambda, d.name) == 2;
+            // (A lambda that is itself expanded, "g([&a]{ return a; }...)", captures its own element alone.)
             for (u32 k = 0; k < (bound ? bound_count : e->pack_count); ++k) {
+                if (e->capture_element != 0 && k + 1 != e->capture_element) continue;
                 QualType type = s->type_lists.data[(bound ? bound_types : e->pack_type_at) + k];
                 if (type == 0 || is_unresolved(s, type)) {
                     fail(e, "a lambda that captures a variable with no type");
@@ -30876,9 +30895,19 @@ i32 lambda_info(Emit* e, u32 lambda) {
     info.inst = inst;
     info.bind = bind;
     info.first_capture = m->captures.count;
+    const u32 outer_element = e->capture_element;
+    e->capture_element = 0;
+    if (bind != 0 && s->closure_bind_list.data[bind - 1].pack_at != 0) {
+        // (Not where it expands a pack inside itself, "f(a...)": what that names is captured whole.)
+        const u32 end = skip_group(s, p->nodes.data[ln.last].tok, p->toks.count);
+        bool expands = false;
+        for (u32 at = ln.tok; at < end && !expands; ++at) expands = tok_is(s, at, Tok::Ellipsis);
+        if (!expands) e->capture_element = s->closure_bind_list.data[bind - 1].pack_at;
+    }
     list_captures(e, lambda, lambda, info.first_capture, 0);
     const u32 listed = m->captures.count - info.first_capture;
     find_captures(e, lambda, ln.last, info.first_capture, 0);
+    e->capture_element = outer_element;
     if (e->why != nullptr) return -1;
     info.capture_count = m->captures.count - info.first_capture;
     info.align = 1;
@@ -32062,7 +32091,10 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         // (The other packs it captures, their slots after the first's.)
         for (u32 i = 0, slots = info.pack_count; i < info.capture_count && e->why == nullptr; ++i) {
             const Capture& c = m->captures.data[info.first_capture + i];
-            if (c.element != 1 || c.decl == info.pack_param || info.pack_param == 0) continue;
+            if (c.element == 0 || c.decl == info.pack_param || info.pack_param == 0) continue;
+            bool registered = false;
+            for (u32 h = 0; h < e->held_packs; ++h) registered = registered || e->held[h].param == c.decl;
+            if (registered) continue;
             if (e->held_packs == 3) {
                 fail(e, "a lambda that captures this many parameter packs");
                 break;
@@ -32074,6 +32106,11 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             for (u32 k = i; k < info.capture_count; ++k) {
                 const Capture& other = m->captures.data[info.first_capture + k];
                 if (other.element == 0 || other.decl != c.decl) continue;
+                // (By element: an expanded lambda captures one alone.)
+                while (held.count + 1 < other.element) {
+                    s->type_lists.push(0);
+                    ++held.count;
+                }
                 s->type_lists.push(other.type);
                 ++held.count;
             }

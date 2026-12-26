@@ -1,0 +1,96 @@
+// Casts that drop const, or add it below a level that is not const, at any level of a pointer.
+struct A { int v; };
+struct Abstract { virtual void f() = 0; };
+struct Any { template <class T> operator T() const; };
+template <class T> T&& make();
+template <class T, class F> concept Reads = requires(F f) { reinterpret_cast<T>(f); };
+template <class T, class F> concept Statically = requires(F f) { static_cast<T>(f); };
+template <class T, class F> concept OfRvalue = requires { static_cast<T>(make<F>()); };
+template <class T, class F> concept Any_cast = requires(F f) { (T)f; };
+typedef int A::*Member;
+typedef const int A::*ConstMember;
+typedef A* const Const[3];
+typedef const A* const Deep[3];
+typedef A* Plain[3];
+
+int answers0() {
+    int n = 0;
+    n = n * 2 + int(Reads<A*&, const A*>);
+    n = n * 2 + int(Statically<A*&, const A*>);
+    n = n * 2 + int(OfRvalue<A*&, const A*>);
+    n = n * 2 + int(Any_cast<A*&, const A*>);
+    n = n * 2 + int(Reads<const A*&, A*>);
+    n = n * 2 + int(Statically<const A*&, A*>);
+    n = n * 2 + int(OfRvalue<const A*&, A*>);
+    n = n * 2 + int(Any_cast<const A*&, A*>);
+    n = n * 2 + int(Reads<const A* const&, A*>);
+    n = n * 2 + int(Statically<const A* const&, A*>);
+    n = n * 2 + int(OfRvalue<const A* const&, A*>);
+    n = n * 2 + int(Any_cast<const A* const&, A*>);
+    n = n * 2 + int(Reads<int*&, const A*>);
+    n = n * 2 + int(Statically<int*&, const A*>);
+    n = n * 2 + int(OfRvalue<int*&, const A*>);
+    n = n * 2 + int(Any_cast<int*&, const A*>);
+    n = n * 2 + int(Reads<A*&, A*>);
+    n = n * 2 + int(Statically<A*&, A*>);
+    n = n * 2 + int(OfRvalue<A*&, A*>);
+    n = n * 2 + int(Any_cast<A*&, A*>);
+    n = n * 2 + int(Reads<int**&, A* const*>);
+    n = n * 2 + int(Statically<int**&, A* const*>);
+    n = n * 2 + int(OfRvalue<int**&, A* const*>);
+    n = n * 2 + int(Any_cast<int**&, A* const*>);
+    return n;
+}
+
+int answers1() {
+    int n = 0;
+    n = n * 2 + int(Reads<const int**, int**>);
+    n = n * 2 + int(Statically<const int**, int**>);
+    n = n * 2 + int(OfRvalue<const int**, int**>);
+    n = n * 2 + int(Any_cast<const int**, int**>);
+    n = n * 2 + int(Reads<const int* const*, int**>);
+    n = n * 2 + int(Statically<const int* const*, int**>);
+    n = n * 2 + int(OfRvalue<const int* const*, int**>);
+    n = n * 2 + int(Any_cast<const int* const*, int**>);
+    n = n * 2 + int(Reads<int**, const int**>);
+    n = n * 2 + int(Statically<int**, const int**>);
+    n = n * 2 + int(OfRvalue<int**, const int**>);
+    n = n * 2 + int(Any_cast<int**, const int**>);
+    n = n * 2 + int(Reads<Member&, const A*>);
+    n = n * 2 + int(Statically<Member&, const A*>);
+    n = n * 2 + int(OfRvalue<Member&, const A*>);
+    n = n * 2 + int(Any_cast<Member&, const A*>);
+    n = n * 2 + int(Reads<ConstMember&, A*>);
+    n = n * 2 + int(Statically<ConstMember&, A*>);
+    n = n * 2 + int(OfRvalue<ConstMember&, A*>);
+    n = n * 2 + int(Any_cast<ConstMember&, A*>);
+    n = n * 2 + int(Reads<A* const* const&, int**>);
+    n = n * 2 + int(Statically<A* const* const&, int**>);
+    n = n * 2 + int(OfRvalue<A* const* const&, int**>);
+    n = n * 2 + int(Any_cast<A* const* const&, int**>);
+    return n;
+}
+
+int answers2() {
+    int n = 0;
+    n = n * 2 + int(Reads<const A*&&, A*>);
+    n = n * 2 + int(Statically<const A*&&, A*>);
+    n = n * 2 + int(OfRvalue<const A*&&, A*>);
+    n = n * 2 + int(Any_cast<const A*&&, A*>);
+    n = n * 2 + int(__is_constructible(Deep&, Const&));
+    n = n * 2 + int(__is_constructible(Deep&, Plain&));
+    n = n * 2 + int(__is_constructible(Deep&, Const));
+    n = n * 2 + int(__is_constructible(Deep&&, Const));
+    n = n * 2 + int(__is_convertible_to(Const&, Deep&));
+    n = n * 2 + int(__is_convertible_to(const char (*)[3], void*));
+    n = n * 2 + int(__is_convertible_to(char (*)[3], void*));
+    n = n * 2 + int(__is_convertible_to(int* const, const int*&&));
+    n = n * 2 + int(__is_convertible_to(int*, const int*&&));
+    n = n * 2 + int(__is_convertible_to(Member*, const int A::* const*));
+    n = n * 2 + int(__is_convertible_to(Member*, const int A::**));
+    n = n * 2 + int(Any_cast<Abstract, Any>);
+    n = n * 2 + int(Statically<const Abstract&, Any>);
+    return n;
+}
+
+int run() { return answers0() ^ answers1() ^ answers2(); }

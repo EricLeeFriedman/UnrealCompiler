@@ -1,0 +1,32 @@
+// "x + int()", "x == (1 - 1)" and "x += zero" in a function template, of a class whose operators take a pointer: a constant of value 0 is a
+// null pointer there as it is outside of a template.
+struct Text {
+    int seen;
+    int operator+(const char* p) const { return p == nullptr ? seen + 1 : 0; }
+    bool operator==(const char* p) const { return p == nullptr; }
+    Text& operator+=(const char* p) { seen += p == nullptr ? 10 : 0; return *this; }
+};
+int operator-(const Text& t, const char* p) { return p == nullptr ? t.seen + 2 : 0; }
+
+template <class T>
+int in_template(T) {
+    Text s = {5};
+    const int z = 0;
+    int r = s + int();
+    r = r * 10 + (s + (1 - 1));
+    r = r * 10 + (s - z);
+    r = r * 10 + (s == int()) + (int() == s) + (s == z);
+    s += z;
+    s += int();
+    return r * 100 + s.seen;
+}
+
+int outside() {
+    Text s = {5};
+    const int z = 0;
+    s += z;
+    s += int();
+    return s.seen * 10 + (s == z);
+}
+
+int run() { return (in_template(1) != 667325) * 2 + (outside() != 251); }

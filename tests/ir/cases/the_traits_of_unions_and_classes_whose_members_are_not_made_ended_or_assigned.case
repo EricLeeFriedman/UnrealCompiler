@@ -1,0 +1,228 @@
+// The traits of classes that hold what is not ended, made or assigned in the plain way.
+struct Ended { ~Ended(); };
+struct Assigned { Assigned& operator=(const Assigned&); };
+struct Fixed { const int c; };
+struct Moved { Moved(Moved&&); };
+struct Hidden { protected: Hidden() = default; };
+struct Uncopied { Uncopied(const Uncopied&) = delete; Uncopied() = default; };
+struct Unassigned { Unassigned(int); private: Unassigned& operator=(const Unassigned&); };
+union U1 { const int a; Ended b; };
+union U2 { Ended a; int b; };
+union U3 { const int a; int b; };
+union U4 { Fixed a; Ended b; };
+union U5 { Assigned a; Ended b; };
+union U6 { Moved m; U6(U6&&) = default; };
+union U7 { Hidden h; int i = 1; };
+union U8 { volatile int i; Uncopied j; };
+struct Holds { U1 u; };
+struct Whole { int a; Fixed b; };
+struct Refers { int a; int& r; };
+struct Late { int a; Ended e[2]; };
+struct Empty {};
+struct Virtual : virtual Empty { int n = 0; };
+struct FromInt { Uncopied m; int k; FromInt(int); };
+struct Private { Unassigned m; Private(int); };
+struct Reference { int& r; Reference(int); Reference& operator=(Reference&&) = default; };
+struct Abstract { virtual void f() = 0; };
+struct Any { template <class T> operator T() const; };
+
+int answers0() {
+    int n = 0;
+    n = n * 2 + int(__is_constructible(U1));
+    n = n * 2 + int(__is_constructible(U1, U1&&));
+    n = n * 2 + int(__is_constructible(U1, const U1&));
+    n = n * 2 + int(__is_constructible(U1, int));
+    n = n * 2 + int(__is_assignable(U1&, U1&&));
+    n = n * 2 + int(__is_assignable(U1&, const U1&));
+    n = n * 2 + int(__is_assignable(U1&, int));
+    n = n * 2 + int(__is_destructible(U1));
+    n = n * 2 + int(__is_literal_type(U1));
+    n = n * 2 + int(__is_trivially_copyable(U1));
+    n = n * 2 + int(__is_constructible(U2));
+    n = n * 2 + int(__is_constructible(U2, U2&&));
+    n = n * 2 + int(__is_constructible(U2, const U2&));
+    n = n * 2 + int(__is_constructible(U2, int));
+    n = n * 2 + int(__is_assignable(U2&, U2&&));
+    n = n * 2 + int(__is_assignable(U2&, const U2&));
+    n = n * 2 + int(__is_assignable(U2&, int));
+    n = n * 2 + int(__is_destructible(U2));
+    n = n * 2 + int(__is_literal_type(U2));
+    n = n * 2 + int(__is_trivially_copyable(U2));
+    n = n * 2 + int(__is_constructible(U3));
+    n = n * 2 + int(__is_constructible(U3, U3&&));
+    n = n * 2 + int(__is_constructible(U3, const U3&));
+    n = n * 2 + int(__is_constructible(U3, int));
+    return n;
+}
+
+int answers1() {
+    int n = 0;
+    n = n * 2 + int(__is_assignable(U3&, U3&&));
+    n = n * 2 + int(__is_assignable(U3&, const U3&));
+    n = n * 2 + int(__is_assignable(U3&, int));
+    n = n * 2 + int(__is_destructible(U3));
+    n = n * 2 + int(__is_literal_type(U3));
+    n = n * 2 + int(__is_trivially_copyable(U3));
+    n = n * 2 + int(__is_constructible(U4));
+    n = n * 2 + int(__is_constructible(U4, U4&&));
+    n = n * 2 + int(__is_constructible(U4, const U4&));
+    n = n * 2 + int(__is_constructible(U4, int));
+    n = n * 2 + int(__is_assignable(U4&, U4&&));
+    n = n * 2 + int(__is_assignable(U4&, const U4&));
+    n = n * 2 + int(__is_assignable(U4&, int));
+    n = n * 2 + int(__is_destructible(U4));
+    n = n * 2 + int(__is_literal_type(U4));
+    n = n * 2 + int(__is_trivially_copyable(U4));
+    n = n * 2 + int(__is_constructible(U5));
+    n = n * 2 + int(__is_constructible(U5, U5&&));
+    n = n * 2 + int(__is_constructible(U5, const U5&));
+    n = n * 2 + int(__is_constructible(U5, int));
+    n = n * 2 + int(__is_assignable(U5&, U5&&));
+    n = n * 2 + int(__is_assignable(U5&, const U5&));
+    n = n * 2 + int(__is_assignable(U5&, int));
+    n = n * 2 + int(__is_destructible(U5));
+    return n;
+}
+
+int answers2() {
+    int n = 0;
+    n = n * 2 + int(__is_literal_type(U5));
+    n = n * 2 + int(__is_trivially_copyable(U5));
+    n = n * 2 + int(__is_constructible(U6));
+    n = n * 2 + int(__is_constructible(U6, U6&&));
+    n = n * 2 + int(__is_constructible(U6, const U6&));
+    n = n * 2 + int(__is_constructible(U6, int));
+    n = n * 2 + int(__is_assignable(U6&, U6&&));
+    n = n * 2 + int(__is_assignable(U6&, const U6&));
+    n = n * 2 + int(__is_assignable(U6&, int));
+    n = n * 2 + int(__is_destructible(U6));
+    n = n * 2 + int(__is_literal_type(U6));
+    n = n * 2 + int(__is_trivially_copyable(U6));
+    n = n * 2 + int(__is_constructible(U7));
+    n = n * 2 + int(__is_constructible(U7, U7&&));
+    n = n * 2 + int(__is_constructible(U7, const U7&));
+    n = n * 2 + int(__is_constructible(U7, int));
+    n = n * 2 + int(__is_assignable(U7&, U7&&));
+    n = n * 2 + int(__is_assignable(U7&, const U7&));
+    n = n * 2 + int(__is_assignable(U7&, int));
+    n = n * 2 + int(__is_destructible(U7));
+    n = n * 2 + int(__is_literal_type(U7));
+    n = n * 2 + int(__is_trivially_copyable(U7));
+    n = n * 2 + int(__is_constructible(U8));
+    n = n * 2 + int(__is_constructible(U8, U8&&));
+    return n;
+}
+
+int answers3() {
+    int n = 0;
+    n = n * 2 + int(__is_constructible(U8, const U8&));
+    n = n * 2 + int(__is_constructible(U8, int));
+    n = n * 2 + int(__is_assignable(U8&, U8&&));
+    n = n * 2 + int(__is_assignable(U8&, const U8&));
+    n = n * 2 + int(__is_assignable(U8&, int));
+    n = n * 2 + int(__is_destructible(U8));
+    n = n * 2 + int(__is_literal_type(U8));
+    n = n * 2 + int(__is_trivially_copyable(U8));
+    n = n * 2 + int(__is_constructible(Holds));
+    n = n * 2 + int(__is_constructible(Holds, Holds&&));
+    n = n * 2 + int(__is_constructible(Holds, const Holds&));
+    n = n * 2 + int(__is_constructible(Holds, int));
+    n = n * 2 + int(__is_assignable(Holds&, Holds&&));
+    n = n * 2 + int(__is_assignable(Holds&, const Holds&));
+    n = n * 2 + int(__is_assignable(Holds&, int));
+    n = n * 2 + int(__is_destructible(Holds));
+    n = n * 2 + int(__is_literal_type(Holds));
+    n = n * 2 + int(__is_trivially_copyable(Holds));
+    n = n * 2 + int(__is_constructible(Whole));
+    n = n * 2 + int(__is_constructible(Whole, Whole&&));
+    n = n * 2 + int(__is_constructible(Whole, const Whole&));
+    n = n * 2 + int(__is_constructible(Whole, int));
+    n = n * 2 + int(__is_assignable(Whole&, Whole&&));
+    n = n * 2 + int(__is_assignable(Whole&, const Whole&));
+    return n;
+}
+
+int answers4() {
+    int n = 0;
+    n = n * 2 + int(__is_assignable(Whole&, int));
+    n = n * 2 + int(__is_destructible(Whole));
+    n = n * 2 + int(__is_literal_type(Whole));
+    n = n * 2 + int(__is_trivially_copyable(Whole));
+    n = n * 2 + int(__is_constructible(Refers));
+    n = n * 2 + int(__is_constructible(Refers, Refers&&));
+    n = n * 2 + int(__is_constructible(Refers, const Refers&));
+    n = n * 2 + int(__is_constructible(Refers, int));
+    n = n * 2 + int(__is_assignable(Refers&, Refers&&));
+    n = n * 2 + int(__is_assignable(Refers&, const Refers&));
+    n = n * 2 + int(__is_assignable(Refers&, int));
+    n = n * 2 + int(__is_destructible(Refers));
+    n = n * 2 + int(__is_literal_type(Refers));
+    n = n * 2 + int(__is_trivially_copyable(Refers));
+    n = n * 2 + int(__is_constructible(Late));
+    n = n * 2 + int(__is_constructible(Late, Late&&));
+    n = n * 2 + int(__is_constructible(Late, const Late&));
+    n = n * 2 + int(__is_constructible(Late, int));
+    n = n * 2 + int(__is_assignable(Late&, Late&&));
+    n = n * 2 + int(__is_assignable(Late&, const Late&));
+    n = n * 2 + int(__is_assignable(Late&, int));
+    n = n * 2 + int(__is_destructible(Late));
+    n = n * 2 + int(__is_literal_type(Late));
+    n = n * 2 + int(__is_trivially_copyable(Late));
+    return n;
+}
+
+int answers5() {
+    int n = 0;
+    n = n * 2 + int(__is_constructible(Virtual));
+    n = n * 2 + int(__is_constructible(Virtual, Virtual&&));
+    n = n * 2 + int(__is_constructible(Virtual, const Virtual&));
+    n = n * 2 + int(__is_constructible(Virtual, int));
+    n = n * 2 + int(__is_assignable(Virtual&, Virtual&&));
+    n = n * 2 + int(__is_assignable(Virtual&, const Virtual&));
+    n = n * 2 + int(__is_assignable(Virtual&, int));
+    n = n * 2 + int(__is_destructible(Virtual));
+    n = n * 2 + int(__is_literal_type(Virtual));
+    n = n * 2 + int(__is_trivially_copyable(Virtual));
+    n = n * 2 + int(__is_constructible(FromInt));
+    n = n * 2 + int(__is_constructible(FromInt, FromInt&&));
+    n = n * 2 + int(__is_constructible(FromInt, const FromInt&));
+    n = n * 2 + int(__is_constructible(FromInt, int));
+    n = n * 2 + int(__is_assignable(FromInt&, FromInt&&));
+    n = n * 2 + int(__is_assignable(FromInt&, const FromInt&));
+    n = n * 2 + int(__is_assignable(FromInt&, int));
+    n = n * 2 + int(__is_destructible(FromInt));
+    n = n * 2 + int(__is_literal_type(FromInt));
+    n = n * 2 + int(__is_trivially_copyable(FromInt));
+    n = n * 2 + int(__is_constructible(Private));
+    n = n * 2 + int(__is_constructible(Private, Private&&));
+    n = n * 2 + int(__is_constructible(Private, const Private&));
+    n = n * 2 + int(__is_constructible(Private, int));
+    return n;
+}
+
+int answers6() {
+    int n = 0;
+    n = n * 2 + int(__is_assignable(Private&, Private&&));
+    n = n * 2 + int(__is_assignable(Private&, const Private&));
+    n = n * 2 + int(__is_assignable(Private&, int));
+    n = n * 2 + int(__is_destructible(Private));
+    n = n * 2 + int(__is_literal_type(Private));
+    n = n * 2 + int(__is_trivially_copyable(Private));
+    n = n * 2 + int(__is_constructible(Reference));
+    n = n * 2 + int(__is_constructible(Reference, Reference&&));
+    n = n * 2 + int(__is_constructible(Reference, const Reference&));
+    n = n * 2 + int(__is_constructible(Reference, int));
+    n = n * 2 + int(__is_assignable(Reference&, Reference&&));
+    n = n * 2 + int(__is_assignable(Reference&, const Reference&));
+    n = n * 2 + int(__is_assignable(Reference&, int));
+    n = n * 2 + int(__is_destructible(Reference));
+    n = n * 2 + int(__is_literal_type(Reference));
+    n = n * 2 + int(__is_trivially_copyable(Reference));
+    n = n * 2 + int(__is_convertible_to(Any, Abstract));
+    n = n * 2 + int(__has_unique_object_representations(Refers));
+    n = n * 2 + int(__is_constructible(void*[3], void*[3]));
+    n = n * 2 + int(__is_constructible(void*[3], const int (&)[3]));
+    return n;
+}
+
+int run() { return answers0() ^ answers1() ^ answers2() ^ answers3() ^ answers4() ^ answers5() ^ answers6(); }

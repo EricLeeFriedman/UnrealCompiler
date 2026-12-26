@@ -1,0 +1,18 @@
+// The size of "x + "ab"" and "p + x" where x is an object of a class: what its operator+ gives, not a pointer.
+template <int N> struct Size { char c[N]; };
+struct Joined {};
+Size<3> operator+(Joined, const char*);
+Size<5> operator+(const char*, Joined);
+struct Either {};
+Size<6> operator+(Either, char*);
+Size<7> operator+(Either, bool);
+struct Offset { operator int() const { return 1; } };
+int run() {
+    const char* p = "cd";
+    constexpr int joined = sizeof(Joined() + "ab");
+    constexpr int before = sizeof(p + Joined());
+    constexpr int either = sizeof(Either() + "ab");
+    constexpr int offset = sizeof(p + Offset());
+    constexpr int plain = sizeof("ab" + 1);
+    return joined + before * 10 + either * 100 + offset * 1000 + plain * 10000;
+}

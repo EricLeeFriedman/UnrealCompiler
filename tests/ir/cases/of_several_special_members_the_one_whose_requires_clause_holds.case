@@ -1,0 +1,89 @@
+// Special member functions of which one has a requires-clause that holds: that one is the class's, the others count for nothing.
+struct Ended { int a; Ended(); Ended(const Ended&); ~Ended(); Ended& operator=(const Ended&); };
+template <class T> concept Plain = __is_trivially_destructible(T);
+template <class T> concept Copied = Plain<T> && __is_trivially_copyable(T);
+template <class T> struct Optional {
+    constexpr Optional() {}
+    constexpr Optional(const Optional&) requires Plain<T> = default;
+    constexpr Optional(const Optional&) {}
+    constexpr ~Optional() requires Plain<T> = default;
+    constexpr ~Optional() requires(!Plain<T>) {}
+    union { T value; char none; };
+    bool set;
+};
+template <class T> struct Default { Default() requires Plain<T> = default; Default() {} T value; };
+template <class T> struct Three {
+    Three() = default;
+    Three(const Three&) requires Plain<T> {}
+    Three(const Three&) requires Copied<T> = default;
+    Three(const Three&) = delete;
+    ~Three() = delete;
+    ~Three() requires Plain<T> {}
+    ~Three() requires Copied<T> = default;
+    T value;
+};
+template <class T> struct Kept { Kept(const Kept&) requires Plain<T> = delete; Kept(const Kept&) {} T value; };
+struct From { From(const Ended&); Optional<Ended> held; };
+struct Uncopied { Uncopied(const Uncopied&) = delete; };
+struct Holds { Uncopied held; };
+template <class T> concept CopiedInParentheses = requires(T& t) { T(t); };
+
+int run() {
+    int n = 0;
+    n = n * 2 + (__is_trivially_copyable(Optional<int>));
+    n = n * 2 + (__is_destructible(Optional<int>));
+    n = n * 2 + (__is_trivially_destructible(Optional<int>));
+    n = n * 2 + (__is_constructible(Optional<int>, const Optional<int>&));
+    n = n * 2 + (__is_trivially_constructible(Optional<int>, const Optional<int>&));
+    n = n * 2 + (__is_trivially_constructible(Optional<int>));
+    n = n * 2 + (__is_trivially_copyable(Optional<Ended>));
+    n = n * 2 + (__is_destructible(Optional<Ended>));
+    n = n * 2 + (__is_trivially_destructible(Optional<Ended>));
+    n = n * 2 + (__is_constructible(Optional<Ended>, const Optional<Ended>&));
+    n = n * 2 + (__is_trivially_constructible(Optional<Ended>, const Optional<Ended>&));
+    n = n * 2 + (__is_trivially_constructible(Optional<Ended>));
+    n = n * 2 + (__is_trivially_copyable(Default<int>));
+    n = n * 2 + (__is_destructible(Default<int>));
+    n = n * 2 + (__is_trivially_destructible(Default<int>));
+    n = n * 2 + (__is_constructible(Default<int>, const Default<int>&));
+    n = n * 2 + (__is_trivially_constructible(Default<int>, const Default<int>&));
+    n = n * 2 + (__is_trivially_constructible(Default<int>));
+    n = n * 2 + (__is_trivially_copyable(Default<Ended>));
+    n = n * 2 + (__is_destructible(Default<Ended>));
+    n = n * 2 + (__is_trivially_destructible(Default<Ended>));
+    n = n * 2 + (__is_constructible(Default<Ended>, const Default<Ended>&));
+    n = n * 2 + (__is_trivially_constructible(Default<Ended>, const Default<Ended>&));
+    n = n * 2 + (__is_trivially_constructible(Default<Ended>));
+    n = n * 2 + (__is_trivially_copyable(Three<int>));
+    n = n * 2 + (__is_destructible(Three<int>));
+    n = n * 2 + (__is_trivially_destructible(Three<int>));
+    n = n * 2 + (__is_constructible(Three<int>, const Three<int>&));
+    int first = n;
+    n = 0;
+    n = n * 2 + (__is_trivially_constructible(Three<int>, const Three<int>&));
+    n = n * 2 + (__is_trivially_constructible(Three<int>));
+    n = n * 2 + (__is_trivially_copyable(Three<Ended>));
+    n = n * 2 + (__is_destructible(Three<Ended>));
+    n = n * 2 + (__is_trivially_destructible(Three<Ended>));
+    n = n * 2 + (__is_constructible(Three<Ended>, const Three<Ended>&));
+    n = n * 2 + (__is_trivially_constructible(Three<Ended>, const Three<Ended>&));
+    n = n * 2 + (__is_trivially_constructible(Three<Ended>));
+    n = n * 2 + (__is_trivially_copyable(Kept<int>));
+    n = n * 2 + (__is_destructible(Kept<int>));
+    n = n * 2 + (__is_trivially_destructible(Kept<int>));
+    n = n * 2 + (__is_constructible(Kept<int>, const Kept<int>&));
+    n = n * 2 + (__is_trivially_constructible(Kept<int>, const Kept<int>&));
+    n = n * 2 + (__is_trivially_constructible(Kept<int>));
+    n = n * 2 + (__is_trivially_copyable(Kept<Ended>));
+    n = n * 2 + (__is_destructible(Kept<Ended>));
+    n = n * 2 + (__is_trivially_destructible(Kept<Ended>));
+    n = n * 2 + (__is_constructible(Kept<Ended>, const Kept<Ended>&));
+    n = n * 2 + (__is_trivially_constructible(Kept<Ended>, const Kept<Ended>&));
+    n = n * 2 + (__is_trivially_constructible(Kept<Ended>));
+    n = n * 2 + (__is_constructible(From, Ended));
+    n = n * 2 + (CopiedInParentheses<Holds>);
+    n = n * 2 + (CopiedInParentheses<From>);
+    n = n * 2 + (CopiedInParentheses<Optional<int>>);
+    n = n * 2 + (CopiedInParentheses<Three<Ended>>);
+    return first ^ (n << 3);
+}

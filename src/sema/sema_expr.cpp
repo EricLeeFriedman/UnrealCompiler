@@ -9845,7 +9845,8 @@ static bool never_constant(Typer* t, u32 node, u32 depth) {
         for (u32 d = callee; d != 0; d = p->decls.data[d].prev_named) {
             if (p->decls.data[d].scope != p->decls.data[callee].scope) continue;
             if (p->decls.data[d].kind != DeclKind::Function && p->decls.data[d].kind != DeclKind::FunctionTemplate) return false;
-            if (has_specifier(s, d, Kw::constexpr_) || has_specifier(s, d, Kw::consteval_)) return false;
+            const u32 fn = p->decls.data[d].kind == DeclKind::FunctionTemplate ? p->decls.data[d].target : d;
+            if (fn == 0 || (p->decls.data[fn].flags & kDeclHidden) || has_specifier(s, fn, Kw::constexpr_) || has_specifier(s, fn, Kw::consteval_)) return false;
         }
         return true;
     }

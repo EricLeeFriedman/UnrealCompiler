@@ -6326,8 +6326,8 @@ Val constant_expr(Emit* e, u32 node, QualType type) {
     Why why = Why::None;
     // (In a lambda with "auto" parameters or template parameters of its own, one that names
     // them is read with this call's: "constexpr bool IsConst = same_as<L, const L>;".)
-    // (Not inside an expansion of their pack, whose element is bound already.)
-    bool bind = (e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0) && e->typer.pack_at == 0;
+    // (In an expansion of their pack its element is bound already, and stays.)
+    bool bind = e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0;
     u32 pushed = bind ? bind_auto_subs(&e->typer) : 0;
     // (In an expansion, "(noexcept(t) && ...)": a pack named is that element's.)
     u32 outer = e->s->const_pack_at;
@@ -8852,7 +8852,7 @@ static bool local_number(Emit* e, u32 decl, Value* out) {
     u32 init = p->decls.data[decl].init;
     if (init == 0) return false;
     Typer* t = &e->typer;
-    const u32 pushed = (t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0 || t->outer_packs != 0) && t->pack_at == 0 ? bind_auto_subs(t) : 0;
+    const u32 pushed = t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0 || t->outer_packs != 0 ? bind_auto_subs(t) : 0;
     Why why = Why::None;
     bool ok = scalar_node(s, init, t->env, out, &why);
     if (!ok) {
@@ -22778,7 +22778,7 @@ static Val expr_here(Emit* e, u32 node) {
             {
                 // (In a lambda with "auto" parameters or template parameters of its own, a type
                 // that names them is read with this call's types: "sizeof(V)".)
-                u32 pushed = (e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0) && e->typer.pack_at == 0 ? bind_auto_subs(&e->typer) : 0;
+                u32 pushed = e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0 ? bind_auto_subs(&e->typer) : 0;
                 bool evaluated = scalar_node(s, node, e->typer.env, &value, &why);
                 s->pack_subs.truncate(s->pack_subs.count - pushed);
                 if (evaluated) return constant_of(e, typed.type, value);
@@ -28338,7 +28338,7 @@ static void collect_label(Emit* e, u32 node, Scalar sc, u32* default_label, Case
         Why why = Why::None;
         u32 high_node = n.op != 0 && n.first != 0 ? p->nodes.data[n.first].next : 0;
         // (In a generic lambda, "case sizeof(x):": read with this call's types.)
-        const bool bind = (e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0) && e->typer.pack_at == 0;
+        const bool bind = e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0;
         const u32 pushed = bind ? bind_auto_subs(&e->typer) : 0;
         const bool known = eval_number_node(e->s, n.first, e->typer.env, &value, &why) && (n.op == 0 || eval_number_node(e->s, high_node, e->typer.env, &high, &why));
         e->s->pack_subs.truncate(e->s->pack_subs.count - pushed);

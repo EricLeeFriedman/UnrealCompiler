@@ -92,6 +92,13 @@ static u32 unexpanded_pack_names(Sema* s, u32 node, u32* toks, u32 cap) {
     return found;
 }
 
+u32 lambda_unexpanded_packs(Sema* s, u32 node, u32* packs, u32 cap) {
+    u32 toks[8] = {};
+    const u32 found = unexpanded_pack_names(s, node, toks, cap < 8 ? cap : 8);
+    for (u32 i = 0; i < found; ++i) packs[i] = s->p->tok_ref.data[toks[i]];
+    return found;
+}
+
 bool lambda_names_unexpanded_pack(Sema* s, u32 node) {
     u32 tok = 0;
     return unexpanded_pack_names(s, node, &tok, 1) != 0;
@@ -5367,7 +5374,7 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
             }
             // (In a lambda with "auto" parameters or template parameters of its own, the
             // qualifier may name them, "TTransform<T>::AreScale3DsEqual": read with this call's types.)
-            u32 pushed = (t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0) && t->pack_at == 0 ? bind_auto_subs(t) : 0;
+            u32 pushed = t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0 ? bind_auto_subs(t) : 0;
             bool qualified = read_qualifier(s, n.extra, end - 1, t->env, &type, &is_namespace, &why);
             if (pushed != 0) s->pack_subs.truncate(s->pack_subs.count - pushed);
             if (!qualified) {
@@ -5602,7 +5609,7 @@ static bool read_body_template_args(Typer* t, u32 less, Array<TArg>* out, Why* w
     Sema* s = t->s;
     // (Inside "pattern...", where the element being typed is bound already, they are read as
     // they were.)
-    u32 pushed = (t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0) && t->pack_at == 0 ? bind_auto_subs(t) : 0;
+    u32 pushed = t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0 ? bind_auto_subs(t) : 0;
     bool read = read_template_args(s, less, t->env, out, why);
     if (pushed != 0) s->pack_subs.truncate(s->pack_subs.count - pushed);
     return read;

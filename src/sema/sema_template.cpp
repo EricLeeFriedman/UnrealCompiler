@@ -7751,7 +7751,8 @@ bool find_binding(Sema* s, u32 inst, u32 param, TArg* out) {
 
 bool find_whole_binding(Sema* s, u32 inst, u32 param, TArg* out) {
     if (inst == 0) return false;
-    if (s->call_params.count != 0 && find_call_binding(s, inst, param, out)) return true;
+    // (Not the element that a class in a lambda of an expansion is made for.)
+    if (s->call_params.count != 0 && find_call_binding(s, inst, param, out) && (out->kind == ArgKind::Pack || !(s->p->decls.data[param].flags & kDeclPack))) return true;
     u32 pos = s->param_pos.data[param];
     if (pos == 0) return false;
     u32 index = (pos & 0xFFFF) - 1;
@@ -7809,6 +7810,8 @@ static u32 lambda_call_inst(Sema* s, u32 decl, u32 inst, bool* unknown, bool mak
         if (around_count == kMaxAround) return 0;
         around[around_count++] = *lambda;
     }
+    bool expanding = false;  // some pack is at one element
+    for (const PackSub& sub : s->pack_subs) expanding = expanding || ((p->decls.data[sub.param].flags & kDeclPack) && sub.arg.kind != ArgKind::Pack);
     bool generic = false;
     u32 at = inst;
     // (Outermost first: the instance of a lambda's body is inside that of the one around it.)
@@ -7834,6 +7837,21 @@ static u32 lambda_call_inst(Sema* s, u32 decl, u32 inst, bool* unknown, bool mak
             }
             return false;
         };
+        // (A pack of the template around it, at the element that is being read or that `inst` was made for.)
+        const auto bind_element = [&](u32 param) {
+            TArg arg = {};
+            if (s->call_params.count != 0 && find_call_binding(s, inst, param, &arg, &at)) return true;
+            for (u32 i = s->pack_subs.count; i-- > 0 && count < kMaxBound;) {
+                const PackSub& sub = s->pack_subs.data[i];
+                if (sub.param != param || sub.arg.kind == ArgKind::Pack || sub.arg.kind == ArgKind::None) continue;
+                params[count] = param;
+                args[count] = sub.arg;
+                if (sub.arg.kind == ArgKind::Type && sub.arg.type != 0) args[count].type = canonical(s, sub.arg.type);
+                ++count;
+                return true;
+            }
+            return false;
+        };
         bool known = true;
         for (u32 param = n.ref, i = 0; param != 0 && i < n.op && known; param = p->decls.data[param].next, ++i) {
             const QualType declared = decl_type(s, param, inst);
@@ -7846,6 +7864,10 @@ static u32 lambda_call_inst(Sema* s, u32 decl, u32 inst, bool* unknown, bool mak
             *unknown = type;
             return 0;
         }
+        // (A lambda that "pattern..." repeats is another for each element: so is what its body declares, "([&] { struct S { T a; }; }(), ...)".)
+        u32 packs[8] = {};
+        const u32 pack_count_named = expanding || s->call_params.count != 0 ? lambda_unexpanded_packs(s, around[around_count], packs, 8) : 0;
+        for (u32 i = 0; i < pack_count_named; ++i) generic = bind_element(packs[i]) || generic;
         if (count == 0) continue;
         if (!type) return 0;
         u64 key = hash_u64((u64{around[around_count]} << 32) ^ at ^ 0x4c414d4244414341ull);

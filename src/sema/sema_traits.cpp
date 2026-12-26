@@ -4393,7 +4393,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
         const Expr operands[2] = {expr_of_declared(s, types[0], false), expr_of_declared(s, types[1], false)};
         if (operands[0].type != 0 && operands[1].type != 0) {
             AssignmentTold told = AssignmentTold::Nothing;
-            const OverloadResult r = assignment_with_implicit(s, operands, &told);
+            const OverloadResult r = assignment_with_implicit(s, operands, true, &told);
             const bool none = r.kind == Overload::None || r.surely_ambiguous;
             if (told != AssignmentTold::Nothing && (none || (told == AssignmentTold::All && r.kind == Overload::Chosen && r.implicit != kImplicitNone))) {
                 out->bits = none ? 0 : 1;

@@ -6127,7 +6127,15 @@ int member_beside_free_order(Sema* s, u32 member, u32 member_inst, QualType cls,
     const QualType with_object = type_function(s, mt.a, params, mt.c + 1, static_cast<u16>(mt.flags & kTypeVariadic));
     const bool member_from_free = type_deducible_from(s, member, with_object, free_type, argc, false);
     const bool free_from_member = type_deducible_from(s, free, free_type, with_object, argc, false);
-    if (member_from_free != free_from_member) return free_from_member ? -1 : 1;
+    // (Unless, the operands swapped, the free one is the more specialized for one of them: a "const T&" where the member takes a
+    // "U&". Then each is for one, and neither is, [temp.deduct.partial]/9.)
+    if (member_from_free != free_from_member) {
+        const Type given = type_of(s, canonical(s, params[0]));
+        const Type taken = type_of(s, canonical(s, s->type_lists.data[ft.b]));
+        const bool other_way = swap && free_from_member && given.kind == TypeKind::LValueRef && taken.kind == TypeKind::LValueRef && is_unresolved(s, given.a) &&
+                               is_unresolved(s, taken.a) && qt_quals(given.a) != qt_quals(taken.a) && (qt_quals(given.a) | qt_quals(taken.a)) == qt_quals(taken.a);
+        return other_way ? 0 : free_from_member ? -1 : 1;
+    }
     if (apart != nullptr) *apart = true;
     if (!member_from_free) return 0;
     const int order = type_reference_order(s, with_object, free_type, argc, false);

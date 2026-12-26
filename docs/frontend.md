@@ -1170,7 +1170,8 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   compiled, not in what it includes, so not in a unity file's sources) with `-aggressive` also a dead
   `break` or `return`, the `-parentheses` of `!a == b`, `a & b | c`, `a << b + c` and `a < b < c`, `-Wself-assign-field`,
   `-Wself-move` (`std::move`), `-Wsizeof-pointer-div`, `-Wsizeof-array-div`, `-Wsizeof-array-argument`,
-  `-Wstring-compare` and `-Wswitch-bool`.
+  `-Wstring-compare`, `-Wswitch-bool`, `-Warray-bounds` (a constant index outside the array) and `-Wuninitialized` (a variable in its own
+  initializer, and a member used in a constructor's initializers before it is set; not yet what takes following a function's paths).
 - Pointers and references to temporaries: `-Wdangling` (on with no flag; an error in Unreal's newest build settings) for
   a pointer or reference left pointing into a temporary: its array member, or what a member function marked
   `[[clang::lifetimebound]]` gives of it (as `*FString`), a pointer made with `new` or captured by a lambda that is kept, what a `[[clang::lifetimebound]]` parameter of a function or constructor keeps (a string view made of a temporary string), what `return` gives of a local through them, and what

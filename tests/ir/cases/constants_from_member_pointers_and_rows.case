@@ -1,0 +1,51 @@
+// Pointers to members, loops over an array's rows and objects whose class inherits its constructors, in constants.
+struct Point {
+    int x;
+    int y;
+    constexpr int sum() const { return x + y; }
+    constexpr int times(int n) { return (x += n) * y; }
+};
+constexpr int members() {
+    Point p = {3, 4};
+    int Point::* at = &Point::y;
+    p.*at += 10;
+    Point* q = &p;
+    at = &Point::x;
+    q->*at = 5;
+    int (Point::*call)() const = &Point::sum;
+    int (Point::*calls[2])(int) = {&Point::times, nullptr};
+    return (p.*call)() * 1000 + (q->*calls[0])(2);
+}
+constexpr int rows() {
+    int a[2][3] = {{1, 2, 3}, {4, 5}};
+    int s = 0;
+    for (auto& row : a) {
+        for (int& n : row) s = s * 10 + ++n;
+    }
+    for (const auto& row : a) s += row[2];
+    return s;
+}
+struct Base {
+    int a;
+    int b;
+    constexpr Base(int x, int y) : a(x), b(y * 2) {}
+};
+struct Derived : Base {
+    using Base::Base;
+    int c = 7;
+};
+struct Only : Base {
+    using Base::Base;
+};
+Derived g_derived{5, 6};
+Only g_only{5, 6};
+constexpr Only kOnly(1, 2);
+static_assert(members() == 19098);
+static_assert(rows() == 234561 + 4 + 1);
+static_assert(kOnly.a == 1 && kOnly.b == 4);
+
+int run() {
+    if (members() != 19098 || rows() != 234566) return 1;
+    if (g_derived.a != 5 || g_derived.b != 12 || g_derived.c != 7) return 2;
+    return g_only.a == 5 && g_only.b == 12 ? 0 : 3;
+}

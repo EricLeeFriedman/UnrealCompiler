@@ -104,7 +104,7 @@ QualType read_type_name_at(Sema* s, u32* pos, u32 end, Env env);
 // Whether `type` is one that cannot be: an array of references, a pointer to a reference, a function that returns one, and their like.
 bool cannot_be_formed(Sema* s, QualType type);
 // Whether instance `inst` is of a class template that is never defined and has no specialization.
-bool instance_of_no_definition(const Sema* s, u32 inst);
+bool instance_of_no_definition(Sema* s, u32 inst);
 
 // What is written before the last "::" of a qualified name, in tokens [first, end): a namespace
 // (*is_namespace) or a type. False with *why if it is neither or is not known.
@@ -998,6 +998,7 @@ int trailing_clause_holds(Sema* s, u32 fn, u32 inst);
 int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn);
 // Whether class `type` has a pure virtual function that is not overridden.
 bool class_is_abstract(Sema* s, QualType type);
+bool has_virtual_destructor(Sema* s, u32 decl, u32 inst);  // (false where that is not known)
 bool class_deletes_without_virtual_destructor(Sema* s, u32 decl, u32 inst);
 // Whether the class has a vtable; false where that cannot be told.
 bool class_is_dynamic(Sema* s, u32 decl, u32 inst);
@@ -1219,6 +1220,8 @@ bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
 // Whether a declaration of the member function `decl` says [[clang::lifetimebound]] of its object.
 bool expr_says_lifetimebound(Sema* s, u32 decl);
 bool expr_param_says_lifetimebound(Sema* s, u32 decl, u32 index);
+bool expr_says_noreturn(Sema* s, u32 decl);
+bool expr_owner_class(Sema* s, u32 decl);
 // Whether the call at `node` names an allocation function by "operator new" and the like with no
 // declaration in sight, or none that takes these arguments: one every translation unit has.
 bool body_implicit_allocation(Typer* t, u32 node);
@@ -1672,6 +1675,8 @@ enum class Bound : u8 {
 // but 0 where a constructor of `to` is better than each conversion function, or where the one chosen gives an object of a derived class.
 // (`to` with the qualifiers of what a reference refers to, where they are known.)
 u32 class_converter(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too, Bound bound);
+// The same, one that gives an object of a class derived from `to` too: what a constructor that takes a `to` is given.
+u32 class_or_derived_converter(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too, Bound bound);
 bool class_conversion_deleted(Sema* s, QualType object, QualType to, bool explicit_too);
 // The constructor or conversion function that `value` is converted to `to` by, implicitly or, `explicit_too`, not: 0 where none is or it
 // is not told. `deleted`: it certainly is one declared "= delete", which may not be the one returned.

@@ -138,6 +138,9 @@ struct Eval {
     QualType closure;           // inside a lambda's call: the lambda's type
     QualType closure_function;  // ... and of a generic one, the type its function has in this call
     bool by_name;               // the call about to be made names the function's class, "B::f()": that one, though it is virtual
+    // The member place_of or eval_member was last asked for: how wide, if it is a bit-field (else 0), and of what type.
+    u32 member_bits;
+    QualType member_type;
 };
 
 // A parameter declared inside a function's body, not one of the function's own: a
@@ -3267,16 +3270,34 @@ bool member_slot(Eval* e, u32 node, u32* object, u32* at, QualType* type, u32 de
 }
 
 // The value of a bit-field of `width` bits that was given `v`: its low bits, as the field's
-// type reads them. (A slot keeps what it was given; the field holds only so many bits.)
-static Value bit_field_value(const Sema* s, Value v, QualType type, u32 width) {
-    if (v.object != 0 || width == 0 || width >= 64 || v.width == kWidthUnknown) return v;
-    const Type c = canonical_type(s, type);
+// type reads them.
+static Value bit_field_value(Sema* s, Value v, QualType type, u32 width) {
+    if (v.object != 0 || width == 0 || width >= 64 || v.width == kWidthUnknown || type == 0) return v;
+    Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Enum) {
+        const QualType held = decl_type(s, c.a, c.d);  // (what it is made of)
+        if (held != 0 && !is_unresolved(s, held)) c = canonical_type(s, held);
+    }
     if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool) return v;
     u64 low = v.bits & ((u64{1} << width) - 1);
-    if (!v.is_unsigned && ((low >> (width - 1)) & 1)) low |= ~u64{0} << width;
+    // (An unsigned char's value is held as an int's is.)
+    const bool is_signed = c.kind == TypeKind::Builtin ? builtin_is_signed(c.builtin) : !v.is_unsigned;
+    if (is_signed && ((low >> (width - 1)) & 1)) low |= ~u64{0} << width;
     if (v.width == 32) low &= 0xffffffffu;
     v.bits = low;
     return v;
+}
+
+// Number `v`, read from the member Eval::member_bits tells of, as an operator takes it: an int or an unsigned int where
+// the member is a bit-field of so few bits, whatever its type is ([conv.prom]/5).
+static void promote_bit_field(const Eval* e, u32 node, Value* v) {
+    const Parser* p = e->s->p;
+    while (p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    if (e->member_bits == 0 || e->member_bits > 32 || v->object != 0 || v->width < 32 || is_unresolved(e->s, e->member_type)) return;
+    if (p->nodes.data[node].kind != NodeKind::Member && p->nodes.data[node].kind != NodeKind::Name) return;
+    const Type c = canonical_type(e->s, e->member_type);
+    if (c.kind != TypeKind::Builtin || c.builtin == Builtin::Bool) return;
+    *v = make_value(v->bits, 32, e->member_bits == 32 && !builtin_is_signed(c.builtin));
 }
 
 // The value of member "o.f": see member_slot.
@@ -3301,6 +3322,8 @@ bool eval_member(Eval* e, u32 node, Value* out, u32 depth) {
     Value* slots = block_slots(e, object, &length);
     if (slots == nullptr || at >= length) return fail(e, Why::Constant);
     *out = bit_field_value(e->s, slot_value(e->s, slots, object, at, type), type, width);
+    e->member_bits = width;
+    e->member_type = type;
     return out->width != kWidthUnknown || fail(e, Why::Constant);
 }
 
@@ -3537,13 +3560,17 @@ Value* place_of(Eval* e, u32 node, u32 depth) {
     }
     const Node n = p->nodes.data[node];
     if (n.kind == NodeKind::Paren) return place_of(e, n.first, depth + 1);
+    e->member_bits = 0;
     if (n.kind == NodeKind::Member || (n.kind == NodeKind::Name && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Field)) {
         // A member of an object the evaluator holds, of a scalar type.
         u32 object = 0;
         u32 at = 0;
         QualType type = 0;
         u64 length = 0;
-        Value* slots = member_slot(e, node, &object, &at, &type, depth + 1) ? block_slots(e, object, &length) : nullptr;
+        u32 width = 0;
+        Value* slots = member_slot(e, node, &object, &at, &type, depth + 1, &width) ? block_slots(e, object, &length) : nullptr;
+        e->member_bits = width;
+        e->member_type = type;
         if (slots != nullptr && at < length && slot_count(s, type, 0) == 1 && canonical_type(s, type).kind != TypeKind::Record) return &slots[at];
         fail(e, Why::Call);
         return nullptr;
@@ -3755,6 +3782,13 @@ bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
     }
     if (is_persistent_slot(s, place)) return fail(e, Why::Call);  // a constant's object
     note_write(e, place);
+    // (A bit-field, or an assignment to one, which names it: "(b.f += 7) /= 2".)
+    u32 written = n.first;
+    while (s->p->nodes.data[written].kind == NodeKind::Paren) written = s->p->nodes.data[written].first;
+    const NodeKind form = s->p->nodes.data[written].kind;
+    const bool names = form == NodeKind::Member || form == NodeKind::Name || form == NodeKind::Assign || form == NodeKind::Unary || form == NodeKind::Comma || form == NodeKind::Conditional;
+    const u32 bits = names ? e->member_bits : 0;
+    const QualType bits_type = e->member_type;
     if (stepped) {
         Value before = *place;
         Value after = {};
@@ -3776,7 +3810,7 @@ bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
             return true;
         }
         if (!apply_binary(s, op == Tok::PlusPlus ? Tok::Plus : Tok::Minus, before, int_value(1), &after)) return fail(e, Why::Call);
-        *place = assigned_as(e, n.first, before, after, depth);
+        *place = bit_field_value(s, assigned_as(e, n.first, before, after, depth), bits_type, bits);
         *out = n.kind == NodeKind::Postfix ? before : *place;
         return true;
     }
@@ -3818,7 +3852,13 @@ bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
             default: return fail(e, Why::Call);
         }
         Value combined = {};
-        if (place->width == kWidthUnknown || !apply_binary(s, plain, *place, value, &combined)) return fail(e, Why::Call);
+        Value held = *place;
+        if (bits != 0) {
+            e->member_bits = bits;
+            e->member_type = bits_type;
+            if (form == NodeKind::Member || form == NodeKind::Name) promote_bit_field(e, written, &held);
+        }
+        if (place->width == kWidthUnknown || !apply_binary(s, plain, held, value, &combined)) return fail(e, Why::Call);
         value = combined;
     } else if (function_address_value(s, value)) {
         // A function's address, "Funcs[A][B] = &F<A, B>" of PCG's FBroadcastableTypes: as it is,
@@ -3827,8 +3867,10 @@ bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
         *out = *place;
         return true;
     }
-    *place = assigned_as(e, n.first, *place, value, depth);
+    *place = bit_field_value(s, assigned_as(e, n.first, *place, value, depth), bits_type, bits);
     *out = *place;
+    e->member_bits = bits;  // (which the assignment names)
+    e->member_type = bits_type;
     return true;
 }
 
@@ -5039,6 +5081,8 @@ static void as_evaluated(const Sema* s, const Value& place, Value* v);
 // Base `base_type` of the object a constructor makes (`e->this_value`), whose slots begin at
 // `base_slot` of it: made from member initializer `mi` ("Base(args)", "Base{args}"; 0 for
 // none, by its default constructor), and copied into place.
+static bool filled_aggregate(Sema* s, QualType record);
+
 static bool construct_base(Eval* e, QualType base_type, u32 mi, u32 base_slot, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -5047,7 +5091,16 @@ static bool construct_base(Eval* e, QualType base_type, u32 mi, u32 base_slot, u
     Expr typed[8] = {};
     u32 argc = 0;
     u32 first = mi != 0 ? p->nodes.data[mi].first : 0;
-    if (first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0) first = p->nodes.data[first].first;
+    if (first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0) {
+        if (p->nodes.data[first].first != 0 && filled_aggregate(s, base_type)) {
+            // (An aggregate, "V{k, 3}": its members from those.)
+            Value made = {};
+            Value part = e->this_value;
+            part.bits += base_slot;
+            return (local_object(e, base_type, first, &made, depth + 1) && is_record_value(s, made) && move_slots(e, base_type, made, part)) || fail(e, Why::Call);
+        }
+        first = p->nodes.data[first].first;
+    }
     for (u32 arg = first; arg != 0; arg = p->nodes.data[arg].next) {
         if (argc >= 8 || p->nodes.data[arg].kind == NodeKind::InitList) return fail(e, Why::Call);
         if (p->nodes.data[arg].kind == NodeKind::Pack) {
@@ -5482,7 +5535,9 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth) {
         u64 have = 0;
         Value* slots = block_slots(e, e->this_value.object, &have);
         if (!ok || !field_slot(s, record, field, &at, &slot_type, 0) || slots == nullptr || e->this_value.bits + at >= have) return fail(e, Why::Call);
-        slots[e->this_value.bits + at] = converted;
+        bool is_bit_field = false;
+        const u32 width = field_bit_width(s, field, leaf_insts[i], &is_bit_field);
+        slots[e->this_value.bits + at] = is_bit_field ? bit_field_value(s, converted, type, width) : converted;
     }
     // (Any other member initializer, of a base or of the class itself, is not followed yet.)
     u32 written = 0;
@@ -5968,6 +6023,13 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
             while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
             u32 none = 0;
             if (canonical_type(s, element).kind == TypeKind::Record && !fill_slots(e, ft, object, at + offset, &none, false, depth + 1)) return false;
+        }
+        if (slots == 1) {
+            bool is_bit_field = false;
+            const u32 width = field_bit_width(s, field, layout->inst, &is_bit_field);
+            u64 have = 0;
+            Value* held = is_bit_field ? block_slots(e, object, &have) : nullptr;
+            if (held != nullptr && at + offset < have) held[at + offset] = bit_field_value(s, held[at + offset], ft, width);
         }
         if (is_union) break;  // (only the first member of a union is given a value)
         offset += slots;
@@ -10693,7 +10755,9 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
     u32 right = s->p->nodes.data[n.first].next;
     Attempt attempt = {};
     attempt_begin(e, &attempt);
+    e->member_bits = 0;
     const bool left_known = eval_operand(e, n.first, op, &a, depth + 1);
+    if (left_known) promote_bit_field(e, n.first, &a);
     attempt_end(e, attempt);
     if (!left_known) {
         note_read(e, n.first);
@@ -10755,10 +10819,12 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
     QualType left_type = 0;
     if (!logical && e->cells != nullptr && right != 0 && may_write(s->p, right, 0) && (is_record_value(s, a) || class_operand(e, right))) name_argument(e, n.first, a, &left_place, &left_type, depth);
     Value b = {};
+    e->member_bits = 0;
     if (!eval_operand(e, right, op, &b, depth + 1)) {
         note_read(e, right);
         return false;
     }
+    promote_bit_field(e, right, &b);
     if (logical) {
         if (own_operator(b)) return fail(e, Why::Constant);
         if (!condition_value(e, b, right, &truth, depth)) return false;
@@ -11500,6 +11566,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 return true;
             }
             Value v = {};
+            e->member_bits = 0;
             if (!(static_cast<Tok>(n.op) == Tok::Exclaim ? eval_condition(e, n.first, &v, depth + 1) : eval(e, n.first, &v, depth + 1))) return false;
             if (static_cast<Tok>(n.op) == Tok::Exclaim && is_record_value(s, v)) {
                 // ("!std::is_same<V, ESkip>()": of the bool its conversion function gives.)
@@ -11560,6 +11627,7 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
                 return true;
             }
             if (v.object != 0) return fail(e, Why::Constant);
+            promote_bit_field(e, n.first, &v);
             {
                 // (By an operator function of the program's, "~A" by "constexpr E operator~(E)".)
                 u32 own_fn = 0;

@@ -483,6 +483,9 @@ constexpr u8 kNeverArithmetic = 2;
 // Whether the expression at `node` is certainly not a constant one; false where it is one and
 // where this has no answer.
 u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed = 0);
+// Whether the expression calls a namespace's function that is not constexpr, so that it is
+// certainly no constant.
+bool calls_runtime_function(Sema* s, u32 node, Env env, u32 depth = 0);
 // Whether the expression at `node` is written with numbers alone.
 bool number_expression(Sema* s, u32 node);
 // The same where a number is wanted, an array's bound or a bit-field's width: of an object of a class, what its conversion

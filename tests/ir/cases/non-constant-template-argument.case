@@ -1,0 +1,11 @@
+// A template argument that calls a function which is not constexpr is no constant: where a
+// template's arguments are substituted, the candidate does not fit (DR 1321).
+int d(int, int);
+constexpr int c(int a, int b) { return a + b; }
+template <long> struct e { int v; };
+template <class T> e<sizeof(d(T{}, T{}))> f(T) { return {static_cast<int>(sizeof(d(T{}, T{})))}; }
+template <class T> e<d(T{}, T{})> f(T) { return {100}; }
+template <class T> e<d(T{}, T{}) + 1> g(T) { return {200}; }
+template <class T> e<0> g(T) { return {2}; }
+template <class T> e<c(T{}, T{})> h(T) { return {3}; }
+int run() { return f<int>(0).v + g<int>(0).v * 10 + h<int>(0).v * 100; }

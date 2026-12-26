@@ -20,6 +20,10 @@ struct Enumerated { operator E() const; template<class U> bool operator[](const 
 // A conversion function of an lvalue alone does not make the right operand of an rvalue.
 struct Twice { operator E() & { return e0; } operator double() { return 0; } bool operator+=(const long&) { return true; } };
 
+// The built-in one that would count on by a floating number is weighed all the same: it ties with a member.
+struct FromDouble { FromDouble(double) {} };
+struct Both { operator int*() { return 0; } bool operator[](FromDouble) & { return true; } };
+
 int run() {
     int r = 0;
     r = r * 2 + Assign<const Made&, long>;
@@ -31,5 +35,6 @@ int run() {
     r = r * 2 + At<Enumerated&, Pointer&>;
     r = r * 2 + At<Enumerated&, int*>;
     r = r * 2 + Add<Twice&, Twice>;
+    r = r * 2 + At<Both&, double>;
     return r;
 }

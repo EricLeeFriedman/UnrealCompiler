@@ -4777,6 +4777,15 @@ bool body_initializer_packs(Typer* t, u32 initializer, PackUse* out) {
     return true;
 }
 
+// Whether `param` is a parameter pack of a requires-expression: in no function's scope.
+static bool requirement_pack(Sema* s, u32 param) {
+    if (param == 0) return false;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[param];
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    return d.kind == DeclKind::Param && (d.flags & kDeclPack) && sx != nullptr && sx->spec_first != 0 && p->scopes.data[d.scope].kind != ScopeKind::Function;
+}
+
 u32 body_pack_begin(Typer* t, const PackUse& use, u32 index) {
     u32 before = t->pack_at;
     pack_begin(t->s, use.packs, use.found, t->env, index);
@@ -4805,6 +4814,18 @@ u32 body_pack_begin(Typer* t, const PackUse& use, u32 index) {
             sub.arg.type = t->s->type_lists.data[types + first + index];
         }
         t->s->pack_subs.push(sub);
+    } else if (requirement_pack(t->s, use.param)) {
+        // (A requires-expression's parameter pack, "requires (T... ts) { (ts + ...); }": its
+        // element's type, as the template's pack has it.)
+        const DeclSyntax* sx = syntax_or_null(t->s, use.param);
+        u32 ellipsis = sx->spec_first;
+        while (ellipsis < sx->decl_end && !tok_is(t->s, ellipsis, Tok::Ellipsis)) ++ellipsis;
+        const QualType element = ellipsis < sx->decl_end ? read_type_id(t->s, sx->spec_first, ellipsis, t->env) : 0;
+        PackSub sub = {};
+        sub.param = use.param;
+        sub.arg.kind = ArgKind::Type;
+        sub.arg.type = element != 0 && !is_unresolved(t->s, element) ? element : 0;
+        t->s->pack_subs.push(sub);
     }
     t->pack_at = index + 1;
     return before;
@@ -4813,7 +4834,7 @@ u32 body_pack_begin(Typer* t, const PackUse& use, u32 index) {
 void body_pack_end(Typer* t, const PackUse& use, u32 before) {
     u32 types_at = 0;
     u32 elements = 0;
-    const bool stepped = use.param != 0 && (lambda_pack(t, use.param, &types_at, &elements) || use.lambda);
+    const bool stepped = use.param != 0 && (lambda_pack(t, use.param, &types_at, &elements) || use.lambda || requirement_pack(t->s, use.param));
     u32 whole = t->auto_pack != 0 && t->auto_pack != use.param ? 1u : 0u;
     for (u32 i = t->outer_packs; i != 0; i = t->s->outer_packs.data[i - 1].next) whole += t->s->outer_packs.data[i - 1].param != use.param ? 1u : 0u;
     pack_end(t->s, use.found + (stepped ? 1u : 0u) + whole);
@@ -20288,6 +20309,12 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
         case NodeKind::Name: {
             Expr e = type_expr(t, node, 0);
             if (t->invalid || names_method_without_object(t, n) || qualified_name_refused(t, n, false, false)) return 0;
+            return e.type != 0 ? 1 : -1;
+        }
+        case NodeKind::Fold: {
+            // "(ts + ...)": as typing it finds, each step's operator looked for with its operands.
+            const Expr e = type_expr(t, node, 0);
+            if (t->invalid) return 0;
             return e.type != 0 ? 1 : -1;
         }
         case NodeKind::Pack: {

@@ -12284,6 +12284,46 @@ Val elvis_made(Emit* e, const Expr& typed, u32 first, u32 second, Str into) {
         // An object: the first operand made in a temporary, tested through its conversion function;
         // the result is a copy of it, or else the second operand made in the result's place.
         QualType cls = canonical(e->s, typed.type) & ~kQualMask;
+        const Expr tested = body_expr(&e->typer, first);
+        const QualType own = canonical(e->s, tested.type) & ~kQualMask;
+        if (own != cls) {
+            // A number or pointer, tested as it is, of which the object is made where it is true: "w.Value() ?: w".
+            Expr given = {};
+            given.type = own;
+            given.category = kPrvalue;
+            const OverloadResult maker = scalar_of(e->s, own).kind != kNone ? resolve_constructor(e->s, cls, &given, 1, true, false) : OverloadResult{};
+            if (maker.kind != Overload::Chosen || maker.decl == 0 || maker.implicit != kImplicitNone) return fail(e, "a conditional with no middle operand, of an object made of another");
+            Str made = into.len != 0 ? into : temp_slot(e, layout->size, layout->align);
+            Val number = rvalue(e, first);
+            if (e->why != nullptr) return Val{};
+            Str bit = to_scalar(e, number, Scalar{kBool, 8, false}, false);
+            if (e->why != nullptr) return Val{};
+            u32 yes = e->labels++;
+            u32 no = e->labels++;
+            u32 end = e->labels++;
+            branch_if(e, bit, yes, no);
+            begin_block(e, yes);
+            ++e->conditional;
+            e->call_given = &number;
+            e->call_given_count = 1;
+            emit_call(e, first, maker.decl, maker.inst, 0, false, nullptr, 0, false, made);
+            --e->conditional;
+            if (e->why != nullptr) return Val{};
+            branch(e, end);
+            begin_block(e, no);
+            ++e->conditional;
+            object_into(e, second, made, cls);
+            --e->conditional;
+            if (e->why != nullptr) return Val{};
+            branch(e, end);
+            begin_block(e, end);
+            Val v = {};
+            v.type = typed.type;
+            v.text = made;
+            v.is_lvalue = true;
+            if (into.len == 0) push_temp(e, made, cls);
+            return v;
+        }
         Str held = temp_slot(e, layout->size, layout->align);
         Str made = into.len != 0 ? into : temp_slot(e, layout->size, layout->align);
         if (e->why != nullptr) return Val{};
@@ -20996,6 +21036,8 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
     Sema* s = e->s;
     const Parser* p = s->p;
     const RecordLayout* layout = list != 0 && canonical_type(s, list).kind == TypeKind::Record ? plain_layout(s, list) : nullptr;
+    // (A list of nothing, of a class written with no members: nothing to say in it.)
+    if (count == 0 && layout != nullptr && layout->field_count == 0 && layout->base_count == 0) return;
     u64 size = 0;
     u32 align = 0;
     Why why = Why::None;

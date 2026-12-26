@@ -500,6 +500,7 @@ UC_ASSERT_PLAIN_DATA(PackChange);
 struct DiagChange {
     u32 tok;
     u64 off;
+    u64 off_more;
 };
 UC_ASSERT_PLAIN_DATA(DiagChange);
 
@@ -588,6 +589,8 @@ struct Parser {
     u64 diag_off;                   // the same after the tokens taken so far, and what pushes kept
     u32 diag_depth;
     u64 diag_stack[32];
+    u64 diag_off_more;              // the same of the second word (kMore bits)
+    u64 diag_stack_more[32];
     Array<PackChange> optimize_changes; // #pragma clang optimize off and MSVC's optimize("", off), in token order: 1, functions
                                     //   defined after it are not optimized (bit 0 clang's, bit 1 MSVC's)
     u32 optimize_off;               // the same after the tokens taken so far
@@ -714,6 +717,7 @@ u32 parse_token_use_end(const Parser* p, u32 tok);
 Str parse_token_use_file(const Parser* p, u32 tok, u32* near);
 // The warnings #pragma diagnostic / #pragma warning have turned off at token `tok`, as kWarn bits.
 u64 parse_warnings_off_at(const Parser* p, u32 tok);
+u64 parse_more_warnings_off_at(const Parser* p, u32 tok);
 
 // Whether a function defined at token `tok` is one "#pragma clang optimize off" (Unreal's UE_DISABLE_OPTIMIZATION) or
 // "#pragma optimize("", off)" says not to optimize.

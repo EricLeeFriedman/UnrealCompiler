@@ -548,6 +548,81 @@ L0:
 
 $"??$folds@HHH@@YAHHHH@Z" = comdat any
 
+define internal i32 @"lambda.30"(ptr %closure, i16 %a0) {
+L0:
+  %v84 = alloca ptr, align 8
+  %v41 = alloca i16, align 2
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v84, align 8
+  store i16 %a0, ptr %v41, align 2
+  %t0 = load ptr, ptr %v84, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = load i16, ptr %v41, align 2
+  %t3 = sext i16 %t2 to i32
+  %t4 = add nsw i32 %t1, %t3
+  %t5 = sext i32 %t4 to i64
+  %t6 = add i64 %t5, 2
+  %t7 = trunc i64 %t6 to i32
+  ret i32 %t7
+}
+
+define internal i32 @"lambda.31"(ptr %closure, i32 %a0) {
+L0:
+  %v83 = alloca ptr, align 8
+  %v41 = alloca i32, align 4
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store ptr %c0, ptr %v83, align 8
+  store i32 %a0, ptr %v41, align 4
+  %t0 = load ptr, ptr %v83, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = load i32, ptr %v41, align 4
+  %t3 = add nsw i32 %t1, %t2
+  %t4 = sext i32 %t3 to i64
+  %t5 = add i64 %t4, 4
+  %t6 = trunc i64 %t5 to i32
+  ret i32 %t6
+}
+
+define internal i16 @"lambda.32"(ptr %closure, ptr %a0) {
+L0:
+  %v42 = alloca ptr, align 8
+  store ptr %a0, ptr %v42, align 8
+  %t0 = load ptr, ptr %v42, align 8
+  %t1 = load i16, ptr %t0, align 2
+  ret i16 %t1
+}
+
+define internal i32 @"lambda.33"(ptr %closure, ptr %a0) {
+L0:
+  %v42 = alloca ptr, align 8
+  store ptr %a0, ptr %v42, align 8
+  %t0 = load ptr, ptr %v42, align 8
+  %t1 = load i32, ptr %t0, align 4
+  ret i32 %t1
+}
+
+define internal i16 @"lambda.34"(ptr %closure, ptr %a0) {
+L0:
+  %v43 = alloca ptr, align 8
+  store ptr %a0, ptr %v43, align 8
+  %t0 = load ptr, ptr %v43, align 8
+  %t1 = load i16, ptr %t0, align 2
+  %t2 = sext i16 %t1 to i32
+  %t3 = add nsw i32 %t2, 2
+  %t4 = trunc i32 %t3 to i16
+  ret i16 %t4
+}
+
+define internal i32 @"lambda.35"(ptr %closure, ptr %a0) {
+L0:
+  %v43 = alloca ptr, align 8
+  store ptr %a0, ptr %v43, align 8
+  %t0 = load ptr, ptr %v43, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = add nsw i32 %t1, 2
+  ret i32 %t2
+}
+
 define linkonce_odr dso_local void @"??$f@HH@?$S@HF@@SAXHH@Z"(i32 %a0, i32 %a1) comdat {
 L0:
   %m0 = alloca [4 x i8], align 4
@@ -821,41 +896,6 @@ L0:
 
 $"??$g@V<lambda_4_bbb95d6e3d6e919f>@?1???$nested@HHH@@YAXHHH@Z@V<lambda_4_eb791ed090057d3>@?1???$nested@HHH@@YAXHHH@Z@V<lambda_4_a661cef192e182f1>@?1???$nested@HHH@@YAXHHH@Z@@@YAXV<lambda_4_bbb95d6e3d6e919f>@?1???$nested@HHH@@YAXHHH@Z@V<lambda_4_eb791ed090057d3>@?1???$nested@HHH@@YAXHHH@Z@V<lambda_4_a661cef192e182f1>@?1???$nested@HHH@@YAXHHH@Z@@Z" = comdat any
 
-define internal i32 @"lambda.47"(ptr %closure, i32 %a0) {
-L0:
-  %v83 = alloca ptr, align 8
-  %v41 = alloca i32, align 4
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v83, align 8
-  store i32 %a0, ptr %v41, align 4
-  %t0 = load ptr, ptr %v83, align 8
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = load i32, ptr %v41, align 4
-  %t3 = add nsw i32 %t1, %t2
-  %t4 = sext i32 %t3 to i64
-  %t5 = add i64 %t4, 4
-  %t6 = trunc i64 %t5 to i32
-  ret i32 %t6
-}
-
-define internal i32 @"lambda.48"(ptr %closure, i16 %a0) {
-L0:
-  %v84 = alloca ptr, align 8
-  %v41 = alloca i16, align 2
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
-  store ptr %c0, ptr %v84, align 8
-  store i16 %a0, ptr %v41, align 2
-  %t0 = load ptr, ptr %v84, align 8
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = load i16, ptr %v41, align 2
-  %t3 = sext i16 %t2 to i32
-  %t4 = add nsw i32 %t1, %t3
-  %t5 = sext i32 %t4 to i64
-  %t6 = add i64 %t5, 2
-  %t7 = trunc i64 %t6 to i32
-  ret i32 %t7
-}
-
 define linkonce_odr dso_local void @"??$given@V<lambda_1_bbb95d6e3d6e919f>@?1???$f@HH@?$S@HF@@SAXHH@Z@V<lambda_1_eb791ed090057d3>@?1???$f@HH@2@SAXHH@Z@@@YAX$$QEAV<lambda_1_bbb95d6e3d6e919f>@?1???$f@HH@?$S@HF@@SAXHH@Z@$$QEAV<lambda_1_eb791ed090057d3>@?1???$f@HH@1@SAXHH@Z@@Z"(ptr %a0, ptr %a1) comdat {
 L0:
   %v83 = alloca ptr, align 8
@@ -863,34 +903,16 @@ L0:
   store ptr %a0, ptr %v83, align 8
   store ptr %a1, ptr %v84, align 8
   %t0 = load ptr, ptr %v83, align 8
-  %t1 = call i32 @"lambda.47"(ptr %t0, i32 1)
+  %t1 = call i32 @"lambda.31"(ptr %t0, i32 1)
   call void @"?mix@@YAXH@Z"(i32 %t1)
   %t2 = load ptr, ptr %v84, align 8
   %t3 = trunc i32 1 to i16
-  %t4 = call i32 @"lambda.48"(ptr %t2, i16 %t3)
+  %t4 = call i32 @"lambda.30"(ptr %t2, i16 %t3)
   call void @"?mix@@YAXH@Z"(i32 %t4)
   ret void
 }
 
 $"??$given@V<lambda_1_bbb95d6e3d6e919f>@?1???$f@HH@?$S@HF@@SAXHH@Z@V<lambda_1_eb791ed090057d3>@?1???$f@HH@2@SAXHH@Z@@@YAX$$QEAV<lambda_1_bbb95d6e3d6e919f>@?1???$f@HH@?$S@HF@@SAXHH@Z@$$QEAV<lambda_1_eb791ed090057d3>@?1???$f@HH@1@SAXHH@Z@@Z" = comdat any
-
-define internal i32 @"lambda.49"(ptr %closure, ptr %a0) {
-L0:
-  %v42 = alloca ptr, align 8
-  store ptr %a0, ptr %v42, align 8
-  %t0 = load ptr, ptr %v42, align 8
-  %t1 = load i32, ptr %t0, align 4
-  ret i32 %t1
-}
-
-define internal i16 @"lambda.50"(ptr %closure, ptr %a0) {
-L0:
-  %v42 = alloca ptr, align 8
-  store ptr %a0, ptr %v42, align 8
-  %t0 = load ptr, ptr %v42, align 8
-  %t1 = load i16, ptr %t0, align 2
-  ret i16 %t1
-}
 
 define linkonce_odr dso_local void @"??$given@V<lambda_2_bbb95d6e3d6e919f>@?1???$f@HH@?$S@HF@@SAXHH@Z@V<lambda_2_eb791ed090057d3>@?1???$f@HH@2@SAXHH@Z@@@YAX$$QEAV<lambda_2_bbb95d6e3d6e919f>@?1???$f@HH@?$S@HF@@SAXHH@Z@$$QEAV<lambda_2_eb791ed090057d3>@?1???$f@HH@1@SAXHH@Z@@Z"(ptr %a0, ptr %a1) comdat {
 L0:
@@ -902,40 +924,18 @@ L0:
   store ptr %a1, ptr %v84, align 8
   %t0 = load ptr, ptr %v83, align 8
   store i32 1, ptr %m0, align 4
-  %t1 = call i32 @"lambda.49"(ptr %t0, ptr %m0)
+  %t1 = call i32 @"lambda.33"(ptr %t0, ptr %m0)
   call void @"?mix@@YAXH@Z"(i32 %t1)
   %t2 = load ptr, ptr %v84, align 8
   %t3 = trunc i32 1 to i16
   store i16 %t3, ptr %m1, align 2
-  %t4 = call i16 @"lambda.50"(ptr %t2, ptr %m1)
+  %t4 = call i16 @"lambda.32"(ptr %t2, ptr %m1)
   %t5 = sext i16 %t4 to i32
   call void @"?mix@@YAXH@Z"(i32 %t5)
   ret void
 }
 
 $"??$given@V<lambda_2_bbb95d6e3d6e919f>@?1???$f@HH@?$S@HF@@SAXHH@Z@V<lambda_2_eb791ed090057d3>@?1???$f@HH@2@SAXHH@Z@@@YAX$$QEAV<lambda_2_bbb95d6e3d6e919f>@?1???$f@HH@?$S@HF@@SAXHH@Z@$$QEAV<lambda_2_eb791ed090057d3>@?1???$f@HH@1@SAXHH@Z@@Z" = comdat any
-
-define internal i32 @"lambda.51"(ptr %closure, ptr %a0) {
-L0:
-  %v43 = alloca ptr, align 8
-  store ptr %a0, ptr %v43, align 8
-  %t0 = load ptr, ptr %v43, align 8
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = add nsw i32 %t1, 2
-  ret i32 %t2
-}
-
-define internal i16 @"lambda.52"(ptr %closure, ptr %a0) {
-L0:
-  %v43 = alloca ptr, align 8
-  store ptr %a0, ptr %v43, align 8
-  %t0 = load ptr, ptr %v43, align 8
-  %t1 = load i16, ptr %t0, align 2
-  %t2 = sext i16 %t1 to i32
-  %t3 = add nsw i32 %t2, 2
-  %t4 = trunc i32 %t3 to i16
-  ret i16 %t4
-}
 
 define linkonce_odr dso_local void @"??$given@V<lambda_3_bbb95d6e3d6e919f>@?1???$f@HH@?$S@HF@@SAXHH@Z@V<lambda_3_eb791ed090057d3>@?1???$f@HH@2@SAXHH@Z@@@YAX$$QEAV<lambda_3_bbb95d6e3d6e919f>@?1???$f@HH@?$S@HF@@SAXHH@Z@$$QEAV<lambda_3_eb791ed090057d3>@?1???$f@HH@1@SAXHH@Z@@Z"(ptr %a0, ptr %a1) comdat {
 L0:
@@ -947,12 +947,12 @@ L0:
   store ptr %a1, ptr %v84, align 8
   %t0 = load ptr, ptr %v83, align 8
   store i32 1, ptr %m0, align 4
-  %t1 = call i32 @"lambda.51"(ptr %t0, ptr %m0)
+  %t1 = call i32 @"lambda.35"(ptr %t0, ptr %m0)
   call void @"?mix@@YAXH@Z"(i32 %t1)
   %t2 = load ptr, ptr %v84, align 8
   %t3 = trunc i32 1 to i16
   store i16 %t3, ptr %m1, align 2
-  %t4 = call i16 @"lambda.52"(ptr %t2, ptr %m1)
+  %t4 = call i16 @"lambda.34"(ptr %t2, ptr %m1)
   %t5 = sext i16 %t4 to i32
   call void @"?mix@@YAXH@Z"(i32 %t5)
   ret void
@@ -960,7 +960,7 @@ L0:
 
 $"??$given@V<lambda_3_bbb95d6e3d6e919f>@?1???$f@HH@?$S@HF@@SAXHH@Z@V<lambda_3_eb791ed090057d3>@?1???$f@HH@2@SAXHH@Z@@@YAX$$QEAV<lambda_3_bbb95d6e3d6e919f>@?1???$f@HH@?$S@HF@@SAXHH@Z@$$QEAV<lambda_3_eb791ed090057d3>@?1???$f@HH@1@SAXHH@Z@@Z" = comdat any
 
-define internal i32 @"lambda.53"(ptr %closure, i32 %a0) {
+define internal i32 @"lambda.47"(ptr %closure, i32 %a0) {
 L0:
   %v83 = alloca ptr, align 8
   %v44 = alloca i32, align 4
@@ -980,7 +980,7 @@ L0:
   ret i32 %t7
 }
 
-define internal i32 @"lambda.54"(ptr %closure, i32 %a0) {
+define internal i32 @"lambda.48"(ptr %closure, i32 %a0) {
 L0:
   %v84 = alloca ptr, align 8
   %v44 = alloca i32, align 4
@@ -1009,10 +1009,10 @@ L0:
   store ptr %a0, ptr %v83, align 8
   store ptr %a1, ptr %v84, align 8
   %t0 = load ptr, ptr %v83, align 8
-  %t1 = call i32 @"lambda.53"(ptr %t0, i32 1)
+  %t1 = call i32 @"lambda.47"(ptr %t0, i32 1)
   call void @"?mix@@YAXH@Z"(i32 %t1)
   %t2 = load ptr, ptr %v84, align 8
-  %t3 = call i32 @"lambda.54"(ptr %t2, i32 1)
+  %t3 = call i32 @"lambda.48"(ptr %t2, i32 1)
   call void @"?mix@@YAXH@Z"(i32 %t3)
   ret void
 }
@@ -1063,7 +1063,7 @@ L0:
 
 $"??$g@V<lambda_1_bbb95d6e3d6e919f>@?1???$two@DHH@@YAXDHH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@DHH@@YAXDHH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@DHH@@YAXDHH@Z@@@YAXV<lambda_1_bbb95d6e3d6e919f>@?1???$two@DHH@@YAXDHH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@DHH@@YAXDHH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@DHH@@YAXDHH@Z@@Z" = comdat any
 
-define internal i32 @"lambda.55"(ptr %closure, i32 %a0) {
+define internal i32 @"lambda.49"(ptr %closure, i32 %a0) {
 L0:
   %v65 = alloca i32, align 4
   %v66 = alloca i32, align 4
@@ -1105,7 +1105,7 @@ L0:
   ret i32 %t16
 }
 
-define internal i32 @"lambda.56"(ptr %closure, i32 %a0) {
+define internal i32 @"lambda.50"(ptr %closure, i32 %a0) {
 L0:
   %v65 = alloca i32, align 4
   %v66 = alloca i16, align 2
@@ -1160,10 +1160,10 @@ L0:
   store i8 %a1, ptr %v83, align 1
   store i8 %a2, ptr %v84, align 1
   %t0 = load i32, ptr %v53, align 4
-  %t1 = call i32 @"lambda.55"(ptr %v83, i32 %t0)
+  %t1 = call i32 @"lambda.49"(ptr %v83, i32 %t0)
   call void @"?mix@@YAXH@Z"(i32 %t1)
   %t2 = load i32, ptr %v53, align 4
-  %t3 = call i32 @"lambda.56"(ptr %v84, i32 %t2)
+  %t3 = call i32 @"lambda.50"(ptr %v84, i32 %t2)
   call void @"?mix@@YAXH@Z"(i32 %t3)
   ret void
 }

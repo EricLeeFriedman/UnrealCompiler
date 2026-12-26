@@ -1,0 +1,26 @@
+// In an instance, a constant evaluation calls what the arguments' namespaces add to "f(a)", a closure's in a template parameter's
+// default too.
+constexpr char f(...) { return 'x'; }
+constexpr char deleted(...) = delete;
+constexpr auto call(auto a) { return f(a); }
+template <class T> constexpr auto call_template(T a) { return f(a); }
+constexpr decltype(auto) call_deleted(auto a) { return deleted(a); }
+namespace A {
+struct S {};
+constexpr char f(S) { return 'A'; }
+constexpr char f(auto) { return 'L'; }
+constexpr char deleted(auto) { return 'D'; }
+template <char C = f([] {}), char E = call_deleted([] {})>
+int g(char p = call_deleted([] {})) { return C * 10000 + E * 100 + p; }
+}
+namespace B {
+constexpr char f(auto) = delete;
+int call_g() { return A::g(); }
+}
+
+int run() {
+  constexpr char c = call(A::S{});
+  constexpr char d = call_template(A::S{});
+  static_assert(call_deleted(A::S{}) == 'D');
+  return (c * 1000 + d) * 1000 + B::call_g() % 1000;
+}

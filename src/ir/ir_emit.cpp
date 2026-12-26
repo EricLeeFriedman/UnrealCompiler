@@ -1422,8 +1422,8 @@ bool copy_trivial(Sema* s, QualType type, u32 depth);
 // Whether a class has a constructor template that takes one reference to a template parameter
 // that is not const, "template <class T> X(T &)" or "X(T &&)": what the copy of an object that is
 // not const (a mutable member) chooses over the copy constructor, as a match that needs no added
-// "const".
-static bool has_forwarding_constructor_template(Sema* s, const RecordLayout* layout) {
+// "const". For `moving`, "X(T &&)" alone: what a class with a copy constructor and no move is moved by.
+static bool has_forwarding_constructor_template(Sema* s, const RecordLayout* layout, bool moving = false) {
     const Parser* p = s->p;
     for (u32 child = p->decls.data[layout->decl].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
@@ -1441,7 +1441,7 @@ static bool has_forwarding_constructor_template(Sema* s, const RecordLayout* lay
         u32 named = p->tok_ref.data[ps->spec_first];
         if (named == 0 || p->decls.data[named].kind != DeclKind::TemplateTypeParam) continue;
         for (u32 t = ps->decl_first; t < ps->decl_end; ++t) {
-            if (tok_is(s, t, Tok::Amp) || tok_is(s, t, Tok::AmpAmp)) return true;
+            if ((!moving && tok_is(s, t, Tok::Amp)) || tok_is(s, t, Tok::AmpAmp)) return true;
         }
     }
     return false;
@@ -1450,16 +1450,17 @@ static bool has_forwarding_constructor_template(Sema* s, const RecordLayout* lay
 // Whether such a template is in the class or in a base or a member of it: a copy of an object that is not const is then
 // made member by member, the template run where the bytes would otherwise do. Without `own`, only in a base or a member: the
 // class's own constructor has been chosen. A part is copied from one that is not const where the copy of what holds it takes
-// that, `nonconst`, or the member is mutable: an implicit "const C&" copies the others from const ones.
-static bool holds_forwarding_constructor_template(Sema* s, const RecordLayout* layout, u32 depth, bool own = true, bool nonconst = true) {
+// that, `nonconst`, or the member is mutable: an implicit "const C&" copies the others from const ones. For `moving`, the parts
+// are moved from.
+static bool holds_forwarding_constructor_template(Sema* s, const RecordLayout* layout, u32 depth, bool own, bool nonconst, bool moving) {
     if (depth > kClassDepth) return false;
-    if (own && has_forwarding_constructor_template(s, layout)) return true;
+    if (own && has_forwarding_constructor_template(s, layout, moving)) return true;
     const RecordLayout copy = *layout;
     Why why = Why::None;
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
         const RecordLayout* inner = base.decl != 0 ? layout_of(s, base.decl, base.inst, &why) : nullptr;
-        if (inner != nullptr && holds_forwarding_constructor_template(s, inner, depth + 1, nonconst, nonconst)) return true;
+        if (inner != nullptr && holds_forwarding_constructor_template(s, inner, depth + 1, nonconst, nonconst, moving)) return true;
     }
     for (u32 i = 0; i < copy.field_count; ++i) {
         const u32 field = s->field_decls.data[copy.first_field + i];
@@ -1472,7 +1473,7 @@ static bool holds_forwarding_constructor_template(Sema* s, const RecordLayout* l
         const RecordLayout* inner = sema_type_layout(s, type & ~kQualMask, &why);
         // (An unnamed struct or union is no object to take as it is: its members are.)
         const bool named = s->p->decls.data[field].kind == DeclKind::Field;
-        if (inner != nullptr && holds_forwarding_constructor_template(s, inner, depth + 1, named && from_nonconst, from_nonconst)) return true;
+        if (inner != nullptr && holds_forwarding_constructor_template(s, inner, depth + 1, named && from_nonconst, from_nonconst, moving)) return true;
     }
     return false;
 }
@@ -4122,16 +4123,9 @@ static bool has_volatile_member(Sema* s, const RecordLayout* layout, u32 depth) 
     return false;
 }
 
-void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assign = false, bool of_volatile = false) {
+// The bytes of an object of a class, copied as they are, or zeros where `from` is empty.
+static void write_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assign, bool of_volatile) {
     if (e->why != nullptr || layout->size == 0) return;
-    if (from.len != 0 && (!bytes_class(e->s, layout, 0) || (e->copy_nonconst && !e->moving && !assign && holds_forwarding_constructor_template(e->s, layout, 0)))) {
-        // A class with a copy of its own, or members that have: not its bytes.
-        copy_object(e, to, from, layout_type(e->s, layout), assign, 0);
-        return;
-    }
-    e->copy_nonconst = false;
-    e->move_const = false;
-    e->no_explicit = false;
     // (An empty class has no bytes of its own: its one byte may be another member's, under
     // [[no_unique_address]], "UE_NO_UNIQUE_ADDRESS FEmpty bIsSet = {};" of TOptional, whose
     // value it would overwrite. Nothing is written, as clang has it.)
@@ -4159,6 +4153,19 @@ void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assi
         putf(e->out, "  call void @llvm.memset.p0.i64(ptr align %u %.*s, i8 0, i64 %u, i1 false)\n", layout->align, S(to), layout->size);
         store_member_nulls(e, to, layout_type(e->s, layout));
     }
+}
+
+void copy_bytes(Emit* e, Str to, Str from, const RecordLayout* layout, bool assign = false, bool of_volatile = false) {
+    if (e->why != nullptr || layout->size == 0) return;
+    if (from.len != 0 && (!bytes_class(e->s, layout, 0) || (!assign && holds_forwarding_constructor_template(e->s, layout, 0, e->moving || e->copy_nonconst, e->moving || e->copy_nonconst, e->moving)))) {
+        // A class with a copy of its own, or members that have: not its bytes.
+        copy_object(e, to, from, layout_type(e->s, layout), assign, 0);
+        return;
+    }
+    e->copy_nonconst = false;
+    e->move_const = false;
+    e->no_explicit = false;
+    write_bytes(e, to, from, layout, assign, of_volatile);
 }
 
 static bool member_of_explicit_specialization(Sema* s, u32 decl, u32 inst = 0);
@@ -5065,9 +5072,11 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
     SpecialChoice choice = {};
     const bool chosen = !body && special_chosen(s, &layout, type, assign, e->moving, source_nonconst, move_const, no_explicit, &choice);
     // (A constructor template, its own or a part's, may take one that is not const before the implicit copy does, however the
-    // class's bytes would do.)
-    if (!(chosen && choice.decl != 0) && bytes_class(s, &layout, 0) && !(source_nonconst && !e->moving && !assign && holds_forwarding_constructor_template(s, &layout, 0, !chosen, chosen ? choice.nonconst : copied_from_nonconst(s, type, false)))) {
-        copy_bytes(e, to, from, plain_layout(s, type), assign);
+    // class's bytes would do. From a const object only a mutable member is one that is not const.)
+    const bool members_move = e->moving && (!chosen || choice.moving);
+    const bool members_nonconst = members_move || (source_nonconst && (chosen ? choice.nonconst : copied_from_nonconst(s, type, false)));
+    if (!(chosen && choice.decl != 0) && bytes_class(s, &layout, 0) && !(!assign && holds_forwarding_constructor_template(s, &layout, 0, (e->moving || source_nonconst) && !chosen, members_nonconst, members_move))) {
+        write_bytes(e, to, from, plain_layout(s, type), assign, false);
         return;
     }
     if (chosen && choice.decl != 0) {
@@ -5243,8 +5252,8 @@ static void copy_members(Emit* e, Str to, Str from, QualType type, const RecordL
             QualType held = canonical(s, field_type);
             while (canonical_type(s, held).kind == TypeKind::Array) held = canonical(s, canonical_type(s, held).a);
             Why held_why = Why::None;
-            const RecordLayout* of = nonconst_field && !assign && canonical_type(s, held).kind == TypeKind::Record ? sema_type_layout(s, held & ~kQualMask, &held_why) : nullptr;
-            if (!bytes_type(s, field_type, 0) || (of != nullptr && holds_forwarding_constructor_template(s, of, 0))) {
+            const RecordLayout* of = !assign && canonical_type(s, held).kind == TypeKind::Record ? sema_type_layout(s, held & ~kQualMask, &held_why) : nullptr;
+            if (!bytes_type(s, field_type, 0) || (of != nullptr && holds_forwarding_constructor_template(s, of, 0, nonconst_field || e->moving, nonconst_field || e->moving, e->moving))) {
                 // An array of objects copied each by its own: element by element, in order.
                 QualType element = canonical_type(s, field_type).a & ~kQualMask;
                 u64 count = canonical_type(s, field_type).b;

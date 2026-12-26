@@ -332,6 +332,8 @@ define internal i32 @"?t9@n0@@YAHXZ"() personality ptr @__CxxFrameHandler3 {
 L0:
   %v80 = alloca [2 x [24 x i8]], align 8
   %v81 = alloca i32, align 4
+  %e0 = getelementptr inbounds i8, ptr %v80, i64 24
+  %e1 = getelementptr inbounds i8, ptr %v80, i64 16
   store i32 0, ptr @"?lg@n0@@3HA", align 4
   call void @llvm.memset.p0.i64(ptr align 8 %v80, i8 0, i64 48, i1 false)
   %t0 = invoke ptr @"??0A@n0@@QEAA@H@Z"(ptr %v80, i32 0, i32 1)
@@ -362,8 +364,7 @@ L2:
 L3:
   %cl3 = cleanuppad within none []
   call void @"??1A@n0@@QEAA@XZ"(ptr %v80) [ "funclet"(token %cl3) ]
-  %t8 = getelementptr inbounds i8, ptr %v80, i64 16
-  call void @"??1V@n0@@QEAA@XZ"(ptr %t8) [ "funclet"(token %cl3) ]
+  call void @"??1V@n0@@QEAA@XZ"(ptr %e1) [ "funclet"(token %cl3) ]
   cleanupret from %cl3 unwind label %L1
 }
 
@@ -372,6 +373,8 @@ L0:
   %v178 = alloca [32 x i8], align 8
   %v179 = alloca [32 x i8], align 8
   %v180 = alloca i32, align 4
+  %e0 = getelementptr inbounds i8, ptr %v178, i64 16
+  %e1 = getelementptr inbounds i8, ptr %v178, i64 24
   store i32 0, ptr @"?lg@n1@@3HA", align 4
   %t0 = invoke ptr @"??0B@n1@@QEAA@H@Z"(ptr %v178, i32 0, i32 1)
           to label %L6 unwind label %L1
@@ -404,11 +407,9 @@ L2:
   ret i32 %t7
 L3:
   %cl3 = cleanuppad within none []
-  %t8 = getelementptr inbounds i8, ptr %v178, i64 16
-  call void @"??1T@n1@@QEAA@XZ"(ptr %t8) [ "funclet"(token %cl3) ]
+  call void @"??1T@n1@@QEAA@XZ"(ptr %e0) [ "funclet"(token %cl3) ]
   call void @"??1A@n1@@QEAA@XZ"(ptr %v178) [ "funclet"(token %cl3) ]
-  %t9 = getelementptr inbounds i8, ptr %v178, i64 24
-  call void @"??1V@n1@@QEAA@XZ"(ptr %t9) [ "funclet"(token %cl3) ]
+  call void @"??1V@n1@@QEAA@XZ"(ptr %e1) [ "funclet"(token %cl3) ]
   cleanupret from %cl3 unwind label %L1
 }
 
@@ -1558,6 +1559,7 @@ $"??_7AB@n1@@6B@" = comdat any
 define linkonce_odr dso_local ptr @"??0E1@n0@@QEAA@XZ"(ptr %this, i32 %is_most_derived) comdat personality ptr @__CxxFrameHandler3 {
 L0:
   %this.addr = alloca ptr, align 8
+  %e0 = getelementptr inbounds i8, ptr %this, i64 16
   store ptr %this, ptr %this.addr, align 8
   %whole = icmp ne i32 %is_most_derived, 0
   br i1 %whole, label %L1, label %L2
@@ -1577,8 +1579,7 @@ L3:
   %t4 = icmp ne i32 %is_most_derived, 0
   br i1 %t4, label %L5, label %L6
 L5:
-  %t5 = getelementptr inbounds i8, ptr %this, i64 16
-  call void @"??1V@n0@@QEAA@XZ"(ptr %t5) [ "funclet"(token %cl3) ]
+  call void @"??1V@n0@@QEAA@XZ"(ptr %e0) [ "funclet"(token %cl3) ]
   br label %L6
 L6:
   cleanupret from %cl3 unwind to caller
@@ -1589,6 +1590,7 @@ $"??0E1@n0@@QEAA@XZ" = comdat any
 define linkonce_odr dso_local ptr @"??0B@n1@@QEAA@AEBU01@@Z"(ptr %this, ptr %other, i32 %is_most_derived) comdat personality ptr @__CxxFrameHandler3 {
 L0:
   %this.addr = alloca ptr, align 8
+  %e0 = getelementptr inbounds i8, ptr %this, i64 24
   store ptr %this, ptr %this.addr, align 8
   %whole = icmp ne i32 %is_most_derived, 0
   br i1 %whole, label %L1, label %L2
@@ -1617,8 +1619,7 @@ L3:
   %t11 = icmp ne i32 %is_most_derived, 0
   br i1 %t11, label %L7, label %L8
 L7:
-  %t12 = getelementptr inbounds i8, ptr %this, i64 24
-  call void @"??1V@n1@@QEAA@XZ"(ptr %t12) [ "funclet"(token %cl3) ]
+  call void @"??1V@n1@@QEAA@XZ"(ptr %e0) [ "funclet"(token %cl3) ]
   br label %L8
 L8:
   cleanupret from %cl3 unwind to caller
@@ -1633,6 +1634,7 @@ $"??0B@n1@@QEAA@AEBU01@@Z" = comdat any
 define linkonce_odr dso_local ptr @"??0I@n1@@QEAA@XZ"(ptr %this, i32 %is_most_derived) comdat personality ptr @__CxxFrameHandler3 {
 L0:
   %this.addr = alloca ptr, align 8
+  %e0 = getelementptr inbounds i8, ptr %this, i64 24
   store ptr %this, ptr %this.addr, align 8
   %whole = icmp ne i32 %is_most_derived, 0
   br i1 %whole, label %L1, label %L2
@@ -1655,8 +1657,7 @@ L3:
   %t5 = icmp ne i32 %is_most_derived, 0
   br i1 %t5, label %L7, label %L8
 L7:
-  %t6 = getelementptr inbounds i8, ptr %this, i64 24
-  call void @"??1V@n1@@QEAA@XZ"(ptr %t6) [ "funclet"(token %cl3) ]
+  call void @"??1V@n1@@QEAA@XZ"(ptr %e0) [ "funclet"(token %cl3) ]
   br label %L8
 L8:
   cleanupret from %cl3 unwind to caller
@@ -1671,6 +1672,7 @@ $"??0I@n1@@QEAA@XZ" = comdat any
 define linkonce_odr dso_local ptr @"??0A@n1@@QEAA@AEBU01@@Z"(ptr %this, ptr %other, i32 %is_most_derived) comdat personality ptr @__CxxFrameHandler3 {
 L0:
   %this.addr = alloca ptr, align 8
+  %e0 = getelementptr inbounds i8, ptr %this, i64 16
   store ptr %this, ptr %this.addr, align 8
   %whole = icmp ne i32 %is_most_derived, 0
   br i1 %whole, label %L1, label %L2
@@ -1696,8 +1698,7 @@ L3:
   %t10 = icmp ne i32 %is_most_derived, 0
   br i1 %t10, label %L5, label %L6
 L5:
-  %t11 = getelementptr inbounds i8, ptr %this, i64 16
-  call void @"??1V@n1@@QEAA@XZ"(ptr %t11) [ "funclet"(token %cl3) ]
+  call void @"??1V@n1@@QEAA@XZ"(ptr %e0) [ "funclet"(token %cl3) ]
   br label %L6
 L6:
   cleanupret from %cl3 unwind to caller

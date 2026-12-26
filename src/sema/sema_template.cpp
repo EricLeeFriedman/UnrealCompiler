@@ -1593,6 +1593,23 @@ static u32 auto_part(const Sema* s, u32 param) {
     return 0;
 }
 
+// Whether two templates' parameters certainly differ in number, kind or type: "template <class T, int N>" and "template <class T, auto N>".
+static bool parameter_lists_differ(Sema* s, const Deduction* da, const Deduction* db) {
+    const Parser* p = s->p;
+    if (da->count != db->count) return true;
+    for (u32 i = 0; i < da->count; ++i) {
+        const Decl& x = p->decls.data[da->params[i]];
+        const Decl& y = p->decls.data[db->params[i]];
+        if (x.kind != y.kind || (x.flags & kDeclPack) != (y.flags & kDeclPack)) return true;
+        if (x.kind != DeclKind::TemplateValueParam) continue;
+        const QualType x_type = decl_type_written(s, da->params[i]);
+        const QualType y_type = decl_type_written(s, db->params[i]);
+        if (x_type != 0 && y_type != 0 && !is_unresolved(s, x_type) && !is_unresolved(s, y_type) && canonical(s, x_type) != canonical(s, y_type)) return true;
+        if (auto_part(s, da->params[i]) != auto_part(s, db->params[i])) return true;
+    }
+    return false;
+}
+
 // Whether the value `arg` has a type that value parameter `param` takes, where that type is told of both. `exact`: only its own, as among
 // the arguments of a template-id, [temp.deduct.type]/19: "K<V>" of "template <char V>" is not made K<1>. (A specialization's own
 // argument, "template <long L> struct P<L>", is converted, as clang has it.)
@@ -1638,12 +1655,35 @@ static bool number_kept(Sema* s, u32 param, const TArg& arg) {
     return value >= -(i64{1} << (bits - 1)) && value < (i64{1} << (bits - 1));
 }
 
+// Whether of two partial specializations being ordered value parameter `param` of the one is deduced from `given` of the other, where they
+// stand for a parameter `place` of some template, or for the bound of an array, 0. As clang has it: what stands there has the type of the
+// place, so that a parameter of another type is not deduced, "long N" of an "Iv<N>" that takes an int; but one that is "auto" always
+// is. In a place that is "auto" itself, a value of any type is none of "int N", nor of "auto* P": "W<Av<N>>" is the more specialized
+// beside "W<Av<V>>" of "auto V".
+static bool value_param_from(Sema* s, u32 param, u32 given, u32 place) {
+    const u32 part = auto_part(s, param);
+    if (place != 0 && auto_part(s, place) != 0) return auto_part(s, given) <= part;
+    if (part != 0) return true;
+    if (place == 0 && auto_part(s, given) != 0) return false;
+    const QualType own = decl_type_written(s, param);
+    const QualType its = decl_type_written(s, given);
+    const QualType there = place != 0 ? decl_type_written(s, place) : 0;
+    const auto differs = [&](QualType t) { return t != 0 && !is_unresolved(s, t) && (canonical(s, t) & ~kQualMask) != (canonical(s, own) & ~kQualMask); };
+    if (own == 0 || is_unresolved(s, own)) return true;
+    // (Clang does not deduce it from one of its own type there either, but one of the two is written for the other then.)
+    return place != 0 ? !differs(there) || (auto_part(s, given) == 0 && !differs(its)) : !differs(its);
+}
+
 // Whether value parameter `param` takes `arg`, an argument of a template-id that is for the parameter `given` of its template: of the
 // type the value has where `given` is "auto", or else of the type of `given`. (An address keeps its own type there, "&S::k" for a
 // "const int S::*". And for a partial specialization clang takes a number of another type, if it is the same number.)
 static bool argument_fits(const Deduction* d, int slot, u32 param, const TArg& arg, u32 given) {
     Sema* s = d->s;
     const bool any = given == 0 || auto_part(s, given) != 0;
+    if (d->ordering && !d->function && given != 0) {
+        const TArg each = arg.kind == ArgKind::Expansion ? s->targs.data[arg.value] : arg;
+        if (each.kind == ArgKind::ValueParam && !value_param_from(s, param, static_cast<u32>(each.value), given)) return false;
+    }
     if (arg.kind != ArgKind::Value) return true;
     if (!value_type_fits(s, param, arg, true) && (any || arg.reserved2 == kArgAutoType)) return false;
     // (A value written for the parameter is not deduced again.)
@@ -1743,6 +1783,7 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                 if (slot < 0) {
                     if (pt.b != at.b) return false;
                 } else {
+                    if (d->ordering && !d->function && !value_param_from(s, pt.b, at.b, 0)) return false;
                     TArg bound = {};
                     bound.kind = ArgKind::ValueParam;
                     bound.value = at.b;
@@ -2105,6 +2146,7 @@ bool spec_pattern(Sema* s, u32 tmpl, u32 spec, u32 parent, SpecPattern* out, Why
 }
 
 struct Match {
+    u32 tmpl;
     u32 spec;
     u32 first_bind;
     u32 bind_count;
@@ -2114,6 +2156,7 @@ struct Match {
 // Whether specialization `spec` of `tmpl` is what the arguments select.
 bool is_constrained_param(const Sema* s, u32 param);
 int spec_constraint_order(Sema* s, u32 a_spec, u32 b_spec);
+bool specs_never_ordered(Sema* s, u32 a_spec, u32 b_spec);
 
 // Whether the constrained parameters of a specialization ("template <C T>") take what was
 // deduced for them: 1, 0, or -1 if a concept is not evaluated.
@@ -2132,6 +2175,7 @@ Found match_spec(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u32
     SpecPattern pattern = {};
     if (!spec_pattern(s, tmpl, spec, parent, &pattern, why)) return *why == Why::Substitution ? Found::No : Found::Unknown;
     *out = {};
+    out->tmpl = tmpl;
     out->spec = spec;
     out->pattern = pattern;
     Temp temp = temp_begin(&s->scratch);
@@ -2256,13 +2300,7 @@ bool at_least_as_specialized(Sema* s, const Match& a, const Match& b) {
     } else {
         ok = deduce_list(d, s->targs.data + b.pattern.first, b.pattern.count, s->targs.data + a.pattern.first, a.pattern.count);
     }
-    // (A value of any type is none of "int N", nor of "auto* P": "W<Av<N>>" is the more specialized beside "W<Av<V>>" of "auto V".)
-    for (u32 i = 0; i < d->count && ok; ++i) {
-        TArg given = d->slots[i];
-        if (given.kind == ArgKind::Pack && pack_count(given) == 1) given = s->targs.data[pack_first(given)];
-        if (given.kind == ArgKind::Expansion) given = s->targs.data[given.value];
-        if (given.kind == ArgKind::ValueParam) ok = auto_part(s, static_cast<u32>(given.value)) <= auto_part(s, d->params[i]);
-    }
+    ok = ok && value_types_fit(d, b.tmpl, 0, s->targs.data + b.pattern.first, b.pattern.count, s->targs.data + a.pattern.first, a.pattern.count);
     temp_end(temp);
     return ok;
 }
@@ -2352,9 +2390,14 @@ static bool spec_is_told(Sema* s, const Match& m) {
 }
 
 // Whether of two specializations that match neither is certainly the more specialized: neither can be deduced from
-// the other, which decides before their constraints do.
+// the other, which decides before their constraints do, or each can, and what they ask of their parameters does not order them.
 static bool specs_surely_tied(Sema* s, const Match& a, const Match& b) {
-    return spec_is_told(s, a) && spec_is_told(s, b) && !at_least_as_specialized(s, a, b) && !at_least_as_specialized(s, b, a);
+    if (!spec_is_told(s, a) || !spec_is_told(s, b)) return false;
+    const bool from_b = at_least_as_specialized(s, a, b);
+    if (from_b != at_least_as_specialized(s, b, a)) return false;
+    if (!from_b) return true;
+    if (pack_beyond(s, a, b) || pack_beyond(s, b, a) || spec_written_noexcept(s, a.spec) != spec_written_noexcept(s, b.spec)) return false;
+    return specs_never_ordered(s, a.spec, b.spec);
 }
 
 // The instance the qualifier of `member`, "template <> struct A<int>::N", names; 0 if it names none.
@@ -4456,6 +4499,29 @@ static u32 concept_named(const Sema* s, u32 scope, u32 name) {
     return 0;
 }
 
+// In how many brackets each of the `n` tokens at `seq` stands, one that closes a bracket still inside it. A '<' is a bracket where
+// the parser read template arguments after it, and a '>' closes only such a one: others compare. Null if the brackets do not match.
+static const u32* bracket_levels(Sema* s, const u32* seq, u32 n) {
+    u32* levels = push_array<u32>(&s->scratch, n);
+    bool angle[64] = {};
+    u32 open = 0;
+    for (u32 i = 0; i < n; ++i) {
+        const PpToken& t = tok_at(s, seq[i]);
+        levels[i] = open;
+        const bool less = t.kind == Tok::Less && s->p->closers.find(seq[i]) != nullptr;
+        if (less || t.kind == Tok::LParen || t.kind == Tok::LSquare || t.kind == Tok::LBrace) {
+            if (open == 64) return nullptr;
+            angle[open++] = less;
+        } else if (t.kind == Tok::RParen || t.kind == Tok::RSquare || t.kind == Tok::RBrace) {
+            if (open == 0 || angle[open - 1]) return nullptr;
+            --open;
+        } else {
+            for (u32 closed = angles_closed(t); closed != 0 && open != 0 && angle[open - 1]; --closed) --open;
+        }
+    }
+    return open == 0 ? levels : nullptr;
+}
+
 static void normalize_into(Sema* s, u32 scope, const u32* seq, u32 n, Normalized* out, u32 depth) {
     if (out->failed) return;
     if (n == 0 || depth > 24) {
@@ -4477,21 +4543,19 @@ static void normalize_into(Sema* s, u32 scope, const u32* seq, u32 n, Normalized
         }
     }
     // A conjunction: each operand in turn. (A disjunction is taken whole, as one atom, which `subsumes` takes apart.)
-    int level = 0;
+    const u32* levels = bracket_levels(s, seq, n);
+    if (levels == nullptr) {
+        out->failed = true;
+        return;
+    }
     u32 cuts[32] = {};
     u32 cut_count = 0;
     bool disjunction = false;
     for (u32 i = 0; i < n; ++i) {
-        const PpToken& t = tok_at(s, seq[i]);
-        if (t.kind == Tok::LParen || t.kind == Tok::LSquare || t.kind == Tok::LBrace || t.kind == Tok::Less) ++level;
-        if (t.kind == Tok::RParen || t.kind == Tok::RSquare || t.kind == Tok::RBrace) --level;
-        level -= static_cast<int>(angles_closed(t));
-        if (level < 0) {
-            out->failed = true;
-            return;
-        }
-        if (level == 0 && t.kind == Tok::PipePipe) disjunction = true;
-        if (level == 0 && t.kind == Tok::AmpAmp) {
+        const Tok k = tok_at(s, seq[i]).kind;
+        if (levels[i] != 0) continue;
+        if (k == Tok::PipePipe) disjunction = true;
+        if (k == Tok::AmpAmp) {
             if (cut_count == 32) {
                 out->failed = true;
                 return;
@@ -4534,21 +4598,17 @@ static void normalize_into(Sema* s, u32 scope, const u32* seq, u32 n, Normalized
     u32 arg_to[8] = {};
     u32 arg_count = 0;
     if (usable && param_count != 0) {
-        int inner = 0;
         u32 from = at + 2;
         for (u32 i = at + 2; i < n && usable; ++i) {
-            const PpToken& t = tok_at(s, seq[i]);
-            bool closes_list = i == n - 1;
-            if (!closes_list) {
-                if (t.kind == Tok::LParen || t.kind == Tok::LSquare || t.kind == Tok::LBrace || t.kind == Tok::Less) ++inner;
-                if (t.kind == Tok::RParen || t.kind == Tok::RSquare || t.kind == Tok::RBrace) --inner;
-                inner -= static_cast<int>(angles_closed(t));
-                if (inner < 0) usable = false;
+            const bool closes_list = i == n - 1;
+            if (levels[i] == 0) {  // (closed before the end: "C<T> == D<U>")
+                usable = false;
+                break;
             }
             // (A ">>" that closes an inner list and this one: its first '>' is the argument's.)
-            bool last_inner = closes_list && angles_closed(t) == 2 && inner == 1;
-            if ((inner == 0 && t.kind == Tok::Comma) || closes_list) {
-                if (arg_count == 8 || (closes_list && !last_inner && inner != 0)) {
+            const bool last_inner = closes_list && levels[i] == 2;
+            if ((levels[i] == 1 && tok_is(s, seq[i], Tok::Comma)) || closes_list) {
+                if (arg_count == 8) {
                     usable = false;
                     break;
                 }
@@ -4665,23 +4725,23 @@ static bool same_atom(Sema* s, const Normalized* a, u32 j, const Normalized* b, 
 static u32 disjunction_operands(Sema* s, const Normalized* from, u32 at, u32* begins, u32* ends, u32 max) {
     const u32* toks = from->toks + from->starts[at];
     const u32 n = from->counts[at];
-    int level = 0;
+    Temp temp = temp_begin(&s->scratch);
+    const u32* levels = bracket_levels(s, toks, n);
     u32 count = 0;
     u32 begin = 0;
-    for (u32 i = 0; i <= n; ++i) {
-        if (i < n) {
-            const PpToken& t = tok_at(s, toks[i]);
-            if (t.kind == Tok::LParen || t.kind == Tok::LSquare || t.kind == Tok::LBrace || t.kind == Tok::Less) ++level;
-            if (t.kind == Tok::RParen || t.kind == Tok::RSquare || t.kind == Tok::RBrace) --level;
-            level -= static_cast<int>(angles_closed(t));
-            if (level != 0 || t.kind != Tok::PipePipe) continue;
+    bool read = levels != nullptr;
+    for (u32 i = 0; i <= n && read; ++i) {
+        if (i < n && (levels[i] != 0 || !tok_is(s, toks[i], Tok::PipePipe))) continue;
+        if (count == max || i == begin || (i == begin + 1 && tok_is(s, toks[begin], Tok::Ellipsis))) {
+            read = false;
+            break;
         }
-        if (count == max || i == begin || (i == begin + 1 && tok_is(s, toks[begin], Tok::Ellipsis))) return 0;
         begins[count] = begin;
         ends[count++] = i;
         begin = i + 1;
     }
-    return count > 1 ? count : 0;
+    temp_end(temp);
+    return read && count > 1 ? count : 0;
 }
 
 // Atom `at` of `from`, or of that its tokens from `begin` to `end`, normalized onto the end of `out`.
@@ -5086,17 +5146,19 @@ int spec_constraint_order(Sema* s, u32 a_spec, u32 b_spec) {
     Deduction* b_own = push_struct<Deduction>(&s->scratch);
     deduction_begin(s, a_own, a_spec);
     deduction_begin(s, b_own, b_spec);
+    if (parameter_lists_differ(s, a_own, b_own)) {  // (Not compared, [temp.func.order]/6.)
+        temp_end(temp);
+        return 0;
+    }
     const bool a_told = spec_is_constrained(s, a_spec, a_own);
     const bool b_told = spec_is_constrained(s, b_spec, b_own);
     if (!a_told || !b_told) {
         temp_end(temp);
         return a_told == b_told ? 0 : a_told ? -1 : 1;  // (No constraint is implied by any.)
     }
-    if (a_own->count == b_own->count) {
-        if (const int by_clauses = function_constraints_order(s, a_spec, a_own, b_spec, b_own); by_clauses != 0) {
-            temp_end(temp);
-            return by_clauses;
-        }
+    if (const int by_clauses = function_constraints_order(s, a_spec, a_own, b_spec, b_own); by_clauses != 0) {
+        temp_end(temp);
+        return by_clauses;
     }
     Normalized a = normalized_begin(s);
     Normalized b = normalized_begin(s);
@@ -5160,6 +5222,25 @@ static QualType templated_type(Sema* s, u32 tmpl, u32 inst) {
     return fn == 0 ? 0 : inst != 0 ? decl_type(s, fn, inst) : decl_type_written(s, fn);
 }
 
+// Whether one of the first `argc` parameters of function `fn` is written with the template parameter `param`.
+static bool named_by_parameters(const Sema* s, u32 fn, u32 argc, u32 param) {
+    const Parser* p = s->p;
+    u32 at = 0;
+    for (u32 c = fn != 0 ? p->decls.data[fn].first_child : 0; c != 0 && at < argc; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind != DeclKind::Param) continue;
+        ++at;
+        const DeclSyntax* sx = syntax_or_null(s, c);
+        if (sx == nullptr) return true;
+        for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
+            if (tok_at(s, tok).kind == Tok::Identifier && p->tok_ref.data[tok] == param) return true;
+        }
+        for (u32 tok = sx->decl_first; tok < sx->decl_end; ++tok) {
+            if (tok_at(s, tok).kind == Tok::Identifier && p->tok_ref.data[tok] == param) return true;
+        }
+    }
+    return false;
+}
+
 // deducible_from, of the function types `general_type` (template `general`'s) and `special_type`.
 static bool type_deducible_from(Sema* s, u32 general, QualType general_type, QualType special_type, u32 argc, bool swap, u32 first = 0) {
     const Parser* p = s->p;
@@ -5180,20 +5261,29 @@ static bool type_deducible_from(Sema* s, u32 general, QualType general_type, Qua
         // A parameter pack takes whatever is left, and nothing but a pack is deduced from one:
         // so of two templates alike up to here, the one without the pack is the more specialized.
         if (pt.kind == TypeKind::PackExpansion) {
-            // (Both a pack: what the special one repeats must give what the general one does, "const wrap<Args>&..." is
-            // not deducible from "const Args&...".)
-            if (ft.kind == TypeKind::PackExpansion && i + 1 == gt.c) {
-                QualType element = canonical(s, pt.a);
-                QualType given = canonical(s, ft.a);
-                const Type et = type_of(s, element);
-                const Type gt2 = type_of(s, given);
-                if (et.kind == TypeKind::LValueRef || et.kind == TypeKind::RValueRef) element = canonical(s, et.a);
-                if (gt2.kind == TypeKind::LValueRef || gt2.kind == TypeKind::RValueRef) given = canonical(s, gt2.a);
-                element &= ~kQualMask;
-                given &= ~kQualMask;
-                if (is_unresolved(s, element) && type_of(s, element).kind != TypeKind::Param && !deduce_type(&d, element, given, 0)) return false;
+            if (i + 1 != gt.c) return false;
+            QualType element = canonical(s, pt.a);
+            const Type et = type_of(s, element);
+            if (et.kind == TypeKind::LValueRef || et.kind == TypeKind::RValueRef) element = canonical(s, et.a);
+            element &= ~kQualMask;
+            if (!is_unresolved(s, element) || type_of(s, element).kind == TypeKind::Param) break;
+            // (What the special one has there, or its pack repeats, must each give what the general one's pack does: "const wrap<Args>&..." is
+            // not deducible from "const Args&...", nor "Ts*..." from "T (&)[N]".)
+            TArg before[kMaxParams] = {};
+            for (u32 k = 0; k < d.count; ++k) before[k] = d.slots[k];
+            for (u32 j = i; j < argc && j < st.c; ++j) {
+                QualType given = canonical(s, s->type_lists.data[st.b + j]);
+                const bool pack = type_of(s, given).kind == TypeKind::PackExpansion;
+                if (pack) given = canonical(s, type_of(s, given).a);
+                const Type of = type_of(s, given);
+                if (of.kind == TypeKind::LValueRef || of.kind == TypeKind::RValueRef) given = canonical(s, of.a);
+                for (u32 k = 0; k < d.count; ++k) {
+                    if (p->decls.data[d.params[k]].flags & kDeclPack) d.slots[k] = before[k];
+                }
+                if (!deduce_type(&d, element, given & ~kQualMask, 0)) return false;
+                if (pack) break;
             }
-            return i + 1 == gt.c;
+            break;
         }
         if (ft.kind == TypeKind::PackExpansion) return false;
         if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) pattern = canonical(s, pt.a);
@@ -5219,11 +5309,11 @@ static bool type_deducible_from(Sema* s, u32 general, QualType general_type, Qua
     // "Add<TI>(typename TI::FValueType)" beats "Add<TI, TV>(TV)".)
     if (non_deduced) {
         for (u32 i = 0; i < d.count; ++i) {
-            // (One with a default is taken to be named nowhere: "template <class _Dx2 = _Dx, ...>
-            // unique_ptr(pointer)".)
-            const DeclSyntax* sx = syntax_or_null(s, d.params[i]);
-            if (sx != nullptr && sx->spec_first != 0) continue;
-            if (p->decls.data[d.params[i]].kind == DeclKind::TemplateTypeParam && !(p->decls.data[d.params[i]].flags & kDeclPack) && d.slots[i].kind == ArgKind::None) return false;
+            // (Not one that these parameters do not name: "template <class _Dx2 = _Dx, ...> unique_ptr(pointer)".)
+            if (p->decls.data[d.params[i]].kind == DeclKind::TemplateTypeParam && !(p->decls.data[d.params[i]].flags & kDeclPack) && d.slots[i].kind == ArgKind::None &&
+                named_by_parameters(s, templated_function(p, general), argc, d.params[i])) {
+                return false;
+            }
         }
     }
     return true;
@@ -5426,6 +5516,30 @@ static bool certainly_other(Sema* s, QualType x, QualType y, const Deduction& da
     }
     return !same_by_position(s, canonical(s, x), canonical(s, y), da, db, 0);
 }
+
+namespace {
+
+// Whether of two partial specializations alike in their arguments certainly neither is the more constrained, and they are not one declared twice.
+bool specs_never_ordered(Sema* s, u32 a_spec, u32 b_spec) {
+    Temp temp = temp_begin(&s->scratch);
+    Deduction* a_own = push_struct<Deduction>(&s->scratch);
+    Deduction* b_own = push_struct<Deduction>(&s->scratch);
+    deduction_begin(s, a_own, a_spec);
+    deduction_begin(s, b_own, b_spec);
+    const bool constrained = spec_is_constrained(s, a_spec, a_own) && spec_is_constrained(s, b_spec, b_own);
+    const bool other = parameter_lists_differ(s, a_own, b_own);
+    // (Constrained in the same words: one that is declared and then defined.)
+    const u32 a_clause = leading_requires(s, a_spec);
+    const u32 b_clause = leading_requires(s, b_spec);
+    bool again = !other && (a_clause != 0) == (b_clause != 0);
+    for (u32 i = 0; i < a_own->count && again; ++i) again = param_constraint_word(s, a_own->params[i]) == param_constraint_word(s, b_own->params[i]);
+    if (again && a_clause != 0) again = clauses_alike(s, a_clause, s->p->decls.data[a_spec].tok, *a_own, b_clause, s->p->decls.data[b_spec].tok, *b_own);
+    const bool never = other || (constrained && !again && function_constraints_apart(s, a_spec, a_own, b_spec, b_own));
+    temp_end(temp);
+    return never;
+}
+
+}  // namespace
 
 bool function_template_again(Sema* s, u32 a, u32 b) {
     const Parser* p = s->p;
@@ -5820,13 +5934,7 @@ static bool value_type_may_order(Sema* s, Deduction* d, u32 fn, u32 argc) {
 // Whether two function templates are not compared by their constraints, [temp.func.order]/6: their parameters, the template's or the
 // function's, differ in number, kind or type ("f(T)" and "f(T&&)"), so that neither is the more specialized whatever is required.
 static bool constraints_not_compared(Sema* s, u32 a_fn, const Deduction* da, u32 b_fn, const Deduction* db) {
-    const Parser* p = s->p;
-    if (da->count != db->count) return true;
-    for (u32 i = 0; i < da->count; ++i) {
-        const Decl& x = p->decls.data[da->params[i]];
-        const Decl& y = p->decls.data[db->params[i]];
-        if (x.kind != y.kind || (x.flags & kDeclPack) != (y.flags & kDeclPack)) return true;
-    }
+    if (parameter_lists_differ(s, da, db)) return true;
     const Type at = canonical_type(s, decl_type_written(s, a_fn));
     const Type bt = canonical_type(s, decl_type_written(s, b_fn));
     if (at.c != bt.c) return true;
@@ -5840,6 +5948,7 @@ static bool constraints_not_compared(Sema* s, u32 a_fn, const Deduction* da, u32
         const bool x_refers = xt.kind == TypeKind::LValueRef || xt.kind == TypeKind::RValueRef;
         const bool y_refers = yt.kind == TypeKind::LValueRef || yt.kind == TypeKind::RValueRef;
         if ((x_refers || y_refers) && (xt.kind != yt.kind || qt_quals(canonical(s, xt.a)) != qt_quals(canonical(s, yt.a)))) return true;
+        if (type_is_told(s, x, 0) && type_is_told(s, y, 0) && !same_by_position(s, x, y, *da, *db, 0)) return true;
     }
     return false;
 }
@@ -6715,6 +6824,8 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
             const Type given = canonical_type(s, list[k].type);
             const TypeKind kind = given.kind == TypeKind::LValueRef || given.kind == TypeKind::RValueRef ? canonical_type(s, given.a).kind : given.kind;
             unrelated = kind == TypeKind::Record || kind == TypeKind::Closure || kind == TypeKind::Enum || kind == TypeKind::Builtin;
+            // (Nor is a pointer to a member a pointer, or a pointer one to a member.)
+            unrelated = unrelated || (named.kind == TypeKind::Pointer ? kind == TypeKind::MemberPointer : kind == TypeKind::Pointer);
         }
         if (unrelated) {
             temp_end(temp);
@@ -6892,6 +7003,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
                 // (Nor from an array for a reference to a pointer, "T* const&" given a "char[8]": an array decays only for a parameter that is
                 // no reference, [temp.deduct.call]/2.)
                 if (want.kind == TypeKind::Pointer && given.kind == TypeKind::Array && pt.kind != want.kind) return 0;
+                if (want.kind == TypeKind::Pointer ? given.kind == TypeKind::MemberPointer : given.kind == TypeKind::Pointer || given.kind == TypeKind::Array) return 0;
                 const Type wanted_to = canonical_type(s, want.a);
                 const bool simple = want.kind == TypeKind::MemberPointer || wanted_to.kind == TypeKind::Param || wanted_to.kind == TypeKind::Function;
                 if (simple && (given.kind == TypeKind::Builtin || given.kind == TypeKind::Enum)) return 0;

@@ -1045,6 +1045,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::MemberInTwoBases: return "a member of this name is in two base classes of the object's class";
         case DiagCode::JumpOutsideLoop: return "break or continue is not in a loop (or a switch, for break)";
         case DiagCode::CaseOutsideSwitch: return "case or default is not in a switch";
+        case DiagCode::UnqualifiedUsing: return "a using-declaration names its member with what it is a member of, \"using N::name;\"";
         case DiagCode::UndeclaredLabel: return "goto names a label that is not in the function";
         case DiagCode::MultipleDefaults: return "a switch with more than one default label";
         case DiagCode::LabelRedefined: return "a label of this name is already in the function";

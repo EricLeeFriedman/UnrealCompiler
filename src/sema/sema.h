@@ -577,6 +577,7 @@ enum class DiagCode : u16 {
     JumpOutsideLoop,
     CaseOutsideSwitch,
     UndeclaredLabel,
+    UnqualifiedUsing,  // "using name;"
     LabelRedefined,
     InlineNotOnFunction,
     VoidParameterNamed,

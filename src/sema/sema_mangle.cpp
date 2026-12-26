@@ -84,7 +84,8 @@ Str unnamed_type_name(Sema* s, u32 cls, u32 inst) {
     const u32 own = tag_key(s, cls);
     for (u32 x = d.next, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].next, ++steps) {
         const Decl& xd = p->decls.data[x];
-        if (xd.kind != DeclKind::Field && xd.kind != DeclKind::Var) continue;
+        // (Or a typedef of a pointer to it, "typedef struct { ... } *BP;".)
+        if (xd.kind != DeclKind::Field && xd.kind != DeclKind::Var && xd.kind != DeclKind::Typedef) continue;
         if (xd.name == 0 || xd.name >= kNameSpecial) continue;
         QualType type = decl_type(s, x, local ? inst : 0);
         if (type == 0 || is_unresolved(s, type)) continue;

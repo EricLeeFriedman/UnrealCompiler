@@ -30,3 +30,7 @@ Vd v2 = {1};  // error
 Ab n6 = {1};  // error
 void Empty() { Dl v5{}; }  // error
 void New() { char* z = new char[3]{"abc"}; }  // error
+struct Counted { Counted(int); };
+struct Brings : virtual Counted { using Counted::Counted; virtual void f(); };
+Brings Brought{1};
+Brings BroughtToo = {1};

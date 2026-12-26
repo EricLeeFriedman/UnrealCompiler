@@ -32,6 +32,7 @@ static QualType declared_type_of_name(Typer* t, const Node& n);
 // steps the packs named there itself.
 static bool sizeof_pack_operand(Sema* s, u32 tok);
 static void report_made_by_list(Typer* t, QualType type, u32 list, bool direct);
+static void report_member_made(Typer* t, QualType type, u32 list);
 
 static bool stepped_within(Sema* s, u32 node, u32 tok, u32 depth) {
     const Parser* p = s->p;
@@ -14930,6 +14931,35 @@ static bool string_overflows(Sema* s, QualType type, u32 node) {
     return lit_element.kind == TypeKind::Builtin && builtin_size(lit_element.builtin) == builtin_size(element.builtin) && lit.b - 1 >= c.b;
 }
 
+// What members named by designators, `first` and those after it, are made from: ".b{1, 2}", ".b = {1, 2}" and ".b = 2.5".
+static void report_invalid_designated(Sema* s, Typer* t, const RecordLayout& layout, u32 first, u32 depth) {
+    const Parser* p = s->p;
+    for (u32 node = first; node != 0 && p->nodes.data[node].kind == NodeKind::Designator; node = p->nodes.data[node].next) {
+        const u32 value = p->nodes.data[node].last;
+        const PpToken name = tok_at(s, p->nodes.data[node].tok);
+        if (value == 0 || name.kind != Tok::Identifier) continue;
+        const bool braces = p->nodes.data[value].kind == NodeKind::InitList;
+        for (u32 field = 0; field < layout.field_count; ++field) {
+            if (p->decls.data[s->field_decls.data[layout.first_field + field]].name != name.ident) continue;
+            const QualType part = aggregate_part_type(s, layout, layout.base_count + field);
+            if (part == 0 || is_unresolved(s, part)) break;
+            const Type c = canonical_type(s, part);
+            const bool scalar = c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || c.kind == TypeKind::MemberPointer;
+            if (!braces && !scalar) break;
+            if (c.kind == TypeKind::LValueRef && braces) report_list_for_reference(t, c.a, value);
+            if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) {
+                // (A number made for the reference: ".r{2.5}" of a "const int& r".)
+                if (braces && !is_unresolved(s, c.a) && canonical_type(s, c.a).kind == TypeKind::Builtin) report_invalid_list(s, t, c.a, value, depth + 1);
+                break;
+            }
+            if (!braces) report_invalid_scalar(s, t, part, value, false);
+            else if (c.kind != TypeKind::Record || aggregate_of_parts(s, part)) report_invalid_list(s, t, part, value, depth + 1);
+            else report_member_made(t, part, value);
+            break;
+        }
+    }
+}
+
 static bool report_invalid_parts(Sema* s, Typer* t, QualType type, u32 list, u32* item, u32 depth) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, type);
@@ -14964,6 +14994,7 @@ static bool report_invalid_parts(Sema* s, Typer* t, QualType type, u32 list, u32
             // ("U u{.i = 1, .f = 2};": a union holds one of them.)
             const u32 more = p->nodes.data[node].next;
             if (named && (layout.flags & kLayoutUnion) && at == 0 && more != 0 && depth == 0) sema_report(s, p->nodes.data[more].tok, DiagSeverity::Error, DiagCode::TooManyInitializers);
+            if (named) report_invalid_designated(s, t, layout, node, depth);
             return false;
         }
         if (kind == NodeKind::Designator || kind == NodeKind::Pack) return false;
@@ -18292,6 +18323,10 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         if (list != 0 && s->p->nodes.data[list].kind == NodeKind::InitList && t->body_inst == 0) {
             const bool known = counted && eval_number_node(s, size_node, t->env, &count, &why) && count.object == 0 && count.bits != 0 && count.bits <= 0xFFFFFFFFu;
             report_invalid_list(s, t, type_array(s, type, known ? count.bits : 0, !known), list, 0);
+            // (Of a count that is not known here: elements past the list's are made of nothing.)
+            if (counted && !known && !t->judging && !t->in_template && s->unevaluated == 0 && !made_of_nothing(s, type, 0)) {
+                sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMatchingConstructor);
+            }
         }
     }
     // ("new T(v)" and "new T{v}" of a number or a pointer: the value must convert.)
@@ -24882,6 +24917,19 @@ static void report_made_by_list(Typer* t, QualType type, u32 list, bool direct) 
     report_narrowing_constructor(t, type, list, made);
 }
 
+// The member of the class `type` that the braces at `list` make after its designator: ".b{1}" may use an explicit constructor, ".b = {1}" none.
+static void report_member_made(Typer* t, QualType type, u32 list) {
+    Sema* s = t->s;
+    const u32 tok = s->p->nodes.data[list].tok;
+    const bool direct = !tok_is(s, tok - 1, Tok::Equal);
+    report_made_by_list(t, type, list, direct);
+    if (!direct || s->p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    if (canonical_type(s, type).kind != TypeKind::Record || std_list_element(s, type) != 0) return;
+    const OverloadResult made = constructor_for(t, canonical(s, type) & ~kQualMask, list, true, 0);
+    report_no_constructor(s, t, tok, made);
+    report_constructor_called(s, t, tok, list, made);
+}
+
 // The arguments the constructor chosen is given: a list among them, "T x({1.5});", and, where
 // braces hold the arguments themselves, "T x{i};", a value that narrows to its parameter.
 static void report_narrowing_constructor(Typer* t, QualType made, u32 init, const OverloadResult& r) {
@@ -25107,6 +25155,7 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, bool quiet, Arena*
     OverloadResult r = {};
     r.kind = Overload::Unknown;
     bool elements = false;
+    bool array = false;
     u32 init = n.kind == NodeKind::New ? 0 : node;
     if (n.kind == NodeKind::New) {
         // The pointee, with what follows the type: "(a, b)", "{a, b}" or nothing.
@@ -25117,8 +25166,10 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, bool quiet, Arena*
         for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
             NodeKind kind = p->nodes.data[child].kind;
             if (kind == NodeKind::ParenInit || kind == NodeKind::InitList) init = child;
+            else if (kind != NodeKind::Type && kind != NodeKind::NewPlacement) array = true;
         }
-        elements = init != 0 && (tok_is(s, p->nodes.data[init].tok - 1, Tok::RSquare) || body_new_array(t, node) != 0);
+        array = array || body_new_array(t, node) != 0;
+        elements = init != 0 && array;
         r = constructor_for(t, type, init, true, 0);
     } else {
         if (canonical_type(s, type).kind != TypeKind::Record) return Str{};
@@ -25135,6 +25186,8 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, bool quiet, Arena*
     if (r.kind == Overload::None) return Str{};
     report_ambiguous_constructor(s, t, n.tok, r);
     if (!elements) report_constructor_called(s, t, n.tok, init, r);
+    // ("T()" and "new T[3]", where nothing makes a part. "new T": judged where its type is.)
+    if (r.implicit == kImplicitDefault && (n.kind != NodeKind::New || array)) report_made_by_deleted(s, t, n.tok, type, r);
     report_private_constructor(s, t, n.tok, type, r);
     if (r.kind != Overload::Chosen) {
         const char* why = overload_why_name(r.why);
@@ -31580,6 +31633,7 @@ static void check_parts_made(Sema* s, u32 decl) {
         if (!(init.first != 0 && said_as_deleted_copy(&t, made, init.first))) report_no_constructor(s, &t, init.tok, r);
         report_constructor_called(s, &t, init.tok, braces ? init.first : child, r);
         if (!braces) report_narrowing_constructor(&t, made, child, r);
+        if (r.implicit == kImplicitDefault) report_made_by_deleted(s, &t, init.tok, made, r);
         report_constructor_base(s, &t, init.tok, r);
     }
     const Entity self = {cls, 0};

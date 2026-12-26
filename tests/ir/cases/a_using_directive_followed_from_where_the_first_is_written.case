@@ -1,0 +1,41 @@
+// A using-directive that names a namespace with using-directives of its own: as if those were written beside it ([namespace.udir]/4),
+// which places the names nearer or further out than where they are written.
+int g(double) { return 1; }
+namespace Q {
+namespace N {
+int g(int) { return 2; }
+constexpr int kNumber = 40;
+}  // namespace N
+}  // namespace Q
+constexpr int kNumber = 90;
+namespace R {
+using namespace Q::N;
+}
+namespace Q {
+namespace M {
+using namespace R;
+int nearer() { return g(1.0) + kNumber; }
+}  // namespace M
+}  // namespace Q
+
+namespace Far {
+int h(int) { return 5; }
+}
+namespace P {
+int h(int) { return 6; }
+namespace Through {
+using namespace Far;
+}
+int in_a_body() {
+    using namespace Through;
+    return h(1);
+}
+}  // namespace P
+int taken(int (*f)(int)) { return f(1); }
+namespace D {
+using namespace Far;
+namespace E {
+int by_address() { return taken(h); }
+}  // namespace E
+}  // namespace D
+int run() { return Q::M::nearer() * 100 + P::in_a_body() * 10 + D::E::by_address(); }

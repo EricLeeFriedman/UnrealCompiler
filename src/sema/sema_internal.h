@@ -70,6 +70,7 @@ QualType decl_type(Sema* s, u32 decl, u32 inst);
 QualType decl_type_written(Sema* s, u32 decl);
 // The declaration that stands for a class or enum as a type: its first declaration in its scope.
 u32 tag_key(Sema* s, u32 decl);
+bool surely_independent(Sema* s, u32 node, u32 depth);
 // The definition of the class or enum `key` names, or 0.
 u32 tag_definition(Sema* s, u32 decl);
 // The definition of enumeration `decl` as instance `inst` of the class template it is a member of has it: one the
@@ -703,6 +704,7 @@ struct Typer {
     u64 op_key;         // the operator expression being typed, as Sema::callees names a call: what
                         // operator_expr decides is kept under it. 0 where nothing is kept
     u32 op_tok;         // that expression's operator token, or 0
+    u32 op_node;        // and the expression, where its token is op_tok
     u32 auto_params[kMaxAutoBound];    // in the body of a lambda with "auto" parameters, called with arguments of
     QualType auto_types[kMaxAutoBound];  // some types: those parameters and what each is declared as for that call
     u32 auto_count;
@@ -1529,6 +1531,9 @@ int expr_converts(Sema* s, const Expr& value, QualType to);
 // Which conversion of `value` is the better one, [over.ics.rank]: 1 to type `a`, -1 to type `b`, 0 neither or not judged.
 int expr_conversion_order(Sema* s, const Expr& value, QualType a, QualType b);
 bool expr_copy_deleted(Sema* s, const Expr& value, QualType to);
+// Whether the operand of a conditional, an xvalue beside a "const T" lvalue of its class T, is taken as a const one: the result is an object
+// copied from it, not moved, "c ? kept : MoveTemp(x)" ([expr.cond]/4.1 and /6, as clang-cl has them).
+bool conditional_operand_becomes_const(Sema* s, const Expr& operand, const Expr& other);
 // Whether an object of class `cls` can be made into `to` by one of its conversion functions,
 // its bases' included: 1 if so, 0 if not, -1 if that is not known.
 int converts_by_function(Sema* s, QualType cls, QualType to);

@@ -110,8 +110,8 @@ def main(frontend, work):
     code, out, err = call("--jobs", w + "/h.txt", "--ir", "--check-sources", "-Wshadow", "-Wunused-variable", "-Wunused-parameter", "-Wunused-but-set-variable")
     if not has(out, r"headers\.cxx\(4\)") or not has(out, r"included\.cpp\(2\)") or has(out, r"headers\.h\("):
         fail("--check-sources should warn of headers.cxx line 4 and included.cpp line 2, and of nothing in headers.h:\n" + out + err)
-    if re.findall(r"asserts\.h\((\d+)\)", out) != ["3", "4"]:
-        fail("--check-sources should find the static_asserts of asserts.h lines 3 and 4 false, once each:\n" + out + err)
+    if re.findall(r"asserts\.h\((\d+)\)", out) != ["3", "4", "12"]:
+        fail("--check-sources should find the static_asserts of asserts.h lines 3, 4 and 12 false, once each:\n" + out + err)
 
     # --pch-types with the image: the module goes over only the prefix's declarations the image
     # lists, debug information or not. The code is the same, and what main.cpp uses is described.

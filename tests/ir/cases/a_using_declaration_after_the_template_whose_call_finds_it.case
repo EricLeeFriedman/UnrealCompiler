@@ -1,0 +1,12 @@
+// A call in a template finds, in its arguments' namespaces, what a using-declaration there brings in after the template.
+struct B { };
+namespace R { inline int g(B) { return 14; } inline int k(B) { return 15; } inline int k2(const B&) { return 16; } }
+using ::R::k;
+namespace S { template<class T> int h1(T a0) { return g(B()); } template<class T> int h2(T a0) { return g(a0); } template<class T> int h3(T a0) { return k(a0); } 
+template<class T> int h4(T a0) { return k2(a0); } }
+using ::R::g; using R::k2;
+int t1() { return S::h1(1); }
+int t2() { return S::h2(B()); }
+int t3() { return S::h3(B()); }
+int t4() { return S::h4(B()); }
+int run() { return t1() + t2() * 100 + t3() * 10000 + t4() * 1000000; }

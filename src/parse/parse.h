@@ -262,6 +262,9 @@ enum : u8 {
 inline constexpr u16 kScopeUnseenBase = 1;    // the class has such a base, itself or through its bases
 inline constexpr u16 kScopeUnseenMember = 2;  // and an unqualified name written in it may be a member of one: a base that does not
                                               // depend on the parameters of a template the class is in, [temp.dep]/3
+// Scope::reserved of a namespace in an inline namespace that is opened again from around that one too, "namespace U { inline namespace V {
+// namespace N {} } namespace N {} }": what is declared there is named as U::N's, not as U::V::N's.
+inline constexpr u16 kScopeOpenedAround = 1;
 // Scope::reserved of a lambda's parameter scope.
 inline constexpr u16 kScopeOfLambda = 2;
 inline constexpr u16 kScopeOfRequires = 3;  // the parameters of a requires-expression

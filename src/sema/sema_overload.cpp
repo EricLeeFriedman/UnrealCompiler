@@ -4128,6 +4128,9 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                     set->using_class = in_a_class ? class_as_named(s, p->scopes.data[scope].owner, inst) : Entity{};
                 }
                 ++set->using_depth;
+                // (One after the call, looked for in the arguments' namespaces: what it names may be declared before the call.)
+                const u8 phase = set->phase;
+                if (phase == 2) set->phase = 0;
                 // (What a using-declaration in a namespace names is found as it would be
                 // there: a function declared only as a friend, still through its class alone.)
                 bool in_class = p->scopes.data[scope].kind == ScopeKind::Class;
@@ -4143,6 +4146,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                                          in_class ? 0 : friend_def_count);
                 }
                 --set->using_depth;
+                set->phase = phase;
                 if (p->scopes.data[scope].kind == ScopeKind::Class) {
                     for (u32 i = before; i < set->list.count; ++i) set->list.data[i].inherited = true;
                     any_inherited = any_inherited || set->list.count != before;
@@ -4194,6 +4198,12 @@ static u32 qualifier_scope(Sema* s, u32 name_tok) {
     const Parser* p = s->p;
     if (name_tok < 2 || !tok_is(s, name_tok - 1, Tok::ColonColon)) return 0;
     u32 d = p->tok_ref.data[name_tok - 2];
+    // ("::f": the global one. Not "T::f", "A<int>::f", "decltype(x)::f" or "__super::f"; "(int)::f(1)" and "a > ::f(1)" are not told from those.) (The global scope is the first.)
+    const PpToken& before = p->toks.data[name_tok - 2];
+    if (d == 0 && (before.kind != Tok::Identifier || (kw_at(s, name_tok - 2) != Kw::none && kw_at(s, name_tok - 2) != Kw::super)) && before.kind != Tok::RParen &&
+        before.kind != Tok::Greater && before.kind != Tok::GreaterGreater) {
+        return 1;
+    }
     for (u32 steps = 0; d != 0 && steps < 4 && p->decls.data[d].kind == DeclKind::NamespaceAlias; ++steps) d = p->decls.data[d].target;
     return d != 0 && p->decls.data[d].kind == DeclKind::Namespace ? p->decls.data[d].own_scope : 0;
 }
@@ -4235,36 +4245,62 @@ static void lookup_in_namespace(const Parser* p, u32 scope, u32 name, u32 before
     }
 }
 
-// For unqualified lookup at namespace `level`: `scope` and the namespaces its using-directives
-// and inline and unnamed namespaces bring in that are inside `level`, appended to `out`. One a
-// using-directive names that is not inside `level` is as if declared in the nearest namespace
-// around both ([namespace.udir]/2): appended to `later`, with that namespace's scope as `inst`.
-// ("using namespace BlueprintDslTest;" in namespace Scope, beside Scope's unnamed namespace's
-// PrintOf: BlueprintDslTest::PrintOf is as if global, hidden by the unnamed one's.)
-static void nearby_scopes(const Parser* p, u32 level, u32 scope, u32* out, u32* count, u32 cap, Entity* later, u32* later_count, u32 later_cap, u32 before) {
-    for (u32 i = 0; i < *count; ++i) {
-        if (out[i] == scope) return;
+// The namespaces of an unqualified lookup as it goes outwards: those it has come to, and those using-directives further in name, which
+// are as if declared in the nearest namespace around both ([namespace.udir]/2).
+struct NamespaceLevels {
+    u32 level[32];  // the scopes looked in at the present one
+    u32 level_count;
+    Entity later[32];  // `decl` a namespace's scope, `inst` the scope of the namespace its names are looked up in
+    u32 later_count;
+    bool blocks_seen;  // whether the using-directives of the function's blocks are among them
+};
+UC_ASSERT_PLAIN_DATA(NamespaceLevels);
+
+// Adds namespace `scope`, named by a using-directive in namespace `from` or that itself, and those its using-directives and inline
+// and unnamed namespaces bring in, as if each of those directives were written in `from` too ([namespace.udir]/4): to the present
+// level what is inside `from`, to `later` the others. ("using namespace BlueprintDslTest;" in namespace Scope, beside Scope's
+// unnamed namespace's PrintOf: BlueprintDslTest::PrintOf is as if global, hidden by the unnamed one's.) Not by a directive
+// written after token `before`, unless that is 0.
+static void add_namespace(const Parser* p, u32 from, u32 scope, NamespaceLevels* n, u32 before) {
+    u32 around = from;
+    for (; around != 0; around = p->scopes.data[around].parent) {
+        u32 in = scope;
+        while (in != 0 && in != around) in = p->scopes.data[in].parent;
+        if (in == around) break;
     }
-    if (*count == cap) return;
-    out[(*count)++] = scope;
+    if (around == from || around == 0) {
+        for (u32 i = 0; i < n->level_count; ++i) {
+            if (n->level[i] == scope) return;
+        }
+        if (n->level_count == 32) return;
+        n->level[n->level_count++] = scope;
+    } else {
+        for (u32 i = 0; i < n->later_count; ++i) {
+            if (n->later[i].decl == scope) return;
+        }
+        if (n->later_count == 32) return;
+        n->later[n->later_count++] = Entity{scope, around};
+    }
     for (u32 l = p->scopes.data[scope].first_link; l != 0; l = p->links.data[l].next) {
-        u32 linked = p->links.data[l].scope;
+        const u32 linked = p->links.data[l].scope;
         if (p->scopes.data[linked].kind != ScopeKind::Namespace) continue;
-        // (A using-directive written after the call does not count for it.)
         if (before != 0 && p->links.data[l].tok >= before) continue;
-        u32 around = level;
-        for (; around != 0; around = p->scopes.data[around].parent) {
-            u32 in = linked;
-            while (in != 0 && in != around) in = p->scopes.data[in].parent;
-            if (in == around) break;
-        }
-        if (around == level || around == 0) {
-            nearby_scopes(p, level, linked, out, count, cap, later, later_count, later_cap, before);
-            continue;
-        }
+        add_namespace(p, from, linked, n, before);
+    }
+}
+
+// The lookup comes to namespace `sc`: n->level is what is looked in there. `blocks` are the namespaces that using-directives in the
+// function's blocks name.
+static void next_level(const Parser* p, u32 sc, const u32* blocks, u32 block_count, NamespaceLevels* n, u32 before) {
+    n->level_count = 0;
+    add_namespace(p, sc, sc, n, before);
+    for (u32 i = 0; i < block_count && !n->blocks_seen; ++i) add_namespace(p, sc, blocks[i], n, before);
+    n->blocks_seen = true;
+    for (u32 i = 0; i < n->later_count; ++i) {
+        if (n->later[i].inst != sc) continue;
         bool known = false;
-        for (u32 i = 0; i < *later_count && !known; ++i) known = later[i].decl == linked;
-        if (!known && *later_count < later_cap) later[(*later_count)++] = Entity{linked, around};
+        for (u32 k = 0; k < n->level_count && !known; ++k) known = n->level[k] == n->later[i].decl;
+        if (!known && n->level_count < 32) n->level[n->level_count++] = n->later[i].decl;
     }
 }
 
@@ -4298,9 +4334,21 @@ bool has_own_template_args(Sema* s, Entity cls) {
 }
 
 
-// The class `owner` an enumeration is a member of, in instance `inst`: that class alone, not its bases or its template
-// arguments ([basic.lookup.argdep]/3.3).
-static void associate_class_of_enum(Sema* s, Associated* a, u32 owner, u32 inst) {
+// The innermost namespace around scope `sc`, with those inline in it, and where it is inline itself the one around it.
+static void associate_namespace(const Parser* p, Associated* a, u32 sc) {
+    while (sc > 1 && p->scopes.data[sc].kind != ScopeKind::Namespace) sc = p->scopes.data[sc].parent;
+    while (sc != 0) {
+        linked_scopes(p, sc, a->scopes, &a->scope_count, 64, true);
+        const u32 owner = p->scopes.data[sc].owner;
+        if (sc == 1 || owner == 0 || !(p->decls.data[owner].flags & kDeclInline)) break;
+        sc = p->scopes.data[sc].parent;
+    }
+}
+
+static void associate_alone(Sema* s, Associated* a, Entity cls);
+
+// The class `owner` an enumeration or a template is a member of, in instance `inst`: that class alone ([basic.lookup.argdep]/3).
+static void associate_member_of(Sema* s, Associated* a, u32 owner, u32 inst) {
     const Parser* p = s->p;
     if (inst == 0 && decl_is_dependent(s, owner)) return;
     Entity cls = Entity{tag_key(s, owner), inst};
@@ -4309,6 +4357,12 @@ static void associate_class_of_enum(Sema* s, Associated* a, u32 owner, u32 inst)
         const Inst& in = s->insts.data[inst];
         if (in.tmpl != 0 && in.pattern == owner && p->decls.data[in.tmpl].kind == DeclKind::ClassTemplate) cls.decl = p->decls.data[in.tmpl].target;
     }
+    associate_alone(s, a, cls);
+}
+
+// Class `cls`, which an enumeration, a class or a template that is associated is a member of: its own friends, not its bases' or its
+// template arguments'.
+static void associate_alone(Sema* s, Associated* a, Entity cls) {
     for (u32 i = 0; i < a->class_count; ++i) {
         if (a->classes[i].decl == cls.decl && a->classes[i].inst == cls.inst) return;
     }
@@ -4347,9 +4401,8 @@ void associate_type(Sema* s, Associated* a, QualType type, u32 depth) {
         case TypeKind::Enum: {
             u32 sc = p->decls.data[c.a].scope;
             // An enum in a class: the class is associated, and its namespace with it.
-            if (p->scopes.data[sc].kind == ScopeKind::Class && p->scopes.data[sc].owner != 0) associate_class_of_enum(s, a, p->scopes.data[sc].owner, c.d);
-            while (sc > 1 && p->scopes.data[sc].kind != ScopeKind::Namespace) sc = p->scopes.data[sc].parent;
-            if (sc != 0) linked_scopes(p, sc, a->scopes, &a->scope_count, 64, true);
+            if (p->scopes.data[sc].kind == ScopeKind::Class && p->scopes.data[sc].owner != 0) associate_member_of(s, a, p->scopes.data[sc].owner, c.d);
+            associate_namespace(p, a, sc);
             break;
         }
         case TypeKind::Builtin: break;
@@ -4360,15 +4413,23 @@ void associate_type(Sema* s, Associated* a, QualType type, u32 depth) {
             u32 written_in = fn != nullptr ? static_cast<u32>(*fn & 0xFFFFFFFFu) : 0;
             if (written_in == 0) break;
             u32 sc = p->decls.data[written_in].scope;
-            while (sc > 1 && p->scopes.data[sc].kind != ScopeKind::Namespace) sc = p->scopes.data[sc].parent;
-            if (sc != 0) linked_scopes(p, sc, a->scopes, &a->scope_count, 64, true);
+            associate_namespace(p, a, sc);
             break;
         }
         default: a->unknown = true; break;
     }
 }
 
-// The arguments of a template's specialization: the types among them, with what is associated
+// A template given as an argument: its namespace, and the class it is a member of alone.
+static void associate_template(Sema* s, Associated* a, const TArg& arg) {
+    const Parser* p = s->p;
+    const u32 scope = p->decls.data[static_cast<u32>(arg.value)].scope;
+    const u32 inst = static_cast<u32>(arg.value >> 32);
+    associate_namespace(p, a, scope);
+    if (p->scopes.data[scope].kind == ScopeKind::Class && p->scopes.data[scope].owner != 0) associate_member_of(s, a, p->scopes.data[scope].owner, inst);
+}
+
+// The arguments of a template's specialization: the types and templates among them, with what is associated
 // with each.
 void associate_template_args(Sema* s, Associated* a, u32 inst, u32 depth) {
     const Inst& in = s->insts.data[inst];
@@ -4376,10 +4437,13 @@ void associate_template_args(Sema* s, Associated* a, u32 inst, u32 depth) {
         const TArg& arg = s->targs.data[in.first_arg + i];
         if (arg.kind == ArgKind::Type) {
             associate_type(s, a, arg.type, depth + 1);
+        } else if (arg.kind == ArgKind::Template) {
+            associate_template(s, a, arg);
         } else if (arg.kind == ArgKind::Pack) {
             for (u32 k = 0; k < pack_count(arg); ++k) {
                 const TArg& element = s->targs.data[pack_first(arg) + k];
                 if (element.kind == ArgKind::Type) associate_type(s, a, element.type, depth + 1);
+                if (element.kind == ArgKind::Template) associate_template(s, a, element);
             }
         }
     }
@@ -4415,18 +4479,7 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
     a->alone[slot] = false;
     a->with_args[slot] = !base;
     // Its namespace: the innermost one around it, with those inline in it or it is inline in.
-    u32 sc = p->decls.data[cls.decl].scope;
-    while (sc > 1 && p->scopes.data[sc].kind != ScopeKind::Namespace) sc = p->scopes.data[sc].parent;
-    if (sc != 0) {
-        linked_scopes(p, sc, a->scopes, &a->scope_count, 64, true);
-        // A namespace that is inline in its parent: the parent too.
-        for (u32 at = sc; at > 1;) {
-            u32 owner = p->scopes.data[at].owner;
-            if (owner == 0 || !(p->decls.data[owner].flags & kDeclInline)) break;
-            at = p->scopes.data[at].parent;
-            if (at != 0) linked_scopes(p, at, a->scopes, &a->scope_count, 64, true);
-        }
-    }
+    associate_namespace(p, a, p->decls.data[cls.decl].scope);
     // The arguments of a template's specialization.
     if (!base && has_own_template_args(s, cls)) associate_template_args(s, a, cls.inst, depth);
     // Its bases.
@@ -4448,7 +4501,7 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
         BaseSpec b = bases[i];
         associate_class(s, a, Entity{b.decl, b.inst}, depth + 1, true);
     }
-    // The class it is a member of.
+    // The class it is a member of, alone ([basic.lookup.argdep]/3.2).
     u32 outer = p->decls.data[def].scope;
     if (base) return;
     // (Of a member class template's instance too, where the class around it is no template:
@@ -4456,17 +4509,16 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
     if (p->scopes.data[outer].kind == ScopeKind::Class && p->scopes.data[outer].owner != 0 &&
         (cls.inst == 0 || !(p->decls.data[p->scopes.data[outer].owner].flags & (kDeclTemplated | kDeclSpecialization))) &&
         !decl_is_dependent(s, p->scopes.data[outer].owner)) {
-        associate_class(s, a, Entity{tag_key(s, p->scopes.data[outer].owner), 0}, depth + 1, false);
+        associate_alone(s, a, Entity{tag_key(s, p->scopes.data[outer].owner), 0});
     }
-    // (A class written inside a class template, in an instance of it: that instance, as a class
-    // and its namespace but not its template arguments: those are associated with the class
+    // (A class written inside a class template, in an instance of it: that instance, not its template arguments: those are associated with the class
     // that is a specialization itself, "ranges::filter_view<test::R>::_Iterator" finds nothing in
     // namespace test.)
     if (p->scopes.data[outer].kind == ScopeKind::Class && p->scopes.data[outer].owner != 0 && cls.inst != 0) {
         const Inst& in = s->insts.data[cls.inst];
         u32 owner = p->scopes.data[outer].owner;
         if (in.tmpl != 0 && p->decls.data[in.tmpl].kind == DeclKind::ClassTemplate && (in.pattern == owner || tag_key(s, p->decls.data[in.tmpl].target) == tag_key(s, owner))) {
-            associate_class(s, a, Entity{p->decls.data[in.tmpl].target, cls.inst}, depth + 1, true);
+            associate_alone(s, a, Entity{p->decls.data[in.tmpl].target, cls.inst});
         }
     }
 }
@@ -4600,10 +4652,9 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     u32 local_count = block_directives(s, from, set->before != 0 ? set->before : set->directives_at, local, 16);
     // Unqualified lookup: of what is declared before the call, where that is known.
     set->phase = set->before != 0 ? 1 : 0;
-    // (Not for an instance's calls: the directives written before the point it is made at count there.)
-    const u32 limit = set->adl_all ? 0 : set->before;
-    Entity later[16] = {};  // `decl` a namespace's scope, `inst` the scope of the namespace its names are looked up in
-    u32 later_count = 0;
+    // (For an instance's calls too: only their arguments' namespaces are looked in where it is made, [temp.dep.candidate].)
+    const u32 limit = set->before;
+    NamespaceLevels levels = {};
     // A using-declaration of the operator in the function's body: unqualified lookup finds what it
     // names in the block and goes no further, so the namespaces' own declarations are hidden.
     u32 named[8] = {};
@@ -4621,38 +4672,24 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     const u32 innermost = in_namespace ? p->decls.data[from].own_scope : from != 0 ? p->decls.data[from].scope : 0;
     for (u32 sc = named_count == 0 && set->block_using == 0 ? innermost : 0; sc != 0; sc = p->scopes.data[sc].parent) {
         if (p->scopes.data[sc].kind != ScopeKind::Namespace) continue;
-        u32 level[32] = {};
-        u32 level_count = 0;
-        nearby_scopes(p, sc, sc, level, &level_count, 32, later, &later_count, 16, limit);
-        // (And those of namespaces a using-directive further in names, which are as if declared
-        // here, the nearest namespace around both.)
-        for (u32 i = 0; i < later_count; ++i) {
-            if (later[i].inst == sc) nearby_scopes(p, sc, later[i].decl, level, &level_count, 32, later, &later_count, 16, limit);
-        }
-        // (A using-directive in the function's body: the namespace's names are as if declared
-        // in the nearest namespace around both the function and it.)
-        for (u32 i = 0; i < local_count; ++i) {
-            u32 around = local[i];
-            while (around != 0 && around != sc) around = p->scopes.data[around].parent;
-            if (around == sc) linked_scopes(p, local[i], level, &level_count, 32, false);
-        }
+        next_level(p, sc, local, local_count, &levels, limit);
         bool any = false;
         u32 earliest = 0;
-        for (u32 i = 0; i < level_count; ++i) {
-            const u32* found = p->names.find((u64{level[i]} << 32) | name);
+        for (u32 i = 0; i < levels.level_count; ++i) {
+            const u32* found = p->names.find((u64{levels.level[i]} << 32) | name);
             if (found == nullptr || *found == 0) continue;
             const u32 before = set->visible;
             const u32 added = set->list.count;
             add_scope_candidates(set, *found, 0, nullptr, args, argc, reversed, false, assoc.defs, assoc.class_count);
             if (set->visible != before) any = true;
-            if (seen_count < 96) seen[seen_count++] = level[i];
+            if (seen_count < 96) seen[seen_count++] = levels.level[i];
             if (set->before != 0) continue;
             bool far = true;
-            for (u32 k = 0; k < assoc.scope_count && far; ++k) far = assoc.scopes[k] != level[i];
+            for (u32 k = 0; k < assoc.scope_count && far; ++k) far = assoc.scopes[k] != levels.level[i];
             note_latest(set, added, far);
             for (u32 x = set->visible != before && p->scopes.data[sc].parent != 0 ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
                 const Decl& d = p->decls.data[x];
-                if (d.scope == level[i] && !(d.flags & kDeclFriend) && (earliest == 0 || d.tok < earliest)) earliest = d.tok;
+                if (d.scope == levels.level[i] && !(d.flags & kDeclFriend) && (earliest == 0 || d.tok < earliest)) earliest = d.tok;
             }
         }
         if (any) {
@@ -5636,25 +5673,17 @@ u32 namespace_overload_heads(Sema* s, u32 scope, u32 name, u32* heads, u32 cap) 
     for (u32 from = s->name_from;; from = 0) {
         u32 local[16] = {};
         const u32 local_count = from != 0 ? block_directives(s, from, s->name_before, local, 16) : 0;
+        NamespaceLevels levels = {};
         for (u32 sc = from != 0 ? p->decls.data[from].scope : scope; sc != 0; sc = p->scopes.data[sc].parent) {
             if (p->scopes.data[sc].kind != ScopeKind::Namespace) continue;
-            u32 level[32] = {};
-            u32 level_count = 0;
-            Entity later[16] = {};
-            u32 later_count = 0;
-            nearby_scopes(p, sc, sc, level, &level_count, 32, later, &later_count, 16, 0);
-            for (u32 i = 0; i < local_count; ++i) {
-                u32 around = local[i];
-                while (around != 0 && around != sc) around = p->scopes.data[around].parent;
-                if (around == sc) linked_scopes(p, local[i], level, &level_count, 32, false);
-            }
+            next_level(p, sc, local, local_count, &levels, 0);
             u32 count = 0;
             bool holds_scope = false;
-            for (u32 i = 0; i < level_count && count < cap; ++i) {
-                const u32* found = p->names.find((u64{level[i]} << 32) | name);
+            for (u32 i = 0; i < levels.level_count && count < cap; ++i) {
+                const u32* found = p->names.find((u64{levels.level[i]} << 32) | name);
                 if (found == nullptr || *found == 0) continue;
                 heads[count++] = *found;
-                holds_scope = holds_scope || level[i] == scope;
+                holds_scope = holds_scope || levels.level[i] == scope;
             }
             if (count == 0) continue;
             if (holds_scope || from == 0) return count;
@@ -5669,11 +5698,19 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     const bool adl_all = s->operator_adl_all;
     s->operator_tok = 0;
     s->operator_adl_all = false;
+    const u32 node = s->operator_node;
+    s->operator_node = 0;
     // (The answer all declarations give is the one remembered for every place. Only where a later one took part in it are
     // those declared before the operator asked by themselves.)
     const OverloadResult all = operator_result(s, function, name, operands, count, with_reversed, operator_at, 0, false);
-    if (operator_at == 0 || operator_at >= (adl_all ? all.latest_far : all.latest)) return all;
-    return operator_result(s, function, name, operands, count, with_reversed, operator_at, operator_at, adl_all);
+    if (operator_at == 0 || operator_at >= all.latest) return all;
+    // (In a template's instance, one that does not depend on the template is settled where it is written, [temp.nondep].)
+    const bool in_whole = adl_all && (node == 0 || !surely_independent(s, node, 0));
+    if (in_whole && operator_at >= all.latest_far) return all;
+    const OverloadResult settled = operator_result(s, function, name, operands, count, with_reversed, operator_at, operator_at, in_whole);
+    // (Where no operator function is chosen there, clang-cl looks again in the instance.)
+    if (in_whole || !adl_all || settled.kind != Overload::None) return settled;
+    return operator_result(s, function, name, operands, count, with_reversed, operator_at, operator_at, true);
 }
 
 static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr* args, u32 argc, u32 base_depth);
@@ -6231,6 +6268,9 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
     set.contrived = contrived;
     set.block_using = s->lookup_block_using;
     set.no_adl = s->lookup_no_adl;
+    const bool settled = s->lookup_settled;
+    s->lookup_settled = false;
+    const u32 extra_count = s->adl_extra_count;
     s->lookup_no_adl = false;
     s->lookup_before = 0;
     s->lookup_block_using = 0;
@@ -6296,6 +6336,15 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
     if (s->unevaluated != 0 && !has_explicit_object_param(s->p, out.decl)) find_makers(s, &out, args, argc, 0);
     out.template_seen = set.template_seen;
     temp_end(temp);
+    if (settled && unqualified && out.kind == Overload::None) {
+        s->lookup_before = set.before;
+        s->lookup_adl_all = true;
+        s->lookup_block_using = set.block_using;
+        s->lookup_no_adl = set.no_adl;
+        s->contrived_object = contrived;
+        s->adl_extra_count = extra_count;
+        return resolve_call(s, function, first, name, inst, object, args, argc, unqualified, written, written_count);
+    }
     return out;
 }
 

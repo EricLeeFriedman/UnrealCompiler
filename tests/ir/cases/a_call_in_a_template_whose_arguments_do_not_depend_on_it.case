@@ -1,0 +1,21 @@
+// A call in a template that does not depend on its parameters is settled where it is written ([temp.nondep]): a better function
+// declared after it is not called, nor one that a using-directive after it brings in. One nothing declared before it can take is left
+// for the instance, as cl.exe and clang-cl do.
+struct A {};
+struct B : A {};
+namespace N {
+int f(...) { return 1; }
+int g(const A&) { return 2; }
+template <class T> int settled(T) { return f(1) + g(B()) * 10; }
+template <class T> int depends(T t) { return g(t); }
+template <class T> int left(T) { return late(B()); }
+}  // namespace N
+namespace M {
+int f(int) { return 7; }
+}
+namespace N {
+using namespace M;
+}
+int g(const B&) { return 8; }
+int late(const A&) { return 9; }
+int run() { return N::settled(0) + N::depends(B()) * 100 + N::left(0) * 1000; }

@@ -5839,6 +5839,21 @@ bool names_beyond_written(Deduction* d, QualType t, u32 written, u32 depth) {
     }
 }
 
+// Whether `node`, an unnamed parameter's default, is "sizeof(T)" of a class that is defined: written to ask whether it is
+// ("template <class T, int = sizeof(T)>"), which laying the class out, with all it has as members, is not needed to tell.
+static bool whole_class_asked(Sema* s, u32 node, Env env) {
+    const Node& n = s->p->nodes.data[node];
+    if (n.kind != NodeKind::Sizeof || n.first == 0 || s->p->nodes.data[n.first].kind != NodeKind::Type) return false;
+    const Node& written = s->p->nodes.data[n.first];
+    const QualType type = read_type_id(s, written.tok, written.extra, env);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    u32 def = 0;
+    u32 member_inst = 0;
+    Why why = Why::None;
+    return c.kind == TypeKind::Record && class_pattern(s, c.a, c.d, &def, &member_inst, &why) && def != 0;
+}
+
 // The default arguments of the template's parameters nothing was deduced for (a pack nothing
 // was deduced for is empty): 1, or 0 where one has none or its substitution fails, -1 where it
 // is not known.
@@ -5906,7 +5921,10 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
             if (is_unresolved(s, value_type)) return unresolved_why(s, value_type) == Why::Substitution ? 0 : -1;
             Value v = {};
             Why w = Why::None;
-            if (p->nodes.data[pd.init].kind == NodeKind::Nullptr) {
+            if (s->only_checking && pd.name == 0 && whole_class_asked(s, pd.init, env)) {
+                v.width = 64;  // (Whatever the class's size is, nothing names it.)
+                v.bits = 1;
+            } else if (p->nodes.data[pd.init].kind == NodeKind::Nullptr) {
                 v.width = 64;  // "T* = nullptr": a null pointer is the value 0
                 v.is_unsigned = true;
             } else if (floating_type(s, value_type)) {

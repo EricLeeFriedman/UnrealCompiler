@@ -290,6 +290,21 @@ struct CaseLabel {
 };
 UC_ASSERT_PLAIN_DATA(CaseLabel);
 
+// An address a constant number of bytes from another: a getelementptr written where it was wanted
+// (kept, for a cleanup that takes it), or one that is to be written in the entry block.
+struct ConstantAddress {
+    char base[16];  // (copies: a name may be in scratch memory that is given back) empty: none
+    char name[16];  // the entry block's: "%e<n>"
+    u32 number;     // "%<letter><number>", of one that was written
+    u32 next;       // the entry block's: the next with the same hash, as 1 + its index
+    u64 offset;
+    char letter;
+    u8 base_len;
+    u8 name_len;
+    bool down;
+};
+UC_ASSERT_PLAIN_DATA(ConstantAddress);
+
 struct Module {
     Sema* s;
     Arena* out;
@@ -365,6 +380,13 @@ struct Module {
                                    //   exception that passes an object with a destructor destroys it
     Array<EhNode> eh_pool;         // the cleanup pads of the functions being generated (a lambda's
     u32 eh_pool_used;              //   inside its function's): each function's from where it began
+    Array<ConstantAddress> addresses;        // the same of the constant offsets written in them as temporaries "%t<n>", n rising,
+    Array<ConstantAddress> named_addresses;  //   of those written under another name (few),
+    Array<ConstantAddress> entry_addresses;  //   and of those their entry blocks are to have,
+    u32* entry_heads;                        //     found by the hash of what they are
+    u32 addresses_used;
+    u32 named_addresses_used;
+    u32 entry_addresses_used;
     Array<Str> intrinsics;         // the declarations of the LLVM intrinsics called, each once
     Array<LambdaInfo> lambdas;
     Array<u32> lambda_order;       // those whose function is written, in the order each was done
@@ -741,12 +763,19 @@ struct Emit {
     bool eh_lines;               // a ";eh" line has been written in the function
     bool eh_begun;               // eh_begin has run: the pool is given back as the function ends
     u32 eh_first;                // the function's cleanup pads: Module::eh_pool from here,
+    u32 address_first;           //   its constant offsets: Module::addresses,
+    u32 named_first;             //   Module::named_addresses
+    u32 entry_first;             //   and Module::entry_addresses, from here
+    bool writing_pads;           // eh_end is writing the cleanup pads
     u32 eh_count;                //   so many
     bool eh_nothrow;             // the function is declared not to throw: what leaves it terminates
     u32 eh_terminate;            //   (the code of the pad that does, once made; 0, not yet)
     const char* why;       // not null: the function cannot be generated, and this is what stopped it
     EmitStacks stacks;     // last: emit_clear zeroes everything before it
 };
+
+static void note_address(Emit* e, char letter, u32 number, Str base, u64 offset);
+static Str constant_address(Emit* e, Str base, u64 offset, bool down, bool* write);
 
 // Makes `e` an empty Emit, as `= {}` would, but for its stacks, which are read only below their
 // counts: zeroing them took about a quarter of the frontend's instructions on large unity files.
@@ -762,6 +791,7 @@ void eh_mark(Emit* e);  // (with the try statements, below)
 void eh_written_as(Emit* e, u32 code);
 void eh_part(Emit* e, Str at, QualType type, u8 kind = kPartNone, u64 offset = 0);
 static void eh_begin(Emit* e);
+static void eh_give_back(Emit* e);
 static u32 eh_label_of(Emit* e, u32 code);
 static void eh_end(Emit* e);
 static bool put_personality(Emit* e, bool seh);
@@ -2840,10 +2870,11 @@ Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
             if (down && !is_explicit) return fail(e, "a pointer to a base used as a pointer to a derived class");
             ensure_block(e);
             Str is_null = temp_name(e);
-            Str moved = temp_name(e);
+            bool write = false;
+            const Str moved = constant_address(e, v.text, offset, down, &write);
             made.text = temp_name(e);
             putf(e->out, "  %.*s = icmp eq ptr %.*s, null\n", S(is_null), S(v.text));
-            putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %s%llu\n", S(moved), S(v.text), down ? "-" : "", static_cast<unsigned long long>(offset));
+            if (write) putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %s%llu\n", S(moved), S(v.text), down ? "-" : "", static_cast<unsigned long long>(offset));
             putf(e->out, "  %.*s = select i1 %.*s, ptr null, ptr %.*s\n", S(made.text), S(is_null), S(moved));
             return made;
         }
@@ -3455,12 +3486,160 @@ void put_temp_slots(Emit* e) {
     std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
 }
 
+// A cleanup or a handler must not be what alone keeps an address from being formed once: LLVM's
+// JumpThreading copies a block that forms one and leaves a "phi ptr" on a cleanup pad, fed by
+// another pad's, which WinEHPrepare loses (llvm/llvm-project issue 230940): a destructor given a
+// null "this" at -O2. So the address a cleanup takes, a constant offset into a local or a
+// parameter, is formed in the entry block, which is never copied, and GVN gives every other
+// such address that one.
+
+constexpr u32 kEntryHeads = 1u << 14;
+
+static Str made_name(const ConstantAddress& a) { return Str{a.name, a.name_len}; }
+static Str made_base(const ConstantAddress& a) { return Str{a.base, a.base_len}; }
+static u32 entry_hash(Str base, u64 offset, bool down) {
+    return static_cast<u32>((hash_str(base) ^ (offset * 0x9E3779B97F4A7C15ull) ^ (down ? 1 : 0)) >> 7) & (kEntryHeads - 1);
+}
+
+// Puts "%<letter><number>" = `base` and the offset at the end of `list`, unless a name is too
+// long for one.
+static bool keep_address(Array<ConstantAddress>* list, u32* used, char letter, u32 number, Str base, u64 offset, bool down) {
+    if (*used >= list->capacity || base.len > 16) return false;
+    ConstantAddress& a = list->data[(*used)++];
+    a = ConstantAddress{};
+    if (base.len != 0) std::memcpy(a.base, base.data, base.len);  // (none: no data to copy from either)
+    a.base_len = static_cast<u8>(base.len);
+    a.letter = letter;
+    a.number = number;
+    a.offset = offset;
+    a.down = down;
+    return true;
+}
+
+// The digits of "%t<n>" after its letter: false if something else follows.
+static bool address_number(Str name, u32* number) {
+    u32 n = 0;
+    for (u64 i = 2; i < name.len; ++i) {
+        if (name.data[i] < '0' || name.data[i] > '9') return false;
+        n = n * 10 + static_cast<u32>(name.data[i] - '0');
+    }
+    *number = n;
+    return name.len > 2;
+}
+
+static Str entry_address(Emit* e, Str name);
+
+// What `made` is in the entry block: empty if it cannot be there.
+static Str entry_of(Emit* e, const ConstantAddress& made) {
+    const Str base = entry_address(e, made_base(made));
+    if (base.len == 0 || made.offset == 0) return base;
+    Module* m = e->m;
+    const u32 bucket = entry_hash(base, made.offset, made.down);
+    for (u32 i = m->entry_heads[bucket]; i > e->entry_first; i = m->entry_addresses.data[i - 1].next) {
+        const ConstantAddress& have = m->entry_addresses.data[i - 1];
+        if (have.offset == made.offset && have.down == made.down && str_eq(made_base(have), base)) return made_name(have);
+    }
+    const u32 at = m->entry_addresses_used;
+    if (!keep_address(&m->entry_addresses, &m->entry_addresses_used, 'e', at - e->entry_first, base, made.offset, made.down)) return Str{};
+    ConstantAddress& kept = m->entry_addresses.data[at];
+    kept.name_len = static_cast<u8>(std::snprintf(kept.name, sizeof(kept.name), "%%e%u", kept.number));
+    kept.next = m->entry_heads[bucket];
+    m->entry_heads[bucket] = at + 1;
+    return made_name(kept);
+}
+
+// `name`, or the same address as the entry block has it: empty if the entry block cannot. A
+// parameter and a slot have their value from the start of the function; so has a local, but one
+// noted otherwise (note_address); a temporary only if it is a constant offset from one of those.
+static Str entry_address(Emit* e, Str name) {
+    if (name.len < 2 || name.data[0] != '%') return Str{};
+    Module* m = e->m;
+    const char letter = name.data[1];
+    u32 number = 0;
+    const bool numbered = address_number(name, &number);
+    if (numbered && (letter == 'm' || letter == 'a' || letter == 'e')) return name;
+    if (numbered && letter == 't') {
+        u32 lo = e->address_first;
+        u32 hi = m->addresses_used;
+        while (lo < hi) {
+            const u32 mid = lo + (hi - lo) / 2;
+            if (m->addresses.data[mid].number < number) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo < m->addresses_used && m->addresses.data[lo].number == number ? entry_of(e, m->addresses.data[lo]) : Str{};
+    }
+    const bool this_ = str_eq(name, str_lit("%this"));
+    if (this_ || (numbered && (letter == 'v' || letter == 'c'))) {
+        for (u32 i = m->named_addresses_used; i-- > e->named_first;) {
+            const ConstantAddress& made = m->named_addresses.data[i];
+            if (this_ ? made.letter == 0 : made.letter == letter && made.number == number) return entry_of(e, made);
+        }
+        return this_ || letter == 'v' ? name : Str{};
+    }
+    const bool other = str_eq(name, str_lit("%ret")) || str_eq(name, str_lit("%closure")) || str_eq(name, str_lit("%other")) || str_eq(name, str_lit("%this.addr"));
+    return other ? name : Str{};
+}
+
+// The entry block's addresses, put where its variables' slots end.
+static void put_entry_addresses(Emit* e) {
+    if (e->why != nullptr || !e->eh_begun || e->m->entry_addresses_used == e->entry_first) return;
+    const u64 mark = arena_pos(e->scratch);
+    for (u32 k = e->entry_first; k < e->m->entry_addresses_used; ++k) {
+        const ConstantAddress& a = e->m->entry_addresses.data[k];
+        putf(e->scratch, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %s%llu\n", S(made_name(a)), S(made_base(a)), a.down ? "-" : "", static_cast<unsigned long long>(a.offset));
+    }
+    const u64 len = arena_pos(e->scratch) - mark;
+    // After the last alloca of the first block, found by its lines: eh_end has taken its marks
+    // out of them, so an offset kept from before is not where it was.
+    const char* text = reinterpret_cast<const char*>(e->out->base);
+    u64 at = e->slots_at;
+    for (u64 from = e->slots_at, end = from; end < arena_pos(e->out); ++end) {
+        if (text[end] != '\n') continue;
+        const Str line = {text + from, end - from};
+        if (line.len != 0 && line.data[line.len - 1] == ':') break;  // (the next block)
+        for (u64 k = 0; k + 10 <= line.len; ++k) {
+            if (std::memcmp(line.data + k, " = alloca ", 10) == 0) at = end + 1;
+        }
+        from = end + 1;
+    }
+    const u64 tail = arena_pos(e->out) - at;
+    arena_push(e->out, len, 1);
+    std::memmove(e->out->base + at + len, e->out->base + at, tail);
+    std::memcpy(e->out->base + at, e->scratch->base + mark, len);
+    arena_reset_to(e->scratch, mark);
+}
+
+// "%<letter><number>", or "%this" (letter 0), is written as `base` and a constant offset: in
+// the entry block the address is that of what `base` is. With no base it is written elsewhere,
+// and has no value at the start of the function.
+static void note_address(Emit* e, char letter, u32 number, Str base, u64 offset) {
+    Module* m = e->m;
+    if (!e->eh_begun || !m->unwind) return;
+    keep_address(&m->named_addresses, &m->named_addresses_used, letter, number, base, offset, false);
+}
+
+// A name for `base` and a constant offset (`down`: before it), which the caller writes a
+// getelementptr for if *write: in a cleanup or a handler the entry block's is given instead,
+// where it can be, and nothing is to be written.
+static Str constant_address(Emit* e, Str base, u64 offset, bool down, bool* write) {
+    *write = true;
+    const Str made = temp_name(e);
+    Module* m = e->m;
+    u32 number = 0;
+    if (!e->eh_begun || !m->unwind || !address_number(made, &number) || !keep_address(&m->addresses, &m->addresses_used, 't', number, base, offset, down)) return made;
+    if (!e->writing_pads && e->eh_pad == 0) return made;
+    const Str entry = entry_address(e, made);
+    *write = entry.len == 0;
+    return *write ? made : entry;
+}
+
 // `address` + `offset` bytes.
 Str offset_address(Emit* e, Str address, u64 offset) {
     if (offset == 0 || e->why != nullptr) return address;
     ensure_block(e);
-    Str made = temp_name(e);
-    putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %llu\n", S(made), S(address), static_cast<unsigned long long>(offset));
+    bool write = false;
+    const Str made = constant_address(e, address, offset, false, &write);
+    if (write) putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %llu\n", S(made), S(address), static_cast<unsigned long long>(offset));
     return made;
 }
 
@@ -3804,7 +3983,7 @@ static Str shifted_this(Emit* e, Str address, u32 fn, u32 inst) {
     const u64 shift = this_shift(e->s, fn, inst);
     if (shift == 0 || shift_in_object(e->s, fn, inst)) return offset_address(e, address, shift);
     ensure_block(e);
-    Str made = temp_name(e);
+    Str made = temp_name(e);  // (not "inbounds": left where it is)
     putf(e->out, "  %.*s = getelementptr i8, ptr %.*s, i64 %llu\n", S(made), S(address), static_cast<unsigned long long>(shift));
     return made;
 }
@@ -8675,8 +8854,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             const u64 offset = s->targs.data[head + 1].value;
             if (offset != 0) {
                 ensure_block(e);
-                Str moved = temp_name(e);
-                putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %llu\n", S(moved), S(variable.text), static_cast<unsigned long long>(offset));
+                bool write = false;
+                const Str moved = constant_address(e, variable.text, offset, false, &write);
+                if (write) putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %llu\n", S(moved), S(variable.text), static_cast<unsigned long long>(offset));
                 variable.text = moved;
             }
             const bool pointer = canonical_type(s, given.type).kind == TypeKind::Pointer;
@@ -12224,6 +12404,16 @@ Val conditional_made(Emit* e, u32 node, Str into) {
             values[i] = v.text;
         } else if (made.len != 0 && closures) {
             closure_into(e, operands[i], made, typed.type & ~kQualMask);
+        } else if (made.len != 0 && conditional_operand_becomes_const(s, body_expr(&e->typer, operands[i]), body_expr(&e->typer, operands[1 - i]))) {
+            const QualType object = canonical(s, typed.type) & ~kQualMask;
+            const Val given = expr(e, operands[i]);
+            if (e->why != nullptr) return Val{};
+            if (!given.is_lvalue) return fail(e, "a conditional whose operand is not an lvalue");
+            const bool moving = e->moving;
+            e->moving = false;
+            copy_source(e, object | kQualConst, kXvalue);
+            copy_object(e, made, given.text, object, false, 0);
+            e->moving = moving;
         } else if (made.len != 0) {
             object_into(e, operands[i], made, typed.type & ~kQualMask);
         } else if (sc.kind == kPointer && canonical_type(s, body_expr(&e->typer, operands[i]).type).kind == TypeKind::Closure) {
@@ -24477,6 +24667,7 @@ void variable_array(Emit* e, u32 decl, QualType type) {
         putf(e->out, "  %.*s = call ptr @llvm.stacksave.p0()\n", S(stack));
         putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(stack), S(saved));
         putf(e->out, "  %%v%u = alloca i8, i64 %.*s, align 16\n", decl, S(total));
+        note_address(e, 'v', decl, Str{}, 0);
         e->m->uses_stacksave = true;
         push_stack_restore(e, saved);
         return;
@@ -24508,6 +24699,7 @@ void variable_array(Emit* e, u32 decl, QualType type) {
     putf(e->out, "  %.*s = call ptr @llvm.stacksave.p0()\n", S(stack));
     putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(stack), S(saved));
     putf(e->out, "  %%v%u = alloca %.*s, i64 %.*s, align %u\n", decl, S(element_type), S(count), max_of(align, 16u));
+    note_address(e, 'v', decl, Str{}, 0);
     e->m->uses_stacksave = true;
     push_stack_restore(e, saved);
     if (e->variable_count < 32) {
@@ -24848,6 +25040,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             putf(e->out, "  %.*s = or i32 %.*s, %u\n", S(marked), S(word), bit);
             putf(e->out, "  store i32 %.*s, ptr %.*s, align 4\n", S(marked), S(word_at));
             putf(e->out, "  %%v%u = getelementptr inbounds i8, ptr %.*s, i64 0\n", decl, S(name));
+            note_address(e, 'v', decl, Str{}, 0);
             u32 alive = e->clean_count;
             const u32 parts = e->temp_count;
             call_if_thrown(e, kCallClearBit, kept_text(e, "atomicrmw and ptr %.*s, i32 %d monotonic, align 4", S(word_at), static_cast<int>(~bit)));
@@ -24895,6 +25088,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             branch_if(e, unmade_c, make_c, done_c);
             begin_block(e, make_c);
             putf(e->out, "  %%v%u = getelementptr inbounds i8, ptr %.*s, i64 0\n", decl, S(name));
+            note_address(e, 'v', decl, Str{}, 0);
             if (!bytes_made) declare_local(e, decl, true);
             flush_temps(e);
             if (e->why != nullptr) return;
@@ -24928,6 +25122,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         begin_block(e, make);
         // (Made as a local of the frame would be, in the module's variable instead of a slot.)
         putf(e->out, "  %%v%u = getelementptr inbounds i8, ptr %.*s, i64 0\n", decl, S(name));
+        note_address(e, 'v', decl, Str{}, 0);
         u32 alive = e->clean_count;
         // (An exception leaves it unmade, for the next time through to make, and lets the threads waiting for it go on.)
         const u32 parts = e->temp_count;
@@ -28337,6 +28532,7 @@ void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
             if (made_in_result(e, decl)) {
                 // (Made where the result is, which the return statements return.)
                 putf(e->out, "  %%v%u = getelementptr inbounds i8, ptr %%ret, i64 0\n", decl);
+                note_address(e, 'v', decl, str_lit("%ret"), 0);
                 continue;
             }
             put(e->out, str_lit("  "));
@@ -29523,7 +29719,8 @@ static void capture_places(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) 
     const Parser* p = e->s->p;
     if (node == 0 || depth > kTreeDepth) return;
     const Node& n = p->nodes.data[node];
-    if (n.kind == NodeKind::Name && n.ref != 0) capture_decl(e, lambda, n.ref, first, depth, true);
+    // (What is no constant is captured when it is come to: copies are made in the order they are named in.)
+    if (n.kind == NodeKind::Name && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Var && has_specifier(e->s, n.ref, Kw::constexpr_)) capture_decl(e, lambda, n.ref, first, depth, true);
     if (n.kind == NodeKind::Paren) capture_places(e, lambda, n.first, first, depth + 1);
     if ((n.kind == NodeKind::InitList || n.kind == NodeKind::ParenInit) && n.first == n.last) capture_places(e, lambda, n.first, first, depth + 1);
     if (n.kind == NodeKind::Comma) capture_places(e, lambda, n.last, first, depth + 1);
@@ -31390,6 +31587,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                 if (e->held[h].param == c.decl) slot = e->held[h].first_slot + c.element - 1;
             }
             putf(e->out, "  %%c%u = getelementptr inbounds i8, ptr %%closure, i64 %u\n", i, c.offset);
+            note_address(e, 'c', i, str_lit("%closure"), c.offset);
             if (c.by_ref || (!c.is_init && canonical_type(s, c.type).kind == TypeKind::Function)) {  // (a copy of a reference to a function holds its address)
                 putf(e->out, "  %%r%u = load ptr, ptr %%c%u, align 8\n  store ptr %%r%u, ptr %%v%u, align 8\n", i, i, i, slot);
             } else {
@@ -31400,8 +31598,10 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             if (info.copy_this) {
                 // (The copy in the closure is the object "this" points to.)
                 putf(e->out, "  %%this = getelementptr inbounds i8, ptr %%closure, i64 %u\n", info.this_offset);
+                note_address(e, 0, 0, str_lit("%closure"), info.this_offset);
             } else {
                 putf(e->out, "  %%this.at = getelementptr inbounds i8, ptr %%closure, i64 %u\n  %%this = load ptr, ptr %%this.at, align 8\n", info.this_offset);
+                note_address(e, 0, 0, Str{}, 0);
             }
             put(e->out, str_lit("  store ptr %this, ptr %this.addr, align 8\n"));
         }
@@ -31442,6 +31642,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         }
         seh_put_escaped(e);
         eh_end(e);
+        put_entry_addresses(e);
         if (e->why == nullptr && e->slot_count != 0) {
             u64 mark = arena_pos(e->scratch);
             for (u32 i = 0; i < e->slot_count; ++i) {
@@ -31457,7 +31658,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         put(e->out, str_lit("}\n\n"));
         put_needed_features(e);
     }
-    if (e->eh_begun) e->m->eh_pool_used = e->eh_first;
+    if (e->eh_begun) eh_give_back(e);
     bool ok = e->why == nullptr;
     if (!ok) {
         *why = e->why;
@@ -32431,6 +32632,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         }
         seh_put_escaped(e);
         eh_end(e);
+        put_entry_addresses(e);
         if (e->why == nullptr && e->slot_count != 0) {
             // The temporaries' slots, put in before everything after the block's label.
             u64 mark = arena_pos(e->scratch);
@@ -32448,7 +32650,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         put_needed_features(e);
         if (e->why == nullptr && comdat) putf(e->out, "$\"%.*s\" = comdat any\n\n", S(name));
     }
-    if (e->eh_begun) e->m->eh_pool_used = e->eh_first;
+    if (e->eh_begun) eh_give_back(e);
     bool ok = e->why == nullptr;
     if (!ok) {
         *why = e->why;
@@ -36437,7 +36639,8 @@ static void emit_deleter(Module* m, QualType type) {
         // (The pads go before the function's "}".)
         arena_reset_to(m->out, arena_pos(m->out) - 3);
         eh_end(e);
-        if (e->eh_begun) m->eh_pool_used = e->eh_first;
+        put_entry_addresses(e);
+        if (e->eh_begun) eh_give_back(e);
         put(m->out, str_lit("}\n\n"));
     }
     putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
@@ -37357,6 +37560,7 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
         ensure_block(e);
         put(e->out, destructor ? str_lit("  ret void\n") : str_lit("  ret ptr %this\n"));
         eh_end(e);
+        put_entry_addresses(e);
     }
     if (e->why == nullptr && e->slot_count != 0) {
         u64 mark = arena_pos(e->scratch);
@@ -37370,7 +37574,7 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
         std::memmove(e->out->base + e->slots_at + len, e->out->base + e->slots_at, tail);
         std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
     }
-    if (e->eh_begun) m->eh_pool_used = e->eh_first;
+    if (e->eh_begun) eh_give_back(e);
     if (e->why != nullptr) {
         arena_reset_to(m->out, start);
         putf(m->out, "; not generated: %.*s: %s\n\n", S(name), e->why);
@@ -38304,6 +38508,7 @@ static u32 eh_label_of(Emit* e, u32 code) {
 }
 
 static u32 eh_node(Emit* e, Str at, Str flag, Str held, QualType type, u32 pad, u32 next, u8 part = kPartNone) {
+    if (const Str entry = entry_address(e, at); entry.len != 0 && !str_eq(entry, str_lit("%ret"))) at = entry;  // (the result's variable keeps its name)
     // (Among the last few: those the cache in eh_target_now does not keep are made again.)
     Module* m = e->m;
     for (u32 i = e->eh_count, seen = 0; i-- > 0 && seen < 16; ++seen) {
@@ -38433,6 +38638,18 @@ static void eh_pop(Emit* e) {
 }
 
 // A function begins: an exception leaves it to the caller.
+static void eh_give_back(Emit* e) {
+    e->m->eh_pool_used = e->eh_first;
+    Module* m = e->m;
+    for (u32 i = m->entry_addresses_used; i-- > e->entry_first;) {  // (the last first: each heads its chain)
+        const ConstantAddress& a = m->entry_addresses.data[i];
+        m->entry_heads[entry_hash(made_base(a), a.offset, a.down)] = a.next;
+    }
+    m->addresses_used = e->address_first;
+    m->named_addresses_used = e->named_first;
+    m->entry_addresses_used = e->entry_first;
+}
+
 static void eh_begin(Emit* e) {
     e->eh_region_count = 1;
     e->eh_regions[0] = EhRegion{};
@@ -38440,6 +38657,9 @@ static void eh_begin(Emit* e) {
     e->eh_lines = false;
     e->eh_begun = true;
     e->eh_first = e->m->eh_pool_used;
+    e->address_first = e->m->addresses_used;
+    e->named_first = e->m->named_addresses_used;
+    e->entry_first = e->m->entry_addresses_used;
     e->eh_count = 0;
     e->eh_terminate = 0;
     eh_mark(e);
@@ -38621,6 +38841,7 @@ static void eh_end(Emit* e) {
             put(e->out, str_lit("none []\n"));
         }
         u64 from = arena_pos(e->out) - e->fn_start;
+        e->writing_pads = true;
         e->block = n.label;
         e->terminated = false;
         if (n.part == kPartCall && n.flag.len == 0) {
@@ -38666,8 +38887,9 @@ static void eh_end(Emit* e) {
             }
             begin_block(e, yes);
             if (n.part == kPartVirtual) {
-                at = temp_name(e);
-                putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(at), S(n.at), S(n.held));
+                u64 offset = 0;  // (digits: where a virtual base is in the whole object)
+                for (u64 k = 0; k < n.held.len; ++k) offset = offset * 10 + static_cast<u64>(n.held.data[k] - '0');
+                at = offset_address(e, n.at, offset);
                 e->part = true;
             }
         }
@@ -39044,10 +39266,11 @@ static bool emit_seh_helper(Emit* outer, u32 filter, u32 block, Str name) {
         if (e->why == nullptr && !e->terminated) put(e->out, str_lit("  ret void\n"));
         seh_put_escaped(e);
         eh_end(e);
+        put_entry_addresses(e);
     }
     put_temp_slots(e);
     seh_put_named(e);
-    if (e->eh_begun) m->eh_pool_used = e->eh_first;
+    if (e->eh_begun) eh_give_back(e);
     bool ok = e->why == nullptr;
     if (ok) {
         put(e->out, str_lit("}\n\n"));
@@ -40040,6 +40263,11 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->rtti = rtti_on(s);
     m->unwind = macro_defined(s, str_lit("_CPPUNWIND"));
     m->eh_pool.init(scratch, m->unwind ? 65536 : 1024);  // (try blocks alone make none)
+    m->addresses.init(scratch, m->unwind ? 65536 : 1);
+    m->named_addresses.init(scratch, m->unwind ? 16384 : 1);
+    m->entry_addresses.init(scratch, m->unwind ? 65536 : 1);
+    m->entry_heads = push_array<u32>(scratch, kEntryHeads);
+    std::memset(m->entry_heads, 0, kEntryHeads * sizeof(u32));
     m->out = out;
     m->scratch = scratch;
     m->used.init(scratch, 64);

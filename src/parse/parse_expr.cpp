@@ -2204,7 +2204,31 @@ bool parse_braced_init_list(Parser* p) {
     if (!expect(p, Tok::LBrace, "expected '{'")) return false;
     u32 saved = nest_begin(p);
     bool ok = true;
-    while (ok && !at(p, Tok::RBrace)) {
+    u32 groups = 0;  // of "__if_exists (x) {" whose condition holds: what they list is this list's
+    while (ok) {
+        if (at(p, Tok::RBrace)) {
+            if (groups == 0) break;
+            bump(p);
+            --groups;
+            eat(p, Tok::Comma);
+            continue;
+        }
+        if (at_kw(p, Kw::if_exists) || at_kw(p, Kw::if_not_exists)) {
+            const NameExists wanted = at_kw(p, Kw::if_exists) ? NameExists::Yes : NameExists::No;
+            bump(p);
+            const u32 condition = p->pos;
+            NameExists exists = NameExists::NotKnown;
+            ok = parse_exists_condition(p, &exists);
+            if (!ok) break;
+            if (exists == wanted) {
+                bump(p);
+                ++groups;
+            } else {
+                ok = skip_exists_group(p, condition, exists != NameExists::NotKnown);
+                eat(p, Tok::Comma);
+            }
+            continue;
+        }
         // Designators: .name = value, .name{value}, [index] = value.
         u32 designator = 0;
         // (C++ has no chain of designators, but clang takes one as an extension, ".a.b = 1" and
@@ -2244,7 +2268,7 @@ bool parse_braced_init_list(Parser* p) {
             ok = parse_initializer_clause(p);
             node_add(p, inner, p->node);
             if (ok) node_add(p, made, designator);
-            if (!eat(p, Tok::Comma)) break;
+            if (!eat(p, Tok::Comma) && (groups == 0 || !at(p, Tok::RBrace))) break;
             continue;
         }
         if (at(p, Tok::Period) && is_ident(peek(p))) {
@@ -2283,7 +2307,7 @@ bool parse_braced_init_list(Parser* p) {
             bump(p);
         }
         if (ok) node_add(p, made, element);
-        if (!eat(p, Tok::Comma)) break;
+        if (!eat(p, Tok::Comma) && (groups == 0 || !at(p, Tok::RBrace))) break;
     }
     nest_end(p, saved);
     p->node = made;

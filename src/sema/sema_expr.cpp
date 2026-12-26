@@ -16448,6 +16448,12 @@ static bool whole_list(Sema* s, u32 arg) {
     return brace == 0 || !tok_is(s, brace - 1, Tok::LParen);
 }
 
+// The token that deduction guides must be declared before for the class template of instance `owner` named at `tok`, 0 for any: outside a
+// template only those that are there already are taken.
+static u32 guides_end(const Typer* t, u32 owner, u32 tok) {
+    return !t->s->p->lang_c && !t->in_template && t->body_inst == 0 && t->env.inst == 0 && owner == 0 ? tok : 0;
+}
+
 // "TStringView(Range)": a class template named without arguments, which the arguments deduce
 // (see deduce_class_arguments). 0 if not known.
 QualType deduced_class(Typer* t, u32 type_node, u32 first_arg, u32 depth) {
@@ -16478,7 +16484,7 @@ QualType deduced_class(Typer* t, u32 type_node, u32 first_arg, u32 depth) {
         }
         if (!typed_arguments(t, arg, args, &argc, depth)) return 0;
     }
-    return deduce_class_arguments(s, key, owner, args, argc, tn.tok);
+    return deduce_class_arguments(s, key, owner, args, argc, tn.tok, guides_end(t, owner, tn.tok));
 }
 
 // Whether "TStringView(x)" certainly deduces nothing: no guide and no constructor of the class
@@ -16513,7 +16519,7 @@ bool deduced_class_fails(Typer* t, u32 type_node, u32 first_arg) {
         if (args[argc].type == 0 || is_unresolved(s, args[argc].type)) return false;
         ++argc;
     }
-    return class_deduction_fails(s, key, owner, args, argc, from_list);
+    return class_deduction_fails(s, key, owner, args, argc, from_list, guides_end(t, owner, tn.tok));
 }
 
 // Whether "static_cast<To>(from)" of pointers is certainly not valid: to or from a pointer to a
@@ -28022,6 +28028,30 @@ static void check_parts_made(Sema* s, u32 fn, u32 inst) {
     }
 }
 
+// The objects of classes made in the expression at `node`, which stands in no body, "T(a, b)" and "T{a}": each by a constructor that takes
+// what it is given. (In a body, annotate_construction tells it.)
+static void check_constructions(Sema* s, Typer* t, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    const Node n = p->nodes.data[node];
+    if (depth > 64 || n.kind == NodeKind::Lambda || n.kind == NodeKind::Body || n.kind == NodeKind::Pack || n.kind == NodeKind::Fold || !(n.kind >= NodeKind::Number && n.kind < NodeKind::Type)) return;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) check_constructions(s, t, child, depth + 1);
+    if (n.kind != NodeKind::Construct || n.first == 0) return;
+    const Expr made = type_expr(t, node, 0);
+    if (made.type == 0 || is_unresolved(s, made.type) || canonical_type(s, made.type).kind != TypeKind::Record) return;
+    const QualType type = canonical(s, made.type);
+    // ("T(T(a))" makes nothing itself.)
+    const u32 only = p->nodes.data[n.first].next;
+    if (only != 0 && p->nodes.data[only].next == 0 && p->nodes.data[only].kind != NodeKind::InitList) {
+        const Expr inner = type_expr(t, only, 0);
+        if (inner.type != 0 && inner.category == kPrvalue && (canonical(s, inner.type) & ~kQualMask) == (type & ~kQualMask)) return;
+    }
+    const OverloadResult r = constructor_for(t, type, node, false, 0);
+    report_no_constructor(s, t, n.tok, r);
+    if (r.kind == Overload::None) return;
+    report_ambiguous_constructor(s, t, n.tok, r);
+    report_private_constructor(s, t, n.tok, type, r);
+}
+
 static void check_global_initializer(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -28095,6 +28125,7 @@ static void check_global_initializer(Sema* s, u32 decl) {
         return;
     }
     type_expr(&t, d.init, 0);
+    if (!p->lang_c) check_constructions(s, &t, d.init, 0);
     // (A value that no conversion makes the variable's number, enumeration or pointer type: see report_invalid_conversion.)
     if (d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Param) {
         QualType type = decl_type(s, decl, 0);

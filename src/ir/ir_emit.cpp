@@ -1485,6 +1485,14 @@ static bool holds_forwarding_constructor_template(Sema* s, const RecordLayout* l
     return false;
 }
 
+// Whether `type` is a class, or an array of objects of one, that such a template may take, whole or in part, when it is copied or moved.
+static bool holds_what_templates_copy(Sema* s, QualType type) {
+    while (canonical_type(s, type).kind == TypeKind::Array) type = canonical_type(s, type).a;
+    Why why = Why::None;
+    const RecordLayout* layout = canonical_type(s, type).kind == TypeKind::Record ? sema_type_layout(s, canonical(s, type) & ~kQualMask, &why) : nullptr;
+    return layout != nullptr && holds_forwarding_constructor_template(s, layout, 0, true, true, false);
+}
+
 // Whether a class has a copy constructor that is trivial and not deleted, as clang's Microsoft
 // ABI asks of a class passed by value in a register (getRecordArgABI): its own declared
 // "= default" in the class, or the implicit one, which a move constructor or move assignment
@@ -26037,7 +26045,7 @@ static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool di
         fail(e, "a structured binding's copy of an array whose size is not known");
         return false;
     }
-    if (bytes_type(s, type, 0)) {
+    if (bytes_type(s, type, 0) && !holds_what_templates_copy(s, type)) {
         ensure_block(e);
         e->m->uses_memcpy = true;
         putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %llu, i1 false)\n", align, S(to), align, S(from.text),
@@ -30454,7 +30462,7 @@ i32 lambda_info(Emit* e, u32 lambda) {
             info.size += static_cast<u32>(this_bytes);
             if (info.align < held_align) info.align = held_align;
             info.this_class = e->this_class;
-            info.this_object = !bytes_type(s, e->this_class, 0) || needs_destruction(s, e->this_class, 0);
+            info.this_object = !bytes_type(s, e->this_class, 0) || needs_destruction(s, e->this_class, 0) || holds_what_templates_copy(s, e->this_class);
             info.has_objects = info.has_objects || info.this_object;
             this_placed = true;
         }
@@ -30499,8 +30507,7 @@ i32 lambda_info(Emit* e, u32 lambda) {
                 if (closures && !closure_size(e, innermost, &each, &align)) return -1;
                 plain = plain && (!closures || closure_with_objects(m, s, innermost) == nullptr);
                 // (Nor is one that a constructor template takes when it, or the closure, is copied or moved: the template runs.)
-                const RecordLayout* held = plain && canonical_type(s, innermost).kind == TypeKind::Record ? plain_layout(s, innermost & ~kQualMask) : nullptr;
-                plain = plain && (held == nullptr || !holds_forwarding_constructor_template(s, held, 0, true, true, false));
+                plain = plain && !holds_what_templates_copy(s, innermost);
                 ok = (cc.kind == TypeKind::Array ? plain || closures || plain_layout(s, innermost) != nullptr : plain_layout(s, c->type) != nullptr) &&
                      sema_size_align(s, c->type, &bytes, &align, &why);
                 size = static_cast<u32>(bytes);
@@ -30887,7 +30894,7 @@ static void capture_this(Emit* e, const LambdaInfo& info, Str closure) {
         u32 align = 0;
         Why copy_why = Why::None;
         if (!sema_size_align(s, info.this_class, &bytes, &align, &copy_why)) return (void)fail(e, "a lambda that captures a copy of *this");
-        if (!bytes_type(s, info.this_class, 0)) {
+        if (!bytes_type(s, info.this_class, 0) || holds_what_templates_copy(s, info.this_class)) {
             // (A class with a copy constructor of its own: the closure's copy is made by it.)
             e->copy_nonconst = !body_this_is_const(&e->typer);
             copy_object(e, field, self, info.this_class, false, 0);

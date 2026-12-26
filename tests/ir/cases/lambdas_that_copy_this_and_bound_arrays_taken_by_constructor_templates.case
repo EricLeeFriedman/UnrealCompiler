@@ -1,0 +1,253 @@
+int lg = 0;
+int t(int r) {
+    int q = lg * 100 + r;
+    lg = 0;
+    return q;
+}
+template <class T>
+T&& mv(T& x) {
+    return static_cast<T&&>(x);
+}
+struct TF {
+    int v;
+    TF() = default;
+    TF(const TF&) = default;
+    template <class T>
+    TF(T& o) : v(o.v + 7) {
+        lg = lg * 10 + 3;
+    }
+};
+struct M {
+    mutable TF t;
+};
+struct FW {
+    int v;
+    FW() = default;
+    FW(const FW&) = default;
+    template <class T>
+    FW(T&& o) : v(o.v + 5) {
+        lg = lg * 10 + 2;
+    }
+};
+struct CF {
+    int v;
+    CF() = default;
+    CF(const CF&) = default;
+    template <class T>
+    CF(const T&& o) : v(o.v + 3) {
+        lg = lg * 10 + 4;
+    }
+};
+struct A {
+    FW f;
+};
+struct C {
+    CF f;
+};
+struct CO {
+    int v;
+    CO() = default;
+    CO(const CO&) = default;
+    template <class T, class = decltype(T::nope)>
+    CO(T&& o) : v(9) {
+        lg = 8;
+    }
+};
+struct D {
+    CO c;
+};
+struct N {
+    int v;
+    N() = default;
+    N(N&) = default;
+    N(const N&) = default;
+};
+struct NN {
+    N n;
+    TF t;
+};
+int a1() {
+    const M a{};
+    auto l = [a] { return a.t.v; };
+    return t(l());
+}
+int a2() {
+    const M a{};
+    auto l = [a] { return a.t.v; };
+    auto m = l;
+    return t(m());
+}
+int a3() {
+    A a{};
+    auto l = [a] { return a.f.v; };
+    auto m = mv(l);
+    return t(m());
+}
+int a4() {
+    A a{};
+    auto l = [x = mv(a)] { return x.f.v; };
+    return t(l());
+}
+int a5() {
+    TF a{};
+    auto l = [a] { return a.v; };
+    return t(l());
+}
+int a6() {
+    TF a{};
+    auto l = [a] { return a.v; };
+    auto m = l;
+    return t(m());
+}
+int a7() {
+    FW a{};
+    auto l = [=] { return a.v; };
+    auto m = mv(l);
+    auto n = m;
+    return t(n());
+}
+int a8() {
+    C a{};
+    C b = mv(a);
+    return t(b.f.v);
+}
+int a9() {
+    const C a{};
+    C b = mv(a);
+    return t(b.f.v);
+}
+int b1() {
+    CF a{};
+    CF b(a), c(mv(a));
+    return t(b.v * 10 + c.v);
+}
+int b2() {
+    D a{};
+    auto l = [a] { return a.c.v; };
+    auto m = mv(l);
+    D b = mv(a);
+    return t(m() + b.c.v + (int)sizeof(l) * 10);
+}
+int b3() {
+    N a{};
+    auto l = [a]() mutable {
+        N b = a;
+        return b.v;
+    };
+    auto m = l;
+    return t(m());
+}
+int b4() {
+    NN a{};
+    try {
+        throw a;
+    } catch (NN b) { return t(b.t.v); }
+}
+int b5() {
+    N a{};
+    try {
+        throw a;
+    } catch (N& b) { return t(b.v + 1); }
+}
+int b6() {
+    FW a[2] = {};
+    auto l = [a] { return a[1].v; };
+    return t(l());
+}
+int b7() {
+    FW a[2] = {};
+    auto l = [a] { return a[1].v; };
+    auto m = mv(l);
+    return t(m());
+}
+int b8() {
+    A a{};
+    auto l = [a] { return [a] { return a.f.v; }; };
+    auto m = l();
+    return t(m());
+}
+int b9() {
+    A a{};
+    auto l = [a]() mutable { return [b = mv(a)] { return b.f.v; }(); };
+    return t(l());
+}
+template <class F>
+int cl(F f) {
+    return f();
+}
+int e1() {
+    M a{};
+    return t(cl([a] { return a.t.v; }));
+}
+int e2() {
+    M a{};
+    auto l = [a] { return a.t.v; };
+    return t(cl(l));
+}
+int e3() {
+    M a{};
+    auto l = [a] { return a.t.v; };
+    return t(cl(mv(l)));
+}
+struct Z {
+    M m;
+    int f() {
+        auto l = [*this] { return m.t.v; };
+        auto k = l;
+        return k();
+    }
+};
+int e4() {
+    Z z{};
+    return t(z.f());
+}
+int e5() {
+    int i = 3;
+    M a{};
+    auto l = [i, a, &i2 = i] { return i + a.t.v * 10 + i2; };
+    auto m = l;
+    return t(m() + (int)sizeof(l) * 1000);
+}
+int e6() {
+    M a{}, b{};
+    b = a;
+    return t(b.t.v);
+}
+int e7() {
+    const M a[2] = {};
+    auto [x, y] = a;
+    return t(x.t.v + y.t.v);
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(a1());
+    told(a2());
+    told(a3());
+    told(a4());
+    told(a5());
+    told(a6());
+    told(a7());
+    told(a8());
+    told(a9());
+    told(b1());
+    told(b2());
+    told(b3());
+    told(b4());
+    told(b5());
+    told(b6());
+    told(b8());
+    told(b9());
+    told(e1());
+    told(e2());
+    told(e3());
+    told(e4());
+    told(e5());
+    told(e6());
+    told(e7());
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

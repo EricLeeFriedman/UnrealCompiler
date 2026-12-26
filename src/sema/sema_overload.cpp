@@ -7807,6 +7807,76 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     return out;
 }
 
+bool bases_doubtful(Sema* s, Entity cls, u32 depth) {
+    u32 def = 0;
+    u32 env = 0;
+    u32 count = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    if (depth > 16 || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return false;
+    if (count > 1) return true;
+    return count == 1 && bases[0].decl != 0 && (bases[0].access != kBaseSpecPublic || bases_doubtful(s, Entity{bases[0].decl, bases[0].inst}, depth + 1));
+}
+
+bool base_given(Sema* s, const Expr& value, QualType to, bool direct, Entity* from, Entity* base, u32 depth) {
+    if (depth > 4 || value.type == 0 || value.is_list || to == 0 || is_unresolved(s, value.type) || is_unresolved(s, to)) return false;
+    const Type vc = canonical_type(s, value.type);
+    const Type tc = canonical_type(s, to);
+    const Type given = vc.kind == TypeKind::Pointer ? canonical_type(s, vc.a) : vc;
+    if (given.kind != TypeKind::Record || !bases_doubtful(s, Entity{given.a, given.d})) return false;
+    const bool refers = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
+    const Type object = refers || (tc.kind == TypeKind::Pointer && vc.kind == TypeKind::Pointer) ? canonical_type(s, tc.a) : tc;
+    if (object.kind != TypeKind::Record) return false;
+    const bool same = object.a == given.a && object.d == given.d;
+    if ((vc.kind == TypeKind::Record && refers) || (vc.kind == TypeKind::Pointer && tc.kind == TypeKind::Pointer)) {
+        if (same) return false;
+        if (base_distance(s, Entity{given.a, given.d}, Entity{object.a, object.d}, 0) > 0) {
+            *from = Entity{given.a, given.d};
+            *base = Entity{object.a, object.d};
+            return base_conversion_barred(s, *from, *base);
+        }
+        if (tc.kind == TypeKind::Pointer) return false;
+    }
+    if (same && vc.kind == TypeKind::Record) return false;
+    const OverloadResult made = resolve_constructor(s, type_record(s, object.a, object.d), &value, 1, !direct, false);
+    if (made.kind != Overload::Chosen || made_by_conversion(s, made) || made.base_from.decl == 0) return false;
+    *from = made.base_from;
+    *base = made.base_to;
+    return true;
+}
+
+// Of the constructor of class `cls` chosen for `args`: OverloadResult::base_from. (With `copy_init` no argument is converted by a
+// constructor again, [over.best.ics]/4: only the arguments themselves are looked at.)
+static void note_barred_bases(Sema* s, OverloadResult* chosen, QualType cls, const Expr* args, u32 argc, bool copy_init) {
+    if (chosen->kind != Overload::Chosen || chosen->converter != 0) return;
+    const bool copies = chosen->implicit == kImplicitCopy || chosen->implicit == kImplicitMove;
+    if (!copies && (chosen->implicit != kImplicitNone || chosen->decl == 0)) return;
+    for (u32 i = 0; i < argc && chosen->base_from.decl == 0; ++i) {
+        // (Most arguments are of no class, or of one whose bases are all told.)
+        if (args[i].type == 0 || args[i].is_list || is_unresolved(s, args[i].type)) continue;
+        Type given = canonical_type(s, args[i].type);
+        if (given.kind == TypeKind::Pointer) given = canonical_type(s, given.a);
+        if (given.kind != TypeKind::Record || !bases_doubtful(s, Entity{given.a, given.d})) continue;
+        QualType param = copies ? type_reference(s, (canonical(s, cls) & ~kQualMask) | kQualConst, false) : 0;
+        if (!copies) {
+            const QualType type = decl_type(s, chosen->decl, chosen->inst);
+            const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+            if (ft.kind != TypeKind::Function || i >= ft.c) return;
+            param = s->type_lists.data[ft.b + i];
+        }
+        const Type pc = canonical_type(s, param);
+        const Type object = pc.kind == TypeKind::Record ? pc : canonical_type(s, pc.a);
+        if (object.kind != TypeKind::Record) continue;
+        const bool own = type_record(s, object.a, object.d) == (canonical(s, cls) & ~kQualMask);
+        if ((copy_init || own) && base_distance(s, Entity{given.a, given.d}, Entity{object.a, object.d}, 0) <= 0) continue;
+        Entity from = {};
+        Entity base = {};
+        if (!base_given(s, args[i], param, false, &from, &base)) continue;
+        chosen->base_from = from;
+        chosen->base_to = base;
+    }
+}
+
 OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure) {
     // Remembered, as an operator's answer is (resolve_operator): the same classes are made of the
     // same types over and over. Only a constructor that was chosen, with no argument that is a list
@@ -7829,6 +7899,7 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
     const u32 pointers_before = s->numbers_to_pointers;
     OverloadResult out = constructors_in(s, cls, args, argc, copy_init, braces, sure, false);
     out.number_to_pointer = s->numbers_to_pointers != pointers_before;
+    note_barred_bases(s, &out, cls, args, argc, copy_init);
     if (out.kind == Overload::Chosen && s->models_cut == cut_before) {
         const u32 words = (sizeof(OverloadResult) + 7) / 8;
         const u32 at = s->operator_result_words.count;

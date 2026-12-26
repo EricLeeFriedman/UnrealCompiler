@@ -200,6 +200,8 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
 static bool report_function_access(Typer* t, u32 tok, u32 fn, QualType object);
 static bool report_base_access(Typer* t, u32 tok, Entity derived, Entity base);
 static bool as_written(const Typer* t);
+static bool report_ambiguous_base(Typer* t, u32 tok, const Expr& value, QualType to, bool cast, bool dynamic, bool any_access = false);
+static bool report_given_base(Typer* t, u32 tok, const Expr& value, QualType to, bool direct);
 // Whether the scope of function `fn` declares another function of its name with another type.
 static bool several_functions(Sema* s, u32 fn) {
     const Parser* p = s->p;
@@ -227,6 +229,21 @@ static bool made_by_unusable(Typer* t, const Expr& value, QualType to) {
     return deleted || (ambiguous && t->judging) || (maker != 0 && member_access_denied(t, maker, 0));
 }
 
+static bool base_hidden(Typer* t, const Type& derived, const Type& base);
+
+// Whether the code certainly may not take class `from` for its base `base`: it is hidden from it, or in the class more than once.
+static bool base_barred(Typer* t, Entity from, Entity base) {
+    if (base_is_repeated(t->s, from, base) && !is_direct_base(t->s, from, base)) return true;
+    return base_hidden(t, canonical_type(t->s, type_record(t->s, from.decl, from.inst)), canonical_type(t->s, type_record(t->s, base.decl, base.inst)));
+}
+
+// Whether converting `value` to `to` (with `direct`, as a cast does) certainly takes such a base, base_given.
+static bool takes_barred_base(Typer* t, const Expr& value, QualType to, bool direct) {
+    Entity from = {};
+    Entity base = {};
+    return base_given(t->s, value, to, direct, &from, &base) && base_barred(t, from, base);
+}
+
 // The same of a cast of an object of a class to what is none, which an explicit conversion function makes too.
 static bool cast_by_unusable(Typer* t, const Expr& value, QualType to) {
     if (value.type == 0 || is_unresolved(t->s, value.type) || is_unresolved(t->s, to)) return false;
@@ -243,6 +260,7 @@ static bool cast_by_unusable(Typer* t, const Expr& value, QualType to) {
 // converts one of its arguments.
 static bool constructor_barred(Typer* t, const OverloadResult& r) {
     if (r.kind != Overload::Chosen) return false;
+    if (r.base_from.decl != 0 && base_barred(t, r.base_from, r.base_to)) return true;
     if (constructor_usable(t->s, r) == 0) return true;
     if (made_by_conversion(t->s, r)) return member_access_denied(t, r.converter, 0);
     return (r.decl != 0 && r.implicit == kImplicitNone && member_access_denied(t, r.decl, 0)) || (r.hidden_maker != 0 && member_access_denied(t, r.hidden_maker, 0));
@@ -8309,10 +8327,23 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
             const Expr& given = given_args[i];
             QualType declared = canonical(s, s->type_lists.data[c.b + i]);
             if (given.type == 0 || is_unresolved(s, given.type) || is_unresolved(s, declared)) continue;
-            if (expr_converts(s, given, declared) == 0 || expr_copy_deleted(s, given, declared) || made_by_unusable(t, given, declared)) {
+            if (expr_converts(s, given, declared) == 0 || expr_copy_deleted(s, given, declared) || made_by_unusable(t, given, declared) || takes_barred_base(t, given, declared, false)) {
                 t->invalid = true;
                 return unknown();
             }
+        }
+    }
+    if (as_written(t)) {
+        // (An argument of a class whose base, the parameter's class, is private or in it twice.)
+        const Parser* p = s->p;
+        u32 at = 0;
+        for (u32 arg = p->nodes.data[callee].next; arg != 0 && at < c.c; arg = p->nodes.data[arg].next, ++at) {
+            if (p->nodes.data[arg].kind == NodeKind::InitList || p->nodes.data[arg].kind == NodeKind::Pack) break;
+            const Expr given = type_expr(t, arg, depth + 1);
+            const TypeKind kind = given.type != 0 && !is_unresolved(s, given.type) ? canonical_type(s, given.type).kind : TypeKind::None;
+            if (kind != TypeKind::Record && kind != TypeKind::Pointer) continue;
+            const QualType declared = s->type_lists.data[c.b + at];
+            if (!report_ambiguous_base(t, p->nodes.data[arg].tok, given, declared, false, false)) report_given_base(t, p->nodes.data[arg].tok, given, declared, false);
         }
     }
     if (call != 0) s->callees.put(call, (u64{0xFFFFFFFCu} << 32) | qt_index(function));
@@ -10074,6 +10105,11 @@ static void judge_base_access(Typer* t, const OverloadResult& r, const Expr* arg
             return;
         }
     }
+    for (u32 i = 0; i < argc && i < ft.c; ++i) {
+        if (!takes_barred_base(t, args[i], s->type_lists.data[ft.b + i], false)) continue;
+        t->invalid = true;
+        return;
+    }
 }
 
 // An object, or what a pointer or reference refers to, of class `from` converted to class `to`: an error where one is a base of
@@ -10104,7 +10140,7 @@ static bool report_base_not_told(Typer* t, u32 tok, QualType from, QualType to, 
 
 // An expression converted to `to`, a pointer or a reference to a class or a pointer to member, without a cast or by a
 // `cast`: see report_base_not_told.
-static bool report_ambiguous_base(Typer* t, u32 tok, const Expr& value, QualType to, bool cast, bool dynamic, bool any_access = false) {
+static bool report_ambiguous_base(Typer* t, u32 tok, const Expr& value, QualType to, bool cast, bool dynamic, bool any_access) {
     Sema* s = t->s;
     if (value.type == 0 || value.is_list || is_unresolved(s, value.type) || is_unresolved(s, to)) return false;
     const Type c = canonical_type(s, to);
@@ -10119,6 +10155,16 @@ static bool report_ambiguous_base(Typer* t, u32 tok, const Expr& value, QualType
     if ((c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) && f.kind == TypeKind::Record) from = value.type;
     if (from == 0 || is_unresolved(s, from) || is_unresolved(s, c.a)) return false;
     return report_base_not_told(t, tok, from, c.a, false, true, any_access) || (cast && !dynamic && report_base_not_told(t, tok, from, c.a, true, false, any_access));
+}
+
+// A value converted to `to`, a class or a reference to one, by a constructor that takes a base of its class: see report_base_not_told.
+static bool report_given_base(Typer* t, u32 tok, const Expr& value, QualType to, bool direct) {
+    Sema* s = t->s;
+    if (s->p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return false;
+    Entity from = {};
+    Entity base = {};
+    if (!base_given(s, value, to, direct, &from, &base)) return false;
+    return report_base_not_told(t, tok, type_record(s, from.decl, from.inst), type_record(s, base.decl, base.inst), false, true, false);
 }
 
 // Where an object of a class is converted to `to` by two conversion functions that are equally good: an error, in code as it
@@ -10190,7 +10236,8 @@ static void report_ambiguous_argument(Typer* t, u32 tok, u32 fn, u32 at, const E
     if (function == 0 || is_unresolved(s, function)) return;
     const Type ft = canonical_type(s, function);
     if (ft.kind != TypeKind::Function || at >= ft.c) return;
-    if (!report_ambiguous_base(t, tok, arg, s->type_lists.data[ft.b + at], false, false) && canonical_type(s, arg.type).kind == TypeKind::Record) {
+    if (!report_ambiguous_base(t, tok, arg, s->type_lists.data[ft.b + at], false, false) && !report_given_base(t, tok, arg, s->type_lists.data[ft.b + at], false) &&
+        canonical_type(s, arg.type).kind == TypeKind::Record) {
         report_ambiguous_conversion(t, tok, arg, s->type_lists.data[ft.b + at], false);
         // (Passed by value: copied.)
         const QualType param = canonical(s, s->type_lists.data[ft.b + at]) & ~kQualMask;
@@ -10210,7 +10257,7 @@ static void report_instance_argument_base(Typer* t, u32 tok, u32 fn, u32 inst, u
     const QualType made = decl_type(s, fn, inst);
     if (made == 0 || is_unresolved(s, made)) return;
     const Type ft = canonical_type(s, made);
-    if (ft.kind == TypeKind::Function && at < ft.c) report_ambiguous_base(t, tok, arg, s->type_lists.data[ft.b + at], false, false);
+    if (ft.kind == TypeKind::Function && at < ft.c && !report_ambiguous_base(t, tok, arg, s->type_lists.data[ft.b + at], false, false)) report_given_base(t, tok, arg, s->type_lists.data[ft.b + at], false);
 }
 
 // Whether an object of these qualifiers and this category is one `function`, a member that is no template (of the class
@@ -13549,6 +13596,7 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
     }
     if (!p->lang_c && (to.kind == TypeKind::Record || to.kind == TypeKind::LValueRef || to.kind == TypeKind::RValueRef || to.kind == TypeKind::Enum || to.kind == TypeKind::Pointer || to.kind == TypeKind::Builtin)) {
         Expr object = type_expr(t, value_node, 0);
+        if (report_given_base(t, p->nodes.data[value_node].tok, object, type, direct)) return;
         if (returned && returned_as_rvalue(p, value_node, object)) {
             // (And as it is where that makes nothing: an error only where neither says which.)
             if (to.kind == TypeKind::Record && !class_made_two_ways(s, object, type)) return;
@@ -13696,10 +13744,17 @@ static void report_made_by_deleted(Sema* s, Typer* t, u32 tok, QualType type, co
     if (implicit_default_deleted(s, type)) sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
 }
 
+// An object made by a constructor that takes an argument for a base of its class that is private there, or that it has twice.
+static void report_constructor_base(Sema* s, Typer* t, u32 tok, const OverloadResult& r) {
+    if (r.kind != Overload::Chosen || r.base_from.decl == 0) return;
+    report_base_not_told(t, tok, type_record(s, r.base_from.decl, r.base_from.inst), type_record(s, r.base_to.decl, r.base_to.inst), false, true, false);
+}
+
 // A variable made by a constructor that is private, from outside its class: an error, where the constructor chosen is one
 // the class declares (not templated), in code as written.
 static void report_private_constructor(Sema* s, Typer* t, u32 tok, QualType type, const OverloadResult& r) {
     const Parser* p = s->p;
+    report_constructor_base(s, t, tok, r);
     if (r.kind != Overload::Chosen || r.implicit != kImplicitNone || r.decl == 0 || r.decl >= p->decls.count || p->decls.data[r.decl].name != kNameConstructor) return;
     report_function_access(t, tok, r.decl, type);
 }
@@ -16626,7 +16681,11 @@ Expr cast_expr(Typer* t, const Node& n) {
         // ("static_cast<S>(x)" and "(S)x" make an S as "S(x)" does. An S that is about to be made is the object itself, by no constructor.)
         const Expr given = type_expr(t, value_node, 1);
         const bool same = given.type != 0 && given.category == kPrvalue && ((canonical(s, given.type) ^ canonical(s, type)) & ~kQualMask) == 0;
-        if (given.type != 0 && !is_unresolved(s, given.type) && !same) report_no_constructor(s, t, n.tok, resolve_constructor(s, canonical(s, type) & ~kQualMask, &given, 1, false, false));
+        if (given.type != 0 && !is_unresolved(s, given.type) && !same) {
+            const OverloadResult r = resolve_constructor(s, canonical(s, type) & ~kQualMask, &given, 1, false, false);
+            report_no_constructor(s, t, n.tok, r);
+            report_constructor_base(s, t, n.tok, r);
+        }
     }
     if (n.kind == NodeKind::Construct && value_node != 0 && s->p->nodes.data[value_node].next != 0 && t->body_inst == 0) report_several_values(s, t, type, value_node);
     if (c.kind == TypeKind::LValueRef) return lvalue(canonical(s, c.a));
@@ -18764,6 +18823,10 @@ static int reference_cast(Typer* t, const Expr& from, QualType to, bool any) {
     bool is_virtual = false;
     if (records && (!base_subobjects(s, Entity{target.a, target.d}, Entity{fc.a, fc.d}, &up, &is_virtual) || !base_subobjects(s, Entity{fc.a, fc.d}, Entity{target.a, target.d}, &down, &is_virtual))) return -1;
     const bool same = records && target.a == fc.a && target.d == fc.d;
+    if (records && !same && up == 0 && down == 0 && (!to_lvalue || (object_qualifiers(s, tc.a) & (kQualConst | kQualVolatile)) == kQualConst)) {
+        // (Made by a constructor that takes a base of the object's class: one that is not accessible, or in it twice.)
+        if (takes_barred_base(t, from, to, true)) return 0;
+    }
     if (from.category == kLvalue || (from.category == kXvalue && (any || !to_lvalue))) {
         // (What no static_cast does, a reinterpret_cast does: the object read as one of the type.
         // An xvalue is made a "T&" too, as clang and cl have it.)
@@ -18790,6 +18853,8 @@ static int reference_cast(Typer* t, const Expr& from, QualType to, bool any) {
         return scalar_cast(t, from, canonical(s, tc.a) & ~kQualMask) == 0 ? 0 : -1;
     }
     if (up == 1 && !same) return base_conversion_barred(s, Entity{fc.a, fc.d}, Entity{target.a, target.d}) ? -1 : 1;
+    // (Down to a class derived from it, "static_cast<D&&>(b())".)
+    if (!same && up == 0 && down == 1 && !is_virtual && !to_lvalue && !drops_qualifiers(s, from.type, tc.a) && !base_conversion_barred(s, Entity{target.a, target.d}, Entity{fc.a, fc.d})) return 1;
     if (same || up != 0 || down != 0) return -1;
     const int converts = expr_converts(s, from, to);
     if (converts != 0 || fc.kind != TypeKind::Record) return converts;
@@ -23088,6 +23153,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
             const Expr value = type_expr(t, d.init, 0);
             copied = value.type != 0 && !is_unresolved(s, value.type) && value.category != kPrvalue && ((canonical(s, value.type) ^ canonical(s, type)) & ~kQualMask) == 0;
         }
+        if (!copied && d.init != 0 && p->nodes.data[d.init].kind != NodeKind::ParenInit) report_constructor_base(s, t, d.tok, r);
         if (copied || (d.init == 0 ? defined_with_nothing(s, decl) : p->nodes.data[d.init].kind == NodeKind::ParenInit)) report_private_constructor(s, t, d.tok, type, r);
         // ("T t = s;", "T t(s);" and "T t{s};" of a class that cannot be copied.)
         if (d.init != 0) {
@@ -29053,7 +29119,9 @@ static void check_parts_made(Sema* s, u32 decl) {
         if (made == 0 || is_unresolved(s, made) || canonical_type(s, made).kind != TypeKind::Record) continue;
         // ("member{t}": from the list in its braces; "member({t})" gives a constructor one.)
         const bool braces = init.first != 0 && p->nodes.data[init.first].kind == NodeKind::InitList && p->nodes.data[init.first].next == 0 && !tok_is(s, p->nodes.data[init.first].tok - 1, Tok::LParen);
-        report_no_constructor(s, &t, init.tok, constructor_for(&t, canonical(s, made) & ~kQualMask, braces ? init.first : child, true, 0));
+        const OverloadResult r = constructor_for(&t, canonical(s, made) & ~kQualMask, braces ? init.first : child, true, 0);
+        report_no_constructor(s, &t, init.tok, r);
+        report_constructor_base(s, &t, init.tok, r);
     }
     const Entity self = {cls, 0};
     const AccessContext c = access_context(s, &t);

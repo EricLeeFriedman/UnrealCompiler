@@ -383,6 +383,11 @@ bool class_inherits_constructors(Sema* s, u32 def);
 bool is_direct_base(Sema* s, Entity derived, Entity base);
 // Whether a class is certainly not converted to its base `base` from outside the classes.
 bool base_conversion_barred(Sema* s, Entity derived, Entity base);
+// Whether a base of the class, however far up, is private or protected, or the class has several that may be one twice.
+bool bases_doubtful(Sema* s, Entity cls, u32 depth = 0);
+// Whether converting `value` to `to` (with `direct`, by its explicit constructors too) takes some class for a base of it that is private
+// or protected in it or in it more than once: itself, or as the argument of the constructor that makes the object. *from and *base are those.
+bool base_given(Sema* s, const Expr& value, QualType to, bool direct, Entity* from, Entity* base, u32 depth = 0);
 // Whether `base` is `derived` or one of its bases. False with *why set if it cannot be told.
 bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth);
 // How many subobjects of class `base` an object of `derived` has, and whether one is reached through a virtual base. False where that is not known.
@@ -1405,6 +1410,8 @@ struct OverloadResult {
     u32 decl;   // Chosen: the function, and the instance it is in
     u32 inst;
     u32 hidden_maker;  // Chosen: a private or protected constructor or conversion function that some argument is converted by
+    Entity base_from;  // Chosen, by constructors_for: a class that some argument is converted from to its base `base_to`, which is
+    Entity base_to;    // private or protected in it, or in it more than once (decl 0: none)
     QualType list_element;  // Chosen, by resolve_constructor for braces: not 0 if it is the constructor
                             // that takes a std::initializer_list of this type, which the arguments fill
     bool surely_none;  // by resolve_constructor, kind not Chosen: a class that declares constructors, all seen, none

@@ -1739,9 +1739,25 @@ static bool converted_by_unusable(Sema* s, QualType from, QualType to, bool expl
 
 static Answer converts_unchecked(Sema* s, QualType from, QualType to, Why* why);
 
+// Whether a base that is taken for the class derived from it certainly may not be, asked from where a trait asks.
+static bool base_barred_here(Sema* s, Entity from, Entity base) {
+    u32 count = 0;
+    bool is_virtual = false;
+    return s->access_inside == 0 || (base_subobjects(s, base, from, &count, &is_virtual) && count > 1);
+}
+
+// Whether a value of type `from` is made a `to` by way of such a base.
+static bool base_barred(Sema* s, QualType from, QualType to) {
+    const Expr value = expr_of_declared(s, from, false);
+    Entity derived = {};
+    Entity base = {};
+    return base_given(s, value, to, false, &derived, &base) && base_barred_here(s, derived, base);
+}
+
 Answer converts(Sema* s, QualType from, QualType to, Why* why) {
     const Answer result = converts_unchecked(s, from, to, why);
-    return result == Answer::Yes && converted_by_unusable(s, from, to, false) ? Answer::No : result;
+    if (result == Answer::Yes && (converted_by_unusable(s, from, to, false) || base_barred(s, from, to))) return Answer::No;
+    return result;
 }
 
 static Answer converts_unchecked(Sema* s, QualType from, QualType to, Why* why) {
@@ -5840,6 +5856,23 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
         if (operands[1].type != 0 && to.kind == TypeKind::Record && !(from.kind == TypeKind::Record && from.a == to.a && from.d == to.d)) {
             const OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
             if (r.kind == Overload::Chosen && (r.deleted_arg || (r.hidden_maker != 0 && s->access_inside == 0))) result = Answer::No;
+        }
+    }
+    if ((trait == Trait::IsConstructible || trait == Trait::IsNothrowConstructible || trait == Trait::IsTriviallyConstructible) && count >= 2 && count <= 9 && result != Answer::No && c0.kind == TypeKind::Record) {
+        // (By a constructor that takes some value for a base of it that is private, or in it twice.)
+        Expr values[8] = {};
+        bool typed = true;
+        bool doubtful = false;
+        for (u32 i = 1; i < count && typed; ++i) {
+            values[i - 1] = expr_of_declared(s, types[i], false);
+            typed = values[i - 1].type != 0 && !is_unresolved(s, values[i - 1].type);
+            Type given = typed ? canonical_type(s, values[i - 1].type) : Type{};
+            if (given.kind == TypeKind::Pointer) given = canonical_type(s, given.a);
+            doubtful = doubtful || (given.kind == TypeKind::Record && bases_doubtful(s, Entity{given.a, given.d}));
+        }
+        if (typed && doubtful) {
+            const OverloadResult r = constructors_for(s, t0 & ~kQualMask, values, count - 1, false, false, true);
+            if (r.kind == Overload::Chosen && r.base_from.decl != 0 && base_barred_here(s, r.base_from, r.base_to)) result = Answer::No;
         }
     }
     if (trait == Trait::IsNothrowConstructible && result != Answer::No) {

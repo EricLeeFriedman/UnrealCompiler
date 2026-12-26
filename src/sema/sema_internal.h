@@ -1179,6 +1179,8 @@ struct BindingOf {
 UC_ASSERT_PLAIN_DATA(BindingOf);
 // False if the binding is not one that is followed.
 bool binding_of(Typer* t, u32 binding, BindingOf* out);
+// The class template std::`name`; 0 if there is none.
+u32 std_class_template(Sema* s, Str name);
 // The operator-> of an object of class type `object` ("p->m" calls it for the pointer), or an rvalue
 // reference to one for an rvalue, with its instance in *inst; 0 if the class has none or which one is not certain.
 u32 body_arrow_function(Sema* s, QualType object, u32* inst);

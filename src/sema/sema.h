@@ -716,6 +716,7 @@ enum class DiagCode : u16 {
     NarrowingConversion,
     ExplicitInCopyList,  // "T x = {1};" where the constructor chosen is explicit
     TooManyInitializers,
+    ListElementsDiffer,  // "auto x = {1, 2.0};"
     DeclaresNothing,
     TypedefConflicting,
     InlineInBlock,

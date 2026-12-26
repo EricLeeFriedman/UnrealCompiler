@@ -699,6 +699,10 @@ Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullpt
 // The same line for one function that has a body, whatever it is inside.
 Str parse_print_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annotate, void* context, BodyBranch branch = nullptr);
 
+// Calls `annotate` for each expression in the initializer of `decl`, a variable, a member or a parameter, as parse_print_body does for those
+// of a body. Nothing is written.
+void parse_visit_initializer(Parser* p, u32 decl, BodyAnnotation annotate, void* context, BodyBranch branch = nullptr);
+
 // "file:line" of a token, for messages.
 void parse_token_place(Parser* p, u32 tok, Str* file, u32* line);
 // The same, but for a token that a macro's body has, where the macro was used: what a debugger steps to.

@@ -8739,10 +8739,15 @@ Expr builtin_call(Sema* s, u32 tok) {
     if (str_eq(text, str_lit("__builtin_char_memchr"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Char)));
     if (str_eq(text, str_lit("__builtin_wmemchr"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::WChar) | kQualConst));
     // Where the call is written: the file's name, and the line.
-    if (str_eq(text, str_lit("__builtin_FILE")) || str_eq(text, str_lit("__builtin_FUNCTION")) || str_eq(text, str_lit("__builtin_FUNCSIG"))) {
+    if (str_eq(text, str_lit("__builtin_FILE")) || str_eq(text, str_lit("__builtin_FILE_NAME")) || str_eq(text, str_lit("__builtin_FUNCTION")) || str_eq(text, str_lit("__builtin_FUNCSIG"))) {
         return prvalue(type_pointer(s, type_builtin(s, Builtin::Char) | kQualConst));
     }
     if (str_eq(text, str_lit("__builtin_LINE")) || str_eq(text, str_lit("__builtin_COLUMN"))) return prvalue(type_builtin(s, Builtin::UInt));
+    // The same as one object, "const std::source_location::__impl*".
+    if (str_eq(text, str_lit("__builtin_source_location"))) {
+        const QualType impl = std_source_location_impl(s);
+        return impl != 0 ? prvalue(type_pointer(s, impl | kQualConst)) : unknown();
+    }
     // "_InterlockedExchange(p, v)" and its kind, on a long, or on what the name ends with: 8,
     // 16 or 64 bits, or a pointer. Each gives a value of that type.
     if (text.len > 12 && std::memcmp(text.data, "_Interlocked", 12) == 0) {
@@ -25336,6 +25341,14 @@ bool class_member(Sema* s, QualType cls, Str name, u32* decl, u32* inst) {
     const Type c = canonical_type(s, cls);
     Why why = Why::None;
     return c.kind == TypeKind::Record && lookup_in_class(s, c.a, c.d, id.value, decl, inst, &why, 0) == Found::Yes;
+}
+
+QualType std_source_location_impl(Sema* s) {
+    const u32 cls = std_member(s, str_lit("source_location"), DeclKind::Class);
+    u32 decl = 0;
+    u32 inst = 0;
+    if (cls == 0 || !class_member(s, type_record(s, tag_key(s, cls), 0), str_lit("__impl"), &decl, &inst) || s->p->decls.data[decl].kind != DeclKind::Class) return 0;
+    return type_record(s, tag_key(s, decl), inst);
 }
 
 bool binding_of(Typer* t, u32 binding, BindingOf* out) {

@@ -9249,6 +9249,8 @@ static int place_call(Eval* e, const Node& callee, Value* out) {
     bool file = str_eq(text, str_lit("__builtin_FILE"));
     bool line = str_eq(text, str_lit("__builtin_LINE"));
     bool column = str_eq(text, str_lit("__builtin_COLUMN"));
+    const bool file_name = str_eq(text, str_lit("__builtin_FILE_NAME"));
+    file = file || file_name;
     if (!file && !line && !column) return 0;
     if (e->in_default_argument) return fail(e, Why::Constant) ? 1 : -1;
     // (In what a macro expands to, where the macro is used: the nearest token before it that the
@@ -9262,6 +9264,11 @@ static int place_call(Eval* e, const Node& callee, Value* out) {
     if (!file) {
         *out = make_value(number, 32, true);
         return 1;
+    }
+    if (file_name) {
+        u64 from = name.len;
+        while (from != 0 && name.data[from - 1] != '/' && name.data[from - 1] != '\\') --from;
+        name = Str{name.data + from, name.len - from};
     }
     return string_of_text(e, name, out) || fail(e, Why::Constant) ? 1 : -1;
 }

@@ -57,3 +57,12 @@ template <class T> struct Later { Later(T); };
 auto h1 = Later(1);
 Later(int) -> Later<Plain>;
 auto h2 = Later(1);  // error
+
+// In a lambda that stands in no function.
+auto i1 = [] { return Named(1, 2, 3); };  // error
+auto i2 = [](int q) { Named n(1); return q; };  // error
+int i3 = [] { int x = Plain(); return x; }();  // error
+struct Holds {
+    int member = [] { Named n(1); return 1; }();  // error
+    int other = [] { Named n(pointer, 1); return 1; }();
+};

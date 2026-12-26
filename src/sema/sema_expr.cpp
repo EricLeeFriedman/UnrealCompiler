@@ -28028,30 +28028,6 @@ static void check_parts_made(Sema* s, u32 fn, u32 inst) {
     }
 }
 
-// The objects of classes made in the expression at `node`, which stands in no body, "T(a, b)" and "T{a}": each by a constructor that takes
-// what it is given. (In a body, annotate_construction tells it.)
-static void check_constructions(Sema* s, Typer* t, u32 node, u32 depth) {
-    const Parser* p = s->p;
-    const Node n = p->nodes.data[node];
-    if (depth > 64 || n.kind == NodeKind::Lambda || n.kind == NodeKind::Body || n.kind == NodeKind::Pack || n.kind == NodeKind::Fold || !(n.kind >= NodeKind::Number && n.kind < NodeKind::Type)) return;
-    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) check_constructions(s, t, child, depth + 1);
-    if (n.kind != NodeKind::Construct || n.first == 0) return;
-    const Expr made = type_expr(t, node, 0);
-    if (made.type == 0 || is_unresolved(s, made.type) || canonical_type(s, made.type).kind != TypeKind::Record) return;
-    const QualType type = canonical(s, made.type);
-    // ("T(T(a))" makes nothing itself.)
-    const u32 only = p->nodes.data[n.first].next;
-    if (only != 0 && p->nodes.data[only].next == 0 && p->nodes.data[only].kind != NodeKind::InitList) {
-        const Expr inner = type_expr(t, only, 0);
-        if (inner.type != 0 && inner.category == kPrvalue && (canonical(s, inner.type) & ~kQualMask) == (type & ~kQualMask)) return;
-    }
-    const OverloadResult r = constructor_for(t, type, node, false, 0);
-    report_no_constructor(s, t, n.tok, r);
-    if (r.kind == Overload::None) return;
-    report_ambiguous_constructor(s, t, n.tok, r);
-    report_private_constructor(s, t, n.tok, type, r);
-}
-
 static void check_global_initializer(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -28125,7 +28101,6 @@ static void check_global_initializer(Sema* s, u32 decl) {
         return;
     }
     type_expr(&t, d.init, 0);
-    if (!p->lang_c) check_constructions(s, &t, d.init, 0);
     // (A value that no conversion makes the variable's number, enumeration or pointer type: see report_invalid_conversion.)
     if (d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Param) {
         QualType type = decl_type(s, decl, 0);
@@ -29948,6 +29923,13 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         if (cls == 0 || !(p->decls.data[cls].flags & kDeclLocal)) continue;
         if ((d.flags & (kDeclTemplated | kDeclLambda)) || scope_is_templated(p, d.scope) || p->scopes.data[d.scope].kind != ScopeKind::Class) continue;
         parse_print_body(s->p, nullptr, decl, annotate_expression, &a, annotate_branch);
+    }
+    // And the initializers that stand in no function, "auto f = [] { ... };", with the lambdas and the objects made in them.
+    for (u32 decl : checked.decls) {
+        const Decl& d = p->decls.data[decl];
+        if (d.init == 0 || p->lang_c || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) || decl_is_dependent(s, decl)) continue;
+        if ((d.flags & kDeclLocal) && d.kind != DeclKind::Param) continue;
+        if (d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Param) parse_visit_initializer(s->p, decl, annotate_expression, &a, annotate_branch);
     }
     for (u32 decl : checked.decls) check_declared_expressions(s, decl);
     for (u32 decl : checked.decls) check_parts_made(s, decl);

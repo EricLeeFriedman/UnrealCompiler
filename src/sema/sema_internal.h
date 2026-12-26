@@ -1669,6 +1669,8 @@ enum class Bound : u8 {
 // but 0 where a constructor of `to` is better than each conversion function, or where the one chosen gives an object of a derived class.
 // (`to` with the qualifiers of what a reference refers to, where they are known.)
 u32 class_converter(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too, Bound bound);
+// The same, one that gives an object of a class derived from `to` too: what a constructor that takes a `to` is given.
+u32 class_or_derived_converter(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too, Bound bound);
 bool class_conversion_deleted(Sema* s, QualType object, QualType to, bool explicit_too);
 // The constructor or conversion function that `value` is converted to `to` by, implicitly or, `explicit_too`, not: 0 where none is or it
 // is not told. `deleted`: it certainly is one declared "= delete", which may not be the one returned.

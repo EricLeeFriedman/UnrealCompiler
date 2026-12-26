@@ -8937,6 +8937,7 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_ia32_tpause", Builtin::UChar}, {"__builtin_ia32_umwait", Builtin::UChar}, {"__builtin_ia32_umonitor", Builtin::Void},
         // What std::coroutine_handle is written with: a coroutine's frame resumed, destroyed, asked.
         {"__builtin_coro_resume", Builtin::Void}, {"__builtin_coro_destroy", Builtin::Void}, {"__builtin_coro_done", Builtin::Bool},
+        {"__builtin_coro_alloc", Builtin::Bool},
     };
     static constexpr auto lengths = name_lengths(known);
     for (u32 i = 0; i < sizeof(known) / sizeof(known[0]); ++i) {
@@ -8963,7 +8964,7 @@ Expr builtin_call(Sema* s, u32 tok) {
         return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     }
     // (A coroutine's promise from its frame or the frame from it, and a frame that does nothing.)
-    if (str_eq(text, str_lit("__builtin_coro_promise")) || str_eq(text, str_lit("__builtin_coro_noop"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
+    if (str_eq(text, str_lit("__builtin_coro_promise")) || str_eq(text, str_lit("__builtin_coro_noop")) || str_eq(text, str_lit("__builtin_coro_id"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     // (It returns the pointer it is given, as a void*.)
     if (str_eq(text, str_lit("__builtin_assume_aligned"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     // (They return the destination.)

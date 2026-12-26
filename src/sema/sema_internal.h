@@ -1495,6 +1495,7 @@ enum class Assigns : u8 {
     Nothing,        // none takes b
     Deleted,        // the copy the class is given does, which is deleted
     DeletedOfMade,  // and it takes an object that b is converted to
+    DeclaredDeleted,  // one does that is written "= delete"
     Several,        // some do, none of them the better
     OperandTied,    // one does, given an object that two constructors make of b equally well
 };

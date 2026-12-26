@@ -6566,6 +6566,8 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
         bool apart = false;
         for (const Candidate& one : set.list) {
             made = made && one.state == kViable && one.conv[1].rank == Rank::User && compare_conv(one.conv[0], set.list.data[0].conv[0]) == 0;
+            // (Nor are objects that a list in braces makes of two classes told apart.)
+            apart = apart || (made && list && one.conv[1].list_class != set.list.data[0].conv[1].list_class && one.conv[1].list_class != 0 && set.list.data[0].conv[1].list_class != 0);
             apart = apart || (made && (one.conv[1].user_several || one.conv[1].user_fn != set.list.data[0].conv[1].user_fn || made_apart(s, one, 1, set.list.data[0], 1)));
         }
         if (made && apart) out.surely_ambiguous = true;
@@ -6611,6 +6613,9 @@ Assigns what_assigns(Sema* s, const Expr* operands) {
     const OverloadResult r = assignment_with_implicit(s, operands, false, &told);
     if (told != AssignmentTold::Nothing || r.surely_none) {
         if (!r.surely_none) return Assigns::Untold;
+        // (The copy of a class that declares its move: chosen, and deleted whatever its members are.)
+        const QualType self = canonical(s, operands[0].type) & ~kQualMask;
+        if (r.implicit == kImplicitCopy && r.value.type != 0 && (canonical(s, r.value.type) & ~kQualMask) == self && implicit_assignment_deleted(s, self) == 3) return Assigns::DeclaredDeleted;
         if (r.implicit != kImplicitNone) return r.worst == 3 ? Assigns::DeletedOfMade : Assigns::Deleted;
         return told == AssignmentTold::All ? Assigns::Nothing : Assigns::Untold;
     }
@@ -6626,6 +6631,8 @@ Assigns what_assigns(Sema* s, const Expr* operands) {
     }
     const u32 name = kNameOperatorTok + static_cast<u32>(Tok::Equal);
     const OverloadResult declared = resolve_operator(s, 0, name, operands, 2, false);
+    const DeclSyntax* syntax = declared.kind == Overload::Chosen && declared.decl != 0 ? syntax_or_null(s, declared.decl) : nullptr;
+    if (syntax != nullptr && (syntax->extra & kSyntaxDeleted)) return Assigns::DeclaredDeleted;
     if (declared.kind == Overload::Chosen && declared.decl != 0 && declared.worst == 3 && canonical_type(s, operands[1].type).kind == TypeKind::Builtin) {
         // (Chosen for an object that two constructors make of a number: ill-formed then.)
         const QualType type = decl_type(s, declared.decl, declared.inst);

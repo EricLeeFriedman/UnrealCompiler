@@ -15883,6 +15883,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         // (std::source_location's is the whole signature, as in __PRETTY_FUNCTION__; none at namespace scope.)
         if (wants_record && (p->decls.data[e->fn].kind == DeclKind::Function || e->site_class != 0)) {
             if (e->site_class == 0 && e->lambda_number == 0) signature = pretty_function_text(s, e->fn, e->inst, e->scratch);
+            if (e->site_class != 0) signature = implicit_constructor_text(s, e->site_class, e->scratch);
             if (signature.len == 0) return fail(e, "the name of a function for a std::source_location");
         }
         if (signature.len != 0) file = signature;

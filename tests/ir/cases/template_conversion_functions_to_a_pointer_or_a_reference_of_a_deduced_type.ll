@@ -56,7 +56,7 @@ L0:
   store i8 %a0, ptr %v33, align 1
   %t0 = call ptr @"??$?BH@AnyRef@@QEBAAEAHXZ"(ptr %v33)
   store ptr %t0, ptr %v35, align 8
-  %t1 = call ptr @"??$?BM@AnyRef@@QEBAAEAMXZ"(ptr %v33)
+  %t1 = call ptr @"??$?B$$CBM@AnyRef@@QEBAAEBMXZ"(ptr %v33)
   store ptr %t1, ptr %v36, align 8
   %t2 = call ptr @"??$?BH@AnyRef@@QEBAAEAHXZ"(ptr %v33)
   %t3 = load i32, ptr %t2, align 4
@@ -147,14 +147,14 @@ L0:
 
 $"??$?BH@AnyRef@@QEBAAEAHXZ" = comdat any
 
-define linkonce_odr dso_local ptr @"??$?BM@AnyRef@@QEBAAEAMXZ"(ptr %this) comdat {
+define linkonce_odr dso_local ptr @"??$?B$$CBM@AnyRef@@QEBAAEBMXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  ret ptr @"?value@?1???$?BM@AnyRef@@QEBAAEAMXZ@4MA"
+  ret ptr @"?value@?1???$?B$$CBM@AnyRef@@QEBAAEBMXZ@4MB"
 }
 
-$"??$?BM@AnyRef@@QEBAAEAMXZ" = comdat any
+$"??$?B$$CBM@AnyRef@@QEBAAEBMXZ" = comdat any
 
 define linkonce_odr dso_local ptr @"??$?BH@CvPtr@@QEBAQEAHXZ"(ptr %this) comdat {
 L0:
@@ -178,7 +178,7 @@ $"?value@?1???$?BH@AnyRef@@QEBAAEAHXZ@4HA" = comdat any
 
 @"?value@?1???$?BH@AnyRef@@QEBAAEAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
 
-$"?value@?1???$?BM@AnyRef@@QEBAAEAMXZ@4MA" = comdat any
+$"?value@?1???$?B$$CBM@AnyRef@@QEBAAEBMXZ@4MB" = comdat any
 
-@"?value@?1???$?BM@AnyRef@@QEBAAEAMXZ@4MA" = linkonce_odr dso_local global float 0x0000000000000000, comdat, align 4
+@"?value@?1???$?B$$CBM@AnyRef@@QEBAAEBMXZ@4MB" = linkonce_odr dso_local global float 0x0000000000000000, comdat, align 4
 

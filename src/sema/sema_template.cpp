@@ -3694,7 +3694,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             for (u32 k = sx != nullptr ? sx->spec_first : 0; sx != nullptr && k < sx->spec_end; ++k) {
                 if (tok_at(s, k).kind != Tok::Identifier || k >= p->tok_ref.count) continue;
                 u32 named = p->tok_ref.data[k];
-                own_name = named != 0 && (named == cls || named == tmpl || (p->decls.data[named].name == p->decls.data[tmpl].name && p->decls.data[named].kind == DeclKind::Class)) && !(k + 1 < p->toks.count && tok_is(s, k + 1, Tok::Less));
+                own_name = own_name || (named != 0 && (named == cls || named == tmpl || (p->decls.data[named].name == p->decls.data[tmpl].name && p->decls.data[named].kind == DeclKind::Class)) && !(k + 1 < p->toks.count && tok_is(s, k + 1, Tok::Less)));
             }
             if (own_name) continue;
         }
@@ -7424,6 +7424,11 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
     deduction_begin(s, &d, tmpl);
     if (d.count == 0 || d.count >= kMaxParams) return -1;
     Expr wanted = {};
+    // (Of a reference, what it refers to: with its qualifiers where the function returns a reference to a parameter of the template,
+    // "operator T&()" for a "const int&" is one that returns a "const int&".)
+    const Type refers = canonical_type(s, to);
+    const bool reference = refers.kind == TypeKind::LValueRef || refers.kind == TypeKind::RValueRef;
+    if (reference) to = refers.a;
     wanted.type = canonical(s, to) & ~kQualMask;
     wanted.category = kPrvalue;
     if (canonical_type(s, wanted.type).kind != TypeKind::Record) {
@@ -7458,6 +7463,12 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
         deduced_from = canonical(s, deduced_from) & ~kQualMask;
     }
     if (!deduce_from_argument(&d, deduced_from, wanted)) return 0;
+    if (const Type pc = canonical_type(s, pattern); reference && (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef)) {
+        const QualType referred = canonical(s, pc.a);
+        const Type named = type_of(s, referred);
+        const int slot = named.kind == TypeKind::Param ? slot_of(&d, named.a) : -1;
+        if (slot >= 0 && d.slots[slot].kind == ArgKind::Type) d.slots[slot].type = canonical(s, d.slots[slot].type) | (qt_quals(canonical(s, to)) & ~qt_quals(referred));
+    }
     // (A parameter only a non-deduced context names, "TArray<typename T::Type>&": its default.)
     if (int filled = deduce_defaults(s, &d, tmpl, parent); filled != 1) return filled;
     u32 inst = temp_inst(s, tmpl, parent, d.slots, d.count);

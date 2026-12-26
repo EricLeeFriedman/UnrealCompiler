@@ -9639,7 +9639,7 @@ static void report_not_assignable(Typer* t, u32 tok, const Expr& to, const Expr&
     // (What is private may be reachable here, by a friend: only what no code can assign is told.)
     const QualType source = type_reference(s, self | (qt_quals(given) & kQualConst), list || from.category != kLvalue);
     ++s->access_inside;
-    const int assignable = assignable_types(s, type_reference(s, self, false), source);
+    const int assignable = assignable_types(s, type_reference(s, self, to.category != kLvalue), source);
     --s->access_inside;
     if (assignable == 0 && !may_assign_constant(s, Entity{c.a, c.d}, false, 0)) sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
 }
@@ -12227,7 +12227,6 @@ static void require_complete(Typer* t, QualType type, u32 tok, DiagCode code) {
     if (never_defined_class(s, type)) sema_report(s, tok, DiagSeverity::Error, code);
 }
 
-static QualType base_given_equality(Sema* s, QualType type, u32 depth);
 
 // Whether `op` assigns to its operand: "+=" and the like, "++" and "--", but not "=".
 static bool assigns_result(Tok op) {
@@ -12489,7 +12488,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
         OverloadResult other = typed_operator(t, rewritten, operands, count, true);
         // (Unless it needs a conversion that is worse than the built-in operator's, "c != 1.5" of a class that converts to bool beside an
         // operator==(A&&, const long&), or "k != k" of an enumeration beside operator==(const Type&, const Kind&).)
-        if (possible == 1 && (any_class ? other.kind == Overload::Chosen && other.user_operands != 0 : any_enum && other.kind != Overload::None)) {
+        if ((any_class ? possible != 0 : possible == 1) && (any_class ? other.kind == Overload::Chosen && other.user_operands != 0 : any_enum && other.kind != Overload::None)) {
             BestOperator best = {};
             if (operator_fits(s, t->function, op, name, operands, count, &best) == 1 && best.built_in) {
                 note_operator(t, 0, 0, kWhyNone);
@@ -12670,8 +12669,8 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                 }
                 if (better < 0) return builtin;
             }
-            // (Where validity is judged, also where it is not told whether a built-in one takes the operands.)
-            if ((possible == 1 || (possible == -1 && t->judging)) && any_class && !postfix) {
+            // (Also where it is not told by itself which of a class's conversions a built-in one takes the operand by.)
+            if (possible != 0 && any_class && !postfix) {
                 BestOperator best = {};
                 if (operator_fits(s, t->function, op, name, operands, count, &best) == 1) {
                     if (best.built_in) return builtin;
@@ -12704,9 +12703,11 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     }
 }
 
+}  // namespace
+
 // The nearest class above that of `type` (canonical, no qualifiers) whose operator<=> is defaulted, which gives it an operator==; 0
 // where there is none or an operator== on the way hides it.
-static QualType base_given_equality(Sema* s, QualType type, u32 depth) {
+QualType base_given_equality(Sema* s, QualType type, u32 depth) {
     const Parser* p = s->p;
     const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
     u32 def = 0;
@@ -12731,6 +12732,8 @@ static QualType base_given_equality(Sema* s, QualType type, u32 depth) {
     }
     return 0;
 }
+
+namespace {
 
 Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, u32 rewritten) {
     const Expr result = operator_chosen(t, op, name, operands, count, rewritten);
@@ -15847,8 +15850,10 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         t->invalid = true;
         return unknown();
     }
-    report_not_an_lvalue(t, n, operands[0]);
     operands[1] = type_expr(t, right_node, depth + 1);
+    // (An operator function may take a value and an object of a class or an enumeration, "1.0 += x".)
+    const TypeKind beside = operands[1].type != 0 ? canonical_type(s, operands[1].type).kind : TypeKind::None;
+    if (op == Tok::Equal || (beside != TypeKind::Record && beside != TypeKind::Enum)) report_not_an_lvalue(t, n, operands[0]);
     const bool put = op == Tok::Equal && !s->p->lang_c && operands[1].type != 0 && canonical(s, operands[0].type) != canonical(s, operands[1].type) && names_property(t, n.first);
     // (To a class: by its operator=, see below.)
     if (op == Tok::Equal && operands[0].category == kLvalue && !put && ca.kind != TypeKind::Record) report_invalid_conversion(s, t, operands[0].type, right_node);
@@ -15949,6 +15954,20 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                     assignment_members(s, canonical(s, operands[0].type) & ~kQualMask, &declares, &can_move, &templates) && !declares && !templates) {
                     t->invalid = true;
                     return unknown();
+                }
+            }
+            if ((qt_quals(canonical(s, operands[0].type)) & (kQualConst | kQualVolatile)) == kQualConst && operands[1].type != 0 && !operands[1].is_list) {
+                // (Nor is one of them a candidate beside a const operator= that the class declares, "int operator=(B) const".)
+                const OverloadResult r = typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
+                const u32 home = r.kind == Overload::Chosen && r.decl != 0 ? s->p->scopes.data[s->p->decls.data[r.decl].scope].owner : 0;
+                u32 def = 0;
+                u32 env = 0;
+                Why why = Why::None;
+                if (home != 0 && class_pattern(s, ca.a, ca.d, &def, &env, &why) && tag_key(s, home) == tag_key(s, def)) {
+                    judge_result(t, r);
+                    want_body(s, r.decl, r.inst);
+                    note_operator(t, r.decl, r.inst, kWhyNone);
+                    return r.value;
                 }
             }
             Expr quick = class_assignment(s, operands[0], operands[1]);
@@ -16438,6 +16457,13 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
             QualType cls = (first ? ta : tb) & ~kQualMask;
             bool simple = co.kind == TypeKind::Builtin || co.kind == TypeKind::Enum || co.kind == TypeKind::Pointer || co.kind == TypeKind::Array || co.kind == TypeKind::Vector;
             if (co.kind == TypeKind::Builtin && co.builtin == Builtin::Void) simple = false;
+            // (An lvalue, and the class converts to a reference to its type: one of two lvalues, "(c ? x : n) = 1", before any value
+            // is made of either, [expr.cond]/4.1. Two xvalues likewise.)
+            if (simple && other.category != kPrvalue && class_refers_to(s, object, other.type, other.category == kLvalue)) {
+                Expr e = lvalue(canonical(s, other.type));
+                e.category = other.category;
+                return e;
+            }
             Expr converted = {};
             // (Nothing but a std::nullptr_t converts to one: a class whose one conversion is to
             // anything else cannot become the other, "p ? *p : nullptr".)
@@ -16579,6 +16605,7 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                 auto gives_lvalue_of = [&](const Expr& from, QualType to) {
                     u32 found_inst = 0;
                     u32 fn = class_conversion_to_base(s, from.type, to, (qt_quals(canonical(s, from.type)) & kQualConst) != 0, from.category != kLvalue, &found_inst, false, Bound::LRef);
+                    if (fn == 0) fn = class_converter(s, type_reference(s, canonical(s, from.type), from.category != kLvalue), to, &found_inst, false, Bound::LRef);
                     if (fn == 0) return false;
                     QualType target = conversion_target(s, fn, found_inst);
                     if (target == 0 || is_unresolved(s, target)) return false;
@@ -17995,9 +18022,9 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 bool chosen = chosen_fn != nullptr;
                 const u32 chosen_decl = chosen && (*chosen_fn >> 32) < 0xFFFFFFF0u ? static_cast<u32>(*chosen_fn) : 0;
                 const u32 chosen_inst = chosen_decl != 0 ? static_cast<u32>(*chosen_fn >> 32) : 0;
-                // (An object that function may not be called on, a const one, is what its conversion function to a pointer gives.)
+                // (An object that function may not be called on, a const one or a value for one with "&", is what its conversion function to a pointer gives.)
                 Expr pointed = {};
-                if (quick.type != 0 && chosen_decl != 0 && index.type != 0 && qt_quals(canonical(s, object.type)) != 0 &&
+                if (quick.type != 0 && chosen_decl != 0 && index.type != 0 &&
                     object_refused(s, chosen_decl, chosen_inst, qt_quals(canonical(s, object.type)), object.category) &&
                     class_operand_conversion(s, object, false, &pointed, OperandWanted{0, true, false}) == 1) {
                     s->callees.remove(node_key(t, node));

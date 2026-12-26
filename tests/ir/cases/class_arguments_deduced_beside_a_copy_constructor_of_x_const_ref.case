@@ -1,0 +1,30 @@
+// "Lock lock(m);": the copy constructor written "Lock(Lock const&)" is no guide from a mutex, beside a specialization for no argument.
+struct Mutex {
+    int taken;
+};
+template <class... M> struct Lock;
+template <> struct Lock<> {
+    explicit Lock() {}
+    int count() { return 0; }
+};
+template <class M> struct Lock<M> {
+    explicit Lock(M& m) : held(m) { ++held.taken; }
+    Lock(Lock const&) = delete;
+    int count() { return 1; }
+    M& held;
+};
+template <class... M> struct Lock {
+    explicit Lock(M&... m) { (++m.taken, ...); }
+    Lock(Lock const&) = delete;
+    int count() { return sizeof...(M); }
+};
+
+int run() {
+    Mutex a = {};
+    Mutex b = {};
+    Lock none;
+    Lock one(a);
+    Lock two(a, b);
+    if (none.count() != 0 || one.count() != 1 || two.count() != 2) return 1;
+    return a.taken == 2 && b.taken == 1 ? 0 : 2;
+}

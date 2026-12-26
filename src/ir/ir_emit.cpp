@@ -3507,7 +3507,7 @@ static bool keep_address(Array<ConstantAddress>* list, u32* used, char letter, u
     if (*used >= list->capacity || base.len > 16) return false;
     ConstantAddress& a = list->data[(*used)++];
     a = ConstantAddress{};
-    std::memcpy(a.base, base.data, base.len);
+    if (base.len != 0) std::memcpy(a.base, base.data, base.len);  // (none: no data to copy from either)
     a.base_len = static_cast<u8>(base.len);
     a.letter = letter;
     a.number = number;

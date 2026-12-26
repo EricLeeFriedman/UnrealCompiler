@@ -1314,6 +1314,8 @@ struct Deduction {
                              //   type a function's address is given to, as reference collapsing
                              //   makes "T&&" of an lvalue reference
     bool ambiguous_base;     // a class argument has two bases that are specializations of the parameter's template and give different arguments
+    u32 rests[kMaxParams];   // `ordering`, for a template template parameter that is deduced: the first of the arguments its template
+    u32 rest_counts[kMaxParams];  //   has for its last parameters whatever is written, in targs, and how many. Set where the slot is
     u32 other_base;          // the instance of the one base an argument that did not match has of the parameter's template
     bool class_params;       // the parameters are a class template's, deduced from its constructors:
                              //   "T&&" of one is not a forwarding reference, [temp.deduct.call]/3
@@ -1449,7 +1451,6 @@ static bool template_takes(Sema* s, u32 param, u32 given, bool ordering, u32 fir
             *by_pack = true;
         }
     }
-    if (!ordering) return true;
     for (u32 i = 0; i < rest_count; ++i) {
         for (u32 k = 0; rest[i].kind == ArgKind::Pack && k < pack_count(rest[i]); ++k) {
             if (s->targs.data[pack_first(rest[i]) + k].kind != ArgKind::Expansion) return false;
@@ -1962,6 +1963,14 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                     TArg bound = {};
                     bound.kind = ArgKind::Template;
                     bound.value = (u64{ain.parent} << 32) | ain.tmpl;
+                    // (Two templates with other arguments for the parameters left are not one, "TT<T>, TT<U>" beside "UU<T, V>, UU<U, W>".)
+                    const u32 rest = ain.first_arg + (ain.arg_count - defaults);
+                    if (d->slots[slot].kind == ArgKind::None) {
+                        d->rests[slot] = rest;
+                        d->rest_counts[slot] = defaults;
+                    } else if (d->ordering && !args_equal(s, s->targs.data + d->rests[slot], d->rest_counts[slot], s->targs.data + rest, defaults)) {
+                        return false;
+                    }
                     if (!bind_slot(d, slot, bound)) return false;
                 }
             } else {
@@ -2059,7 +2068,13 @@ bool deduce_arg(Deduction* d, const TArg& pattern, const TArg& arg) {
             if (s->p->decls.data[tmpl].kind == DeclKind::TemplateTemplateParam) {
                 int slot = slot_of(d, tmpl);
                 if (slot < 0) return true;
-                return arg.kind == ArgKind::Template && template_takes(s, tmpl, static_cast<u32>(arg.value), d->ordering, 0, nullptr, 0, nullptr) && bind_slot(d, slot, arg);
+                if (arg.kind != ArgKind::Template || !template_takes(s, tmpl, static_cast<u32>(arg.value), d->ordering, 0, nullptr, 0, nullptr)) return false;
+                if (d->slots[slot].kind == ArgKind::None) {
+                    d->rest_counts[slot] = 0;
+                } else if (d->ordering && d->rest_counts[slot] != 0) {
+                    return false;
+                }
+                return bind_slot(d, slot, arg);
             }
             return arg.kind == ArgKind::Template && arg.value == pattern.value;
         }
@@ -8141,6 +8156,8 @@ bool specializes_nothing(Sema* s, u32 class_decl) {
         if (param_constraint_word(s, param) != 0 || ((p->decls.data[param].flags ^ p->decls.data[primary.params[count]].flags) & kDeclPack)) return false;
         // ("template <auto V> struct A; template <int* V> struct A<V>" takes fewer values.)
         if (kind == DeclKind::TemplateValueParam && !one_plain_type(s, param, primary.params[count])) return false;
+        // ("template <template <class...> class TT> struct A; template <template <class> class TT> struct A<TT>" takes fewer templates.)
+        if (kind == DeclKind::TemplateTemplateParam && !same_template_params(s, param, primary.params[count])) return false;
         last = param;
         ++tok;
         if (tok_is(s, tok, Tok::Ellipsis) != ((p->decls.data[param].flags & kDeclPack) != 0)) return false;

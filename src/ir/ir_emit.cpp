@@ -460,8 +460,6 @@ enum : u32 {
 // The labels a function may have (C's, a goto to each, as SQLite's interpreter loop has them).
 const u32 kMaxGotoLabels = 128;
 
-// The stacks of a function being generated whose entries are read only below their counts (in
-// Emit) and written in full when pushed: most of Emit's size, which emit_clear leaves as it is.
 // A statement expression being generated: what a jump out of it needs.
 inline constexpr u32 kMaxJumpedFrom = 16;
 struct JumpedFrom {
@@ -473,6 +471,8 @@ struct JumpedFrom {
 };
 UC_ASSERT_PLAIN_DATA(JumpedFrom);
 
+// The stacks of a function being generated whose entries are read only below their counts (in
+// Emit) and written in full when pushed: most of Emit's size, which emit_clear leaves as it is.
 struct EmitStacks {
     u32 goto_chain[kMaxGotoLabels][16];        // for a label reached: the statements it is in, outermost first,
     u32 goto_chain_clean[kMaxGotoLabels][16];  //   with the objects alive where each began (Emit::goto_depth)

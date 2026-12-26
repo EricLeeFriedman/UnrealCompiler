@@ -9264,9 +9264,16 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         const bool member = is_record_value(s, this_value);
         if (member) {
             on.type = const_object ? this_value.type | kQualConst : this_value.type;
-            if (callee.kind == NodeKind::Member && static_cast<Tok>(callee.op) != Tok::Arrow) {
+            if (callee.kind == NodeKind::Member) {
                 bool invalid = false;
-                const Expr told = unevaluated_expr(s, callee.first, e->env, &invalid);
+                Expr told = unevaluated_expr(s, callee.first, e->env, &invalid);
+                if (!invalid && told.type != 0 && !is_unresolved(s, told.type) && static_cast<Tok>(callee.op) == Tok::Arrow) {
+                    // ("p->": what the pointer points to, an lvalue. "this->" in a const member function: a const one.)
+                    Type pointer = canonical_type(s, told.type);
+                    if (pointer.kind == TypeKind::LValueRef || pointer.kind == TypeKind::RValueRef) pointer = canonical_type(s, pointer.a);
+                    told.type = pointer.kind == TypeKind::Pointer ? pointer.a : 0;
+                    told.category = kLvalue;
+                }
                 if (!invalid && told.type != 0 && !is_unresolved(s, told.type)) on = told;
             }
         }

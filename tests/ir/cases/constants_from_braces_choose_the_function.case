@@ -36,6 +36,14 @@ constexpr M cm{9}; C(38, cm.f({next(n), next(n)}, next(n))) constexpr int c39 = 
 C(40, [](P p, int c) { return m(p, c); }({next(n), next(n)}, next(n))) C(41, [](auto p, int c) { return p + c; }(next(n), next(n))) C(42, [](P p, auto c) { return m(p, int(c)) + int(sizeof(c)); }({next(n), next(n)}, (char)next(n))) C(43, [k = 3](const P& p, int c, W w) { return m(p, c) * k + w.v; }({next(n), next(n)}, next(n), {next(n), next(n)}))
 C(44, [](int q, P p, int c) { return m(p, c) - q; }(next(n), {next(n), next(n)}, next(n))) C(45, z({next(n), next(n)}, n++, P{n++, next(n)})) C(46, f({.a = next(n), .b = next(n)}, next(n))) C(47, f({next(n)}, next(n)))
 C(48, [](N x, int c) { return m(x.p, x.k) + c; }({{next(n), next(n)}, next(n)}, next(n))) constexpr int (*fp)(P, int) = f; C(49, fp({next(n), next(n)}, next(n)))
+// "->": the object is what the pointer points to, with its const.
+struct A { int k; constexpr int f(P p, int c) { return m(p, c) + k; } constexpr int f(P p, int c) const { return m(p, c) + k * 3; }
+  constexpr int in(int n) const { return this->f({next(n), next(n)}, next(n)); } constexpr int out(int n) { return this->f({next(n), next(n)}, next(n)); } };
+constexpr A ca{7};
+constexpr int d1 = ca.in(1);
+constexpr int d2 = [] { A a{7}; return a.out(1); }();
+constexpr int d3 = [] { const A* p = &ca; int n = 1; return p->f({next(n), next(n)}, next(n)); }();
+constexpr int d4 = [] { A a{7}; A* p = &a; int n = 1; return p->f({next(n), next(n)}, next(n)); }();
 int run() {
   unsigned r = 7;
   r = r * 31 + static_cast<unsigned>(c0);
@@ -87,5 +95,9 @@ int run() {
   r = r * 31 + static_cast<unsigned>(c47);
   r = r * 31 + static_cast<unsigned>(c48);
   r = r * 31 + static_cast<unsigned>(c49);
+  r = r * 31 + static_cast<unsigned>(d1);
+  r = r * 31 + static_cast<unsigned>(d2);
+  r = r * 31 + static_cast<unsigned>(d3);
+  r = r * 31 + static_cast<unsigned>(d4);
   return static_cast<int>(r % 100000007);
 }

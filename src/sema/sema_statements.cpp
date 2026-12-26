@@ -2908,7 +2908,8 @@ void check_library_call(BugWalk* w, u32 node) {
         if (bytes.kind != NodeKind::Number || !written_here(p, bytes.tok) || !integer_literal(w, third, &size) || size != 0) return;
         Value fill = {};
         Why why = Why::None;
-        if (!eval_node(s, second, w->t->env, &fill, &why) || fill.bits != 0) sema_report(s, p->nodes.data[third].tok, DiagSeverity::Warning, DiagCode::TransposedMemset);
+        // (clang takes a number or a character that is 0 as meant, not "false".)
+        if (p->nodes.data[second].kind == NodeKind::Bool || !eval_node(s, second, w->t->env, &fill, &why) || fill.bits != 0) sema_report(s, p->nodes.data[third].tok, DiagSeverity::Warning, DiagCode::TransposedMemset);
         return;
     }
     if (!(s->options.warnings_more & kMoreAbsoluteValue) || p->nodes.data[first].next != 0 || tok_is(s, callee.tok - 1, Tok::ColonColon)) return;

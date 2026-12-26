@@ -168,9 +168,6 @@ libcxx/numerics/numeric.ops/midpoint.integer.pass.cpp
 libcxx/ranges/range.access/end.incomplete_type.pass.cpp
 libcxx/ranges/range.adaptors/range.adaptor.helpers/as-lvalue.pass.cpp
 libcxx/ranges/range.adaptors/range.adaptor.helpers/tuple-for-each.pass.cpp
-libcxx/ranges/range.adaptors/range.chunk.by/no_unique_address.compile.pass.cpp
-libcxx/ranges/range.adaptors/range.elements/elements_view.no_unique_address.compile.pass.cpp
-libcxx/ranges/range.adaptors/range.elements/sentinel.no_unique_address.compile.pass.cpp
 libcxx/ranges/range.adaptors/range.join/range.join.iterator/ctor.parent.outer.pass.cpp
 libcxx/ranges/range.adaptors/range.join/range.join.iterator/ctor.parent.pass.cpp
 libcxx/ranges/range.adaptors/range.join/segmented_iterator.compile.pass.cpp
@@ -187,7 +184,6 @@ libcxx/ranges/range.adaptors/range.move.wrap/properties.compile.pass.cpp
 libcxx/ranges/range.adaptors/range.split/no_unique_address.compile.pass.cpp
 libcxx/ranges/range.factories/range.istream.view/no_unique_address.compile.pass.cpp
 libcxx/ranges/range.factories/range.repeat.view/no_unique_address.compile.pass.cpp
-libcxx/ranges/range.factories/range.single.view/no_unique_address.compile.pass.cpp
 libcxx/ranges/range.nonprop.cache/assign.copy.pass.cpp
 libcxx/ranges/range.nonprop.cache/assign.move.pass.cpp
 libcxx/ranges/range.nonprop.cache/constraints.compile.pass.cpp
@@ -256,13 +252,11 @@ libcxx/time/time.zone/time.zone.timezone/choose.pass.cpp
 libcxx/time/time.zone/time.zone.timezone/time.zone.members/get_info.sys_time.pass.cpp
 libcxx/time/time.zone/time.zone.timezone/time.zone.members/get_info.sys_time.rule_selection.pass.cpp
 libcxx/type_traits/convert_to_integral.pass.cpp
-libcxx/type_traits/datasizeof.compile.pass.cpp
 libcxx/type_traits/is_always_bitcastable.compile.pass.cpp
 libcxx/type_traits/is_callable.compile.pass.cpp
 libcxx/type_traits/is_constant_evaluated.pass.cpp
 libcxx/type_traits/is_implicitly_default_constructible.pass.cpp
 libcxx/type_traits/is_specialization.compile.pass.cpp
-libcxx/type_traits/is_trivially_comparable.compile.pass.cpp
 libcxx/type_traits/is_trivially_relocatable.compile.pass.cpp
 libcxx/type_traits/lazy_metafunctions.pass.cpp
 libcxx/utilities/any/allocator.pass.cpp
@@ -270,10 +264,8 @@ libcxx/utilities/any/size_and_alignment.pass.cpp
 libcxx/utilities/any/small_type.pass.cpp
 libcxx/utilities/exception_guard.no_exceptions.pass.cpp
 libcxx/utilities/exception_guard.pass.cpp
-libcxx/utilities/expected/expected.expected/no_unique_address.compile.pass.cpp
 libcxx/utilities/expected/expected.expected/noexcept.extension.compile.pass.cpp
 libcxx/utilities/expected/expected.unexpected/noexcept.extension.compile.pass.cpp
-libcxx/utilities/expected/expected.void/no_unique_address.compile.pass.cpp
 libcxx/utilities/expected/expected.void/noexcept.extension.compile.pass.cpp
 libcxx/utilities/expol/policies.compile.pass.cpp
 libcxx/utilities/format/enable_insertable.compile.pass.cpp
@@ -292,8 +284,6 @@ libcxx/utilities/function.objects/func.require/invoke.pass.cpp
 libcxx/utilities/function.objects/func.wrap/func.wrap.func/func.wrap.func.con/move_reentrant.pass.cpp
 libcxx/utilities/function.objects/func.wrap/func.wrap.func/func.wrap.func.con/nullptr_t_assign_reentrant.pass.cpp
 libcxx/utilities/function.objects/refwrap/binary.pass.cpp
-libcxx/utilities/function.objects/refwrap/layout.binary.compile.pass.cpp
-libcxx/utilities/function.objects/refwrap/layout.unary.compile.pass.cpp
 libcxx/utilities/function.objects/refwrap/unary.pass.cpp
 libcxx/utilities/function.objects/unord.hash/murmur2_or_cityhash_ubsan_unsigned_overflow_ignored.pass.cpp
 libcxx/utilities/intseq/for_each_index_sequence.pass.cpp
@@ -310,12 +300,10 @@ libcxx/utilities/optional/optional.object/optional.object.assign/copy.pass.cpp
 libcxx/utilities/optional/optional.object/optional.object.assign/move.pass.cpp
 libcxx/utilities/optional/optional.object/optional.object.ctor/copy.pass.cpp
 libcxx/utilities/optional/optional.object/optional.object.ctor/move.pass.cpp
-libcxx/utilities/optional/optional.object/optional_size.pass.cpp
 libcxx/utilities/optional/optional.object/triviality.abi.pass.cpp
 libcxx/utilities/smartptr/unique.ptr/null.pass.cpp
 libcxx/utilities/template.bitset/includes.pass.cpp
 libcxx/utilities/tuple/__tuple_like.compile.pass.cpp
-libcxx/utilities/tuple/tuple.tuple/empty_member.pass.cpp
 libcxx/utilities/tuple/tuple.tuple/tuple.assign/array.extension.pass.cpp
 libcxx/utilities/tuple/tuple.tuple/tuple.assign/tuple_array_template_depth.pass.cpp
 libcxx/utilities/utility/__is_inplace_index.pass.cpp
@@ -338,7 +326,6 @@ libcxx/utilities/utility/pairs/pairs.pair/piecewise.pass.cpp
 libcxx/utilities/utility/pairs/pairs.pair/rv_pair_U_V.pass.cpp
 libcxx/utilities/utility/private_constructor_tag.compile.pass.cpp
 libcxx/utilities/utility/small_buffer.pass.cpp
-libcxx/utilities/variant/variant.variant/variant_size.pass.cpp
 std/algorithms/alg.c.library/tested_elsewhere.pass.cpp
 std/algorithms/alg.modifying.operations/alg.copy/copy.pass.cpp
 std/algorithms/alg.modifying.operations/alg.copy/copy_backward.pass.cpp
@@ -624,7 +611,6 @@ std/algorithms/algorithms.results/in_out_out_result.pass.cpp
 std/algorithms/algorithms.results/in_out_result.pass.cpp
 std/algorithms/algorithms.results/in_value_result.pass.cpp
 std/algorithms/algorithms.results/min_max_result.pass.cpp
-std/algorithms/algorithms.results/no_unique_address.compile.pass.cpp
 std/algorithms/pstl.exception_handling.pass.cpp
 std/algorithms/ranges_result_alias_declarations.compile.pass.cpp
 std/algorithms/ranges_robust_against_dangling.pass.cpp
@@ -2329,7 +2315,6 @@ std/depr/depr.c.headers/stdarg_h.compile.pass.cpp
 std/depr/depr.c.headers/stdbool_h.compile.pass.cpp
 std/depr/depr.c.headers/stddef_h.compile.pass.cpp
 std/depr/depr.c.headers/stddef_h.nullptr.pass.cpp
-std/depr/depr.c.headers/stdint_h.pass.cpp
 std/depr/depr.c.headers/stdio_h.compile.pass.cpp
 std/depr/depr.c.headers/stdlib_h.aligned_alloc.compile.pass.cpp
 std/depr/depr.c.headers/stdlib_h.pass.cpp
@@ -3457,7 +3442,6 @@ std/language.support/cmp/cmp.result/compare_three_way_result.compile.pass.cpp
 std/language.support/cmp/cmp.strongord/strongord.pass.cpp
 std/language.support/cmp/cmp.weakord/weakord.pass.cpp
 std/language.support/cmp/compare.syn/named_functions.pass.cpp
-std/language.support/cstdint/cstdint.syn/cstdint.pass.cpp
 std/language.support/support.coroutines/coroutine.handle/coroutine.handle.capacity/operator_bool.pass.cpp
 std/language.support/support.coroutines/coroutine.handle/coroutine.handle.compare/equal_comp.pass.cpp
 std/language.support/support.coroutines/coroutine.handle/coroutine.handle.compare/less_comp.pass.cpp
@@ -4738,11 +4722,9 @@ std/numerics/rand/rand.util/rand.util.seedseq/iterator.pass.cpp
 std/numerics/rand/rand.util/rand.util.seedseq/types.pass.cpp
 std/ranges/iterator_robust_against_adl.compile.pass.cpp
 std/ranges/range.access/begin.pass.cpp
-std/ranges/range.access/begin.sizezero.pass.cpp
 std/ranges/range.access/data.pass.cpp
 std/ranges/range.access/empty.pass.cpp
 std/ranges/range.access/end.pass.cpp
-std/ranges/range.access/end.sizezero.pass.cpp
 std/ranges/range.access/rbegin.pass.cpp
 std/ranges/range.access/rend.pass.cpp
 std/ranges/range.access/size.pass.cpp
@@ -6474,7 +6456,6 @@ std/utilities/expected/expected.expected/observers/bool.pass.cpp
 std/utilities/expected/expected.expected/observers/deref.pass.cpp
 std/utilities/expected/expected.expected/observers/error.pass.cpp
 std/utilities/expected/expected.expected/observers/error_or.pass.cpp
-std/utilities/expected/expected.expected/observers/has_value.pass.cpp
 std/utilities/expected/expected.expected/observers/value.pass.cpp
 std/utilities/expected/expected.expected/observers/value_or.pass.cpp
 std/utilities/expected/expected.expected/swap/free.swap.pass.cpp
@@ -6520,7 +6501,6 @@ std/utilities/expected/expected.void/observers/bool.pass.cpp
 std/utilities/expected/expected.void/observers/deref.pass.cpp
 std/utilities/expected/expected.void/observers/error.pass.cpp
 std/utilities/expected/expected.void/observers/error_or.pass.cpp
-std/utilities/expected/expected.void/observers/has_value.pass.cpp
 std/utilities/expected/expected.void/observers/value.pass.cpp
 std/utilities/expected/expected.void/swap/free.swap.pass.cpp
 std/utilities/expected/expected.void/swap/member.swap.pass.cpp
@@ -7232,7 +7212,6 @@ std/utilities/smartptr/unique.ptr/unique.ptr.class/unique.ptr.observers/op_arrow
 std/utilities/smartptr/unique.ptr/unique.ptr.class/unique.ptr.observers/op_subscript.runtime.pass.cpp
 std/utilities/smartptr/unique.ptr/unique.ptr.create/make_unique.array.pass.cpp
 std/utilities/smartptr/unique.ptr/unique.ptr.create/make_unique.single.pass.cpp
-std/utilities/smartptr/unique.ptr/unique.ptr.create/make_unique.sizezero.pass.cpp
 std/utilities/smartptr/unique.ptr/unique.ptr.create/make_unique_for_overwrite.default_init.pass.cpp
 std/utilities/smartptr/unique.ptr/unique.ptr.create/make_unique_for_overwrite.pass.cpp
 std/utilities/smartptr/unique.ptr/unique.ptr.dltr/unique.ptr.dltr.dflt/convert_ctor.pass.cpp

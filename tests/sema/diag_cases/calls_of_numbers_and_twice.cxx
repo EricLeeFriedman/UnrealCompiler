@@ -12,3 +12,4 @@ void List(int i) {
     auto a = {1, 2.0};  // error
     auto b{i, 'c'};  // error
 }
+void Assign(V v, S s) { v.operator=({}); s.operator=({}); s.S::operator=({}); }

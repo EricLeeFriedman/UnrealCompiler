@@ -9291,8 +9291,8 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
             if (c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void)) sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::NotCallable);
         }
     }
-    // ("v.x()" of a data member that is a number.)
-    if (e.type == 0 && through != 0 && bn.kind == NodeKind::Member && checked_here(t) && !p->lang_c && !tok_is(t->s, bn.tok - 1, Tok::Tilde)) {
+    // ("v.x()" of a data member that is a number. Not "v.operator=(...)", which is there though no declaration is.)
+    if (e.type == 0 && through != 0 && bn.kind == NodeKind::Member && kw_at(t->s, bn.tok) != Kw::operator_ && checked_here(t) && !p->lang_c && !tok_is(t->s, bn.tok - 1, Tok::Tilde)) {
         const Expr value = type_expr(t, through, depth + 1);
         if (value.type != 0 && !is_unresolved(t->s, value.type) && value.category != kPrvalue) {
             const Type c = canonical_type(t->s, value.type);

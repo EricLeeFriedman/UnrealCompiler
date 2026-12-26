@@ -4107,8 +4107,6 @@ u32 address_align(Emit* e, Str address, u32 align) {
 }
 
 // Whether a member of the class of `layout`, or of a member of its, is volatile.
-static bool holds_forwarding_constructor_template(Sema* s, const RecordLayout* layout, u32 depth, bool own, bool nonconst);
-
 static bool has_volatile_member(Sema* s, const RecordLayout* layout, u32 depth) {
     for (u32 i = 0; i < layout->field_count && depth < 64; ++i) {
         QualType type = decl_type(s, s->field_decls.data[layout->first_field + i], layout->inst);

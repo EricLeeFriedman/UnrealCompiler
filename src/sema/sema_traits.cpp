@@ -3239,9 +3239,6 @@ static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth) {
     return result;
 }
 
-// Whether the copy constructor a class does not declare can copy each base and field from a
-// const lvalue of it: No if one cannot be ("Off(const Off&) = delete" in a member makes the
-// class's own copy deleted), Unknown where one is not told.
 // Whether the copy of a class takes a "const C&" as it is: where each member can be copied from a const one, by a deleted
 // constructor too, [class.copy.ctor]/7.
 static bool copied_as_const(Sema* s, Entity cls) {
@@ -3250,6 +3247,9 @@ static bool copied_as_const(Sema* s, Entity cls) {
     return class_facts(s, cls.decl, cls.inst, &facts, &why, 0) && !(facts & kClassCopyNonConst);
 }
 
+// Whether the copy constructor a class does not declare can copy each base and field from a
+// const lvalue of it: No if one cannot be ("Off(const Off&) = delete" in a member makes the
+// class's own copy deleted), Unknown where one is not told.
 static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
     const Parser* p = s->p;
     u32 def = 0;

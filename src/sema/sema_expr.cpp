@@ -2164,7 +2164,8 @@ static bool read_clauses_for(Sema* s, ClauseReader* at, Env env, QualType type, 
     return true;
 }
 
-// An array of unknown bound, `type`, given its bound by the initializer at `init`, read in `env`.
+// The elements of type `element` that the clauses from `first` on make, braces left out or not, as for "T a[] = {...}". False where
+// that is not told.
 bool count_initialized(Sema* s, u32 first, Env env, QualType element, u64* count) {
     ClauseReader at = {first, 0, 0};
     u64 made = 0;
@@ -2177,6 +2178,7 @@ bool count_initialized(Sema* s, u32 first, Env env, QualType element, u64* count
     return true;
 }
 
+// An array of unknown bound, `type`, given its bound by the initializer at `init`, read in `env`.
 static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
     const Parser* p = s->p;
     u32 inst = env.inst;

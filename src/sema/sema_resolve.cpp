@@ -1341,6 +1341,10 @@ Named read_name(Reader* r, bool* single_param) {
                         parameters_tell(s, cur.decl)) {
                         s->bad_template_ids.put(name_tok, 1);
                     }
+                    // ("X<Id<int&>*>": an argument that is no type, made through an alias or written so.)
+                    for (u32 i = 0; i < args.count; ++i) {
+                        if (args.data[i].kind == ArgKind::Type && cannot_be_formed(s, args.data[i].type)) s->bad_template_ids.put(name_tok, 2);
+                    }
                     cur = named_type(s, type, first);
                 } else {
                     cur = named_none(s, why, first);

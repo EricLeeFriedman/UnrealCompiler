@@ -481,26 +481,6 @@ void check_static_member_value(Sema* s, u32 decl, const Specifiers& spec) {
 bool is_void(const Type& c) { return c.kind == TypeKind::Builtin && c.builtin == Builtin::Void; }
 bool is_reference(const Type& c) { return c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef; }
 
-// Whether `type`, as a declaration writes it, is one that cannot be: an array of references, of functions, of void or of arrays with no
-// bound, a pointer to a reference, a reference to void, a function that returns an array or a function. (What a typedef names is looked at
-// where the typedef is declared.)
-bool cannot_be_formed(Sema* s, QualType type) {
-    for (u32 steps = 0; steps < 64 && type != 0 && !is_unresolved(s, type); ++steps) {
-        const Type t = type_of(s, type);
-        const bool holds = t.kind == TypeKind::Pointer || t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef || t.kind == TypeKind::Array || t.kind == TypeKind::Function;
-        if (!holds || t.a == 0 || is_unresolved(s, t.a)) return false;
-        const Type inner = canonical_type(s, t.a);
-        switch (t.kind) {
-            case TypeKind::Pointer: if (is_reference(inner)) return true; break;
-            case TypeKind::Array: if (is_reference(inner) || is_void(inner) || inner.kind == TypeKind::Function || (inner.kind == TypeKind::Array && (inner.flags & kTypeIncomplete))) return true; break;
-            case TypeKind::Function: if (inner.kind == TypeKind::Array || inner.kind == TypeKind::Function) return true; break;
-            default: if (is_void(inner)) return true; break;
-        }
-        type = t.a;
-    }
-    return false;
-}
-
 // "int f(void, int);": void says that there are no parameters only as the one parameter, with no name and no qualifiers.
 bool void_parameter_is_wrong(Sema* s, u32 fn, const Type& ft) {
     const Parser* p = s->p;
@@ -984,6 +964,26 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
 }
 
 }  // namespace
+
+// Whether `type`, as a declaration writes it, is one that cannot be: an array of references, of functions, of void or of arrays with no
+// bound, a pointer to a reference, a reference to void, a function that returns an array or a function. (What a typedef names is looked at
+// where the typedef is declared.)
+bool cannot_be_formed(Sema* s, QualType type) {
+    for (u32 steps = 0; steps < 64 && type != 0 && !is_unresolved(s, type); ++steps) {
+        const Type t = type_of(s, type);
+        const bool holds = t.kind == TypeKind::Pointer || t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef || t.kind == TypeKind::Array || t.kind == TypeKind::Function;
+        if (!holds || t.a == 0 || is_unresolved(s, t.a)) return false;
+        const Type inner = canonical_type(s, t.a);
+        switch (t.kind) {
+            case TypeKind::Pointer: if (is_reference(inner)) return true; break;
+            case TypeKind::Array: if (is_reference(inner) || is_void(inner) || inner.kind == TypeKind::Function || (inner.kind == TypeKind::Array && (inner.flags & kTypeIncomplete))) return true; break;
+            case TypeKind::Function: if (inner.kind == TypeKind::Array || inner.kind == TypeKind::Function) return true; break;
+            default: if (is_void(inner)) return true; break;
+        }
+        type = t.a;
+    }
+    return false;
+}
 
 void check_declared(Sema* s) {
     const Parser* p = s->p;

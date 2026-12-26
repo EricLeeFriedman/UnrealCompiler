@@ -17390,6 +17390,12 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             // (Of a type the arguments do not fit, "decltype(sizeof(typename T::Custom))": no
             // type, as substitution fails.)
             const Node operand = n.first != 0 ? p->nodes.data[n.first] : Node{};
+            // ("int n = sizeof(f(1.5));" at namespace scope: the operand's calls must work, as anywhere.)
+            if (operand.kind != NodeKind::Type && n.first != 0 && t->function != 0 && p->decls.data[t->function].kind == DeclKind::Var && !(p->decls.data[t->function].flags & kDeclLocal) && as_written(t) && t->body_inst == 0 && s->unevaluated == 0 && !p->lang_c) {
+                ++s->unevaluated;
+                type_expr(t, n.first, depth + 1);
+                --s->unevaluated;
+            }
             if (operand.kind == NodeKind::Type) {
                 u32 pushed = t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0 ? bind_auto_subs(t) : 0;
                 QualType of = read_type_id(s, operand.tok, operand.extra, t->env);
@@ -27257,6 +27263,13 @@ static void check_decltype_alias(Sema* s, u32 decl) {
     decl_type(s, decl, 0);
 }
 
+static bool report_bad_template_id(Sema* s, u32 tok) {
+    const u32* bad = s->bad_template_ids.find(tok);
+    if (bad == nullptr) return false;
+    sema_report(s, tok, DiagSeverity::Error, *bad == 2 ? DiagCode::TypeCannotBe : DiagCode::TemplateArguments);
+    return true;
+}
+
 // "TArray<> a;", "TMap<FName> m;", "Sp<int> s;" of a class template the arguments do not fit: said of a
 // declaration that is no template and no part of one (see Sema::bad_template_ids).
 static void check_template_id(Sema* s, u32 decl) {
@@ -27278,15 +27291,16 @@ static void check_template_id(Sema* s, u32 decl) {
     for (u32 tok = first; tok < end; ++tok) {
         // (The body of "class C {...} x;", whose members are looked at themselves.)
         if (tok_is(s, tok, Tok::LBrace)) tok = closing_bracket(s, tok, end);
-        if (s->bad_template_ids.find(tok) == nullptr) continue;
-        sema_report(s, tok, DiagSeverity::Error, DiagCode::TemplateArguments);
-        return;
+        if (report_bad_template_id(s, tok)) return;
     }
-    if (d.kind != DeclKind::Class && !(d.kind == DeclKind::Typedef && tok_is(s, d.tok + 1, Tok::Equal))) return;
+    // (And in a variable's initializer, "int n = X<P<int>>::v;": not one with a requires-expression, which only asks.)
+    const bool value = (d.kind == DeclKind::Var || d.kind == DeclKind::Field) && d.init != 0 && tok_is(s, d.tok + 1, Tok::Equal);
+    for (u32 tok = d.tok + 1; value && tok < p->toks.count && !tok_is(s, tok, Tok::Semi); ++tok) {
+        if (kw_at(s, tok) == Kw::requires_ || tok_is(s, tok, Tok::LBrace)) return;
+    }
+    if (!value && d.kind != DeclKind::Class && !(d.kind == DeclKind::Typedef && tok_is(s, d.tok + 1, Tok::Equal))) return;
     for (u32 tok = d.tok + 1, steps = 0; tok < p->toks.count && steps < 256 && !tok_is(s, tok, Tok::Semi) && !tok_is(s, tok, Tok::LBrace); ++tok, ++steps) {
-        if (s->bad_template_ids.find(tok) == nullptr) continue;
-        sema_report(s, tok, DiagSeverity::Error, DiagCode::TemplateArguments);
-        return;
+        if (report_bad_template_id(s, tok)) return;
     }
 }
 

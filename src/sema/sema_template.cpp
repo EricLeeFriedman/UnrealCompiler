@@ -1580,6 +1580,18 @@ static bool deduce_bound(Deduction* d, u32 bound_param, u64 count) {
     return bind_slot(d, slot, converted);
 }
 
+// How much of a value parameter's type is left to what it is given: 2 of "auto V", 1 of "auto* V", 0 of "int V".
+static u32 auto_part(const Sema* s, u32 param) {
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    if (sx == nullptr) return 0;
+    for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
+        if (kw_at(s, tok) != Kw::auto_) continue;
+        const Tok next = sx->decl_first < sx->decl_end ? tok_at(s, sx->decl_first).kind : Tok::None;
+        return next == Tok::Star || next == Tok::Amp || next == Tok::AmpAmp || next == Tok::LParen ? 1 : 2;
+    }
+    return 0;
+}
+
 // Whether the value `arg` has a type that value parameter `param` takes, where that type is told of both. `exact`: only its own, as among
 // the arguments of a template-id, [temp.deduct.type]/19: "K<V>" of "template <char V>" is not made K<1>. (A specialization's own
 // argument, "template <long L> struct P<L>", is converted, as clang has it.)
@@ -1594,6 +1606,9 @@ static bool value_type_fits(Sema* s, u32 param, const TArg& arg, bool exact) {
     const Type wanted = canonical_type(s, own);
     const bool number = wanted.kind == TypeKind::Enum || (wanted.kind == TypeKind::Builtin && wanted.builtin != Builtin::NullPtr);
     if (address) {
+        // (A function that is noexcept is one for a parameter that does not say so.)
+        const bool functions = given.kind == wanted.kind && canonical_type(s, given.a).kind == TypeKind::Function && canonical_type(s, wanted.a).kind == TypeKind::Function;
+        if (functions && !exact) return true;
         if (wanted.kind == TypeKind::Pointer || wanted.kind == TypeKind::MemberPointer) return exact ? (canonical(s, own) & ~kQualMask) == (canonical(s, arg.type) & ~kQualMask) : similar_types(s, own, arg.type);
         return !number && (wanted.kind != TypeKind::Builtin || (arg.reserved == 0 && arg.value == 0));
     }
@@ -1604,18 +1619,25 @@ static bool value_type_fits(Sema* s, u32 param, const TArg& arg, bool exact) {
 }
 
 // Whether each value among the arguments of a template-id has the type of the value parameter that stands in its place in `pattern`.
-static bool value_types_fit(Sema* s, const TArg* pattern, u32 np, const TArg* args, u32 na) {
+// (An address given to a parameter of `tmpl` that is not "auto" is converted to that one's type, "const int S::*", and is of it, though
+// it keeps its own.)
+static bool value_types_fit(Sema* s, u32 tmpl, const TArg* pattern, u32 np, const TArg* args, u32 na) {
+    u32 params[kMaxParams];  // plain-data-ok: template_params fills `count`
+    u32 count = kMaxParams + 1;
     for (u32 i = 0; i < np && i < na; ++i) {
         if (pattern[i].kind == ArgKind::Pack && args[i].kind == ArgKind::Pack) {
-            if (!value_types_fit(s, s->targs.data + pack_first(pattern[i]), pack_count(pattern[i]), s->targs.data + pack_first(args[i]), pack_count(args[i]))) return false;
+            if (!value_types_fit(s, tmpl, s->targs.data + pack_first(pattern[i]), pack_count(pattern[i]), s->targs.data + pack_first(args[i]), pack_count(args[i]))) return false;
         } else if (pattern[i].kind == ArgKind::Expansion) {
             const TArg each = s->targs.data[pattern[i].value];
             for (u32 k = i; k < na && each.kind == ArgKind::ValueParam; ++k) {
                 if (!value_type_fits(s, static_cast<u32>(each.value), args[k], true)) return false;
             }
             return true;
-        } else if (pattern[i].kind == ArgKind::ValueParam && !value_type_fits(s, static_cast<u32>(pattern[i].value), args[i], true)) {
-            return false;
+        } else if (pattern[i].kind == ArgKind::ValueParam && args[i].kind == ArgKind::Value) {
+            if (value_type_fits(s, static_cast<u32>(pattern[i].value), args[i], true)) continue;
+            if (count > kMaxParams) count = template_params(s, tmpl, params, kMaxParams);
+            const u32 given = count == 0 ? 0 : params[i < count ? i : count - 1];
+            if (args[i].reserved2 == kArgAutoType || given == 0 || auto_part(s, given) != 0) return false;
         }
     }
     return true;
@@ -1832,7 +1854,7 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                 temp_end(temp);
                 return ok;
             }
-            return value_types_fit(s, s->targs.data + pin.first_arg, pin.arg_count, s->targs.data + ain.first_arg, ain.arg_count) &&
+            return value_types_fit(s, pin.tmpl, s->targs.data + pin.first_arg, pin.arg_count, s->targs.data + ain.first_arg, ain.arg_count) &&
                    deduce_list(d, s->targs.data + pin.first_arg, pin.arg_count, s->targs.data + ain.first_arg, ain.arg_count);
         }
         default: return false;
@@ -2169,18 +2191,6 @@ static bool pack_beyond(const Sema* s, const Match& a, const Match& b) {
     return longer.kind == ArgKind::Pack && shorter.kind == ArgKind::Pack && pack_count(longer) == pack_count(shorter) + 1 &&
            s->targs.data[pack_first(longer) + pack_count(shorter)].kind == ArgKind::Expansion &&
            (pack_count(shorter) == 0 || s->targs.data[pack_first(shorter) + pack_count(shorter) - 1].kind != ArgKind::Expansion);
-}
-
-// How much of a value parameter's type is left to what it is given: 2 of "auto V", 1 of "auto* V", 0 of "int V".
-static u32 auto_part(const Sema* s, u32 param) {
-    const DeclSyntax* sx = syntax_or_null(s, param);
-    if (sx == nullptr) return 0;
-    for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
-        if (kw_at(s, tok) != Kw::auto_) continue;
-        const Tok next = sx->decl_first < sx->decl_end ? tok_at(s, sx->decl_first).kind : Tok::None;
-        return next == Tok::Star || next == Tok::Amp || next == Tok::AmpAmp || next == Tok::LParen ? 1 : 2;
-    }
-    return 0;
 }
 
 // Whether specialization `a` fits everything specialization `b` fits.

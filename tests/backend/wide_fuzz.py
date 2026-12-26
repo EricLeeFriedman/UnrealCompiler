@@ -1377,6 +1377,11 @@ def without_nsw(module):
         f.write(re.sub(r"^(  \S+ = (?:add|sub|mul|shl)(?: nuw)?) nsw ", r"\1 ", text, flags=re.M))
 
 
+# What our code generator refuses, and only LLVM's optimizer writes: an alloca taken into a handler with the function it is in, and
+# shifts of one i128 made a vector of them. (Any other refusal is a failure.)
+MADE_BY_LLVM = ("an alloca of a size not known here, in an exception handler", "an operation on a vector of elements of 128 bits")
+
+
 def compare(args, folder, text, backends, frontends, wraps=False):
     """(verdict, why, frontend, backend) of the first backend whose program does something else, or ("same", ...)."""
     os.makedirs(folder, exist_ok=True)
@@ -1411,8 +1416,7 @@ def compare(args, folder, text, backends, frontends, wraps=False):
                 continue
             why = build_mixed(args, module, obj) if mixed else build(args, backend, module, obj)
             if why:
-                # (LLVM may have taken an alloca into a handler with the function it is in.)
-                theirs = why.startswith("mixed: llvm") or (backend == "ours-on-O2" and "an alloca of a size not known here, in an exception handler" in why)
+                theirs = why.startswith("mixed: llvm") or (backend == "ours-on-O2" and any(r in why for r in MADE_BY_LLVM))
                 return "not made" if theirs else "not compiled", why, frontend, backend
             got = result(args, [obj, obj + ".rest.obj"] if mixed else [obj])
             if got[:2] == expected[:2]:

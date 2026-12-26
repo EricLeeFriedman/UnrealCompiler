@@ -1171,6 +1171,9 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   `break` or `return`, the `-parentheses` of `!a == b`, `a & b | c`, `a << b + c` and `a < b < c`, `-Wself-assign-field`,
   `-Wself-move` (`std::move`), `-Wsizeof-pointer-div`, `-Wsizeof-array-div`, `-Wsizeof-array-argument`,
   `-Wstring-compare` and `-Wswitch-bool`.
+- Bit-fields: `-Wbitfield-constant-conversion` (on with no flag) for a constant that does not fit, and `-Wbitfield-enum-conversion`
+  (on in an Unreal build, as an error) for an enumeration whose values may not. Looked at where `=` assigns one, and where its
+  declaration or a constructor initializes it; not in a braced list for the class, nor in templates.
 - **Moves, formats and pointers**, not in templates: `-Wpessimizing-move` and `-Wredundant-move` (`std::move` of
   what a function returns or what initialises an object), `-Wformat-security` (a variable as the only argument of a
   printf-like call), `-Wchar-subscripts`, `-Wbool-operation` (`~` of a `bool`) and `-Wdelete-incomplete` (a class

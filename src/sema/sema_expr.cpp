@@ -2458,7 +2458,25 @@ static bool name_ends_declarator(Sema* s, u32 name, u32 end) {
         if (at >= end) return false;
         tok = at + 1;
     }
+    while (tok + 1 < end && kw_at(s, tok) == Kw::attribute && tok_is(s, tok + 1, Tok::LParen)) {
+        const u32 after = skip_group(s, tok + 1, end);
+        if (after <= tok + 1) return false;
+        tok = after;
+    }
     return tok == end;
+}
+
+// The parentheses that only group a declarator around its name, "(r)", "(*(p))": as many of them close right after the
+// name as open before it, so that they say nothing of the type. 0 where there are none, or others.
+static u32 grouping_parens(Sema* s, const DeclSyntax* sx, u32 name) {
+    u32 count = 0;
+    for (u32 tok = sx->decl_first; tok < name; ++tok) {
+        if (tok_is(s, tok, Tok::LParen)) ++count;
+    }
+    for (u32 i = 1; i <= count; ++i) {
+        if (name + i >= sx->decl_end || !tok_is(s, name + i, Tok::RParen)) return 0;
+    }
+    return count;
 }
 
 bool simple_declarator(Sema* s, u32 decl, Tok* op) {
@@ -2466,20 +2484,21 @@ bool simple_declarator(Sema* s, u32 decl, Tok* op) {
     if (sx == nullptr) return false;
     u32 name = s->p->decls.data[decl].tok;
     *op = Tok::None;
-    if (sx->decl_first == name) return name_ends_declarator(s, name, sx->decl_end);
-    if (sx->decl_first < name && name_ends_declarator(s, name, sx->decl_end)) {
-        // ("auto& __restrict x": the words between that change nothing of the type.)
-        for (u32 tok = sx->decl_first + 1; tok < name; ++tok) {
-            Kw k = kw_at(s, tok);
-            if (k != Kw::restrict_ && k != Kw::unaligned) return false;
+    if (sx->decl_first > name || !name_ends_declarator(s, name + grouping_parens(s, sx, name), sx->decl_end)) return false;
+    // ("auto& __restrict x": the words between that change nothing of the type.)
+    Tok found = Tok::None;
+    for (u32 tok = sx->decl_first; tok < name; ++tok) {
+        const Tok k = tok_at(s, tok).kind;
+        if (k == Tok::LParen) continue;
+        if (found == Tok::None && (k == Tok::Amp || k == Tok::AmpAmp || k == Tok::Star)) {
+            found = k;
+            continue;
         }
-        Tok k = tok_at(s, sx->decl_first).kind;
-        if (k == Tok::Amp || k == Tok::AmpAmp || k == Tok::Star) {
-            *op = k;
-            return true;
-        }
+        const Kw word = kw_at(s, tok);
+        if (found == Tok::None || (word != Kw::restrict_ && word != Kw::unaligned)) return false;
     }
-    return false;
+    *op = found;
+    return true;
 }
 
 static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count, bool skip_templates = false, u32 name_tok = 0);
@@ -2561,10 +2580,11 @@ static bool pointer_declarator(Sema* s, u32 decl, u32* quals, u32* count, Tok* r
     const DeclSyntax* sx = syntax_or_null(s, decl);
     if (sx == nullptr) return false;
     u32 name = s->p->decls.data[decl].tok;
-    if (sx->decl_first >= name || !name_ends_declarator(s, name, sx->decl_end)) return false;
+    if (sx->decl_first >= name || !name_ends_declarator(s, name + grouping_parens(s, sx, name), sx->decl_end)) return false;
     *count = 0;
     *ref = Tok::None;
     for (u32 tok = sx->decl_first; tok < name; ++tok) {
+        if (tok_is(s, tok, Tok::LParen)) continue;
         if (*ref != Tok::None) return false;
         if (*count != 0 && (tok_is(s, tok, Tok::Amp) || tok_is(s, tok, Tok::AmpAmp))) {
             *ref = tok_at(s, tok).kind;
@@ -6797,6 +6817,10 @@ bool conversion_written(Sema* s, Env env, u32 op_tok, Entity cls, u32* decl, u32
     for (u32 pass = 0; pass < 4; ++pass) {
         const DeclKind wanted = pass % 2 == 0 ? DeclKind::Function : DeclKind::FunctionTemplate;
         const bool of_bases = pass >= 2;
+        // (Of several templates that give the type, the most specialized.)
+        u32 best = 0;
+        u32 best_env = 0;
+        u32 best_inst = 0;
         u32 count = 0;
         stack[count++] = cls;
         for (u32 next = 0; next < count; ++next) {
@@ -6813,9 +6837,12 @@ bool conversion_written(Sema* s, Env env, u32 op_tok, Entity cls, u32* decl, u32
                     // "a.operator int()" of "template <class T> operator T()": its instance for it.
                     u32 made = 0;
                     if (d.target != 0 && deduce_conversion(s, x, pattern_env, target, &made) == 1) {
-                        *decl = d.target;
-                        *inst = made;
-                        return true;
+                        if (best == 0 || conversion_template_order(s, x, pattern_env, best, best_env) < 0) {
+                            best = x;
+                            best_env = pattern_env;
+                            best_inst = made;
+                        }
+                        continue;
                     }
                     all_told = false;
                     continue;
@@ -6837,6 +6864,11 @@ bool conversion_written(Sema* s, Env env, u32 op_tok, Entity cls, u32* decl, u32
             if (!class_bases(s, def, pattern_env, &bases, &base_count, &why)) return false;
             if (count + base_count > 32) all_told = false;
             for (u32 i = 0; i < base_count && count < 32; ++i) stack[count++] = Entity{bases[i].decl, bases[i].inst};
+        }
+        if (best != 0) {
+            *decl = p->decls.data[best].target;
+            *inst = best_inst;
+            return true;
         }
     }
     if (none != nullptr) *none = all_told;
@@ -8502,11 +8534,11 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
             // surrogate call function, [over.call.object]; it returns what that function does.)
             Type target = by_conversion == 1 && converted.type != 0 && !is_unresolved(s, converted.type) ? canonical_type(s, converted.type) : Type{};
             u32 surrogate_inst = 0;
-            bool tied = false;
-            const bool several = !any_list && surrogate_function(s, object, args, at, &surrogate_inst, &tied) != 0;
-            // (Two surrogates that fit equally well: ambiguous.)
-            if (tied && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c) {
-                sema_report(s, p->nodes.data[callee].tok, DiagSeverity::Error, DiagCode::AmbiguousCall);
+            Surrogates told = Surrogates::Unknown;
+            const bool several = !any_list && surrogate_function(s, object, args, at, &surrogate_inst, &told) != 0;
+            // (Two surrogates that fit equally well: ambiguous. None that takes the arguments: no call.)
+            if (told != Surrogates::Unknown && written && !t->judging) {
+                sema_report(s, p->nodes.data[callee].tok, DiagSeverity::Error, told == Surrogates::Tied ? DiagCode::AmbiguousCall : DiagCode::NoMatchingFunction);
             }
             if (several || (by_conversion != 0 && target.kind != TypeKind::Pointer && target.kind != TypeKind::Function)) {
                 // (Of several, "operator int()" beside it: the one to a pointer.)
@@ -8566,6 +8598,13 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
         Expr surrogate = {};
         if (r.kind != Overload::Chosen && !any_list && operators_tied(t, r) && class_scalar_conversion(s, object, true, &surrogate) == 0) {
             sema_report(s, p->nodes.data[callee].tok, DiagSeverity::Error, DiagCode::AmbiguousCall);
+        }
+        // (Or two surrogate call functions beside operator()s that are no better.)
+        if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && !any_list && written && !t->judging) {
+            Surrogates told = Surrogates::Unknown;
+            u32 surrogate_inst = 0;
+            surrogate_function(s, object, args, at, &surrogate_inst, &told);
+            if (told == Surrogates::Tied) sema_report(s, p->nodes.data[callee].tok, DiagSeverity::Error, DiagCode::AmbiguousCall);
         }
         if (call != 0) {
             if (r.kind == Overload::Chosen) {
@@ -13234,7 +13273,11 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
             bool from_template = pattern != 0;
             const DeclSyntax* sx = syntax_or_null(s, from_template ? pattern : decl);
             bool is_static = (d.kind == DeclKind::Function || from_template) && sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
-            bool member = d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::Class;
+            // (A conversion function template's specialization the type named deduced, "&A::operator int": the pattern's
+            // parent is the template.)
+            u32 owner = d.parent;
+            if (owner != 0 && d.name == kNameConversion && p->decls.data[owner].kind == DeclKind::FunctionTemplate) owner = p->decls.data[owner].parent;
+            bool member = owner != 0 && p->decls.data[owner].kind == DeclKind::Class;
             // (Of several functions the one meant is told by the type wanted.)
             if (member && !from_template && (d.kind != DeclKind::Function || !several_functions(s, decl))) report_member_access(t, operand, decl, depth, true);
             if (member && !is_static && (d.kind == DeclKind::Field || d.kind == DeclKind::Function || from_template)) {
@@ -13242,7 +13285,7 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                 // in STableRow<T>. Of a data member of an unnamed union or struct, "&FParticleOrder::Z"
                 // of "union { float Z; uint32 C; };", the class around it. A class with no name may be
                 // named otherwise, "&decltype(x)::m".)
-                u32 parent = d.parent;
+                u32 parent = owner;
                 for (u32 hops = 0; d.kind == DeclKind::Field && parent != 0 && p->decls.data[parent].kind == DeclKind::Class && p->decls.data[parent].name == 0 &&
                                    (p->decls.data[parent].reserved & kClassAnonymousMember) != 0 && hops < 8; ++hops) {
                     parent = p->decls.data[parent].parent;

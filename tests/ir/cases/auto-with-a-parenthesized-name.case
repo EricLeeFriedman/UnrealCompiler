@@ -1,0 +1,38 @@
+// "auto (r) = 5;" declares r: a parenthesized name after "auto" with an initializer.
+int glob = 4;
+auto (g1) = 7;
+static auto (g2) = 8, g3 = 9;
+namespace N { auto (g4) = 10; const auto (g5) = 11; }
+struct S { static inline auto (m) = 12; static constexpr auto (c) = 13; int v; };
+template <class T> T f(T t) { auto (r) = t; auto (*p) = &r; auto (&u) = r; u += 1; return r + *p; }
+struct D { int a, b; };
+int run() {
+    int n = 2, total = 0;
+    int* p = &n;
+    { auto (r) = 5; total = total * 31 + r; }
+    { auto(s) = 6, t = 7; total = total * 31 + s + t; }
+    { auto (x){1}; total = total * 31 + x; }
+    { if (auto (y) = n) total += y; }
+    { for (auto (z) = 0; z < 3; ++z) total += z; }
+    { auto(*q) = &n, k = 3; total = total * 31 + *q + k; }
+    { auto ((r)) = 8; total = total * 31 + r; }
+    { auto (r)(9); total = total * 31 + r; }
+    { auto (&u) = n; u++; total = total * 31 + n; }
+    { auto v __attribute__((unused)) = 5; auto (w) __attribute__((unused)) = 6; total = total * 31 + v + w; }
+    { auto (*(q)) = p; total += *q; }
+    { const auto (c) = 1, d = 2; total = total * 31 + c + d; }
+    { auto (x) = 1, y{2}; total = total * 31 + x + y; }
+    { static auto (s) = 14; total = total * 31 + s; }
+    { switch (auto (y) = n) { case 3: total += 100; break; default: total += 200; } }
+    { while (auto (y) = 0) {} }
+    { if (auto (y) = 1; y) total += y; }
+    { int arr[3] = {1, 2, 3}; for (auto (z) : arr) total += z; for (auto (&z) : arr) z++; total += arr[2]; }
+    { total = total * 31 + [] { auto (r) = 15; return r; }(); }
+    { D d{1, 2}; auto [a, b] = d; auto (e) = a + b; total = total * 31 + e; }
+    { total = total * 31 + f(3) + static_cast<int>(f(2.5)); }
+    { total = total * 31 + g1 + g2 + g3 + N::g4 + N::g5 + S::m + S::c; }
+    { total = total * 31 + n; }
+    { auto v __attribute__((unused)) = 5; auto (w) __attribute__((unused)) = 6; total = total * 31 + v + w; }
+    { auto (a) = &glob; decltype(a) (b) = a; total += *b; }
+    return total % 251;
+}

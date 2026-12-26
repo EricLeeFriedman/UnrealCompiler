@@ -6292,7 +6292,10 @@ void keep_enum_operators(Set* set, const Expr* operands, u32 count) {
 
 // The conversion functions of class `cls` and its bases that give a function `object` can be called as, each a
 // candidate taking the object and then the function's parameters. False where one of them cannot be told.
-static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr* args, u32 argc, u32 base_depth) {
+// `hidden`: what the conversion functions of the classes derived from `cls` on the way to it convert to, which hide
+// those of it that convert to the same, [class.conv.fct].
+static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr* args, u32 argc, u32 base_depth, const QualType* hidden = nullptr,
+                           u32 hidden_count = 0) {
     Sema* s = set->s;
     const Parser* p = s->p;
     u32 def = 0;
@@ -6302,15 +6305,23 @@ static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr*
     const u32 oq = qt_quals(canonical(s, object.type)) & (kQualConst | kQualVolatile);
     const u32 scope = p->decls.data[def].own_scope;
     const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
+    QualType declared_here[32] = {};
+    u32 declared_count = 0;
+    for (u32 i = 0; i < hidden_count; ++i) declared_here[declared_count++] = hidden[i];
     for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
         if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;  // (a template names no surrogate)
-        if (explicit_in(s, x, env) > 0) continue;                                  // (nor an explicit one)
         const QualType gives = conversion_target(s, x, env);
         if (gives == 0 || is_unresolved(s, gives)) return false;
+        bool is_hidden = false;
+        for (u32 i = 0; i < hidden_count; ++i) is_hidden = is_hidden || hidden[i] == canonical(s, gives);
+        if (declared_count == 32) return false;
+        declared_here[declared_count++] = canonical(s, gives);
+        if (is_hidden || explicit_in(s, x, env) > 0) continue;  // (an explicit one makes no surrogate)
         Type g = canonical_type(s, gives);
-        if (g.kind == TypeKind::Pointer || g.kind == TypeKind::LValueRef || g.kind == TypeKind::RValueRef) g = canonical_type(s, g.a);
+        if (g.kind == TypeKind::LValueRef || g.kind == TypeKind::RValueRef) g = canonical_type(s, g.a);
+        if (g.kind == TypeKind::Pointer) g = canonical_type(s, g.a);
         if (g.kind != TypeKind::Function || argc < g.c || (argc > g.c && !(g.flags & (kTypeVariadic | kTypeNoProto)))) continue;
         const QualType own = decl_type(s, x, env);
         if (own == 0 || is_unresolved(s, own)) return false;
@@ -6344,14 +6355,16 @@ static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr*
     u32 base_count = 0;
     if (!class_bases(s, def, env, &bases, &base_count, &why)) return false;
     for (u32 i = 0; i < base_count; ++i) {
-        if (bases[i].decl != 0 && !add_surrogates(set, Entity{bases[i].decl, bases[i].inst}, object, args, argc, base_depth + 1)) return false;
+        if (bases[i].decl != 0 &&
+            !add_surrogates(set, Entity{bases[i].decl, bases[i].inst}, object, args, argc, base_depth + 1, declared_here, declared_count)) {
+            return false;
+        }
     }
     return true;
 }
 
-// Whether the surrogates of `set`, of which none was chosen, are certainly two of the best: no conversion function
-// hides another (they give different types), none depends on a constraint or the object's value category, and every
-// argument's conversion is a standard one.
+// Whether the surrogates of `set`, of which none was chosen, are certainly two of the best: no function is in it twice
+// (of a base that is one through two ways), and none depends on a constraint or the object's value category.
 static bool surrogates_tied(const Set* set, const OverloadResult& r) {
     Sema* s = set->s;
     if (r.kind == Overload::Chosen || r.why != kWhyAmbiguous || set->list.count < 2) return false;
@@ -6360,20 +6373,14 @@ static bool surrogates_tied(const Set* set, const OverloadResult& r) {
         if (c.state != kViable || has_trailing_requires(s, c.decl)) return false;
         const QualType own = decl_type(s, c.decl, c.inst);
         if (own == 0 || (canonical_type(s, own).flags & (kTypeRefLValue | kTypeRefRValue))) return false;
-        for (u32 k = 1; k < c.conv_count; ++k) {
-            const Rank rank = c.conv[k].rank;
-            if (rank != Rank::Exact && rank != Rank::Promotion && rank != Rank::Conversion) return false;
-        }
-        const QualType gives = canonical(s, conversion_target(s, c.decl, c.inst));
         for (u32 j = 0; j < i; ++j) {
-            const Candidate& other = set->list.data[j];
-            if (canonical(s, conversion_target(s, other.decl, other.inst)) == gives) return false;
+            if (set->list.data[j].decl == c.decl) return false;
         }
     }
     return true;
 }
 
-u32 surrogate_function(Sema* s, const Expr& object, const Expr* args, u32 argc, u32* inst, bool* tied) {
+u32 surrogate_function(Sema* s, const Expr& object, const Expr* args, u32 argc, u32* inst, Surrogates* told) {
     if (object.type == 0 || argc >= kMaxArgs) return 0;
     const Type c = canonical_type(s, object.type);
     if (c.kind != TypeKind::Record) return 0;
@@ -6385,13 +6392,15 @@ u32 surrogate_function(Sema* s, const Expr& object, const Expr* args, u32 argc, 
     set.s = s;
     set.list.init(&s->scratch, 8);
     u32 found = 0;
-    if (add_surrogates(&set, Entity{c.a, c.d}, object, args, argc, 0) && set.list.count != 0) {
+    const bool all = add_surrogates(&set, Entity{c.a, c.d}, object, args, argc, 0);
+    if (all && set.list.count == 0 && told != nullptr) *told = Surrogates::None;
+    if (all && set.list.count != 0) {
         const OverloadResult r = choose(&set);
         if (r.kind == Overload::Chosen) {
             found = r.decl;
             *inst = r.inst;
         }
-        if (tied != nullptr) *tied = surrogates_tied(&set, r);
+        if (told != nullptr && surrogates_tied(&set, r)) *told = Surrogates::Tied;
     }
     temp_end(temp);
     return found;
@@ -6699,7 +6708,8 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     return operator_result(s, function, name, operands, count, with_reversed, operator_at, operator_at, true);
 }
 
-static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr* args, u32 argc, u32 base_depth);
+static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr* args, u32 argc, u32 base_depth, const QualType* hidden,
+                           u32 hidden_count);
 
 // The types an operand of a built-in operator may be taken as: its own, or those the conversion functions of its class give.
 struct OperandTypes {

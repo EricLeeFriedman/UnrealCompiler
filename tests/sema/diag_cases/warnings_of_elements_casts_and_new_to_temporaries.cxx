@@ -32,3 +32,19 @@ struct A { int* const& operator[](int) const [[clang::lifetimebound]]; int*& at(
 A arr();
 int* copied() { return arr()[0]; }
 void copies() { int* a = arr()[0]; int* b = arr().at(); int* c = *arr(); a = arr().at(); }
+// (A closure that is called or passed on there lasts no longer than the temporary.)
+template<class F> int run(F f) { return f(); } void use(int);
+void closures() {
+    int a = [p = mk().get()] { return *p; }(); run([p = mk().get()] { return *p; }); use([p = mk().get()] { return *p; }());
+    auto b = run([p = mk().get()] { return *p; });
+    auto c = ([p = mk().get()] { return *p; }); // error
+    auto d = [l = [p = mk().get()] { return *p; }] { return l(); }; // error
+    auto e = new auto([p = mk().get()] { return *p; }); // error
+}
+int ran() { return [p = mk().get()] { return *p; }(); }
+auto handed_on() { return [p = mk().get()] { return *p; }; } // error
+const int& number() { return 3; } // error
+auto deduced() { return mk().get(); } // error
+struct DS : V {};
+const V& base_of_temporary() { return DS(); } // error
+const char** made_auto() { return new auto(mk().get()); } // error

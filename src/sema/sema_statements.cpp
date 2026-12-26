@@ -344,14 +344,25 @@ u32 local_of(BugWalk* w, u32 node, u32 depth) {
     return kind == TypeKind::LValueRef || kind == TypeKind::RValueRef ? 0 : n.ref;
 }
 
+bool points_into_temporary(BugWalk* w, u32 node, bool reference, u32 depth);
 bool value_dangles(BugWalk* w, u32 value, QualType to, bool reference);
+void check_dangling(BugWalk* w, u32 value, QualType to);
+void check_dangling_as(BugWalk* w, u32 value, QualType to, bool reference);
+void check_closure_captures(BugWalk* w, u32 value, u32 depth);
 
 // The same of what is returned: a temporary, or what points into one.
 void check_returned_temporary(BugWalk* w, u32 node, TypeKind kind) {
     Sema* s = w->s;
     const Parser* p = s->p;
     const bool reference = kind == TypeKind::LValueRef || kind == TypeKind::RValueRef;
-    if (w->result == 0 || (!reference && kind != TypeKind::Pointer)) return;
+    if (!reference && kind != TypeKind::Pointer) return;
+    if (w->result == 0) {
+        // ("auto f()" returns what its value says, by value.)
+        const Expr given = body_expr(w->t, node);
+        if (given.type == 0 || is_unresolved(s, given.type) || canonical_type(s, given.type).kind != TypeKind::Pointer) return;
+        if (points_into_temporary(w, node, false, 0)) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, DiagCode::ReturnStackAddress);
+        return;
+    }
     bool dangles = false;
     if (reference) {
         // ("return make();" from a function that returns a reference to what that makes.)
@@ -359,7 +370,14 @@ void check_returned_temporary(BugWalk* w, u32 node, TypeKind kind) {
         if (given.type == 0 || is_unresolved(s, given.type)) return;
         const Type from = canonical_type(s, given.type);
         const Type to = canonical_type(s, canonical_type(s, w->result).a);
-        dangles = given.category == kPrvalue && from.kind == TypeKind::Record && to.kind == TypeKind::Record && from.a == to.a && from.d == to.d;
+        if (given.category == kPrvalue && from.kind == TypeKind::Record && to.kind == TypeKind::Record) {
+            bool derived = false;
+            Why why = Why::None;
+            dangles = (from.a == to.a && from.d == to.d) || (is_base_of(s, Entity{to.a, to.d}, Entity{from.a, from.d}, &derived, &why, 0) && derived);
+        }
+        // ("return 3;": the number is put in a temporary.)
+        const u32 literal = unparenthesized(p, node);
+        dangles = dangles || (to.kind == TypeKind::Builtin && literal != 0 && (p->nodes.data[literal].kind == NodeKind::Number || p->nodes.data[literal].kind == NodeKind::Bool));
     }
     if (dangles || value_dangles(w, node, w->result, reference)) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, DiagCode::ReturnStackAddress);
 }
@@ -367,6 +385,7 @@ void check_returned_temporary(BugWalk* w, u32 node, TypeKind kind) {
 void check_returned_address(BugWalk* w, u32 value) {
     Sema* s = w->s;
     const Parser* p = s->p;
+    check_closure_captures(w, value, 0);
     if (!(s->options.warnings & kWarnReturnStackAddress) || (w->result == 0 && !w->deduces) || value == 0) return;
     // (What "auto" deduces from "&x" or an array is a pointer.)
     const TypeKind kind = w->result != 0 ? canonical_type(s, w->result).kind : TypeKind::Pointer;
@@ -475,8 +494,6 @@ void check_memory_call(BugWalk* w, const Node& call) {
 }
 
 // "delete p" of a local that was given "new T[n]", and "delete[] p" of one given "new T".
-void check_dangling(BugWalk* w, u32 value, QualType to);
-
 // "new const char*(value)": what is made keeps the pointer.
 void check_new_pointer(BugWalk* w, const Node& made) {
     Sema* s = w->s;
@@ -490,8 +507,15 @@ void check_new_pointer(BugWalk* w, const Node& made) {
         else if (type != 0) init = child;
     }
     if (type == 0 || init == 0 || p->nodes.data[init].first == 0 || p->nodes.data[init].first != p->nodes.data[init].last) return;
+    check_closure_captures(w, p->nodes.data[init].first, 0);
     const QualType written = read_type_id(s, p->nodes.data[type].tok, p->nodes.data[type].extra, w->t->env);
-    if (written != 0 && !is_unresolved(s, written) && canonical_type(s, written).kind == TypeKind::Pointer) check_dangling(w, p->nodes.data[init].first, written);
+    const u32 value = p->nodes.data[init].first;
+    if (written != 0 && !is_unresolved(s, written)) {
+        if (canonical_type(s, written).kind == TypeKind::Pointer) check_dangling(w, value, written);
+    } else if (kw_at(s, p->nodes.data[type].tok) == Kw::auto_) {
+        const Expr given = body_expr(w->t, value);
+        if (given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind == TypeKind::Pointer) check_dangling(w, value, given.type);
+    }
 }
 
 void check_delete(BugWalk* w, const Node& del) {
@@ -731,6 +755,32 @@ bool value_dangles(BugWalk* w, u32 value, QualType to, bool reference) {
     return bound_to_temporary(w, class_conversion_to(s, given.type, to, &inst, false), value, false, 0);
 }
 
+// "[p = make().get()]" in a closure that is kept: what made it is gone at the end of the statement. One that is called or
+// passed on there is not looked at, for the temporary lives as long.
+void check_closure_captures(BugWalk* w, u32 value, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings & kWarnDangling) || depth > 8) return;
+    value = unparenthesized(p, value);
+    if (value != 0 && (p->nodes.data[value].kind == NodeKind::ParenInit || p->nodes.data[value].kind == NodeKind::InitList) && p->nodes.data[value].first == p->nodes.data[value].last) {
+        value = unparenthesized(p, p->nodes.data[value].first);
+    }
+    if (value == 0 || p->nodes.data[value].kind != NodeKind::Lambda || !tok_is(s, p->nodes.data[value].tok, Tok::LSquare)) return;
+    u32 nesting = 0;
+    for (u32 tok = p->nodes.data[value].tok; tok < p->toks.count && tok < p->nodes.data[value].tok + 256; ++tok) {
+        if (tok_is(s, tok, Tok::LSquare)) ++nesting;
+        else if (tok_is(s, tok, Tok::RSquare) && --nesting == 0) return;
+        const u32 ref = nesting == 1 && p->toks.data[tok].kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
+        if (ref == 0 || ref >= p->decls.count || p->decls.data[ref].tok != tok || p->decls.data[ref].kind != DeclKind::Var || p->decls.data[ref].init == 0) continue;
+        u32 init = p->decls.data[ref].init;
+        const Node& written = p->nodes.data[init];
+        if ((written.kind == NodeKind::ParenInit || written.kind == NodeKind::InitList) && written.first != 0 && written.first == written.last) init = written.first;
+        check_closure_captures(w, init, depth + 1);
+        const Expr given = body_expr(w->t, init);
+        if (given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind == TypeKind::Pointer && !tok_is(s, tok - 1, Tok::Amp)) check_dangling_as(w, init, given.type, false);
+    }
+}
+
 // A pointer, or for `reference` a reference, given `value`; `to` is its type, where that is known.
 void check_dangling_as(BugWalk* w, u32 value, QualType to, bool reference) {
     Sema* s = w->s;
@@ -762,6 +812,8 @@ void check_dangling_local(BugWalk* w, u32 decl, u32 value) {
     const Parser* p = s->p;
     const Decl& v = p->decls.data[decl];
     const QualType to = decl_type(s, decl, 0);
+    // (A variable that is the closure itself, not an object made from it.)
+    if (v.tok >= 3 && (kw_at(s, v.tok - 1) == Kw::auto_ || tok_is(s, v.tok - 1, Tok::Amp) || tok_is(s, v.tok - 1, Tok::AmpAmp))) check_closure_captures(w, value, 0);
     if (!(s->options.warnings & kWarnDangling) || (to != 0 && !is_unresolved(s, to))) return check_dangling(w, value, to);
     if (v.tok < 3 || p->nodes.data[value].kind == NodeKind::ParenInit || p->nodes.data[value].kind == NodeKind::InitList) return;
     const Expr given = body_expr(w->t, value);
@@ -1281,12 +1333,10 @@ void check_moved_temporary(BugWalk* w, u32 value) {
 }
 
 // A lambda's "[x = std::move(f())]": its variables are those the names up to the "]" declare.
-void check_dangling_as(BugWalk* w, u32 value, QualType to, bool reference);
-
 void check_moved_captures(BugWalk* w, const Node& lambda) {
     Sema* s = w->s;
     const Parser* p = s->p;
-    if (!(s->options.warnings & (kWarnPessimizingMove | kWarnDangling)) || !tok_is(s, lambda.tok, Tok::LSquare)) return;
+    if (!(s->options.warnings & kWarnPessimizingMove) || !tok_is(s, lambda.tok, Tok::LSquare)) return;
     u32 depth = 0;
     for (u32 tok = lambda.tok; tok < p->toks.count && tok < lambda.tok + 256; ++tok) {
         if (tok_is(s, tok, Tok::LSquare)) ++depth;
@@ -1297,9 +1347,6 @@ void check_moved_captures(BugWalk* w, const Node& lambda) {
         const Node& init = p->nodes.data[value];
         if ((init.kind == NodeKind::ParenInit || init.kind == NodeKind::InitList) && init.first != 0 && init.first == init.last) value = init.first;
         check_moved_temporary(w, value);
-        // ("[p = *make()]" keeps the pointer longer than what it points into.)
-        const Expr given = body_expr(w->t, value);
-        if (given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind == TypeKind::Pointer && !tok_is(s, tok - 1, Tok::Amp)) check_dangling_as(w, value, given.type, false);
     }
 }
 
@@ -1641,6 +1688,7 @@ void check_initializer_moves(Sema* s, u32 decl) {
     }
     if (s->options.warnings & kWarnDangling) {
         body_begin_variable(s, &t, decl);
+        check_closure_captures(&w, d.init, 0);
         check_dangling(&w, d.init, decl_type(s, decl, 0));
     }
     if (!(s->options.warnings & kWarnPessimizingMove)) return;

@@ -6040,6 +6040,7 @@ static OverloadResult operator_result(Sema* s, u32 function, u32 name, const Exp
         std::memcpy(static_cast<void*>(&out), s->operator_result_words.data + *known, sizeof(OverloadResult));
         return out;
     }
+    const u32 pointers_before = s->numbers_to_pointers;
     u32 cut_before = s->models_cut;
     Temp temp = temp_begin(&s->scratch);
     Set set = {};
@@ -6063,6 +6064,7 @@ static OverloadResult operator_result(Sema* s, u32 function, u32 name, const Exp
     }
     if (!any_class) keep_enum_operators(&set, operands, count);
     out = choose(&set);
+    out.number_to_pointer = s->numbers_to_pointers != pointers_before;
     find_makers(s, &out, operands, count, out.decl != 0 && s->p->scopes.data[s->p->decls.data[out.decl].scope].kind == ScopeKind::Class && !has_explicit_object_param(s->p, out.decl) ? 1 : 0);
     out.latest = set.latest;
     out.latest_far = set.latest_far;

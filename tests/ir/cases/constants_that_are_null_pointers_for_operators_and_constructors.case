@@ -1,0 +1,45 @@
+// A constant of value 0 beside an operand of a class is a null pointer for an operator that takes one. In a template it is one whatever its value
+// depends on where another operand, argument or the object is of a type that does, and for every constructor.
+struct X {
+    int operator+(int*) const;
+    int operator-(long) const;
+    int operator-(void*) const;
+    int operator<(int X::*) const;
+    int operator==(int*) const;
+    int m(...);
+    int m(int*);
+    static int s(...);
+    static int s(int*);
+};
+int operator*(const X&, char*);
+int operator*(int*, const X&);
+int g(const X&, ...);
+int g(const X&, int*);
+int h(...);
+int h(int*);
+struct Y {
+    static const int v = 0;
+    enum { e = 0 };
+};
+struct C {
+    C(int*);
+    C(...);
+    C(int, int*);
+    C(int, ...);
+};
+const int z = 0;
+constexpr int zero() { return 0; }
+
+int plain(X& x) { return x + int() + (x + z) + (x < int()) + x * int() + int() * x + (x + false) + (x + 0 * 3) + (x == z) + (int() == x) + (x != int()); }
+template <class T, class V, int N> int templated(T& x, X& y, int i) {
+    const int k = 0;
+    const int c = zero();
+    C a(i, N);
+    C b(1, k * N);
+    C d = C(i, N);
+    C e{N};
+    return x + int() + (x + k) + (x + c) + (x * k) + (x + (1 - 1)) + (x + N) + (x < k) + g(x, N) + g(y, N) + g(y, k) + x.m(N) + y.m(N) + y.m(k) + T::s(N) + X::s(N) +
+           (&x)->m(N) + h(N) + h(N * 0) + h(V::v) + h(V::e);
+}
+
+int run(X& x) { return plain(x) + templated<X, Y, 0>(x, x, 1); }

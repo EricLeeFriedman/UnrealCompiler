@@ -74,7 +74,6 @@ void keyword_table_init(KeywordTable* table, PpSession* session, Arena* arena) {
             case Kw::public_: case Kw::reinterpret_cast_: case Kw::requires_: case Kw::static_cast_: case Kw::template_:
             case Kw::this_: case Kw::throw_: case Kw::true_: case Kw::try_: case Kw::typeid_: case Kw::typename_:
             case Kw::using_: case Kw::virtual_: case Kw::wchar_t_: case Kw::interface_: case Kw::super:
-            case Kw::if_exists: case Kw::if_not_exists:
                 kw = Kw::none;
                 break;
             case Kw::type_trait:  // (clang has these two in C, and no other)

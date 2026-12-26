@@ -791,9 +791,9 @@ OTHER_ABI = {
 }
 
 # (What a RUN line asks for that we do not have: another language or target, Apple's blocks and clang's other
-# extensions off by default, and runs that do something else than compile.)
+# extensions off by default, modules made by another run, Apple's frameworks ("-F"), and runs that do something else than compile.)
 UNSUPPORTED_MODE = re.compile(r"-x\s*(objective|cl|cuda|hip|hlsl)|-fobjc|-cl-std|-fopenmp|-fsycl|-fcuda|-emit-|-ast-|-fmodules|-triple\s+(?!x86_64|i[3-6]86)"
-                              r"|-funknown-anytype|-f(no-)?char8_t|-code-completion-at|\s-fixit\b")
+                              r"|-funknown-anytype|-f(no-)?char8_t|-code-completion-at|\s-fixit\b|-fprebuilt-module-path|-fmodule-file=|\s-F\s*%S")
 
 
 def preprocesses_only(run):
@@ -827,6 +827,11 @@ def runs_for_our_targets(runs):
     """The RUN lines but those for another processor written "-triple=...", where the file has more: its other runs still count."""
     ours = [r for r in runs if not re.search(r"-triple=(?!x86_64|i[3-6]86|%)", r)]
     return ours
+
+
+def compiles_another_file(runs):
+    """Whether the runs compile pieces that split-file makes of the file ("%t.dir/a.cpp"), which are no program put together."""
+    return not any(re.search(r"%s(?=\s|$)", r) for r in runs)
 
 
 def needs_blocks(run, errors):
@@ -938,6 +943,10 @@ def run_accept_test(args, relative):
         return "not-counted", "a language, target or mode we do not compile"
     if any(UNSUPPORTED_MODE.search(r) or asks_about_another_target(text, r) for r in runs):
         return "not-counted", "a language, target or mode we do not compile"
+    if compiles_another_file(runs):
+        return "not-counted", "compiles pieces of the file that split-file makes"
+    if "#if __has_feature(cxx_exceptions)\n#error" in text:
+        return "not-counted", "needs exceptions disabled"
     if OTHER_HOST.search(text):
         return "not-counted", "needs a host we do not run on"
     compiled = False

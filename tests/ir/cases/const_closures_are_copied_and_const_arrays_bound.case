@@ -1,0 +1,50 @@
+// A const closure is copied, not moved from, where it is given as an rvalue: its move constructor takes no const one. And a structured
+// binding copies a const array of objects by a copy constructor declared "= default".
+template<class T> T&& give(T& t) { return static_cast<T&&>(t); }
+struct Text {
+    int v;
+    Text(int a) : v(a) {}
+    Text(const Text& o) : v(o.v + 1) {}
+    Text(Text&& o) : v(o.v + 100) { o.v = -1000; }
+    ~Text() {}
+};
+struct Taken {
+    int v;
+    Taken(int a) : v(a) {}
+    Taken(const Taken&) = default;
+    template<class T> Taken(T&& t) : v(static_cast<const Taken&>(t).v + 10) {}
+};
+template<class F> int call(F f) { return f(); }
+template<class F> F back(const F& f) { return give(f); }
+int failed = 0;
+int at = 0;
+void is(int value, int wanted) {
+    ++at;
+    if (value != wanted && failed == 0) failed = at;
+}
+int run() {
+    Text x(1);
+    auto l = [x] { return x.v; };
+    const auto c = l;
+    is(c(), 3);
+    auto d = give(c);
+    auto e{give(c)};
+    is(d(), 4);
+    is(e(), 4);
+    is(call(give(c)), 4);
+    is(back(c)(), 4);
+    auto holds = [z = give(c)] { return z(); };
+    is(holds(), 4);
+    const decltype(l) several[2] = {l, l};
+    auto [f, g] = give(several);
+    is(f() + g(), 8);
+    is(several[0](), 3);
+    is(c(), 3);
+    auto m = give(l);
+    is(m(), 102);
+    is(l(), -1000);
+    const Taken taken[2] = {1, 2};
+    auto [h, i] = taken;
+    is(h.v + i.v, 3);
+    return failed;
+}

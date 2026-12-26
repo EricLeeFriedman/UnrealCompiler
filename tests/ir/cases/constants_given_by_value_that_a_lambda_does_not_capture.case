@@ -1,0 +1,203 @@
+template <class F>
+int Z(F l) {
+    return (int)l() * 1000 + (int)sizeof(l);
+}
+namespace std {
+template <class T>
+struct fun;
+template <class R, class... A>
+struct fun<R(A...)> {
+    R (*p)(A...);
+    R operator()(A... a) const { return p(a...); }
+};
+}  // namespace std
+int g(int a, bool b) { return a + b; }
+struct M {
+    int m(bool b) const { return b + 3; }
+    int (*fp)(bool);
+    template <class T>
+    int tm(T b) const {
+        return b + 1;
+    }
+};
+bool nb(bool b) { return b; }
+template <class T>
+int byv(T t) {
+    return t;
+}
+template <class T>
+int byr(const T& t) {
+    return t;
+}
+template <class T>
+int byf(T&& t) {
+    return t;
+}
+template <class... A>
+int pk(A... a) {
+    return (0 + ... + a);
+}
+template <class... A>
+int pf(A&&... a) {
+    return (0 + ... + a);
+}
+int a1() {
+    auto f = [](int a, bool b) { return a + b; };
+    constexpr bool k = true;
+    return Z([&] { return f(1, k); });
+}
+int a2() {
+    int (*p)(int, bool) = g;
+    constexpr bool k = true;
+    return Z([&] { return p(1, k); });
+}
+int a3() {
+    auto f = [](int a, const bool& b) { return a + b; };
+    constexpr bool k = true;
+    return Z([&] { return f(1, k); });
+}
+int a4() {
+    auto f = [](int a, auto b) { return a + b; };
+    constexpr bool k = true;
+    return Z([&] { return f(1, k); });
+}
+int a5() {
+    auto f = [](int a, const auto& b) { return a + b; };
+    constexpr bool k = true;
+    return Z([&] { return f(1, k); });
+}
+int a6() {
+    std::fun<int(int, bool)> f{g};
+    constexpr bool k = true;
+    return Z([&] { return f(1, k); });
+}
+int a7() {
+    constexpr bool k = true;
+    M m{};
+    return Z([&] { return m.m(k); });
+}
+int a8() {
+    constexpr bool k = true;
+    return Z([&] { return byv(k); });
+}
+int a9() {
+    constexpr bool k = true;
+    return Z([&] { return byr(k); });
+}
+int b1() {
+    constexpr bool k = true;
+    return Z([&] { return byf(k); });
+}
+int b2() {
+    constexpr bool k = true;
+    return Z([&] { return pk(k, 1); });
+}
+int b3() {
+    constexpr bool k = true;
+    return Z([&] { return pf(k, 1); });
+}
+int b4() {
+    constexpr bool k = true;
+    int (M::*q)(bool) const = &M::m;
+    M m{};
+    return Z([&] { return (m.*q)(k); });
+}
+int b5() {
+    constexpr bool k = true;
+    M m{nullptr};
+    m.fp = [](bool b) { return b + 5; };
+    return Z([&] { return m.fp(k); });
+}
+template <class T>
+int tt(T x) {
+    constexpr bool k = true;
+    auto f = [](T a, bool b) { return (int)(a + b); };
+    return Z([&] { return f(x, k) + byv(k) + g(x, k); });
+}
+int b6() { return tt(2); }
+int b7() { return tt(2.0); }
+template <class T>
+int tu(T x) {
+    constexpr bool k = sizeof(T) == 4;
+    return Z([&] { return x.m(k) + x.tm(k); });
+}
+int b8() { return tu(M{}); }
+template <class T>
+int tv(T x) {
+    constexpr bool k = sizeof(T) == 4;
+    return Z([&]() {
+        auto h = [&](T a) { return a + g(1, k); };
+        return h(x);
+    });
+}
+int b9() { return tv(2); }
+int d1() {
+    constexpr bool k = true;
+    return Z([&] {
+        auto h = [&](int a, bool b) { return a + b; };
+        return h(1, k);
+    });
+}
+int d2() {
+    constexpr bool k = true;
+    return Z([&] {
+        auto h = [&](auto a) { return a + nb(k); };
+        return h(1);
+    });
+}
+int d4() {
+    constexpr bool k = true;
+    return Z([&] { return [](bool b) { return b; }(k); });
+}
+int d5() {
+    constexpr bool k = true;
+    auto f = [](auto a, bool b) { return (int)(a + b); };
+    return Z([&] { return f(1, k); });
+}
+int d6() {
+    constexpr int k = 2;
+    int a[4] = {1, 2, 3, 4};
+    return Z([&] { return a[k]; });
+}
+struct Ix {
+    int operator[](int i) const { return i; }
+    int operator()(int i) const { return i; }
+    int operator+(int i) const { return i; }
+};
+int d7() {
+    constexpr int k = 2;
+    Ix a;
+    return Z([&] { return a[k] + a(k) + (a + k); });
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(a1());
+    told(a2());
+    told(a3());
+    told(a4());
+    told(a5());
+    told(a6());
+    told(a7());
+    told(a8());
+    told(a9());
+    told(b1());
+    told(b2());
+    told(b3());
+    told(b4());
+    told(b5());
+    told(b6());
+    told(b7());
+    told(b8());
+    told(b9());
+    told(d1());
+    told(d4());
+    told(d5());
+    told(d6());
+    told(d7());
+}
+int run() {
+    part0();
+    return static_cast<int>(answers);
+}

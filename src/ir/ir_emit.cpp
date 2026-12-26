@@ -29752,9 +29752,48 @@ static void capture_places(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) 
     }
 }
 
+// Whether the lambda at `lambda` may capture `decl`: it names it in its capture list, or captures by default.
+static bool may_capture(const Sema* s, u32 lambda, u32 decl) {
+    const Parser* p = s->p;
+    const u32 open = p->nodes.data[lambda].tok;
+    if ((tok_is(s, open + 1, Tok::Equal) || tok_is(s, open + 1, Tok::Amp)) && (tok_is(s, open + 2, Tok::Comma) || tok_is(s, open + 2, Tok::RSquare))) return true;
+    const u32 close = skip_group(s, open, p->toks.count);
+    for (u32 t = open + 1; t < close; ++t) {
+        if (p->tok_ref.data[t] == decl) return true;
+    }
+    return false;
+}
+
+// Whether the parameter `at` of a function that is no declaration known here is certainly no reference: a closure's own, or that of the
+// function a pointer called gives ("f(1, kFlag)" of "auto f = [](int a, bool b) {...}" or "int (*f)(int, bool)").
+static bool taken_by_value(Emit* e, u32 lambda, u32 callee, u32 at) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (callee == 0) return false;
+    const u32 outside = typed_inside_begin(e, lambda);
+    const QualType type = body_expr(&e->typer, callee).type;
+    e->typer.lambda_count = outside;
+    // (A function's own name: a call that depends on a generic lambda's parameters, for which clang-cl captures what it names.)
+    if (type == 0 || is_unresolved(s, type) || (p->nodes.data[callee].kind == NodeKind::Name && canonical_type(s, type).kind == TypeKind::Function)) return false;
+    Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer) c = canonical_type(s, c.a);
+    if (c.kind == TypeKind::Function) return at < c.c && !is_reference(s, s->type_lists.data[c.b + at]);
+    if (c.kind != TypeKind::Closure) return false;
+    u32 param = p->nodes.data[c.a].ref;
+    if (at >= p->nodes.data[c.a].op) return false;
+    for (u32 i = 0; i < at && param != 0; ++i) param = p->decls.data[param].next;
+    if (param == 0 || (p->decls.data[param].flags & kDeclPack)) return false;
+    // (Written "const auto& b": told by what is before its name, as its type is each call's.)
+    const QualType taken = expr_decl_type(s, param, c.d);
+    if (taken != 0 && !is_unresolved(s, taken)) return !is_reference(s, taken);
+    const u32 before = p->decls.data[param].tok - 1;
+    return tok_at(s, before).kind == Tok::Identifier && kw_at(s, before) == Kw::auto_;
+}
+
 // What is given to function `fn` (0: one not known here) in `inst`, whose parameters from `param` on take `arg` and the
 // expressions after it: captured where the parameter is a reference, "std::max(kA, kB)", which may outlive the call.
-static void capture_given(Emit* e, u32 lambda, u32 fn, u32 inst, u32 param, u32 arg, u32 first, u32 depth) {
+// (`callee`: what is called, where that may tell the parameters of one that is not known.)
+static void capture_given(Emit* e, u32 lambda, u32 fn, u32 inst, u32 param, u32 arg, u32 first, u32 depth, u32 callee = 0) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const QualType type = fn != 0 ? expr_decl_type(s, fn, inst) : 0;
@@ -29772,6 +29811,8 @@ static void capture_given(Emit* e, u32 lambda, u32 fn, u32 inst, u32 param, u32 
                 (canonical(s, given) & ~kQualMask) != wanted) {
                 continue;
             }
+        } else if (fn == 0 && taken_by_value(e, lambda, callee, at)) {
+            continue;
         }
         capture_places(e, lambda, arg, first, depth);
     }
@@ -29830,7 +29871,7 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         if (!body_callee(&e->typer, node, &fn, &inst)) fn = 0;
         e->typer.lambda_count = outside;
         // (An operator() written "(this S self, ...)" takes the object first.)
-        capture_given(e, lambda, fn, inst, fn != 0 && has_explicit_object_param(p, fn) ? 1 : 0, p->nodes.data[n.first].next, first, depth);
+        capture_given(e, lambda, fn, inst, fn != 0 && has_explicit_object_param(p, fn) ? 1 : 0, p->nodes.data[n.first].next, first, depth, n.first);
     }
     if ((n.kind == NodeKind::Binary || n.kind == NodeKind::Subscript || n.kind == NodeKind::Assign) && n.first != 0 && any_names_constant(e, lambda, n.first)) {
         // (An operand of an operator function, "v * kScale" by "operator*(const V&, const float&)".)
@@ -29916,7 +29957,7 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
                 Scalar sc = scalar_of(s, declared_type(e, decl));
                 // (One whose value is not worked out is captured, so that it is read where it is.)
                 Value known = {};
-                if ((sc.kind == kInt || sc.kind == kBool) && !place && local_number(e, decl, &known)) return;
+                if ((sc.kind == kInt || sc.kind == kBool) && (!place || !may_capture(s, lambda, decl)) && local_number(e, decl, &known)) return;
                 // (Nor a pointer of the function around a local class: there it is its value too.)
                 if ((sc.kind == kPointer || sc.kind == kFloat) && in_another_function(e, decl) != 0) return;
             }

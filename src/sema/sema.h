@@ -1062,6 +1062,7 @@ struct Sema {
                                         //   that are just its parameters are read as those parameters (deduce_class_arguments)
     u32 copy_probe;                     // inside this many probes of whether a class can be copied (convert_value's), which do not nest
     QualType copied_class;        // the class copied_from_non_const asks about, and how deep such questions are: one asked again
+    QualType value_copied;       // the class by_value_copy_impossible asks about
     u32 copied_depth;             // while it is being answered (a constructor that takes the class by value) has no answer
     bool makers_judged;           // whether a constructor or a conversion function makes an object for a "T&&" is being told: not told again within
     u32 copied_cut;               // how many had none: a conversion judged by one is not kept

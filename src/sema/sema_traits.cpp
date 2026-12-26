@@ -3706,6 +3706,13 @@ static bool implicit_copy_deleted(Sema* s, u32 decl, u32 inst) {
     return (facts & kClassMoveNoCopy) || ((facts & kClassDeletedCopy) && implicit_copy_members(s, decl, inst) == Answer::No);
 }
 
+// Whether class `a` is certainly neither class `b` nor a base of it.
+static bool base_apart(Sema* s, const Type& a, const Type& b) {
+    bool is_base = true;
+    Why why = Why::None;
+    return is_base_of(s, Entity{a.a, a.d}, Entity{b.a, b.d}, &is_base, &why, 0) && !is_base;
+}
+
 // Whether the copy constructor of a class is certainly deleted by what it holds, a reference to
 // an rvalue in it or in a base or field (std::tuple<T&&>); not one declared "= delete", which is
 // not told here.
@@ -4051,11 +4058,27 @@ bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args
         const QualType param = canonical(s, s->type_lists.data[ft.b + i]);
         const Type pc = type_of(s, param);
         const Type ac = canonical_type(s, args[i].type);
-        if (pc.kind != TypeKind::Record || ac.kind != TypeKind::Record) continue;
-        bool of_class = pc.a == ac.a && pc.d == ac.d;
+        if (ac.kind != TypeKind::Record) continue;
+        const bool refers = pc.kind == TypeKind::RValueRef || (pc.kind == TypeKind::LValueRef && (qt_quals(canonical(s, pc.a)) & kQualMask) == kQualConst);
+        const QualType made_type = (refers ? canonical(s, pc.a) : param) & ~kQualMask;
+        const Type mc = refers ? type_of(s, made_type) : pc;
+        if (mc.kind != TypeKind::Record) continue;
+        bool of_class = mc.a == ac.a && mc.d == ac.d;
+        if (!of_class && base_apart(s, mc, ac) && !class_given(s, args[i], param)) {
+            // (An object of another class, made by a constructor that takes this one by value, "template <class T> A(T)".)
+            const OverloadResult made = resolve_constructor(s, made_type, &args[i], 1, true, false);
+            if (made.kind == Overload::Chosen && made.converter == 0 && by_value_copy_impossible(s, made, &args[i], 1, user)) return true;
+            continue;
+        }
+        if (refers) continue;
         Why base_why = Why::None;
         // (Or of a class derived from it, whose part of that class is copied.)
         if (!of_class && (!is_base_of(s, Entity{pc.a, pc.d}, Entity{ac.a, ac.d}, &of_class, &base_why, 0) || !of_class)) continue;
+        // (To make that object the class would use a constructor that takes one, such as "template <class T> B(T)" of a base inherited: never made.)
+        const QualType object = param & ~kQualMask;
+        if (s->value_copied == object) return true;
+        const QualType outer = s->value_copied;
+        s->value_copied = object;
         const bool inside = user != 0 && class_may_use(s, Entity{pc.a, pc.d}, user);
         if (inside) ++s->access_inside;
         // (An xvalue is moved, not copied: the class's constructors say.)
@@ -4066,6 +4089,7 @@ bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args
             impossible = converts(s, type_reference(s, args[i].type, false), param & ~kQualMask, &why) == Answer::No;
         }
         if (inside) --s->access_inside;
+        s->value_copied = outer;
         if (impossible) return true;
     }
     return false;
@@ -5070,7 +5094,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                     // [over.match.copy]/1.2. std::is_constructible_v<FName, FPCGAttributePropertySelector>.)
                     u32 converter_inst = 0;
                     u32 converter_fn = 0;
-                    if (usable == Answer::No && chosen.kind == Overload::None && plain.kind == TypeKind::Record && (plain.a != c0.a || plain.d != c0.d)) {
+                    if (usable == Answer::No && chosen.kind == Overload::None && plain.kind == TypeKind::Record && (plain.a != c0.a || plain.d != c0.d) && base_apart(s, c0, plain)) {
                         converter_fn = class_conversion_to(s, canonical(s, source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? source.a : types[1]),
                                                            t0 & ~kQualMask, &converter_inst, true);
                         if (converter_fn != 0) usable = Answer::Yes;

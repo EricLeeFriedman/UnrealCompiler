@@ -12708,7 +12708,10 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to, bool rvalue, bool cas
         u32 converter_inst = 0;
         u32 converter = class_converter(s, referred_by(s, written), canonical(s, to), &converter_inst, cast, rvalue ? Bound::RRef : Bound::LRef);
         QualType returned = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
-        if (returned != 0 && is_reference(s, returned) && (canonical(s, canonical_type(s, returned).a) & ~kQualMask) == target) {
+        // (A "B&&" is not bound to what one that returns an lvalue reference gives, nor is it a candidate for the temporary
+        // made then, [over.match.ref]/1.1: as clang has it.)
+        const bool passed_over = rvalue && returned != 0 && canonical_type(s, returned).kind == TypeKind::LValueRef;
+        if (!passed_over && returned != 0 && is_reference(s, returned) && (canonical(s, canonical_type(s, returned).a) & ~kQualMask) == target) {
             Val object = with_address(e, expr(e, arg));
             if (e->why != nullptr) return Str{};
             Val made = call_given(e, 0, converter, converter_inst, returned, &object, 1, Str{});
@@ -12753,7 +12756,8 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to, bool rvalue, bool cas
             push_temp(e, holder, target);
             return holder;
         }
-        e->by_constructor = converter == 0;
+        e->by_constructor = converter == 0 ||
+                            (rvalue && canonical_type(s, conversion_target(s, converter, converter_inst)).kind == TypeKind::LValueRef);
     }
     ++e->conversion_depth;
     construct_into(e, target, arg, false, holder);

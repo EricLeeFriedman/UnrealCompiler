@@ -16654,6 +16654,29 @@ static QualType qualification_composite(Sema* s, QualType a, QualType b, bool* a
     return plain | quals;
 }
 
+// Whether "c ? [](auto) { return 1.0; } : [](int) { return 7; }", which came to the pointer type
+// `made`, has a generic lambda whose call for those parameters does not return what the pointer
+// does: it does not convert to it, [expr.prim.lambda.closure].
+static bool generic_to_pointer_fails(Typer* t, const Expr& a, const Expr& b, QualType made) {
+    Sema* s = t->s;
+    const Type pointer = canonical_type(s, made);
+    if (a.type == 0 || b.type == 0 || pointer.kind != TypeKind::Pointer) return false;
+    const Type fn = canonical_type(s, pointer.a);
+    if (fn.kind != TypeKind::Function || fn.c > kMaxCallArgs) return false;
+    for (u32 side = 0; side < 2; ++side) {
+        const Expr* one = side == 0 ? &a : &b;
+        const Type c = is_unresolved(s, one->type) ? Type{} : canonical_type(s, one->type);
+        if (c.kind != TypeKind::Closure || lambda_generic(s, c.a, c.d) != 1) continue;
+        Expr args[kMaxCallArgs] = {};
+        for (u32 i = 0; i < fn.c; ++i) args[i] = of_declared(s, s->type_lists.data[fn.b + i], false);
+        const QualType called = body_closure_function(t, one->type, args, fn.c);
+        if (called == 0 || is_unresolved(s, called)) continue;
+        const QualType returns = canonical_type(s, called).a;
+        if (returns != 0 && !is_unresolved(s, returns) && (canonical(s, returns) & ~kQualMask) != (canonical(s, fn.a) & ~kQualMask)) return true;
+    }
+    return false;
+}
+
 Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 yes = s->p->nodes.data[n.first].next;
@@ -16704,6 +16727,11 @@ Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
     if (pointer(b) && null_by_value(t, yes, a)) a.is_null = true;
     bool invalid = false;
     Expr e = conditional_of(s, a, b, &invalid);
+    if (e.type != 0 && depth < 48 && generic_to_pointer_fails(t, a, b, e.type)) {
+        t->invalid = true;
+        if (checked_here(t)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+        return unknown();
+    }
     // (Judged, "void*" beside a pointer to a function, which MSVC takes in ordinary code: no.)
     if (t->judging && e.type != 0 && a.type != 0 && b.type != 0 && !is_unresolved(s, a.type) && !is_unresolved(s, b.type)) {
         const auto pointee = [&](const Expr& x) {

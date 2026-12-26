@@ -5945,6 +5945,22 @@ OverloadResult choose(Set* set) {
 
 }  // namespace
 
+bool object_size_twin(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    const u32* latest = d.name != 0 ? p->names.find((u64{d.scope} << 32) | d.name) : nullptr;
+    QualType type = 0;
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& other = p->decls.data[x];
+        if (x == decl || other.scope != d.scope || other.kind != DeclKind::Function || passes_object_size(s, x) == passes_object_size(s, decl)) continue;
+        if (type == 0) type = decl_type(s, decl, 0);
+        const QualType again = decl_type(s, x, 0);
+        if (type != 0 && again != 0 && !is_unresolved(s, type) && !is_unresolved(s, again) && canonical(s, type) == canonical(s, again)) return true;
+    }
+    return false;
+}
+
+
 // What using-declaration `decl` of a class (in `inst`) names: the member of the base its qualifier names, "using H<double>::v;", or
 // where that is not read, of the first base that has the name.
 Found used_base_member(Sema* s, u32 decl, u32 inst, u32* found, u32* found_inst) {

@@ -1244,7 +1244,7 @@ static Answer constexpr_default(Sema* s, Entity cls, u32 depth) {
 // each as a tree takes time exponential in the depth. One that could not be told is asked again once anything more has been
 // instantiated, and none is kept that was reached inside a question about itself.
 // The questions that are no trait of trait_value's, beside those that are (Trait << 2 | the count of types).
-enum : u32 { kAskUniqueBits = 1u << 16, kAskDefaultByMembers = kAskUniqueBits + 2 };
+enum : u32 { kAskUniqueBits = 1u << 16, kAskDefaultByMembers = kAskUniqueBits + 2, kAskAbstract = kAskUniqueBits + 3, kAskNoPure = kAskUniqueBits + 4 };
 
 static u64 class_answer_key(Sema* s, u32 question, QualType a, QualType b) {
     const u32 parts[4] = {question, a, b, s->access_inside != 0 ? 1u : 0u};
@@ -1445,6 +1445,66 @@ static Answer defaulted_equality(Sema* s, QualType type, u32 depth) {
     return result;
 }
 
+// Whether each pure function of the bases of a class (`decl` in `inst`) that declares none itself is overridden. (`unknown`: not all of
+// the class's facts are.) Where each base overrides those of its own there is none left; else a table of the class with a slot left pure
+// says it is not.
+static Answer abstract_by_bases_walk(Sema* s, u32 decl, u32 inst, bool unknown) {
+    Why why = Why::None;
+    u32 def = 0;
+    u32 env = 0;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (class_pattern(s, decl, inst, &def, &env, &why) && class_bases(s, def, env, &bases, &count, &why)) {
+        // (A copy of the list: what is asked below may move it.)
+        Temp temp = temp_begin(&s->scratch);
+        Array<QualType> types = {};
+        types.init(&s->scratch, count + 1);
+        for (u32 i = 0; i < count; ++i) types.push(bases[i].decl != 0 ? type_record(s, tag_key(s, bases[i].decl), bases[i].inst) : 0);
+        bool none = true;
+        for (u32 i = 0; i < count && none; ++i) none = types.data[i] != 0 && class_trait(s, Trait::IsAbstract, types.data[i], &why) == Answer::No;
+        temp_end(temp);
+        if (none) return unknown ? Answer::Unknown : Answer::No;
+    }
+    const RecordLayout* layout = layout_of(s, decl, inst, &why);
+    if (layout == nullptr) return Answer::Unknown;
+    u32 cls = layout->decl;
+    u32 cls_inst = layout->inst;
+    Temp temp = temp_begin(&s->scratch);
+    Array<VTableAt> tables = {};
+    tables.init(&s->scratch);
+    Answer found = sema_vtables(s, cls, cls_inst, &tables) ? Answer::No : Answer::Unknown;
+    for (u32 t = 0; t < tables.count && found == Answer::No; ++t) {
+        Array<VSlot> slots = {};
+        slots.init(&s->scratch);
+        if (!sema_vtable_at(s, cls, cls_inst, tables.data[t].offset, &slots)) {
+            found = Answer::Unknown;
+            break;
+        }
+        for (u32 i = 0; i < slots.count; ++i) {
+            if (slots.data[i].kind == kSlotPure) found = Answer::Yes;
+            if (slots.data[i].kind != kSlotDestructor) continue;
+            // (Or a pure destructor, "virtual ~X() = 0;", of the class it is for.)
+            const Parser* sp = s->p;
+            for (u32 child = sp->decls.data[slots.data[i].decl].first_child; child != 0; child = sp->decls.data[child].next) {
+                if (sp->decls.data[child].kind != DeclKind::Function || sp->decls.data[child].name != kNameDestructor) continue;
+                const DeclSyntax* sx = syntax_or_null(s, child);
+                if (sx != nullptr && (sx->extra & kSyntaxPure) != 0) found = Answer::Yes;
+            }
+        }
+    }
+    temp_end(temp);
+    return found;
+}
+
+static Answer abstract_by_bases(Sema* s, u32 decl, u32 inst, bool unknown) {
+    const u64 key = class_answer_key(s, kAskAbstract, decl, inst);
+    if (const u64* known = class_answer(s, key)) return static_cast<Answer>((*known & 3) - 1);
+    const u32 cut_before = s->models_cut;
+    const Answer result = abstract_by_bases_walk(s, decl, inst, unknown);
+    keep_class_answer(s, key, result, cut_before);
+    return result;
+}
+
 // A trait of a class's special members: `needs_complete` ones are of the element type.
 Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
     u32 quals = 0;
@@ -1522,39 +1582,7 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
         case Trait::IsFinal: return answer((facts & kClassFinal) != 0);
         case Trait::IsAbstract:
             if (facts & kClassPure) return Answer::Yes;
-            if (facts & kClassPureInBase) {
-                // Whether each pure function of a base is overridden: a table of the class with a
-                // slot left pure says it is not.
-                const RecordLayout* layout = layout_of(s, c.a, c.d, &layout_why);
-                if (layout == nullptr) return Answer::Unknown;
-                u32 cls = layout->decl;
-                u32 cls_inst = layout->inst;
-                Temp temp = temp_begin(&s->scratch);
-                Array<VTableAt> tables = {};
-                tables.init(&s->scratch);
-                Answer found = sema_vtables(s, cls, cls_inst, &tables) ? Answer::No : Answer::Unknown;
-                for (u32 t = 0; t < tables.count && found == Answer::No; ++t) {
-                    Array<VSlot> slots = {};
-                    slots.init(&s->scratch);
-                    if (!sema_vtable_at(s, cls, cls_inst, tables.data[t].offset, &slots)) {
-                        found = Answer::Unknown;
-                        break;
-                    }
-                    for (u32 i = 0; i < slots.count; ++i) {
-                        if (slots.data[i].kind == kSlotPure) found = Answer::Yes;
-                        if (slots.data[i].kind != kSlotDestructor) continue;
-                        // (Or a pure destructor, "virtual ~X() = 0;", of the class it is for.)
-                        const Parser* sp = s->p;
-                        for (u32 child = sp->decls.data[slots.data[i].decl].first_child; child != 0; child = sp->decls.data[child].next) {
-                            if (sp->decls.data[child].kind != DeclKind::Function || sp->decls.data[child].name != kNameDestructor) continue;
-                            const DeclSyntax* sx = syntax_or_null(s, child);
-                            if (sx != nullptr && (sx->extra & kSyntaxPure) != 0) found = Answer::Yes;
-                        }
-                    }
-                }
-                temp_end(temp);
-                return found;
-            }
+            if (facts & kClassPureInBase) return abstract_by_bases(s, c.a, c.d, unknown);
             return unknown ? Answer::Unknown : Answer::No;
         case Trait::HasVirtualDestructor: return unknown ? Answer::Unknown : answer((facts & kClassVirtualDtor) != 0);
         case Trait::IsTriviallyDestructible:
@@ -3039,9 +3067,42 @@ bool base_is_repeated(Sema* s, Entity derived, Entity base) {
     return base_subobjects(s, derived, base, 0, &count, &hidden, seen, &seen_count, false) && count > 1;
 }
 
+// Whether certainly neither the class `decl` in `inst` nor a base of it declares a pure function: told without the class's other facts,
+// which look into each of its members.
+static bool declares_none_pure(Sema* s, u32 decl, u32 inst, u32 depth) {
+    const Parser* p = s->p;
+    const u64 key = class_answer_key(s, kAskNoPure, decl, inst);
+    if (const u64* known = class_answer(s, key)) return static_cast<Answer>((*known & 3) - 1) == Answer::Yes;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* listed = nullptr;
+    u32 count = 0;
+    if (depth > kClassDepth || !class_pattern(s, decl, inst, &def, &env, &why) || !class_bases(s, def, env, &listed, &count, &why)) return false;
+    const u32 cut_before = s->models_cut;
+    bool none = true;
+    for (u32 child = p->decls.data[def].first_child; child != 0 && none; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.kind != DeclKind::Function || (d.flags & kDeclFriend)) continue;
+        const DeclSyntax* sx = syntax_or_null(s, child);
+        none = sx == nullptr || !(sx->extra & kSyntaxPure);
+    }
+    // (A copy of the list: what is asked below may move it.)
+    Temp temp = temp_begin(&s->scratch);
+    Array<BaseSpec> bases = {};
+    bases.init(&s->scratch, count + 1);
+    for (u32 i = 0; i < count; ++i) bases.push(listed[i]);
+    for (u32 i = 0; i < count && none; ++i) none = bases.data[i].decl != 0 && declares_none_pure(s, bases.data[i].decl, bases.data[i].inst, depth + 1);
+    temp_end(temp);
+    keep_class_answer(s, key, none ? Answer::Yes : Answer::No, cut_before);
+    return none;
+}
+
 // Whether class `type` has a pure virtual function that is not overridden.
 bool class_is_abstract(Sema* s, QualType type) {
     Why why = Why::None;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Record && c.a != 0 && declares_none_pure(s, c.a, c.d, 0)) return false;
     return class_trait(s, Trait::IsAbstract, type, &why) == Answer::Yes;
 }
 

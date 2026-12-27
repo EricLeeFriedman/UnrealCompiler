@@ -57,3 +57,7 @@ __attribute__((packed)) struct PackedVariables { int x; } packed_variable; // er
 struct __attribute__((packed)) After { int x; };
 #define PACKED __attribute__((packed))
 PACKED struct FromAMacro { int x; }; // error
+struct Built {
+    [[nodiscard]] Built();
+    [[nodiscard]] explicit Built(int x) {}
+};

@@ -34518,7 +34518,8 @@ static void check_ignored_attributes(Sema* s, u32 decl) {
                     for (u32 u = x->spec_first; u < x->spec_end; ++u) deduced |= kw_at(s, u) == Kw::auto_;
                     ignored[kMalloc] = returns != TypeKind::Pointer || deduced;
                     const Type given = canonical_type(s, t.a);
-                    const bool nothing = !deduced && given.kind == TypeKind::Builtin && given.builtin == Builtin::Void;
+                    // (A constructor has no return value written, and may say it.)
+                    const bool nothing = !deduced && d.name != kNameConstructor && d.name != kNameDestructor && given.kind == TypeKind::Builtin && given.builtin == Builtin::Void;
                     ignored[kNodiscard] = ignored[kWarnResult] = nothing;
                     // ("nonnull" with no index, of a function that takes no pointer. A macro's is for all kinds of functions, and clang says nothing.)
                     if (written[kNonnullName] && !pp_in_macro_definition(p->pp, tok_at(s, written[kNonnullName] - 1).loc) && !tok_is(s, written[kNonnullName] + 1, Tok::Comma) &&

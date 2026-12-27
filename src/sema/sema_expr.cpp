@@ -17398,7 +17398,7 @@ static void check_declspec_storage(Sema* s, u32 decl) {
         return;
     }
     if (!imported && !exported) return;
-    if ((d.kind == DeclKind::Var && local && !has_specifier(s, decl, Kw::extern_)) || (home == ScopeKind::Namespace && is_static) ||
+    if ((d.kind == DeclKind::Var && local && (is_static || d.init != 0 || !has_specifier(s, decl, Kw::extern_))) || (home == ScopeKind::Namespace && is_static) ||
         // (A definition of what is imported; not where an earlier declaration says what it is, or it may be inlined.)
         (imported && !exported && !inlined && d.init != 0 && d.prev_named == 0 && home == ScopeKind::Namespace && !has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_))) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeclspecStorage);

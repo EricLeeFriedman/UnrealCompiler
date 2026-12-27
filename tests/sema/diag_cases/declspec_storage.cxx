@@ -15,3 +15,6 @@ class Foo; void ok7() { class __declspec(dllimport) Foo* p; (void)p; }
 __declspec(thread) int ok8; static __declspec(thread) int ok9;
 extern "C" __declspec(dllexport) const int ok10 = 1;
 alignas(16) int ok11; alignas(0) int ok12; __declspec(align(64)) int ok13;
+void ok14() { __declspec(dllimport) int a; __declspec(dllimport) int b, c; }  // (a DLL's: extern, though nothing says so)
+void f3() { __declspec(dllimport) int x = 1; }  // error
+void f4() { static __declspec(dllimport) int x; }  // error

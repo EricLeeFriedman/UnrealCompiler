@@ -61,3 +61,7 @@ struct Built {
     [[nodiscard]] Built();
     [[nodiscard]] explicit Built(int x) {}
 };
+struct Converts {
+    [[nodiscard]] explicit operator bool() const { return true; }
+    [[nodiscard]] operator int*() const;
+};

@@ -1610,6 +1610,12 @@ static Str own_function_name(Sema* s, u32 function, Arena* arena) {
         if (cls == 0 || p->decls.data[cls].name == 0 || p->decls.data[cls].name >= kNameSpecial) return Str{};
         name = ident_text(s, p->decls.data[cls].name);
         tilde = fn.name == kNameDestructor;
+    } else if (const char* op = operator_name_text(fn.name)) {
+        const Str word = str_lit("operator");
+        u8* text = static_cast<u8*>(arena_push(arena, word.len + std::strlen(op), 1));
+        std::memcpy(text, word.data, word.len);
+        std::memcpy(text + word.len, op, std::strlen(op));
+        return Str{reinterpret_cast<const char*>(text), word.len + std::strlen(op)};
     } else {
         return Str{};
     }

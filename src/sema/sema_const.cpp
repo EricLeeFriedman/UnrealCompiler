@@ -5752,9 +5752,8 @@ bool is_constexpr_function(const Sema* s, u32 fn) {
     return false;
 }
 
-// A parameter's argument as the parameter's type holds it, where that is an integer type.
-// (A lambda's parameter given a number: converted to the type it has in this call, "operator()<double>(3)" of "(T t)",
-// where its declaration alone does not tell it.)
+// A lambda's parameter given a number: converted to the type it has in this call, "operator()<double>(3)" of "(T t)",
+// where its declaration alone does not tell it.
 static Value as_number_of(Sema* s, QualType type, const Value& v) {
     if (type == 0 || is_unresolved(s, type) || is_record_value(s, v) || v.width == 0 || v.object != 0) return v;
     const Type ct = canonical_type(s, type);
@@ -5767,6 +5766,7 @@ static Value as_number_of(Sema* s, QualType type, const Value& v) {
     return ok ? converted : v;
 }
 
+// A parameter's argument as the parameter's type holds it, where that is an integer type.
 Value as_param(Sema* s, u32 param, u32 inst, const Value& v) {
     if (is_record_value(s, v)) return as_named(s, decl_type(s, param, inst), v);
     if (v.width == 0) return v;

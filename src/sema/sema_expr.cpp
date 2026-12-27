@@ -35521,6 +35521,12 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
             sema_report(s, tok, DiagSeverity::Warning, type_alias ? DiagCode::TypedefNoName : DiagCode::NothingDeclared);
         }
     }
+    if (s->options.warnings_more & kMoreUnqualifiedFriend) {
+        for (u32 k = 0; k < p->unqualified_friend_count; ++k) sema_report(s, p->unqualified_friends[k], DiagSeverity::Warning, DiagCode::UnqualifiedFriend);
+    }
+    if (s->options.warnings_more & kMoreExportedDeclaration) {
+        for (u32 k = 0; k < p->exported_declaration_count; ++k) sema_report(s, p->exported_declarations[k], DiagSeverity::Warning, DiagCode::ExportedDeclaration);
+    }
     if (s->options.warnings_more & kMoreUnknownAttributes) {
         for (u32 k = 0; k < p->unknown_attribute_count; ++k) {
             const u32 tok = p->unknown_attributes[k];

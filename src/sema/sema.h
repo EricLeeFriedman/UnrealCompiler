@@ -877,6 +877,8 @@ struct Sema {
     Arena arena;
     Arena scratch;                // for what lives during one call; nothing in `arena` grows into it
     bool unsure;                  // an answer in this file is a guess that clang may not share: no static_assert that needs more than plain numbers is said to be false
+    bool asked_early;             // that static_assert asks about a class that is defined after it
+    u32 assert_at;                // the first token of the static_assert that is looked at, 0 for none
     bool print_limited;           // a type's name is being printed: print_budget more types in it, then nothing
     u32 print_budget;
     // These tables each have an arena of their own, so they grow in place and a reference to one

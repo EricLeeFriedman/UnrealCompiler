@@ -793,12 +793,13 @@ QualType hidden_typedef(Sema* s, u32 decl) {
     return type_typedef(s, decl, type_pointer(s, type_builtin(s, Builtin::Char)), 0);
 }
 
-// Whether `member`, a type alias declared private in its class, is named from where the class's members may not be: the
+// Whether `member`, a type or a template of types declared private in its class, is named from where the class's members may not be: the
 // code (`env.of` and what it is in) is not in the class or in one that is inside it, and the class names no friend.
 static bool private_alias_hidden(Sema* s, Env env, u32 member, Entity named) {
     const Parser* p = s->p;
     const Decl& m = p->decls.data[member];
-    if (m.kind != DeclKind::Typedef || (m.reserved & kDeclAccessMask) != kDeclPrivate || m.scope == 0 || p->scopes.data[m.scope].kind != ScopeKind::Class) return false;
+    if ((m.kind != DeclKind::Typedef && m.kind != DeclKind::Class && m.kind != DeclKind::Enum && m.kind != DeclKind::ClassTemplate && m.kind != DeclKind::AliasTemplate) ||
+        (m.reserved & kDeclAccessMask) != kDeclPrivate || m.scope == 0 || p->scopes.data[m.scope].kind != ScopeKind::Class) return false;
     u32 owner = p->scopes.data[m.scope].owner;
     if (owner == 0 || p->lang_c || env.of == 0) return false;
     // (A class with a friend declaration, anywhere in its body: whether that may be this code.)
@@ -1418,9 +1419,11 @@ Named read_name(Reader* r, bool* single_param) {
                             case Found::Yes:
                                 member = resolve_decl(s, found, found_inst, name_tok, less != 0);
                                 if (member.late) member = named_none(s, Why::Template, first);
-                                // (A private type alias named from outside its class: no such member for the name written, as in
+                                // (A private type named from outside its class: no such member for the name written, as in
                                 // "typename Traits::comparison_category" tried by a template that is not the class's own.)
                                 else if (private_alias_hidden(s, r->env, found, Entity{cls, cls_inst}) || type_hidden_at(s, r->env, found, Entity{cls, cls_inst})) member = named_none(s, Why::Substitution, first);
+                                // (Nor one that two bases declare, each another type.)
+                                else if (member.kind == NamedKind::Type && s->incomplete_count == 0 && member_in_unrelated_bases(s, cls, cls_inst, ident)) member = named_none(s, Why::Substitution, first);
                                 break;
                             case Found::Unknown: member = named_none(s, why, first); break;
                             default: member = named_none(s, Why::Substitution, first); break;

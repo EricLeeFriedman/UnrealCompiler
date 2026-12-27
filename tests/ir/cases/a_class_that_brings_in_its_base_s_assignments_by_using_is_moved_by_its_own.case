@@ -1,0 +1,5 @@
+// "using Base::operator=;" declares no assignment of the class's own: it is still given a move assignment, which moves its members.
+struct M { int v; M(int a) : v(a) {} M(const M&) = default; M(M&& o) : v(o.v) { o.v = 0; } M& operator=(const M& o) { v = o.v + 100; return *this; } M& operator=(M&& o) { v = o.v; o.v = 0; return *this; } };
+struct Base { M m; Base(int a) : m(a) {} Base& operator=(int a) { m.v = a; return *this; } };
+struct Derived : Base { using Base::Base; using Base::operator=; M n = 5; };
+int run() { Derived a(1), b(2); a = static_cast<Derived&&>(b); int r = a.m.v * 10 + b.m.v; b = 7; a = b; return r + a.m.v + a.n.v; }

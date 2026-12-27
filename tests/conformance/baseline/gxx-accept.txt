@@ -824,6 +824,7 @@ cpp0x/initlist81.C
 cpp0x/initlist82.C
 cpp0x/initlist83.C
 cpp0x/initlist84.C
+cpp0x/initlist87.C
 cpp0x/initlist88.C
 cpp0x/initlist89.C
 cpp0x/initlist94.C
@@ -958,6 +959,8 @@ cpp0x/lambda/lambda-variadic6.C
 cpp0x/lambda/lambda-variadic8.C
 cpp0x/lambda/lambda-variadic9.C
 cpp0x/lambda/lambda-vla1.C
+cpp0x/lambda/lambda-vla2.C
+cpp0x/lambda/lambda-vla4.C
 cpp0x/lambda/lambda-warn1.C
 cpp0x/lambda/lambda-warn2.C
 cpp0x/lambda/lambda-warn3.C
@@ -1885,6 +1888,8 @@ cpp1y/var-templ84.C
 cpp1y/var-templ84a.C
 cpp1y/var-templ85.C
 cpp1y/var-templ86.C
+cpp1y/vla7.C
+cpp1y/vla9.C
 cpp1z/aggr-base10.C
 cpp1z/aggr-base12.C
 cpp1z/aggr-base13.C
@@ -2668,6 +2673,7 @@ eh/builtin4.C
 eh/builtin5.C
 eh/cast1.C
 eh/catch5.C
+eh/cleanup1.C
 eh/cleanup2.C
 eh/cleanup3.C
 eh/cleanup4.C
@@ -2759,12 +2765,17 @@ ext/anon-struct10.C
 ext/array2.C
 ext/array3.C
 ext/array4.C
+ext/asm12.C
+ext/asm14.C
+ext/asm17.C
 ext/asm2.C
 ext/asm4.C
 ext/asm5.C
 ext/asm6.C
+ext/asmgoto1.C
 ext/atomic-1.C
 ext/atomic-2.C
+ext/atomic-4.C
 ext/attr-access-2.C
 ext/attr-aligned01.C
 ext/attr-assume-aligned.C
@@ -2971,6 +2982,7 @@ ext/stmtexpr18.C
 ext/stmtexpr19.C
 ext/stmtexpr20.C
 ext/stmtexpr22.C
+ext/stmtexpr23.C
 ext/stmtexpr3.C
 ext/stmtexpr5.C
 ext/stmtexpr7.C
@@ -3030,6 +3042,7 @@ ext/visibility/anon5.C
 ext/visibility/anon9.C
 ext/visibility/warn6.C
 ext/vla13.C
+ext/vla18.C
 ext/vla19.C
 ext/vla5.C
 ext/vla8.C
@@ -3567,6 +3580,7 @@ pr102955.C
 pr103007.C
 pr103122.C
 pr103326.C
+pr106824.C
 pr108520.C
 pr115232.C
 pr37742.C
@@ -3735,6 +3749,7 @@ template/arrow2.C
 template/arrow3.C
 template/arrow4.C
 template/asm1.C
+template/asmgoto1.C
 template/assign1.C
 template/bitfield1.C
 template/bitfield3.C
@@ -3788,6 +3803,7 @@ template/const7.C
 template/const8.C
 template/constant1.C
 template/constant2.C
+template/conv1.C
 template/conv10.C
 template/conv14.C
 template/conv16.C
@@ -4214,6 +4230,7 @@ template/pr71826.C
 template/pr81899.C
 template/pr83988.C
 template/pr84434.C
+template/pr84789-3.C
 template/pr84973-3.C
 template/pr84973.C
 template/pr86246.C
@@ -4480,6 +4497,7 @@ template/value-dep1.C
 template/virtual1.C
 template/virtual2.C
 template/virtual4.C
+template/vla1.C
 template/warn1.C
 template/wrap1.C
 tls/thread_local13-aux.cc
@@ -4610,6 +4628,7 @@ torture/pr55260-2.C
 torture/pr55355.C
 torture/pr55740.C
 torture/pr56029.C
+torture/pr56302.C
 torture/pr56403.C
 torture/pr56635.C
 torture/pr56768.C

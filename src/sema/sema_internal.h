@@ -231,6 +231,9 @@ bool function_templates_alike(Sema* s, u32 a, u32 b, u32 argc);
 // `argc` arguments: each deducible from the other, and neither more constrained.
 bool matches_by_pack(Sema* s, u32 decl, u32 first, const TArg* binds, u32 count);
 bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc);
+// Whether the first `argc` parameters of function template `tmpl` name no parameter but its own: none of the class template it is a
+// member of.
+bool names_own_parameters_alone(Sema* s, u32 tmpl, u32 argc);
 // Whether function templates `a` and `b` look like two declarations of one template: in one
 // scope, with as many template parameters and function parameters, each one's parameter types
 // deducible from the other's, and no constraint on either. Two that a call finds both viable
@@ -1025,6 +1028,7 @@ bool declares_comma_operator(Sema* s);
 // Whether the requires-clause after function `fn`'s declarator holds in `inst`: 1 (also if it
 // has none), 0, or -1 if it is not evaluated.
 bool has_trailing_requires(const Sema* s, u32 fn);
+bool function_template_constrained(const Sema* s, u32 tmpl);
 // Fills Sema::lambda_spans with the lambdas of the nodes made since it was last asked to.
 void lambda_spans_fill(Sema* s);
 // Which of the words sema_writes_gnu_attribute knows the program writes in an "__attribute__" (Sema::gnu_words).
@@ -1038,6 +1042,7 @@ bool same_trailing_clause(Sema* s, u32 a_fn, u32 b_fn);
 enum class ClauseMatch : u8 { Differ, Unsure, Same };
 ClauseMatch compare_clauses(Sema* s, u32 a_fn, u32 b_fn);
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst);
+bool defined_later(Sema* s, QualType type, u32 depth);  // after the static_assert at Sema::assert_at
 // Of two functions' trailing requires-clauses, which subsumes the other, written as a conjunction
 // of parts token for token the same in each: -1 if `a_fn`'s, 1 if `b_fn`'s, 0 if neither is seen
 // to ("requires random_access_range<B> && is_reference_v<R>" over "requires random_access_range<B>").
@@ -1511,6 +1516,7 @@ bool may_convert_by_template(Sema* s, QualType type);
 int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands, u32 count, BestOperator* chosen);
 // The nearest class above that of `type` whose operator<=> is defaulted, which gives it an operator==; 0 where there is none. (`depth`: 0)
 QualType base_given_equality(Sema* s, QualType type, u32 depth);
+bool declares_equality(Sema* s, u32 def);
 
 // The operator function `name` (kNameOperatorTok + the token, kNameOperatorCall, ...) for the
 // operands, among the members of the first operand's class and the functions that are not
@@ -1755,9 +1761,18 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
 // What an object of a class is made for, by class_converter.
 enum class Bound : u8 {
     Value,  // another object
-    LRef,   // a "const T&"
+    LRef,   // a "const T&", or a "T&" whose T is given without its qualifiers
     RRef,   // a "T&&"
+    LRefToMutable,  // a "T&" whose T is certainly not const
 };
+// By a reference to `referred`, with its qualifiers; or by one of type `reference`.
+inline Bound bound_to(Sema* s, QualType referred, bool rvalue) {
+    return rvalue ? Bound::RRef : (qt_quals(canonical(s, referred)) & kQualConst) != 0 ? Bound::LRef : Bound::LRefToMutable;
+}
+inline Bound bound_by(Sema* s, QualType reference) {
+    const Type t = canonical_type(s, reference);
+    return bound_to(s, t.a, t.kind == TypeKind::RValueRef);
+}
 // class_conversion_to for an object of an unrelated class `to` (`from`: a reference to it, or its class where it is an lvalue),
 // but 0 where a constructor of `to` is better than each conversion function, or where the one chosen gives an object of a derived class.
 // (`to` with the qualifiers of what a reference refers to, where they are known.)
@@ -1776,6 +1791,7 @@ bool class_conversion_ambiguous(Sema* s, QualType from, QualType to);
 // Whether an object of a class is certainly converted to `to`, a number, an enumeration, a pointer or an lvalue reference to
 // one, by no best conversion function: two are equally good, or the best is of a base that the class has twice.
 // (`direct`: "T x(object)" and a condition, which take an explicit function to that type too.)
+bool conversion_templates_tied(Sema* s, const Expr& object, QualType to);
 bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct);
 // How many explicit conversion functions of the class of `object` give a reference that a reference `to` binds to directly.
 u32 explicit_reference_conversions(Sema* s, const Expr& object, QualType to);

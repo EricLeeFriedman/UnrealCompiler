@@ -1743,6 +1743,20 @@ LIBCXX_NOT_COUNTED_LIKE = (
      "an enumeration without a fixed type may be unsigned for it, and is always an int in Windows's ABI (the test says so where _WIN32 is defined)"),
     (r"std/containers/views/mdspan/mdspan/types\.pass\.cpp|libcxx/ranges/range\.adaptors/range\.move\.wrap/no_unique_address\.pass\.cpp",
      "needs [[no_unique_address]] to take no room, which Windows's ABI ignores"),
+    (r"libcxx/ranges/range\.adaptors/range\.(chunk\.by|elements)/(elements_view\.|sentinel\.)?no_unique_address\.compile\.pass\.cpp"
+     r"|libcxx/ranges/range\.factories/range\.single\.view/no_unique_address\.compile\.pass\.cpp"
+     r"|libcxx/utilities/expected/expected\.(expected|void)/no_unique_address\.compile\.pass\.cpp"
+     r"|std/algorithms/algorithms\.results/no_unique_address\.compile\.pass\.cpp"
+     r"|std/utilities/expected/expected\.(expected|void)/observers/has_value\.pass\.cpp",
+     "states the size a class has where [[no_unique_address]] members take no room and share it, which Windows's ABI does not do; clang for Windows refuses the same lines"),
+    (r"libcxx/utilities/function\.objects/refwrap/layout\.(binary|unary)\.compile\.pass\.cpp|libcxx/utilities/tuple/tuple\.tuple/empty_member\.pass\.cpp"
+     r"|libcxx/utilities/optional/optional\.object/optional_size\.pass\.cpp|libcxx/utilities/variant/variant\.variant/variant_size\.pass\.cpp",
+     "states the size a class has where several empty bases take no room, and in Windows's ABI only one does; clang for Windows refuses the same lines"),
+    (r"std/ranges/range\.access/(begin|end)\.sizezero\.pass\.cpp|std/utilities/smartptr/unique\.ptr/unique\.ptr\.create/make_unique\.sizezero\.pass\.cpp",
+     "a class that holds only an array of no elements has a size in Windows's ABI, and is to have none here; clang for Windows refuses the same line"),
+    (r"libcxx/type_traits/(datasizeof|is_trivially_comparable)\.compile\.pass\.cpp|std/depr/depr\.c\.headers/stdint_h\.pass\.cpp"
+     r"|std/language\.support/cstdint/cstdint\.syn/cstdint\.pass\.cpp",
+     "needs sizeof(std::int64_t) == 8, but the machine's C library says long for it: 4 bytes here"),
 )
 # What the harness makes of the machine: not Windows, as libc++'s own configuration reads it.
 LIBCXX_PREDEFINES = """#undef _MSC_VER

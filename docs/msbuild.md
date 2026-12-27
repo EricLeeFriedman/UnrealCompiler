@@ -61,3 +61,6 @@ Given as MSBuild properties, `/p:JccLinker=lld`:
 - MSBuild still decides what is out of date and in what order projects build. [`jcc-build`](build-scheduler.md) has no
   part in it. A generator that can write a [build plan](build-systems.md) or a `build.ninja` ([ninja.md](ninja.md)) gets
   the scheduler as well.
+  (Compiling every project first, so that none waits for another, was tried on PCSX2 with `/t:ClCompile` and with the
+  build's own phases before the ordinary build: 116 to 123 s for a clean build on a laptop with 14 cores, against 112 to
+  118 s without.)

@@ -28663,8 +28663,11 @@ static void check_generic_lambda_members(Sema* s, u32 lambda, const Expr* args, 
     for (u32 param = n.ref, i = 0; param != 0 && i < n.op && count < 8; param = p->decls.data[param].next, ++i) {
         if (p->decls.data[param].flags & kDeclPack) return;
         const DeclSyntax* x = syntax_or_null(s, param);
-        for (u32 t = x != nullptr ? x->spec_first : 0; x != nullptr && t < x->spec_end; ++t) generic = generic || kw_at(s, t) == Kw::auto_;
-        params[count++] = param;
+        bool by_auto = false;
+        for (u32 t = x != nullptr ? x->spec_first : 0; x != nullptr && t < x->spec_end; ++t) by_auto = by_auto || kw_at(s, t) == Kw::auto_;
+        generic = generic || by_auto;
+        // (One of a type of its own, "(auto a, String s)", is no object of the argument's class, which may be converted to it.)
+        params[count++] = by_auto ? param : 0;
     }
     if (!generic || argc > count || tok_at(s, n.tok).kind != Tok::LSquare) return;
     // The body: the first "{" after the captures and what follows them.
@@ -28683,7 +28686,7 @@ static void check_generic_lambda_members(Sema* s, u32 lambda, const Expr* args, 
         if (tok_at(s, t).kind != Tok::Identifier || (!tok_is(s, t + 1, Tok::Period) && !tok_is(s, t + 1, Tok::Arrow))) continue;
         const u32 ref = p->tok_ref.data[t];
         u32 i = 0;
-        while (i < argc && params[i] != ref) ++i;
+        while (i < argc && (params[i] == 0 || params[i] != ref)) ++i;
         const PpToken& member = tok_at(s, t + 2);
         if (i == argc || member.kind != Tok::Identifier || member.reserved != 0 || tok_is(s, t + 3, Tok::ColonColon) || args[i].type == 0 || is_unresolved(s, args[i].type)) continue;
         Type c = canonical_type(s, args[i].type);

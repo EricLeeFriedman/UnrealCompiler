@@ -554,11 +554,11 @@ def compare(ours, theirs, stubs=False, optional=(), from_code=(), text=None):
 # ---- modules ------------------------------------------------------------------------------------
 
 
-def llvm_object(clang, module, work):
+def llvm_object(clang, module, work, flags=()):
     """The path of LLVM's object for `module`, made unless it is there. None when LLVM refuses it."""
     with open(module, "rb") as f:
         text = f.read()
-    name = hashlib.sha256(text).hexdigest()[:24]
+    name = hashlib.sha256(text).hexdigest()[:24] + "".join(flags)
     # (The passes of -O0 inline what is always inlined, and its exception states with it, which our backend
     # does not. They also split coroutines, so a module that has one needs them.)
     passes = [] if b"@llvm.coro." in text else ["-Xclang", "-disable-llvm-passes"]
@@ -570,7 +570,7 @@ def llvm_object(clang, module, work):
         temporary = "%s.%d.tmp" % (path, os.getpid())
         # (Some modules use instructions beyond the baseline without saying so.)
         for extra in ([], ["-march=x86-64-v3"]):
-            done = subprocess.run([clang, "--target=x86_64-pc-windows-msvc", "-c", "-O0", *passes, "-w", *extra, "-x", "ir", module, "-o", temporary],
+            done = subprocess.run([clang, "--target=x86_64-pc-windows-msvc", "-c", "-O0", *passes, "-w", *flags, *extra, "-x", "ir", module, "-o", temporary],
                                   capture_output=True, text=True, errors="replace")
             if done.returncode == 0:
                 os.replace(temporary, path)
@@ -599,8 +599,8 @@ def always_inlined(text):
     return names
 
 
-def compare_modules(modules, backend, clang, work, command="object-stubs", jobs=2, stubs=True):
-    """A list of (module, status, differences); status: same, differs, not written, not compiled."""
+def compare_modules(modules, backend, clang, work, command="object-stubs", jobs=2, stubs=True, clang_flags=()):
+    """A list of (module, status, differences); status: same, differs, not written, not compiled. `clang_flags`: more for LLVM's side."""
     os.makedirs(os.path.join(work, "llvm"), exist_ok=True)
     os.makedirs(os.path.join(work, "ours"), exist_ok=True)
 
@@ -624,7 +624,7 @@ def compare_modules(modules, backend, clang, work, command="object-stubs", jobs=
 
     results = []
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-        theirs = pool.map(lambda m: llvm_object(clang, m, work), modules)
+        theirs = pool.map(lambda m: llvm_object(clang, m, work, clang_flags), modules)
         failures = {}
         for messages in pool.map(make_ours, range(0, len(modules), 50)):
             failures.update(messages)

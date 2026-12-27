@@ -4479,6 +4479,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         // instance for those arguments is (function_definition).
         return;
     }
+    if (!c.is_template && argc == 1 && defaulted_move_deleted(s, fn, inst)) return;
     c.decl = fn;
     // "obj.f(args)" of a function declared "f(this Self&& self, ...)": the object is its first
     // argument, which is not judged here: the call is not known.
@@ -6830,6 +6831,7 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
     // (A copy deleted by a member that can still be moved leaves the move to be told: not judged here.)
     // (A const object takes none of those it is given.)
     const bool constant = (qt_quals(canonical(s, operands[0].type)) & kQualConst) != 0;
+    can_move = can_move && !move_deleted_by_parts(s, self, true);
     int deleted = constant ? 0 : implicit_assignment_deleted(s, self);
     // (A class that declares a move assignment has a copy assignment all the same, a deleted one, which is weighed.)
     const bool own_deleted = brought.declares_own && deleted == 3;
@@ -6839,7 +6841,7 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
     const bool moves_only = deleted == 1 && can_move && !own_deleted;
     // (An object of the class that is no rvalue, or is const, is copied whether the move is there or not.)
     const bool copied = !list && (canonical(s, operands[1].type) & ~kQualMask) == self && (operands[1].category == kLvalue || (qt_quals(canonical(s, operands[1].type)) & kQualConst) != 0);
-    if (deleted < 0 || (moves_only && outside && !copied)) return out;
+    if (deleted < 0) return out;
     if (moves_only) deleted = 0;
     bool brought_deleted[kBroughtBases] = {};
     for (u32 i = 0; i < brought.count && !constant; ++i) {
@@ -6876,6 +6878,7 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
         // (What the class declares itself hides one brought in that takes the same, [namespace.udecl]/14.)
         const QualType param = type_reference(s, move != 0 ? taken : taken | kQualConst, move != 0);
         if (i >= own_count && declares_assignment_from(s, self, param)) continue;
+        if (move != 0 && i >= own_count && move_deleted_by_parts(s, taken, true)) continue;
         const Conv given = convert_argument(s, operands[1], param);
         if (given.rank == Rank::None) continue;
         Candidate made = {};
@@ -8687,7 +8690,9 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     bool from_scalar = argc == 1 && args[0].type != 0 && canonical_type(s, args[0].type).kind != TypeKind::Record &&
                        canonical_type(s, args[0].type).kind != TypeKind::LValueRef && canonical_type(s, args[0].type).kind != TypeKind::RValueRef;
     if (argc == 1 && !declares_copy && !declares_move && !by_conversion) {
-        Conv conv = convert_argument(s, args[0], type_reference(s, self | kQualConst, false));
+        // (It takes "T&" where a base or a member is copied by nothing but one that does, [class.copy.ctor]/7.)
+        const bool from_any = !args[0].is_list && args[0].category == kLvalue && copied_from_nonconst(s, self, false);
+        Conv conv = convert_argument(s, args[0], type_reference(s, from_any ? self : self | kQualConst, false));
         if (conv.rank == Rank::Unknown && from_scalar) conv.user_at_best = true;
         if (conv.rank != Rank::None) {
             Candidate made = {};
@@ -8711,7 +8716,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             set.list.push(made);
         }
     }
-    if (argc == 1 && !declares_copy && !declares_move && !declares_assignment && !declares_destructor && !by_conversion) {
+    if (argc == 1 && !declares_copy && !declares_move && !declares_assignment && !declares_destructor && !by_conversion && !move_deleted_by_parts(s, self, false)) {
         Conv conv = convert_argument(s, args[0], type_reference(s, self, true));
         if (conv.rank == Rank::Unknown && from_scalar) conv.user_at_best = true;
         if (conv.rank != Rank::None) {

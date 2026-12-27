@@ -4579,7 +4579,7 @@ static bool special_chosen(Sema* s, const RecordLayout* layout, QualType type, b
         if (!assignment_members(s, self, &declares, &can_move, &templates)) return false;
         if (!declares && !(templates && template_takes_better(s, 0, given, self, can_move))) {
             // (The one it is given.)
-            out->moving = moving && can_move;
+            out->moving = moving && can_move && !move_deleted_by_parts(s, self, true);
             out->nonconst = !out->moving && copied_from_nonconst(s, self, true);
             return true;
         }
@@ -4727,6 +4727,11 @@ void call_special(Emit* e, QualType type, u32 kind, Str to, Str from, bool part)
         e->part_call = part;
         special_call(e, choice.decl, choice.inst, to, from);
         return;
+    }
+    // (A move deleted for what the class holds: its copy does.)
+    if (moving && !chosen && move_deleted_by_parts(s, type, assign)) {
+        moving = false;
+        kind = assign ? kSpecialCopyAssign : kSpecialCopy;
     }
     if (kind != kSpecialDefault && !chosen) {
         u32 own = own_special(s, &layout, assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor}, moving);
@@ -5025,6 +5030,11 @@ void copy_closure(Emit* e, Str to, Str from, QualType type) {
     const LambdaInfo info = *held;
     ClosureObject objects[kMaxClosureObjects] = {};
     const u32 count = closure_objects(e, &info, objects);
+    // (Where one of them cannot be moved, the closure's move is deleted: each is copied.)
+    const bool moved = e->moving;
+    for (u32 i = 0; i < count && e->moving; ++i) {
+        if (!objects[i].is_const && canonical_type(s, objects[i].type).kind == TypeKind::Record && part_refuses_special(s, objects[i].type, 1, 0)) e->moving = false;
+    }
     const bool nonconst = !e->moving && closure_copied_from_nonconst(e, type, 0);
     const u32 objects_from = e->temp_count;
     u32 at = 0;
@@ -5070,6 +5080,7 @@ void copy_closure(Emit* e, Str to, Str from, QualType type) {
         if (count > 1) made_part(e, a, 0, c.type);
     }
     parts_done(e, objects_from);
+    e->moving = moved;
 }
 
 void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 depth) {
@@ -5155,6 +5166,15 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
         // (A move that is a copy of each base and member.)
         e->moving = false;
         copy_members(e, to, from, type, &layout, assign, choice.nonconst, depth);
+        e->moving = true;
+        return;
+    }
+    if (!body && !chosen && e->moving && move_deleted_by_parts(s, type, assign)) {
+        // (A move it is given, or declares "= default", that is deleted for what the class holds: its copy does.)
+        e->part = part;
+        e->moving = false;
+        e->no_explicit = no_explicit;
+        copy_object(e, to, from, type, assign, depth);
         e->moving = true;
         return;
     }

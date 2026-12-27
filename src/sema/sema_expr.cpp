@@ -33467,7 +33467,8 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
     // (Asking about one may lay out more.)
     for (u32 i = 0; i < s->layouts.count; ++i) {
         const Entity laid = {s->layouts.data[i].decl, s->layouts.data[i].inst};
-        const u32* head = laid.inst != 0 ? first.find(laid.decl) : nullptr;
+        // (Not one only debug information asked about, "using R = P;" in a template: the program need not have it whole.)
+        const u32* head = laid.inst != 0 && !(s->layouts.data[i].flags & kLayoutDescribed) ? first.find(laid.decl) : nullptr;
         if (head == nullptr || (s->insts.data[laid.inst].flags & (kInstDependent | kInstRaw))) continue;
         for (u32 at = *head; at != 0; at = next[at - 1]) check_instance_assert(s, at - 1, Env{laid.inst, laid.decl});
     }

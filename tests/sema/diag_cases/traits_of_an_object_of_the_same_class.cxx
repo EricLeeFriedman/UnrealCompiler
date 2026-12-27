@@ -111,6 +111,9 @@ template <int N> struct Refuses {
     Refuses& operator=(const Refuses&) requires(N != 3);
     Refuses& operator=(Refuses&&) requires(N == 4) = delete;
 };
+template <int N> struct RefusesOnlyInt {
+    RefusesOnlyInt& operator=(int) requires(N != 3);
+};
 template <class T> concept assigns = requires(T& a, const T& b) { a = b; };
 template <class T> void refused_assignments() {
     static_assert(__is_assignable(Refuses<sizeof(T)>&, Refuses<sizeof(T)>));
@@ -121,6 +124,8 @@ template <class T> void refused_assignments() {
     static_assert(!assigns<Refuses<sizeof(T) + 2>>);
     static_assert(!__is_assignable(Refuses<sizeof(T) + 3>&, Refuses<sizeof(T) + 3>));
     static_assert(assigns<Refuses<sizeof(T) + 3>>);
+    static_assert(assigns<RefusesOnlyInt<sizeof(T) + 2>>);
+    static_assert(__is_trivially_assignable(RefusesOnlyInt<sizeof(T) + 2>&, RefusesOnlyInt<sizeof(T) + 2>));
 }
 template void refused_assignments<char>();
 

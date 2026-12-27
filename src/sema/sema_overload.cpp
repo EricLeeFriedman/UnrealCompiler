@@ -5545,6 +5545,7 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     // (On the scratch arena: too big for the stack the evaluator's calls nest on. Its arrays
     // are filled as they are counted.)
     Temp temp = temp_begin(&s->scratch);
+    const Candidate* const list = set->list.data;
     Associated& assoc = *push_struct<Associated>(&s->scratch);
     assoc.class_count = 0;
     assoc.scope_count = 0;
@@ -5625,7 +5626,8 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     }
     set->phase = 0;
     set->friend_classes = nullptr;
-    temp_end(temp);
+    // (Not where the list of candidates grew: it is above `temp` then, and lives until the caller is done with the set.)
+    if (set->list.data == list) temp_end(temp);
 }
 
 // The members named `name` of the class `object` is.
@@ -6829,13 +6831,14 @@ static bool declares_refused_assignment(Sema* s, QualType self) {
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || !has_trailing_requires(s, x)) continue;
+        // (One that takes another type, "operator=(int)", leaves the class what it is given.)
         const QualType type = decl_type(s, x, env);
         const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-        if (ft.kind != TypeKind::Function || ft.c == 0) continue;
-        QualType taken = canonical(s, s->type_lists.data[ft.b]);
-        const Type tc = canonical_type(s, taken);
-        if (tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef) taken = canonical(s, tc.a);
-        if ((taken & ~kQualMask) == (canonical(s, self) & ~kQualMask) && trailing_clause_holds(s, x, env) == 0) return true;
+        if (ft.kind != TypeKind::Function || ft.c != 1) continue;
+        const QualType param = s->type_lists.data[ft.b];
+        const Type taken = canonical_type(s, param);
+        const QualType of = taken.kind == TypeKind::LValueRef || taken.kind == TypeKind::RValueRef ? taken.a : param;
+        if ((canonical(s, of) & ~kQualMask) == (canonical(s, self) & ~kQualMask) && trailing_clause_holds(s, x, env) == 0) return true;
     }
     return false;
 }

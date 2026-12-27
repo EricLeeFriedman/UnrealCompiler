@@ -545,7 +545,8 @@ tokens are being read.
 
 `sema_const.cpp` evaluates constant expressions on the parser's syntax tree, with the
 usual arithmetic conversions of x64 Windows (int and long are 32 bits): literals with their
-suffixes, enumerators (an enum without a fixed type is int, as Microsoft's are), const and
+suffixes, enumerators (an enum without a fixed type is int, as Microsoft's are; one in a template
+has the size and sign its values need, as clang gives it), const and
 constexpr variables, `sizeof` and `alignof`, casts, and every arithmetic, bitwise, logical and
 conditional operator. Names are read in an instance: a template parameter is its argument, and
 `A<T>::Value` is looked up in the specialization that `A<T>` is there.
@@ -1124,7 +1125,7 @@ and writes our lines into `sema_type_cases.inc`; the test then requires the same
 
 Sema reports an error only where the program is surely wrong. `sema_report(s, tok, severity,
 code)` adds a `SemaDiag` (token, severity, `DiagCode`) to `Sema::diags`, once for each token and
-code, at most 256. The list is empty, and costs nothing, unless something is reported. The text
+code, at most 256 errors and as many warnings. The list is empty, and costs nothing, unless something is reported. The text
 of a code is our own wording (`sema_diag_text`); the conformance harness compares lines and
 severity, not wording. Where sema cannot tell, it says nothing: a type that depends on a template
 parameter and a template pattern that was never instantiated are not reported, and a name that
@@ -1166,7 +1167,8 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   a class that is not trivially copyable), `-Woverloaded-virtual`, `-Wdivision-by-zero` and `-Wshift-count-overflow`
   (a literal), `-Wstring-plus-int`, `-Wempty-body` (a `;` on the line of the `)`, of a `switch`, of an `if` with no `else`, or
   of a loop that a `{` or a statement set further in follows), and `-Wreturn-type` of a
-  lambda that writes a built-in type or leaves its result to be deduced. A divisor may also be a `const` variable that is 0. Not in templates.
+  lambda that writes a built-in type or leaves its result to be deduced. A divisor may also be a `const` variable that is 0. Not in templates,
+  but for the division and the shift, which are looked at in each instance and only where they can be reached.
 - **Slips and dead code**, not in templates: `-Wunreachable-code` (the statement after a `return`, `break`,
   `continue`, `goto`, `throw`, or an `if` whose two sides do; not one a macro wrote, and as in clang only in the file
   compiled, not in what it includes, so not in a unity file's sources) with `-aggressive` also a dead
@@ -1179,13 +1181,16 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   `-Wundefined-bool-conversion` (`&x`, a function, an array or `this` taken as true or false); `-Wfor-loop-analysis` (a condition
   nothing in the loop changes, a variable stepped in the header and again at the end of the body).
 - Also not in templates: `-Wconstant-conversion` and `-Wliteral-conversion` (a constant that does not fit where it goes),
-  `-Wconstant-logical-operand`, `-Wmissing-field-initializers` and `-Wmissing-braces`, `-Wself-assign-overloaded`,
+  `-Wconstant-logical-operand`, `-Wself-assign-overloaded`,
   `-Wshadow-field-in-constructor-modified` (with `-Wshadow`) and `-Wexceptions` (a handler after its base's, a `throw`
   out of a `noexcept` function).
-- Also not in templates: `-Wint-to-pointer-cast` and `-Wpointer-to-int-cast`, `-Wunknown-attributes` (in `[[ ]]`),
-  `-Wdeprecated-declarations` of a variable of a deprecated class, `-Wcall-to-pure-virtual-from-ctor-dtor`,
+- Also not in templates: `-Wunknown-attributes` (in `[[ ]]`) and `-Wcall-to-pure-virtual-from-ctor-dtor`.
+- In the instances of a source file's function templates too: `-Wint-to-pointer-cast` and `-Wpointer-to-int-cast`,
   `-Wnull-dereference`, `-Wunsequenced` (the two sides of an operator), `-Wxor-used-as-pow`, `-Wshift-count-negative`,
-  `-Wmemset-transposed-args` and `-Wabsolute-value`.
+  `-Wmemset-transposed-args`, `-Wabsolute-value`, `-Wmissing-field-initializers` and `-Wmissing-braces`.
+- **Declarations**: `-Wvexing-parse` (`T x();` in a function, which declares a function), `-Wdefaulted-function-deleted`
+  (`= default` of a copy, move or constructor that a member or base makes deleted), both on with no flag, and
+  `-Wmismatched-tags` (`class X` of what is elsewhere `struct X`; in `-Wall`).
 - Pointers and references to temporaries: `-Wdangling` (on with no flag; an error in Unreal's newest build settings) for
   a pointer or reference left pointing into a temporary: its array member, or what a member function marked
   `[[clang::lifetimebound]]` gives of it (as `*FString`), a pointer made with `new` or captured by a lambda that is kept, what a `[[clang::lifetimebound]]` parameter of a function or constructor keeps (a string view made of a temporary string), what `return` gives of a local through them, and what
@@ -1259,8 +1264,9 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   variable, member or enumerator marked `[[deprecated]]`, `__attribute__((deprecated))` or `__declspec(deprecated)`,
   outside a deprecated function. `#pragma clang diagnostic` / `#pragma GCC diagnostic`
   `push`, `pop`, `ignored` and `warning`, and MSVC's `#pragma warning(push | pop | disable |
-  default : 4996)`, turn it off and on in a region. Members, enumerators and the function a
-  call chooses are covered; types, and a function whose address is taken, are not yet.
+  default : 4996)`, turn it off and on in a region. Members, enumerators, the function a
+  call chooses and a class named in a declaration are covered; an enumeration, and a function whose address is taken,
+  are not yet.
 
 One check is an error rather than a warning, as in clang: a list initializer of a number
 (`T x{e}`, `T x = {e}`, an array's elements) that narrows a variable, parameter or member of a

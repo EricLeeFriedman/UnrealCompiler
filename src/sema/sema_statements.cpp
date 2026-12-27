@@ -2310,22 +2310,32 @@ static void check_member_value(BugWalk* w, u32 field, u32 value) {
 }
 
 // "char c = 300;" and "int x = 3.7;": a constant that is something else in the type it is put in.
+// Whether the constant at `value` has no more bits than the type `to`.
+static bool only_sign_changes(BugWalk* w, u32 value, QualType to) {
+    bool to_signed = false;
+    const u32 size = number_size(w->s, to, &to_signed);
+    Value v = {};
+    Why why = Why::None;
+    return value != 0 && size != 0 && size < 8 && eval_node(w->s, value, w->t->env, &v, &why) && v.bits < (u64{1} << (size * 8));
+}
+
 void check_constant_conversion(BugWalk* w, u32 value, QualType to) {
     Sema* s = w->s;
     const Parser* p = s->p;
     if (!(s->options.warnings_more & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat)) || value == 0) return;
     const u32 node = unparenthesized(p, value);
-    if (node == 0 || !written_here(p, p->nodes.data[node].tok)) return;
+    if (node == 0 || !own_code(p, p->nodes.data[node].tok)) return;
     const Node& chosen = p->nodes.data[node];
     if (chosen.kind == NodeKind::Conditional) {
+        // (Of a condition that is a constant, the arm it takes. Of the other one clang says only that a value that
+        // fits the width changes its sign: what is cut off it keeps to code that can run.)
         const u32 then = p->nodes.data[chosen.first].next;
-        // (Of a condition that is a constant, the arm it takes.)
         const Type condition = value_type(w, chosen.first);
         Value taken = {};
         Why unknown = Why::None;
         const bool known = condition.kind == TypeKind::Builtin && builtin_is_integer(condition.builtin) && eval_node(s, chosen.first, w->t->env, &taken, &unknown);
-        if (then != chosen.last && (!known || taken.bits != 0)) check_constant_conversion(w, then, to);
-        if (then == chosen.last || !known || taken.bits == 0) check_constant_conversion(w, chosen.last, to);
+        if (then != chosen.last && (!known || taken.bits != 0 || only_sign_changes(w, then, to))) check_constant_conversion(w, then, to);
+        if (then == chosen.last || !known || taken.bits == 0 || only_sign_changes(w, chosen.last, to)) check_constant_conversion(w, chosen.last, to);
         return;
     }
     if ((s->options.warnings_more & kMoreLiteralConversion) && chosen.kind == NodeKind::Number && to != 0 && !is_unresolved(s, to)) {
@@ -2428,6 +2438,11 @@ static void check_constant_assigned(BugWalk* w, const Node& n) {
     const Parser* p = s->p;
     if (n.first == 0 || n.last == 0) return;
     if (tok_is(s, n.tok, Tok::Equal)) {
+        if (own_code(p, n.tok)) {
+            const Expr left = body_expr(w->t, n.first);
+            // (Of "(b ? x.a : y.a) = 3" clang says nothing.)
+            if (left.bit_width != 0 && p->nodes.data[unparenthesized(p, n.first)].kind != NodeKind::Conditional) check_bitfield_value(w, left.bit_width - 1u, left.type, n.last, n.tok);
+        }
         if (p->nodes.data[n.last].kind != NodeKind::InitList && value_type(w, n.first).kind == TypeKind::Builtin) check_constant_conversion(w, n.last, body_expr(w->t, n.first).type);
         return;
     }
@@ -2554,9 +2569,50 @@ bool unnamed_bitfield(Sema* s, u32 field) {
     return type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind != TypeKind::Record;
 }
 
+// "B x = {8};" and "B x = {.b = 8};": the constants a list puts into bit-fields.
+static void check_listed_bitfields(BugWalk* w, u32 list, QualType type, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (depth > 8 || list == 0 || type == 0 || is_unresolved(s, type)) return;
+    const Node& n = p->nodes.data[list];
+    if (n.kind != NodeKind::InitList || !own_code(p, n.tok)) return;
+    const Type object = canonical_type(s, type);
+    if (object.kind == TypeKind::Array) {
+        for (u32 item = n.first; item != 0; item = p->nodes.data[item].next) check_listed_bitfields(w, item, object.a, depth + 1);
+        return;
+    }
+    if (object.kind != TypeKind::Record || object.a == 0 || object.a >= p->decls.count || has_bases(s, object.a) || !class_is_aggregate(s, type)) return;
+    u32 field = p->decls.data[object.a].first_child;
+    for (u32 item = n.first; item != 0; item = p->nodes.data[item].next) {
+        const Node& given = p->nodes.data[item];
+        u32 value = item;
+        if (given.kind == NodeKind::Designator) {
+            // (".name = value": the member of that name.)
+            const PpToken name = tok_at(s, given.tok);
+            if (name.kind != Tok::Identifier) return;
+            value = given.last;
+            for (field = p->decls.data[object.a].first_child; field != 0 && (p->decls.data[field].kind != DeclKind::Field || p->decls.data[field].name != name.ident);) field = p->decls.data[field].next;
+        } else {
+            while (field != 0 && (p->decls.data[field].kind != DeclKind::Field || is_static_member(s, field) || unnamed_bitfield(s, field))) field = p->decls.data[field].next;
+        }
+        if (field == 0 || value == 0) return;
+        const QualType member = decl_type(s, field, 0);
+        if (member == 0 || is_unresolved(s, member)) return;
+        if (p->nodes.data[value].kind == NodeKind::InitList) {
+            check_listed_bitfields(w, value, member, depth + 1);
+        } else {
+            const TypeKind kind = canonical_type(s, member).kind;
+            if (kind == TypeKind::Array || kind == TypeKind::Record) return;  // (braces left out: not followed)
+            check_bitfield_member(w, field, value);
+        }
+        field = p->decls.data[field].next;
+    }
+}
+
 void check_listed(BugWalk* w, u32 list, QualType type) {
     Sema* s = w->s;
     const Parser* p = s->p;
+    if (s->options.warnings & (kWarnBitfieldConstant | kWarnSingleBitfieldConstant)) check_listed_bitfields(w, list, type, 0);
     if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingBraces)) || list == 0 || type == 0 || is_unresolved(s, type)) return;
     const Node& n = p->nodes.data[list];
     if (n.kind != NodeKind::InitList || n.first == 0 || !written_here(p, n.tok)) return;
@@ -3624,7 +3680,6 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
             if (tok_is(s, n.tok, Tok::Equal) && n.first != 0 && written_here(p, n.tok)) {
                 const Expr left = body_expr(w->t, n.first);
                 // (Of "(b ? x.a : y.a) = 3" clang says nothing.)
-                if (left.bit_width != 0 && p->nodes.data[unparenthesized(p, n.first)].kind != NodeKind::Conditional) check_bitfield_value(w, left.bit_width - 1u, left.type, n.last, n.tok);
                 const NodeKind to = p->nodes.data[n.first].kind;
                 if ((to == NodeKind::Name || to == NodeKind::Member || to == NodeKind::Subscript || to == NodeKind::Unary) && left.type != 0 && !is_unresolved(s, left.type) && canonical_type(s, left.type).kind == TypeKind::Pointer) check_dangling(w, n.last, left.type);
             }
@@ -4046,7 +4101,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
             check_constant_assigned(w, n);
             break;
         case NodeKind::CStyleCast: case NodeKind::NamedCast: check_pointer_cast(w, node); break;
-        case NodeKind::Call: check_library_call(w, node); if (w->t->body_inst != 0) check_listed_arguments(w, node); break;
+        case NodeKind::Call: check_library_call(w, node); if (w->t->body_inst != 0) { check_listed_arguments(w, node); check_converted_arguments(w, node); } break;
         default: break;
     }
     const bool branches = has_branches(w->s, n);
@@ -4157,6 +4212,12 @@ void check_initializer_moves(Sema* s, u32 decl) {
         if (arithmetic && !decl_is_dependent(s, decl) && !pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) {
             body_begin_variable(s, &t, decl);
             instance_walk(&w, d.init, 0);
+        }
+        // (And for a constant that its type does not hold.)
+        if ((s->options.warnings_more & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat)) && !decl_is_dependent(s, decl) && !pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) {
+            body_begin_variable(s, &t, decl);
+            const QualType type = decl_type(s, decl, 0);
+            if (type != 0 && !is_unresolved(s, type)) check_constant_conversion(&w, d.init, type);
         }
         return;
     }

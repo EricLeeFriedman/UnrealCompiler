@@ -13,3 +13,18 @@ namespace ok_inst_after { template<class T> struct A {}; template<> struct A<int
 namespace ok_base_other { template<class T> struct A {}; struct B : A<char> {}; template<> struct A<int> {}; struct C : A<int> {}; }
 namespace ok_crtp { template<class T> struct A {}; template<class T> struct W {}; struct B : W<A<int>> {}; template<> struct A<int> {}; }
 namespace ok_extern_inst { template<class T> struct A {}; extern template struct A<int>; template struct A<int>; }
+namespace x_sizeof { template<class T> struct A {}; int n = sizeof(A<int>); template<> struct A<int> {}; } // error
+namespace x_member_v { template<class T> struct A { static const int v = 1; }; int n = A<int>::v; template<> struct A<int> { static const int v = 2; }; } // error
+namespace x_static_call { template<class T> struct A { static void f(); }; void g() { A<int>::f(); } template<> struct A<int> { static void f(); }; } // error
+namespace x_member_call_ref { template<class T> struct A { void f() {} }; void g(A<int>& a) { a.f(); } template<> struct A<int> { void f() {} }; } // error
+namespace x_member_call_ptr { template<class T> struct A { int v; }; int g(A<int>* a) { return a->v; } template<> struct A<int> { int v; }; } // error
+namespace x_new { template<class T> struct A {}; void g() { new A<int>; } template<> struct A<int> {}; } // error
+namespace x_temp { template<class T> struct A {}; void g() { A<int>(); } template<> struct A<int> {}; } // error
+namespace x_ok_in_template { template<class T> struct A { static const int v = 1; }; template<class T> int f() { return A<T>::v; } template<> struct A<int> { static const int v = 2; }; int n = f<int>(); }
+namespace x_ok_spec_first { template<class T> struct A { static const int v = 1; void f(); }; template<> struct A<int> { static const int v = 2; void f() {} }; int n = A<int>::v + sizeof(A<int>); void g(A<int>& a) { a.f(); } }
+namespace x_ok_other { template<class T> struct A { static const int v = 1; }; int n = A<char>::v; template<> struct A<int> {}; }
+namespace x_ok_ptr_only { template<class T> struct A {}; A<int>* p; int n = sizeof(A<int>*); void g(A<int>* q) { p = q; } template<> struct A<int> {}; }
+namespace x_ok_partial { template<class T> struct A { static const int v = 1; }; int n = A<int>::v; template<class T> struct A<T*> {}; }
+namespace x_ok_dependent { template<class T> struct A { static const int v = 1; }; template<class T> struct B { int f() { return A<T>::v + A<int>::v; } }; }
+namespace x_ok_member_spec { template<class T> struct A { static const int v; void f() {} }; template<> const int A<int>::v = 1; int n = A<int>::v; }
+namespace x_ok_template_uses_later { template<class T> struct A { static const int v = 1; }; template<class T> struct B { int x = A<T>::v; }; template<> struct A<int> { static const int v = 2; }; B<int> b; }

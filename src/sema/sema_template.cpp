@@ -8688,6 +8688,12 @@ u32 sema_friend_template_definition(Sema* s, u32 fn, u32 inst, u32* out) {
     return 0;
 }
 
+// Whether the template of instance `inst` has any specialization.
+bool template_has_specializations(Sema* s, u32 inst) {
+    const TemplateInfo* ti = info_or_null(s, s->insts.data[inst].tmpl);
+    return ti != nullptr && ti->first_spec != 0;
+}
+
 // The explicit specialization ("template <> struct A<int>") that declares an instance, or 0:
 // clang prints such an instance's arguments the way that declaration writes them.
 u32 explicit_specialization_of(Sema* s, u32 inst) {

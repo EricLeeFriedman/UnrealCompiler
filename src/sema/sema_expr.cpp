@@ -5644,7 +5644,22 @@ static bool super_member(Typer* t, u32 ident, u32* decl, u32* inst) {
     return true;
 }
 
+static bool specialized_after(Sema* s, u32 inst, u32 used);
+
+// The same of a member named in code that is in no template, "A<int>::v" and "a.f()": its class's instance was made there.
+static void report_member_before_specialization(Typer* t, u32 inst, u32 tok) {
+    if (inst != 0 && !t->s->p->lang_c && !t->in_template && t->body_inst == 0 && t->env.inst == 0) specialized_after(t->s, inst, tok);
+}
+
+static bool resolve_name_of(Typer* t, const Node& n, u32* decl, u32* inst);
+
 bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
+    if (!resolve_name_of(t, n, decl, inst)) return false;
+    report_member_before_specialization(t, *inst, n.tok);
+    return true;
+}
+
+static bool resolve_name_of(Typer* t, const Node& n, u32* decl, u32* inst) {
     Sema* s = t->s;
     // A qualified name is looked up in what its qualifier names, whether or not the parser
     // found a declaration: through a typedef of a class ("FMath::Max") it finds none.
@@ -8308,7 +8323,15 @@ static void report_member_of_non_class(Typer* t, const Node& n, u32 depth) {
     }
 }
 
+static bool member_decl_of(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* category, u32 depth, u32* written_less);
+
 bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* category, u32 depth, u32* written_less = nullptr) {
+    if (!member_decl_of(t, n, decl, inst, quals, category, depth, written_less)) return false;
+    report_member_before_specialization(t, *inst, n.tok);
+    return true;
+}
+
+static bool member_decl_of(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* category, u32 depth, u32* written_less) {
     Sema* s = t->s;
     const PpToken& name = tok_at(s, n.tok);
     if (n.first == 0) return false;
@@ -13867,7 +13890,10 @@ static void require_complete(Typer* t, QualType type, u32 tok, DiagCode code) {
     if (tok == 0 || !checked_here(t) || type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return;
     if (never_defined_class(s, type)) sema_report(s, tok, DiagSeverity::Error, code);
     const Type c = canonical_type(s, type);
-    if (c.d != 0) needs_whole(s, c.a, c.d);
+    if (c.d != 0) {
+        needs_whole(s, c.a, c.d);
+        report_member_before_specialization(t, c.d, tok);
+    }
 }
 
 
@@ -17035,7 +17061,8 @@ static void check_constexpr_import(Sema* s, u32 decl) {
 // "A<int> a; template <> struct A<int> {};": instance `inst`, made for what stands at token `used`, was made before the
 // specialization of it was declared.
 static bool specialized_after(Sema* s, u32 inst, u32 used) {
-    const u32 written = inst != 0 ? explicit_specialization_of(s, inst) : 0;
+    // (Most templates have no specialization: nothing more is asked of them.)
+    const u32 written = inst != 0 && template_has_specializations(s, inst) ? explicit_specialization_of(s, inst) : 0;
     if (written == 0 || s->p->decls.data[written].tok <= used || (s->p->decls.data[written].reserved & kClassInstantiation)) return false;
     sema_report(s, s->p->decls.data[written].tok, DiagSeverity::Error, DiagCode::SpecializedAfterUse);
     return true;
@@ -21506,7 +21533,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 if (of != 0 && !is_unresolved(s, of) && typed_for_code(t)) {
                     const Type measured = canonical_type(s, of);
                     report_ambiguous_class(s, measured, n.tok);
-                    if (measured.kind == TypeKind::Record && measured.d != 0) needs_whole(s, measured.a, measured.d);
+                    if (measured.kind == TypeKind::Record && measured.d != 0) {
+                        needs_whole(s, measured.a, measured.d);
+                        report_member_before_specialization(t, measured.d, n.tok);
+                    }
                 }
                 const bool no_size = !p->lang_c && type_has_no_size(s, of, n.kind == NodeKind::Alignof);
                 if (no_size && as_written(t) && !never_defined_class(s, of)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);

@@ -1,0 +1,77 @@
+// "__func__" and "__PRETTY_FUNCTION__" in operators, conversion functions and members of classes inside functions and lambdas.
+static int total = 0;
+static void add(const char *s) {
+    unsigned h = 0;
+    while (*s) h = h * 31 + static_cast<unsigned char>(*s++);
+    total = total * 7 + static_cast<int>(h % 100000);
+}
+#define P add(__func__); add(__FUNCTION__)
+#define Q add(__PRETTY_FUNCTION__)
+struct S {
+    operator bool() { add(__func__); return true; }
+    void g(int, char) {
+        struct L {
+            void f() { Q; }
+            struct N {
+                operator long() { Q; return 1; }
+            };
+        };
+        L{}.f();
+        long x = L::N{};
+        total += static_cast<int>(x);
+    }
+};
+template <class T> struct C {
+    operator T *() { add(__func__); return nullptr; }
+};
+static int h(double) {
+    auto a = [](int x) {
+        auto b = [x] {
+            struct L {
+                void f() const { Q; }
+            };
+            L{}.f();
+        };
+        b();
+        struct K {
+            K() { Q; }
+            ~K() { Q; }
+        } k;
+    };
+    a(1);
+    struct B {
+        static void z(const char * = "") { Q; }
+    };
+    B::z();
+    return 0;
+}
+int run() {
+    {
+        struct M {
+            operator int() { P; Q; return 1; }
+            operator const char *() { P; Q; return "x"; }
+            void operator delete(void *) { P; Q; }
+            void *operator new(unsigned long long) { P; Q; static char b[64]; return b; }
+            M() { P; Q; }
+            ~M() { P; Q; }
+            void f(int) const { P; Q; }
+            static int s() { P; Q; return 0; }
+            int operator+(int x) { P; Q; return x; }
+            int operator[](int x) { P; Q; return x; }
+        };
+        M m;
+        int i = m;
+        const char *c = m;
+        m.f(1);
+        M::s();
+        total += m + 1 + m[2];
+        M *p = new M;
+        delete p;
+    }
+    S s;
+    if (s) s.g(1, 'c');
+    C<int> ci;
+    int *ip = ci;
+    h(2.0);
+    return total;
+}

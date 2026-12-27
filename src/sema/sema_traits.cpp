@@ -4373,6 +4373,13 @@ bool part_refuses_special(Sema* s, QualType type, u32 what) {
     }
     if (c.kind != TypeKind::Record) return assigns && constant;
     const QualType element = canonical(s, type);
+    // (Asked of every member of each constructor written "= default": a class whose destructor is not deleted, its own or for
+    // what it holds, is not asked the long way.)
+    if (what == 4) {
+        u32 facts = 0;
+        Why unused = Why::None;
+        if (!class_facts(s, c.a, c.d, &facts, &unused, 0) || !(facts & kClassDeletedDtor)) return false;
+    }
     QualType types[2] = {element, 0};
     Trait trait = Trait::IsDestructible;
     if (assigns) {

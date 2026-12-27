@@ -33248,16 +33248,30 @@ static void check_mismatched_tags(Sema* s) {
         u32 last;    // ... and of that of the one before, of those ahead of the body
         u32 before;  // how those ahead of the body are written: 1 "struct", 2 "class"
     };
+    // Most classes are written one way alone: only one written both ways is looked into (bit 1 of `ways` "struct", 2 "class").
+    HashMap<u32, u32> ways = {};
+    ways.init(&s->scratch, 64);
+    for (const TagUse& use : p->tag_uses) {
+        if (use.decl == 0 || use.decl >= p->decls.count || use.tok >= p->toks.count) continue;
+        bool added = false;
+        u32* written = ways.find_or_add(tagged_class(p, use.decl), 0, &added);
+        *written |= written_struct(p, use.tok) ? 1u : 2u;
+        // (A body that is not listed, one in a precompiled header.)
+        if (p->decls.data[use.decl].flags & kDeclDefinition) {
+            const DeclSyntax* syntax = syntax_or_null(s, use.decl);
+            if (syntax != nullptr) *written |= written_struct(p, syntax->spec_first) ? 1u : 2u;
+        }
+    }
     HashMap<u32, Seen> classes = {};
     classes.init(&s->scratch, 64);
     for (const TagUse& use : p->tag_uses) {
         bool added = false;
-        if (use.defines != 1 || !tag_counts(p, use)) continue;
+        if (use.defines != 1 || use.decl >= p->decls.count || use.decl == 0 || *ways.find(tagged_class(p, use.decl)) != 3 || !tag_counts(p, use)) continue;
         Seen* seen = classes.find_or_add(tagged_class(p, use.decl), Seen{}, &added);
         if (seen->body == 0) seen->body = use.tok + 1;
     }
     for (const TagUse& use : p->tag_uses) {
-        if (!tag_counts(p, use)) continue;
+        if (use.decl == 0 || use.decl >= p->decls.count || use.tok >= p->toks.count || *ways.find(tagged_class(p, use.decl)) != 3 || !tag_counts(p, use)) continue;
         bool added = false;
         Seen* seen = classes.find_or_add(tagged_class(p, use.decl), Seen{}, &added);
         const bool is_struct = written_struct(p, use.tok);
@@ -33284,9 +33298,20 @@ static void check_mismatched_tags(Sema* s) {
     temp_end(temp);
 }
 
+// part_refuses_special, asked once of each type: many classes hold the same ones. (In `asked`: 1 no, 2 yes.)
+static bool part_refuses_once(Sema* s, HashMap<u64, u32>* asked, QualType type, u32 what) {
+    const u64 key = (u64{type} << 3) | what;
+    const u32* known = asked->find(key);
+    if (known != nullptr) return *known == 2;
+    const bool refuses = part_refuses_special(s, type, what);
+    bool added = false;
+    asked->find_or_add(key, refuses ? 2u : 1u, &added);
+    return refuses;
+}
+
 // -Wdefaulted-function-deleted: a special member written "= default" in its class that is deleted all the same. (Of a class that
 // is no template and no union.)
-static void check_defaulted_deleted(Sema* s, u32 decl) {
+static void check_defaulted_deleted(Sema* s, HashMap<u64, u32>* asked, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (d.kind != DeclKind::Function || (d.flags & (kDeclFriend | kDeclTemplated | kDeclSpecialization)) || d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return;
@@ -33335,8 +33360,8 @@ static void check_defaulted_deleted(Sema* s, u32 decl) {
     }
     for (u32 i = 0; i < parts.count && !deleted; ++i) {
         // (A constructor is deleted too where what it has made cannot be ended.)
-        deleted = makes ? parts.data[i] != 0 && !is_unresolved(s, parts.data[i]) && canonical_type(s, parts.data[i]).kind == TypeKind::Record && part_refuses_special(s, parts.data[i], 4)
-                        : part_refuses_special(s, parts.data[i], what);
+        deleted = makes ? parts.data[i] != 0 && !is_unresolved(s, parts.data[i]) && canonical_type(s, parts.data[i]).kind == TypeKind::Record && part_refuses_once(s, asked, parts.data[i], 4)
+                        : part_refuses_once(s, asked, parts.data[i], what);
     }
     // (A base's private constructor is its friend's to call, and which classes those are is not all told: nothing is said.)
     for (u32 i = 0; makes && deleted && i < base_parts; ++i) deleted = !has_hidden_special(s, parts.data[i], 0);
@@ -33367,7 +33392,9 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     }
     if (s->options.warnings_more & kMoreMismatchedTags) check_mismatched_tags(s);
     if (s->options.warnings_more & kMoreDefaultedDeleted) {
-        for (u32 decl : checked.decls) check_defaulted_deleted(s, decl);
+        HashMap<u64, u32> asked = {};
+        asked.init(arena, 64);
+        for (u32 decl : checked.decls) check_defaulted_deleted(s, &asked, decl);
     }
     if (s->options.warnings_more & kMoreUnknownAttributes) {
         for (u32 k = 0; k < p->unknown_attribute_count; ++k) {

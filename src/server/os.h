@@ -1,4 +1,4 @@
-// Platform layer for the driver shim and ucc-build.
+// Platform layer for the driver shim and jcc-build.
 //
 // Windows is the product. The POSIX version exists so the same logic runs end to end in tests on
 // Linux. Nothing here allocates from the heap; variable-size results go in an Arena.
@@ -7,7 +7,7 @@
 #include "base/arena.h"
 #include "base/core.h"
 
-namespace uc::ucc {
+namespace uc::jcc {
 
 #ifdef _WIN32
 using os_char = wchar_t;
@@ -145,4 +145,4 @@ UC_ASSERT_PLAIN_DATA(OsTime);
 UC_ASSERT_PLAIN_DATA(RunOptions);
 UC_ASSERT_PLAIN_DATA(RunResult);
 
-}  // namespace uc::ucc
+}  // namespace uc::jcc

@@ -1,11 +1,11 @@
 """Tests for profile_build.py, and through it for the phase records of our frontend's compiles
-(UCC_PROFILE, cc_compile.cpp) and ucc-build --profile.
+(JCC_PROFILE, cc_compile.cpp) and jcc-build --profile.
 
 The pure tests run anywhere:
     python -m unittest discover -s tools/profile
 
-The end-to-end test needs the built shim and ucc-build (build.py test passes them in UCC_TEST_SHIM
-and UCC_TEST_BUILD) and a real LLVM: clang-cl and clang from UCC_TEST_LLVM_BIN, or else
+The end-to-end test needs the built shim and jcc-build (build.py test passes them in JCC_TEST_SHIM
+and JCC_TEST_BUILD) and a real LLVM: clang-cl and clang from JCC_TEST_LLVM_BIN, or else
 C:\\Program Files\\LLVM\\bin on Windows and clang on the PATH elsewhere. Without them it is skipped.
 """
 from __future__ import annotations
@@ -37,7 +37,7 @@ def record(stage="whole", **phases):
 
 
 def report():
-    """A ucc-build report of four actions: two compiles of ours, one that fell back, a link."""
+    """A jcc-build report of four actions: two compiles of ours, one that fell back, a link."""
     return {
         "run": {"jobs": 2, "succeeded": 4, "failed": 0, "skipped": 0, "wall_ms": 1000, "cpu_ms": 1700},
         "groups": [{"index": 1, "label": "Core"}],
@@ -97,7 +97,7 @@ class PhaseTests(unittest.TestCase):
         r = report()
         for a in r["action_list"]:
             a.pop("profile", None)
-        out = Path(tempfile.mkdtemp(prefix="ucc-prof-"))
+        out = Path(tempfile.mkdtemp(prefix="jcc-prof-"))
         try:
             (out / "r.json").write_text(json.dumps(r), encoding="utf-8")
             with redirect_stdout(io.StringIO()):
@@ -150,9 +150,9 @@ clang 1235/1235 100.1:     250000 cpu-clock:
 \t    55aa02 llvm::codegen+0x10 (/usr/bin/clang)
 \t    55aa03 main+0x5 (/usr/bin/clang)
 
-ucc-shim 99/99 100.2:     250000 cpu-clock:
-\t    1000 uc::sema_resolve+0x1 (/b/ucc-shim)
-\t    2000 [unknown] (/b/ucc-shim)
+jcc-shim 99/99 100.2:     250000 cpu-clock:
+\t    1000 uc::sema_resolve+0x1 (/b/jcc-shim)
+\t    2000 [unknown] (/b/jcc-shim)
 
 """
 
@@ -163,9 +163,9 @@ Stack, 1000, 77, 1, 0x1, clang.exe!llvm::Combine
 Stack, 1000, 77, 2, 0x2, clang.exe!main
 SampledProfile,  1001, explorer.exe (8), 5, 0x1, 0, explorer.exe!x, explorer.exe!y, 1, Unbatched
 Stack, 1001, 5, 1, 0x1, explorer.exe!y
-SampledProfile,  1002, ucc.exe (99), 12, 0x1, 1, ucc.exe!start, ucc.exe!uc::parse, 1, Unbatched
-Stack, 1002, 12, 1, 0x1, ucc.exe!uc::parse
-Stack, 1002, 12, 2, 0x1, ucc.exe!main
+SampledProfile,  1002, jcc.exe (99), 12, 0x1, 1, jcc.exe!start, jcc.exe!uc::parse, 1, Unbatched
+Stack, 1002, 12, 1, 0x1, jcc.exe!uc::parse
+Stack, 1002, 12, 2, 0x1, jcc.exe!main
 """
 
 
@@ -173,7 +173,7 @@ class SampleTests(unittest.TestCase):
     def test_perf_script_folds_by_process(self):
         folded = pb.fold_perf_script(PERF_SCRIPT)
         self.assertEqual(folded["clang;main;llvm::codegen;llvm::SelectionDAG::Combine"], 2)
-        self.assertEqual(folded["ucc-shim;[ucc-shim];uc::sema_resolve"], 1)
+        self.assertEqual(folded["jcc-shim;[jcc-shim];uc::sema_resolve"], 1)
         self.assertEqual(pb.fold_perf_script(iter(PERF_SCRIPT.splitlines(keepends=True))), folded)
         hot = pb.hot_functions(folded, 5)
         self.assertEqual((hot[0]["process"], hot[0]["function"], hot[0]["self_samples"]), ("clang", "llvm::SelectionDAG::Combine", 2))
@@ -181,7 +181,7 @@ class SampleTests(unittest.TestCase):
 
     def test_xperf_dump_keeps_the_builds_processes(self):
         folded = pb.fold_xperf_dump(XPERF_DUMP, pb.DEFAULT_PROCESSES)
-        self.assertEqual(folded, {"clang;clang.exe!main;clang.exe!llvm::Combine": 1, "ucc;ucc.exe!main;ucc.exe!uc::parse": 1})
+        self.assertEqual(folded, {"clang;clang.exe!main;clang.exe!llvm::Combine": 1, "jcc;jcc.exe!main;jcc.exe!uc::parse": 1})
         # Read a line at a time, as from a file of tens of GB.
         self.assertEqual(pb.fold_xperf_dump(iter(XPERF_DUMP.splitlines(keepends=True)), pb.DEFAULT_PROCESSES), folded)
 
@@ -207,7 +207,7 @@ class SampleTests(unittest.TestCase):
         self.assertIn("llvm::SelectionDAG::Combine (2 samples, 66.67%)", svg)
 
     def test_profile_with_samples(self):
-        out = Path(tempfile.mkdtemp(prefix="ucc-prof-"))
+        out = Path(tempfile.mkdtemp(prefix="jcc-prof-"))
         try:
             (out / "perf.txt").write_text(PERF_SCRIPT, encoding="utf-8")
             (out / "r.json").write_text(json.dumps(report()), encoding="utf-8")
@@ -221,15 +221,15 @@ class SampleTests(unittest.TestCase):
             shutil.rmtree(out, ignore_errors=True)
 
     def test_profile_options_go_after_the_subcommand(self):
-        self.assertEqual(pb.with_profile_options(["ucc-build", "ubt", "--jobs", "4", "--", "UBT", "run"], Path("r.json")),
-                         ["ucc-build", "ubt", "--profile", "--report", "r.json", "--jobs", "4", "--", "UBT", "run"])
+        self.assertEqual(pb.with_profile_options(["jcc-build", "ubt", "--jobs", "4", "--", "UBT", "run"], Path("r.json")),
+                         ["jcc-build", "ubt", "--profile", "--report", "r.json", "--jobs", "4", "--", "UBT", "run"])
         with self.assertRaises(SystemExit):
             pb.with_profile_options(["make", "all"], Path("r.json"))
 
 
 def find_llvm():
     """(clang-cl, clang) of a real LLVM, or None."""
-    given = os.environ.get("UCC_TEST_LLVM_BIN")
+    given = os.environ.get("JCC_TEST_LLVM_BIN")
     if given:
         return str(Path(given) / f"clang-cl{EXE}"), str(Path(given) / f"clang{EXE}")
     if WINDOWS:
@@ -244,13 +244,13 @@ def find_llvm():
 LLVM = find_llvm()
 
 
-@unittest.skipUnless(os.environ.get("UCC_TEST_SHIM") and os.environ.get("UCC_TEST_BUILD") and LLVM,
-                     "needs the built shim and ucc-build (run via build.py test) and a real clang-cl and clang")
+@unittest.skipUnless(os.environ.get("JCC_TEST_SHIM") and os.environ.get("JCC_TEST_BUILD") and LLVM,
+                     "needs the built shim and jcc-build (run via build.py test) and a real clang-cl and clang")
 class EndToEndTests(unittest.TestCase):
     def test_a_profiled_build(self):
-        """ucc-build --profile through the shim's frontend route: every compile of ours records its
+        """jcc-build --profile through the shim's frontend route: every compile of ours records its
         phases, the one that falls back says why, and the profile ranks them."""
-        root = Path(tempfile.mkdtemp(prefix="ucc-prof-")).resolve()
+        root = Path(tempfile.mkdtemp(prefix="jcc-prof-")).resolve()
         try:
             clang_cl, clang = LLVM
             if not WINDOWS:
@@ -262,8 +262,8 @@ class EndToEndTests(unittest.TestCase):
             bin_dir = root / "toolchain" / "bin"
             bin_dir.mkdir(parents=True)
             shim = bin_dir / f"clang-cl{EXE}"
-            shutil.copy2(os.environ["UCC_TEST_SHIM"], shim)
-            (bin_dir / "ucc.cfg").write_text(f"real_compiler = {clang_cl}\nclang = {clang}\nfrontend = 1\n", encoding="utf-8")
+            shutil.copy2(os.environ["JCC_TEST_SHIM"], shim)
+            (bin_dir / "jcc.cfg").write_text(f"real_compiler = {clang_cl}\nclang = {clang}\nfrontend = 1\n", encoding="utf-8")
             src, out = root / "src", root / "out" / "Things"
             src.mkdir()
             out.mkdir(parents=True)
@@ -277,16 +277,16 @@ class EndToEndTests(unittest.TestCase):
                 actions.append({"Id": i + 1, "Type": "Compile", "CommandPath": str(shim), "CommandArguments": f'@"{src / (name + ".rsp")}"',
                                 "WorkingDirectory": str(src), "ProducedItems": [str(out / f"{name}.obj")], "StatusDescription": name})
             # A record an earlier run left must not be taken for this one's.
-            (out / "a.cpp.obj.ucc.prof").write_text('{"v":1,"stage":"whole","exit":0,"total_us":999999999,"llvm_us":999999999}\n')
+            (out / "a.cpp.obj.jcc.prof").write_text('{"v":1,"stage":"whole","exit":0,"total_us":999999999,"llvm_us":999999999}\n')
             actions_file = root / "actions.json"
             actions_file.write_text(json.dumps({"Actions": actions}), encoding="utf-8")
             buf = io.StringIO()
             with redirect_stdout(buf):
-                code = pb.main(["run", "--out", str(root / "prof"), "--", os.environ["UCC_TEST_BUILD"], "run", "--jobs", "2",
+                code = pb.main(["run", "--out", str(root / "prof"), "--", os.environ["JCC_TEST_BUILD"], "run", "--jobs", "2",
                                 str(actions_file)])
             self.assertEqual(code, 1, buf.getvalue())  # bad.cpp fails in clang-cl too
-            self.assertFalse(list(out.glob("*.ucc.prof")), "ucc-build deletes the records it gathered")
-            report = json.loads((root / "prof" / "ucc-build-report.json").read_text())
+            self.assertFalse(list(out.glob("*.jcc.prof")), "jcc-build deletes the records it gathered")
+            report = json.loads((root / "prof" / "jcc-build-report.json").read_text())
             by_status = {a["status"]: a for a in report["action_list"]}
             a_records = by_status["a.cpp"]["profile"]
             self.assertEqual(sorted(r["stage"] for r in a_records), ["route", "whole"])

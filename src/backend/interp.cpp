@@ -163,12 +163,12 @@ u16 callee_kind_of(Str name) {
     return found;
 }
 
-// The program asked for what the interpreter does not have. (121 is ucc-objrun's "unsupported".)
+// The program asked for what the interpreter does not have. (121 is jcc-objrun's "unsupported".)
 [[noreturn]] void unsupported(const char* format, ...) {
     va_list args;  // plain-data-ok: va_start fills it
     va_start(args, format);
     fflush(stdout);
-    fprintf(stderr, "ucc-objrun: the interpreter does not do this: ");
+    fprintf(stderr, "jcc-objrun: the interpreter does not do this: ");
     vfprintf(stderr, format, args);
     fputc('\n', stderr);
     fflush(stderr);
@@ -1516,7 +1516,7 @@ inline u64 push_slot(u64 size, u64 align) {
     u64 top = g.slot_top;
     if (size > top - g.slot_low) [[unlikely]] {
         fflush(stdout);
-        fprintf(stderr, "ucc-objrun: the interpreted program's stack slots take more than %llu GB\n", static_cast<unsigned long long>(SLOT_STACK_SIZE >> 30));
+        fprintf(stderr, "jcc-objrun: the interpreted program's stack slots take more than %llu GB\n", static_cast<unsigned long long>(SLOT_STACK_SIZE >> 30));
         _exit(121);
     }
     top = (top - size) & ~(align - 1);
@@ -1524,7 +1524,7 @@ inline u64 push_slot(u64 size, u64 align) {
         u64 from = max_of(top & ~(SLOT_COMMIT_CHUNK - 1), g.slot_low);
         if (top < g.slot_low || !os_commit(reinterpret_cast<void*>(from), g.slot_committed - from)) {
             fflush(stdout);
-            fprintf(stderr, "ucc-objrun: no memory for the interpreted program's stack slots\n");
+            fprintf(stderr, "jcc-objrun: no memory for the interpreted program's stack slots\n");
             _exit(121);
         }
         g.slot_committed = from;

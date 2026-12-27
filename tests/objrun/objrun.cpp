@@ -1,6 +1,6 @@
 // Test tool: loads Windows x64 COFF objects on Linux x86-64 and runs them.
 //
-//   ucc-objrun [--entry <symbol>] <a.obj> [<b.obj> ...] [-- <program arguments>]
+//   jcc-objrun [--entry <symbol>] <a.obj> [<b.obj> ...] [-- <program arguments>]
 //
 // A file that is not an object is read as a module of LLVM IR text and run by the backend's
 // interpreter (src/backend/interp.h), in the same program as the objects: its variables are placed
@@ -19,7 +19,7 @@
 //
 // Exit status 120: the objects could not be loaded (a malformed object, an undefined or twice
 // defined symbol, a relocation we do not apply); 121: the program needed what the stand-in runtime
-// does not have, or threw an exception nothing caught. Our own messages go to stderr and start with "ucc-objrun:". A
+// does not have, or threw an exception nothing caught. Our own messages go to stderr and start with "jcc-objrun:". A
 // program that faults has the function it was in named there, and then dies by the same signal.
 //
 // C++ and structured exceptions unwind through the objects' .pdata and .xdata (objrun_unwind.cpp).
@@ -33,7 +33,7 @@
 #if !UC_OBJRUN_SUPPORTED
 
 int main() {
-    fprintf(stderr, "ucc-objrun: runs on Linux x86-64 only (elsewhere, link the objects and run the program)\n");
+    fprintf(stderr, "jcc-objrun: runs on Linux x86-64 only (elsewhere, link the objects and run the program)\n");
     return uc::OBJRUN_REFUSED;
 }
 
@@ -181,7 +181,7 @@ u64 read64(const u8* p) { u64 v; memcpy(&v, p, 8); return v; }  // plain-data-ok
 
 #define REFUSE(...)                              \
     do {                                         \
-        fprintf(stderr, "ucc-objrun: " __VA_ARGS__); \
+        fprintf(stderr, "jcc-objrun: " __VA_ARGS__); \
         fputc('\n', stderr);                     \
         fflush(stderr);                          \
         refuse();                                \
@@ -368,7 +368,7 @@ void define_symbols(u32 object_index) {
                 continue;
             }
         } else if (defined) {
-            fprintf(stderr, "ucc-objrun: defined twice: ");
+            fprintf(stderr, "jcc-objrun: defined twice: ");
             print_name(s.name);
             fprintf(stderr, " (%s and %s)\n", g.objects[g.sections[global->section].object].path, o->path);
             g.errors++;
@@ -511,7 +511,7 @@ void relocate(const Section* section) {
         if (!ok) {
             Symbol s = read_symbol(o, symbol);
             if (g.errors < 50) {
-                fprintf(stderr, "ucc-objrun: undefined symbol: ");
+                fprintf(stderr, "jcc-objrun: undefined symbol: ");
                 print_name(s.name);
                 fprintf(stderr, " (%s)\n", o->path);
             }
@@ -621,7 +621,7 @@ void ir_define(IrModule* ir, u32 symbol, u64 address) {
     bool only_one = s.linkage == be::L_EXTERNAL && !s.comdat;
     if (global->kind == GLOBAL_PLACED || (global->kind == GLOBAL_SECTION && g.sections[global->section].live)) {
         if (only_one && (global->kind == GLOBAL_SECTION || global->weak_symbol == ~0u)) {
-            fprintf(stderr, "ucc-objrun: defined twice: ");
+            fprintf(stderr, "jcc-objrun: defined twice: ");
             print_name(global->name);
             fprintf(stderr, " (%s)\n", ir->path);
             g.errors++;
@@ -680,7 +680,7 @@ u64 ir_resolve(be::InterpModule* im, u32 symbol) {
     if (!ok) {
         if (s.linkage == be::L_EXTERN_WEAK) return 0;
         fflush(stdout);
-        fprintf(stderr, "ucc-objrun: undefined symbol: ");
+        fprintf(stderr, "jcc-objrun: undefined symbol: ");
         print_name(name);
         fprintf(stderr, " (%s)\n", im->path);
         fflush(stderr);
@@ -819,12 +819,12 @@ void fault_unhandled(int signal_number, u64 rip, u64 address) {
     if (signal_number == SIGSEGV || signal_number == SIGBUS) {
         u64 image = reinterpret_cast<u64>(g.image);
         if (address >= image && address < image + g.image_size) {
-            n = snprintf(line, sizeof(line), "ucc-objrun: %s in %s, touching the image at +0x%llx\n", name, where, static_cast<unsigned long long>(address - image));
+            n = snprintf(line, sizeof(line), "jcc-objrun: %s in %s, touching the image at +0x%llx\n", name, where, static_cast<unsigned long long>(address - image));
         } else {
-            n = snprintf(line, sizeof(line), "ucc-objrun: %s in %s, touching %s\n", name, where, address < 4096 ? "a null pointer" : "memory outside the image");
+            n = snprintf(line, sizeof(line), "jcc-objrun: %s in %s, touching %s\n", name, where, address < 4096 ? "a null pointer" : "memory outside the image");
         }
     } else {
-        n = snprintf(line, sizeof(line), "ucc-objrun: %s in %s\n", name, where);
+        n = snprintf(line, sizeof(line), "jcc-objrun: %s in %s\n", name, where);
     }
     fflush(stdout);
     if (n > 0 && write(2, line, static_cast<u64>(n)) < 0) n = 0;
@@ -916,10 +916,10 @@ int main(int argc, char** argv, char** envp) {
     int end_of_objects = first_object;
     while (end_of_objects < argc && strcmp(argv[end_of_objects], "--") != 0) end_of_objects++;
     if (end_of_objects == first_object) {
-        fprintf(stderr, "usage: ucc-objrun [--entry <symbol>] <a.obj> [<b.obj> ...] [-- <program arguments>]\n");
+        fprintf(stderr, "usage: jcc-objrun [--entry <symbol>] <a.obj> [<b.obj> ...] [-- <program arguments>]\n");
         return OBJRUN_REFUSED;
     }
-    if (!arena_init(&g.arena, {.reserve_size = gigabytes(16), .name = "ucc-objrun"}) || !thread_arenas_init()) REFUSE("cannot reserve memory");
+    if (!arena_init(&g.arena, {.reserve_size = gigabytes(16), .name = "jcc-objrun"}) || !thread_arenas_init()) REFUSE("cannot reserve memory");
     rt_init();
 
     // Each file is an object, or a module for the interpreter.
@@ -1043,7 +1043,7 @@ int main(int argc, char** argv, char** envp) {
     }
     u64 entry_address = entry == ~0u ? 0 : global_address(entry, &ok);
     if (entry == ~0u || !ok) {
-        fprintf(stderr, "ucc-objrun: undefined symbol: %s (the entry)\n", entry_name);
+        fprintf(stderr, "jcc-objrun: undefined symbol: %s (the entry)\n", entry_name);
         g.errors++;
     }
     if (g.errors) refuse();

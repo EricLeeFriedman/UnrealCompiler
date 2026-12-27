@@ -2,7 +2,7 @@
 """Random C++ programs of the kinds Csmith and YARPGen don't write, through our backend and LLVM, compared
 (docs/backend-testing.md).
 
-    python3 tests/backend/wide_fuzz.py <ucc-backend> <ucc-objrun> --work <dir> [--clang <clang>] [--ucc-frontend <exe>]
+    python3 tests/backend/wide_fuzz.py <jcc-backend> <jcc-objrun> --work <dir> [--clang <clang>] [--jcc-frontend <exe>]
         [--seeds FROM TO | --seconds N] [--backends ours-opt,ours,ours-on-O2,mixed] [--only <kinds>] [--reduce] [-j N]
 
 A program is made from its seed. It has a few structs, global arrays and functions, and what it computes goes into a
@@ -1323,12 +1323,12 @@ def frontend_module(args, source, module):
     with open(os.path.join(folder, "t.job"), "w", encoding="utf-8") as f:
         f.write(f"cwd {folder}\nmain {source}\nS {SYSROOT}\nS {args.intrinsics}\npredefines {folder}/predefines.h\nlang c++\n")
     with open(os.path.join(folder, "t.list"), "w", encoding="utf-8") as f:
-        f.write(f"{folder}/t.job\t{folder}/ucc\n")
-    r = run(args.ucc_frontend, "--jobs", "t.list", "--ir", "" if has_debug_mark(source) else "--no-debug-info", cwd=folder)
+        f.write(f"{folder}/t.job\t{folder}/jcc\n")
+    r = run(args.jcc_frontend, "--jobs", "t.list", "--ir", "" if has_debug_mark(source) else "--no-debug-info", cwd=folder)
     counts = re.search(r"functions (\d+) generated (\d+)", r.stdout)
     if r.returncode != 0 or counts is None or counts.group(1) != counts.group(2):
         return "our frontend: " + (r.stdout + r.stderr)[-800:]
-    with open(os.path.join(folder, "ucc.ll"), encoding="utf-8", errors="replace") as f, open(module, "w", encoding="utf-8") as g:
+    with open(os.path.join(folder, "jcc.ll"), encoding="utf-8", errors="replace") as f, open(module, "w", encoding="utf-8") as g:
         g.write(backends.for_older_clang(f.read(), backends.clang_major(args.clang)))
     return ""
 
@@ -1518,7 +1518,7 @@ def check(args, seed):
     folder = os.path.join(args.work, str(seed))
     shutil.rmtree(folder, ignore_errors=True)
     text = Program(seed, args.kinds).text
-    if args.ucc_frontend:
+    if args.jcc_frontend:
         text = text.replace("#include <smmintrin.h>\n", "#include <smmintrin.h>\n" + STAND_INS + "\n", 1)
     verdict, why, frontend, backend = compare(args, folder, text, args.backends, args.frontends)
     if verdict == "same":
@@ -1530,14 +1530,14 @@ def check(args, seed):
 
 
 def prepare(args):
-    """What compare needs, from the command line's `backend`, `objrun`, `work`, `clang` and `ucc_frontend`."""
+    """What compare needs, from the command line's `backend`, `objrun`, `work`, `clang` and `jcc_frontend`."""
     args.backend, args.objrun, args.work = (os.path.abspath(x) for x in (args.backend, args.objrun, args.work))
-    if args.ucc_frontend:
-        args.ucc_frontend = os.path.abspath(args.ucc_frontend)
+    if args.jcc_frontend:
+        args.jcc_frontend = os.path.abspath(args.jcc_frontend)
         args.predefines = os.path.join(args.work, "predefines.h")
     args.intrinsics = os.path.join(run(args.clang, "-print-resource-dir").stdout.strip(), "include")
     os.makedirs(args.work, exist_ok=True)
-    if args.ucc_frontend:
+    if args.jcc_frontend:
         with open(os.path.join(CONFORMANCE, "sysroot", "predefines_cxx.h"), encoding="utf-8") as f, open(args.predefines, "w", encoding="utf-8") as g:
             g.write(f.read() + "".join(f"#define __{x}__ 1\n" for x in ("SSE3", "SSSE3", "SSE4_1", "SSE4_2", "POPCNT", "CRC32")))
 
@@ -1548,7 +1548,7 @@ def main():
     p.add_argument("objrun")
     p.add_argument("--work", required=True)
     p.add_argument("--clang", default="clang")
-    p.add_argument("--ucc-frontend", help="also compile each program with our frontend")
+    p.add_argument("--jcc-frontend", help="also compile each program with our frontend")
     p.add_argument("--backends", default="ours-opt", help="of ours-opt, ours, ours-on-O2 and mixed (half the functions ours-opt, the others LLVM -O2), with commas (default ours-opt)")
     p.add_argument("--opt-flags", default="", help="for ours-opt, as in --opt-flags=--no-pass=ir")
     p.add_argument("--only", default=",".join(KINDS), help="the kinds of code, with commas")
@@ -1559,7 +1559,7 @@ def main():
     p.add_argument("-j", type=int, default=os.cpu_count())
     args = p.parse_args()
     args.backends, args.opt_flags, args.kinds = args.backends.split(","), args.opt_flags.split(), tuple(args.only.split(","))
-    args.frontends = ["clang"] + (["ucc"] if args.ucc_frontend else [])
+    args.frontends = ["clang"] + (["jcc"] if args.jcc_frontend else [])
     prepare(args)
     first, last = args.seeds
     if args.seconds:

@@ -12,11 +12,11 @@
 //
 // It also does as much of clang as our frontend's route asks for (backend_switch_test.py):
 //   @FILE            the arguments in FILE, one level deep, double quotes grouping
-//   /P /FiFILE       write the predefined macros to FILE: a copy of the file $UCC_TEST_PREDEFINES names
+//   /P /FiFILE       write the predefined macros to FILE: a copy of the file $JCC_TEST_PREDEFINES names
 //   -x ir ... -o FILE   the LLVM step: write the record to FILE, after the words "LLVM's object"
 //
 // And as much of a compiler and a linker as a small build asks for (plan_test.py):
-//   /c               fail, if $UCC_TEST_ERROR is set
+//   /c               fail, if $JCC_TEST_ERROR is set
 //   /out:FILE        write the arguments, with those of response files, to FILE, one per line
 //
 // Test tool only: it uses the standard library freely.
@@ -95,13 +95,13 @@ static int as_clang(const std::vector<std::string>& given, const std::string& re
     if (ir && !object.empty()) {
         text = "LLVM's object\n" + record;
     } else if (preprocess && !listing.empty()) {
-        const char* source = getenv("UCC_TEST_PREDEFINES");
+        const char* source = getenv("JCC_TEST_PREDEFINES");
         if (!source || !read_whole(source, &text)) return 2;
         object = listing;
     } else if (!program.empty()) {
         for (size_t i = 1; i < args.size(); ++i) text += args[i] + "\n";
         object = program;
-    } else if (compile && getenv("UCC_TEST_ERROR")) {
+    } else if (compile && getenv("JCC_TEST_ERROR")) {
         return 1;
     } else {
         return -1;
@@ -182,13 +182,13 @@ int wmain(int argc, wchar_t** argv) {
     _setmode(_fileno(stderr), _O_BINARY);
     std::vector<std::string> args;
     for (int i = 0; i < argc; ++i) args.push_back(to_utf8(argv[i]));
-    const wchar_t* env = _wgetenv(L"UCC_TEST_ENV");
+    const wchar_t* env = _wgetenv(L"JCC_TEST_ENV");
     return run(args, env ? to_utf8(env) : std::string("<unset>"));
 }
 #else
 int main(int argc, char** argv) {
     std::vector<std::string> args(argv, argv + argc);
-    const char* env = getenv("UCC_TEST_ENV");
+    const char* env = getenv("JCC_TEST_ENV");
     return run(args, env ? env : "<unset>");
 }
 #endif

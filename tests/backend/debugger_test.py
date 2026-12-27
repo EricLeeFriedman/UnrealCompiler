@@ -6,9 +6,9 @@ and thread-local ones, of a coroutine's, and of two variables with one name in t
 another program, which our optimizer has been over, the call stack through functions that were inlined and the variables of
 each that are still needed. And in a third, containers like Unreal's seen through a natvis file.
 
-    debugger_test.py --ucc UCC.exe --clang-cl CLANG_CL.exe --work DIR [--cdb CDB.exe] [--visual-studio]
+    debugger_test.py --jcc JCC.exe --clang-cl CLANG_CL.exe --work DIR [--cdb CDB.exe] [--visual-studio]
 
-Runs in a developer prompt. UCC.exe is ucc-shim.exe of a build, with ucc-frontend.exe beside it. The
+Runs in a developer prompt. JCC.exe is jcc-shim.exe of a build, with jcc-frontend.exe beside it. The
 session is run on LLVM's object of the same module first, not optimized: what fails there is wrong with the
 session, not with our backend. Ours is linked three ways: by lld-link, by lld-link /debug:ghash and by Microsoft's
 link.exe. cdb comes with the Windows SDK's Debugging Tools.
@@ -278,10 +278,10 @@ BUILDS = (("llvm", "llvm", "", "/debug"), ("ours", "ours-only", "", "/debug"), (
 def make(args, folder, backend, linker, debug, source=SOURCE, result=MAIN_RESULT):
     folder.mkdir(parents=True)
     (folder / "prog.cpp").write_text(source, encoding="ascii", newline="\n")
-    env = dict(os.environ, UCC_REAL_COMPILER=args.clang_cl, UCC_CLANG=os.path.join(os.path.dirname(args.clang_cl), "clang.exe"),
-               UCC_FRONTEND_LOG=str(folder / "frontend.log"), UCC_CACHE_DIR=str(folder / "cache"), UCC_BACKEND=backend, UCC_KEEP_IR="1")
+    env = dict(os.environ, JCC_REAL_COMPILER=args.clang_cl, JCC_CLANG=os.path.join(os.path.dirname(args.clang_cl), "clang.exe"),
+               JCC_FRONTEND_LOG=str(folder / "frontend.log"), JCC_CACHE_DIR=str(folder / "cache"), JCC_BACKEND=backend, JCC_KEEP_IR="1")
     # (The runner's STL may ask for a newer clang than the pinned one: a static_assert of its headers, which our checks report as clang-cl does.)
-    code, out = run([args.ucc, "/nologo", "/c", "/Od", "/Z7", "/EHsc", "/MD", "/std:c++20", "/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH", "prog.cpp", "/Foprog.obj"],
+    code, out = run([args.jcc, "/nologo", "/c", "/Od", "/Z7", "/EHsc", "/MD", "/std:c++20", "/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH", "prog.cpp", "/Foprog.obj"],
                     cwd=folder, env=env)
     log = (folder / "frontend.log").read_text(encoding="utf-8", errors="replace") if (folder / "frontend.log").exists() else ""
     if code or not log.startswith("ours") and "\tours" not in log and "ours\t" not in log:
@@ -290,12 +290,12 @@ def make(args, folder, backend, linker, debug, source=SOURCE, result=MAIN_RESULT
         raise SystemExit("the object is not our backend's: " + log)
     if backend == "llvm":
         # (The shim has LLVM optimize whatever /O says, and then there is no call of leaf to step out of.)
-        code, out = run([env["UCC_CLANG"], "--target=x86_64-pc-windows-msvc", "-O0", "-w", "-c", "-x", "ir", "prog.obj.ucc.ll", "-o", "prog.obj"], cwd=folder)
+        code, out = run([env["JCC_CLANG"], "--target=x86_64-pc-windows-msvc", "-O0", "-w", "-c", "-x", "ir", "prog.obj.jcc.ll", "-o", "prog.obj"], cwd=folder)
         if code:
             raise SystemExit(f"LLVM does not take the module: {out}")
     if backend != "llvm" and source is INLINED:
-        optimizer = os.path.join(os.path.dirname(args.ucc), "ucc-backend.exe")
-        code, out = run([optimizer, "compile", "--opt", "prog.obj.ucc.ll", "-o", "prog.obj"], cwd=folder)
+        optimizer = os.path.join(os.path.dirname(args.jcc), "jcc-backend.exe")
+        code, out = run([optimizer, "compile", "--opt", "prog.obj.jcc.ll", "-o", "prog.obj"], cwd=folder)
         if code:
             raise SystemExit(f"our optimizer does not take the module: {out}")
     views = []
@@ -445,20 +445,20 @@ def visual_studio(folders, all_stops, out, stack=""):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--ucc", required=True)
+    parser.add_argument("--jcc", required=True)
     parser.add_argument("--clang-cl", required=True)
     parser.add_argument("--work", required=True)
     parser.add_argument("--cdb", default=None)
     parser.add_argument("--visual-studio", action="store_true")
     args = parser.parse_args()
-    args.ucc, args.clang_cl = os.path.abspath(args.ucc), os.path.abspath(args.clang_cl)
+    args.jcc, args.clang_cl = os.path.abspath(args.jcc), os.path.abspath(args.clang_cl)
     cdb = args.cdb or find_cdb()
     if not cdb and not args.visual_studio:
         raise SystemExit("cdb.exe is not there: it comes with the Windows SDK's Debugging Tools")
     work = pathlib.Path(args.work).resolve()
     if work.exists():
         raise SystemExit(f"{work} exists")
-    (pathlib.Path(args.ucc).parent / "ucc.cfg").write_text(f"real_compiler = {args.clang_cl}\nfrontend = 1\nfrontend_debug_info = 1\n", encoding="utf-8")
+    (pathlib.Path(args.jcc).parent / "jcc.cfg").write_text(f"real_compiler = {args.clang_cl}\nfrontend = 1\nfrontend_debug_info = 1\n", encoding="utf-8")
     failed = False
     for name, backend, linker, debug in BUILDS:
         make(args, work / name, backend, linker, debug)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds UnrealCompiler and runs its tests. The whole build, every time: no configure step, no
+"""Builds JCC and runs its tests. The whole build, every time: no configure step, no
 build files, nothing to go stale.
 
     python build.py [--compiler C] [--config debug|release|relwithdebinfo] [--out DIR] [options]
@@ -10,7 +10,7 @@ build files, nothing to go stale.
 The compiler (--compiler, or the environment variable CXX):
     cl        MSVC                  clang-cl   clang-cl and lld-link
     clang++   clang                 g++        gcc
-    ucc       our own compiler: the ucc.exe of an earlier build (--ucc), with clang-cl beside it
+    jcc       our own compiler: the jcc.exe of an earlier build (--jcc), with clang-cl beside it
               for the LLVM step and lld-link to link (docs/self-host.md)
     a path    to any of these; the kind comes from its name
 Default: cl on Windows when it is on PATH, else clang-cl; c++ elsewhere.
@@ -26,11 +26,11 @@ Options:
     --programs A,B    build only these programs
     --no-werror       warnings are not errors
     --clang-version V the clang-cl version the programs' version resource names (default 20.1.8)
-    --ucc PATH        with --compiler ucc: the ucc.exe (ucc-shim.exe) that compiles
-    --real-clang-cl P with --compiler ucc: the clang-cl it hands the LLVM step and anything it
+    --jcc PATH        with --compiler jcc: the jcc.exe (jcc-shim.exe) that compiles
+    --real-clang-cl P with --compiler jcc: the clang-cl it hands the LLVM step and anything it
                       cannot compile to (default: clang-cl on PATH)
-    --strict          with --compiler ucc: fail unless our frontend compiled every file
-    --backend B       with --compiler ucc, and for stages 2 and 3 of selfhost: who makes the objects
+    --strict          with --compiler jcc: fail unless our frontend compiled every file
+    --backend B       with --compiler jcc, and for stages 2 and 3 of selfhost: who makes the objects
                       from our frontend's modules: llvm (default), ours (our own backend, and LLVM for
                       a module it does not compile; the files are listed) or ours-only (that fails)
 
@@ -112,15 +112,15 @@ NO_CLOBBERED = ["-Wno-clobbered"]  # CHECK_FATAL uses setjmp on purpose; gcc's c
 TEST_MAIN = ["tests/base/test_main.cpp"]
 
 PROGRAMS = [
-    # The compiler: the driver UBT runs (installed as ucc.exe) and the build scheduler.
-    # (Loaded at its preferred address, as ucc-frontend is: a precompiled header's image, src/parse/pch.h,
+    # The compiler: the driver UBT runs (installed as jcc.exe) and the build scheduler.
+    # (Loaded at its preferred address, as jcc-frontend is: a precompiled header's image, src/parse/pch.h,
     # holds pointers into the program.)
-    Program("ucc-shim", ["src/server/shim_main.cpp"], ["cc", "heap_guard"], version=("ucc", "ucc.exe"), stack=BIG_STACK,
+    Program("jcc-shim", ["src/server/shim_main.cpp"], ["cc", "heap_guard"], version=("jcc", "jcc.exe"), stack=BIG_STACK,
             fixed_base=True),
-    Program("ucc-build", ["src/exec/main.cpp"], ["exec_core", "heap_guard"], version=("ucc-build", "ucc-build.exe")),
-    Program("ucc-ninja", ["src/exec/ninja_main.cpp"], ["exec_core", "heap_guard"], version=("ucc-ninja", "ucc-ninja.exe")),
+    Program("jcc-build", ["src/exec/main.cpp"], ["exec_core", "heap_guard"], version=("jcc-build", "jcc-build.exe")),
+    Program("jcc-ninja", ["src/exec/ninja_main.cpp"], ["exec_core", "heap_guard"], version=("jcc-ninja", "jcc-ninja.exe")),
     # The backend as a program, for tests and measurements.
-    Program("ucc-backend", ["src/backend/backend_main.cpp"], ["backend"]),
+    Program("jcc-backend", ["src/backend/backend_main.cpp"], ["backend"]),
     # Test programs.
     Program("uc_base_tests", TEST_MAIN + ["tests/base/" + f for f in (
         "test_arena.cpp", "test_array.cpp", "test_hash.cpp", "test_hash_map.cpp", "test_heap_guard.cpp", "test_os.cpp",
@@ -129,16 +129,16 @@ PROGRAMS = [
     Program("uc_abort_test", ["tests/base/abort_main.cpp"], ["heap_guard"]),
     Program("uc_lex_tests", TEST_MAIN + ["tests/lex/test_lexer.cpp"], ["lex", "heap_guard"], includes=["tests/base"],
             gcc_flags=NO_CLOBBERED),
-    Program("ucc-lex", ["tests/lex/ucc_lex.cpp"], ["lex"]),
+    Program("jcc-lex", ["tests/lex/jcc_lex.cpp"], ["lex"]),
     Program("uc_pp_tests", TEST_MAIN + ["tests/pp/test_pp.cpp"], ["pp", "heap_guard"], includes=["tests/base"],
             gcc_flags=NO_CLOBBERED),
-    Program("ucc-preprocess", ["tests/pp/ucc_preprocess.cpp"], ["pp"]),
+    Program("jcc-preprocess", ["tests/pp/jcc_preprocess.cpp"], ["pp"]),
     Program("uc_parse_tests", TEST_MAIN + ["tests/parse/test_parse.cpp"], ["parse", "heap_guard"],
             includes=["tests/base"], gcc_flags=NO_CLOBBERED),
-    Program("ucc-parse", ["tests/parse/ucc_parse.cpp"], ["parse"], includes=["tests/pp"]),
-    Program("ucc-frontend", ["tests/sema/ucc_frontend.cpp"], ["sema", "ir"], includes=["tests/pp"], stack=BIG_STACK,
+    Program("jcc-parse", ["tests/parse/jcc_parse.cpp"], ["parse"], includes=["tests/pp"]),
+    Program("jcc-frontend", ["tests/sema/jcc_frontend.cpp"], ["sema", "ir"], includes=["tests/pp"], stack=BIG_STACK,
             fixed_base=True),
-    # (The IR cases are generated as ucc-frontend generates them, so with its stack.)
+    # (The IR cases are generated as jcc-frontend generates them, so with its stack.)
     Program("uc_sema_tests", TEST_MAIN + ["tests/sema/test_sema.cpp"], ["sema", "ir", "heap_guard"],
             includes=["tests/base", "<gen>"], stack=BIG_STACK, gcc_flags=NO_CLOBBERED,
             defines=['UC_IR_CASES_DIR="%s"' % (REPO / "tests/ir/cases").as_posix()]),
@@ -146,15 +146,15 @@ PROGRAMS = [
     Program("uc_backend_tests", TEST_MAIN + ["tests/backend/test_ir.cpp"], ["backend", "heap_guard"],
             includes=["tests/base"], gcc_flags=NO_CLOBBERED),
     Program("uc_exec_test", ["tests/exec/exec_test.cpp"], ["exec_core", "heap_guard"]),
-    Program("ucc_args_test", ["tests/server/args_test.cpp"], ["server_core", "heap_guard"]),
+    Program("jcc_args_test", ["tests/server/args_test.cpp"], ["server_core", "heap_guard"]),
     # Stands in for clang-cl in the end-to-end tests: records how it was run and writes an "object".
-    Program("ucc_fake_compiler", ["tests/server/fake_compiler.cpp"], [], tool=True),
+    Program("jcc_fake_compiler", ["tests/server/fake_compiler.cpp"], [], tool=True),
     # The `data` speed benchmark (docs/backend/speed-benchmarks.md). Built here to test its answers, not to time it.
     Program("data_bench", ["tests/bench/data_bench.cpp"], [], tool=True),
     Program("vector_bench", ["tests/bench/vector_bench.cpp"], [], tool=True),
     # Loads Windows x64 objects on Linux x86-64 and runs them, for the backend's tests (elsewhere it only says so).
     # (At a fixed low address, so that the heap the loaded program allocates from is below 4 GB: objrun.cpp.)
-    Program("ucc-objrun", ["tests/objrun/objrun.cpp", "tests/objrun/objrun_runtime.cpp",
+    Program("jcc-objrun", ["tests/objrun/objrun.cpp", "tests/objrun/objrun_runtime.cpp",
                            "tests/objrun/objrun_unwind.cpp", "tests/objrun/objrun_cxx.cpp"], ["backend"], fixed_base=True),
 ]
 
@@ -170,14 +170,14 @@ class Toolchain:
             name = ("cl" if shutil.which("cl") else "clang-cl") if WINDOWS else "c++"
         base = Path(name).name.lower()
         base = base[:-4] if base.endswith(".exe") else base
-        self.id = ("ucc" if base in ("ucc", "ucc-shim") else "clang-cl" if "clang-cl" in base else
+        self.id = ("jcc" if base in ("jcc", "jcc-shim") else "clang-cl" if "clang-cl" in base else
                    "cl" if base == "cl" else "gcc" if ("g++" in base or base in ("c++", "gcc")) and not _is_clang(name)
                    else "clang")
-        self.msvc = self.id in ("cl", "clang-cl", "ucc")
-        if self.id == "ucc":
-            if not args.ucc:
-                sys.exit("build.py: --compiler ucc needs --ucc <path to the ucc.exe (ucc-shim.exe) of an earlier build>")
-            self.cxx = str(Path(args.ucc).resolve())
+        self.msvc = self.id in ("cl", "clang-cl", "jcc")
+        if self.id == "jcc":
+            if not args.jcc:
+                sys.exit("build.py: --compiler jcc needs --jcc <path to the jcc.exe (jcc-shim.exe) of an earlier build>")
+            self.cxx = str(Path(args.jcc).resolve())
         else:
             self.cxx = shutil.which(name) or name
         self.label = self.id
@@ -351,8 +351,8 @@ def version_resource(tc, args, program, out):
     """<out>/obj/<name>.res: the name and version Windows shows for the program (version.rc.in)."""
     name, description = program.version
     text = (REPO / "src/server/version.rc.in").read_text()
-    for key, value in (("UCC_CLANG_VERSION_COMMAS", args.clang_version.replace(".", ",")),
-                       ("UCC_CLANG_VERSION", args.clang_version), ("UC_RC_NAME", name), ("UC_RC_DESCRIPTION", description)):
+    for key, value in (("JCC_CLANG_VERSION_COMMAS", args.clang_version.replace(".", ",")),
+                       ("JCC_CLANG_VERSION", args.clang_version), ("UC_RC_NAME", name), ("UC_RC_DESCRIPTION", description)):
         text = text.replace("@%s@" % key, value)
     rc = out / "obj" / (program.name + "_version.rc")
     rc.write_text(text)
@@ -382,8 +382,8 @@ def build(args):
     args.gen = out / "gen"
     write_generated(args.gen)
     env = os.environ.copy()
-    if tc.id == "ucc":
-        env.update(ucc_environment(tc, args, out))
+    if tc.id == "jcc":
+        env.update(jcc_environment(tc, args, out))
 
     # One compile per source: a program's own sources with its flags, the components' with the common ones.
     compiles = {}
@@ -439,7 +439,7 @@ def build(args):
         sys.exit("build.py: %d link(s) failed: %s" % (len(failed), ", ".join(sorted(failed))))
     print("build.py: %s %s: %d compiles in %.1f s, %d programs linked in %.1f s, in %s"
           % (tc.label, args.config, len(commands), compiled, len(programs), linked, out / "bin"))
-    if tc.id == "ucc":
+    if tc.id == "jcc":
         check_frontend_log(args, out, len(commands))
     (out / "build.json").write_text(json.dumps({"compiler": tc.id, "config": args.config, "sanitize": args.sanitize,
                                                 "argv": args.argv,
@@ -449,23 +449,23 @@ def build(args):
 # ---- our own compiler ---------------------------------------------------------------------------
 
 
-def ucc_environment(tc, args, out):
+def jcc_environment(tc, args, out):
     """The shim's settings for a self-build (src/server/config.h): our frontend compiles every file,
     clang-cl (beside it, or --real-clang-cl) lists the predefined macros and is the fallback, and every
     compile gets a line in <out>/frontend.log."""
     real = args.real_clang_cl or shutil.which("clang-cl")
     if not real:
-        sys.exit("build.py: --compiler ucc needs clang-cl (--real-clang-cl, or on PATH) for the LLVM step")
-    cfg = Path(tc.cxx).with_name("ucc.cfg")
+        sys.exit("build.py: --compiler jcc needs clang-cl (--real-clang-cl, or on PATH) for the LLVM step")
+    cfg = Path(tc.cxx).with_name("jcc.cfg")
     cfg.write_text("real_compiler = %s\nfrontend = 1\n" % real)
     log = out / "frontend.log"
     if log.exists():
         log.unlink()
-    env = {"UCC_REAL_COMPILER": real, "UCC_CLANG": str(Path(real).with_name("clang" + EXE)),
-           "UCC_FRONTEND_LOG": str(log), "UCC_CACHE_DIR": str(out / "ucc-cache")}
-    env["UCC_BACKEND"] = args.backend
+    env = {"JCC_REAL_COMPILER": real, "JCC_CLANG": str(Path(real).with_name("clang" + EXE)),
+           "JCC_FRONTEND_LOG": str(log), "JCC_CACHE_DIR": str(out / "jcc-cache")}
+    env["JCC_BACKEND"] = args.backend
     if args.keep_ir:
-        env["UCC_KEEP_IR"] = "1"
+        env["JCC_KEEP_IR"] = "1"
     return env
 
 
@@ -515,58 +515,58 @@ def tests(bin_dir, info, out):
     t["pp.unit"] = ([b("uc_pp_tests")], {})
     t["parse.unit"] = ([b("uc_parse_tests")], {})
     t["sema.unit"] = ([b("uc_sema_tests")], {})
-    t["sema.pch"] = ([py, str(REPO / "tests/sema/pch_test/pch_test.py"), b("ucc-frontend"), str(out / "tests" / "pch")],
+    t["sema.pch"] = ([py, str(REPO / "tests/sema/pch_test/pch_test.py"), b("jcc-frontend"), str(out / "tests" / "pch")],
                      {"skip": "SKIPPED:"})
-    t["ir.debug_info"] = ([py, str(REPO / "tests/ir/debug_info_test.py"), b("ucc-frontend"), str(out / "tests" / "ir_debug_info")], {})
-    t["ir.many_cases"] = ([py, str(REPO / "tests/ir/many_cases_test.py"), b("ucc-frontend"), str(out / "tests" / "ir_many_cases")], {})
-    t["sema.diag"] = ([py, str(REPO / "tests/sema/diag_test.py"), b("ucc-frontend")], {"timeout": 300})  # (with a sanitizer)
+    t["ir.debug_info"] = ([py, str(REPO / "tests/ir/debug_info_test.py"), b("jcc-frontend"), str(out / "tests" / "ir_debug_info")], {})
+    t["ir.many_cases"] = ([py, str(REPO / "tests/ir/many_cases_test.py"), b("jcc-frontend"), str(out / "tests" / "ir_many_cases")], {})
+    t["sema.diag"] = ([py, str(REPO / "tests/sema/diag_test.py"), b("jcc-frontend")], {"timeout": 300})  # (with a sanitizer)
     t["exec.unit"] = ([b("uc_exec_test")], {})
-    t["exec.end_to_end"] = ([py, str(REPO / "tests/exec/end_to_end_test.py"), "--ucc-build", b("ucc-build")], {})
-    t["exec.plan"] = ([py, str(REPO / "tests/exec/plan_test.py"), "--ucc-build", b("ucc-build"), "--shim", b("ucc-shim"), "--compiler", b("ucc_fake_compiler")], {})
-    t["exec.ninja"] = ([py, str(REPO / "tests/exec/ninja_test.py"), "--ucc-ninja", b("ucc-ninja")], {"timeout": 300})
-    t["exec.workers"] = ([py, str(REPO / "tests/exec/worker_test.py"), "--ucc-build", b("ucc-build"), "--shim", b("ucc-shim"),
-                          "--compiler", b("ucc_fake_compiler")], {"timeout": 300})  # (with a sanitizer)
-    t["objrun"] = ([py, str(REPO / "tests/objrun/objrun_test.py"), b("ucc-objrun"), "--backend", b("ucc-backend")], {"skip": "SKIPPED:", "timeout": 300})
-    t["bench.data"] = ([py, str(REPO / "tests/bench/data_bench_test.py"), b("data_bench"), "--objrun", b("ucc-objrun"), "--backend", b("ucc-backend")], {"timeout": 600})
-    t["bench.vector"] = ([py, str(REPO / "tests/bench/data_bench_test.py"), b("vector_bench"), "--program", "vector", "--objrun", b("ucc-objrun"),
-                          "--backend", b("ucc-backend")],
+    t["exec.end_to_end"] = ([py, str(REPO / "tests/exec/end_to_end_test.py"), "--jcc-build", b("jcc-build")], {})
+    t["exec.plan"] = ([py, str(REPO / "tests/exec/plan_test.py"), "--jcc-build", b("jcc-build"), "--shim", b("jcc-shim"), "--compiler", b("jcc_fake_compiler")], {})
+    t["exec.ninja"] = ([py, str(REPO / "tests/exec/ninja_test.py"), "--jcc-ninja", b("jcc-ninja")], {"timeout": 300})
+    t["exec.workers"] = ([py, str(REPO / "tests/exec/worker_test.py"), "--jcc-build", b("jcc-build"), "--shim", b("jcc-shim"),
+                          "--compiler", b("jcc_fake_compiler")], {"timeout": 300})  # (with a sanitizer)
+    t["objrun"] = ([py, str(REPO / "tests/objrun/objrun_test.py"), b("jcc-objrun"), "--backend", b("jcc-backend")], {"skip": "SKIPPED:", "timeout": 300})
+    t["bench.data"] = ([py, str(REPO / "tests/bench/data_bench_test.py"), b("data_bench"), "--objrun", b("jcc-objrun"), "--backend", b("jcc-backend")], {"timeout": 600})
+    t["bench.vector"] = ([py, str(REPO / "tests/bench/data_bench_test.py"), b("vector_bench"), "--program", "vector", "--objrun", b("jcc-objrun"),
+                          "--backend", b("jcc-backend")],
                          {"timeout": 600})
-    t["ucc_args"] = ([b("ucc_args_test")], {})
-    t["ucc_end_to_end"] = ([py, str(REPO / "tests/server/end_to_end_test.py"), "--shim", b("ucc-shim"), "--compiler", b("ucc_fake_compiler")], {})
-    t["ucc_backend_switch"] = ([py, str(REPO / "tests/server/backend_switch_test.py"), "--shim", b("ucc-shim"),
-                                "--compiler", b("ucc_fake_compiler"), "--objrun", b("ucc-objrun")], {})
-    t["ucc_passthrough_check"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/ubt"), "-v"],
-                                  {"env": {"UCC_TEST_SHIM": b("ucc-shim"),
-                                           "UCC_TEST_COMPILER": b("ucc_fake_compiler"),
-                                           "UCC_TEST_FRONTEND": b("ucc-frontend"), "UCC_TEST_BUILD": b("ucc-build")}})
+    t["jcc_args"] = ([b("jcc_args_test")], {})
+    t["jcc_end_to_end"] = ([py, str(REPO / "tests/server/end_to_end_test.py"), "--shim", b("jcc-shim"), "--compiler", b("jcc_fake_compiler")], {})
+    t["jcc_backend_switch"] = ([py, str(REPO / "tests/server/backend_switch_test.py"), "--shim", b("jcc-shim"),
+                                "--compiler", b("jcc_fake_compiler"), "--objrun", b("jcc-objrun")], {})
+    t["jcc_passthrough_check"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/ubt"), "-v"],
+                                  {"env": {"JCC_TEST_SHIM": b("jcc-shim"),
+                                           "JCC_TEST_COMPILER": b("jcc_fake_compiler"),
+                                           "JCC_TEST_FRONTEND": b("jcc-frontend"), "JCC_TEST_BUILD": b("jcc-build")}})
     t["profile.tool"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/profile"), "-v"],
-                         {"env": {"UCC_TEST_SHIM": b("ucc-shim"), "UCC_TEST_BUILD": b("ucc-build")}})
+                         {"env": {"JCC_TEST_SHIM": b("jcc-shim"), "JCC_TEST_BUILD": b("jcc-build")}})
     t["package.layout"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/package"), "-v"], {})
     t["backend.unit"] = ([b("uc_backend_tests")], {})
-    t["backend.roundtrip"] = ([py, str(REPO / "tests/backend/roundtrip_test.py"), b("ucc-backend"), str(out / "tests" / "backend_roundtrip")], {})
-    t["backend.debug_info"] = ([py, str(REPO / "tests/backend/debug_info_test.py"), b("ucc-frontend"), b("ucc-backend"), str(out / "tests" / "backend_debug_info")], {"timeout": 300})
-    t["backend.tools"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/backend"), "-p", "test_*.py", "-v"], {"env": {"UCC_BACKEND_EXE": b("ucc-backend")}})
+    t["backend.roundtrip"] = ([py, str(REPO / "tests/backend/roundtrip_test.py"), b("jcc-backend"), str(out / "tests" / "backend_roundtrip")], {})
+    t["backend.debug_info"] = ([py, str(REPO / "tests/backend/debug_info_test.py"), b("jcc-frontend"), b("jcc-backend"), str(out / "tests" / "backend_debug_info")], {"timeout": 300})
+    t["backend.tools"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/backend"), "-p", "test_*.py", "-v"], {"env": {"JCC_BACKEND_EXE": b("jcc-backend")}})
     t["engine.install"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/engine"), "-p", "test_*.py", "-v"], {})
     t["backend.bisect"] = ([py, str(REPO / "tests/backend/bisect_test.py"), str(out / "tests" / "backend_bisect")],
                            {"skip": "SKIPPED:", "timeout": 300})
     t["backend.encoder"] = ([py, str(REPO / "tests/backend/encoder_test.py"), b("encoder_forms")], {"skip": "SKIPPED:"})
-    t["backend.vectorcall"] = ([py, str(REPO / "tests/backend/vectorcall_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_vectorcall")],
+    t["backend.vectorcall"] = ([py, str(REPO / "tests/backend/vectorcall_test.py"), b("jcc-backend"), b("jcc-objrun"), str(out / "tests" / "backend_vectorcall")],
                                {"skip": "SKIPPED:"})
-    t["backend.divide"] = ([py, str(REPO / "tests/backend/divide_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_divide")], {"skip": "SKIPPED:"})
-    t["backend.range"] = ([py, str(REPO / "tests/backend/range_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_range")], {"skip": "SKIPPED:"})
-    t["backend.slots"] = ([py, str(REPO / "tests/backend/slot_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_slots")], {"skip": "SKIPPED:"})
-    t["backend.variables"] = ([py, str(REPO / "tests/backend/variable_test.py"), b("ucc-frontend"), b("ucc-backend"), b("ucc-objrun"),
+    t["backend.divide"] = ([py, str(REPO / "tests/backend/divide_test.py"), b("jcc-backend"), b("jcc-objrun"), str(out / "tests" / "backend_divide")], {"skip": "SKIPPED:"})
+    t["backend.range"] = ([py, str(REPO / "tests/backend/range_test.py"), b("jcc-backend"), b("jcc-objrun"), str(out / "tests" / "backend_range")], {"skip": "SKIPPED:"})
+    t["backend.slots"] = ([py, str(REPO / "tests/backend/slot_test.py"), b("jcc-backend"), b("jcc-objrun"), str(out / "tests" / "backend_slots")], {"skip": "SKIPPED:"})
+    t["backend.variables"] = ([py, str(REPO / "tests/backend/variable_test.py"), b("jcc-frontend"), b("jcc-backend"), b("jcc-objrun"),
                                str(out / "tests" / "backend_variables"), "--placed", "40"], {"skip": "SKIPPED:"})
-    t["backend.packs"] = ([py, str(REPO / "tests/backend/pack_fuzz.py"), b("ucc-frontend"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_packs")],
+    t["backend.packs"] = ([py, str(REPO / "tests/backend/pack_fuzz.py"), b("jcc-frontend"), b("jcc-backend"), b("jcc-objrun"), str(out / "tests" / "backend_packs")],
                           {"skip": "SKIPPED:"})
-    t["backend.loops"] = ([py, str(REPO / "tests/backend/loop_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_loops")], {"skip": "SKIPPED:"})
-    t["backend.vectors"] = ([py, str(REPO / "tests/backend/vector_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_vectors")],
+    t["backend.loops"] = ([py, str(REPO / "tests/backend/loop_test.py"), b("jcc-backend"), b("jcc-objrun"), str(out / "tests" / "backend_loops")], {"skip": "SKIPPED:"})
+    t["backend.vectors"] = ([py, str(REPO / "tests/backend/vector_test.py"), b("jcc-backend"), b("jcc-objrun"), str(out / "tests" / "backend_vectors")],
                             {"skip": "SKIPPED:"})
-    t["backend.codegen"] = ([py, str(REPO / "tests/backend/codegen_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_codegen")],
+    t["backend.codegen"] = ([py, str(REPO / "tests/backend/codegen_test.py"), b("jcc-backend"), b("jcc-objrun"), str(out / "tests" / "backend_codegen")],
                             {"skip": "SKIPPED:"})
-    t["backend.optimizer"] = ([py, str(REPO / "tests/backend/opt_test.py"), b("ucc-backend"), b("ucc-objrun"), str(out / "tests" / "backend_opt")],
+    t["backend.optimizer"] = ([py, str(REPO / "tests/backend/opt_test.py"), b("jcc-backend"), b("jcc-objrun"), str(out / "tests" / "backend_opt")],
                               {"skip": "SKIPPED:", "timeout": 300})  # (with a sanitizer)
-    t["backend.objects"] = ([py, str(REPO / "tests/backend/objects_test.py"), b("ucc-backend"), str(out / "tests" / "backend_objects")],
+    t["backend.objects"] = ([py, str(REPO / "tests/backend/objects_test.py"), b("jcc-backend"), str(out / "tests" / "backend_objects")],
                             {"skip": "SKIPPED:", "timeout": 300})
     t["lint.no_heap"] = ([py, str(REPO / "tools/lint/check_no_heap.py"), str(REPO / "src")], {})
     t["lint.no_heap.self_test"] = ([py, str(REPO / "tools/lint/check_no_heap.py"), "--self-test"], {})
@@ -647,7 +647,7 @@ def compare_files(a, b, pattern, what, keep):
 
 def selfhost(args):
     """Our compiler builds itself. Stage 1 is built by the bootstrap compiler (--compiler: clang-cl
-    by default, or a release of ours), stage 2 by stage 1's ucc.exe and stage 3 by stage 2's, each
+    by default, or a release of ours), stage 2 by stage 1's jcc.exe and stage 3 by stage 2's, each
     with every file through our frontend (--strict). Stage 2's tests must pass, and stage 2 and
     stage 3 must have made the same module of every file: a compiler that miscompiled itself
     would not, as a rule, make the same output as a correct one. With --backend ours, stages 2 and
@@ -664,17 +664,17 @@ def selfhost(args):
         for k, v in changes.items():
             setattr(a, k, v)
         a.out = stages[n - 1]
-        print("build.py selfhost: stage %d (%s)" % (n, a.ucc or a.compiler), flush=True)
+        print("build.py selfhost: stage %d (%s)" % (n, a.jcc or a.compiler), flush=True)
         build(a)
         return a
 
     shutil.rmtree(root / "differ", ignore_errors=True)
-    stage(1, compiler=args.compiler or real, ucc=None, strict=False, keep_ir=False, backend="llvm")
-    shim = lambda n: str(stages[n - 1] / "bin" / ("ucc-shim" + EXE))
-    s2 = stage(2, compiler="ucc", ucc=shim(1), real_clang_cl=real, strict=True, keep_ir=True)
+    stage(1, compiler=args.compiler or real, jcc=None, strict=False, keep_ir=False, backend="llvm")
+    shim = lambda n: str(stages[n - 1] / "bin" / ("jcc-shim" + EXE))
+    s2 = stage(2, compiler="jcc", jcc=shim(1), real_clang_cl=real, strict=True, keep_ir=True)
     run_tests(s2)
-    stage(3, compiler="ucc", ucc=shim(2), real_clang_cl=real, strict=True, keep_ir=True)
-    same = compare_files(stages[1], stages[2], "*.ucc.ll", "modules", root / "differ")
+    stage(3, compiler="jcc", jcc=shim(2), real_clang_cl=real, strict=True, keep_ir=True)
+    same = compare_files(stages[1], stages[2], "*.jcc.ll", "modules", root / "differ")
     if args.backend != "llvm":
         same = compare_files(stages[1], stages[2], "*.obj", "objects", root / "differ") and same
     if not same:
@@ -716,11 +716,11 @@ def main():
     ap.add_argument("--programs", type=lambda s: s.split(","), default=[])
     ap.add_argument("--no-werror", action="store_true")
     ap.add_argument("--clang-version", default="20.1.8")
-    ap.add_argument("--ucc")
+    ap.add_argument("--jcc")
     ap.add_argument("--real-clang-cl")
     ap.add_argument("--strict", action="store_true")
     ap.add_argument("--backend", choices=["llvm", "ours", "ours-only"], default="llvm")
-    ap.add_argument("--keep-ir", action="store_true", help="with --compiler ucc: keep each module beside its object")
+    ap.add_argument("--keep-ir", action="store_true", help="with --compiler jcc: keep each module beside its object")
     ap.add_argument("--verbose", "-v", action="store_true")
     ap.add_argument("filters", nargs="*", help="test: only tests whose names match one of these")
     args = ap.parse_args(argv)

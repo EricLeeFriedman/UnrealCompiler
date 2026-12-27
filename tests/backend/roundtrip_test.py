@@ -2,7 +2,7 @@
 """Reads every recorded module of tests/ir/cases with the backend's reader, verifies it, prints
 it, reads the print and prints that: the two prints must be the same text.
 
-    roundtrip_test.py <ucc-backend> <work dir>
+    roundtrip_test.py <jcc-backend> <work dir>
 """
 import pathlib
 import subprocess

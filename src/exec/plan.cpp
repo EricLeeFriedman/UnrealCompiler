@@ -323,7 +323,7 @@ bool plan_load(Graph* graph, Str json, Str cwd, GraphError* error) {
         bool ok = true;
         if (key_is(key, "version")) {
             ok = read_whole_number(p, &version);
-            if (ok && version != kPlanVersion) ok = fail(p, "this ucc-build reads version 1 of the format");
+            if (ok && version != kPlanVersion) ok = fail(p, "this jcc-build reads version 1 of the format");
         } else if (key_is(key, "directory")) {
             ok = read_string(p, &p->directory);
         } else if (key_is(key, "environment")) {
@@ -409,7 +409,7 @@ static const char* left_to_clang(Graph* graph, const Action& action) {
     for (Str arg : args) {
         if (arg.len != 0 && arg.data[0] == '@') return nullptr;  // (what is in that file is not known here)
     }
-    return ucc::cc_read(arena, args.slice()).not_ours;
+    return jcc::cc_read(arena, args.slice()).not_ours;
 }
 
 // A form our frontend leaves alone, and how many compiles have it.
@@ -444,7 +444,7 @@ u32 plan_check(Graph* graph, Slice<StrId> compilers, Text* text) {
     auto check = [&](u32 action, u32 before, Str file) {
         if (before == action || waits_for(graph, action, before, seen, ++mark, &stack)) return;
         if (++found > kShownMistakes) return;
-        put(text, "ucc-build: ");
+        put(text, "jcc-build: ");
         put_action(text, graph, action);
         put(text, " uses ");
         put(text, file);
@@ -467,7 +467,7 @@ u32 plan_check(Graph* graph, Slice<StrId> compilers, Text* text) {
         if (pch != 0) check(i, pch - 1, str_lit("a precompiled header"));
     }
     if (found > kShownMistakes) {
-        put(text, "ucc-build: and ");
+        put(text, "jcc-build: and ");
         put_u64(text, found - kShownMistakes);
         put(text, " more like these\n");
     }
@@ -492,7 +492,7 @@ u32 plan_check(Graph* graph, Slice<StrId> compilers, Text* text) {
         ++left[at].count;
     }
     for (u32 k = 0; k < kinds; ++k) {
-        put(text, "ucc-build: ");
+        put(text, "jcc-build: ");
         put_u64(text, left[k].count);
         put(text, " of ");
         put_u64(text, compiles);

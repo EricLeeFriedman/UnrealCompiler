@@ -3,7 +3,7 @@
 for the same module at -O0.
 
     compare_debug_info.py OURS.obj THEIRS.obj
-    compare_debug_info.py --backend UCC_BACKEND --clang CLANG [--work DIR] [-j N] MODULE.ll ...
+    compare_debug_info.py --backend JCC_BACKEND --clang CLANG [--work DIR] [-j N] MODULE.ll ...
 
 An argument @file stands for the paths in that file, one per line. The second form makes both objects
 first, as compare_objects.py does; a module our backend does not compile is counted and left out.

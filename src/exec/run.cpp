@@ -18,7 +18,7 @@ struct Runner;
 struct Worker {
     Runner* runner;
     Arena arena;
-    ucc::OsThread thread;
+    jcc::OsThread thread;
     bool remote;  // sends actions to agents (RemoteRunner) instead of running them here
 };
 
@@ -188,7 +188,7 @@ static u32 ready_peek(const Runner* r) {
 // per two intervals so that an action just started shows in the reading first; one closes each
 // interval memory is past that.
 static void adapt(Runner* r) {
-    u64 now = ucc::os_now_ns();
+    u64 now = jcc::os_now_ns();
     if (r->last_sample_ns != 0 && now - r->last_sample_ns < r->adapt_interval_ns) return;
     r->last_sample_ns = now;
     CpuTimes times = {};
@@ -236,7 +236,7 @@ static SpawnResult stamp_outputs(Arena* arena, const Graph& graph, const Action&
     for (u32 f = action.outputs.first, f_end = f + action.outputs.count; f < f_end; ++f) {
         Str file = graph_str(&graph, graph.files[f]);
         if (file_touch(arena, file)) continue;
-        put(&missing, "ucc-build: ");
+        put(&missing, "jcc-build: ");
         put(&missing, file);
         put(&missing, " was not written (--no-ispc-once runs ISPC's commands as UBT wrote them)\n");
         result.exit_code = 1;
@@ -258,7 +258,7 @@ static bool worker_action(ActionRunner* runner, Arena* arena, const Graph& graph
     if (!worker->running) {
         SpawnDesc desc = {};
         desc.command_path = workers->program;
-        desc.arguments = str_from_cstr(ucc::kWorkerFlag);
+        desc.arguments = str_from_cstr(jcc::kWorkerFlag);
         desc.below_normal_priority = true;
         started = worker_start(&runner->spawner, arena, desc, worker);
     }
@@ -267,7 +267,7 @@ static bool worker_action(ActionRunner* runner, Arena* arena, const Graph& graph
         Text text = {};
         text_init(&text, arena);
         Str cwd = graph_str(&graph, action.working_dir);
-        ucc::WorkerRequest request = {};
+        jcc::WorkerRequest request = {};
         text.chars.push_n(sizeof(request));
         put(&text, cwd);
         ArgCursor cursor = args_begin(graph_str(&graph, action.command_args));
@@ -279,7 +279,7 @@ static bool worker_action(ActionRunner* runner, Arena* arena, const Graph& graph
             put(&text, a);
             put_char(&text, '\0');
         }
-        request.magic = ucc::kWorkerRequestMagic;
+        request.magic = jcc::kWorkerRequestMagic;
         request.cwd_size = static_cast<u32>(cwd.len);
         request.args_size = static_cast<u32>(text.chars.count - sizeof(request) - cwd.len);
         std::memcpy(text.chars.data, &request, sizeof(request));
@@ -314,7 +314,7 @@ bool write_response_file(Arena* arena, const Graph& graph, const Action& action,
     temp_end(temp);
     if (written) return true;
     text_init(&text, arena);
-    put(&text, "ucc-build: cannot write ");
+    put(&text, "jcc-build: cannot write ");
     put(&text, path);
     put_char(&text, '\n');
     result->started = true;
@@ -397,7 +397,7 @@ static void put_status(Text* text, const Runner* r, u32 sequence, const Action& 
 static Str report_text(Runner* r, Arena* arena, u32 index, const SpawnResult& spawn, u32 sequence, bool remote) {
     const Graph& graph = *r->graph;
     const Action& action = graph.actions[index];
-    const char* program = r->options.program ? r->options.program : "ucc-build";
+    const char* program = r->options.program ? r->options.program : "jcc-build";
     bool failed = !spawn.started || spawn.exit_code != 0;
     // (A console action's line was printed when it started.)
     bool show_status = (failed || !r->options.quiet) && action.route != Route::Console;
@@ -444,7 +444,7 @@ static Str report_text(Runner* r, Arena* arena, u32 index, const SpawnResult& sp
 // Prints, or keeps for later while an action has the console. Holds the lock.
 static void print_text(Runner* r, Str text) {
     if (r->console_busy) put(&r->held, text);
-    else if (text.len) ucc::os_write_stdout({reinterpret_cast<const u8*>(text.data), text.len});
+    else if (text.len) jcc::os_write_stdout({reinterpret_cast<const u8*>(text.data), text.len});
 }
 
 // Starts the bookkeeping for `index`, which the caller has taken off a heap. Holds the lock.
@@ -453,7 +453,7 @@ static void begin_action(Runner* r, Arena* arena, u32 index, bool remote) {
     result->state = ActionState::Running;
     result->remote = remote;
     if (result->sequence == 0) result->sequence = ++r->started;
-    result->start_ns = ucc::os_now_ns() - r->started_ns;
+    result->start_ns = jcc::os_now_ns() - r->started_ns;
     r->summary.peak_running = max_of(r->summary.peak_running, ++r->running);
     if (!remote) ++r->running_local;
     const Action& action = r->graph->actions[index];
@@ -698,7 +698,7 @@ bool run_graph(Graph* graph, const RunOptions& options, RunActionFn run_action, 
     r->cpu_times = options.cpu_times ? options.cpu_times : cpu_times;
     if (r->summary.max_jobs > jobs && r->memory_limit < 100) r->physical_bytes = physical_memory_bytes();
     u32 local_slots = r->summary.max_jobs;
-    r->started_ns = ucc::os_now_ns();
+    r->started_ns = jcc::os_now_ns();
 
     Worker* workers = push_array_zero<Worker>(&graph->arena, u64{local_slots} + remote_slots);
     u32 running_workers = 0;
@@ -707,7 +707,7 @@ bool run_graph(Graph* graph, const RunOptions& options, RunActionFn run_action, 
         worker->runner = r;
         worker->remote = i >= local_slots;
         if (!arena_init(&worker->arena, {.reserve_size = kWorkerArenaReserve, .name = "scheduler worker"})) break;
-        if (!ucc::os_thread_start(&worker->thread, worker_main, worker)) {
+        if (!jcc::os_thread_start(&worker->thread, worker_main, worker)) {
             arena_destroy(&worker->arena);
             break;
         }
@@ -721,11 +721,11 @@ bool run_graph(Graph* graph, const RunOptions& options, RunActionFn run_action, 
     r->go = true;
     cond_wake_all(&r->changed);
     lock_release(&r->lock);
-    for (u32 i = 0; i < running_workers; ++i) ucc::os_thread_join(&workers[i].thread);
+    for (u32 i = 0; i < running_workers; ++i) jcc::os_thread_join(&workers[i].thread);
     heap_unseal();
     for (u32 i = 0; i < running_workers; ++i) arena_destroy(&workers[i].arena);
 
-    r->summary.wall_ns = ucc::os_now_ns() - r->started_ns;
+    r->summary.wall_ns = jcc::os_now_ns() - r->started_ns;
     *results = Slice<ActionResult>{r->results, n};
     *summary = r->summary;
     // With no worker at all (thread creation failed) nothing ran, which is not success.

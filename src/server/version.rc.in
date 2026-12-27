@@ -1,12 +1,12 @@
 // The version resource of each of our programs (version_resource in build.py): the name
 // Task Manager and Explorer show, and a version. UBT identifies a Clang toolchain by the file
 // version of its clang-cl.exe (MicrosoftPlatformSDK.AddClangToolChain), so every program carries
-// the version of the clang-cl ucc.exe stands in for.
+// the version of the clang-cl jcc.exe stands in for.
 #include <winver.h>
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION @UCC_CLANG_VERSION_COMMAS@,0
- PRODUCTVERSION @UCC_CLANG_VERSION_COMMAS@,0
+ FILEVERSION @JCC_CLANG_VERSION_COMMAS@,0
+ PRODUCTVERSION @JCC_CLANG_VERSION_COMMAS@,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS VOS_NT_WINDOWS32
@@ -17,13 +17,13 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "UnrealCompiler"
+            VALUE "CompanyName", "JCC"
             VALUE "FileDescription", "@UC_RC_DESCRIPTION@"
-            VALUE "FileVersion", "@UCC_CLANG_VERSION@"
+            VALUE "FileVersion", "@JCC_CLANG_VERSION@"
             VALUE "InternalName", "@UC_RC_NAME@"
             VALUE "OriginalFilename", "@UC_RC_NAME@.exe"
-            VALUE "ProductName", "UnrealCompiler"
-            VALUE "ProductVersion", "@UCC_CLANG_VERSION@"
+            VALUE "ProductName", "JCC"
+            VALUE "ProductVersion", "@JCC_CLANG_VERSION@"
         END
     END
     BLOCK "VarFileInfo"

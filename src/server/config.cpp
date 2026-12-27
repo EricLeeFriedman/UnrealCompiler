@@ -1,6 +1,6 @@
 #include "server/config.h"
 
-namespace uc::ucc {
+namespace uc::jcc {
 
 static bool is_space(u8 c) { return c == ' ' || c == '\t' || c == '\r'; }
 
@@ -73,4 +73,4 @@ Config parse_config(Bytes text) {
     return cfg;
 }
 
-}  // namespace uc::ucc
+}  // namespace uc::jcc

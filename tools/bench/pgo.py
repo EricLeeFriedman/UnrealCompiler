@@ -7,12 +7,12 @@
 This is how the published package is built (.github/workflows/ci.yml). On Windows, tools/bench/pgo-clang-cl.bat and
 pgo-msvc.bat run it in a Visual Studio x64 environment.
 
-1. Builds ucc-frontend and ucc-backend with link-time optimization and --pgo generate: instrumented.
-2. Compiles the training files with them: the frontend with --ir and ucc.exe's checks, the backend with --opt. Without --jobs these are
+1. Builds jcc-frontend and jcc-backend with link-time optimization and --pgo generate: instrumented.
+2. Compiles the training files with them: the frontend with --ir and jcc.exe's checks, the backend with --opt. Without --jobs these are
    public files that are here anyway, so every release records its own profile, of the code it is made from: half of our own
    sources, the cases of tests/ir/cases, and pgo_training.cpp, which has what our sources do not (the standard library's
    classes, exceptions, virtual functions), once from a precompiled header's image. INCLUDE has the headers' folders, as a
-   Visual Studio environment sets it. --jobs is a ucc-frontend jobs file to train on instead (a line per compile: the
+   Visual Studio environment sets it. --jobs is a jcc-frontend jobs file to train on instead (a line per compile: the
    job file, a tab, the output path without .ll).
 3. Turns what they wrote into the profile: clang and clang-cl merge their .profraw files with llvm-profdata; MSVC (.pgc
    beside the programs) and gcc (.gcda beside the objects) read theirs where they are.
@@ -86,8 +86,8 @@ def public_training(work: Path, args):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--build-dir", required=True, type=Path)
-    ap.add_argument("--jobs", type=Path, help="ucc-frontend jobs file of the training compiles (default: public files of this repository)")
-    ap.add_argument("--windows-root", help="passed to ucc-frontend (Windows paths on Linux)")
+    ap.add_argument("--jobs", type=Path, help="jcc-frontend jobs file of the training compiles (default: public files of this repository)")
+    ap.add_argument("--windows-root", help="passed to jcc-frontend (Windows paths on Linux)")
     ap.add_argument("--clang-cl", help="lists the predefined macros for the public files (default: --compiler if it is one, else clang-cl)")
     ap.add_argument("--build-arg", action="append", default=[], help="extra argument for build.py")
     ap.add_argument("--llvm-profdata", help="clang/clang-cl: the llvm-profdata of the same LLVM (default: beside --compiler, else on PATH)")
@@ -104,12 +104,12 @@ def main() -> int:
     # (The two programs have all the code that is worth training, and clang's and gcc's profiles are of the code, whatever
     # program has it. MSVC's are of a program.)
     msvc = Path(args.compiler or "").name.lower() in ("cl", "cl.exe") or (os.name == "nt" and not args.compiler and shutil.which("cl"))
-    build_with(build, "generate", [] if msvc else ["--programs", "ucc-frontend,ucc-backend"], args)
+    build_with(build, "generate", [] if msvc else ["--programs", "jcc-frontend,jcc-backend"], args)
     compiler = json.loads((build / "build.json").read_text())["compiler"]
     kind = "clang" if compiler in ("clang", "clang-cl") else "msvc" if compiler == "cl" else "gcc" if compiler == "gcc" else ""
     if not kind:
         sys.exit(f"pgo.py: no profile-guided optimization for {compiler}")
-    frontend, backend = program(build, "ucc-frontend"), program(build, "ucc-backend")
+    frontend, backend = program(build, "jcc-frontend"), program(build, "jcc-backend")
 
     # Last round's profile out of the way: a stale one would be merged with this one.
     profiles = build / "pgo-profiles"
@@ -124,12 +124,12 @@ def main() -> int:
         compiles = [(l, ["--no-debug-info"], True) for l in args.jobs.read_text(encoding="utf-8").splitlines() if l.strip()]
     else:
         header, compiles = public_training(work, args)
-    # (ucc-frontend writes each output beside its path and does not make the folder.)
+    # (jcc-frontend writes each output beside its path and does not make the folder.)
     for line, _, _ in compiles:
         Path(line.split("\t")[-1]).parent.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
     if kind == "clang":
-        env["LLVM_PROFILE_FILE"] = str(profiles / "ucc-%4m.profraw")  # (four files a program, each of many processes)
+        env["LLVM_PROFILE_FILE"] = str(profiles / "jcc-%4m.profraw")  # (four files a program, each of many processes)
 
     def execute(cmd):
         ran = subprocess.run([str(c) for c in cmd], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
@@ -174,16 +174,16 @@ def main() -> int:
         raw = sorted(glob.glob(str(profiles / "*.profraw")))
         if not raw:
             sys.exit("pgo.py: the training wrote no .profraw files")
-        merged = profiles / "ucc.profdata"
+        merged = profiles / "jcc.profdata"
         run([args.llvm_profdata, "merge", "-o", merged] + raw)
         extra = ["--pgo-profile", merged.as_posix()]
     elif kind == "msvc" and not glob.glob(str(frontend.parent / "*.pgc")):
-        sys.exit("pgo.py: the training wrote no .pgc files beside ucc-frontend.exe")
+        sys.exit("pgo.py: the training wrote no .pgc files beside jcc-frontend.exe")
     elif kind == "gcc" and not glob.glob(str(build / "**" / "*.gcda"), recursive=True):
         sys.exit("pgo.py: the training wrote no .gcda files")
 
     build_with(build, "use", extra, args)
-    print(f"shipping compiler: {program(build, 'ucc-shim')} ({compiler})")
+    print(f"shipping compiler: {program(build, 'jcc-shim')} ({compiler})")
     return 0
 
 

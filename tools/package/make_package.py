@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
-"""Makes the UnrealCompiler package: the folder a project or engine puts in ThirdParty.
+"""Makes the JCC package: the folder a project or engine puts in ThirdParty.
 
-    python tools/package/make_package.py --dest D:/Dev/MyGame/ThirdParty/UnrealCompiler
-    python tools/package/make_package.py --zip dist/UnrealCompiler.zip
+    python tools/package/make_package.py --dest D:/Dev/MyGame/ThirdParty/JCC
+    python tools/package/make_package.py --zip dist/JCC.zip
 
-    UnrealCompiler/
-      ucc-package.txt                 format, version, commit, LLVM version; UBT checks the format
+    JCC/
+      jcc-package.txt                 format, version, commit, LLVM version; UBT checks the format
       README.md                       how to install, use, update and remove it
-      LICENSE.md                      UnrealCompiler's license (MIT)
-      Win64/ucc-build.exe             the build scheduler UBT hands each build to
-      Win64/ucc-ninja.exe             runs CMake's Ninja builds with that scheduler (docs/ninja.md)
-      Win64/toolchain/                Compiler=Ucc: laid out as an LLVM install, as UBT expects
-        bin/ucc.exe                   our frontend (ucc-shim); UBT runs it as the Ucc compiler
-        bin/ucc.cfg                   its settings: paths relative to it, cache under %LOCALAPPDATA%
+      LICENSE.md                      JCC's license (MIT)
+      Win64/jcc-build.exe             the build scheduler UBT hands each build to
+      Win64/jcc-ninja.exe             runs CMake's Ninja builds with that scheduler (docs/ninja.md)
+      Win64/toolchain/                Compiler=Jcc: laid out as an LLVM install, as UBT expects
+        bin/jcc.exe                   our frontend (jcc-shim); UBT runs it as the Jcc compiler
+        bin/jcc.cfg                   its settings: paths relative to it, cache under %LOCALAPPDATA%
         bin/lld-link.exe              LLVM's linker (UBT links Clang builds with it)
         llvm/bin/clang-cl.exe         LLVM's compiler: what ours cannot compile, and our backend
         lib/clang/20/include          clang's own headers (UBT passes -resource-dir here)
         lib/clang/20/lib/windows      clang's runtime libraries
         LICENSE-LLVM.TXT              LLVM's license (Apache 2.0 with LLVM exceptions)
-      Engine/                         the engine change: install-ucc.ps1, install_ucc.py and the
+      Engine/                         the engine change: install-jcc.ps1, install_jcc.py and the
                                       C# files they add to UBT
 
 LLVM comes from an LLVM install (--llvm), with its license; nothing from Microsoft is included.
@@ -37,13 +37,13 @@ import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-FORMAT = 5  # UccPackage.Format: change both together
+FORMAT = 5  # JccPackage.Format: change both together
 LLVM_MAJOR = "20"  # the LLVM our IR text is written for
-ENGINE_FILES = ["tools/engine/install-ucc.ps1", "tools/engine/install_ucc.py",
-                "tools/engine/ubt/UccPackage.cs", "tools/engine/ubt/UccBuildExecutor.cs"]
+ENGINE_FILES = ["tools/engine/install-jcc.ps1", "tools/engine/install_jcc.py",
+                "tools/engine/ubt/JccPackage.cs", "tools/engine/ubt/JccBuildExecutor.cs"]
 
 SHIM_CONFIG = """\
-# Settings of our frontend, toolchain\\bin\\ucc.exe (src/server/config.h in the UnrealCompiler
+# Settings of our frontend, toolchain\\bin\\jcc.exe (src/server/config.h in the JCC
 # repository). Paths are relative to this folder; %NAME% is an environment variable.
 real_compiler = ..\\llvm\\bin\\clang-cl.exe
 clang = ..\\llvm\\bin\\clang-cl.exe
@@ -51,8 +51,8 @@ frontend = 1
 pch_debug_info = 1
 frontend_debug_info = 1
 backend = auto
-cache_dir = %LOCALAPPDATA%\\UnrealCompiler\\cache
-frontend_log = %LOCALAPPDATA%\\UnrealCompiler\\frontend.log
+cache_dir = %LOCALAPPDATA%\\JCC\\cache
+frontend_log = %LOCALAPPDATA%\\JCC\\frontend.log
 """
 
 
@@ -130,10 +130,10 @@ def copy_llvm(llvm: Path, license_file: Path, toolchain: Path) -> str:
 def build_package(out: Path, build_dir: Path, config: str, version: str, llvm: Path, license_file: Path) -> None:
     toolchain = out / "Win64" / "toolchain"
     llvm_version = copy_llvm(llvm, license_file, toolchain)
-    for name in ("ucc-build", "ucc-ninja"):
+    for name in ("jcc-build", "jcc-ninja"):
         shutil.copy2(find_program(build_dir, name, config), out / "Win64" / (name + ".exe"))
-    shutil.copy2(find_program(build_dir, "ucc-shim", config), toolchain / "bin" / "ucc.exe")
-    (toolchain / "bin" / "ucc.cfg").write_text(SHIM_CONFIG, newline="\r\n")
+    shutil.copy2(find_program(build_dir, "jcc-shim", config), toolchain / "bin" / "jcc.exe")
+    (toolchain / "bin" / "jcc.cfg").write_text(SHIM_CONFIG, newline="\r\n")
     (out / "Engine").mkdir()
     for name in ENGINE_FILES:
         shutil.copy2(REPO / name, out / "Engine")
@@ -141,22 +141,22 @@ def build_package(out: Path, build_dir: Path, config: str, version: str, llvm: P
     shutil.copy2(REPO / "LICENSE.md", out / "LICENSE.md")
     built = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     manifest = [
-        "# UnrealCompiler package (docs/packaging.md). UBT reads format and version.",
+        "# JCC package (docs/packaging.md). UBT reads format and version.",
         f"format = {FORMAT}",
         f"version = {version}",
         f"commit = {git('rev-parse', 'HEAD') or 'unknown'}",
         f"built = {built}",
         f"llvm = {llvm_version}",
     ]
-    (out / "ucc-package.txt").write_text("\n".join(manifest) + "\n", newline="\r\n")
+    (out / "jcc-package.txt").write_text("\n".join(manifest) + "\n", newline="\r\n")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--build-dir", type=Path, default=REPO / "build", help="where build.py built the programs (searched for the newest of each)")
     parser.add_argument("--config", default="Release", help="folder name to prefer where the build folder holds several builds")
-    parser.add_argument("--dest", type=Path, help="the package folder to create or replace, ending in UnrealCompiler")
-    parser.add_argument("--zip", type=Path, help="also write the package as a zip with one UnrealCompiler folder")
+    parser.add_argument("--dest", type=Path, help="the package folder to create or replace, ending in JCC")
+    parser.add_argument("--zip", type=Path, help="also write the package as a zip with one JCC folder")
     parser.add_argument("--version", help="default: the commit's short hash and date")
     parser.add_argument("--llvm", type=Path, default=None, help=f"an LLVM {LLVM_MAJOR} install (default: %%ProgramFiles%%\\LLVM)")
     parser.add_argument("--llvm-license", type=Path, help="LLVM's LICENSE.TXT (default: <llvm>/LICENSE.TXT)")
@@ -165,16 +165,16 @@ def main() -> int:
         parser.error("give --dest, --zip or both")
 
     version = args.version or "{}-{}".format(git("log", "-1", "--format=%cs") or "0000-00-00", git("rev-parse", "--short", "HEAD") or "local")
-    with tempfile.TemporaryDirectory(prefix="ucc-package-") as temp:
-        staged = Path(temp) / "UnrealCompiler"
+    with tempfile.TemporaryDirectory(prefix="jcc-package-") as temp:
+        staged = Path(temp) / "JCC"
         llvm = (args.llvm or default_llvm()).resolve()
         build_package(staged, args.build_dir.resolve(), args.config, version, llvm, (args.llvm_license or llvm / "LICENSE.TXT").resolve())
         if args.dest:
             dest = args.dest.resolve()
             if dest.exists():
                 # Only ever replace a package: never a folder that holds something else.
-                if not (dest / "ucc-package.txt").is_file():
-                    sys.exit(f"make_package: {dest} exists and is not an UnrealCompiler package; not replacing it")
+                if not (dest / "jcc-package.txt").is_file():
+                    sys.exit(f"make_package: {dest} exists and is not a JCC package; not replacing it")
                 make_writable(dest)  # source control may have made it read-only
                 shutil.rmtree(dest)
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -186,7 +186,7 @@ def main() -> int:
             with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
                 for path in sorted(staged.rglob("*")):
                     if path.is_file():
-                        z.write(path, Path("UnrealCompiler") / path.relative_to(staged))
+                        z.write(path, Path("JCC") / path.relative_to(staged))
             print(f"make_package: package {version} in {zip_path}")
     return 0
 

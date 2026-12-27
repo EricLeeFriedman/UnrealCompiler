@@ -8,7 +8,7 @@
 namespace uc::exec {
 
 // The commands of the build's compiles that are our shim: `frontend_shim`, the one --frontend routes to (or
-// empty), and any compiler with ucc.cfg beside it (the Compiler=Ucc toolchain's ucc.exe).
+// empty), and any compiler with jcc.cfg beside it (the Compiler=Jcc toolchain's jcc.exe).
 Slice<StrId> our_compilers(Arena* arena, Graph* graph, Str frontend_shim);
 
 // Has processes that stay for the build do its compiles by our compiler, if there are enough of them and our own

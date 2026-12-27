@@ -15,7 +15,7 @@
 
 #include <cstring>
 
-namespace uc::ucc {
+namespace uc::jcc {
 
 // ---------------------------------------------------------------- common
 
@@ -464,6 +464,6 @@ RunResult os_run(Arena* arena, OsStr program, Bytes args, const RunOptions& opti
     return result;
 }
 
-}  // namespace uc::ucc
+}  // namespace uc::jcc
 
 #endif  // _WIN32

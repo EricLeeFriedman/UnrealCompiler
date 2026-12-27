@@ -1,4 +1,4 @@
-// Shared by the test tools that preprocess the compiles of a job list (ucc-preprocess, ucc-parse):
+// Shared by the test tools that preprocess the compiles of a job list (jcc-preprocess, jcc-parse):
 // reading a file, and reading a job file into PpOptions.
 //
 // A job file has one setting per line, a keyword and then the value:
@@ -7,9 +7,9 @@
 //   FI <forced include>                   predefines <file of #define lines>
 //   E <dir>            a directory #embed looks for resources in (--embed-dir)
 //   date <text>        time <text>
-//   pack <n>           the /Zp value, for semantic analysis (ucc-frontend)
+//   pack <n>           the /Zp value, for semantic analysis (jcc-frontend)
 //   deplib <name>      a library the object names for the linker, as clang-cl's runtime flags do
-//                      (/MD: msvcrt and oldnames), before its #pragma comment(lib) ones (ucc-frontend --ir)
+//                      (/MD: msvcrt and oldnames), before its #pragma comment(lib) ones (jcc-frontend --ir)
 //   lang <c|c++>       the language, as /TC or /TP give it; without it, C for a .c main file
 #pragma once
 

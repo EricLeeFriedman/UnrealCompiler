@@ -12,7 +12,7 @@ static Str config_beside(Arena* arena, Str command) {
     Text cfg = {};
     text_init(&cfg, arena);
     put(&cfg, Str{command.data, command.len - path_leaf(command).len});
-    put(&cfg, "ucc.cfg");
+    put(&cfg, "jcc.cfg");
     return text_str(&cfg);
 }
 
@@ -32,21 +32,21 @@ Slice<StrId> our_compilers(Arena* arena, Graph* graph, Str frontend_shim) {
         others.push(a.command_path);
         Str command = graph_str(graph, a.command_path);
         Str cfg_path = config_beside(arena, command);
-        if (command.len != path_leaf(command).len && ucc::os_file_exists(ucc::os_from_utf8(arena, {reinterpret_cast<const u8*>(cfg_path.data), cfg_path.len})))
+        if (command.len != path_leaf(command).len && jcc::os_file_exists(jcc::os_from_utf8(arena, {reinterpret_cast<const u8*>(cfg_path.data), cfg_path.len})))
             found.push(a.command_path);
     }
     return {found.data, found.count};
 }
 
-// Whether our own backend makes objects in this build: UCC_BACKEND says so, else `backend` in the first compiler's ucc.cfg
+// Whether our own backend makes objects in this build: JCC_BACKEND says so, else `backend` in the first compiler's jcc.cfg
 // (as the compiler itself reads them, cc_compile.h).
 static bool uses_our_backend(Arena* arena, const Graph* graph, Slice<StrId> compilers) {
-    const char* backend = ucc::os_to_utf8(arena, ucc::os_getenv(arena, "UCC_BACKEND"));
+    const char* backend = jcc::os_to_utf8(arena, jcc::os_getenv(arena, "JCC_BACKEND"));
     if (*backend == 0 && compilers.count != 0) {
         const Str path = config_beside(arena, graph_str(graph, compilers.data[0]));
-        ucc::Bytes text = {};
-        if (!ucc::os_read_file(arena, ucc::os_from_utf8(arena, {reinterpret_cast<const u8*>(path.data), path.len}), &text)) return false;
-        backend = ucc::os_to_utf8(arena, ucc::os_from_utf8(arena, ucc::parse_config(text).backend));
+        jcc::Bytes text = {};
+        if (!jcc::os_read_file(arena, jcc::os_from_utf8(arena, {reinterpret_cast<const u8*>(path.data), path.len}), &text)) return false;
+        backend = jcc::os_to_utf8(arena, jcc::os_from_utf8(arena, jcc::parse_config(text).backend));
     }
     return std::strcmp(backend, "auto") == 0 || std::strcmp(backend, "ours") == 0 || std::strcmp(backend, "ours-only") == 0;
 }

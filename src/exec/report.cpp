@@ -24,7 +24,7 @@ void put_analysis_summary(Text* text, const Graph& graph) {
         compiles += graph.actions[i].kind == ActionKind::Compile;
         links += graph.actions[i].kind == ActionKind::Link;
     }
-    put(text, "ucc-build: ");
+    put(text, "jcc-build: ");
     put_u64(text, n);
     put(text, " actions (");
     put_u64(text, compiles);
@@ -40,7 +40,7 @@ void put_analysis_summary(Text* text, const Graph& graph) {
     u32 group_count = graph.groups.count - 1;
     u32 alone = 0;
     for (u32 g = 1; g < graph.groups.count; ++g) alone += graph.groups[g].count == 1;
-    put(text, "ucc-build: ");
+    put(text, "jcc-build: ");
     put_u64(text, graph.compile_count);
     put(text, " translation units in ");
     put_u64(text, group_count);
@@ -62,7 +62,7 @@ void put_analysis_summary(Text* text, const Graph& graph) {
         }
         if (best == 0) break;
         const Group& group = graph.groups[best];
-        put(text, "ucc-build:   ");
+        put(text, "jcc-build:   ");
         put_u64(text, group.count);
         put_char(text, ' ');
         put(text, graph_str(&graph, group.label));
@@ -84,7 +84,7 @@ void put_analysis_summary(Text* text, const Graph& graph) {
         if (graph.compiles[i].creates_pch && (most == 0 || graph.compiles[i].pch_users > graph.compiles[most - 1].pch_users))
             most = i + 1;
     }
-    put(text, "ucc-build: ");
+    put(text, "jcc-build: ");
     put_u64(text, graph.pch_count);
     put(text, " precompiled headers, included by ");
     put_u64(text, with_pch);
@@ -97,7 +97,7 @@ void put_analysis_summary(Text* text, const Graph& graph) {
 
 void put_timing_summary(Text* text, const Graph& graph) {
     if (graph.timed_count == 0) return;
-    put(text, "ucc-build: times from earlier runs for ");
+    put(text, "jcc-build: times from earlier runs for ");
     put_u64(text, graph.timed_count);
     put(text, " actions, ");
     put_u64(text, graph.estimated_count);
@@ -117,7 +117,7 @@ static void put_tenths(Text* text, u64 value) {
 
 void put_parallelism(Text* text, const RunOptions& options, u32 actions) {
     CpuCores cores = cpu_cores();
-    put(text, "ucc-build: CPU ");
+    put(text, "jcc-build: CPU ");
     if (cores.physical != 0) {
         put_u64(text, cores.physical);
         put(text, " physical cores, ");
@@ -135,7 +135,7 @@ void put_parallelism(Text* text, const RunOptions& options, u32 actions) {
     u32 jobs = run_job_count(options, actions);
     u32 asked = options.jobs ? options.jobs : default_job_count();
     const char* why = options.jobs ? "as --jobs asks" : cores.physical != 0 ? "one per physical core" : "one per logical core";
-    put(text, "ucc-build: running up to ");
+    put(text, "jcc-build: running up to ");
     put_u64(text, jobs);
     put(text, jobs == 1 ? " action at once, " : " actions at once, ");
     if (jobs == asked) {
@@ -170,7 +170,7 @@ void put_parallelism(Text* text, const RunOptions& options, u32 actions) {
 }
 
 void put_run_summary(Text* text, const RunSummary& summary) {
-    put(text, "ucc-build: ");
+    put(text, "jcc-build: ");
     put_u64(text, summary.succeeded);
     put(text, " succeeded, ");
     put_u64(text, summary.failed);
@@ -196,7 +196,7 @@ void put_run_summary(Text* text, const RunSummary& summary) {
     }
     put(text, ")\n");
     if (summary.memory_holds != 0) {
-        put(text, "ucc-build: held actions back ");
+        put(text, "jcc-build: held actions back ");
         put_u64(text, summary.memory_holds);
         put(text, " times because memory was nearly full\n");
     }
@@ -227,12 +227,12 @@ static const char* state_name(ActionState state) {
     }
 }
 
-// <file>.ucc.prof (ucc::kCcProfileSuffix), NUL-terminated, in `arena`.
+// <file>.jcc.prof (jcc::kCcProfileSuffix), NUL-terminated, in `arena`.
 static Str profile_path(Arena* arena, Str file) {
     Text path = {};
     text_init(&path, arena);
     put(&path, file);
-    put(&path, ".ucc.prof");
+    put(&path, ".jcc.prof");
     put_char(&path, '\0');
     return Str{path.chars.data, path.chars.count - 1};
 }

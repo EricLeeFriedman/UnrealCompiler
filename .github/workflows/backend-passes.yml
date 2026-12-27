@@ -31,7 +31,7 @@ jobs:
         pass: [i, p, f, r, l, b, u, d, t, w, h, j, s, a, c, m]
     env:
       LLVM_VERSION: "20.1.8"
-      UCC_OPT_FLAGS: "--opt-check --no-pass=${{ matrix.pass }}"
+      JCC_OPT_FLAGS: "--opt-check --no-pass=${{ matrix.pass }}"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
@@ -63,13 +63,13 @@ jobs:
             # stkalign.c compares where the locals of two calls land and asks for -fno-inline, which the suite
             # does not pass: with `l` off, the frame of main, where we inlined them, comes out otherwise.
             l) skip="--skip stkalign.c --skip McGill/chomp.c" ;;
-            # chomp.c calls scanf in a branch never taken, and ucc-objrun has no scanf: it loads only when
+            # chomp.c calls scanf in a branch never taken, and jcc-objrun has no scanf: it loads only when
             # that branch is removed, which takes `l` and `b`.
             b) skip="--skip McGill/chomp.c" ;;
           esac
-          for run in "backend-cases clang" "backend-torture clang" "backend-singlesource clang" "backend-singlesource-cxx clang" "backend-torture ucc" "backend-singlesource ucc"; do
+          for run in "backend-cases clang" "backend-torture clang" "backend-singlesource clang" "backend-singlesource-cxx clang" "backend-torture jcc" "backend-singlesource jcc"; do
             read -r suite ir <<< "$run"
-            python3 tests/conformance/conformance.py run $suite --ir $ir --ucc-frontend build/bin/ucc-frontend --candidate ours-opt --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/ucc-objrun --clang "$PWD/llvm/bin/clang" --out $suite-$ir.json $skip
+            python3 tests/conformance/conformance.py run $suite --ir $ir --jcc-frontend build/bin/jcc-frontend --candidate ours-opt --reference llvm-O2 --cache ~/conformance-cache --objrun build/bin/jcc-objrun --clang "$PWD/llvm/bin/clang" --out $suite-$ir.json $skip
             python3 tests/conformance/conformance.py check $suite-$ir.json $skip || status=1
           done
           exit $status

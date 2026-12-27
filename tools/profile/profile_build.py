@@ -2,14 +2,14 @@
 """Profiles a whole build: where its time went by phase, module and file, and which functions
 were hot across every compiler process at once. docs/profiling.md describes the files it writes.
 
-  python profile_build.py run [--out DIR] [--sample] [--baseline PROFILE] -- <ucc-build> run|ubt [its options] ...
-      Runs the build through ucc-build with --profile and --report, then writes DIR/profile.json,
+  python profile_build.py run [--out DIR] [--sample] [--baseline PROFILE] -- <jcc-build> run|ubt [its options] ...
+      Runs the build through jcc-build with --profile and --report, then writes DIR/profile.json,
       DIR/profile.md and, with --sample, DIR/stacks.folded and DIR/flame.svg. With --baseline,
       compares the result with an earlier profile.json and exits with 1 on a regression.
 
-  python profile_build.py report <ucc-build report.json> [--samples FILE] [--out DIR]
-      The same from a report written earlier (ucc-build --profile --report FILE, for example by a
-      build through Unreal Build Tool with UCC_BUILD_ARGS="--profile --report FILE").
+  python profile_build.py report <jcc-build report.json> [--samples FILE] [--out DIR]
+      The same from a report written earlier (jcc-build --profile --report FILE, for example by a
+      build through Unreal Build Tool with JCC_BUILD_ARGS="--profile --report FILE").
       FILE for --samples: perf.data, the text of `perf script`, a .etl trace, the text of
       `xperf -a dumper`, or stacks already folded (*.folded).
 
@@ -39,7 +39,7 @@ from collections import defaultdict
 from pathlib import Path
 
 WINDOWS = os.name == "nt"
-FORMAT = "ucc-build-profile"
+FORMAT = "jcc-build-profile"
 VERSION = 1
 
 # The phases of a build, in the order a compile goes through them. The first group is our frontend's
@@ -55,7 +55,7 @@ PHASE_NOTES = {
     "sema_ir": "semantic analysis and IR text",
     "write": "writing the module, share index, dependency file",
     "share_apply": "applying the share step's decisions",
-    "backend": "our own backend, in place of LLVM (UCC_BACKEND=ours)",
+    "backend": "our own backend, in place of LLVM (JCC_BACKEND=ours)",
     "frontend_other": "the rest of our frontend process",
     "llvm": "LLVM: -O2 and code generation (clang)",
     "shim": "process starts, the shim",
@@ -66,7 +66,7 @@ PHASE_NOTES = {
 }
 
 # Processes whose samples belong to the build when a trace holds the whole machine (ETW).
-DEFAULT_PROCESSES = r"^(ucc.*|clang.*|lld.*|link|cl|ld)$"
+DEFAULT_PROCESSES = r"^(jcc.*|clang.*|lld.*|link|cl|ld)$"
 
 
 # ---- the phase profile ---------------------------------------------------------------------------
@@ -85,7 +85,7 @@ def module_of(action: dict, groups: dict) -> str:
 
 
 def action_phases(action: dict) -> tuple[dict, dict]:
-    """(phases in ms, details) of one action from ucc-build's report."""
+    """(phases in ms, details) of one action from jcc-build's report."""
     wall = float(action.get("wall_ms", 0))
     kind = action.get("type", "")
     phases: dict = defaultdict(float)
@@ -529,13 +529,13 @@ def compare(base: dict, cur: dict, threshold: float, min_ms: float) -> tuple[boo
 
 
 def with_profile_options(command: list, report: Path) -> list:
-    """The ucc-build command with --profile and --report after its subcommand (run, ubt)."""
+    """The jcc-build command with --profile and --report after its subcommand (run, ubt)."""
     for i, word in enumerate(command[1:], 1):
         if word in ("run", "ubt"):
             return command[: i + 1] + ["--profile", "--report", str(report)] + command[i + 1:]
         if word == "--":
             break
-    raise SystemExit("profile_build: the command is not ucc-build run or ucc-build ubt")
+    raise SystemExit("profile_build: the command is not jcc-build run or jcc-build ubt")
 
 
 def run_sampled(command: list, out: Path, args) -> tuple[int, Path | None]:
@@ -571,8 +571,8 @@ def cmd_run(args) -> int:
     if command and command[0] == "--":
         command = command[1:]
     if not command:
-        raise SystemExit("profile_build run: give the ucc-build command after --")
-    report = out / "ucc-build-report.json"
+        raise SystemExit("profile_build run: give the jcc-build command after --")
+    report = out / "jcc-build-report.json"
     command = with_profile_options(command, report)
     trace = None
     if args.sample:
@@ -582,8 +582,8 @@ def cmd_run(args) -> int:
     if not report.exists():
         print(f"profile_build: the build wrote no report (exit code {code})", file=sys.stderr)
         return code or 2
-    # (Our programs' PDBs are beside them: the folder of the ucc-build that ran, and of the shim.)
-    symbols = args.symbols or ";".join(sorted({str(Path(c).resolve().parent) for c in command if c.lower().endswith(("ucc-build.exe", "ucc-shim.exe", "ucc.exe"))}))
+    # (Our programs' PDBs are beside them: the folder of the jcc-build that ran, and of the shim.)
+    symbols = args.symbols or ";".join(sorted({str(Path(c).resolve().parent) for c in command if c.lower().endswith(("jcc-build.exe", "jcc-shim.exe", "jcc.exe"))}))
     folded = load_samples(trace, args.processes, args.keep_dump, symbols) if trace and trace.exists() else None
     profile = build_profile(json.loads(report.read_text(encoding="utf-8")))
     write_outputs(profile, folded, str(trace) if trace else "", out, args.top)
@@ -606,8 +606,8 @@ def no_records_warning(profile: dict) -> bool:
     if compiles == 0 or profile["build"]["recorded_compiles"] != 0:
         return True
     print(f"profile_build: {compiles} compiles ran and none recorded its phases. Phase records come only from compiles "
-          "through our shim's frontend route: with ucc-build --frontend <ucc-shim>, the shim needs a ucc.cfg beside it "
-          "with frontend = 1 (docs/profiling.md); under Compiler=Ucc they come from ucc.exe.", file=sys.stderr)
+          "through our shim's frontend route: with jcc-build --frontend <jcc-shim>, the shim needs a jcc.cfg beside it "
+          "with frontend = 1 (docs/profiling.md); under Compiler=Jcc they come from jcc.exe.", file=sys.stderr)
     return False
 
 
@@ -642,13 +642,13 @@ def main(argv=None) -> int:
     common.add_argument("--out", default="build-profile", help="where the profile goes (default build-profile)")
     common.add_argument("--top", type=int, default=25, help="rows per table in profile.md")
     common.add_argument("--processes", default=DEFAULT_PROCESSES, help="regex: the processes of a whole-machine trace (ETW) that count")
-    common.add_argument("--symbols", default="", help="ETW: folders of PDBs for xperf, before _NT_SYMBOL_PATH (run: the folders of ucc-build and the shim)")
+    common.add_argument("--symbols", default="", help="ETW: folders of PDBs for xperf, before _NT_SYMBOL_PATH (run: the folders of jcc-build and the shim)")
     common.add_argument("--keep-dump", action="store_true", help="ETW: keep xperf's text dump (about 10 times the trace)")
     check = argparse.ArgumentParser(add_help=False)
     check.add_argument("--threshold", type=float, default=10.0, help="percent a phase may grow (default 10)")
     check.add_argument("--min-ms", type=float, default=2000.0, help="growth below this many ms is noise (default 2000)")
 
-    r = sub.add_parser("run", parents=[common, check], help="run a build through ucc-build and profile it")
+    r = sub.add_parser("run", parents=[common, check], help="run a build through jcc-build and profile it")
     r.add_argument("--sample", action="store_true", help="also sample every process (perf, or WPR on Windows)")
     r.add_argument("--frequency", type=int, default=999, help="perf: samples per second (default 999)")
     r.add_argument("--system-wide", action="store_true", help="perf: the whole machine, not only what the build starts")

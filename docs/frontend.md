@@ -2,7 +2,7 @@
 
 Our own C++ frontend. Every stage now exists, from the lexer to LLVM IR, and it compiles whole
 Unreal Engine 5.8 builds: an editor built this way passes the engine's automation tests as one
-built by clang-cl does, and it ships as `Compiler=Ucc` ([use-compiler-ucc.md](use-compiler-ucc.md)).
+built by clang-cl does, and it ships as `Compiler=Jcc` ([use-compiler-jcc.md](use-compiler-jcc.md)).
 A file it cannot compile yet goes to LLVM's clang-cl, so a build always completes. Each stage was
 built and checked on its own, against clang, on the files the benchmark compiles; the sections
 below say how. [full-build.md](full-build.md) covers the whole build.
@@ -55,13 +55,13 @@ Microsoft rules; digraphs and the `<::` exception; `#@`; and `^Z` ending the fil
    order and inside the file. Under ASan that run also shows the lexer never reads past the
    terminating zero.
 2. **Comparison with clang** (`tools/lex/compare_with_clang.py`). clang lexes each file in raw mode
-   (`clang -cc1 -dump-raw-tokens`), our `ucc-lex` tool lexes the same file, and the script
+   (`clang -cc1 -dump-raw-tokens`), our `jcc-lex` tool lexes the same file, and the script
    compares every token's kind, offset, length, start-of-line flag and backslash-newline flag.
    It needs clang 20 and the engine, so it runs on the benchmark machine and not in CI.
 
 ```bat
-python tools\lex\compare_with_clang.py --ucc-lex build\tests\lex\Release\ucc-lex.exe --quick-cache bench-results\quick-cache\ucc
-python tools\lex\compare_with_clang.py --ucc-lex build\tests\lex\Release\ucc-lex.exe --tree engine\Engine\Source\Runtime --bench 5
+python tools\lex\compare_with_clang.py --jcc-lex build\tests\lex\Release\jcc-lex.exe --quick-cache bench-results\quick-cache\jcc
+python tools\lex\compare_with_clang.py --jcc-lex build\tests\lex\Release\jcc-lex.exe --tree engine\Engine\Source\Runtime --bench 5
 ```
 
 Results on the i9-12900HK laptop, clang 20.1.8, 2026-12-02:
@@ -75,7 +75,7 @@ Two third-party files in the second set are UTF-16, which clang refuses to read;
 
 ### Speed
 
-`ucc-lex <list> --bench <n>` reads the files into memory, lexes them all `n` times on one thread
+`jcc-lex <list> --bench <n>` reads the files into memory, lexes them all `n` times on one thread
 and reports the best pass.
 
 | Files | Size | Tokens | Best pass | Rate |
@@ -153,9 +153,9 @@ preprocessor's and the parser's memory once they have read that prefix
 - Every arena they use is made between `arena_place_begin` and `arena_place_end`, which reserve
   each one at a fixed address, in the order they are made. The structs themselves (`PpSession`,
   `Pp`, `Parser`, the keyword table) live in the first of them.
-- `ucc-frontend --pch-out FILE` preprocesses the prefix alone (`PpOptions.prefix_only`), parses it,
+- `jcc-frontend --pch-out FILE` preprocesses the prefix alone (`PpOptions.prefix_only`), parses it,
   and writes the bytes of those arenas.
-- `ucc-frontend --pch FILE` makes the same arenas in the same order, so they land at the same
+- `jcc-frontend --pch FILE` makes the same arenas in the same order, so they land at the same
   addresses, and maps the file's bytes there, copy-on-write (`os_map_file_at`): every pointer
   in them is right as it is, and only the pages a compile touches are read. `pp_enter_main`
   then takes the job's own options (whose text is in another arena): its search directories,
@@ -164,7 +164,7 @@ preprocessor's and the parser's memory once they have read that prefix
 
 Nothing is serialised, so there is no format to keep in step with the data structures. The
 price is that the image is only good for the program that wrote it, loaded at the same address
-(ucc-frontend is linked with `/DYNAMICBASE:NO`, or `-no-pie`, for that, since some pointers are to string
+(jcc-frontend is linked with `/DYNAMICBASE:NO`, or `-no-pie`, for that, since some pointers are to string
 literals), and for the same options but the main file. The header records both, and a file
 that does not match is ignored with a message, and the headers are read as before. Semantic
 analysis is not in the image yet: it starts from the parsed declarations each time.
@@ -274,8 +274,8 @@ only through a prefix class, and is either an instance the PCH could not complet
 a class only declared there) or a class the prefix names in a way that is not a declaration of
 it. The debugger shows those as declared unless another object describes them.
 
-On the frontend route (`ucc.exe`, server/cc_compile.cpp), under
-`Compiler=Ucc`, each compile's first forced include is a PCH whose object describes every class
+On the frontend route (`jcc.exe`, server/cc_compile.cpp), under
+`Compiler=Jcc`, each compile's first forced include is a PCH whose object describes every class
 the PCH defines: our own create (`/Yc`, `IrOptions::pch_object` on the whole translation unit,
 [build-scheduler.md](build-scheduler.md#precompiled-headers-on-the-frontend-route)), or clang-cl's
 with `-fpch-debuginfo` (`pch_debug_info`) where ours gave up.
@@ -283,7 +283,7 @@ So with `frontend_debug_info` and `pch_debug_info` both on, a compile whose firs
 has its `.pch` beside it (how clang's driver finds a PCH for `-include`) starts from its image, or
 parses that header apart, then the rest, and declares the classes it defines (`IrOptions::prefix_types`) as above:
 not instances, and not classes in an unnamed namespace, whose unique names carry a hash of the
-main file's name. Its exported functions are still defined in the module. `ucc-frontend
+main file's name. Its exported functions are still defined in the module. `jcc-frontend
 --pch-types` does the same. On 40 compile suite jobs (4 at a time, LLVM at -O2):
 
 | | Frontend CPU | LLVM CPU | `.ll` | `.obj` | `.debug$T` |
@@ -387,7 +387,7 @@ come with semantic analysis, which reads this tree.
 
 `clang-cl -fsyntax-only -Xclang -ast-list` prints the qualified name of every declaration clang
 made, in order. `tools/parse/compare_with_clang.py` runs it on each of the quick benchmark's 72
-compiles, runs `ucc-parse` on the same compile, and compares the two lists line by line.
+compiles, runs `jcc-parse` on the same compile, and compares the two lists line by line.
 
 | Compiles | Tokens | Declarations | Syntax errors | Compiles whose lists differ |
 |---|---|---|---|---|
@@ -409,7 +409,7 @@ The syntax tree is checked against clang's own. `clang-cl -fsyntax-only -Xclang 
 prints clang's tree; a compile that uses a precompiled header prints only the code that is not
 in it. `tools/parse/compare_bodies.py` reduces every function body there that was written (not
 instantiated) to one line, the statements, operators and literals in the order they are written,
-and `ucc-parse --bodies` writes the same line from our tree.
+and `jcc-parse --bodies` writes the same line from our tree.
 
 | Compiles | Function bodies compared | Bodies that differ | Bodies only one side has |
 |---|---|---|---|
@@ -809,7 +809,7 @@ it ask for no bodies: `if constexpr (is_signed_v<T>) ... else ...` in an instanc
 makes nothing that only its `else` names. The condition is evaluated with the instance's
 arguments; where it has no value here (inside a generic lambda, or a condition the evaluator
 cannot follow) both branches are typed as before. clang's tree has an empty block where the
-branch was, and `ucc-frontend --types` writes `Compound` there too, so the bodies still pair. A
+branch was, and `jcc-frontend --types` writes `Compound` there too, so the bodies still pair. A
 lambda's return type, which is that of its first `return`, is likewise not taken from a
 branch that is discarded, in an instance or not.
 
@@ -908,7 +908,7 @@ variable is const.
 
 `clang-cl -fsyntax-only -Xclang -fdump-record-layouts-complete` prints the layout of every record
 clang completed: each base and field with its offset (and bit range), the vfptr, vbptr and
-vtordisps, size, alignment, and each field's type spelled out. `ucc-frontend` prints the same for
+vtordisps, size, alignment, and each field's type spelled out. `jcc-frontend` prints the same for
 the records we lay out and names the others with the reason, and
 `tools/sema/compare_layouts.py` compares the two on each of the quick benchmark's 72 compiles, a
 record's text line by line. The forced includes are given to clang as `-Xclang -include`: with
@@ -916,10 +916,10 @@ record's text line by line. The forced includes are given to clang as `-Xclang -
 is then not printed.
 
 ```bat
-python tools\sema\compare_layouts.py --ucc-frontend build\tests\sema\Release\ucc-frontend.exe --quick-cache bench-results\quick-cache\clang
+python tools\sema\compare_layouts.py --jcc-frontend build\tests\sema\Release\jcc-frontend.exe --quick-cache bench-results\quick-cache\clang
 ```
 
-`ucc-frontend --trace <file>` writes, for each record that could not be laid out, the member or
+`jcc-frontend --trace <file>` writes, for each record that could not be laid out, the member or
 base that stopped it and why, which is how the tables below were worked down.
 
 Results on a Ryzen 9 5900X desktop (12 cores, 64 GB), clang 20.1.8, 2026-12-03:
@@ -976,20 +976,20 @@ record is not laid out, that a template is instantiated once and only on demand,
 `tools/sema/compare_types.py` gives each of the 72 compiles to `clang-cl -Xclang -ast-dump`, as
 `tools/parse/compare_bodies.py` does, and reduces each written function body to the same line of
 words; each word that stands for an expression (a literal, an operator, a cast, `sizeof`, `new`,
-`this`) now carries the type and value category clang gave it. `ucc-frontend --types` writes the
+`this`) now carries the type and value category clang gave it. `jcc-frontend --types` writes the
 same line from our analysis, the bodies are paired as before, and the types are compared word
 for word. Names, calls and member accesses have no word of their own; they are checked through
 the operators and casts they are operands of.
 
 ```bat
-python tools\sema\compare_layouts.py --ucc-frontend build\tests\sema\Release\ucc-frontend.exe --quick-cache bench-results\quick-cache\clang
-python tools\sema\compare_types.py --ucc-frontend build\tests\sema\Release\ucc-frontend.exe --quick-cache bench-results\quick-cache\clang
+python tools\sema\compare_layouts.py --jcc-frontend build\tests\sema\Release\jcc-frontend.exe --quick-cache bench-results\quick-cache\clang
+python tools\sema\compare_types.py --jcc-frontend build\tests\sema\Release\jcc-frontend.exe --quick-cache bench-results\quick-cache\clang
 ```
 
 (The first leaves the job files the second reads.) clang's dump takes the typedefs off only the
 outside of a type: for a `const TCHAR *` it prints that, not `const wchar_t *`. So where the two
 spellings differ, the names clang kept are looked up among the typedefs our analysis found
-(`ucc-frontend --types` lists them), and a name clang wrote without its namespace is taken for the
+(`jcc-frontend --types` lists them), and a name clang wrote without its namespace is taken for the
 one we print with it. Those are counted apart, as "the same by names": a weaker check than the
 same spelling, since a typedef inside a template is accepted for any type.
 
@@ -1024,7 +1024,7 @@ width, and so do we there.
 
 **The bodies of template instances** are compared the same way. clang's dump lists each body it
 instantiated from a template of the translation unit itself (not of the precompiled header)
-under the template; `ucc-frontend --types` writes ours after the other bodies. Two are the same
+under the template; `jcc-frontend --types` writes ours after the other bodies. Two are the same
 instance if they have the same name and words, the same function type, are members of the same
 class template specialization (clang lists a specialization's arguments under it), and, for a
 function template's, have the same template arguments (a lambda among them by where it is
@@ -1045,7 +1045,7 @@ destructor, a temporary's constructor or a call we did not resolve.
 
 **Which constructor makes each object**: clang's dump has a `CXXConstructExpr` with the
 constructor's type under a variable, a `T(a)` or a `new T(a)`, or none where no constructor is
-called. `ucc-frontend --types` writes the same: after each `DeclStmt` the chosen constructor's
+called. `jcc-frontend --types` writes the same: after each `DeclStmt` the chosen constructor's
 parameter types for each variable, or `-`; and a word of its own for an object an expression
 makes, compared like the calls wherever a body has as many in both. `T(T(a))` makes one object,
 by the inner expression.
@@ -1062,7 +1062,7 @@ constructors or take `std::initializer_list`, and constructor templates not dedu
 **Which function a call means** is checked too, since the type a call returns says little about
 it: every `GetTypeHash` returns `uint32`. clang's dump wraps each argument of a call in the
 conversion to its parameter, so the type on the argument's own line is the parameter's type (what
-a reference parameter refers to). `ucc-frontend --types` writes, for each call, those types from
+a reference parameter refers to). `jcc-frontend --types` writes, for each call, those types from
 the function we chose, and the two lists are compared call by call wherever a body has the same
 number of calls in both (a call of a conversion function, which nothing in the source stands
 for, is left out of clang's). Calls clang left unresolved in a template are not counted.
@@ -1073,7 +1073,7 @@ for, is left out of clang's). Calls clang left unresolved in a template are not 
 | Different | 0 | |
 | Not resolved by us | 3,706 | 4.4% |
 
-An overloaded operator is a call too, and is checked the same way: `ucc-frontend --types` writes
+An overloaded operator is a call too, and is checked the same way: `jcc-frontend --types` writes
 `$(a;b)` after the word of an operator expression that calls an operator function (its
 parameters' types; a member's are the operands after its object), `$?why` if which function is
 not decided, and nothing for a built-in operator; `compare_bodies.py` writes the same from
@@ -1134,21 +1134,21 @@ declaration anywhere in the translation unit has that name, so no scope, base cl
 could supply it. A translation unit that is or imports a C++20 module is not judged for such
 names, since what a module exports is not read.
 
-`ucc-frontend --check` types every expression of every body, as `--types` does, and prints sema's diagnostics after the
+`jcc-frontend --check` types every expression of every body, as `--types` does, and prints sema's diagnostics after the
 parser's as `error <file>(<line>): <text>` (or `warning`). They are counted in the `errors` figure
 of its job line. The clang `-verify` conformance run uses it.
 
-A compile through `ucc.exe` runs these checks after it has generated a file's code, on what is written in source
+A compile through `jcc.exe` runs these checks after it has generated a file's code, on what is written in source
 files. Function bodies in headers are not checked. Of the declarations in headers, only the program's own are, and only
 for what a declaration alone shows to be wrong; a `static_assert` in any header is evaluated. What comes from a
-precompiled header's image is passed over without a look. `ucc-frontend --ir --check-sources` does the same. A file they say anything of, error or warning, is
+precompiled header's image is passed over without a look. `jcc-frontend --ir --check-sources` does the same. A file they say anything of, error or warning, is
 compiled by clang-cl instead, which reports it in its own words and applies `-Werror`; an error of ours that clang does
-not have costs that file time and nothing else. `UCC_CHECK=all` checks headers too, at a much higher cost, and
-`UCC_CHECK=off` checks nothing ([speed-decisions.md](speed-decisions.md#checking-only-source-files)).
+not have costs that file time and nothing else. `JCC_CHECK=all` checks headers too, at a much higher cost, and
+`JCC_CHECK=off` checks nothing ([speed-decisions.md](speed-decisions.md#checking-only-source-files)).
 
-`ucc.exe` starts with those of the warnings below that clang has on without a flag. `ucc-frontend` starts with none. clang-cl style flags
+`jcc.exe` starts with those of the warnings below that clang has on without a flag. `jcc-frontend` starts with none. clang-cl style flags
 turn them on and off: `-W<name>`, `-Wno-<name>`, and the groups `-Wall`, `-Wextra` (`-Wall`, unused parameters,
-signed/unsigned comparisons and members left out of a list), `-Wunused` (unused variables, labels, values and results) and `-Weverything`. `ucc.exe` also takes
+signed/unsigned comparisons and members left out of a list), `-Wunused` (unused variables, labels, values and results) and `-Weverything`. `jcc.exe` also takes
 clang-cl's levels: `/W1` to `/W3` are `-Wall`, `/W4` adds `-Wextra`, `/Wall` is `-Weverything`, and `/W0` and `/w` turn all off. A header found in a system directory (`-isystem`, `/imsvc`, `/external:I`, the
 compiler's own include directory, and so the MSVC STL), or included by a relative name from such a
 header, gets no warnings, as in clang; errors there are still reported. The warnings so far:
@@ -1301,7 +1301,7 @@ A member of a class template's specialization is named in its instance
 (`sema_mangle(decl, inst)`): its types are read with the instance's arguments, and the
 specialization is one of its scopes, `?Num@?$TArray@H@@QEBAHXZ`. A class or an enum inside a
 specialization is named by its own name with the specialization among its scopes.
-`ucc-frontend --mangle` lays every record out and types every body first, and then names the
+`jcc-frontend --mangle` lays every record out and types every body first, and then names the
 functions and static variables of each specialization that instantiated.
 
 A function template's specialization is `??$`, the template's name, its arguments and `@`
@@ -1310,7 +1310,7 @@ where a function has its name: `??$Swap@H@@YAXAEAH0@Z` for `Swap<int>(int&, int&
 are those of the template's own parameters, deduced or written. As for a class template, the
 names and types inside are numbered apart; unlike one, the whole is not a name that can be
 written by its place later. The function's type is read in the instance, so it is the
-specialization's. `ucc-frontend --mangle` names the specializations that calls resolved to and
+specialization's. `jcc-frontend --mangle` names the specializations that calls resolved to and
 that have a body (`Sema::body_insts`).
 
 A pointer or a reference to an array is `AY`, how many bounds the array has, each bound, and
@@ -1395,7 +1395,7 @@ that has its slot is (`sema_vtable_place`): an override of only a later base's f
 given a pointer to that base, as Microsoft's ABI has it, and moves it back to the object's
 start itself. Virtual bases are not followed.
 
-`ucc-frontend --vtables` writes each such table: its mangled name (`??_7S@@6B@`) and each slot's
+`jcc-frontend --vtables` writes each such table: its mangled name (`??_7S@@6B@`) and each slot's
 function's mangled name. clang's IR has the tables it emits in the same form, so they are
 compared slot for slot: `tools/sema/gen_vtable_cases.py` for `tests/sema/vtable_cases.txt`
 (2 cases, 19 tables, all identical), and `tools/sema/compare_vtables.py` on the benchmark:
@@ -1422,7 +1422,7 @@ not all obvious:
   whenever it is the default. A value is left out only if the first mention of the
   specialization that clang saw did not write it: clang compares a written value with the
   default's expression, which is never the same thing. Which mention comes first depends on the
-  order clang instantiates in, which we do not reproduce, so `ucc-frontend` writes such an argument
+  order clang instantiates in, which we do not reproduce, so `jcc-frontend` writes such an argument
   between `` `[ `` and `` ]` `` and the comparison accepts the name with or without it
   (`SemaOptions::mark_defaulted_values`; without the option the mention we saw first decides).
 - An explicit specialization's own name has its arguments as its declaration writes them
@@ -1432,7 +1432,7 @@ not all obvious:
 
 ### Speed
 
-`ucc-frontend` analyses the 72 compiles in one process and on one thread: 19 s of CPU to preprocess
+`jcc-frontend` analyses the 72 compiles in one process and on one thread: 19 s of CPU to preprocess
 and parse and 9 s for semantic analysis, its instantiations included. Typing the
 expressions of every function body instead (`--types`, which lays out only the records the
 expressions ask about) and the bodies of the instances they call takes 34.6 s. That is 40
@@ -2209,7 +2209,7 @@ class, as MSVC does. Their names are `sema_mangle_special`'s. On the 72 compiles
 same 346 as clang's, with none more.
 
 The module carries CodeView debug information, as clang-cl's /Z7 does (IrOptions'
-default; `ucc-frontend --ir --no-debug-info` leaves it out, and the IR cases are recorded
+default; `jcc-frontend --ir --no-debug-info` leaves it out, and the IR cases are recorded
 without it, since it names the folder a case was in): the compile unit and its files, the
 "CodeView" and "CodeViewGHash" module flags (so LLVM writes .debug$S, .debug$T and
 .debug$H), and for each function written from source a DISubprogram (its own name in the
@@ -3025,7 +3025,7 @@ counts those files and groups them by cause.
 
 By running it. `tools/ir/gen_ir_cases.py` takes each case in `tests/ir/cases` (`<name>.case`), which
 defines `int run()`: clang compiles the case itself with a `main` that prints what `run()`
-returns, and that is the answer. Then `ucc-frontend --ir` writes the case's module, clang
+returns, and that is the answer. Then `jcc-frontend --ir` writes the case's module, clang
 compiles the module in place of the case, once at `-O0` and once at `-O2`, and both programs
 must print the same number. A case whose result depends on undefined behaviour shows up as a
 difference between the two, which is how two of the first cases were found to be wrong

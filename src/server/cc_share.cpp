@@ -6,15 +6,15 @@
 
 #include <cstring>
 
-namespace uc::ucc {
+namespace uc::jcc {
 
 namespace {
 
 // The index (IrOptions::share_index): "complete 0|1", then one line per function,
 // "<linkage field offset> <comdat offset> <body lines> <name>". The decisions: one byte per
 // function of the index, in its order.
-constexpr char kIndexSuffix[] = ".ucc.share";
-constexpr char kDecisionSuffix[] = ".ucc.shared";
+constexpr char kIndexSuffix[] = ".jcc.share";
+constexpr char kDecisionSuffix[] = ".jcc.shared";
 constexpr u8 kKeep = '-';
 constexpr u8 kOwner = 'o';
 constexpr u8 kAvailable = 'a';
@@ -120,7 +120,7 @@ bool cc_share(Slice<Str> objects, CcShareStats* stats) {
     *stats = {};
     Arena own = {};
     Arena* arena = &own;
-    if (!arena_init(arena, {.reserve_size = kArenaReserve, .name = "ucc share"})) return false;
+    if (!arena_init(arena, {.reserve_size = kArenaReserve, .name = "jcc share"})) return false;
     Index* indexes = push_array_zero<Index>(arena, objects.count);
     bool* has = push_array_zero<bool>(arena, objects.count);
     u64 total = 0;
@@ -200,7 +200,7 @@ bool cc_share(Slice<Str> objects, CcShareStats* stats) {
 CcShareApplied cc_share_apply(Str object, Str ll) {
     Arena own = {};
     Arena* arena = &own;
-    if (!arena_init(arena, {.reserve_size = kArenaReserve, .name = "ucc share apply"})) return {kCcShareNoMemory, 0};
+    if (!arena_init(arena, {.reserve_size = kArenaReserve, .name = "jcc share apply"})) return {kCcShareNoMemory, 0};
     CcShareApplied result = {};
     OsStr decisions_path = os_path(arena, with_suffix(arena, object, kDecisionSuffix));
     Bytes decisions = {};
@@ -242,4 +242,4 @@ CcShareApplied cc_share_apply(Str object, Str ll) {
     return result;
 }
 
-}  // namespace uc::ucc
+}  // namespace uc::jcc

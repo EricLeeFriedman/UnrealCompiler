@@ -39,7 +39,7 @@ struct TimeJob {
     u64* times;  // per node
     Arena* scratch;
     Arena own;  // what `scratch` is for a thread
-    ucc::OsThread thread;
+    jcc::OsThread thread;
     bool started;
 };
 UC_ASSERT_PLAIN_DATA(TimeJob);
@@ -52,7 +52,7 @@ static void time_files(void* param) {
 
 static void read_times(NinjaPlan* plan, NinjaFile* file, Slice<u32> nodes) {
     const u32 count = static_cast<u32>(nodes.count);
-    const u32 threads = min_of(min_of(ucc::os_cpu_count(), kMaxTimeThreads), count / kFilesPerThread + 1);
+    const u32 threads = min_of(min_of(jcc::os_cpu_count(), kMaxTimeThreads), count / kFilesPerThread + 1);
     TimeJob jobs[kMaxTimeThreads] = {};
     u32 first = 0;
     for (u32 t = 0; t < threads; ++t) {
@@ -67,12 +67,12 @@ static void read_times(NinjaPlan* plan, NinjaFile* file, Slice<u32> nodes) {
         // (The last share is this thread's.)
         if (t + 1 < threads && arena_init(&job->own, {.reserve_size = megabytes(64), .name = "file times"})) {
             job->scratch = &job->own;
-            job->started = ucc::os_thread_start(&job->thread, time_files, job);
+            job->started = jcc::os_thread_start(&job->thread, time_files, job);
         }
         if (!job->started) time_files(job);
     }
     for (u32 t = 0; t < threads; ++t) {
-        if (jobs[t].started) ucc::os_thread_join(&jobs[t].thread);
+        if (jobs[t].started) jcc::os_thread_join(&jobs[t].thread);
         if (jobs[t].own.base) arena_destroy(&jobs[t].own);
     }
 }
@@ -345,7 +345,7 @@ bool ninja_plan_graph(NinjaPlan* plan, const NinjaFile* file, const NinjaLog* lo
     Temp temp = temp_begin(arena);
     u32* actions = push_array_zero<u32>(arena, u64{file->edges.count} + 1);  // per edge: its action + 1
     u32* last_reader = push_array_zero<u32>(arena, u64{file->edges.count} + 1);  // per edge: the action + 1 that last waited on it
-    const StrId cwd = strtab_intern(&graph->strings, str_from_cstr(ucc::os_to_utf8(arena, ucc::os_cwd(arena))));
+    const StrId cwd = strtab_intern(&graph->strings, str_from_cstr(jcc::os_to_utf8(arena, jcc::os_cwd(arena))));
     for (u32 i = 1; i < file->pools.count; ++i) graph->pool_depths.push(file->pools[i].depth);
 
     for (u32 edge : plan->order) {

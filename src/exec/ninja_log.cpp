@@ -7,7 +7,7 @@
 
 namespace uc::exec {
 
-static const char kMagic[] = "ucc-ninja log 1\n";
+static const char kMagic[] = "jcc-ninja log 1\n";
 static const u32 kMagicSize = sizeof(kMagic) - 1;
 
 // Every record is a RecordHead and `size` bytes. A path's are its text, padded to 4 bytes with NULs; the
@@ -174,8 +174,8 @@ bool ninja_log_add(NinjaLog* log, NinjaFile* file, Arena* scratch, Slice<u32> ou
         set_record(log, outputs[i], record);
         put_record(log, file, &text, scratch, outputs[i], record, own);
     }
-    ucc::OsStr path = ucc::os_from_utf8(scratch, {reinterpret_cast<const u8*>(log->path.data), log->path.len});
-    bool ok = ucc::os_append_file(path, {reinterpret_cast<const u8*>(text.chars.data), text.chars.count});
+    jcc::OsStr path = jcc::os_from_utf8(scratch, {reinterpret_cast<const u8*>(log->path.data), log->path.len});
+    bool ok = jcc::os_append_file(path, {reinterpret_cast<const u8*>(text.chars.data), text.chars.count});
     log->started = true;
     log->file_size += text.chars.count;
     temp_end(temp);
@@ -213,8 +213,8 @@ bool ninja_log_rewrite(NinjaLog* log, NinjaFile* file, Arena* scratch) {
         put(&name, ".new");
         Str written = text_str(&name);
         ok = file_write(scratch, written, text_str(&text)) &&
-             ucc::os_replace_file(ucc::os_from_utf8(scratch, {reinterpret_cast<const u8*>(written.data), written.len}),
-                                  ucc::os_from_utf8(scratch, {reinterpret_cast<const u8*>(log->path.data), log->path.len}));
+             jcc::os_replace_file(jcc::os_from_utf8(scratch, {reinterpret_cast<const u8*>(written.data), written.len}),
+                                  jcc::os_from_utf8(scratch, {reinterpret_cast<const u8*>(log->path.data), log->path.len}));
     }
     temp_end(temp);
     return ok;

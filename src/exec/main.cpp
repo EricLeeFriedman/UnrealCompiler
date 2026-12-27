@@ -1,14 +1,14 @@
-// ucc-build: the build scheduler.
+// jcc-build: the build scheduler.
 //
 // A build system decides what a build has to do; this program does it. The build system writes a
 // build plan (docs/build-systems.md), or, for Unreal Build Tool, the file its -WriteOutdatedActions
-// makes. ucc-build reads that, so it knows the whole build before the first process starts: every compile
+// makes. jcc-build reads that, so it knows the whole build before the first process starts: every compile
 // with its settings, every dependency between actions. It groups the translation units that are
 // compiled with identical settings, finds each one's precompiled header, and runs the actions
 // in one process, the ones the most work is waiting on first.
 //
 // Every action is run as the command the build system wrote, which is the fallback compiler (clang-cl or
-// cl) for compiles. With --frontend, clang-cl compiles go to ucc-shim instead, which compiles
+// cl) for compiles. With --frontend, clang-cl compiles go to jcc-shim instead, which compiles
 // each C++ file with our frontend and hands the rest to that clang-cl (docs/packaging.md).
 #include "base/arena.h"
 #include "exec/cmdline.h"
@@ -29,18 +29,18 @@
 
 namespace uc::exec {
 
-using ucc::errf;
+using jcc::errf;
 
 static const char kUsage[] =
-    "ucc-build: runs the commands of a build, planned by any build system\n"
+    "jcc-build: runs the commands of a build, planned by any build system\n"
     "\n"
-    "  ucc-build run [options] <plan.json>\n"
+    "  jcc-build run [options] <plan.json>\n"
     "      Run the actions in a build plan (docs/build-systems.md), or in a file written by\n"
     "      Unreal Build Tool's -WriteOutdatedActions=<file>.\n"
-    "  ucc-build analyze [options] <plan.json>\n"
+    "  jcc-build analyze [options] <plan.json>\n"
     "      Describe the actions without running them. For a build plan, also look for mistakes in it,\n"
     "      such as a missing dependency, and exit with 1 if there are any.\n"
-    "  ucc-build ubt [options] -- <UnrealBuildTool> <its arguments>\n"
+    "  jcc-build ubt [options] -- <UnrealBuildTool> <its arguments>\n"
     "      Run Unreal Build Tool to plan the build, then run the actions it planned.\n"
     "\n"
     "options:\n"
@@ -56,8 +56,8 @@ static const char kUsage[] =
     "  --share-inline     compile each inline function once per DLL: our frontend's compiles of a\n"
     "                     link run in two halves with a share step between them (not with --uba)\n"
     "  --no-workers       start our compiler for every file; without, a large build that uses our\n"
-    "                     backend (ucc.cfg, UCC_BACKEND) keeps one process per job for all of its compiles\n"
-    "  --frontend <shim>  clang-cl compiles go to this ucc-shim, which compiles C++ files with our\n"
+    "                     backend (jcc.cfg, JCC_BACKEND) keeps one process per job for all of its compiles\n"
+    "  --frontend <shim>  clang-cl compiles go to this jcc-shim, which compiles C++ files with our\n"
     "                     frontend and passes the rest to the build's clang-cl\n"
     "  --report <file>    write groups, PCHs and per-action timings as JSON\n"
     "  --profile          with --report: our frontend's compiles record where their time went\n"
@@ -98,7 +98,7 @@ struct Options {
     Slice<Str> ubt;  // the UBT executable and its arguments
 };
 
-static void print(Str text) { ucc::os_write_stdout({reinterpret_cast<const u8*>(text.data), text.len}); }
+static void print(Str text) { jcc::os_write_stdout({reinterpret_cast<const u8*>(text.data), text.len}); }
 
 static bool parse_u32(Str text, u32* out) {
     if (text.len == 0 || text.len > 9) return false;
@@ -193,24 +193,24 @@ static bool parse_options(Slice<Str> args, Options* options) {
 }
 
 // A link needs this many of our compiles for sharing to pay: every shared function keeps two
-// owners (ucc::kCcShareOwners), so with three modules one copy in three is saved.
+// owners (jcc::kCcShareOwners), so with three modules one copy in three is saved.
 static const u32 kShareMinCompiles = 3;
 
 // Reads the file at `path`, a build plan or UBT's actions, into `graph`. False, and said why, if that cannot be done.
 static bool load(Arena* arena, Graph* graph, Str path, bool* is_plan) {
     Str json = {};
     if (!file_read(arena, path, &json)) {
-        errf("ucc-build: cannot read %s\n", push_str(arena, path).data);
+        errf("jcc-build: cannot read %s\n", push_str(arena, path).data);
         return false;
     }
     GraphError error = {};
     *is_plan = plan_is(arena, json);
-    const Str cwd = str_from_cstr(ucc::os_to_utf8(arena, ucc::os_cwd(arena)));
+    const Str cwd = str_from_cstr(jcc::os_to_utf8(arena, jcc::os_cwd(arena)));
     if (*is_plan ? plan_load(graph, json, cwd, &error) : graph_load(graph, json, &error)) {
         if (graph_link(graph, &error)) return true;
     }
     if (!error.in_text) {
-        errf("ucc-build: %s: %s (action %u)\n", push_str(arena, path).data, error.message, error.action);
+        errf("jcc-build: %s: %s (action %u)\n", push_str(arena, path).data, error.message, error.action);
         return false;
     }
     u32 line = 1;
@@ -220,7 +220,7 @@ static bool load(Arena* arena, Graph* graph, Str path, bool* is_plan) {
         ++line;
         start = i + 1;
     }
-    errf("ucc-build: %s is not a %s: %s at line %u, column %llu\n", push_str(arena, path).data, *is_plan ? "build plan" : "UBT action file",
+    errf("jcc-build: %s is not a %s: %s at line %u, column %llu\n", push_str(arena, path).data, *is_plan ? "build plan" : "UBT action file",
          error.message, line, static_cast<unsigned long long>(error.offset - start + 1));
     return false;
 }
@@ -229,7 +229,7 @@ static bool load(Arena* arena, Graph* graph, Str path, bool* is_plan) {
 static int build(Arena* arena, const Options& options, Str path) {
     Graph* graph = push_struct_zero<Graph>(arena);
     if (!graph_init(graph)) {
-        errf("ucc-build: could not reserve memory for the dependency graph\n");
+        errf("jcc-build: could not reserve memory for the dependency graph\n");
         return 2;
     }
     bool is_plan = false;
@@ -249,20 +249,20 @@ static int build(Arena* arena, const Options& options, Str path) {
     if (options.frontend_shim.len != 0) {
         clang_cl = push_str(arena, graph_clang_cl(graph));
         // A build whose clang-cl is already our shim (the LLVM_CUSTOM_PATH toolchain of
-        // tools/ubt/install-toolchain.ps1, which keeps ucc.cfg beside it) has our frontend
+        // tools/ubt/install-toolchain.ps1, which keeps jcc.cfg beside it) has our frontend
         // through it; routing it again would make the shim its own real compiler.
         if (clang_cl.len != 0) {
             Str dir = Str{clang_cl.data, clang_cl.len - path_leaf(clang_cl).len};
             Text cfg = {};
             text_init(&cfg, arena);
             put(&cfg, dir);
-            put(&cfg, "ucc.cfg");
+            put(&cfg, "jcc.cfg");
             Str cfg_path = text_str(&cfg);
-            clang_cl_is_shim = ucc::os_file_exists(ucc::os_from_utf8(arena, {reinterpret_cast<const u8*>(cfg_path.data), cfg_path.len}));
+            clang_cl_is_shim = jcc::os_file_exists(jcc::os_from_utf8(arena, {reinterpret_cast<const u8*>(cfg_path.data), cfg_path.len}));
         }
         if (clang_cl.len != 0 && !clang_cl_is_shim) {
             frontend = graph_route_to_frontend(graph, clang_cl, options.frontend_shim);
-            env_set(arena, str_lit("UCC_REAL_COMPILER"), clang_cl);
+            env_set(arena, str_lit("JCC_REAL_COMPILER"), clang_cl);
         }
     }
     // A history file that does not exist yet is the first run with one.
@@ -277,19 +277,19 @@ static int build(Arena* arena, const Options& options, Str path) {
         put_analysis_summary(&text, *graph);
         put_timing_summary(&text, *graph);
         if (ispc.merged != 0) {
-            put(&text, "ucc-build: ");
+            put(&text, "jcc-build: ");
             put_u64(&text, ispc.merged);
             put(&text, " ISPC files are compiled once for their header and their objects\n");
         }
         if (pch_debug_info != 0) {
-            put(&text, "ucc-build: ");
+            put(&text, "jcc-build: ");
             put_u64(&text, pch_debug_info);
             put(&text, " precompiled headers will hold the debug info of their types\n");
         }
         if (options.frontend_shim.len != 0) {
             u32 compiles = 0;
             for (u32 i = 0; i < graph->actions.count; ++i) compiles += graph->actions[i].kind == ActionKind::Compile;
-            put(&text, "ucc-build: our frontend: ");
+            put(&text, "jcc-build: our frontend: ");
             if (frontend != 0) {
                 put_u64(&text, frontend);
                 put(&text, " of ");
@@ -348,7 +348,7 @@ static int build(Arena* arena, const Options& options, Str path) {
         }
         if (options.share_inline && options.uba.binaries_dir.len == 0) {
             u32 split = graph_split_for_sharing(graph, our_compilers(arena, graph, options.frontend_shim), kShareMinCompiles);
-            put(&text, "ucc-build: share-inline: ");
+            put(&text, "jcc-build: share-inline: ");
             put_u64(&text, split);
             put(&text, " links compile each inline function once\n");
             print(text_str(&text));
@@ -356,17 +356,17 @@ static int build(Arena* arena, const Options& options, Str path) {
         }
         if (options.profile) {
             // Inherited by every compile.
-            env_set(arena, str_lit("UCC_PROFILE"), str_lit("1"));
+            env_set(arena, str_lit("JCC_PROFILE"), str_lit("1"));
             profile_forget(arena, *graph);
         }
         keep_system_awake();
         if (options.parent != 0) end_with_process(options.parent);
         ActionRunner runner = {};
         if (!spawner_init(&runner.spawner)) {
-            errf("ucc-build: could not prepare to start processes\n");
+            errf("jcc-build: could not prepare to start processes\n");
             return 2;
         }
-        // Images of the PCHs this build uses that another build of ucc made: made again first,
+        // Images of the PCHs this build uses that another build of jcc made: made again first,
         // and said, since UBT kept those PCHs (exec/pch_images.h).
         PchImages images = pch_images_refresh(arena, &runner.spawner, *graph, our_compilers(arena, graph, options.frontend_shim),
                                               run_job_count(options.run, graph->actions.count));
@@ -386,7 +386,7 @@ static int build(Arena* arena, const Options& options, Str path) {
                 uba_local.runner = &runner;
                 uba_local.uba = uba;
             } else {
-                errf("ucc-build: building on this machine only\n");
+                errf("jcc-build: building on this machine only\n");
             }
         }
         if (!options.run.quiet) {
@@ -403,12 +403,12 @@ static int build(Arena* arena, const Options& options, Str path) {
         put_pch_images_summary(&text, images);
         if (runner.workers) {
             compile_workers_stop(runner.workers);
-            put(&text, "ucc-build: ");
+            put(&text, "jcc-build: ");
             put_workers_summary(&text, *runner.workers);
         }
         if (uba) {
             UbaStats stats = uba_stop(uba, !options.run.quiet);
-            put(&text, "ucc-build: Unreal Build Accelerator: ");
+            put(&text, "jcc-build: Unreal Build Accelerator: ");
             put_u64(&text, stats.agents);
             put(&text, " agents asked for, ");
             put_u64(&text, stats.ran);
@@ -434,7 +434,7 @@ static int build(Arena* arena, const Options& options, Str path) {
         }
         if (options.profile) {
             u32 recorded = profile_gather(arena, *graph, &records);
-            put(&text, "ucc-build: profile: phase records of ");
+            put(&text, "jcc-build: profile: phase records of ");
             put_u64(&text, recorded);
             put(&text, " compiles in ");
             put(&text, options.report_path);
@@ -445,7 +445,7 @@ static int build(Arena* arena, const Options& options, Str path) {
         if (options.history_path.len != 0) {
             put_history(&text, graph, results, history);
             if (!file_write(arena, options.history_path, text_str(&text)))
-                errf("ucc-build: cannot write %s\n", push_str(arena, options.history_path).data);
+                errf("jcc-build: cannot write %s\n", push_str(arena, options.history_path).data);
             text.chars.clear();
         }
     }
@@ -454,7 +454,7 @@ static int build(Arena* arena, const Options& options, Str path) {
         bool ran = results.count != 0;
         put_report_json(&text, *graph, ran ? &results : nullptr, ran ? &summary : nullptr, records.count ? &records : nullptr);
         if (!file_write(arena, options.report_path, text_str(&text)))
-            errf("ucc-build: cannot write %s\n", push_str(arena, options.report_path).data);
+            errf("jcc-build: cannot write %s\n", push_str(arena, options.report_path).data);
     }
     return ok && mistakes == 0 ? 0 : 1;
 }
@@ -466,8 +466,8 @@ static int build_with_ubt(Arena* arena, const Options& options) {
         Text name = {};
         text_init(&name, arena);
         put(&name, temp_dir(arena));
-        put(&name, "/ucc-build-actions-");
-        put_u64(&name, ucc::os_pid());
+        put(&name, "/jcc-build-actions-");
+        put_u64(&name, jcc::os_pid());
         put(&name, ".json");
         actions_path = push_str(arena, text_str(&name));
     }
@@ -491,7 +491,7 @@ static int build_with_ubt(Arena* arena, const Options& options) {
     Spawner spawner = {};  // not used when stdio is inherited
     SpawnResult planned = spawn_and_wait(&spawner, arena, desc);
     if (!planned.started) {
-        errf("ucc-build: could not start %s (system error %u)\n", push_str(arena, options.ubt[0]).data,
+        errf("jcc-build: could not start %s (system error %u)\n", push_str(arena, options.ubt[0]).data,
              planned.os_error);
         return 2;
     }
@@ -504,11 +504,11 @@ static int build_with_ubt(Arena* arena, const Options& options) {
 
 static int run_main(int argc, char** argv) {
     Arena arena = {};
-    if (!arena_init(&arena, {.reserve_size = gigabytes(8), .name = "ucc-build"})) return 2;
+    if (!arena_init(&arena, {.reserve_size = gigabytes(8), .name = "jcc-build"})) return 2;
     Options options = {};
     if (!parse_options(program_args(&arena, argc, argv), &options)) {
         if (options.refused.len != 0) {
-            errf("ucc-build: cannot use %s, or the value after it. ucc-build without arguments lists the options.\n",
+            errf("jcc-build: cannot use %s, or the value after it. jcc-build without arguments lists the options.\n",
                  push_str(&arena, options.refused).data);
         } else {
             errf("%s", kUsage);

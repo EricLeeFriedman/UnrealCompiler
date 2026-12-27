@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""ucc-build's workers (src/server/worker.h): one process of our compiler for many compiles.
+"""jcc-build's workers (src/server/worker.h): one process of our compiler for many compiles.
 
 Builds the same files with and without them, through the real driver and our backend, and compares
 everything that is left: objects, dependency files, precompiled headers, the log, exit codes. Some files
 have errors, one needs LLVM (the fake compiler), so workers end and are replaced on the way. A
 stand-in for the compiler then dies and hangs in the middle of compiles (not on Windows).
 
-    python worker_test.py --ucc-build ucc-build --shim ucc-shim --compiler ucc_fake_compiler
+    python worker_test.py --jcc-build jcc-build --shim jcc-shim --compiler jcc_fake_compiler
 """
 
 import argparse
@@ -51,7 +51,7 @@ class Fixture:
         self.args, self.root, self.failures = args, root, 0
         self.bin = root / "bin"
         self.bin.mkdir()
-        self.shim = self.bin / ("ucc" + EXE)
+        self.shim = self.bin / ("jcc" + EXE)
 
     def check(self, ok, what):
         if not ok:
@@ -59,7 +59,7 @@ class Fixture:
             print("  FAILED: " + what, flush=True)
 
     def configure(self, log, extra=()):
-        (self.bin / "ucc.cfg").write_text("\n".join([
+        (self.bin / "jcc.cfg").write_text("\n".join([
             "real_compiler = %s" % self.args.compiler, "clang = %s" % self.args.compiler, "frontend = 1",
             "frontend_log = %s" % log, *extra]) + "\n", encoding="utf-8")
 
@@ -73,12 +73,12 @@ class Fixture:
             "PrerequisiteActions": after, "ProducedItems": outputs} for i, (source, rsp, after, outputs) in enumerate(compiles)]
         path = self.root / (name + ".json")
         path.write_text(json.dumps({"Environment": {}, "Actions": actions}), encoding="utf-8")
-        env = {k: v for k, v in os.environ.items() if not k.startswith("UCC_")}
-        env.update(UCC_TEST_PREDEFINES=str(PREDEFINES), SOURCE_DATE_EPOCH="0")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("JCC_")}
+        env.update(JCC_TEST_PREDEFINES=str(PREDEFINES), SOURCE_DATE_EPOCH="0")
         if backend:
-            env.update(UCC_BACKEND=backend)
+            env.update(JCC_BACKEND=backend)
         report = self.root / (name + ".report.json")
-        r = subprocess.run([str(self.args.ucc_build), "run", str(path), "--jobs", "4", "--report", str(report), *options],
+        r = subprocess.run([str(self.args.jcc_build), "run", str(path), "--jobs", "4", "--report", str(report), *options],
                            env=env, capture_output=True, text=True, timeout=280)
         states = {a["status"]: a["state"] for a in json.loads(report.read_text(encoding="utf-8"))["action_list"]}
         return r, states
@@ -132,7 +132,7 @@ def real(t):
     t.check(sum(o[:2] == b"\x64\x86" for n, o in workers[2].items() if n.endswith(".obj")) >= COUNT - 3, "our backend made the objects: %s" % workers[3][:4])
     t.check(alone[3] == workers[3], "the same lines in the log: %s" % sorted(set(alone[3]) ^ set(workers[3])))
     t.check("compiles in" not in alone[0].stdout, "--no-workers uses none")
-    m = re.search(r"ucc-build: (\d+) compiles in (\d+) processes that stayed for the next; (\d+) ran on their own after all", workers[0].stdout)
+    m = re.search(r"jcc-build: (\d+) compiles in (\d+) processes that stayed for the next; (\d+) ran on their own after all", workers[0].stdout)
     t.check(m is not None, "it says what the workers did: %s" % workers[0].stdout[-600:])
     if m:
         bad = len(WITH_ERROR)
@@ -141,13 +141,13 @@ def real(t):
     t.check("processes that stayed" not in r.stdout, "none with LLVM")
     t.configure(t.root / "auto.log", ["backend = auto"])
     r, _ = t.build("auto", list(compiles()), backend=None)
-    t.check("processes that stayed" in r.stdout, "with `backend` in ucc.cfg too: %s" % r.stdout[-600:])
+    t.check("processes that stayed" in r.stdout, "with `backend` in jcc.cfg too: %s" % r.stdout[-600:])
     r, _ = t.build("few", list(compiles())[:20])
     t.check("processes that stayed" not in r.stdout, "none in a small build")
 
 
 def cut_short(t):
-    """Kills ucc-build, then what it was told is its parent, while its workers compile."""
+    """Kills jcc-build, then what it was told is its parent, while its workers compile."""
     print("- a build that is cut short", flush=True)
     src = t.root / "src"
     (src / "long.h").write_text("".join("double g%d(double x) { double y = x; for (int i = 0; i < %d; ++i) y = y * x + i; return y; }\n" % (i, i)
@@ -161,8 +161,8 @@ def cut_short(t):
                         "ResponseFileContents": rsp.read_text(encoding="utf-8").splitlines(), "PrerequisiteActions": [], "ProducedItems": []})
     path = t.root / "long.json"
     path.write_text(json.dumps({"Environment": {}, "Actions": actions}), encoding="utf-8")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("UCC_")}
-    env.update(UCC_TEST_PREDEFINES=str(PREDEFINES), UCC_BACKEND="ours")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("JCC_")}
+    env.update(JCC_TEST_PREDEFINES=str(PREDEFINES), JCC_BACKEND="ours")
 
     def in_use():  # a program some process runs cannot be opened for writing
         try:
@@ -177,18 +177,18 @@ def cut_short(t):
             time.sleep(0.02)
         return condition()
 
-    for who in ("ucc-build", "its parent"):
+    for who in ("jcc-build", "its parent"):
         t.check(not in_use(), "no worker before")
         parent = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
-        build = subprocess.Popen([str(t.args.ucc_build), "run", str(path), "--jobs", "3", "--parent", str(parent.pid)],
+        build = subprocess.Popen([str(t.args.jcc_build), "run", str(path), "--jobs", "3", "--parent", str(parent.pid)],
                                  env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         t.check(wait(in_use, 60), "workers run")
         time.sleep(1)
         t.check(build.poll() is None and in_use(), "and are at work")
-        killed = build if who == "ucc-build" else parent
+        killed = build if who == "jcc-build" else parent
         killed.kill()
         killed.wait()
-        t.check(wait(lambda: build.poll() is not None, 10), "ucc-build ends with %s" % who)
+        t.check(wait(lambda: build.poll() is not None, 10), "jcc-build ends with %s" % who)
         # (Windows ends them at once, in the middle of a compile of some seconds. Elsewhere a worker finishes
         # the one it has, which is shorter: sanitizers make it many times slower.)
         t.check(wait(lambda: not in_use(), 1.5 if WINDOWS else 60), "its workers end with %s" % who)
@@ -204,7 +204,7 @@ def words(rsp):
 def compile(rsp, who):
     source, obj = words(rsp)[:2]
     open(obj, "w").write(who + " " + source)
-if "--ucc-worker" in sys.argv:
+if "--jcc-worker" in sys.argv:
     out, inp = sys.stdout.buffer, sys.stdin.buffer
     out.write(struct.pack("<QiIQ", REPLY, 2, 0, 0)); out.flush()
     while True:
@@ -251,12 +251,12 @@ def stand_in(t):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--ucc-build", required=True)
+    ap.add_argument("--jcc-build", required=True)
     ap.add_argument("--shim", required=True)
     ap.add_argument("--compiler", required=True)
     args = ap.parse_args()
-    args.ucc_build, args.compiler = os.path.abspath(args.ucc_build), os.path.abspath(args.compiler)
-    with tempfile.TemporaryDirectory(prefix="ucc worker ") as temp:
+    args.jcc_build, args.compiler = os.path.abspath(args.jcc_build), os.path.abspath(args.compiler)
+    with tempfile.TemporaryDirectory(prefix="jcc worker ") as temp:
         # (Resolved: a short 8.3 name on Windows is in no directory listing, where our frontend finds files.)
         t = Fixture(args, Path(temp).resolve())
         shutil.copy2(args.shim, t.shim)

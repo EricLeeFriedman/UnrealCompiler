@@ -424,7 +424,7 @@ once more, and the slot can be values.
 
 ## Switching passes off
 
-The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass has a letter, and
+The optimizer is off unless asked for: `jcc-backend compile --opt`. Each pass has a letter, and
 `--no-pass=` leaves out those it names:
 
 | Letter | Without it |
@@ -452,7 +452,7 @@ The optimizer is off unless asked for: `ucc-backend compile --opt`. Each pass ha
 | `j` | a jump to a block that only jumps on, or whose branch is decided by where one comes from, stays, and so does a branch on two tests joined by `and` or `or` |
 
 Changes the passes make count against `--opt-limit=N`. With a limit the optimizer stops changing things after
-the Nth, so a fault is bisected to the change that causes it. `ucc-backend opt module.ll -o out.ll`
+the Nth, so a fault is bisected to the change that causes it. `jcc-backend opt module.ll -o out.ll`
 writes the optimized module as LLVM IR, so LLVM or the interpreter can run what our passes made
 without our code generator, and a fault can be placed on one side or the other. After it, `ir_verify_flow` has
 checked that every value is made before it is used on every way there (`--opt-check` for `compile`).

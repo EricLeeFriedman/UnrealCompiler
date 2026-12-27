@@ -62,7 +62,7 @@ struct RunOptions {
     u32 memory_limit_percent;
     u32 (*memory_load)();  // reads the percentage; null = memory_load_percent. For tests.
     RemoteRunner remote;   // all-zero: no remote execution
-    const char* program;   // the name messages start with; null = "ucc-build"
+    const char* program;   // the name messages start with; null = "jcc-build"
 };
 UC_ASSERT_PLAIN_DATA(RunOptions);
 

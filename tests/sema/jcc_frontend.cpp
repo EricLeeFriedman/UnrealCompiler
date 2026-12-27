@@ -1,7 +1,7 @@
 // Test tool: preprocesses, parses and analyses translation units and writes the layout of their
 // records in clang's -fdump-record-layouts-complete format, for tools/sema/compare_layouts.py.
 //
-//   ucc-frontend --jobs <list> [--passes <n>] [--trace <file>] [--types | --mangle | --ir [--no-debug-info] | --check] [--strict]
+//   jcc-frontend --jobs <list> [--passes <n>] [--trace <file>] [--types | --mangle | --ir [--no-debug-info] | --check] [--strict]
 //       <list> names one job per line: "<job file>\t<output file>" (see tests/pp/pp_job.h).
 //       All jobs run in one session. Prints one line of timing and counts per job, then totals.
 //       With --trace, <file> gets a line for each record that could not be laid out, saying
@@ -12,10 +12,10 @@
 //       body's line with the types of its expressions, and <output file>.typedefs the
 //       typedefs, for tools/sema/compare_types.py.
 //
-//   ucc-frontend --jobs <list> --pch-out <file>
+//   jcc-frontend --jobs <list> --pch-out <file>
 //       Precompiles the first job's predefines and forced includes (its shared PCH header):
 //       preprocesses and parses them, and writes the image of that state to <file> (src/parse/pch.h).
-//   ucc-frontend --jobs <list> --pch <file> ...
+//   jcc-frontend --jobs <list> --pch <file> ...
 //       Starts from that image instead, where it was made for the first job's options (every
 //       one but the main file) by this build of the program; otherwise reads every header as
 //       before, and says so.
@@ -33,7 +33,7 @@
 //       header's; without, no image is involved.
 //
 //   --check-sources, with --ir: when the module is written, what is written in source files is checked, as
-//       ucc.exe does (SemaOptions::source_files_only). The job line says how long that took ("checked").
+//       jcc.exe does (SemaOptions::source_files_only). The job line says how long that took ("checked").
 //
 //   --share-index, with --ir: each module's inline functions are made ready to be shared
 //       across its DLL (IrOptions::share_index), and <output file>.share gets their index,
@@ -90,7 +90,7 @@ int main(int argc, char** argv) {
     u64 warnings = 0;               // -W flags: the sema warnings that are on
     u64 warnings_more = 0;
     u32 strict = 0;                 // --strict: the standard's rules, not clang-cl's (SemaOptions::strict)
-    bool check_sources = false;     // --check-sources: with --ir, the checks of ucc.exe after the module
+    bool check_sources = false;     // --check-sources: with --ir, the checks of jcc.exe after the module
     bool pch_types = false;         // --pch-types: the first forced include's classes are declared only
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--jobs") == 0 && i + 1 < argc) {
@@ -140,7 +140,7 @@ int main(int argc, char** argv) {
         }
     }
     if (!list_path) {
-        fprintf(stderr, "usage: ucc-frontend --jobs <list> [--passes <n>] [--trace <file>] [--types]\n");
+        fprintf(stderr, "usage: jcc-frontend --jobs <list> [--passes <n>] [--trace <file>] [--types]\n");
         return 2;
     }
 
@@ -149,9 +149,9 @@ int main(int argc, char** argv) {
     // arena, the first placed.
     Arena roots = {};
     arena_place_begin(kPchBase);
-    bool placed = arena_init(&roots, {.reserve_size = megabytes(64), .name = "ucc-frontend roots"});
+    bool placed = arena_init(&roots, {.reserve_size = megabytes(64), .name = "jcc-frontend roots"});
     if (!placed) {
-        fprintf(stderr, "ucc-frontend: cannot reserve memory\n");
+        fprintf(stderr, "jcc-frontend: cannot reserve memory\n");
         return 2;
     }
     PpSession& session = *push_struct_zero<PpSession>(&roots);
@@ -159,17 +159,17 @@ int main(int argc, char** argv) {
     Parser& parser = *push_struct_zero<Parser>(&roots);
     KeywordTable& keywords = *push_struct_zero<KeywordTable>(&roots);
     Arena& keyword_arena = *push_struct_zero<Arena>(&roots);
-    if (!pp_session_init(&session) || !pp_init(&pp, &session) || !arena_init(&keyword_arena, {.reserve_size = megabytes(64), .name = "ucc-frontend keywords"})) {
-        fprintf(stderr, "ucc-frontend: cannot reserve memory\n");
+    if (!pp_session_init(&session) || !pp_init(&pp, &session) || !arena_init(&keyword_arena, {.reserve_size = megabytes(64), .name = "jcc-frontend keywords"})) {
+        fprintf(stderr, "jcc-frontend: cannot reserve memory\n");
         return 2;
     }
     if (windows_root != nullptr && !file_tree_set_windows_root(&session.tree, Str{windows_root, strlen(windows_root)})) {
-        fprintf(stderr, "ucc-frontend: --windows-root %s is too long\n", windows_root);
+        fprintf(stderr, "jcc-frontend: --windows-root %s is too long\n", windows_root);
         return 2;
     }
     keyword_table_init(&keywords, &session, &keyword_arena);
     if (!parser_init(&parser, &keywords)) {
-        fprintf(stderr, "ucc-frontend: cannot reserve memory\n");
+        fprintf(stderr, "jcc-frontend: cannot reserve memory\n");
         return 2;
     }
     bool image_ok = arena_place_end();
@@ -179,17 +179,17 @@ int main(int argc, char** argv) {
     Arena trace_arena = {};
     Arena share_arena = {};
     Sema sema = {};
-    if (!arena_init(&arena, {.reserve_size = gigabytes(4), .name = "ucc-frontend"}) ||
-        !arena_init(&job_arena, {.reserve_size = gigabytes(1), .name = "ucc-frontend jobs"}) ||
-        !arena_init(&out_arena, {.reserve_size = gigabytes(4), .name = "ucc-frontend output"}) ||
-        !arena_init(&trace_arena, {.reserve_size = gigabytes(4), .name = "ucc-frontend trace"}) ||
-        (share && !arena_init(&share_arena, {.reserve_size = gigabytes(1), .name = "ucc-frontend share index"})) || !sema_init(&sema)) {
-        fprintf(stderr, "ucc-frontend: cannot reserve memory\n");
+    if (!arena_init(&arena, {.reserve_size = gigabytes(4), .name = "jcc-frontend"}) ||
+        !arena_init(&job_arena, {.reserve_size = gigabytes(1), .name = "jcc-frontend jobs"}) ||
+        !arena_init(&out_arena, {.reserve_size = gigabytes(4), .name = "jcc-frontend output"}) ||
+        !arena_init(&trace_arena, {.reserve_size = gigabytes(4), .name = "jcc-frontend trace"}) ||
+        (share && !arena_init(&share_arena, {.reserve_size = gigabytes(1), .name = "jcc-frontend share index"})) || !sema_init(&sema)) {
+        fprintf(stderr, "jcc-frontend: cannot reserve memory\n");
         return 2;
     }
     Str list = {};
     if (!read_file(&arena, list_path, &list)) {
-        fprintf(stderr, "ucc-frontend: cannot read %s\n", list_path);
+        fprintf(stderr, "jcc-frontend: cannot read %s\n", list_path);
         return 2;
     }
     Array<Job> jobs = {};
@@ -203,7 +203,7 @@ int main(int argc, char** argv) {
         job.job_path = push_str(&arena, Str{line.data, tab});
         job.out_path = push_str(&arena, Str{line.data + tab + 1, line.len - tab - 1});
         if (!parse_job(&arena, &job)) {
-            fprintf(stderr, "ucc-frontend: cannot read job %s\n", job.job_path.data);
+            fprintf(stderr, "jcc-frontend: cannot read job %s\n", job.job_path.data);
             return 2;
         }
         jobs.push(job);
@@ -212,7 +212,7 @@ int main(int argc, char** argv) {
     if (pch_out != nullptr) {
         // Precompile: the first job's prefix, preprocessed and parsed, and the image of it.
         if (jobs.count == 0 || !image_ok) {
-            fprintf(stderr, "ucc-frontend: %s\n", jobs.count == 0 ? "no job to precompile" : "cannot place the arenas at fixed addresses");
+            fprintf(stderr, "jcc-frontend: %s\n", jobs.count == 0 ? "no job to precompile" : "cannot place the arenas at fixed addresses");
             return 2;
         }
         Job job = jobs.data[0];
@@ -225,7 +225,7 @@ int main(int argc, char** argv) {
         parser_begin(&parser, &pp);
         bool ok = parse_translation_unit_tokens(&parser) && pp.error_count == 0;
         if (ok && parser.pack_depth != 0) {
-            fprintf(stderr, "ucc-frontend: the forced includes leave a #pragma pack push open\n");
+            fprintf(stderr, "jcc-frontend: the forced includes leave a #pragma pack push open\n");
             ok = false;
         }
         double parse_seconds = seconds_since(t0);
@@ -239,7 +239,7 @@ int main(int argc, char** argv) {
         }
         double look_seconds = seconds_since(t0) - parse_seconds;
         if (!ok || !pch_write(pch_out, &pp, job.options, job.pack, 0)) {
-            fprintf(stderr, "ucc-frontend: cannot precompile %s into %s (errors %u)\n", job.job_path.data, pch_out, parser.error_count + pp.error_count);
+            fprintf(stderr, "jcc-frontend: cannot precompile %s into %s (errors %u)\n", job.job_path.data, pch_out, parser.error_count + pp.error_count);
             return 1;
         }
         printf("pch %s parse %.4f pp %.4f look %.4f tokens %llu decls %u listed %u", pch_out, parse_seconds, pp_seconds, look_seconds,
@@ -265,7 +265,7 @@ int main(int argc, char** argv) {
             snprintf(out_path, sizeof(out_path), "%s.ll", pch_out);
             FILE* out = fopen(out_path, "wb");
             if (!out || fwrite(text.data, 1, text.len, out) != text.len || fclose(out) != 0) {
-                fprintf(stderr, "ucc-frontend: cannot write %s\n", out_path);
+                fprintf(stderr, "jcc-frontend: cannot write %s\n", out_path);
                 return 2;
             }
             printf(" sema %.4f functions %u generated %u", seconds_since(t1), ir_stats.functions, ir_stats.generated);
@@ -300,7 +300,7 @@ int main(int argc, char** argv) {
                 bool torn = false;
                 from_pch = pch_read(pch_in, job_options, job.pack, 0, &torn);
                 if (torn) {
-                    fprintf(stderr, "ucc-frontend: %s ends early\n", pch_in);
+                    fprintf(stderr, "jcc-frontend: %s ends early\n", pch_in);
                     return 2;
                 }
                 if (from_pch) {
@@ -439,7 +439,7 @@ int main(int argc, char** argv) {
                 Str typedefs = sema_print_typedefs(&sema, &out_arena);
                 FILE* list_out = fopen(list_path_out, "wb");
                 if (!list_out) {
-                    fprintf(stderr, "ucc-frontend: cannot write %s\n", list_path_out);
+                    fprintf(stderr, "jcc-frontend: cannot write %s\n", list_path_out);
                     return 2;
                 }
                 fwrite(typedefs.data, 1, typedefs.len, list_out);
@@ -447,7 +447,7 @@ int main(int argc, char** argv) {
             }
             FILE* out = fopen(out_path, "wb");
             if (!out) {
-                fprintf(stderr, "ucc-frontend: cannot write %s\n", out_path);
+                fprintf(stderr, "jcc-frontend: cannot write %s\n", out_path);
                 return 2;
             }
             fwrite(text.data, 1, text.len, out);
@@ -457,7 +457,7 @@ int main(int argc, char** argv) {
                 snprintf(share_path, sizeof(share_path), "%s.share", job.out_path.data);
                 FILE* share_out = fopen(share_path, "wb");
                 if (!share_out) {
-                    fprintf(stderr, "ucc-frontend: cannot write %s\n", share_path);
+                    fprintf(stderr, "jcc-frontend: cannot write %s\n", share_path);
                     return 2;
                 }
                 fwrite(share_arena.base, 1, arena_pos(&share_arena), share_out);
@@ -471,7 +471,7 @@ int main(int argc, char** argv) {
     if (trace_path != nullptr) {
         FILE* out = fopen(trace_path, "wb");
         if (!out) {
-            fprintf(stderr, "ucc-frontend: cannot write %s\n", trace_path);
+            fprintf(stderr, "jcc-frontend: cannot write %s\n", trace_path);
             return 2;
         }
         fwrite(trace_arena.base, 1, trace_arena.pos, out);
@@ -480,7 +480,7 @@ int main(int argc, char** argv) {
     if (deps_path != nullptr) {
         FILE* out = fopen(deps_path, "wb");
         if (!out) {
-            fprintf(stderr, "ucc-frontend: cannot write %s\n", deps_path);
+            fprintf(stderr, "jcc-frontend: cannot write %s\n", deps_path);
             return 2;
         }
         const FileTree* tree = &session.tree;

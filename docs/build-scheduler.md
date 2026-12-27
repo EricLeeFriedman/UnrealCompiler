@@ -1,69 +1,69 @@
-# The build scheduler (`ucc-build`)
+# The build scheduler (`jcc-build`)
 
 "Executor" in these docs means Unreal Build Tool's own concept: the `ActionExecutor` classes UBT
 picks from (UBA, XGE, SNDBS, FASTBuild) and the `ExecutorFactory` that picks them. Our program,
-`ucc-build`, is the build scheduler. `UccBuildExecutor.cs` is the small UBT executor we add, which
-does nothing but hand a build's actions to `ucc-build`.
+`jcc-build`, is the build scheduler. `JccBuildExecutor.cs` is the small UBT executor we add, which
+does nothing but hand a build's actions to `jcc-build`.
 
 This page is about builds planned by Unreal Build Tool. The scheduler itself takes a build from any build
 system: [build-systems.md](build-systems.md) defines the file it reads and shows how to connect one.
 
-Unreal Build Tool normally hands a compiler one command line at a time. `ucc-build` takes the
+Unreal Build Tool normally hands a compiler one command line at a time. `jcc-build` takes the
 whole build instead: every action UBT decided has to run, with its command, its outputs and what
 it waits on, before the first process starts. That view is what the larger speedups need. It
 shows which translation units are compiled with identical settings, which precompiled header
 each one starts from, and which actions the most other work is waiting on.
 
-`ucc-build` runs every action as the command UBT wrote (clang-cl, cl, the linker), with one
+`jcc-build` runs every action as the command UBT wrote (clang-cl, cl, the linker), with one
 argument added to PCH compiles ([PCH debug info](#pch-debug-info)). Our frontend comes in through
-the compiler, not the scheduler: under `Compiler=Ucc` the compiler UBT runs is our shim as
-`ucc.exe` ([packaging.md](packaging.md)), and in the drop-in toolchain installed with
+the compiler, not the scheduler: under `Compiler=Jcc` the compiler UBT runs is our shim as
+`jcc.exe` ([packaging.md](packaging.md)), and in the drop-in toolchain installed with
 `-Frontend` it is our shim as `clang-cl.exe`. Either way it compiles each C++ file with our frontend, and our own backend or LLVM
 ([below](#our-frontend-in-a-stock-ubt-build)). That works under UBT's own executors as well as
-under `ucc-build`. What lives here is the scheduler itself, its analysis of the build, and a
+under `jcc-build`. What lives here is the scheduler itself, its analysis of the build, and a
 route for handing our frontend whole groups of files at once, which is not used yet.
 
 ## Inside UBT
 
 The usual way. Once installed, every UBT build (Build.bat, an IDE's build command, UAT) hands
-its actions to `ucc-build`, with nothing else to change. `ucc-build` is a scheduler only: it
+its actions to `jcc-build`, with nothing else to change. `jcc-build` is a scheduler only: it
 runs the commands UBT wrote, with whatever compiler the build chose. Our compiler comes in
-separately, as `Compiler=Ucc` ([packaging.md](packaging.md)). Both are installed from the
+separately, as `Compiler=Jcc` ([packaging.md](packaging.md)). Both are installed from the
 package, which goes into the project's or the engine's `ThirdParty` folder:
 
 ```powershell
 python build.py
-python tools\package\make_package.py --build-dir build\release --dest <project>\ThirdParty\UnrealCompiler
-powershell -ExecutionPolicy Bypass -File <project>\ThirdParty\UnrealCompiler\Engine\install-ucc.ps1
+python tools\package\make_package.py --build-dir build\release --dest <project>\ThirdParty\JCC
+powershell -ExecutionPolicy Bypass -File <project>\ThirdParty\JCC\Engine\install-jcc.ps1
 ```
 
 UBT picks its executor from a fixed list (UBA, XGE, SNDBS, FASTBuild), and plugins cannot add
-one, so the script changes the engine checkout. It copies `tools/engine/ubt/UccPackage.cs` and
-`UccBuildExecutor.cs` to `Engine/Restricted/UnrealCompiler/Source/Programs/UnrealBuildTool/`, a
+one, so the script changes the engine checkout. It copies `tools/engine/ubt/JccPackage.cs` and
+`JccBuildExecutor.cs` to `Engine/Restricted/JCC/Source/Programs/UnrealBuildTool/`, a
 folder UBT's project compiles with its own sources, makes the edits listed in
-[ubt-compiler-ucc.md](ubt-compiler-ucc.md) (one line each at the start of
+[ubt-compiler-jcc.md](ubt-compiler-jcc.md) (one line each at the start of
 `ExecutorFactory.GetExecutor` and `PrecreateExecutor` for the UBT executor, the rest for
-`Compiler=Ucc`), and rebuilds UBT. No engine source goes into this repository. `-Uninstall`
+`Compiler=Jcc`), and rebuilds UBT. No engine source goes into this repository. `-Uninstall`
 takes it all out.
 
-The UBT executor (`UccBuildExecutor.cs`) writes the actions in the format of
+The UBT executor (`JccBuildExecutor.cs`) writes the actions in the format of
 `-WriteOutdatedActions` (below) and runs
-`ucc-build run` on them from the package's `Win64` folder, with each build's times kept in
-`<project>/Intermediate/UccBuild/history.txt`. `ucc-build`'s output goes through UBT's log parser,
+`jcc-build run` on them from the package's `Win64` folder, with each build's times kept in
+`<project>/Intermediate/JccBuild/history.txt`. `jcc-build`'s output goes through UBT's log parser,
 so errors are reported as with UBT's own executors, and UBT checks the outputs afterwards as
 usual. A one-file change through the engine's own Build.bat:
 
 ```
-Using ucc-build executor to run 5 action(s)
-ucc-build: CPU 14 physical cores, 20 logical cores, memory 31.7 GB
-ucc-build: running up to 5 actions at once, one per action of this build (14 otherwise, one per physical core); no new action starts while 90% or more of memory is in use
+Using jcc-build executor to run 5 action(s)
+jcc-build: CPU 14 physical cores, 20 logical cores, memory 31.7 GB
+jcc-build: running up to 5 actions at once, one per action of this build (14 otherwise, one per physical core); no new action starts while 90% or more of memory is in use
 ...
-ucc-build: 5 succeeded, 0 failed, 0 skipped in 8.246 s (8.609 CPU s, 5 jobs, 1.6 running on average, 5 at most)
-Total time in ucc-build executor: 8.50 seconds
+jcc-build: 5 succeeded, 0 failed, 0 skipped in 8.246 s (8.609 CPU s, 5 jobs, 1.6 running on average, 5 at most)
+Total time in jcc-build executor: 8.50 seconds
 ```
 
-The first and last lines are UBT's own: it names the executor it picked, and `UccBuildExecutor`
-gives its name as `ucc-build`. The two lines after it say what UBT's own executors say before
+The first and last lines are UBT's own: it names the executor it picked, and `JccBuildExecutor`
+gives its name as `jcc-build`. The two lines after it say what UBT's own executors say before
 they start (UBA's `CPU 14 physical cores, 20 logical cores`, the local executor's `Executing up
 to 14 processes, one per physical core`): the machine's cores and memory, how many actions run at
 once and why (one per physical core by default, `--jobs` when given, never more than the build
@@ -71,32 +71,32 @@ has actions), how far the [adaptive job count](#adaptive-job-count) may raise th
 brake. The summary says how many actions ran at once on average (their wall times added up, over
 the build's) and at the most. `--quiet` leaves out the two lines before the run.
 
-Environment variables: `UCC_BUILD_DISABLE=1` gives a build UBT's own executor again (the
-benchmark and `compare_with_ubt.py` set it for UBT's runs), `UCC_FRONTEND=0` runs every compile
-as UBT wrote it, `UCC_BUILD_ARGS` adds `ucc-build` options such as
-`--jobs 20`, and `UCC_ROOT` names the package to use.
+Environment variables: `JCC_BUILD_DISABLE=1` gives a build UBT's own executor again (the
+benchmark and `compare_with_ubt.py` set it for UBT's runs), `JCC_FRONTEND=0` runs every compile
+as UBT wrote it, `JCC_BUILD_ARGS` adds `jcc-build` options such as
+`--jobs 20`, and `JCC_ROOT` names the package to use.
 
 ## How it gets the actions
 
 UBT 5.8 has `-WriteOutdatedActions=<file>`: it plans the build as usual, deletes outputs that
-are out of date, writes every outdated action to a JSON file and runs nothing. `ucc-build`
+are out of date, writes every outdated action to a JSON file and runs nothing. `jcc-build`
 reads that file. This needs no engine change, and the UBT executor we install hands its actions
 over the same way.
 
 ```
-ucc-build ubt [options] -- <UnrealBuildTool> <its arguments>   plan with UBT, then run
-ucc-build run [options] <actions.json>                         run a file UBT wrote earlier
-ucc-build analyze [options] <actions.json>                     describe it, run nothing
+jcc-build ubt [options] -- <UnrealBuildTool> <its arguments>   plan with UBT, then run
+jcc-build run [options] <actions.json>                         run a file UBT wrote earlier
+jcc-build analyze [options] <actions.json>                     describe it, run nothing
 ```
 
 For example, with the engine at `engine\`:
 
 ```
-ucc-build ubt --report report.json -- engine\Engine\Binaries\DotNET\UnrealBuildTool\UnrealBuildTool.exe ^
+jcc-build ubt --report report.json -- engine\Engine\Binaries\DotNET\UnrealBuildTool\UnrealBuildTool.exe ^
     BlankCppEditor Win64 Development -Project=...\BlankCpp.uproject -Compiler=Clang -NoUBA
 ```
 
-`ucc-build ubt` adds `-WriteOutdatedActions` itself, sets the environment variables the file
+`jcc-build ubt` adds `-WriteOutdatedActions` itself, sets the environment variables the file
 lists, runs the actions and exits with 0 if all succeeded, 1 if an action failed, 2 for a usage
 or load error, or UBT's own exit code if planning failed.
 
@@ -104,7 +104,7 @@ Options: `--jobs <n>` (default one per physical core, raised while the CPU has i
 fixes it), `--max-jobs <n>` and `--cpu-target <percent>` ([adaptive job count](#adaptive-job-count)),
 `--stop-on-error`, `--report <file>`,
 `--history <file>`, `--profile`, `--memory-limit <percent>`, `--no-pch-debug-info`, `--no-ispc-once`, `--no-workers`, `--parent <pid>`,
-`--frontend <ucc-shim>` ([packaging.md](packaging.md#how-it-fits-together)), `--quiet`, and for
+`--frontend <jcc-shim>` ([packaging.md](packaging.md#how-it-fits-together)), `--quiet`, and for
 `ubt` `--keep-actions` and `--actions <file>`.
 
 ## What it works out
@@ -159,12 +159,12 @@ A spawned action's output is captured and printed with its progress line, so lin
 actions never mix. On failure, its outputs are deleted when UBT asked for that, and everything
 that depends on it is skipped while unrelated work carries on (or stops, with
 `--stop-on-error`). Child processes run at below-normal priority in a job that ends them if
-`ucc-build` dies.
+`jcc-build` dies.
 
 With `--uba`, remote slots sit beside the job slots: each sends the most urgent ready action that
 UBT lets run remotely to an Unreal Build Accelerator agent when one asks for work, while the job
 slots keep taking the most urgent action of all
-([distributed-builds.md](distributed-builds.md#ucc-build-as-a-uba-host)).
+([distributed-builds.md](distributed-builds.md#jcc-build-as-a-uba-host)).
 
 A cut of the real build, the Core PCH and 48 Core translation units, runs through it in 16.7 s
 on 14 job slots the first time and 10.4 s once the files are in the disk cache.
@@ -172,31 +172,31 @@ on 14 job slots the first time and 10.4 s once the files are in the disk cache.
 ## Our frontend in a stock UBT build
 
 The headline build: UBT, unchanged, with its own executor (or handing its actions to
-`ucc-build`), building the editor while every C++ file goes through our frontend. Only
+`jcc-build`), building the editor while every C++ file goes through our frontend. Only
 the compiler is swapped:
 
 ```powershell
 python build.py
 powershell -ExecutionPolicy Bypass -File tools\ubt\install-toolchain.ps1 -Frontend
-set LLVM_CUSTOM_PATH=D:\Dev\UnrealCompiler\ucc-toolchain
+set LLVM_CUSTOM_PATH=D:\Dev\UnrealCompiler\jcc-toolchain
 Engine\Build\BatchFiles\Build.bat UnrealEditor Win64 Development -Compiler=ClangCustom -CompilerVersion=20.1.8
 ```
 
-`-Frontend` writes `frontend = 1` into the toolchain's `ucc.cfg`. The shim UBT runs as
+`-Frontend` writes `frontend = 1` into the toolchain's `jcc.cfg`. The shim UBT runs as
 `clang-cl.exe @<response file>` then reads the response file the way
 `tools/sema/compile_suite.py write_job` does (`src/server/cc_args.h`), and when the compile is a C++ or C
 file to an object (`.cpp`, `.cc`, `.cxx`, `.cp`, `.c++` or `.c`, or any extension with `/TP` or `/TC`) (or to a precompiled header and its object, below), it compiles it itself (`src/server/cc_compile.h`), in a second process of the
-shim (`clang-cl.exe --ucc-frontend <the same arguments>`):
+shim (`clang-cl.exe --jcc-frontend <the same arguments>`):
 
 1. The job: the working directory, the source, the include and system directories, the forced
    includes (UBT's PCH header is one: our frontend reads it as text), `/Zp` and the runtime
    libraries, as `write_job` writes them.
 2. The predefined macros: the real clang-cl run once per distinct set of flags (`/D`, the target,
-   the language) with `-E -dM`, kept in `ucc-toolchain\bin\ucc-cache\predefines_<hash>.h`, as
+   the language) with `-E -dM`, kept in `jcc-toolchain\bin\jcc-cache\predefines_<hash>.h`, as
    `full_build.py` keeps one file per set. The first compile with a set pays one clang-cl run
    for it; the rest read the file.
 3. Our frontend, in that process: preprocessor, parser, semantic analysis, the LLVM module.
-4. LLVM, unless `backend` in `ucc.cfg` has [our own backend](self-host.md#the-switch) make the object in the same process, as
+4. LLVM, unless `backend` in `jcc.cfg` has [our own backend](self-host.md#the-switch) make the object in the same process, as
    the package's does for Development and Debug builds: the real `clang.exe` beside clang-cl makes the object from the module with
    `full_build.py`'s `BACKEND_FLAGS` (`-O2`, the build's `/Ox`), where `/Fo` says, and the
    instruction sets the compile asks for: its `-m` flags (UBT's `-mwaitpkg`, without which
@@ -221,17 +221,17 @@ The objects are the ones `full_build.py` makes from the same actions, byte for b
 tests run it on a small project wherever a real clang-cl and clang are installed).
 
 ```
-python tools\ubt\frontend_check.py --actions bench-results\compile-suite\actions.json --toolchain ucc-toolchain ^
-    --ucc-frontend build\release\bin\ucc-frontend.exe --sample 50
+python tools\ubt\frontend_check.py --actions bench-results\compile-suite\actions.json --toolchain jcc-toolchain ^
+    --jcc-frontend build\release\bin\jcc-frontend.exe --sample 50
 ```
 
-Settings in `ucc.cfg`: `frontend`, `clang` (the LLVM step), `cache_dir`, `frontend_log`,
+Settings in `jcc.cfg`: `frontend`, `clang` (the LLVM step), `cache_dir`, `frontend_log`,
 `frontend_timeout_s`, `frontend_debug_info` (our objects with CodeView debug info; off when
-not set, as in `full_build.py`, and on in the package's `ucc.cfg`; with `pch_debug_info` too, a module declares its PCH's classes instead of
+not set, as in `full_build.py`, and on in the package's `jcc.cfg`; with `pch_debug_info` too, a module declares its PCH's classes instead of
 describing them, which takes most of the cost away: [frontend.md](frontend.md), the frontend
 route's paragraph under the precompiled prefix's debug information). Environment:
-`UCC_FRONTEND=0` turns the route off for one build, `UCC_KEEP_IR=1` leaves each module beside its
-object (`<object>.ucc.ll`), an incomplete one too, and `UCC_VERBOSE=1` prints each compile's times
+`JCC_FRONTEND=0` turns the route off for one build, `JCC_KEEP_IR=1` leaves each module beside its
+object (`<object>.jcc.ll`), an incomplete one too, and `JCC_VERBOSE=1` prints each compile's times
 and, for an incomplete module, its `; not generated` lines: each function left out and why. For a file with errors or
 warnings it lists the first 20 our front end found, with file and line.
 
@@ -249,8 +249,8 @@ an image left from an earlier `.pch` is never taken for the new one's. A compile
 forced include is the header maps the image and preprocesses and parses only the rest (its
 `Definitions.h`, then its own file), as `/Yu` does for MSVC. Its module is the same bytes as when
 it reads the header itself, which it does whenever the image is not for it: another build of
-`ucc.exe`, other predefines, packing, language or working folder, `__DATE__`/`__TIME__`
-expanded in the header, or another stamp. The build of `ucc.exe` is read from the loaded
+`jcc.exe`, other predefines, packing, language or working folder, `__DATE__`/`__TIME__`
+expanded in the header, or another stamp. The build of `jcc.exe` is read from the loaded
 program's own headers (the linker's time stamp, size and checksum), not from its file, so a copy
 of the same build on another machine counts as the same program. On the editor's 179 sampled unity files, preprocessing
 and parsing went from 119 s to 28 s and every module was byte-identical. UBT lists the `.pch` as
@@ -258,28 +258,28 @@ the create's output and as an input of every compile that uses it, so UBA sends 
 agents that run those compiles. It does not list the image (an editor's images come to over
 3 GB, 300-400 MB per shared PCH), but a compile on an agent reads it from the build machine
 through UBA's file system, as it reads the headers, and takes it as a compile here would. A compile whose first forced include has a `.pch` beside it also
-declares the header's classes (`pch_debug_info`). `pch_image = 0` in `ucc.cfg`, or
-`UCC_NO_PCH_IMAGE=1`, writes no image, and compiles read the header as text.
+declares the header's classes (`pch_debug_info`). `pch_image = 0` in `jcc.cfg`, or
+`JCC_NO_PCH_IMAGE=1`, writes no image, and compiles read the header as text.
 
-An image is only good for the build of `ucc.exe` that made it, and UBT does not know of it: after
+An image is only good for the build of `jcc.exe` that made it, and UBT does not know of it: after
 the package is upgraded, UBT keeps every PCH that is up to date, and the image beside it is the
 old build's. So the `.pch` also lists the create's own arguments (`arg` lines, usually just its
 response file), and the image is made again from them, with the same stamp, by the headers as
 they are now (UBT would have compiled the PCH again if they had changed). Before a build starts,
-ucc-build runs `<our clang-cl> --ucc-pch-image <pch>` for each PCH the build's compiles use and
+jcc-build runs `<our clang-cl> --jcc-pch-image <pch>` for each PCH the build's compiles use and
 that no action of the build makes, as many at once as it runs actions; the build's first lines
 and its summary say how many images another build made and whether each was made again
-(`ucc-build: precompiled header images: 13 made by another build of ucc and made again`). A
+(`jcc-build: precompiled header images: 13 made by another build of jcc and made again`). A
 compile that still finds one (a build through UBT's own executor) makes it again itself, while
 the others that need it wait on a lock file beside it (`<name>.pch.img.lock`). A `.pch` written
 before the arguments were listed is taken to be UBT's, whose create's response file is beside it
 (`X.h.pch`, `X.h.obj.rsp`). An image that cannot be made again is deleted, said once, and its
 compiles read the header. Under UBA (an agent) none is made again: what it wrote would go back to
-the build machine, which ucc-build has already seen to.
+the build machine, which jcc-build has already seen to.
 
 clang's driver reads `X.h.pch` whenever it force-includes `X.h`, and it cannot read ours. So when
 a compile that force-includes such a header goes to clang-cl after all (our frontend gave up on
-it, or `UCC_FRONTEND=0`), the shim passes every forced include to clang itself, in the same order
+it, or `JCC_FRONTEND=0`), the shim passes every forced include to clang itself, in the same order
 (`-Xclang -include -Xclang X.h`, which the driver does not look beside), and drops `/Yu` and
 `/Fp`, in a response file in the cache folder that it deletes when the compile ends
 (`cc_without_our_pchs`). That compile then reads the header itself and describes its own types.
@@ -290,26 +290,26 @@ build (UBT's default) sends its unity files through our frontend, where `full_bu
 non-unity build; `__DATE__` and
 `__TIME__` are the time of the compile, as clang-cl gives them (or `SOURCE_DATE_EPOCH`). The second
 process costs a process start per compile (milliseconds against seconds of compile). The same
-shim, shipped as `ucc.exe`, built a whole real-world UE editor under `Compiler=Ucc` (1,848 compiles, full
-debug info, 60 minutes on 14 cores, [use-compiler-ucc.md](use-compiler-ucc.md)).
+shim, shipped as `jcc.exe`, built a whole real-world UE editor under `Compiler=Jcc` (1,848 compiles, full
+debug info, 60 minutes on 14 cores, [use-compiler-jcc.md](use-compiler-jcc.md)).
 
 ### Each inline function once per DLL (`--share-inline`)
 
 Every module defines each inline function and template instance it uses, as `linkonce_odr` in a
 COMDAT of its own, and LLVM optimizes and generates every copy while the linker keeps one. With
-`--share-inline` (not with `--uba`), `ucc-build` splits our compiles of each link that has at
+`--share-inline` (not with `--uba`), `jcc-build` splits our compiles of each link that has at
 least three of them into two halves, with one share step per link between them
 (`src/server/cc_share.h`, `graph_split_for_sharing`):
 
-1. `ucc.exe --ucc-stage=ir <the compile's arguments>` runs our frontend and leaves the module
-   (`<object>.ucc.ll`) and an index of its inline functions (`<object>.ucc.share`) beside the
+1. `jcc.exe --jcc-stage=ir <the compile's arguments>` runs our frontend and leaves the module
+   (`<object>.jcc.ll`) and an index of its inline functions (`<object>.jcc.share`) beside the
    object, with the dependency file. If our frontend gives up, clang-cl makes the object there.
-2. `ucc.exe --ucc-share @<link>.ucc-share.rsp`, once all of a link's first halves are done:
+2. `jcc.exe --jcc-share @<link>.jcc-share.rsp`, once all of a link's first halves are done:
    each function of ten lines or more that three or more of the link's modules define gets two
    owners, chosen by a hash of the function and the module. It is `weak_odr` in its owners and
    `available_externally` elsewhere, so LLVM can still inline it everywhere but generates it only
-   twice. The decisions go to `<object>.ucc.shared`.
-3. `ucc.exe --ucc-stage=llvm <the compile's arguments>` applies them and has LLVM make the
+   twice. The decisions go to `<object>.jcc.shared`.
+3. `jcc.exe --jcc-stage=llvm <the compile's arguments>` applies them and has LLVM make the
    object; the link waits on these.
 
 Two owners rather than one keep incremental builds right without remembering anything between
@@ -319,29 +319,29 @@ not split. A compile is split only when exactly one of the actions that use its 
 DLL or an executable and the rest only make that DLL's import library (`.lib`/`.exp`), as UBT
 plans every Windows DLL; all of them wait on the LLVM halves. When the LLVM half leaves a module
 unshared that owned functions for its link, it prints why. Turn it on for a UBT build with
-`UCC_BUILD_ARGS=--share-inline` ([packaging.md](packaging.md)).
+`JCC_BUILD_ARGS=--share-inline` ([packaging.md](packaging.md)).
 
 ## Against UBT's own executor
 
-`tools/ubt/compare_with_ubt.py` times `ucc-build` against UBT's own executor on one action file,
+`tools/ubt/compare_with_ubt.py` times `jcc-build` against UBT's own executor on one action file,
 deleting every output before each run and checking they all exist after it.
 
 The full unity editor build, 3,936 actions, on the i9-12900HK laptop (14 job slots, clang-cl 20.1.8).
 Two pairs of runs, one starting with each:
 
-| Scheduler | Pair 1 (UBT first) | Pair 2 (`ucc-build` first) |
+| Scheduler | Pair 1 (UBT first) | Pair 2 (`jcc-build` first) |
 |---|---|---|
 | UBT (`-Mode=Execute -NoUBA`) | 5,772 s | 5,679 s |
-| `ucc-build run` | 4,572 s | 4,545 s |
-| `ucc-build` as a share of UBT | 79% | 80% |
+| `jcc-build run` | 4,572 s | 4,545 s |
+| `jcc-build` as a share of UBT | 79% | 80% |
 
 Every action succeeded in all four runs. Both start the same commands with the same
-job count, so a fifth less time was not expected. `ucc-build` kept 13.3 of 14 job slots busy on
+job count, so a fifth less time was not expected. `jcc-build` kept 13.3 of 14 job slots busy on
 average, which leaves little room for a better order to matter. The likely cause is memory:
 UBT's executor (UBA, even with `-NoUBA`) stops starting actions while the machine's memory load
 is above 80%, and this machine had about half of its 64 GB committed before the build began,
 with unity compiles taking 2.7 GB each. Partway through a UBT run it had 8 compilers going, not
-14. This is not confirmed by measurement (UBT's log has no times per action). `ucc-build` ran
+14. This is not confirmed by measurement (UBT's log has no times per action). `jcc-build` ran
 these four builds with no such brake, which is faster here and would be worse on a machine that
 runs out of memory.
 
@@ -360,9 +360,9 @@ the slowest take three minutes; the 12 PCHs cost 440 s in total. The measured cr
 is in the compiler.
 
 The same build with MSVC (UBT's default toolchain, cl 14.50; 3,725 actions: 1,794 compiles,
-1,929 links), one run each: UBT 5,478 s, `ucc-build` 4,854 s, 89% of UBT's time. All actions
-succeeded, and afterwards UBT planned nothing to do, so it takes what `ucc-build` built as its
-own. A first `ucc-build` run of that plan took 4,870 s on 76,200 CPU s; MSVC keeps more than one
+1,929 links), one run each: UBT 5,478 s, `jcc-build` 4,854 s, 89% of UBT's time. All actions
+succeeded, and afterwards UBT planned nothing to do, so it takes what `jcc-build` built as its
+own. A first `jcc-build` run of that plan took 4,870 s on 76,200 CPU s; MSVC keeps more than one
 core busy per compile (15.7 cores busy on 14 job slots), which leaves a scheduler less to gain.
 The PCH debug info change below does not apply: cl has no equivalent argument.
 
@@ -376,7 +376,7 @@ looks for on its own.
 One job per physical core leaves CPU time unused: on a 12-core, 24-thread machine a build of a
 real-world UE project on 12 jobs kept the CPU about 65% busy, because actions also wait on files,
 and processes take time to start and end. So without `--jobs`, one per physical core is a floor,
-and `ucc-build` starts more actions while the CPU has idle time:
+and `jcc-build` starts more actions while the CPU has idle time:
 
 - It reads the whole machine's CPU use (`GetSystemTimes`) every 500 ms, while an action is ready
   and every slot is taken, and smooths it (half the last reading, half the new one).
@@ -398,9 +398,9 @@ commands, do not change: only when the next one starts.
 
 ## PCH debug info
 
-The first change `ucc-build` makes to what UBT planned. UBT asks clang-cl for complete debug info
+The first change `jcc-build` makes to what UBT planned. UBT asks clang-cl for complete debug info
 for every type, so each translation unit describes every type in its PCH again, used or not.
-`ucc-build` adds `/clang:-fpch-debuginfo` to each clang-cl compile that creates a PCH (the 12 it
+`jcc-build` adds `/clang:-fpch-debuginfo` to each clang-cl compile that creates a PCH (the 12 it
 found above). clang-cl then writes those descriptions once, into the PCH's object file, which
 UBT already links into every module that uses the PCH. Nothing else in any command changes.
 [driver.md](driver.md#pch-debug-info) has what this does to object files and
@@ -458,39 +458,39 @@ Windows' management service (WMI) used about 800 s of CPU time during one clean 
 build itself used, and both go up with the number of processes started. With workers it was 380 s, and the build took
 223 s in place of 249 s.
 
-So with our own backend (`backend` in `ucc.cfg`, or `UCC_BACKEND`), a build with at least 100 compiles of ours starts the compiler
-once for each job (`ucc.exe --ucc-worker`) and gives it one compile after another over a pipe
+So with our own backend (`backend` in `jcc.cfg`, or `JCC_BACKEND`), a build with at least 100 compiles of ours starts the compiler
+once for each job (`jcc.exe --jcc-worker`) and gives it one compile after another over a pipe
 (`src/server/worker.h`). A worker does what the two processes do, the log included, and gives back all of the
 memory of a compile that succeeded before the next one.
 
-**When a compile does not succeed,** for whatever reason, the worker ends, and `ucc-build` runs the command as UBT
+**When a compile does not succeed,** for whatever reason, the worker ends, and `jcc-build` runs the command as UBT
 wrote it, which tries again, falls back and logs as ever. The same goes for a worker that crashes, or that is stopped because a compile took
 longer than `frontend_timeout_s`. The next compile starts a new one. So an error in a file costs one more try of that file;
 that is why a small build, such as an edit's, does not use workers.
 
-**When a build is cut short,** nothing it started stays. Everything `ucc-build` starts, workers included, and what those
-start in turn, is in a Windows job object that ends its processes when `ucc-build` ends, however it does: a crash and a kill from
-the Task Manager too. A worker also ends by itself when its pipe closes. `ucc-build` ends when UBT does (`--parent`).
+**When a build is cut short,** nothing it started stays. Everything `jcc-build` starts, workers included, and what those
+start in turn, is in a Windows job object that ends its processes when `jcc-build` ends, however it does: a crash and a kill from
+the Task Manager too. A worker also ends by itself when its pipe closes. `jcc-build` ends when UBT does (`--parent`).
 
 `--no-workers` turns them off. With `--uba` there are none, and none with LLVM, which is a process for every file
 in any case. The memory a compile peaked at is not known for one that ran in a worker, so the
 [adaptive job count](#adaptive-job-count) goes by the memory in use alone.
 
-Also for the number of processes: a program `ucc-build` starts shares its console, if it has one. With a console of its own,
+Also for the number of processes: a program `jcc-build` starts shares its console, if it has one. With a console of its own,
 each would come with a `conhost.exe`.
 
 `exec.workers` builds the same 130 files with and without workers, some with errors, and compares all they leave. It also kills
-`ucc-build`, and the process it was told is its parent, in the middle of compiles.
+`jcc-build`, and the process it was told is its parent, in the middle of compiles.
 
 ## Same output as UBT's executor
 
 Three full clang unity builds of the editor from clean, run inside UBT (the installed UBT
-executor handing them to `ucc-build`), with every output copied after each one (7,361 files each
+executor handing them to `jcc-build`), with every output copied after each one (7,361 files each
 time):
 
-1. UBT's own executor (`UCC_BUILD_DISABLE=1`): 5,358 s.
-2. `ucc-build --no-pch-debug-info`, so every command exactly as UBT wrote it.
-3. `ucc-build` with its defaults, so with PCH debug info: 3,478 s.
+1. UBT's own executor (`JCC_BUILD_DISABLE=1`): 5,358 s.
+2. `jcc-build --no-pch-debug-info`, so every command exactly as UBT wrote it.
+3. `jcc-build` with its defaults, so with PCH debug info: 3,478 s.
 
 (Build 2's wall time is not usable: the machine went offline in the middle.)
 
@@ -527,21 +527,21 @@ signature changes with it. The code is the same:
 
 ## A one-file change, through UBT
 
-`ucc-build ubt` against the real UnrealBuildTool, on the tree the build above left:
+`jcc-build ubt` against the real UnrealBuildTool, on the tree the build above left:
 
-- Nothing changed: UBT plans, exports no actions, and `ucc-build` is done in 6.3 s. So UBT
-  accepts what `ucc-build` built as up to date.
+- Nothing changed: UBT plans, exports no actions, and `jcc-build` is done in 6.3 s. So UBT
+  accepts what `jcc-build` built as up to date.
 - One source file of Core touched (5 actions: its unity file, the import library, the DLL and
   two metadata steps): 11.8 s and 12.8 s, of which UBT's planning is 3.8 s and the actions 7.7 to
   8.8 s. UBT with its own executor: 11.7 s and 11.4 s.
 
 So a small rebuild is level with UBT, and a third of it is UBT working out what to do, which
-`ucc-build` does not touch.
+`jcc-build` does not touch.
 
 ## Smaller cuts
 
 On a smaller cut of the non-unity plan, everything the Core DLL needs (861 actions: 855
-compiles, 5 links, a copy), the two were level: UBT 104.0 s and `ucc-build` 105.7 s, medians of
+compiles, 5 links, a copy), the two were level: UBT 104.0 s and `jcc-build` 105.7 s, medians of
 2 runs.
 
 UBT's Execute mode cannot replay its own export as written: the export names each action's
@@ -549,7 +549,7 @@ prerequisite actions, but the replay rebuilds the order from prerequisite files,
 export leaves out, so every action starts at once and the links fail. The script gives UBT a
 copy with those files filled in.
 
-`ucc-build` creates the directories outputs go to before it runs, as UBT does, so an action file
+`jcc-build` creates the directories outputs go to before it runs, as UBT does, so an action file
 can be run again after the intermediates were cleaned. While it runs it asks Windows not to
 idle-sleep: a laptop left alone otherwise drops into standby in the middle of a long build.
 
@@ -561,7 +561,7 @@ second, so priority follows the real critical path, and the build's cost is know
 starts:
 
 ```
-ucc-build: times from earlier runs for 49 actions, 0 more estimated from their group; 77.941 s of work, critical path 10.414 s
+jcc-build: times from earlier runs for 49 actions, 0 more estimated from their group; 77.941 s of work, critical path 10.414 s
 ```
 
 "Work" is what one job would take. The critical path is the costliest chain of actions that
@@ -575,9 +575,9 @@ output path, so it names the same action in every later export.
 
 ## Limits
 
-- With `Compiler=Ucc` UBT's commands name our frontend, which compiles one file per process (but for
-  [workers](#workers)). (`ucc-build --frontend <shim>` can also put it in
-  place of a clang-cl build's compiler by hand; `ucc-build` does not do that.)
+- With `Compiler=Jcc` UBT's commands name our frontend, which compiles one file per process (but for
+  [workers](#workers)). (`jcc-build --frontend <shim>` can also put it in
+  place of a clang-cl build's compiler by hand; `jcc-build` does not do that.)
 - Without `--history`, costs are a fixed one second per action and priority is chain length.
   The history keeps the last time seen, not an average, and never drops old entries.
 - The memory brake reacts to memory already in use. The adaptive job count predicts an action's
@@ -592,7 +592,7 @@ output path, so it names the same action in every later export.
   everything up to date.
 - Distribution goes through Unreal Build Accelerator: with `--uba`, compiles no local slot has
   taken run on Horde agents or named UBA agents, one action per process
-  ([distributed-builds.md](distributed-builds.md#ucc-build-as-a-uba-host)). Groups are shaped so
+  ([distributed-builds.md](distributed-builds.md#jcc-build-as-a-uba-host)). Groups are shaped so
   one could be sent to an agent as a whole later.
 
 ## Code
@@ -601,5 +601,5 @@ output path, so it names the same action in every later export.
 (loading, linking and analysis), `history` (times between builds), `run` (the scheduler),
 `sys_*` (processes, files, locks), `uba` (the Unreal Build Accelerator host), `report` and
 `main`. Tests are in `tests/exec/`: unit tests with stand-ins for process spawning and for
-`UbaHost.dll`, and an end-to-end test that drives `ucc-build` with small scripts as the tools and a
+`UbaHost.dll`, and an end-to-end test that drives `jcc-build` with small scripts as the tools and a
 fake UBT.

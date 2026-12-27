@@ -23,7 +23,7 @@
 
 extern char** environ;
 
-namespace uc::ucc {
+namespace uc::jcc {
 
 // ---------------------------------------------------------------- common
 
@@ -318,7 +318,7 @@ void os_unlock_file(u64 lock) {
     if (lock != 0) close(static_cast<int>(lock - 1));
 }
 OsStr os_null_device(Arena* arena) { return os_from_cstr(arena, "/dev/null"); }
-// The product runs under UBA on Windows only (UCC_UBA=1 stands in for it in tests).
+// The product runs under UBA on Windows only (JCC_UBA=1 stands in for it in tests).
 bool os_uba_detours_loaded() { return false; }
 
 // (localtime_r and gmtime_r read the time zone files, which allocates.)
@@ -373,6 +373,6 @@ RunResult os_run(Arena* arena, OsStr program, Bytes args, const RunOptions& opti
     return result;
 }
 
-}  // namespace uc::ucc
+}  // namespace uc::jcc
 
 #endif  // !_WIN32

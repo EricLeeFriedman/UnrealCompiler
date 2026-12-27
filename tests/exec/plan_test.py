@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Build plans, ucc-build's own input format (docs/build-systems.md): what the document says of them, on the real ucc-build.
+"""Build plans, jcc-build's own input format (docs/build-systems.md): what the document says of them, on the real jcc-build.
 
 Also runs what is in the document: its example plans load, and its example build system (docs/examples/small_build.py)
 builds a small project with our compiler, again after edits, and after an error.
 
-  python plan_test.py --ucc-build ucc-build --shim ucc-shim --compiler ucc_fake_compiler
+  python plan_test.py --jcc-build jcc-build --shim jcc-shim --compiler jcc_fake_compiler
 """
 
 import argparse
@@ -46,14 +46,14 @@ elif mode == "span":      # span <out>: when it began and ended
 '''
 
 
-def ucc_build(*args, cwd=None):
+def jcc_build(*args, cwd=None):
     env = {k: v for k, v in os.environ.items() if k not in ("A", "B")}
-    return subprocess.run([str(ARGS.ucc_build), *map(str, args)], cwd=cwd, env=env, capture_output=True, text=True, timeout=100)
+    return subprocess.run([str(ARGS.jcc_build), *map(str, args)], cwd=cwd, env=env, capture_output=True, text=True, timeout=100)
 
 
 class PlanTest(unittest.TestCase):
     def setUp(self):
-        self._temp = tempfile.TemporaryDirectory(prefix="ucc plan test ")  # a space, on purpose
+        self._temp = tempfile.TemporaryDirectory(prefix="jcc plan test ")  # a space, on purpose
         self.root = Path(self._temp.name).resolve()
         (self.root / "tool.py").write_text(TOOL)
 
@@ -69,7 +69,7 @@ class PlanTest(unittest.TestCase):
         return path
 
     def run_plan(self, actions, *options, **keys):
-        return ucc_build("run", *options, self.write(actions, **keys))
+        return jcc_build("run", *options, self.write(actions, **keys))
 
     def record(self, name):
         return json.loads((self.root / name).read_text(encoding="utf-8"))
@@ -96,7 +96,7 @@ class PlanTest(unittest.TestCase):
         plan = json.loads(path.read_text(encoding="utf-8"))
         del plan["directory"]
         path.write_text(json.dumps(plan), encoding="utf-8")
-        self.assertRan(ucc_build("run", path, cwd=self.root))
+        self.assertRan(jcc_build("run", path, cwd=self.root))
         self.assertTrue((self.root / "a.txt").exists())
 
     def test_arguments(self):
@@ -174,10 +174,10 @@ class PlanTest(unittest.TestCase):
             self.assertFalse((self.root / "a.txt").exists())
         for text, want in (('{"version": 1}', 'needs "actions"'), ('{"actions": []}', 'needs "version"'), ("", "expected an object")):
             (self.root / "x.json").write_text(text)
-            result = ucc_build("run", self.root / "x.json")
+            result = jcc_build("run", self.root / "x.json")
             self.assertEqual(result.returncode, 2, text)
             self.assertIn(want, result.stderr)
-        result = ucc_build("run", "--jobs=2", self.root / "x.json")
+        result = jcc_build("run", "--jobs=2", self.root / "x.json")
         self.assertEqual(result.returncode, 2)
         self.assertIn("cannot use --jobs=2", result.stderr)
 
@@ -186,7 +186,7 @@ class PlanTest(unittest.TestCase):
         link = {"kind": "link", "program": "ld", "arguments": ["/out:a.exe", "out/../out/a.obj"], "outputs": ["a.exe"]}
         stamp = {"program": "touch", "arguments": ["stamp"], "outputs": ["stamp"], "after": [0]}
         for link_after, found in (([], True), ([0], False), ([2], False)):
-            result = ucc_build("analyze", self.write([compile_, dict(link, after=link_after), stamp]))
+            result = jcc_build("analyze", self.write([compile_, dict(link, after=link_after), stamp]))
             self.assertEqual(result.returncode, int(found), result.stdout + result.stderr)
             line = "action 1 (a.exe) uses out/../out/a.obj and does not wait for what makes it, action 0 (a.obj)"
             self.assertEqual(line in result.stdout, found, result.stdout)
@@ -194,10 +194,10 @@ class PlanTest(unittest.TestCase):
     def toolchain(self):
         folder = self.root / "toolchain"
         folder.mkdir()
-        compiler = folder / ("ucc" + EXE)
+        compiler = folder / ("jcc" + EXE)
         shutil.copy(ARGS.shim, compiler)
         self.log = self.root / "frontend.log"
-        (folder / "ucc.cfg").write_text("real_compiler = %s\nclang = %s\nfrontend = 1\nbackend = auto\nfrontend_log = %s\n"
+        (folder / "jcc.cfg").write_text("real_compiler = %s\nclang = %s\nfrontend = 1\nbackend = auto\nfrontend_log = %s\n"
                                         % (ARGS.compiler, ARGS.compiler, self.log), encoding="utf-8")
         return compiler
 
@@ -205,7 +205,7 @@ class PlanTest(unittest.TestCase):
         compiler = self.toolchain()
         good = {"kind": "compile", "program": str(compiler), "arguments": ["/c", "/Foa.obj", "--", "a.cpp"], "outputs": ["a.obj"]}
         folder = {"kind": "compile", "program": str(compiler), "arguments": ["/c", "/Foout\\", "--", "b.cpp"], "outputs": ["out/b.obj"]}
-        result = ucc_build("analyze", self.write([good, folder]))
+        result = jcc_build("analyze", self.write([good, folder]))
         self.assertRan(result)
         self.assertIn('1 of 2 compiles by our compiler go to clang-cl because of their arguments ("writes no /Fo<file>.obj"), '
                       "the first of them action 1 (b.obj)", result.stdout)
@@ -217,7 +217,7 @@ class PlanTest(unittest.TestCase):
         for text in plans:
             path = self.root / "document.json"
             path.write_text(text, encoding="utf-8")
-            self.assertRan(ucc_build("analyze", path))
+            self.assertRan(jcc_build("analyze", path))
 
     def test_the_build_system_in_the_document(self):
         compiler = self.toolchain()
@@ -226,13 +226,13 @@ class PlanTest(unittest.TestCase):
         (project / "src/twice.h").write_text("int twice(int);\n")
         (project / "src/twice.cpp").write_text('#include "twice.h"\nint twice(int x) { return 2 * x; }\n')
         (project / "src/main.cpp").write_text('#include "twice.h"\nint main() { return twice(21); }\n')
-        env = dict({k: v for k, v in os.environ.items() if not k.startswith("UCC_")}, UCC_TEST_PREDEFINES=str(PREDEFINES),
-                   UCC_TEST_ERROR="1")  # (what our frontend finds an error in goes to the fake compiler)
+        env = dict({k: v for k, v in os.environ.items() if not k.startswith("JCC_")}, JCC_TEST_PREDEFINES=str(PREDEFINES),
+                   JCC_TEST_ERROR="1")  # (what our frontend finds an error in goes to the fake compiler)
 
         def build(*flags):
             """What was built, and the exit code."""
             r = subprocess.run([sys.executable, str(EXAMPLE), str(project), "--compiler", str(compiler), "--linker", str(ARGS.compiler),
-                                "--scheduler", str(ARGS.ucc_build), *flags], env=env, capture_output=True, text=True, timeout=100)
+                                "--scheduler", str(ARGS.jcc_build), *flags], env=env, capture_output=True, text=True, timeout=100)
             self.output = r.stdout + r.stderr
             time.sleep(0.05)  # (so that an edit after this is newer)
             return sorted(re.findall(r"^\[\d+/\d+\] (.*?)\r?$", r.stdout, re.M)), r.returncode
@@ -258,11 +258,11 @@ class PlanTest(unittest.TestCase):
 def main() -> int:
     global ARGS
     parser = argparse.ArgumentParser()
-    parser.add_argument("--ucc-build", type=Path, required=True)
+    parser.add_argument("--jcc-build", type=Path, required=True)
     parser.add_argument("--shim", type=Path, required=True)
     parser.add_argument("--compiler", type=Path, required=True)
     ARGS, rest = parser.parse_known_args()
-    for name in ("ucc_build", "shim", "compiler"):
+    for name in ("jcc_build", "shim", "compiler"):
         setattr(ARGS, name, getattr(ARGS, name).resolve())
     return 0 if unittest.main(argv=[sys.argv[0], *rest], exit=False).result.wasSuccessful() else 1
 

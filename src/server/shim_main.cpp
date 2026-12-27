@@ -1,39 +1,39 @@
-// ucc-shim: the driver UBT runs in place of the compiler (installed as clang-cl.exe).
+// jcc-shim: the driver UBT runs in place of the compiler (installed as clang-cl.exe).
 //
 // It runs the real compiler with the command line it was given and exits with its exit code. The
 // compiler inherits the working directory, environment and output handles.
 //
-// The command line is passed on as UBT wrote it, with two exceptions: when ucc.cfg sets
+// The command line is passed on as UBT wrote it, with two exceptions: when jcc.cfg sets
 // pch_debug_info, a compile that creates a precompiled header gets kPchDebugInfoArg (args.h)
 // added; and when a forced include has a .pch our frontend wrote beside it, which clang cannot
 // read, the forced includes are passed to clang itself (cc_without_our_pchs).
 //
-// With `frontend = 1` in ucc.cfg, a compile of a .cpp file to an object (or to a precompiled
+// With `frontend = 1` in jcc.cfg, a compile of a .cpp file to an object (or to a precompiled
 // header and its object) is compiled by our frontend and LLVM instead (cc_compile.h), in a
-// second process of this program started as `clang-cl.exe --ucc-frontend <the same arguments>`.
+// second process of this program started as `clang-cl.exe --jcc-frontend <the same arguments>`.
 // When that does not end in an object, the compile goes on as above, so clang-cl compiles it.
-// `clang-cl.exe --ucc-pch-image <pch>` makes the image of a .pch of ours again when another build
-// of ucc made it (cc_refresh_pch_image), as ucc-build asks before a build.
+// `clang-cl.exe --jcc-pch-image <pch>` makes the image of a .pch of ours again when another build
+// of jcc made it (cc_refresh_pch_image), as jcc-build asks before a build.
 //
-// Settings come from ucc.cfg next to this executable (see config.h). Environment switches:
-//   UCC_VERBOSE=1         print one line per compile on stderr
-//   UCC_FRONTEND=0        no frontend route, whatever ucc.cfg says
-//   UCC_BACKEND=ours      the frontend route makes the object with our own backend instead of LLVM,
+// Settings come from jcc.cfg next to this executable (see config.h). Environment switches:
+//   JCC_VERBOSE=1         print one line per compile on stderr
+//   JCC_FRONTEND=0        no frontend route, whatever jcc.cfg says
+//   JCC_BACKEND=ours      the frontend route makes the object with our own backend instead of LLVM,
 //                         and with LLVM where ours does not compile the module (cc_compile.h);
 //                         ours-only: that is an error instead. auto: ours, optimized, but LLVM for a
 //                         Shipping or Test build of Unreal. 0 or llvm: LLVM. Unset: as `backend`
-//                         in ucc.cfg says, and LLVM if that is not there either
-//   UCC_BACKEND_OPT=1     our own backend optimizes what is not compiled with /Od; or the optimizer's
+//                         in jcc.cfg says, and LLVM if that is not there either
+//   JCC_BACKEND_OPT=1     our own backend optimizes what is not compiled with /Od; or the optimizer's
 //                         flags, to find a pass that breaks something (docs/backend/optimizer.md)
-//   UCC_PROFILE=1         the frontend route appends each compile's phase times to
-//                         <object>.ucc.prof (docs/profiling.md; ucc-build --profile sets it)
-//   UCC_KEEP_IR=1         the frontend route leaves its module beside the object (<object>.ucc.ll)
-//   UCC_REAL_COMPILER=X   the compiler to pass through to, in place of ucc.cfg's real_compiler
-//                         (ucc-build sets it to the clang-cl UBT chose, see docs/packaging.md)
-//   UCC_CLANG=X           in place of ucc.cfg's clang, the LLVM step
-//   UCC_CACHE_DIR=X       in place of ucc.cfg's cache_dir
-//   UCC_FRONTEND_LOG=X    in place of ucc.cfg's frontend_log
-//   UCC_UBA=1 or 0        behave as under Unreal Build Accelerator, or not, whatever the process
+//   JCC_PROFILE=1         the frontend route appends each compile's phase times to
+//                         <object>.jcc.prof (docs/profiling.md; jcc-build --profile sets it)
+//   JCC_KEEP_IR=1         the frontend route leaves its module beside the object (<object>.jcc.ll)
+//   JCC_REAL_COMPILER=X   the compiler to pass through to, in place of jcc.cfg's real_compiler
+//                         (jcc-build sets it to the clang-cl UBT chose, see docs/packaging.md)
+//   JCC_CLANG=X           in place of jcc.cfg's clang, the LLVM step
+//   JCC_CACHE_DIR=X       in place of jcc.cfg's cache_dir
+//   JCC_FRONTEND_LOG=X    in place of jcc.cfg's frontend_log
+//   JCC_UBA=1 or 0        behave as under Unreal Build Accelerator, or not, whatever the process
 //                         looks like (tests; see "Under UBA" below)
 //
 // Under UBA. Unreal Build Accelerator runs UBT's actions, on this machine or on remote agents
@@ -60,7 +60,7 @@
 
 #include <cstring>
 
-namespace uc::ucc {
+namespace uc::jcc {
 
 static const i32 kShimFailure = 125;  // our own failures, distinct from compiler exit codes
 
@@ -74,9 +74,9 @@ static bool env_off(Arena* arena, const char* name) {
     return value.len == 1 && value.ptr[0] == '0';
 }
 
-// UCC_BACKEND, else `backend` in ucc.cfg. False for a value that means nothing: a misspelt one must not quietly be LLVM.
+// JCC_BACKEND, else `backend` in jcc.cfg. False for a value that means nothing: a misspelt one must not quietly be LLVM.
 static bool backend_setting(Arena* arena, const Config& config, u32* out) {
-    OsStr value = os_getenv(arena, "UCC_BACKEND");
+    OsStr value = os_getenv(arena, "JCC_BACKEND");
     *out = kCcBackendLlvm;
     if (value.empty()) value = os_from_utf8(arena, config.backend);
     if (value.empty()) return true;
@@ -88,12 +88,12 @@ static bool backend_setting(Arena* arena, const Config& config, u32* out) {
     return true;
 }
 
-// UCC_BACKEND_OPT: 1, or the flags `ucc-backend compile` takes for its optimizer, a space between. False for anything else.
+// JCC_BACKEND_OPT: 1, or the flags `jcc-backend compile` takes for its optimizer, a space between. False for anything else.
 // Unset, only kCcBackendAuto optimizes.
 static bool optimizer_setting(Arena* arena, u32 backend, be::OptSettings* out) {
-    OsStr value = os_getenv(arena, "UCC_BACKEND_OPT");
+    OsStr value = os_getenv(arena, "JCC_BACKEND_OPT");
     if (value.empty() && backend == kCcBackendAuto) out->optimize = 1;
-    if (value.empty() || env_off(arena, "UCC_BACKEND_OPT")) return true;
+    if (value.empty() || env_off(arena, "JCC_BACKEND_OPT")) return true;
     out->optimize = 1;
     if (value.len == 1 && value.ptr[0] == '1') return true;
     for (Str flag : cc_split(arena, str_from_cstr(os_to_utf8(arena, value)))) {
@@ -104,11 +104,11 @@ static bool optimizer_setting(Arena* arena, u32 backend, be::OptSettings* out) {
     return true;
 }
 
-static const char kFrontendFlag[] = "--ucc-frontend";
-static const char kStageIrFlag[] = "--ucc-stage=ir";
-static const char kStageLlvmFlag[] = "--ucc-stage=llvm";
-static const char kShareFlag[] = "--ucc-share";
-static const char kPchImageFlag[] = "--ucc-pch-image";
+static const char kFrontendFlag[] = "--jcc-frontend";
+static const char kStageIrFlag[] = "--jcc-stage=ir";
+static const char kStageLlvmFlag[] = "--jcc-stage=llvm";
+static const char kShareFlag[] = "--jcc-share";
+static const char kPchImageFlag[] = "--jcc-pch-image";
 
 struct Shim {
     Arena* arena;
@@ -117,16 +117,16 @@ struct Shim {
     OsStr frontend_log;  // empty: no log
     OsStr clang_rsp;     // the response file without_our_pchs wrote, deleted at exit; empty if none
     bool verbose;
-    bool profile;  // UCC_PROFILE: phase records beside the objects (docs/profiling.md)
+    bool profile;  // JCC_PROFILE: phase records beside the objects (docs/profiling.md)
     bool uba;  // under Unreal Build Accelerator (see above)
-    u32 backend;  // UCC_BACKEND, or ucc.cfg: kCcBackend*
-    be::OptSettings optimizer;  // UCC_BACKEND_OPT
+    u32 backend;  // JCC_BACKEND, or jcc.cfg: kCcBackend*
+    be::OptSettings optimizer;  // JCC_BACKEND_OPT
     u32 stage;  // 0, or the half of a split compile this is (kCcStageIr, kCcStageLlvm)
     Bytes args;  // the compile's command line (os_args), without the stage flag
     u64 started_ns;
 };
 
-// A path from ucc.cfg: %NAME% replaced by the environment variable, and a relative path taken from
+// A path from jcc.cfg: %NAME% replaced by the environment variable, and a relative path taken from
 // the shim's own folder, so that a toolchain folder can be moved as a whole (docs/packaging.md).
 static OsStr resolve_config_path(Arena* arena, Bytes value) {
     char* out = push_array<char>(arena, 32768);
@@ -165,7 +165,7 @@ static OsStr resolve_config_path(Arena* arena, Bytes value) {
 }
 
 // Creates `path` and every folder above it that is missing. With `parent_only`, stops at the
-// folder that holds it (for a file). Paths from ucc.cfg may name folders that do not exist yet,
+// folder that holds it (for a file). Paths from jcc.cfg may name folders that do not exist yet,
 // such as one under %LOCALAPPDATA%.
 static void make_dirs(Arena* arena, OsStr path, bool parent_only) {
     u32 end = path.len;
@@ -191,8 +191,8 @@ static void make_dirs(Arena* arena, OsStr path, bool parent_only) {
 // The cache folder (CcSettings::cache_dir), made if it is missing.
 static OsStr cache_dir(Shim* shim) {
     Arena* arena = shim->arena;
-    OsStr dir = os_getenv(arena, "UCC_CACHE_DIR");
-    if (dir.empty()) dir = shim->config.cache_dir.size ? resolve_config_path(arena, shim->config.cache_dir) : os_path_join(arena, os_exe_dir(arena), "ucc-cache");
+    OsStr dir = os_getenv(arena, "JCC_CACHE_DIR");
+    if (dir.empty()) dir = shim->config.cache_dir.size ? resolve_config_path(arena, shim->config.cache_dir) : os_path_join(arena, os_exe_dir(arena), "jcc-cache");
     make_dirs(arena, dir, false);
     return dir;
 }
@@ -201,7 +201,7 @@ static CcSettings frontend_settings(Shim* shim) {
     Arena* arena = shim->arena;
     CcSettings s = {};
     s.real_compiler = shim->compiler;
-    OsStr clang = os_getenv(arena, "UCC_CLANG");
+    OsStr clang = os_getenv(arena, "JCC_CLANG");
     if (!clang.empty()) {
         s.clang = clang;
     } else if (shim->config.clang.size) {
@@ -223,8 +223,8 @@ static CcSettings frontend_settings(Shim* shim) {
     s.cache_dir = cache_dir(shim);
     s.debug_info = shim->config.frontend_debug_info != 0;
     s.pch_types = shim->config.pch_debug_info != 0;
-    s.keep_ir = env_flag(arena, "UCC_KEEP_IR");
-    s.no_pch_image = shim->config.no_pch_image != 0 || env_flag(arena, "UCC_NO_PCH_IMAGE");
+    s.keep_ir = env_flag(arena, "JCC_KEEP_IR");
+    s.no_pch_image = shim->config.no_pch_image != 0 || env_flag(arena, "JCC_NO_PCH_IMAGE");
     s.verbose = shim->verbose;
     s.profile = shim->profile;
     s.stage = shim->stage;
@@ -234,8 +234,8 @@ static CcSettings frontend_settings(Shim* shim) {
 }
 
 // One line in the frontend log: who compiled it ("ours", "clang-cl", or "error" when nobody did:
-// UCC_BACKEND=ours-only), how long our try took, the source, and why clang-cl compiled it when it
-// did. With UCC_BACKEND set, `why` says who made the object of a compile of ours (log_backend). The writes of concurrent compiles do not interleave.
+// JCC_BACKEND=ours-only), how long our try took, the source, and why clang-cl compiled it when it
+// did. With JCC_BACKEND set, `why` says who made the object of a compile of ours (log_backend). The writes of concurrent compiles do not interleave.
 static void frontend_log(Shim* shim, const char* who, u64 ns, Str source, Str object, const char* why) {
     if (shim->frontend_log.empty()) return;
     char line[4096];
@@ -282,7 +282,7 @@ static void frontend_log(Shim* shim, const char* who, u64 ns, Str source, Str ob
 
 static Str concat_cstr(Arena* arena, Str a, const char* b);
 
-// With UCC_PROFILE: the route's line in the compile's phase record, <object>.ucc.prof
+// With JCC_PROFILE: the route's line in the compile's phase record, <object>.jcc.prof
 // (docs/profiling.md): who compiled it, why clang-cl did, and how long our try took.
 static void profile_route(Shim* shim, Str object, bool ours, const char* why, u64 ns, i32 exit_code) {
     if (!shim->profile || object.len == 0) return;
@@ -328,7 +328,7 @@ static u32 stage_flag(int argc, char** argv, int at) {
     return 0;
 }
 
-// The log line of a compile of ours with UCC_BACKEND set, written by the frontend's process, which
+// The log line of a compile of ours with JCC_BACKEND set, written by the frontend's process, which
 // knows who made the object: "backend: ours", or "backend: LLVM: <reason>" and, after a tab, the
 // function it is about. Nothing in a split compile's first half, which makes none. The tools that read it are build.py and tests/conformance/conformance.py.
 static void log_backend(Shim* shim, Slice<Str> args, const CcBackendReport& report, i32 code, u64 ns) {
@@ -390,10 +390,10 @@ static void worker_reply(i32 code, u64 cpu_ns) {
     os_write_stdout({reinterpret_cast<const u8*>(&reply), sizeof(reply)});
 }
 
-// `ucc.exe --ucc-worker` (server/worker.h).
+// `jcc.exe --jcc-worker` (server/worker.h).
 static int worker_main(Shim* shim) {
     Arena* arena = shim->arena;
-    if (!shim->config.frontend || env_off(arena, "UCC_FRONTEND") || shim->uba) return kShimFailure;
+    if (!shim->config.frontend || env_off(arena, "JCC_FRONTEND") || shim->uba) return kShimFailure;
     CcSettings settings = frontend_settings(shim);
     settings.worker = true;
 #ifndef _WIN32
@@ -437,7 +437,7 @@ static Str concat_cstr(Arena* arena, Str a, const char* b) {
 // Deletes what the first half of a split compile leaves beside `object` for the second.
 static void forget_module(Arena* arena, Str object) {
     if (object.len == 0) return;
-    static const char* const kSuffixes[] = {".ucc.ll", ".ucc.share", ".ucc.shared"};
+    static const char* const kSuffixes[] = {".jcc.ll", ".jcc.share", ".jcc.shared"};
     for (const char* suffix : kSuffixes) {
         Str path = concat_cstr(arena, object, suffix);
         os_delete_file(os_from_utf8(arena, {reinterpret_cast<const u8*>(path.data), path.len}));
@@ -452,7 +452,7 @@ static Str object_of(Shim* shim) {
     return cc_read(shim->arena, expanded).object;
 }
 
-// The share step (cc_share.h), started as `clang-cl.exe --ucc-share <object>...` or with a
+// The share step (cc_share.h), started as `clang-cl.exe --jcc-share <object>...` or with a
 // response file: one line per object.
 static int share_main(Shim* shim, int argc, char** argv) {
     Arena* arena = shim->arena;
@@ -460,26 +460,26 @@ static int share_main(Shim* shim, int argc, char** argv) {
     Slice<Str> objects = {};
     Str unreadable = {};
     if (!cc_expand(arena, {args.data + 1, args.count - 1}, &objects, &unreadable)) {
-        errf("ucc: the share step cannot read %.*s\n", static_cast<int>(unreadable.len), unreadable.data);
+        errf("jcc: the share step cannot read %.*s\n", static_cast<int>(unreadable.len), unreadable.data);
         return kShimFailure;
     }
     CcShareStats stats = {};
     u64 started = os_now_ns();
     bool ok = cc_share(objects, &stats);
     if (shim->verbose || !ok)
-        errf("ucc: share step over %u modules (%u left out): %llu functions shared, %llu copies owned, %llu made available_externally, %.1f ms%s\n",
+        errf("jcc: share step over %u modules (%u left out): %llu functions shared, %llu copies owned, %llu made available_externally, %.1f ms%s\n",
              stats.modules, stats.left_out, static_cast<unsigned long long>(stats.functions), static_cast<unsigned long long>(stats.owned),
              static_cast<unsigned long long>(stats.available), (os_now_ns() - started) / 1e6, ok ? "" : "; a decision file could not be written");
     // (A module without its decisions is compiled unshared, which is always right.)
     return 0;
 }
 
-// `clang-cl.exe --ucc-pch-image <pch>`: makes the image of a .pch of ours again if another build
-// of ucc made it (cc_refresh_pch_image), and exits with what became of it (CcImageState).
+// `clang-cl.exe --jcc-pch-image <pch>`: makes the image of a .pch of ours again if another build
+// of jcc made it (cc_refresh_pch_image), and exits with what became of it (CcImageState).
 static int pch_image_main(Shim* shim, int argc, char** argv) {
     Slice<Str> args = cc_args_from_native(shim->arena, os_args(shim->arena, argc, argv));
     if (args.count != 2) {
-        errf("ucc: %s takes one .pch\n", kPchImageFlag);
+        errf("jcc: %s takes one .pch\n", kPchImageFlag);
         return kShimFailure;
     }
 #ifndef _WIN32
@@ -523,10 +523,10 @@ static void try_frontend(Shim* shim) {
     RunResult r = os_run(arena, os_exe_path(arena), os_args_prepend(arena, child, kFrontendFlag), run);
     u64 took = os_now_ns() - started;
     if (r.spawned && !r.timed_out && r.exit_code == 0) {
-        // (With UCC_BACKEND set, the frontend's process wrote the line: log_backend.)
+        // (With JCC_BACKEND set, the frontend's process wrote the line: log_backend.)
         if (shim->backend == kCcBackendLlvm) frontend_log(shim, "ours", took, source, object, "");
         profile_route(shim, object, true, "", took, 0);
-        if (shim->verbose) errf("ucc: %s compiled by our frontend in %.1f ms\n", source.data, took / 1e6);
+        if (shim->verbose) errf("jcc: %s compiled by our frontend in %.1f ms\n", source.data, took / 1e6);
         os_exit(0);
     }
     // (clang-cl makes the object now, in the first half of a split compile too: the second must
@@ -536,14 +536,14 @@ static void try_frontend(Shim* shim) {
         if (r.timed_out || r.exit_code != kCcBackendRefused) {
             why = r.timed_out ? "the frontend ran out of time" : cc_exit_reason(r.exit_code);
             frontend_log(shim, "error", took, source, object, why);
-            errf("ucc: %s: %s (exit code %d), and UCC_BACKEND=ours-only does not let clang-cl compile it\n", source.data, why, r.exit_code);
+            errf("jcc: %s: %s (exit code %d), and JCC_BACKEND=ours-only does not let clang-cl compile it\n", source.data, why, r.exit_code);
         }
         os_exit(1);
     }
     why = !r.spawned ? "the frontend could not be started" : r.timed_out ? "the frontend ran out of time" : cc_exit_reason(r.exit_code);
     frontend_log(shim, "clang-cl", took, source, object, why);
     profile_route(shim, object, false, why, took, r.exit_code);
-    if (shim->verbose) errf("ucc: %s: %s (exit code %d); clang-cl compiles it\n", source.data, why, r.exit_code);
+    if (shim->verbose) errf("jcc: %s: %s (exit code %d); clang-cl compiles it\n", source.data, why, r.exit_code);
 }
 
 // The arguments clang-cl is given: as they came, unless a forced include has a .pch of our
@@ -572,7 +572,7 @@ static Bytes without_our_pchs(Shim* shim, Bytes native) {
     at[0] = '@';
     memcpy(at + 1, path, len + 1);
     Str arg = {at, len + 1};
-    if (shim->verbose) errf("ucc: a forced include has a .pch of ours; clang-cl reads the headers (%s)\n", path);
+    if (shim->verbose) errf("jcc: a forced include has a .pch of ours; clang-cl reads the headers (%s)\n", path);
     return os_args_from_list(arena, {&arg, 1});
 }
 
@@ -583,58 +583,58 @@ static Bytes without_our_pchs(Shim* shim, Bytes native) {
     i32 code = os_run_direct(shim->arena, shim->compiler, args, &os_error);
     if (!shim->clang_rsp.empty()) os_delete_file(shim->clang_rsp);
     if (code == -1 && os_error) {
-        errf("ucc: cannot run %s (error %u)\n", os_to_utf8(shim->arena, shim->compiler), os_error);
+        errf("jcc: cannot run %s (error %u)\n", os_to_utf8(shim->arena, shim->compiler), os_error);
         os_exit(kShimFailure);
     }
-    if (shim->verbose) errf("ucc: %s exited with %d after %.1f ms\n", os_to_utf8(shim->arena, shim->compiler), code, (os_now_ns() - started) / 1e6);
+    if (shim->verbose) errf("jcc: %s exited with %d after %.1f ms\n", os_to_utf8(shim->arena, shim->compiler), code, (os_now_ns() - started) / 1e6);
     os_exit(code);
 }
 
 static int shim_main(int argc, char** argv) {
     Arena arena = {};
-    ArenaDesc desc = {64ull << 20, 64 * 1024, "ucc shim"};
+    ArenaDesc desc = {64ull << 20, 64 * 1024, "jcc shim"};
     if (!arena_init(&arena, desc)) return kShimFailure;
     heap_seal();
 
     Shim shim = {};
     shim.arena = &arena;
     shim.started_ns = os_now_ns();
-    shim.verbose = env_flag(&arena, "UCC_VERBOSE");
-    shim.profile = env_flag(&arena, "UCC_PROFILE");
-    shim.uba = env_flag(&arena, "UCC_UBA") || (!env_off(&arena, "UCC_UBA") && os_uba_detours_loaded());
+    shim.verbose = env_flag(&arena, "JCC_VERBOSE");
+    shim.profile = env_flag(&arena, "JCC_PROFILE");
+    shim.uba = env_flag(&arena, "JCC_UBA") || (!env_off(&arena, "JCC_UBA") && os_uba_detours_loaded());
 
     OsStr dir = os_exe_dir(&arena);
-    OsStr config_path = os_path_join(&arena, dir, "ucc.cfg");
+    OsStr config_path = os_path_join(&arena, dir, "jcc.cfg");
     Bytes config_text = {};
     if (!os_read_file(&arena, config_path, &config_text)) {
-        errf("ucc: cannot read %s\n", os_to_utf8(&arena, config_path));
+        errf("jcc: cannot read %s\n", os_to_utf8(&arena, config_path));
         return kShimFailure;
     }
     shim.config = parse_config(config_text);
     if (shim.config.error_line) {
-        errf("ucc: %s line %u is not 'key = value'\n", os_to_utf8(&arena, config_path), shim.config.error_line);
+        errf("jcc: %s line %u is not 'key = value'\n", os_to_utf8(&arena, config_path), shim.config.error_line);
         return kShimFailure;
     }
     if (!backend_setting(&arena, shim.config, &shim.backend)) {
-        const OsStr value = os_getenv(&arena, "UCC_BACKEND");
-        errf("ucc: %s is '%s': it can be auto, llvm, ours or ours-only\n", value.empty() ? "backend in ucc.cfg" : "UCC_BACKEND",
+        const OsStr value = os_getenv(&arena, "JCC_BACKEND");
+        errf("jcc: %s is '%s': it can be auto, llvm, ours or ours-only\n", value.empty() ? "backend in jcc.cfg" : "JCC_BACKEND",
              os_to_utf8(&arena, value.empty() ? os_from_utf8(&arena, shim.config.backend) : value));
         return kShimFailure;
     }
     if (!optimizer_setting(&arena, shim.backend, &shim.optimizer)) {
-        errf("ucc: UCC_BACKEND_OPT is '%s': it can be 0, 1 or the optimizer's flags (--opt --no-pass=<letters> --opt-limit=<n> --opt-check)\n",
-             os_to_utf8(&arena, os_getenv(&arena, "UCC_BACKEND_OPT")));
+        errf("jcc: JCC_BACKEND_OPT is '%s': it can be 0, 1 or the optimizer's flags (--opt --no-pass=<letters> --opt-limit=<n> --opt-check)\n",
+             os_to_utf8(&arena, os_getenv(&arena, "JCC_BACKEND_OPT")));
         return kShimFailure;
     }
-    shim.compiler = os_getenv(&arena, "UCC_REAL_COMPILER");
+    shim.compiler = os_getenv(&arena, "JCC_REAL_COMPILER");
     if (shim.compiler.empty()) {
         if (shim.config.real_compiler.size == 0) {
-            errf("ucc: %s does not set real_compiler, and UCC_REAL_COMPILER is not set\n", os_to_utf8(&arena, config_path));
+            errf("jcc: %s does not set real_compiler, and JCC_REAL_COMPILER is not set\n", os_to_utf8(&arena, config_path));
             return kShimFailure;
         }
         shim.compiler = resolve_config_path(&arena, shim.config.real_compiler);
     }
-    shim.frontend_log = os_getenv(&arena, "UCC_FRONTEND_LOG");
+    shim.frontend_log = os_getenv(&arena, "JCC_FRONTEND_LOG");
     if (shim.frontend_log.empty() && shim.config.frontend_log.size) shim.frontend_log = resolve_config_path(&arena, shim.config.frontend_log);
     if (!shim.frontend_log.empty()) make_dirs(&arena, shim.frontend_log, true);
 
@@ -650,16 +650,16 @@ static int shim_main(int argc, char** argv) {
     // there (our frontend gave up, or the compile is not one it takes).
     if (shim.stage == kCcStageLlvm) {
         Str object = object_of(&shim);
-        Str ll = concat_cstr(&arena, object, ".ucc.ll");
+        Str ll = concat_cstr(&arena, object, ".jcc.ll");
         if (object.len != 0 && !os_file_exists(os_from_utf8(&arena, {reinterpret_cast<const u8*>(ll.data), ll.len})) &&
             os_file_exists(os_from_utf8(&arena, {reinterpret_cast<const u8*>(object.data), object.len}))) {
-            if (shim.verbose) errf("ucc: %s was made in the compile's first half\n", object.data);
+            if (shim.verbose) errf("jcc: %s was made in the compile's first half\n", object.data);
             return 0;
         }
     }
-    // (The second half is ours whatever ucc.cfg says: the first half wrote the module, or made
+    // (The second half is ours whatever jcc.cfg says: the first half wrote the module, or made
     // the object, and clang-cl compiles only what LLVM could not.)
-    if (shim.stage == kCcStageLlvm || (shim.config.frontend && !env_off(&arena, "UCC_FRONTEND"))) try_frontend(&shim);
+    if (shim.stage == kCcStageLlvm || (shim.config.frontend && !env_off(&arena, "JCC_FRONTEND"))) try_frontend(&shim);
     else if (shim.stage == kCcStageIr) forget_module(&arena, object_of(&shim));
 
     Bytes args = without_our_pchs(&shim, shim.args);
@@ -667,6 +667,6 @@ static int shim_main(int argc, char** argv) {
     run_real_compiler(&shim, args);
 }
 
-}  // namespace uc::ucc
+}  // namespace uc::jcc
 
-int main(int argc, char** argv) { return uc::ucc::shim_main(argc, argv); }
+int main(int argc, char** argv) { return uc::jcc::shim_main(argc, argv); }

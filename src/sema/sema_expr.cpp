@@ -4242,7 +4242,14 @@ static QualType closure_result_typed(Typer* t, u32 lambda, const QualType* bound
     if (tok < limit && tok_is(s, tok, Tok::Less)) {
         // "[]<class T>(T x)": a template, unless this call's types are given for its parameters.
         if (bound == nullptr) generic = true;
-        u32 after = lambda_list_end(s, tok);
+        u32 after = skip_template_args(s, tok);
+        if (after == 0) {
+            // (A default in braces, "<Pt V = Pt{6, 1}>", whose brace is not the body's.)
+            const u32 end = lambda_list_end(s, tok);
+            bool braces = false;
+            for (u32 x = tok; end != 0 && x < end; ++x) braces = braces || tok_is(s, x, Tok::LBrace);
+            if (braces) after = end;
+        }
         if (after != 0) tok = after;
     }
     if (tok < limit && kw_at(s, tok) == Kw::requires_) {

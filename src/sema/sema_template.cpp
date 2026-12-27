@@ -11076,8 +11076,10 @@ static void check_partial_defined_again(Sema* s, u32 decl) {
     Deduction theirs = {};
     deduction_begin(s, &mine, decl);
     if (end <= d.tok + 3 || mine.count == 0 || p->scopes.data[home].kind != ScopeKind::Namespace) return;
+    // (Of "class" parameters alone: the types of others tell specializations apart.)
+    const auto plain = [&](u32 param) { return p->decls.data[param].kind == DeclKind::TemplateTypeParam && param_constraint_word(s, param) == 0; };
     for (u32 i = 0; i < mine.count; ++i) {
-        if (param_constraint_word(s, mine.params[i]) != 0) return;
+        if (!plain(mine.params[i])) return;
     }
     // (Filed with the explicit specializations of its template, which have no parameters of their own.)
     const u32* last = s->spec_last.find(d.target);
@@ -11089,7 +11091,7 @@ static void check_partial_defined_again(Sema* s, u32 decl) {
         if (template_home_scope(p, x) == home && tok_is(s, o.tok + 1, Tok::Less) && leading_requires(s, x) == 0) {
             deduction_begin(s, &theirs, x);
             bool same = theirs.count == mine.count;
-            for (u32 i = 0; i < theirs.count && same; ++i) same = param_constraint_word(s, theirs.params[i]) == 0;
+            for (u32 i = 0; i < theirs.count && same; ++i) same = plain(theirs.params[i]);
             if (same && clauses_alike(s, d.tok + 2, end - 1, mine, o.tok + 2, skip_template_args(s, o.tok + 1) - 1, theirs)) {
                 sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined);
                 return;

@@ -1301,6 +1301,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::TemplateArgumentsNeeded: return "a class template is named without its template arguments, where nothing deduces them";
         case DiagCode::TemplateKindRedeclared: return "a class and a class template cannot share one name";
         case DiagCode::PartialDefaultArgument: return "a partial specialization's parameter cannot have a default argument";
+        case DiagCode::PartialArgumentDependentType: return "a specialized value argument whose type depends on the partial specialization's parameters";
         case DiagCode::PartialParameterUnused: return "a partial specialization's parameter that its arguments do not use can never be deduced";
         case DiagCode::FunctionPartialSpecialization: return "a function template cannot be partially specialized";
         case DiagCode::InstantiationUndefined: return "an explicit instantiation of a template that is not defined";

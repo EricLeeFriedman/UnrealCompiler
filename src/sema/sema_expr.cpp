@@ -20282,7 +20282,8 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 if (n.kind == NodeKind::Delete && object.type != 0 && !is_unresolved(s, object.type)) {
                     if (class_conversion_several(s, object)) sema_report(s, s->p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);
                     const Type c = canonical_type(s, object.type);
-                    if ((c.kind == TypeKind::Builtin && is_arithmetic(c)) || c.kind == TypeKind::Enum || c.kind == TypeKind::MemberPointer) {
+                    if ((c.kind == TypeKind::Builtin && is_arithmetic(c)) || c.kind == TypeKind::Enum || c.kind == TypeKind::MemberPointer ||
+                        (c.kind == TypeKind::Record && class_converts_to_nothing(s, c))) {
                         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotDeletable);
                     }
                 }
@@ -33540,6 +33541,52 @@ static bool using_of_private_member(Sema* s, QualType type, u32 name, u32 from) 
     return any;
 }
 
+// Whether `target` is certainly no base of class `cls`, nor one of theirs: false where a base is not known or depends on a template's parameters.
+static bool certainly_not_a_base(Sema* s, u32 cls, u32 target, u32 depth) {
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    Why why = Why::None;
+    if (depth > 16 || !class_bases(s, cls, 0, &bases, &count, &why)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        const BaseSpec base = bases[i];
+        if (base.decl == 0 || base.inst != 0 || decl_is_dependent(s, base.decl) || tag_key(s, base.decl) == tag_key(s, target)) return false;
+        u32 def = 0;
+        u32 env = 0;
+        if (!class_pattern(s, base.decl, 0, &def, &env, &why) || def == 0 || !certainly_not_a_base(s, def, target, depth + 1)) return false;
+        // (Read again: working out a base's bases moves what is kept of them.)
+        if (!class_bases(s, cls, 0, &bases, &count, &why)) return false;
+    }
+    return true;
+}
+
+// "using X::name;" in a class template, where X does not depend on its parameters: X is a base, with a member of the name.
+static void check_using_in_template_class(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::UsingDecl || d.name == 0 || d.name >= kNameSpecial || p->lang_c || (d.flags & (kDeclSpecialization | kDeclInheriting))) return;
+    if (d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class || !scope_is_templated(p, d.scope)) return;
+    const PpToken& word = tok_at(s, d.tok);
+    if (word.kind != Tok::Identifier || word.reserved != 0 || d.tok < 3 || !tok_is(s, d.tok - 1, Tok::ColonColon) || tok_at(s, d.tok - 2).kind != Tok::Identifier ||
+        tok_at(s, d.tok - 2).ident == word.ident || kw_at(s, d.tok - 3) != Kw::using_ || tok_is(s, d.tok + 1, Tok::Less)) {
+        return;
+    }
+    const u32 owner = p->scopes.data[d.scope].owner;
+    // ("using C::name;" in C itself.)
+    if (tok_at(s, d.tok - 2).ident == p->decls.data[owner].name) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UsingNotABase);
+    QualType type = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, d.tok - 2, d.tok - 1, Env{0, decl}, &type, &is_namespace, &why)) return;
+    if (is_namespace) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UsingNotABase);
+    const Type named = canonical_type(s, type);
+    if (named.kind != TypeKind::Record || named.d != 0 || named.a == 0 || decl_is_dependent(s, named.a)) return;
+    u32 member = 0;
+    u32 member_inst = 0;
+    if (class_member(s, type, ident_text(s, word.ident), &member, &member_inst) && p->decls.data[member].kind == DeclKind::Enumerator) return;
+    if (certainly_not_a_base(s, owner, named.a, 0)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UsingNotABase);
+    if (class_has_no_member(s, type, word.ident)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoMember);
+}
+
 // "using Base::x;" in a class, of a member that is private in that base.
 static void check_using_of_private(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -34037,6 +34084,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_attribute_subjects(s, decl);
     for (u32 decl : checked.decls) check_using_declaration(s, decl);
     for (u32 decl : checked.decls) check_using_of_private(s, decl);
+    for (u32 decl : checked.decls) check_using_in_template_class(s, decl);
     for (u32 decl : checked.decls) check_template_declaration(s, decl);
     for (u32 decl : checked.decls) check_incomplete_object(s, decl);
     for (u32 decl : checked.decls) check_template_id(s, decl);

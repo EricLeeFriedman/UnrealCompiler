@@ -27,3 +27,18 @@ struct Through : Shared {};
 struct Left : virtual Through {};
 struct Both : virtual Through, Left {};
 void of_one_virtual_base() { auto [m] = Both(); (void)m; }
+
+struct NotDeletableObject {
+    int x;
+};
+struct ConvertsToPointer {
+    operator int*() const;
+};
+struct ConvertsByTemplate {
+    template <class U> operator U*() const;
+};
+void delete_objects(NotDeletableObject a, ConvertsToPointer b, ConvertsByTemplate c) {
+    delete b;
+    delete c;
+    delete a;  // error
+}

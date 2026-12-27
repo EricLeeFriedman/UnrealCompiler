@@ -461,10 +461,36 @@ static u32 block_of(const Cells* cells, u32 at) {
     return 0;
 }
 
+bool is_constexpr_function(const Sema* s, u32 fn);
+static bool runtime_alone(Sema* s, u32 node, Env env);
 // A failure that is an answer: the expression is certainly not a constant one.
 static bool not_constant(Eval* e, u8 kind = kNeverConstant) {
     if (e->why == Why::None && e->never != kNeverConstant) e->never = kind;
     return fail(e, Why::Constant);
+}
+
+// A call whose body, run by `inner`, gave no value: what it ran that no constant expression does says so of the call too.
+static bool call_failed(Eval* e, const Eval& inner) {
+    if (inner.why != Why::None && inner.why != Why::Constant) return fail(e, inner.why);
+    if (inner.never != 0 && e->why == Why::None && e->never != kNeverConstant) e->never = inner.never;
+    return fail(e, Why::Call);
+}
+
+// Whether the call at `node` is of a function declared and given no body anywhere, so certainly one no constant expression
+// calls. Not what clang may know as a builtin: of a system header, of C's linkage, or of a reserved name.
+static bool runtime_alone(Sema* s, u32 node, Env env) {
+    const Parser* p = s->p;
+    u32 fn = 0;
+    u32 inst = 0;
+    if (p->lang_c || !operator_function(s, node, env, &fn, &inst, nullptr) || inst != 0 || fn == 0) return false;
+    const Decl& f = p->decls.data[fn];
+    if (f.kind != DeclKind::Function || f.init != 0 || f.name == 0 || f.name >= kNameSpecial || (f.flags & (kDeclTemplated | kDeclSpecialization | kDeclLambda | kDeclFriend)) ||
+        (f.reserved & kDeclCLinkage) || decl_is_dependent(s, fn) || is_constexpr_function(s, fn)) return false;
+    const u32 defined = definition_of(s, fn, 0);
+    if (defined != 0 && defined != fn) return false;
+    u32 near = 0;
+    const Str name = ident_text(s, f.name);
+    return name.len != 0 && name.data[0] != '_' && !pp_in_system_header(p->pp, p->toks.data[f.tok].loc, &near);
 }
 
 // Whether `decl` is a variable that is neither const nor constexpr nor a reference: no constant
@@ -6842,7 +6868,7 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
     if ((flow == Flow::Next || flow == Flow::Return) && !end_objects(e, living, false, depth)) flow = Flow::Fail;
     temp_end(temp);
     if (e->cells->spoiled) return fail(e, Why::Call);
-    if (flow != Flow::Next && flow != Flow::Return) return fail(e, inner.why == Why::None || inner.why == Why::Constant ? Why::Call : inner.why);
+    if (flow != Flow::Next && flow != Flow::Return) return call_failed(e, inner);
     return true;
 }
 
@@ -8661,7 +8687,7 @@ bool call_lambda(Eval* e, QualType closure, u32 captured, const Value* args, con
     bool kept = flow == Flow::Return && keep_result(&inner, &result, cells_before);
     if (!kept) cells_cut(cells, cells_before);
     temp_end(temp);
-    if (flow != Flow::Return) return fail(e, inner.why == Why::None || inner.why == Why::Constant ? Why::Call : inner.why);
+    if (flow != Flow::Return) return call_failed(e, inner);
     if (!kept || cells->spoiled) return fail(e, Why::Call);
     *out = result;
     return true;
@@ -9115,7 +9141,7 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
     bool kept = flow == Flow::Return && keep_result(&inner, &result, cells_before) && (e->cells != nullptr || all_deleted(&inner, result));
     if (!kept) cells_cut(cells, cells_before);
     temp_end(temp);
-    if (flow != Flow::Return) return fail(e, inner.why == Why::None || inner.why == Why::Constant ? Why::Call : inner.why);
+    if (flow != Flow::Return) return call_failed(e, inner);
     if (!kept || cells->spoiled) return fail(e, Why::Call);
     // As the return type holds it. (A reference returned, "const T& Max(const T&, const T&)",
     // is read: its value is what a constant needs of it.)
@@ -11266,6 +11292,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         const Decl& f = p->decls.data[chosen];
         if (body_inst == 0 && f.init != 0 && !(f.flags & (kDeclTemplated | kDeclSpecialization)) && !decl_is_dependent(s, chosen)) return not_constant(e);
     }
+    if (chosen == 0 && candidates == 1 && call_node != 0 && runtime_alone(s, call_node, e->env)) return not_constant(e);
     if (chosen == 0 || ambiguous || !is_constexpr_function(s, chosen)) return fail(e, Why::Call);
     // The default arguments of the parameters past those given, each in the function's own
     // instance.

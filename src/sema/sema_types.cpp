@@ -1384,6 +1384,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::BindingConstexpr: return "a structured binding cannot be declared \"constexpr\"";
         case DiagCode::ConstexprMismatch: return "one declaration of the function says \"constexpr\" and another does not";
         case DiagCode::ConstinitNotConstant: return "a constinit variable is not given a constant value";
+        case DiagCode::ConstevalNotConstant: return "a call of a consteval function is given what is no constant";
         case DiagCode::TypedefAsTag: return "a typedef is named after \"struct\", \"class\" or \"union\"";
         case DiagCode::MemberNamedAsItsClass: return "a member that is no constructor or data field has the name of its class";
         case DiagCode::DeclaredAsAnotherKind: return "one name is declared in one scope as two kinds of thing";

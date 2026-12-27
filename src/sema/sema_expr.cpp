@@ -11812,6 +11812,29 @@ static bool only_functions_named(Sema* s, u32 found) {
     return true;
 }
 
+// A call of a consteval function, written where it is not itself part of a constant, with an argument that no constant
+// expression reads: a variable or parameter, or what a function that is not constexpr gives.
+static void report_consteval_call(Typer* t, u32 node, u32 fn) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (node == 0 || t->in_template || t->lambda_count != 0 || !has_specifier(s, fn, Kw::consteval_)) return;
+    // (In a consteval function, and after "if consteval", the call is evaluated with what calls it.)
+    if (t->function != 0) {
+        if (has_specifier(s, t->function, Kw::consteval_)) return;
+        for (u32 tok = p->decls.data[t->function].tok; tok + 1 < p->nodes.data[node].tok; ++tok) {
+            if (kw_at(s, tok) == Kw::consteval_ && !tok_is(s, tok + 1, Tok::Identifier)) return;
+        }
+    }
+    if (in_unevaluated_words(s, p->nodes.data[node].tok)) return;
+    const Env env = {0, t->function};
+    for (u32 arg = p->nodes.data[p->nodes.data[node].first].next; arg != 0; arg = p->nodes.data[arg].next) {
+        if (never_constant_node(s, arg, env) == kNeverConstant || calls_runtime_function(s, arg, env, 0)) {
+            sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::ConstevalNotConstant);
+            return;
+        }
+    }
+}
+
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -12987,6 +13010,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         }
         const DeclSyntax* dx = plain_args ? syntax_or_null(s, r.decl) : nullptr;
         if (dx != nullptr && (dx->extra & kSyntaxDeleted)) sema_report(s, target->tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+        report_consteval_call(t, node, r.decl);
         for (u32 i = 0; i < argc; ++i) {
             report_ambiguous_argument(t, target->tok, r.decl, i, args[i]);
             report_deleted_copy_argument(t, target->tok, r.decl, 0, i, args[i]);
@@ -21061,6 +21085,12 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 const TypeKind ik = canonical_type(s, index.type).kind;
                 if (((oc.kind == TypeKind::Enum || (oc.kind == TypeKind::Builtin && oc.builtin != Builtin::Void)) && (ik == TypeKind::Builtin || ik == TypeKind::Enum)) ||
                     pointer_without_steps(s, object.type)) {
+                    sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+                }
+                // (A number with a fraction counts no elements: "a[1.5]" and "1.5[a]".)
+                const Type xc = canonical_type(s, index.type);
+                if (((oc.kind == TypeKind::Pointer || oc.kind == TypeKind::Array) && xc.kind == TypeKind::Builtin && is_floating(xc.builtin)) ||
+                    ((xc.kind == TypeKind::Pointer || xc.kind == TypeKind::Array) && oc.kind == TypeKind::Builtin && is_floating(oc.builtin))) {
                     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
                 }
                 // (A scoped enumeration is no index of a pointer or an array.)
@@ -33877,6 +33907,12 @@ static void check_conditions(Sema* s, Typer* t, u32 node, u32 depth) {
         if (n.kind == NodeKind::DeclStmt) continue;
         switch (n.kind) {
             case NodeKind::If:
+                if (n.op == 1 && !t->in_template && t->body_inst == 0) {
+                    const u32 condition = (n.reserved & 1) && n.first != 0 ? p->nodes.data[n.first].next : n.first;
+                    if (condition != 0 && p->nodes.data[condition].kind != NodeKind::DeclStmt && never_constant_node(s, condition, t->env) == kNeverConstant) {
+                        sema_report(s, p->nodes.data[condition].tok, DiagSeverity::Error, DiagCode::NotConstantExpression);
+                    }
+                }
                 if (n.op != 0) continue;  // (if constexpr, if consteval)
                 report_condition(t, (n.reserved & 1) && n.first != 0 ? p->nodes.data[n.first].next : n.first, false);
                 break;

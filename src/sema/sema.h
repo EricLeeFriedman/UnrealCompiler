@@ -811,6 +811,7 @@ enum class DiagCode : u16 {
     MemberNamedAsItsClass,
     NamespaceAsValue,
     TypedefAsTag,
+    ConstevalNotConstant,
     ConstinitNotConstant,
     ConstexprMismatch,
     BindingNoValue,

@@ -30,6 +30,7 @@ cpp0x/constexpr-non-const-arg3.C
 cpp0x/constexpr-wstring1.C
 cpp0x/dc10.C
 cpp0x/dc6.C
+cpp0x/defaulted1.C
 cpp0x/defaulted45.C
 cpp0x/enum3.C
 cpp0x/implicit2.C

@@ -220,6 +220,19 @@ C_STD = {"89": None, "90": None, "99": "199901L", "9x": "199901L", "11": "201112
          "23": "202311L", "2x": "202311L", "2y": "202400L"}
 
 
+# Warnings that are on in clang without a flag, or that its driver turns on: jcc-frontend starts with all of them off.
+CLANG_DEFAULT_WARNINGS = [
+    "-Wparentheses-equality", "-Woverloaded-shift-op-parentheses", "-Wreorder", "-Wpointer-bool-conversion",
+    "-Wundefined-bool-conversion", "-Wconstant-conversion", "-Wliteral-conversion", "-Wconstant-logical-operand",
+    "-Wexceptions", "-Wint-to-pointer-cast", "-Wpointer-to-int-cast", "-Wunknown-attributes",
+    "-Wcall-to-pure-virtual-from-ctor-dtor", "-Wnull-dereference", "-Wunsequenced", "-Wxor-used-as-pow",
+    "-Wshift-count-negative", "-Wmemset-transposed-args", "-Wabsolute-value", "-Wvexing-parse",
+    "-Wdefaulted-function-deleted", "-Wextra-qualification", "-Wmissing-declarations", "-Wdeprecated-volatile",
+    "-Wbitwise-instead-of-logical", "-Wmicrosoft-unqualified-friend", "-Wdllexport-explicit-instantiation-decl", "-Wimplicit-const-int-float-conversion",
+    "-Winline-namespace-reopened-noninline", "-Wextern-initializer", "-Wmain", "-Wunevaluated-expression",
+]
+
+
 def run_defines(run):
     """The #define lines for what a RUN line defines with -D: `-DX`, `-DX=v`, and `-DX="a b"` (the shell takes the quotes off)."""
     out = ""
@@ -927,7 +940,10 @@ def run_verify_test(args, relative):
             # (What is expected only in blocks no run compiles, with no code around them, is no check of anything.)
             if expected or elsewhere or not compiles_nothing(text, skipped) or not expected_diagnostics(text, prefixes)[0]:
                 checked = True
-            warn_flags = ["-Wformat", "-Wignored-attributes", "-Wunused-value", "-Wdeprecated-declarations", "-Wtautological-compare", "-Winaccessible-base", "-Wunused-result", "-Wunused-comparison", "-Wdelete-abstract-non-virtual-dtor"] + re.findall(r"\s(-W[\w+-]+)", run)  # (-Wformat is on in clang unless a flag turns it off)
+            warn_flags = ["-Wformat", "-Wignored-attributes", "-Wunused-value", "-Wdeprecated-declarations", "-Wtautological-compare", "-Winaccessible-base", "-Wunused-result", "-Wunused-comparison", "-Wdelete-abstract-non-virtual-dtor"] + CLANG_DEFAULT_WARNINGS + re.findall(r"\s(-W[\w+-]+)", run)  # (-Wformat is on in clang unless a flag turns it off)
+            # (Deprecated in C++20: not said of a run of an earlier standard, nor of clang -cc1's default, C++17.)
+            if not re.search(r"-std=(c|gnu)\+\+(20|2a|23|2b|26|2c)\b", run):
+                warn_flags.remove("-Wdeprecated-volatile")
             # (A test run without -fms-compatibility wants the standard's errors.)
             if "-fms-compatibility" not in run:
                 warn_flags.append("--strict")

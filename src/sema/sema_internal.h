@@ -279,10 +279,10 @@ bool variable_template_instance(Sema* s, u32 tmpl, u32 parent, const TArg* args,
 
 enum class Found : u8 { No, Yes, Unknown };
 // Notes that the class template instance `inst`, of the class `decl`, is instantiated by what the code does with it: its static_asserts
-// are to hold.
+// are to hold. (Not what only debug information looks into, "Y<int>* y;": nothing instantiates that Y<int>, nor the types of its members.)
 inline void needs_whole(Sema* s, u32 decl, u32 inst) {
     u32* last = &s->looked_into_last[inst & (kLookedInto - 1)];
-    if (*last == inst || s->deducing != 0) return;  // (or 0, for a class that is no template's)
+    if (*last == inst || s->deducing != 0 || s->describing) return;  // (or 0, for a class that is no template's)
     *last = inst;
     s->looked_into.push(Entity{decl, inst});
 }
@@ -323,6 +323,10 @@ u32 qualified_functions(Sema* s, u32 name_tok, u32 name, u32 first, u32* out);
 // token where it is qualified (else 0): a head for each scope, the ones using-declarations name among them. Walk a head by
 // prev_named, taking the declarations of its scope. How many, 0 where `decl` is no member of a namespace or a class.
 u32 function_chains(Sema* s, u32 decl, u32 name_tok, u32* heads);
+// The function or function template that `decl` names where it is a using-declaration of a namespace or a block, "using N::f;", perhaps
+// through another. 0 where it is anything else; brings_functions says whether there is one.
+u32 brought_function(const Parser* p, u32 decl);
+bool brings_functions(const Parser* p, u32 decl);
 // The name token of `n` where it is qualified, "A::f", else 0.
 inline u32 qualified_tok(const Node& n) { return n.extra != 0 && n.extra != n.tok ? n.tok : 0; }
 // Whether `decl` is a member of an explicit specialization of a class template, and the declaration `of` is not in that one.
@@ -612,7 +616,8 @@ bool is_function_address(const Sema* s, const Value& v);
 bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out, u32 depth);
 // A template argument that names functions of several types, a static member function's or a
 // namespace's, "I::Free" of overloaded Frees: *out a Dependent with kArgOverloads. False if not.
-bool overloads_arg(Sema* s, u32 node, Env env, TArg* out);
+// (`one_read`: the argument was read as one function already, which only those of other types beside it change.)
+bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out);
 // Of the functions a kArgOverloads argument names, the one of function type `target` (with `member` of the member functions that are not static), as a Value
 // with kArgFunction. False if there is none of that type (*out a Dependent then) or if that is not
 // told (*out unchanged).
@@ -1926,7 +1931,8 @@ u32 class_conversion_to_part(Sema* s, QualType from, QualType to, bool from_cons
 int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out);
 // Of the function templates named as function template `found` is (in instance `found_inst`),
 // the one instance whose function is of type `wanted`, the address given to a pointer to it.
-bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, u32* decl, u32* inst, u32 name_tok = 0);
+// (With `written`: "&f<short>", the arguments written, which functions that are no templates do not take.)
+bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, u32* decl, u32* inst, u32 name_tok = 0, const TArg* written = nullptr, u32 written_count = 0);
 
 // ---- type traits (sema_traits.cpp) ----------------------------------------------------------
 

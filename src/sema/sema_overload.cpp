@@ -7648,12 +7648,24 @@ u32 qualified_functions(Sema* s, u32 name_tok, u32 name, u32 first, u32* out) {
     return 0;
 }
 
+u32 brought_function(const Parser* p, u32 decl) {
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::UsingDecl || p->scopes.data[d.scope].kind == ScopeKind::Class) return 0;
+    u32 named = d.target;
+    for (u32 steps = 0; steps < 8 && named != 0 && p->decls.data[named].kind == DeclKind::UsingDecl; ++steps) named = p->decls.data[named].target;
+    return named != 0 && (p->decls.data[named].kind == DeclKind::Function || p->decls.data[named].kind == DeclKind::FunctionTemplate) ? named : 0;
+}
+
+bool brings_functions(const Parser* p, u32 decl) { return brought_function(p, decl) != 0; }
+
 u32 function_chains(Sema* s, u32 decl, u32 name_tok, u32* heads) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (decl == 0 || d.name == 0 || d.scope == 0) return 0;
     const ScopeKind kind = p->scopes.data[d.scope].kind;
-    if (kind != ScopeKind::Namespace && kind != ScopeKind::Class) return 0;
+    // ("using N::f;" in a block: what the using-declarations there name.)
+    const bool in_block = (kind == ScopeKind::Block || kind == ScopeKind::Function) && d.kind == DeclKind::UsingDecl;
+    if (kind != ScopeKind::Namespace && kind != ScopeKind::Class && !in_block) return 0;
     u32 count = 0;
     if (kind == ScopeKind::Namespace) {
         count = name_tok != 0 ? qualified_functions(s, name_tok, d.name, decl, heads) : 0;
@@ -7672,7 +7684,7 @@ u32 function_chains(Sema* s, u32 decl, u32 name_tok, u32* heads) {
             const u32 from = p->decls.data[u.target].scope;
             u32 named[kMostNamespaces] = {};
             u32 named_count = 0;
-            if (kind == ScopeKind::Namespace && p->scopes.data[from].kind == ScopeKind::Namespace) {
+            if ((kind == ScopeKind::Namespace || in_block) && p->scopes.data[from].kind == ScopeKind::Namespace) {
                 u32 visited[kMostNamespaces] = {};
                 u32 visited_count = 0;
                 const u32 written = qualifier_scope(s, u.tok);

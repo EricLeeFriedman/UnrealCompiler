@@ -9367,7 +9367,7 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
                 // (Functions of several types by one name: kept, for the parameter given them.)
                 const u32* named = s->p->targ_nodes.find(first);
                 TArg set = {};
-                if (named != nullptr && *named != 0 && overloads_arg(s, *named, env, &set)) one = set;
+                if (named != nullptr && *named != 0 && overloads_arg(s, *named, env, one.kind == ArgKind::Value, &set)) one = set;
             }
             if (one.kind == ArgKind::Dependent && out->count > first_out && out->data[out->count - 1].kind == ArgKind::Type) {
                 // ("template <typename T, T> struct Helper;" given "Helper<void (C::*)(int), &C::f>":

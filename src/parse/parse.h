@@ -655,6 +655,8 @@ struct Parser {
     u32 declares_nothing_count;
     u32 unqualified_friends[64];  // "friend class B;" of a B outside the innermost namespace: the names
     u32 unqualified_friend_count;
+    u32 reopened_inline_namespaces[64];  // "namespace N {}" of an N that is inline, written without "inline": the names
+    u32 reopened_inline_namespace_count;
     u32 exported_declarations[64];  // "extern template struct __declspec(dllexport) A<int>;": the "extern"s
     u32 exported_declaration_count;
     u32 has_reference_parameters;  // ... a template parameter that is a reference, "template <const int& R>"

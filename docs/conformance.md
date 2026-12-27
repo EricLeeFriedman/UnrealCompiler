@@ -115,7 +115,8 @@ source file, or a check of the assembly, and the folders for sanitizers, OpenMP,
 
 **Valid code** (`clang-accept`). clang's tests that say `expected-no-diagnostics`, each RUN line
 as a job with `--ir`: no error, and every function generated. A run whose own `#if` blocks expect
-errors is left out.
+errors is left out, and so is a test that needs another run's output (a prebuilt module, pieces made
+by `split-file`), Apple's frameworks, or exceptions turned off.
 
 **More valid code** (`clang-valid`). clang's tests with RUN lines that are not `-verify` and do not
 expect clang to fail (`not %clang_cc1`), for an x86 target: `CodeGen`, `CodeGenCXX`, `CodeGenCoroutines`,
@@ -145,21 +146,21 @@ In CI on `main`, on 2026-12-26:
 | GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,441 | 1,441 | 100% |
 | llvm-test-suite `SingleSource`, C | 391 | 238 | 238 | 100% |
 | llvm-test-suite `SingleSource`, C++ (Windows) | 123 | 102 | 102 | 100% |
-| MSVC STL `tests/std` (Windows) | 822 | 802 | 796 | 99.3% |
-| clang `-verify`, C and C++ | 4,963 | 3,504 | 870 | 24.8% |
-| clang, valid code compiled (`clang-accept`) | 4,963 | 591 | 571 | 96.6% |
-| clang, more valid code checked (`clang-valid`) | | 2,100 | 2,095 | 99.8% |
+| MSVC STL `tests/std` (Windows) | 822 | 802 | 795 | 99.1% |
+| clang `-verify`, C and C++ | 4,963 | 3,504 | 878 | 25.1% |
+| clang, valid code compiled (`clang-accept`) | 4,963 | 579 | 568 | 98.1% |
+| clang, more valid code checked (`clang-valid`) | | 2,100 | 2,096 | 99.8% |
 | lldb, compiler-rt and libc++abi test programs (`programs`) | | 1,955 | 1,952 | 99.8% |
 | libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,583 | 7,582 | 99.9% |
 | GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,325 | 417 | 416 | 99.8% |
-| GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,968 | 5,439 | 5,408 | 99.4% |
+| GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,968 | 5,439 | 5,422 | 99.7% |
 
 Two STL tests compile but are left out of the baseline because their results vary from run to run.
 GH_002431 passes only some of the time. GH_005315_destructor_tombstones runs 2 of its 23 death tests, picked
 at random, and the `weak_ptr::expired()` one discards a plain load, which optimization removes. That
 death test then exits cleanly, so it fails.
 
-Of clang's `-verify` tests that fail, 1,900 expect an error we do not give and 705 a
+Of clang's `-verify` tests that fail, 1,896 expect an error we do not give and 701 a
 warning. The frontend's errors are being added most common first (#595; warnings are #167 and
 #174). It now reports parse errors on the line clang does and keeps parsing after one, and sema
 reports an undeclared identifier, an unknown type name, a name a namespace or class does not have,

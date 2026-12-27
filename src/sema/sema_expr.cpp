@@ -19827,7 +19827,7 @@ static bool cast_never_possible(Sema* s, QualType to, const Expr& from, bool c_s
         if (tc.kind != TypeKind::RValueRef || (c_style && from.category != kPrvalue)) return false;
         const Type rc = canonical_type(s, tc.a);
         const bool number = rc.kind == TypeKind::Enum || (rc.kind == TypeKind::Builtin && (builtin_is_integer(rc.builtin) || is_floating(rc.builtin)));
-        return number && class_converts_to_nothing(s, fc);
+        return number && class_has_no_conversions(s, fc);
     }
     const Type sc = canonical_type(s, decayed(s, from));
     const bool from_void = sc.kind == TypeKind::Builtin && sc.builtin == Builtin::Void;

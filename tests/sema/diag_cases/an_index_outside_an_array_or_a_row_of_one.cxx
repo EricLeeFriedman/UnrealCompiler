@@ -19,3 +19,10 @@ constexpr int k = (*second)[2] + second[-1][0];
 constexpr int l = (*second)[-1]; // error
 constexpr int m = second[0][3]; // error
 int held[rows[1][2]];
+// The address of the place after the last element is a constant.
+constexpr char text[] = "abc";
+constexpr int table[2][3] = {{1, 2, 3}, {4, 5, 6}};
+constexpr const char* text_end = &text[4];
+constexpr const int* row_end = &(table[0][3]);
+constexpr const int (*table_end)[3] = &table[2];
+static_assert(&text[4] - text == 4 && &table[0][3] - &table[0][0] == 3 && &table[2] - table == 2);

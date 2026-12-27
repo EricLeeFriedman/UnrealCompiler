@@ -26,23 +26,25 @@ L0:
   %t6 = getelementptr inbounds i8, ptr %m1, i64 12
   store ptr %t6, ptr %t5, align 8
   call void @"?Append@?$Paged@UToken@@$0BA@@@QEAAXV?$initializer_list@UToken@@@std@@@Z"(ptr %v66, ptr %m0)
-  call void @"??1Token@@QEAA@XZ"(ptr %t3)
-  call void @"??1Token@@QEAA@XZ"(ptr %t1)
+  %t7 = getelementptr inbounds i8, ptr %m1, i64 8
+  call void @"??1Token@@QEAA@XZ"(ptr %t7)
+  %t8 = getelementptr inbounds i8, ptr %m1, i64 4
+  call void @"??1Token@@QEAA@XZ"(ptr %t8)
   call void @"??1Token@@QEAA@XZ"(ptr %m1)
   store i32 4, ptr %m7, align 4
-  %t7 = call ptr @"??0Token@@QEAA@AEBH@Z"(ptr %m6, ptr %m7)
+  %t9 = call ptr @"??0Token@@QEAA@AEBH@Z"(ptr %m6, ptr %m7)
   store ptr %m6, ptr %m5, align 8
-  %t8 = getelementptr inbounds i8, ptr %m5, i64 8
-  %t9 = getelementptr inbounds i8, ptr %m6, i64 4
-  store ptr %t9, ptr %t8, align 8
+  %t10 = getelementptr inbounds i8, ptr %m5, i64 8
+  %t11 = getelementptr inbounds i8, ptr %m6, i64 4
+  store ptr %t11, ptr %t10, align 8
   call void @"?Append@?$Paged@UToken@@$0BA@@@QEAAXV?$initializer_list@UToken@@@std@@@Z"(ptr %v66, ptr %m5)
   call void @"??1Token@@QEAA@XZ"(ptr %m6)
-  %t10 = load i32, ptr %v66, align 4
-  %t11 = mul nsw i32 %t10, 1000
-  %t12 = getelementptr inbounds i8, ptr %v66, i64 4
-  %t13 = load i32, ptr %t12, align 4
-  %t14 = add nsw i32 %t11, %t13
-  ret i32 %t14
+  %t12 = load i32, ptr %v66, align 4
+  %t13 = mul nsw i32 %t12, 1000
+  %t14 = getelementptr inbounds i8, ptr %v66, i64 4
+  %t15 = load i32, ptr %t14, align 4
+  %t16 = add nsw i32 %t13, %t15
+  ret i32 %t16
 }
 
 define dso_local i32 @"?gsum@@YAHV?$initializer_list@H@std@@@Z"(ptr %a0) {

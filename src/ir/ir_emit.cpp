@@ -18959,6 +18959,39 @@ static void made_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
     if (kind == TypeKind::Record || (kind == TypeKind::Array && !(canonical_type(s, type).flags & kTypeIncomplete))) made_part(e, to, bits / 8, type & ~kQualMask);
 }
 
+// The elements of an array that a list makes, counted, so that an exception ends those that are whole. They are listed once, before
+// the first: what an element's initializer makes is listed above them and so ended first, as clang does. `element` may be an array
+// itself; the count is of objects, `each` of them in an element. No slot: nothing is to be ended.
+struct ElementsMade {
+    Str slot;
+    u64 each;
+};
+
+static ElementsMade elements_begin(Emit* e, Str array, QualType element) {
+    ElementsMade made = {};
+    made.each = 1;
+    for (u32 steps = 0; steps < 8 && canonical_type(e->s, element).kind == TypeKind::Array; ++steps) {
+        made.each *= canonical_type(e->s, element).b;
+        element = canonical_type(e->s, element).a;
+    }
+    element &= ~kQualMask;
+    if (!e->m->unwind || e->eh_region_count == 0 || e->why != nullptr || !needs_destruction(e->s, element, 0)) return made;
+    const Str slot = temp_slot(e, 8, 8);
+    if (e->why != nullptr) return made;
+    ensure_block(e);
+    putf(e->out, "  store i64 0, ptr %.*s, align 8\n", S(slot));
+    made_part(e, array, 0, element, slot);
+    made.slot = slot;
+    return made;
+}
+
+// The first `count` objects are made.
+static void elements_made(Emit* e, const ElementsMade& made, u64 count) {
+    if (made.slot.len == 0 || e->why != nullptr) return;
+    ensure_block(e);
+    putf(e->out, "  store i64 %llu, ptr %.*s, align 8\n", static_cast<unsigned long long>(count), S(made.slot));
+}
+
 void make_elements(Emit* e, QualType element, Str array, u64 count, u64 element_size) {
     if (count > 64) {
         ensure_block(e);
@@ -19043,8 +19076,9 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
     }
     u64 index = 0;
     const u32 parts = e->temp_count;
+    const ElementsMade made = elements_begin(e, to, c.a);
     const auto element_made = [&]() {
-        if (e->m->unwind && index < c.b) made_part(e, to, index * element_size, c.a & ~kQualMask);
+        if (index < c.b) elements_made(e, made, (index + 1) * made.each);
         ++index;
     };
     auto element_from = [&](u32 item) {
@@ -19128,7 +19162,7 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             literal_for_array(e, item, c.a) == 0) {
             // A row with its braces left out: its elements are the items from here on ("int a[2][3] = { 1, 2, 3, 4 }").
             next = array_items_into(e, item, offset_address(e, to, index * element_size), c.a, true);
-            ++index;
+            element_made();
             continue;
         }
         if (p->nodes.data[item].kind == NodeKind::Designator && !elided && tok_is(s, p->nodes.data[item].tok, Tok::LSquare) && p->nodes.data[item].first != 0 &&
@@ -21258,6 +21292,9 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
     u32 at = 0;
     u32 use = 0;
     const u32 parts = e->temp_count;
+    // (Elements of a list that lives on are its block's to end, one by one; the others are counted while they are made.)
+    ElementsMade listed = {};
+    if (is_class && !lives) listed = elements_begin(e, array, element);
     for (u32 i = 0; i < count && e->why == nullptr; ++i) {
         bool pack = p->nodes.data[nodes[i]].kind == NodeKind::Pack;
         u32 node = pack ? p->nodes.data[nodes[i]].first : nodes[i];
@@ -21280,10 +21317,8 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
                     made_part(e, place, 0, element, Str{}, kPartLasting);
                 } else if (lives) {
                     push_clean(e, place, element);
-                } else if (!lasting) {
-                    push_temp(e, place, element);
-                } else if (at + 1 < total) {
-                    made_part(e, array, size * at, element);
+                } else {
+                    elements_made(e, listed, at + 1);
                 }
             } else {
                 Val value = convert(e, rvalue_for(e, node, element), element, false);
@@ -21300,6 +21335,10 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
     if (lasting) {
         parts_done(e, parts);
         end_static_member_temporary(e, array, type_array(s, element, total, false));
+    } else if (is_class && !lives) {
+        // (The elements end as the one array they are, before what was made to make them.)
+        parts_done(e, parts);
+        push_temp(e, array, type_array(s, element, total, false));
     }
     putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(array), S(made));
     Str after = offset_address(e, made, 8);

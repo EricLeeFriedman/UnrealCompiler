@@ -800,6 +800,8 @@ enum class DiagCode : u16 {
     DefinesNoMember,
     FunctionWithoutType,
     MemberRedeclared,
+    MemberNamedAsItsClass,
+    DeclaredAsAnotherKind,
     SpecifiersDoNotFit,
     SpecialFunctionForm,
     FunctionQualifiers,

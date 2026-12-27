@@ -1,19 +1,13 @@
-// Names declared nowhere or left without their namespace, a variable declared twice in a block, and private members
-// named in "sizeof".
-int Early = ReadEarly();  // error
-template <class T> void g(T) {} int x = Zzz(1);  // error
-namespace H { int Scaled(int); }
-void f1() { int x = Scaled(7); }  // error
-void f2() { int Map[1]{2}; int Map[1]{2}; }  // error
-template <class T> void f3() { int t = 0; int t = 0; }  // error
-class C { int Builder; };
-int f4() { C c{}; return sizeof(c.Builder); }  // error
-
-namespace valid {
-int ReadLater();
-int Late = ReadLater();
-template <class T> void g(T x) { for (T i = x; i; ) { break; } for (T i = x; i; ) { break; } { T i; } }
-template <class T> void h() { if constexpr (sizeof(T) > 1) { int a; (void)a; } else { int a; (void)a; } extern int q; extern int q; }
-class C { public: int Builder; };
-int f() { C c{}; return sizeof(c.Builder); }
-}
+struct B { int Health; };
+void f() { Health = 0; }                                                 // error
+struct A { void f(); int get() const; int Num() const; };
+void g(A& a) { a->f(); }                                                 // error
+void h(A a) { int n = a.get; }                                           // error
+template <class T> struct M { T& operator[](int); };
+void i(const M<int>& m) { int x = m[1]; }                                // error
+struct N { N(const wchar_t*); };
+void j() { N n = "x"; }                                                  // error
+struct S {};
+template <class T> struct V { T* begin(); T* end(); };
+void k(V<S> a) { for (int x : a) {} }                                    // error
+void l(S (&a)[3]) { for (int x : a) {} }                                 // error

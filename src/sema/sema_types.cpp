@@ -727,6 +727,7 @@ static u64 more_warning_bit(DiagCode code) {
         case DiagCode::BitwiseOfTruths: return kMoreBitwiseForLogical;
         case DiagCode::UnqualifiedFriend: return kMoreUnqualifiedFriend;
         case DiagCode::ExportedDeclaration: return kMoreExportedDeclaration;
+        case DiagCode::ConstantNotExact: return kMoreConstantToFloat;
         case DiagCode::VolatileChanged: case DiagCode::VolatileValue: case DiagCode::VolatileParameter: case DiagCode::VolatileResult: return kMoreDeprecatedVolatile;
         case DiagCode::NothingDeclared: case DiagCode::TypedefNoName: return kMoreMissingDeclarations;
         case DiagCode::PureVirtualCall: return kMorePureCall;
@@ -762,7 +763,8 @@ static u64 warning_bit(DiagCode code) {
         case DiagCode::ShadowedGlobal: return kWarnShadow;
         case DiagCode::ImplicitFallthrough: return kWarnImplicitFallthrough;
         case DiagCode::BaseInaccessible: return kWarnInaccessibleBase;
-        case DiagCode::IgnoredFunctionAttribute: return kWarnIgnoredAttributes;
+        case DiagCode::IgnoredFunctionAttribute:
+        case DiagCode::IgnoredAttribute: return kWarnIgnoredAttributes;
         case DiagCode::InfiniteRecursion: return kWarnInfiniteRecursion;
         case DiagCode::ReturnStackAddress: return kWarnReturnStackAddress;
         case DiagCode::SizeofPointerMemaccess: return kWarnSizeofPointerMemaccess;
@@ -1180,6 +1182,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ExtraQualification: return "the name of the class or namespace is not needed before a declaration inside it";
         case DiagCode::NothingDeclared: return "this declaration declares nothing";
         case DiagCode::TypedefNoName: return "this typedef names nothing";
+        case DiagCode::ConstantNotExact: return "this constant changes value as a floating number";
         case DiagCode::BitwiseOfTruths: return "both sides are evaluated: \"||\" or \"&&\" was likely meant";
         case DiagCode::UnqualifiedFriend: return "this friend is of a namespace outside, which its name should say";
         case DiagCode::ExportedDeclaration: return "an explicit instantiation declaration should not be \"dllexport\"";
@@ -1355,6 +1358,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::FunctionConflicting: return "a function is declared again with a different type";
         case DiagCode::FunctionOnlyAttribute: return "this attribute applies to functions only";
         case DiagCode::IgnoredFunctionAttribute: return "this attribute applies to functions only and is ignored here";
+        case DiagCode::IgnoredAttribute: return "this attribute does not apply to this declaration and is ignored";
         case DiagCode::AttributeNeedsExternalName: return "this attribute needs a variable or function that other files can see";
         case DiagCode::AttributeIndexOutOfBounds: return "this attribute names a parameter that the function does not have";
         case DiagCode::AttributeArgumentCount: return "this attribute does not take that number of arguments";
@@ -1517,6 +1521,9 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->mangled_text.init(&s->arena);
     s->static_closures.init(&s->arena, 1 << 8);
     s->static_templates.init(&s->arena, 1 << 8);
+    s->branch_values.init(&s->arena);
+    s->moves_fine.init(&s->arena);
+    s->virtual_asked.init(&s->arena, 16);
     s->looked_into.init(&s->arena, 64);
     s->body_insts.init(&s->arena, 64);
     s->body_inst_index.init(&s->arena, 1 << 8);

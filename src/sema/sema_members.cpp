@@ -308,8 +308,21 @@ static bool derives_from(Sema* s, const Type& derived, const Type& base) {
     return !is_base_of(s, Entity{base.a, base.d}, Entity{derived.a, derived.d}, &is, &why, 0) || is;
 }
 
+// Whether the bases of class definition `cls` certainly have no virtual function that `fn` overrides.
+static bool overrides_nothing(Sema* s, u32 cls, u32 inst, Entity fn) {
+    Temp temp = temp_begin(&s->scratch);
+    Array<Entity> overridden = {};
+    overridden.init(&s->scratch);
+    bool unknown = false;
+    find_overridden(s, cls, inst, fn, &overridden, &unknown, 0);
+    const bool none = overridden.count == 0 && !unknown;
+    temp_end(temp);
+    return none;
+}
+
 // In a class template too: a class with no base clause has nothing to override, so "override" there is wrong, and so are
 // "final" on a function that does not say "virtual". (Outside templates check_virtual_function says it.)
+// With one, it is judged here where the bases are told, and of each instance where they are not (check_instance_override).
 static void check_override_without_base(Sema* s, u32 fn, const DeclSyntax& x) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
@@ -319,7 +332,13 @@ static void check_override_without_base(Sema* s, u32 fn, const DeclSyntax& x) {
     // ("struct S {" and "struct S final {": no base clause.)
     u32 tok = p->decls.data[d.parent].tok + 1;
     if (tok_is(s, tok, Tok::Identifier) && tok_is(s, tok + 1, Tok::LBrace)) ++tok;  // ("final")
-    if (tok_is(s, tok, Tok::LBrace)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotVirtual);
+    if (tok_is(s, tok, Tok::LBrace)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotVirtual);
+    if ((d.flags & kDeclTemplated) || (x.extra & kSyntaxStatic)) return;
+    // (Of a type that depends on the parameters nothing is said here, as clang does, even where no base has the name: Chaos's
+    // TImplicitTriangle, which nothing instantiates.)
+    const QualType written = decl_type_written(s, fn);
+    if (written != 0 && !is_unresolved(s, written) && depends_on_nothing(s, written, 0) && overrides_nothing(s, d.parent, 0, Entity{fn, 0})) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotVirtual);
+    else s->virtual_asked.push(fn);
 }
 
 // "= 0", "override" and "final" are for a virtual function, one that says so or that overrides one.
@@ -1182,6 +1201,8 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
     if (d.flags & (kDeclHidden | kDeclLambda)) return;
     if (d.kind == DeclKind::Class) {
         if (p->lang_c) return;
+        // ("template <class T> struct A<T*> {};" where no template A is declared.)
+        if ((d.flags & kDeclSpecialization) && d.target == 0 && tok_is(s, d.tok + 1, Tok::Less) && !tok_is(s, d.tok - 1, Tok::ColonColon)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UnknownTypeName);
         if (specializes_nothing(s, decl)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecializesNothing);
         return check_bases(s, decl);
     }
@@ -1237,6 +1258,12 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
 }
 
 }  // namespace
+
+// The member `fn` of a class template, one of Sema::virtual_asked, in the class's instance `inst`.
+void check_instance_override(Sema* s, u32 fn, u32 inst) {
+    const u32 cls = s->p->decls.data[fn].parent;
+    if (overrides_nothing(s, cls, inst, Entity{fn, inst})) sema_report(s, s->p->decls.data[fn].tok, DiagSeverity::Error, DiagCode::NotVirtual);
+}
 
 // Whether `type`, as a declaration writes it, is one that cannot be: an array of references, of functions, of void or of arrays with no
 // bound, a pointer to a reference, a reference to void, a function that returns an array or a function. (What a typedef names is looked at

@@ -97,6 +97,39 @@ bool file_touch(Arena* scratch, Str path) {
     return ok;
 }
 
+u64 file_time(Arena* scratch, Str path) {
+    Temp temp = temp_begin(scratch);
+    struct stat info = {};
+    bool ok = stat(push_str(scratch, path).data, &info) == 0;
+    temp_end(temp);
+    return ok ? static_cast<u64>(info.st_mtim.tv_sec) * 1000000000 + static_cast<u64>(info.st_mtim.tv_nsec) : 0;
+}
+
+u64 file_clock() {
+    timespec now = {};
+    clock_gettime(CLOCK_REALTIME, &now);
+    return static_cast<u64>(now.tv_sec) * 1000000000 + static_cast<u64>(now.tv_nsec);
+}
+
+Str program_find(Arena* arena, Str name) {
+    for (u64 i = 0; i < name.len; ++i) {
+        if (name.data[i] == '/') return name;
+    }
+    const char* path = getenv("PATH");
+    while (path && *path) {
+        const char* end = strchrnul(path, ':');
+        u64 len = static_cast<u64>(end - path);
+        char* full = push_array<char>(arena, len + name.len + 2);
+        std::memcpy(full, path, len);
+        full[len] = '/';
+        std::memcpy(full + len + 1, name.data, name.len);
+        full[len + 1 + name.len] = 0;
+        if (access(full, X_OK) == 0) return Str{full, len + 1 + name.len};
+        path = *end ? end + 1 : end;
+    }
+    return name;
+}
+
 // Creates one directory whose parent exists. `*no_parent` reports that the parent does not.
 static bool make_dir(Arena* scratch, Str path, bool* no_parent) {
     Temp temp = temp_begin(scratch);

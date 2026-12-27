@@ -105,8 +105,10 @@ CXX/dcl.dcl/basic.namespace/namespace.udecl/p13.cpp
 CXX/dcl.dcl/basic.namespace/namespace.udecl/p5-cxx0x.cpp
 CXX/dcl.dcl/basic.namespace/namespace.udecl/p6-cxx11.cpp
 CXX/dcl.dcl/basic.namespace/namespace.udir/p6.cpp
+CXX/dcl.dcl/dcl.attr/dcl.attr.nodiscard/p1.cpp
 CXX/dcl.dcl/dcl.attr/dcl.attr.nodiscard/p3.cpp
 CXX/dcl.dcl/dcl.attr/dcl.attr.unused/p1.cpp
+CXX/dcl.dcl/dcl.attr/dcl.attr.unused/p2.cpp
 CXX/dcl.dcl/dcl.attr/dcl.attr.unused/p4.cpp
 CXX/dcl.dcl/dcl.enum/p2.cpp
 CXX/dcl.dcl/dcl.spec/dcl.fct.spec/p3.cpp
@@ -128,6 +130,7 @@ CXX/dcl.decl/dcl.init/dcl.init.ref/p3.cpp
 CXX/dcl.decl/dcl.init/dcl.init.ref/p5-cxx0x-no-extra-copy.cpp
 CXX/dcl.decl/dcl.init/dcl.init.string/p1.cpp
 CXX/dcl.decl/dcl.init/dcl.init.string/p2.cpp
+CXX/dcl.decl/dcl.init/p6.cpp
 CXX/dcl.decl/dcl.meaning/dcl.array/cwg2397.cpp
 CXX/dcl.decl/dcl.meaning/dcl.array/p1-cxx0x.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p10.cpp
@@ -260,6 +263,8 @@ CXX/temp/temp.decls/temp.fct/temp.func.order/p5.cpp
 CXX/temp/temp.decls/temp.fct/temp.over.link/p4-neg.cpp
 CXX/temp/temp.decls/temp.fct/temp.over.link/p4.cpp
 CXX/temp/temp.decls/temp.fct/temp.over.link/p6.cpp
+CXX/temp/temp.decls/temp.friend/p3.cpp
+CXX/temp/temp.decls/temp.friend/p8.cpp
 CXX/temp/temp.decls/temp.mem/p2.cpp
 CXX/temp/temp.decls/temp.mem/p3.cpp
 CXX/temp/temp.decls/temp.variadic/deduction.cpp
@@ -308,6 +313,7 @@ CXX/temp/temp.spec/temp.expl.spec/p11.cpp
 CXX/temp/temp.spec/temp.expl.spec/p19.cpp
 CXX/temp/temp.spec/temp.expl.spec/p20-2.cpp
 CXX/temp/temp.spec/temp.expl.spec/p20.cpp
+CXX/temp/temp.spec/temp.expl.spec/p3.cpp
 CXX/temp/temp.spec/temp.expl.spec/p5.cpp
 CXX/temp/temp.spec/temp.expl.spec/p8.cpp
 CXX/temp/temp.spec/temp.expl.spec/p9.cpp
@@ -348,6 +354,7 @@ Misc/sloc-usage.cpp
 Misc/verify.c
 Misc/warn-in-system-header.c
 Parser/CompoundStmtScope.c
+Parser/DelayedTemplateParsing.cpp
 Parser/MicrosoftExtensionsInlineAsm.c
 Parser/argument_redef.c
 Parser/attr-external-source-symbol-cxx11.cpp
@@ -358,6 +365,7 @@ Parser/compound_literal.c
 Parser/control-scope.c
 Parser/cxx-ambig-paren-expr-asan.cpp
 Parser/cxx-bool.cpp
+Parser/cxx-concept-declaration.cpp
 Parser/cxx-concepts-ambig-constraint-expr.cpp
 Parser/cxx-extern-c-array.cpp
 Parser/cxx-extra-virtual-specifiers.cpp
@@ -471,13 +479,18 @@ Sema/align-x86-abi7.c
 Sema/arg-scope-c99.c
 Sema/arg-scope.c
 Sema/array-declared-as-incorrect-type.c
+Sema/artificial.c
 Sema/assign-null.c
 Sema/attr-callback.c
 Sema/attr-leaf.c
 Sema/attr-lifetimebound-no-crash.cpp
+Sema/attr-malloc.c
+Sema/attr-nodebug.c
 Sema/attr-noduplicate.c
 Sema/attr-noinline.c
+Sema/attr-nonnull.c
 Sema/attr-nothrow.c
+Sema/attr-returns-twice.c
 Sema/bitfield-layout.c
 Sema/bitfield-layout_1.c
 Sema/bitfield-promote.c
@@ -579,6 +592,8 @@ Sema/warn-strict-prototypes.cpp
 Sema/warn-variable-not-needed.c
 Sema/weak-import-on-enum.c
 Sema/x86-attr-force-align-arg-pointer.c
+Sema/xray-always-instrument-attr.c
+Sema/xray-always-instrument-attr.cpp
 SemaCXX/2008-01-11-BadWarning.cpp
 SemaCXX/GH106182.cpp
 SemaCXX/GH41441.cpp
@@ -595,6 +610,7 @@ SemaCXX/PR22637.cpp
 SemaCXX/PR23334.cpp
 SemaCXX/PR27037.cpp
 SemaCXX/PR29152.cpp
+SemaCXX/PR31422.cpp
 SemaCXX/PR35832.cpp
 SemaCXX/PR40395.cpp
 SemaCXX/PR41139.cpp
@@ -636,6 +652,8 @@ SemaCXX/attr-no-speculative-load-hardening.cpp
 SemaCXX/attr-no-split-stack.cpp
 SemaCXX/attr-nodebug.cpp
 SemaCXX/attr-notail.cpp
+SemaCXX/attr-unsafe-buffer-usage.cpp
+SemaCXX/attr-used.cpp
 SemaCXX/bitfield.cpp
 SemaCXX/bitint-narrowing.cpp
 SemaCXX/builtin-exception-spec.cpp
@@ -751,6 +769,7 @@ SemaCXX/new-delete-predefined-decl-2.cpp
 SemaCXX/new-delete-predefined-decl.cpp
 SemaCXX/no-implicit-builtin-decls.cpp
 SemaCXX/no-warn-composite-pointer-type.cpp
+SemaCXX/noescape-attr.cpp
 SemaCXX/nothrow-as-noexcept-ctor.cpp
 SemaCXX/nullability-declspec.cpp
 SemaCXX/nullptr-98.cpp
@@ -784,6 +803,7 @@ SemaCXX/ref-init-ambiguous.cpp
 SemaCXX/restrict-this.cpp
 SemaCXX/short-wchar-sign.cpp
 SemaCXX/single-element-init-list.cpp
+SemaCXX/specialization-diagnose-crash.cpp
 SemaCXX/static-cast-complete-type.cpp
 SemaCXX/static-initializers.cpp
 SemaCXX/subst-restrict.cpp
@@ -895,6 +915,7 @@ SemaTemplate/member-access-expr.cpp
 SemaTemplate/member-function-template.cpp
 SemaTemplate/member-initializers.cpp
 SemaTemplate/member-specialization.cpp
+SemaTemplate/missing-class-keyword-crash.cpp
 SemaTemplate/nested-linkage.cpp
 SemaTemplate/nss-recovery.cpp
 SemaTemplate/operator-function-id-template.cpp

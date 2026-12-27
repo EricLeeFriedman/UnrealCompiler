@@ -558,6 +558,11 @@ def llvm_object(clang, module, work, flags=()):
     """The path of LLVM's object for `module`, made unless it is there. None when LLVM refuses it."""
     with open(module, "rb") as f:
         text = f.read()
+    written = text
+    if b"presplitcoroutine" in text:
+        # (CoroCleanup simplifies the parts of a coroutine even at -O0, which our backend does not: it takes out a
+        # cleanup that has nothing left to do in the part, with its state, and joins branches that have lines of their own.)
+        text = re.sub(rb"(\) )(?:(?:noinline|optnone) )*presplitcoroutine", rb"\1noinline optnone presplitcoroutine", text)
     name = hashlib.sha256(text).hexdigest()[:24] + "".join(flags)
     # (The passes of -O0 inline what is always inlined, and its exception states with it, which our backend
     # does not. They also split coroutines, so a module that has one needs them.)
@@ -568,9 +573,14 @@ def llvm_object(clang, module, work, flags=()):
         return path, None
     if not os.path.exists(failed):
         temporary = "%s.%d.tmp" % (path, os.getpid())
+        source = module
+        if text != written:
+            source = temporary + ".ll"
+            with open(source, "wb") as f:
+                f.write(text)
         # (Some modules use instructions beyond the baseline without saying so.)
         for extra in ([], ["-march=x86-64-v3"]):
-            done = subprocess.run([clang, "--target=x86_64-pc-windows-msvc", "-c", "-O0", *passes, "-w", *flags, *extra, "-x", "ir", module, "-o", temporary],
+            done = subprocess.run([clang, "--target=x86_64-pc-windows-msvc", "-c", "-O0", *passes, "-w", *flags, *extra, "-x", "ir", source, "-o", temporary],
                                   capture_output=True, text=True, errors="replace")
             if done.returncode == 0:
                 os.replace(temporary, path)

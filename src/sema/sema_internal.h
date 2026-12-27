@@ -392,6 +392,8 @@ inline u32 checks_begin_tokens(const Sema* s) { return checks_begin(s) > 1 ? s->
 // sema_statements.cpp
 void check_statement_mistakes(Sema* s, u32 decl);
 void check_instance_mistakes(Sema* s, u32 decl, u32 inst);
+// Whether a value of type `type` is a number, an enumeration's, a pointer or an object: one that a function returning void cannot return.
+bool is_scalar_value(Sema* s, QualType type);
 void check_hidden_virtual(Sema* s, u32 decl);
 void check_initializer_moves(Sema* s, u32 decl);
 void check_const_variable_given_value(Sema* s, u32 decl);

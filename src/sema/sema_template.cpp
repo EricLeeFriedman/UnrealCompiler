@@ -11144,7 +11144,16 @@ static void check_instantiated_undefined(Sema* s, u32 decl) {
             ++templates;
         }
     }
-    if (templates != 0) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InstantiatedUndefined);
+    if (templates == 0) return;
+    // (Or it is defined by a qualified name, "template <class T> void N::f(T) {}".)
+    outside_definitions(s);
+    for (u32 i = 0; i < home_count; ++i) {
+        const u32* head = s->outside_defs.find((u64{homes[i]} << 32) | d.name);
+        for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+            if (p->decls.data[s->outside_list.data[at - 1].decl].kind == DeclKind::FunctionTemplate) return;
+        }
+    }
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InstantiatedUndefined);
 }
 
 // "template <class T> class A<T>::C {};" where A declares no C.

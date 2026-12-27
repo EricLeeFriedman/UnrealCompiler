@@ -28,3 +28,4 @@ namespace x_ok_partial { template<class T> struct A { static const int v = 1; };
 namespace x_ok_dependent { template<class T> struct A { static const int v = 1; }; template<class T> struct B { int f() { return A<T>::v + A<int>::v; } }; }
 namespace x_ok_member_spec { template<class T> struct A { static const int v; void f() {} }; template<> const int A<int>::v = 1; int n = A<int>::v; }
 namespace x_ok_template_uses_later { template<class T> struct A { static const int v = 1; }; template<class T> struct B { int x = A<T>::v; }; template<> struct A<int> { static const int v = 2; }; B<int> b; }
+namespace ok_in_class_later { struct S { template<int N> struct L { static void init(); }; template<> struct L<0> { static void init() { L<1>::init(); int n = sizeof(L<1>); } }; template<> struct L<1> { static void init() {} }; }; }

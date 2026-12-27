@@ -17064,6 +17064,8 @@ static bool specialized_after(Sema* s, u32 inst, u32 used) {
     // (Most templates have no specialization: nothing more is asked of them.)
     const u32 written = inst != 0 && template_has_specializations(s, inst) ? explicit_specialization_of(s, inst) : 0;
     if (written == 0 || s->p->decls.data[written].tok <= used || (s->p->decls.data[written].reserved & kClassInstantiation)) return false;
+    // (A member template's may be written after a member's body uses it: the class is complete there.)
+    if (s->p->scopes.data[s->p->decls.data[written].scope].kind != ScopeKind::Namespace) return false;
     sema_report(s, s->p->decls.data[written].tok, DiagSeverity::Error, DiagCode::SpecializedAfterUse);
     return true;
 }

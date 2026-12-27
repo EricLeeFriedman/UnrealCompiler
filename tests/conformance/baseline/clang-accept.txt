@@ -119,10 +119,8 @@ CXX/over/over.match/over.match.best/p1.cpp
 CXX/over/over.match/over.match.funcs/over.match.ref/p1.cpp
 CXX/over/over.oper/over.literal/p7.cpp
 CXX/special/class.conv/class.conv.ctor/p1.cpp
-CXX/special/class.copy/p12-0x.cpp
 CXX/special/class.copy/p15-0x.cpp
 CXX/special/class.copy/p18-cxx11.cpp
-CXX/special/class.copy/p25-0x.cpp
 CXX/special/class.copy/p8-cxx11.cpp
 CXX/special/class.dtor/p2.cpp
 CXX/stmt.stmt/stmt.select/stmt.switch/p2-0x.cpp
@@ -369,7 +367,6 @@ SemaCXX/PR9884.cpp
 SemaCXX/PR9902.cpp
 SemaCXX/PR9908.cpp
 SemaCXX/address-packed-member-memops.cpp
-SemaCXX/align-x86-abi7.cpp
 SemaCXX/alignment-of-derived-class.cpp
 SemaCXX/anonymous-union-cxx11.cpp
 SemaCXX/atomic-builtin-compound-assignment-overload.cpp

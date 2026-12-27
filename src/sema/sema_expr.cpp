@@ -33569,11 +33569,11 @@ static void check_mismatched_tags(Sema* s) {
 }
 
 // part_refuses_special, asked once of each type: many classes hold the same ones. (In `asked`: 1 no, 2 yes.)
-static bool part_refuses_once(Sema* s, HashMap<u64, u32>* asked, QualType type, u32 what) {
-    const u64 key = (u64{type} << 3) | what;
+static bool part_refuses_once(Sema* s, HashMap<u64, u32>* asked, QualType type, u32 what, u32 source_quals) {
+    const u64 key = (((u64{type} << 4) | source_quals) << 3) | what;
     const u32* known = asked->find(key);
     if (known != nullptr) return *known == 2;
-    const bool refuses = part_refuses_special(s, type, what);
+    const bool refuses = part_refuses_special(s, type, what, source_quals);
     bool added = false;
     asked->find_or_add(key, refuses ? 2u : 1u, &added);
     return refuses;
@@ -33596,6 +33596,7 @@ static void check_defaulted_deleted(Sema* s, HashMap<u64, u32>* asked, u32 decl)
     const Type f = canonical_type(s, own);
     if (f.kind != TypeKind::Function || f.c > 1) return;
     u32 what = 4;
+    u32 source_quals = 0;
     bool makes = false;
     if (d.name != kNameDestructor && f.c == 1) {
         const QualType given = s->type_lists.data[f.b];
@@ -33603,6 +33604,7 @@ static void check_defaulted_deleted(Sema* s, HashMap<u64, u32>* asked, u32 decl)
         const Type ref = canonical_type(s, given);
         if (ref.kind != TypeKind::LValueRef && ref.kind != TypeKind::RValueRef) return;
         what = (assigns ? 2u : 0u) + (ref.kind == TypeKind::RValueRef ? 1u : 0u);
+        source_quals = qt_quals(canonical(s, ref.a));
     } else if (assigns) {
         return;
     } else if (d.name == kNameConstructor) {
@@ -33621,17 +33623,20 @@ static void check_defaulted_deleted(Sema* s, HashMap<u64, u32>* asked, u32 decl)
         if (bases[i].decl != 0) parts.push(type_record(s, bases[i].decl, bases[i].inst));
     }
     const u32 base_parts = parts.count;
+    Array<u32> fields = {};  // (of the parts from there on)
+    fields.init(&s->scratch, 16);
     for (u32 m = p->decls.data[cls].first_child; m != 0; m = p->decls.data[m].next) {
         const Decl& member = p->decls.data[m];
         if (member.kind != DeclKind::Field) continue;
         // (Which members an unnamed union has is not looked into.)
         if (member.name == 0 && p->decls.data[m].tok != 0 && !deleted) continue;
         parts.push(decl_type(s, m, 0));
+        fields.push(m);
     }
     for (u32 i = 0; i < parts.count && !deleted; ++i) {
         // (A constructor is deleted too where what it has made cannot be ended.)
-        deleted = makes ? parts.data[i] != 0 && !is_unresolved(s, parts.data[i]) && canonical_type(s, parts.data[i]).kind == TypeKind::Record && part_refuses_once(s, asked, parts.data[i], 4)
-                        : part_refuses_once(s, asked, parts.data[i], what);
+        deleted = makes ? parts.data[i] != 0 && !is_unresolved(s, parts.data[i]) && canonical_type(s, parts.data[i]).kind == TypeKind::Record && part_refuses_once(s, asked, parts.data[i], 4, 0)
+                        : part_refuses_once(s, asked, parts.data[i], what, i < base_parts || !has_specifier(s, fields.data[i - base_parts], Kw::mutable_) ? source_quals : source_quals & ~kQualConst);
     }
     // (A base's private constructor is its friend's to call, and which classes those are is not all told: nothing is said.)
     for (u32 i = 0; makes && deleted && i < base_parts; ++i) deleted = !has_hidden_special(s, parts.data[i], 0);

@@ -4413,8 +4413,9 @@ bool has_hidden_special(Sema* s, QualType type, u32 what) {
 }
 
 // Whether a part (a base, or a member that is not static) of type `type` keeps a class from having the special member `what`
-// of its own: 0 the copy constructor, 1 the move constructor, 2 and 3 the copy and move assignments, 4 the destructor.
-bool part_refuses_special(Sema* s, QualType type, u32 what) {
+// of its own: 0 the copy constructor, 1 the move constructor, 2 and 3 the copy and move assignments, 4 the destructor. (`source_quals`: of what
+// is copied or moved from, kQualConst for "S(const S&)".)
+bool part_refuses_special(Sema* s, QualType type, u32 what, u32 source_quals) {
     if (type == 0 || is_unresolved(s, type)) return false;
     Type c = canonical_type(s, type);
     const bool assigns = what == 2 || what == 3;
@@ -4440,11 +4441,11 @@ bool part_refuses_special(Sema* s, QualType type, u32 what) {
     if (assigns) {
         trait = Trait::IsAssignable;
         types[0] = type_reference(s, element, false);
-        types[1] = what == 3 ? type_reference(s, element & ~kQualMask, true) : type_reference(s, (element & ~kQualMask) | kQualConst, false);
+        types[1] = type_reference(s, element | source_quals, what == 3);
     } else if (what != 4) {
         trait = Trait::IsConstructible;
         types[0] = element & ~kQualMask;
-        types[1] = what == 1 ? type_reference(s, element & ~kQualMask, true) : type_reference(s, (element & ~kQualMask) | kQualConst, false);
+        types[1] = type_reference(s, element | source_quals, what == 1);
     }
     Value v = {};
     Why why = Why::None;

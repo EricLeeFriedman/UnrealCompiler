@@ -14323,6 +14323,8 @@ static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why)
 
 }  // namespace
 
+bool named_constant_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) { return variable_value(s, decl, inst, out, why); }
+
 int nested_requirement_holds(Sema* s, u32 node, Env env) {
     Value v = {};
     Why why = Why::None;

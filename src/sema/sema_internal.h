@@ -1941,7 +1941,9 @@ u32 template_args_end(const Sema* s, u32 tok);
 bool has_specifier(Sema* s, u32 decl, Kw kw);
 void check_vexing_parse(Sema* s, u32 decl);
 bool has_hidden_special(Sema* s, QualType type, u32 what);
-bool part_refuses_special(Sema* s, QualType type, u32 what);
+bool part_refuses_special(Sema* s, QualType type, u32 what, u32 source_quals);
+// What the constant or constexpr variable `decl` is worth, in the instance `inst` of its class (sema_const.cpp).
+bool named_constant_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
 // Whether an object of `type` has a member declared mutable (sema_const.cpp).
 bool has_mutable_member(Sema* s, QualType type, u32 depth);
 // A hash of function `fn` in instance `inst` that two instances with the same arguments share

@@ -3117,13 +3117,18 @@ int chosen_branch(BugWalk* w, const Node& n, u32* condition) {
     if (n.kind != NodeKind::Conditional && n.kind != NodeKind::If && n.kind != NodeKind::While && !logical) return -1;
     u32 at = n.first;
     if (n.kind == NodeKind::If && (n.reserved & 1) && at != 0) at = p->nodes.data[at].next;
-    if (at == 0 || p->nodes.data[at].kind == NodeKind::DeclStmt) return -1;
+    if (at == 0) return -1;
     *condition = at;
-    const Type type = value_type(w, at);
+    // ("if (const int k = 0)": what the variable is.)
+    const u32 var = p->nodes.data[at].kind == NodeKind::DeclStmt ? p->nodes.data[at].ref : 0;
+    if (p->nodes.data[at].kind == NodeKind::DeclStmt && (var == 0 || p->decls.data[var].kind != DeclKind::Var)) return -1;
+    const QualType declared = var != 0 ? decl_type(s, var, 0) : 0;
+    if (var != 0 && (declared == 0 || is_unresolved(s, declared) || !(qt_quals(canonical(s, declared)) & kQualConst))) return -1;
+    const Type type = var != 0 ? canonical_type(s, declared) : value_type(w, at);
     if (type.kind != TypeKind::Builtin || !(type.builtin == Builtin::Bool || builtin_is_integer(type.builtin))) return -1;
     Value value = {};
     Why why = Why::None;
-    if (!eval_node(s, at, w->t->env, &value, &why)) return -1;
+    if (var != 0 ? !named_constant_value(s, var, 0, &value, &why) : !eval_node(s, at, w->t->env, &value, &why)) return -1;
     return value.bits != 0;
 }
 
@@ -3573,8 +3578,10 @@ void check_vexing_parse(Sema* s, u32 decl) {
     u32 at = tok + 1;
     if (!tok_is(s, at, Tok::RParen)) {
         for (;;) {
-            // The name of a type, then "()" or "(n)".
+            // The name of a type, then "()" or "(n)". ("const U()" and "struct U()" can be no value.)
             const u32 first = at;
+            const Kw word = kw_at(s, at);
+            if (word == Kw::const_ || word == Kw::volatile_ || word == Kw::struct_ || word == Kw::class_ || word == Kw::union_ || word == Kw::enum_) return;
             while (at < end && (tok_is(s, at, Tok::Identifier) || tok_is(s, at, Tok::ColonColon))) ++at;
             if (at == first || !tok_is(s, at, Tok::LParen)) return;
             ++at;

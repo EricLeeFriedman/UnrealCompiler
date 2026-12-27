@@ -108,7 +108,7 @@ void ninja_log_load(NinjaLog* log, NinjaFile* file) {
         u32 count = (head.size - sizeof(out)) / 4;
         NinjaRecord record = {out.command, out.started, out.output_time, out.wall_ms, out.peak_mb, {log->deps.count, count}, out.has_deps != 0};
         u32* deps = log->deps.push_n(count);
-        std::memcpy(deps, bytes + sizeof(out), u64{count} * 4);
+        if (count != 0) std::memcpy(deps, bytes + sizeof(out), u64{count} * 4);
         good = out.output != 0 && out.output < nodes.count;
         for (u32 i = 0; i < count && good; ++i) {
             good = deps[i] < nodes.count;

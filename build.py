@@ -235,7 +235,7 @@ def compile_flags(tc, args, program):
         if tc.id != "cl":
             # A newer MSVC STL than the clang it is used with (as UE's own clang-cl builds allow).
             f += ["/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"]
-        f += ["/MTd", "/Od", "/Z7", "/RTC1"] if debug else ["/MT", "/O2", "/Ob2", "/DNDEBUG"] if release else \
+        f += ["/MTd", "/Od", "/Z7", "/RTC1"] if debug else ["/MT", "/O2", "/Ob2", "/Gw", "/DNDEBUG"] if release else \
              ["/MT", "/O2", "/Ob1", "/Z7", "/DNDEBUG"]
         if release and tc.id == "clang-cl":
             f += ["/clang:-O3"]

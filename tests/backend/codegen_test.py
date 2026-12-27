@@ -50,7 +50,10 @@ def main():
     for module in modules:
         name = os.path.basename(module)
         obj = os.path.join(work, name[:-3] + ".obj")
-        steps = [("the interpreter", [objrun, module]), ("compiling", [backend, "compile", module, "-o", obj]), ("the object", [objrun, obj])]
+        steps = [("the interpreter", [objrun, module]),
+                 ("compiling with /Gy and /Gw", [backend, "compile", "--function-sections", "--data-sections", module, "-o", obj]),
+                 ("the object with /Gy and /Gw", [objrun, obj]),
+                 ("compiling", [backend, "compile", module, "-o", obj]), ("the object", [objrun, obj])]
         with open(module, encoding="utf-8") as f:
             if f.readline().startswith("; not interpreted: "):
                 steps = steps[1:]

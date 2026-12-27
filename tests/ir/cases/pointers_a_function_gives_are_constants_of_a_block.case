@@ -1,0 +1,39 @@
+// "constexpr int* p = find(1);" in a function has the pointer its initializer gives while compiling: to a variable, a function, an
+// element of an array whose values are not known, a static variable of the block.
+constexpr bool compiling() { return __builtin_is_constant_evaluated(); }
+int number = 9;
+int row[4] = {1, 2, 3, 4};
+struct Pair { int a, b; };
+Pair pairs[3] = {{1, 2}, {3, 4}, {5, 6}};
+int one() { return 10; }
+int two() { return 20; }
+using Function = int (*)();
+constexpr int* find(int k) { return compiling() == (k == 1) ? &number : nullptr; }
+constexpr Function choose() { return compiling() ? one : two; }
+constexpr int* at(int k) { return compiling() ? row + k : row; }
+constexpr Pair* pair(int k) { return compiling() ? k + pairs : pairs; }
+constexpr int* first() { return row; }
+constexpr int* last() { return row + 4; }
+int run() {
+    int sum = 0;
+    constexpr int* a = find(1);
+    sum = sum * 3 + *a;
+    constexpr int* none = find(2);
+    sum = sum * 3 + (none == nullptr);
+    constexpr Function f = choose();
+    sum = sum * 3 + f();
+    static int kept = 4;
+    constexpr int* b = compiling() ? &kept : nullptr;
+    sum = sum * 3 + *b;
+    constexpr int* c = at(2);
+    sum = sum * 3 + c[0] + c[-1];
+    constexpr Pair* d = pair(1);
+    sum = sum * 3 + d->b + d[1].a;
+    constexpr int (*e)[4] = compiling() ? &row : nullptr;
+    sum = sum * 3 + (*e)[3];
+    constexpr long long apart = compiling() ? last() - first() : 0;
+    sum = sum * 3 + static_cast<int>(apart);
+    static constexpr Function g{choose()};
+    sum = sum * 3 + g();
+    return sum;
+}

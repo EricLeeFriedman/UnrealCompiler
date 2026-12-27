@@ -990,6 +990,7 @@ bool eval_char(Sema* s, u32 tok, Value* out) {
 // constexpr constructor). Its bits are no number: it is compared, copied and written as an address,
 // and nothing else.
 static bool variable_address(Eval* e, u32 node, Value* out);
+static bool opaque_array(Sema* s, u32 decl, u32 inst, Value* out, QualType* whole);
 
 bool function_address_value(const Sema* s, const Value& v) {
     if (v.object != 0 || v.bits == 0 || v.type == 0 || is_unresolved(s, v.type)) return false;
@@ -2164,6 +2165,11 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
                     // object the initializer makes, of the class it is deduced to.)
                     if ((type == 0 || is_unresolved(s, type)) && placeholder_object(e, decl, out, depth)) return true;
                 }
+                // (An array whose elements are not known, "Buffer + 2": the address of its first is.)
+                if (QualType whole = 0; d.kind == DeclKind::Var && e->cells != nullptr && opaque_array(s, decl, inst, out, &whole)) {
+                    out->type = type_pointer(s, canonical(s, canonical_type(s, whole).a));
+                    return true;
+                }
                 return fail(e, why == Why::None ? Why::Constant : why);
             }
             case DeclKind::UsingDecl: {
@@ -2955,7 +2961,11 @@ static bool opaque_array_name(Eval* e, u32 node, Value* out, QualType* whole) {
     u32 inst = 0;
     Eval probe = *e;
     if (!resolve_name(&probe, p->nodes.data[node], &decl, &inst)) return false;
-    decl = value_decl(s, decl);
+    return opaque_array(s, value_decl(s, decl), inst, out, whole);
+}
+
+// The same of variable `decl`, in instance `inst` of its class.
+static bool opaque_array(Sema* s, u32 decl, u32 inst, Value* out, QualType* whole) {
     if (!addressable_array_var(s, decl, inst)) return false;
     QualType type = decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type)) return false;
@@ -3630,6 +3640,43 @@ static bool compared_pointer(Eval* e, u32 node, Value* v, QualType* element, u32
     return *element == 0 || move_to_class(s, *element, v);
 }
 
+// "p + n", "n + p", "p - n" and "p - q" of pointers into one variable whose contents are not known, whose offsets are in bytes: moved by
+// the size of what they point to, within the variable.
+static bool opaque_binary(Eval* e, Tok op, Value a, Value b, Value* out) {
+    Sema* s = e->s;
+    if (a.object == 0) {
+        if (op != Tok::Plus) return fail(e, Why::Constant);
+        const Value number = a;
+        a = b;
+        b = number;
+    }
+    const Type to = a.type != 0 && !is_unresolved(s, a.type) ? canonical_type(s, a.type) : Type{};
+    const QualType whole = s->const_cells.data[(a.object & ~kValuePersist) - 1].type;
+    u64 each = 0;
+    u64 room = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if ((to.kind != TypeKind::Pointer && to.kind != TypeKind::Array) || is_unresolved(s, to.a) || !sema_size_align(s, to.a, &each, &align, &why) || each == 0 || whole == 0 ||
+        is_unresolved(s, whole) || !sema_size_align(s, whole, &room, &align, &why) || a.bits > room) {
+        return fail(e, Why::Constant);
+    }
+    if (b.object != 0) {
+        if (b.object != a.object || op != Tok::Minus || b.type == 0 || b.bits > room) return fail(e, Why::Constant);
+        const i64 apart = static_cast<i64>(a.bits) - static_cast<i64>(b.bits);
+        *out = make_value(static_cast<u64>(apart / static_cast<i64>(each)), 64, false);
+        return apart % static_cast<i64>(each) == 0 || fail(e, Why::Constant);
+    }
+    const i64 by = b.is_unsigned || b.width == 64 ? static_cast<i64>(b.bits) : value_signed(b);
+    const i64 most = static_cast<i64>(room / each);
+    if (by > most || by < -most) return fail(e, Why::Constant);
+    const i64 moved = static_cast<i64>(a.bits) + (op == Tok::Plus ? by : -by) * static_cast<i64>(each);
+    if (moved < 0 || moved > static_cast<i64>(room)) return fail(e, Why::Constant);
+    *out = a;
+    out->bits = static_cast<u64>(moved);
+    if (to.kind == TypeKind::Array) out->type = type_pointer(s, to.a);
+    return true;
+}
+
 // "a + b" and "a - b" and comparisons where a pointer to objects of a class is among them: an integer
 // moves it by whole objects, a difference counts objects, and it goes no further than the end.
 static bool class_pointer_binary(Eval* e, Tok op, u32 left, u32 right, Value a, Value b, Value* out, u32 depth) {
@@ -3656,6 +3703,10 @@ static bool class_pointer_binary(Eval* e, Tok op, u32 left, u32 right, Value a, 
             if (!move_to_class(s, down ? of_left : of_right, down ? &b : &a)) return fail(e, Why::Constant);
         }
         return pointer_binary(e, op, a, b, out);
+    }
+    if ((op == Tok::Plus || op == Tok::Minus) && !is_record_value(s, a) && !is_record_value(s, b) && !is_closure_value(s, a) && !is_closure_value(s, b) &&
+        opaque_variable_block(s, a.object != 0 ? a.object : b.object)) {
+        return opaque_binary(e, op, a, b, out);
     }
     QualType element = 0;
     u64 stride = a.object != 0 && !opaque_variable_block(s, a.object) ? pointed_stride(e, left, &element, nullptr, true, depth) : 0;
@@ -13119,7 +13170,8 @@ static bool variable_address(Eval* e, u32 node, Value* out) {
         }
         if (type == 0 || is_unresolved(s, type) || (own && (canonical(s, type) & kQualConst))) return false;
         TypeKind kind = canonical_type(s, type).kind;
-        if (kind == TypeKind::Array || kind == TypeKind::LValueRef || kind == TypeKind::RValueRef || kind == TypeKind::Function) return false;
+        const bool whole = kind == TypeKind::Array && member_count == 0 && e->cells != nullptr && e->cells->for_image;  // ("&Buffer")
+        if ((kind == TypeKind::Array && !whole) || kind == TypeKind::LValueRef || kind == TypeKind::RValueRef || kind == TypeKind::Function) return false;
         at = parameter ? given.object : persist_variable_block(s, decl, canonical(s, type) & ~kQualMask, nullptr, 0);
         if (at == 0 || !opaque_variable_block(s, at)) return false;
         offset = given.bits;
@@ -16171,7 +16223,9 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
     // (Or one of objects given nothing, "constexpr Part Parts[4];": each made by its default constructor.)
     const TypeKind of = kind == TypeKind::Array && !is_unresolved(s, innermost_element(s, record)) ? canonical_type(s, innermost_element(s, record)).kind : TypeKind::None;
     bool array = d.init != 0 ? kind == TypeKind::Array && (s->p->nodes.data[d.init].kind == NodeKind::InitList || s->p->nodes.data[d.init].kind == NodeKind::ParenInit) : of == TypeKind::Record;
-    if (kind != TypeKind::Record && kind != TypeKind::Vector && !array) return false;
+    // (Or a pointer that a function gives, "constexpr int* P = find(1);", or a pointer to a member: held as an object's only member would be.)
+    const bool alone = d.init != 0 && keep != nullptr && (kind == TypeKind::Pointer || kind == TypeKind::MemberPointer);
+    if (kind != TypeKind::Record && kind != TypeKind::Vector && !array && !alone) return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
     // (Room for a slot for each of its bytes, and for what making it takes besides: a TArray
@@ -16184,7 +16238,10 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
     Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
     e.named_at = d.tok;
     Value v = {};
-    bool ok = array ? aggregate_object(&e, record, d.init, d.init != 0 ? s->p->nodes.data[d.init].first : 0, &v, 1)
+    u32 item = d.init;
+    if (alone && s->p->nodes.data[item].kind == NodeKind::ParenInit) item = s->p->nodes.data[item].first;
+    bool ok = alone ? item != 0 && new_block(&e, record, 1, &v) && fill_slots(&e, record, v.object, 0, &item, false, 1) && item == 0
+              : array ? aggregate_object(&e, record, d.init, d.init != 0 ? s->p->nodes.data[d.init].first : 0, &v, 1)
                     : local_object(&e, record, d.init, &v, 1) && is_record_value(s, v) && (canonical(s, v.type) & ~kQualMask) == record;
     ok = ok && all_deleted(&e, v);
     u64 have = 0;

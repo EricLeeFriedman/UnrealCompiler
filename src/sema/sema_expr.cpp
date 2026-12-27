@@ -13397,14 +13397,15 @@ static QualType bare_type(Sema* s, QualType type, u32 depth) {
     if (depth > 8) return plain;
     if (c.kind == TypeKind::Array) return type_pointer(s, bare_type(s, c.a, depth + 1));
     if (c.kind == TypeKind::Pointer) return type_pointer(s, bare_type(s, c.a, depth + 1));
+    if (c.kind == TypeKind::MemberPointer) return type_member_pointer(s, bare_type(s, c.a, depth + 1), c.b);
     if (c.kind == TypeKind::Function) return type_without_noexcept(s, plain);
     return plain;
 }
 
 // Whether two pointers, or two pointers to members, may be compared: of one type but for qualifiers, or of a class and its base.
 static bool pointers_meet(Sema* s, QualType a, QualType b) {
-    const QualType one = bare_type(s, type_without_noexcept(s, a), 0);
-    const QualType two = bare_type(s, type_without_noexcept(s, b), 0);
+    const QualType one = bare_type(s, a, 0);
+    const QualType two = bare_type(s, b, 0);
     if (one == two) return true;
     const Type x = canonical_type(s, one);
     const Type y = canonical_type(s, two);
@@ -13412,7 +13413,7 @@ static bool pointers_meet(Sema* s, QualType a, QualType b) {
     const QualType left = x.kind == TypeKind::Pointer ? x.a : x.b;
     const QualType right = x.kind == TypeKind::Pointer ? y.a : y.b;
     if (x.kind == TypeKind::MemberPointer && canonical(s, x.a) != canonical(s, y.a)) return false;
-    if (canonical_type(s, left).kind == TypeKind::Function) return type_without_noexcept(s, left) == type_without_noexcept(s, right);
+    if (canonical_type(s, left).kind == TypeKind::Function) return false;
     const Type l = canonical_type(s, left);
     const Type r = canonical_type(s, right);
     if (l.kind != TypeKind::Record || r.kind != TypeKind::Record) return false;
@@ -27259,6 +27260,7 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, bool quiet, Arena*
     r.kind = Overload::Unknown;
     bool elements = false;
     bool array = false;
+    bool read_as = false;  // "R(x)" of a reference type R and an object x: where no constructor makes an object of x, it is read as one
     u32 init = n.kind == NodeKind::New ? 0 : node;
     if (n.kind == NodeKind::New) {
         // The pointee, with what follows the type: "(a, b)", "{a, b}" or nothing.
@@ -27281,9 +27283,11 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, bool quiet, Arena*
         if (only != 0 && p->nodes.data[only].next == 0 && p->nodes.data[only].kind != NodeKind::InitList) {
             Expr inner = type_expr(t, only, 0);
             if (inner.type != 0 && inner.category == kPrvalue && (canonical(s, inner.type) & ~kQualMask) == (type & ~kQualMask)) return Str{};
+            read_as = made.category != kPrvalue && inner.category != kPrvalue;
         }
         r = constructor_for(t, type, node, false, 0);
     }
+    if (read_as && r.surely_none) return Str{};
     // (Not "new T[2]{a, b}", whose braces are the elements'.)
     if (!elements) report_no_constructor(s, t, n.tok, r);
     if (r.kind == Overload::None) return Str{};

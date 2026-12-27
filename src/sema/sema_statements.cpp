@@ -3715,8 +3715,28 @@ void check_statement_mistakes(Sema* s, u32 decl) {
     }
 }
 
+// Whether something under `node` divides by what may be a constant zero, or shifts by 32 or more: all that an "if constexpr" is
+// looked into for. Asking its condition again costs more than all the other warnings of an instance together.
+static bool may_be_wrong_arithmetic(BugWalk* w, u32 node, u32 depth) {
+    const Parser* p = w->s->p;
+    if (node == 0 || depth > 200) return false;
+    const Node& n = p->nodes.data[node];
+    if ((n.kind == NodeKind::Binary || n.kind == NodeKind::Assign) && n.last != 0) {
+        const Tok op = static_cast<Tok>(n.op);
+        const bool divides = op == Tok::Slash || op == Tok::Percent || op == Tok::SlashEqual || op == Tok::PercentEqual;
+        const bool shifts = op == Tok::LessLess || op == Tok::GreaterGreater || op == Tok::LessLessEqual || op == Tok::GreaterGreaterEqual;
+        u64 value = 0;
+        const bool literal = (divides || shifts) && integer_literal(w, n.last, &value);
+        if ((divides && (literal ? value == 0 : p->nodes.data[unparenthesized(p, n.last)].kind == NodeKind::Name)) || (shifts && literal && value >= 32)) return true;
+    }
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (may_be_wrong_arithmetic(w, child, depth + 1)) return true;
+    }
+    return false;
+}
+
 // The checks clang makes anew in an instance, and of an initializer no function holds, over the nodes under `node`. Of an "if constexpr"
-// only what it takes is looked into, and nothing where that is not told.
+// only what it takes is looked into, for a division or shift that may be wrong.
 static void instance_walk(BugWalk* w, u32 node, u32 depth) {
     const Parser* p = w->s->p;
     if (node == 0 || depth > 200) return;
@@ -3724,7 +3744,10 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
     switch (n.kind) {
         case NodeKind::Type: case NodeKind::Sizeof: case NodeKind::Noexcept: case NodeKind::Lambda: case NodeKind::Requires: return;
         case NodeKind::If: {
-            if (n.op != 0) break;
+            if (n.op != 0) {
+                if (!may_be_wrong_arithmetic(w, node, 0)) return;
+                break;
+            }
             u32 condition = n.first;
             if (n.reserved & 1) condition = p->nodes.data[condition].next;
             check_null_dereference(w, condition);

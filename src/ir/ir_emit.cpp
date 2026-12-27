@@ -32687,8 +32687,8 @@ static void put_needed_features(Emit* e) {
     if (e->why != nullptr || e->features == 0 || e->features_at == 0) return;
     u64 mark = arena_pos(e->scratch);
     putf(e->scratch, " \"target-features\"=\"%s", kBuildFeatures);
-    const char* names[] = {"+sha", "+aes", "+pclmul", "+f16c", "+avx", "+avx2", "+fma", "+bmi", "+bmi2", "+lzcnt", "+xsave", "+rdrnd", "+rdseed"};
-    for (u32 i = 0; i < 13; ++i) {
+    const char* names[] = {"+sha", "+aes", "+pclmul", "+f16c", "+avx", "+avx2", "+fma", "+bmi", "+bmi2", "+lzcnt", "+xsave", "+rdrnd", "+rdseed", "+vaes"};
+    for (u32 i = 0; i < 14; ++i) {
         if (e->features & (1u << i)) putf(e->scratch, ",%s", names[i]);
     }
     put(e->scratch, str_lit("\""));

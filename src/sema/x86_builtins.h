@@ -30,6 +30,7 @@ enum : u16 {
     kX86Xsave = 1 << 10,
     kX86Rdrnd = 1 << 11,
     kX86Rdseed = 1 << 12,
+    kX86Vaes = 1 << 13,
 };
 
 // How one is written: most are the call alone.

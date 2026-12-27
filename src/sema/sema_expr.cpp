@@ -522,8 +522,19 @@ bool defines(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
     return same_function(s, fn, other, inst, type);
 }
 
-// Whether function `other` declares `fn` of `inst` again, with a body or not.
+bool same_function_in(Sema* s, u32 fn, u32 other, u32 inst, QualType* type);
+
+// Whether function `other` declares `fn` of `inst` again, with a body or not. (Only weighed, as for a call: what `other` declares
+// with `fn`'s arguments, and what its body returns for them, the program does not instantiate. "get(tuple<T...>&)" with a
+// "decltype(auto) get(variant<T...>&)" beside it: no variant of tuple's references.)
 bool same_function(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
+    ++s->deducing;
+    const bool same = same_function_in(s, fn, other, inst, type);
+    --s->deducing;
+    return same;
+}
+
+bool same_function_in(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
     const Parser* p = s->p;
     if (other == 0 || other == fn || p->decls.data[other].kind != DeclKind::Function) return false;
     // Templates that differ in their template parameters are different templates, though their

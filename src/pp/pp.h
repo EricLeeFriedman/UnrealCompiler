@@ -232,6 +232,17 @@ struct PpMacro {
 };
 UC_ASSERT_PLAIN_DATA(PpMacro);
 
+// What a "#line" says of the locations from `from` on. A file's earlier ones stay: a place is asked
+// about after the whole file has been read ("__builtin_LINE()" as it is compiled).
+struct PpLineMark {
+    u32 from;    // the location of its "#"
+    i32 delta;   // added to the line of the text
+    Str name;    // empty: the file's own
+    u32 system;  // a marker with flag 3: what follows it is from a system header
+    const PpLineMark* before;  // the one written before it, or null
+};
+UC_ASSERT_PLAIN_DATA(PpLineMark);
+
 // A file as this translation unit sees it.
 struct PpTuFile {
     u32 file;        // PpSession::files index; 0 = the predefines
@@ -241,10 +252,7 @@ struct PpTuFile {
     u32 system;      // found in a system directory, or included from such a file: its warnings are not shown
     Str name;        // as __FILE__ gives it: how the file was first named
     Str dir_name;    // `name` without its last component
-    u32 line_from;   // #line: locations at or after this one use the two fields below
-    i32 line_delta;
-    Str line_name;   // empty: `name`
-    u32 line_system;  // that line was a marker with flag 3: what follows it is from a system header
+    const PpLineMark* line;  // the last "#line" read in it, or null
 };
 UC_ASSERT_PLAIN_DATA(PpTuFile);
 

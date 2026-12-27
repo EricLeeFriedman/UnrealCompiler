@@ -29255,15 +29255,15 @@ bool coroutine_await(Typer* t, const Coroutine& co, Expr operand, u32 how, CoAwa
         if (!co_member_call(s, function, self, transform, 0, &operand, 1, &out->transform, &value)) return false;
         out->transformed = value;
     }
-    // (A member operator co_await of what that gives.)
-    if (canonical_type(s, value.type).kind == TypeKind::Record) {
-        const Type vc = canonical_type(s, value.type);
-        u32 found = 0;
-        u32 found_inst = 0;
-        Why why = Why::None;
-        if (lookup_in_class(s, vc.a, vc.d, kNameOperatorCoAwait, &found, &found_inst, &why, 0) == Found::Yes) {
-            if (!co_member_call(s, function, value, Str{}, kNameOperatorCoAwait, nullptr, 0, &out->operator_co_await, &value)) return false;
-        }
+    // (operator co_await of what that gives: its member, or a function found where the await is written or by its class's namespaces.)
+    const OverloadResult awaited = resolve_operator(s, function, kNameOperatorCoAwait, &value, 1, false);
+    if (awaited.kind != Overload::Chosen && awaited.kind != Overload::None) return false;
+    if (awaited.kind == Overload::Chosen) {
+        if (awaited.decl == 0 || awaited.value.type == 0 || is_unresolved(s, awaited.value.type)) return false;
+        out->operator_co_await.fn = awaited.decl;
+        out->operator_co_await.inst = awaited.inst;
+        value = awaited.value;
+        want_body(s, awaited.decl, awaited.inst);
     }
     out->awaiter = value;
     if (canonical_type(s, value.type).kind != TypeKind::Record) return false;

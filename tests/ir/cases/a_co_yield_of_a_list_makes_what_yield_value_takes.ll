@@ -1,20 +1,50 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
+define private void @"?count@@YA?AUGen@@H@Z.__await_suspend_wrapper__0"(ptr %coro.awaiter, ptr %coro.frame) alwaysinline {
+L0:
+  %m0 = alloca [8 x i8], align 8
+  %m1 = alloca [8 x i8], align 8
+  %t0 = call i64 @"?from_address@?$coroutine_handle@X@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
+  store i64 %t0, ptr %m0, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %m0, i64 8, i1 false)
+  %t1 = load i64, ptr %m1, align 8
+  call void @"?await_suspend@suspend_always@std@@QEBAXU?$coroutine_handle@X@2@@Z"(ptr %coro.awaiter, i64 %t1)
+  ret void
+}
+
+define private void @"?count@@YA?AUGen@@H@Z.__await_suspend_wrapper__1"(ptr %coro.awaiter, ptr %coro.frame) alwaysinline {
+L0:
+  %m0 = alloca [8 x i8], align 8
+  %m1 = alloca [8 x i8], align 8
+  %t0 = call i64 @"?from_address@?$coroutine_handle@X@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
+  store i64 %t0, ptr %m0, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %m0, i64 8, i1 false)
+  %t1 = load i64, ptr %m1, align 8
+  call void @"?await_suspend@suspend_always@std@@QEBAXU?$coroutine_handle@X@2@@Z"(ptr %coro.awaiter, i64 %t1)
+  ret void
+}
+
+define private void @"?count@@YA?AUGen@@H@Z.__await_suspend_wrapper__2"(ptr %coro.awaiter, ptr %coro.frame) alwaysinline {
+L0:
+  %m0 = alloca [8 x i8], align 8
+  %m1 = alloca [8 x i8], align 8
+  %t0 = call i64 @"?from_address@?$coroutine_handle@X@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
+  store i64 %t0, ptr %m0, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %m0, i64 8, i1 false)
+  %t1 = load i64, ptr %m1, align 8
+  call void @"?await_suspend@suspend_always@std@@QEBAXU?$coroutine_handle@X@2@@Z"(ptr %coro.awaiter, i64 %t1)
+  ret void
+}
+
 define dso_local i64 @"?count@@YA?AUGen@@H@Z"(i32 %a0) presplitcoroutine {
 L0:
   %m0 = alloca [8 x i8], align 8
   %m1 = alloca [4 x i8], align 4
   %m2 = alloca [1 x i8], align 1
-  %m3 = alloca [8 x i8], align 8
-  %m4 = alloca [8 x i8], align 8
+  %m3 = alloca [1 x i8], align 1
+  %m4 = alloca [8 x i8], align 4
   %m5 = alloca [1 x i8], align 1
-  %m6 = alloca [8 x i8], align 4
-  %m7 = alloca [8 x i8], align 8
-  %m8 = alloca [8 x i8], align 8
-  %m9 = alloca [1 x i8], align 1
-  %m10 = alloca [8 x i8], align 8
-  %m11 = alloca [8 x i8], align 8
   %v77 = alloca i32, align 4
   %v79 = alloca i32, align 4
   store i32 %a0, ptr %v77, align 4
@@ -35,13 +65,9 @@ L5:
   br i1 %t0, label %L7, label %L6
 L6:
   %t1 = call token @llvm.coro.save(ptr null)
-  %t2 = call i64 @"?from_address@?$coroutine_handle@X@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
-  store i64 %t2, ptr %m3, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m4, ptr align 8 %m3, i64 8, i1 false)
-  %t3 = load i64, ptr %m4, align 8
-  call void @"?await_suspend@suspend_always@std@@QEBAXU?$coroutine_handle@X@2@@Z"(ptr %m2, i64 %t3)
-  %t4 = call i8 @llvm.coro.suspend(token %t1, i1 false)
-  switch i8 %t4, label %L3 [
+  call void @llvm.coro.await.suspend.void(ptr %m2, ptr %coro.frame, ptr @"?count@@YA?AUGen@@H@Z.__await_suspend_wrapper__0") nounwind
+  %t2 = call i8 @llvm.coro.suspend(token %t1, i1 false)
+  switch i8 %t2, label %L3 [
     i8 0, label %L7
     i8 1, label %L8
   ]
@@ -52,81 +78,73 @@ L7:
   store i32 0, ptr %v79, align 4
   br label %L9
 L9:
-  %t5 = load i32, ptr %v79, align 4
-  %t6 = load i32, ptr %v77, align 4
-  %t7 = icmp slt i32 %t5, %t6
-  br i1 %t7, label %L10, label %L12
+  %t3 = load i32, ptr %v79, align 4
+  %t4 = load i32, ptr %v77, align 4
+  %t5 = icmp slt i32 %t3, %t4
+  br i1 %t5, label %L10, label %L12
 L10:
-  call void @llvm.memset.p0.i64(ptr align 4 %m6, i8 0, i64 8, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 4 %m4, i8 0, i64 8, i1 false)
+  %t6 = load i32, ptr %v79, align 4
+  store i32 %t6, ptr %m4, align 4
+  %t7 = getelementptr inbounds i8, ptr %m4, i64 4
   %t8 = load i32, ptr %v79, align 4
-  store i32 %t8, ptr %m6, align 4
-  %t9 = getelementptr inbounds i8, ptr %m6, i64 4
-  %t10 = load i32, ptr %v79, align 4
-  %t11 = add nsw i32 %t10, 1
-  store i32 %t11, ptr %t9, align 4
-  call void @"?yield_value@promise_type@Gen@@QEAA?AUsuspend_always@std@@AEBUPair@@@Z"(ptr %m1, ptr sret([1 x i8]) align 1 %m5, ptr %m6)
-  %t12 = call zeroext i1 @"?await_ready@suspend_always@std@@QEBA_NXZ"(ptr %m5)
-  br i1 %t12, label %L14, label %L13
+  %t9 = add nsw i32 %t8, 1
+  store i32 %t9, ptr %t7, align 4
+  call void @"?yield_value@promise_type@Gen@@QEAA?AUsuspend_always@std@@AEBUPair@@@Z"(ptr %m1, ptr sret([1 x i8]) align 1 %m3, ptr %m4)
+  %t10 = call zeroext i1 @"?await_ready@suspend_always@std@@QEBA_NXZ"(ptr %m3)
+  br i1 %t10, label %L14, label %L13
 L13:
-  %t13 = call token @llvm.coro.save(ptr null)
-  %t14 = call i64 @"?from_address@?$coroutine_handle@X@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
-  store i64 %t14, ptr %m7, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m8, ptr align 8 %m7, i64 8, i1 false)
-  %t15 = load i64, ptr %m8, align 8
-  call void @"?await_suspend@suspend_always@std@@QEBAXU?$coroutine_handle@X@2@@Z"(ptr %m5, i64 %t15)
-  %t16 = call i8 @llvm.coro.suspend(token %t13, i1 false)
-  switch i8 %t16, label %L3 [
+  %t11 = call token @llvm.coro.save(ptr null)
+  call void @llvm.coro.await.suspend.void(ptr %m3, ptr %coro.frame, ptr @"?count@@YA?AUGen@@H@Z.__await_suspend_wrapper__1") nounwind
+  %t12 = call i8 @llvm.coro.suspend(token %t11, i1 false)
+  switch i8 %t12, label %L3 [
     i8 0, label %L14
     i8 1, label %L15
   ]
 L15:
   br label %L2
 L14:
-  call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m5)
+  call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m3)
   br label %L11
 L11:
-  %t17 = load i32, ptr %v79, align 4
-  %t18 = add nsw i32 %t17, 1
-  store i32 %t18, ptr %v79, align 4
+  %t13 = load i32, ptr %v79, align 4
+  %t14 = add nsw i32 %t13, 1
+  store i32 %t14, ptr %v79, align 4
   br label %L9
 L12:
   call void @"?return_void@promise_type@Gen@@QEAAXXZ"(ptr %m1)
   br label %L1
 L1:
-  call void @"?final_suspend@promise_type@Gen@@QEAA?AUsuspend_always@std@@XZ"(ptr %m1, ptr sret([1 x i8]) align 1 %m9)
-  %t19 = call zeroext i1 @"?await_ready@suspend_always@std@@QEBA_NXZ"(ptr %m9)
-  br i1 %t19, label %L17, label %L16
+  call void @"?final_suspend@promise_type@Gen@@QEAA?AUsuspend_always@std@@XZ"(ptr %m1, ptr sret([1 x i8]) align 1 %m5)
+  %t15 = call zeroext i1 @"?await_ready@suspend_always@std@@QEBA_NXZ"(ptr %m5)
+  br i1 %t15, label %L17, label %L16
 L16:
-  %t20 = call token @llvm.coro.save(ptr null)
-  %t21 = call i64 @"?from_address@?$coroutine_handle@X@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
-  store i64 %t21, ptr %m10, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m11, ptr align 8 %m10, i64 8, i1 false)
-  %t22 = load i64, ptr %m11, align 8
-  call void @"?await_suspend@suspend_always@std@@QEBAXU?$coroutine_handle@X@2@@Z"(ptr %m9, i64 %t22)
-  %t23 = call i8 @llvm.coro.suspend(token %t20, i1 true)
-  switch i8 %t23, label %L3 [
+  %t16 = call token @llvm.coro.save(ptr null)
+  call void @llvm.coro.await.suspend.void(ptr %m5, ptr %coro.frame, ptr @"?count@@YA?AUGen@@H@Z.__await_suspend_wrapper__2") nounwind
+  %t17 = call i8 @llvm.coro.suspend(token %t16, i1 true)
+  switch i8 %t17, label %L3 [
     i8 0, label %L17
     i8 1, label %L18
   ]
 L18:
   br label %L2
 L17:
-  call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m9)
+  call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m5)
   br label %L2
 L2:
-  %t24 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %t25 = icmp ne ptr %t24, null
-  br i1 %t25, label %L19, label %L20
+  %t18 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t19 = icmp ne ptr %t18, null
+  br i1 %t19, label %L19, label %L20
 L19:
-  %t26 = call i64 @llvm.coro.size.i64()
-  call void @"??3@YAXPEAX_K@Z"(ptr %t24, i64 %t26)
+  %t20 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t18, i64 %t20)
   br label %L20
 L20:
   br label %L3
 L3:
   %coro.end = call i1 @llvm.coro.end(ptr null, i1 false, token none)
-  %t27 = load i64, ptr %m0, align 8
-  ret i64 %t27
+  %t21 = load i64, ptr %m0, align 8
+  ret i64 %t21
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {
@@ -343,6 +361,8 @@ declare i8 @llvm.coro.suspend(token, i1)
 declare ptr @llvm.coro.free(token, ptr nocapture readonly)
 
 declare i1 @llvm.coro.end(ptr, i1, token)
+
+declare void @llvm.coro.await.suspend.void(ptr, ptr, ptr)
 
 declare void @llvm.coro.resume(ptr)
 

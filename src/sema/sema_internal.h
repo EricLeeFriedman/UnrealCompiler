@@ -1234,7 +1234,7 @@ enum : u8 {
 struct CoAwait {
     CoCall transform;         // promise.await_transform(x) or promise.yield_value(x), or 0
     Expr transformed;         //   what it gives
-    CoCall operator_co_await; // a member "operator co_await" of that, or 0
+    CoCall operator_co_await; // "operator co_await" of that, a member or not, or 0
     Expr awaiter;             // the awaiter, as it is made: a prvalue is a temporary
     CoCall ready;
     CoCall suspend;

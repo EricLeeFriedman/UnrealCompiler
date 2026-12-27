@@ -8310,7 +8310,8 @@ static bool c_never_converts(Typer* t, QualType type, u32 value_node) {
     const Expr value = type_expr(t, value_node, 0);
     if (value.type == 0 || is_unresolved(s, value.type)) return false;
     const Type from = canonical_type(s, value.type);
-    if (from.kind == TypeKind::Builtin && from.builtin == Builtin::Void) return true;
+    // ("void" of a call: of "({ ... })" the type is not told well enough.)
+    if (from.kind == TypeKind::Builtin && from.builtin == Builtin::Void) return given.kind == NodeKind::Call;
     if (to.kind == TypeKind::Record) return from.kind != TypeKind::Record || to.a != from.a || to.d != from.d;
     return from.kind == TypeKind::Record;
 }
@@ -13288,7 +13289,9 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         // using-declaration in the block brings in are not among the candidates of a call written so. Nor for a name in no
         // scope that begins with an underscore, "__builtin_ia32_rdpmc(a)": the compiler may provide it.)
         const bool may_be_provided = by_arguments != 0 && by_arguments < kNameSpecial && ident_text(s, by_arguments).data[0] == '_';
-        if (!may_be_provided && r.why == kWhyNoCandidate && !p->lang_c && callee.kind != NodeKind::Paren && !t->judging && !t->in_template && (s->unevaluated == 0 || (t->body_inst == 0 && t->auto_count == 0 && t->auto_pack == 0)) && instance_plain &&
+        // (Nor where a declaration that could not be parsed may be what declares it.)
+        const bool lost = by_arguments != 0 && p->error_count != 0;
+        if (!lost && !may_be_provided && r.why == kWhyNoCandidate && !p->lang_c && callee.kind != NodeKind::Paren && !t->judging && !t->in_template && (s->unevaluated == 0 || (t->body_inst == 0 && t->auto_count == 0 && t->auto_pack == 0)) && instance_plain &&
             (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0)) && set_n == 0 && templates_n == 0 && (!any_list || !list_unsure) && !written_dependent) {
             // (Lists: only where no candidate is a template, which deduction from a list may leave out.)
             sema_report(s, target->tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
@@ -33930,7 +33933,7 @@ static void check_return_values(Sema* s, Typer* t, QualType type, u32 node, bool
 
 // In C, the expressions a function body has as statements: an expression statement, a condition, a "return" operand, typed
 // as an expression in a body is, so that the errors found in them are found here (a name that is declared nowhere).
-static void type_c_statements(Sema* s, Typer* t, u32 node, u32 depth, bool returns_value) {
+static void type_c_statements(Sema* s, Typer* t, u32 node, u32 depth, bool returns_value, QualType function) {
     const Parser* p = s->p;
     for (; node != 0; node = p->nodes.data[node].next) {
         const Node& n = p->nodes.data[node];
@@ -33938,19 +33941,112 @@ static void type_c_statements(Sema* s, Typer* t, u32 node, u32 depth, bool retur
             case NodeKind::Return:
                 if (n.first != 0) {
                     type_expr(t, n.first, 0);
+                    const Type f = function != 0 && !is_unresolved(s, function) ? canonical_type(s, function) : Type{};
+                    if (f.kind == TypeKind::Function && c_never_converts(t, f.a, n.first)) sema_report(s, p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
                 } else if (returns_value && (s->options.warnings & kWarnReturnType)) {
                     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ReturnWithoutValue);
                 }
                 continue;
             case NodeKind::Body: case NodeKind::Compound: case NodeKind::If: case NodeKind::Switch: case NodeKind::While: case NodeKind::Do:
             case NodeKind::For: case NodeKind::Label: case NodeKind::Case: case NodeKind::Default:
-                if (depth < 100) type_c_statements(s, t, n.first, depth + 1, returns_value);
+                if (depth < 100) type_c_statements(s, t, n.first, depth + 1, returns_value, function);
                 break;
             default:
                 if (n.kind >= NodeKind::Number && n.kind < NodeKind::Type && n.kind != NodeKind::Lambda && n.kind != NodeKind::StmtExpr) type_expr(t, node, 0);
                 continue;
         }
     }
+}
+
+// Whether the expression at `node` of C is a structure or gives nothing: no number and no pointer.
+static bool c_no_scalar(Typer* t, u32 node) {
+    Sema* s = t->s;
+    const Expr e = type_expr(t, node, 0);
+    if (e.type == 0 || is_unresolved(s, e.type)) return false;
+    const Type c = canonical_type(s, e.type);
+    if (c.kind == TypeKind::Record) return true;
+    return c.kind == TypeKind::Builtin && c.builtin == Builtin::Void && s->p->nodes.data[node].kind == NodeKind::Call;
+}
+
+// The type of the parameters a call of `callee` is given, where C says how many: a prototype's.
+static bool c_prototype(Typer* t, u32 callee, Type* function) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    u32 name = callee;
+    while (name != 0 && p->nodes.data[name].kind == NodeKind::Paren) name = p->nodes.data[name].first;
+    // (A reserved name may be a builtin, which takes what it takes.)
+    if (name != 0 && p->nodes.data[name].kind == NodeKind::Name && tok_at(s, p->nodes.data[name].tok).kind == Tok::Identifier) {
+        const Str spelled = ident_text(s, tok_at(s, p->nodes.data[name].tok).ident);
+        if (spelled.len == 0 || spelled.data[0] == '_') return false;
+    }
+    const Expr e = type_expr(t, callee, 0);
+    if (e.type == 0 || is_unresolved(s, e.type)) return false;
+    Type c = canonical_type(s, e.type);
+    if (c.kind == TypeKind::Pointer) c = canonical_type(s, c.a);
+    if (c.kind != TypeKind::Function || (c.flags & kTypeNoProto)) return false;
+    *function = c;
+    return true;
+}
+
+// The rules of C that no other walk asks of an expression: how many arguments a call gives and whether a structure is one of
+// them where a number is taken, and no structure or "void" where a number or a pointer is needed.
+static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 120) return;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Sizeof: case NodeKind::Type: case NodeKind::Lambda: return;
+        case NodeKind::DeclStmt:
+            for (u32 d = n.ref; d < n.extra && d < p->decls.count; ++d) {
+                if (p->decls.data[d].kind == DeclKind::Var) check_c_expression(s, t, p->decls.data[d].init, depth + 1);
+            }
+            return;
+        case NodeKind::Call: {
+            Type function = {};
+            if (n.first == 0 || !c_prototype(t, n.first, &function)) break;
+            u32 count = 0;
+            for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next, ++count) {
+                if (count < function.c && c_never_converts(t, s->type_lists.data[function.b + count], arg)) {
+                    sema_report(s, p->nodes.data[arg].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+                }
+            }
+            if (count < function.c || (count > function.c && !(function.flags & kTypeVariadic))) {
+                sema_report(s, p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
+            }
+            break;
+        }
+        case NodeKind::Unary: {
+            const Tok op = static_cast<Tok>(n.op);
+            if ((op == Tok::Minus || op == Tok::Plus || op == Tok::Tilde || op == Tok::Exclaim || op == Tok::PlusPlus || op == Tok::MinusMinus) && c_no_scalar(t, n.first)) {
+                sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+            }
+            break;
+        }
+        case NodeKind::Postfix:
+            if (c_no_scalar(t, n.first)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+            break;
+        case NodeKind::Binary:
+        case NodeKind::Assign: {
+            const Tok op = static_cast<Tok>(n.op);
+            if (op == Tok::Comma || op == Tok::Equal || n.first == 0) break;
+            const u32 right = p->nodes.data[n.first].next;
+            if (right != 0 && (c_no_scalar(t, n.first) || c_no_scalar(t, right))) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+            break;
+        }
+        case NodeKind::Conditional:
+            if (c_no_scalar(t, n.first)) sema_report(s, p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::NotACondition);
+            break;
+        case NodeKind::If: case NodeKind::While: case NodeKind::Switch: case NodeKind::Do: case NodeKind::For: {
+            u32 condition = n.first;
+            if ((n.kind == NodeKind::Do || n.kind == NodeKind::For) && condition != 0) condition = p->nodes.data[condition].next;
+            if (condition != 0 && p->nodes.data[condition].kind >= NodeKind::Number && p->nodes.data[condition].kind < NodeKind::Type && c_no_scalar(t, condition)) {
+                sema_report(s, p->nodes.data[condition].tok, DiagSeverity::Error, DiagCode::NotACondition);
+            }
+            break;
+        }
+        default: break;
+    }
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) check_c_expression(s, t, child, depth + 1);
 }
 
 static void check_c_function_bodies(Sema* s, u32 decl) {
@@ -33968,7 +34064,8 @@ static void check_c_function_bodies(Sema* s, u32 decl) {
             returns_value = r.kind == TypeKind::Pointer || (r.kind == TypeKind::Builtin && r.builtin != Builtin::Void);
         }
     }
-    type_c_statements(s, &t, d.init, 0, returns_value);
+    type_c_statements(s, &t, d.init, 0, returns_value, ft);
+    check_c_expression(s, &t, d.init, 0);
 }
 
 // Whether the token before a name lets that name be a type: punctuation other than a pointer's or a
@@ -35774,6 +35871,15 @@ static bool calls_constexpr(Sema* s, u32 node, u32 depth) {
     return calls;
 }
 
+// Whether `decl` is a parameter, or a variable of a block that is neither static nor extern.
+static bool automatic_variable(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind == DeclKind::Param) return true;
+    const ScopeKind home = p->scopes.data[d.scope].kind;
+    return d.kind == DeclKind::Var && home != ScopeKind::Namespace && home != ScopeKind::Class && !has_specifier(s, decl, Kw::static_) && !has_specifier(s, decl, Kw::extern_);
+}
+
 // Whether the value of the expression at `node` of C is certainly no constant: it calls a function, or reads a variable that
 // is not const. (What is under "&" or "sizeof" is not read, and what may not be reached is not looked at.)
 static u32 c_reads_or_calls(Sema* s, u32 node, u32 depth) {
@@ -35788,6 +35894,7 @@ static u32 c_reads_or_calls(Sema* s, u32 node, u32 depth) {
             const QualType type = decl_type(s, n.ref, 0);
             if (type == 0 || is_unresolved(s, type) || (qt_quals(canonical(s, type)) & kQualConst) || has_specifier(s, n.ref, Kw::constexpr_)) return 0;
             const TypeKind kind = canonical_type(s, type).kind;
+            if (kind == TypeKind::Array) return automatic_variable(s, n.ref) ? node : 0;
             return kind == TypeKind::Builtin || kind == TypeKind::Pointer || kind == TypeKind::Enum || kind == TypeKind::Record ? node : 0;
         }
         case NodeKind::Call: {
@@ -35798,7 +35905,13 @@ static u32 c_reads_or_calls(Sema* s, u32 node, u32 depth) {
             u32 near = 0;
             return name.len != 0 && name.data[0] != '_' && !pp_in_system_header(p->pp, p->toks.data[p->decls.data[callee.ref].tok].loc, &near) ? node : 0;
         }
-        case NodeKind::Unary: return static_cast<Tok>(n.op) != Tok::Amp ? c_reads_or_calls(s, n.first, depth + 1) : 0;
+        case NodeKind::Unary: {
+            if (static_cast<Tok>(n.op) != Tok::Amp) return c_reads_or_calls(s, n.first, depth + 1);
+            // ("&local" and "&local.m" are no addresses known before the program runs.)
+            u32 at = n.first;
+            while (at != 0 && (p->nodes.data[at].kind == NodeKind::Paren || (p->nodes.data[at].kind == NodeKind::Member && p->nodes.data[at].op == static_cast<u16>(Tok::Period)))) at = p->nodes.data[at].first;
+            return at != 0 && p->nodes.data[at].kind == NodeKind::Name && p->nodes.data[at].ref != 0 && automatic_variable(s, p->nodes.data[at].ref) ? node : 0;
+        }
         case NodeKind::CStyleCast: return n.first != 0 ? c_reads_or_calls(s, p->nodes.data[n.first].next, depth + 1) : 0;
         case NodeKind::Binary:
             if (n.op == static_cast<u16>(Tok::AmpAmp) || n.op == static_cast<u16>(Tok::PipePipe) || n.op == static_cast<u16>(Tok::Comma)) return c_reads_or_calls(s, n.first, depth + 1);

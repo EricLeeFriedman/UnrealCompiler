@@ -5029,6 +5029,43 @@ static Normalized normalized_begin(Sema* s) {
     return out;
 }
 
+// Whether atom `at` of `from` is "(P || ...)" or "(... || P)": where the tokens of P are among its own. (One of "&&" is taken apart
+// as a conjunction is.)
+static bool repeated_by_fold(Sema* s, const Normalized* from, u32 at, u32* begin, u32* end) {
+    const u32* toks = from->toks + from->starts[at];
+    const u32 n = from->counts[at];
+    if (n < 3) return false;
+    const bool right = tok_is(s, toks[n - 1], Tok::Ellipsis) && tok_is(s, toks[n - 2], Tok::PipePipe);
+    const bool left = tok_is(s, toks[0], Tok::Ellipsis) && tok_is(s, toks[1], Tok::PipePipe);
+    *begin = left ? 2 : 0;
+    *end = right ? n - 2 : n;
+    if (right == left) return false;
+    Temp temp = temp_begin(&s->scratch);
+    const u32* levels = bracket_levels(s, toks, n);
+    bool alone = levels != nullptr;
+    for (u32 i = *begin; i < *end && alone; ++i) alone = levels[i] != 0 || !tok_is(s, toks[i], Tok::PipePipe);
+    temp_end(temp);
+    return alone;
+}
+
+static int subsumes(Sema* s, const Normalized* a, const Normalized* b, u32* steps);
+
+// Whether atom `j` of `a` and atom `i` of `b` are folds by "||" and what the first repeats subsumes what the second does, as it is from
+// C++26 on. -1 if that is not told.
+static int fold_subsumes(Sema* s, const Normalized* a, u32 j, const Normalized* b, u32 i, u32* steps) {
+    u32 begins[2] = {};
+    u32 ends[2] = {};
+    if (!repeated_by_fold(s, a, j, &begins[0], &ends[0]) || !repeated_by_fold(s, b, i, &begins[1], &ends[1])) return 0;
+    Temp temp = temp_begin(&s->scratch);
+    Normalized x = normalized_begin(s);
+    Normalized y = normalized_begin(s);
+    append_normalized(s, a, j, begins[0], ends[0], &x);
+    append_normalized(s, b, i, begins[1], ends[1], &y);
+    const int one = x.failed || y.failed ? -1 : subsumes(s, &x, &y, steps);
+    temp_end(temp);
+    return one;
+}
+
 // Whether the constraint `a` subsumes `b`, [temp.constr.order]: whichever operand holds of each disjunction in `a`, every atom of `b` is
 // one of `a`'s, or is a disjunction with an operand of which that is so. -1 if that takes more than `*steps`, or a part is not read.
 static int subsumes(Sema* s, const Normalized* a, const Normalized* b, u32* steps) {
@@ -5053,7 +5090,10 @@ static int subsumes(Sema* s, const Normalized* a, const Normalized* b, u32* step
     for (u32 i = 0; i < b->count; ++i) {
         const u32 operands = disjunction_operands(s, b, i, begins, ends, kMostOperands);
         int found = 0;
-        for (u32 j = 0; j < a->count && operands == 0 && found == 0; ++j) found = same_atom(s, a, j, b, i) ? 1 : 0;
+        for (u32 j = 0; j < a->count && operands == 0 && found == 0; ++j) {
+            found = same_atom(s, a, j, b, i) ? 1 : 0;
+            if (found == 0 && s->p->cxx26) found = fold_subsumes(s, a, j, b, i, steps);
+        }
         for (u32 o = 0; o < operands && found != 1; ++o) {
             Temp temp = temp_begin(&s->scratch);
             Normalized operand = normalized_begin(s);
@@ -11236,7 +11276,9 @@ static void check_instantiated_undefined(Sema* s, u32 decl) {
             if (steps == 64 || (o.scope == homes[i] && o.kind == DeclKind::UsingDecl)) return;
             if (o.scope != homes[i] || o.kind != DeclKind::FunctionTemplate || o.target == 0) continue;
             const Decl& fn = p->decls.data[o.target];
-            if (fn.init != 0 || (fn.flags & kDeclDefinition)) return;
+            const DeclSyntax* written = syntax_or_null(s, o.target);
+            // ("= delete" defines it too.)
+            if (fn.init != 0 || (fn.flags & kDeclDefinition) || (written != nullptr && (written->extra & kSyntaxDeleted))) return;
             ++templates;
         }
     }

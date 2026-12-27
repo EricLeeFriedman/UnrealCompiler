@@ -999,6 +999,7 @@ bool eval_char(Sema* s, u32 tok, Value* out) {
 // constexpr constructor). Its bits are no number: it is compared, copied and written as an address,
 // and nothing else.
 static bool variable_address(Eval* e, u32 node, Value* out);
+static bool opaque_array(Sema* s, u32 decl, u32 inst, Value* out, QualType* whole);
 
 bool function_address_value(const Sema* s, const Value& v) {
     if (v.object != 0 || v.bits == 0 || v.type == 0 || is_unresolved(s, v.type)) return false;
@@ -2173,6 +2174,11 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
                     // object the initializer makes, of the class it is deduced to.)
                     if ((type == 0 || is_unresolved(s, type)) && placeholder_object(e, decl, out, depth)) return true;
                 }
+                // (An array whose elements are not known, "Buffer + 2": the address of its first is.)
+                if (QualType whole = 0; d.kind == DeclKind::Var && e->cells != nullptr && opaque_array(s, decl, inst, out, &whole)) {
+                    out->type = type_pointer(s, canonical(s, canonical_type(s, whole).a));
+                    return true;
+                }
                 return fail(e, why == Why::None ? Why::Constant : why);
             }
             case DeclKind::UsingDecl: {
@@ -3018,7 +3024,11 @@ static bool opaque_array_name(Eval* e, u32 node, Value* out, QualType* whole) {
     u32 inst = 0;
     Eval probe = *e;
     if (!resolve_name(&probe, p->nodes.data[node], &decl, &inst)) return false;
-    decl = value_decl(s, decl);
+    return opaque_array(s, value_decl(s, decl), inst, out, whole);
+}
+
+// The same of variable `decl`, in instance `inst` of its class.
+static bool opaque_array(Sema* s, u32 decl, u32 inst, Value* out, QualType* whole) {
     if (!addressable_array_var(s, decl, inst)) return false;
     QualType type = decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type)) return false;
@@ -3791,6 +3801,43 @@ static bool compared_pointer(Eval* e, u32 node, Value* v, QualType* element, u32
     return *element == 0 || move_to_class(s, *element, v);
 }
 
+// "p + n", "n + p", "p - n" and "p - q" of pointers into one variable whose contents are not known, whose offsets are in bytes: moved by
+// the size of what they point to, within the variable.
+static bool opaque_binary(Eval* e, Tok op, Value a, Value b, Value* out) {
+    Sema* s = e->s;
+    if (a.object == 0) {
+        if (op != Tok::Plus) return fail(e, Why::Constant);
+        const Value number = a;
+        a = b;
+        b = number;
+    }
+    const Type to = a.type != 0 && !is_unresolved(s, a.type) ? canonical_type(s, a.type) : Type{};
+    const QualType whole = s->const_cells.data[(a.object & ~kValuePersist) - 1].type;
+    u64 each = 0;
+    u64 room = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if ((to.kind != TypeKind::Pointer && to.kind != TypeKind::Array) || is_unresolved(s, to.a) || !sema_size_align(s, to.a, &each, &align, &why) || each == 0 || whole == 0 ||
+        is_unresolved(s, whole) || !sema_size_align(s, whole, &room, &align, &why) || a.bits > room) {
+        return fail(e, Why::Constant);
+    }
+    if (b.object != 0) {
+        if (b.object != a.object || op != Tok::Minus || b.type == 0 || b.bits > room) return fail(e, Why::Constant);
+        const i64 apart = static_cast<i64>(a.bits) - static_cast<i64>(b.bits);
+        *out = make_value(static_cast<u64>(apart / static_cast<i64>(each)), 64, false);
+        return apart % static_cast<i64>(each) == 0 || fail(e, Why::Constant);
+    }
+    const i64 by = b.is_unsigned || b.width == 64 ? static_cast<i64>(b.bits) : value_signed(b);
+    const i64 most = static_cast<i64>(room / each);
+    if (by > most || by < -most) return fail(e, Why::Constant);
+    const i64 moved = static_cast<i64>(a.bits) + (op == Tok::Plus ? by : -by) * static_cast<i64>(each);
+    if (moved < 0 || moved > static_cast<i64>(room)) return fail(e, Why::Constant);
+    *out = a;
+    out->bits = static_cast<u64>(moved);
+    if (to.kind == TypeKind::Array) out->type = type_pointer(s, to.a);
+    return true;
+}
+
 // "a + b" and "a - b" and comparisons where a pointer to objects of a class is among them: an integer
 // moves it by whole objects, a difference counts objects, and it goes no further than the end.
 static bool class_pointer_binary(Eval* e, Tok op, u32 left, u32 right, Value a, Value b, Value* out, u32 depth) {
@@ -3817,6 +3864,10 @@ static bool class_pointer_binary(Eval* e, Tok op, u32 left, u32 right, Value a, 
             if (!move_to_class(s, down ? of_left : of_right, down ? &b : &a)) return fail(e, Why::Constant);
         }
         return pointer_binary(e, op, a, b, out);
+    }
+    if ((op == Tok::Plus || op == Tok::Minus) && !is_record_value(s, a) && !is_record_value(s, b) && !is_closure_value(s, a) && !is_closure_value(s, b) &&
+        opaque_variable_block(s, a.object != 0 ? a.object : b.object)) {
+        return opaque_binary(e, op, a, b, out);
     }
     QualType element = 0;
     u64 stride = a.object != 0 && !opaque_variable_block(s, a.object) ? pointed_stride(e, left, &element, nullptr, true, depth) : 0;
@@ -13451,7 +13502,8 @@ static bool variable_address(Eval* e, u32 node, Value* out) {
         }
         if (type == 0 || is_unresolved(s, type) || (own && (canonical(s, type) & kQualConst))) return false;
         TypeKind kind = canonical_type(s, type).kind;
-        if (kind == TypeKind::Array || kind == TypeKind::LValueRef || kind == TypeKind::RValueRef || kind == TypeKind::Function) return false;
+        const bool whole = kind == TypeKind::Array && member_count == 0 && e->cells != nullptr && e->cells->for_image;  // ("&Buffer")
+        if ((kind == TypeKind::Array && !whole) || kind == TypeKind::LValueRef || kind == TypeKind::RValueRef || kind == TypeKind::Function) return false;
         at = parameter ? given.object : persist_variable_block(s, decl, canonical(s, type) & ~kQualMask, nullptr, 0);
         if (at == 0 || !opaque_variable_block(s, at)) return false;
         offset = given.bits;
@@ -13507,6 +13559,97 @@ static bool function_value(Eval* e, u32 node, Value* out) {
     return true;
 }
 
+// The lvalue at `node` in a variable whose contents are not known, "Pairs[1].Inner.Row[2]" or "P->Row": the variable's block and how
+// many bytes into it, in *out, and in *type its type. False if it is none, or outside of an array it goes through.
+static bool opaque_place(Eval* e, u32 node, Value* out, QualType* type, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 64) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Paren) return opaque_place(e, n.first, out, type, depth + 1);
+    if (n.kind == NodeKind::Name) {
+        u32 decl = 0;
+        u32 inst = 0;
+        if (n.ref == 0 || !resolve_name(e, n, &decl, &inst)) return false;
+        decl = value_decl(s, decl);
+        if (p->decls.data[decl].kind != DeclKind::Var || !addressable_array_var(s, decl, inst)) return false;
+        *type = decl_type(s, decl, 0);
+        if (*type == 0 || is_unresolved(s, *type)) return false;
+        const TypeKind kind = canonical_type(s, *type).kind;
+        const u32 at = kind == TypeKind::LValueRef || kind == TypeKind::RValueRef ? 0 : persist_variable_block(s, decl, canonical(s, *type) & ~kQualMask, nullptr, 0);
+        *out = make_value(0, 64, true);
+        out->object = at;
+        return at != 0 && opaque_variable_block(s, at);
+    }
+    // What a pointer in it points to.
+    const auto pointed = [&](u32 pointer) {
+        if (!eval(e, pointer, out, depth + 1) || out->object == 0 || is_record_value(s, *out) || is_closure_value(s, *out) || !opaque_variable_block(s, out->object) || out->type == 0 ||
+            is_unresolved(s, out->type) || canonical_type(s, out->type).kind != TypeKind::Pointer) {
+            return false;
+        }
+        *type = canonical_type(s, out->type).a;
+        return !is_unresolved(s, *type);
+    };
+    if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star) return pointed(n.first);
+    if (n.kind == NodeKind::Subscript && n.first != 0) {
+        const u32 index = p->nodes.data[n.first].next;
+        Value by = {};
+        if (index == 0 || p->nodes.data[index].next != 0) return false;
+        Eval probe = *e;
+        if (opaque_place(&probe, n.first, out, type, depth + 1) && canonical_type(s, *type).kind == TypeKind::Array) {
+            out->type = canonical(s, *type) & ~kQualMask;
+        } else if (!pointed(n.first)) {
+            return false;
+        }
+        if (!eval(e, index, &by, depth + 1) || by.object != 0 || is_floating(s, by)) return false;
+        const bool array = canonical_type(s, out->type).kind == TypeKind::Array;
+        const Type row = array ? canonical_type(s, out->type) : Type{};
+        const u64 count = by.is_unsigned || by.width == 64 ? by.bits : static_cast<u64>(value_signed(by));
+        if (array && !(row.flags & kTypeIncomplete) && count > row.b) return false;
+        const Value from = *out;
+        if (!opaque_binary(e, Tok::Plus, from, by, out)) return false;
+        *type = canonical_type(s, out->type).a;
+        return true;
+    }
+    if (n.kind != NodeKind::Member || n.first == 0) return false;
+    if (n.op == static_cast<u16>(Tok::Arrow) ? !pointed(n.first) : !opaque_place(e, n.first, out, type, depth + 1)) return false;
+    const PpToken& name = tok_at(s, n.tok);
+    u32 part = 0;
+    if (const QualType base = named_class(e, n, *type); base != 0 && base_slot_of(s, *type, base, &part, 0, true)) {
+        out->bits += part;
+        *type = base;
+    }
+    const Type c = canonical_type(s, *type);
+    if (c.kind != TypeKind::Record || name.kind != Tok::Identifier || name.reserved != 0) return false;
+    u32 field = 0;
+    u32 inst = 0;
+    u64 bytes = 0;
+    QualType held = 0;
+    Why why = Why::None;
+    if (lookup_in_class(s, c.a, c.d, name.ident, &field, &inst, &why, 0) != Found::Yes || p->decls.data[field].kind != DeclKind::Field) return false;
+    if (!field_byte_offset(s, canonical(s, *type) & ~kQualMask, field, &bytes, &held, 0) || is_unresolved(s, held)) return false;
+    const TypeKind kind = canonical_type(s, held).kind;
+    if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) return false;
+    out->bits += bytes;
+    *type = held;
+    return true;
+}
+
+// The address of that lvalue; or (`decays`) of the first element of one that is an array, where `node` could not be evaluated.
+static bool opaque_place_address(Eval* e, u32 node, bool decays, Value* out, u32 depth) {
+    if (e->cells == nullptr) return false;
+    Eval probe = *e;
+    probe.why = Why::None;
+    Value at = {};
+    QualType type = 0;
+    if (!opaque_place(&probe, node, &at, &type, depth + 1)) return false;
+    const Type c = canonical_type(e->s, type);
+    if (decays && (c.kind != TypeKind::Array || is_unresolved(e->s, c.a))) return false;
+    at.type = type_pointer(e->s, decays ? canonical(e->s, c.a) : canonical(e->s, type));
+    *out = at;
+    return true;
+}
+
 // What the literal operator chosen for a literal returns for `args`.
 static bool run_literal(Eval* e, const LiteralCall& call, Value* args, u32 argc, Value* out, u32 depth) {
     Sema* s = e->s;
@@ -13555,6 +13698,20 @@ static bool eval_character_udl(Eval* e, const Node& n, Value* out, u32 depth) {
     if (!eval_char(e->s, n.tok, &arg)) return fail(e, Why::Constant);
     const LiteralCall call = character_literal_call(e->s, e->env.of, n.tok, arg.type);
     return run_literal(e, call, &arg, 1, out, depth);
+}
+
+// eval_member_of `field`, in instance `inst` of its class; or, of an array in a variable whose contents are not known, a pointer to its
+// first element.
+static bool eval_field(Eval* e, u32 node, u32 field, u32 inst, Value* out, u32 depth) {
+    const Why why = e->why;
+    const u8 never = e->never;
+    if (eval_member_of(e, node, out, depth)) return true;
+    const QualType type = e->cells != nullptr && e->s->p->decls.data[field].kind == DeclKind::Field ? decl_type(e->s, field, inst) : 0;
+    if (type == 0 || is_unresolved(e->s, type) || canonical_type(e->s, type).kind != TypeKind::Array) return false;
+    if (!opaque_place_address(e, node, true, out, depth)) return false;
+    e->why = why;
+    e->never = never;
+    return true;
 }
 
 static bool eval_new(Eval* e, u32 node, Value* out, u32 depth);
@@ -13633,7 +13790,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             Why why = Why::None;
             if (oc.kind != TypeKind::Record || lookup_in_class(s, oc.a, oc.d, name.ident, &found, &found_inst, &why, 0) != Found::Yes) return eval_member_of(e, node, out, depth);
             const Decl& fd = s->p->decls.data[found];
-            if (fd.kind != DeclKind::Enumerator && fd.kind != DeclKind::Var) return eval_member_of(e, node, out, depth);
+            if (fd.kind != DeclKind::Enumerator && fd.kind != DeclKind::Var) return eval_field(e, node, found, found_inst, out, depth);
             if (!decl_value_any(s, found, found_inst, out, &why)) return fail(e, why == Why::None ? Why::Constant : why);
             return true;
         }
@@ -13673,8 +13830,15 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             }
             if (subscript_row(e, n, out, depth)) return true;
             if (e->why != Why::None) return false;
+            const u8 never = e->never;
             Value* place = place_of(e, node, depth + 1);
-            if (place == nullptr) return false;
+            if (place == nullptr) {
+                const QualType row = e->cells != nullptr ? expression_type(e, node, depth + 1) : 0;
+                if (row == 0 || is_unresolved(s, row) || canonical_type(s, row).kind != TypeKind::Array || !opaque_place_address(e, node, true, out, depth)) return false;
+                e->why = Why::None;
+                e->never = never;
+                return true;
+            }
             if (place->width == kWidthUnknown) return fail(e, Why::Constant);
             *out = *place;
             if (out->width == 0 && out->object == 0 && out->type == 0) unset_as_zero(e, node, out, depth);
@@ -13701,6 +13865,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             if (address && function_value(e, node, out)) return true;
             if (address && opaque_array_offset(e, node, out)) return true;
             if (address && variable_address(e, n.first, out)) return true;
+            if (address && opaque_place_address(e, n.first, false, out, depth)) return true;
             if (address && s->p->nodes.data[n.first].kind == NodeKind::Name) {
                 // "&C::m" of a data member: its offset, a pointer to a member of that class.
                 TArg member = {};
@@ -16508,7 +16673,9 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
     // (Or one of objects given nothing, "constexpr Part Parts[4];": each made by its default constructor.)
     const TypeKind of = kind == TypeKind::Array && !is_unresolved(s, innermost_element(s, record)) ? canonical_type(s, innermost_element(s, record)).kind : TypeKind::None;
     bool array = d.init != 0 ? kind == TypeKind::Array && (s->p->nodes.data[d.init].kind == NodeKind::InitList || s->p->nodes.data[d.init].kind == NodeKind::ParenInit) : of == TypeKind::Record;
-    if (kind != TypeKind::Record && kind != TypeKind::Vector && !array) return false;
+    // (Or a pointer that a function gives, "constexpr int* P = find(1);", or a pointer to a member: held as an object's only member would be.)
+    const bool alone = d.init != 0 && keep != nullptr && (kind == TypeKind::Pointer || kind == TypeKind::MemberPointer);
+    if (kind != TypeKind::Record && kind != TypeKind::Vector && !array && !alone) return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
     // (Room for a slot for each of its bytes, and for what making it takes besides: a TArray
@@ -16521,7 +16688,10 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
     Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
     e.named_at = d.tok;
     Value v = {};
-    bool ok = array ? aggregate_object(&e, record, d.init, d.init != 0 ? s->p->nodes.data[d.init].first : 0, &v, 1)
+    u32 item = d.init;
+    if (alone && s->p->nodes.data[item].kind == NodeKind::ParenInit) item = s->p->nodes.data[item].first;
+    bool ok = alone ? item != 0 && new_block(&e, record, 1, &v) && fill_slots(&e, record, v.object, 0, &item, false, 1) && item == 0
+              : array ? aggregate_object(&e, record, d.init, d.init != 0 ? s->p->nodes.data[d.init].first : 0, &v, 1)
                     : local_object(&e, record, d.init, &v, 1) && is_record_value(s, v) && (canonical(s, v.type) & ~kQualMask) == record;
     ok = ok && all_deleted(&e, v);
     u64 have = 0;

@@ -17149,10 +17149,8 @@ static void give_back_if_thrown(Emit* e, QualType made, bool is_array, bool glob
     Str args = {};
     const Type ft = canonical_type(s, decl_type(s, by.decl, by.inst));
     if (allocator != 0) {
-        // (The arguments the allocation function was called with after the size, as they are in that call.)
-        for (u32 k = 1; k < ft.c; ++k) {
-            if (canonical_type(s, s->type_lists.data[ft.b + k]).kind == TypeKind::Record) return;  // (an object by value was its to end)
-        }
+        // (The arguments the allocation function was called with after the size, as they are in that call: an object passed by value is
+        // the same one, though the allocation function has ended it, as clang has it.)
         const char* text = reinterpret_cast<const char*>(e->out->base);
         u64 end = arena_pos(e->out);
         u64 line = 0;

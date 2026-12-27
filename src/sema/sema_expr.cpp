@@ -34697,6 +34697,64 @@ static void check_defaulted_deleted(Sema* s, HashMap<u64, u32>* asked, u32 decl)
     if (deleted) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::DefaultedDeleted);
 }
 
+// The functions that the instance `inst` of the class `cls` has are used where an explicit instantiation, "template class X<int>;", makes
+// them all: what each one's body does is checked. (Not a member template's, nor one whose requires-clause the instance does not meet.)
+static void want_members(Sema* s, u32 cls, u32 inst, u32 depth) {
+    const Parser* p = s->p;
+    for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.flags & (kDeclTemplated | kDeclFriend | kDeclLocal | kDeclLambda | kDeclSpecialization)) continue;
+        if (d.kind == DeclKind::Class && d.own_scope != 0 && depth < 8) {
+            u32 def = 0;
+            u32 env = 0;
+            Why why = Why::None;
+            if (class_pattern(s, tag_key(s, child), inst, &def, &env, &why) && def != cls) want_members(s, def, env, depth + 1);
+            continue;
+        }
+        if (d.kind != DeclKind::Function || (has_trailing_requires(s, child) && trailing_clause_holds(s, child, inst) != 1)) continue;
+        want_body(s, child, inst);
+    }
+}
+
+// The explicit instantiation definitions, "template void f<int>(int);", "template class X<int>;" and "template void X<int>::f();", use
+// the functions they make.
+static void want_instantiated(Sema* s, Slice<u32> decls) {
+    const Parser* p = s->p;
+    bool any = false;
+    for (u32 decl : decls) {
+        const Decl& d = p->decls.data[decl];
+        if (d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation)) {
+            any |= d.kind == DeclKind::Class && (d.reserved & kClassInstantiation);
+            continue;
+        }
+        any = true;
+        u32 inst = 0;
+        const u32 member = sema_instantiated_member(s, decl, &inst);
+        if (member != 0) want_body(s, member, inst);
+    }
+    if (!any) return;
+    sema_instantiated_here(s, ~0u);  // (gathers the others)
+    for (u32 i = 0; i < s->instantiated_here.count; ++i) {
+        const Entity here = s->instantiated_here.data[i];
+        if (here.decl < checks_begin(s)) continue;
+        if (p->decls.data[here.decl].kind == DeclKind::Function) {
+            u32 made = 0;
+            u32 fn = specialized_template(s, here.decl, &made);
+            if (fn == 0) {
+                const u32 owner = specialized_member_inst(s, here.decl);
+                fn = owner != 0 ? specialized_member_template(s, here.decl, owner, &made) : 0;
+            }
+            if (fn != 0) want_body(s, fn, made);
+            continue;
+        }
+        u32 def = 0;
+        u32 env = 0;
+        Why why = Why::None;
+        if (class_has_declspec(s, here.decl, str_lit("dllimport")) || !inst_complete(s, here.inst, &why)) continue;
+        if (class_pattern(s, p->decls.data[s->insts.data[here.inst].tmpl].target, here.inst, &def, &env, &why)) want_members(s, def, env, 0);
+    }
+}
+
 static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     const Parser* p = s->p;
     expression_tables_begin(s);
@@ -34841,6 +34899,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_c_function_bodies(s, decl);
     // The bodies of the template instances that calls resolved to: typing one may ask for more.
     // (In the order they are asked for: those the bodies up to `chain_end` ask for are one longer a chain of bodies from the file's own.)
+    want_instantiated(s, checked.decls);
     u32 chain_length = 0;
     u32 chain_end = s->body_insts.count;
     for (u32 i = 0; i < s->body_insts.count && !s->instances_too_deep; ++i) {

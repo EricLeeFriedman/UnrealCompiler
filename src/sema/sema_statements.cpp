@@ -2307,9 +2307,31 @@ bool any_list(const Parser* p, u32 first) {
 // start at `first`.
 void check_listed_constructed(BugWalk* w, QualType type, u32 value, u32 first, bool direct) {
     Sema* s = w->s;
-    if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingBraces)) || type == 0 || is_unresolved(s, type) || !any_list(s->p, first)) return;
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingBraces)) || type == 0 || is_unresolved(s, type) || !any_list(p, first)) return;
     const OverloadResult how = body_constructor(w->t, canonical(s, type) & ~kQualMask, value, direct);
+    if (how.kind == Overload::Chosen && (how.implicit == kImplicitCopy || how.implicit == kImplicitMove)) {
+        // ("S m; ... : m({1})": the list makes what is copied.)
+        if (p->nodes.data[first].next == 0) check_listed(w, first, type);
+        return;
+    }
     if (how.kind == Overload::Chosen && how.decl != 0 && how.list_element == 0) check_listed_parameters(w, first, decl_type(s, how.decl, how.inst));
+}
+
+// "B({1})", "B{{1}}" and "S{1}" among a constructor's initializers.
+void check_listed_initializer(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingBraces)) || n.first == 0 || n.extra <= n.tok || n.extra >= p->toks.count) return;
+    const bool braces = tok_is(s, n.extra, Tok::LBrace);
+    // (In parentheses, only a list among the arguments is one to look at.)
+    if (!braces && !any_list(p, n.first)) return;
+    const bool field = n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field;
+    const QualType type = field ? decl_type(s, n.ref, 0) : read_type_id(s, n.tok, n.extra, w->t->env);
+    if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return;
+    if (braces) check_listed(w, node, type);
+    else check_listed_constructed(w, type, node, n.first, true);
 }
 
 // "f({1})": the lists among a call's arguments, each for what its parameter is.
@@ -2377,7 +2399,8 @@ void check_listed(BugWalk* w, u32 list, QualType type) {
     const Parser* p = s->p;
     if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingBraces)) || list == 0 || type == 0 || is_unresolved(s, type)) return;
     const Node& n = p->nodes.data[list];
-    if (n.kind != NodeKind::InitList || n.first == 0 || !written_here(p, n.tok)) return;
+    // (A constructor's initializer in braces is a list too.)
+    if ((n.kind != NodeKind::InitList && n.kind != NodeKind::MemInit) || n.first == 0 || !written_here(p, n.tok)) return;
     const Type object = canonical_type(s, type);
     if (object.kind == TypeKind::Array) {
         for (u32 item = n.first; object.a != 0 && !is_unresolved(s, object.a) && item != 0; item = p->nodes.data[item].next) {
@@ -3214,6 +3237,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
                 check_member_of_parameter(w, n.ref, n.first);
             }
             if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && n.first == n.last) check_bitfield_member(w, n.ref, n.first);
+            check_listed_initializer(w, node);
             break;
         case NodeKind::New: if ((s->options.warnings & kWarnDangling) && written_here(p, n.tok)) check_new_pointer(w, n); break;
         case NodeKind::Delete:

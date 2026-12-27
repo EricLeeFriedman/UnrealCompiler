@@ -265,6 +265,10 @@ jobs:
           $tag = "jcc-${{ steps.make.outputs.version }}"
           $notes = "JCC package $tag for Unreal Engine 5.8 on Win64, with LLVM $($env:LLVM_VERSION). Unzip into <project>\ThirdParty, then follow docs/use-compiler-jcc.md. UnrealCompiler-Win64.zip is the same package under its old names, for engines that build with Compiler=Ucc."
           gh release create $tag dist/JCC-Win64.zip dist/UnrealCompiler-Win64.zip --target $env:GITHUB_SHA --title "JCC $tag" --notes $notes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # And under its old tag name: updaters from before the rename look for the newest ucc-... tag.
+          $old = "ucc-${{ steps.make.outputs.version }}"
+          gh release create $old dist/UnrealCompiler-Win64.zip --latest=false --target $env:GITHUB_SHA --title "UnrealCompiler $old" --notes "The package of $tag under its old names, for engines that build with Compiler=Ucc. See docs/packaging.md, 'The old names'."
 
   # The one check main requires: every build passed, or none was needed.
   # The public test suites (tests/conformance, docs/conformance.md): no test in

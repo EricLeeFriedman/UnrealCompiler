@@ -17621,8 +17621,9 @@ static void check_declaration_form(Sema* s, u32 decl) {
         const u32 after = skip_group(s, d.tok, p->toks.count);
         if (after < p->toks.count && tok_is(s, after, Tok::Semi)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::BindingNoValue);
         if (has_specifier(s, decl, Kw::constexpr_)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::BindingConstexpr);
-        // ("auto [x, x] = a;": one name twice.)
+        // ("auto [x, x] = a;": one name twice, but for "_", which stands for no name in particular.)
         for (u32 one = decl + 1; one < p->decls.count && p->decls.data[one].kind == DeclKind::Binding; ++one) {
+            if (p->decls.data[one].name != 0 && str_eq(ident_text(s, p->decls.data[one].name), str_lit("_"))) continue;
             for (u32 other = decl + 1; other < one; ++other) {
                 if (p->decls.data[other].name == p->decls.data[one].name && p->decls.data[one].name != 0) sema_report(s, p->decls.data[one].tok, DiagSeverity::Error, DiagCode::LocalRedefined);
             }

@@ -3063,6 +3063,25 @@ void check_library_call(BugWalk* w, u32 node) {
     if (wrong) sema_report(s, callee.tok, DiagSeverity::Warning, DiagCode::AbsoluteValueWrong);
 }
 
+// Whether what follows the first child of `n`, a "?:", "&&", "||", "if" or loop, may not be reached.
+bool has_branches(Sema* s, const Node& n) {
+    return n.kind == NodeKind::Conditional || n.kind == NodeKind::If || n.kind == NodeKind::While || n.kind == NodeKind::For || n.kind == NodeKind::Switch ||
+           (n.kind == NodeKind::Binary && (tok_is(s, n.tok, Tok::AmpAmp) || tok_is(s, n.tok, Tok::PipePipe)));
+}
+
+// Whether what follows `child` in `n` may be left out: a constant condition guards it, or a statement before it does not go on. clang says
+// nothing of such a place.
+bool may_end_at(BugWalk* w, const Node& n, u32 child, bool branches) {
+    Sema* s = w->s;
+    if (branches && child != n.last) {
+        Value value = {};
+        Why why = Why::None;
+        const Type type = value_type(w, child);
+        if ((type.kind == TypeKind::Builtin || type.kind == TypeKind::Pointer) && eval_node(s, child, w->t->env, &value, &why)) return true;
+    }
+    return n.kind == NodeKind::Compound && !surely_completes(w->t, child, 0, true);
+}
+
 // Every node of a function's body. `guarded`: under something that may keep it from being reached.
 void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
     Sema* s = w->s;
@@ -3245,9 +3264,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
             break;
         default: break;
     }
-    // Under "?:", "&&", "||", "if" and the loops, what is after the first child may not be reached.
-    const bool branches = n.kind == NodeKind::Conditional || n.kind == NodeKind::If || n.kind == NodeKind::While || n.kind == NodeKind::For || n.kind == NodeKind::Switch ||
-                          (n.kind == NodeKind::Binary && (tok_is(s, n.tok, Tok::AmpAmp) || tok_is(s, n.tok, Tok::PipePipe)));
+    const bool branches = has_branches(s, n);
     // (After a statement that may not go on, what follows may be dead, which clang says nothing of.)
     bool left = false;
     const bool unreached = w->unreached;
@@ -3257,14 +3274,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         w->tries += tried;
         bug_walk(w, child, guarded || left || (branches && child != n.first), depth + 1);
         w->tries -= tried;
-        // (What a constant condition guards may be left out, and clang says nothing of such a place.)
-        if (branches && !w->unreached && child != n.last && minds_reach(s)) {
-            Value value = {};
-            Why why = Why::None;
-            const Type type = value_type(w, child);
-            w->unreached = (type.kind == TypeKind::Builtin || type.kind == TypeKind::Pointer) && eval_node(s, child, w->t->env, &value, &why);
-        }
-        if (n.kind == NodeKind::Compound && !w->unreached && minds_reach(s) && !surely_completes(w->t, child, 0, true)) w->unreached = true;
+        if (!w->unreached && minds_reach(s)) w->unreached = may_end_at(w, n, child, branches);
         const NodeKind kind = p->nodes.data[child].kind;
         left = left || (n.kind == NodeKind::Compound && kind != NodeKind::DeclStmt && kind != NodeKind::Assign && kind != NodeKind::Postfix && kind != NodeKind::Unary && kind != NodeKind::Null);
         if (child == n.last) break;
@@ -3533,8 +3543,6 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
             if (n.op != 0) return;
             u32 condition = n.first;
             if (n.reserved & 1) condition = p->nodes.data[condition].next;
-            const NodeKind kind = p->nodes.data[condition].kind;
-            if (kind == NodeKind::Number || kind == NodeKind::Bool) return;
             check_null_dereference(w, condition);
             break;
         }
@@ -3552,7 +3560,13 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
         case NodeKind::Call: check_library_call(w, node); if (w->t->body_inst != 0) check_listed_arguments(w, node); break;
         default: break;
     }
-    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) instance_walk(w, child, depth + 1);
+    const bool branches = has_branches(w->s, n);
+    const bool unreached = w->unreached;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        instance_walk(w, child, depth + 1);
+        if (!w->unreached && minds_reach(w->s)) w->unreached = may_end_at(w, n, child, branches);
+    }
+    w->unreached = unreached;
 }
 
 void check_instance_mistakes(Sema* s, u32 decl, u32 inst) {
@@ -3570,7 +3584,10 @@ void check_instance_mistakes(Sema* s, u32 decl, u32 inst) {
     w.t = &t;
     w.function = decl;
     const Node& body = p->nodes.data[d.init];
-    for (u32 child = body.first; child != 0; child = p->nodes.data[child].next) instance_walk(&w, child, 0);
+    for (u32 child = body.first; child != 0; child = p->nodes.data[child].next) {
+        instance_walk(&w, child, 0);
+        if (!w.unreached && minds_reach(s)) w.unreached = !surely_completes(&t, child, 0, true);
+    }
 }
 
 // The lambdas in the initializer of a variable that no function holds, whose bodies no function's walk reaches.

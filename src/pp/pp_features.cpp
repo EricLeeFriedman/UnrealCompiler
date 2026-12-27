@@ -66,13 +66,34 @@ bool find_name(const Feature (&table)[N], Str name, i64* value) {
     return find(table, N, Str{plain, scope.len + 2 + last.len}, value);
 }
 
+bool starts_with(Str name, const char* start) {
+    const Str first = str_from_cstr(start);
+    return name.len >= first.len && std::memcmp(name.data, first.data, first.len) == 0;
+}
+
+// The tables hold what C++ is told. An extension is whatever is a feature, and more. In C what is C++'s own is no feature, and what is
+// C11's, only an extension in C++, is one.
+bool find_feature(Str name, bool extension, bool lang_c, i64* value) {
+    const Str plain = without_underscores(name);
+    const bool of_cxx = starts_with(plain, "cxx_") || starts_with(plain, "has_") || starts_with(plain, "is_") || str_eq(plain, str_lit("underlying_type")) ||
+                        str_eq(plain, str_lit("datasizeof")) || str_eq(plain, str_lit("modules"));
+    if (lang_c && of_cxx && !(extension && (str_eq(plain, str_lit("cxx_binary_literals")) || str_eq(plain, str_lit("cxx_fixed_enum"))))) {
+        *value = 0;
+        return true;
+    }
+    if (extension || (lang_c && starts_with(plain, "c_"))) {
+        if (find_name(kHasExtension, name, value)) return true;
+    }
+    return find_name(kHasFeature, name, value);
+}
+
 }  // namespace
 
-bool pp_feature_lookup(u32 builtin, Str name, i64* value) {
+bool pp_feature_lookup(u32 builtin, Str name, bool lang_c, i64* value) {
     *value = 0;
     switch (builtin) {
-        case kPpName_has_feature: return find_name(kHasFeature, name, value);
-        case kPpName_has_extension: return find_name(kHasExtension, name, value);
+        case kPpName_has_feature: return find_feature(name, false, lang_c, value);
+        case kPpName_has_extension: return find_feature(name, true, lang_c, value);
         case kPpName_has_builtin: return find(kHasBuiltin, name, value);
         case kPpName_has_constexpr_builtin: return find(kHasConstexprBuiltin, name, value);
         case kPpName_has_attribute: return find_name(kHasAttribute, name, value);

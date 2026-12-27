@@ -978,7 +978,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
         if (base_count != 0 && !(facts & (kClassNotStandardLayout | kClassUnknown)) && begins_with_base(s, self, self, 0)) facts |= kClassNotStandardLayout;
     }
     if (copy_const && non_const_copy != 0) {
-        info_of(s, def, inst)->reserved |= static_cast<u8>(((facts & kClassNonTrivialCopy) ? 0 : kConstCopyTrivial) | ((facts & kClassThrowingCopy) ? 0 : kConstCopyQuiet) | (const_copy_deleted ? kConstCopyDeleted : 0));
+        u8& kept = info_of(s, def, inst)->reserved;
+        kept = static_cast<u8>((kept & kObjectMade) | ((facts & kClassNonTrivialCopy) ? 0 : kConstCopyTrivial) | ((facts & kClassThrowingCopy) ? 0 : kConstCopyQuiet) | (const_copy_deleted ? kConstCopyDeleted : 0));
     }
     return facts | non_const_copy;
 }

@@ -701,6 +701,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     bool copy_eligible = false;       // ... or is
     bool move_eligible = false;       // a move constructor whose requires-clause holds
     bool constrained_copy = false;    // one of those with a requires-clause
+    bool deleted_volatile = false;    // a deleted one for a volatile object
     bool plain_deleted_copy = false;  // a deleted copy constructor with no requires-clause
     bool constrained_deleted_copy = false;  // a deleted one whose requires-clause holds
     bool provided_copy = false;       // a copy constructor of its own with a body, not deleted
@@ -763,6 +764,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                     continue;
                 }
                 parts_copied |= inner & (kClassNonTrivialCopy | kClassThrowingCopy);
+                // (A mutable member is copied from one that is not const.)
+                if (has_specifier(s, c, Kw::mutable_)) facts |= inner & (kClassNonTrivialCopy | kClassThrowingCopy);
                 inner = facts_from_const(s, cls, inner, const_throughout(s, type));
                 facts |= inner & kClassInherited;
                 if (inner & kClassMoveNoCopy) facts |= kClassDeletedCopy;
@@ -901,6 +904,11 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                     int holds = constrained ? trailing_clause_holds(s, c, inst) : 1;
                     if (holds < 0) facts |= kClassUnknown;
                     if (holds == 0 || beaten) continue;
+                    // (Nor does "C(const volatile C&) = delete;" say anything of how one that is not volatile is copied.)
+                    if (!move && (extra & kSyntaxDeleted) && (qt_quals(canonical(s, pt.a)) & kQualVolatile)) {
+                        deleted_volatile = true;
+                        continue;
+                    }
                     const bool takes_const = move || (qt_quals(canonical(s, pt.a)) & kQualConst) != 0;
                     if (!takes_const && (extra & (kSyntaxDefaulted | kSyntaxDeleted)) == kSyntaxDefaulted) given_non_const = true;
                     if (provided && takes_const) facts |= move ? kClassNonTrivialMove : kClassNonTrivialCopy;
@@ -996,6 +1004,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     if (copy_const ? provided_const_copy && !throwing_copy : provided_copy) facts &= ~kClassThrowingCopy;
     if (constrained_deleted_copy) facts |= kClassDeletedCopy;
     if (plain_deleted_copy && !constrained_copy) facts |= kClassDeletedCopy;
+    copy_eligible = copy_eligible || deleted_volatile;
     if (declares_copy && !copy_usable && !plain_deleted_copy) facts |= kClassDeletedCopy;
     // (Where a requires-clause refuses each copy it declares, clang counts the class, and what holds it, as not trivially copied.)
     if (declares_copy && !copy_eligible) facts |= kClassNonTrivialCopy;
@@ -7341,10 +7350,9 @@ static bool class_has(Sema* s, QualType type, u32 wanted) {
     Why why = Why::None;
     return c.kind == TypeKind::Record && class_facts(s, c.a, c.d, &facts, &why, 0) && (facts & wanted) != 0;
 }
-
-// Whether class `cls` or a part of it is copied, moved or assigned in ways of its own: by several copy constructors or several move
-// constructors (or such assignments), by ones of different access, for an object of one reference kind only, or by a template that is
-// better for an rvalue, or for a mutable member, than what is not declared.
+// Whether class `cls` or a part of it is copied, moved or assigned in ways of its own: by several move constructors (or move
+// assignments), by a private one that a friend may use, by several assignments for an object of one reference kind only, or by what a mutable
+// member declares.
 static bool unusual_copies(Sema* s, Entity cls, u32 depth) {
     const Parser* p = s->p;
     u32 def = 0;
@@ -7352,14 +7360,15 @@ static bool unusual_copies(Sema* s, Entity cls, u32 depth) {
     Why why = Why::None;
     if (depth > 4 || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
     const u32 key = tag_key(s, def);
-    u32 copies[2] = {};  // of the constructors, then of the assignments
+    u32 copies[2] = {};       // of the constructors, then of the assignments
     u32 moves[2] = {};
-    bool templates[2] = {};
+    bool referenced = false;  // one of the assignments is for an lvalue only
+    MoveDeclared declared = {};
+    if (!move_declared(s, cls.decl, cls.inst, &declared) || declared.hidden_ctor || declared.hidden_assign) return true;
     for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& d = p->decls.data[c];
         if ((d.flags & kDeclFriend) || (d.name != kNameConstructor && d.name != kNameOperatorTok + static_cast<u32>(Tok::Equal))) continue;
         const u32 kind = d.name == kNameConstructor ? 0 : 1;
-        if (d.kind == DeclKind::FunctionTemplate) templates[kind] = true;
         if (d.kind != DeclKind::Function) continue;
         if (has_explicit_object_param(p, c)) return true;
         const Type ft = canonical_type(s, decl_type(s, c, env));
@@ -7368,12 +7377,11 @@ static bool unusual_copies(Sema* s, Entity cls, u32 depth) {
         if (first.kind != TypeKind::LValueRef && first.kind != TypeKind::RValueRef) continue;
         const Type of = canonical_type(s, first.a);
         if (of.kind != TypeKind::Record || tag_key(s, of.a) != key) continue;
-        if ((d.reserved & kDeclAccessMask) == kDeclPrivate || (ft.flags & (kTypeRefLValue | kTypeRefRValue))) return true;
+        if (ft.flags & kTypeRefRValue) return true;
+        referenced = referenced || (ft.flags & kTypeRefLValue) != 0;
         ++(first.kind == TypeKind::LValueRef ? copies : moves)[kind];
     }
-    for (u32 i = 0; i < 2; ++i) {
-        if (copies[i] > 1 || moves[i] > 1 || (templates[i] && copies[i] != 0 && moves[i] == 0)) return true;
-    }
+    if (moves[0] > 1 || moves[1] > 1 || (referenced && (copies[1] > 1 || moves[1] != 0))) return true;
     const BaseSpec* bases = nullptr;
     u32 count = 0;
     for (u32 i = 0;; ++i) {

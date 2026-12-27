@@ -281,4 +281,46 @@ static_assert(is<HoldsConst<H5>>(0, 0, 0, 0, 0, 0, true, false));
 static_assert(is<H6>(10, 10, 10, 0, 0, 0, true, true));
 static_assert(is<Derived<H6>>(10, 10, 10, 0, 0, 0, true, true));
 static_assert(is<Holds<H6>>(10, 10, 10, 0, 0, 0, true, true));
+
+// A private copy that nobody may use, and one for a volatile object that is deleted.
+struct J1 {
+private:
+    J1(const J1&) = default;
+
+public:
+    J1(J1&) {}
+    J1() {}
+};
+struct J5 {
+    J5(const J5&) = default;
+    J5(J5&) {}
+    J5() {}
+};
+struct K4 {
+    template <class U>
+    K4(U&&) {}
+    K4(const K4&) = default;
+    K4(K4&) = default;
+    K4(K4&&) = default;
+    K4() {}
+};
+struct K9 {
+    K9(const volatile K9&) = delete;
+    K9(const K9&) = default;
+    K9() {}
+};
+static_assert(is<J1>(1000, 0, 0, 1111, 1111, 1111, true, false));
+static_assert(is<Derived<J1>>(0, 0, 0, 1111, 1111, 1111, true, true));
+static_assert(is<Holds<J1>>(0, 0, 0, 1111, 1111, 1111, true, true));
+static_assert(is<J5>(1111, 111, 111, 1111, 1111, 1111, true, false));
+static_assert(is<Derived<J5>>(1111, 1111, 1111, 1111, 1111, 1111, true, true));
+static_assert(is<Holds<J5>>(1111, 1111, 1111, 1111, 1111, 1111, true, true));
+static_assert(is<K4>(1111, 1110, 1110, 0, 0, 0, true, true));
+static_assert(is<Derived<K4>>(1111, 1111, 1111, 0, 0, 0, true, true));
+static_assert(is<Holds<K4>>(1111, 1111, 1111, 0, 0, 0, true, true));
+static_assert(is<K9>(1111, 1111, 1111, 1111, 1111, 1111, true, true));
+static_assert(is<Derived<K9>>(1111, 1111, 1111, 1111, 1111, 1111, true, true));
+static_assert(is<Holds<K9>>(1111, 1111, 1111, 1111, 1111, 1111, true, true));
+
+// (The lines above are judged: this one is too.)
 static_assert(is<A2>(1111, 1100, 100, 1111, 1111, 1111, true, true));  // error

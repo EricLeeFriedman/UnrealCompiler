@@ -3600,6 +3600,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                 !(d.flags & (kNameIsConstructor | kNameIsDestructor | kNameIsConversion)) && !d.has_trailing_return && !(p->decls.data[decl].flags & kDeclFriend)) {
                 syntax_of(p, decl)->extra |= kSyntaxNoType;
             }
+            if (d.is_pack && !p->lang_c && p->tentative == 0) fail(p, "only a parameter of a function or of a template can be a pack");  // (and read on)
             if (d.has_trailing_return && d.is_function && ds.has_type && !ds.is_auto && !p->lang_c && p->tentative == 0)
                 fail(p, "a return type after '->' takes 'auto' as the type before the name");  // (and read on)
             if (d.knr_open != 0 && d.is_function && !ds.is_typedef && decl != 0 && !knr_declarations(p, decl, d.knr_open)) return false;

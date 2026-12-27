@@ -8978,6 +8978,13 @@ Expr member_expr(Typer* t, u32 node, const Node& n, u32 depth) {
 not_swizzle:
 
     Sema* s = t->s;
+    if (!s->p->lang_c && !t->in_template && !t->judging && t->body_inst == 0 && n.first != 0) {
+        // "A.x", "A->x" of a type A: "::" is meant.
+        if (s->p->nodes.data[n.first].kind == NodeKind::Type) {
+            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberOfTypeName);
+            return unknown();
+        }
+    }
     u32 decl = 0;
     u32 inst = 0;
     u32 quals = 0;
@@ -17985,6 +17992,18 @@ static void check_written_forms(Sema* s) {
     }
 }
 
+// Whether token `at` is in the initializer of the declarator whose name is `name`, "int a = [](int x = 1) {...}()":
+// an "=" or "{" stands between them, outside the parentheses opened after the name.
+static bool in_initializer_of(const Sema* s, u32 name, u32 at) {
+    i32 depth = 0;
+    for (u32 t = name + 1; t < at; ++t) {
+        const Tok kind = tok_at(s, t).kind;
+        depth += kind == Tok::LParen ? 1 : kind == Tok::RParen ? -1 : 0;
+        if (depth <= 0 && (kind == Tok::Equal || kind == Tok::LBrace)) return true;
+    }
+    return false;
+}
+
 // "const int : 0;", "inline struct S {};", "int & &&r = x;", "template <class T> friend void f<T>(T) {}" and "auto a = a;".
 static void check_declaration_form(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -18016,6 +18035,16 @@ static void check_declaration_form(Sema* s, u32 decl) {
     if (d.kind == DeclKind::Function && d.name != 0 && d.name < kNameSpecial && (d.flags & kDeclFriend) && (d.flags & kDeclDefinition) && tok_at(s, d.tok).kind == Tok::Identifier && tok_is(s, d.tok + 1, Tok::Less)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecializationInFriend);
         return;
+    }
+    if (!p->lang_c && (d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Typedef || d.kind == DeclKind::Param)) {
+        // "void (*f)(int = 1);": the parameters of a pointer's or a typedef's function type take no default.
+        for (u32 one = d.first_child; one != 0; one = p->decls.data[one].next) {
+            const Decl& param = p->decls.data[one];
+            if (param.kind == DeclKind::Param && param.init != 0 && param.tok > d.tok && param.parent == decl && !in_initializer_of(s, d.tok, param.tok)) {
+                sema_report(s, param.tok, DiagSeverity::Error, DiagCode::DefaultArgumentNotOfFunction);
+                break;
+            }
+        }
     }
     if (d.kind == DeclKind::Decomposition && tok_is(s, d.tok, Tok::LSquare)) {
         const u32 after = skip_group(s, d.tok, p->toks.count);
@@ -21379,6 +21408,12 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             PropertyUse use = {};
             if (find_property(t, node, &use)) return property_value(t, use);
             u32 index_node = p->nodes.data[n.first].next;
+            if (index_node == 0 && !t->in_template && !t->judging) {
+                // "a[]" of an array or a pointer. (A class's "operator[]" may take nothing.)
+                const Expr base = type_expr(t, n.first, depth + 1);
+                const TypeKind kind = base.type != 0 && !is_unresolved(s, base.type) ? canonical_type(s, base.type).kind : TypeKind::None;
+                if (kind == TypeKind::Pointer || kind == TypeKind::Array) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::SubscriptEmpty);
+            }
             Expr comma_index = {};
             if (index_node != 0 && p->nodes.data[index_node].next != 0 && !p->lang_c) {
                 // "a[b, c]" of a pointer or an array: the comma operator, so the last index, as

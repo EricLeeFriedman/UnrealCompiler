@@ -25,5 +25,6 @@ int run() {
     D<2u>().m(); A<5u>().m(); N<A<U(3)>>().g(); N<void (A<1u>::*)()>().g(); k<A<2u>>();
     Z<long> z; long a = z; const long* p = z; W w; unsigned* u = w; B<short> b; int* q = b;
     lam<3u>()(A<2u>()); ft<long>(1, 2); ns::M m; m.f(); auto h = [](auto&&... v) { H; }; int i = 1; h(i, 'c'); h();
+    int* const cp[2] = {}; N<decltype(cp)>().g(); N<int* volatile (&)[2]>().g();
     return sum;
 }

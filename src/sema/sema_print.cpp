@@ -974,7 +974,8 @@ void put_wrapped(Sema* s, Buf* out, QualType inner, Str declarator, Str op, u32 
     put(&d, op);
     put_quals(&d, quals);
     if (declarator.len != 0) {
-        if (quals != 0) put(&d, " ");
+        // (An array's bound follows the qualifier: "int *const[2]".)
+        if (quals != 0 && declarator.data[0] != '[') put(&d, " ");
         put(&d, declarator);
     }
     if (parens) put(&d, ")");

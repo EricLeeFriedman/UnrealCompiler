@@ -3242,11 +3242,11 @@ static Answer implicit_default_by_members_walk(Sema* s, u32 decl, u32 inst, Why*
     // (In a union, only a member of a class whose default constructor is not trivial stands in the way, where no member has an
     // initializer, and so does that all are const.)
     const bool is_union = (p->decls.data[def].flags & kDeclUnion) != 0;
+    bool some_given = false;
     if (is_union) {
         u32 facts = 0;
         if (!class_facts(s, decl, inst, &facts, why, 0) || (facts & kClassUnknown)) return Answer::Unknown;
         bool some = false;
-        bool some_given = false;
         bool some_not_const = false;
         bool some_made = false;
         for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
@@ -3278,7 +3278,8 @@ static Answer implicit_default_by_members_walk(Sema* s, u32 decl, u32 inst, Why*
         QualType ended = type;
         while (ended != 0 && !is_unresolved(s, ended) && canonical_type(s, ended).kind == TypeKind::Array) ended = canonical_type(s, ended).a;
         if (ended != 0 && !is_unresolved(s, ended) && class_end_barred(s, ended, def)) return Answer::No;
-        if (member.init != 0) continue;
+        // (Of a union with an initializer that member alone is made: MSVC's std::basic_format_arg.)
+        if (member.init != 0 || some_given) continue;
         if (type == 0 || is_unresolved(s, type)) {
             result = Answer::Unknown;
             continue;

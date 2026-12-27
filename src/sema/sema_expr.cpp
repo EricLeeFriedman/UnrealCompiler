@@ -17027,6 +17027,60 @@ static void check_defined_member(Sema* s, Arena* arena, u32 decl, Slice<u32> che
     if (!found) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefinesNoMember);
 }
 
+// What two declarations of one name in one scope may not both be: a variable and a function, a namespace and anything else,
+// a union and a class, an enum that is scoped and one that is not. And a static member or a type alias named as its class.
+static bool is_other_kind(const Decl& a, const Decl& b) {
+    const auto names_a_thing = [](DeclKind k) { return k == DeclKind::Var || k == DeclKind::Function || k == DeclKind::Typedef || k == DeclKind::Class || k == DeclKind::Enum; };
+    if (a.kind == DeclKind::Namespace || a.kind == DeclKind::NamespaceAlias) return names_a_thing(b.kind);
+    if (a.kind == DeclKind::Var) return b.kind == DeclKind::Function;
+    if (a.kind == DeclKind::Class && b.kind == DeclKind::Enum) return true;
+    if (a.kind == DeclKind::Class && b.kind == DeclKind::Class) return ((a.flags ^ b.flags) & kDeclUnion) != 0;
+    if (a.kind == DeclKind::Enum && b.kind == DeclKind::Enum) return ((a.flags ^ b.flags) & kDeclScoped) != 0;
+    return false;
+}
+
+// Whether the variable `decl` is certainly an object, not a function declared by a type that is one.
+static bool is_object(Sema* s, u32 decl) {
+    if (decl_is_dependent(s, decl)) return false;
+    const QualType type = decl_type(s, decl, 0);
+    return type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind != TypeKind::Function;
+}
+
+static void check_other_kind(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    constexpr u32 kApart = kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal | kDeclTypedefName;
+    if (p->lang_c || d.name == 0 || d.name >= kNameSpecial || (d.flags & kApart) || d.scope == 0) return;
+    const Scope& home = p->scopes.data[d.scope];
+    if ((home.flags & kScopeTemplated) || declarator_is_qualified(s, d)) return;
+    if (home.kind == ScopeKind::Class) {
+        const u32 owner = home.owner;
+        if ((d.kind == DeclKind::Var || d.kind == DeclKind::Typedef) && owner != 0 && p->decls.data[owner].name == d.name) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberNamedAsItsClass);
+        return;
+    }
+    if (home.kind != ScopeKind::Namespace) return;
+    for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+        const Decl& o = p->decls.data[before];
+        if (o.scope != d.scope || (o.flags & kApart) || declarator_is_qualified(s, o) || (!is_other_kind(d, o) && !is_other_kind(o, d))) continue;
+        // ("decltype(f) f;" declares the function again.)
+        if (d.kind == DeclKind::Var && !is_object(s, decl)) return;
+        if (o.kind == DeclKind::Var && !is_object(s, before)) continue;
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeclaredAsAnotherKind);
+        return;
+    }
+}
+
+// "using U = unsigned long*;": an alias written with keywords and punctuation alone, whose type is certainly read as written.
+static bool is_plain_alias(Sema* s, const Decl& d) {
+    if (d.tok == 0 || kw_at(s, d.tok - 1) != Kw::using_ || !tok_is(s, d.tok + 1, Tok::Equal)) return false;
+    for (u32 tok = d.tok + 2, steps = 0; tok < s->p->toks.count && steps < 8; ++tok, ++steps) {
+        if (tok_is(s, tok, Tok::Semi)) return true;
+        const PpToken& t = tok_at(s, tok);
+        if ((t.kind == Tok::Identifier && t.reserved == 0) || t.kind == Tok::LParen || t.kind == Tok::Less) return false;
+    }
+    return false;
+}
+
 static void check_redefinition(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -17103,11 +17157,11 @@ static void check_redefinition(Sema* s, u32 decl) {
         // A typedef declared again as another type, "typedef int I; typedef char I;". Only the sure cases of
         // variable_types_conflict, and not inside a template.
         const Scope& qhome = p->scopes.data[d.scope];
-        if (!(qhome.flags & kScopeTemplated) && (qhome.kind != ScopeKind::Class || !s->options.strict) && !decl_is_dependent(s, decl) && !declared_with_attribute_list(s, decl) && has_specifier(s, decl, Kw::typedef_)) {
+        if (!(qhome.flags & kScopeTemplated) && (qhome.kind != ScopeKind::Class || !s->options.strict) && !decl_is_dependent(s, decl) && !declared_with_attribute_list(s, decl) && (has_specifier(s, decl, Kw::typedef_) || is_plain_alias(s, d))) {
             for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
                 const Decl& o = p->decls.data[before];
                 if (o.scope != d.scope || o.kind != DeclKind::Typedef || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
-                if (declared_with_attribute_list(s, before) || decl_is_dependent(s, before) || !has_specifier(s, before, Kw::typedef_)) continue;
+                if (declared_with_attribute_list(s, before) || decl_is_dependent(s, before) || (!has_specifier(s, before, Kw::typedef_) && !is_plain_alias(s, o))) continue;
                 QualType mine = decl_type(s, decl, 0);
                 QualType theirs = decl_type(s, before, 0);
                 if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs)) continue;
@@ -35096,6 +35150,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_specifier_use(s, decl);
     for (u32 decl : checked.decls) check_declaration_forms(s, decl);
     for (u32 decl : checked.decls) check_redefinition(s, decl);
+    for (u32 decl : checked.decls) check_other_kind(s, decl);
     for (u32 decl : checked.decls) check_missing_noexcept(s, decl);
     check_declared(s);
     check_trait_operands(s);

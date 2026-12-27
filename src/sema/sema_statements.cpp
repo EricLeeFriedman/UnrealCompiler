@@ -2243,11 +2243,59 @@ u32 number_size(Sema* s, QualType type, bool* is_signed) {
     return builtin_size(t.builtin);
 }
 
+bool never_constant(BugWalk* w, u32 node, u32 depth);
+
+// Whether `type` is "float" or "double".
+static bool floating_type(Sema* s, QualType type) {
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type t = canonical_type(s, type);
+    return t.kind == TypeKind::Builtin && (t.builtin == Builtin::Float || t.builtin == Builtin::Double);
+}
+
+// "float f = 2147483647;": a constant integer that the floating type it is put in has no room for.
+static void check_constant_to_float(BugWalk* w, u32 node, QualType to) {
+    Sema* s = w->s;
+    if (!(s->options.warnings_more & kMoreConstantToFloat) || !floating_type(s, to)) return;
+    const Type from = value_type(w, node);
+    if (from.kind != TypeKind::Builtin || !builtin_is_integer(from.builtin) || from.builtin == Builtin::Bool || builtin_size(from.builtin) < 4 || never_constant(w, node, 0)) return;
+    Value value = {};
+    Why why = Why::None;
+    if (!eval_node(s, node, w->t->env, &value, &why)) return;
+    const bool wide = canonical_type(s, to).builtin == Builtin::Double;
+    const i64 given = static_cast<i64>(value.bits);
+    const bool negative = builtin_is_signed(from.builtin) && given < 0;
+    const u64 size = negative ? 0 - value.bits : value.bits;
+    // (Exact where the bits from the highest to the lowest set one fit the mantissa.)
+    u64 digits = size;
+    while (digits != 0 && (digits & 1) == 0) digits >>= 1;
+    if (digits >= (u64{1} << (wide ? 53 : 24))) sema_report(s, s->p->nodes.data[node].tok, DiagSeverity::Warning, DiagCode::ConstantNotExact);
+}
+
+// "v > INT_MAX" of a "float v", and "c ? INT_MAX : v": the constant becomes a "float" there too.
+void check_constant_beside_float(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & kMoreConstantToFloat) || p->lang_c) return;
+    const Node& n = p->nodes.data[node];
+    u32 first = n.first;
+    u32 last = n.last;
+    if (n.kind == NodeKind::Conditional) first = p->nodes.data[n.first].next;
+    else if (n.kind != NodeKind::Binary || tok_is(s, n.tok, Tok::LessLess) || tok_is(s, n.tok, Tok::GreaterGreater) || tok_is(s, n.tok, Tok::Comma) || tok_is(s, n.tok, Tok::AmpAmp) || tok_is(s, n.tok, Tok::PipePipe)) return;
+    if (first == 0 || first == last) return;
+    const Expr left = body_expr(w->t, first);
+    const Expr right = body_expr(w->t, last);
+    for (u32 side = 0; side < 2; ++side) {
+        const u32 other = unparenthesized(p, side == 0 ? first : last);
+        const QualType to = side == 0 ? right.type : left.type;
+        if (other != 0 && floating_type(s, to) && written_here(p, p->nodes.data[other].tok)) check_constant_to_float(w, other, to);
+    }
+}
+
 // "char c = 300;" and "int x = 3.7;": a constant that is something else in the type it is put in.
 void check_constant_conversion(BugWalk* w, u32 value, QualType to) {
     Sema* s = w->s;
     const Parser* p = s->p;
-    if (!(s->options.warnings_more & (kMoreConstantConversion | kMoreLiteralConversion)) || value == 0) return;
+    if (!(s->options.warnings_more & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat)) || value == 0) return;
     const u32 node = unparenthesized(p, value);
     if (node == 0 || !written_here(p, p->nodes.data[node].tok)) return;
     const Node& chosen = p->nodes.data[node];
@@ -2270,6 +2318,7 @@ void check_constant_conversion(BugWalk* w, u32 value, QualType to) {
             return;
         }
     }
+    check_constant_to_float(w, node, to);
     bool to_signed = false;
     const u32 size = number_size(s, to, &to_signed);
     if (size == 0 || size > 8) return;
@@ -2414,7 +2463,7 @@ void check_converted_arguments(BugWalk* w, u32 node) {
     const u32 callee = p->nodes.data[node].first;
     u32 decl = 0;
     u32 inst = 0;
-    if (!(s->options.warnings_more & (kMoreConstantConversion | kMoreLiteralConversion)) || callee == 0 || p->nodes.data[callee].next == 0 || !body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count) return;
+    if (!(s->options.warnings_more & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat)) || callee == 0 || p->nodes.data[callee].next == 0 || !body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count) return;
     const QualType made = decl_type(s, decl, inst);
     const Type function = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
     if (function.kind != TypeKind::Function) return;
@@ -2707,7 +2756,7 @@ void check_truth_values(BugWalk* w, u32 node) {
             check_truth(w, condition);
             break;
         }
-        case NodeKind::Conditional: check_truth(w, n.first); break;
+        case NodeKind::Conditional: check_truth(w, n.first); check_constant_beside_float(w, node); break;
         case NodeKind::Unary:
             if (tok_is(s, n.tok, Tok::Exclaim)) check_truth(w, n.first);
             break;
@@ -3487,7 +3536,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::Compound: check_unreachable(w, n); check_empty_loops(w, n); break;
         case NodeKind::Body: check_empty_loops(w, n); break;
         case NodeKind::Binary:
-            check_bitwise_of_truths(w, n); check_arithmetic(w, n); check_operators(w, n); check_moved_operand(w, node);
+            check_bitwise_of_truths(w, n); check_constant_beside_float(w, node); check_arithmetic(w, n); check_operators(w, n); check_moved_operand(w, node);
             check_unsequenced(w, n); check_xor_as_power(w, n); check_negative_shift(w, n);
             check_null_dereference(w, n.first); check_null_dereference(w, n.last);
             break;

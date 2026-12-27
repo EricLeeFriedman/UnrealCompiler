@@ -1,0 +1,23 @@
+// flags: -Wimplicit-const-int-float-conversion
+// A constant integer that a floating type cannot hold exactly.
+constexpr int kMax = 2147483647;
+void take(float);
+float g(float v, double d, int i) {
+    float a = kMax;                              // error
+    float b = 16777217;                          // error
+    float c = 16777216;
+    double e = kMax;
+    double f = 9223372036854775807LL;            // error
+    a = kMax;                                    // error
+    take(kMax);                                  // error
+    bool x = v > kMax;                           // error
+    bool y = d > kMax;
+    a = v > kMax ? kMax : v;                     // error
+    a = v + 16777217;                            // error
+    a = i;
+    a = i + 1;
+    b = (float)kMax;
+    c = static_cast<float>(16777217);
+    if (v == 2147483647u) {}                     // error
+    return kMax;                                 // error
+}

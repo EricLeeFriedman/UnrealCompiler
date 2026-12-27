@@ -727,6 +727,7 @@ static u64 more_warning_bit(DiagCode code) {
         case DiagCode::BitwiseOfTruths: return kMoreBitwiseForLogical;
         case DiagCode::UnqualifiedFriend: return kMoreUnqualifiedFriend;
         case DiagCode::ExportedDeclaration: return kMoreExportedDeclaration;
+        case DiagCode::ConstantNotExact: return kMoreConstantToFloat;
         case DiagCode::VolatileChanged: case DiagCode::VolatileValue: case DiagCode::VolatileParameter: case DiagCode::VolatileResult: return kMoreDeprecatedVolatile;
         case DiagCode::NothingDeclared: case DiagCode::TypedefNoName: return kMoreMissingDeclarations;
         case DiagCode::PureVirtualCall: return kMorePureCall;
@@ -1180,6 +1181,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ExtraQualification: return "the name of the class or namespace is not needed before a declaration inside it";
         case DiagCode::NothingDeclared: return "this declaration declares nothing";
         case DiagCode::TypedefNoName: return "this typedef names nothing";
+        case DiagCode::ConstantNotExact: return "this constant changes value as a floating number";
         case DiagCode::BitwiseOfTruths: return "both sides are evaluated: \"||\" or \"&&\" was likely meant";
         case DiagCode::UnqualifiedFriend: return "this friend is of a namespace outside, which its name should say";
         case DiagCode::ExportedDeclaration: return "an explicit instantiation declaration should not be \"dllexport\"";

@@ -1652,6 +1652,23 @@ static bool base_subobjects(Sema* s, Entity derived, Entity base, u32 depth, u32
 
 }  // namespace
 
+// Whether `base` is a base of `derived` by public ones alone.
+static bool publicly_derives(Sema* s, Entity derived, Entity base, u32 depth) {
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    for (u32 i = 0; depth <= kClassDepth; ++i) {
+        // (Asked again each time: looking into a base may move them.)
+        if (!class_pattern(s, derived.decl, derived.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why) || i >= base_count) return false;
+        const BaseSpec b = bases[i];
+        if (b.access != kBaseSpecPublic) continue;
+        if ((b.decl == base.decl && b.inst == base.inst) || publicly_derives(s, Entity{b.decl, b.inst}, base, depth + 1)) return true;
+    }
+    return false;
+}
+
 // Whether a class is certainly not converted to its base `base` from outside the classes: the base
 // is not public, or `derived` has more than one subobject of it and names none of them itself.
 bool base_conversion_barred(Sema* s, Entity derived, Entity base) {
@@ -1660,7 +1677,7 @@ bool base_conversion_barred(Sema* s, Entity derived, Entity base) {
     Entity seen[32] = {};
     u32 seen_count = 0;
     if (!base_subobjects(s, derived, base, 0, &count, &hidden, seen, &seen_count, false)) return false;
-    if (count < 2) return count == 1 && hidden;
+    if (count < 2) return count == 1 && hidden && !publicly_derives(s, derived, base, 0);  // (a virtual base may be reached another way)
     // (One the class itself names is taken before those further away, as cl does and clang when it is compatible with cl.)
     u32 def = 0;
     u32 env = 0;
@@ -1793,6 +1810,14 @@ static bool converted_object_not_copied(Sema* s, QualType cls, QualType from, bo
     return (first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && (canonical(s, first.a) & ~kQualMask) == cls;
 }
 
+// Whether class `c` itself declares a conversion function.
+static bool declares_conversion(Sema* s, const Type& c) {
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    return class_pattern(s, c.a, c.d, &def, &env, &why) && s->p->names.find((u64{s->p->decls.data[def].own_scope} << 32) | kNameConversion) != nullptr;
+}
+
 // Whether an object of type `from` is made a `to` by a conversion function of its class that is deleted or, asked from outside the class,
 // not public: overload resolution takes it, and the conversion is then ill-formed.
 static bool converted_by_unusable(Sema* s, QualType from, QualType to, bool explicit_too) {
@@ -1802,8 +1827,7 @@ static bool converted_by_unusable(Sema* s, QualType from, QualType to, bool expl
     bool ambiguous = false;
     const u32 maker = conversion_maker(s, value, to, explicit_too, &deleted, &ambiguous);
     if (deleted || maker == 0) return deleted || ambiguous;
-    const u8 access = s->p->decls.data[maker].reserved & kDeclAccessMask;
-    return s->access_inside == 0 && (access == kDeclPrivate || access == kDeclProtected);
+    return s->access_inside == 0 && member_not_public(s, maker, from);
 }
 
 static Answer converts_unchecked(Sema* s, QualType from, QualType to, Why* why);
@@ -6166,12 +6190,24 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
         const Type to = canonical_type(s, operands[0].type);
         const Type from = canonical_type(s, operands[1].type);
         if (operands[1].type != 0 && to.kind == TypeKind::Record && !(from.kind == TypeKind::Record && from.a == to.a && from.d == to.d)) {
-            const OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
+            AssignmentTold told = AssignmentTold::Nothing;
+            const bool doubtful = from.kind == TypeKind::Record && bases_doubtful(s, Entity{from.a, from.d});
+            const OverloadResult weighed = doubtful ? assignment_with_implicit(s, operands, false, &told) : OverloadResult{};
+            const bool copies = told == AssignmentTold::All && weighed.kind == Overload::Chosen && weighed.implicit != kImplicitNone;
+            const OverloadResult r = copies ? weighed : resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
             if (r.kind == Overload::Chosen && (r.deleted_arg || (r.hidden_maker != 0 && s->access_inside == 0))) result = Answer::No;
+            // (Or by one that takes it for a base of it that is private, or in it twice.)
+            const QualType declared = r.kind == Overload::Chosen && r.decl != 0 && r.implicit == kImplicitNone ? decl_type(s, r.decl, r.inst) : 0;
+            const Type ft = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
+            const bool given = r.kind == Overload::Chosen && r.implicit != kImplicitNone;
+            const QualType taken = given ? type_reference(s, (canonical(s, operands[0].type) & ~kQualMask) | kQualConst, false) : ft.kind == TypeKind::Function && ft.c == 1 ? s->type_lists.data[ft.b] : 0;
+            Entity derived = {};
+            Entity base = {};
+            if (base_given(s, operands[1], taken, false, &derived, &base) && base_barred_here(s, derived, base)) result = Answer::No;
         }
     }
     if ((trait == Trait::IsConstructible || trait == Trait::IsNothrowConstructible || trait == Trait::IsTriviallyConstructible) && count >= 2 && count <= 9 && result != Answer::No && c0.kind == TypeKind::Record) {
-        // (By a constructor that takes some value for a base of it that is private, or in it twice.)
+        // (By a constructor that takes some value for a base of it that is private, or in it twice, or converts it by a function that is not public.)
         Expr values[8] = {};
         bool typed = true;
         bool doubtful = false;
@@ -6180,11 +6216,12 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             typed = values[i - 1].type != 0 && !is_unresolved(s, values[i - 1].type);
             Type given = typed ? canonical_type(s, values[i - 1].type) : Type{};
             if (given.kind == TypeKind::Pointer) given = canonical_type(s, given.a);
-            doubtful = doubtful || (given.kind == TypeKind::Record && bases_doubtful(s, Entity{given.a, given.d}));
+            doubtful = doubtful || (given.kind == TypeKind::Record && (bases_doubtful(s, Entity{given.a, given.d}) || declares_conversion(s, given)));
         }
         if (typed && doubtful) {
             const OverloadResult r = constructors_for(s, t0 & ~kQualMask, values, count - 1, false, false, true);
             if (r.kind == Overload::Chosen && r.base_from.decl != 0 && base_barred_here(s, r.base_from, r.base_to)) result = Answer::No;
+            if (r.kind == Overload::Chosen && r.hidden_maker != 0 && s->access_inside == 0) result = Answer::No;
         }
     }
     if (trait == Trait::IsNothrowConstructible && result != Answer::No) {

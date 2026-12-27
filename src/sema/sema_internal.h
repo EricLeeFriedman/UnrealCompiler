@@ -1468,7 +1468,8 @@ struct OverloadResult {
     Expr value;
     u32 decl;   // Chosen: the function, and the instance it is in
     u32 inst;
-    u32 hidden_maker;  // Chosen: a private or protected constructor or conversion function that some argument is converted by
+    u32 hidden_maker;  // Chosen: a constructor or conversion function that is not public for all, that some argument is converted by
+    QualType hidden_from;  // the type of that argument
     Entity base_from;  // Chosen, by constructors_for: a class that some argument is converted from to its base `base_to`, which is
     Entity base_to;    // private or protected in it, or in it more than once (decl 0: none)
     QualType list_element;  // Chosen, by resolve_constructor for braces: not 0 if it is the constructor
@@ -1876,6 +1877,9 @@ bool copied_from_non_const(Sema* s, QualType cls, const Expr& arg);
 // as __is_assignable says: 1, 0, or -1 where that is not decided.
 int assignable_types(Sema* s, QualType target, QualType source);
 bool class_may_use(Sema* s, Entity cls, u32 user);
+// Whether `member`, a constructor or a conversion function of an object of type `object`, is not public there: private or protected in its
+// class, or of a base that is.
+bool member_not_public(Sema* s, u32 member, QualType object);
 bool member_type_hidden(Sema* s, u32 from, u32 member, Entity named);
 bool class_end_barred(Sema* s, QualType type, u32 user);
 int constructing_throws(Sema* s, const QualType* types, u32 count);

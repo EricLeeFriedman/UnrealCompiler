@@ -511,7 +511,7 @@ bool says_after_class_key(const Sema* s, u32 def, Str word) {
     for (u32 tok = name_tok, steps = 0; tok > 0 && steps < 64; ++steps) {
         --tok;
         Kw k = kw_at(s, tok);
-        if (k == Kw::class_ || k == Kw::struct_ || k == Kw::union_) return false;
+        if (k == Kw::class_ || k == Kw::struct_ || k == Kw::union_ || k == Kw::enum_) return false;
         const PpToken& at = tok_at(s, tok);
         if (at.kind == Tok::Semi || at.kind == Tok::LBrace || at.kind == Tok::RBrace) return false;
         if (at.kind == Tok::Identifier && str_eq(ident_text(s, at.ident), word)) return true;
@@ -535,7 +535,7 @@ bool field_says_packed(const Sema* s, u32 field) {
     return false;
 }
 
-// Whether the class `def` says "__attribute__((packed))" between its class-key and its name, or
+// Whether the class or enumeration `def` says "__attribute__((packed))" between its class-key and its name, or
 // just after its body, "union u { int a; } __attribute__((__packed__));": its fields are
 // aligned to 1, as #pragma pack(1) has them.
 static bool packed_in_text(const Sema* s, u32 def) {
@@ -543,8 +543,15 @@ static bool packed_in_text(const Sema* s, u32 def) {
     const Parser* p = s->p;
     u32 tok = p->decls.data[def].tok;
     u32 count = p->toks.count;
+    // (One with no name is at its class-key, "typedef struct __attribute__((packed)) { ... } S;", with the attribute after it.)
+    const Kw key = kw_at(s, tok);
+    const bool unnamed = key == Kw::struct_ || key == Kw::class_ || key == Kw::union_ || key == Kw::enum_;
     while (tok < count && !tok_is(s, tok, Tok::LBrace)) {
         if (tok_is(s, tok, Tok::Semi)) return false;
+        if (unnamed && tok != 0 && tok_at(s, tok).kind == Tok::Identifier && (tok_is(s, tok - 1, Tok::LParen) || tok_is(s, tok - 1, Tok::Comma) || tok_is(s, tok - 1, Tok::ColonColon))) {
+            const Str word = ident_text(s, tok_at(s, tok).ident);
+            if (str_eq(word, str_lit("packed")) || str_eq(word, str_lit("__packed__"))) return true;
+        }
         ++tok;
     }
     u32 depth = 0;
@@ -569,12 +576,16 @@ static bool packed_in_text(const Sema* s, u32 def) {
     return false;
 }
 
+}  // namespace
+
 // (Asked for each instance of a class template, and it goes over the whole class.)
 bool says_packed(Sema* s, u32 def) {
     u32* known = s->class_words.find_or_add(def, 0);
     if ((*known & kClassWordsPackedAsked) == 0) *known |= kClassWordsPackedAsked | (packed_in_text(s, def) ? kClassWordsPacked : 0);
     return (*known & kClassWordsPacked) != 0;
 }
+
+namespace {
 
 Element base_element(Builder* b, const RecordLayout* layout) {
     Element e = {layout->nv_size, layout->align};

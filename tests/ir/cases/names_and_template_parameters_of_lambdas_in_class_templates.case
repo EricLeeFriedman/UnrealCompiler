@@ -1,0 +1,43 @@
+// Lambdas with template parameters of their own, the arguments written for them, and the names a function has of itself.
+typedef decltype(sizeof(0)) usize;
+static int hash(const char *s) {
+    unsigned h = 0;
+    while (*s) h = h * 31 + static_cast<unsigned char>(*s++);
+    return static_cast<int>(h % 100000);
+}
+struct K { int a, b; };
+int total = 0;
+#define NAMES total = total * 7 + hash(__PRETTY_FUNCTION__) + hash(__func__) * 3
+template <auto V> void object_argument() { NAMES; }
+const char *at_file = __PRETTY_FUNCTION__;
+static const char *given(const char *s = __PRETTY_FUNCTION__) { return s; }
+struct D { const char *member = __PRETTY_FUNCTION__; };
+template <class T> struct C {
+    T v = 2;
+    C() { [this] { [*this](auto x) { NAMES; total += x; }(2); }(); }
+    ~C() { [](auto... a) { NAMES; total += (a + ...); }(1, 'c'); }
+    operator T() { [] { NAMES; }(); return v; }
+    int call() {
+        auto l = [this]<class U = T>(U u = 7) { return v + u + static_cast<int>(sizeof(U)); };
+        return l() + l.template operator()<char>(2);
+    }
+};
+static auto deduced() {
+    auto l = []<int N>() { return N; };
+    return l.operator()<4>() + [](auto, int, auto...) { NAMES; return 0; }(1u, 2, 'x');
+}
+int run() {
+    int sum = 0;
+    {
+        C<int> c;
+        sum += c.call() + static_cast<int>(c);
+    }
+    object_argument<K{1, 2}>();
+    object_argument<-5>();
+    int a = []<auto... N>() { int out = 0; ((out = out * 10 + N), ...); return out; }.template operator()<1, 2, 3>();
+    int b = []<auto N>() { return N + 1; }.template operator()<5>();
+    int e = static_cast<int>([]<auto... N>() { return (sizeof(N) + ... + usize(0)); }.template operator()<'c', 2, 3ULL, true>());
+    D d;
+    sum += deduced() * 3 + a + b * 11 + e * 13 + hash(at_file) + hash(given()) * 2 + hash(d.member) * 5;
+    return sum + total;
+}

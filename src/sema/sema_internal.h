@@ -77,6 +77,10 @@ u32 tag_definition(Sema* s, u32 decl);
 // program writes for that instance alone ("template <> enum class A<char>::E : int { a };"), else the general one.
 u32 enum_definition_in(Sema* s, u32 decl, u32 inst);
 u32 enumerator_for_instance(Sema* s, u32 found, u32 inst);
+QualType instance_enum_type(Sema* s, u32 decl, u32 inst);
+QualType enum_number_type(Sema* s, u32 decl, u32 inst);
+bool enum_type_is_fixed(Sema* s, u32 decl, u32 inst);
+bool says_packed(Sema* s, u32 def);
 QualType member_class_type(Sema* s, u32 cls, u32 inst);
 u32 specialized_member_class(Sema* s, u32 cls, u32 inst);
 QualType enumerator_type(Sema* s, u32 enumeration, u32 inst);
@@ -1843,6 +1847,8 @@ bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct
 u32 explicit_reference_conversions(Sema* s, const Expr& object, QualType to);
 // The same of "delete object", which takes whichever pointer the class converts to: it converts to more than one, [conv]/5.
 bool class_conversion_several(Sema* s, const Expr& object);
+// Whether the class certainly has no conversion function at all, so that no object of it converts to a pointer.
+bool class_converts_to_nothing(Sema* s, const Type& c);
 // The same of "switch (object)", which takes whichever integer or enumeration the class converts to.
 bool class_conversion_several_integers(Sema* s, const Expr& object);
 // Whether the class of `object` has certainly no conversion function to the enumeration `to`.

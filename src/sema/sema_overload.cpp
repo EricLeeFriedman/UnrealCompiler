@@ -1788,10 +1788,11 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
     return convert_value_cxx(s, arg, from, f, to, t, contextual);
 }
 
-// Whether the enumeration of type `f` is declared with the underlying type `to` (canonical, no qualifiers).
+// Whether the enumeration of type `f` is one of a fixed underlying type, and that is `to` (canonical, no qualifiers).
 static bool underlying_is(Sema* s, const Type& f, QualType to) {
     const u32 def = enum_definition_in(s, f.a, f.d);
     const QualType under = decl_type(s, def != 0 ? def : f.a, f.d);
+    if (!enum_type_is_fixed(s, def != 0 ? def : f.a, f.d)) return false;
     return under != 0 && !is_unresolved(s, under) && (canonical(s, under) & ~kQualMask) == to;
 }
 
@@ -11100,6 +11101,15 @@ bool class_conversion_several_integers(Sema* s, const Expr& object) {
         only = plain;
     }
     return false;
+}
+
+bool class_converts_to_nothing(Sema* s, const Type& c) {
+    ConversionFound found[kConversionsKept] = {};
+    u32 count = 0;
+    u32 to_any = 0;
+    u32 to_pointer = 0;
+    return all_conversion_functions(s, Entity{c.a, c.d}, true, found, &count) && count == 0 && conversion_templates(s, Entity{c.a, c.d}, false, &to_any, &to_pointer, 0) &&
+           to_any + to_pointer == 0;
 }
 
 bool class_conversion_several(Sema* s, const Expr& object) {

@@ -1,0 +1,54 @@
+// An enumeration with no type written is an int; but in an instance of a template it has the size its values need, and "packed" is read there alone.
+#define PACKED __attribute__((packed))
+template <typename T> struct Holds {
+    enum PACKED Small { kNone, kSome = 200 };
+    enum PACKED Signed { kLow = -1, kHigh = 127 };
+    enum Middle { kA = 1, kB = 300 } PACKED;
+    enum PACKED Told { kSize = sizeof(T) * 100, kAgain = kSize + 1 };
+    enum Mask { kAll = ~0u, kTop = 1u << 31 };
+    enum Wide { kBig = 1ll << 40, kNext };
+    enum Usual { kUsual = 7 };
+    char c;
+    Small small;
+    Signed low;
+    Middle middle;
+    Mask mask;
+    Wide wide;
+    Usual usual;
+};
+enum PACKED Outside { kOutside };
+struct Plain { enum PACKED Inside { kInside } e; };
+template <typename T> long long local(T n) {
+    enum PACKED { kFirst = 1, kLast = 1000 } e = kLast;
+    enum { kMask = 0xffffffffu };
+    return sizeof(e) * 10 + e + (n < kMask) + kMask / 2;
+}
+long long widened(Holds<int>::Mask m) { return m; }
+int compared(Holds<int>::Usual u, int n) { return (n < u) + (n < Holds<int>::kUsual) * 2; }
+int which(Holds<int>::Wide w) {
+    switch (w) {
+        case Holds<int>::kBig: return 1;
+        case Holds<int>::kNext: return 2;
+    }
+    return 3;
+}
+// A class with no name is packed too.
+typedef struct PACKED { char c; int i; } Packed;
+struct Around { union { struct PACKED { char d; long long l; }; char bytes[2]; }; char last; };
+int run() {
+    Holds<int> h = {};
+    h.small = Holds<int>::kSome;
+    h.low = Holds<int>::kLow;
+    h.middle = Holds<int>::kB;
+    h.mask = Holds<int>::kTop;
+    h.wide = Holds<int>::kNext;
+    h.usual = Holds<int>::kUsual;
+    int r = sizeof(h) + sizeof(h.small) * 3 + sizeof(h.low) * 5 + sizeof(h.middle) * 7 + sizeof(h.mask) * 11 + sizeof(h.wide) * 13 + sizeof(h.usual) * 17;
+    r = r * 3 + h.small + h.low + h.middle + Holds<int>::kAgain + sizeof(Holds<char>::Told) + sizeof(Holds<long>::Told);
+    r = r * 3 + (widened(h.mask) > 0) + (widened(Holds<int>::kAll) == 0xffffffffll) * 2 + (Holds<int>::kAll > 0) * 4;
+    r = r * 3 + compared(h.usual, -5) + which(h.wide) + sizeof(Outside) + sizeof(Plain);
+    r = r * 3 + (int)local(5) + (local(5u) > 0);
+    Packed p = {'a', 9};
+    r = r * 3 + sizeof(p) + p.i + sizeof(Around) + __builtin_offsetof(Around, l);
+    return r;
+}

@@ -5384,8 +5384,10 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                         !in_unevaluated_words(s, t->use_tok)) {
                         sema_report(s, t->use_tok, DiagSeverity::Error, DiagCode::FieldWithoutObject);
                     }
+                    if (field_of_no_object(t, decl)) sema_report(s, t->use_tok, DiagSeverity::Error, DiagCode::FieldWithoutObject);
                     return unknown();
                 }
+                if (!local && field_of_no_object(t, decl)) sema_report(s, t->use_tok, DiagSeverity::Error, DiagCode::FieldWithoutObject);
                 Expr e = field_expr(s, decl, inst, !local && this_is_const(t) ? u32{kQualConst} : 0u);
                 // clang does not promote a bit-field by its width inside a template: the width
                 // is only settled for it when the template is instantiated.
@@ -8152,7 +8154,7 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
         // (In an instance of a template: where the class is known whole, not a placeholder of arguments not known.)
         bool in_instance = t->body_inst != 0 && !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)) &&
                            (cls.inst == 0 || !(s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw)));
-        if (plain_name && !using_enum && (!t->in_template || concrete) && !t->judging && (t->body_inst == 0 || (in_instance && class_defined(s, cls.decl, cls.inst) && !in_pack_expansion(s, n.tok))) && s->unevaluated == 0 && !s->p->lang_c) {
+        if (plain_name && !using_enum && (!t->in_template || concrete) && !t->judging && (t->body_inst == 0 || (in_instance && class_defined(s, cls.decl, cls.inst) && !in_pack_expansion(s, n.tok))) && (s->unevaluated == 0 || (t->names_checked && s->unevaluated == 1)) && !s->p->lang_c) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
         }
     }
@@ -20327,9 +20329,13 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             u32 sized = n.first;
             while (sized != 0 && p->nodes.data[sized].kind == NodeKind::Paren) sized = p->nodes.data[sized].first;
             if (sized != 0 && (p->nodes.data[sized].kind == NodeKind::Name || p->nodes.data[sized].kind == NodeKind::Member) && (as_written(t) || t->judging)) {
+                // (A name the class does not have is said here too: "sizeof(s.gone)".)
+                const bool checked = t->names_checked;
+                t->names_checked = t->body_inst == 0 && as_written(t);
                 ++s->unevaluated;
                 const bool bits = type_expr(t, sized, depth + 1).bit_width != 0;
                 --s->unevaluated;
+                t->names_checked = checked;
                 if (bits && t->judging) {
                     t->invalid = true;
                     return unknown();
@@ -26402,6 +26408,13 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
             type = decl_expr(t, decl, inst, 0).type;
         }
         if (d.init != 0 && !t->in_template && !t->judging && t->body_inst == 0 && !p->lang_c) report_variable_array_initialized(s, decl);
+        // ("static int a[n];": only an array of the block's own may have a length known at run time.)
+        if (!t->in_template && !t->judging && t->body_inst == 0 && !p->lang_c && type != 0 && !is_unresolved(s, type) && has_specifier(s, decl, Kw::static_) && !decl_is_dependent(s, decl)) {
+            const Type c = canonical_type(s, type);
+            if (c.kind == TypeKind::Array && (c.flags & kTypeVariable) && never_constant_node(s, c.b, Env{0, decl}) == kNeverConstant) {
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableArrayStatic);
+            }
+        }
         if (type == 0 || is_unresolved(s, type)) {
             // ("X x;" of a class template: its arguments are deduced here, which reports where there is nothing to deduce
             // them from.)
@@ -34013,8 +34026,32 @@ static bool using_of_private_member(Sema* s, QualType type, u32 name, u32 from) 
     return any;
 }
 
+// "S::member" of a field that is not static, named for its value where there is no object of S: in a function of no class, or
+// of one that is not derived from S. ("&S::member" is a pointer to the member.)
+bool field_of_no_object(Typer* t, u32 decl) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    u32 tok = t->use_tok;
+    if (tok < 2 || s->unevaluated != 0 || t->judging || t->in_template || t->body_inst != 0 || p->lang_c || !tok_is(s, tok - 1, Tok::ColonColon) || in_unevaluated_words(s, tok)) return false;
+    const u32 scope = p->decls.data[decl].scope;
+    if (p->scopes.data[scope].kind != ScopeKind::Class) return false;
+    const u32 owner = p->scopes.data[scope].owner;
+    if (p->decls.data[owner].name == 0 || decl_is_dependent(s, owner) || (p->scopes.data[scope].flags & kScopeTemplated) || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization))) return false;
+    while (tok >= 2 && tok_is(s, tok - 1, Tok::ColonColon) && tok_at(s, tok - 2).kind == Tok::Identifier) tok -= 2;
+    if (tok >= 1 && tok_is(s, tok - 1, Tok::ColonColon)) --tok;
+    for (u32 before = tok; before > 0; --before) {
+        if (tok_is(s, before - 1, Tok::Amp) || tok_is(s, before - 1, Tok::AmpAmp) || tok_is(s, before - 1, Tok::Period) || tok_is(s, before - 1, Tok::Arrow) || tok_is(s, before - 1, Tok::Greater) ||
+            kw_at(s, before - 1) == Kw::template_) {
+            return false;
+        }
+        if (!tok_is(s, before - 1, Tok::LParen)) break;
+    }
+    if (t->cls == 0) return true;
+    return tag_key(s, t->cls) != tag_key(s, owner) && certainly_not_a_base(s, t->cls, owner, 0);
+}
+
 // Whether `target` is certainly no base of class `cls`, nor one of theirs: false where a base is not known or depends on a template's parameters.
-static bool certainly_not_a_base(Sema* s, u32 cls, u32 target, u32 depth) {
+bool certainly_not_a_base(Sema* s, u32 cls, u32 target, u32 depth) {
     const BaseSpec* bases = nullptr;
     u32 count = 0;
     Why why = Why::None;

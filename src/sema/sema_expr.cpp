@@ -30608,7 +30608,10 @@ QualType body_new_array(Typer* t, u32 node) {
 }
 
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst) {
-    if (type_expr(t, node, 0).type == 0) return false;
+    return type_expr(t, node, 0).type != 0 && body_chosen(t, node, decl, inst);
+}
+
+bool body_chosen(Typer* t, u32 node, u32* decl, u32* inst) {
     const u64* chosen = t->s->callees.find(node_key(t, node));
     if (chosen == nullptr || (*chosen >> 32) >= 0xFFFFFFF0u) return false;
     *decl = static_cast<u32>(*chosen);
@@ -34281,12 +34284,12 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         if (type == 0 || is_unresolved(s, type)) continue;
         check_parts_made(s, body.decl, body.inst);
         check_instance_objects(s, body.decl, body.inst);
-        check_instance_mistakes(s, body.decl, body.inst);
         a.function = 0;
         a.inst = body.inst;
         a.undecided = false;
         if (quiet) {
             parse_print_body(s->p, nullptr, body.decl, annotate_expression, &a, annotate_branch);
+            check_instance_mistakes(s, body.decl, body.inst);  // (after the body: it types nothing before that does)
             continue;
         }
         std::memcpy(arena_push(arena, 6, 1), "@inst ", 6);
@@ -34313,6 +34316,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         }
         *static_cast<char*>(arena_push(arena, 1, 1)) = ' ';
         parse_print_body(s->p, arena, body.decl, annotate_expression, &a, annotate_branch);
+        check_instance_mistakes(s, body.decl, body.inst);
     }
     check_class_asserts(s, checked.decls);
     check_names_declared(s);  // (last: what a check above says about a name says more)

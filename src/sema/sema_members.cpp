@@ -164,8 +164,11 @@ bool specifiers_fit(Sema* s, u32 decl, const Specifiers& spec) {
 // ---- functions ----
 
 bool number_of_params(Sema* s, u32 fn, Type* type) {
-    const QualType ft = decl_type(s, fn, 0);
-    if (ft == 0) return false;
+    // (A member of a class template: its type as the template has it, in which what depends on a parameter is not told.)
+    const Decl& d = s->p->decls.data[fn];
+    const bool templated = (d.flags & kDeclTemplated) || (s->p->scopes.data[d.scope].flags & kScopeTemplated);
+    const QualType ft = templated ? expr_decl_type(s, fn, 0) : decl_type(s, fn, 0);
+    if (ft == 0 || is_unresolved(s, ft)) return false;
     *type = canonical_type(s, ft);
     return type->kind == TypeKind::Function;
 }

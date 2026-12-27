@@ -615,6 +615,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     bool provided_copy = false;       // a copy constructor of its own with a body, not deleted
     bool throwing_copy = false;       // ... that may throw
     bool provided_copy_assign = false;  // a copy assignment of its own with a body
+    bool copy_assign_usable = false;  // one whose requires-clause, if any, holds
     bool constrained_dtor = false;    // a destructor whose requires-clause holds
     bool keeps_value = false;         // a member of its own is a reference or const
     const bool is_union = (p->decls.data[def].flags & kDeclUnion) != 0;
@@ -830,6 +831,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                     if (holds == 0) continue;
                     u32 adds = 0;
                     if (provided && !move) provided_copy_assign = true;
+                    if (!move) copy_assign_usable = true;
                     if (provided) adds |= move ? kClassNonTrivialMoveAssign : kClassNonTrivialCopyAssign;
                     if ((extra & kSyntaxDefaulted) && !(extra & kSyntaxDeleted) && move) adds |= kClassDefaultedMoveAssign;
                     // (Not "operator=(const volatile T&) = delete": a volatile source is no copy of the usual kind.)
@@ -855,6 +857,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     // defaults, [class.copy.assign]/7.)
     if (keeps_value) facts |= kClassDeletedCopyAssign;
     if (provided_copy_assign) facts &= ~kClassDeletedCopyAssign;
+    // (Copy assignments it declares, none of which holds: it is given none beside them, "C& operator=(const C&) requires (N != 3);".)
+    if (declares_copy_assign && !copy_assign_usable) facts |= kClassDeletedCopyAssign;
     for (u32 i = 0; i < assign_count; ++i) {
         const AssignSeen& a = assigns[i];
         bool beaten = false;
@@ -4309,14 +4313,25 @@ static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls, bool from_
     return by_template ? Answer::Unknown : Answer::No;
 }
 
+// Of an object of class `cls` made of `value`, one of the class, where direct-initialization would choose an explicit constructor: whether
+// an argument may be passed so all the same, by another that is not explicit: 1 or 0. -1 where the one chosen is not explicit.
+static int copied_past_explicit(Sema* s, QualType cls, const Expr& value) {
+    const OverloadResult direct = resolve_constructor(s, cls, &value, 1, false, false);
+    if (direct.kind != Overload::Chosen || direct.implicit != kImplicitNone || direct.decl == 0 || constructor_is_explicit(s, direct.decl, direct.inst) != 1) return -1;
+    const OverloadResult copied = resolve_constructor(s, cls, &value, 1, true, false);
+    return copied.kind == Overload::Chosen && copied.implicit == kImplicitNone && copied.decl != 0 && !chosen_unusable(s, copied.decl, cls) ? 1 : 0;
+}
+
 // Whether the constructor or function `r` chose takes, by value, an object of its own class that
 // the class's copy cannot make: an lvalue of a move-only class given to a parameter of that class.
 // From inside `user`, a function or a class (0 for neither), which may be the class's friend.
 bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args, u32 argc, u32 user) {
     if (r.kind != Overload::Chosen || r.decl == 0 || r.implicit != kImplicitNone) return false;
-    QualType chosen_type = decl_type(s, r.decl, r.inst);
-    if (chosen_type == 0 || is_unresolved(s, chosen_type)) return false;
-    const Type ft = canonical_type(s, chosen_type);
+    const QualType chosen_type = decl_type(s, r.decl, r.inst);
+    return chosen_type != 0 && !is_unresolved(s, chosen_type) && by_value_copy_impossible_to(s, canonical_type(s, chosen_type), args, argc, user);
+}
+
+bool by_value_copy_impossible_to(Sema* s, const Type ft, const Expr* args, u32 argc, u32 user) {
     if (ft.kind != TypeKind::Function) return false;
     for (u32 i = 0; i < argc && i < ft.c; ++i) {
         if (args[i].type == 0 || is_unresolved(s, args[i].type) || args[i].is_list || args[i].category == kPrvalue) continue;
@@ -4365,6 +4380,11 @@ bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args
             const Type mt = maker != 0 && !is_unresolved(s, maker) ? canonical_type(s, maker) : Type{};
             const TypeKind taken = mt.kind == TypeKind::Function && mt.c != 0 ? type_of(s, canonical(s, s->type_lists.data[mt.b])).kind : TypeKind::None;
             impossible = copied.kind != Overload::Chosen || direct.kind != Overload::Chosen || (taken == TypeKind::LValueRef || taken == TypeKind::RValueRef ? chosen_unusable(s, copied.decl, object) : copied.decl == direct.decl && copied.inst == direct.inst) || by_value_copy_impossible(s, copied, &args[i], 1, user);
+        }
+        // (Nor of the class itself: where the copy that is deleted is explicit, another constructor may take the object.)
+        if (impossible && of_itself) {
+            const int copied = copied_past_explicit(s, object, args[i]);
+            if (copied >= 0) impossible = copied == 0;
         }
         // (A parameter is copy-initialized: not by an explicit copy constructor.)
         if (!impossible && args[i].category == kLvalue) {
@@ -5463,7 +5483,10 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                 QualType pair[2] = {to & ~kQualMask, types[0]};
                 Value made = {};
                 Why untold = Why::None;
-                if (canonical_type(s, to).kind == TypeKind::Record && (object & ~kQualMask) == (to & ~kQualMask) && trait_value(s, Trait::IsConstructible, pair, 2, &made, &untold) && made.bits == 0) result = Answer::No;
+                if (canonical_type(s, to).kind == TypeKind::Record && (object & ~kQualMask) == (to & ~kQualMask) && trait_value(s, Trait::IsConstructible, pair, 2, &made, &untold) && made.bits == 0 &&
+                    copied_past_explicit(s, to & ~kQualMask, expr_of_declared(s, types[0], false)) != 1) {
+                    result = Answer::No;
+                }
             }
             // (What is made is ended too.)
             if (count == 2 && result != Answer::No && class_end_refused(s, types[1], true)) result = Answer::No;

@@ -33,6 +33,7 @@ template<class T> struct QI { T x; QI(T t) : x(t) {} QI() : QI(T()) {} using Sel
 template<class T> struct QJ { static void g() { struct L { int v; void h() { this->v = 0; } }; } };
 struct QB { QB(int); }; template<class T> struct QK : QB { QK() : QB(1) {} }; template<class T> struct QM : T { QM() : T() {} };
 template<class T> struct QN { static int f() { auto l = [] { return 1; }; return l(); } };
+template<class T> struct QO { static int f() { auto l = [](this auto self, int n) -> int { return n <= 0 ? 0 : self(n - 1); }; return l(3); } static auto g() { return [](this const QN<T>&) { return 1; }; } };
 
 namespace valid {
 template<class T, class U> struct NP {};

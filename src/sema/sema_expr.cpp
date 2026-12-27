@@ -34135,14 +34135,15 @@ static void check_member_without_object(Sema* s, u32 decl) {
         }
     }
     if (d.init == 0 || !scope_is_templated(p, d.scope) || !declared_static(s, decl)) return;
-    // ("this" in a static member of a class template. One of a local class in the body has its own.)
+    // ("this" in a static member of a class template. One of a local class in the body has its own, and
+    // "[](this auto self)" names no object: nothing that is said of one begins with a name or a keyword.)
     const u32 open = p->nodes.data[d.init].tok;
     if (tok_is(s, open, Tok::LBrace)) {
         u32 used = 0;
         for (u32 tok = open, end = skip_group(s, open, p->toks.count); tok < end; ++tok) {
             const Kw kw = kw_at(s, tok);
             if (kw == Kw::class_ || kw == Kw::struct_ || kw == Kw::union_) used = end;
-            if (kw == Kw::this_ && used == 0) used = tok;
+            if (kw == Kw::this_ && used == 0 && !tok_is(s, tok + 1, Tok::Identifier) && !tok_is(s, tok + 1, Tok::ColonColon)) used = tok;
         }
         if (used != 0 && kw_at(s, used) == Kw::this_) sema_report(s, used, DiagSeverity::Error, DiagCode::ThisOutsideMember);
     }

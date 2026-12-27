@@ -456,6 +456,8 @@ bool functions_clash(Sema* s, u32 a, u32 b) {
 
 bool is_data_or_type(DeclKind kind) { return kind == DeclKind::Field || kind == DeclKind::Var || kind == DeclKind::Typedef || kind == DeclKind::Enumerator; }
 
+bool is_placeholder_name(Sema* s, u32 name) { return name != 0 && name < kNameSpecial && str_eq(ident_text(s, name), str_lit("_")); }
+
 // A member declared again in the class it is written in, "int a; char a;", "void f(); int f();".
 void check_member_again(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -474,7 +476,7 @@ void check_member_again(Sema* s, u32 decl) {
             const bool clash = both_functions ? functions_clash(s, decl, x)
                                               : (is_data_or_type(d.kind) && (is_data_or_type(other.kind) || other.kind == DeclKind::Function || other.kind == DeclKind::FunctionTemplate)) ||
                                                     (d.kind == DeclKind::Function && is_data_or_type(other.kind));
-            if (!clash) continue;
+            if (!clash || (d.kind == DeclKind::Field && other.kind == DeclKind::Field && is_placeholder_name(s, d.name))) continue;
             // (At the second of the two: for a member of an unnamed union, the class's own may come after it.)
             sema_report(s, x > decl ? other.tok : d.tok, DiagSeverity::Error, DiagCode::MemberRedeclared);
             return;

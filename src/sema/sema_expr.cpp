@@ -17623,7 +17623,7 @@ static void check_declaration_form(Sema* s, u32 decl) {
         if (has_specifier(s, decl, Kw::constexpr_)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::BindingConstexpr);
         // ("auto [x, x] = a;": one name twice, but for "_", which stands for no name in particular.)
         for (u32 one = decl + 1; one < p->decls.count && p->decls.data[one].kind == DeclKind::Binding; ++one) {
-            if (p->decls.data[one].name != 0 && str_eq(ident_text(s, p->decls.data[one].name), str_lit("_"))) continue;
+            if (is_placeholder_name(s, p->decls.data[one].name)) continue;
             for (u32 other = decl + 1; other < one; ++other) {
                 if (p->decls.data[other].name == p->decls.data[one].name && p->decls.data[one].name != 0) sema_report(s, p->decls.data[one].tok, DiagSeverity::Error, DiagCode::LocalRedefined);
             }
@@ -17861,6 +17861,7 @@ static void check_redefinition(Sema* s, u32 decl) {
                 const Decl& o = p->decls.data[before];
                 if (o.scope != (pass == 0 ? d.scope : pass == 1 ? outer : outer2) || (o.kind != DeclKind::Var && o.kind != DeclKind::Param) || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
                 if (o.kind == DeclKind::Var && (variable_is_extern(s, before) || has_specifier(s, before, Kw::typedef_))) continue;
+                if (is_placeholder_name(s, d.name) && !has_specifier(s, decl, Kw::static_)) return;
                 sema_report(s, d.tok, DiagSeverity::Error, DiagCode::LocalRedefined);
                 return;
             }

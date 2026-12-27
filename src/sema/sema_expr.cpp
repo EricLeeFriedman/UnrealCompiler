@@ -11814,7 +11814,7 @@ static bool only_functions_named(Sema* s, u32 found) {
 
 // A call of a consteval function, written where it is not itself part of a constant, with an argument that no constant
 // expression reads: a variable or parameter, or what a function that is not constexpr gives.
-static void report_consteval_call(Typer* t, u32 node, u32 fn) {
+static void report_consteval_call(Typer* t, u32 node, u32 fn, u32 inst) {
     Sema* s = t->s;
     const Parser* p = s->p;
     if (node == 0 || t->in_template || t->lambda_count != 0 || !has_specifier(s, fn, Kw::consteval_)) return;
@@ -11827,8 +11827,14 @@ static void report_consteval_call(Typer* t, u32 node, u32 fn) {
     }
     if (in_unevaluated_words(s, p->nodes.data[node].tok)) return;
     const Env env = {0, t->function};
-    for (u32 arg = p->nodes.data[p->nodes.data[node].first].next; arg != 0; arg = p->nodes.data[arg].next) {
-        if (never_constant_node(s, arg, env) == kNeverConstant || calls_runtime_function(s, arg, env, 0)) {
+    const Type f = canonical_type(s, expr_decl_type(s, fn, inst));
+    if (f.kind != TypeKind::Function) return;
+    u32 at = 0;
+    for (u32 arg = p->nodes.data[p->nodes.data[node].first].next; arg != 0; arg = p->nodes.data[arg].next, ++at) {
+        // (A reference is bound to a variable without reading it.)
+        const TypeKind param = at < f.c ? canonical_type(s, s->type_lists.data[f.b + at]).kind : TypeKind::None;
+        const bool bound = param == TypeKind::LValueRef || param == TypeKind::RValueRef;
+        if ((!bound && never_constant_node(s, arg, env) == kNeverConstant) || calls_runtime_function(s, arg, env, 0)) {
             sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::ConstevalNotConstant);
             return;
         }
@@ -13010,7 +13016,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         }
         const DeclSyntax* dx = plain_args ? syntax_or_null(s, r.decl) : nullptr;
         if (dx != nullptr && (dx->extra & kSyntaxDeleted)) sema_report(s, target->tok, DiagSeverity::Error, DiagCode::DeletedFunction);
-        report_consteval_call(t, node, r.decl);
+        report_consteval_call(t, node, r.decl, r.inst);
         for (u32 i = 0; i < argc; ++i) {
             report_ambiguous_argument(t, target->tok, r.decl, i, args[i]);
             report_deleted_copy_argument(t, target->tok, r.decl, 0, i, args[i]);

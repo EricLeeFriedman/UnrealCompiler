@@ -13,6 +13,7 @@ namespace bad11 { consteval int cv(int n) { return n; } void f(int p) { cv(p); }
 namespace bad12 { consteval int cv(int n) { return n; } void f() { int x = 0; cv(x); } }  // error
 namespace bad13 { consteval int cv(int n) { return n; } int g(); int y = cv(g()); }  // error
 namespace bad14 { consteval int cv(int n) { return n; } constexpr int f(int n) { return cv(n); } }  // error
+namespace bad16 { consteval int cv(const int& n) { return n; } int g(); int y = cv(g()); }  // error
 namespace bad15 { void f(float x) { int a[2]; a[x] = 1; } }  // error
 
 namespace valid {
@@ -25,4 +26,6 @@ template <class T> struct S { constexpr int f(T n) { return cv(n); } }; int z = 
 auto l = [](int n) { return cv(n); }; constexpr int ly = l(1);
 void h(int n) { const int c = 3; int q = cv(c) + cv(false && g()) + cv(sizeof(g())); decltype(cv(n)) d = 0; (void)q; (void)d; }
 void s(int i, char c, bool b) { int m[2]; m[i] = 0; m[c] = 0; i[m] = b[m]; m[int(1.5)] = 0; }
+consteval int bound(const int& r) { return 1; } template <int N> consteval int length(const int (&a)[N]) { return N; } int global;
+int refs(int p) { int here = 0; int a[3]; static int kept; return bound(global) + bound(p) + bound(here) + bound(kept) + length(a); }
 }

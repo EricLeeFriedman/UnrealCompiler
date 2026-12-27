@@ -6475,6 +6475,22 @@ QualType declared_type(Emit* e, u32 decl) {
     return type;
 }
 
+// Whether the number at `node` is worked out with a call: of a function, or of a constructor.
+static bool calls_something(const Parser* p, u32 node, u32 depth) {
+    if (node == 0 || depth > 16) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Call: case NodeKind::Construct: return true;
+        case NodeKind::Paren: case NodeKind::Unary: case NodeKind::Binary: case NodeKind::Conditional: case NodeKind::Member:
+            for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                if (calls_something(p, child, depth + 1)) return true;
+            }
+            return false;
+        case NodeKind::CStyleCast: case NodeKind::NamedCast: return calls_something(p, n.last, depth + 1);
+        default: return false;
+    }
+}
+
 // The value of a constant expression, as a constant of the node's type.
 Val constant_expr(Emit* e, u32 node, QualType type) {
     Value value = {};
@@ -26509,9 +26525,23 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         // (Typed first as the body types it: the evaluation would otherwise be first to make the
         // instances the call names, "const int32 OldNum = WithScriptArray([this](auto* A) {...})",
         // and what it cannot type of them there would be kept.)
-        if ((has_specifier(s, decl, Kw::constexpr_) || const_number) && (sc.kind == kInt || sc.kind == kBool) && p->nodes.data[init].kind == NodeKind::Call &&
-            body_expr(&e->typer, init).type != 0 && scalar_node(s, init, e->typer.env, &known, &known_why) && known.object == 0) {
-            value = convert(e, constant_of(e, canonical(s, type) & ~kQualMask, known), type & ~kQualMask, false);
+        const bool fixed = has_specifier(s, decl, Kw::constexpr_);
+        const bool number = sc.kind == kInt || sc.kind == kBool;
+        const bool floats = fixed && sc.kind == kFloat && floating_type(s, type);
+        if (((number && (fixed || const_number)) || floats) && calls_something(p, init, 0) && body_expr(&e->typer, init).type != 0 &&
+            (floats ? eval_arg_node(s, init, e->typer.env, &known, &known_why) : scalar_node(s, init, e->typer.env, &known, &known_why)) && known.object == 0 &&
+            (known.type == 0 || floating_type(s, known.type) == floats)) {
+            Val made = {};
+            if (floats) {
+                double given = 0;
+                std::memcpy(&given, &known.bits, sizeof(given));
+                made.type = canonical(s, known.type) & ~kQualMask;
+                made.scalar = scalar_of(s, made.type);
+                made.text = double_text(e->scratch, given);
+            } else {
+                made = constant_of(e, canonical(s, type) & ~kQualMask, known);
+            }
+            value = convert(e, made, type & ~kQualMask, false);
         } else {
             value = convert(e, rvalue_for(e, init, type, direct_initialized(s, d.init)), type & ~kQualMask, false);
         }

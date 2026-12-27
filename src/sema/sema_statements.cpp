@@ -2293,6 +2293,21 @@ void check_constant_beside_float(BugWalk* w, u32 node) {
     }
 }
 
+void check_constant_conversion(BugWalk* w, u32 value, QualType to);
+
+// "float m = 16777217;" of a member, and "m(16777217)".
+static void check_member_value(BugWalk* w, u32 field, u32 value) {
+    Sema* s = w->s;
+    const DeclSyntax* syntax = syntax_or_null(s, field);
+    if (value == 0 || syntax == nullptr || syntax->extra != 0) return;  // (a bit-field is judged by its width)
+    const Node& n = s->p->nodes.data[value];
+    if (n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList) {
+        if (n.first == 0 || n.first != n.last) return;
+        value = n.first;
+    }
+    check_constant_conversion(w, value, decl_type(s, field, 0));
+}
+
 // "char c = 300;" and "int x = 3.7;": a constant that is something else in the type it is put in.
 void check_constant_conversion(BugWalk* w, u32 value, QualType to) {
     Sema* s = w->s;
@@ -3370,7 +3385,7 @@ static void check_bool_from_main(BugWalk* w, u32 value) {
     Sema* s = w->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[unparenthesized(p, value)];
-    if (!(s->options.warnings_more & kMoreMain) || n.kind != NodeKind::Bool || !written_here(p, n.tok)) return;
+    if (!(s->options.warnings_more & kMoreMain) || n.kind != NodeKind::Bool || !own_code(p, n.tok)) return;
     const Decl& function = p->decls.data[w->function];
     const u32 owner = p->scopes.data[function.scope].owner;
     if (function.name == 0 || function.name >= kNameSpecial || p->scopes.data[function.scope].kind != ScopeKind::Namespace || (owner != 0 && owner != p->global_decl)) return;
@@ -3519,7 +3534,10 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
                 w->keeping = false;
                 check_member_of_parameter(w, n.ref, n.first);
             }
-            if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && n.first == n.last) check_bitfield_member(w, n.ref, n.first);
+            if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && n.first == n.last) {
+                check_bitfield_member(w, n.ref, n.first);
+                check_member_value(w, n.ref, n.first);
+            }
             check_listed_initializer(w, node);
             break;
         case NodeKind::New: if ((s->options.warnings & kWarnDangling) && written_here(p, n.tok)) check_new_pointer(w, n); break;
@@ -3560,6 +3578,11 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
             check_arithmetic(w, n); check_self_assignment(w, n); check_self_move(w, n); check_self_assignment_of_class(w, n); check_changed_parameter(w, n.first, n.tok);
             check_negative_shift(w, n); check_null_dereference(w, n.first); check_null_dereference(w, n.last);
             if (tok_is(s, n.tok, Tok::Equal) && p->nodes.data[n.last].kind != NodeKind::InitList && value_type(w, n.first).kind == TypeKind::Builtin) check_constant_conversion(w, n.last, body_expr(w->t, n.first).type);
+            // ("f += 16777217" of a float.)
+            if ((tok_is(s, n.tok, Tok::PlusEqual) || tok_is(s, n.tok, Tok::MinusEqual) || tok_is(s, n.tok, Tok::StarEqual) || tok_is(s, n.tok, Tok::SlashEqual)) && n.first != 0 && n.last != 0 && own_code(p, p->nodes.data[n.last].tok)) {
+                const Expr left = body_expr(w->t, n.first);
+                check_constant_to_float(w, unparenthesized(p, n.last), left.type);
+            }
             if (tok_is(s, n.tok, Tok::Equal) && (s->options.warnings & kWarnPessimizingMove) && n.first != 0 && std_move_argument(w, n.last) != 0) check_move(w, n.last, body_expr(w->t, n.first).type, false);
             check_moved_operand(w, node);
             if (tok_is(s, n.tok, Tok::Equal) && n.first != 0 && written_here(p, n.tok)) {
@@ -4066,6 +4089,7 @@ void check_initializer_moves(Sema* s, u32 decl) {
     if (d.kind == DeclKind::Field) {
         body_begin_variable(s, &t, decl);
         check_bitfield_member(&w, decl, d.init);
+        check_member_value(&w, decl, d.init);
     }
     // (What no function holds has its lists looked at here.)
     if (s->options.warnings_more != 0 && d.kind == DeclKind::Var && home == ScopeKind::Namespace) {

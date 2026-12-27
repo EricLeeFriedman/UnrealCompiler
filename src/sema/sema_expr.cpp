@@ -34422,17 +34422,37 @@ static bool error_near(const Sema* s, u32 tok) {
     return false;
 }
 
+// "__attribute__((packed)) struct S {};": before the key, the attribute is not the class's. "packed" does nothing for what is
+// declared with it either; "aligned" is of that where anything is.
+static void check_attributes_before_key(Sema* s, u32 key, u32 name) {
+    u32 first = key;
+    while (first > 0 && !tok_is(s, first - 1, Tok::Semi) && !tok_is(s, first - 1, Tok::LBrace) && !tok_is(s, first - 1, Tok::RBrace) && key - first < 32) --first;
+    if (first == key || kw_at(s, first) != Kw::attribute) return;
+    static constexpr Str kNames[2] = {str_lit("packed"), str_lit("aligned")};
+    u32 written[2] = {};
+    DeclSyntax head = {};
+    head.spec_first = first;
+    head.decl_end = key;
+    if (!declared_attributes(s, &head, name, kNames, 2, written)) return;
+    u32 open = name;
+    while (open < s->p->toks.count && !tok_is(s, open, Tok::LBrace) && !tok_is(s, open, Tok::Semi)) ++open;
+    if (!tok_is(s, open, Tok::LBrace)) return;
+    const bool alone = tok_is(s, skip_group(s, open, s->p->toks.count), Tok::Semi);
+    if (written[0] != 0) sema_report(s, written[0], DiagSeverity::Warning, DiagCode::IgnoredAttribute);
+    if (written[1] != 0 && alone) sema_report(s, written[1], DiagSeverity::Warning, DiagCode::IgnoredAttribute);
+}
+
 // Attributes clang drops with a warning for what they are written on (-Wignored-attributes). Only those of which it is plain.
 static void check_ignored_attributes(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (!(s->options.warnings & kWarnIgnoredAttributes) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclLambda))) return;
     if (d.tok == 0 || d.tok >= p->toks.count) return;
-    enum : u32 { kWarnUnusedName, kStandalone, kXray, kNodiscard, kMaybeUnused, kArtificial, kMalloc, kNonnullName, kReturnsTwice, kNodebug, kNoescape, kUsed, kUnsafeBuffer, kLooked };
+    enum : u32 { kWarnUnusedName, kStandalone, kXray, kNodiscard, kMaybeUnused, kArtificial, kMalloc, kNonnullName, kReturnsTwice, kNodebug, kNoescape, kUsed, kUnsafeBuffer, kWarnResult, kPacked, kAligned, kLooked };
     static constexpr Str kNames[kLooked] = {str_lit("warn_unused"),   str_lit("standalone_debug"), str_lit("xray_always_instrument"), str_lit("nodiscard"),
                                             str_lit("maybe_unused"),  str_lit("artificial"),       str_lit("malloc"),                 str_lit("nonnull"),
                                             str_lit("returns_twice"), str_lit("nodebug"),          str_lit("noescape"),               str_lit("used"),
-                                            str_lit("unsafe_buffer_usage")};
+                                            str_lit("unsafe_buffer_usage"), str_lit("warn_unused_result"), str_lit("packed"), str_lit("aligned")};
     u32 written[kLooked] = {};
     bool ignored[kLooked] = {};
     if (d.kind == DeclKind::Namespace || d.kind == DeclKind::Class) {
@@ -34443,6 +34463,7 @@ static void check_ignored_attributes(Sema* s, u32 decl) {
             if (kw == Kw::namespace_ || kw == Kw::class_ || kw == Kw::struct_ || kw == Kw::union_) break;
             if (tok_is(s, key, Tok::Semi) || tok_is(s, key, Tok::LBrace) || tok_is(s, key, Tok::RBrace)) return;
         }
+        if (d.kind == DeclKind::Class) check_attributes_before_key(s, key, d.tok);
         DeclSyntax head = {};
         head.spec_first = key + 1;
         head.decl_end = d.tok;
@@ -34464,18 +34485,22 @@ static void check_ignored_attributes(Sema* s, u32 decl) {
             is_inline |= kw == Kw::inline_ || kw == Kw::forceinline || kw == Kw::constexpr_ || kw == Kw::consteval_;
         }
         const bool variable = d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Param;
+        // (A linkage written without braces stands before the specifiers.)
+        is_extern |= x->spec_first >= 2 && tok_at(s, x->spec_first - 1).kind == Tok::StringLiteral && kw_at(s, x->spec_first - 2) == Kw::extern_;
         const ScopeKind scope = p->scopes.data[d.scope].kind;
         ignored[kWarnUnusedName] = true;
         ignored[kStandalone] = variable || d.kind == DeclKind::Function;
         ignored[kReturnsTwice] = d.kind == DeclKind::Typedef;
         ignored[kNodebug] = d.kind == DeclKind::Param;
         ignored[kUnsafeBuffer] = d.kind == DeclKind::Param;
-        ignored[kArtificial] = d.kind == DeclKind::Function && scope == ScopeKind::Namespace && !is_inline && tok_is(s, x->decl_end, Tok::LBrace);
-        ignored[kUsed] = d.kind == DeclKind::Var && is_extern && !is_static && tok_is(s, x->decl_end, Tok::Semi);
+        // (Only where "inline" is written: one defined in its class is not, for clang.)
+        ignored[kArtificial] = d.kind == DeclKind::Function && !is_inline;
+        // (A declaration only: "extern", a linkage written without braces, or a static member with no value here.)
+        ignored[kUsed] = d.kind == DeclKind::Var && ((is_extern && !is_static) || (is_static && scope == ScopeKind::Class)) && (tok_is(s, x->decl_end, Tok::Semi) || tok_is(s, x->decl_end, Tok::Comma));
         for (u32 t = d.tok + 1; t < x->decl_end && ignored[kUsed]; ++t) ignored[kUsed] = !tok_is(s, t, Tok::Equal) && !tok_is(s, t, Tok::LBrace);
 
         const bool wants_type = (written[kNodiscard] && variable) || (written[kNoescape] && d.kind == DeclKind::Param) ||
-                                ((written[kMalloc] || written[kNonnullName]) && d.kind == DeclKind::Function);
+                                ((written[kMalloc] || written[kNonnullName] || written[kNodiscard] || written[kWarnResult]) && d.kind == DeclKind::Function);
         if (wants_type && !decl_is_dependent(s, decl)) {
             const QualType type = decl_type(s, decl, 0);
             if (type != 0 && !is_unresolved(s, type)) {
@@ -34488,7 +34513,13 @@ static void check_ignored_attributes(Sema* s, u32 decl) {
                     ignored[kNoescape] = d.kind == DeclKind::Param && !to && t.kind != TypeKind::MemberPointer;
                 } else if (t.kind == TypeKind::Function && !(t.flags & (kTypeNoProto | kTypeUnresolvedPart))) {
                     const TypeKind returns = canonical_type(s, t.a).kind;
-                    ignored[kMalloc] = returns != TypeKind::Pointer && returns != TypeKind::LValueRef && returns != TypeKind::RValueRef;
+                    // ("auto" is not yet a pointer where the attribute is read.)
+                    bool deduced = false;
+                    for (u32 u = x->spec_first; u < x->spec_end; ++u) deduced |= kw_at(s, u) == Kw::auto_;
+                    ignored[kMalloc] = returns != TypeKind::Pointer || deduced;
+                    const Type given = canonical_type(s, t.a);
+                    const bool nothing = !deduced && given.kind == TypeKind::Builtin && given.builtin == Builtin::Void;
+                    ignored[kNodiscard] = ignored[kWarnResult] = nothing;
                     // ("nonnull" with no index, of a function that takes no pointer. A macro's is for all kinds of functions, and clang says nothing.)
                     if (written[kNonnullName] && !pp_in_macro_definition(p->pp, tok_at(s, written[kNonnullName] - 1).loc) && !tok_is(s, written[kNonnullName] + 1, Tok::Comma) &&
                         attribute_arguments(s, written[kNonnullName]) == 0 && !(t.flags & kTypeVariadic)) {

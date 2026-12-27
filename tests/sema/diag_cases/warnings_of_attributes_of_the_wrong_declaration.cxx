@@ -40,3 +40,20 @@ struct __attribute__((warn_unused)) Unused {};
 MARKED(nonnull) void of_a_macro(int x);
 NO_NULLS void of_another_macro(int x);
 MARKED(artificial) __forceinline void forced_inline(void) {}
+int& by_reference() __attribute__((malloc)); // error
+auto deduced() __attribute__((malloc)) { return (int*)0; } // error
+struct Members {
+    static int only_declared __attribute__((used)); // error
+    void declared() __attribute__((artificial)); // error
+    inline void written_inline() __attribute__((artificial));
+};
+extern "C" int linked __attribute__((used)); // error
+[[nodiscard]] void nothing_to_use(); // error
+__attribute__((warn_unused_result)) void nothing_either(); // error
+__attribute__((packed)) struct Before { int x; }; // error
+__attribute__((aligned(4))) struct BeforeToo { int x; }; // error
+__attribute__((aligned(4))) struct Variables { int x; } aligned_variable;
+__attribute__((packed)) struct PackedVariables { int x; } packed_variable; // error
+struct __attribute__((packed)) After { int x; };
+#define PACKED __attribute__((packed))
+PACKED struct FromAMacro { int x; }; // error

@@ -10212,6 +10212,7 @@ Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u3
     u32 def = 0;
     u32 env = 0;
     if (!class_pattern(s, class_decl, inst, &def, &env, why)) return *why == Why::Incomplete ? Found::No : Found::Unknown;
+    if (inst != 0) needs_whole(s, class_decl, inst);
     u32 scope = p->decls.data[def].own_scope;
     const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | name) : nullptr;
     u32 member = found != nullptr ? *found : 0;

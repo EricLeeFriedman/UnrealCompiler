@@ -279,6 +279,14 @@ bool variable_template_instance(Sema* s, u32 tmpl, u32 parent, const TArg* args,
 enum class Found : u8 { No, Yes, Unknown };
 // A member `name` of a class, looked for in its definition and then in its bases. With Yes,
 // *decl is the latest declaration of the name and *member_inst the instance it is in.
+// Notes that the class template instance `inst`, of the class `decl`, is instantiated by what the code does with it: its static_asserts
+// are to hold.
+inline void needs_whole(Sema* s, u32 decl, u32 inst) {
+    u32* last = &s->looked_into_last[inst & (kLookedInto - 1)];
+    if (*last == inst) return;  // (or 0, for a class that is no template's)
+    *last = inst;
+    s->looked_into.push(Entity{decl, inst});
+}
 Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u32* member_inst, Why* why, u32 depth);
 // Whether the lookup of a member `name` in a class is certainly ambiguous, [class.member.lookup]: it is declared in two of
 // the class's base subobjects, neither hiding the other, and the declarations differ or are of a member that is not static.

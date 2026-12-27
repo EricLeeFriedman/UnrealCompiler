@@ -20,6 +20,7 @@ namespace uc {
 Str lambda_function_name(Typer* t, const Node& n, Arena* arena);
 Str function_name_of(Typer* t, const Node& n, Arena* arena);
 static bool at_top_level(const Typer* t, u32 tok);
+static u32 function_around(const Typer* t, u32 tok);
 
 // A declaration's type in an instance; outside every instance, as it is written, which for a
 // declaration inside a template is Unresolved only if it depends on the template's parameters.
@@ -1656,6 +1657,18 @@ static Str instance_member_name(Typer* t, bool qualified, u32 owner, u32 owner_i
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }
 
+// Whether function `fn` is a member of a class that is in a function.
+static bool member_of_local_class(Sema* s, u32 fn) {
+    const Parser* p = s->p;
+    const u32 declared_in = p->decls.data[fn].scope;
+    if (p->scopes.data[declared_in].kind != ScopeKind::Class) return false;
+    for (u32 scope = declared_in; scope > 1; scope = p->scopes.data[scope].parent) {
+        const ScopeKind kind = p->scopes.data[scope].kind;
+        if (kind == ScopeKind::Function || kind == ScopeKind::Block) return true;
+    }
+    return false;
+}
+
 // Where "__FUNCTION__" puts the function the typer is in: the class or namespace it is a member
 // of (for a member defined outside its class, the class), and what clang-cl writes before its
 // name, "static " or "virtual ". Only for a function in no template, or a function template's
@@ -1820,6 +1833,13 @@ Expr function_name_type(Typer* t, const Node& n) {
     if (n.extra != n.tok + 1) return p->lang_c ? unknown() : joined_name_type(t, n);
     if (kw_at(s, n.tok) != Kw::func_name) return unknown();
     Str spelled = ident_text(s, tok_at(s, n.tok).ident);
+    if (str_eq(spelled, str_lit("__FUNCTION__")) || str_eq(spelled, str_lit("__func__"))) {
+        if (const u32 around = function_around(t, n.tok); around != 0) {
+            Typer there = *t;
+            there.function = around;
+            return function_name_type(&there, n);
+        }
+    }
     if (at_top_level(t, n.tok)) {
         const bool pretty = str_eq(spelled, str_lit("__PRETTY_FUNCTION__"));
         if (pretty || str_eq(spelled, str_lit("__func__")) || str_eq(spelled, str_lit("__FUNCTION__"))) {
@@ -1872,10 +1892,12 @@ Expr function_name_type(Typer* t, const Node& n) {
     u32 owner = 0;
     Str prefix = {};
     u32 owner_inst = 0;
-    if (!function_name_place(t, &owner, &prefix, &owner_inst)) {
+    // (clang-cl has a member of a class in a function by its own name alone.)
+    const bool local_member = !t->clang_names && member_of_local_class(s, t->function);
+    if (local_member || !function_name_place(t, &owner, &prefix, &owner_inst)) {
         // (The name alone, "__func__" or "L__FUNCTION__", is the function's own, however it is nested: a
         // member of a class template's partial specialization, say, which has no instance to print.)
-        if (qualified) return unknown();
+        if (qualified && !local_member) return unknown();
         Temp temp = temp_begin(&s->scratch);
         u64 own = own_function_name(s, t->function, &s->scratch).len;
         temp_end(temp);
@@ -29652,6 +29674,13 @@ static bool put_instance_params(Sema* s, const u32* chain, u32 depth, Arena* are
 // written around the function is).
 static bool written_in_function(Sema* s, u32 fn, u32 tok, bool unsure = false) {
     const Parser* p = s->p;
+    // (In the braces of its body, as they were read: a member of a class in a function too.)
+    if (const u32 body = p->decls.data[fn].init; body != 0 && p->nodes.data[body].kind == NodeKind::Body) {
+        for (u32 child = p->nodes.data[body].first; child != 0; child = p->nodes.data[child].next) {
+            const Node& block = p->nodes.data[child];
+            if (block.kind == NodeKind::Compound && tok_is(s, block.tok, Tok::LBrace) && tok >= block.tok && tok < skip_group(s, block.tok, p->toks.count)) return true;
+        }
+    }
     const DeclSyntax* sx = syntax_or_null(s, fn);
     if (sx == nullptr) return unsure;
     u32 at = sx->decl_end;
@@ -29694,6 +29723,26 @@ static bool at_top_level(const Typer* t, u32 tok) {
         return true;
     }
     return !written_in_function(s, t->function, tok, true);
+}
+
+// The function around the class that the token `tok` is written in, where it is in no body of a member of that class:
+// "struct M { const char* n = __FUNCTION__; void f(const char* d = __FUNCTION__); }" in main has main's name. 0 if none.
+static u32 function_around(const Typer* t, u32 tok) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (p->lang_c || t->lambda_count != 0) return 0;
+    const u32 at = t->function != 0 ? t->function : t->env.of;
+    if (at == 0) return 0;
+    if (p->decls.data[at].kind == DeclKind::Function && written_in_function(s, at, tok, true)) return 0;
+    bool in_class = false;
+    for (u32 scope = p->decls.data[at].scope; scope > 1; scope = p->scopes.data[scope].parent) {
+        const ScopeKind kind = p->scopes.data[scope].kind;
+        in_class = in_class || kind == ScopeKind::Class;
+        if (kind != ScopeKind::Function) continue;
+        const u32 owner = p->scopes.data[scope].owner;
+        return in_class && owner != 0 && owner != at && p->decls.data[owner].kind == DeclKind::Function ? owner : 0;
+    }
+    return 0;
 }
 
 // "__PRETTY_FUNCTION__" in a lambda's body, as clang has it: "auto", the functions around it with their parameters'
@@ -29976,6 +30025,13 @@ Str function_name_of(Typer* t, const Node& n, Arena* arena) {
     const Parser* p = s->p;
     if (function_name_type(t, n).type == 0) return Str{};
     Str spelled = ident_text(s, tok_at(s, n.tok).ident);
+    if (str_eq(spelled, str_lit("__FUNCTION__")) || str_eq(spelled, str_lit("__func__"))) {
+        if (const u32 around = function_around(t, n.tok); around != 0) {
+            Typer there = *t;
+            there.function = around;
+            return function_name_of(&there, n, arena);
+        }
+    }
     if (at_top_level(t, n.tok)) {
         if (str_eq(spelled, str_lit("__PRETTY_FUNCTION__"))) return str_lit("top level");
         if (str_eq(spelled, str_lit("__func__")) || str_eq(spelled, str_lit("__FUNCTION__"))) return str_lit("");
@@ -30003,6 +30059,7 @@ Str function_name_of(Typer* t, const Node& n, Arena* arena) {
     u32 owner = 0;
     Str prefix = {};
     u32 owner_inst = 0;
+    if (!t->clang_names && member_of_local_class(s, t->function)) return own_function_name(s, t->function, arena);
     if (!function_name_place(t, &owner, &prefix, &owner_inst)) return qualified ? Str{} : own_function_name(s, t->function, arena);
     if (owner_inst != 0) return instance_member_name(t, qualified, owner, owner_inst, prefix, arena);
     // "static " or "virtual ", the scopes outermost first, then the name.

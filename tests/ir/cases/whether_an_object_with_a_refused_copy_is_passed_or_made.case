@@ -1,0 +1,89 @@
+// Classes whose copy has a "requires" that does not hold, is deleted for what they hold, or whose destructor is deleted: what is asked of
+// them, by a requires-expression and by a decltype, chooses the code.
+template <int I>
+struct Refuses {
+    Refuses();
+    Refuses(const Refuses&) requires(I != 1);
+    Refuses(Refuses&&) requires(I == 2) = delete;
+    Refuses& operator=(const Refuses&) requires(I != 3);
+};
+template <int I>
+struct Holds {
+    Refuses<I> m;
+};
+template <int I>
+struct Defaults {
+    Refuses<I> m;
+    Defaults(const Defaults&) = default;
+    Defaults& operator=(const Defaults&) = default;
+};
+struct NeverEnds {
+    NeverEnds(const NeverEnds&);
+    ~NeverEnds() = delete;
+};
+struct HoldsNeverEnds {
+    NeverEnds m;
+};
+template <class T>
+struct Takes {
+    Takes(T, int);
+    void operator()(T);
+};
+template <class T>
+T&& made();
+
+template <class T>
+concept Assigned = requires(T& a, const T& b) { a = b; };
+template <class T>
+concept Called = requires(void (*f)(T), T& a) { f(a); };
+template <class T>
+concept CalledObject = requires(Takes<T>& f, T& a) { f(a); };
+template <class T>
+concept Constructs = requires(T& a) { Takes<T>(a, 1); };
+template <class T>
+concept Allocated = requires(T& a) { new T(a); };
+template <class T>
+concept Rows = requires { new T[2]; };
+template <class T>
+concept Sized = requires(T (&f)()) { sizeof(f()); };
+
+template <class...>
+using Void = void;
+template <class T, class = void>
+constexpr bool called = false;
+template <class T>
+constexpr bool called<T, Void<decltype(made<void (*)(T)>()(made<T&>()))>> = true;
+template <class T, class = void>
+constexpr bool allocated = false;
+template <class T>
+constexpr bool allocated<T, Void<decltype(new T(made<T&>()))>> = true;
+
+template <class T>
+int answers() {
+    int all = 0;
+    if constexpr (Assigned<T>) all |= 1;
+    if constexpr (__is_assignable(T&, T)) all |= 2;
+    if constexpr (Called<T>) all |= 4;
+    if constexpr (CalledObject<T>) all |= 8;
+    if constexpr (Constructs<T>) all |= 16;
+    if constexpr (Allocated<T>) all |= 32;
+    if constexpr (Rows<T>) all |= 64;
+    if constexpr (Sized<T>) all |= 128;
+    if constexpr (called<T>) all |= 256;
+    if constexpr (allocated<T>) all |= 512;
+    return all;
+}
+
+int run() {
+    int wrong = 0;
+    if (answers<Refuses<0>>() != 1023) wrong |= 1;
+    if (answers<Refuses<1>>() != 195) wrong |= 2;
+    if (answers<Refuses<3>>() != 1020) wrong |= 4;
+    if (answers<Holds<1>>() != 195) wrong |= 8;
+    if (answers<Holds<3>>() != 1020) wrong |= 16;
+    if (answers<Defaults<1>>() != 131) wrong |= 32;
+    if (answers<Defaults<3>>() != 956) wrong |= 64;
+    if (answers<NeverEnds>() != 803) wrong |= 128;
+    if (answers<HoldsNeverEnds>() != 3) wrong |= 256;
+    return wrong;
+}

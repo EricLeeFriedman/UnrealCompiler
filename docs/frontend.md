@@ -543,16 +543,15 @@ tokens are being read.
 
 ### Constants
 
-`sema_const.cpp` evaluates integer constant expressions on the parser's syntax tree, with the
+`sema_const.cpp` evaluates constant expressions on the parser's syntax tree, with the
 usual arithmetic conversions of x64 Windows (int and long are 32 bits): literals with their
 suffixes, enumerators (an enum without a fixed type is int, as Microsoft's are), const and
 constexpr variables, `sizeof` and `alignof`, casts, and every arithmetic, bitwise, logical and
 conditional operator. Names are read in an instance: a template parameter is its argument, and
 `A<T>::Value` is looked up in the specialization that `A<T>` is there.
 
-A call of a constexpr function is evaluated by running its body, if there is exactly one
-function of that name that takes that many arguments (overload resolution proper needs the
-arguments' types). The body may be made of returns, ifs, `for`, `while` and `do` loops with
+A call of a constexpr function is evaluated by running its body, that of the overload the
+arguments' types choose. The body may be made of returns, ifs, `for`, `while` and `do` loops with
 `break` and `continue`, and local variables of integer type that are assigned to (`=`, `+=`
 and its kind, `++`, `--`). A local array of integers is made from its braces, `{a, b}` or
 `{sizeof(Ts)...}` with one element for each of the pack's, and is read and written by index;
@@ -560,6 +559,9 @@ it decays to a pointer into it, which may be passed to another constexpr functio
 there. That is what `TVariant` needs: its storage is as large as the largest of its types,
 found by a loop over an array of their sizes. A loop stops after a million steps. Objects
 of class type, references that are written through and pointers to them are followed too.
+So are destructors (a temporary's at the end of its full expression, a variable's at the end of
+its block), and `new` and `delete` with the global allocation functions. An evaluation that leaves
+something allocated, frees it twice or uses it afterwards gives no constant.
 
 A partial specialization with a requires-clause (`template <...> requires(A != -1) struct
 X<..., A>`, as `TStaticArray` has) is chosen or not by evaluating the clause with what was
@@ -1144,8 +1146,8 @@ not have costs that file time and nothing else. `UCC_CHECK=all` checks headers t
 `UCC_CHECK=off` checks nothing ([speed-decisions.md](speed-decisions.md#checking-only-source-files)).
 
 `ucc.exe` starts with those of the warnings below that clang has on without a flag. `ucc-frontend` starts with none. clang-cl style flags
-turn them on and off: `-W<name>`, `-Wno-<name>`, and the groups `-Wall`, `-Wextra` (`-Wall`, unused parameters and
-signed/unsigned comparisons), `-Wunused` (unused variables, labels, values and results) and `-Weverything`. `ucc.exe` also takes
+turn them on and off: `-W<name>`, `-Wno-<name>`, and the groups `-Wall`, `-Wextra` (`-Wall`, unused parameters,
+signed/unsigned comparisons and members left out of a list), `-Wunused` (unused variables, labels, values and results) and `-Weverything`. `ucc.exe` also takes
 clang-cl's levels: `/W1` to `/W3` are `-Wall`, `/W4` adds `-Wextra`, `/Wall` is `-Weverything`, and `/W0` and `/w` turn all off. A header found in a system directory (`-isystem`, `/imsvc`, `/external:I`, the
 compiler's own include directory, and so the MSVC STL), or included by a relative name from such a
 header, gets no warnings, as in clang; errors there are still reported. The warnings so far:
@@ -1442,22 +1444,10 @@ clang does and ours leaves out, so the two numbers say little yet.
 
 - **Where templates are instantiated.** Only where a layout or a constant needs one (above).
   Instantiating a class does not instantiate its members' declarations.
-- **Expression SFINAE** is not evaluated, and a **requires-expression** only where it asks
-  whether a type has a member or a member type: a constant or a specialization that depends on
-  more is not known. Neither is a requires-clause on a partial specialization, which leaves the
-  specializations of that template that it could match without a definition.
-- **Type traits** that need overload resolution (`__is_constructible` and `__is_convertible_to`
-  of classes with constructors or conversion functions, `__is_assignable` of classes) are not
-  answered.
-- **Constexpr functions** beyond returns, ifs and local integer constants, overloaded ones, and
-  floating-point constants are not evaluated.
-- **Lambdas'** closure classes are not laid out, and their conversions are not judged.
 - **Expressions** that depend on a template's parameters, lambdas themselves, and calls and
   operators that a function template with a parameter pack could take have no type (above).
-- **Overload resolution** does not order two templates by specialization, does not deduce
-  parameter packs or evaluate requires-expressions, does not tell two conversions
-  through different constructors or conversion functions apart, and takes a function declared
-  only as a friend for visible to a call whose name the parser resolved to it.
+- **Overload resolution** takes a function declared only as a friend for visible to a call whose
+  name the parser resolved to it.
 - **`__ptr32`, `__sptr`, `__uptr` and `__unaligned`** on a pointer are not part of its type.
 - **An unnamed class written by a macro** is named by the line in the macro's definition, not
   the line the macro is used on.
@@ -1769,10 +1759,8 @@ with the function's whole type, where the object is to be made included
 (`FString::PrintfImpl`).
 
 `__builtin_FILE()` and `__builtin_LINE()` are the file's name and the line where the call
-is written. In what a macro expands to, that is where the macro is used: taken from the
-nearest token before the call that the file itself spells, so in a use over several lines it
-may be a later line of the use than the one clang gives, which is the first. Unreal's
-`ensureMsgf` records them. `__builtin_assume(x)` is nothing.
+is written. In what a macro expands to, that is where the use of the macro ends, as with
+`__LINE__`. Unreal's `ensureMsgf` records them. `__builtin_assume(x)` is nothing.
 
 A lambda's static local variable is the module's own (one for each object file, where the
 language has one for the program). A cast of an object to a number or a pointer calls its
@@ -2587,7 +2575,8 @@ is 1; each block counts; an "if", a "while", a "for", a "switch" and a handler c
 "if", a "while" or a "do" governs counts, and a block so governed counts again as a block;
 what a "for" or a "switch" governs counts only as a block.
 
-"x = {a, b}" where x is an object makes a temporary of its class from the list and copies it.
+"x = {a, b}" where x is an object makes a temporary of its class from the list and assigns it to x,
+by the move assignment the class has or is given ("h = {}" of a class that holds a `TUniquePtr`).
 
 An argument that is a list in braces, "f(x, {a, b})", has no type: it takes part in choosing
 the function as something any class can be made of (and a number or a pointer only from one
@@ -2635,7 +2624,7 @@ In one of a constructor's it is where the object is made: the first token of wha
 ("H(1)", "= 1", "{1}" in a list), its name for "H h(1)", "H h{1}" and "H h", the closing
 brace for what a list leaves out, and the constructor, or the class where none is written,
 for a member or a base nothing is said of.
-"__builtin_FUNCSIG()" gives the function's name alone, not its whole signature.
+"__builtin_FUNCSIG()" gives what `__FUNCSIG__` is in that function, its whole signature.
 
 A reference that is a variable of a namespace and that another object file defines
 ("extern T& x;") is a pointer read from that variable. One defined here is not made yet.

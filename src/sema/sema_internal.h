@@ -279,10 +279,10 @@ bool variable_template_instance(Sema* s, u32 tmpl, u32 parent, const TArg* args,
 
 enum class Found : u8 { No, Yes, Unknown };
 // Notes that the class template instance `inst`, of the class `decl`, is instantiated by what the code does with it: its static_asserts
-// are to hold.
+// are to hold. (Not what only debug information looks into, "Y<int>* y;": nothing instantiates that Y<int>, nor the types of its members.)
 inline void needs_whole(Sema* s, u32 decl, u32 inst) {
     u32* last = &s->looked_into_last[inst & (kLookedInto - 1)];
-    if (*last == inst || s->deducing != 0) return;  // (or 0, for a class that is no template's)
+    if (*last == inst || s->deducing != 0 || s->describing) return;  // (or 0, for a class that is no template's)
     *last = inst;
     s->looked_into.push(Entity{decl, inst});
 }

@@ -33270,9 +33270,9 @@ static void check_return_values(Sema* s, Typer* t, QualType type, u32 node, bool
         switch (n.kind) {
             case NodeKind::Return:
                 if (canonical_type(s, type).kind == TypeKind::Builtin && canonical_type(s, type).builtin == Builtin::Void) {
-                    // (Of a template's instance: of any other function sema_statements.cpp judges it.)
+                    // (Of a template's instance: of any other function sema_statements.cpp judges it. Not of a lambda, in which clang takes "return {};".)
                     const Expr value = n.first != 0 && p->nodes.data[n.first].kind != NodeKind::InitList ? type_expr(t, n.first, 0) : Expr{};
-                    if ((value.type != 0 && !is_unresolved(s, value.type) && is_scalar_value(s, value.type)) || ((t->body_inst != 0 || t->lambda_count != 0) && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::InitList)) {
+                    if ((value.type != 0 && !is_unresolved(s, value.type) && is_scalar_value(s, value.type)) || (t->body_inst != 0 && t->lambda_count == 0 && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::InitList)) {
                         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ValueReturnedFromVoid);
                     }
                     continue;

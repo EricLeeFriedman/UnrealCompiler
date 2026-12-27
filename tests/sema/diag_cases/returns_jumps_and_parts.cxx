@@ -29,5 +29,8 @@ struct S5 { R n{q}; S5() {} };
 struct R2 { int& r = q; const int s = 1; };
 struct S6 { R2 n; S6() {} };
 struct S7 : R2 { R2 m[2]; S7() {} };
+auto g14 = []() -> void { return {}; };  // (clang takes the empty list, in a lambda only)
+auto g15 = []() -> void { return 1; };  // error
+auto g16 = []() -> int { return; };  // error
 # 40 "sys.h" 3
 int s0() { return; }  /* a system header: nothing is said */

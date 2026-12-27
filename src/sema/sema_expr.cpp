@@ -7298,6 +7298,23 @@ static bool in_class_or_friend(Sema* s, Entity cls, const AccessContext& c) {
     return may_be_friend(s, def, c);
 }
 
+// Whether the code `c` is a friend of class `object`, or of a base of it, that is of class `named` or derives from it: clang and cl.exe
+// let one use what is protected in `named` in such an object, as C++98 did.
+static bool friend_of_derived(Sema* s, Entity object, u32 named, const AccessContext& c, u32 depth) {
+    if (depth > 16 || !is_or_derives(s, object, named, 0)) return false;
+    if (in_class_or_friend(s, object, c)) return true;
+    u32 def = 0;
+    u32 env = 0;
+    u32 count = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    for (u32 i = 0;; ++i) {
+        if (!class_pattern(s, object.decl, object.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why) || i >= count) return false;
+        const BaseSpec base = bases[i];
+        if (base.decl != 0 && friend_of_derived(s, Entity{base.decl, base.inst}, named, c, depth + 1)) return true;
+    }
+}
+
 // Whether the member `member` of class `owner` may be used where it is named as a member of class `named`, [class.access.base]/5. An
 // object it is taken of, if any, is of class `object`: a protected member that is not static is for a derived class's own code only
 // in an object of that class, [class.protected]. Yes where that is not told.
@@ -7314,6 +7331,7 @@ static bool member_accessible(Sema* s, u32 member, u32 owner, Entity named, cons
             if (p->decls.data[around.decl].kind != DeclKind::Class || !is_or_derives(s, around, named_def, 0)) continue;
             if (object == nullptr || is_or_derives(s, *object, definition_of(s, around), 0)) return true;
         }
+        if (object != nullptr && friend_of_derived(s, *object, named_def, c, 0)) return true;
     }
     // As a member of a base that may be used here.
     u32 def = 0;
@@ -7330,8 +7348,11 @@ static bool member_accessible(Sema* s, u32 member, u32 owner, Entity named, cons
         if (!is_or_derives(s, next, owner, 0)) continue;
         bool reached = base.access == kBaseSpecPublic || in_class_or_friend(s, named, c);
         for (u32 k = 0; k < c.count && !reached && base.access == kBaseSpecProtected; ++k) {
-            reached = p->decls.data[c.decls[k]].kind == DeclKind::Class && is_or_derives(s, Entity{c.decls[k], 0}, named_def, 0);
+            const Entity around = {c.decls[k], 0};
+            if (p->decls.data[around.decl].kind != DeclKind::Class || !is_or_derives(s, around, named_def, 0)) continue;
+            reached = object == nullptr || is_or_derives(s, *object, definition_of(s, around), 0);
         }
+        if (!reached && base.access == kBaseSpecProtected && object != nullptr) reached = friend_of_derived(s, *object, named_def, c, 0);
         if (reached && member_accessible(s, member, owner, next, object, c, depth + 1)) return true;
     }
 }
@@ -7409,6 +7430,24 @@ bool member_type_hidden(Sema* s, u32 from, u32 member, Entity named) {
 
 namespace {
 
+// Whether the code is a static member function's own and `member` is public in the class that declares it: cl.exe lets such code use
+// what only a protected base makes protected in an object of any class, and so does clang when it is compatible with cl.
+static bool in_static_member(const Typer* t, u32 member) {
+    if (t->function == 0 || t->lambda_count != 0 || (member != 0 && declared_access(t->s->p->decls.data[member]) != MemberAccess::Public)) return false;
+    const Parser* p = t->s->p;
+    const Decl& f = p->decls.data[t->function];
+    if (f.kind != DeclKind::Function || p->scopes.data[f.scope].kind != ScopeKind::Class) return false;
+    if (t->free_function || is_static_member(t->s, t->function)) return true;
+    if (f.parent == 0 || p->decls.data[f.parent].kind != DeclKind::FunctionTemplate) return false;
+    // (A member template defined outside the class does not repeat "static": one of the name that says so may be it.)
+    for (u32 m = p->decls.data[p->scopes.data[f.scope].owner].first_child; m != 0; m = p->decls.data[m].next) {
+        const Decl& d = p->decls.data[m];
+        if (d.kind == DeclKind::FunctionTemplate && m == f.parent) return false;
+        if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && p->decls.data[d.target].name == f.name && is_static_member(t->s, d.target)) return true;
+    }
+    return false;
+}
+
 // Whether member `member` of a class, named as one of class `named` (or alone, `named` empty), is certainly one the code `t` types
 // may use, told without what is around that code: its class's own, or one declared public in the very class named.
 static bool plainly_accessible(Sema* s, const Typer* t, u32 member, Entity named) {
@@ -7427,6 +7466,26 @@ static bool judged_through_hidden_base(Typer* t, u32 member, Entity named) {
     const Decl& m = s->p->decls.data[member];
     if (m.kind != DeclKind::Field && m.kind != DeclKind::Var && ((m.kind != DeclKind::Function && m.kind != DeclKind::FunctionTemplate) || declared_access(m) != MemberAccess::Public)) return false;
     return s->p->scopes.data[m.scope].owner != definition_of(s, named) && member_hidden(s, member, named, nullptr, access_context(s, t));
+}
+
+static bool report_function_access(Typer* t, u32 tok, u32 fn, QualType object);
+
+// "object->member" at `n`, in code as it is written: an error where an operator-> it goes through is private or protected and the code has
+// no access to it.
+static void report_arrow_access(Typer* t, const Node& n, u32 depth) {
+    Sema* s = t->s;
+    const Expr object = type_expr(t, n.first, depth + 1);
+    QualType type = object.type;
+    u8 category = object.category;
+    for (u32 steps = 0; steps < 8 && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record; ++steps) {
+        const Type c = canonical_type(s, type);
+        u32 inst = 0;
+        const u32 fn = body_arrow_function(s, type_reference(s, canonical(s, type), category != kLvalue), &inst);
+        if (fn == 0 || report_function_access(t, n.tok, fn, type)) return;
+        const Expr next = member_operator(s, Entity{c.a, c.d}, qt_quals(canonical(s, type)), category, kNameOperatorTok + static_cast<u32>(Tok::Arrow), 0);
+        type = next.type;
+        category = next.category;
+    }
 }
 
 // A member, a field, a variable, an enumerator or a function chosen, named at `n` in code as it is written: an error where it is
@@ -7453,6 +7512,7 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
     if (n.kind == NodeKind::Member) {
         u32 quals = 0;
         u8 category = kLvalue;
+        if (!judged && n.op == static_cast<u16>(Tok::Arrow)) report_arrow_access(t, n, depth);
         if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), &named, &quals, &category, depth)) return;
         object = named;
         has_object = m->kind == DeclKind::Field || (m->kind == DeclKind::Function && !is_static_member(s, member));
@@ -7468,7 +7528,8 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
             }
             bool is_base = false;
             Why base_why = Why::None;
-            if (judged && has_object && (base.decl != named.decl || base.inst != named.inst) && is_base_of(s, base, named, &is_base, &base_why, 0) && !is_base) t->invalid = true;
+            if (judged && has_object && (base.decl != named.decl || base.inst != named.inst) && is_base_of(s, base, named, &is_base, &base_why, 0) &&
+                (!is_base || (base_is_repeated(s, named, base) && !is_direct_base(s, named, base)))) t->invalid = true;
             named = base;
         }
     } else if (n.extra != 0 && n.extra != n.tok) {
@@ -7497,7 +7558,7 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
     }
     // ("using Other::one;" of an enumerator, whose class need be no base.)
     if (m->kind == DeclKind::Enum && named.decl != 0 && !is_or_derives(s, named, p->scopes.data[m->scope].owner, 0)) return;
-    if (plainly_accessible(s, t, member, named) || !member_hidden(s, member, named, has_object ? &object : nullptr, access_context(s, t))) return;
+    if (plainly_accessible(s, t, member, named) || !member_hidden(s, member, named, has_object && !in_static_member(t, to_pointer ? 0 : member) ? &object : nullptr, access_context(s, t))) return;
     if (judged) t->invalid = true;
     else sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
 }
@@ -7521,8 +7582,11 @@ static bool function_hidden(Typer* t, u32 fn, QualType object) {
     if (c.kind != TypeKind::Record || d.kind != DeclKind::Function || d.name == kNameConstructor || d.scope == 0 || s->p->scopes.data[d.scope].kind != ScopeKind::Class) return false;
     const Entity cls = {c.a, c.d};
     // (Not a member of the other operand's class.)
-    if (plainly_accessible(s, t, fn, cls) || !is_or_derives(s, cls, s->p->scopes.data[d.scope].owner, 0)) return false;
-    return member_hidden(s, fn, cls, &cls, access_context(s, t));
+    const u32 owner = s->p->scopes.data[d.scope].owner;
+    if (plainly_accessible(s, t, fn, cls) || !is_or_derives(s, cls, owner, 0)) return false;
+    // (Of a base that is in the object's class twice: of neither.)
+    if (!is_static_member(s, fn) && !decl_is_dependent(s, owner) && owner != definition_of(s, cls) && base_is_repeated(s, cls, Entity{owner, 0}) && !is_direct_base(s, cls, Entity{owner, 0})) return true;
+    return member_hidden(s, fn, cls, in_static_member(t, fn) ? nullptr : &cls, access_context(s, t));
 }
 
 // A member function used without being named, a constructor, a destructor, an operator or a conversion function, for an object of
@@ -7536,7 +7600,7 @@ static bool report_function_access(Typer* t, u32 tok, u32 fn, QualType object) {
     const Entity cls = {c.a, c.d};
     // (A base's constructor that a using-declaration makes the class's own: with the access it has in the base.)
     if (d.name == kNameConstructor && s->p->scopes.data[d.scope].owner != definition_of(s, cls)) return false;
-    if (plainly_accessible(s, t, fn, cls) || !member_hidden(s, fn, cls, &cls, access_context(s, t))) return false;
+    if (plainly_accessible(s, t, fn, cls) || !member_hidden(s, fn, cls, in_static_member(t, fn) ? nullptr : &cls, access_context(s, t))) return false;
     sema_report(s, tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
     return true;
 }
@@ -7593,6 +7657,29 @@ static bool report_destructor_access(Typer* t, u32 tok, QualType type) {
     return report_function_access(t, tok, destructor, type);
 }
 
+// The access that a public member of the base `base` has as a member of class `derived`: along the path that gives the most.
+static MemberAccess base_access_in(Sema* s, Entity derived, Entity base, u32 depth) {
+    u32 def = 0;
+    u32 env = 0;
+    u32 count = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    if (depth > 16) return MemberAccess::NotKnown;
+    MemberAccess best = MemberAccess::None;
+    for (u32 i = 0;; ++i) {
+        if (!class_pattern(s, derived.decl, derived.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return MemberAccess::NotKnown;
+        if (i >= count) return best;
+        const BaseSpec b = bases[i];
+        if (b.decl == 0) return MemberAccess::NotKnown;
+        MemberAccess there = b.decl == base.decl && b.inst == base.inst ? MemberAccess::Public : base_access_in(s, Entity{b.decl, b.inst}, base, depth + 1);
+        if (there == MemberAccess::NotKnown) return there;
+        if (there == MemberAccess::Private || there == MemberAccess::None) continue;
+        const MemberAccess through = b.access == kBaseSpecPrivate ? MemberAccess::Private : b.access == kBaseSpecProtected ? MemberAccess::Protected : MemberAccess::Public;
+        there = static_cast<u8>(there) > static_cast<u8>(through) ? there : through;
+        best = static_cast<u8>(there) < static_cast<u8>(best) ? there : best;
+    }
+}
+
 // Whether a pointer to class `derived` may be made one to its base `base` by the code `c`, [class.access.base]/4. Yes where that is
 // not told.
 static bool base_accessible(Sema* s, Entity derived, Entity base, const AccessContext& c, u32 depth) {
@@ -7602,6 +7689,9 @@ static bool base_accessible(Sema* s, Entity derived, Entity base, const AccessCo
     Why why = Why::None;
     const BaseSpec* bases = nullptr;
     if (depth > 16) return true;
+    // (A friend of class `derived` too may use what is protected in a base further up.)
+    const MemberAccess access = base_access_in(s, derived, base, 0);
+    if (access == MemberAccess::NotKnown || access == MemberAccess::Public || (access != MemberAccess::None && in_class_or_friend(s, derived, c))) return true;
     for (u32 i = 0;; ++i) {
         // (Asked again each time: looking into a base may move them.)
         if (!class_pattern(s, derived.decl, derived.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return true;
@@ -10207,12 +10297,25 @@ static bool without_this(Typer* t) {
     if (d.kind == DeclKind::TemplateTypeParam || d.kind == DeclKind::TemplateValueParam || d.kind == DeclKind::TemplateTemplateParam) return true;
     // (The head of a function template of a namespace, read before the function's own type is.)
     if (d.kind == DeclKind::FunctionTemplate) return p->scopes.data[d.scope].kind == ScopeKind::Namespace;
-    // (A variable in a namespace, a variable template's own: no object either.)
-    if (d.kind == DeclKind::Var) return p->scopes.data[d.scope].kind == ScopeKind::Namespace;
+    // (A variable in a namespace, a variable template's own, and a static data member: no object either.)
+    if (d.kind == DeclKind::Var) return p->scopes.data[d.scope].kind == ScopeKind::Namespace || p->scopes.data[d.scope].kind == ScopeKind::Class;
     if (d.kind != DeclKind::Function) return false;
     if (p->scopes.data[d.scope].kind != ScopeKind::Class || (d.flags & kDeclFriend)) return p->scopes.data[d.scope].kind == ScopeKind::Namespace;
     // (Defined outside the class, where "static" is not repeated: typer_begin found it.)
     return t->free_function || is_static_member(t->s, f);
+}
+
+// Whether "this" where `t` types is certainly no object of class `cls`, nor of one derived from it.
+static bool this_is_no(Typer* t, u32 cls) {
+    const Parser* p = t->s->p;
+    if (t->cls == 0 || cls == 0 || (p->decls.data[t->cls].flags & kDeclLocal)) return false;
+    for (u32 at = t->cls, depth = 0; at != 0 && depth < 16; ++depth) {
+        const bool known = !decl_is_dependent(t->s, at) || (at == t->cls && t->cls_inst != 0 && !(t->s->insts.data[t->cls_inst].flags & (kInstDependent | kInstRaw)));
+        if (!known || is_or_derives(t->s, Entity{at, at == t->cls ? t->cls_inst : 0}, cls, 0)) return false;
+        const Scope& around = p->scopes.data[p->decls.data[at].scope];
+        at = around.kind == ScopeKind::Class ? around.owner : 0;
+    }
+    return true;
 }
 
 static bool weighed_assignment(Typer* t, const Expr* operands, u64 key, Expr* out);
@@ -11613,7 +11716,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             object_quals = this_is_const(t) ? u32{kQualConst} : 0u;
             object_or_null = &object;
             if (t->this_known) object = lvalue((t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0)) | object_quals);
-            qualified_member = qualified && without_this(t);
+            qualified_member = qualified && (without_this(t) || (t->judging && this_is_no(t, p->scopes.data[p->decls.data[found].scope].owner)));
         }
         if (!qualified && !is_member && !(p->decls.data[found].flags & kDeclLocal)) {
             // An unqualified call of a function that is not a member: which functions are
@@ -13150,6 +13253,8 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     Expr plain[2] = {operands[0], count == 2 ? operands[1] : Expr{}};
     int possible = 1;  // 1: the operands are what a built-in operator takes; 0: none could be; -1: not known
     bool converts = true;  // no operand is a class without a conversion to a number or pointer
+    bool barred = false;   // an operand's conversion is one that the code may not use: no built-in operator then
+    const bool invalid_before = t->invalid;
     // (Not the object assigned to: the built-in "=" takes a number or pointer there, and a class
     // is no such object whatever it converts to, "R = 1" of a class with operator bool.)
     for (u32 i = 0; i < count; ++i) {
@@ -13162,7 +13267,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
         int k = class_operand_conversion(s, operands[i], to_bool, &plain[i], operand_wanted(s, op, operands[i], count == 2 && !postfix ? operands[1 - i] : Expr{}, i == 0));
         if (k == 1 && t->judging) {
             const u32 fn = class_operand_function(s, operands[i], to_bool, operand_wanted(s, op, operands[i], count == 2 && !postfix ? operands[1 - i] : Expr{}, i == 0));
-            if (fn != 0 && (member_access_denied(t, fn, 0) || function_hidden(t, fn, operands[i].type))) t->invalid = true;
+            if (fn != 0 && (member_access_denied(t, fn, 0) || function_hidden(t, fn, operands[i].type))) barred = t->invalid = true;
         }
         if (k == 0) possible = 0;
         if (k == 0) converts = false;
@@ -13347,6 +13452,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             note_operator(t, 0, 0, other.why);
             return unknown();
         }
+        if (other.kind == Overload::Chosen && barred) t->invalid = invalid_before;
         if (other.kind == Overload::Chosen) judge_result(t, other, operands, count);
         if (other.kind == Overload::Chosen && (op == Tok::ExclaimEqual || (op == Tok::EqualEqual && other.reversed))) report_rewritten_not_bool(t, other);
         // "a != b" by operator==, or "a == b" by the operator== of b: that function is called.
@@ -13471,6 +13577,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                     return prvalue(type_builtin(s, Builtin::Bool));
                 }
             }
+            if (barred) t->invalid = invalid_before;
             judge_result(t, r, operands, count);
             judge_operands(t, t->op_tok, r, operands, count);
             if (r.reversed && op == Tok::EqualEqual) report_rewritten_not_bool(t, r);  // ("1 == x" by the operator== of x)
@@ -21992,6 +22099,16 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 }
                 const int judged = named != 0 && !is_unresolved(s, named) ? named_cast_judged(s, kw_at(s, n.tok), named, from) : -1;
                 if (judged >= 0) return judged;
+                // (Between a class and a base of it that is not public: whether the code may use it.)
+                Type nc = named != 0 && !is_unresolved(s, named) && kw_at(s, n.tok) == Kw::static_cast_ ? canonical_type(s, named) : Type{};
+                const Type fc = canonical_type(s, from.type);
+                nc = nc.kind == TypeKind::LValueRef || nc.kind == TypeKind::RValueRef ? canonical_type(s, nc.a) : Type{};
+                if (nc.kind == TypeKind::Record && fc.kind == TypeKind::Record && from.category != kPrvalue) {
+                    const Entity given = {fc.a, fc.d};
+                    const Entity wanted = {nc.a, nc.d};
+                    if (class_reaches_base(s, nc.a, nc.d, fc.a, fc.d, false, 0)) return base_barred(t, wanted, given) ? 0 : 1;
+                    if (class_reaches_base(s, fc.a, fc.d, nc.a, nc.d, false, 0)) return base_barred(t, given, wanted) ? 0 : 1;
+                }
             }
             QualType target = node_type(t, n.first);
             if (target == 0 && t->invalid) return 0;

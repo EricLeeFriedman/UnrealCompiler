@@ -509,7 +509,7 @@ static void test_plan(Arena* arena) {
         "actions": [
             {"id": 7, "kind": "link", "program": "bin/lld-link.exe", "arguments": ["/out:my game.exe"], "outputs": ["out\\my game.exe"],
              "after": [3], "environment": "x64"},
-            {"id": 3, "kind": "compile", "program": "cl.exe", "arguments": "/c  \"a b.cpp\"", "outputs": ["D:/obj/a.obj"]}
+            {"id": 3, "kind": "compile", "program": "uc-no-such.exe", "arguments": "/c  \"a b.cpp\"", "outputs": ["D:/obj/a.obj"]}
         ]})", &error);
     CHECK(error.message == nullptr);
     CHECK(g->actions.count == 2);
@@ -517,7 +517,7 @@ static void test_plan(Arena* arena) {
     const Action& compile = g->actions[1];
     CHECK(link.kind == ActionKind::Link && compile.kind == ActionKind::Compile);
     CHECK(same(graph_str(g, link.working_dir), "C:/game"));
-    CHECK(same(graph_str(g, compile.command_path), "cl.exe"));  // a name alone is looked for in PATH
+    CHECK(same(graph_str(g, compile.command_path), "uc-no-such.exe"));  // a name alone is left if PATH does not have it
     CHECK(same(graph_str(g, compile.command_args), "/c  \"a b.cpp\""));
     CHECK(same(graph_str(g, link.command_args), "\"/out:my game.exe\""));
     CHECK(link.prereqs.count == 1 && g->edges[link.prereqs.first] == 1);

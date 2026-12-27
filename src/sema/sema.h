@@ -1163,6 +1163,7 @@ struct Sema {
     u32 open_made[64];               // the classes construct is making now, likewise
     u32 open_made_count;
     bool declared_names_built;         //   asked about (sema_name_is_declared)
+    bool printing_function_class;  // the class a function is named a member of is being printed
 };
 UC_ASSERT_PLAIN_DATA(Sema);
 

@@ -1,0 +1,29 @@
+namespace std { struct source_location { struct __impl { const char* _M_file_name; const char* _M_function_name; unsigned _M_line; unsigned _M_column; }; const __impl* p; static consteval source_location current(decltype(__builtin_source_location()) q = __builtin_source_location()) { source_location r; r.p = static_cast<const __impl*>(q); return r; } }; }
+using SL = std::source_location;
+int hash(const char* t) { unsigned h = 5; for (; *t; ++t) h = h * 31u + (unsigned char)*t; return (int)(h % 100003u); }
+int sum = 0;
+void add(const char* t) { unsigned h = 5; for (; *t; ++t) h = h * 31u + (unsigned char)*t; sum = (int)((sum * 7u + h) % 100003u); }
+#define H add(__PRETTY_FUNCTION__)
+void at(SL l) { add(l.p->_M_function_name); }
+enum class Ec : char { x };
+struct S { int a; int b; };
+typedef unsigned U;
+template <auto V> void fa() { H; }
+template <decltype(auto) V> struct D { void m() { H; } };
+template <auto V> struct A { void m() { H; } };
+template <> struct A<5u> { void m() { H; } };
+template <class T> struct N { void g() { H; } };
+template <class V> void k() { H; }
+template <class T> struct Z { operator T() { H; return 0; } operator const T*() const { H; return nullptr; } };
+struct W { operator unsigned*() { H; return nullptr; } };
+template <class Q> struct B { template <class T> operator T*() { H; return nullptr; } };
+template <auto V> auto lam() { return [](auto x) { H; }; }
+template <class T> void ft(T v, int) { [v]() mutable { H; }(); auto g = [](auto x, T y) { H; }; g(1u, v); [] { [] { H; }(); }(); }
+namespace ns { auto g1 = [] { H; return 1; }(); struct M { static inline int a = [] { H; return 1; }(); int c = [] { H; return 1; }(); M() {} void f() { [](U a, const char* b) { H; }(1, ""); [] { at(SL::current()); }(); } }; }
+int run() {
+    fa<'\n'>(); fa<'\0'>(); fa<L'\n'>(); fa<u'\x100'>(); fa<U'\U0001F600'>(); fa<(Ec)3>(); fa<&S::a>(); fa<&S::b>();
+    D<2u>().m(); A<5u>().m(); N<A<U(3)>>().g(); N<void (A<1u>::*)()>().g(); k<A<2u>>();
+    Z<long> z; long a = z; const long* p = z; W w; unsigned* u = w; B<short> b; int* q = b;
+    lam<3u>()(A<2u>()); ft<long>(1, 2); ns::M m; m.f(); auto h = [](auto&&... v) { H; }; int i = 1; h(i, 'c'); h();
+    return sum;
+}

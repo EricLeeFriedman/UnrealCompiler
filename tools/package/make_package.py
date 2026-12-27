@@ -10,6 +10,7 @@
       LICENSE.md                      UnrealCompiler's license (MIT)
       Win64/ucc-build.exe             the build scheduler UBT hands each build to
       Win64/ucc-ninja.exe             runs CMake's Ninja builds with that scheduler (docs/ninja.md)
+      MSBuild/jcc.targets             builds Visual Studio's projects with our compiler (docs/msbuild.md)
       Win64/toolchain/                Compiler=Ucc: laid out as an LLVM install, as UBT expects
         bin/ucc.exe                   our frontend (ucc-shim); UBT runs it as the Ucc compiler
         bin/ucc.cfg                   its settings: paths relative to it, cache under %LOCALAPPDATA%
@@ -137,6 +138,8 @@ def build_package(out: Path, build_dir: Path, config: str, version: str, llvm: P
     (out / "Engine").mkdir()
     for name in ENGINE_FILES:
         shutil.copy2(REPO / name, out / "Engine")
+    (out / "MSBuild").mkdir()
+    shutil.copy2(REPO / "tools/msbuild/jcc.targets", out / "MSBuild")
     shutil.copy2(REPO / "tools/package/README-package.md", out / "README.md")
     shutil.copy2(REPO / "LICENSE.md", out / "LICENSE.md")
     built = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

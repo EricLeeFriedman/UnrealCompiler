@@ -174,6 +174,13 @@ static void test_cc_args(Arena* arena) {
 
     Str missing[] = {str_lit("@ucc_cc_test_missing.rsp")};
     CHECK(!cc_expand(arena, {missing, 1}, &expanded, &bad) && str_eq(bad, str_lit("ucc_cc_test_missing.rsp")));
+    // MSBuild's are UTF-16: "a\u00e9\u4e2d\U0001F600.cpp" /c, and a surrogate alone.
+    const u16 wide[] = {0xFEFF, '"', 'a', 0xE9, 0x4E2D, 0xD83D, 0xDE00, '.', 'c', 'p', 'p', '"', ' ', '/', 'c', ' ', 0xD83D};
+    FILE* f = fopen("ucc_cc_test.rsp", "wb");
+    CHECK(f != nullptr && fwrite(wide, 1, sizeof(wide), f) == sizeof(wide));
+    if (f) fclose(f);
+    CHECK(cc_expand(arena, {raw, 1}, &expanded, &bad));
+    CHECK(same_list(expanded, {"a\xC3\xA9\xE4\xB8\xAD\xF0\x9F\x98\x80.cpp", "/c", "\xEF\xBF\xBD"}));
     remove("ucc_cc_test.rsp");
 
     // What goes to clang-cl, and the defaults.

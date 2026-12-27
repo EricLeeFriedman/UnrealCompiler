@@ -56,7 +56,7 @@ Str cc_join(Arena* arena, Slice<Str> args);
 Slice<Str> cc_args_from_native(Arena* arena, Bytes args);
 
 // Replaces each @file with the arguments in it, recursively, files read as UTF-8 (a BOM is
-// skipped) relative to the current directory. False, with `unreadable` set, if one cannot be read.
+// skipped), or as UTF-16 when they start with its BOM, relative to the current directory. False, with `unreadable` set, if one cannot be read.
 bool cc_expand(Arena* arena, Slice<Str> args, Slice<Str>* out, Str* unreadable);
 
 // Reads the expanded arguments of one compile. A compile goes to our frontend only when it

@@ -145,6 +145,43 @@ Slice<Str> cc_args_from_native(Arena* arena, Bytes args) {
 #endif
 }
 
+// A response file's text as UTF-8 without a byte order mark: MSBuild writes them in UTF-16 with one. A surrogate
+// without its other half becomes U+FFFD.
+static Str response_text(Arena* arena, Bytes bytes) {
+    Str text = {reinterpret_cast<const char*>(bytes.data), bytes.size};
+    if (text.len >= 3 && memcmp(text.data, "\xEF\xBB\xBF", 3) == 0) return after(text, 3);
+    if (text.len < 2 || memcmp(text.data, "\xFF\xFE", 2) != 0) return text;
+    const u64 units = bytes.size / 2;
+    char* out = push_array<char>(arena, units * 3);
+    u64 n = 0;
+    auto unit = [&](u64 i) { return static_cast<u32>(bytes.data[2 * i] | bytes.data[2 * i + 1] << 8); };
+    for (u64 i = 1; i < units; ++i) {
+        u32 c = unit(i);
+        if (c >= 0xD800 && c < 0xDC00 && i + 1 < units && unit(i + 1) >= 0xDC00 && unit(i + 1) < 0xE000) {
+            c = 0x10000 + ((c - 0xD800) << 10) + (unit(i + 1) - 0xDC00);
+            ++i;
+        } else if (c >= 0xD800 && c < 0xE000) {
+            c = 0xFFFD;
+        }
+        if (c < 0x80) {
+            out[n++] = static_cast<char>(c);
+        } else if (c < 0x800) {
+            out[n++] = static_cast<char>(0xC0 | c >> 6);
+            out[n++] = static_cast<char>(0x80 | (c & 0x3F));
+        } else if (c < 0x10000) {
+            out[n++] = static_cast<char>(0xE0 | c >> 12);
+            out[n++] = static_cast<char>(0x80 | (c >> 6 & 0x3F));
+            out[n++] = static_cast<char>(0x80 | (c & 0x3F));
+        } else {
+            out[n++] = static_cast<char>(0xF0 | c >> 18);
+            out[n++] = static_cast<char>(0x80 | (c >> 12 & 0x3F));
+            out[n++] = static_cast<char>(0x80 | (c >> 6 & 0x3F));
+            out[n++] = static_cast<char>(0x80 | (c & 0x3F));
+        }
+    }
+    return {out, n};
+}
+
 static bool expand_into(Arena* arena, Slice<Str> args, Array<Str>* out, Str* unreadable, u32 depth) {
     for (Str arg : args) {
         if (arg.len < 2 || arg.data[0] != '@') {
@@ -157,9 +194,7 @@ static bool expand_into(Arena* arena, Slice<Str> args, Array<Str>* out, Str* unr
             *unreadable = path;
             return false;
         }
-        Str text = {reinterpret_cast<const char*>(bytes.data), bytes.size};
-        if (text.len >= 3 && memcmp(text.data, "\xEF\xBB\xBF", 3) == 0) text = after(text, 3);
-        if (!expand_into(arena, cc_split(arena, text), out, unreadable, depth + 1)) return false;
+        if (!expand_into(arena, cc_split(arena, response_text(arena, bytes)), out, unreadable, depth + 1)) return false;
     }
     return true;
 }

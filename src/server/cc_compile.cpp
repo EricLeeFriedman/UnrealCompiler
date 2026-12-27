@@ -1054,7 +1054,8 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
             int n = snprintf(line, sizeof(line), "%s%016llx\n", kCcPchImageLine, static_cast<unsigned long long>(image_stamp));
             text = concat(arena, text, Str{line, static_cast<u64>(n)});
             // (Its arguments, for making the image again: cc_refresh_pch_image.)
-            for (Str a : raw) text = concat(arena, text, concat(arena, concat(arena, str_from_cstr(kCcPchArgLine), a), str_lit("\n")));
+            // (Visual Studio's projects have it in a response file that is gone after the compile, so what was in it.)
+            for (Str a : pch_beside_header(arena, cc) ? raw : args) text = concat(arena, text, concat(arena, concat(arena, str_from_cstr(kCcPchArgLine), a), str_lit("\n")));
         }
         if (!os_write_file(os_of(arena, cc.pch), bytes_of(text))) return kCcWriteFailed;
     }

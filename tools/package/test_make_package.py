@@ -84,6 +84,7 @@ class MakePackage(unittest.TestCase):
         self.assertTrue(settings["cache_dir"].startswith("%LOCALAPPDATA%"))
         for name in ("install-ucc.ps1", "install_ucc.py", "UccPackage.cs", "UccBuildExecutor.cs"):
             self.assertTrue((dest / "Engine" / name).is_file(), name)
+        self.assertTrue((dest / "MSBuild" / "jcc.targets").is_file())
         self.assertTrue((dest / "README.md").is_file())
         self.assertIn("MIT License", (dest / "LICENSE.md").read_text())
         # Nothing from Microsoft, and LLVM's clang only once.

@@ -56,7 +56,7 @@ What else a build system needs to know:
 
 | | |
 |---|---|
-| Response files | `@file` anywhere in the arguments, UTF-8, quoted as on a Windows command line |
+| Response files | `@file` anywhere in the arguments, UTF-8 (or UTF-16 with a byte order mark), quoted as on a Windows command line |
 | System headers | From `/imsvc <folder>` or `/external:I <folder>` arguments, or the `INCLUDE` environment variable, as clang-cl has them |
 | Headers it read | `/clang:-MD /clang:-MF<file>` writes them to a file, as a Makefile rule. `/showIncludes` prints them. Use the file: a compile with `/showIncludes` cannot share a [process with others](build-scheduler.md#workers) |
 | Debug information | Always in the object, as with `/Z7`. `/Zi` means the same here, and no two compiles share a program database (`/Fd`) |
@@ -73,8 +73,7 @@ There are two ways, and both save the time of reading the header again.
 `/Yu<header> /Fp<file>.pch`, where `<header>` is spelled the same way in both. The source includes the header before anything else, or `/FI<header>` names
 it, first and spelled the same. The source of the `/Yc` compile may have code of its own after the header.
 
-**With the debug information shared too**, which makes smaller objects and faster compiles:
-Create one with `/Yc<header> /Fp<header's path>.pch /Fo<object>`, from a source file that includes the header and nothing else. Use it
+**With the debug information shared too**, which makes smaller objects and faster compiles: create one with `/Yc<header> /Fp<header's path>.pch /Fo<object>`, from a source file that includes the header and nothing else. Use it
 with `/Yu<header> /Fp<header's path>.pch /FI<header's path>`. Three rules:
 
 - The `.pch` lies beside the header and has its name with `.pch` after it: `out\all.h` and `out\all.h.pch`. The header there

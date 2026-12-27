@@ -1,0 +1,31 @@
+// "static inline", and inline in an unnamed namespace: each object file has its own, as clang has it.
+int made = 0;
+int next(int n) { ++made; return n; }
+struct N { int i; N() : i(next(1)) {} ~N() { made = 0; } };
+static inline int counted = next(2);
+static inline int kept = 7;
+static inline N object;
+static inline N two[2];
+template <class T> static inline T of = next(static_cast<int>(sizeof(T)));
+template <class T> static T zero;
+int reads = of<short>;
+namespace {
+inline int hidden = next(1);
+inline int* named = &kept;
+inline const N& bound = N();
+struct Holder {
+    static inline int computed = next(2);
+    static inline int constant = 3;
+};
+template <class T> struct Of {
+    static inline T value = 4;
+    static T defined;
+};
+template <class T> T Of<T>::defined = next(1);
+}
+int run() {
+    ++zero<int>;
+    ++*named;
+    ++Holder::constant;
+    return counted + kept * 2 + object.i * 3 + two[1].i * 5 + hidden * 7 + bound.i * 11 + Holder::computed * 13 + Holder::constant + ++Of<int>::value + Of<int>::defined + zero<int> + of<int> + reads * 17 + made * 19;
+}

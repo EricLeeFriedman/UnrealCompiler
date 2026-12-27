@@ -89,7 +89,7 @@ COMPONENTS = {
 # (The libraries a Windows program links by default in Visual Studio.)
 WINDOWS_LIBS = ["kernel32.lib", "user32.lib", "gdi32.lib", "winspool.lib", "shell32.lib", "ole32.lib", "oleaut32.lib",
                 "uuid.lib", "comdlg32.lib", "advapi32.lib"]
-BIG_STACK = 32 << 20  # as large as clang's own: generating a deeply nested expression recurses
+BIG_STACK = 64 << 20  # reserved, not used: templates that need one another a thousand deep, clang's limit, recurse
 
 
 class Program:
@@ -235,7 +235,7 @@ def compile_flags(tc, args, program):
         if tc.id != "cl":
             # A newer MSVC STL than the clang it is used with (as UE's own clang-cl builds allow).
             f += ["/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"]
-        f += ["/MTd", "/Od", "/Z7", "/RTC1"] if debug else ["/MT", "/O2", "/Ob2", "/DNDEBUG"] if release else \
+        f += ["/MTd", "/Od", "/Z7", "/RTC1"] if debug else ["/MT", "/O2", "/Ob2", "/Gw", "/DNDEBUG"] if release else \
              ["/MT", "/O2", "/Ob1", "/Z7", "/DNDEBUG"]
         if release and tc.id == "clang-cl":
             f += ["/clang:-O3"]

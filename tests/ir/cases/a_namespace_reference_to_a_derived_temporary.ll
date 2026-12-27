@@ -171,6 +171,8 @@ L0:
 
 @llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?m@H@@2AEBUBase@@EB@@YAXXZ", ptr @"?m@H@@2AEBUBase@@EB" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
+@llvm.used = appending global [1 x ptr] [ptr @"?m@H@@2AEBUBase@@EB"], section "llvm.metadata"
+
 declare dso_local i32 @atexit(ptr)
 
 declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)

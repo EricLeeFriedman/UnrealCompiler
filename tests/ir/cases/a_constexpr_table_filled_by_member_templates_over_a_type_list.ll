@@ -1,9 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-$"?CT@@3UFConstructibleTypes@@B" = comdat any
-
-@"?CT@@3UFConstructibleTypes@@B" = linkonce_odr dso_local constant <{ [16 x i8], ptr, ptr, ptr, [8 x i8], ptr, ptr, ptr, [8 x i8], ptr, ptr, ptr, [8 x i8], ptr, ptr, ptr, ptr }> <{ [16 x i8] c"\01\01\01\00\01\01\01\00\01\01\01\00\01\01\01\01", ptr @"??$Conv@HH@@YAXH@Z", ptr @"??$Conv@NH@@YAXH@Z", ptr @"??$Conv@_NH@@YAXH@Z", [8 x i8] c"\00\00\00\00\00\00\00\00", ptr @"??$Conv@HN@@YAXH@Z", ptr @"??$Conv@NN@@YAXH@Z", ptr @"??$Conv@_NN@@YAXH@Z", [8 x i8] c"\00\00\00\00\00\00\00\00", ptr @"??$Conv@H_N@@YAXH@Z", ptr @"??$Conv@N_N@@YAXH@Z", ptr @"??$Conv@_N_N@@YAXH@Z", [8 x i8] c"\00\00\00\00\00\00\00\00", ptr @"??$Conv@HUS@@@@YAXH@Z", ptr @"??$Conv@NUS@@@@YAXH@Z", ptr @"??$Conv@_NUS@@@@YAXH@Z", ptr @"??$Conv@US@@U1@@@YAXH@Z" }>, comdat, align 8
+@"?CT@@3UFConstructibleTypes@@B" = internal constant <{ [16 x i8], ptr, ptr, ptr, [8 x i8], ptr, ptr, ptr, [8 x i8], ptr, ptr, ptr, [8 x i8], ptr, ptr, ptr, ptr }> <{ [16 x i8] c"\01\01\01\00\01\01\01\00\01\01\01\00\01\01\01\01", ptr @"??$Conv@HH@@YAXH@Z", ptr @"??$Conv@NH@@YAXH@Z", ptr @"??$Conv@_NH@@YAXH@Z", [8 x i8] c"\00\00\00\00\00\00\00\00", ptr @"??$Conv@HN@@YAXH@Z", ptr @"??$Conv@NN@@YAXH@Z", ptr @"??$Conv@_NN@@YAXH@Z", [8 x i8] c"\00\00\00\00\00\00\00\00", ptr @"??$Conv@H_N@@YAXH@Z", ptr @"??$Conv@N_N@@YAXH@Z", ptr @"??$Conv@_N_N@@YAXH@Z", [8 x i8] c"\00\00\00\00\00\00\00\00", ptr @"??$Conv@HUS@@@@YAXH@Z", ptr @"??$Conv@NUS@@@@YAXH@Z", ptr @"??$Conv@_NUS@@@@YAXH@Z", ptr @"??$Conv@US@@U1@@@YAXH@Z" }>, align 8
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

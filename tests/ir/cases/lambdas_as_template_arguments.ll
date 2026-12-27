@@ -1752,6 +1752,8 @@ L0:
 
 @llvm.global_ctors = appending global [4 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?v@?$C@$2V<lambda_2212_arg>@?A0x74C3D617@@@@lc@@2HB@@YAXXZ", ptr @"?v@?$C@$2V<lambda_2212_arg>@?A0x74C3D617@@@@lc@@2HB" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?v@?$C@$1?__invoke@V<lambda_2239_arg>@?A0x74C3D617@@@@lc@@2HB@@YAXXZ", ptr @"?v@?$C@$1?__invoke@V<lambda_2239_arg>@?A0x74C3D617@@@@lc@@2HB" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?v@?$CP@$1?__invoke@V<lambda_2265_arg>@?A0x74C3D617@@@@lc@@2HB@@YAXXZ", ptr @"?v@?$CP@$1?__invoke@V<lambda_2265_arg>@?A0x74C3D617@@@@lc@@2HB" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
+@llvm.used = appending global [3 x ptr] [ptr @"?v@?$C@$2V<lambda_2212_arg>@?A0x74C3D617@@@@lc@@2HB", ptr @"?v@?$C@$1?__invoke@V<lambda_2239_arg>@?A0x74C3D617@@@@lc@@2HB", ptr @"?v@?$CP@$1?__invoke@V<lambda_2265_arg>@?A0x74C3D617@@@@lc@@2HB"], section "llvm.metadata"
+
 @.str.0 = private unnamed_addr constant [1 x i8] c"\00", align 1
 
 @.str.1 = private unnamed_addr constant [1 x i8] c"\00", align 1

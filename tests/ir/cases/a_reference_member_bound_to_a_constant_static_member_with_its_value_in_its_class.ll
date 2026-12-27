@@ -106,6 +106,8 @@ $"??0KI@@QEAA@AEBUK@@AEBH@Z" = comdat any
 
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?InvalidKey@KI@@2UK@@B@@YAXXZ", ptr @"?InvalidKey@KI@@2UK@@B" }]
 
+@llvm.used = appending global [1 x ptr] [ptr @"?InvalidKey@KI@@2UK@@B"], section "llvm.metadata"
+
 define linkonce_odr dso_local void @"??__E?InvalidKey@KI@@2UK@@B@@YAXXZ"() comdat {
 L0:
   %t0 = call ptr @"??0K@@QEAA@HH@Z"(ptr @"?InvalidKey@KI@@2UK@@B", i32 7, i32 2)

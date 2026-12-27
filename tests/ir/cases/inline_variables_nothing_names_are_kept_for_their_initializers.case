@@ -1,0 +1,13 @@
+// An inline variable nothing names is in "llvm.used": the linker drops it otherwise (/OPT:REF), and what makes it with it.
+int made = 0;
+int next(int n) { made = made * 3 + n; return made; }
+struct N { N() { next(1); } ~N() { made = 0; } };
+struct Holder { static inline int computed = next(2); static inline int constant = 3; };
+struct __declspec(dllexport) Exported { static inline int computed = next(1); };
+inline int first = next(2);
+inline N object;
+template <class T> struct Of { static T defined; static inline T value = next(1); };
+template <class T> T Of<T>::defined = next(2);
+template struct Of<int>;
+__declspec(selectany) int any = next(1);
+int run() { return made != 0; }

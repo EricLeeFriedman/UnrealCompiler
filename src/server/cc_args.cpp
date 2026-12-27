@@ -218,11 +218,22 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
     Str pch = {};
     bool as_c = false;    // /TC: every source is C
     bool as_cpp = false;  // /TP: every source is C++
+    bool small_or_fast = false;  // /O1 or /O2, which have /Gy in them
+    i32 function_sections = -1;  // /Gy or /Gy-, if there is one
     const char* other = nullptr;  // something besides compiling to an object
     for (Str a : args) {
         if (is(a, "/c") || is(a, "-c")) compile_only = true;
-        else if (is(a, "/Od") || is(a, "-Od")) cc.no_optimize = true;
-        else if (starts_with(a, "/O") || starts_with(a, "-O")) cc.no_optimize = false;
+        else if (is(a, "/Od") || is(a, "-Od")) {
+            cc.no_optimize = true;
+            small_or_fast = false;
+        }
+        else if (starts_with(a, "/O") || starts_with(a, "-O")) {
+            cc.no_optimize = false;
+            if (is(after(a, 2), "1") || is(after(a, 2), "2")) small_or_fast = true;
+        } else if (is(a, "/Gy") || is(a, "-Gy")) function_sections = 1;
+        else if (is(a, "/Gy-") || is(a, "-Gy-")) function_sections = 0;
+        else if (is(a, "/Gw") || is(a, "-Gw")) cc.data_sections = true;
+        else if (is(a, "/Gw-") || is(a, "-Gw-")) cc.data_sections = false;
         else if (starts_with(a, "/Fo") || starts_with(a, "-Fo")) cc.object = after(a, 3);
         else if (starts_with(a, "/Yc") || starts_with(a, "-Yc")) creates_pch = true;
         else if (starts_with(a, "/Fp") || starts_with(a, "-Fp")) pch = after(a, 3);
@@ -361,6 +372,7 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
     else if (!ends_with_nocase(cc.object, ".obj")) cc.not_ours = "writes no /Fo<file>.obj";
     else if (other) cc.not_ours = other;
     if (creates_pch) cc.pch = pch;
+    cc.function_sections = function_sections >= 0 ? function_sections != 0 : small_or_fast;
     return cc;
 }
 

@@ -1,0 +1,29 @@
+// A reference to an array of characters bound to braces with a shorter string in them: the array is made, zeros after the string.
+int text(const char (&t)[6]) { return t[0] * 7 + t[1] * 5 + t[2] + t[4] + t[5] * 1000; }
+int wide(const wchar_t (&t)[5]) { return t[0] + t[3] * 100 + t[4] * 1000; }
+struct Holds {
+    const char (&t)[6];
+    int n;
+};
+template <typename T> int generic(T a) {
+    const char (&t)[a.n] = {"q"};
+    return t[0] + t[1] + t[7] * 100;
+}
+struct Eight { static constexpr int n = 8; };
+const char (&global)[7] = {"gl"};
+const char (&same)[3] = {"gl"};
+int run() {
+    const char (&t)[6] = {"xy"};
+    const char (&u)[6]{"xyz"};
+    char (&&v)[6] = {"xy"};
+    v[4] = 3;
+    static const char (&w)[9] = {"static"};
+    const char (&open)[] = {"open"};
+    const char (&parens)[6] = {("ab")};
+    Holds h = {{"hold"}, 5};
+    int r = t[1] + t[3] + t[5] * 1000 + u[2] + u[5] * 100 + v[1] + v[4] + v[5] * 1000;
+    r = r * 3 + text({"mn"}) + wide({L"k"});
+    r = r * 3 + h.t[3] + h.t[5] * 1000 + w[5] + w[7] * 100 + w[8] * 10 + open[3] + parens[1] + parens[4] * 100;
+    r = r * 3 + generic(Eight{}) + global[1] + global[3] * 100 + global[6] * 1000 + same[1];
+    return r;
+}

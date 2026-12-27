@@ -700,6 +700,9 @@ static u64 more_warning_bit(DiagCode code) {
     switch (code) {
         case DiagCode::LogicalAndInOr: return kMoreLogicalOpParentheses;
         case DiagCode::EqualityParentheses: return kMoreParenthesesEquality;
+        case DiagCode::VexingParse: return kMoreVexingParse;
+        case DiagCode::MismatchedTags: return kMoreMismatchedTags;
+        case DiagCode::DefaultedDeleted: return kMoreDefaultedDeleted;
         case DiagCode::ShiftBesideComparison: return kMoreOverloadedShiftParentheses;
         case DiagCode::DesignatorOutOfOrder: return kMoreReorderInitList;
         case DiagCode::AddressAlwaysTrue: return kMorePointerBool;
@@ -1202,6 +1205,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::MemberNotCalled: return "a member function is named and not called";
         case DiagCode::NotCaptured: return "a local variable is used in a lambda that does not capture it";
         case DiagCode::NoRange: return "there is no \"begin\" for a range-based for over this";
+        case DiagCode::AutoArray: return "an array cannot be declared with 'auto'";
+        case DiagCode::AutoNewValues: return "\"new auto\" takes its type from exactly one value";
+        case DiagCode::ParameterHidesCapture: return "a parameter of the lambda has the name of what it captures";
+        case DiagCode::BindingSplit: return "both this class and a base of it have members, so it cannot be decomposed";
         case DiagCode::BindingCount: return "the number of names does not match the parts of what is decomposed";
         case DiagCode::TemplateArguments: return "the template cannot take these arguments";
         case DiagCode::BadCapture: return "this cannot be captured, or is captured twice";
@@ -1262,6 +1269,9 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ShadowedMember: return "this declaration hides a member of the class";
         case DiagCode::ShadowedGlobal: return "this declaration hides a variable of a namespace";
         case DiagCode::UnusedButSetParameter: return "a parameter is given values that are never read";
+        case DiagCode::DefaultedDeleted: return "written \"= default\", it is deleted for what a member or base cannot do";
+        case DiagCode::MismatchedTags: return "written \"class\" where the class is \"struct\", or the other way round";
+        case DiagCode::VexingParse: return "this declares a function, not a variable";
         case DiagCode::DeprecatedDeclaration: return "a function, variable or member marked deprecated is used";
         case DiagCode::UnusedVariable: return "a local variable is never used";
         case DiagCode::UnusedResult: return "the result is thrown away, and the function or its type says it must be used";
@@ -1283,6 +1293,21 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ListElementsDiffer: return "\"auto\" cannot be deduced from this list: its elements have no type or different ones";
         case DiagCode::TooManyInitializers: return "more initializers than there is something to initialize";
         case DiagCode::MemberInitializedTwice: return "a member is initialized twice";
+        case DiagCode::TemplatePackNotLast: return "a template parameter pack is the last parameter of a class, alias or variable template";
+        case DiagCode::TemplateDefaultMissing: return "this template parameter needs a default argument, as one before it has";
+        case DiagCode::TemplateDefaultRepeated: return "this template parameter's default argument is given twice";
+        case DiagCode::TemplateParamsDiffer: return "the template parameters differ from those of an earlier declaration";
+        case DiagCode::TemplateKindRedeclared: return "a class and a class template cannot share one name";
+        case DiagCode::PartialDefaultArgument: return "a partial specialization's parameter cannot have a default argument";
+        case DiagCode::PartialParameterUnused: return "a partial specialization's parameter that its arguments do not use can never be deduced";
+        case DiagCode::FunctionPartialSpecialization: return "a function template cannot be partially specialized";
+        case DiagCode::InstantiationUndefined: return "an explicit instantiation of a template that is not defined";
+        case DiagCode::MemberWithoutTemplateArguments: return "a member of a class template is defined with the template's parameters, \"A<T>::\"";
+        case DiagCode::MemberHeadDiffers: return "the template parameters do not match the class template's";
+        case DiagCode::ConceptRedefined: return "a concept is defined twice";
+        case DiagCode::DeletedNotFirst: return "a function is deleted by its first declaration, not a later one";
+        case DiagCode::DeletedOverride: return "a deleted function and a function that is not cannot override one another";
+        case DiagCode::DestructorName: return "a destructor is named after its class";
         case DiagCode::DelegatingNotAlone: return "a constructor that leaves it to another initializes nothing beside it";
         case DiagCode::UnionMembersInitialized: return "more than one member of a union has a default member initializer";
         case DiagCode::ClassRedefined: return "a class is defined twice in one scope";

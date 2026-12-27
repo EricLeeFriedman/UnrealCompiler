@@ -138,6 +138,8 @@ const char* operator_spelling(Tok tok);
 u32 template_of_class(Sema* s, u32 class_decl);
 // The template parameters a template declaration, or a specialization, declares, in order.
 u32 template_params(const Sema* s, u32 decl, u32* out, u32 cap);
+// The rules of a template's declaration, a specialization's and a member's definition outside it that need only what is written.
+void check_template_declaration(Sema* s, u32 decl);
 inline bool is_template_param(DeclKind kind) {
     return kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam;
 }
@@ -666,12 +668,16 @@ bool names_changing(Sema* s, u32 node, u32 depth, bool in_call = false);
 // GNU's "__builtin_choose_expr(c, a, b)" at `node`: a if the constant c is not zero, else b; 0
 // where c is no constant.
 u32 chosen_operand(Sema* s, u32 node, Env env);
-// "_Generic(x, T: a, default: b)" at `node`, x of type `control`: the expression of the
-// association whose type is compatible with it, else default's; 0 if none. (sema_const.cpp)
+// "_Generic(x, T: a, default: b)" at `node`, x of type `control` (see generic_operand_type): the expression of the
+// association whose type is compatible with it, else default's; 0 if none. (Where a type is
+// written for x, that one: `control` is not looked at.) (sema_const.cpp)
 u32 generic_association(Sema* s, u32 node, QualType control, Env env);
-// The type of _Generic's controlling expression `node` after lvalue conversion: qualifiers gone,
-// arrays and functions pointers. 0 if it has none. (sema_expr.cpp)
+// The type _Generic takes its controlling expression `node` for (see generic_operand_type). 0 if
+// it has none. (sema_expr.cpp)
 QualType generic_control_type(Sema* s, u32 node, Env env);
+// The type _Generic looks for where its operand is `e`: as a value, arrays and functions pointers,
+// qualifiers gone but, in C++, those of a class. (sema_expr.cpp)
+QualType generic_operand_type(Sema* s, const Expr& e);
 // The type of `e` as a value: qualifiers gone, arrays and functions pointers. (sema_expr.cpp)
 QualType lvalue_converted(Sema* s, const Expr& e);
 inline i64 value_signed(Value v) {
@@ -690,6 +696,13 @@ enum : u8 { kPrvalue = 0, kLvalue = 1, kXvalue = 2 };
 constexpr u32 kUnsettledSet = 0xFFFFFFFFu;
 // address_set of an argument that names overloaded functions: Sema::type_lists holds at `address_inst` how many, then the pointer to each.
 constexpr u32 kFunctionSet = 0xFFFFFFFEu;
+
+// A rare part of a function that recurses deeply, kept apart so that its locals are not in each of the function's frames.
+#if defined(_MSC_VER) && !defined(__clang__)
+#define UC_OUT_OF_LINE __declspec(noinline)
+#else
+#define UC_OUT_OF_LINE __attribute__((noinline))
+#endif
 
 // Where the stack is: the frame's own address (a local's may be elsewhere, where AddressSanitizer keeps it).
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -1234,6 +1247,7 @@ struct BindingOf {
     u32 index;   // which name of it, from 0
     u8 kind;
     bool parts_told;  // `parts` is known, also where they are not as many as the names
+    bool split;       // members of the class and of a base of it: it cannot be decomposed
     bool no_get;      // no "get<index>" takes the object
     u8 reserved;
     u64 parts;            // how many the object has
@@ -1304,12 +1318,12 @@ bool expr_says_noreturn(Sema* s, u32 decl);
 bool expr_says_own_return(Sema* s, u32 decl);
 bool expr_owner_class(Sema* s, u32 decl);
 bool expr_says_weak(Sema* s, u32 decl);
-// Whether the call at `node` names an allocation function by "operator new" and the like with no
-// declaration in sight, or none that takes these arguments: one every translation unit has.
 // Whether `type` is std::align_val_t.
 bool is_alignment_type(Sema* s, QualType type);
 // Whether the allocation function that body_callee gives for the "new" at `node` is told the alignment, as a std::align_val_t after the size.
 bool body_allocation_told_alignment(Typer* t, u32 node);
+// Whether the call at `node` names an allocation function by "operator new" and the like with no
+// declaration in sight, or none that takes these arguments: one every translation unit has.
 bool body_implicit_allocation(Typer* t, u32 node);
 // The array type that the New at `node` names with no bound of its own, "new A" of "using A = int[3]". 0 if it is not one.
 QualType body_new_array(Typer* t, u32 node);
@@ -1415,12 +1429,12 @@ enum class Overload : u8 {
 // Instances of templates that need one another, "A<I>" its "A<I - 1>": a type, a class's bases or layout, or a constant of one worked
 // out for another's. False, and reported, where they go too deep, which is most often without end; else instance_end follows.
 // (clang's limit is 1024 instances. One may count here for its type, its layout and a constant. And of the stack, where the
-// compiler has 32 megabytes, build.py's BIG_STACK.)
+// compiler has 64 megabytes, build.py's BIG_STACK.)
 enum : u32 { kMaxNestedInstances = 4096 };
 enum : u32 { kMostLevels = 1100 };         // of bases or of members in members, one class in the next, and of the walks through them
 enum : u32 { kMostChainedBodies = 1024 };  // and of function bodies, checked one after another, each asking for the next
-// (Under AddressSanitizer each frame is several times its size, and the tests' compiler has 112.)
-enum : u64 { kInstanceStackBytes = u64{UC_ASAN ? 96 : 24} << 20 };
+// (Under AddressSanitizer each frame is several times its size, and the tests' compiler has 240.)
+enum : u64 { kInstanceStackBytes = u64{UC_ASAN ? 224 : 56} << 20 };
 bool instance_begin(Sema* s, u32 decl);
 void instance_too_deep(Sema* s, u32 decl);  // reports it
 inline void instance_end(Sema* s) { --s->instances_nested; }
@@ -1682,6 +1696,10 @@ QualType unevaluated_type(Sema* s, u32 node, Env env, bool* invalid);
 Expr unevaluated_expr(Sema* s, u32 node, Env env, bool* invalid);  // the same, with its category; type 0 if not known
 // Its value category (kLvalue, ...), or -1 where it is not known.
 int unevaluated_category(Sema* s, u32 node, Env env);
+// Whether the "&x" at `node` calls an operator& the program declares, and so is not x's address (or is no "&x").
+bool own_address_operator(Sema* s, u32 node, Env env);
+// The data member it names, "x.m", "p->m" or "A::m", and the instance its class is in; 0 if it names none.
+u32 unevaluated_member(Sema* s, u32 node, Env env, u32* inst);
 
 // Whether a using-directive is written in function `from`'s body before token `before`, in a block that is still open there.
 bool block_directives_open(Sema* s, u32 from, u32 before);
@@ -1923,6 +1941,11 @@ u32 skip_template_args(const Sema* s, u32 tok);
 u32 template_args_end(const Sema* s, u32 tok);
 // Whether a declaration is written with the specifier `kw` ("static", "constexpr", "mutable").
 bool has_specifier(Sema* s, u32 decl, Kw kw);
+void check_vexing_parse(Sema* s, u32 decl);
+bool has_hidden_special(Sema* s, QualType type, u32 what);
+bool part_refuses_special(Sema* s, QualType type, u32 what, u32 source_quals);
+// What the constant or constexpr variable `decl` is worth, in the instance `inst` of its class (sema_const.cpp).
+bool named_constant_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
 // Whether an object of `type` has a member declared mutable (sema_const.cpp).
 bool has_mutable_member(Sema* s, QualType type, u32 depth);
 // A hash of function `fn` in instance `inst` that two instances with the same arguments share

@@ -1,0 +1,11 @@
+// _Generic keeps the qualifiers of an operand of a class, takes a type too, and is chosen again in each instance.
+struct S { int i; };
+int by_const(const S t) { return _Generic(t, S: 1, const S: 2, default: 3); }
+int by_value(S t) { return _Generic(t, S: 1, const S: 2, default: 3); }
+int by_number(const int i) { return _Generic(i, const int: 1, int: 2, default: 3); }
+int by_type() { return _Generic(const S, S: 1, const S: 2) + _Generic(float(), float: 10, float(): 20, default: 30); }
+template <class T> constexpr int kind = _Generic(T{}, int: 1, float: 2, default: 3);
+int kinds() { return kind<int> * 100 + kind<float> * 10 + kind<char>; }
+template <class T> int in_function(T t) { return _Generic(t, int: 1, float: 2, default: 3); }
+int all() { return in_function(1) + in_function(1.0f) * 10 + in_function('a') * 100; }
+int run() { return by_const(S{1}) * 100000 + by_value(S{1}) * 10000 + by_number(1) * 1000 + by_type() + kinds() + all(); }

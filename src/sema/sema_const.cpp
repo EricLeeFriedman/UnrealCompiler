@@ -4852,9 +4852,6 @@ static bool object_address(Eval* e, u32 address, Value* out, u32 depth) {
     bool invalid = false;
     const Expr x = unevaluated_expr(s, node, e->env, &invalid);
     if (x.type == 0 || invalid || x.category == kPrvalue || is_unresolved(s, x.type) || canonical_type(s, x.type).kind != TypeKind::Record) return false;
-    u32 fn = 0;
-    u32 fn_inst = 0;
-    if (operator_function(s, address, e->env, &fn, &fn_inst, nullptr)) return false;  // (its class's own "operator&")
     Eval probe = *e;
     Value v = {};
     if (!eval(&probe, node, &v, depth + 1) || !is_record_value(s, v) || (v.object & kValuePersist)) return false;
@@ -8740,7 +8737,7 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
 
 
 // Calls inside calls are as deep as the stack allows them, a megabyte of it, and two on Windows, where
-// a thread has 32 (build.py's BIG_STACK) and a call takes 20 KB from our own optimizer: deep enough for a
+// a thread has 64 (build.py's BIG_STACK) and a call takes 20 KB from our own optimizer: deep enough for a
 // function that calls itself once for each character of a string (Unreal's
 // GetTypeSubstr), and far from the end of a thread's stack.
 // (Under AddressSanitizer each frame is several times its size: four megabytes.)
@@ -9541,17 +9538,33 @@ static bool types_compatible_value(Eval* e, u32 first, Value* out) {
 
 // The alignment GNU's "__alignof__(x)" takes from the declarations of the variable or function x
 // names, "__attribute__((aligned(256)))" (any of them may say so: "void f(void)
-// __attribute__((aligned(256)));" before its definition); 0 if x names none.
-static u32 declared_align_of(Eval* e, u32 operand) {
+// __attribute__((aligned(256)));" before its definition), where its type's is `align`; that where x names none.
+// Of a data member also no more than its place in the class gives it, 1 in a packed one.
+static u32 declared_align_of(Eval* e, u32 operand, u32 align) {
     Sema* s = e->s;
     const Parser* p = s->p;
     u32 inner = operand;
     while (inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren) inner = p->nodes.data[inner].first;
+    u32 inst = 0;
+    if (const u32 field = inner != 0 ? unevaluated_member(s, inner, e->env, &inst) : 0; field != 0) {
+        align = max_of(align, sema_decl_align(s, field, inst));
+        const u32 owner = p->scopes.data[p->decls.data[field].scope].owner;
+        Why why = Why::None;
+        const RecordLayout* layout = owner != 0 ? sema_type_layout(s, type_record(s, tag_key(s, owner), inst), &why) : nullptr;
+        for (u32 i = 0; layout != nullptr && i < layout->field_count; ++i) {
+            if (s->field_decls.data[layout->first_field + i] != field) continue;
+            const u64 at = s->field_offsets.data[layout->first_field + i] / 8;
+            u64 place = layout->align;
+            if (at != 0 && (at & (~at + 1)) < place) place = at & (~at + 1);
+            return min_of(align, static_cast<u32>(place));
+        }
+        return align;
+    }
     u32 named = inner != 0 && p->nodes.data[inner].kind == NodeKind::Name ? p->nodes.data[inner].ref : 0;
-    if (named == 0 || (p->decls.data[named].kind != DeclKind::Var && p->decls.data[named].kind != DeclKind::Function)) return 0;
+    if (named == 0 || (p->decls.data[named].kind != DeclKind::Var && p->decls.data[named].kind != DeclKind::Function)) return align;
     u32 all[16] = {};
     u32 count = sema_redeclarations(s, named, all, 16);
-    u32 align = sema_decl_align(s, named, e->env.inst);
+    align = max_of(align, sema_decl_align(s, named, e->env.inst));
     for (u32 i = 0; i < count; ++i) align = max_of(align, sema_decl_align(s, all[i], e->env.inst));
     return align;
 }
@@ -9594,8 +9607,13 @@ bool names_changing(Sema* s, u32 node, u32 depth, bool in_call) {
 u32 generic_association(Sema* s, u32 node, QualType control, Env env) {
     const Parser* p = s->p;
     u32 first = p->nodes.data[node].first;
+    if (first != 0 && p->nodes.data[first].kind == NodeKind::Type) {
+        // (clang's "_Generic(const int, ...)": the type as it is written.)
+        control = read_type_id(s, p->nodes.data[first].tok, p->nodes.data[first].extra, env);
+        if (is_unresolved(s, control)) return 0;
+    }
     if (control == 0 || first == 0) return 0;
-    control = canonical(s, control) & ~kQualMask;
+    control = canonical(s, control);
     u32 fallback = 0;
     for (u32 a = p->nodes.data[first].next; a != 0;) {
         const Node& association = p->nodes.data[a];
@@ -9615,7 +9633,7 @@ u32 generic_association(Sema* s, u32 node, QualType control, Env env) {
 u32 chosen_operand(Sema* s, u32 node, Env env) {
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
-    if (kw_at(s, n.tok) == Kw::generic_) return n.first != 0 ? generic_association(s, node, generic_control_type(s, n.first, env), env) : 0;
+    if (kw_at(s, n.tok) == Kw::generic_) return n.first != 0 ? generic_association(s, node, p->nodes.data[n.first].kind == NodeKind::Type ? 0 : generic_control_type(s, n.first, env), env) : 0;
     u32 condition = n.first;
     u32 yes = condition != 0 ? p->nodes.data[condition].next : 0;
     u32 no = yes != 0 ? p->nodes.data[yes].next : 0;
@@ -13199,19 +13217,21 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 if (handled) return ok;
                 return eval_write(e, n, out, depth);
             }
-            if (static_cast<Tok>(n.op) == Tok::Amp) {
+            // (Not of an object whose class has an operator& of its own: what that gives, below.)
+            const bool address = static_cast<Tok>(n.op) == Tok::Amp && !own_address_operator(s, node, e->env);
+            if (address) {
                 e->addressed = n.first;
                 while (s->p->nodes.data[e->addressed].kind == NodeKind::Paren && s->p->nodes.data[e->addressed].first != 0) e->addressed = s->p->nodes.data[e->addressed].first;
             }
-            if (static_cast<Tok>(n.op) == Tok::Amp && element_address(e, n.first, out, depth)) return true;
+            if (address && element_address(e, n.first, out, depth)) return true;
             if (e->why != Why::None) return false;
-            if (static_cast<Tok>(n.op) == Tok::Amp && referred_place(e, n.first, out)) return true;
-            if (static_cast<Tok>(n.op) == Tok::Amp && scalar_address(e, n.first, out, depth)) return true;
-            if (static_cast<Tok>(n.op) == Tok::Amp && object_address(e, node, out, depth)) return true;
-            if (static_cast<Tok>(n.op) == Tok::Amp && function_value(e, node, out)) return true;
-            if (static_cast<Tok>(n.op) == Tok::Amp && opaque_array_offset(e, node, out)) return true;
-            if (static_cast<Tok>(n.op) == Tok::Amp && variable_address(e, n.first, out)) return true;
-            if (static_cast<Tok>(n.op) == Tok::Amp && s->p->nodes.data[n.first].kind == NodeKind::Name) {
+            if (address && referred_place(e, n.first, out)) return true;
+            if (address && scalar_address(e, n.first, out, depth)) return true;
+            if (address && object_address(e, node, out, depth)) return true;
+            if (address && function_value(e, node, out)) return true;
+            if (address && opaque_array_offset(e, node, out)) return true;
+            if (address && variable_address(e, n.first, out)) return true;
+            if (address && s->p->nodes.data[n.first].kind == NodeKind::Name) {
                 // "&C::m" of a data member: its offset, a pointer to a member of that class.
                 TArg member = {};
                 if (function_address_arg(s, node, e->env, &member, depth + 1) && member.reserved == kArgMember) {
@@ -13501,7 +13521,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 return fail(e, why == Why::None ? Why::Constant : why);
             }
             // (GNU's "__alignof__(x)" of a variable or a function: as it is declared.)
-            if (n.kind == NodeKind::Alignof && c.kind != NodeKind::Type) align = max_of(align, declared_align_of(e, child));
+            if (n.kind == NodeKind::Alignof && c.kind != NodeKind::Type) align = declared_align_of(e, child, align);
             // (An alignment attribute on a typedef: "typedef int T __attribute__((aligned(16)));".)
             if (n.kind == NodeKind::Alignof && c.kind == NodeKind::Type) {
                 u32 by_type = sema_required_align(s, type);
@@ -14302,6 +14322,8 @@ static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why)
 }
 
 }  // namespace
+
+bool named_constant_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) { return variable_value(s, decl, inst, out, why); }
 
 int nested_requirement_holds(Sema* s, u32 node, Env env) {
     Value v = {};

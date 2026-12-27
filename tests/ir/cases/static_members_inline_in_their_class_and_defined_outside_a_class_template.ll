@@ -70,6 +70,8 @@ $"??0?$Res@$02@@QEAA@XZ" = comdat any
 
 @llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?StaticResource@?$State@$03@@2U?$Res@$03@@A@@YAXXZ", ptr @"?StaticResource@?$State@$03@@2U?$Res@$03@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?StaticResource@?$State@$02@@2U?$Res@$02@@A@@YAXXZ", ptr @"?StaticResource@?$State@$02@@2U?$Res@$02@@A" }]
 
+@llvm.used = appending global [2 x ptr] [ptr @"?StaticResource@?$State@$03@@2U?$Res@$03@@A", ptr @"?StaticResource@?$State@$02@@2U?$Res@$02@@A"], section "llvm.metadata"
+
 @"static.32.0" = internal global i32 5, align 4
 
 define linkonce_odr dso_local void @"??__E?StaticResource@?$State@$03@@2U?$Res@$03@@A@@YAXXZ"() comdat {

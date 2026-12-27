@@ -1,9 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-$"?Table@@3UBroad@@B" = comdat any
-
-@"?Table@@3UBroad@@B" = linkonce_odr dso_local constant <{ [24 x i8], ptr, [24 x i8], ptr, [24 x i8] }> <{ [24 x i8] c"\01\01\00\00\01\01\00\00\01\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", ptr @"??$Convert@_NH@@YA_NPEBXPEAX@Z", [24 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", ptr @"??$Convert@HM@@YA_NPEBXPEAX@Z", [24 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }>, comdat, align 8
+@"?Table@@3UBroad@@B" = internal constant <{ [24 x i8], ptr, [24 x i8], ptr, [24 x i8] }> <{ [24 x i8] c"\01\01\00\00\01\01\00\00\01\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", ptr @"??$Convert@_NH@@YA_NPEBXPEAX@Z", [24 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", ptr @"??$Convert@HM@@YA_NPEBXPEAX@Z", [24 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 8
 
 $"?OneFn@@3UScalar@@B" = comdat any
 

@@ -175,3 +175,5 @@ L0:
 
 @llvm.global_ctors = appending global [3 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.2", ptr @"?Chosen@@3HA" }, { i32, ptr, ptr } { i32 65535, ptr @"??__EShared@@3HA@@YAXXZ", ptr @"?Shared@@3HA" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
+@llvm.used = appending global [2 x ptr] [ptr @"?Chosen@@3HA", ptr @"?Shared@@3HA"], section "llvm.metadata"
+

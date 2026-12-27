@@ -300,6 +300,29 @@ void compile_workers_stop(CompileWorkers* workers) {
     }
 }
 
+bool write_response_file(Arena* arena, const Graph& graph, const Action& action, SpawnResult* result) {
+    if (action.response_file.value == 0) return true;
+    const Str path = graph_str(&graph, action.response_file);
+    Temp temp = temp_begin(arena);
+    Text text = {};
+    text_init(&text, arena);
+    for (u32 k = action.rsp.first, end = k + action.rsp.count; k < end; ++k) {
+        put_arg(&text, graph_str(&graph, graph.rsp_args[k]));
+        put_char(&text, '\n');
+    }
+    const bool written = file_write(arena, path, text_str(&text));
+    temp_end(temp);
+    if (written) return true;
+    text_init(&text, arena);
+    put(&text, "ucc-build: cannot write ");
+    put(&text, path);
+    put_char(&text, '\n');
+    result->started = true;
+    result->exit_code = 1;
+    result->output = text_str(&text);
+    return false;
+}
+
 SpawnResult run_action(void* context, Arena* arena, const Graph& graph, u32 index) {
     ActionRunner* runner = static_cast<ActionRunner*>(context);
     const Action& action = graph.actions[index];
@@ -309,12 +332,19 @@ SpawnResult run_action(void* context, Arena* arena, const Graph& graph, u32 inde
         return result;
     }
     if (action.route == Route::Stamp) return stamp_outputs(arena, graph, action);
+    SpawnResult unwritten = {};
+    if (!write_response_file(arena, graph, action, &unwritten)) return unwritten;
     if (action.route == Route::Worker && runner->workers) {
         SpawnResult result = {};
         if (worker_action(runner, arena, graph, action, &result)) return result;
     }
-    // Every other action is the command UBT wrote, run as UBT would run it.
+    // Every other action is the command as the build system wrote it.
     SpawnDesc desc = {};
+    Array<SpawnVar> vars = {};
+    vars.init(arena);
+    for (u32 v = graph.env_sets[action.environment].first, end = v + graph.env_sets[action.environment].count; v < end; ++v)
+        vars.push({graph_str(&graph, graph.env_set_vars[v].name), graph_str(&graph, graph.env_set_vars[v].value)});
+    desc.environment = vars.slice();
     desc.command_path = graph_str(&graph, action.command_path);
     desc.arguments = graph_str(&graph, action.command_args);
     desc.working_dir = graph_str(&graph, action.working_dir);

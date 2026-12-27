@@ -6,6 +6,7 @@
 #include "exec/graph.h"
 #include "exec/history.h"
 #include "exec/json.h"
+#include "exec/plan.h"
 #include "exec/report.h"
 #include "exec/run.h"
 #include "exec/text.h"
@@ -486,6 +487,53 @@ static void test_graph_errors(Arena* arena) {
     CHECK(!graph_load(graph, s("{\"Actions\":[{\"Id\":1,\"Type\":5}]}"), &error));
     CHECK(error.message != nullptr && error.offset == 27);
     graph_destroy(graph);
+}
+
+// ---------------------------------------------------------------- the build plan
+
+static Graph* plan(Arena* arena, const char* json, GraphError* error) {
+    Graph* graph = push_struct_zero<Graph>(arena);
+    CHECK(graph_init(graph));
+    bool ok = plan_load(graph, s(json), s("D:\\start"), error) && graph_link(graph, error);
+    CHECK(ok == (error->message == nullptr));
+    return graph;
+}
+
+static void test_plan(Arena* arena) {
+    CHECK(plan_is(arena, s(R"({"version":1,"actions":[]})")));
+    CHECK(plan_is(arena, s(R"({"directory":"C:/x","actions":[]})")));
+    CHECK(!plan_is(arena, s(kBuild)));
+
+    GraphError error = {};
+    Graph* g = plan(arena, R"({"version": 1, "directory": "C:/game", "environments": {"x64": {"LIB": "C:/lib"}},
+        "actions": [
+            {"id": 7, "kind": "link", "program": "bin/lld-link.exe", "arguments": ["/out:my game.exe"], "outputs": ["out\\my game.exe"],
+             "after": [3], "environment": "x64"},
+            {"id": 3, "kind": "compile", "program": "uc-no-such.exe", "arguments": "/c  \"a b.cpp\"", "outputs": ["D:/obj/a.obj"]}
+        ]})", &error);
+    CHECK(error.message == nullptr);
+    CHECK(g->actions.count == 2);
+    const Action& link = g->actions[0];
+    const Action& compile = g->actions[1];
+    CHECK(link.kind == ActionKind::Link && compile.kind == ActionKind::Compile);
+    CHECK(same(graph_str(g, link.working_dir), "C:/game"));
+    CHECK(same(graph_str(g, compile.command_path), "uc-no-such.exe"));  // a name alone is left if PATH does not have it
+    CHECK(same(graph_str(g, compile.command_args), "/c  \"a b.cpp\""));
+    CHECK(same(graph_str(g, link.command_args), "\"/out:my game.exe\""));
+    CHECK(link.prereqs.count == 1 && g->edges[link.prereqs.first] == 1);
+    CHECK(link.environment != 0 && compile.environment == 0);
+    graph_destroy(g);
+
+    g = plan(arena, R"({"version": 1, "actions": []})", &error);
+    CHECK(error.message == nullptr && g->actions.count == 0);
+    graph_destroy(g);
+    g = plan(arena, R"({"version": 2, "actions": []})", &error);
+    CHECK(error.message != nullptr);
+    graph_destroy(g);
+    error = {};
+    g = plan(arena, R"({"version": 1, "actions": [{"program": "a", "output": ["b"]}]})", &error);
+    CHECK(error.message != nullptr && error.in_text);
+    graph_destroy(g);
 }
 
 // ---------------------------------------------------------------- the scheduler
@@ -1381,6 +1429,7 @@ int main() {
     test_graph_msvc(&arena);
     test_graph_ispc(&arena);
     test_graph_errors(&arena);
+    test_plan(&arena);
     test_run_order(&arena);
     test_run_stamp(&arena);
     test_run_priority(&arena);

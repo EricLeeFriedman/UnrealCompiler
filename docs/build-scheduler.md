@@ -5,6 +5,9 @@ picks from (UBA, XGE, SNDBS, FASTBuild) and the `ExecutorFactory` that picks the
 `ucc-build`, is the build scheduler. `UccBuildExecutor.cs` is the small UBT executor we add, which
 does nothing but hand a build's actions to `ucc-build`.
 
+This page is about builds planned by Unreal Build Tool. The scheduler itself takes a build from any build
+system: [build-systems.md](build-systems.md) defines the file it reads and shows how to connect one.
+
 Unreal Build Tool normally hands a compiler one command line at a time. `ucc-build` takes the
 whole build instead: every action UBT decided has to run, with its command, its outputs and what
 it waits on, before the first process starts. That view is what the larger speedups need. It

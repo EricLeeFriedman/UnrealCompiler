@@ -69,6 +69,8 @@ struct Action {
     Range dependents;       // in Graph::reverse_edges: actions waiting on this one
     Range outputs;          // in Graph::files: what it produces
     Range rsp;              // in Graph::rsp_args: the response file's arguments, unquoted
+    StrId response_file;    // written with the arguments in `rsp` before the command starts; 0: whoever wrote the plan did, or there is none
+    u32 environment;        // in Graph::env_sets: variables only some actions have; 0: none
     u32 pool;               // in Graph::pool_depths: actions of which only so many run at once; 0: no limit
     u32 cost_ms;            // estimated run time
     u32 peak_mb;            // memory it peaked at in an earlier build (history_apply); 0 if unknown
@@ -112,7 +114,9 @@ struct Graph {
     Arena scratch;  // temporaries while loading and analysing
     StringTable strings;
 
-    Array<EnvVar> env;  // variables UBT set for the tools it runs
+    Array<EnvVar> env;  // variables for every tool of the build
+    Array<Range> env_sets;    // in `env_set_vars`: variables on top of those for some actions (Action::environment). Element 0 is unused
+    Array<EnvVar> env_set_vars;
     Array<Action> actions;
     Array<u32> edges;
     Array<u32> reverse_edges;
@@ -136,7 +140,8 @@ UC_ASSERT_PLAIN_DATA(Graph);
 struct GraphError {
     const char* message;  // null on success; a string literal
     u64 offset;           // byte offset in the text, for load errors
-    u32 action;           // UBT id of the action involved, where there is one
+    u32 action;           // the id of the action involved, for the others
+    bool in_text;         // a load error at `offset`
 };
 UC_ASSERT_PLAIN_DATA(GraphError);
 

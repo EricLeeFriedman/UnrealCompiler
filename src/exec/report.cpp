@@ -308,6 +308,9 @@ void put_report_json(Text* text, const Graph& graph, const Slice<ActionResult>* 
                      const Slice<Str>* records) {
     u32 n = graph.actions.count;
     put(text, "{\n");
+    put_key(text, "version");
+    put_u64(text, 1);
+    put(text, ",\n");
     put_key(text, "actions");
     put_u64(text, n);
     put(text, ",\n");

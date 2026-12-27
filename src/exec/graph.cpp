@@ -17,6 +17,9 @@ bool graph_init(Graph* graph) {
     if (!arena_init(&graph->scratch, {.reserve_size = gigabytes(4), .name = "dependency graph scratch"})) return false;
     if (!strtab_init(&graph->strings)) return false;
     graph->env.init(&graph->arena);
+    graph->env_sets.init(&graph->arena);
+    graph->env_sets.push({});
+    graph->env_set_vars.init(&graph->arena);
     graph->actions.init(&graph->arena);
     graph->edges.init(&graph->arena);
     graph->reverse_edges.init(&graph->arena);
@@ -212,6 +215,7 @@ bool graph_load(Graph* graph, Str json, GraphError* error) {
     }
     if (r->error) {
         error->message = r->error;
+        error->in_text = true;
         error->offset = json_offset(r);
         return false;
     }
@@ -459,7 +463,7 @@ void graph_analyze(Graph* graph) {
         // The settings key covers everything a compile is told except which file to read and
         // which files to write.
         u64 key = hash_str(graph_str(graph, action.command_path));
-        key = hash_str(cwd, key);
+        key = hash_str(cwd, key) + action.environment;
         for (u32 k = 0; k < action.rsp.count; ++k) {
             if (k == source_arg) continue;
             Str arg = graph_str(graph, graph->rsp_args[action.rsp.first + k]);
@@ -508,6 +512,7 @@ u32 graph_route_to_workers(Graph* graph, Slice<StrId> compilers, u32 min_compile
     // (A half of a split compile, or a share step, is the driver's own: its first argument says so.)
     auto takes = [&](const Action& a, StrId compiler) {
         return a.kind == ActionKind::Compile && a.route == Route::Spawn && a.command_path == compiler &&
+               a.environment == 0 &&  // (a worker has the build's)
                !starts_with(graph_str(graph, a.command_args), str_lit("--ucc-"));
     };
     u32 most = 0;

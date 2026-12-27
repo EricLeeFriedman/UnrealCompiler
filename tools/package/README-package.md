@@ -54,6 +54,11 @@ file and why.
 Any other `Compiler` setting builds with that compiler as usual. `ucc-build` schedules the
 build's actions whatever the compiler is, and never changes them.
 
+## Other build systems
+
+The compiler and the scheduler also work without Unreal Build Tool: `docs/build-systems.md` in the UnrealCompiler
+repository says how to connect any build system.
+
 ## Switching off
 
 - One build: `-Compiler=VisualStudio2022` (or your usual compiler) for the compiler;

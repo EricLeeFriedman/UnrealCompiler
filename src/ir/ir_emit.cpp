@@ -753,6 +753,7 @@ struct Emit {
     u32 call_given_count;        //   is a member that takes one, then the arguments
     bool object_given_alone;     // set for one call with call_given: it is the object, and the arguments are written
     Str leading;                 // set for one call: its first argument, a size, before those written (operator new)
+    u32 leading_align;           //   and its second, the alignment of what is made; 0 if it is not told that
     u32 try_depth;               // how many try blocks and handlers deep what is generated is
     u32 eh_pad;                  // in a handler: 1 + the label of its catchpad, which a try in it is within
     u32 eh_dispatch;             // in a try block: 1 + the label of its catchswitch, where a try in it unwinds to
@@ -13297,6 +13298,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     e->closure = nullptr;
     Str leading = e->leading;
     e->leading = Str{};
+    const u32 leading_align = e->leading_align;
+    e->leading_align = 0;
     QualType call_type = e->call_type;
     const Val* given = e->call_given;
     u32 given_count = e->call_given_count;
@@ -13551,6 +13554,21 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         args[0].text = leading;
         args[0].scalar = Scalar{kInt, 64, false};
         argc = 1;
+        if (leading_align != 0) {
+            Val told = {};
+            told.text = number_text(e, leading_align);
+            told.scalar = Scalar{kInt, 64, false};
+            if (ft.c > 1) passed[1] = vectorcall_param(s, ft, 1, takes_this, param_passing(e->m, s, s->type_lists.data[ft.b + 1]));
+            if (ft.c > 1 && is_reference(s, s->type_lists.data[ft.b + 1])) {
+                const Str holder = temp_slot(e, 8, 8);
+                if (e->why != nullptr) return Val{};
+                store(e, told, holder);
+                told.text = holder;
+                told.scalar = Scalar{kPointer, 64, false};
+            }
+            args[1] = told;
+            argc = 2;
+        }
     }
     // (An operator new's parameters are one ahead of what is written: the size comes first.)
     u32 ahead = argc;
@@ -16876,7 +16894,7 @@ bool own_array_deleter(Sema* s, QualType type, bool over_aligned, OwnDeleter* ou
             const Type param = canonical_type(s, pt);
             if (param.kind == TypeKind::Builtin && builtin_is_integer(param.builtin) && k == 1 && !sized) {
                 sized = true;
-            } else if (param.kind == TypeKind::Enum && k == xf.c - 1 && align_type == 0) {
+            } else if (k == xf.c - 1 && align_type == 0 && is_alignment_type(s, pt)) {
                 align_type = pt;
             } else {
                 shape = false;
@@ -17092,8 +17110,7 @@ static int matching_delete(Sema* s, QualType made, bool is_array, bool global, b
             fits = 3;
         } else if (xf.c <= 3) {
             const Type second = canonical_type(s, s->type_lists.data[xf.b + 1]);
-            const Type last = canonical_type(s, s->type_lists.data[xf.b + xf.c - 1]);
-            const bool told = last.kind == TypeKind::Enum;
+            const bool told = is_alignment_type(s, s->type_lists.data[xf.b + xf.c - 1]);
             const bool sized = second.kind == TypeKind::Builtin && builtin_is_integer(second.builtin);
             if ((xf.c == 2 && (told || sized)) || (xf.c == 3 && told && sized)) fits = (sized ? 2 : 3) + (told ? (over_aligned ? 2 : -2) : 0);
         }
@@ -17158,7 +17175,7 @@ static void give_back_if_thrown(Emit* e, QualType made, bool is_array, bool glob
     } else {
         args = kept_text(e, "(ptr %.*s", S(memory));
         for (u32 k = 1; k < ft.c; ++k) {
-            const bool told = canonical_type(s, s->type_lists.data[ft.b + k]).kind == TypeKind::Enum;
+            const bool told = is_alignment_type(s, s->type_lists.data[ft.b + k]);
             args = told ? kept_text(e, "%.*s, i64 %u", S(args), align) : kept_text(e, "%.*s, i64 %.*s", S(args), S(bytes));
         }
         args = kept_text(e, "%.*s)", S(args));
@@ -17234,33 +17251,6 @@ static bool rows_given(Emit* e, u32 item, QualType row, u64* rows) {
     return true;
 }
 
-// The class's own "operator new[]" that "new" at `node` calls where it has no placement arguments. For a type aligned more than the
-// allocator aligns, the form told the alignment, "operator new[](size_t, std::align_val_t)", where the class declares one: `told` is
-// then the type it is told in. False if it has none that is known here.
-static bool own_array_allocator(Emit* e, u32 node, QualType element, u32 align, u32* allocator, u32* inst, QualType* told) {
-    Sema* s = e->s;
-    const Parser* p = s->p;
-    const Type c = canonical_type(s, element);
-    Why why = Why::None;
-    u32 found = 0;
-    u32 found_inst = 0;
-    if (align > 16 && lookup_in_class(s, c.a, c.d, kNameOperatorNewArray, &found, &found_inst, &why, 0) == Found::Yes) {
-        const Decl& ad = p->decls.data[found];
-        const u32* latest = p->names.find((u64{ad.scope} << 32) | ad.name);
-        for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 32; x = p->decls.data[x].prev_named, ++steps) {
-            if (p->decls.data[x].scope != ad.scope || p->decls.data[x].kind != DeclKind::Function) continue;
-            const QualType xt = decl_type(s, x, found_inst);
-            const Type xf = xt != 0 && !is_unresolved(s, xt) ? canonical_type(s, xt) : Type{};
-            if (xf.kind == TypeKind::Function && xf.c == 2 && canonical_type(s, s->type_lists.data[xf.b + 1]).kind == TypeKind::Enum) {
-                *allocator = x;
-                *inst = found_inst;
-                *told = s->type_lists.data[xf.b + 1];
-            }
-        }
-    }
-    return (*allocator != 0 || body_callee(&e->typer, node, allocator, inst)) && home_scope(p, *allocator).kind == ScopeKind::Class;
-}
-
 // What the New at `node` names and is given.
 struct NewParts {
     QualType type;     // the pointer it gives
@@ -17325,7 +17315,6 @@ static Val new_array(Emit* e, u32 node, const NewParts& parts, NewCheck* check) 
     // Whose memory.
     u32 allocator = 0;
     u32 allocator_inst = 0;
-    QualType told = 0;
     const u32 where = parts.placement != 0 ? p->nodes.data[parts.placement].first : 0;
     const bool own = parts.placement == 0 && is_class && !parts.global && own_allocation(s, element, kNameOperatorNewArray);
     bool memory_given = false;
@@ -17334,7 +17323,7 @@ static Val new_array(Emit* e, u32 node, const NewParts& parts, NewCheck* check) 
         const TypeKind kind = typed.type != 0 ? canonical_type(s, typed.type).kind : TypeKind::None;
         memory_given = kind == TypeKind::Pointer || kind == TypeKind::Array;
         if (!memory_given) return fail(e, "new with these placement arguments");
-    } else if (own && !own_array_allocator(e, node, element, align, &allocator, &allocator_inst, &told)) {
+    } else if (own && (!body_callee(&e->typer, node, &allocator, &allocator_inst) || home_scope(p, allocator).kind != ScopeKind::Class)) {
         return fail(e, "new of an array of a class with its own operator new[]");
     }
     // (No count where nothing is allocated, [expr.new]/16.)
@@ -17401,15 +17390,7 @@ static Val new_array(Emit* e, u32 node, const NewParts& parts, NewCheck* check) 
             if (arg_count == kMaxCallArgs) return fail(e, "new with these placement arguments");
             args[arg_count++] = arg;
         }
-        Val alignment = {};
-        if (told != 0) {
-            alignment.type = told;
-            alignment.text = number_text(e, align);
-            alignment.scalar = scalar_of(s, told);
-            e->call_given = &alignment;
-            e->call_given_count = 1;
-            e->call_type = canonical_type(s, decl_type(s, allocator, allocator_inst)).a;
-        }
+        if (body_allocation_told_alignment(&e->typer, node)) e->leading_align = align;
         e->leading = asked;
         const Val memory = emit_call(e, node, allocator, allocator_inst, 0, false, arg_count != 0 ? args : nullptr, arg_count, false);
         if (e->why != nullptr) return Val{};
@@ -17569,6 +17550,7 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
             char* text = static_cast<char*>(arena_push(e->scratch, 24, 1));
             int len = std::snprintf(text, 24, "%llu", static_cast<unsigned long long>(size));
             e->leading = Str{text, static_cast<u64>(len)};
+            if (body_allocation_told_alignment(&e->typer, node)) e->leading_align = align;
             Val memory = emit_call(e, node, allocator, allocator_inst, 0, false, given, given_count, false);
             if (e->why != nullptr) return Val{};
             if (memory.scalar.kind != kPointer) return fail(e, "new with these placement arguments");
@@ -17583,49 +17565,12 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
         u32 allocator_inst = 0;
         if (!global && own_allocation(s, made, kNameOperatorNew)) {
             // The class's own "operator new(size_t)": given the size, the memory is what it returns.
-            if (!body_callee(&e->typer, node, &allocator, &allocator_inst)) {
-                // (None takes the size alone: an over-aligned class's may be told the alignment only, as below.)
-                const Type made_class = canonical_type(s, made);
-                Why lookup_why = Why::None;
-                if (align <= 16 || lookup_in_class(s, made_class.a, made_class.d, kNameOperatorNew, &allocator, &allocator_inst, &lookup_why, 0) != Found::Yes) {
-                    return fail(e, "new of a class with its own operator new");
-                }
-            }
+            if (!body_callee(&e->typer, node, &allocator, &allocator_inst)) return fail(e, "new of a class with its own operator new");
             if (home_scope(p, allocator).kind != ScopeKind::Class) return fail(e, "new of a class with its own operator new");
-            Val alignment = {};
-            if (align > 16) {
-                // A type aligned more than the allocator aligns: the class's form told the alignment,
-                // "operator new(size_t, std::align_val_t)", where it declares one.
-                const Decl& ad = p->decls.data[allocator];
-                const u32* latest = p->names.find((u64{ad.scope} << 32) | ad.name);
-                u32 aligned = 0;
-                for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 32 && aligned == 0; x = p->decls.data[x].prev_named, ++steps) {
-                    if (p->decls.data[x].scope != ad.scope || p->decls.data[x].kind != DeclKind::Function) continue;
-                    QualType xt = decl_type(s, x, allocator_inst);
-                    const Type xf = xt != 0 && !is_unresolved(s, xt) ? canonical_type(s, xt) : Type{};
-                    if (xf.kind == TypeKind::Function && xf.c == 2 && canonical_type(s, s->type_lists.data[xf.b + 1]).kind == TypeKind::Enum) {
-                        aligned = x;
-                        alignment.type = s->type_lists.data[xf.b + 1];
-                    }
-                }
-                const Type chosen = canonical_type(s, decl_type(s, allocator, allocator_inst));
-                if (aligned == 0 && chosen.c != 1) return fail(e, "new of a class with its own operator new");
-                if (aligned != 0) {
-                    allocator = aligned;
-                    char* align_text = static_cast<char*>(arena_push(e->scratch, 16, 1));
-                    int align_len = std::snprintf(align_text, 16, "%u", align);
-                    alignment.text = Str{align_text, static_cast<u64>(align_len)};
-                    alignment.scalar = scalar_of(s, alignment.type);
-                }
-            }
             char* text = static_cast<char*>(arena_push(e->scratch, 24, 1));
             int len = std::snprintf(text, 24, "%llu", static_cast<unsigned long long>(size));
             e->leading = Str{text, static_cast<u64>(len)};
-            if (alignment.text.len != 0) {
-                e->call_given = &alignment;
-                e->call_given_count = 1;
-                e->call_type = canonical_type(s, decl_type(s, allocator, allocator_inst)).a;
-            }
+            if (body_allocation_told_alignment(&e->typer, node)) e->leading_align = align;
             Val memory = emit_call(e, node, allocator, allocator_inst, 0, false, nullptr, 0, false);
             if (e->why != nullptr) return Val{};
             if (memory.scalar.kind != kPointer) return fail(e, "new of a class with its own operator new");
@@ -37805,7 +37750,7 @@ static void emit_deleter(Module* m, QualType type) {
             const Type ft = dt != 0 && !is_unresolved(s, dt) ? canonical_type(s, dt) : Type{};
             if (ft.kind != TypeKind::Function || ft.c == 0 || (ft.flags & kTypeVariadic)) continue;
             if (is_destroying_delete(s, ft) && ft.c <= 4) {
-                const bool aligned = ft.c > 2 && canonical_type(s, s->type_lists.data[ft.b + ft.c - 1]).kind == TypeKind::Enum;
+                const bool aligned = ft.c > 2 && is_alignment_type(s, s->type_lists.data[ft.b + ft.c - 1]);
                 const bool told = ft.c - (aligned ? 1 : 0) == 3;
                 const int fits = 1 + (aligned == (align > 16) ? 2 : 0) + (told ? 0 : 1);
                 if (fits > destroying_fits) {
@@ -37825,7 +37770,7 @@ static void emit_deleter(Module* m, QualType type) {
             frees = by.decl;
             const QualType bt = decl_type(s, by.decl, by.inst);
             const Type ft = canonical_type(s, bt);
-            const bool aligned = ft.c > 1 && canonical_type(s, s->type_lists.data[ft.b + ft.c - 1]).kind == TypeKind::Enum;
+            const bool aligned = ft.c > 1 && is_alignment_type(s, s->type_lists.data[ft.b + ft.c - 1]);
             frees_sized = ft.c - (aligned ? 1 : 0) == 2;
             frees_aligned = aligned;
         }

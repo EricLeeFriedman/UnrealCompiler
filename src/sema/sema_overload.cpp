@@ -812,6 +812,23 @@ struct ConversionsHidden {
 };
 UC_ASSERT_PLAIN_DATA(ConversionsHidden);
 
+// Whether "using Base::operator int;" in class `cls` changes nothing about which functions convert it: its bases stand in one line, so it
+// chooses between none of theirs, and those are looked at with the bases.
+static bool brings_the_only_ones(Sema* s, Entity cls) {
+    for (u32 steps = 0; steps < 64; ++steps) {
+        u32 def = 0;
+        u32 env = 0;
+        u32 count = 0;
+        Why why = Why::None;
+        const BaseSpec* bases = nullptr;
+        if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why) || count > 1) return false;
+        if (count == 0) return true;
+        if (bases[0].decl == 0) return false;
+        cls = Entity{bases[0].decl, bases[0].inst};
+    }
+    return false;
+}
+
 // The conversion functions of class `from` and of its bases, [class.conv.fct]/5: one of a base is hidden by one of
 // the derived class that converts to the same type. `hiding` of those in `out` are of classes derived from this one. False where
 // the whole set is not told, for a template too unless `without_templates` says that those are no matter. With
@@ -834,6 +851,7 @@ static bool conversion_functions_from(Sema* s, Entity from, bool without_templat
         if (d.scope != scope) continue;
         if (d.kind == DeclKind::FunctionTemplate && without_templates) continue;
         if (d.kind == DeclKind::Function && (d.flags & kDeclTemplated) && without_templates) continue;
+        if (d.kind == DeclKind::UsingDecl && brings_the_only_ones(s, from)) continue;
         if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || has_trailing_requires(s, x) || has_explicit_object_param(p, x)) return false;
         const DeclSyntax* syntax = syntax_or_null(s, x);
         if (syntax == nullptr || (!hiding_alone && (syntax->extra & kSyntaxDeleted))) return false;
@@ -1038,7 +1056,7 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
     u32 steps = 0;
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
-        if (d.scope != scope) continue;
+        if (d.scope != scope || (d.kind == DeclKind::UsingDecl && brings_the_only_ones(s, from))) continue;
         if (++steps > 128 || (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate)) {
             *unknown = true;
             continue;
@@ -7536,8 +7554,9 @@ static void find_makers(Sema* s, OverloadResult* chosen, const Expr* args, u32 a
         const u32 maker = conversion_maker(s, args[i], s->type_lists.data[ft.b + i - skip], false, &chosen->deleted_arg, &ambiguous);
         if (ambiguous) chosen->deleted_arg = true;
         if (chosen->deleted_arg) return;
-        const u8 access = maker != 0 ? s->p->decls.data[maker].reserved & kDeclAccessMask : u8{0};
-        if (access == kDeclPrivate || access == kDeclProtected) chosen->hidden_maker = maker;
+        if (maker == 0 || !member_not_public(s, maker, args[i].type)) continue;
+        chosen->hidden_maker = maker;
+        chosen->hidden_from = args[i].type;
     }
 }
 
@@ -9416,7 +9435,7 @@ static bool gather_conversions(Sema* s, const Type& fc, QualType to, bool direct
         const u32 first_here = count;
         for (u32 x = named != nullptr ? *named : 0, steps = 0; x != 0 && known; x = p->decls.data[x].prev_named) {
             const Decl& d = p->decls.data[x];
-            if (d.scope != scope || (d.kind == DeclKind::Function && (d.flags & kDeclTemplated))) continue;
+            if (d.scope != scope || (d.kind == DeclKind::Function && (d.flags & kDeclTemplated)) || (d.kind == DeclKind::UsingDecl && brings_the_only_ones(s, classes[next]))) continue;
             if (++steps > 128 || count == kMostConversions || (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate)) {
                 known = false;
                 break;
@@ -9957,6 +9976,13 @@ int class_operand_conversion(Sema* s, const Expr& object, bool explicit_too, Exp
     if (value.type == 0) return -1;
     *out = value;
     return 1;
+}
+
+u32 class_operand_function(Sema* s, const Expr& object, bool explicit_too, OperandWanted wanted) {
+    u32 fn = 0;
+    u32 inst = 0;
+    const bool known = canonical_type(s, object.type).kind == TypeKind::Record;
+    return operand_function(s, known ? type_reference(s, object.type, object.category != kLvalue) : object.type, explicit_too, wanted, &fn, &inst) == 1 ? fn : 0;
 }
 
 // The conversion function class_scalar_conversion's answer is by, with the instance it is a

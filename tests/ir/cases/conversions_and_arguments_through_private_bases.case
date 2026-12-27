@@ -1,0 +1,167 @@
+// What "requires" and the traits answer of conversions, operators and arguments that take a private or a protected base of a class, or a
+// function of one: no, but for a class with a public way to that base, and for code that may use it.
+struct Part {
+    int x;
+};
+struct Base {
+    int held;
+    Part* operator->() const;
+    operator int() const;
+    explicit operator bool*() const;
+    void operator,(int) const;
+    Base& operator=(int);
+};
+class Private : Base {};
+class Protected : protected Base {};
+class Virtual : virtual Base {};
+class PublicVirtual : public virtual Base {};
+class Public : public Base {};
+class Both : public Virtual, public PublicVirtual {};  // (one way there is public)
+class Using : Base {
+public:
+    using Base::operator int;  // this conversion function, and no other
+};
+struct FromInt {
+    FromInt(int);
+};
+struct Takes {
+    void member(const Base&);
+    void member(int*);
+    void number(int);
+    void operator()(const Base&);
+    void operator[](const Base&);
+    void operator+(const Base&);
+};
+struct Refers {
+    const Base& base;
+};
+void takes_base(const Base*);
+void takes_int(int);
+void takes_made(FromInt);
+void operator-(Takes&, const Base&);
+template <class T>
+void takes_after(T, int);
+
+#define ASK(name, by_using, ...) \
+    template <class C>           \
+    concept name = __VA_ARGS__;  \
+    bool wrong_##name() { return !name<Public> || !name<Both> || name<Private> || name<Protected> || name<Virtual> || name<Using> != by_using; }
+#define ASK_CODE(name, by_using, ...) ASK(name, by_using, requires(C& c, Base& b, Takes& t) { __VA_ARGS__; })
+
+ASK_CODE(Arrow, false, c->x)
+ASK_CODE(ArrayBound, true, new int[c])
+ASK_CODE(ExplicitOne, false, static_cast<bool*>(c))
+ASK_CODE(Written, false, (bool*)c)
+ASK_CODE(DynamicPointer, false, dynamic_cast<Base*>(&c))
+ASK_CODE(DynamicReference, false, dynamic_cast<Base&>(c))
+ASK_CODE(CommaOperator, false, (c, 1))
+ASK_CODE(Conditional, true, true ? 1 : c)
+ASK_CODE(Braces, true, int{c})
+ASK_CODE(Truth, true, static_cast<bool>(c))
+ASK_CODE(ToInt, true, takes_int(c))
+ASK_CODE(ToMade, true, FromInt(c))
+ASK_CODE(AfterDeduced, true, takes_after(1, c))
+ASK_CODE(NumberOfMember, true, t.number(c))
+ASK_CODE(ToLambda, true, [](int) {}(c))
+ASK_CODE(BaseToLambda, false, [](const Base&) {}(c))
+ASK_CODE(PointerToBase, false, takes_base(&c))
+ASK_CODE(Member, false, t.member(c))
+ASK_CODE(Call, false, t(c))
+ASK_CODE(Subscript, false, t[c])
+ASK_CODE(MemberOperator, false, t + c)
+ASK_CODE(FreeOperator, false, t - c)
+ASK_CODE(Assign, false, b = c)
+ASK_CODE(AssignByName, false, b.operator=(c))
+ASK_CODE(Aggregate, false, Refers{c})
+ASK(Converts, true, __is_convertible(C, int))
+ASK(ConvertsFurther, true, __is_convertible(C, double))
+ASK(Constructs, true, __is_constructible(int, C))
+ASK(ConstructsPointer, false, __is_constructible(bool*, C))
+ASK(ConstructsMade, true, __is_constructible(FromInt, C))
+ASK(ConstructsReference, true, __is_constructible(const int&, C))
+ASK(AssignsNumber, true, __is_assignable(int&, C))
+ASK(AssignsBase, false, __is_assignable(Base&, C))
+ASK(ConvertsPointer, false, __is_convertible(C*, Base*))
+
+// The same questions from a class with the private base, a friend and a class in it, and from one derived from a protected one.
+#define ANSWERS                                                   \
+    {                                                             \
+        Base* b = nullptr;                                        \
+        Takes* t = nullptr;                                       \
+        int yes = 0;                                              \
+        if constexpr (requires { c->x; }) ++yes;                  \
+        if constexpr (requires { static_cast<bool*>(c); }) ++yes; \
+        if constexpr (requires { new int[c]; }) ++yes;            \
+        if constexpr (requires { *b = c; }) ++yes;                \
+        if constexpr (requires { t->member(c); }) ++yes;          \
+        if constexpr (requires { (*t)[c]; }) ++yes;               \
+        if constexpr (requires { takes_int(c); }) ++yes;          \
+        if constexpr (requires { [](const Base&) {}(c); }) ++yes; \
+        return yes;                                               \
+    }
+class Inside : Base {
+public:
+    template <class C>
+    static int count(C& c) ANSWERS struct Nested {
+        template <class C>
+        static int count(C& c) ANSWERS
+    };
+    template <class C>
+    friend int count_as_friend(C& c) ANSWERS
+};
+class Derived : public Protected {
+public:
+    template <class C>
+    static int count(C& c) ANSWERS
+};
+template <class C>
+int count_outside(C& c) ANSWERS
+
+    int run() {
+    bool (*const wrong[])() = {wrong_Arrow,
+                               wrong_ArrayBound,
+                               wrong_ExplicitOne,
+                               wrong_Written,
+                               wrong_DynamicPointer,
+                               wrong_DynamicReference,
+                               wrong_CommaOperator,
+                               wrong_Conditional,
+                               wrong_Braces,
+                               wrong_Truth,
+                               wrong_ToInt,
+                               wrong_ToMade,
+                               wrong_AfterDeduced,
+                               wrong_NumberOfMember,
+                               wrong_ToLambda,
+                               wrong_BaseToLambda,
+                               wrong_PointerToBase,
+                               wrong_Member,
+                               wrong_Call,
+                               wrong_Subscript,
+                               wrong_MemberOperator,
+                               wrong_FreeOperator,
+                               wrong_Assign,
+                               wrong_AssignByName,
+                               wrong_Aggregate,
+                               wrong_Converts,
+                               wrong_ConvertsFurther,
+                               wrong_Constructs,
+                               wrong_ConstructsPointer,
+                               wrong_ConstructsMade,
+                               wrong_ConstructsReference,
+                               wrong_AssignsNumber,
+                               wrong_AssignsBase,
+                               wrong_ConvertsPointer};
+    int at = 0;
+    for (bool (*const one)() : wrong) {
+        ++at;
+        if (one()) return at;
+    }
+    Inside inside;
+    Protected object;
+    Derived derived;
+    if (Inside::count(inside) != 8 || Inside::Nested::count(inside) != 8 || count_as_friend(inside) != 8) return 50;
+    if (count_outside(inside) != 0 || Inside::count(object) != 0 || Derived::count(inside) != 0) return 51;
+    if (Derived::count(derived) != 8 || count_outside(derived) != 0) return 52;
+    return 0;
+}

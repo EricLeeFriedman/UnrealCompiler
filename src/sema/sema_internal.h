@@ -1315,6 +1315,10 @@ bool expr_says_noreturn(Sema* s, u32 decl);
 bool expr_says_own_return(Sema* s, u32 decl);
 bool expr_owner_class(Sema* s, u32 decl);
 bool expr_says_weak(Sema* s, u32 decl);
+// Whether `type` is std::align_val_t.
+bool is_alignment_type(Sema* s, QualType type);
+// Whether the allocation function that body_callee gives for the "new" at `node` is told the alignment, as a std::align_val_t after the size.
+bool body_allocation_told_alignment(Typer* t, u32 node);
 // Whether the call at `node` names an allocation function by "operator new" and the like with no
 // declaration in sight, or none that takes these arguments: one every translation unit has.
 bool body_implicit_allocation(Typer* t, u32 node);
@@ -1481,7 +1485,8 @@ struct OverloadResult {
     Expr value;
     u32 decl;   // Chosen: the function, and the instance it is in
     u32 inst;
-    u32 hidden_maker;  // Chosen: a private or protected constructor or conversion function that some argument is converted by
+    u32 hidden_maker;  // Chosen: a constructor or conversion function that is not public for all, that some argument is converted by
+    QualType hidden_from;  // the type of that argument
     Entity base_from;  // Chosen, by constructors_for: a class that some argument is converted from to its base `base_to`, which is
     Entity base_to;    // private or protected in it, or in it more than once (decl 0: none)
     QualType list_element;  // Chosen, by resolve_constructor for braces: not 0 if it is the constructor
@@ -1748,6 +1753,8 @@ BuiltInChoice built_in_choice(Sema* s, Tok op, const Expr* operands, u32 count);
 OperandWanted operand_wanted(Sema* s, Tok op, const Expr& object, const Expr& other, bool first);
 // class_scalar_conversion for an operand of a built-in operator: of several implicit ones, the one the operator takes.
 int class_operand_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out, OperandWanted wanted);
+// The function that conversion is by; 0 if there is none, or it is not told.
+u32 class_operand_function(Sema* s, const Expr& object, bool explicit_too, OperandWanted wanted);
 u32 class_operand_function(Sema* s, QualType cls, bool explicit_too, u32* inst, OperandWanted wanted);
 // Whether an object of a class converts to `to`, a number or a pointer, by a conversion function
 // (explicit ones too) or a lambda's closure it derives from: 1, 0, or -1 if that is not known.
@@ -1891,7 +1898,10 @@ bool copied_from_non_const(Sema* s, QualType cls, const Expr& arg);
 // as __is_assignable says: 1, 0, or -1 where that is not decided.
 int assignable_types(Sema* s, QualType target, QualType source);
 bool class_may_use(Sema* s, Entity cls, u32 user);
-bool member_hidden_at(Sema* s, u32 member, Entity named, u32 user);
+// Whether `member`, a constructor or a conversion function of an object of type `object`, is not public there: private or protected in its
+// class, or of a base that is.
+bool member_not_public(Sema* s, u32 member, QualType object);
+bool member_type_hidden(Sema* s, u32 from, u32 member, Entity named);
 bool class_end_barred(Sema* s, QualType type, u32 user);
 int constructing_throws(Sema* s, const QualType* types, u32 count);
 // Whether "to = from" of two objects of one class may throw, by the assignment operator it takes: 1, 0, or -1 if not told.

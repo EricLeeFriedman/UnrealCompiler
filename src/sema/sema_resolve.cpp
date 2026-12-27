@@ -793,45 +793,6 @@ QualType hidden_typedef(Sema* s, u32 decl) {
     return type_typedef(s, decl, type_pointer(s, type_builtin(s, Builtin::Char)), 0);
 }
 
-// Whether `member`, a type or a template of types declared private in its class, is named from where the class's members may not be: the
-// code (`env.of` and what it is in) is not in the class or in one that is inside it, and the class names no friend.
-static bool private_alias_hidden(Sema* s, Env env, u32 member, Entity named) {
-    const Parser* p = s->p;
-    const Decl& m = p->decls.data[member];
-    if ((m.kind != DeclKind::Typedef && m.kind != DeclKind::Class && m.kind != DeclKind::Enum && m.kind != DeclKind::ClassTemplate && m.kind != DeclKind::AliasTemplate) ||
-        (m.reserved & kDeclAccessMask) != kDeclPrivate || m.scope == 0 || p->scopes.data[m.scope].kind != ScopeKind::Class) return false;
-    u32 owner = p->scopes.data[m.scope].owner;
-    if (owner == 0 || p->lang_c || env.of == 0) return false;
-    // (A class with a friend declaration, anywhere in its body: whether that may be this code.)
-    for (u32 c = p->decls.data[owner].first_child; c != 0; c = p->decls.data[c].next) {
-        if (p->decls.data[c].flags & kDeclFriend) return member_hidden_at(s, member, named, env.of);
-    }
-    u32 at = p->decls.data[owner].tok;
-    while (at < p->toks.count && !tok_is(s, at, Tok::LBrace) && !tok_is(s, at, Tok::Semi)) ++at;
-    if (at >= p->toks.count || !tok_is(s, at, Tok::LBrace)) return false;
-    for (u32 level = 0; at < p->toks.count; ++at) {
-        if (tok_is(s, at, Tok::LBrace)) ++level;
-        else if (tok_is(s, at, Tok::RBrace) && --level == 0) break;
-        else if (kw_at(s, at) == Kw::friend_) return member_hidden_at(s, member, named, env.of);
-    }
-    u32 key = tag_key(s, owner);
-    for (u32 start = env.of, steps = 0; start != 0 && steps < 64; start = p->decls.data[start].parent, ++steps) {
-        const Decl& a = p->decls.data[start];
-        if (a.kind == DeclKind::Class && (start == owner || tag_key(s, start) == key)) return false;
-        for (u32 sc = a.scope, k = 0; sc != 0 && k < 64; sc = p->scopes.data[sc].parent, ++k) {
-            u32 o = p->scopes.data[sc].owner;
-            if (p->scopes.data[sc].kind == ScopeKind::Class && o != 0 && (o == owner || tag_key(s, o) == key)) return false;
-        }
-    }
-    return true;
-}
-
-// Whether `member`, a type found in class `named`, is one of a base that the code has no access to.
-static bool type_hidden_at(Sema* s, Env env, u32 member, Entity named) {
-    const DeclKind kind = s->p->decls.data[member].kind;
-    return (kind == DeclKind::Typedef || kind == DeclKind::Class || kind == DeclKind::Enum) && bases_doubtful(s, named) && member_hidden_at(s, member, named, env.of);
-}
-
 // ---- names ----------------------------------------------------------------------------------
 
 enum class NamedKind : u8 { None, Type, Namespace, Template, Value };
@@ -1419,9 +1380,9 @@ Named read_name(Reader* r, bool* single_param) {
                             case Found::Yes:
                                 member = resolve_decl(s, found, found_inst, name_tok, less != 0);
                                 if (member.late) member = named_none(s, Why::Template, first);
-                                // (A private type named from outside its class: no such member for the name written, as in
+                                // (A type that is not accessible where it is named: no such member for the name written, as in
                                 // "typename Traits::comparison_category" tried by a template that is not the class's own.)
-                                else if (private_alias_hidden(s, r->env, found, Entity{cls, cls_inst}) || type_hidden_at(s, r->env, found, Entity{cls, cls_inst})) member = named_none(s, Why::Substitution, first);
+                                else if (member_type_hidden(s, r->env.of, found, Entity{cls, cls_inst})) member = named_none(s, Why::Substitution, first);
                                 // (Nor one that two bases declare, each another type.)
                                 else if (member.kind == NamedKind::Type && s->incomplete_count == 0 && member_in_unrelated_bases(s, cls, cls_inst, ident)) member = named_none(s, Why::Substitution, first);
                                 break;

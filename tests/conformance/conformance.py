@@ -1469,7 +1469,9 @@ def stl_ours(args, folder, sources, flags, link, compile_only):
         # (With the functions our module left out, and why: what JCC_VERBOSE prints.)
         compiled_path = os.path.join(folder, "jcc.compile.txt")
         compiled = open(compiled_path, encoding="utf-8", errors="replace").read() if os.path.exists(compiled_path) else ""
-        missing = [line.strip() for line in compiled.splitlines() if "not generated" in line or ": error" in line]
+        # (Our frontend's own errors, "jcc:   file(line): what", stand before those of the clang-cl that compiled the file instead.)
+        missing = [line.strip() for line in compiled.splitlines()
+                   if "not generated" in line or ": error" in line or line.startswith("jcc:   ")]
         why = [line.split("\t")[-1] for line in lines if not line.startswith("ours")] + missing[:6]
         return ("error" if status == "error" else "fallback"), "\n".join(why)[:1200] or detail or "no frontend log"
     why = made_by_llvm(args, lines) if status == "pass" else ""
